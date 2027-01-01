@@ -342,7 +342,7 @@ fn a_late_way_loses_its_own_part() {
         reader: Some(r#"{"found":[{"n":3,"words":"Oven 3 stays","do":""}]}"#),
         near: vec![(4, 0.9)],
         writer: Some(
-            r#"{"memories":[{"n":1,"touches":"","where":"","worth":2,"proof":"Stays on ALL night","say":"Leave it on."}]}"#,
+            r#"{"memories":[{"n":1,"touches":"","where":"","worth":3,"proof":"Stays on ALL night","say":"Leave it on."}]}"#,
         ),
         ..Models::default()
     });
@@ -375,28 +375,28 @@ fn a_late_way_loses_its_own_part() {
 fn what_is_kept_is_proven() {
     for (answer, kept) in [
         (
-            r#""n":1,"worth":2,"proof":"stays on all night","say":"a""#,
+            r#""n":1,"worth":3,"proof":"stays on all night","say":"a""#,
             1,
         ),
         (
-            r#""n":1,"worth":2,"proof":"goes off at night","say":"a""#,
+            r#""n":1,"worth":3,"proof":"goes off at night","say":"a""#,
             0,
         ),
-        (r#""n":1,"worth":2,"proof":"all night","say":"a""#, 0),
+        (r#""n":1,"worth":3,"proof":"all night","say":"a""#, 0),
         (
-            r#""n":1,"worth":2,"proof":"stays on all night","say":" ""#,
-            0,
-        ),
-        (
-            r#""n":1,"worth":1,"proof":"stays on all night","say":"a""#,
+            r#""n":1,"worth":3,"proof":"stays on all night","say":" ""#,
             0,
         ),
         (
-            r#""n":0,"worth":2,"proof":"stays on all night","say":"a""#,
+            r#""n":1,"worth":2,"proof":"stays on all night","say":"a""#,
             0,
         ),
         (
-            r#""n":7,"worth":2,"proof":"stays on all night","say":"a""#,
+            r#""n":0,"worth":3,"proof":"stays on all night","say":"a""#,
+            0,
+        ),
+        (
+            r#""n":7,"worth":3,"proof":"stays on all night","say":"a""#,
             0,
         ),
     ] {
@@ -411,10 +411,10 @@ fn what_is_kept_is_proven() {
     }
 }
 
-/// The two worthiest are kept, the better first. Breaks: keep their order in the list; keep all that are worth enough; or take the
+/// Two are kept at the most, in the order of the list. Breaks: keep all that are worth enough; keep one that is worth less; or take the
 /// place of one without a proof.
 #[test]
-fn the_worthiest_two_are_kept() {
+fn two_at_the_most_are_kept() {
     let of = |n: usize, worth: u8, proof: &str| {
         format!(
             r#"{{"n":{n},"touches":"","where":"","worth":{worth},"proof":"{proof}","say":"a"}}"#
@@ -424,19 +424,20 @@ fn the_worthiest_two_are_kept() {
     let graded = [
         of(1, 2, good),
         of(2, 3, "nowhere in it"),
-        of(3, 2, good),
+        of(3, 3, good),
         of(4, 3, good),
+        of(5, 3, good),
     ];
     let models = Arc::new(Models {
         reader: Some(
-            r#"{"found":[{"n":5,"words":"Oven 5 stays","do":""},{"n":1,"words":"Oven 1 stays","do":""},{"n":6,"words":"Oven 6 stays","do":""},{"n":7,"words":"Oven 7 stays","do":""}]}"#,
+            r#"{"found":[{"n":5,"words":"Oven 5 stays","do":""},{"n":1,"words":"Oven 1 stays","do":""},{"n":6,"words":"Oven 6 stays","do":""},{"n":7,"words":"Oven 7 stays","do":""},{"n":8,"words":"Oven 8 stays","do":""}]}"#,
         ),
         writer: Some(format!(r#"{{"memories":[{}]}}"#, graded.join(",")).leak()),
         ..Models::default()
     });
     let found = fitting(look(&[Way::Reader], SOON), &models);
     let ids: Vec<&str> = found.bears.iter().map(|one| one.id.as_str()).collect();
-    assert_eq!(ids, ["N-7", "N-5"]);
+    assert_eq!(ids, ["N-6", "N-7"]);
 }
 
 /// What the reader has takes none of the places, and with nothing left no judge is asked. Breaks: fill the places first; or pay for a
