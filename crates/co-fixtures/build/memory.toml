@@ -16,8 +16,9 @@ pooling = "first"
 
 # How the daemon finds, beside the work, what fits a member's step, for those whom `co memory on` names. Each way costs money, and
 # each is off without its line. `situations` asks a small model what the member is doing and takes the texts whose situations are
-# nearest, so it needs `describes`. `reader` has small models read the short form of every text. What they find, a stronger model
-# reads whole and keeps what bears on the step. No look begins once those of the UTC day cost `dollars_a_day`.
+# nearest, so it needs `describes`. `reader` has small models read the short form of every text. The model that
+# `writer` names reads what they find whole and keeps what bears on the step; without that line nobody judges, and the best three
+# are handed over. No look begins once those of the UTC day cost `dollars_a_day`.
 [looks]
 situations = false
 reader = false

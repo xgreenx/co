@@ -68,9 +68,10 @@ impl Beside {
 
 impl Helpers for Beside {
     fn ask(&self, question: &Question) -> Result<Answered, Unanswered> {
-        let (model, effort) = match question.mind {
+        let (model, effort) = match &question.mind {
             Mind::Quick => (Model::Search, "low"),
-            Mind::Strong => (Model::Read, "medium"),
+            // One name for each look, and the program ends with it.
+            Mind::Strong(name) => (Model::Named(name.clone().leak()), "medium"),
         };
         let most = Cents(question.mind.most());
         let job = Job::of_text(question.asks.clone(), model)

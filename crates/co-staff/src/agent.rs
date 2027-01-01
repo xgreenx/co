@@ -75,6 +75,8 @@ pub enum Model {
     Judge,
     /// The model of a member that co wakes, for a job in a member's role; no caller of `co agent` picks it.
     Member,
+    /// The one with this id, which another setting names; no caller of `co agent` picks it.
+    Named(&'static str),
 }
 
 impl Model {
@@ -85,6 +87,7 @@ impl Model {
             Model::Search => &SEARCH_MODEL,
             Model::Judge => &JUDGE_MODEL,
             Model::Member => &WAKE_MODEL,
+            Model::Named(id) => id,
         }
     }
 
@@ -131,6 +134,7 @@ impl fmt::Display for Model {
             Model::Search => "search",
             Model::Judge => "judge",
             Model::Member => "member",
+            Model::Named(id) => id,
         })
     }
 }

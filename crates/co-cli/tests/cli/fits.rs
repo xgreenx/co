@@ -109,7 +109,7 @@ impl Bakery {
         bakery.write("guide.md", "# The shop\n\n- Sweep the floor at night.\n")?;
         bakery.write(
             "build/memory.toml",
-            &format!("only_way = false\n[looks]\nreader = true\ndollars_a_day = {dollars_a_day:?}\n"),
+            &format!("only_way = false\n[looks]\nreader = true\nwriter = \"strong-1\"\ndollars_a_day = {dollars_a_day:?}\n"),
         )?;
         Ok(bakery)
     }
@@ -185,6 +185,7 @@ fn printed(bears: Vec<Bears>) -> Outcome<Vec<u8>> {
     };
     Ok(serde_json::to_vec(&Fitting {
         bears,
+        most: 0.5,
         report: Report {
             ways: vec![(Way::Reader, part)],
             writer: None,
@@ -240,6 +241,7 @@ fn what_is_shown_comes_from_the_store() -> Outcome {
             Some("\n> The oven stays shut until ten\n"),
         ),
         (bears("P-0001", "open the oven at nine")?, Some("\nAsked: ")),
+        (bears("P-0001", "")?, Some(")\nAsked: ")),
         (swept, Some("\n> - Sweep the floor at night.\n")),
         (changed, None),
         (bears("P-0002", "hide the dough")?, None),
@@ -279,7 +281,7 @@ fn a_look_begins_while_the_day_has_dollars() -> Outcome {
     assert!(!begins()?, "it cost a quarter");
     bakery.write(
         "build/memory.toml",
-        "only_way = false\n[looks]\nreader = true\ndollars_a_day = 0.8\n",
+        "only_way = false\n[looks]\nreader = true\nwriter = \"strong-1\"\ndollars_a_day = 0.8\n",
     )?;
     assert!(begins()?);
     bakery.write("build/memory.toml", "only_way = false\n")?;
@@ -317,7 +319,7 @@ printf '{"is_error":false,"result":"","total_cost_usd":0.01,"structured_output":
     let done =
         System::default().run_noted(&bakery.program(home.path(), SOON)?, |_| {})?;
     assert!(done.succeeded(), "{}", done.said());
-    let Fitting { bears, report } = serde_json::from_slice(&done.stdout)?;
+    let Fitting { bears, report, .. } = serde_json::from_slice(&done.stdout)?;
     let argv = fs::read_to_string(home.path().join("argv"))?;
     let ids: Vec<&str> = bears.iter().map(|one| one.id.as_str()).collect();
     assert_eq!(ids, ["P-0001"], "{report:?} {argv}");
@@ -327,6 +329,7 @@ printf '{"is_error":false,"result":"","total_cost_usd":0.01,"structured_output":
     }
     assert!(argv.contains("--tools  --setting-sources"), "{argv}");
     assert!(argv.contains("/dev/fd/"), "{argv}");
+    assert!(argv.contains("--model strong-1"), "{argv}");
     Ok(())
 }
 

@@ -39,10 +39,10 @@ struct Weigh {
 }
 
 impl Look {
-    /// Those of its texts at `places` that bear on the state `now`, in their order, and what the answer cost.
+    /// Those of its texts at `places` that bear on the state `now` by the model `writer`, in their order, and what the answer cost.
     pub(crate) fn kept(
         &self,
-        helpers: &dyn Helpers,
+        (helpers, writer): (&dyn Helpers, String),
         places: &[usize],
         now: &str,
         within: Duration,
@@ -63,7 +63,7 @@ impl Look {
             })
             .collect();
         let Answered { text, dollars } = helpers.ask(&Question {
-            mind: Mind::Strong,
+            mind: Mind::Strong(writer),
             long: PROMPT.to_owned(),
             asks: format!(
                 "THE MEMORIES:\n\n{}\n\n\nTHE STATE OF THE WORK:\n\n{now}",

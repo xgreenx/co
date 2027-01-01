@@ -293,3 +293,11 @@ why = "it costs money at each step of a member for whom the looks are on"
 needs = "a trial that shows that the work gets better by it"
 by = "manager"
 switch = { file = "memory.toml", key = "looks.reader" }
+
+[[feature]]
+name = "a model judges the memories found"
+does = "the model that `writer` names reads what the ways found beside the last steps, and only what bears on the step is handed over"
+why = "it costs money and time at each step of a member for whom the looks are on"
+needs = "a trial that shows that the work gets better by it than by the best three as they are"
+by = "manager"
+switch = { file = "memory.toml", key = "looks.writer" }

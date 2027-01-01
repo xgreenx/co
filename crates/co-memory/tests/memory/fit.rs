@@ -1,7 +1,6 @@
 //! The program of a look over models and a search that the test holds.
 
 use std::{
-    collections::BTreeSet,
     error::Error,
     fs,
     sync::{
@@ -71,7 +70,7 @@ impl Models {
     /// The question that the stronger one got.
     fn read(&self) -> Option<String> {
         let asked = self.asked.lock().whole();
-        let strong = asked.iter().find(|one| one.mind == Mind::Strong);
+        let strong = asked.iter().find(|one| matches!(one.mind, Mind::Strong(_)));
         strong.map(|one| one.asks.clone())
     }
 }
@@ -79,11 +78,11 @@ impl Models {
 impl Helpers for Models {
     fn ask(&self, question: &Question) -> Result<Answered, Unanswered> {
         self.asked.lock().whole().push(question.clone());
-        let says = match (question.mind, question.schema) {
-            (Mind::Strong, _) => self.writer,
+        let says = match (&question.mind, question.schema) {
+            (Mind::Strong(_), _) => self.writer,
             (Mind::Quick, Some(_)) => self.reader,
             (Mind::Quick, None) => match self.situations {
-                Some(says) => Some(says),
+                Some(says) => Some(says).filter(|says| !says.is_empty()),
                 None => {
                     // Nothing ever wakes it.
                     let (never, held) = (Condvar::new(), Mutex::new(()));
@@ -147,6 +146,7 @@ fn look(ways: &[Way], within: Duration) -> Look {
         },
         texts: texts.collect(),
         ways: ways.iter().copied().collect(),
+        writer: Some("strong-1".to_owned()),
         ends: Timestamp::now() + within,
     }
 }
@@ -170,8 +170,8 @@ fn the_ways_take_turns() -> Outcomes {
         writer: Some(r#"{"memories":[]}"#),
         ..Models::default()
     });
-    let Fitting { bears, report } =
-        fitting(look(&[Way::Situations, Way::Reader], SOON), &models);
+    let asked = look(&[Way::Situations, Way::Reader], SOON);
+    let Fitting { bears, report, .. } = fitting(asked, &models);
     assert!(bears.is_empty());
     assert!(!report.is_failed(), "that none bears is an answer");
     let read = models.read().ok_or("the writer read nothing")?;
@@ -191,6 +191,51 @@ fn the_ways_take_turns() -> Outcomes {
     Ok(())
 }
 
+/// Without a writer the best three are handed over by turns, and no model judges them. Breaks: ask one all the same; hand over all that
+/// was found; or count a writer among what the look may cost.
+#[test]
+fn without_a_writer_the_best_three_are_handed_over() {
+    let models = Arc::new(Models {
+        reader: Some(
+            r#"{"found":[{"n":5,"words":"Oven 5 stays on","do":""},{"n":1,"words":"Oven 1 stays","do":""}]}"#,
+        ),
+        situations: Some("1, 2, 3"),
+        near: vec![(0, 0.9), (4, 0.8), (1, 0.7)],
+        ..Models::default()
+    });
+    let asked = Look {
+        writer: None,
+        ..look(&[Way::Situations, Way::Reader], SOON)
+    };
+    let most = asked.most();
+    let found = fitting(asked, &models);
+    let ids: Vec<&str> = found.bears.iter().map(|one| one.id.as_str()).collect();
+    assert_eq!(ids, ["N-0", "N-5", "N-4"]);
+    assert!(models.read().is_none(), "nobody judges");
+    assert!(found.report.writer.is_none() && !found.report.is_failed());
+    assert!((found.most - most).abs() < 1e-9, "{}", found.most);
+}
+
+/// What the search found goes on where the model that sifts it fails, and the report says so. Breaks: lose what was found; or tell of an
+/// unsifted list as of a sifted one.
+#[test]
+fn an_unsifted_list_goes_on_and_is_told() {
+    let models = Arc::new(Models {
+        situations: Some(""),
+        near: vec![(0, 0.9), (4, 0.8)],
+        ..Models::default()
+    });
+    let asked = Look {
+        writer: None,
+        ..look(&[Way::Situations], SOON)
+    };
+    let found = fitting(asked, &models);
+    assert_eq!(found.bears.len(), 2);
+    let (_, part) = &found.report.ways[0];
+    assert_eq!(part.end, End::Failed);
+    assert_eq!(part.named, ["N-0", "N-4"]);
+}
+
 /// A way that never answers costs its own part alone, and the look still ends in its time. Breaks: wait for the last way; give up the
 /// whole look; or say of a look in which nothing answered that nothing fits.
 #[test]
@@ -205,7 +250,8 @@ fn a_late_way_loses_its_own_part() {
     });
     let began = Instant::now();
     let both = &[Way::Situations, Way::Reader];
-    let Fitting { bears, report } = fitting(look(both, Duration::from_secs(4)), &models);
+    let Fitting { bears, report, .. } =
+        fitting(look(both, Duration::from_secs(4)), &models);
     assert!(began.elapsed() < Duration::from_secs(4));
     assert_eq!(bears.len(), 1, "{report:?}");
     assert_eq!(bears[0].id, "N-3");
@@ -356,7 +402,13 @@ fn a_day_has_its_dollars() -> Outcomes {
     assert!(purse.takes(tomorrow, 0.9, 1.0)?);
     purse.returns(today, 0.9)?;
     assert!(!purse.takes(tomorrow, 0.5, 1.0)?);
-    let ways = BTreeSet::from([Way::Situations, Way::Reader]);
-    assert!(Look::most(&ways) > Look::most(&BTreeSet::from([Way::Situations])));
+    let both = look(&[Way::Situations, Way::Reader], SOON);
+    let one = look(&[Way::Situations], SOON);
+    assert!(both.most() > one.most());
+    let unjudged = Look {
+        writer: None,
+        ..one.clone()
+    };
+    assert!(one.most() > unjudged.most());
     Ok(())
 }

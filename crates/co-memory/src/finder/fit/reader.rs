@@ -10,6 +10,7 @@ use serde::Deserialize;
 
 use super::{
     Answered,
+    End,
     Helpers,
     Look,
     Mind,
@@ -156,6 +157,7 @@ impl Look {
         Ok(Named {
             places: Look::by_turns(lists.iter().map(Vec::as_slice)),
             dollars,
+            end: End::Answered,
         })
     }
 }

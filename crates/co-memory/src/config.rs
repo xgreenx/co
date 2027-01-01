@@ -38,13 +38,15 @@ pub struct MemoryToml {
 
 /// `[looks]`: how the daemon finds what fits a member's step. Each way costs money, and each is off where the file does not say
 /// otherwise.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct LooksToml {
     /// Whether the situations of the texts are held against what the member does.
     situations: bool,
     /// Whether small models read the short form of every text.
     reader: bool,
+    /// The model that keeps of what the ways found what bears on the step. Without it nobody judges: the best few are handed over.
+    writer: Option<String>,
     /// The most dollars that the looks of a UTC day may cost; none begins without it.
     dollars_a_day: f64,
 }
@@ -66,6 +68,11 @@ impl LooksToml {
         on.map(|(way, _)| way).collect()
     }
 
+    /// The model that keeps what bears; none where nobody judges.
+    pub fn writer(&self) -> Option<&str> {
+        self.writer.as_deref()
+    }
+
     /// The most dollars of a day.
     pub fn dollars_a_day(&self) -> f64 {
         self.dollars_a_day
@@ -85,6 +92,7 @@ impl Switches for MemoryToml {
             ("describes".to_owned(), (*describes).into()),
             ("looks.situations".to_owned(), looks.situations.into()),
             ("looks.reader".to_owned(), looks.reader.into()),
+            ("looks.writer".to_owned(), looks.writer.is_some().into()),
         ]
     }
 }

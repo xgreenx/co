@@ -120,8 +120,9 @@ impl<C: Clock + Send + Sync> Finder for Fits<C> {
         });
         let roster = self.nearby.memories.store.roster().map_err(Refusal::of)?;
         let role = roster.by_session(member).map(|member| member.role.clone());
-        let most = Look::most(&ways);
-        let look = step.look(role, texts.collect(), ways, ends);
+        let writer = looks.writer().map(str::to_owned);
+        let look = step.look(role, texts.collect(), (ways, writer), ends);
+        let most = look.most();
         let look = serde_json::to_vec(&look).map_err(Refusal::of)?;
         let taken = self.purse.takes(now.utc_day(), most, looks.dollars_a_day());
         match taken.map_err(Refusal::of)? {
@@ -136,12 +137,14 @@ impl<C: Clock + Send + Sync> Finder for Fits<C> {
 
     fn found(&self, step: &Step, printed: &[u8]) -> Result<Found, Refusal> {
         let now = self.clock.now();
-        let Fitting { bears, report } =
-            serde_json::from_slice(printed).map_err(Refusal::of)?;
+        let Fitting {
+            bears,
+            most,
+            report,
+        } = serde_json::from_slice(printed).map_err(Refusal::of)?;
         // What began before midnight was taken from the day before.
         if step.at.utc_day() == now.utc_day() {
-            let ways = report.ways.iter().map(|(way, _)| *way).collect();
-            let left = (Look::most(&ways) - report.dollars()).max(0.0);
+            let left = (most - report.dollars()).max(0.0);
             let returned = self.purse.returns(now.utc_day(), left);
             if let Err(error) = returned {
                 tracing::warn!(%error, "co memory: a look counts as more than it cost");

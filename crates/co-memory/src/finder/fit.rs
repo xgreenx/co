@@ -1,5 +1,5 @@
-//! The program of a look: several ways to find a memory run side by side, their best come into one list, and a stronger model keeps
-//! of it what bears on the step, or nothing.
+//! The program of a look: several ways to find a memory run side by side, and their best come into one list. A stronger model keeps
+//! of it what bears on the step, or nothing; where the settings name none, the first few are handed over as they are.
 
 mod purse;
 mod reader;
@@ -42,6 +42,8 @@ use crate::described::{
 
 /// The most candidates that the writer reads: with longer lists it keeps the right one less often and takes several times as long.
 const READ: usize = 6;
+/// How many are handed over where nobody judges them.
+const UNJUDGED: usize = 3;
 /// The part of a look's time that is the writer's at the least.
 const WRITES: f64 = 0.4;
 /// What is left of a look's time for its program to end a late question and to print.
@@ -80,7 +82,7 @@ pub struct Part {
     pub dollars: f64,
     /// How long it took.
     pub milliseconds: u64,
-    /// The ids that it named, the best first.
+    /// The ids that it named, the best first. A late or failed way may name what it found before its model was asked.
     pub named: Vec<String>,
 }
 
@@ -89,7 +91,7 @@ pub struct Part {
 pub struct Report {
     /// Each way that was on.
     pub ways: Vec<(Way, Part)>,
-    /// The writer; none where no way named anything.
+    /// The writer; none where the settings name none, and where no way named anything.
     pub writer: Option<Part>,
 }
 
@@ -120,7 +122,7 @@ pub struct Bears {
     pub id: String,
     /// The digest of the text that the program read under this id: another one may stand there by now.
     pub key: Key,
-    /// The words of it that say so, as the model copied them. Nobody is shown these: see [`Quoted`].
+    /// The words of it that say so, as the model copied them; empty where nobody judged. Nobody is shown these: see [`Quoted`].
     pub words: String,
 }
 
@@ -129,6 +131,8 @@ pub struct Bears {
 pub struct Fitting {
     /// What bears on the step, the best first.
     pub bears: Vec<Bears>,
+    /// The most dollars that the look might have cost.
+    pub most: f64,
     /// What each part did.
     pub report: Report,
 }
@@ -155,25 +159,27 @@ pub struct Look {
     pub texts: Vec<Readable>,
     /// The ways that are on.
     pub ways: BTreeSet<Way>,
+    /// The model that judges what they find; none where nobody does.
+    pub writer: Option<String>,
     /// When the program is ended.
     pub ends: Timestamp,
 }
 
 /// Which model answers.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Mind {
     /// A small and fast one.
     Quick,
-    /// A stronger one.
-    Strong,
+    /// The stronger one of this name.
+    Strong(String),
 }
 
 impl Mind {
     /// The most that one question may cost, in hundredths of a dollar. One that is cut off counts as this much.
-    pub fn most(self) -> u32 {
+    pub fn most(&self) -> u32 {
         match self {
             Mind::Quick => 10,
-            Mind::Strong => 20,
+            Mind::Strong(_) => 20,
         }
     }
 }
@@ -246,6 +252,8 @@ pub(crate) struct Named {
     /// Places in the look's texts, the best first.
     places: Vec<usize>,
     dollars: f64,
+    /// How it ended: one whose model gave no answer may name what it found before.
+    end: End,
 }
 
 impl Unanswered {
@@ -258,13 +266,24 @@ impl Unanswered {
     }
 }
 
+impl Text {
+    /// It as one that nobody held against the step.
+    fn unjudged(&self) -> Bears {
+        Bears {
+            id: self.id.clone(),
+            key: self.key(),
+            words: String::new(),
+        }
+    }
+}
+
 impl Step {
     /// What the program of a look for it reads. Of its thread's transcript it reads the end.
     pub fn look(
         &self,
         role: Option<String>,
         texts: Vec<Readable>,
-        ways: BTreeSet<Way>,
+        (ways, writer): (BTreeSet<Way>, Option<String>),
         ends: Timestamp,
     ) -> Look {
         Look {
@@ -278,16 +297,18 @@ impl Step {
             },
             texts,
             ways,
+            writer,
             ends,
         }
     }
 }
 
 impl Look {
-    /// The most that one with the `ways` may cost, in dollars.
-    pub fn most(ways: &BTreeSet<Way>) -> f64 {
-        let finds: f64 = ways.iter().map(|way| way.most()).sum();
-        finds + f64::from(Mind::Strong.most()) / 100.0
+    /// The most that it may cost, in dollars.
+    pub fn most(&self) -> f64 {
+        let finds: f64 = self.ways.iter().map(|way| way.most()).sum();
+        let writer = self.writer.clone().map(Mind::Strong);
+        finds + writer.map_or(0.0, |mind| f64::from(mind.most()) / 100.0)
     }
 
     /// What bears on the step. A way that fails or is late costs its own part alone.
@@ -295,7 +316,11 @@ impl Look {
         let began = Instant::now();
         let left = Duration::try_from(self.ends.duration_since(clock.now()));
         let whole = left.unwrap_or_default().saturating_sub(PRINTS);
-        let finds = whole.mul_f64(1.0 - WRITES);
+        let finds = match self.writer {
+            Some(_) => whole.mul_f64(1.0 - WRITES),
+            None => whole,
+        };
+        let most = self.most();
         let now: Arc<str> = self.state.told(&self.about).into();
         let look = Arc::new(self);
         let ways = look.each_way(&helpers, &now, finds);
@@ -307,15 +332,19 @@ impl Look {
             ways: ways.into_iter().map(|(way, part, _)| (way, part)).collect(),
             writer: None,
         };
-        if places.is_empty() {
+        let writer = look.writer.clone().filter(|_| !places.is_empty());
+        let Some(writer) = writer else {
+            let first = places.iter().take(UNJUDGED);
+            let texts = first.filter_map(|place| look.texts.get(*place));
             return Fitting {
-                bears: Vec::new(),
+                bears: texts.map(|one| one.text.unjudged()).collect(),
+                most,
                 report,
             };
-        }
+        };
         let asked = Instant::now();
         let kept = look.kept(
-            &*helpers,
+            (&*helpers, writer),
             &places,
             &now,
             whole.saturating_sub(began.elapsed()),
@@ -330,7 +359,11 @@ impl Look {
             milliseconds: asked.elapsed().as_millis() as u64,
             named: bears.iter().map(|one| one.id.clone()).collect(),
         });
-        Fitting { bears, report }
+        Fitting {
+            bears,
+            most,
+            report,
+        }
     }
 
     /// What each way that is on finds `within` that time, with the places that it names. One that is late is left behind: it ends
@@ -371,7 +404,11 @@ impl Look {
                 (Err(Unanswered { end, dollars }), began.elapsed())
             });
             let (places, end, dollars) = match found {
-                Ok(Named { places, dollars }) => (places, End::Answered, dollars),
+                Ok(Named {
+                    places,
+                    dollars,
+                    end,
+                }) => (places, end, dollars),
                 Err(Unanswered { end, dollars }) => (Vec::new(), end, dollars),
             };
             let ids = places.iter().filter_map(|place| self.texts.get(*place));
