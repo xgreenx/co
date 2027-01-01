@@ -1,9 +1,6 @@
 //! The one filter behind the ways: a stronger model reads what they name whole beside the last steps, and keeps what bears.
 
-use std::{
-    cmp::Reverse,
-    time::Duration,
-};
+use std::time::Duration;
 
 use serde::Deserialize;
 
@@ -25,9 +22,9 @@ const PROMPT: &str = include_str!("writer.md");
 const SCHEMA: &str = include_str!("writer.json");
 /// The most characters of a text that it reads.
 const GIVEN: usize = 6_000;
-/// The least of 0 to 3 that a text has to be worth to be kept.
-const ENOUGH: u8 = 2;
-/// How many are kept at the most, the worthiest first.
+/// What of 0 to 3 a text has to be worth to be kept: one that is worth less comes at too many steps that need nothing.
+const ENOUGH: u8 = 3;
+/// How many are kept at the most.
 const MOST: usize = 2;
 
 #[derive(Deserialize)]
@@ -47,7 +44,7 @@ struct Weigh {
 }
 
 impl Look {
-    /// Those of its texts at `places` that bear on the work at the state `now` by the model `writer`, the worthiest first, and what the
+    /// Those of its texts at `places` that bear on the work at the state `now` by the model `writer`, and what the
     /// answer cost.
     pub(crate) fn kept(
         &self,
@@ -87,23 +84,13 @@ impl Look {
         let bears = (1..).zip(&texts).filter_map(|(n, text)| {
             let weigh = memories.iter().find(|weigh| weigh.n == n)?;
             let holds = weigh.worth >= ENOUGH && !weigh.say.trim().is_empty();
-            (holds && text.words.line_of(&weigh.proof).is_some()).then(|| {
-                let (words, say) = (weigh.proof.clone(), weigh.say.clone());
-                let (id, key) = (text.id.clone(), text.key());
-                (
-                    weigh.worth,
-                    Bears {
-                        id,
-                        key,
-                        words,
-                        say,
-                    },
-                )
+            (holds && text.words.line_of(&weigh.proof).is_some()).then(|| Bears {
+                id: text.id.clone(),
+                key: text.key(),
+                words: weigh.proof.clone(),
+                say: weigh.say.clone(),
             })
         });
-        let mut bears: Vec<(u8, Bears)> = bears.collect();
-        bears.sort_by_key(|(worth, _)| Reverse(*worth));
-        let worthiest = bears.into_iter().take(MOST);
-        Ok((worthiest.map(|(_, one)| one).collect(), dollars))
+        Ok((bears.take(MOST).collect(), dollars))
     }
 }
