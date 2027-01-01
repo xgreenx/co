@@ -95,6 +95,11 @@ impl Prompted {
             && own.match_indices(&words).any(|(at, _)| ends(at))
     }
 
+    /// Whether `words` are all that the person wrote in it, however their spaces fall.
+    pub fn is_all(&self, words: &str) -> bool {
+        self.person && self.own() == Words(words).folded()
+    }
+
     /// The words the person wrote: all but the blocks the app marks as pasted.
     pub fn own(&self) -> String {
         Words(&pasted::without(&self.words)).folded()

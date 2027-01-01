@@ -32,12 +32,16 @@ use co_fixtures::{
     settings::settings,
     tasks::assigned,
 };
-use co_ledger::decisions::{
-    Draft,
-    Kept,
-    Ledger,
-    Message,
-    Spoken,
+use co_ledger::{
+    Signature,
+    decisions::{
+        Draft,
+        Kept,
+        Ledger,
+        Message,
+        Spoken,
+        Tie,
+    },
 };
 use co_messages::{
     awaited::Item,
@@ -924,6 +928,41 @@ fn a_message_stands_whole_in_place_of_its_copy() {
         (Some(&heard.id), "Paint it red. By Monday.")
     );
     assert_eq!(settled.len(), 1);
+}
+
+/// Breaks: open a link to the message of a copied decision nowhere before the log keeps the message, or show as whole what is a
+/// copy.
+#[test]
+fn a_link_to_a_message_that_is_not_kept_opens_its_copy() {
+    let said = Said::open();
+    said.page.write(
+        "T-0001",
+        "intake.md",
+        &saying("2026-12-17T09:00Z", "Paint it red."),
+    );
+    let heard = message(0, "Paint it red. By Monday.");
+    said.page.says([Draft {
+        source: ".tasks/T-0001/intake.md:1".parse().expect("a source"),
+        said: heard.at.into(),
+        words: "Paint it red.".to_owned(),
+        message: None,
+        ..cart()
+    }]);
+    let log = said.page.home.path().join("tasks/decisions/events.jsonl");
+    let mut text = std::fs::read_to_string(&log).expect("the log");
+    let ledger: Ledger = text.parse().expect("the log");
+    let signature = Signature {
+        by: "manager",
+        at: heard.at,
+    };
+    let copied = ledger.copied()[0].id;
+    let tie = Tie::of(&heard, "Paint it red.");
+    let line = ledger.tie(copied, tie, signature).expect("a copy");
+    text += &format!("{}\n", line.line().expect("a line"));
+    std::fs::write(log, text).expect("the log");
+
+    let part = said.around(&heard.id.to_string()).expect("its copy");
+    assert_eq!(part.texts(), ["Paint it red."]);
 }
 
 /// Breaks: start the part at the saying, so that nothing said after it shows; answer the newest part in place of an unknown id;

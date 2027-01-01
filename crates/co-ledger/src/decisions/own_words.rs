@@ -38,7 +38,7 @@ use super::{
 };
 
 /// What stands before and after the part that the rows answer.
-const MARKS: [&str; 2] = ["⟪", "⟫"];
+pub(crate) const MARKS: [&str; 2] = ["⟪", "⟫"];
 
 /// What the owner said that rows of a task answer: each message once, whole, with the decisions that stand on it. First the
 /// orders that name the rows or what they build, then those for the whole task. It shows as nothing where there is none.
@@ -112,7 +112,7 @@ impl Ledger {
             let new = self.heard(decision, moment, tasks, reader);
             let asked = new.questions.clone();
             // A reader who has not the whole of it gets the words of each decision on it.
-            let key = (Ledger::stands_on(decision), new.text.clone());
+            let key = (self.stands_on(decision), new.text.clone());
             let one = heard.entry(key).or_insert(new);
             for question in asked {
                 if !one.questions.contains(&question) {
@@ -138,9 +138,9 @@ impl Ledger {
     }
 
     /// What tells the message that `decision` stands on from every other.
-    fn stands_on(decision: &Decision) -> String {
-        match (&decision.message, &decision.word) {
-            (Some(message), _) => message.to_string(),
+    fn stands_on(&self, decision: &Decision) -> String {
+        match (self.message_of(decision), &decision.word) {
+            (Some(message), _) => message.id.to_string(),
             (None, Some(word)) => word.id.to_string(),
             // One line of a chat's transcript tells no two messages apart.
             (None, None) if decision.source.task().is_none() => decision.id.to_string(),
@@ -158,8 +158,8 @@ impl Ledger {
     ) -> Heard {
         let texts = self.texts(decision, tasks, reader);
         let message = self.message_of(decision);
-        let said = match (message, &decision.word) {
-            (Some(message), _) => Some(message.id.to_string()),
+        let said = match (self.entry_of(decision), &decision.word) {
+            (Some(message), _) => Some(message.to_string()),
             (None, Some(word)) => Some(word.id.to_string()),
             (None, None) => None,
         };
@@ -176,7 +176,8 @@ impl Ledger {
         Heard {
             said: decision.said.short(),
             proof: self.proof(decision),
-            whole: said.is_some() && texts.kept_by.is_none(),
+            whole: (message.is_some() || decision.word.is_some())
+                && texts.kept_by.is_none(),
             link: said
                 .zip(decision.task.as_deref())
                 .map(|(said, of)| format!("#task/{of}/said/{said}")),

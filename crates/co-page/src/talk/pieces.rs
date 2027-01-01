@@ -108,8 +108,8 @@ impl<'p> Piece<'p> {
         said.word.as_ref().and_then(Word::at_row)
     }
 
-    /// Whether it is the saying `id`.
-    pub(crate) fn is(&self, id: &SaidId) -> bool {
+    /// Whether it is the saying `id`, by the messages that `ledger` knows its decisions to stand on.
+    pub(crate) fn is(&self, id: &SaidId, ledger: &Ledger) -> bool {
         match (self, id) {
             (Piece::Word { said, .. }, SaidId::Word(id)) => said.id == *id,
             (Piece::Message { message, .. }, SaidId::Message(id)) => message.id == *id,
@@ -120,6 +120,13 @@ impl<'p> Piece<'p> {
             ) => recorded.iter().any(|(decision, _)| {
                 decision.word.as_ref().is_some_and(|word| word.id == *id)
             }),
+            // So does a copied line whose message the log does not keep.
+            (
+                Piece::Saying { recorded, .. } | Piece::Decided { recorded, .. },
+                SaidId::Message(id),
+            ) => recorded
+                .iter()
+                .any(|(decision, _)| ledger.entry_of(decision) == Some(id)),
             _ => false,
         }
     }

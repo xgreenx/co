@@ -1,17 +1,22 @@
 //! What a person typed into a member's conversations, and the one message of it that some words stand in.
 
 use std::{
-    collections::HashMap,
+    collections::{
+        HashMap,
+        HashSet,
+    },
     path::Path,
 };
 
 use co_core::{
     At,
+    OneLine as _,
     Refusal,
 };
 use co_ledger::decisions::{
     EntryId,
     Message,
+    Said,
 };
 use co_session::{
     conversation::Conversations,
@@ -22,7 +27,14 @@ use co_session::{
 use jiff::{
     SignedDuration,
     Timestamp,
+    tz::TimeZone,
 };
+
+/// How far a message may lie from the time that its copy was written down with.
+const APART: SignedDuration = SignedDuration::from_mins(5);
+
+/// How many characters words have at least that are looked for within a longer message: shorter ones stand in many.
+const TELLING: usize = 16;
 
 /// A member's conversations, the one it is in and those it left for an empty one.
 pub struct Chat {
@@ -83,6 +95,45 @@ impl Chat {
         }
     }
 
+    /// For each of `copies`, when words were said and the words: the one message that they were copied from. That is one of the
+    /// same time, or of the same day where only the day is known, which holds them; short ones have to be all of it. None
+    /// where no message or more than one fits.
+    pub fn of_copies(
+        &self,
+        copies: &[(Said, &str)],
+    ) -> Result<Vec<Option<Message>>, Refusal> {
+        let found = copies.iter().map(|(said, words)| {
+            let is_then = |at: Timestamp| match said.moment() {
+                Some(moment) => at.duration_since(moment.into()).abs() <= APART,
+                None => at.to_zoned(TimeZone::UTC).date() == said.day().date(),
+            };
+            let is_telling = words.one_line().chars().count() >= TELLING;
+            let mut fits = self.typed.iter().filter(|(at, prompt)| {
+                is_then(*at)
+                    && match is_telling {
+                        true => prompt.quotes(words),
+                        false => prompt.is_all(words),
+                    }
+            });
+            fits.next().filter(|_| fits.next().is_none())
+        });
+        let found: Vec<Option<&(Timestamp, Prompted)>> = found.collect();
+        let wanted: Vec<&(Timestamp, Prompted)> =
+            found.iter().copied().flatten().collect();
+        let messages = self.messages(&wanted)?;
+        let of = |typed: &(Timestamp, Prompted)| messages.get(&typed.1.uuid).cloned();
+        Ok(found.into_iter().map(|typed| typed.and_then(of)).collect())
+    }
+
+    /// The messages of `ids` by their ids, without those that the conversations hold no more.
+    pub fn named(
+        &self,
+        ids: &HashSet<String>,
+    ) -> Result<HashMap<String, Message>, Refusal> {
+        let named = self.typed.iter().filter(|(_, one)| ids.contains(&one.uuid));
+        self.messages(&named.collect::<Vec<_>>())
+    }
+
     /// What `message` says in its conversation under `projects` now; none where that is gone or holds it no more.
     pub fn says_now(
         projects: &Path,
@@ -111,6 +162,7 @@ impl Chat {
             return Ok(HashMap::new());
         };
         let past = last + SignedDuration::from_millis(1);
+        let ids: HashSet<&str> = wanted.iter().map(|(_, prompt)| &*prompt.uuid).collect();
         let mut messages: HashMap<String, Message> = HashMap::new();
         let transcripts = self
             .conversations
@@ -122,7 +174,7 @@ impl Chat {
                 .turns(first, past)
                 .map_err(|error| Chat::unread(&error))?;
             for turn in turns {
-                if !wanted.iter().any(|(_, prompt)| prompt.uuid == turn.entry) {
+                if !ids.contains(&*turn.entry) {
                     continue;
                 }
                 let id: EntryId = turn.entry.parse().map_err(Refusal::of)?;

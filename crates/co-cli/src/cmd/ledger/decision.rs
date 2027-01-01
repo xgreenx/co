@@ -9,6 +9,7 @@ mod listed;
 mod none;
 mod show;
 mod sort;
+mod tie;
 
 use std::{
     collections::BTreeSet,
@@ -134,6 +135,7 @@ pub use none::{
 };
 pub use show::DecisionShow;
 pub use sort::DecisionSort;
+pub use tie::DecisionTie;
 
 use show::Whole;
 
@@ -171,6 +173,9 @@ pub enum DecisionCommand {
     List(DecisionList),
     /// One decision whole: the owner's words, what it settles, for whom, until when, and whether it holds.
     Show(DecisionShow),
+    /// Manager: find the message in your chat behind each decision that was recorded from a copy of the owner's words, and read
+    /// those that say more than their copy.
+    Tie(DecisionTie),
 }
 
 /// `co decision add`. While one of `--for`, `--rows`, `--ends`, `--replaces` and what the words ask to be built is
@@ -495,6 +500,7 @@ impl fmt::Display for Recorded {
             Whole {
                 decision,
                 texts: &self.texts,
+                message: decision.message.as_ref(),
                 proof: self.proof,
                 today: None,
                 hold: None

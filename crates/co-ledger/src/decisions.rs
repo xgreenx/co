@@ -22,6 +22,7 @@ mod said;
 mod saying;
 mod source;
 mod spoken;
+mod tied;
 mod unseen;
 mod wanted;
 
@@ -98,6 +99,7 @@ pub use source::{
     SourceError,
 };
 pub use spoken::Spoken;
+pub use tied::Tie;
 use unseen::Told;
 pub use unseen::{
     Heard,
@@ -361,6 +363,10 @@ pub struct Ledger {
     agreed: BTreeSet<Source>,
     /// The owner's messages by their ids.
     messages: BTreeMap<EntryId, Message>,
+    /// The message each decision was found to stand on that was recorded from a copy.
+    tied: BTreeMap<DecisionId, Tie>,
+    /// Those whose found message was called the wrong one.
+    untied: BTreeSet<DecisionId>,
 }
 
 /// A line of the decisions log.
@@ -427,6 +433,20 @@ enum Row {
     },
     /// A message of the owner's, once, whatever stands on it. A later row for it says what of it stays with a task's members.
     Message(Message),
+    /// That decision `id`, recorded from a copy, was found to stand on a message.
+    Tied {
+        id: DecisionId,
+        to: Tie,
+        by: String,
+        at: At,
+    },
+    /// That `message`, which decision `id` was tied to, is the wrong one.
+    Untied {
+        id: DecisionId,
+        message: EntryId,
+        by: String,
+        at: At,
+    },
     /// A kind this version does not know.
     #[serde(other)]
     Other,
@@ -570,6 +590,8 @@ impl FromStr for Ledger {
         let mut plain: BTreeMap<Source, Mark> = BTreeMap::new();
         let mut agreed: BTreeSet<Source> = BTreeSet::new();
         let mut messages: BTreeMap<EntryId, Message> = BTreeMap::new();
+        let mut tied: BTreeMap<DecisionId, Tie> = BTreeMap::new();
+        let mut untied: BTreeSet<DecisionId> = BTreeSet::new();
         let mut lines = 0;
         for Line { row, .. } in Line::rows(log)? {
             lines += 1;
@@ -646,6 +668,13 @@ impl FromStr for Ledger {
                 Row::Message(message) => {
                     messages.insert(message.id.clone(), message);
                 }
+                Row::Tied { id, to, .. } => {
+                    tied.insert(id, to);
+                }
+                Row::Untied { id, .. } => {
+                    tied.remove(&id);
+                    untied.insert(id);
+                }
                 Row::Other => {
                     tracing::warn!(
                         row = lines,
@@ -655,8 +684,9 @@ impl FromStr for Ledger {
             }
         }
         for decision in every.values_mut() {
-            let message = decision.message.as_ref().and_then(|id| messages.get(id));
-            if let Some(message) = message {
+            let found = tied.get(&decision.id).map(|tie| &tie.message);
+            let message = decision.message.as_ref().or(found);
+            if let Some(message) = message.and_then(|id| messages.get(id)) {
                 decision.hide(message);
             }
         }
@@ -693,6 +723,8 @@ impl FromStr for Ledger {
             plain,
             agreed,
             messages,
+            tied,
+            untied,
         })
     }
 }
@@ -719,15 +751,23 @@ impl Ledger {
         self.current.values()
     }
 
-    /// The message that `decision` stands on; none where its words came from the page, or where somebody copied them.
+    /// The message that `decision` stands on; none where its words came from the page, or where the log keeps no message that
+    /// they were copied from.
     pub fn message_of(&self, decision: &Decision) -> Option<&Message> {
-        self.messages.get(decision.message.as_ref()?)
+        self.messages.get(self.entry_of(decision)?)
     }
 
     /// How sure it is that the owner typed the words of `decision`.
     pub fn proof(&self, decision: &Decision) -> Proof {
-        let first = self.message_of(decision).and_then(|message| {
-            let read = self.on_message(&message.id).map(|on| on.at);
+        let kept = self.message_of(decision);
+        if let Some(tie) = self.tied.get(&decision.id) {
+            let longer = kept.is_none().then_some(tie.longer);
+            return Proof::Found { longer };
+        }
+        let first = kept.and_then(|message| {
+            // One that was tied to it was recorded without a look at it.
+            let on = self.on_message(&message.id);
+            let read = on.filter(|on| on.message.is_some()).map(|on| on.at);
             read.min_by_key(|at| Timestamp::from(*at))
         });
         match (first, &decision.word) {
@@ -740,7 +780,7 @@ impl Ledger {
     /// Each decision that stands on the message `id`, those that are over too.
     pub fn on_message(&self, id: &EntryId) -> impl Iterator<Item = &Decision> {
         let every = self.every().into_values();
-        every.filter(move |decision| decision.message.as_ref() == Some(id))
+        every.filter(move |decision| self.entry_of(decision) == Some(id))
     }
 
     /// The message that the log keeps for `read`, which is read anew and cut by `approvals`: its text stays as it was kept
