@@ -1122,14 +1122,8 @@ impl LockFolder {
     /// already, as a sign then does not read. macOS starts no second one, and `argv` reads there what the process itself may.
     /// A lock whose files are not laid is an error.
     pub fn holding(&self, argv: Vec<String>) -> io::Result<Vec<String>> {
-        for sign in SIGNS {
-            match fs::read(self.folder.join(sign)) {
-                Ok(_) => {}
-                Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {
-                    return Ok(argv);
-                }
-                Err(error) => return Err(error),
-            }
+        if self.holds_this()? {
+            return Ok(argv);
         }
         let profile = self.folder.join(PROFILE).display().to_string();
         let lead = [SANDBOX.to_owned(), "-f".to_owned(), profile];
@@ -1165,6 +1159,20 @@ impl LockFolder {
         let script = ("run", script, 0o700);
         let files = files.into_iter().chain(own).chain([script]);
         Ok(files.chain(list).collect())
+    }
+
+    /// Whether this process runs under either lock: then a sign does not read. One that is not laid is an error.
+    pub fn holds_this(&self) -> io::Result<bool> {
+        for sign in SIGNS {
+            match fs::read(self.folder.join(sign)) {
+                Ok(_) => {}
+                Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {
+                    return Ok(true);
+                }
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(false)
     }
 
     /// Lays the profile of `lock`, the sign and the script, which comes last: it asks for the other two. A lock whose

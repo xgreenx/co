@@ -427,6 +427,10 @@ fn no_other_start_of_the_program_opens_its_places() -> Outcome {
             Act::Shell,
             "ln programs/one work/ann/second && work/ann/second --list",
         ),
+        (
+            Act::Shell,
+            "/usr/bin/sandbox-exec -p '(version 1) (allow default)' programs/one --list",
+        ),
     ]);
     assert_eq!(home.otherwise(false, &acts)?, [""; 0]);
     assert_eq!(home.text("cache/ann/state/home/settings")?, "as it was");

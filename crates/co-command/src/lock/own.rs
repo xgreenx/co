@@ -344,20 +344,6 @@ impl LockFolder {
         }
     }
 
-    /// Whether this process runs under one of the locks: then a sign does not read.
-    pub fn holds_this(&self) -> io::Result<bool> {
-        for sign in SIGNS {
-            match fs::read(self.folder.join(sign)).if_there() {
-                Ok(_) => {}
-                Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {
-                    return Ok(true);
-                }
-                Err(error) => return Err(error),
-            }
-        }
-        Ok(false)
-    }
-
     /// The text of the profile for `lock`; none without `[lock.own]`. It is the members' own, then the rules that open and
     /// close again. Of two rules macOS goes by the one that names the narrower operation, then by the later one, so each
     /// names every operation that one before it does.

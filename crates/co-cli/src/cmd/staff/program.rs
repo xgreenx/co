@@ -31,6 +31,7 @@ use co_core::{
     Build,
     CompanySession,
     Home,
+    IfThere as _,
     LauncherRecord,
     MemberName,
     Refusal,
@@ -155,7 +156,9 @@ impl CliArgs {
             Refusal::new(format!("co harness cli {}: {e}", self.member))
         };
         let lock = LockFolder::of(ctx.company.home()?).map_err(|e| refused(&e))?;
-        if lock.holds_this().map_err(|e| refused(&e))? {
+        // Where none is laid, none holds it.
+        let held = lock.holds_this().if_there().map_err(|e| refused(&e))?;
+        if held == Some(true) {
             return Err(refused(
                 &"this command runs under a lock itself, so a person types it in a terminal, or the manager",
             ));
