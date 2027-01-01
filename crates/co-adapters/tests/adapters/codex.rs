@@ -248,6 +248,8 @@ struct Switches {
     feedback: Enabled,
     otel: Otel,
     features: Features,
+    web_search: String,
+    agents: Enabled,
     shell_environment_policy: Policy,
     developer_instructions: Option<String>,
 }
@@ -272,6 +274,7 @@ struct Features {
     apps: bool,
     plugins: bool,
     memories: bool,
+    view_image: bool,
 }
 
 #[derive(Debug, Deserialize, PartialEq)]
@@ -494,9 +497,10 @@ fn a_missing_code_mode_host_is_refused_by_its_path() {
 }
 
 /// The switches run the member with no sandbox or approval of Codex's own, keep the sign-in in Codex's home, turn off what
-/// reaches out, look for no settings above the work folder, and pass no credential variable to the member's commands. Breaks:
-/// drop a switch, and Codex sends analytics or update checks, or keeps the sign-in in the keychain; inherit every variable,
-/// and a command reads a token from the environment.
+/// reaches out and the tools its work does not need, look for no settings above the work folder, and pass no credential
+/// variable to the member's commands. Breaks: drop a switch, and Codex sends analytics or update checks, keeps the sign-in
+/// in the keychain, or offers web search, agents of its own or its image viewer; inherit every variable, and a command reads
+/// a token from the environment.
 #[test]
 fn the_switches_turn_off_what_reaches_out_and_pass_no_credential_variable() {
     let installed = Installed::with(Host::Executable);
@@ -555,9 +559,12 @@ fn the_switches_turn_off_what_reaches_out_and_pass_no_credential_variable() {
         Features {
             apps: false,
             plugins: false,
-            memories: false
+            memories: false,
+            view_image: false
         }
     );
+    assert_eq!(switches.web_search, "disabled");
+    assert_eq!(switches.agents, Enabled { enabled: false });
     assert_eq!(switches.shell_environment_policy.inherit, "all");
     for name in [
         "*KEY*",
