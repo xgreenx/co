@@ -66,6 +66,8 @@ const NOT_PERMITTED: Wording = Wording::new(
 /// How long rustc may take to say where it lies.
 const ASK: Duration = Duration::from_secs(60);
 
+/// The folder in a build's own that is its cargo home.
+pub(crate) const STORE: &str = "store";
 /// The variables that name the parts of the toolchain, beside those of every fence: cargo's own folder, and the programs.
 const VARIABLES: [&str; 4] = ["CARGO_HOME", "CARGO", "RUSTC", "RUSTDOC"];
 /// The one that names Apple's SDK.
@@ -339,7 +341,7 @@ impl Fencing<'_> {
         let workspace = code.join(self.workspace);
         let toolchain =
             Toolchain::of(self.compiler, self.toolchain, self.folder, runner)?;
-        let store = folder.join("store");
+        let store = folder.join(STORE);
         for made in [&self.built, &store] {
             fs::create_dir_all(made).map_err(io_at(made))?;
         }

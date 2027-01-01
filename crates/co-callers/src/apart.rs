@@ -7,7 +7,6 @@ mod by_name;
 mod change;
 mod descent;
 mod graph;
-mod last_build;
 mod making;
 mod needs;
 mod own_tests;
@@ -31,7 +30,6 @@ pub use descent::{
     NoDescent,
     Starts,
 };
-pub use last_build::LastBuild;
 pub use making::{
     MakeError,
     Making,

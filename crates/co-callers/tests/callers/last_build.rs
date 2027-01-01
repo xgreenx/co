@@ -39,6 +39,19 @@ const PROGRAM: Way = Way {
     profile: "work",
 };
 
+/// As an index is made.
+const CHECK: Way = Way {
+    words: &[
+        "check",
+        "--bins",
+        "--tests",
+        "--examples",
+        "--benches",
+        "--lib",
+    ],
+    profile: "debug",
+};
+
 /// A workspace of a program with a test and a build script, and of the package that it uses.
 struct Shop {
     _folder: TempDir,
@@ -156,6 +169,31 @@ fn of_own_packages_the_last_build_alone_stays() -> Outcome {
         assert_eq!(shop.parts("lend")?, 1);
         assert!(elsewhere.exists());
         assert!(!shop.of_profile("incremental").exists());
+        assert_eq!(compiled(&shop.builds()?), 0, "the next build compiled");
+    }
+    Ok(())
+}
+
+/// Breaks: remove what an earlier build compiled of a package from a registry; keep that of one which a commit names; or remove a
+/// program, a test or a build script that the last one took, so that each build compiles it again.
+#[test]
+fn of_a_registry_s_packages_each_build_stays() -> Outcome {
+    for (from, stay) in [
+        ("registry+https://example.invalid/index#lend@0.2.0", 2),
+        ("git+https://example.invalid/lend?rev=2#lend@0.2.0", 1),
+    ] {
+        let shop = Shop::new(CHECK)?;
+        shop.builds()?;
+        shop.lends_by("0.2.0")?;
+        let told = String::from_utf8(shop.builds()?)?;
+        let lend = format!("path+file://{}/lend#0.2.0", shop.code.display());
+        assert!(told.contains(&lend), "{told}");
+
+        shop.last(told.replace(&lend, from).as_bytes())
+            .stays_of_commits()?;
+
+        assert_eq!(shop.parts("lend")?, stay, "{from}");
+        assert!(shop.of_profile("incremental").exists());
         assert_eq!(compiled(&shop.builds()?), 0, "the next build compiled");
     }
     Ok(())
