@@ -1,0 +1,1 @@
+- **An adapter can clear its own environment variables from a member's commands, and the launcher halts the member if the running CLI's local service answers a call that carries no token.** Both the clearing line and the check come from the adapter's settings; an adapter without them is unchanged.
