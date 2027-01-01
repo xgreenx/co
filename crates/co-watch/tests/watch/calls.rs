@@ -87,6 +87,7 @@ use co_fixtures::{
         linked,
         pull,
         session,
+        step,
         verdict_of,
     },
 };
@@ -149,6 +150,7 @@ use co_store::{
         Roster,
         SeatOf,
     },
+    task::Step,
 };
 use co_watch::{
     attendance::Attendance,
@@ -1356,6 +1358,23 @@ fn who_opened_a_request_says_whether_it_is_from_outside_and_not_the_name_alone()
         let (_, text) = call.expect("a call for it");
         assert!(text.contains(whose), "{text}");
     }
+}
+
+/// Break: take the requests of a task that was stopped, and members are called to the review that was called off, at once and at
+/// its author's next push.
+#[test]
+fn a_review_that_was_called_off_calls_nobody() {
+    let mut seats = Seats::of(READY);
+    let outside = PrOutside {
+        url: pull(URL),
+        author: "grace".to_owned(),
+    };
+    seats.write(WATCHER, outside);
+    seats.write(WATCHER, PrCoworkers { url: pull(URL) });
+    seats.write(LEAD, step(Step::Done, "stopped: not now"));
+    assert_eq!(seats.called(), [""; 0]);
+    seats.github(Told { sha: NEXT, ..READY });
+    assert_eq!(seats.called(), [""; 0]);
 }
 
 /// Break: go by the account alone, and the owner's own request is called its linker's.

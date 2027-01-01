@@ -373,7 +373,7 @@ fn a_message_of_a_chat_opens_one_task() -> Outcome {
 }
 
 /// The Slack message at `time`, in a thread, that gives a task.
-fn chatted(time: &str) -> Outcome<Chatted> {
+pub(crate) fn chatted(time: &str) -> Outcome<Chatted> {
     let message = |time: &str| -> Outcome<ChatMessage> {
         Ok(ChatMessage::Slack {
             conversation: "T0EXAMPLE/C0TEAM".parse()?,

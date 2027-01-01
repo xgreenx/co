@@ -247,9 +247,10 @@ impl Index {
         self.linked(|task, change| !task.settled.contains_key(change))
     }
 
-    /// The same, and each coworker's that did while its review goes on: those that reviewers are called to.
+    /// The same, and each coworker's that did while its review goes on: those that reviewers are called to. None of a task that
+    /// was stopped, whose review is called off.
     pub fn to_review(&self) -> impl Iterator<Item = Unsettled<'_>> {
-        self.linked(|task, change| task.is_reviewed_on(change))
+        self.linked(|task, change| !task.is_stopped() && task.is_reviewed_on(change))
     }
 
     /// Each change that `takes` takes of the task it belongs to, once; none that two open tasks hold.

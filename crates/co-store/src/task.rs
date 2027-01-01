@@ -239,6 +239,9 @@ pub use turn::{
 };
 pub use voice::Voice;
 
+/// What the closing note of a task begins with that stopped before its work was done: its close asks nobody what they learned.
+pub const STOPPED: &str = "stopped:";
+
 /// A task's step in the company's flow (docs/flow.md).
 #[derive(
     Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
@@ -671,6 +674,17 @@ impl Task {
         let link = name.pull_request();
         self.outside.contains_key(change)
             && link.is_some_and(|link| self.coworkers.contains(link))
+    }
+
+    /// Whether `co` itself opened the task, for the review of a coworker's request that it linked. One that it opened for a
+    /// message of a chat is none.
+    pub fn is_opened_for_review(&self) -> bool {
+        let mut own = self.events.iter().filter(|event| event.session == WATCHER);
+        let is_opened = own
+            .next()
+            .is_some_and(|event| matches!(event.body, Body::Created(_)));
+        let links = |event: &Arc<Event>| matches!(&event.body, Body::PrLinked(linked) if !linked.author.is_empty());
+        is_opened && self.chatted.is_empty() && own.any(links)
     }
 
     /// Whether `role` has reviewed `change`, which a coworker opened, so that whoever reviews it for that role reads it again.
@@ -1399,6 +1413,12 @@ impl Task {
     /// Whether it is not done.
     pub fn open(&self) -> bool {
         self.step() != Step::Done
+    }
+
+    /// Whether it was closed before its work was done.
+    pub fn is_stopped(&self) -> bool {
+        let last = self.steps.last();
+        last.is_some_and(|last| last.step == Step::Done && last.note.starts_with(STOPPED))
     }
 
     /// Where it stands: where its last move placed it, and before any move on [`Orbit::Next`] for a task on the
