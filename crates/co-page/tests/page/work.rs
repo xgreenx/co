@@ -4,7 +4,9 @@ use std::fs;
 
 use co_core::{
     Body,
+    Left,
     Refusal,
+    Stored,
     WATCHER,
 };
 use co_page::work::{
@@ -18,7 +20,10 @@ use co_page::work::{
     Why,
     Work,
 };
-use co_store::roster::Change;
+use co_store::{
+    action::Action,
+    roster::Change,
+};
 
 use crate::{
     day::{
@@ -40,9 +45,17 @@ const TOOK: u32 = 100;
 /// That at which its conversation began.
 const BEGAN: u32 = 1;
 
+fn action() -> Action {
+    ROW.parse().expect("an action")
+}
+
 /// dev-1 works on the row Menu of T-0001, in a conversation that was begun for it. Nobody took Door; Prices of T-0004 is hidden.
 trait Row: Sized {
     fn of_row() -> Self;
+    /// `member` takes the row as `name`.
+    fn takes(&self, second: u32, member: &str, name: &str);
+    /// Whoever has the row gives it back.
+    fn returns(&self, second: u32, member: &str);
     fn plan(&self, task: &str, rows: &str);
     fn row(&self, row: &str) -> Result<Work, Refusal>;
     fn work(&self) -> Work;
@@ -60,6 +73,32 @@ impl Row for Desk {
         desk.page.log("T-0001", TOOK, DEV, taken("Menu"));
         desk.runs(DEV, &[ROW]);
         desk
+    }
+
+    fn takes(&self, second: u32, member: &str, name: &str) {
+        let mut next = taken("Menu");
+        if let Body::Taken(next) = &mut next {
+            (next.member, next.name) = (member.into(), name.into());
+        }
+        self.page.log("T-0001", second, member, next);
+    }
+
+    fn returns(&self, second: u32, member: &str) {
+        let back = Left {
+            name: "dev-1".into(),
+            row: "Menu".into(),
+            waits: Vec::new(),
+            branch: None,
+            done: "the head".into(),
+            left: "the rest".into(),
+            tried: String::new(),
+            known: String::new(),
+            changes: String::new(),
+            because: None,
+            back: Some("not mine".into()),
+            handed_on: Stored::default(),
+        };
+        self.page.log("T-0001", second, member, back.into());
     }
 
     fn plan(&self, task: &str, rows: &str) {
@@ -92,14 +131,14 @@ fn the_work_on_a_row_is_what_was_asked_and_what_was_done() {
     let desk = Desk::of_row();
     desk.says(TOOK + 1, "I begin.");
     desk.sends(TOOK + 2, "dev-2", "Which colour?", |sent| {
-        (sent.to, sent.address) = (vec![ROW.into(), DEV.into()], ROW.into());
+        *sent = sent.clone().at_piece(&action());
     });
     desk.sends(TOOK + 3, "dev-2", "How is the map?", |sent| {
         sent.to = vec![DEV.into()];
     });
     desk.sends(TOOK + 4, "W-0001", "Make it blue.", |sent| {
+        *sent = sent.clone().at_piece(&action());
         sent.name = "the owner".into();
-        (sent.to, sent.address) = (vec![ROW.into(), DEV.into()], ROW.into());
     });
     desk.did(
         TOOK + 5,
@@ -160,11 +199,8 @@ fn a_lead_and_a_member_of_another_program_are_not_shown() {
             role: role.into(),
             harness: harness.into(),
         });
-        let mut body = taken("Menu");
-        if let Body::Taken(taken) = &mut body {
-            taken.role = role.into();
-        }
-        desk.page.log("T-0001", TOOK + 1, DEV, body);
+        // What the take calls it is from before that.
+        desk.takes(TOOK + 1, DEV, "dev-1");
         let work = desk.work();
         match why {
             Some(why) => assert_eq!(work, Work::NotShown(why), "{role} in {harness}"),
@@ -231,11 +267,7 @@ fn hidden_work_of_anybody_who_had_the_row_hides_it() {
     for (second, shown) in [(TOOK - 1, true), (TOOK + 1, false), (TOOK + 6, true)] {
         for runs in [true, false] {
             let desk = Desk::of_row();
-            let mut next = taken("Menu");
-            if let Body::Taken(next) = &mut next {
-                (next.member, next.name) = ("local_rev".into(), "rev-1".into());
-            }
-            desk.page.log("T-0001", TOOK + 5, "local_rev", next);
+            desk.takes(TOOK + 5, "local_rev", "rev-1");
             desk.page.log("T-0008", second, DEV, verdict(HIDDEN).into());
             desk.finds(vec![Ok(desk.found.lain(
                 (1, Some(at(BEGAN))),
@@ -274,6 +306,92 @@ fn a_hidden_ask_that_its_member_had_in_hand_hides_the_row() {
         });
         let work = desk.work();
         assert_eq!(matches!(work, Work::Chat(_)), shown, "{second}: {work:?}");
+    }
+}
+
+/// A message at the row has the row's key alone in `to`, whoever works there. Breaks: look for the names of members alone; leave out
+/// what waited at the row before the take, however long, or count what the work before this conversation read; or count a notice.
+#[test]
+fn what_lies_at_the_row_counts_from_before_the_take() {
+    const DAY: u32 = 24 * 3600;
+    let hidden = format!("Please read {HIDDEN}.");
+    for (second, text, notice, told) in [
+        (TOOK + 1, "Which colour?", false, Some(1)),
+        (TOOK + DAY + 50, "Which colour?", false, Some(1)),
+        (TOOK + 2, "Which colour?", false, Some(0)),
+        (TOOK + 1, &*hidden, false, None),
+        (TOOK + DAY + 50, &*hidden, false, None),
+        (TOOK + DAY + 50, &*hidden, true, Some(1)),
+        (TOOK + 2, &*hidden, false, Some(0)),
+    ] {
+        for runs in [true, false] {
+            let desk = Desk::of_row();
+            // dev-1 gave it back, and dev-2 took it two days later, in another conversation.
+            let took = TOOK + 2 * DAY;
+            let second = if told == Some(0) { second } else { second + 10 };
+            desk.returns(TOOK + 5, DEV);
+            desk.takes(took, "local_two", "dev-2");
+            desk.sends(second, "dev-3", text, |sent| {
+                *sent = sent.clone().at_piece(&action());
+                sent.notice = notice;
+            });
+            let lain = desk.found.lain((1, Some(at(took + 1))), "local_two", runs);
+            desk.finds(vec![Ok(lain)]);
+            let case = format!("{text} at {second}, notice: {notice}, runs: {runs}");
+            match (desk.work(), told) {
+                (Work::Chat(chat), Some(told)) => {
+                    assert_eq!(chat.lines.len(), told, "{case}");
+                }
+                (work, None) => assert_eq!(work, Work::NotShown(Why::Hidden), "{case}"),
+                (work, _) => panic!("{case}: {work:?}"),
+            }
+        }
+    }
+}
+
+/// Break: show the conversation of a row that its member gave back, in which it may work on anything else; or call one that was just
+/// taken a conversation of several pieces.
+#[test]
+fn a_row_that_nobody_works_on_has_no_chat() {
+    let desk = Desk::of_row();
+    desk.says(TOOK + 1, "I begin.");
+    desk.finds(vec![Ok(Lie::Nowhere)]);
+    assert_eq!(desk.work(), Work::Nobody);
+    desk.finds(Vec::new());
+    desk.chat();
+    desk.returns(TOOK + 2, DEV);
+    assert_eq!(desk.work(), Work::Nobody);
+}
+
+/// dev-1 gave the row back and wrote in a hidden task, while its chat still ran the conversation, which rev-1 goes on with. Break:
+/// count hidden work, or an ask for it, up to the return alone.
+#[test]
+fn hidden_work_after_the_return_counts_while_the_conversation_goes_on() {
+    for (last, shown) in [(TOOK + 9, true), (TOOK + 10, false), (TOOK + 15, false)] {
+        for (asked, runs) in [(true, true), (true, false), (false, true), (false, false)]
+        {
+            let desk = Desk::of_row();
+            desk.returns(TOOK + 5, DEV);
+            desk.takes(TOOK + 7, "local_rev", "rev-1");
+            desk.says(last, "I go on.");
+            if asked {
+                let text = format!("Please read {HIDDEN}.");
+                desk.sends(TOOK + 10, "dev-2", &text, |sent| {
+                    sent.to = vec![DEV.into()];
+                });
+            } else {
+                desk.page
+                    .log("T-0008", TOOK + 10, DEV, verdict(HIDDEN).into());
+            }
+            let lain = desk.found.lain((1, Some(at(BEGAN))), "local_rev", runs);
+            desk.finds(vec![Ok(lain)]);
+            let work = desk.work();
+            let case = format!("the last line at {last}, asked: {asked}, runs: {runs}");
+            match shown {
+                true => assert!(matches!(work, Work::Chat(_)), "{case}: {work:?}"),
+                false => assert_eq!(work, Work::NotShown(Why::Hidden), "{case}"),
+            }
+        }
     }
 }
 

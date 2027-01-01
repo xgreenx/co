@@ -34,6 +34,7 @@ use co_ledger::Projects;
 use co_messages::{
     members::KeptStaff,
     messages::{
+        mailroom::Line,
         record::{
             MessageId,
             Sent,
@@ -130,7 +131,7 @@ pub struct OfReview {
 pub enum Work {
     /// The conversation.
     Chat(Chat),
-    /// Nobody began it.
+    /// Nobody works on it: nobody has it, or no conversation was begun for whoever took it yet.
     Nobody,
     /// The row has ended, or nobody of that name has the seat.
     Over,
@@ -358,11 +359,19 @@ impl Had {
     }
 }
 
-/// What a member was asked.
-struct Mail<'p> {
-    /// The time in which it had the piece.
-    had: &'p Had,
-    /// Since when it had it in the conversation that is told.
+/// What was asked while a piece was worked on.
+struct Mail {
+    /// The messages that lie at the piece and that no earlier work on it read, the oldest first.
+    here: Vec<Sent>,
+    /// Those to each member who had it.
+    own: Vec<Own>,
+}
+
+/// The messages to a member by its name.
+struct Own {
+    /// The time in which it had the piece, and what it did after that while the conversation that is told went on.
+    had: Had,
+    /// Since when it had it in that conversation.
     since: Timestamp,
     /// The messages to it.
     sent: Vec<Sent>,
@@ -393,6 +402,21 @@ struct Look {
     reader: Reader,
 }
 
+impl Own {
+    /// Notes a message to the member or from it.
+    fn hears(&mut self, sent: &Sent) {
+        let at = Timestamp::from(sent.at);
+        let is_held = self.since.duration_since(at) <= HELD;
+        if sent.sender == self.had.member {
+            if at < self.since {
+                self.answered.extend(sent.reply);
+            }
+        } else if sent.to.contains(&self.had.member) && is_held && at < self.had.until {
+            self.sent.push(sent.clone());
+        }
+    }
+}
+
 impl OfReview {
     fn names(&self, seat: &TakenSeat) -> bool {
         seat.change == self.change && seat.name.as_deref() == Some(self.reader.as_str())
@@ -400,40 +424,40 @@ impl OfReview {
 }
 
 impl Look {
-    /// Whether the member of `mail` had an ask for hidden work in hand while it had the piece: it came then, or no answer and no
-    /// verdict on a request that it names ended it before. A notice asks for nothing, an offer of the watcher's too, nor does
-    /// an answer.
-    fn asked_hidden(&self, mail: &Mail<'_>) -> bool {
-        mail.sent.iter().any(|sent| {
-            let at = Timestamp::from(sent.at);
-            let is_over = || {
-                mail.answered.contains(&sent.id)
-                    || PullRequestRef::linked(&sent.text)
-                        .any(|pr| self.judged_between(&pr, at, mail))
-            };
+    /// Whether an ask for hidden work lies at the piece, or a member had one in hand while it had the piece: it came then, or no
+    /// answer and no verdict on a request that it names ended it before. A notice asks for nothing, an offer of the watcher's too,
+    /// nor does an answer.
+    fn asked_hidden(&self, mail: &Mail) -> bool {
+        let is_hidden = |sent: &Sent| {
             !sent.notice
                 && (!sent.answer || sent.asks_back)
-                && (at >= mail.since || !is_over())
                 && self.reader.screen.names([sent.text.as_str()], &[])
-        })
+        };
+        let in_hand = |own: &Own, sent: &Sent| {
+            let at = Timestamp::from(sent.at);
+            at >= own.since
+                || !own.answered.contains(&sent.id)
+                    && !PullRequestRef::linked(&sent.text)
+                        .any(|pr| self.judged_between(&pr, at, own))
+        };
+        let of = |own: &Own| {
+            let mut sent = own.sent.iter();
+            sent.any(|sent| is_hidden(sent) && in_hand(own, sent))
+        };
+        mail.here.iter().any(is_hidden) || mail.own.iter().any(of)
     }
 
     /// Whether the member gave a verdict on `pr` after `from` and before it had the piece.
-    fn judged_between(
-        &self,
-        pr: &PullRequestRef,
-        from: Timestamp,
-        mail: &Mail<'_>,
-    ) -> bool {
+    fn judged_between(&self, pr: &PullRequestRef, from: Timestamp, own: &Own) -> bool {
         self.tasks.iter().any(|task| {
             let given = task
                 .verdicts()
                 .rev()
-                .skip_while(|given| Timestamp::from(given.at) >= mail.since);
+                .skip_while(|given| Timestamp::from(given.at) >= own.since);
             given
                 .take_while(|given| Timestamp::from(given.at) >= from)
                 .any(|given| {
-                    task.member_id(given.session) == mail.had.member
+                    task.member_id(given.session) == own.had.member
                         && given.body.subject.of(task).link() == Some(pr)
                 })
         })
@@ -463,13 +487,38 @@ impl Look {
 }
 
 impl Piece {
-    /// Whether the message is about this piece: it lies there, or names the row, the request or the request's task.
+    /// Where its messages lie.
+    fn places(&self) -> Vec<String> {
+        self.actions.iter().map(Action::place).collect()
+    }
+
+    /// When the work ended that came before the conversation which began at `began`, so that what was sent to the piece since
+    /// waited there for it; the first moment there is where none did.
+    fn waits_since(&self, began: Timestamp) -> Timestamp {
+        let ended = match &self.seat {
+            None => {
+                let ends = self.had.iter().map(|had| had.until);
+                ends.filter(|until| *until <= began).max()
+            }
+            Some(seat) => {
+                let given = self.task.verdicts().filter(|given| {
+                    given.at < seat.since
+                        && self
+                            .had
+                            .iter()
+                            .any(|had| self.task.member_id(given.session) == had.member)
+                        && seat.change.pull_request().is_some_and(|pr| {
+                            given.body.subject.of(&*self.task).link() == Some(pr)
+                        })
+                });
+                given.map(|given| Timestamp::from(given.at)).max()
+            }
+        };
+        ended.unwrap_or(Timestamp::MIN)
+    }
+
+    /// Whether a message to a member is about this piece: it names the row, the request or the request's task.
     fn is_about(&self, sent: &Sent) -> bool {
-        let places: Vec<String> = self.actions.iter().map(Action::place).collect();
-        let mut at = sent.to.iter().chain([&sent.address]);
-        if at.any(|at| Action::is_named(at) && places.contains(&Action::place_of(at))) {
-            return true;
-        }
         match &self.seat {
             None => sent
                 .text
@@ -486,27 +535,31 @@ impl Piece {
         }
     }
 
-    /// Its lines, the oldest first: the call of a review, the messages of `mail` about it, any other that reached the chat which
-    /// runs its conversation as `lain` tells, and `steps`. The owner's comments stand in the chat of the piece.
-    fn lines(&self, mail: Vec<Mail<'_>>, lain: &Lain, steps: Vec<Step>) -> Vec<Raw> {
-        let mut told = BTreeMap::new();
-        for Mail {
+    /// Its lines, the oldest first: the call of a review, the messages of `mail` at the piece or about it, any other that
+    /// reached the chat which runs its conversation as `lain` tells, and `steps`. The owner's comments stand in the chat of the
+    /// piece.
+    fn lines(&self, mail: Mail, lain: &Lain, steps: Vec<Step>) -> Vec<Raw> {
+        let here = mail.here.into_iter().map(|sent| (sent.id, (sent, true)));
+        let mut told: BTreeMap<MessageId, (Sent, bool)> = here.collect();
+        for Own {
             had, since, sent, ..
-        } in mail
+        } in mail.own
         {
             let runs = lain.runs.filter(|_| lain.session == had.member);
-            let told_here = sent.into_iter().filter(|sent| {
-                Timestamp::from(sent.at) >= since
-                    && sent.sender.parse::<WordId>().is_err()
-                    && (self.is_about(sent) || runs.is_some_and(|runs| sent.at >= runs))
-            });
-            told.extend(told_here.map(|sent| (sent.id, sent)));
+            for sent in sent {
+                let is_about = self.is_about(&sent);
+                let is_since = Timestamp::from(sent.at) >= since;
+                if is_since && (is_about || runs.is_some_and(|runs| sent.at >= runs)) {
+                    told.entry(sent.id).or_insert((sent, is_about));
+                }
+            }
         }
-        let mail: Vec<Sent> = told.into_values().collect();
+        told.retain(|_, (sent, _)| sent.sender.parse::<WordId>().is_err());
+        let mail: Vec<(Sent, bool)> = told.into_values().collect();
         let mut lines = Vec::new();
         if let Some(seat) = &self.seat
             && !seat.text.is_empty()
-            && !mail.iter().any(|sent| sent.text == seat.text)
+            && !mail.iter().any(|(sent, _)| sent.text == seat.text)
         {
             lines.push(Raw {
                 at: seat.since.into(),
@@ -516,10 +569,10 @@ impl Piece {
                 },
             });
         }
-        lines.extend(mail.into_iter().map(|sent| Raw {
+        lines.extend(mail.into_iter().map(|(sent, is_about)| Raw {
             at: sent.at.into(),
             what: RawWhat::Asked {
-                text: self.is_about(&sent).then_some(sent.text),
+                text: is_about.then_some(sent.text),
                 by: sent.name,
             },
         }));
@@ -583,16 +636,20 @@ impl Works {
                     from: at,
                     until: Timestamp::MAX,
                 });
-                last = Some(taken);
             }
+            last = Some(&event.body);
         }
         if line.ended() {
             return Ok(Err(Work::Over));
         }
-        let Some(taken) = last else {
+        // Once it was let go, its conversation goes on in a chat that may begin anything else, until that changes it.
+        let Some(Body::Taken(taken)) = last else {
             return Ok(Err(Work::Nobody));
         };
-        let position = CompanyRoles::position_of(&taken.role);
+        // A conversation is given the row in the role that its member has on the staff.
+        let member = look.roster.by_session(task.member_id(&taken.member));
+        let role = member.map_or(&taken.role, |member| &member.role);
+        let position = CompanyRoles::position_of(role);
         let action = Action::work(position, row.clone());
         if let Some(why) = Why::of_member(look, &taken.name, position) {
             return Ok(Err(Work::NotShown(why)));
@@ -660,41 +717,48 @@ impl Works {
         }))
     }
 
-    /// What each member of `piece` was asked while it had it, from `began` on, and for [`HELD`] before.
-    fn mail<'p>(
+    /// What was asked at `piece` and of each member who `had` it in the conversation that began at `began`, and for [`HELD`]
+    /// before.
+    fn mail(
         &self,
-        piece: &'p Piece,
+        piece: &Piece,
+        had: Vec<Had>,
         began: Timestamp,
-    ) -> Result<Vec<Mail<'p>>, Refusal> {
-        let written = self.room.read(|mailroom| mailroom.written());
-        let had = piece.had.iter().filter(|had| had.until > began);
-        had.map(|had| {
-            let since = had.from.max(began);
-            let mut mail = Mail {
-                had,
-                since,
-                sent: Vec::new(),
-                answered: BTreeSet::new(),
-            };
-            let oldest = since.checked_sub(HELD).unwrap_or(Timestamp::MIN);
-            written
-                .newest_of(&had.member, |sent| {
-                    let at = Timestamp::from(sent.at);
-                    if at < oldest {
-                        return false;
-                    }
-                    let is_own = sent.sender == had.member;
-                    if is_own && at < since {
-                        mail.answered.extend(sent.reply);
-                    } else if !is_own && at < had.until {
-                        mail.sent.push(sent);
-                    }
-                    true
-                })
-                .map_err(|_| Refusal::new("the messages do not read"))?;
-            Ok(mail)
-        })
-        .collect()
+    ) -> Result<Mail, Refusal> {
+        let unread = |_| Refusal::new("the messages do not read");
+        let places = piece.places();
+        let (written, lines) = self
+            .room
+            .read(|mailroom| (mailroom.written(), mailroom.lines_at(&places)));
+        let waits = piece.waits_since(began);
+        let here = lines.iter().map(Line::message);
+        let here = here.filter(|sent| {
+            sent.as_ref()
+                .map_or(true, |sent| Timestamp::from(sent.at) >= waits)
+        });
+        let here = here.collect::<Result<_, _>>().map_err(unread)?;
+        let own = had.into_iter().map(|had| Own {
+            since: had.from.max(began),
+            had,
+            sent: Vec::new(),
+            answered: BTreeSet::new(),
+        });
+        let mut own: Vec<Own> = own.collect();
+        let oldest = own.iter().map(|own| own.since).min().unwrap_or(began);
+        let oldest = oldest.checked_sub(HELD).unwrap_or(Timestamp::MIN);
+        let members: BTreeSet<String> =
+            own.iter().map(|own| own.had.member.clone()).collect();
+        let members: Vec<&str> = members.iter().map(String::as_str).collect();
+        written
+            .newest_of(&members, |sent| {
+                let is_in = Timestamp::from(sent.at) >= oldest;
+                if is_in {
+                    own.iter_mut().for_each(|own| own.hears(&sent));
+                }
+                is_in
+            })
+            .map_err(unread)?;
+        Ok(Mail { here, own })
     }
 
     /// The work that `ask` names. The store, the list of what is hidden and the place of the conversation are read again
@@ -713,6 +777,8 @@ impl Works {
         };
         let lain = match &lie {
             Lie::Here(lain) => lain,
+            // It was taken a moment ago.
+            Lie::Nowhere if first.seat.is_none() => return Ok(Work::Nobody),
             Lie::Nowhere | Lie::WithOthers => {
                 return Ok(Work::NotShown(Why::Several));
             }
@@ -740,15 +806,25 @@ impl Works {
         }
         let Steps { steps, broken } = steps.ok_or_else(again)?;
 
-        let mail = self.mail(&piece, began)?;
-        if mail.iter().any(|mail| look.asked_hidden(mail))
-            || piece.had.iter().any(|had| look.wrote_hidden(had, began))
-        {
+        // Whoever let the piece go writes in its conversation still until the daemon takes that from the chat, and nothing tells
+        // when that was. So all that they did and were asked counts up to the last line.
+        let last = steps.last().map(|step| step.at);
+        let end = last.map_or(Timestamp::MIN, |at| {
+            at.checked_add(SignedDuration::from_secs(1)).unwrap_or(at)
+        });
+        let had = piece.had.iter().filter(|had| had.until > began);
+        let had = had.map(|had| Had {
+            until: had.until.max(end),
+            ..had.clone()
+        });
+        let had: Vec<Had> = had.collect();
+        let wrote_hidden = had.iter().any(|had| look.wrote_hidden(had, began));
+        let mail = self.mail(&piece, had, began)?;
+        if wrote_hidden || look.asked_hidden(&mail) {
             return Ok(Work::NotShown(Why::Hidden));
         }
 
         let is_emptied = lain.began.is_some_and(|at| Timestamp::from(at) > began);
-        let last = steps.last().map(|step| At::from(step.at));
         let mut lines = piece.lines(mail, lain, steps);
         let over = lines.len().saturating_sub(WorkRoute::MOST);
         let shown = lines.split_off(over);
@@ -765,7 +841,9 @@ impl Works {
         };
         Ok(Work::Chat(Chat {
             who: piece.who,
-            stands: lain.runs.map_or(Stands::Rests(last), Stands::Runs),
+            stands: lain
+                .runs
+                .map_or(Stands::Rests(last.map(At::from)), Stands::Runs),
             since: told,
             lines: shown.into_iter().map(|line| judge.line(line)).collect(),
             more: over > 0 || is_emptied,

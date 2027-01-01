@@ -700,6 +700,16 @@ impl Mailroom {
         })
     }
 
+    /// The lines of all messages that were sent to one of the `places` of actions ([`Action::place`]), whoever works there and
+    /// whoever read them, the oldest first. Each is read by itself once the mailroom's lock is let go.
+    pub fn lines_at(&self, places: &[String]) -> Vec<Line> {
+        let mailed = self.index.mailed.iter();
+        let mailed = mailed.filter(|(_, place)| places.contains(place));
+        let mut mailed: Vec<MessageId> = mailed.map(|(id, _)| *id).collect();
+        mailed.sort_unstable();
+        mailed.into_iter().filter_map(|id| self.line(id)).collect()
+    }
+
     /// The lines of what the watcher sent at `since` or later, each read once the mailroom's lock is let go.
     pub fn watcher_lines(&self, since: At) -> WatcherLines {
         let sent = self.index.traffic.sent_since(WATCHER, since);
@@ -1415,16 +1425,20 @@ impl Written {
         Ok(found)
     }
 
-    /// Runs `each` on the messages to or from `member`, the newest first, one held at a time, until it returns false. It
+    /// Runs `each` on the messages to or from one of `members`, the newest first, one held at a time, until it returns false. It
     /// reads no older part of the log than it needs and checks no line: [`Mailroom::line`] reads one as the fold did.
     pub fn newest_of(
         &self,
-        member: &str,
+        members: &[&str],
         mut each: impl FnMut(Sent) -> bool,
     ) -> Result<(), MailroomError> {
         let actions: BTreeSet<&str> = self.mailed.values().map(String::as_str).collect();
-        let names: Vec<Finder<'_>> =
-            iter::once(member).chain(actions).map(Finder::new).collect();
+        let names: Vec<Finder<'_>> = members
+            .iter()
+            .copied()
+            .chain(actions)
+            .map(Finder::new)
+            .collect();
         for (file, end) in [(&self.own, Some(self.end)), (&self.history, None)] {
             let whole = file.back(end, |line| {
                 // Most lines are other members', and reading a record costs far more than finding the name.
@@ -1432,7 +1446,11 @@ impl Written {
                     return Ok(true);
                 }
                 Ok(match file.logged(line, 0)? {
-                    Record::Sent(sent) if self.opens(&sent, member) => each(sent),
+                    Record::Sent(sent)
+                        if members.iter().any(|member| self.opens(&sent, member)) =>
+                    {
+                        each(sent)
+                    }
                     _ => true,
                 })
             });

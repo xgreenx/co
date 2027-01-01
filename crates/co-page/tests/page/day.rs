@@ -240,8 +240,9 @@ impl Page {
 
 /// The moment `second` seconds into the day.
 pub(crate) fn at(second: u32) -> At {
-    let (hour, minute) = (second / 3600, second / 60 % 60);
-    let text = format!("2026-12-18T{hour:02}:{minute:02}:{:02}+00:00", second % 60);
+    let (day, hour) = (18 + second / 86400, second / 3600 % 24);
+    let (minute, second) = (second / 60 % 60, second % 60);
+    let text = format!("2026-12-{day}T{hour:02}:{minute:02}:{second:02}+00:00");
     text.parse().expect("a moment")
 }
 

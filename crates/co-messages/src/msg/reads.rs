@@ -174,7 +174,7 @@ impl Answer<FindRoute> for Reading {
         let member = asking.member.as_str();
         let written = self.room.read(|mailroom| mailroom.written_for(member));
         written
-            .newest_of(member, |sent| {
+            .newest_of(&[member], |sent| {
                 let Ok(mail) = &mut found else { return false };
                 if ask.ends_at(&sent) {
                     return false;
