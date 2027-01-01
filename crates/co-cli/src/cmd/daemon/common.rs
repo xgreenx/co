@@ -466,8 +466,8 @@ impl<'d> Common<'d> {
                 store: Arc::clone(daemon.store.reading()),
                 ledger: Arc::clone(&ledger),
                 build: daemon.build.clone(),
+                home: daemon.home.clone(),
             },
-            home: daemon.home.clone(),
             state: daemon.home.state_dir(&daemon.id),
         };
         Ok(Common {

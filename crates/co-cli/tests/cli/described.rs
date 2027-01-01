@@ -187,8 +187,8 @@ impl Bakery {
                     store: Arc::clone(&store),
                     ledger: Arc::new(KeptLedger::of(store)),
                     build: Build::at(self.path().join("build")),
+                    home: Home::at(self.path()),
                 },
-                home: Home::at(self.path()),
                 state: self.path().join("state"),
             }),
             runner: Arc::clone(claude) as _,
@@ -250,6 +250,64 @@ fn the_texts_are_those_that_stand_each_with_its_readers() -> Outcome {
     let readable = texts.iter().filter(|text| rights.may_read(text));
     let ids: Vec<&str> = readable.map(|text| text.id.as_str()).collect();
     assert_eq!(ids, ["P-0001", "P-0004", "P-0005", "D-001", "guide.md:3"]);
+    Ok(())
+}
+
+/// The skills are texts too, each section whole and with the file that holds it. Breaks: take a section apart; read another file of a
+/// skill's folder; stop at a folder without one; or bring the same skill twice where the checkout is the home.
+#[test]
+fn the_company_s_skills_are_among_the_texts() -> Outcome {
+    let bakery = Bakery::open(true)?;
+    let skills = bakery.path().join(".claude/skills");
+    for (file, text) in [
+        (
+            "ovens/SKILL.md",
+            "---\nname: ovens\n---\n\n# Ovens\n\n- Heat slowly.\n- Watch it.\n",
+        ),
+        ("ovens/draft.md", "- Heat fast.\n"),
+        ("empty/draft.md", "- Nothing yet.\n"),
+    ] {
+        let file = skills.join(file);
+        fs::create_dir_all(file.parent().ok_or("a folder")?)?;
+        fs::write(file, text)?;
+    }
+    let texts = bakery.duty(&Arc::default()).nearby.memories.texts(now()?)?;
+    let of_skills = texts.iter().filter(|text| text.id.contains("skills"));
+    let told: Vec<(&str, TextKind)> = of_skills
+        .clone()
+        .map(|text| (text.id.as_str(), text.kind))
+        .collect();
+    let file = ".claude/skills/ovens/SKILL.md";
+    let ids = [format!("{file}:1"), format!("{file}:7")];
+    assert_eq!(
+        told,
+        [(&*ids[0], TextKind::Rule), (&*ids[1], TextKind::Rule)]
+    );
+    let whole = Some(skills.canonicalize()?.join("ovens/SKILL.md"));
+    for text in of_skills.clone() {
+        assert_eq!(text.file, whole);
+    }
+    let words: Vec<&str> = of_skills.map(|text| text.words.as_str()).collect();
+    assert_eq!(words[1], "Ovens\n- Heat slowly.\n- Watch it.");
+
+    let home = tempfile::tempdir()?;
+    let file = home.path().join(".claude/skills/doors/SKILL.md");
+    fs::create_dir_all(file.parent().ok_or("a folder")?)?;
+    fs::write(&file, "- Lock them.\n")?;
+    let Nearby { memories, .. } = Arc::into_inner(bakery.duty(&Arc::default()).nearby)
+        .ok_or("somebody else holds the texts")?;
+    let memories = Memories {
+        home: Home::at(home.path()),
+        ..memories
+    };
+    let texts = memories.texts(now()?)?;
+    let id = format!("{}:1", file.display());
+    let of_home = texts.iter().find(|text| text.id == id).ok_or("no text")?;
+    assert_eq!(of_home.file, Some(file.canonicalize()?));
+    assert!(
+        texts.iter().any(|text| text.id == ids[0]),
+        "the checkout's too"
+    );
     Ok(())
 }
 

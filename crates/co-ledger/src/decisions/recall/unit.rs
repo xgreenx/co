@@ -300,6 +300,20 @@ impl Unit {
         place.parts(&guide.text)
     }
 
+    /// The sections of a skill: an item of one says little without those beside it.
+    pub fn of_skill(skill: &Guide) -> Vec<Unit> {
+        let mut sections: Vec<Unit> = Vec::new();
+        for part in Unit::of_guide(skill) {
+            match sections.last_mut() {
+                Some(section) if section.above == part.above => {
+                    section.lines.extend(part.lines);
+                }
+                _ => sections.push(part),
+            }
+        }
+        sections
+    }
+
     /// The rows, items and paragraphs of a review thread of `task`.
     pub fn of_thread(task: &TaskId, name: &str, text: &str) -> Vec<Unit> {
         let place = Place {

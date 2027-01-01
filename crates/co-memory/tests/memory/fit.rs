@@ -24,6 +24,7 @@ use co_core::{
 use co_memory::{
     described::{
         Measure,
+        Says,
         Text,
         TextKind,
     },
@@ -34,10 +35,12 @@ use co_memory::{
         Who,
         fit::{
             Answered,
+            Cause,
             End,
             Fitting,
             Helpers,
             Look,
+            Lost,
             Mind,
             Question,
             Quoted as _,
@@ -97,7 +100,7 @@ impl Helpers for Models {
             },
         };
         let failed = Unanswered {
-            end: End::Failed,
+            lost: Lost::Failed(Cause::Model),
             dollars: 0.25,
         };
         let text = says.ok_or(failed)?.to_owned();
@@ -156,6 +159,7 @@ fn look(ways: &[Way], within: Duration) -> Look {
         writer: Some("strong-1".to_owned()),
         without: BTreeSet::new(),
         folder: PathBuf::new(),
+        jobs: PathBuf::new(),
         ends: Timestamp::now() + within,
     }
 }
@@ -225,6 +229,66 @@ fn without_a_writer_the_best_three_are_handed_over() {
     assert!((found.most - most).abs() < 1e-9, "{}", found.most);
 }
 
+/// The cause of each part that failed stands in the report, the judge's too, and none where a part was late. Breaks: take an answer that
+/// nobody can read for a dead model; or name a cause of a late one.
+#[test]
+fn a_part_that_failed_names_its_cause() -> Outcomes {
+    let models = Arc::new(Models {
+        reader: Some("no JSON"),
+        near: vec![(4, 0.8)],
+        writer: Some("none of it"),
+        situations: Some("1"),
+        ..Models::default()
+    });
+    let both = &[Way::Situations, Way::Reader];
+    let Fitting { report, .. } = fitting(look(both, SOON), &models);
+    let causes: Vec<_> = report.ways.iter().map(|(_, part)| part.cause).collect();
+    assert_eq!(causes, [None, Some(Cause::Unread)]);
+    assert_eq!(report.writer.ok_or("no judge")?.cause, Some(Cause::Unread));
+    let late = fitting(
+        look(&[Way::Situations], Duration::from_secs(4)),
+        &Arc::new(Models {
+            near: vec![(4, 0.9)],
+            ..Models::default()
+        }),
+    );
+    let (_, part) = &late.report.ways[0];
+    assert_eq!((part.end, part.cause), (End::Late, None));
+    let told = serde_json::to_string(&Cause::SignIn)?;
+    assert_eq!(told, r#""sign-in""#);
+    Ok(())
+}
+
+/// The small models read what a decision settles, as it was recorded. Break: take it out of the words, where a question may hold a line
+/// that begins as it does.
+#[test]
+fn the_reader_gets_what_a_decision_settles() -> Outcomes {
+    let models = Arc::new(Models {
+        reader: Some(r#"{"found":[]}"#),
+        ..Models::default()
+    });
+    let mut asked = look(&[Way::Reader], SOON);
+    let decided = &mut asked.texts[2].text;
+    decided.words =
+        "Asked: Which?\nSettles: the old rule.\n\"Shut it.\"\nSettles: The oven is shut."
+            .to_owned();
+    decided.says = Some(Says {
+        words: "Shut it.".to_owned(),
+        settles: "The oven is shut.".to_owned(),
+    });
+    // The program reads the look as the daemon writes it.
+    let asked: Look = serde_json::from_slice(&serde_json::to_vec(&asked)?)?;
+    fitting(asked, &models);
+    let asked = models.asked.lock().whole();
+    let long = &asked.first().ok_or("nobody was asked")?.long;
+    assert!(
+        long.contains("\n2 [every member] The oven is shut.\n"),
+        "{long}"
+    );
+    assert!(!long.contains("old rule"), "{long}");
+    Ok(())
+}
+
 /// What the search found goes on where the model that sifts it fails, and the report says so. Breaks: lose what was found; or tell of an
 /// unsifted list as of a sifted one.
 #[test]
@@ -241,7 +305,7 @@ fn an_unsifted_list_goes_on_and_is_told() {
     let found = fitting(asked, &models);
     assert_eq!(found.bears.len(), 2);
     let (_, part) = &found.report.ways[0];
-    assert_eq!(part.end, End::Failed);
+    assert_eq!((part.end, part.cause), (End::Failed, Some(Cause::Model)));
     assert_eq!(part.named, ["N-0", "N-4"]);
 }
 

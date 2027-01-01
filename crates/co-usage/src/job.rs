@@ -1,4 +1,5 @@
-//! What each member's `co agent` jobs spent, one line per job in a log of the member's own.
+//! What each member's jobs of a model spent, one line per job in a log of the member's own: those of `co agent`, and each question
+//! of the looks for the memories that fit its steps.
 
 use std::{
     io,
@@ -29,6 +30,13 @@ pub struct JobSpend {
     pub tokens: Tokens,
     /// Its web searches.
     pub searches: u64,
+}
+
+impl JobSpend {
+    /// Adds it to `log`: its line in one write, so jobs that end at once each keep their own.
+    pub fn add_to(&self, log: &Path) -> io::Result<()> {
+        log.append_line(serde_json::to_vec(self)?)
+    }
 }
 
 /// The folder of the jobs' logs, `<session>.jsonl` for each session that ran a job.
@@ -69,8 +77,8 @@ impl Jobs {
         format!("{session}.jsonl")
     }
 
-    /// Adds `job` to the log of `session`: its line in one write, so jobs that end at once each keep their own.
+    /// Adds `job` to the log of `session`.
     pub fn add(&self, session: &str, job: &JobSpend) -> io::Result<()> {
-        self.log(session).append_line(serde_json::to_vec(job)?)
+        job.add_to(&self.log(session))
     }
 }

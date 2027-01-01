@@ -461,9 +461,9 @@ A `git push` of a member has its commit checked there first. It waits for the ch
 
 `co recall` finds the members' notes by their words. To find them by meaning too, run the command that `co settings` prints for the search by meaning: it brings the files of [bge-small-en-v1.5](https://huggingface.co/BAAI/bge-small-en-v1.5/tree/5c38ec7c405ec4b44b94cc5a9bb96e735b38267a), or of the model that `[model]` of [`memory.toml`](crates/co-fixtures/build/memory.toml) names.
 
-`co memory near "<what somebody is about to do>"` finds decisions, notes and the company's own texts by when each matters. It needs the same files. With `describes = true` in [`memory.toml`](crates/co-fixtures/build/memory.toml) a model names the situations of each text, which costs money; without it nothing is described or searched.
+`co memory near "<what somebody is about to do>"` finds decisions, notes, the company's own texts and its skills by when each matters. The skills are those in `.claude/skills` of the company's checkout and of your home. It needs the same files. With `describes = true` in [`memory.toml`](crates/co-fixtures/build/memory.toml) a model names the situations of each text, which costs money; without it nothing is described or searched.
 
-With `[looks]` in the same file the daemon finds beside the work what bears on a member's step, for those whom `co memory on` names. Each way to find it costs money and is off until its line turns it on. `writer` names the model that keeps of the finds what bears; without it the best three are handed over. No look begins past `dollars_a_day`.
+With `[looks]` in the same file the daemon finds beside the work what bears on a member's step, for those whom `co memory on` names. Each way to find it costs money and is off until its line turns it on. `writer` names the model that keeps of the finds what bears; without it the best three are handed over. No look begins past `dollars_a_day`. `co usage` counts each question among the jobs of the member whose step it was. One that was ended before it told its cost is not in that count; the looks' log and the day's limit take it for the most that it might have cost.
 
 ## Set up a project in Rust, TypeScript or Solidity
 

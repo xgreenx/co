@@ -19,6 +19,8 @@ use co_memory::finder::{
     fit::Weighed,
 };
 
+use co_usage::Jobs;
+
 use super::Handlers;
 use crate::cmd::daemon::{
     common::Common,
@@ -32,10 +34,12 @@ impl Common<'_> {
         let program = env::current_exe().map_err(|error| {
             Refusal::new(format!("co daemon: this binary's path: {error}"))
         })?;
-        let state = self.daemon.home.state_dir(&self.daemon.id);
+        let (home, id) = (&self.daemon.home, &self.daemon.id);
+        let state = home.state_dir(id);
         Ok(Arc::new(Fits {
             nearby: Arc::clone(&self.nearby),
             program,
+            jobs: Jobs::of(&home.members_dir(id), &state),
             purse: Purse::at(state.join(Purse::FILE)),
             weighed: Weighed::default(),
             clock: SystemClock,
