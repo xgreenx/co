@@ -248,6 +248,8 @@ pub use event::{
     UnreadFiles,
     Verdict,
     VerdictAct,
+    VersionMove,
+    VersionTried,
     WentBack,
     WindowGranted,
     WordAnswered,

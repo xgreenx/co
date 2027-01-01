@@ -69,7 +69,7 @@ impl Opened {
     /// Who merges it, and what has to have ended before.
     pub fn merges(&self) -> String {
         let Opened { pr, laid, .. } = self;
-        let once = "once every review is in and the checks of the version's own commit on main passed";
+        let once = "once each review that it needs is in and the checks of the version's own commit on main passed";
         if laid.is_empty() {
             return format!(
                 "It merges by itself {once}; `co pr hold {pr}` keeps it from that."
@@ -123,8 +123,8 @@ impl LastCall {
 pub trait Drives: Send + 'static {
     /// Starts the program, which outlives the daemon. One that runs already goes on, and the new one ends at once.
     fn start(&self) -> io::Result<()>;
-    /// Links `opened` in the watcher's name, opens it to its reviewers, and asks for its merge; done before, nothing
-    /// changes.
+    /// Links `opened` in the watcher's name, opens it to the reviewers that it needs, and asks for its merge; done before,
+    /// nothing changes.
     fn offer(&self, opened: &Opened) -> Result<(), Refusal>;
     /// What the merge of the next version waits for may have ended: the look at the one that serves, well or not, or its
     /// checks.

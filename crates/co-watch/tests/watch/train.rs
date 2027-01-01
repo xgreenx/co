@@ -205,7 +205,7 @@ fn a_request_merges_after_its_reviews_and_the_checks_of_the_version() {
         passed: Vec::new(),
         laid: laid.iter().map(|file| (*file).to_owned()).collect(),
     };
-    let once = "once every review is in and the checks of the version's own commit on main passed";
+    let once = "once each review that it needs is in and the checks of the version's own commit on main passed";
 
     let alone = of(&[]).merges();
     let texts = of(&["a.md", "b.md"]).merges();

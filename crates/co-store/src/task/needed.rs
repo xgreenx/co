@@ -7,6 +7,7 @@ use co_core::{
     NamesChange,
     Repo,
     Sha,
+    VersionMove,
 };
 use co_github::Carried;
 
@@ -146,22 +147,46 @@ impl Task {
     pub fn needed_now(&self, change: &impl NamesChange, needs: &dyn Needs) -> Needed {
         let subject = change.subject();
         let thread = self.thread(&subject);
-        let sha = self.head_of(&subject, &thread);
+        // Nobody wrote of the head of a version's request yet: its trial did.
+        let tried = || self.versions_tried.get(change).map(|tried| &tried.head);
+        let sha = self.head_of(&subject, &thread).or_else(tried);
         let recorded = self.required_at(&subject, &thread, sha);
         let facts = sha.and_then(|sha| needs.facts(self, &change.name(), sha));
-        self.needed(change, recorded, facts)
+        self.needed((change, sha), recorded, facts)
     }
 
-    /// The reviews that `change` needs, by the settings, the tags and the files of now, as `facts` has them. The `recorded`
-    /// ones, which its thread wrote down, where nothing is known of now or the list of its files may be cut short; and where
-    /// they were judged as they stood: of a merged or closed change, of one that no request shows, whose files its author's
-    /// checkout alone told, and of a file with a pinned line alone, whose reviews judged the line.
-    pub fn needed(
+    /// The move to another version of `co` that `change` makes and nothing else, where the daemon tried it at the very commit
+    /// `sha`: it needs no review there.
+    pub fn version_tried(
         &self,
         change: &impl NamesChange,
+        sha: Option<&Sha>,
+    ) -> Option<&VersionMove> {
+        let tried = self.versions_tried.get(change)?;
+        (Some(&tried.head) == sha).then_some(&tried.moves)
+    }
+
+    /// The reviews that `change` needs at `sha`, by the settings, the tags and the files of now, as `facts` has them. The `recorded`
+    /// ones, which its thread wrote down, where nothing is known of now or the list of its files may be cut short; and where
+    /// they were judged as they stood: of a merged or closed change, of one that no request shows, whose files its author's
+    /// checkout alone told, and of a file with a pinned line alone, whose reviews judged the line. None for a version that was
+    /// tried there, while the settings take one without them.
+    pub fn needed(
+        &self,
+        (change, sha): (&impl NamesChange, Option<&Sha>),
         recorded: Vec<Group>,
         facts: Option<Facts<'_>>,
     ) -> Needed {
+        let asks_none = |facts: Facts<'_>| {
+            let table = &facts.config.approvals.merge;
+            table.takes_tried_versions(facts.repo)
+        };
+        if self.version_tried(change, sha).is_some() && facts.is_none_or(asks_none) {
+            return Needed {
+                is_decided: true,
+                ..Needed::default()
+            };
+        }
         let Some(facts) = facts.filter(|_| self.unshown(&change.subject()).is_none())
         else {
             return Needed {

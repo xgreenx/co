@@ -23,6 +23,7 @@ use co_core::{
     Ruling,
     Sha,
     Verdict,
+    VersionMove,
     Whole as _,
     company::OWNER_WORD,
 };
@@ -51,6 +52,8 @@ pub struct Said {
     approves: BTreeMap<String, Vec<String>>,
     /// Why a task asks the owner about it.
     asking: Option<Critical>,
+    /// The version to which it moves the company and nothing else, tried at its head.
+    version: Option<VersionMove>,
 }
 
 impl Said {
@@ -63,6 +66,24 @@ impl Said {
     /// Whether `role` approved its head.
     pub fn has_approved(&self, role: &str) -> bool {
         self.approves.contains_key(role)
+    }
+
+    /// The version to which it moves the company and nothing else, tried at its head, where `table` has one merge into `repo`
+    /// with no review.
+    pub fn version(&self, table: &MergeTable, repo: &Repo) -> Option<&VersionMove> {
+        let tried = self.version.as_ref();
+        tried.filter(|_| table.takes_tried_versions(repo))
+    }
+
+    /// Whether nothing waits for `check` of `role` by `table` in `repo`: an approve says it, or it is a version that needs no
+    /// review.
+    pub fn passes(
+        &self,
+        (table, repo): (&MergeTable, &Repo),
+        role: &str,
+        check: &str,
+    ) -> bool {
+        self.version(table, repo).is_some() || self.holds(role, check)
     }
 
     /// Whether the owner said yes to its head.
@@ -100,7 +121,9 @@ impl Said {
         if self.is_owners(table, repo, files) {
             return Vec::new();
         }
-        let roles = table.awaited(repo, files, |role, check| self.holds(role, check));
+        let roles = table.awaited(repo, files, |role, check| {
+            self.passes((table, repo), role, check)
+        });
         let silent = roles.into_iter().filter(|role| !self.has_approved(role));
         silent.map(|role| vec![role]).collect()
     }
@@ -113,7 +136,7 @@ impl Said {
         files: &[Changed<'_>],
     ) -> Ruling {
         self.over(table.ruling(repo, files, |role, check| {
-            !self.has_approved(role) || self.holds(role, check)
+            !self.has_approved(role) || self.passes((table, repo), role, check)
         }))
     }
 
@@ -130,7 +153,9 @@ impl Said {
             return Ok(Ruling::Owner(Critical::Unlisted));
         };
         let changed: Vec<Changed<'_>> = files.iter().map(Changed::from).collect();
-        let ruling = table.ruling(repo, &changed, |role, check| self.holds(role, check));
+        let ruling = table.ruling(repo, &changed, |role, check| {
+            self.passes((table, repo), role, check)
+        });
         let asked = matches!(
             ruling,
             Ruling::Owner(Critical::Path {
@@ -176,6 +201,7 @@ impl<C: Carries + ?Sized, N> Turns<'_, '_, C, N> {
                 .map(|(role, last)| (role.to_owned(), last.checks.clone()))
                 .collect(),
             asking: tasks.into_iter().find_map(|task| task.owner_asked_for(pr)),
+            version: self.task.version_tried(pr, sha).cloned(),
         })
     }
 }
@@ -353,6 +379,28 @@ impl<G: GitHub + ?Sized> Judge<'_, G> {
                 .into_iter()
                 .collect(),
         }))
+    }
+
+    /// The fact that fails of the version to which `moves` takes the company, in words, by which it would need its reviews after
+    /// all; none where each holds: it is only ahead of the one before it, and each merge between the two had its reviews, as
+    /// `approvals` says. One that the company goes back to has served, and is asked neither.
+    pub fn unfit(
+        &self,
+        moves: &VersionMove,
+        approvals: &dyn Approvals,
+    ) -> Result<Option<String>, GitHubError> {
+        let VersionMove { of, from, to, .. } = moves;
+        if moves.back {
+            return Ok(None);
+        }
+        if !self.github.contains(of, from, to.as_str())? {
+            return Ok(Some(format!("{of}@{to} is not only ahead of {from}")));
+        }
+        let commit = Commit {
+            repo: of.clone(),
+            rev: to.clone(),
+        };
+        self.unreviewed(&commit, from, approvals)
     }
 
     /// The merge into `commit`'s main after `from` that lacked its reviews, in words; none where each had them. A commit

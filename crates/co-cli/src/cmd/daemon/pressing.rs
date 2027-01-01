@@ -358,6 +358,14 @@ impl LiveLooks {
         }
     }
 
+    /// What this machine kept of the versions, read with `env`.
+    pub(crate) fn proofs<'l>(&'l self, env: &'l Env) -> Proofs<'l> {
+        let LiveLooks {
+            main, home, github, ..
+        } = self;
+        Proofs::of(main, env, &**github, &home.work().join(BUILDS))
+    }
+
     /// What it asks.
     pub fn github(&self) -> &Gh {
         &self.github
@@ -492,14 +500,6 @@ impl LiveLines {
         judge(&mut company, &by)
     }
 
-    /// What this machine kept of the versions, read with `env`.
-    fn proofs<'l>(&'l self, env: &'l Env) -> Proofs<'l> {
-        let LiveLooks {
-            main, home, github, ..
-        } = &self.looks;
-        Proofs::of(main, env, &**github, &home.work().join(BUILDS))
-    }
-
     /// Whether the daemon itself linked `pr` as the request of a version, and brings the versions still, as `newest` of
     /// the main branch says.
     fn brings(
@@ -605,7 +605,7 @@ impl LineJudges for LiveLines {
                 return Ok(standing);
             }
             let env = Env::current();
-            let proofs = self.proofs(&env);
+            let proofs = self.looks.proofs(&env);
             let head = complete.act.head();
             let why = match proofs.unwatched(head)? {
                 // Where they failed the way closes the request.
@@ -630,10 +630,12 @@ impl LineJudges for LiveLines {
 
     fn unstopped(&self, complete: &Complete) -> Result<(), Refusal> {
         let set = self.looks.settings();
-        let company = self.looks.company(&set);
+        let mut company = self.looks.company(&set);
         if complete.line.by == WATCHER {
             let env = Env::current();
-            self.proofs(&env).merges(complete.act.head())?;
+            self.looks.proofs(&env).merges(complete.act.head())?;
+            let (pr, head) = (&complete.line.pr, complete.act.head());
+            company.version_stands(&*self.looks.github, pr, head)?;
         }
         Ok(company.unstopped_by_itself(&*self.looks.github, complete)?)
     }

@@ -15,6 +15,8 @@ use co_core::{
     PinnedLine,
     PullRequestRef,
     SET_FILES,
+    VersionMove,
+    VersionTried,
 };
 use co_fixtures::tasks::{
     HEAD,
@@ -276,4 +278,43 @@ fn settings_that_ask_for_nothing_leave_nothing_but_the_merge()
     case.verdict("peer", Decision::Approve, On::pr(HEAD, EVERY));
     assert_eq!(known.lacks(&case), Lacks::all(&[]));
     Ok(())
+}
+
+/// PR 9 moves the company to a version that the daemon tried at [`HEAD`]. Breaks: ask for the reviews of its paths all the
+/// same, in one of the three places; let the trial of one commit count at another; or ask for none once the settings name the
+/// repository no more, or a fact failed.
+#[test]
+fn a_tried_version_needs_no_review_at_the_commit_that_was_tried() {
+    let tried = |head: &str| VersionTried {
+        url: pull(URL).into(),
+        head: commit_id(head),
+        moves: VersionMove {
+            of: REPO.parse().expect("a repository"),
+            from: commit_id("1"),
+            to: commit_id("2"),
+            back: false,
+        },
+        fails: None,
+    };
+    let mut known = Known::of("build/co/Cargo.lock");
+    let mut case = Case::new();
+    case.verdict("developer", Decision::Approve, On::pr(HEAD, EVERY));
+    case.by("manager", tried(HEAD));
+    let asked = known.lacks(&case);
+    assert_ne!(asked.seats, Vec::<Group>::new());
+    assert_ne!(asked.merge, Some(Vec::new()));
+    let repo = REPO.parse().expect("a repository");
+    known.config.approvals.merge.unreviewed_versions.push(repo);
+    assert_eq!(known.lacks(&case), Lacks::all(&[]));
+    let failed = VersionTried {
+        fails: Some("it is not ahead".to_owned()),
+        ..tried(HEAD)
+    };
+    case.by("manager", failed);
+    assert_eq!(known.lacks(&case), asked);
+
+    let mut moved = Case::new();
+    moved.by("manager", tried(OLDER));
+    assert_eq!(known.lacks(&moved).merge, None);
+    assert_eq!(known.lacks_at(&moved, OLDER).seats, Vec::<Group>::new());
 }

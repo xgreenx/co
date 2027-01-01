@@ -31,6 +31,8 @@ use co_core::{
     Taken,
     Verdict,
     VerdictAct,
+    VersionMove,
+    VersionTried,
     WATCHER,
     company::{
         OWNER,
@@ -264,7 +266,23 @@ fn a_kind_comes_from_the_roles_that_may_hand_it_in() -> Outcome {
         url: pull(URL),
         head: commit_id(HEAD),
     };
-    for line in [cancelled.to_owned(), case.event("manager", ended)?] {
+    // It takes the place of every review.
+    let tried = VersionTried {
+        url: URL.parse::<ChangeName>()?.into(),
+        head: commit_id(HEAD),
+        moves: VersionMove {
+            of: "acme/co".parse()?,
+            from: commit_id("a"),
+            to: commit_id("b"),
+            back: false,
+        },
+        fails: None,
+    };
+    for line in [
+        cancelled.to_owned(),
+        case.event("manager", ended)?,
+        case.event("manager", tried)?,
+    ] {
         let refused = case.adds("manager", &case.log(), &line)?;
         assert!(refused.is_err(), "{refused:?}");
     }

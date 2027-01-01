@@ -176,6 +176,7 @@ use co_core::{
     ShortSha as _,
     StaffLimits,
     SystemClock,
+    VersionTried,
     WATCHER,
     Whole as _,
     company::{
@@ -5652,6 +5653,14 @@ impl Versions {
         Proofs::of(&self.checkout.root, &env, &github, &builds).merges(&sha(head))
     }
 
+    /// The move to another version that `head` is.
+    fn version(&self, head: &str) -> Result<VersionTried, Refusal> {
+        let (github, env) = self.world();
+        let builds = self.checkout._folder.path().join("co-update");
+        let proofs = Proofs::of(&self.checkout.root, &env, &github, &builds);
+        proofs.version(&Origin::link(1), &sha(head))
+    }
+
     /// Whether `head` waits for the checks of its version.
     fn waits(&self, head: &str) -> bool {
         let (github, env) = self.world();
@@ -7245,6 +7254,7 @@ fn only_a_way_back_takes_main_to_an_older_version() {
         .map(|branch| versions.origin.run(&["rev-parse", branch]))
         .expect("its branch");
     versions.lets_merge(back.trim(), None).expect("a way back");
+    assert!(versions.version(back.trim()).expect("its trial").moves.back);
 
     let [older, newer] = [1, 2].map(|at| own(&versions.commits[at]));
     let behind = format!("{older} lies behind {newer}, which main names");
@@ -8127,6 +8137,12 @@ fn the_daemon_merges_the_commit_that_passed_its_trial_and_changes_the_pin_alone(
     versions.go("0.3.0").expect("a request");
     let head = versions.origin.run(&["rev-parse", "co-0.3.0"]);
     versions.merges(&head).expect("it passed");
+    let moved = versions.version(&head).expect("it passed");
+    assert_eq!(
+        [&moved.head, &moved.moves.from, &moved.moves.to].map(Sha::as_str),
+        [&*head, &versions.commits[0], &versions.commits[1]]
+    );
+    assert!(!moved.moves.back);
 
     let made = |tree: &str, parent: &str| {
         let commit = [
@@ -8151,6 +8167,8 @@ fn the_daemon_merges_the_commit_that_passed_its_trial_and_changes_the_pin_alone(
         .expect_err("another commit")
         .to_string();
     assert_eq!(untried, format!("no trial of this machine passed {same}"));
+    let moved = versions.version(&same).expect_err("another commit");
+    assert_eq!(moved.to_string(), untried);
 
     let blob = versions
         .checkout
@@ -8182,6 +8200,8 @@ fn the_daemon_merges_the_commit_that_passed_its_trial_and_changes_the_pin_alone(
         refused,
         format!("{wider} changes more.txt, which is no part of the pin")
     );
+    let moved = versions.version(&wider).expect_err("another file");
+    assert_eq!(moved.to_string(), refused);
 
     fs::write(own.join("tried.json"), tried).expect("a record");
     versions.server = Releases::open(vec![Releases::holds(WRONG); 4]);

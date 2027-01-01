@@ -220,6 +220,8 @@ pub struct State {
     pub(crate) unlisted: OnceLock<String>,
     /// What GitHub says of the facts on which it moves a pinned line, once somebody asked.
     pin: OnceLock<Pin>,
+    /// The fact that fails of the version to which the PR moves the company with no review, once somebody asked.
+    unfit: OnceLock<Option<String>>,
 }
 
 impl State {
@@ -284,6 +286,28 @@ impl State {
         let pin =
             judge.pin_of(&self.standing.pr.repo, || self.files(github), approvals)?;
         Ok(self.pin.get_or_init(|| pin))
+    }
+
+    /// The fact that fails, as `github` and `approvals` say, of the version to which the PR moves the company with no review by
+    /// `table`, read once for this state; none where each holds, and for any other PR.
+    pub(crate) fn unfit(
+        &self,
+        github: &impl GitHub,
+        table: &MergeTable,
+        approvals: &dyn Approvals,
+    ) -> Result<Option<&str>, GitHubError> {
+        let Some(moves) = self.approved.said.version(table, &self.standing.pr.repo)
+        else {
+            return Ok(None);
+        };
+        let fact = match self.unfit.get() {
+            Some(fact) => fact,
+            None => {
+                let fact = Judge { table, github }.unfit(moves, approvals)?;
+                self.unfit.get_or_init(|| fact)
+            }
+        };
+        Ok(fact.as_deref())
     }
 }
 
@@ -1116,6 +1140,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             files: listed.files,
             unlisted: listed.unlisted,
             pin: OnceLock::new(),
+            unfit: OnceLock::new(),
         };
         self.judge_pin(github, pr, &state);
         Ok(state)
@@ -1157,8 +1182,8 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         }))
     }
 
-    /// Judges the pinned lines of `pr` where the store's reviews are at hand; a later read of `state` without them
-    /// finds that kept.
+    /// Judges the pinned lines of `pr`, and the version to which it moves the company, where the store's reviews are at hand; a
+    /// later read of `state` without them finds that kept.
     pub(crate) fn judge_pin(
         &mut self,
         github: &impl GitHub,
@@ -1171,6 +1196,9 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             && let Err(error) = state.pin(github, table, &self.stored_reviews(github))
         {
             tracing::warn!(%pr, %error, "co_review::state::Company::judge_pin: a pinned line's facts were not read");
+        }
+        if let Err(error) = state.unfit(github, table, &self.stored_reviews(github)) {
+            tracing::warn!(%pr, %error, "co_review::state::Company::judge_pin: a version's facts were not read");
         }
     }
 
@@ -1345,6 +1373,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             files: OnceLock::new(),
             unlisted: OnceLock::new(),
             pin: OnceLock::new(),
+            unfit: OnceLock::new(),
         };
         Ok(Partly { state, gaps })
     }
@@ -1358,7 +1387,9 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         said: &Said,
     ) -> Option<Option<Critical>> {
         let table = &self.config.approvals.merge;
-        match table.ruling(&pr.repo, files, |role, check| said.holds(role, check)) {
+        let passes =
+            |role: &str, check: &str| said.passes((table, &pr.repo), role, check);
+        match table.ruling(&pr.repo, files, passes) {
             Ruling::Owner(Critical::Path {
                 why: HeldBy::Lines | HeldBy::Marked,
                 ..
