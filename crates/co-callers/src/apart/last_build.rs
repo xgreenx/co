@@ -84,24 +84,28 @@ impl LastBuild<'_> {
     /// Removes what builds before it compiled of the checkout's packages, and all incremental files. What is compiled of
     /// packages from elsewhere stays.
     pub fn stays_alone(&self) -> io::Result<()> {
-        let profile = self.target.join(self.profile);
-        let build = profile.join("build");
-        // The code that was compiled writes there too, and a link of its would lead out of the folder.
-        if !build.exists() || build.canonicalize()? != build {
+        let Some(build) = self.build()? else {
             return Ok(());
-        }
-        profile.join("incremental").leave()?;
+        };
+        build.with_file_name("incremental").leave()?;
         self.renew(&build, Part::is_own)
     }
 
     /// Removes what builds before it compiled of the checkout's packages and of those that a commit of their repository names:
     /// with each new commit cargo compiles all of such a repository again beside the old. Those of a registry stay.
     pub fn stays_of_commits(&self) -> io::Result<()> {
-        let build = self.target.join(self.profile).join("build");
-        if !build.exists() || build.canonicalize()? != build {
+        let Some(build) = self.build()? else {
             return Ok(());
-        }
+        };
         self.renew(&build, |part| part.is_own() || part.is_by_commit())
+    }
+
+    /// The folder of what cargo compiled, a folder in it for each package; none where there is none, or a link in its place.
+    fn build(&self) -> io::Result<Option<PathBuf>> {
+        let build = self.target.join(self.profile).join("build");
+        // The code that was compiled writes there too, and a link of its would lead out of the folder.
+        let is_own = build.exists() && build.canonicalize()? == build;
+        Ok(is_own.then_some(build))
     }
 
     /// Removes from the folder `build` what it did not take of each package of which a part `renews`.

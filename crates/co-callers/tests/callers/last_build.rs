@@ -39,6 +39,19 @@ const PROGRAM: Way = Way {
     profile: "work",
 };
 
+/// As an index is made.
+const CHECK: Way = Way {
+    words: &[
+        "check",
+        "--bins",
+        "--tests",
+        "--examples",
+        "--benches",
+        "--lib",
+    ],
+    profile: "debug",
+};
+
 /// A workspace of a program with a test and a build script, and of the package that it uses.
 struct Shop {
     _folder: TempDir,
@@ -161,14 +174,15 @@ fn of_own_packages_the_last_build_alone_stays() -> Outcome {
     Ok(())
 }
 
-/// Breaks: remove what an earlier build compiled of a package from a registry; or keep that of one which a commit names.
+/// Breaks: remove what an earlier build compiled of a package from a registry; keep that of one which a commit names; or remove a
+/// program, a test or a build script that the last one took, so that each build compiles it again.
 #[test]
 fn of_a_registry_s_packages_each_build_stays() -> Outcome {
     for (from, stay) in [
         ("registry+https://example.invalid/index#lend@0.2.0", 2),
         ("git+https://example.invalid/lend?rev=2#lend@0.2.0", 1),
     ] {
-        let shop = Shop::new(TESTS)?;
+        let shop = Shop::new(CHECK)?;
         shop.builds()?;
         shop.lends_by("0.2.0")?;
         let told = String::from_utf8(shop.builds()?)?;
