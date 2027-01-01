@@ -19,7 +19,6 @@ use co_page::{
     work::{
         Ask,
         Lain,
-        LastRead,
         Lie,
         Lies,
         OfReview,
@@ -158,7 +157,6 @@ pub(crate) fn sample() -> Outcome<(Work, Review)> {
         room,
         screens: company.screens(),
         build: company.build(),
-        read: LastRead::default(),
     });
     let work = works.serve(Ask::Review(of.clone()))?;
     Ok((work, Reviews(works).serve(of)?))

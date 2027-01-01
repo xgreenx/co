@@ -276,16 +276,3 @@ fn a_hidden_ask_that_its_member_had_in_hand_hides_the_row() {
         assert_eq!(matches!(work, Work::Chat(_)), shown, "{second}: {work:?}");
     }
 }
-
-/// Breaks: answer with the steps of before once the conversation went on, or judge them no more once they are kept.
-#[test]
-fn a_kept_conversation_is_read_again_once_it_grows_and_judged_each_time() {
-    let desk = Desk::of_row();
-    desk.says(TOOK + 1, "I begin.");
-    assert_eq!(desk.chat(), desk.chat());
-    desk.says(TOOK + 2, "I go on.");
-    assert_eq!(desk.chat().lines.len(), 2);
-    desk.page
-        .log("T-0008", TOOK + 3, DEV, verdict(HIDDEN).into());
-    assert_eq!(desk.work(), Work::NotShown(Why::Hidden));
-}

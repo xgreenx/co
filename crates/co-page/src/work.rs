@@ -6,18 +6,8 @@ use std::{
         BTreeMap,
         BTreeSet,
     },
-    fs,
-    io,
-    os::unix::fs::MetadataExt as _,
-    path::{
-        Path,
-        PathBuf,
-    },
-    sync::{
-        Arc,
-        Mutex,
-    },
-    time::SystemTime,
+    path::PathBuf,
+    sync::Arc,
 };
 
 use co_core::{
@@ -26,7 +16,6 @@ use co_core::{
     Build,
     ChangeName,
     CompanyRoles,
-    IfThere as _,
     MANAGER,
     MemberName,
     PullRequestRef,
@@ -35,7 +24,6 @@ use co_core::{
     TEAM_LEAD,
     TaskId,
     WATCHER,
-    Whole as _,
     WordId,
     daemon::{
         Route,
@@ -331,47 +319,6 @@ pub struct Works {
     pub screens: Arc<dyn Screens>,
     /// The build, which names each project's repositories.
     pub build: Build,
-    /// The steps of the last transcript that was read.
-    pub read: LastRead,
-}
-
-/// What the last transcript held, until it grows: a page asks for the same one every two seconds, and a long one takes longer to
-/// read than all the rest of an answer. Nothing judged is kept.
-#[derive(Default)]
-pub struct LastRead(Mutex<Option<KeptSteps>>);
-
-struct KeptSteps {
-    file: PathBuf,
-    /// Its inode, its length and when it was written, before it was read.
-    stood: (u64, u64, SystemTime),
-    since: Timestamp,
-    steps: Steps,
-}
-
-impl LastRead {
-    /// The newest steps from `since` on in the transcript at `file`; none where it is gone.
-    fn steps(&self, file: &Path, since: Timestamp) -> io::Result<Option<Steps>> {
-        let Some(found) = fs::metadata(file).if_there()? else {
-            return Ok(None);
-        };
-        let stood = (found.ino(), found.len(), found.modified()?);
-        let mut kept = self.0.lock().whole();
-        if let Some(kept) = &*kept
-            && kept.file == file
-            && kept.stood == stood
-            && kept.since == since
-        {
-            return Ok(Some(kept.steps.clone()));
-        }
-        let steps = Transcript::at(file.to_owned()).steps(since, WorkRoute::MOST)?;
-        *kept = steps.clone().map(|steps| KeptSteps {
-            file: file.to_owned(),
-            stood,
-            since,
-            steps,
-        });
-        Ok(steps)
-    }
 }
 
 /// A line before it is judged.
@@ -776,10 +723,12 @@ impl Works {
         };
         let told = since(&first, lain);
         let began = told.map_or(Timestamp::MIN, Timestamp::from);
-        let steps = self.read.steps(&lain.file, began).map_err(|error| {
-            let kind = error.kind();
-            Refusal::new(format!("the conversation does not read: {kind}"))
-        })?;
+        let steps = Transcript::at(lain.file.clone())
+            .steps(began, WorkRoute::MOST)
+            .map_err(|error| {
+                let kind = error.kind();
+                Refusal::new(format!("the conversation does not read: {kind}"))
+            })?;
 
         let look = self.look()?;
         let piece = match self.piece(ask, &look)? {

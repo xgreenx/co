@@ -41,7 +41,6 @@ use co_page::{
     switches::Switched,
     work::{
         Lain,
-        LastRead,
         Lie,
         Lies,
         Seats,
@@ -134,7 +133,6 @@ impl Common<'_> {
             room: self.room.clone(),
             screens: self.screens.clone(),
             build: self.daemon.build.clone(),
-            read: LastRead::default(),
         });
         let reviews = Reviews(Arc::clone(&works));
         vec![

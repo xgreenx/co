@@ -45,7 +45,6 @@ use co_page::{
         Chat,
         Doing,
         Lain,
-        LastRead,
         Lie,
         Lies,
         OfReview,
@@ -187,7 +186,6 @@ impl Desk {
             room: page.room(Vec::new()),
             screens: Arc::clone(&page.days.screens),
             build: Build::at(page.home.path().join("build")),
-            read: LastRead::default(),
         };
         let desk = Desk { page, works, found };
         desk.runs(REV, &["reviewer/review/acme/shop#9"]);
