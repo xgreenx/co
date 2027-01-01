@@ -82,6 +82,7 @@ impl Decided for Path {
                 parts: BTreeMap::new(),
                 named: Vec::new(),
                 word: None,
+                message: None,
                 by: None,
                 asked: None,
             };

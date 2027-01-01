@@ -2,6 +2,7 @@
 
 use std::{
     collections::BTreeSet,
+    slice,
     sync::{
         Arc,
         Mutex,
@@ -33,6 +34,9 @@ use co_fixtures::{
 };
 use co_ledger::decisions::{
     Draft,
+    Kept,
+    Ledger,
+    Message,
     Spoken,
 };
 use co_messages::{
@@ -108,9 +112,12 @@ use co_page::{
     },
 };
 use co_shown::Line;
-use co_store::store::{
-    ReadStore,
-    Store,
+use co_store::{
+    log::LogRow as _,
+    store::{
+        ReadStore,
+        Store,
+    },
 };
 
 use crate::{
@@ -444,6 +451,7 @@ impl Said {
             task,
             row: None,
             before: None,
+            said: None,
         })
         .expect("a talk")
     }
@@ -462,7 +470,7 @@ trait OfTheOwner {
 
 impl OfTheOwner for Entry {
     fn heard(&self) -> (&str, Vec<String>) {
-        let (What::Word { text, settled, .. } | What::Said { text, settled }) =
+        let (What::Word { text, settled, .. } | What::Said { text, settled, .. }) =
             &self.what
         else {
             panic!("the owner said {self:?}")
@@ -766,6 +774,7 @@ fn the_talk_at_a_row_is_its_comments_and_their_answers() {
         task,
         row: Some("Oven".parse().expect("a row")),
         before: None,
+        said: None,
     };
     let talk = said.talk(at_oven(Some(task("T-0001")))).expect("a talk");
     let [came, asked] = &talk.entries[..] else {
@@ -795,6 +804,7 @@ fn a_held_task_is_refused_like_none() {
             task: Some(task(id)),
             row: None,
             before: None,
+            said: None,
         };
         said.talk(ask)
             .expect_err("no such task")
@@ -821,9 +831,144 @@ fn a_long_talk_comes_in_parts_the_newest_first() {
         task: Some(task("T-0001")),
         row: None,
         before: Some(place.parse().expect("a place")),
+        said: None,
     });
     let rest = rest.expect("a talk");
     assert_eq!((rest.texts(), &rest.next), (vec!["line 0"], &None));
+}
+
+/// The message `n` of the owner's in the manager's chat, half a minute after the one before.
+fn message(n: usize, text: &str) -> Message {
+    let (minute, second) = (n / 2, n % 2 * 30);
+    Message {
+        id: format!("0a1b2c3d-0000-4000-8000-{n:012}")
+            .parse()
+            .expect("an id"),
+        session: "5e6f7a8b-9c0d-4e1f-8a2b-3c4d5e6f7a8b".to_owned(),
+        at: format!("2026-12-17T09:{minute:02}:{second:02}+00:00")
+            .parse()
+            .expect("a moment"),
+        text: text.to_owned(),
+        kept: Vec::new(),
+    }
+}
+
+impl Said {
+    /// Keeps `messages` in the decisions log and records a decision of T-0001 on each that cites its first sentence.
+    fn hears(&self, messages: &[Message]) {
+        self.page.says(messages.iter().map(|message| {
+            Draft {
+                said: message.at.into(),
+                words: message
+                    .text
+                    .split_inclusive('.')
+                    .next()
+                    .expect("a sentence")
+                    .to_owned(),
+                message: Some(message.id.clone()),
+                ..cart()
+            }
+        }));
+        let log = self.page.home.path().join("tasks/decisions/events.jsonl");
+        let mut text = std::fs::read_to_string(&log).expect("the log");
+        let ledger: Ledger = text.parse().expect("the log");
+        for line in messages.iter().filter_map(|message| ledger.keep(message)) {
+            text += &format!("{}\n", line.line().expect("a line"));
+        }
+        std::fs::write(log, text).expect("the log");
+    }
+
+    /// The part of the talk of T-0001 that holds the saying `id`.
+    fn around(&self, id: &str) -> Result<PartOf<Entry>, Refusal> {
+        self.talk(Ask {
+            task: Some(task("T-0001")),
+            said: Some(id.parse().expect("an id of a saying")),
+            ..Ask::default()
+        })
+    }
+}
+
+/// Breaks: show the copied line beside the message, or the cited part alone; or leave out the id that a link names.
+#[test]
+fn a_message_stands_whole_in_place_of_its_copy() {
+    let said = Said::open();
+    said.page.write(
+        "T-0001",
+        "intake.md",
+        &saying("2026-12-17T09:00Z", "Paint it red."),
+    );
+    let heard = message(0, "Paint it red. By Monday.");
+    said.hears(slice::from_ref(&heard));
+    let talk = said.of("T-0001");
+    let [entry] = &talk.entries[..] else {
+        panic!("one entry in {talk:?}")
+    };
+    let What::Said {
+        message,
+        text,
+        settled,
+    } = &entry.what
+    else {
+        panic!("a message in {entry:?}")
+    };
+    assert_eq!(
+        (message.as_ref(), text.as_str()),
+        (Some(&heard.id), "Paint it red. By Monday.")
+    );
+    assert_eq!(settled.len(), 1);
+}
+
+/// Breaks: start the part at the saying, so that nothing said after it shows; answer the newest part in place of an unknown id;
+/// or show the text of one that the page may not show.
+#[test]
+fn a_link_opens_the_part_around_its_saying() {
+    let said = Said::open();
+    let mut messages: Vec<Message> = (0..TalkRoute::MOST * 2)
+        .map(|n| message(n, &format!("Line {n}.")))
+        .collect();
+    messages[10].text = "Line 10. T-0008 is ready.".to_owned();
+    messages[11].text = "Line 11. T-0008 is ready.".to_owned();
+    messages[11].kept = vec![Kept {
+        task: task("T-0008"),
+        words: "T-0008 is ready.".to_owned(),
+    }];
+    said.hears(&messages);
+    let around = |n: usize| said.around(&messages[n].id.to_string()).expect("a part");
+
+    let part = around(30);
+    let at = part
+        .texts()
+        .iter()
+        .position(|text| *text == "Line 30.")
+        .expect("the saying");
+    assert_eq!(
+        (at, part.entries.len()),
+        (TalkRoute::MOST / 2 - 1, TalkRoute::MOST)
+    );
+    assert_eq!(around(99).texts()[0], "Line 99.");
+
+    let hidden = around(10);
+    assert_eq!(hidden.hidden, 1);
+    let texts = hidden.texts();
+    assert!(
+        texts.iter().all(|text| !text.contains("T-0008")),
+        "{texts:?}"
+    );
+    assert!(
+        texts
+            .iter()
+            .any(|text| text.starts_with("Line 11. [left out")),
+        "{texts:?}"
+    );
+
+    let word = said.write(1, "is the oven off?");
+    for unknown in [message(200 % 60 + 100, "").id.to_string(), word.to_string()] {
+        let refused = said
+            .around(&unknown)
+            .expect_err("another talk's")
+            .to_string();
+        assert!(refused.contains(&unknown), "{refused}");
+    }
 }
 
 /// Break: answer the copy as read once the member read its own message, leave the answer out, or show no more what a parked ask

@@ -132,6 +132,7 @@ impl Page {
             supersedes: None,
             reach,
             word: None,
+            message: None,
             keeps: None,
             wanted: None,
         };

@@ -281,6 +281,7 @@ fn a_closed_tasks_decision_stays_out_of_the_reader_s_prompt() -> Outcome {
             parts: Default::default(),
             named: Vec::new(),
             word: None,
+            message: None,
             by: None,
             asked: None,
         };

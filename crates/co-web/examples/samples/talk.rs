@@ -355,6 +355,7 @@ pub(crate) fn sample() -> Outcome<PartOf<Entry>> {
         task: Some("T-0001".parse()?),
         row: None,
         before: None,
+        said: None,
     };
     Ok(told()?.talk().serve(ask)?)
 }
@@ -442,6 +443,7 @@ fn told() -> Outcome<Told> {
             supersedes: supersedes.map(str::parse).transpose()?,
             reach: None,
             word: None,
+            message: None,
             keeps: None,
             wanted: None,
         })

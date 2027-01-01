@@ -485,6 +485,7 @@ impl Office {
                 supersedes: None,
                 reach: Some(reach.clone()),
                 word: None,
+                message: None,
                 keeps: keeps.map(str::to_owned),
                 wanted: None,
             };
@@ -2285,6 +2286,7 @@ fn a_point_built_otherwise_is_asked_of_the_owner_with_what_was_said()
         parts: BTreeMap::from([(feature, "Print the menu on paper".to_owned())]),
         named: Vec::new(),
         word: None,
+        message: None,
         by: None,
         asked: None,
     };

@@ -523,7 +523,7 @@ impl Told<'_> {
                     row.id()
                 ))?;
             }
-            let for_row = decided.for_row(row);
+            let own_words = co.own_words(task, row);
             let row = Subtask {
                 task: id.clone(),
                 row: row.id().to_owned(),
@@ -559,7 +559,7 @@ impl Told<'_> {
                 // The row is taken, whatever its steps are.
                 Err(why) => out.print(format_args!("{row}: its steps are not known: {why}\n"))?,
             }
-            out.print(for_row)?;
+            out.print(own_words)?;
         }
         match Times::of(co.build) {
             Ok(times) => {

@@ -373,10 +373,17 @@ impl Desk {
         daemon: &Scripted,
     ) -> Result<Recorded, Refusal> {
         self.by(key, |office| {
-            Ok(match add.run(office, daemon, || MAIN.parse())? {
-                Added::Recorded(recorded) => *recorded,
-                Added::Asked(asked) => return Err(Refusal::new(asked.to_string())),
-            })
+            Ok(
+                match add.run(
+                    office,
+                    daemon,
+                    |_| Err(Refusal::new("no chat here")),
+                    || MAIN.parse(),
+                )? {
+                    Added::Recorded(recorded) => *recorded,
+                    Added::Asked(asked) => return Err(Refusal::new(asked.to_string())),
+                },
+            )
         })
     }
 
@@ -537,6 +544,9 @@ fn decision(words: &str) -> DecisionAdd {
         words: Some(words.into()),
         words_file: None,
         word: None,
+        message: None,
+        on: None,
+        keep: Vec::new(),
         keeps: None,
         feature: Some(Touches(Vec::new())),
         features: None,
@@ -1933,6 +1943,7 @@ fn recall_prints_the_decision_of_the_callers_task_first() -> Outcome {
             supersedes: None,
             reach: Some(Reach::of(level, ends)?),
             word: None,
+            message: None,
             keeps: None,
             wanted: None,
         };

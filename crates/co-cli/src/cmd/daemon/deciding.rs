@@ -91,6 +91,7 @@ impl Decides for LedgerDecides {
                     sentence: said.sentence.clone(),
                     way: said.way,
                 }),
+                message: None,
                 keeps: None,
                 wanted: Some(Wanted::Unsaid),
             };

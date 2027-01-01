@@ -208,6 +208,7 @@ impl Desk {
                 supersedes: before.map(|id| id.parse::<DecisionId>().expect("an id")),
                 reach: None,
                 word: None,
+                message: None,
                 keeps: None,
                 wanted: None,
             };

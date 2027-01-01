@@ -167,6 +167,7 @@ impl Case {
                 parts,
                 named: Vec::new(),
                 word: None,
+                message: None,
                 by: None,
                 asked: None,
             };

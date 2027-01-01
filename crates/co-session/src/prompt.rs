@@ -76,6 +76,11 @@ pub struct Prompted {
 }
 
 impl Prompted {
+    /// `text`, a prompt as written, without the blocks that the app marks as pasted.
+    pub fn unpasted(text: &str) -> String {
+        PASTED.replace_all(text, "").trim().to_owned()
+    }
+
     /// Whether a person typed exactly `words`, the whole prompt, however its spaces fall.
     pub fn says(&self, words: &str) -> bool {
         self.person && self.words == Words(words).folded()

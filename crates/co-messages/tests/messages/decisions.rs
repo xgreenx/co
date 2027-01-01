@@ -254,6 +254,7 @@ impl Company {
             supersedes: None,
             reach: Some(reach),
             word: None,
+            message: None,
             keeps: None,
             wanted: None,
         })

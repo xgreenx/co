@@ -156,7 +156,7 @@ impl Briefs for ReadStore {
         let goals: Vec<String> = named.iter().map(Design::says).collect();
         let names: Vec<RowName> =
             rows.iter().filter_map(|row| row.parse().ok()).collect();
-        let decided = self.decided_for(&task, &names, projects)?;
+        let decided = self.decided_for(&task, &names, (projects, None))?;
         let points = RowPoints::of(self, &task.id, &plan, rows)?.to_string();
         let points = match points.is_empty() {
             true => points,

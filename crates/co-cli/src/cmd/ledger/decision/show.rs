@@ -12,7 +12,9 @@ use co_ledger::decisions::{
     Decision,
     Hold,
     Ledger,
+    Message,
     Moment,
+    Proof,
 };
 
 use crate::cmd::{
@@ -32,6 +34,8 @@ pub struct DecisionShow {
 pub(crate) struct Whole<'d> {
     /// The decision.
     pub decision: &'d Decision,
+    /// The message it stands on, where one is known, and how sure it is that the owner typed the words.
+    pub said: (Option<&'d Message>, Proof),
     /// Whether it holds; none leaves that line out.
     pub hold: Option<&'d Hold>,
 }
@@ -49,6 +53,7 @@ impl DecisionShow {
         let hold = ledger.hold(decision, &Moment::at(office.store, office.today()));
         let whole = Whole {
             decision,
+            said: ledger.message_of(decision),
             hold: Some(&hold),
         };
         Ok(whole.to_string())
@@ -71,6 +76,12 @@ impl fmt::Display for Whole<'_> {
         if let Some(word) = &decision.word {
             writeln!(f, "{} from the page, in whole:", word.id)?;
             write!(f, "{}", Quoted(&word.way.tell(&word.sentence)))?;
+        }
+        let (message, proof) = self.said;
+        writeln!(f, "These words are {proof}.")?;
+        if let Some(message) = message {
+            writeln!(f, "The whole message of {}, {}:", message.at, message.id)?;
+            write!(f, "{}", Quoted(&message.text_in(decision.task.as_deref())))?;
         }
         writeln!(f, "Settles: {}", decision.settles)?;
         for point in decision.points() {
