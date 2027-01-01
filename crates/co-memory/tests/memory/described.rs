@@ -39,8 +39,16 @@ fn line(n: usize, when: &str) -> String {
     )
 }
 
-fn open(folder: &TempDir) -> Outcome<Descriptions> {
-    Ok(Descriptions::open(folder.path().join(Descriptions::FILE))?)
+/// A folder that keeps descriptions.
+trait Keeps {
+    /// Those in it, as the next start of the program reads them.
+    fn descriptions(&self) -> Outcome<Descriptions>;
+}
+
+impl Keeps for TempDir {
+    fn descriptions(&self) -> Outcome<Descriptions> {
+        Ok(Descriptions::open(self.path().join(Descriptions::FILE))?)
+    }
 }
 
 /// Breaks: put the texts of a task that stays with its members beside others; or ask about one wording twice.
@@ -52,7 +60,7 @@ fn texts_with_other_readers_go_into_another_question() -> Outcome {
         ..text("the secret dough")
     };
     let texts = [text("oven"), kept, text("oven"), text("flour")];
-    let described = open(&folder)?;
+    let described = folder.descriptions()?;
     let inputs: Vec<String> = described
         .questions(&texts)
         .iter()
@@ -74,11 +82,11 @@ fn texts_with_other_readers_go_into_another_question() -> Outcome {
 fn a_description_stays_as_long_as_its_text() -> Outcome {
     let folder = tempfile::tempdir()?;
     let texts = [text("oven"), text("flour")];
-    let mut described = open(&folder)?;
+    let mut described = folder.descriptions()?;
     let answer = [line(2, "Sifting flour"), line(1, "Heating an oven")].join("\n");
     described.answered(&described.questions(&texts)[0], &answer)?;
 
-    let mut described = open(&folder)?;
+    let mut described = folder.descriptions()?;
     let when = |described: &Descriptions, text: &Text| {
         described.of(text).map(|known| known.when.clone())
     };
@@ -93,7 +101,7 @@ fn a_description_stays_as_long_as_its_text() -> Outcome {
     assert_eq!(described.questions(&texts), []);
 
     described.forget_all_but(&texts[1..])?;
-    let described = open(&folder)?;
+    let described = folder.descriptions()?;
     assert_eq!(when(&described, &texts[0]), None);
     assert_eq!(described.lacking(&texts), 1);
     Ok(())
@@ -104,7 +112,7 @@ fn a_description_stays_as_long_as_its_text() -> Outcome {
 fn a_text_that_the_model_garbles_is_asked_about_three_times() -> Outcome {
     let folder = tempfile::tempdir()?;
     let texts = [text("oven"), text("flour")];
-    let mut described = open(&folder)?;
+    let mut described = folder.descriptions()?;
     let first = line(1, "Heating an oven") + "\n{\"n\":2,\"holds\":\"maybe\"}";
     described.answered(&described.questions(&texts)[0], &first)?;
     for _ in 0..2 {
@@ -113,7 +121,7 @@ fn a_text_that_the_model_garbles_is_asked_about_three_times() -> Outcome {
         assert!(!questions[0].input().contains("oven"));
         described.answered(&questions[0], "I can't say.")?;
     }
-    assert_eq!(open(&folder)?.questions(&texts), []);
+    assert_eq!(folder.descriptions()?.questions(&texts), []);
     Ok(())
 }
 
@@ -122,7 +130,7 @@ fn a_text_that_the_model_garbles_is_asked_about_three_times() -> Outcome {
 fn a_description_by_an_earlier_prompt_serves_until_the_next() -> Outcome {
     let folder = tempfile::tempdir()?;
     let texts = [text("oven")];
-    let mut described = open(&folder)?;
+    let mut described = folder.descriptions()?;
     described.answered(&described.questions(&texts)[0], &line(1, "Heating"))?;
     let path = folder.path().join(Descriptions::FILE);
     let kept = std::fs::read_to_string(&path)?;
@@ -130,7 +138,7 @@ fn a_description_by_an_earlier_prompt_serves_until_the_next() -> Outcome {
     let (_, after) = version.split_once('"').ok_or("no end")?;
     std::fs::write(&path, format!(r#"{before}"version":"0"{after}"#))?;
 
-    let mut described = open(&folder)?;
+    let mut described = folder.descriptions()?;
     assert!(described.of(&texts[0]).is_some());
     let questions = described.questions(&texts);
     assert_eq!(questions.len(), 1, "{PROMPT}");
@@ -150,7 +158,7 @@ fn each_text_comes_once_by_its_nearest_passage() -> Outcome {
         ..text("oven")
     };
     let texts = vec![noted, text("secret"), text("flour")];
-    let mut described = open(&folder)?;
+    let mut described = folder.descriptions()?;
     described.answered(
         &described.questions(&texts[..1])[0],
         &line(1, "Heating an oven"),
