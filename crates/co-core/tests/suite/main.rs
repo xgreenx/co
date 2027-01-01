@@ -24,6 +24,7 @@ mod json;
 mod launchd;
 mod launcher;
 mod live;
+mod memory;
 mod named;
 mod noted;
 mod others;

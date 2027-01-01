@@ -67,12 +67,12 @@ use crate::cmd::{
         copies::CopyUse,
         duties::leftover::LiveLeftover,
         exchanging::ChatProcesses,
+        footprint::TellsMemory,
         free::{
             AlsoChanges,
             EachChat,
             EachDoing,
             Free,
-            TellsHeld,
         },
         fresh::Freshness,
         moving::OwnMoves,
@@ -241,7 +241,7 @@ impl Common<'_> {
             Arc::new(Served::<MovesRoute, _>::of(moves.clone(), identify.clone())),
             Arc::new(Served::<EachMovesRoute, _>::of(moves, identify.clone())),
             Arc::new(Served::<AlsoChangedRoute, _>::of(also, identify.clone())),
-            Arc::new(TellsHeld {
+            Arc::new(TellsMemory {
                 standings: Arc::clone(&self.standings),
             }),
             Arc::new(Served::<StateRoute, _>::of(states, identify.clone())),

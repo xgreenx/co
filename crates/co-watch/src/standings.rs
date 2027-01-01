@@ -41,9 +41,9 @@ use co_core::{
     Sha,
     Whole as _,
     daemon::{
-        CountsHeld,
-        HeldKind,
-        HeldTable,
+        CountsMemory,
+        MemoryKind,
+        MemoryTable,
     },
 };
 use co_github::{
@@ -1767,16 +1767,18 @@ impl Hears for OpenRequests {
     }
 }
 
-impl CountsHeld for OpenRequests {
-    /// The file diffs the standings hold, one [`HeldKind::GitHubFiles`] table: an entry for each open request whose
-    /// files were listed, how many of those are open, the owned bytes of every diff's patch and paths, and the bytes
-    /// of the single request that holds the most. The lock is held only to take the snapshot, never through the count.
-    fn held(&self) -> Vec<HeldTable> {
+impl CountsMemory for OpenRequests {
+    /// The file diffs the standings keep, one [`MemoryKind::GitHubFiles`] table: an entry for each request whose files
+    /// GitHub listed whole, how many of those are open or not told yet, the owned bytes of every diff's patch and
+    /// paths, and the bytes of the single request that holds the most. A request whose list GitHub cut short holds no
+    /// diff and is left out. The lock is held only to take the snapshot, never through the count.
+    fn held(&self) -> Vec<MemoryTable> {
         let told = self.told();
-        let listed = told
-            .requests
-            .values()
-            .filter_map(|standing| Some((standing, standing.listed.as_ref()?)));
+        let listed = told.requests.values().filter_map(|standing| {
+            let files = standing.listed.as_ref()?;
+            (files.files().is_some() || files.paths().is_some())
+                .then_some((standing, files))
+        });
         let (mut entries, mut open, mut bytes, mut largest) = (0, 0, 0usize, 0usize);
         for (standing, files) in listed {
             let held = files.diff_bytes();
@@ -1788,8 +1790,8 @@ impl CountsHeld for OpenRequests {
         if entries == 0 {
             return Vec::new();
         }
-        vec![HeldTable {
-            kind: HeldKind::GitHubFiles,
+        vec![MemoryTable {
+            kind: MemoryKind::GitHubFiles,
             entries,
             open: Some(open),
             bytes,
