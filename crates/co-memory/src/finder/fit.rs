@@ -206,6 +206,8 @@ pub struct Bears {
 pub struct Graded {
     /// Its id.
     pub id: String,
+    /// The digest of the words that were weighed: another text may have its id by now.
+    pub key: Key,
     /// What it was worth for the step, from 0 to 3; none where the writer passed over it.
     pub worth: Option<u8>,
 }

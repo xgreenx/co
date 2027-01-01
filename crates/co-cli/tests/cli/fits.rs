@@ -45,8 +45,10 @@ use co_memory::{
     finder::{
         About,
         Finder as _,
+        Found,
         Hands,
         Kind,
+        Memory,
         NoLook,
         Purse,
         Step,
@@ -220,7 +222,8 @@ fn printed(bears: Vec<Bears>) -> Outcome<Vec<u8>> {
             .iter()
             .map(|one| Graded {
                 id: one.id.clone(),
-                worth: Some(3),
+                key: one.key.clone(),
+                worth: Some(2),
             })
             .collect(),
         bears,
@@ -455,7 +458,7 @@ fn a_models_sentence_keeps_to_its_bounds() -> Outcome {
     Ok(())
 }
 
-/// What was weighed for a reader, and what it has in view, is named to the next look. A way that is turned on holds at once. Breaks: take
+/// What was weighed for a reader, what waits to be handed to it, and what it has in view, is named to the next look. A way that is turned on holds at once. Breaks: take
 /// each look for the first; or read the switch as the daemon starts alone.
 #[test]
 fn a_look_knows_the_ones_before() -> Outcome {
@@ -491,6 +494,20 @@ fn a_look_knows_the_ones_before() -> Outcome {
     };
     fits.found(&asked, &printed(vec![bears])?)?;
     assert_eq!(without()?, ["guide.md:3"]);
+    let comes = Found {
+        memories: vec![Memory {
+            id: "P-0001".to_owned(),
+            kind: Kind::Decision,
+            says: None,
+            text: String::new(),
+            shows: String::new(),
+        }],
+        ..Found::default()
+    };
+    let waiting = Waiting::of(&fits.nearby.memories.home, &asked.conversation);
+    waiting.begin(&asked)?;
+    assert!(waiting.keep(&asked, comes, NOW.parse()?)?);
+    assert_eq!(without()?, ["P-0001", "guide.md:3"]);
 
     bakery.write("build/memory.toml", "only_way = false\n")?;
     assert!(!fits.is_on());

@@ -15,6 +15,7 @@ use std::{
         Seek as _,
         SeekFrom,
     },
+    iter,
     path::Path,
     sync::Mutex,
     time::Duration,
@@ -38,6 +39,7 @@ use super::{
     Graded,
     writer::ENOUGH,
 };
+use crate::described::Key;
 
 /// For how many calls of its reader it holds.
 const HOLDS: usize = 20;
@@ -165,20 +167,23 @@ impl CommandLine for str {
 }
 
 impl Step {
-    /// How many calls of its reader began since its transcript was `length` long; none where that is another transcript.
-    fn calls_since(&self, length: u64) -> io::Result<Option<usize>> {
+    /// Where each call of its reader ends in its transcript that began since this was `length` long; none where that is another transcript.
+    fn calls_since(&self, length: u64) -> io::Result<Option<Vec<u64>>> {
         let Some(path) = self.transcript.as_ref().filter(|_| self.length >= length)
         else {
             return Ok(None);
         };
         let mut file = File::open(path)?;
         file.seek(SeekFrom::Start(length))?;
-        let lines = BufReader::new(file.take(self.length - length)).split(b'\n');
-        let calls = lines.map(|line| {
+        let mut end = length;
+        let mut calls = Vec::new();
+        for line in BufReader::new(file.take(self.length - length)).split(b'\n') {
             let line = line?;
-            Ok(String::from_utf8_lossy(&line).matches(CALL).count())
-        });
-        calls.sum::<io::Result<usize>>().map(Some)
+            end += line.len() as u64 + 1;
+            let began = String::from_utf8_lossy(&line).matches(CALL).count();
+            calls.extend(iter::repeat_n(end, began));
+        }
+        Ok(Some(calls))
     }
 }
 
@@ -192,45 +197,62 @@ impl Weighed {
         });
         if !texts.is_empty() {
             let reader = (step.conversation.clone(), step.thread.clone());
-            readers.entry(reader).or_default().push(Weighing {
+            let looks = readers.entry(reader).or_default();
+            looks.push(Weighing {
                 at: step.at,
                 length: step.length,
                 kinds: step.about.kinds(),
                 texts,
             });
+            // Of two that ran at once the older one may end last.
+            looks.sort_by_key(|look| look.length);
         }
         drop(readers);
     }
 
     /// The texts that need no weighing for `step`, by the newest grade that each got within the last calls of its reader: it was [`FAR`]
     /// from the work, or it was weighed for every kind of step that this one is. One that is nearer may settle a step of another kind.
-    /// One that was worth [`ENOUGH`] never rests: its reader may not have got it, and has it in view otherwise.
-    pub fn still(&self, step: &Step) -> BTreeSet<String> {
+    /// One that was worth [`ENOUGH`] never rests: its reader may not have got it.
+    ///
+    /// A grade is for the work that the reader was at. So a prompt ends the rest of all that was weighed before it, and at the words
+    /// that end a turn or a review none rests that was weighed at a call. Each comes with the digest of its words.
+    pub fn still(&self, step: &Step) -> BTreeMap<String, Key> {
         let reader = (step.conversation.clone(), step.thread.clone());
         let mut readers = self.0.lock().whole();
         let Some(looks) = readers.get_mut(&reader) else {
-            return BTreeSet::new();
+            return BTreeMap::new();
         };
+        if matches!(step.about, About::Prompt(_)) {
+            looks.clear();
+        }
+        let oldest = looks.first().map_or(step.length, |look| look.length);
+        let calls = step.calls_since(oldest).ok().flatten();
         looks.retain(|look| {
-            let calls = step.calls_since(look.length).ok().flatten();
-            calls.is_some_and(|calls| calls < HOLDS)
+            let since = |calls: &Vec<u64>| {
+                calls.iter().filter(|call| **call > look.length).count()
+            };
+            look.length <= step.length
+                && calls.as_ref().map(since).is_some_and(|calls| calls < HOLDS)
         });
+        let is_call = matches!(step.about, About::Call { .. });
         let kinds = step.about.kinds();
         let texts = looks.iter().flat_map(|look| &look.texts);
-        let newest: BTreeMap<&String, Option<u8>> =
-            texts.map(|text| (&text.id, text.worth)).collect();
-        let held = newest.into_iter().filter(|(id, worth)| {
+        let newest: BTreeMap<&String, &Graded> =
+            texts.map(|text| (&text.id, text)).collect();
+        let held = newest.into_iter().filter(|(id, text)| {
             let for_kind = |kind| {
                 let mut same = looks.iter().filter(|look| look.kinds.contains(kind));
                 same.any(|look| look.texts.iter().any(|one| one.id == **id))
             };
-            match worth {
-                Some(..=FAR) => true,
+            match text.worth {
+                Some(..=FAR) if is_call => true,
                 Some(ENOUGH..) => false,
                 _ => kinds.iter().all(for_kind),
             }
         });
-        let held = held.map(|(id, _)| id.clone()).collect();
+        let held = held
+            .map(|(id, text)| (id.clone(), text.key.clone()))
+            .collect();
         drop(readers);
         held
     }

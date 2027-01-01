@@ -28,6 +28,7 @@ use co_memory::{
         NoLook,
         Purse,
         Step,
+        Waiting,
         fit::{
             Bears,
             Fitting,
@@ -74,9 +75,22 @@ impl<C> Fits<C> {
         Ok(texts)
     }
 
-    /// The ids of those of `texts` that the reader of `step` has in view, and of what was weighed for it just now.
-    fn without(&self, step: &Step, texts: &[Text]) -> BTreeSet<String> {
-        let mut without = self.weighed.still(step);
+    /// The ids of those of `texts` that the reader of `step` has in view or is about to get at `now`, and of what was weighed for it just
+    /// now.
+    fn without(&self, step: &Step, texts: &[Text], now: Timestamp) -> BTreeSet<String> {
+        let rest = self.weighed.still(step);
+        let rest = texts.iter().filter(|text| {
+            let key = rest.get(&text.id);
+            key.is_some_and(|key| *key == text.key())
+        });
+        let mut without: BTreeSet<String> = rest.map(|text| text.id.clone()).collect();
+        let waiting = Waiting::of(&self.nearby.memories.home, &step.conversation);
+        match waiting.coming(&step.thread, now) {
+            Ok(coming) => without.extend(coming),
+            Err(error) => {
+                tracing::warn!(%error, "co memory: what waits for a reader does not read, so it may be judged again");
+            }
+        }
         if let Ok(conversation) = step.conversation.to_string().parse() {
             let seen =
                 Seen::of_thread(&self.nearby.memories.home, &conversation, &step.thread);
@@ -175,7 +189,7 @@ impl<C: Clock + Send + Sync> Finder for Fits<C> {
         let member = step.who.member.as_str();
         let described = self.nearby.descriptions()?;
         let texts = self.texts(member, now)?;
-        let without = self.without(step, &texts);
+        let without = self.without(step, &texts, now);
         let texts = texts.into_iter().map(|text| {
             let known = described.of(&text).cloned();
             let holds = known.as_ref().map(|known| known.holds);

@@ -96,6 +96,7 @@ impl Look {
             texts.into_iter().zip(weighs).collect();
         let weighed = weighs.iter().map(|(text, weigh)| Graded {
             id: text.id.clone(),
+            key: text.key(),
             worth: weigh.map(|weigh| weigh.worth),
         });
         let bears = weighs.iter().filter_map(|(text, weigh)| {

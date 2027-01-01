@@ -518,6 +518,7 @@ fn what_was_weighed_stays_out_for_twenty_calls() -> Outcomes {
     let pushes = r#"{"command":"cd /shop && GIT_DIR=x git push origin main 2>&1 | tail -3 <<'END'\nrm all\nEND"}"#;
     let graded = |id: &str, worth| Graded {
         id: id.to_owned(),
+        key: text(0, id).text.key(),
         worth,
     };
     weighed.add(
@@ -559,10 +560,10 @@ fn what_was_weighed_stays_out_for_twenty_calls() -> Outcomes {
     ] {
         let held = weighed.still(&step(calls, tool, input)?);
         for id in ["N-1", "N-9"] {
-            assert_eq!(held.contains(id), is_out, "{id} {calls} {input}");
+            assert_eq!(held.contains_key(id), is_out, "{id} {calls} {input}");
         }
         for id in ["N-0", "N-5"] {
-            assert!(held.contains(id), "{id} {calls} {input}");
+            assert!(held.contains_key(id), "{id} {calls} {input}");
         }
     }
     let sub = Step {
@@ -583,8 +584,60 @@ fn what_was_weighed_stays_out_for_twenty_calls() -> Outcomes {
     ] {
         let held =
             weighed.still(&step(2, "Edit", &format!(r#"{{"file_path":"{path}"}}"#))?);
-        assert_eq!(held.contains("N-2"), is_out, "{path}");
+        assert_eq!(held.contains_key("N-2"), is_out, "{path}");
     }
+    Ok(())
+}
+
+/// A grade is for the work at hand. Breaks: let what was far from the work before a prompt rest at it, or at a call behind it; or let it
+/// rest at the words that end a turn or at a review, or come up at the next call behind these.
+#[test]
+fn a_prompt_ends_the_rest() -> Outcomes {
+    let folder = tempfile::tempdir()?;
+    let path = folder.path().join("talk.jsonl");
+    fs::write(&path, "{}\n")?;
+    let call = || look(&[], SOON).about;
+    let weighed = Weighed::default();
+    let far = Graded {
+        id: "N-1".to_owned(),
+        key: text(1, "").text.key(),
+        worth: Some(0),
+    };
+    weighed.add(&baker_at(&path, call())?, vec![far]);
+    for (about, is_out) in [
+        (About::Words("Baked.".to_owned()), false),
+        (About::Review("It burns.".to_owned()), false),
+        (call(), true),
+        (About::Prompt("Now sweep.".to_owned()), false),
+        (call(), false),
+    ] {
+        let step = baker_at(&path, about)?;
+        let held = weighed.still(&step);
+        assert_eq!(held.contains_key("N-1"), is_out, "{:?}", step.about);
+    }
+    Ok(())
+}
+
+/// Of two looks that ran at once the one for the older step may end last. Breaks: take its grade for the newest.
+#[test]
+fn the_latest_step_has_the_grade() -> Outcomes {
+    let folder = tempfile::tempdir()?;
+    let path = folder.path().join("talk.jsonl");
+    let weighed = Weighed::default();
+    let mut steps = Vec::new();
+    for lines in ["{}\n", "{}\n{}\n"] {
+        fs::write(&path, lines)?;
+        steps.push(baker_at(&path, look(&[], SOON).about)?);
+    }
+    for (step, worth) in steps.iter().zip([0, 3]).rev() {
+        let graded = Graded {
+            id: "N-1".to_owned(),
+            key: text(1, "").text.key(),
+            worth: Some(worth),
+        };
+        weighed.add(step, vec![graded]);
+    }
+    assert!(weighed.still(&steps[1]).is_empty());
     Ok(())
 }
 
@@ -596,7 +649,7 @@ fn what_is_worth_showing_never_rests() -> Outcomes {
     let folder = tempfile::tempdir()?;
     let path = folder.path().join("talk.jsonl");
     fs::write(&path, "{}\n")?;
-    let step = baker_at(&path, About::Prompt("Bake.".to_owned()))?;
+    let step = baker_at(&path, look(&[], SOON).about)?;
     for (grades, is_out) in [
         (vec![3], false),
         (vec![2], true),
@@ -607,11 +660,12 @@ fn what_is_worth_showing_never_rests() -> Outcomes {
         for worth in &grades {
             let graded = Graded {
                 id: id.clone(),
+                key: text(0, &id).text.key(),
                 worth: Some(*worth),
             };
             weighed.add(&step, vec![graded]);
         }
-        assert_eq!(weighed.still(&step).contains(&id), is_out, "{id}");
+        assert_eq!(weighed.still(&step).contains_key(&id), is_out, "{id}");
     }
     Ok(())
 }
