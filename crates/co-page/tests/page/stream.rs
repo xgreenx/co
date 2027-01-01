@@ -40,12 +40,19 @@ use co_messages::{
     button::Mark,
     envelope::Sort,
     messages::{
+        mailroom::{
+            History,
+            Mailroom,
+        },
         record::{
             Awaited,
             MessageId,
             Record,
         },
-        room::Part,
+        room::{
+            Part,
+            Room,
+        },
     },
     traffic::{
         Moved as Message,
@@ -119,13 +126,16 @@ use co_page::{
         Held,
         Key,
         Lately,
+        Moved,
         OpenMail,
         OpenWork,
+        ReadsAhead,
         RecentDay,
         Source,
         Stream,
         StreamRoute,
         Streams,
+        Told,
         Topic,
     },
     switches::{
@@ -483,6 +493,10 @@ where
             .clone()
             .map_err(Refusal::new)
     }
+}
+
+impl ReadsAhead for Kept<TasksRoute> {
+    fn read_ahead(&self) {}
 }
 
 /// Each topic, as the test sets it.
@@ -1593,6 +1607,76 @@ impl Serves for Counted {
             .push(Costs::here().to_string());
         Ok(self.tasks.clone())
     }
+}
+
+impl ReadsAhead for Counted {
+    fn read_ahead(&self) {}
+}
+
+/// The switches, and a word each time they are read ahead.
+struct Ahead {
+    switches: Arc<Kept<SwitchesRoute>>,
+    began: mpsc::Sender<()>,
+}
+
+impl Source for Ahead {
+    fn topic(&self) -> Topic {
+        self.switches.topic()
+    }
+
+    fn moved(&self, room: &Room, mailroom: &Mailroom) -> Moved {
+        self.switches.moved(room, mailroom)
+    }
+
+    fn begin(&self) {
+        self.began.send(()).expect("the test listens");
+    }
+
+    fn tell(&self) -> Result<Told, Refusal> {
+        self.switches.tell()
+    }
+}
+
+/// After a start the messages take a while to open. Breaks: read nothing of a topic before they are open; read ahead at
+/// each ask; or read ahead what nobody asked for.
+#[test]
+fn a_topic_is_read_ahead_once_while_the_messages_are_still_opened() {
+    let folder = tempfile::tempdir().expect("a folder");
+    let history = History {
+        tasks: "0f1e2d".into(),
+        log: Vec::new(),
+    };
+    let mailroom = Mailroom::start(&folder.path().join("messages"), &history, at(0));
+    let room = Arc::new(Room::opening());
+    let (began, begins) = mpsc::channel();
+    let source = Ahead {
+        switches: Kept::of(Switches {
+            stopped: None,
+            quiet: None,
+        }),
+        began,
+    };
+    let clock = Arc::new(Hands::at(at(0).into()));
+    let streams = Streams::of(vec![Arc::new(source)], Arc::clone(&room), clock);
+    let asks = |topic| Stream {
+        known: None,
+        topics: [topic].into(),
+        poll: Duration::ZERO,
+        anew: false,
+    };
+    let answer = thread::scope(|scope| {
+        let first = scope.spawn(|| streams.serve(asks(Topic::Switches)));
+        let ahead = begins.recv_timeout(Duration::from_secs(20));
+        // Opened in any case: the ask waits for it.
+        room.open(mailroom.expect("a start"));
+        ahead.expect("read ahead before the messages are open");
+        first.join().expect("the ask")
+    });
+    assert!(answer.expect("an answer").topics[&Topic::Switches].whole);
+    for topic in [Topic::Switches, Topic::Table] {
+        streams.serve(asks(topic)).expect("an answer");
+    }
+    assert!(begins.try_recv().is_err(), "read ahead again");
 }
 
 /// `co costs` shows it there. Break: read the open tasks on a thread that names no part.

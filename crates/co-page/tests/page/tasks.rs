@@ -32,15 +32,18 @@ use co_fixtures::{
 };
 use co_github::Size;
 use co_ledger::gripes::Minutes;
-use co_page::tasks::{
-    Bases,
-    Chain,
-    Filled,
-    OpenRow,
-    OpenTask,
-    OpenTasks,
-    Stand,
-    Work,
+use co_page::{
+    stream::ReadsAhead as _,
+    tasks::{
+        Bases,
+        Chain,
+        Filled,
+        OpenRow,
+        OpenTask,
+        OpenTasks,
+        Stand,
+        Work,
+    },
 };
 use co_shown::Line;
 use co_store::{
@@ -571,6 +574,42 @@ fn a_goal_is_read_over_all_its_lines() {
         texts(tasks.iter().map(|task| &task.more.goal)),
         ["The shop gets a second till.", "-", "-"]
     );
+}
+
+/// git tells it, which takes long for many plans. Break: read none of them ahead, and the first answer waits for git.
+#[test]
+fn what_is_read_ahead_says_when_a_line_was_written() {
+    let page = Page::open();
+    page.hire("local_dev", "dev-1");
+    page.log("T-0001", 1, "local_manager", created());
+    let git = GitStore::open();
+    let route = OpenTasks {
+        store: Arc::clone(git.store().reading()),
+        ..page.tasks()
+    };
+    let root = git.root();
+    fs::create_dir_all(root.join("T-0001")).expect("the folder");
+    fs::write(root.join("T-0001/plan.md"), plan(&["Cart | dev-1 | open"]))
+        .expect("the plan");
+    let day = "2026-05-01T01:00:00+00:00";
+    for args in [
+        &["add", "T-0001/plan.md"][..],
+        &["commit", "-q", "-m", "plan"],
+    ] {
+        let done = command(root)
+            .args(args)
+            .env("GIT_COMMITTER_DATE", day)
+            .status();
+        assert!(done.expect("git").success());
+    }
+    fs::create_dir(root.join("order")).expect("the folder");
+    fs::write(root.join("order/events.jsonl"), "").expect("no order yet");
+
+    route.read_ahead();
+    fs::rename(root.join(".git"), root.join("away")).expect("no history");
+    let tasks = route.serve(()).expect("an answer").tasks;
+    let day = day.parse().expect("a moment");
+    assert_eq!(tasks[0].rows[0].more.written, Some(day));
 }
 
 /// Once a plan was read, a line that is new in it was written as the file changed, and git is asked no more. Break: keep
