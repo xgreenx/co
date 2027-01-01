@@ -267,11 +267,11 @@ fn a_note_whose_event_its_reader_turned_down_is_shown_to_nobody() -> Outcome {
     Ok(())
 }
 
-/// A note under a topic is shown to nobody, whatever reason stands beside it, until a member gives it an event; its
-/// question then finds it. Breaks: show each live note; keep the event that its reader turned down; or take an event for a
-/// note that is over.
+/// A live note under a topic is found by its question and stands among the topics, and nothing else shows it until a member
+/// gives it an event. Breaks: find those with an event alone; show each live note by itself; keep the event that its reader
+/// turned down; or take an event for a note that is over.
 #[test]
-fn a_note_is_shown_once_a_member_gives_it_an_event() -> Outcome {
+fn a_question_finds_a_note_that_no_event_brings() -> Outcome {
     let mut log = Log::new();
     let topic = Topic {
         topic: "Merges".into(),
@@ -284,20 +284,21 @@ fn a_note_is_shown_once_a_member_gives_it_an_event() -> Outcome {
         needed: Needed::Topic(topic.clone()),
         ..form()
     })?;
-    let hidden = |log: &Log| {
+    let found = |log: &Log| -> Vec<NoteId> {
         let notes = log.notes();
-        assert_eq!(notes.live().count(), 1, "it is not gone");
-        log.shown().is_empty()
-            && notes.answering("Who merges a pull request?").is_empty()
-            && notes.topics(&["developer"]).is_empty()
+        let answering = notes.answering("Who merges a pull request?");
+        let found: Vec<NoteId> = answering.iter().map(|one| one.note.id).collect();
+        assert_eq!(notes.topics(&["developer"]).is_empty(), found.is_empty());
+        found
     };
-    assert!(hidden(&log));
+    let asked_alone = |log: &Log| log.shown().is_empty() && found(log) == [id];
+    assert!(asked_alone(&log));
     let reason = format!(
         r#"{{"v":1,"kind":"moment","id":"{id}","at":"{}","by":"dev-1","moment":{{"kind":"unseen","why":"a judgement"}}}}"#,
         now()
     );
     log.text.push_str(&format!("{reason}\n"));
-    assert!(hidden(&log), "a reason brings it to nobody");
+    assert!(asked_alone(&log), "a reason is no event");
     log.give(id, event.clone())?;
     let notes = log.notes();
     let standing = notes.note(id)?;
@@ -305,13 +306,9 @@ fn a_note_is_shown_once_a_member_gives_it_an_event() -> Outcome {
         (standing.event(), standing.topic()),
         (Some(&event), Some(&topic))
     );
-    let found: Vec<NoteId> = notes
-        .answering("Who merges a pull request?")
-        .iter()
-        .map(|one| one.note.id)
-        .collect();
-    assert_eq!((log.shown(), found), (vec![id], vec![id]));
+    assert_eq!((log.shown(), found(&log)), (vec![id], vec![id]));
     log.move_to(id, Move::Waiting)?;
+    assert_eq!(found(&log), [], "it waits for its reader");
     log.move_to(
         id,
         Move::Live {
@@ -320,7 +317,7 @@ fn a_note_is_shown_once_a_member_gives_it_an_event() -> Outcome {
             text: None,
         },
     )?;
-    assert!(hidden(&log), "its reader turned the event down");
+    assert!(asked_alone(&log), "its reader turned the event down");
 
     let secret = AnyOf::try_from(vec![format!("ghp_{}", "a1B2".repeat(9))])?;
     for has in [
@@ -336,6 +333,7 @@ fn a_note_is_shown_once_a_member_gives_it_an_event() -> Outcome {
     }
     log.move_to(id, Move::Ended { why: Ending::Built })?;
     assert!(log.give(id, event).is_err(), "it is over");
+    assert_eq!(found(&log), [], "it is over");
     Ok(())
 }
 
@@ -863,6 +861,20 @@ fn a_question_that_is_an_id_finds_what_rests_on_it() -> Outcome {
     assert_eq!(found(&ruled.to_string()), [ruled]);
     assert_eq!(found("T-0005"), []);
     assert_eq!(found("P-0006"), []);
+    let waits = log.add(with("The cellar waits.", ruling("D-005")))?;
+    let notes = log.notes();
+    for (question, alone) in [
+        (push.to_string(), true),
+        (format!("{push}, n-0002"), true),
+        (format!("{push} P-0002"), false),
+        (format!("{push} bread"), false),
+        (waits.to_string(), false),
+        ("P-0002".to_owned(), false),
+    ] {
+        assert_eq!(notes.asks_notes(&question), alone, "{question}");
+    }
+    assert!(Notes::asks_for("P-0002 n-0001", push));
+    assert!(!Notes::asks_for("P-0002", push), "it rests on it alone");
     Ok(())
 }
 
@@ -946,5 +958,21 @@ fn the_topics_stay_within_one_hooks_output() -> Result<(), Refusal> {
         log.notes().topics(&["reviewer"]).within(HookRoom::hook()),
         ""
     );
+    Ok(())
+}
+
+/// Break: end the sentence at each stop, also one inside a number or a name.
+#[test]
+fn a_list_names_a_note_by_its_first_sentence() -> Outcome {
+    for (text, first) in [
+        (
+            "Bake at 3.5 degrees in `oven.rs`. Then wait.",
+            "Bake at 3.5 degrees in `oven.rs`.",
+        ),
+        ("Is the oven cold? Light it.", "Is the oven cold?"),
+        ("One sentence without an end", "One sentence without an end"),
+    ] {
+        assert_eq!(text.parse::<Text>()?.first_sentence(), first);
+    }
     Ok(())
 }

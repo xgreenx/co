@@ -14,7 +14,7 @@ mod near;
 mod own_words;
 mod page;
 mod plain;
-mod point;
+pub(crate) mod point;
 mod reach;
 mod reader;
 mod recall;

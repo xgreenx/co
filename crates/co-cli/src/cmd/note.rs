@@ -37,7 +37,7 @@ pub enum NoteCommand {
     Recheck(NoteRecheck),
     /// End a note for good. A better text is a new note that replaces it.
     End(NoteEnd),
-    /// Give a note the event that brings it; without a note, list those that no event brings, which nobody is shown.
+    /// Give a note the event that brings it; without a note, list those that no event brings, which `co recall` alone finds.
     Moment(NoteMomentArgs),
 }
 

@@ -172,7 +172,7 @@ pub struct RecallArgs {
     /// Also messages and threads, which only relay the owner; of the messages, only those to or from you.
     #[arg(long)]
     pub all: bool,
-    /// How many records to print, and how many of the members' notes.
+    /// How many records to print; the members' notes that fit all stand, one line each.
     #[arg(long, default_value_t = RECORDS)]
     pub limit: usize,
     /// Only the topics the members' notes answer to, as a session's start prints them; nothing when there are none.
@@ -772,9 +772,9 @@ struct Recalled {
 }
 
 impl RecallArgs {
-    /// The member's live note nearest to these terms. Then the `limit` best records, four of five with the owner's words
-    /// on them, and the nearest places in the company's own texts; with `all`, the caller's mail too, every message to or
-    /// from it that `daemon` holds. Then the other notes near them, and whom to ask where none of it answers.
+    /// The `limit` best records, four of five with the owner's words on them, and the nearest places in the company's own
+    /// texts; with `all`, the caller's mail too, every message to or from it that `daemon` holds. Then a line for each live
+    /// note that fits, and whom to ask where none of it answers. Where the terms are ids of notes, those notes alone, whole.
     pub fn run(
         self,
         office: &Office<'_>,
@@ -788,6 +788,10 @@ impl RecallArgs {
             return Ok(known.topics());
         }
         let recall = Recall::new(self.terms.iter().map(String::as_str))?;
+        let question = self.terms.join(" ");
+        if !self.all && known.asks_notes(&question) {
+            return Ok(known.answer(&question, self.repo.as_ref()).text);
+        }
         let every = InboxAsk {
             all: true,
             after: None,
@@ -798,9 +802,7 @@ impl RecallArgs {
             .transpose()?;
         // The notes' model starts as long as all records take: neither waits for the other.
         let (hits, notes) = thread::scope(|scope| {
-            let notes = scope.spawn(|| {
-                known.answer(&self.terms.join(" "), self.limit, self.repo.as_ref())
-            });
+            let notes = scope.spawn(|| known.answer(&question, self.repo.as_ref()));
             let hits = office.recalled(&recall, mail.as_deref(), self.limit);
             (hits, notes.joined())
         });
@@ -809,11 +811,18 @@ impl RecallArgs {
             unread,
             older,
         } = hits?;
-        let mut printed = notes.nearest + &hits.to_string() + &unread.concat() + &older;
+        let found = match notes.fits && hits.found_nothing() {
+            true => String::new(),
+            false => hits.to_string(),
+        };
+        let mut printed = found + &unread.concat() + &older;
         if self.all && hits.is_empty() {
             printed.push_str(OWN_MAIL_ONLY);
         }
-        printed.push_str(&notes.rest);
+        if !printed.is_empty() && !notes.text.is_empty() {
+            printed.push('\n');
+        }
+        printed.push_str(&notes.text);
         if hits.asks() {
             printed.push_str(match unread.is_empty() {
                 true => NONE_FITS,

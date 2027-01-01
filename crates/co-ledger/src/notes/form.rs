@@ -18,6 +18,8 @@ use std::{
 };
 use thiserror::Error;
 
+use crate::decisions::point::sentences;
+
 use super::place::{
     Place,
     Source,
@@ -94,7 +96,7 @@ pub struct Program {
 pub enum Needed {
     /// At an event a program sees.
     Event(Event),
-    /// When a member asks: only in notes of before, which nobody is shown until an event brings them.
+    /// When a member asks: only in notes of before, which a question alone finds until an event brings them.
     Topic(Topic),
 }
 
@@ -182,7 +184,7 @@ pub struct Topic {
 pub(crate) enum NoteMoment {
     /// This event brings it.
     Event(Event),
-    /// Why no program sees it: only in notes of before, which nobody is shown.
+    /// Why no program sees it: only in notes of before, which a question alone finds.
     Unseen {
         /// Why.
         why: String,
@@ -447,6 +449,13 @@ impl Without {
 impl Text {
     /// The most characters a note shows.
     pub const LONGEST: usize = 400;
+
+    /// Its first sentence, by which a list names the note.
+    pub fn first_sentence(&self) -> &str {
+        sentences(&self.0)
+            .next()
+            .map_or(&*self.0, |first| &self.0[first])
+    }
 }
 
 impl FromStr for Text {

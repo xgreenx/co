@@ -1,11 +1,14 @@
-//! The shown notes by what they say: those a member's roles may see, those nearest to a text, and the topics they answer to.
+//! The live notes by what they say: those a member's roles may see, those nearest to a text, and the topics they answer to.
 
 use std::{
     cmp::Reverse,
     collections::BTreeMap,
 };
 
-use co_core::HookRoom;
+use co_core::{
+    HookRoom,
+    NoteId,
+};
 
 use crate::terms::Terms;
 
@@ -17,7 +20,7 @@ use super::{
     Standing,
 };
 
-/// A shown note that shares words with a text.
+/// A live note that shares words with a text.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Near<'n> {
     /// The note.
@@ -48,6 +51,11 @@ impl<'q> Ids<'q> {
         (!ids.is_empty()).then_some(Ids(ids))
     }
 
+    /// Whether `word` is one of them.
+    fn hold(&self, word: &str) -> bool {
+        self.0.iter().any(|id| id.eq_ignore_ascii_case(word))
+    }
+
     /// Whether `standing` is one of them, rests on one or speaks of one.
     fn name(&self, standing: &Standing) -> bool {
         let note = &standing.note;
@@ -62,7 +70,7 @@ impl<'q> Ids<'q> {
         };
         let holds = |text: &str| {
             text.split(|c: char| !c.is_alphanumeric() && c != '-')
-                .any(|word| self.0.iter().any(|id| id.eq_ignore_ascii_case(word)))
+                .any(|word| self.hold(word))
         };
         texts.any(holds) || source.as_deref().is_some_and(holds)
     }
@@ -110,15 +118,15 @@ impl Note {
 }
 
 impl Notes {
-    /// The shown notes that share words with `text`, best first: a word few notes hold
+    /// The live notes that share words with `text`, best first: a word few notes hold
     /// counts more than one many hold, and
     /// of two that hold as much the newer stands first.
     pub fn near(&self, text: &str) -> Vec<Near<'_>> {
         let asked = Terms::of(text);
-        let shown = self
-            .shown()
+        let live = self
+            .live()
             .map(|note| (note.note.id, note, Terms::of(&note.searched())));
-        let near = asked.nearest(shown).into_iter();
+        let near = asked.nearest(live).into_iter();
         near.map(|(held, note)| Near {
             note,
             held,
@@ -127,13 +135,13 @@ impl Notes {
         .collect()
     }
 
-    /// The shown notes that may answer `question`, those nearest by words first: each holds two of its words, since one
+    /// The live notes that may answer `question`, those nearest by words first: each holds two of its words, since one
     /// alone, such as `check` or `run`, names no subject, or its only word. Where the
     /// question is only ids, each note is
     /// one of them, rests on one or speaks of one.
     pub fn answering(&self, question: &str) -> Vec<&Standing> {
         match Ids::of(question) {
-            Some(ids) => self.shown().filter(|standing| ids.name(standing)).collect(),
+            Some(ids) => self.live().filter(|standing| ids.name(standing)).collect(),
             None => {
                 let near = self.near(question).into_iter();
                 near.filter(|near| near.held >= near.of.min(2))
@@ -148,10 +156,25 @@ impl Notes {
         Ids::of(question).is_some()
     }
 
-    /// The topics of the shown notes a member holding `roles` may ask.
+    /// Whether `question` holds ids and nothing else, that of `note` among them.
+    pub fn asks_for(question: &str, note: NoteId) -> bool {
+        Ids::of(question).is_some_and(|ids| ids.hold(&note.to_string()))
+    }
+
+    /// Whether `question` holds the ids of live notes and nothing else.
+    pub fn asks_notes(&self, question: &str) -> bool {
+        Ids::of(question).is_some_and(|ids| {
+            ids.0.iter().all(|id| {
+                self.live()
+                    .any(|standing| standing.note.id.to_string().eq_ignore_ascii_case(id))
+            })
+        })
+    }
+
+    /// The topics of the live notes a member holding `roles` may ask.
     pub fn topics(&self, roles: &[&str]) -> Topics {
         let mut topics = Topics::default();
-        for standing in self.shown() {
+        for standing in self.live() {
             if let Some(topic) = standing.topic()
                 && standing.note.is_for(roles.iter().copied())
             {

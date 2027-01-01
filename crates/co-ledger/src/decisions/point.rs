@@ -200,7 +200,7 @@ pub(crate) fn untaken<'w, 'p>(
 }
 
 /// Where each sentence of `words` stands.
-fn sentences(words: &str) -> impl Iterator<Item = Range<usize>> + '_ {
+pub(crate) fn sentences(words: &str) -> impl Iterator<Item = Range<usize>> + '_ {
     let mut start = 0;
     let mut ends = words.char_indices().peekable();
     std::iter::from_fn(move || {

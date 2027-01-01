@@ -130,7 +130,7 @@ impl<'c, 'a> NoteReader<'c, 'a> {
         }
         if standing.event().is_none() {
             return Err(NoteReader::refused(&format!(
-                "no event brings {id}, so nobody would be shown it: give it one with `co note moment {id}`"
+                "no event brings {id}, so only a question would find it: give it one with `co note moment {id}`"
             )));
         }
         let replaces = standing
