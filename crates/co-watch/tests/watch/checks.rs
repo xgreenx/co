@@ -54,7 +54,10 @@ use co_watch::{
         RETRY,
         Tell,
     },
-    tried::Tried,
+    tried::{
+        Failing,
+        Tried,
+    },
 };
 use jiff::Timestamp;
 use tempfile::TempDir;
@@ -236,6 +239,77 @@ fn a_check_that_needs_docker_waits_until_it_answers() {
     );
 }
 
+/// Notes how long each program may run.
+#[derive(Clone, Default)]
+struct Noted(Arc<Mutex<Vec<Duration>>>);
+
+impl CommandRunner for Noted {
+    fn run(&self, command: &Command) -> Result<Done, RunError> {
+        let mut noted = self.0.lock().expect("the notes");
+        noted.push(command.deadline());
+        System::default().run(command)
+    }
+}
+
+/// Breaks: stop each program after the same time; or start a long one in a pass that has something to send or to store,
+/// and both wait until it ended.
+#[test]
+fn a_long_program_has_its_time_and_starts_once_the_others_are_told() {
+    let checkout = Checkout::new();
+    checkout.program("disk", "true");
+    checkout.program("queue", "echo 'Four wait.'");
+    let rows = ROWS.replacen("every = \"1d\"", "every = \"1d\"\nwithin = \"15m\"", 1);
+    let noted = Noted::default();
+    let mut duty = Checks::new(
+        checkout.load(&rows).expect("the checks"),
+        checkout.root().to_owned(),
+        noted.clone(),
+        Env::current(),
+        own(),
+    );
+    let mut told = ChecksTold::default();
+    let times = || noted.0.lock().expect("the notes").clone();
+    let (short, long) = (Duration::from_secs(120), Duration::from_secs(900));
+
+    let first = duty.pass(&mut told, at(NOON)).expect("a pass");
+    assert_eq!(first, [Tell::notice("team-lead", "Four wait.", Wake::Now)]);
+    assert_eq!(times(), [short]);
+    assert!(duty.every(at(NOON)) <= Duration::from_secs(1));
+
+    assert!(duty.pass(&mut told, at(NOON)).expect("a pass").is_empty());
+    assert_eq!(times(), [short, long]);
+}
+
+/// Breaks: try a long program again after five minutes, and it starts anew as soon as it was stopped; or tell its
+/// failure only once it failed again, a whole pace later.
+#[test]
+fn a_long_program_that_fails_waits_for_its_next_turn() {
+    let checkout = Checkout::new();
+    checkout.program("walk", "echo ran >> walk.log; exit 3");
+    let row = "[[check]]\nname = \"walk\"\nrun = \"walk\"\nevery = \"6h\"\nwithin = \"15m\"\nto = \"manager\"\n";
+    let mut duty = Checks::new(
+        checkout.load(row).expect("the check"),
+        checkout.root().to_owned(),
+        System::default(),
+        Env::current(),
+        own(),
+    );
+    let mut told = ChecksTold::default();
+    let mut runs = |time: &str| {
+        duty.pass(&mut told, at(time)).expect("a pass");
+        let failed = duty.tried().iter().any(|tried| tried.failed.is_some());
+        let log = fs::read_to_string(checkout.root().join("walk.log")).expect("a log");
+        (log.lines().count(), failed)
+    };
+
+    assert_eq!(runs(NOON), (1, true));
+    assert_eq!(runs("2026-12-08T12:20:00Z"), (1, false), "not tried");
+    assert_eq!(runs("2026-12-08T18:00:00Z"), (2, true));
+
+    let heard = Failing::default().after(MANAGER, duty.tried(), at(NOON));
+    assert!(heard.is_some(), "its first failure is told");
+}
+
 /// Docker's machine, which goes off while the first program runs.
 #[derive(Clone)]
 struct GoesOff {
@@ -256,8 +330,15 @@ impl CommandRunner for GoesOff {
 /// Break: record the run whatever became of Docker, and the check's day is lost.
 #[test]
 fn a_check_that_docker_left_while_it_ran_stays_due() {
+    let (log, long) = ("echo ran >> disk.log", "within = \"15m\"\n");
+    docker_leaves(log, "");
+    docker_leaves(&format!("{log}; exit 3"), long);
+}
+
+/// Docker goes off during the first run of `program`, whose row also holds `more`.
+fn docker_leaves(program: &str, more: &str) {
     let checkout = Checkout::new();
-    checkout.program("disk", "echo ran >> disk.log");
+    checkout.program("disk", program);
     let row = "[[check]]\nname = \"disk\"\nrun = \"disk\"\nevery = \"1d\"\nneeds = \"docker\"\nto = \"manager\"\n";
     let (docker, heard) = DockerNews::of();
     docker.answered();
@@ -265,7 +346,7 @@ fn a_check_that_docker_left_while_it_ran_stays_due() {
         docker: Arc::new(docker),
         gone: Arc::default(),
     };
-    let checks = checkout.load(row).expect("the check");
+    let checks = checkout.load(&format!("{row}{more}")).expect("the check");
     let mut duty = Checks::new(
         checks,
         checkout.root().to_owned(),
@@ -714,6 +795,10 @@ fn a_row_names_one_check_with_all_its_figures() {
         ("", "exactly one"),
         (&format!("run = \"disk\"\n{disk}"), "exactly one"),
         (&format!("needs = \"docker\"\n{disk}"), "`needs`"),
+        (&format!("within = \"15m\"\n{disk}"), "goes with `run`"),
+        ("run = \"disk\"\nwithin = \"30d\"", "shorter than `every`"),
+        ("run = \"disk\"\nwithin = \"45s\"", "`within` is for"),
+        ("run = \"disk\"\nwithin = \"long\"", "`within`:"),
         ("docker_disc = { gb = 50, percent = 80 }", "docker_disc"),
         ("docker_disk = { gb = 50 }", "percent"),
         ("docker_disk = { gb = 50, percent = 101 }", "101 %"),

@@ -37,6 +37,7 @@ use co_docker::{
 use co_github::GitHub;
 use co_messages::messages::record::Wake;
 use jiff::{
+    SignedDuration,
     Span,
     SpanRelativeTo,
     Timestamp,
@@ -98,7 +99,7 @@ pub use same_copy::SameCopy;
 
 /// The table in the build folder.
 const FILE: &str = "checks.toml";
-/// How long a check has to end before it is stopped.
+/// How long a check has to end before it is stopped, where its row does not say.
 const DEADLINE: Duration = Duration::from_secs(120);
 /// How many characters of what a check prints are sent.
 const LONGEST: usize = 4_000;
@@ -126,6 +127,8 @@ pub enum Work {
         program: ProgramFile,
         /// What has to answer before it runs; none for one that runs once it is due.
         needs: Option<Needs>,
+        /// How long it has to end before it is stopped, where its row says so.
+        within: Option<Duration>,
     },
     /// Looks at what Docker keeps on its disk.
     DockerDisk(DockerDisk),
@@ -158,6 +161,7 @@ struct Written {
     same_copy: Option<SameCopy>,
     every: Every,
     needs: Option<Needs>,
+    within: Option<Long>,
     to: String,
 }
 
@@ -173,6 +177,12 @@ pub enum NoCheck {
     /// It says what a check of co's own needs, which that check knows itself.
     #[error("the check {0}: `needs` goes with `run` alone")]
     Needs(String),
+    /// It gives a check of co's own a time to end.
+    #[error("the check {0}: `within` goes with `run` alone")]
+    Within(String),
+    /// Its program may still run when the next run is due.
+    #[error("the check {0}: `within` has to be shorter than `every`")]
+    Overlong(String),
 }
 
 impl TryFrom<Written> for Check {
@@ -191,13 +201,25 @@ impl TryFrom<Written> for Check {
             same_copy,
             every,
             needs,
+            within,
             to,
         } = written;
         if run.is_none() && needs.is_some() {
             return Err(NoCheck::Needs(name));
         }
+        if run.is_none() && within.is_some() {
+            return Err(NoCheck::Within(name));
+        }
+        let within = within.map(|Long(within)| within);
+        if within.is_some_and(|within| within >= every.whole()) {
+            return Err(NoCheck::Overlong(name));
+        }
         let works = [
-            run.map(|program| Work::Run { program, needs }),
+            run.map(|program| Work::Run {
+                program,
+                needs,
+                within,
+            }),
             docker_disk.map(Work::DockerDisk),
             docker_tests.map(Work::DockerTests),
             daemon_cost.map(Work::DaemonCost),
@@ -270,6 +292,36 @@ impl TryFrom<String> for Every {
     }
 }
 
+/// The time of a program that needs more than [`DEADLINE`].
+#[derive(Clone, Copy, Deserialize)]
+#[serde(try_from = "String")]
+struct Long(Duration);
+
+/// Text that is no such time.
+#[derive(Debug, thiserror::Error)]
+enum NotLong {
+    /// It is no length of time.
+    #[error("`within`: {0}")]
+    Length(#[from] jiff::Error),
+    /// Each program has as much without it.
+    #[error("`within` is for a program that needs more than two minutes, not {0}")]
+    Short(String),
+}
+
+impl TryFrom<String> for Long {
+    type Error = NotLong;
+
+    fn try_from(text: String) -> Result<Long, NotLong> {
+        let length = text
+            .parse::<Span>()?
+            .to_duration(SpanRelativeTo::days_are_24_hours())?;
+        match Duration::try_from(length) {
+            Ok(length) if length > DEADLINE => Ok(Long(length)),
+            _ => Err(NotLong::Short(text)),
+        }
+    }
+}
+
 /// `build/checks.toml`: its rows, and how much free disk co asks for.
 #[derive(Default, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -292,6 +344,34 @@ pub enum ChecksFileError {
 }
 
 impl Check {
+    /// How long after the start of a run that failed the next one comes: a program that may run long waits its whole
+    /// pace, since a shorter pause would be over before it was stopped.
+    fn retry(&self) -> Duration {
+        match self.is_long() {
+            true => self.every.whole(),
+            false => RETRY,
+        }
+    }
+
+    /// How long it fails before its address hears of it: one that waits its whole pace is told at once.
+    fn patience(&self) -> SignedDuration {
+        match self.is_long() {
+            true => SignedDuration::ZERO,
+            false => PATIENCE,
+        }
+    }
+
+    /// Whether its program may run longer than [`DEADLINE`].
+    fn is_long(&self) -> bool {
+        matches!(
+            self.work,
+            Work::Run {
+                within: Some(_),
+                ..
+            }
+        )
+    }
+
     /// The checks of `checks.toml` in `build`; none where there is no such file.
     pub fn all(build: &Build) -> Result<Vec<Check>, ChecksFileError> {
         let file: ChecksFile = build.read_if_there(FILE)?.unwrap_or_default();
@@ -325,7 +405,7 @@ impl Room {
 
 /// The duty over the company's checks.
 pub struct Checks<R> {
-    /// The checks.
+    /// The checks, those with a long program last.
     checks: Vec<Check>,
     /// The programs that they run.
     programs: OwnPrograms,
@@ -345,15 +425,16 @@ impl<R> Checks<R> {
     /// The duty that runs `checks` in the checkout `main` by `runner`, each program with little of `env`; co's own look at
     /// what `own` names.
     pub fn new(
-        checks: Vec<Check>,
+        mut checks: Vec<Check>,
         main: PathBuf,
         runner: R,
         env: Env,
         own: OwnChecks,
     ) -> Checks<R> {
+        checks.sort_by_key(Check::is_long);
         Checks {
             checks,
-            programs: OwnPrograms::new(main, DEADLINE, env),
+            programs: OwnPrograms::new(main, env),
             runner,
             docker: None,
             own,
@@ -443,8 +524,13 @@ impl<R: CommandRunner> Checks<R> {
         now: Timestamp,
     ) -> Result<Found, CheckError> {
         Ok(match &check.work {
-            Work::Run { program, .. } => {
-                let text = self.programs.printed(&self.runner, program, &[])?;
+            Work::Run {
+                program, within, ..
+            } => {
+                let deadline = within.unwrap_or(DEADLINE);
+                let text = self
+                    .programs
+                    .printed(&self.runner, program, &[], deadline)?;
                 Found::Said(cut(&text), Ran::At(now))
             }
             Work::RolePin(pin) => Found::Said(
@@ -575,7 +661,7 @@ impl<R: CommandRunner + Send + 'static> Duty for Checks<R> {
         Ok(self.docker.as_ref().and_then(DockerHeard::news))
     }
 
-    /// A check that fails is logged and stays due, as does one that Docker left while it ran.
+    /// A check that fails is logged and tried again after [`Check::retry`]. One that Docker left while it ran stays due.
     fn pass(
         &mut self,
         told: &mut ChecksTold,
@@ -586,6 +672,7 @@ impl<R: CommandRunner + Send + 'static> Duty for Checks<R> {
         let mut tells = Vec::new();
         let mut next = Duration::MAX;
         let mut tried = Vec::new();
+        let before = told.clone();
         for check in &self.checks {
             let last = told.0.get(&check.name).copied();
             if let Some(left) = last.and_then(|ran| check.every.left(ran.at(), now)) {
@@ -595,6 +682,11 @@ impl<R: CommandRunner + Send + 'static> Duty for Checks<R> {
             if !self.met(check) {
                 // The news of it brings the next pass.
                 continue;
+            }
+            if check.is_long() && !(tells.is_empty() && *told == before) {
+                // What the others said and did is sent and stored at the end of a pass: this one starts after that.
+                next = Duration::ZERO;
+                break;
             }
             let ran = match self.found(check, last, now) {
                 Ok(Found::Later(left)) => {
@@ -608,7 +700,7 @@ impl<R: CommandRunner + Send + 'static> Duty for Checks<R> {
                 key: TryKey::of("check", &check.name),
                 what: format!("the check `{}`", check.name),
                 to: check.to.clone(),
-                patience: PATIENCE,
+                patience: check.patience(),
                 failed: ran.as_ref().err().map(ToString::to_string),
             });
             match ran {
@@ -623,7 +715,11 @@ impl<R: CommandRunner + Send + 'static> Duty for Checks<R> {
                     }
                 }
                 Err(error) => {
-                    next = next.min(RETRY);
+                    let retry = check.retry();
+                    if check.is_long() && self.met(check) {
+                        told.0.insert(check.name.clone(), Ran::At(now));
+                    }
+                    next = next.min(retry);
                     tracing::warn!(check = %check.name, %error, "co daemon: a check failed");
                 }
             }
