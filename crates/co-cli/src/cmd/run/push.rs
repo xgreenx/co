@@ -808,9 +808,8 @@ impl PushRun<'_, '_, '_> {
     fn jobs(&self, checks: Vec<What>) -> Result<Vec<What>, Refusal> {
         let (mut jobs, mut together) = (Vec::new(), Vec::new());
         for check in checks {
-            let starts =
-                self.queue
-                    .starts(check.repo.as_ref(), check.lane, self.lanes)?;
+            let of = (check.repo.as_ref(), check.of_commit);
+            let starts = self.queue.starts(of, check.lane, self.lanes)?;
             match starts {
                 Starts::There(_) if check.takes_place_there() => together.push(check),
                 _ => jobs.push(check),
