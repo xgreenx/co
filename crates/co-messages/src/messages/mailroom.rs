@@ -5,6 +5,7 @@
 //! recomputes it from the edited line on passes, and keeping other writers out of the folder is what stops one.
 
 mod merging;
+mod opening;
 mod running;
 
 pub use running::{
@@ -91,6 +92,11 @@ use sha2::{
     Sha256,
 };
 use thiserror::Error;
+
+use opening::{
+    Parsed,
+    Whole,
+};
 
 use super::{
     ended::{
@@ -400,38 +406,34 @@ impl Mailroom {
     /// folds into nothing; one warning names each such kind and how many lines it has.
     pub fn open(folder: &Path) -> Result<Mailroom, MailroomError> {
         let mut index = Index::default();
-        let history = index.history(&LogFile::of(folder, HISTORY))?;
+        let history = LogFile::of(folder, HISTORY)
+            .parsed(Part::History, |line| {
+                index.takes(line);
+                Ok(())
+            })?
+            .hash;
+        let history = hex::encode(history.finalize());
         let own = LogFile::of(folder, CURRENT);
-        let (mut chain, mut lines, mut start) = (Chain::START, 0, 0);
-        let end = own.lines(|line, number| {
-            chain = chain.follow(line).ok_or_else(|| own.broken(number))?;
-            // A record reads no key it does not know, the chain's among them.
-            let record = own.record(line, number)?;
-            let at = LineAt::of(Part::Own, start, number, line);
-            (lines, start) = (number, start + line.len() as u64 + 1);
-            if number == 1 {
-                match &record {
-                    Record::Genesis(genesis) if genesis.history == history => {}
-                    Record::Genesis(_) => {
-                        return Err(MailroomError::History {
-                            path: folder.join(HISTORY),
-                        });
-                    }
-                    _ => return Err(own.no_genesis()),
-                }
+        let Whole {
+            end,
+            lines,
+            chain,
+            torn,
+            ..
+        } = own.parsed(Part::Own, |line| {
+            if let Parsed::Known(Record::Genesis(genesis), _) = &line
+                && genesis.history != history
+            {
+                return Err(MailroomError::History {
+                    path: folder.join(HISTORY),
+                });
             }
-            match &record {
-                Record::Unknown => index.skips(own.kind(line, number)?),
-                Record::Imported(imported) => match own.imported(imported, number)? {
-                    Record::Unknown => {
-                        index.skips(own.kind(imported.line.as_bytes(), number)?)
-                    }
-                    inner => index.add(&inner, at),
-                },
-                _ => index.add(&record, at),
-            }
+            index.takes(line);
             Ok(())
         })?;
+        if !torn.is_empty() {
+            own.cut(end, &torn)?;
+        }
         if end == 0 {
             return Err(own.no_genesis());
         }
@@ -2206,29 +2208,12 @@ impl Index {
         };
     }
 
-    /// Folds the history in, a line at a time, each that is not blank; its hash. It is read as it is: a start never
-    /// changes it.
-    fn history(&mut self, file: &LogFile) -> Result<String, MailroomError> {
-        let mut hash = Sha256::new();
-        let (mut number, mut start) = (0, 0);
-        file.scan(None, |whole| {
-            hash.update(whole);
-            number += 1;
-            let at = start;
-            start += whole.len() as u64;
-            let line = whole.strip_suffix(b"\n").unwrap_or(whole);
-            if !line.trim_ascii().is_empty() {
-                let record = file.record(line, number)?;
-                match record {
-                    Record::Unknown => self.skips(file.kind(line, number)?),
-                    record => {
-                        self.add(&record, LineAt::of(Part::History, at, number, line))
-                    }
-                }
-            }
-            Ok(true)
-        })?;
-        Ok(hex::encode(hash.finalize()))
+    /// Folds in what a line holds, as the log is opened.
+    fn takes(&mut self, line: Parsed) {
+        match line {
+            Parsed::Known(record, at) => self.add(&record, at),
+            Parsed::Unknown(kind) => self.skips(kind),
+        }
     }
 }
 
@@ -2380,31 +2365,6 @@ impl LogFile {
                 file.sync_all()
             })
             .map_err(self.error())
-    }
-
-    /// Runs `each` on every whole line, without its end, with its number from 1; how long the file is in whole lines.
-    /// A last line without its end is moved aside and cut off.
-    fn lines(
-        &self,
-        mut each: impl FnMut(&[u8], usize) -> Result<(), MailroomError>,
-    ) -> Result<u64, MailroomError> {
-        let mut reader = BufReader::new(File::open(&self.path).map_err(self.error())?);
-        let mut line = Vec::new();
-        let (mut end, mut number) = (0, 0);
-        loop {
-            line.clear();
-            let read = reader.read_until(b'\n', &mut line).map_err(self.error())?;
-            if read == 0 {
-                return Ok(end);
-            }
-            let Some(whole) = line.strip_suffix(b"\n") else {
-                self.cut(end, &line)?;
-                return Ok(end);
-            };
-            number += 1;
-            each(whole, number)?;
-            end += read as u64;
-        }
     }
 
     /// Runs `each` on every line of the file's first `end` bytes, or of all of it with no end, a line at a time: each
@@ -2570,14 +2530,20 @@ impl Chain {
 
     /// The chain `line`, without its end, carries where the daemon writes it, when it is the one that follows `self`.
     fn follow(self, line: &[u8]) -> Option<Chain> {
+        let (open, carried) = Chain::carried(line)?;
+        (self.next(&[open, b"}"]) == carried).then_some(carried)
+    }
+
+    /// What of `line`, without its end, stands before its chain, and the chain that it carries there, checked against
+    /// nothing.
+    fn carried(line: &[u8]) -> Option<(&[u8], Chain)> {
         let (open, part) = line.split_at(line.len().checked_sub(CHAIN_PART)?);
         let hex = part
             .strip_prefix(CHAIN_KEY.as_bytes())?
             .strip_suffix(b"\"}")?;
         let mut carried = [0; 32];
         hex::decode_to_slice(hex, &mut carried).ok()?;
-        let next = self.next(&[open, b"}"]);
-        (next.0 == carried).then_some(next)
+        Some((open, Chain(carried)))
     }
 
     /// The chain of the line that `parts` make up, without its own chain.
