@@ -1997,6 +1997,12 @@ impl Task {
             .max_by_key(|pr| self.settled.get(*pr).map(|settled| settled.at))
     }
 
+    /// Whether a design of `row` is open or merged.
+    pub fn has_design(&self, row: &str) -> bool {
+        self.merged_design(row).is_some()
+            || self.open_requests_of(row, Of::Design).next().is_some()
+    }
+
     /// The PRs linked and the changes opened after its last step.
     pub fn linked_since_step(&self) -> Vec<&ChangeName> {
         let last = self

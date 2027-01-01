@@ -15,11 +15,13 @@ use co_core::{
     PieceNamed,
     PrLinked,
     PrOutside,
+    PrRow,
     PrSettled,
     PrState,
     Refusal,
     Resumed,
     RowMoved,
+    RowsDesigned,
     RunOver,
     StaffLimits,
 };
@@ -78,9 +80,12 @@ use co_watch::{
     },
 };
 
-use crate::duties::{
-    Desk,
-    Wakes as _,
+use crate::{
+    duties::{
+        Desk,
+        Wakes as _,
+    },
+    lastmerge::designs,
 };
 
 /// The staffed task (co-fixtures' `TaskFolder::staffed`).
@@ -237,7 +242,10 @@ impl Desk {
         Resolved {
             store: Arc::clone(self.store.reading()),
             staff: Arc::clone(&self.staff),
-            settings: settings(StaffLimits::default()),
+            settings: settings(StaffLimits {
+                designs_first: true,
+                ..StaffLimits::default()
+            }),
             room: Arc::clone(&self.room),
             offers,
             co: "bin/co".into(),
@@ -857,6 +865,112 @@ fn a_stop_that_excepts_a_row_keeps_no_review_of_a_request_from_outside() {
     assert_eq!(hears("T-0001 Theirs is free"), 1, "{heard:?}");
     assert_eq!(hears("`Damp` is held (the paint dries)"), 1, "{heard:?}");
     assert_eq!(hears("Ours") + hears("Wet"), 0, "{heard:?}");
+}
+
+impl Desk {
+    /// The request at `url` is the open design of the row `id`.
+    fn design_opens(&self, url: &str, id: &str) {
+        self.settled(url, PrState::Open);
+        let of = PrRow {
+            url: pull(url).into(),
+            row: id.to_owned(),
+            beside: Vec::new(),
+        };
+        for body in [of.into(), designs(url).into()] {
+            self.tasks.append(TASK, &session(LEAD), body, None).unwrap();
+        }
+    }
+
+    /// The merged design at `url` leaves the row `id` one piece.
+    fn left_whole(&self, url: &str, id: &str) {
+        let whole = RowsDesigned {
+            rows: Vec::new(),
+            of: id.to_owned(),
+            url: pull(url),
+            commit: "d".repeat(40).parse().unwrap(),
+        };
+        self.tasks
+            .append(TASK, &session(MANAGER), whole.into(), None)
+            .unwrap();
+    }
+}
+
+/// Breaks: offer a large row, or call the one whom it names, while its design is open or may still be split; or take it for
+/// one that stood open all the time, and nobody hears of it once its design left it one piece.
+#[test]
+fn a_large_row_reaches_its_takers_once_its_design_left_it_one_piece() {
+    for (owner, hears) in [
+        ("free (developer)", "T-0001 Last is free".to_owned()),
+        ("dry-peer", format!("{}: the page", call("Last"))),
+    ] {
+        let desk = Desk::waits(&[]);
+        desk.heard();
+        desk.design_opens(pr!(31), "Last");
+        desk.after(&[&format!("| Last: the page | {owner} | | open | 13 |")]);
+        assert_eq!(desk.heard(), [], "{owner}: its design is open");
+        desk.settled(pr!(31), PrState::Merged);
+        assert_eq!(desk.heard(), [], "{owner}: it may list rows");
+        desk.left_whole(pr!(31), "Last");
+        assert_eq!(desk.heard(), [told(PEER, &hears)]);
+        assert_eq!(desk.heard(), [], "{owner}: a later pass");
+    }
+}
+
+/// Break: say nothing of a large row that has no design, and its lead never hears how to open one.
+#[test]
+fn a_large_row_without_a_design_is_told_to_its_lead_once() {
+    let desk = Desk::waits(&[]);
+    desk.heard();
+    desk.after(&["| Last | free (developer) | | open | 13 |"]);
+    let Passed::Told(ids) = desk.pass(&[]) else {
+        panic!("the pass did not run")
+    };
+    let sent: Vec<_> = ids.into_iter().map(|id| desk.room.logged(id)).collect();
+    assert_eq!((sent.len(), sent[0].to.join(" ")), (1, LEAD.to_owned()));
+    desk.design_opens(pr!(31), "Last");
+    assert_eq!(desk.heard(), []);
+}
+
+/// Break: keep how a row stood before its design through the owner's stop, and nobody hears of it once the stop ends.
+#[test]
+fn a_row_whose_design_merged_under_a_stop_is_offered_once_that_ends() {
+    let desk = Desk::waits(&["| Last | free (developer) | | open | 13 |"]);
+    desk.heard();
+    let at = NOW.parse::<jiff::Timestamp>().unwrap().into();
+    let held = Change::Held {
+        at,
+        entry: "stop".to_owned(),
+        words: "stop".to_owned(),
+        except: Except::from([format!("{TASK}/Door")]),
+    };
+    desk.roster(held, "held");
+    desk.design_opens(pr!(31), "Last");
+    assert_eq!(desk.heard(), []);
+    desk.settled(pr!(31), PrState::Merged);
+    desk.left_whole(pr!(31), "Last");
+    assert_eq!(desk.heard(), [], "the owner's stop");
+    let lifted = Change::Lifted {
+        at,
+        entry: "go on".to_owned(),
+        words: "go on".to_owned(),
+        stops: None,
+    };
+    desk.roster(lifted, "lifted");
+    assert_eq!(desk.heard(), [told(PEER, "T-0001 Last is free")]);
+}
+
+/// Break: follow the merge of a design alone, which comes before it is known whether it lists rows, and the row is offered an
+/// hour later.
+#[test]
+fn a_design_that_left_its_row_one_piece_brings_a_pass() {
+    let desk = Desk::waits(&["| Last | free (developer) | | open | 13 |"]);
+    desk.design_opens(pr!(31), "Last");
+    desk.settled(pr!(31), PrState::Merged);
+    let whole = || {
+        desk.left_whole(pr!(31), "Last");
+        desk.room.moved(Part::Store);
+    };
+    assert!(desk.duty(AtWork).is_woken_by(whole));
 }
 
 /// Break: follow no change of the store, and a row that comes free is offered an hour later.
