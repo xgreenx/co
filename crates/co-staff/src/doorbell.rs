@@ -70,6 +70,10 @@ pub const RING_VERSION: u32 = 1;
 /// How long a ring waits for the session's socket to take its line.
 pub const RING_TIMEOUT: Duration = Duration::from_secs(2);
 
+/// How long a mod that is asked has to answer. One answers within milliseconds; an answer that comes after the connection closed
+/// goes to the next one, and ends the mod's listener where that is a ring.
+const ANSWER_TIMEOUT: Duration = Duration::from_secs(5);
+
 /// The longest a ring waits: a send timeout of zero waits without bound, and the system refuses one past its clock.
 const LONGEST: Duration = Duration::from_secs(24 * 60 * 60);
 
@@ -113,27 +117,37 @@ struct Answer {
 /// The folder of the sessions' sockets and of their message waits, in the home's cache.
 pub const INBOX: &str = "co-inbox";
 
-/// The folder each session listens in, on `<session>.sock`, and how long a ring waits there.
+/// The folder each session listens in, on `<session>.sock`, how long a ring waits there, and how long a question for its answer.
 #[derive(Clone, Debug)]
 pub struct Doorbell {
     sockets: PathBuf,
     timeout: TimeVal,
+    answer: TimeVal,
 }
 
 impl Doorbell {
     /// The doorbell of the sessions under `home`: `~/.cache/co-inbox`, where the mod listens.
     pub fn of(home: &Home) -> Doorbell {
-        Doorbell::at(home.cache(INBOX), RING_TIMEOUT)
+        Doorbell {
+            answer: Doorbell::within(ANSWER_TIMEOUT),
+            ..Doorbell::at(home.cache(INBOX), RING_TIMEOUT)
+        }
     }
 
-    /// The doorbell of the sessions listening in `sockets`, each ring's connect and write waiting up to `timeout`,
-    /// held between a microsecond and a day.
+    /// The doorbell of the sessions listening in `sockets`, each ring's connect and write, and each answer, waiting up to
+    /// `timeout`, held between a microsecond and a day.
     pub fn at(sockets: impl Into<PathBuf>, timeout: Duration) -> Doorbell {
-        let micros = timeout.clamp(Duration::from_micros(1), LONGEST).as_micros();
+        let timeout = Doorbell::within(timeout);
         Doorbell {
             sockets: sockets.into(),
-            timeout: TimeVal::microseconds(i64::try_from(micros).unwrap_or(i64::MAX)),
+            timeout,
+            answer: timeout,
         }
+    }
+
+    fn within(timeout: Duration) -> TimeVal {
+        let micros = timeout.clamp(Duration::from_micros(1), LONGEST).as_micros();
+        TimeVal::microseconds(i64::try_from(micros).unwrap_or(i64::MAX))
     }
 
     /// Rings `session`, on `<session>.sock` in its folder: whether its socket took the line. Nothing listening, a
@@ -182,7 +196,7 @@ impl Doorbell {
         self.open(session).is_ok()
     }
 
-    /// Asks the mod of `session`, and reads its line, which it writes within the timeout.
+    /// Asks the mod of `session`, and reads its line.
     fn asks(&self, session: &CompanySession) -> io::Result<bool> {
         let question = Question {
             v: RING_VERSION,
@@ -192,7 +206,7 @@ impl Doorbell {
             .write(&question)
             .map_err(io::Error::other)?;
         let mut socket = self.open(session)?;
-        setsockopt(&socket, sockopt::ReceiveTimeout, &self.timeout)?;
+        setsockopt(&socket, sockopt::ReceiveTimeout, &self.answer)?;
         let mut answer = String::new();
         let read = socket
             .write_all((line + "\n").as_bytes())
