@@ -1303,7 +1303,8 @@ fn a_run_of_a_commit_makes_what_the_repository_needs() {
 fn a_commit_that_no_copy_can_hold_is_told_what_to_do_instead() {
     let (_company, case) = Case::with_a_door();
     let clone = case.path("clone");
-    let head = clone.head();
+    fs::write(clone.join("Cargo.toml"), "[workspace]\n").expect("the manifest");
+    let head = clone.commit_all("a manifest");
     let link = format!("160000,{},lib/part", head.trim());
     clone.run(&["update-index", "--add", "--cacheinfo", &link]);
     clone.run(&["commit", "-q", "-m", "a part"]);
