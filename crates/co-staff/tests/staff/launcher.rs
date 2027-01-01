@@ -285,6 +285,28 @@ impl ServiceCheck for Answering {
     }
 }
 
+/// The check of a service that the CLI opens itself: no port shows before the CLI wrote its start to `starts`, as no
+/// process listens before it runs.
+struct Begun {
+    starts: PathBuf,
+    service: Answering,
+}
+
+impl ServiceCheck for Begun {
+    fn ports(&self, pid: Pid) -> io::Result<Vec<SocketAddr>> {
+        match fs::read_to_string(&self.starts) {
+            Ok(starts) if !starts.is_empty() => self.service.ports(pid),
+            Ok(_) => Ok(Vec::new()),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
+            Err(error) => Err(error),
+        }
+    }
+
+    fn probe(&self, address: SocketAddr, ask: &Ask<'_>) -> Answer {
+        self.service.probe(address, ask)
+    }
+}
+
 /// The check for a launcher whose CLI serves nowhere: its guard is none, so it is never asked.
 fn unused_check() -> Arc<dyn ServiceCheck> {
     Arc::new(Answering {
@@ -1753,20 +1775,16 @@ fn a_ring_the_launcher_has_no_descriptor_for_is_heard() {
 fn a_service_that_answers_without_a_token_halts_the_member_before_the_prompt() {
     let place = Place::new();
     let mailbox = Mailbox::holding(&[1]);
-    let guard = Guarding {
-        clear: "unset -m 'SAMPLE_*'".to_owned(),
-        ports: 1,
-        ask: "/probe/read".to_owned(),
-        body: "{}".to_owned(),
-        headers: Vec::new(),
-    };
     // The one port answers 200 to a tokenless call, so the check fails.
-    let check = Arc::new(Answering {
-        ports: vec![9001],
-        status: 200,
+    let check = Arc::new(Begun {
+        starts: place.folder().join("state/starts"),
+        service: Answering {
+            ports: vec![9001],
+            status: 200,
+        },
     });
     let launcher = place
-        .launch_serving(DONE, &mailbox, guard, check)
+        .launch_serving(DONE, &mailbox, serving_guard(), check)
         .open()
         .expect("the launcher opens");
 
