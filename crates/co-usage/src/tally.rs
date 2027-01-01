@@ -102,7 +102,7 @@ pub struct Places {
     pub sessions: SessionRecords,
     /// The harness launchers' folders, `~/.cache/co-harness`: Kimi Code's session logs and the launchers' records.
     pub harness: PathBuf,
-    /// What each session's `co agent` jobs spent.
+    /// What each session's jobs of a model spent.
     pub jobs: Jobs,
     /// `co`'s message log, the daemon's mailroom folder.
     pub messages: PathBuf,

@@ -64,7 +64,7 @@ pub enum Cursor {
         /// The offset after the last whole line read.
         offset: u64,
     },
-    /// A session's `co agent` jobs.
+    /// A session's jobs of a model.
     Jobs {
         /// The offset after the last whole line read.
         offset: u64,
@@ -83,7 +83,7 @@ pub enum Entry {
     Read(Vec<MessageNumber>),
     /// A turn a launcher recorded.
     Spend(Spend),
-    /// A `co agent` job.
+    /// A job of a model.
     Job(JobSpend),
 }
 
@@ -287,7 +287,7 @@ pub enum Kind {
     Wire,
     /// A launcher's `usage.jsonl`.
     Spends,
-    /// A session's `co agent` jobs.
+    /// A session's jobs of a model.
     Jobs,
 }
 
@@ -306,7 +306,7 @@ pub struct Log {
     pub read: Vec<MessageNumber>,
     /// The turns a launcher recorded.
     pub spends: Vec<Spend>,
-    /// The `co agent` jobs.
+    /// The jobs of a model.
     pub jobs: Vec<JobSpend>,
     /// When it last changed, as the last look found it; none where the system keeps no time.
     pub changed: Option<Timestamp>,

@@ -14,4 +14,5 @@
     judged, and the rest. No sentence of a model is shown.
   - `memory-looks.jsonl` tells for each look what each way named, how it ended, its dollars and its milliseconds. A look for which
     the day had no dollars left ends as `spent`. Of a part that failed it names the cause in one word, such as `sign-in` or `model`.
-  - `co usage` counts each question to a model among the jobs of the member whose step it was.
+  - `co usage` counts each question to a model among the jobs of the member whose step it was. One that was ended before it told its
+    cost is not in that count; the log and the day's dollars take it for the most that it might have cost.

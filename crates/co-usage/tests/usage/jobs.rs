@@ -1,4 +1,4 @@
-//! What a member's `co agent` jobs spent, from the log each job adds its line to.
+//! What a member's jobs of a model spent, from the log each job adds its line to.
 
 use std::{
     collections::BTreeMap,

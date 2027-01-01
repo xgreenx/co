@@ -33,7 +33,7 @@ struct RecallFile {
 /// One of the company's own texts.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Guide {
-    /// Its path in the checkout, `docs/org.md`.
+    /// Its path in the checkout, `docs/org.md`; the whole path of a skill that lies elsewhere.
     pub file: String,
     /// What it says.
     pub text: String,

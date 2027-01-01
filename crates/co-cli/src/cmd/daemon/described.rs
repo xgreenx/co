@@ -221,13 +221,13 @@ trait Remembered {
     fn remembered(&self) -> Text;
 }
 
-/// A part of a file of the company's checkout.
+/// A part of a file of the company's checkout, or of a skill that lies elsewhere.
 trait OfFile {
     fn in_file(&self, checkout: &Path) -> Text;
 }
 
 impl OfFile for Unit {
-    /// It as the memory has it, with its file below `checkout`.
+    /// It as the memory has it, with its file below `checkout`, where that is no whole path.
     fn in_file(&self, checkout: &Path) -> Text {
         let file = checkout.join(&self.file);
         Text {
