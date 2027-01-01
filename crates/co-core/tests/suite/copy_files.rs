@@ -4,6 +4,7 @@ use std::{
     error::Error,
     fs,
     os::unix::fs::symlink,
+    path::Path,
 };
 
 use co_core::CopyFiles as _;
@@ -22,6 +23,9 @@ fn a_copy_has_the_files_at_every_depth_but_no_link_and_nothing_left_out()
     fs::write(from.join("below/.git/config"), "history")?;
     symlink(folder.path().join("outside"), from.join("link"))?;
 
+    let mut files = from.plain_files(&[".git"])?;
+    files.sort();
+    assert_eq!(files, [Path::new("below/deep"), Path::new("top")]);
     from.copy_files(&to, &[".git"])?;
 
     assert_eq!(fs::read_to_string(to.join("top"))?, "top");

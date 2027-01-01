@@ -18,7 +18,10 @@ use std::{
         Read,
         Write,
     },
-    os::unix::net::UnixListener,
+    os::unix::{
+        fs::PermissionsExt as _,
+        net::UnixListener,
+    },
     path::{
         Path,
         PathBuf,
@@ -59,6 +62,7 @@ use co_core::{
     CliTokens,
     CompanySession,
     CopyFiles as _,
+    IfThere as _,
     LauncherRecord,
     MemberName,
     Pid,
@@ -77,6 +81,7 @@ use co_sys::{
     FileLock,
     NewSession,
     OwnFolder as _,
+    PlainFolder,
 };
 use co_usage::TurnLine;
 use jiff::Timestamp;
@@ -99,6 +104,8 @@ use crate::{
 const LOCK: &str = "lock";
 /// The CLI's home under the launcher's folder: its sign-in, its conversations and the files `setup` writes.
 const STATE: &str = "state";
+/// How the name of a file begins that is to take the place of one of the setup.
+const SPARE: &str = ".setup-";
 
 /// How long the plan's limits the launcher read stay fresh: a turn that ends later reads them again. The launcher
 /// reads them at its start and after each turn; between reads the board counts a window whose reset passed as reset.
@@ -405,6 +412,29 @@ impl<'m> Launch<'m> {
             .save(&self.folder)
             .map_err(LaunchError::io(&self.folder))?;
         Ok(record)
+    }
+
+    /// Writes the file `below` the launcher's folder whole, with `mode`. A link in the place of the launcher's folder, of one
+    /// on the way or of the file is refused, and nothing is written through one that takes such a place meanwhile.
+    fn write(&self, below: &Path, bytes: &[u8], mode: u32) -> Result<(), SetupError> {
+        let path = self.folder.join(below);
+        let launchers = self.folder.parent().unwrap_or(&self.folder);
+        let written = || -> io::Result<()> {
+            let below = path.strip_prefix(launchers).map_err(io::Error::other)?;
+            let (folder, name) =
+                below.parent().zip(below.file_name()).ok_or_else(|| {
+                    io::Error::new(io::ErrorKind::InvalidInput, "a file needs a name")
+                })?;
+            let folder = PlainFolder::made_below(launchers, folder)?;
+            // Opened for the refusal of a link alone.
+            folder.open_plain(name).if_there()?;
+            folder.replace_as(name, SPARE, bytes, mode)
+        };
+        written().map_err(|source| match Errno::from_io_error(&source) {
+            // A link, as macOS and Linux name it.
+            Some(Errno::LOOP | Errno::NOTDIR) => SetupError::Link(path.clone()),
+            _ => SetupError::io(&path)(source),
+        })
     }
 }
 
@@ -813,21 +843,26 @@ impl Launcher<'_> {
         });
     }
 
-    /// Writes the adapter's files and the skills under the CLI's home.
+    /// Writes the adapter's files and the skills under the CLI's home, each skill's file with its own permissions.
     fn setup(&mut self, home: &Path) -> Result<(), SetupError> {
+        let state = Path::new(STATE);
         for written in self.launch.adapter.setup(&self.launch.card, home)? {
-            let path = home.join(&written.path);
-            if let Some(parent) = path.parent() {
-                fs::create_dir_all(parent).map_err(SetupError::io(parent))?;
-            }
-            fs::write(&path, written.text).map_err(SetupError::io(&path))?;
+            let text = written.text.as_bytes();
+            self.launch.write(&state.join(&written.path), text, 0o644)?;
         }
-        let skills = home.join(self.launch.adapter.skills());
+        let skills = state.join(self.launch.adapter.skills());
         for source in &self.launch.skills {
             let Some(name) = source.file_name() else {
                 continue
             };
-            source.copy_files(&skills.join(name), &[])?;
+            let to = skills.join(name);
+            for file in source.plain_files(&[])? {
+                let from = source.join(&file);
+                let bytes = fs::read(&from).map_err(SetupError::io(&from))?;
+                let about = fs::metadata(&from).map_err(SetupError::io(&from))?;
+                let mode = about.permissions().mode();
+                self.launch.write(&to.join(&file), &bytes, mode)?;
+            }
         }
         Ok(())
     }
@@ -1119,6 +1154,11 @@ enum SetupError {
     Adapter(#[from] AdapterError),
     #[error(transparent)]
     Skill(#[from] Uncopied),
+    #[error(
+        "{0}: a link stands there or in the place of a folder above it, or a file in that of such a folder, so nothing was \
+         written"
+    )]
+    Link(PathBuf),
     #[error("{path}: {source}")]
     Io { path: PathBuf, source: io::Error },
 }

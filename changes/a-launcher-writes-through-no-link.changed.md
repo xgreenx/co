@@ -1,0 +1,2 @@
+- **A launcher writes the card, the settings and the skills of its member through no link.** Where one stands in the place of
+  such a file, or of a folder above it up to the launcher's own, the member is halted and its managers are told which path it is.

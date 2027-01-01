@@ -11,8 +11,11 @@ use std::{
 
 /// A folder whose files can be copied.
 pub trait CopyFiles {
-    /// Copies the regular files under it into the folder `to`, folders included; what is named as one of `left_out` stays
-    /// behind at every depth, and so does a link, which may lead out of the folder.
+    /// The regular files under it, each by its path below it. What is named as one of `left_out` is passed over at every
+    /// depth, and so is a link, which may lead out of the folder.
+    fn plain_files(&self, left_out: &[&str]) -> Result<Vec<PathBuf>, Uncopied>;
+
+    /// Copies its [`CopyFiles::plain_files`] into the folder `to`, each with the folders above it.
     fn copy_files(&self, to: &Path, left_out: &[&str]) -> Result<(), Uncopied>;
 }
 
@@ -34,21 +37,34 @@ impl Uncopied {
 }
 
 impl CopyFiles for Path {
-    fn copy_files(&self, to: &Path, left_out: &[&str]) -> Result<(), Uncopied> {
-        fs::create_dir_all(to).map_err(Uncopied::at(to))?;
+    fn plain_files(&self, left_out: &[&str]) -> Result<Vec<PathBuf>, Uncopied> {
+        let mut files = Vec::new();
         for entry in fs::read_dir(self).map_err(Uncopied::at(self))? {
             let entry = entry.map_err(Uncopied::at(self))?;
             let name = entry.file_name();
             if left_out.iter().any(|left| name == *left) {
                 continue;
             }
-            let (from, to) = (entry.path(), to.join(name));
-            let kind = entry.file_type().map_err(Uncopied::at(&from))?;
+            let path = entry.path();
+            let kind = entry.file_type().map_err(Uncopied::at(&path))?;
             if kind.is_dir() {
-                from.copy_files(&to, left_out)?;
+                let below = path.plain_files(left_out)?;
+                files.extend(below.iter().map(|file| Path::new(&name).join(file)));
             } else if kind.is_file() {
-                fs::copy(&from, &to).map_err(Uncopied::at(&from))?;
+                files.push(PathBuf::from(name));
             }
+        }
+        Ok(files)
+    }
+
+    fn copy_files(&self, to: &Path, left_out: &[&str]) -> Result<(), Uncopied> {
+        fs::create_dir_all(to).map_err(Uncopied::at(to))?;
+        for file in self.plain_files(left_out)? {
+            let (from, to) = (self.join(&file), to.join(&file));
+            if let Some(folder) = to.parent() {
+                fs::create_dir_all(folder).map_err(Uncopied::at(folder))?;
+            }
+            fs::copy(&from, &to).map_err(Uncopied::at(&from))?;
         }
         Ok(())
     }
