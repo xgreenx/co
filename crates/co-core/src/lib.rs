@@ -349,6 +349,8 @@ pub use process::{
     SessionRecords,
     Sessions,
     SessionsError,
+    SharedRecord,
+    StartLead,
     StartsAlone,
     SteadyGit,
     System,

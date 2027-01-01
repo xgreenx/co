@@ -17,10 +17,7 @@ use std::{
         Path,
         PathBuf,
     },
-    process::{
-        Command,
-        Stdio,
-    },
+    process::Stdio,
 };
 
 use co_adapters::{
@@ -55,9 +52,12 @@ use serde::{
 };
 use tempfile::TempDir;
 
-use crate::heard::{
-    Got,
-    Recorded,
+use crate::{
+    heard::{
+        Got,
+        Recorded,
+    },
+    starts,
 };
 
 /// The fake Codex CLI.
@@ -150,7 +150,7 @@ impl Installed {
 
     fn install(&self) -> Install {
         Install {
-            executable: self.opt().join("codex"),
+            program: starts::free(self.opt().join("codex"), &self.launcher()),
             model: MODEL.to_owned(),
             folder: self.launcher(),
         }
@@ -188,11 +188,15 @@ impl Installed {
     /// Runs `planned` to its exit in the work folder, as the launcher does, and hears each line it printed.
     fn run(&self, adapter: &mut dyn Adapter, planned: &Planned) -> Vec<Got> {
         let turn = &planned.turn;
-        let (program, args) = turn.argv.split_first().expect("a program");
-        let mut child = Command::new(program)
-            .args(args)
-            .envs(adapter.env())
-            .env("HOME", self.user())
+        let start = adapter.program().start(
+            adapter.vendor(),
+            &turn.args,
+            &self.user(),
+            &adapter.env(),
+        );
+        let mut child = start
+            .and_then(|start| Ok(start.command().expect("a command")))
+            .expect("a start")
             .current_dir(self.work())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -281,11 +285,7 @@ struct Planned {
 
 impl Planned {
     fn of(turn: Turn) -> Planned {
-        let args = turn
-            .argv
-            .iter()
-            .map(|arg| arg.to_string_lossy().into_owned())
-            .collect();
+        let args = turn.args.clone();
         Planned { turn, args }
     }
 
@@ -338,7 +338,7 @@ fn a_first_summon_starts_a_thread_on_the_card_and_names_it() {
         .turn(adapter.as_mut(), None, "run the probe command")
         .expect("a turn");
     let args = &turn.args;
-    assert_eq!(&args[1..3], ["exec", "--json"]);
+    assert_eq!(&args[..2], ["exec", "--json"]);
     assert_eq!(args.last().map(String::as_str), Some("-"));
     assert!(!args.iter().any(|arg| arg == "resume"), "{args:?}");
     assert_eq!(
@@ -515,7 +515,7 @@ fn the_switches_turn_off_what_reaches_out_and_pass_no_credential_variable() {
         .canonicalize()
         .expect("the install")
         .join("codex");
-    assert_eq!(args[0], executable.display().to_string());
+    assert_eq!(adapter.program().path(), executable);
     assert!(
         args.windows(2).any(|pair| pair == ["-m", MODEL]),
         "{args:?}"

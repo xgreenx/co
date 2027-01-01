@@ -25,7 +25,6 @@ use co_command::lock::{
     Lock,
     LockFolder,
     own::{
-        Lead,
         Started,
         Unlocked,
     },
@@ -33,6 +32,7 @@ use co_command::lock::{
 use co_core::{
     Home as HomeFolder,
     MemberName,
+    StartLead,
 };
 use tempfile::TempDir;
 
@@ -102,7 +102,7 @@ impl Home {
         Ok(fs::write(file, text)?)
     }
 
-    fn lead(&self, table: &str, name: &str) -> Result<Lead, Unlocked> {
+    fn lead(&self, table: &str, name: &str) -> Result<StartLead, Unlocked> {
         let lock: Lock = toml::from_str(table).expect("the table reads");
         let started = Started {
             name: name.parse().expect("a name"),
@@ -221,7 +221,7 @@ impl Home {
 
     /// What the program of `ann` prints as it does `act` on the path or line `on`, and whether it went well.
     fn acts(&self, act: Act, on: &str) -> Result<(bool, String), Box<dyn Error>> {
-        let Lead { words, .. } = self.lead(TABLE, "ann")?;
+        let StartLead { words, .. } = self.lead(TABLE, "ann")?;
         let (first, others) = words.split_first().ok_or("no lock")?;
         let done = Command::new(first)
             .args(others)
@@ -443,7 +443,7 @@ fn no_other_start_of_the_program_opens_its_places() -> Outcome {
 #[cfg(target_os = "macos")]
 fn a_start_begins_with_the_lock_of_whom_the_table_names() -> Outcome {
     let home = Home::open()?;
-    let Lead { words, vars } = home.lead(TABLE, "ann")?;
+    let StartLead { words, vars } = home.lead(TABLE, "ann")?;
     let at = |below: &str| home.folder.join(below).display().to_string();
     let program = format!("PROGRAM={}", at("programs/one"));
     let profile = at(".local/state/co/lock/profile-own.sb");
@@ -463,9 +463,9 @@ fn a_start_begins_with_the_lock_of_whom_the_table_names() -> Outcome {
         ("OWN_STORE", at("work/own/local_ann/store")),
     ];
     assert_eq!(vars, own.map(|(name, value)| (name.to_owned(), value)));
-    assert_eq!(home.lead(TABLE, "bo")?, Lead::default());
+    assert_eq!(home.lead(TABLE, "bo")?, StartLead::default());
     home.lock.switch(false)?;
-    assert_eq!(home.lead(TABLE, "ann")?, Lead::default());
+    assert_eq!(home.lead(TABLE, "ann")?, StartLead::default());
     Ok(())
 }
 
@@ -483,7 +483,7 @@ fn a_part_that_is_not_laid_starts_nothing() -> Outcome {
         assert!(lays && named, "{why}");
         home.lock.lay(&toml::from_str::<Lock>(TABLE)?)?;
     }
-    assert_eq!(home.lead(TABLE, "bo")?, Lead::default());
+    assert_eq!(home.lead(TABLE, "bo")?, StartLead::default());
     Ok(())
 }
 

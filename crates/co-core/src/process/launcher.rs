@@ -10,7 +10,10 @@ use std::{
         Path,
         PathBuf,
     },
-    sync::Arc,
+    sync::{
+        Arc,
+        Mutex,
+    },
 };
 
 use jiff::Timestamp;
@@ -37,6 +40,7 @@ use crate::{
     MemberName,
     company::LAUNCHD_PREFIX,
     replace::Replace as _,
+    whole::Whole as _,
 };
 
 /// What a launcher keeps beside its lock, `record.json`: the launcher and the vendor CLI it runs, each by its pid and
@@ -248,6 +252,67 @@ impl LauncherRecord {
     fn launcher_in<'c>(&self, chain: &'c [Proc]) -> Option<&'c Proc> {
         let launcher = self.launcher.as_ref()?;
         chain.iter().find(|proc| proc.start() == *launcher)
+    }
+}
+
+/// A launcher's record as the parts of its process share it: each change is written as it is made.
+#[derive(Debug)]
+pub struct SharedRecord {
+    folder: PathBuf,
+    record: Mutex<LauncherRecord>,
+}
+
+impl SharedRecord {
+    /// The record of the launcher's `folder`, empty until it is opened.
+    pub fn at(folder: PathBuf) -> SharedRecord {
+        SharedRecord {
+            folder,
+            record: Mutex::default(),
+        }
+    }
+
+    /// The launcher's folder.
+    pub fn folder(&self) -> &Path {
+        &self.folder
+    }
+
+    /// Takes what stands in the folder with `change`, and writes it. Where either fails, nothing is taken.
+    pub fn open(&self, change: impl FnOnce(&mut LauncherRecord)) -> io::Result<()> {
+        let mut record = LauncherRecord::read(&self.folder)?;
+        change(&mut record);
+        record.save(&self.folder)?;
+        *self.record.lock().whole() = record;
+        Ok(())
+    }
+
+    /// It as it stands.
+    pub fn now(&self) -> LauncherRecord {
+        self.record.lock().whole().clone()
+    }
+
+    /// Makes `change` and writes the record; one that is not written is told in the log, and holds in this process.
+    pub fn change<T>(&self, change: impl FnOnce(&mut LauncherRecord) -> T) -> T {
+        let mut record = self.record.lock().whole();
+        let made = change(&mut record);
+        if let Err(error) = record.save(&self.folder) {
+            tracing::warn!(
+                folder = %self.folder.display(),
+                %error,
+                "co_core::process::SharedRecord::change: the record was not written"
+            );
+        }
+        made
+    }
+
+    /// Notes that the vendor CLI runs as the process `pid`, for a turn or to answer a question.
+    pub fn started(&self, pid: Pid) {
+        let started = pid.read().map(|proc| proc.start());
+        self.change(|record| record.harness = started);
+    }
+
+    /// Notes that no vendor CLI runs.
+    pub fn ended(&self) {
+        self.change(|record| record.harness = None);
     }
 }
 

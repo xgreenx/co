@@ -3,7 +3,6 @@
 //! made for this run alone. The server signs its request to Kimi with the member's own sign-in, which never leaves it.
 
 use std::{
-    ffi::OsString,
     io::{
         Read,
         Write,
@@ -14,10 +13,7 @@ use std::{
         TcpListener,
         TcpStream,
     },
-    path::{
-        Path,
-        PathBuf,
-    },
+    path::Path,
 };
 
 use co_core::{
@@ -30,6 +26,7 @@ use serde::Deserialize;
 use crate::{
     AdapterError,
     Vendor,
+    program::Program,
     usage::{
         Asked,
         NoUsage,
@@ -122,7 +119,7 @@ impl Window {
 
 /// `kimi web`'s answer for the plan's usage.
 pub struct WebUsage {
-    pub(crate) executable: PathBuf,
+    pub(crate) program: Program,
 }
 
 impl WebUsage {
@@ -188,14 +185,9 @@ impl ReadUsage for WebUsage {
             .and_then(|listener| listener.local_addr())
             .map_err(|error| failed(NoUsage::NoPort(error)))?
             .port();
-        let argv: [OsString; 4] = [
-            "web".into(),
-            "--json".into(),
-            "--port".into(),
-            port.to_string().into(),
-        ];
-        let server =
-            Asked::start(Vendor::Kimi, (self.executable.as_ref(), &argv), home, env)?;
+        let port = port.to_string();
+        let args = ["web", "--json", "--port", &port].map(str::to_owned);
+        let server = Asked::start(Vendor::Kimi, (&self.program, &args), home, env)?;
         let ready: Ready = serde_json::from_str(&server.line()?)
             .map_err(|error| failed(NoUsage::NoToken(error)))?;
         let served = ready.port();

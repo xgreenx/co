@@ -31,9 +31,12 @@ use co_fixtures::{
 };
 use tempfile::TempDir;
 
-use crate::heard::{
-    Got,
-    Recorded,
+use crate::{
+    heard::{
+        Got,
+        Recorded,
+    },
+    starts,
 };
 
 const MODEL: &str = "kimi-code/k3.1-pro";
@@ -88,7 +91,7 @@ impl Installed {
 
     fn install(&self) -> Install {
         Install {
-            executable: self.executable(),
+            program: starts::free(self.executable(), self.root.path()),
             model: MODEL.to_owned(),
             folder: self.root.path().to_owned(),
         }
@@ -131,18 +134,9 @@ fn a_new_session_runs_on_the_card_and_is_kept_at_the_turns_end() {
             ("KIMI_CODE_NO_AUTO_UPDATE", "1".to_owned()),
         ]
     );
-    let exe = installed.executable().display().to_string();
     assert_eq!(
-        turn.argv,
-        [
-            exe.as_str(),
-            "--output-format",
-            "stream-json",
-            "-m",
-            MODEL,
-            "-p",
-            PROMPT
-        ]
+        turn.args,
+        ["--output-format", "stream-json", "-m", MODEL, "-p", PROMPT]
     );
     assert!(turn.stdin.is_empty());
     assert_eq!(
@@ -160,11 +154,9 @@ fn a_summon_resumes_the_session_it_names() {
         .turn(&card(), Some(&Conversation(RESUMED.to_owned())), PROMPT)
         .expect("the turn");
 
-    let exe = installed.executable().display().to_string();
     assert_eq!(
-        turn.argv,
+        turn.args,
         [
-            exe.as_str(),
             "--output-format",
             "stream-json",
             "-m",

@@ -7,12 +7,14 @@ use std::{
         Path,
         PathBuf,
     },
+    sync::Arc,
 };
 
 use co_core::{
     Build,
     ConfigError as BuildError,
     MemberName,
+    SharedRecord,
 };
 use serde::Deserialize;
 use thiserror::Error;
@@ -20,6 +22,10 @@ use thiserror::Error;
 use crate::{
     Install,
     Vendor,
+    program::{
+        Locks,
+        Program,
+    },
 };
 
 /// The harness config's file in the build folder.
@@ -96,6 +102,11 @@ impl HarnessToml {
         Ok(build.read(FILE)?)
     }
 
+    /// The same; one that names no member where the file is not there.
+    pub fn if_there(build: &Build) -> Result<HarnessToml, ConfigError> {
+        Ok(build.read_if_there(FILE)?.unwrap_or_default())
+    }
+
     /// The member's row.
     pub fn member(&self, name: &MemberName) -> Result<&MemberRow, ConfigError> {
         self.member
@@ -103,12 +114,21 @@ impl HarnessToml {
             .ok_or_else(|| ConfigError::NoMember(name.clone()))
     }
 
-    /// The vendor's CLI under `home`, with the launcher's `folder`.
+    /// Each member's work folder under `home`.
+    pub fn works(&self, home: &Path) -> BTreeMap<MemberName, PathBuf> {
+        let works = self.member.iter();
+        works
+            .map(|(name, row)| (name.clone(), home.join(&row.work)))
+            .collect()
+    }
+
+    /// The vendor's CLI under `home`, each start of it led by `locks` and noted in the launcher's `record`.
     pub fn install(
         &self,
         vendor: Vendor,
         home: &Path,
-        folder: PathBuf,
+        locks: Arc<dyn Locks>,
+        record: Arc<SharedRecord>,
     ) -> Result<Install, ConfigError> {
         let row = self
             .launcher
@@ -116,9 +136,9 @@ impl HarnessToml {
             .get(&vendor)
             .ok_or(ConfigError::NoAdapter(vendor))?;
         Ok(Install {
-            executable: home.join(&row.executable),
             model: row.model.clone(),
-            folder,
+            folder: record.folder().to_owned(),
+            program: Program::new(home.join(&row.executable), locks, record),
         })
     }
 

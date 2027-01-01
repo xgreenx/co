@@ -894,6 +894,21 @@ impl Found {
             self.wrong.push(format!("build/{SHELL}: {fault}"));
             return;
         }
+        let works = HarnessToml::if_there(build);
+        let fault = works.map(|harness| {
+            let home = home.path().canonicalize().ok()?;
+            lock.own_fault(&home, &harness.works(&home))
+        });
+        match fault {
+            Ok(None) => {}
+            Ok(Some(fault)) => {
+                self.wrong.push(format!("build/{SHELL}: {fault}"));
+                return;
+            }
+            Err(e) => self
+                .wrong
+                .push(format!("`[lock.own]` of build/{SHELL} is not checked: {e}")),
+        }
         let compared = LockFolder::of(home).and_then(|parts| {
             let gone = parts.gone(&lock)?;
             let (lock, said) = lock.standing(parts.home())?;

@@ -4,7 +4,6 @@
 //! CLI's home; the adapter writes the member's agent there and the settings it runs on.
 
 use std::{
-    ffi::OsString,
     path::{
         Path,
         PathBuf,
@@ -14,12 +13,8 @@ use std::{
 
 use co_core::{
     CliTokens,
-    Command,
-    CommandRunner,
-    Env,
     LimitWindow,
     PlanLimit,
-    System,
     company::OWNER,
     pattern,
 };
@@ -44,11 +39,11 @@ use crate::{
     Ended,
     Heard,
     Install,
-    MemberEnv as _,
     Output,
     Turn,
     Vendor,
     Written,
+    program::Program,
     usage::{
         ReadUsage,
         USAGE_WITHIN,
@@ -65,8 +60,9 @@ const SKILLS: &str = ".gemini/config/skills";
 /// agy's settings.
 const SETTINGS: &str = ".gemini/antigravity-cli/settings.json";
 
-/// The main agent's tools: an agent file that names none gets a small read-only set, with no command to run.
-const TOOLS: [&str; 4] = ["read_file", "edit_file", "write_file", "run_command"];
+/// The main agent's tools: an agent file that names none gets a small read-only set, with no command to run. Each file goes
+/// through a command, since the lock can't tell a tool that agy runs in its own process from agy itself.
+const TOOLS: [&str; 1] = ["run_command"];
 
 /// How agy 1.5.30, the release `build/harness.toml` pins, starts its stderr line when it holds no sign-in, or did not
 /// get to check it in time. A new release is recorded again (`tests/antigravity/RECORDING.md`), and the tests show a
@@ -239,7 +235,7 @@ impl Bucket {
 
 /// agy's report of its plan's usage: `agy usage --json`.
 pub struct AgyUsage {
-    executable: PathBuf,
+    program: Program,
 }
 
 impl AgyUsage {
@@ -267,17 +263,15 @@ impl ReadUsage for AgyUsage {
         home: &Path,
         env: &[(&'static str, String)],
     ) -> Result<UsageRead, AdapterError> {
-        let argv = [
-            self.executable.display().to_string(),
-            "usage".to_owned(),
-            "--json".to_owned(),
-        ];
+        let args = ["usage", "--json"].map(str::to_owned);
         let ran = |source| AdapterError::Run {
             vendor: Vendor::Antigravity,
             source,
         };
-        let done = System::default()
-            .run(&Command::new(argv, USAGE_WITHIN).env(Env::of_member(home, env)))
+        let start = self.program.start(Vendor::Antigravity, &args, home, env)?;
+        let done = self
+            .program
+            .answers(start, USAGE_WITHIN)
             .and_then(|done| done.checked())
             .map_err(ran)?;
         let answer = String::from_utf8_lossy(&done.stdout).trim().to_owned();
@@ -291,7 +285,7 @@ impl ReadUsage for AgyUsage {
 
 /// agy at its install.
 struct Antigravity {
-    executable: PathBuf,
+    program: Program,
     model: String,
 }
 
@@ -299,7 +293,7 @@ impl Antigravity {
     fn of(install: Install) -> Result<Antigravity, AdapterError> {
         install.stands(Vendor::Antigravity)?;
         Ok(Antigravity {
-            executable: install.executable,
+            program: install.program,
             model: install.model,
         })
     }
@@ -363,9 +357,22 @@ impl Adapter for Antigravity {
         Vendor::Antigravity
     }
 
-    /// The release that runs stays the one installed.
+    fn program(&self) -> &Program {
+        &self.program
+    }
+
+    /// The release that runs stays the one installed, and agy keeps its sign-in in a file in place of the keychain, which
+    /// it does where it finds itself in a session over ssh.
     fn env(&self) -> Vec<(&'static str, String)> {
-        vec![("AGY_CLI_DISABLE_AUTO_UPDATE", "true".to_owned())]
+        vec![
+            ("AGY_CLI_DISABLE_AUTO_UPDATE", "true".to_owned()),
+            ("SSH_TTY", "file".to_owned()),
+        ]
+    }
+
+    /// The whole agent file: agy reads it, with the list of tools, on a new conversation alone.
+    fn binds(&self, card: &Card) -> Result<String, AdapterError> {
+        FrontMatter { card }.file()
     }
 
     fn setup(&mut self, card: &Card, _home: &Path) -> Result<Vec<Written>, AdapterError> {
@@ -390,18 +397,14 @@ impl Adapter for Antigravity {
     }
 
     /// By `antigravity login --status`.
-    fn signed_in(&self, _card: &Card, home: &Path) -> Result<(), AdapterError> {
-        let argv = [
-            self.executable.display().to_string(),
-            "login".to_owned(),
-            "--status".to_owned(),
-        ];
-        Vendor::Antigravity.check_sign_in(argv, home, &self.env(), |done| {
+    fn signed_in(&self, card: &Card, home: &Path) -> Result<(), AdapterError> {
+        let status = ["login", "--status"].map(str::to_owned);
+        let asked = (&self.program, status.as_slice());
+        Vendor::Antigravity.check_sign_in(asked, home, &self.env(), |done| {
             done.stderr.starts_with(NO_SIGN_IN).then(|| {
                 format!(
-                    "is missing: the member needs `antigravity login` with its own HOME={}, which {OWNER} runs in a \
-                     terminal",
-                    home.display()
+                    "is missing: the member needs `co harness cli {} -- login`, which {OWNER} runs in a terminal",
+                    card.name
                 )
             })
         })
@@ -418,11 +421,11 @@ impl Adapter for Antigravity {
         conversation: Option<&Conversation>,
         prompt: &str,
     ) -> Result<Turn, AdapterError> {
-        let mut argv: Vec<OsString> = vec![self.executable.clone().into()];
+        let mut args: Vec<String> = Vec::new();
         if let Some(conversation) = conversation {
-            argv.extend(["--conversation".into(), conversation.0.clone().into()]);
+            args.extend(["--conversation".to_owned(), conversation.0.clone()]);
         }
-        argv.extend(
+        args.extend(
             [
                 "--agent",
                 card.role.as_str(),
@@ -436,7 +439,7 @@ impl Adapter for Antigravity {
                 "--output-format",
                 "stream-json",
             ]
-            .map(OsString::from),
+            .map(str::to_owned),
         );
         let line = Prompt {
             message: Content { content: prompt },
@@ -446,7 +449,7 @@ impl Adapter for Antigravity {
         let mut stdin =
             serde_json::to_vec(&line).expect("a struct of strings serializes");
         stdin.push(b'\n');
-        Ok(Turn { argv, stdin })
+        Ok(Turn { args, stdin })
     }
 
     fn heard(&mut self, from: Output, line: &str) -> Option<Heard> {
@@ -483,7 +486,7 @@ impl Adapter for Antigravity {
 
     fn usage(&self) -> Box<dyn ReadUsage> {
         Box::new(AgyUsage {
-            executable: self.executable.clone(),
+            program: self.program.clone(),
         })
     }
 }

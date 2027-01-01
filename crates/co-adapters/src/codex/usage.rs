@@ -1,10 +1,7 @@
 //! Codex's report of its plan's usage: `codex app-server` asked over its stdio for `account/rateLimits/read`, the
 //! request its own status panel answers from. Codex signs the request with the member's sign-in in its home.
 
-use std::{
-    ffi::OsString,
-    path::Path,
-};
+use std::path::Path;
 
 use co_core::{
     LimitWindow,
@@ -19,6 +16,7 @@ use serde::{
 use crate::{
     AdapterError,
     Vendor,
+    program::Program,
     usage::{
         Asked,
         NoUsage,
@@ -138,7 +136,7 @@ impl Window {
 
 /// `codex app-server`'s answer for the plan's usage.
 pub struct ServerUsage {
-    pub(crate) executable: String,
+    pub(crate) program: Program,
     pub(crate) switches: Vec<String>,
 }
 
@@ -175,10 +173,9 @@ impl ReadUsage for ServerUsage {
             vendor: Vendor::Codex,
             why,
         };
-        let mut argv: Vec<OsString> = vec!["app-server".into()];
-        argv.extend(self.switches.iter().map(OsString::from));
-        let mut server =
-            Asked::start(Vendor::Codex, (self.executable.as_ref(), &argv), home, env)?;
+        let mut args = vec!["app-server".to_owned()];
+        args.extend(self.switches.iter().cloned());
+        let mut server = Asked::start(Vendor::Codex, (&self.program, &args), home, env)?;
         let hello = Initialize {
             client_info: ClientInfo {
                 name: "co",

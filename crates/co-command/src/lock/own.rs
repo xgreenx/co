@@ -15,8 +15,10 @@ use std::{
 };
 
 use co_core::{
+    IfThere as _,
     MemberName,
     SANDBOX,
+    StartLead,
 };
 use serde::Deserialize;
 use thiserror::Error;
@@ -219,15 +221,6 @@ pub struct Started {
     pub session: String,
 }
 
-/// What a start of a member's program begins with: nothing for one that no lock holds.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Lead {
-    /// The words in front of the program.
-    pub words: Vec<String>,
-    /// The variables of the lock's table.
-    pub vars: Vec<(String, String)>,
-}
-
 /// Why a program that the table locks does not start.
 #[derive(Debug, Error)]
 pub enum Unlocked {
@@ -259,7 +252,7 @@ impl LockFolder {
         lock: &Lock,
         started: &Started,
         program: &Path,
-    ) -> Result<Lead, Unlocked> {
+    ) -> Result<StartLead, Unlocked> {
         let name = started.name.as_str();
         // `who` names members, and no role.
         if !lock
@@ -267,7 +260,7 @@ impl LockFolder {
             .as_ref()
             .is_some_and(|own| own.who.holds(name, name))
         {
-            return Ok(Lead::default());
+            return Ok(StartLead::default());
         }
         let unread = |path: &Path| {
             let path = path.to_owned();
@@ -275,25 +268,17 @@ impl LockFolder {
         };
         let off = self.folder.join(SWITCH);
         if off.try_exists().map_err(unread(&off))? {
-            return Ok(Lead::default());
-        }
-        for sign in SIGNS.map(|sign| self.folder.join(sign)) {
-            match fs::read(&sign) {
-                Ok(_) => {}
-                Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {
-                    return Err(Unlocked::Within);
-                }
-                Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                    return Err(Unlocked::Missing(sign));
-                }
-                Err(error) => return Err(unread(&sign)(error)),
-            }
+            return Ok(StartLead::default());
         }
         let profile = self.folder.join(PROFILE);
-        for part in [Path::new(SANDBOX), &profile] {
+        let signs = SIGNS.map(|sign| self.folder.join(sign));
+        for part in [Path::new(SANDBOX), &profile, &signs[0], &signs[1]] {
             if !part.try_exists().map_err(unread(part))? {
                 return Err(Unlocked::Missing(part.to_owned()));
             }
+        }
+        if self.holds_this().map_err(unread(&self.folder))? {
+            return Err(Unlocked::Within);
         }
         // macOS knows a process by the real path of its program.
         let program = program.canonicalize().map_err(unread(program))?;
@@ -312,10 +297,24 @@ impl LockFolder {
         let own = lock.kept_vars.iter().map(|(Variable(name), value)| {
             (name.clone(), value.spelled(&self.home, &started.session))
         });
-        Ok(Lead {
+        Ok(StartLead {
             words: words.into(),
             vars: shared.chain(own).collect(),
         })
+    }
+
+    /// Whether this process runs under one of the locks: then a sign does not read.
+    pub fn holds_this(&self) -> io::Result<bool> {
+        for sign in SIGNS {
+            match fs::read(self.folder.join(sign)).if_there() {
+                Ok(_) => {}
+                Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {
+                    return Ok(true);
+                }
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(false)
     }
 
     /// The text of the profile for `lock`; none without `[lock.own]`. It is the members' own, then the rules that open and

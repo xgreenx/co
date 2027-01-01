@@ -10,6 +10,7 @@ mod alone;
 mod darwin;
 mod git_version;
 mod launcher;
+mod lead;
 #[cfg(target_os = "linux")]
 mod linux;
 mod others;
@@ -67,7 +68,9 @@ pub use launcher::{
     LauncherRoots,
     LimitWindow,
     PlanLimit,
+    SharedRecord,
 };
+pub use lead::StartLead;
 pub use others::{
     OthersClone,
     SANDBOX,
