@@ -4,7 +4,10 @@ use std::{
     collections::BTreeSet,
     error::Error,
     fs,
-    path::PathBuf,
+    path::{
+        Path,
+        PathBuf,
+    },
     sync::{
         Arc,
         Condvar,
@@ -38,6 +41,7 @@ use co_memory::{
             Cause,
             End,
             Fitting,
+            Graded,
             Helpers,
             Look,
             Lost,
@@ -60,6 +64,14 @@ type Outcomes<T = ()> = Result<T, Box<dyn Error>>;
 /// Longer than any look here takes.
 pub(crate) const SOON: Duration = Duration::from_secs(20);
 
+/// What was searched for.
+#[derive(Debug, PartialEq)]
+struct Searched {
+    lines: Vec<(Measure, String)>,
+    /// How many texts of each line.
+    most: usize,
+}
+
 /// What answers a look, and what it was asked.
 #[derive(Default)]
 struct Models {
@@ -72,6 +84,7 @@ struct Models {
     /// What the stronger one says; none fails.
     writer: Option<&'static str>,
     asked: Mutex<Vec<Question>>,
+    searched: Mutex<Vec<Searched>>,
 }
 
 impl Models {
@@ -111,8 +124,12 @@ impl Helpers for Models {
         &self,
         _: &[Readable],
         lines: &[(Measure, String)],
-        _: usize,
+        most: usize,
     ) -> Result<Vec<Vec<(usize, f32)>>, Unanswered> {
+        self.searched.lock().whole().push(Searched {
+            lines: lines.to_vec(),
+            most,
+        });
         Ok(lines.iter().map(|_| self.near.clone()).collect())
     }
 }
@@ -203,6 +220,58 @@ fn the_ways_take_turns() -> Outcomes {
     assert_eq!(named, [2, 6]);
     assert!((report.dollars() - 1.5).abs() < 1e-9, "{report:?}");
     Ok(())
+}
+
+/// A call is searched for by what its input says, by meaning and by words apart, among all texts; one whose input was cut by what is
+/// left of it. Breaks: search for the names of its fields or the signs of JSON; lose the string that was cut; join the meaning into the
+/// ranking by words; or count the first of a ranking alone.
+#[test]
+fn a_call_is_searched_by_what_its_input_says() {
+    for (given, says) in [
+        (
+            r#"{"command":"oven \"off\"\nlight on","times":3,"at":[{"door":"back: 2"},"é"],"now":true}"#,
+            "oven \"off\"\nlight on\nback: 2\né",
+        ),
+        (
+            r#"{"file_path": "list.md", "content": "Ten\nloaves\"#,
+            "list.md\nTen\nloaves",
+        ),
+        (r#"{"file_path": "list.md", "cont"#, "list.md\ncont"),
+    ] {
+        let models = Arc::new(Models {
+            situations: Some("none"),
+            ..Models::default()
+        });
+        let mut asked = look(&[Way::Situations], SOON);
+        if let About::Call { input, .. } = &mut asked.about {
+            *input = given.to_owned();
+        }
+        fitting(asked, &models);
+        let lines = [Measure::Meaning, Measure::Words].map(|by| (by, says.to_owned()));
+        let searched = Searched {
+            lines: lines.to_vec(),
+            most: 10,
+        };
+        assert_eq!(*models.searched.lock().whole(), [searched]);
+    }
+}
+
+/// Breaks: search for no words, by which the oldest texts are as near as any; or have a model sift them.
+#[test]
+fn a_call_that_says_nothing_finds_nothing() {
+    let models = Arc::new(Models {
+        situations: Some("1"),
+        near: vec![(0, 0.9)],
+        ..Models::default()
+    });
+    let mut asked = look(&[Way::Situations], SOON);
+    if let About::Call { input, .. } = &mut asked.about {
+        *input = r#"{"times":3}"#.to_owned();
+    }
+    let found = fitting(asked, &models);
+    assert!(models.searched.lock().whole().is_empty());
+    assert!(models.asked.lock().whole().is_empty());
+    assert!(found.bears.is_empty() && !found.report.is_failed());
 }
 
 /// Break: tell the judge of a review that is handed in that its worker stopped.
@@ -440,8 +509,8 @@ fn two_at_the_most_are_kept() {
     assert_eq!(ids, ["N-6", "N-7"]);
 }
 
-/// What the reader has takes none of the places, and with nothing left no judge is asked. Breaks: fill the places first; or pay for a
-/// judge of nothing.
+/// What the reader has takes none of the places, and with nothing left no judge is asked. Breaks: fill the places first; pay for a judge
+/// of nothing; or give a text the grade of another one.
 #[test]
 fn what_the_reader_has_takes_no_place() {
     let models = Arc::new(Models {
@@ -457,50 +526,79 @@ fn what_the_reader_has_takes_no_place() {
         without: ids.iter().map(|id| (*id).to_owned()).collect(),
         ..look(&[Way::Reader], SOON)
     };
+    let weighed = |found: &Fitting| -> Vec<(String, Option<u8>)> {
+        let all = found.weighed.iter();
+        all.map(|one| (one.id.clone(), one.worth)).collect()
+    };
+    let both = fitting(but(&[]), &models);
+    let passed_over = ("N-1".to_owned(), None);
+    assert_eq!(weighed(&both), [("N-5".to_owned(), Some(3)), passed_over]);
     let found = fitting(but(&["N-5"]), &models);
-    assert_eq!(found.weighed, ["N-1"]);
+    assert_eq!(weighed(&found), [("N-1".to_owned(), Some(3))]);
     assert_eq!(found.bears[0].id, "N-1");
     assert_eq!(found.report.ways[0].1.named, ["N-5", "N-1"]);
     let none = fitting(but(&["N-5", "N-1"]), &models);
     assert!(none.report.writer.is_none() && !none.report.is_failed());
 }
 
-/// What was weighed stays out for four calls of its reader at the same kind of step. Breaks: weigh it again at the next such step; keep
-/// it out at another kind, for another reader, or for ever; or take a word of a text that a command gets for a program.
+/// A baker's step `about`, where the transcript at `path` ends.
+fn baker_at(path: &Path, about: About) -> Outcomes<Step> {
+    Ok(Step {
+        who: Who {
+            member: "local_baker".parse()?,
+            name: "baker".parse()?,
+            session: "local_baker".parse()?,
+        },
+        conversation: "5f1c0000-0000-4000-8000-0000000000a7".parse()?,
+        thread: Thread::Main,
+        about,
+        known_as: String::new(),
+        at: Timestamp::now(),
+        transcript: Some(path.to_owned()),
+        length: fs::metadata(path)?.len(),
+    })
+}
+
+/// What was weighed stays out for twenty calls of its reader: what was worth 0 or 1 at every step, and what was worth more, or got no
+/// grade, at the same kind of step. Breaks: weigh it again sooner; keep what is near to the work out at another kind; keep a text out
+/// for another reader, or for ever; or take a word of a text that a command gets for a program.
 #[test]
-fn what_was_weighed_stays_out_for_four_calls() -> Outcomes {
+fn what_was_weighed_stays_out_for_twenty_calls() -> Outcomes {
     let folder = tempfile::tempdir()?;
     let path = folder.path().join("talk.jsonl");
     let step = |calls: usize, tool: &str, input: &str| -> Result<Step, Box<dyn Error>> {
         let line = r#"{"type":"assistant","message":{"content":[{"type":"tool_use"}]}}"#;
         fs::write(&path, format!("{line}\n").repeat(calls))?;
-        Ok(Step {
-            who: Who {
-                member: "local_baker".parse()?,
-                name: "baker".parse()?,
-                session: "local_baker".parse()?,
-            },
-            conversation: "5f1c0000-0000-4000-8000-0000000000a7".parse()?,
-            thread: Thread::Main,
-            about: About::Call {
+        baker_at(
+            &path,
+            About::Call {
                 id: ToolUseId("toolu_1".to_owned()),
                 tool: tool.to_owned(),
                 input: input.to_owned(),
                 failed: false,
             },
-            known_as: String::new(),
-            at: Timestamp::now(),
-            transcript: Some(path.clone()),
-            length: fs::metadata(&path)?.len(),
-        })
+        )
     };
     let weighed = Weighed::default();
     let pushes = r#"{"command":"cd /shop && GIT_DIR=x git push origin main 2>&1 | tail -3 <<'END'\nrm all\nEND"}"#;
-    weighed.add(&step(1, "Bash", pushes)?, ["N-1".to_owned()]);
+    let graded = |id: &str, worth| Graded {
+        id: id.to_owned(),
+        key: text(0, id).text.key(),
+        worth,
+    };
+    weighed.add(
+        &step(1, "Bash", pushes)?,
+        vec![
+            graded("N-0", Some(0)),
+            graded("N-5", Some(1)),
+            graded("N-1", Some(2)),
+            graded("N-9", None),
+        ],
+    );
     for (calls, tool, input, is_out) in [
         (2, "Bash", pushes, true),
         (
-            4,
+            20,
             "Bash",
             r#"{"command":"git push origin fix; tail -5"}"#,
             true,
@@ -526,18 +624,23 @@ fn what_was_weighed_stays_out_for_four_calls() -> Outcomes {
         (2, "Read", r#"{"file_path":"/shop/a.rs"}"#, false),
     ] {
         let held = weighed.still(&step(calls, tool, input)?);
-        assert_eq!(held.contains("N-1"), is_out, "{calls} {input}");
+        for id in ["N-1", "N-9"] {
+            assert_eq!(held.contains_key(id), is_out, "{id} {calls} {input}");
+        }
+        for id in ["N-0", "N-5"] {
+            assert!(held.contains_key(id), "{id} {calls} {input}");
+        }
     }
     let sub = Step {
         thread: Thread::Sub("a1".to_owned()),
         ..step(2, "Bash", pushes)?
     };
     assert!(weighed.still(&sub).is_empty());
-    assert!(weighed.still(&step(5, "Bash", pushes)?).is_empty());
+    assert!(weighed.still(&step(21, "Bash", pushes)?).is_empty());
 
     weighed.add(
         &step(1, "Edit", r#"{"file_path":"/shop/a.rs"}"#)?,
-        ["N-2".to_owned()],
+        vec![graded("N-2", Some(2))],
     );
     for (path, is_out) in [
         ("/shop/b.rs", true),
@@ -546,7 +649,98 @@ fn what_was_weighed_stays_out_for_four_calls() -> Outcomes {
     ] {
         let held =
             weighed.still(&step(2, "Edit", &format!(r#"{{"file_path":"{path}"}}"#))?);
-        assert_eq!(held.contains("N-2"), is_out, "{path}");
+        assert_eq!(held.contains_key("N-2"), is_out, "{path}");
+    }
+    Ok(())
+}
+
+/// A grade is for the work at hand. Breaks: let it rest at the words that end a turn or at a review, or come up at the next call behind
+/// these; let what was far from the work before a prompt rest behind it, where no look ever began for that prompt, or where the older look
+/// ends only then; or forget what was weighed for the prompt itself.
+#[test]
+fn a_prompt_ends_the_rest() -> Outcomes {
+    let folder = tempfile::tempdir()?;
+    let path = folder.path().join("talk.jsonl");
+    fs::write(&path, "{}\n")?;
+    let call = || baker_at(&path, look(&[], SOON).about);
+    let weighed = Weighed::default();
+    let far = || {
+        vec![Graded {
+            id: "N-1".to_owned(),
+            key: text(1, "").text.key(),
+            worth: Some(0),
+        }]
+    };
+    let before = call()?;
+    weighed.add(&before, far());
+    for (about, is_out) in [
+        (About::Words("Baked.".to_owned()), false),
+        (About::Review("It burns.".to_owned()), false),
+        (before.about.clone(), true),
+    ] {
+        let step = baker_at(&path, about)?;
+        weighed.came(&step);
+        let held = weighed.still(&step);
+        assert_eq!(held.contains_key("N-1"), is_out, "{:?}", step.about);
+    }
+    let prompt = baker_at(&path, About::Prompt("Now sweep.".to_owned()))?;
+    weighed.came(&prompt);
+    assert!(weighed.still(&call()?).is_empty(), "no look for the prompt");
+    weighed.add(&before, far());
+    assert!(weighed.still(&call()?).is_empty(), "the older look ended");
+    weighed.add(&prompt, far());
+    assert!(weighed.still(&call()?).contains_key("N-1"));
+    Ok(())
+}
+
+/// Of two looks that ran at once the one for the older step may end last. Breaks: take its grade for the newest.
+#[test]
+fn the_latest_step_has_the_grade() -> Outcomes {
+    let folder = tempfile::tempdir()?;
+    let path = folder.path().join("talk.jsonl");
+    let weighed = Weighed::default();
+    let mut steps = Vec::new();
+    for lines in ["{}\n", "{}\n{}\n"] {
+        fs::write(&path, lines)?;
+        steps.push(baker_at(&path, look(&[], SOON).about)?);
+    }
+    for (step, worth) in steps.iter().zip([0, 3]).rev() {
+        let graded = Graded {
+            id: "N-1".to_owned(),
+            key: text(1, "").text.key(),
+            worth: Some(worth),
+        };
+        weighed.add(step, vec![graded]);
+    }
+    assert!(weighed.still(&steps[1]).is_empty());
+    Ok(())
+}
+
+/// What was worth enough to be shown comes up again at the next step of the same kind, by its newest grade: nobody may have read it.
+/// Breaks: let it rest; let an older grade count; or let what is worth less come up.
+#[test]
+fn what_is_worth_showing_never_rests() -> Outcomes {
+    let weighed = Weighed::default();
+    let folder = tempfile::tempdir()?;
+    let path = folder.path().join("talk.jsonl");
+    fs::write(&path, "{}\n")?;
+    let step = baker_at(&path, look(&[], SOON).about)?;
+    for (grades, is_out) in [
+        (vec![3], false),
+        (vec![2], true),
+        (vec![2, 3], false),
+        (vec![3, 2], true),
+    ] {
+        let id = format!("N-{grades:?}");
+        for worth in &grades {
+            let graded = Graded {
+                id: id.clone(),
+                key: text(0, &id).text.key(),
+                worth: Some(*worth),
+            };
+            weighed.add(&step, vec![graded]);
+        }
+        assert_eq!(weighed.still(&step).contains_key(&id), is_out, "{id}");
     }
     Ok(())
 }
@@ -652,7 +846,7 @@ fn a_day_has_its_dollars() -> Outcomes {
 
 /// The judge reads the passages of the worker's start that are nearest to the texts, and what it finds said there is left out and
 /// named in the report, however much it is worth, as long as the step keeps to it. Breaks: hand that over; leave out what the step
-/// goes against; lose the other text with it; give the judge the whole start, or a ban without the heading that makes it one; or read
+/// goes against; have it weighed at each step; lose the other text with it; give the judge the whole start, or a ban without the heading that makes it one; or read
 /// the start up to the step alone, behind which a conversation's first prompt has it.
 #[test]
 fn what_the_start_says_is_left_out() -> Outcomes {
@@ -688,7 +882,9 @@ fn what_the_start_says_is_left_out() -> Outcomes {
     let ids: Vec<&str> = found.bears.iter().map(|one| one.id.as_str()).collect();
     assert_eq!(ids, ["N-1", "N-6"]);
     assert_eq!(found.report.told, ["N-5"]);
-    assert_eq!(found.weighed, ["N-5", "N-1", "N-6"]);
+    let grades: Vec<_> = found.weighed.iter().map(|one| one.worth).collect();
+    let why = "what is worth showing never rests, so what is left out is graded below it";
+    assert_eq!(grades, [Some(2), Some(3), Some(3)], "{why}");
     let read = models.read().ok_or("the judge read nothing")?;
     let passages = "PASSAGES OF WHAT THE WORKER WAS STARTED WITH:\n\n## Ovens\n**Never**\n- Turn an oven off before the morning.\n\n";
     assert!(read.contains(passages), "{read}");

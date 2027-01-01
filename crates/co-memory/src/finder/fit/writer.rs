@@ -7,6 +7,7 @@ use serde::Deserialize;
 use super::{
     Answered,
     Bears,
+    Graded,
     Helpers,
     Look,
     Mind,
@@ -23,7 +24,7 @@ const SCHEMA: &str = include_str!("writer.json");
 /// The most characters of a text that it reads.
 const GIVEN: usize = 6_000;
 /// What of 0 to 3 a text has to be worth to be kept: one that is worth less comes at too many steps that need nothing.
-const ENOUGH: u8 = 3;
+pub(crate) const ENOUGH: u8 = 3;
 /// How many are kept at the most.
 const MOST: usize = 2;
 
@@ -54,27 +55,38 @@ impl Weigh {
     fn is_kept_to(&self) -> bool {
         self.told && self.against.trim().is_empty()
     }
+
+    /// What it is worth to the worker. One that is kept to is not enough to be shown, and may be again at a step of another kind.
+    fn grade(&self) -> u8 {
+        match self.is_kept_to() {
+            true => self.worth.min(ENOUGH - 1),
+            false => self.worth,
+        }
+    }
 }
 
-/// What the writer made of the texts that it read.
+/// The model's answer.
 #[derive(Default)]
-pub(crate) struct Kept {
-    /// Those that bear on the work, in the order of the search.
-    pub(crate) bears: Vec<Bears>,
+pub(crate) struct Judged {
+    /// What bears on the work.
+    pub bears: Vec<Bears>,
+    /// All that it was given, with its grades.
+    pub weighed: Vec<Graded>,
     /// The ids of those that the worker was started with and keeps to.
-    pub(crate) told: Vec<String>,
+    pub told: Vec<String>,
+    /// What the answer cost.
+    pub dollars: f64,
 }
 
 impl Look {
-    /// Those of its texts at `places` that bear on the work at the state `now` by the model `writer`, without those that the worker was
-    /// started with and keeps to, and what the answer cost.
+    /// What the model `writer` says of its texts at `places` for the work at the state `now`.
     pub(crate) fn kept(
         &self,
         (helpers, writer): (&dyn Helpers, String),
         places: &[usize],
         now: &str,
         within: Duration,
-    ) -> Result<(Kept, f64), Unanswered> {
+    ) -> Result<Judged, Unanswered> {
         let texts = places.iter().filter_map(|place| self.texts.get(*place));
         let texts: Vec<&Text> = texts.map(|one| &one.text).collect();
         let read: Vec<String> = (1..)
@@ -109,17 +121,21 @@ impl Look {
         let Ok(Weighed { memories }) = serde_json::from_str(&text) else {
             return Err(Unanswered::unread(dollars));
         };
-        let of = |n: usize| memories.iter().find(|weigh| weigh.n == n);
-        let told = (1..)
-            .zip(&texts)
-            .filter(|(n, _)| of(*n).is_some_and(Weigh::is_kept_to))
-            .map(|(_, text)| text.id.clone())
-            .collect();
-        let bears = (1..).zip(&texts).filter_map(|(n, text)| {
-            let weigh = of(n)?;
-            let holds = !weigh.is_kept_to()
-                && weigh.worth >= ENOUGH
-                && !weigh.say.trim().is_empty();
+        let weighs = (1..).map(|n| memories.iter().find(|weigh| weigh.n == n));
+        let weighs: Vec<(&Text, Option<&Weigh>)> =
+            texts.into_iter().zip(weighs).collect();
+        let weighed = weighs.iter().map(|(text, weigh)| Graded {
+            id: text.id.clone(),
+            key: text.key(),
+            worth: weigh.map(Weigh::grade),
+        });
+        let told = weighs
+            .iter()
+            .filter(|(_, weigh)| weigh.is_some_and(Weigh::is_kept_to))
+            .map(|(text, _)| text.id.clone());
+        let bears = weighs.iter().filter_map(|(text, weigh)| {
+            let weigh = (*weigh)?;
+            let holds = weigh.grade() >= ENOUGH && !weigh.say.trim().is_empty();
             (holds && text.words.line_of(&weigh.proof).is_some()).then(|| Bears {
                 id: text.id.clone(),
                 key: text.key(),
@@ -127,7 +143,11 @@ impl Look {
                 say: weigh.say.clone(),
             })
         });
-        let bears = bears.take(MOST).collect();
-        Ok((Kept { bears, told }, dollars))
+        Ok(Judged {
+            bears: bears.take(MOST).collect(),
+            weighed: weighed.collect(),
+            told: told.collect(),
+            dollars,
+        })
     }
 }

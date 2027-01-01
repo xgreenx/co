@@ -315,6 +315,19 @@ impl Waiting {
         Ok(waits.is_some())
     }
 
+    /// The ids of the memories that wait at `now` to be handed over to `thread`.
+    pub fn coming(
+        &self,
+        thread: &Thread,
+        now: Timestamp,
+    ) -> io::Result<BTreeSet<String>> {
+        let mut coming = BTreeSet::new();
+        for Waits { path, .. } in self.files(thread, now)? {
+            coming.extend(Waiting::read(&path)?.iter().flat_map(Kept::ids));
+        }
+        Ok(coming)
+    }
+
     /// Hands over to `thread` at `now` what waits for it, by `hands`. What the transcript holds already is done with, and what it
     /// still lacks though the model spoke since goes again. Of several hooks at once one alone hands a look over, and a memory that
     /// several looks found goes once.

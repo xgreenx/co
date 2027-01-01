@@ -1,7 +1,8 @@
-//! What a judge weighed for each reader lately: its no holds for a while at the same kind of step.
+//! What a judge weighed for each reader lately: its no holds for a while.
 
 use std::{
     collections::{
+        BTreeMap,
         BTreeSet,
         HashMap,
     },
@@ -14,6 +15,7 @@ use std::{
         Seek as _,
         SeekFrom,
     },
+    iter,
     path::Path,
     sync::Mutex,
     time::Duration,
@@ -28,14 +30,21 @@ use co_shlex::Lexer;
 use jiff::Timestamp;
 use serde::Deserialize;
 
-use super::super::{
-    About,
-    CALL,
-    Step,
+use super::{
+    super::{
+        About,
+        CALL,
+        Step,
+    },
+    Graded,
+    writer::ENOUGH,
 };
+use crate::described::Key;
 
 /// For how many calls of its reader it holds.
-const HOLDS: usize = 4;
+const HOLDS: usize = 20;
+/// The most that a text was worth which stays out at every kind of step: hardly one of them is worth showing soon after.
+const FAR: u8 = 1;
 /// How long it is known at the most.
 const KNOWN: Duration = Duration::from_secs(60 * 60);
 /// The tools whose kind of step is the folder and the ending of their file.
@@ -48,12 +57,21 @@ struct Weighing {
     /// How long the transcript was at its step.
     length: u64,
     kinds: BTreeSet<String>,
-    ids: BTreeSet<String>,
+    texts: Vec<Graded>,
+}
+
+/// What was weighed for one reader.
+#[derive(Debug, Default)]
+struct Lately {
+    /// When its last prompt came: what was weighed for a step before it holds no more, also where that look ends later.
+    prompt: Option<Timestamp>,
+    /// Its looks, in the order of their steps.
+    looks: Vec<Weighing>,
 }
 
 /// What was weighed for each reader, in the daemon's memory alone: after its start a text may be weighed once more.
 #[derive(Debug, Default)]
-pub struct Weighed(Mutex<HashMap<(SessionId, Thread), Vec<Weighing>>>);
+pub struct Weighed(Mutex<HashMap<(SessionId, Thread), Lately>>);
 
 #[derive(Default, Deserialize)]
 struct Given {
@@ -158,65 +176,102 @@ impl CommandLine for str {
 }
 
 impl Step {
-    /// How many calls of its reader began since its transcript was `length` long; none where that is another transcript.
-    fn calls_since(&self, length: u64) -> io::Result<Option<usize>> {
+    /// Where each call of its reader ends in its transcript that began since this was `length` long; none where that is another transcript.
+    fn calls_since(&self, length: u64) -> io::Result<Option<Vec<u64>>> {
         let Some(path) = self.transcript.as_ref().filter(|_| self.length >= length)
         else {
             return Ok(None);
         };
         let mut file = File::open(path)?;
         file.seek(SeekFrom::Start(length))?;
-        let lines = BufReader::new(file.take(self.length - length)).split(b'\n');
-        let calls = lines.map(|line| {
+        let mut end = length;
+        let mut calls = Vec::new();
+        for line in BufReader::new(file.take(self.length - length)).split(b'\n') {
             let line = line?;
-            Ok(String::from_utf8_lossy(&line).matches(CALL).count())
-        });
-        calls.sum::<io::Result<usize>>().map(Some)
+            end += line.len() as u64 + 1;
+            let began = String::from_utf8_lossy(&line).matches(CALL).count();
+            calls.extend(iter::repeat_n(end, began));
+        }
+        Ok(Some(calls))
     }
 }
 
 impl Weighed {
-    /// The judge weighed the texts `ids` for `step`.
-    pub fn add(&self, step: &Step, ids: impl IntoIterator<Item = String>) {
-        let ids: BTreeSet<String> = ids.into_iter().collect();
-        let mut readers = self.0.lock().whole();
-        readers.retain(|_, looks| {
-            looks.retain(|look| look.at + KNOWN > step.at);
-            !looks.is_empty()
-        });
-        if !ids.is_empty() {
+    /// Notes that `step` came, before any look for it: a prompt ends the rest of all that was weighed for the steps before it.
+    pub fn came(&self, step: &Step) {
+        if matches!(step.about, About::Prompt(_)) {
             let reader = (step.conversation.clone(), step.thread.clone());
-            readers.entry(reader).or_default().push(Weighing {
+            let mut readers = self.0.lock().whole();
+            let lately = readers.entry(reader).or_default();
+            lately.prompt = lately.prompt.max(Some(step.at));
+            drop(readers);
+        }
+    }
+
+    /// The judge weighed `texts` for `step`.
+    pub fn add(&self, step: &Step, texts: Vec<Graded>) {
+        let mut readers = self.0.lock().whole();
+        readers.retain(|_, Lately { prompt, looks }| {
+            looks.retain(|look| look.at + KNOWN > step.at);
+            !looks.is_empty() || prompt.is_some_and(|prompt| prompt + KNOWN > step.at)
+        });
+        if !texts.is_empty() {
+            let reader = (step.conversation.clone(), step.thread.clone());
+            let Lately { looks, .. } = readers.entry(reader).or_default();
+            looks.push(Weighing {
                 at: step.at,
                 length: step.length,
                 kinds: step.about.kinds(),
-                ids,
+                texts,
             });
+            // Of two that ran at once the older one may end last.
+            looks.sort_by_key(|look| look.at);
         }
         drop(readers);
     }
 
-    /// The texts that need no weighing for `step`: each was weighed within the last calls of its reader for every kind of step that
-    /// this one is.
-    pub fn still(&self, step: &Step) -> BTreeSet<String> {
+    /// The texts that need no weighing for `step`, by the newest grade that each got within the last calls of its reader: it was [`FAR`]
+    /// from the work, or it was weighed for every kind of step that this one is. One that is nearer may settle a step of another kind.
+    /// One that was worth [`ENOUGH`] never rests: its reader may not have got it.
+    ///
+    /// A grade is for the work that the reader was at. So none rests that was weighed before its last prompt, which [`Weighed::came`]
+    /// notes, and at the words that end a turn or a review none that was weighed at a call. Each comes with the digest of its words.
+    pub fn still(&self, step: &Step) -> BTreeMap<String, Key> {
         let reader = (step.conversation.clone(), step.thread.clone());
         let mut readers = self.0.lock().whole();
-        let Some(looks) = readers.get_mut(&reader) else {
-            return BTreeSet::new();
+        let Some(Lately { prompt, looks }) = readers.get_mut(&reader) else {
+            return BTreeMap::new();
         };
+        looks.retain(|look| prompt.is_none_or(|prompt| look.at >= prompt));
+        let oldest = looks.iter().map(|look| look.length).min();
+        let oldest = oldest.unwrap_or(step.length);
+        let calls = step.calls_since(oldest).ok().flatten();
         looks.retain(|look| {
-            let calls = step.calls_since(look.length).ok().flatten();
-            calls.is_some_and(|calls| calls < HOLDS)
+            let since = |calls: &Vec<u64>| {
+                calls.iter().filter(|call| **call > look.length).count()
+            };
+            look.length <= step.length
+                && calls.as_ref().map(since).is_some_and(|calls| calls < HOLDS)
         });
+        let is_call = matches!(step.about, About::Call { .. });
         let kinds = step.about.kinds();
-        let ids = looks.iter().flat_map(|look| &look.ids);
-        let held = ids.filter(|id| {
-            kinds.iter().all(|kind| {
-                let mut same = looks.iter();
-                same.any(|look| look.kinds.contains(kind) && look.ids.contains(*id))
-            })
+        let texts = looks.iter().flat_map(|look| &look.texts);
+        let newest: BTreeMap<&String, &Graded> =
+            texts.map(|text| (&text.id, text)).collect();
+        let held = newest.into_iter().filter(|(id, text)| {
+            let for_kind = |kind| {
+                let mut same = looks.iter().filter(|look| look.kinds.contains(kind));
+                same.any(|look| look.texts.iter().any(|one| one.id == **id))
+            };
+            match text.worth {
+                Some(..=FAR) if is_call => true,
+                Some(ENOUGH..) => false,
+                _ => kinds.iter().all(for_kind),
+            }
         });
-        let held = held.cloned().collect();
+        let held = held
+            .map(|(id, text)| (id.clone(), text.key.clone()))
+            .collect();
         drop(readers);
         held
     }

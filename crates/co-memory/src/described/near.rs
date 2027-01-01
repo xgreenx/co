@@ -21,6 +21,10 @@ use crate::{
     Search,
     SearchError,
     SearchFiles,
+    search::{
+        Bm25,
+        Terms,
+    },
 };
 
 /// What of a text is near to some words.
@@ -58,6 +62,8 @@ pub enum Measure {
     Meaning,
     /// By the words that they share too, which finds a command, a path or an id.
     WordsToo,
+    /// By the shared words alone: a text's passages count as one, and a text that shares none comes last.
+    Words,
 }
 
 /// A text that may fit, and its passage that is nearest to the words.
@@ -69,7 +75,8 @@ pub struct Candidate {
     pub by: By,
     /// The passage.
     pub passage: String,
-    /// The cosine of the two, or by [`Measure::WordsToo`] the sum of its places in both rankings.
+    /// The cosine of the two, by [`Measure::WordsToo`] the sum of its places in both rankings, or by
+    /// [`Measure::Words`] its BM25.
     pub score: f32,
 }
 
@@ -134,6 +141,37 @@ impl Passages {
         near.take(most).collect()
     }
 
+    /// The `most` texts that `may_read` lets through by [`Measure::Words`], each with its first passage. Of two that share as much
+    /// the earlier one comes first.
+    pub fn sharing(
+        &self,
+        words: &str,
+        most: usize,
+        may_read: impl Fn(&Text) -> bool,
+    ) -> Vec<Candidate> {
+        let of_one: Vec<&[(usize, By, String)]> =
+            self.each.chunk_by(|(a, ..), (b, ..)| a == b).collect();
+        let joined = of_one.iter().map(|passages| {
+            let said: Vec<&str> =
+                passages.iter().map(|(_, _, said)| said.as_str()).collect();
+            Terms::parted(&said.join(" "))
+        });
+        let scores = Bm25::of_terms(joined).scores(Terms::parted(words));
+        let mut ranked: Vec<_> = of_one.into_iter().zip(scores).collect();
+        ranked.sort_by(|(_, a), (_, b)| b.total_cmp(a));
+        let sharing = ranked.into_iter().filter_map(|(passages, score)| {
+            let (place, by, passage) = passages.first()?;
+            let text = self.texts.get(*place)?;
+            may_read(text).then(|| Candidate {
+                text: text.clone(),
+                by: *by,
+                passage: passage.clone(),
+                score: score as f32,
+            })
+        });
+        sharing.take(most).collect()
+    }
+
     /// Each passage with its place.
     pub fn numbered(&self) -> Vec<Passage> {
         let each = self.each.iter().enumerate();
@@ -184,13 +222,16 @@ impl Near {
         most: usize,
         may_read: impl Fn(&Text) -> bool,
     ) -> Result<Vec<Candidate>, SearchError> {
-        if measure == Measure::Meaning {
-            return self.to(words, most, may_read);
+        match measure {
+            Measure::Meaning => self.to(words, most, may_read),
+            Measure::WordsToo => {
+                let ranked = self
+                    .search
+                    .search(&[words.to_owned()], self.over.each.len())?;
+                let ranked = ranked.first().cloned().unwrap_or_default();
+                Ok(self.over.best(&ranked, most, may_read))
+            }
+            Measure::Words => Ok(self.over.sharing(words, most, may_read)),
         }
-        let ranked = self
-            .search
-            .search(&[words.to_owned()], self.over.each.len())?;
-        let ranked = ranked.first().cloned().unwrap_or_default();
-        Ok(self.over.best(&ranked, most, may_read))
     }
 }

@@ -1,6 +1,9 @@
 //! Okapi BM25 over the passages, on lowercase ASCII letter and digit runs less a few stop words.
 
-use std::collections::HashMap;
+use std::collections::{
+    HashMap,
+    HashSet,
+};
 
 use co_core::Okapi;
 
@@ -11,7 +14,7 @@ const STOP: [&str; 27] = [
     "will", "with",
 ];
 
-/// A text's search terms, in the order written: each lowercase run of `a-z` and `0-9`, stop words left out.
+/// A text's search terms, in the order written: each lowercase run of `a-z` and `0-9`, by [`Terms::from`] without stop words.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Terms(Vec<String>);
 
@@ -24,6 +27,25 @@ impl From<&str> for Terms {
                 .map(str::to_owned)
                 .collect(),
         )
+    }
+}
+
+impl Terms {
+    /// The terms of `text` with each name such as `readFile` parted into its words, without the runs of one sign. Stop words stay.
+    pub fn parted(text: &str) -> Terms {
+        let mut parted = String::with_capacity(text.len());
+        let mut after_small = false;
+        for letter in text.chars() {
+            if after_small && letter.is_ascii_uppercase() {
+                parted.push(' ');
+            }
+            after_small = letter.is_ascii_lowercase();
+            parted.push(letter.to_ascii_lowercase());
+        }
+        let runs = parted
+            .split(|c: char| !(c.is_ascii_lowercase() || c.is_ascii_digit()))
+            .filter(|run| run.len() > 1);
+        Terms(runs.map(str::to_owned).collect())
     }
 }
 
@@ -51,6 +73,11 @@ pub struct Bm25 {
 impl Bm25 {
     /// The index of `passages`.
     pub fn of<'a>(passages: impl IntoIterator<Item = &'a str>) -> Bm25 {
+        Bm25::of_terms(passages.into_iter().map(Terms::from))
+    }
+
+    /// The index of passages that have these terms.
+    pub fn of_terms(passages: impl IntoIterator<Item = Terms>) -> Bm25 {
         let mut index = Bm25::default();
         for passage in passages {
             index.count(passage);
@@ -61,21 +88,8 @@ impl Bm25 {
 
     /// The passages scoring above 0 for `query`, best first, at most `depth`; a tie goes to the later passage.
     pub fn scored(&self, query: &str, depth: usize) -> Vec<(usize, f64)> {
-        let mut scores = vec![0.0_f64; self.lengths.len()];
-        let mut seen = Vec::new();
-        for word in Terms::from(query).0 {
-            if seen.contains(&word) {
-                continue;
-            }
-            if let Some(postings) = self.words.get(&word) {
-                for (&passage, &weight) in postings.passages.iter().zip(&postings.weights)
-                {
-                    scores[passage] += weight;
-                }
-            }
-            seen.push(word);
-        }
-        let mut hits = scores
+        let mut hits = self
+            .scores(Terms::from(query))
             .into_iter()
             .enumerate()
             .filter(|&(_, score)| score > 0.0)
@@ -85,10 +99,27 @@ impl Bm25 {
         hits
     }
 
-    fn count(&mut self, passage: &str) {
+    /// Each passage's score for `query`, in the passages' order. A word counts once.
+    pub fn scores(&self, query: Terms) -> Vec<f64> {
+        let mut scores = vec![0.0_f64; self.lengths.len()];
+        let mut seen = HashSet::new();
+        for word in query.0 {
+            if let Some(postings) = self.words.get(&word)
+                && seen.insert(word)
+            {
+                for (&passage, &weight) in postings.passages.iter().zip(&postings.weights)
+                {
+                    scores[passage] += weight;
+                }
+            }
+        }
+        scores
+    }
+
+    fn count(&mut self, passage: Terms) {
         let place = self.lengths.len();
         let mut counts: Vec<(String, usize)> = Vec::new();
-        for word in Terms::from(passage).0 {
+        for word in passage.0 {
             match counts.iter_mut().find(|(seen, _)| *seen == word) {
                 Some((_, count)) => *count += 1,
                 None => counts.push((word, 1)),
