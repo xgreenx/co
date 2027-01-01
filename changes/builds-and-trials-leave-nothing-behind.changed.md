@@ -1,2 +1,0 @@
-- **`co daemon --rehearse`** ends with the process that started it, also where that was killed.
-- **The build of a version on your own machine** keeps nothing of our packages that earlier versions compiled.
