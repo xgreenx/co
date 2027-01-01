@@ -50,7 +50,7 @@ const WEIGHERS: usize = 3;
 pub(crate) const QUESTIONS: usize = 1 + WEIGHERS;
 /// How many of the nearest texts count for each sentence.
 const NEAR: usize = 3;
-/// The same at a plan and at the end of a turn, where more of the work is in sight.
+/// The same at a plan, at the end of a turn and at a review, where more of the work is in sight.
 const NEAR_WHOLE: usize = 5;
 /// The characters of the conversation's end that a model reads.
 const TALK: usize = 9_000;
@@ -127,7 +127,7 @@ impl About {
         match self {
             About::Call { tool, .. } if tool != PLANS => NEAR,
             About::Prompt(_) => NEAR,
-            About::Call { .. } | About::Words(_) => NEAR_WHOLE,
+            About::Call { .. } | About::Words(_) | About::Review(_) => NEAR_WHOLE,
         }
     }
 }
@@ -138,7 +138,7 @@ impl WorkState {
     fn scene(&self, about: &About) -> String {
         let steps = match about {
             // What the worker changed may lie far back.
-            About::Words(_) => usize::MAX,
+            About::Words(_) | About::Review(_) => usize::MAX,
             About::Call { .. } | About::Prompt(_) => STEPS,
         };
         let LastSteps {
@@ -172,7 +172,7 @@ impl WorkState {
                 input.clipped(5_000)
             ),
             About::Prompt(_) => "The worker was just told the last thing above and begins to act on it.".to_owned(),
-            About::Words(words) => format!(
+            About::Words(words) | About::Review(words) => format!(
                 "The worker is about to hand in the work or to end their turn with an answer. Name the situations that the change and the \
                  answer show them to be in. The change:\n{}\n\nThe answer with which they are about to end their turn:\n{}",
                 changes(&steps),
