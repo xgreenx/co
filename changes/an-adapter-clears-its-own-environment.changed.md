@@ -5,4 +5,4 @@
   - `body`: the body of that request (optional).
   - `headers`: extra headers the request carries, by name (optional).
 
-  A serving CLI whose table leaves the `service` out does not start. An adapter with no such table is unchanged.
+  The antigravity adapter is the one that reads this table; an adapter that checks no on-machine service (codex, kimi) refuses an install that carries a `service` table. A serving CLI whose table is missing or holds an empty value does not start, and `co settings check` names that gap. An adapter with no such table is unchanged.
