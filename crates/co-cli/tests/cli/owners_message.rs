@@ -872,7 +872,7 @@ fn a_read_message_is_kept_whole_under_its_old_decision() {
     assert!(again.out.contains("\n0 are tied"), "{}", again.out);
 }
 
-/// Breaks: drop words that are marked once the message is kept; or leave them on the page of the task.
+/// Breaks: drop words that are marked once the message is kept.
 #[test]
 fn a_second_answer_marks_words_of_a_message_that_is_kept() {
     let shop = Shop::open();
