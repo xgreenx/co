@@ -248,7 +248,7 @@ struct Output {
 }
 
 /// A call, a prompt and the last words are each told, and the next hook hands over what was found, once, to the reader whose step it
-/// was. Breaks: tell of calls alone; bring a subagent what is the conversation's; bring it twice; or tell the daemon while it is off.
+/// was. Breaks: tell of calls alone, or not of one that failed; bring a subagent what is the conversation's; bring it twice; or tell the daemon while it is off.
 #[test]
 fn what_a_look_found_comes_with_a_later_step() -> Outcome {
     let desk = Desk::open("team-lead")?;
@@ -274,11 +274,15 @@ fn what_a_look_found_comes_with_a_later_step() -> Outcome {
 
     desk.hook("stop", "Stop", r#""last_assistant_message":"all is done""#)?;
     desk.waits(5)?;
-    let told = desk.call("toolu_4", "true", None)?;
+    let failed = r#""tool_name":"Bash","tool_use_id":"toolu_4","tool_input":{"command":"make"},"error":"Exit code 2""#;
+    let told = desk.hook("failed", "PostToolUseFailure", failed)?;
     for part in ["the prompt `go on`", "your words `all is done`"] {
         assert!(told.contains(part), "{told}");
     }
     assert!(!told.contains("git push"), "{told}");
+    desk.waits(6)?;
+    let told = desk.call("toolu_5", "true", None)?;
+    assert!(told.contains("to your Bash `make`"), "{told}");
     Ok(())
 }
 

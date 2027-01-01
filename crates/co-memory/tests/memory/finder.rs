@@ -45,9 +45,12 @@ use co_memory::finder::{
     Turned,
     Waiting,
 };
-use co_session::session::{
-    SessionId,
-    Thread,
+use co_session::{
+    session::{
+        SessionId,
+        Thread,
+    },
+    transcript::Transcript,
 };
 use jiff::Timestamp;
 use tempfile::TempDir;
@@ -351,8 +354,7 @@ fn off_holds_for_what_is_on_its_way() -> Outcomes {
 
 /// What was found is handed over once, comes again where the model spoke and the transcript lacks it, and is done with once the
 /// transcript holds it. Breaks: bring it behind each call; lose it where Claude Code dropped the hook's text; count it as read
-/// before the model got it; or count the step's own call, or a call's
-/// copy, among the later ones.
+/// before the model got it; or count the step's own call, or a call's copy, among the later ones.
 #[test]
 fn what_was_found_comes_until_the_transcript_holds_it() -> Outcomes {
     let desk = Desk::open()?;
@@ -434,6 +436,49 @@ fn what_was_found_comes_until_the_transcript_holds_it() -> Outcomes {
     other.hand(&Thread::Main, later, &mut reader)?;
     assert_eq!(reader.got.len(), 3);
     assert_eq!(desk.logged()?[1].outcome, Outcome::InView);
+    Ok(())
+}
+
+/// What was found for a subagent is looked for in its own transcript. Breaks: read the conversation's, which never holds it, and
+/// bring it again; or follow an id that leads out of the folder.
+#[test]
+fn a_subagent_has_a_transcript_of_its_own() -> Outcomes {
+    let desk = Desk::open()?;
+    desk.transcript(1, "")?;
+    let waiting = Waiting::of(&desk.home(), &conversation(1));
+    let found = Found {
+        memories: vec![memory("N-1")],
+        dollars: None,
+    };
+    let thread = Thread::Sub("a1".to_owned());
+    let asked = Step {
+        thread: thread.clone(),
+        ..step(1, "toolu_1")
+    };
+    waiting.keep(&asked, found, Timestamp::now())?;
+    let mut reader = Reader::new();
+    waiting.hand(&thread, Timestamp::now(), &mut reader)?;
+    let projects = desk.home().claude_projects();
+    let own = projects
+        .join("-work")
+        .join(conversation(1).to_string())
+        .join("subagents");
+    fs::create_dir_all(&own)?;
+    fs::write(
+        own.join("agent-a1.jsonl"),
+        serde_json::to_string(&reader.got)?,
+    )?;
+    waiting.hand(&thread, Timestamp::now(), &mut reader)?;
+    assert_eq!(reader.got.len(), 1);
+    assert_eq!(desk.logged()?[0].outcome, Outcome::Shown);
+
+    let of = |id: &str| -> Outcomes<bool> {
+        let whole = Transcript::of_session(&projects, &conversation(1))?;
+        let own = whole.and_then(|one| one.of_thread(&Thread::Sub(id.to_owned())));
+        Ok(own.is_some())
+    };
+    assert!(of("a1")?);
+    assert!(!of("../../other")? && !of("")?);
     Ok(())
 }
 
