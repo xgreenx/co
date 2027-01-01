@@ -110,7 +110,7 @@ impl Before {
         let read_by = closed().find(judged);
         let reviews = closed().filter(|task| task.is_opened_for_review());
         let last = reviews.max_by_key(|task| task.steps.last().map(|step| step.at));
-        let called_off = last.filter(|task| task.stopped().is_some());
+        let called_off = last.filter(|task| task.is_stopped());
         Before {
             called_off: called_off.and_then(|task| task.id.parse().ok()),
             read_by: read_by.and_then(|task| task.id.parse().ok()),

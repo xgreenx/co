@@ -1404,10 +1404,10 @@ impl Task {
         self.step() != Step::Done
     }
 
-    /// When it was closed before its work was done; none while it is open, and for one that ended with its work.
-    pub fn stopped(&self) -> Option<At> {
-        let last = self.steps.last()?;
-        (last.step == Step::Done && last.note.starts_with(STOPPED)).then_some(last.at)
+    /// Whether it was closed before its work was done.
+    pub fn is_stopped(&self) -> bool {
+        let last = self.steps.last();
+        last.is_some_and(|last| last.step == Step::Done && last.note.starts_with(STOPPED))
     }
 
     /// Where it stands: where its last move placed it, and before any move on [`Orbit::Next`] for a task on the

@@ -1,5 +1,5 @@
 //! `co route` writes a task's route at triage, and `co step` moves it one step
-//! along that route; the manager alone closes it, recording each member who has not said what it learned.
+//! along that route; its manager closes it, recording each member who has not said what it learned.
 
 use std::collections::BTreeSet;
 
