@@ -557,6 +557,29 @@ impl Place {
         }
     }
 
+    /// Runs a launcher with one message, whose CLI ends its turn, until it halts or that turn is over: the managers' notices.
+    fn told_by_a_halt_or_a_done_turn(&self) -> Vec<String> {
+        let mailbox = Mailbox::holding(&[1]);
+        let launcher = self
+            .launch(DONE, &mailbox)
+            .open()
+            .expect("the launcher opens");
+        let stop = StopOnDrop(launcher.stopper());
+
+        thread::scope(|scope| {
+            scope.spawn(|| {
+                let stop = stop;
+                mailbox.wait("a halt or a done turn", |steps| {
+                    !steps.told.is_empty() || steps.over > 0
+                });
+                drop(stop);
+            });
+            launcher.run()
+        });
+
+        mailbox.told()
+    }
+
     fn ring(&self) {
         assert!(
             self.doorbell.ring(&session()),
@@ -717,38 +740,16 @@ fn a_link_on_the_way_to_a_file_of_the_setup_halts_the_member_and_nothing_is_writ
         let leads = if leads_to_a_file { &theirs } else { &outside };
         symlink(leads, &at).expect("a link");
 
-        let mailbox = Mailbox::holding(&[1]);
-        let launcher = place
-            .launch(DONE, &mailbox)
-            .open()
-            .expect("the launcher opens");
-        let stop = StopOnDrop(launcher.stopper());
-        thread::scope(|scope| {
-            scope.spawn(|| {
-                let stop = stop;
-                mailbox.wait("a halt or a done turn", |steps| {
-                    !steps.told.is_empty() || steps.over > 0
-                });
-                drop(stop);
-            });
-            launcher.run()
-        });
+        let told = place.told_by_a_halt_or_a_done_turn();
 
-        let told = mailbox.told();
         assert_eq!(told.len(), 1, "a link at {link:?}: {told:?}");
         assert!(told[0].contains("a link"), "a link at {link:?}: {told:?}");
         assert_eq!(place.state("starts"), "", "a link at {link:?}");
-        assert_eq!(
-            fs::read_to_string(&theirs).expect("the file outside"),
-            "theirs",
-            "a link at {link:?}"
-        );
-        for written in ["agent", "state/agent", "card.md", "plain-words", "SKILL.md"] {
-            assert!(
-                !outside.join(written).exists(),
-                "a link at {link:?}: {written} was written through it"
-            );
-        }
+        let text = fs::read_to_string(&theirs).expect("the file outside");
+        assert_eq!(text, "theirs", "a link at {link:?}");
+        let through = ["agent", "state/agent", "card.md", "plain-words", "SKILL.md"]
+            .map(|written| outside.join(written).exists());
+        assert_eq!(through, [false; 5], "a link at {link:?}");
     }
 }
 
@@ -1242,25 +1243,7 @@ fn a_setup_without_a_sign_in_or_an_answer_counts_as_one_failed_summon() {
         for (setups, halted) in [(2, false), (3, true)] {
             let place = Place::new();
             place.keep_state("setups", &format!("{status}\n").repeat(setups));
-            let mailbox = Mailbox::holding(&[1]);
-            let launcher = place
-                .launch(DONE, &mailbox)
-                .open()
-                .expect("the launcher opens");
-            let stop = StopOnDrop(launcher.stopper());
-
-            thread::scope(|scope| {
-                scope.spawn(|| {
-                    let stop = stop;
-                    mailbox.wait("a halt or a done turn", |steps| {
-                        !steps.told.is_empty() || steps.over > 0
-                    });
-                    drop(stop);
-                });
-                launcher.run()
-            });
-
-            let told = mailbox.told();
+            let told = place.told_by_a_halt_or_a_done_turn();
             assert_eq!(
                 told.len(),
                 usize::from(halted),

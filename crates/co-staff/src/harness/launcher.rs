@@ -430,11 +430,9 @@ impl<'m> Launch<'m> {
             folder.open_plain(name).if_there()?;
             folder.replace_as(name, SPARE, bytes, mode)
         };
-        written().map_err(|source| match Errno::from_io_error(&source) {
-            // A link, as macOS and Linux name it.
-            Some(Errno::LOOP | Errno::NOTDIR) => SetupError::Link(path.clone()),
-            _ => SetupError::io(&path)(source),
-        })
+        written()
+            .map_err(PlainFolder::explained)
+            .map_err(SetupError::io(&path))
     }
 }
 
@@ -1154,11 +1152,6 @@ enum SetupError {
     Adapter(#[from] AdapterError),
     #[error(transparent)]
     Skill(#[from] Uncopied),
-    #[error(
-        "{0}: a link stands there or in the place of a folder above it, or a file in that of such a folder, so nothing was \
-         written"
-    )]
-    Link(PathBuf),
     #[error("{path}: {source}")]
     Io { path: PathBuf, source: io::Error },
 }

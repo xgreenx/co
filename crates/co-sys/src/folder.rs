@@ -49,6 +49,7 @@ use rustix::{
         FileType,
         Mode,
         OFlags,
+        fchmod,
         mkdirat,
         open,
         openat,
@@ -193,6 +194,24 @@ impl PlainFolder {
             )?;
         }
         Ok(PlainFolder(folder))
+    }
+
+    /// What to tell of an `error` of this type: that a link stood on the way, where it was one.
+    pub fn explained(error: io::Error) -> io::Error {
+        match Errno::from_io_error(&error) {
+            // As macOS and Linux name it. A file in the place of a folder has the second name too.
+            Some(Errno::LOOP | Errno::NOTDIR) => io::Error::new(
+                error.kind(),
+                "a link stands there or in the place of a folder above it, or a file in that of such a folder, so \
+                 nothing was written",
+            ),
+            _ => error,
+        }
+    }
+
+    /// Lets this user alone into it.
+    pub fn close_to_others(&self) -> io::Result<()> {
+        Ok(fchmod(&self.0, Mode::RWXU)?)
     }
 
     /// The names in it.

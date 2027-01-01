@@ -11,6 +11,7 @@ use std::{
     os::unix::fs::{
         DirBuilderExt,
         PermissionsExt,
+        symlink,
     },
     path::{
         Path,
@@ -577,6 +578,38 @@ fn the_switches_turn_off_what_reaches_out_and_pass_no_credential_variable() {
                 .any(|excluded| excluded == name),
             "{name}"
         );
+    }
+}
+
+/// Breaks: follow a link to Codex's home or to the launcher's folder, and the folder that it leads to is closed to others.
+#[test]
+fn a_link_in_the_place_of_codex_s_home_or_above_it_is_refused_and_its_folder_stays_as_it_is()
+ {
+    for above in [false, true] {
+        let installed = Installed::with(Host::Executable);
+        let mut adapter = installed.adapter();
+        let theirs = installed.root.path().join("theirs");
+        fs::create_dir_all(theirs.join(HOME)).expect("a folder outside");
+        let (link, kept) = match above {
+            true => (installed.launcher(), theirs.join(HOME)),
+            false => (installed.home(), theirs.clone()),
+        };
+        if above {
+            fs::remove_dir(&link).expect("the launcher's folder goes");
+        }
+        fs::set_permissions(&kept, Permissions::from_mode(0o755)).expect("its mode");
+        symlink(&theirs, &link).expect("a link");
+
+        let refused = adapter
+            .setup(&card(), &installed.user())
+            .expect_err("a link is refused");
+
+        assert!(refused.to_string().contains("a link"), "{refused}");
+        let mode = fs::metadata(&kept)
+            .expect("the folder outside")
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o755, "a link above Codex's home: {above}");
     }
 }
 
