@@ -31,8 +31,10 @@ use co_fixtures::{
     },
 };
 use co_github::Size;
+use co_ledger::gripes::Minutes;
 use co_page::tasks::{
     Bases,
+    Chain,
     Filled,
     OpenRow,
     OpenTask,
@@ -189,13 +191,13 @@ fn a_task_says_how_much_work_it_is_and_where_each_piece_stands() {
     let task = page.standing().remove(0);
 
     assert_eq!(
-        task.points,
-        Work {
+        task.more.points,
+        Some(Work {
             open: 15,
             done: 3,
             open_without: 1,
             done_without: 1
-        }
+        })
     );
     let rows: Vec<_> = task
         .rows
@@ -211,6 +213,145 @@ fn a_task_says_how_much_work_it_is_and_where_each_piece_stands() {
             (Some(2), Stand::Held)
         ]
     );
+}
+
+/// A plan whose `rows` say what each comes after and its points.
+fn pointed_plan(rows: &[&str]) -> String {
+    let rows: String = rows.iter().map(|row| format!("| {row} |\n")).collect();
+    format!("| task | owner | after | points | state |\n|---|---|---|---|---|\n{rows}")
+}
+
+/// A company with T-0001 and T-0002, whose plans have `shop` and `town`, and the longest chain of each. A piece of 3
+/// points takes 40 minutes, one of 5 takes 55.
+fn chains(shop: &[&str], town: &[&str]) -> [Option<Chain>; 2] {
+    let page = Page::open();
+    fs::write(
+        page.home.path().join("build/times.toml"),
+        "[points]\n3 = \"40m\"\n5 = \"55m\"\n",
+    )
+    .expect("the times");
+    page.log("T-0002", 0, "local_manager", created());
+    page.write("T-0001", "plan.md", &pointed_plan(shop));
+    page.write("T-0002", "plan.md", &pointed_plan(town));
+    let tasks = page.standing();
+    ["T-0001", "T-0002"].map(|id| {
+        let task = tasks.iter().find(|task| task.id.as_str() == id);
+        task.expect("the task").more.chain
+    })
+}
+
+/// Breaks: add up all pieces; count one that is done; end the chain at the epic's own pieces; or give an epic the chain of
+/// another that waits for it.
+#[test]
+fn an_epic_takes_as_long_as_its_longest_chain_over_other_epics_too() {
+    let shop = [
+        "Cart | dev-1 | any | 5 | done",
+        "Till | dev-1 | Cart | 3 | open",
+        "Sign | dev-1 | Till | 3 | open",
+        "Lamp | dev-1 | any | 5 | open",
+    ];
+    let town = [
+        "Road | dev-1 | T-0001 Sign | 5 | open",
+        "Park | dev-1 | any | 5 | open",
+    ];
+    assert_eq!(
+        chains(&shop, &town),
+        [
+            Some(Chain {
+                pieces: 2,
+                minutes: Minutes(80),
+                ..Chain::default()
+            }),
+            Some(Chain {
+                pieces: 3,
+                elsewhere: 2,
+                minutes: Minutes(135),
+                ..Chain::default()
+            })
+        ]
+    );
+}
+
+/// Breaks: go round a ring for ever; or give a time to an epic whose pieces never begin: those of a ring, over two epics
+/// too, one behind it, and one that waits for what was dropped.
+#[test]
+fn pieces_that_never_begin_are_counted_and_stand_in_no_chain() {
+    let shop = [
+        "Till | dev-1 | T-0002 Road | 3 | open",
+        "Sign | dev-1 | Till | 3 | open",
+        "Attic | dev-1 | any | 3 | dropped",
+        "Roof | dev-1 | Attic | 5 | open",
+        "Lamp | dev-1 | any | 3 | open",
+    ];
+    let town = ["Road | dev-1 | T-0001 Till | 5 | open"];
+    assert_eq!(
+        chains(&shop, &town),
+        [
+            Some(Chain {
+                pieces: 1,
+                minutes: Minutes(40),
+                at_least: true,
+                stuck: 3,
+                ..Chain::default()
+            }),
+            Some(Chain {
+                at_least: true,
+                stuck: 1,
+                ..Chain::default()
+            })
+        ]
+    );
+}
+
+/// Breaks: choose the chain among the pieces with a time alone and say nothing of the others; show a chain of pieces
+/// without a time as one piece; or say a chain for an epic whose pieces are all done.
+#[test]
+fn a_chain_says_where_nobody_can_tell_the_whole_time() {
+    let none = ["Road | dev-1 | any | 5 | done"];
+    let whole = Chain {
+        pieces: 1,
+        minutes: Minutes(55),
+        ..Chain::default()
+    };
+    let open = Chain {
+        at_least: true,
+        ..whole
+    };
+    let long = "Lamp | dev-1 | any | 5 | open";
+    for (beside, chain) in [
+        ("Cart | dev-1 | any | 3 | open", whole),
+        // Each may take longer than the chain.
+        ("Cart | dev-1 | any | | open", open),
+        ("Cart | dev-1 | any | 21 | open", open),
+        ("Cart | dev-1 | any | 3 | held (the paint dries)", open),
+        ("Cart | dev-1 | run 128 | 3 | open", open),
+        ("Cart of T-0008 | dev-1 | any | 3 | open", open),
+    ] {
+        assert_eq!(
+            chains(&[long, beside], &none),
+            [Some(chain), None],
+            "{beside}"
+        );
+    }
+    // Another epic's piece that it waits for counts as its own, one that waits for it does not.
+    let bare = [
+        "Cart | dev-1 | any | | open",
+        "Till | dev-1 | Cart | | open",
+    ];
+    let untimed = Chain {
+        pieces: 2,
+        minutes: Minutes(0),
+        ..open
+    };
+    let behind = ["Road | dev-1 | T-0001 Till | 5 | open"];
+    let after = Chain {
+        pieces: 3,
+        elsewhere: 2,
+        ..open
+    };
+    assert_eq!(chains(&bare, &behind), [Some(untimed), Some(after)]);
+    let untold = ["Road | dev-1 | T-0001 Lamp | | open"];
+    assert_eq!(chains(&[long], &untold)[0], Some(whole));
 }
 
 /// The name of a piece and the sentence on it are whole, and a piece that names what is listed is missing. Break: show the

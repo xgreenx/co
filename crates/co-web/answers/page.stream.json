@@ -84,6 +84,19 @@
                 "done": 18,
                 "all": 25
               },
+              "points": {
+                "open": 0,
+                "done": 36,
+                "open_without": 7,
+                "done_without": 0
+              },
+              "chain": {
+                "pieces": 1,
+                "elsewhere": 0,
+                "minutes": 0,
+                "at_least": true,
+                "stuck": 0
+              },
               "spec": null,
               "blockers": []
             },
@@ -112,6 +125,19 @@
               "filled": {
                 "done": 9,
                 "all": 20
+              },
+              "points": {
+                "open": 0,
+                "done": 18,
+                "open_without": 11,
+                "done_without": 0
+              },
+              "chain": {
+                "pieces": 1,
+                "elsewhere": 0,
+                "minutes": 0,
+                "at_least": true,
+                "stuck": 0
               },
               "spec": null,
               "blockers": [

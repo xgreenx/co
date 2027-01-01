@@ -18,6 +18,7 @@ pub mod assignments;
 pub mod board;
 pub mod by_id;
 pub mod called;
+pub mod chain;
 pub mod exchanges;
 pub mod fresh_reviews;
 pub mod goal;

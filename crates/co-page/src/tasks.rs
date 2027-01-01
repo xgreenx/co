@@ -1,6 +1,7 @@
 //! `page.tasks`: the open tasks as they stand now.
 
 mod blockers;
+mod chain;
 mod decisions;
 pub(crate) mod lineup;
 mod prs;
@@ -32,6 +33,7 @@ use co_ledger::{
         KeptLedger,
         Moment,
     },
+    times::Times,
 };
 use co_messages::members::KeptStaff;
 use co_shown::{
@@ -79,6 +81,7 @@ use serde::{
 };
 
 pub use blockers::OpenBlocker;
+pub use chain::Chain;
 pub use decisions::Decided;
 pub use prs::{
     Next,
@@ -159,9 +162,6 @@ pub struct OpenTask {
     pub paused: Option<At>,
     /// The open rows of its plan, in the plan's order.
     pub rows: Vec<OpenRow>,
-    /// How much work its plan is, by the points of the rows that `filled` counts.
-    #[serde(default)]
-    pub points: Work,
     /// When its log last grew.
     pub last: At,
     /// What the table does not say of it.
@@ -185,6 +185,13 @@ pub struct TaskMore {
     pub merges_without_owner: bool,
     /// How much of its plan is done; none for a plan without rows.
     pub filled: Option<Filled>,
+    /// How much work its plan is, by the points of the rows that `filled` counts.
+    /// None from a version that did not tell it.
+    #[serde(default)]
+    pub points: Option<Work>,
+    /// What it waits for the longest; none where no row is open.
+    #[serde(default)]
+    pub chain: Option<Chain>,
     /// How many of its features are how far; none where it has none.
     #[serde(default)]
     pub spec: Option<Told<FeatureCounts>>,
@@ -400,10 +407,18 @@ impl Serves for OpenTasks {
             .inspect_err(|error| tracing::warn!(%error, "co-page: how far the features are is not known"))
             .ok();
         let lineup = Lineup::of(&self.store, orders, &tasks, &questions)?;
+        let times = Times::of(&self.build)
+            .inspect_err(
+                |error| tracing::warn!(%error, "co-page: the page shows no time of a chain"),
+            )
+            .ok()
+            .flatten();
+        let chains = Chain::each(&shown, &lineup, &reader, times.as_ref());
         let around = Around {
             specs: specs.as_ref(),
             lineup: &lineup,
             reader: &reader,
+            chains: &chains,
         };
         let read = shown.into_iter().map(|head| {
             let decided = standing.as_ref().map(|(standing, places)| {
@@ -445,6 +460,7 @@ impl OpenTasks {
             specs,
             lineup,
             reader,
+            chains,
         } = *around;
         let unread = |error: &StoreError| tracing::warn!(task = %head.id, %error, "co-page: a file of the task is not read");
         let plan = self.store.plan(head.id.as_str()).inspect_err(unread).ok();
@@ -466,7 +482,6 @@ impl OpenTasks {
             base: lineup.base(&head.id),
             paused: head.paused,
             rows,
-            points,
             more: TaskMore {
                 goal: intake
                     .as_deref()
@@ -475,6 +490,8 @@ impl OpenTasks {
                 placed: head.place.map(|place| place.since),
                 merges_without_owner: head.merges_without_owner,
                 filled,
+                points: Some(points),
+                chain: chains.get(&head.id).copied(),
                 spec: match specs {
                     Some(specs) => specs.counts(&head.id),
                     None => Some(Told::Unread(Unread::Unread)),
@@ -498,10 +515,12 @@ struct Around<'a> {
     specs: Option<&'a Specs>,
     lineup: &'a Lineup,
     reader: &'a Reader,
+    /// The longest chain of each task with open rows.
+    chains: &'a BTreeMap<TaskId, Chain>,
 }
 
 /// What a task's log says of it, its pull requests and blockers as the page shows them.
-struct Head {
+pub(crate) struct Head {
     id: TaskId,
     title: String,
     repos: Vec<Repo>,
