@@ -1,29 +1,49 @@
 //! What the members' sessions tell of their steps.
 
-use std::sync::Arc;
+use std::{
+    env,
+    sync::Arc,
+};
 
 use co_core::{
     Refusal,
     SystemClock,
 };
-use co_memory::finder::{
-    Finder,
-    LookPrograms,
-    Looks,
-    LooksAt,
-    Switch,
+use co_memory::{
+    LooksToml,
+    finder::{
+        Finder,
+        LookPrograms,
+        Looks,
+        LooksAt,
+        Purse,
+        Switch,
+    },
 };
 
 use super::Handlers;
 use crate::cmd::daemon::{
     common::Common,
+    fits::Fits,
     memory::MemorySteps,
 };
 
 impl Common<'_> {
-    /// What finds the memories for a step. No finder is built in yet, so nothing is looked for.
-    fn finder(&self) -> Option<Arc<dyn Finder>> {
-        None
+    /// What finds the memories for a step; none where `[looks]` of `memory.toml` turned no way on as the daemon began.
+    fn finder(&self) -> Result<Option<Arc<dyn Finder>>, Refusal> {
+        if LooksToml::of(&self.daemon.build)?.ways().is_empty() {
+            return Ok(None);
+        }
+        let program = env::current_exe().map_err(|error| {
+            Refusal::new(format!("co daemon: this binary's path: {error}"))
+        })?;
+        let state = self.daemon.home.state_dir(&self.daemon.id);
+        Ok(Some(Arc::new(Fits {
+            nearby: Arc::clone(&self.nearby),
+            program,
+            purse: Purse::at(state.join(Purse::FILE)),
+            clock: SystemClock,
+        })))
     }
 
     /// The handler of the steps and of their switch.
@@ -31,7 +51,7 @@ impl Common<'_> {
         let home = self.daemon.home.clone();
         let switch = Arc::new(Switch::of(&home, &self.daemon.id));
         let running = LookPrograms::below(&home.state_dir(&self.daemon.id));
-        let looks = self.finder().map(|finder| {
+        let looks = self.finder()?.map(|finder| {
             Looks::start(LooksAt {
                 finder,
                 home: home.clone(),

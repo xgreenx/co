@@ -163,6 +163,16 @@ impl Rights {
     }
 }
 
+impl Rights {
+    /// Whether `text` is for each of them: what holds for one task alone is for its members.
+    pub fn is_for(&self, text: &Text) -> bool {
+        text.task.as_ref().is_none_or(|task| {
+            let mut readers = self.readers.iter();
+            readers.all(|reader| self.staffed.is_on(task, &reader.id))
+        })
+    }
+}
+
 /// What the memory holds as a [`Text`].
 trait Remembered {
     /// It, for every member to read.
@@ -197,6 +207,7 @@ impl Remembered for Decision {
                 None => "not said".to_owned(),
             },
             kept_by: None,
+            task: self.reaches_only().map(str::to_owned),
         }
     }
 }
@@ -224,6 +235,7 @@ impl Remembered for Standing {
             },
             until: "somebody ends it".to_owned(),
             kept_by: None,
+            task: None,
         }
     }
 }
@@ -244,6 +256,7 @@ impl Remembered for Unit {
             reach: "every member".to_owned(),
             until: "its text changes".to_owned(),
             kept_by: None,
+            task: None,
         }
     }
 }
@@ -322,6 +335,11 @@ impl Vectors {
     /// Makes the vectors that `passages` lack, and throws away those of no passage.
     pub fn keep(&self, passages: &[String]) -> Result<(), Refusal> {
         Search::keep(passages, &self.0, Backend::HERE).map_err(Vectors::failed)
+    }
+
+    /// The search over `passages` by the vectors that are kept.
+    pub(crate) fn beside(&self, passages: Passages) -> Result<Near, Refusal> {
+        Near::beside(passages, &self.0, Backend::HERE).map_err(Vectors::failed)
     }
 
     fn failed(error: SearchError) -> Refusal {

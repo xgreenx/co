@@ -20,7 +20,10 @@ mod model;
 pub mod rank;
 pub mod search;
 
-pub use config::MemoryToml;
+pub use config::{
+    LooksToml,
+    MemoryToml,
+};
 pub use model::{
     Model,
     Pooling,

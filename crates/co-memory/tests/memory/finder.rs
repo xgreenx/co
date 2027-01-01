@@ -45,6 +45,7 @@ use co_memory::finder::{
     Looks,
     LooksAt,
     Memory,
+    NoLook,
     Outcome,
     Step,
     StepAsk,
@@ -74,12 +75,12 @@ const SOON: Duration = Duration::from_secs(20);
 struct Script(String);
 
 impl Finder for Script {
-    fn command(&self, step: &Step) -> Command<'static> {
+    fn command(&self, step: &Step, _: Timestamp) -> Result<Command<'static>, NoLook> {
         let About::Call { id, .. } = &step.about else {
             panic!("the steps here are calls");
         };
         let argv = ["/bin/sh", "-c", &self.0, "look", &id.0];
-        Command::new(argv.map(str::to_owned), Duration::MAX)
+        Ok(Command::new(argv.map(str::to_owned), Duration::MAX))
     }
 
     fn found(&self, _: &Step, printed: &[u8]) -> Result<Found, Refusal> {
@@ -144,6 +145,7 @@ impl Desk {
         let found = Found {
             memories: ids.iter().map(|id| memory(id)).collect(),
             dollars: None,
+            ..Found::default()
         };
         waiting.begin(step)?;
         assert!(waiting.keep(step, found, Timestamp::now())?);
@@ -408,6 +410,7 @@ fn what_was_found_comes_until_the_transcript_holds_it() -> Outcomes {
     let found = Found {
         memories: vec![memory("N-1"), memory("N-2")],
         dollars: Some(0.01),
+        ..Found::default()
     };
     let asked = Step {
         length: before.len() as u64,
@@ -598,6 +601,7 @@ fn the_reader_is_told_what_binds() -> Outcomes {
         let found = Found {
             memories,
             dollars: None,
+            ..Found::default()
         };
         waiting.keep(&asked, found, Timestamp::now())?;
         waiting.hand(&Thread::Main, Timestamp::now(), &mut reader)?;
@@ -749,7 +753,7 @@ fn a_long_step_keeps_its_name() {
 struct Panics;
 
 impl Finder for Panics {
-    fn command(&self, _: &Step) -> Command<'static> {
+    fn command(&self, _: &Step, _: Timestamp) -> Result<Command<'static>, NoLook> {
         panic!("a finder that is wrong")
     }
 

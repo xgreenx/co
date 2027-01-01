@@ -1,0 +1,1 @@
+{"type":"object","additionalProperties":false,"required":["found"],"properties":{"found":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["n","words","do"],"properties":{"n":{"type":"integer"},"words":{"type":"string"},"do":{"type":"string"}}}}}}

@@ -15,6 +15,7 @@ pub mod draftreviews;
 pub mod duties;
 pub mod exchanging;
 pub mod fencetests;
+pub mod fits;
 pub mod free;
 pub mod fresh;
 pub mod gaps;

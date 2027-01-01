@@ -54,7 +54,7 @@ impl Architect {
         let session = Headless {
             program: &claude,
             model: Model::Judge.id(),
-            prompt: &self.card,
+            prompt: self.card.as_str().into(),
             tools: &READ.join(","),
         };
         let dollars = self.dollars.to_string();

@@ -43,6 +43,7 @@ use co_memory::finder::{
     Looks,
     LooksAt,
     Memory,
+    NoLook,
     Outcome as Ended,
     Step,
     Switch,
@@ -55,6 +56,7 @@ use co_messages::{
     members::KeptStaff,
 };
 use co_store::roster::Roster;
+use jiff::Timestamp;
 use serde::Deserialize;
 use serde_json::value::RawValue;
 use tempfile::TempDir;
@@ -95,7 +97,7 @@ impl Identify for Sits {
 struct Repeats;
 
 impl Finder for Repeats {
-    fn command(&self, step: &Step) -> Program<'static> {
+    fn command(&self, step: &Step, _: Timestamp) -> Result<Program<'static>, NoLook> {
         let given = match &step.about {
             About::Call {
                 tool,
@@ -106,7 +108,7 @@ impl Finder for Repeats {
             About::Prompt(words) => format!("prompt {words}"),
             About::Words(words) => format!("words {words}"),
         };
-        Program::new(["/bin/cat".to_owned()], Duration::MAX).input(given)
+        Ok(Program::new(["/bin/cat".to_owned()], Duration::MAX).input(given))
     }
 
     fn found(&self, _: &Step, printed: &[u8]) -> Result<Found, Refusal> {
@@ -118,6 +120,7 @@ impl Finder for Repeats {
                 text,
             }],
             dollars: None,
+            ..Found::default()
         })
     }
 }

@@ -35,6 +35,7 @@ use super::{
     Found,
     Logged,
     LookPrograms,
+    NoLook,
     Outcome,
     Step,
     Switch,
@@ -117,10 +118,15 @@ impl LooksAt {
         let logged = Logged {
             memories: found.memories.iter().map(|one| one.id.clone()).collect(),
             dollars: found.dollars,
+            report: found.report.clone(),
             ..Logged::of(step, end, Outcome::Nothing)
         };
         if found.memories.is_empty() {
-            return self.ends(step, logged);
+            let outcome = match found.report.is_failed() {
+                true => Outcome::Failed,
+                false => logged.outcome,
+            };
+            return self.ends(step, Logged { outcome, ..logged });
         }
         // It may have been turned off meanwhile.
         if !is_on() {
@@ -141,11 +147,16 @@ impl LooksAt {
     /// What the finder's program finds for `step`, or how else it ended. Why it failed goes to the daemon's log without what the
     /// program said, which may quote the conversation.
     fn found(&self, step: &Step) -> Result<Found, Outcome> {
-        let command = self
-            .finder
-            .command(step)
-            .ends_within(self.within)
-            .guest(PRINTS);
+        let ends = SystemClock.now() + self.within;
+        let command = self.finder.command(step, ends).map_err(|error| {
+            tracing::warn!(%error, "co memory: a look does not begin");
+            match error {
+                NoLook::Off => Outcome::Off,
+                NoLook::Spent => Outcome::Spent,
+                NoLook::Unread(_) => Outcome::Failed,
+            }
+        })?;
+        let command = command.ends_within(self.within).guest(PRINTS);
         let mut runs = None;
         let done = System::default().run_noted(&command, |pid| {
             runs = Some(pid);

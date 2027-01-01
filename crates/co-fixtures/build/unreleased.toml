@@ -277,3 +277,19 @@ why = "it costs money: a question for each ten new texts"
 needs = "a yes to what the first pass over all texts costs"
 by = "manager"
 switch = { file = "memory.toml", key = "describes" }
+
+[[feature]]
+name = "memories found by situations"
+does = "a small model names what a member is doing, and the texts whose situations are nearest come to a stronger one, which keeps what bears on the step"
+why = "it costs money at each step of a member for whom the looks are on"
+needs = "a trial that shows that the work gets better by it"
+by = "manager"
+switch = { file = "memory.toml", key = "looks.situations" }
+
+[[feature]]
+name = "memories found by reading all"
+does = "small models read the short form of every text of the memory, and what they name comes to a stronger one, which keeps what bears on the step"
+why = "it costs money at each step of a member for whom the looks are on"
+needs = "a trial that shows that the work gets better by it"
+by = "manager"
+switch = { file = "memory.toml", key = "looks.reader" }

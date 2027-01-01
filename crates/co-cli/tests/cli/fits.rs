@@ -1,0 +1,352 @@
+//! The finder of the daemon and the program that it starts for each look, with a claude played by a script.
+
+use std::{
+    error::Error,
+    fs,
+    path::{
+        Path,
+        PathBuf,
+    },
+    process::Command as Process,
+    sync::{
+        Arc,
+        mpsc,
+    },
+    thread,
+    time::Duration,
+};
+
+use co_cli::cmd::daemon::{
+    described::{
+        Memories,
+        Nearby,
+    },
+    fits::Fits,
+};
+use co_core::{
+    Build,
+    Clock,
+    Command,
+    Env,
+    Home,
+    RunError,
+    System,
+    ToolUseId,
+};
+use co_fixtures::Program as _;
+use co_ledger::decisions::KeptLedger;
+use co_memory::{
+    described::Text,
+    finder::{
+        About,
+        Finder as _,
+        Kind,
+        NoLook,
+        Purse,
+        Step,
+        Who,
+        fit::{
+            Bears,
+            End,
+            Fitting,
+            Look,
+            Part,
+            Report,
+            Way,
+        },
+    },
+};
+use co_session::session::Thread;
+use co_store::store::ReadStore;
+use jiff::Timestamp;
+use tempfile::TempDir;
+
+use crate::ran::short_home;
+
+type Outcome<T = ()> = Result<T, Box<dyn Error>>;
+
+const NOW: &str = "2026-12-20T10:00:00Z";
+/// Longer than any look here takes.
+const SOON: Duration = Duration::from_secs(20);
+
+/// A clock that stands.
+struct Stands;
+
+impl Clock for Stands {
+    fn now(&self) -> Timestamp {
+        NOW.parse().expect("a time")
+    }
+}
+
+/// A company with a decision behind a question, one of a closed task, one of a task that nobody here is on, and one rule.
+struct Bakery(TempDir);
+
+impl Bakery {
+    fn open(dollars_a_day: f64) -> Outcome<Bakery> {
+        let bakery = Bakery(tempfile::tempdir()?);
+        let decision = |id: &str, more: &str| {
+            format!(
+                r#"{{"v":1,"kind":"added","id":"{id}","at":"2026-12-01T10:00:00+00:00","said":"2026-12-01","source":"chat:1",{more}}}"#
+            ) + "\n"
+        };
+        let log = [
+            decision(
+                "P-0001",
+                r#""words":"Never before ten.\nAnd ask me then.","settles":"The oven stays shut until ten","question":{"text":"May we open the oven at nine?"},"reach":{"level":"company","ends":"replaced"}"#,
+            ),
+            decision(
+                "P-0002",
+                r#""words":"Hide the dough.","settles":"The dough is hidden","task":"T-0008""#,
+            ),
+            decision(
+                "P-0003",
+                r#""words":"Sweep on Monday.","settles":"Monday is for sweeping","task":"T-0009""#,
+            ),
+        ];
+        bakery.write("tasks/decisions/events.jsonl", &log.concat())?;
+        bakery.write("build/notes.toml", "task = \"\"\nclosed = [\"T-0008\"]\n")?;
+        bakery.write("build/recall.toml", "guides = [\"guide.md\"]\n")?;
+        bakery.write("guide.md", "# The shop\n\n- Sweep the floor at night.\n")?;
+        bakery.write(
+            "build/memory.toml",
+            &format!("only_way = false\n[looks]\nreader = true\ndollars_a_day = {dollars_a_day:?}\n"),
+        )?;
+        Ok(bakery)
+    }
+
+    fn write(&self, name: &str, text: &str) -> Outcome {
+        let path = self.0.path().join(name);
+        fs::create_dir_all(path.parent().ok_or("a folder")?)?;
+        Ok(fs::write(path, text)?)
+    }
+
+    fn fits(&self) -> Fits<Stands> {
+        let store = Arc::new(ReadStore::folder(self.0.path().join("tasks")));
+        let state = self.0.path().join("state");
+        Fits {
+            nearby: Arc::new(Nearby {
+                memories: Memories {
+                    store: Arc::clone(&store),
+                    ledger: Arc::new(KeptLedger::of(store)),
+                    build: Build::at(self.0.path().join("build")),
+                },
+                home: Home::at(self.0.path()),
+                state: state.clone(),
+            }),
+            program: PathBuf::from("/opt/co"),
+            purse: Purse::at(state.join(Purse::FILE)),
+            clock: Stands,
+        }
+    }
+}
+
+/// A call of `dry-developer`.
+fn step() -> Outcome<Step> {
+    Ok(Step {
+        who: Who {
+            member: "local_developer".parse()?,
+            name: "dry-developer".parse()?,
+            session: "local_developer".parse()?,
+        },
+        conversation: "5f1c0000-0000-4000-8000-0000000000a7".parse()?,
+        thread: Thread::Main,
+        about: About::Call {
+            id: ToolUseId("toolu_1".to_owned()),
+            tool: "Bash".to_owned(),
+            input: r#"{"command":"oven open"}"#.to_owned(),
+            failed: false,
+        },
+        known_as: "your Bash `oven open`".to_owned(),
+        at: NOW.parse()?,
+        transcript: None,
+        length: 0,
+    })
+}
+
+/// What the program prints that keeps `bears` after a look for a quarter of a dollar.
+fn printed(bears: Vec<Bears>) -> Outcome<Vec<u8>> {
+    let part = Part {
+        end: End::Answered,
+        dollars: 0.25,
+        milliseconds: 5,
+        named: Vec::new(),
+    };
+    Ok(serde_json::to_vec(&Fitting {
+        bears,
+        report: Report {
+            ways: vec![(Way::Reader, part)],
+            writer: None,
+        },
+    })?)
+}
+
+/// The program is given what its member may read and what is for it, and no word of it stands on the command line. Breaks: hand over
+/// what stays with a closed task's members, or what holds for a task of others; or put the texts or the step into the arguments.
+#[test]
+fn a_look_is_given_what_its_member_may_read() -> Outcome {
+    let fits = Bakery::open(10.0)?;
+    let command = fits.fits().command(&step()?, Timestamp::now())?;
+    assert_eq!(command.argv(), ["/opt/co", "memory", "fit"]);
+    let echo = command.with_argv(["/bin/cat".to_owned()]).ends_within(SOON);
+    let told = System::default().run_noted(&echo, |_| {})?;
+    let look: Look = serde_json::from_slice(&told.stdout)?;
+    let ids: Vec<&str> = look.texts.iter().map(|one| one.text.id.as_str()).collect();
+    assert_eq!(ids, ["guide.md:3", "P-0001"]);
+    Ok(())
+}
+
+/// The member reads the store's words alone: for whom they hold, the owner's own line, then all. Breaks: put the question first that the
+/// owner was asked; show what a model copied; show a text that was changed since, one that the member may not read, or none that
+/// is there.
+#[test]
+fn what_is_shown_comes_from_the_store() -> Outcome {
+    let bakery = Bakery::open(10.0)?;
+    let fits = bakery.fits();
+    let texts = fits.nearby.memories.texts(NOW.parse()?)?;
+    let of = |id: &str| -> Outcome<&Text> {
+        Ok(texts.iter().find(|text| text.id == id).ok_or("no text")?)
+    };
+    let bears = |id: &str, words: &str| -> Outcome<Bears> {
+        Ok(Bears {
+            id: id.to_owned(),
+            key: of(id)?.key(),
+            words: words.to_owned(),
+        })
+    };
+    let swept = bears("guide.md:3", "sweep the floor")?;
+    let changed = Bears {
+        key: of("P-0001")?.key(),
+        ..swept.clone()
+    };
+    for (kept, line) in [
+        (
+            bears("P-0001", "NEVER before ten")?,
+            Some("\n> Never before ten.\n"),
+        ),
+        (
+            bears("P-0001", "oven stays shut")?,
+            Some("\n> The oven stays shut until ten\n"),
+        ),
+        (bears("P-0001", "open the oven at nine")?, Some("\nAsked: ")),
+        (swept, Some("\n> - Sweep the floor at night.\n")),
+        (changed, None),
+        (bears("P-0002", "hide the dough")?, None),
+        (bears("P-0003", "sweep on monday")?, None),
+    ] {
+        let id = kept.id.clone();
+        let found = fits.found(&step()?, &printed(vec![kept])?)?;
+        assert_eq!(found.dollars, Some(0.25));
+        let told = found.memories.first();
+        assert_eq!(told.is_some(), line.is_some(), "{id}: {found:?}");
+        if let (Some(memory), Some(line)) = (told, line) {
+            assert!(memory.text.starts_with("(holds for "), "{}", memory.text);
+            assert!(memory.text.contains(line), "{line}: {}", memory.text);
+            assert!(!memory.text.contains("NEVER"), "{}", memory.text);
+            let is_rule = memory.kind == Kind::Rule;
+            assert_eq!(is_rule, id.starts_with("guide"));
+        }
+    }
+    Ok(())
+}
+
+/// Breaks: begin a look past the dollars of a day; take what it may cost for what it cost; or begin one with every way off.
+#[test]
+fn a_look_begins_while_the_day_has_dollars() -> Outcome {
+    let bakery = Bakery::open(0.6)?;
+    let fits = bakery.fits();
+    let begins = || -> Outcome<bool> {
+        match fits.command(&step()?, Timestamp::now()) {
+            Ok(_) => Ok(true),
+            Err(NoLook::Spent) => Ok(false),
+            Err(error) => Err(error.into()),
+        }
+    };
+    assert!(begins()?);
+    assert!(!begins()?, "the first may cost half a dollar still");
+    fits.found(&step()?, &printed(Vec::new())?)?;
+    assert!(!begins()?, "it cost a quarter");
+    bakery.write(
+        "build/memory.toml",
+        "only_way = false\n[looks]\nreader = true\ndollars_a_day = 0.8\n",
+    )?;
+    assert!(begins()?);
+    bakery.write("build/memory.toml", "only_way = false\n")?;
+    let off = fits.command(&step()?, Timestamp::now());
+    assert!(matches!(off, Err(NoLook::Off)), "{off:?}");
+    Ok(())
+}
+
+/// A home whose claude is the shell script `script`.
+fn home_with(script: &str) -> Outcome<TempDir> {
+    let home = short_home();
+    let claude = home.path().join("claude");
+    claude.script(&format!("#!/bin/sh\n{script}"))?;
+    Ok(home)
+}
+
+/// The look of `bakery`'s finder, as the daemon starts it, for a claude below `home`.
+fn program(bakery: &Bakery, home: &Path, within: Duration) -> Outcome<Command<'static>> {
+    let command = bakery.fits().command(&step()?, Timestamp::now() + within)?;
+    let mut env = Env::current();
+    env.0.insert("HOME".into(), home.into());
+    let path = format!("{}:/usr/bin:/bin", home.display());
+    env.0.insert("PATH".into(), path.into());
+    let co = env!("CARGO_BIN_EXE_co").to_owned();
+    let argv = [co, "memory".to_owned(), "fit".to_owned()];
+    Ok(command.with_argv(argv).env(env).ends_within(within))
+}
+
+/// The whole program: the models get the texts where no other process reads them, and it prints the ids of what bears. Breaks: put a
+/// text or the step on claude's command line; leave its file in a folder; or give it a tool.
+#[test]
+fn the_program_names_what_bears() -> Outcome {
+    let bakery = Bakery::open(10.0)?;
+    let home = home_with(
+        r#"all="$*"
+echo "$all" >> "$HOME/argv"
+while [ "$1" != --system-prompt-file ]; do shift; done
+cat "$2" > "$HOME/system.$$"; cat > "$HOME/asked.$$"
+case "$all" in
+*'"found"'*) said='{"found":[{"n":1,"words":"The oven stays shut","do":"wait"}]}';;
+*) said='{"memories":[{"n":1,"touches":"oven","otherwise":"it opens","bears":true,"proof":"Never before ten","say":"Wait."}]}';;
+esac
+grep -q 'oven stays shut' "$HOME/system.$$" "$HOME/asked.$$" || exit 1
+printf '{"is_error":false,"result":"","total_cost_usd":0.01,"structured_output":%s}' "$said"
+"#,
+    )?;
+    let done =
+        System::default().run_noted(&program(&bakery, home.path(), SOON)?, |_| {})?;
+    assert!(done.succeeded(), "{}", done.said());
+    let Fitting { bears, report } = serde_json::from_slice(&done.stdout)?;
+    let argv = fs::read_to_string(home.path().join("argv"))?;
+    let ids: Vec<&str> = bears.iter().map(|one| one.id.as_str()).collect();
+    assert_eq!(ids, ["P-0001"], "{report:?} {argv}");
+    assert!((report.dollars() - 0.02).abs() < 1e-9, "{report:?}");
+    for word in ["shut", "floor", "oven"] {
+        assert!(!argv.contains(word), "{word}: {argv}");
+    }
+    assert!(argv.contains("--tools  --setting-sources"), "{argv}");
+    assert!(argv.contains("/dev/fd/"), "{argv}");
+    Ok(())
+}
+
+/// A look that is ended in the middle of a question leaves no model at work. Breaks: start claude in a process group of its own; the
+/// `sleep` then holds the pipe open for five minutes.
+#[test]
+fn a_look_that_is_ended_leaves_no_model() -> Outcome {
+    let bakery = Bakery::open(10.0)?;
+    let home = home_with(r#"exec 3> "$HOME/held"; echo begun >&3; sleep 300"#)?;
+    let held = home.path().join("held");
+    assert!(Process::new("mkfifo").arg(&held).status()?.success());
+    // The program itself counts on far longer.
+    let command = program(&bakery, home.path(), Duration::from_secs(300))?;
+    let command = command.ends_within(Duration::from_secs(6)).guest(1_000);
+    let look = thread::spawn(move || System::default().run_noted(&command, |_| {}));
+    // Its end comes once nobody holds the pipe.
+    let (tell, told) = mpsc::channel();
+    thread::spawn(move || tell.send(fs::read_to_string(&held)));
+    assert_eq!(told.recv_timeout(SOON)??, "begun\n");
+    let ended = look.join().map_err(|_| "the look panicked")?;
+    assert!(matches!(ended, Err(RunError::Timeout { .. })), "{ended:?}");
+    Ok(())
+}

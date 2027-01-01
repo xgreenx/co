@@ -1,0 +1,451 @@
+//! The program of a look: several ways to find a memory run side by side, their best come into one list, and a stronger model keeps
+//! of it what bears on the step, or nothing.
+
+mod purse;
+mod reader;
+mod situations;
+mod state;
+mod writer;
+
+use std::{
+    collections::BTreeSet,
+    sync::{
+        Arc,
+        mpsc,
+    },
+    thread,
+    time::{
+        Duration,
+        Instant,
+    },
+};
+
+use co_core::Clock;
+use jiff::Timestamp;
+use serde::{
+    Deserialize,
+    Serialize,
+};
+
+pub use purse::Purse;
+pub use state::WorkState;
+
+use super::{
+    About,
+    Step,
+};
+use crate::described::{
+    Key,
+    Measure,
+    Text,
+};
+
+/// The most candidates that the writer reads: with longer lists it keeps the right one less often and takes several times as long.
+const READ: usize = 6;
+/// The part of a look's time that is the writer's at the least.
+const WRITES: f64 = 0.4;
+/// What is left of a look's time for its program to end a late question and to print.
+const PRINTS: Duration = Duration::from_secs(2);
+/// What is left of a way's time for it to end a late question and to tell what the others of it found.
+const TELLS: Duration = Duration::from_secs(1);
+
+/// A way to find a memory.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Way {
+    /// By the situations that stand beside each text, held against what the worker is doing.
+    Situations,
+    /// By a small model that reads the short form of every text.
+    Reader,
+}
+
+/// How a part of a look ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum End {
+    /// It gave its answer, which may be that nothing fits.
+    Answered,
+    /// It had no answer when its time was over.
+    Late,
+    /// It gave none, or one that nobody can read.
+    Failed,
+}
+
+/// What a part of a look did.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Part {
+    /// How it ended.
+    pub end: End,
+    /// What it cost, as far as it told.
+    pub dollars: f64,
+    /// How long it took.
+    pub milliseconds: u64,
+    /// The ids that it named, the best first.
+    pub named: Vec<String>,
+}
+
+/// What each part of a look did.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Report {
+    /// Each way that was on.
+    pub ways: Vec<(Way, Part)>,
+    /// The writer; none where no way named anything.
+    pub writer: Option<Part>,
+}
+
+impl Report {
+    /// What the look cost.
+    pub fn dollars(&self) -> f64 {
+        let ways = self.ways.iter().map(|(_, part)| part);
+        ways.chain(&self.writer).map(|part| part.dollars).sum()
+    }
+
+    /// Whether the look says nothing of what fits: no way gave an answer, or the writer gave none.
+    pub fn is_failed(&self) -> bool {
+        let fails = |part: &Part| part.end != End::Answered;
+        match &self.writer {
+            Some(writer) => fails(writer),
+            None => {
+                let mut ways = self.ways.iter();
+                !self.ways.is_empty() && ways.all(|(_, part)| fails(part))
+            }
+        }
+    }
+}
+
+/// A memory that bears on the step.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Bears {
+    /// Its id.
+    pub id: String,
+    /// The digest of the text that the program read under this id: another one may stand there by now.
+    pub key: Key,
+    /// The words of it that say so, as the model copied them. Nobody is shown these: see [`Quoted`].
+    pub words: String,
+}
+
+/// What the program prints.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Fitting {
+    /// What bears on the step, the best first.
+    pub bears: Vec<Bears>,
+    /// What each part did.
+    pub report: Report,
+}
+
+/// A text that the worker may read, and when it matters.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Readable {
+    /// The text.
+    pub text: Text,
+    /// Its situations; empty while no model described it.
+    pub when: Vec<String>,
+    /// It in one sentence; empty until then too.
+    pub gist: String,
+}
+
+/// What the program reads on its standard input: all that it knows of the company.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Look {
+    /// What the step is.
+    pub about: About,
+    /// The state of the work around it.
+    pub state: WorkState,
+    /// The texts that the worker may read, in the order of their age.
+    pub texts: Vec<Readable>,
+    /// The ways that are on.
+    pub ways: BTreeSet<Way>,
+    /// When the program is ended.
+    pub ends: Timestamp,
+}
+
+/// Which model answers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mind {
+    /// A small and fast one.
+    Quick,
+    /// A stronger one.
+    Strong,
+}
+
+impl Mind {
+    /// The most that one question may cost, in hundredths of a dollar. One that is cut off counts as this much.
+    pub fn most(self) -> u32 {
+        match self {
+            Mind::Quick => 10,
+            Mind::Strong => 20,
+        }
+    }
+}
+
+impl Way {
+    /// The most questions that it asks.
+    fn questions(self) -> usize {
+        match self {
+            Way::Situations => 1,
+            Way::Reader => reader::PARTS,
+        }
+    }
+
+    /// The most that it may cost, in dollars.
+    fn most(self) -> f64 {
+        self.questions() as f64 * f64::from(Mind::Quick.most()) / 100.0
+    }
+}
+
+/// A question to a model without a tool.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Question {
+    /// Which model.
+    pub mind: Mind,
+    /// The part that is the same from look to look, which the model's cache holds. Words of the company's texts stand in it.
+    pub long: String,
+    /// The part of this look.
+    pub asks: String,
+    /// The JSON schema of the answer; none for a model that answers at once, in plain words.
+    pub schema: Option<&'static str>,
+    /// How long it may take.
+    pub within: Duration,
+}
+
+/// What a model answered.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Answered {
+    /// The answer: a JSON document where the question has a schema.
+    pub text: String,
+    /// What it cost.
+    pub dollars: f64,
+}
+
+/// Why there is no answer.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Unanswered {
+    /// [`End::Late`] or [`End::Failed`].
+    pub end: End,
+    /// What it cost all the same, as far as it told.
+    pub dollars: f64,
+}
+
+/// What a look asks outside itself.
+pub trait Helpers: Send + Sync {
+    /// Asks a model.
+    fn ask(&self, question: &Question) -> Result<Answered, Unanswered>;
+
+    /// For each of `lines` the places in `texts` of the `most` that are nearest to it by its measure, the nearest first, with how near
+    /// each is. A text is held against it by its situations and by what its writer said of when it matters.
+    fn nearest(
+        &self,
+        texts: &[Readable],
+        lines: &[(Measure, String)],
+        most: usize,
+    ) -> Result<Vec<Vec<(usize, f32)>>, Unanswered>;
+}
+
+/// What a part found, with what it cost.
+struct Named {
+    /// Places in the look's texts, the best first.
+    places: Vec<usize>,
+    dollars: f64,
+}
+
+impl Unanswered {
+    /// An answer for `dollars` that nobody can read.
+    fn unread(dollars: f64) -> Unanswered {
+        Unanswered {
+            end: End::Failed,
+            dollars,
+        }
+    }
+}
+
+impl Step {
+    /// What the program of a look for it reads. Of its thread's transcript it reads the end.
+    pub fn look(
+        &self,
+        role: Option<String>,
+        texts: Vec<Readable>,
+        ways: BTreeSet<Way>,
+        ends: Timestamp,
+    ) -> Look {
+        Look {
+            about: self.about.clone(),
+            state: WorkState {
+                role,
+                thread: self.thread.clone(),
+                transcript: self.transcript.clone(),
+                length: self.length,
+                at: self.at,
+            },
+            texts,
+            ways,
+            ends,
+        }
+    }
+}
+
+impl Look {
+    /// The most that one with the `ways` may cost, in dollars.
+    pub fn most(ways: &BTreeSet<Way>) -> f64 {
+        let finds: f64 = ways.iter().map(|way| way.most()).sum();
+        finds + f64::from(Mind::Strong.most()) / 100.0
+    }
+
+    /// What bears on the step. A way that fails or is late costs its own part alone.
+    pub fn fitting(self, helpers: Arc<dyn Helpers>, clock: &dyn Clock) -> Fitting {
+        let began = Instant::now();
+        let left = Duration::try_from(self.ends.duration_since(clock.now()));
+        let whole = left.unwrap_or_default().saturating_sub(PRINTS);
+        let finds = whole.mul_f64(1.0 - WRITES);
+        let now: Arc<str> = self.state.told(&self.about).into();
+        let look = Arc::new(self);
+        let ways = look.each_way(&helpers, &now, finds);
+        let mut places =
+            Look::by_turns(ways.iter().map(|(_, _, places)| places.as_slice()));
+        // The report names the others too.
+        places.truncate(READ);
+        let mut report = Report {
+            ways: ways.into_iter().map(|(way, part, _)| (way, part)).collect(),
+            writer: None,
+        };
+        if places.is_empty() {
+            return Fitting {
+                bears: Vec::new(),
+                report,
+            };
+        }
+        let asked = Instant::now();
+        let read: Vec<&Text> = places
+            .iter()
+            .filter_map(|place| Some(&look.texts.get(*place)?.text))
+            .collect();
+        let kept = writer::kept(
+            &*helpers,
+            &read,
+            &now,
+            whole.saturating_sub(began.elapsed()),
+        );
+        let (bears, end, dollars) = match kept {
+            Ok((bears, dollars)) => (bears, End::Answered, dollars),
+            Err(Unanswered { end, dollars }) => (Vec::new(), end, dollars),
+        };
+        report.writer = Some(Part {
+            end,
+            dollars,
+            milliseconds: asked.elapsed().as_millis() as u64,
+            named: bears.iter().map(|one| one.id.clone()).collect(),
+        });
+        Fitting { bears, report }
+    }
+
+    /// What each way that is on finds `within` that time, with the places that it names. One that is late is left behind: it ends
+    /// with the program.
+    fn each_way(
+        self: &Arc<Self>,
+        helpers: &Arc<dyn Helpers>,
+        now: &Arc<str>,
+        within: Duration,
+    ) -> Vec<(Way, Part, Vec<usize>)> {
+        let began = Instant::now();
+        let asked = self.ways.iter().map(|way| {
+            let (tell, told) = mpsc::channel();
+            let (way, look) = (*way, Arc::clone(self));
+            let (helpers, now) = (Arc::clone(helpers), Arc::clone(now));
+            let within = within.saturating_sub(TELLS);
+            thread::spawn(move || {
+                let found = match way {
+                    Way::Situations => situations::named(&look, &*helpers, &now, within),
+                    Way::Reader => reader::named(&look, &*helpers, &now, within),
+                };
+                // Nobody hears one that is late.
+                tell.send((found, began.elapsed())).ok();
+            });
+            (way, told)
+        });
+        // All of them run before the first one is waited for.
+        let asked: Vec<_> = asked.collect();
+        let heard = asked.into_iter().map(|(way, told)| {
+            let heard = told.recv_timeout(within.saturating_sub(began.elapsed()));
+            let (found, took) = heard.unwrap_or_else(|error| {
+                let end = match error {
+                    mpsc::RecvTimeoutError::Timeout => End::Late,
+                    // It panicked.
+                    mpsc::RecvTimeoutError::Disconnected => End::Failed,
+                };
+                let dollars = way.most();
+                (Err(Unanswered { end, dollars }), began.elapsed())
+            });
+            let (places, end, dollars) = match found {
+                Ok(Named { places, dollars }) => (places, End::Answered, dollars),
+                Err(Unanswered { end, dollars }) => (Vec::new(), end, dollars),
+            };
+            let ids = places.iter().filter_map(|place| self.texts.get(*place));
+            let part = Part {
+                end,
+                dollars,
+                milliseconds: took.as_millis() as u64,
+                named: ids.map(|one| one.text.id.clone()).collect(),
+            };
+            (way, part, places)
+        });
+        heard.collect()
+    }
+
+    /// What stands in `lists`, the best of each first and then the next of each, every one once: a list that ends leaves its turns to
+    /// the others.
+    fn by_turns<'l>(lists: impl Iterator<Item = &'l [usize]>) -> Vec<usize> {
+        let lists: Vec<&[usize]> = lists.collect();
+        let longest = lists.iter().map(|list| list.len()).max().unwrap_or(0);
+        let turns = (0..longest).flat_map(|turn| {
+            lists.iter().filter_map(move |list| list.get(turn).copied())
+        });
+        let mut seen = BTreeSet::new();
+        turns.filter(|place| seen.insert(*place)).collect()
+    }
+}
+
+/// Words that a model copied from a text.
+pub trait Quoted {
+    /// The whole line of this text in which the copied `words` stand, one after the other, whatever stands between them but letters
+    /// and digits; of words over several lines, all of these. None where they don't stand there, and for fewer than three
+    /// words of a longer text, which prove nothing.
+    fn line_of(&self, words: &str) -> Option<&str>;
+}
+
+/// Each word of `text` in small letters, with where it starts and ends.
+fn words_of(text: &str) -> Vec<(String, usize, usize)> {
+    let mut words: Vec<(String, usize, usize)> = Vec::new();
+    for (at, letter) in text.char_indices() {
+        if !(letter.is_alphanumeric() || letter == '_') {
+            continue;
+        }
+        let end = at + letter.len_utf8();
+        match words.last_mut() {
+            Some((word, _, until)) if *until == at => {
+                word.extend(letter.to_lowercase());
+                *until = end;
+            }
+            _ => words.push((letter.to_lowercase().collect(), at, end)),
+        }
+    }
+    words
+}
+
+impl Quoted for str {
+    fn line_of(&self, words: &str) -> Option<&str> {
+        /// The fewest words that say where they are from.
+        const FEWEST: usize = 3;
+        let copied = words_of(words);
+        let held = words_of(self);
+        if copied.is_empty() || (copied.len() < FEWEST && copied.len() != held.len()) {
+            return None;
+        }
+        let found = held.windows(copied.len()).find(|window| {
+            let mut pairs = window.iter().zip(&copied);
+            pairs.all(|((word, ..), (same, ..))| word == same)
+        })?;
+        let (from, to) = (found.first()?.1, found.last()?.2);
+        let start = self[..from].rfind('\n').map_or(0, |at| at + 1);
+        let end = self[to..].find('\n').map_or(self.len(), |at| to + at);
+        Some(self[start..end].trim())
+    }
+}

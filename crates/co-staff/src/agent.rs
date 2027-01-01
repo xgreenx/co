@@ -4,7 +4,15 @@
 
 use std::{
     fmt,
-    io,
+    io::{
+        self,
+        Seek as _,
+        Write as _,
+    },
+    os::fd::{
+        AsFd as _,
+        AsRawFd as _,
+    },
     path::{
         Component,
         Path,
@@ -31,11 +39,16 @@ use co_usage::{
     Headless,
     HeadlessEnd,
     JobSpend,
+    Prompt,
     SignedIn as _,
     Tokens,
 };
 use jiff::Timestamp;
-use serde::de::IgnoredAny;
+use serde_json::value::RawValue;
+use sha2::{
+    Digest as _,
+    Sha256,
+};
 use thiserror::Error;
 
 use crate::wake::KEPT;
@@ -45,6 +58,11 @@ pub(crate) const READ: [&str; 3] = ["Read", "Grep", "Glob"];
 /// The tool a web job gets instead of [`READ`], so a page it finds cannot steer it to read a file and send it out. It
 /// is allowed outright: claude asks before each search, and `-p` has no one to ask.
 const WEB: [&str; 1] = ["WebSearch"];
+/// What keeps a model from thinking before it answers.
+const AT_ONCE: [(&str, &str); 2] = [
+    ("MAX_THINKING_TOKENS", "0"),
+    ("CLAUDE_CODE_DISABLE_ADAPTIVE_THINKING", "1"),
+];
 /// The model a job runs on, by what the job is: `models` under `[claude]` says which it is.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Model {
@@ -77,7 +95,8 @@ impl Model {
         command: &Command<'_>,
     ) -> Result<Answer, AgentError> {
         let done = runner.run(command)?;
-        let Ok(ending) = serde_json::from_slice::<HeadlessEnd<IgnoredAny>>(&done.stdout)
+        let Ok(ending) =
+            serde_json::from_slice::<HeadlessEnd<Box<RawValue>>>(&done.stdout)
         else {
             return Err(AgentError::Unanswered {
                 code: done.code,
@@ -89,7 +108,9 @@ impl Model {
             tokens: ending.spent(),
             searches: ending.searches(),
         };
-        match (ending.is_error, ending.result) {
+        let structured = ending.structured_output;
+        let structured = structured.map(|answer| answer.get().to_owned());
+        match (ending.is_error, structured.or(ending.result)) {
             (false, Some(text)) => Ok(Answer { text, spent }),
             (_, result) => Err(AgentError::Failed {
                 said: match (result, ending.errors.is_empty()) {
@@ -200,9 +221,22 @@ pub struct Job {
     model: Model,
     tools: Tools,
     folders: Folders,
-    system: String,
+    system: System,
     within: Duration,
     most: Option<Cents>,
+    /// The flags of its thinking and of its answer's form.
+    flags: Vec<String>,
+    /// Whether it answers without thinking first.
+    at_once: bool,
+}
+
+/// A job's whole system prompt.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum System {
+    /// Words that stand on claude's command line.
+    Words(String),
+    /// Words that claude reads from a file without a name.
+    Unnamed(String),
 }
 
 /// An amount in hundredths of a US dollar, at list price.
@@ -290,6 +324,9 @@ pub enum AgentError {
     /// A folder the job names is the home folder, holds it, or lies inside a hidden folder of it.
     #[error("the folder {} is the home folder, holds it, or lies inside its hidden folders, where sign-ins and keys live", .0.display())]
     Private(PathBuf),
+    /// The file of its system prompt was not written.
+    #[error("the file of the system prompt: {0}")]
+    Unwritten(#[source] io::Error),
     /// claude did not run to its end.
     #[error("claude: {0}")]
     Run(#[from] RunError),
@@ -319,6 +356,7 @@ impl AgentError {
             AgentError::Empty
             | AgentError::Folder { .. }
             | AgentError::Private(_)
+            | AgentError::Unwritten(_)
             | AgentError::Run(_)
             | AgentError::Unanswered { .. } => None,
         }
@@ -361,9 +399,11 @@ answer the job, say what is missing.";
                 false => Tools::Folders,
             },
             folders,
-            system: Job::SYSTEM.to_owned(),
+            system: System::Words(Job::SYSTEM.to_owned()),
             within: Job::WITHIN,
             most: None,
+            flags: Vec::new(),
+            at_once: false,
         })
     }
 
@@ -378,7 +418,51 @@ answer the job, say what is missing.";
 
     /// The same job with `system` as its whole system prompt.
     pub fn system(self, system: String) -> Job {
-        Job { system, ..self }
+        Job {
+            system: System::Words(system),
+            ..self
+        }
+    }
+
+    /// The same job with `system` as its whole system prompt, which no other process can read: neither off a command line nor in
+    /// a folder. Each conversation of claude's is of one sign-in, and so is what its cache holds: a later job with the same words
+    /// reads them from there, so their digest names the conversation.
+    pub fn unnamed_system(mut self, system: String) -> Job {
+        let digest = Sha256::digest([self.model.id(), "\0", &system].concat());
+        let hex: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
+        let conversation = [
+            &hex[..8],
+            &hex[8..12],
+            &hex[12..16],
+            &hex[16..20],
+            &hex[20..32],
+        ];
+        self.flags
+            .extend(["--session-id".to_owned(), conversation.join("-")]);
+        self.system = System::Unnamed(system);
+        self
+    }
+
+    /// The same job with `effort` of claude's for its thinking.
+    pub fn effort(mut self, effort: &str) -> Job {
+        self.flags
+            .extend(["--effort".to_owned(), effort.to_owned()]);
+        self
+    }
+
+    /// The same job, answered without thinking first.
+    pub fn at_once(self) -> Job {
+        Job {
+            at_once: true,
+            ..self
+        }
+    }
+
+    /// The same job, answered as a JSON document of this `schema`.
+    pub fn schema(mut self, schema: &str) -> Job {
+        self.flags
+            .extend(["--json-schema".to_owned(), schema.trim().to_owned()]);
+        self
     }
 
     /// The same job, ended after `within`.
@@ -402,12 +486,30 @@ answer the job, say what is missing.";
         home: &Home,
         parent: &Env,
     ) -> Result<Answer, AgentError> {
-        self.model.answer(runner, &self.command(home, parent))
+        let System::Unnamed(words) = &self.system else {
+            let argv = self.argv(home, None);
+            return self.model.answer(runner, &self.command(argv, parent));
+        };
+        let mut file = tempfile::tempfile().map_err(AgentError::Unwritten)?;
+        file.write_all(words.as_bytes())
+            .and_then(|()| file.rewind())
+            .map_err(AgentError::Unwritten)?;
+        // claude opens the file by the number that it holds it at.
+        let path = PathBuf::from(format!("/dev/fd/{}", file.as_raw_fd()));
+        let argv = self.argv(home, Some(&path));
+        let command = self.command(argv, parent).hold(file.as_fd());
+        self.model.answer(runner, &command)
     }
 
-    fn command(&self, home: &Home, parent: &Env) -> Command<'static> {
-        let command = Command::new(self.argv(home), self.within)
-            .env(Headless::env(parent, &KEPT).signed_in())
+    fn command<'f>(&self, argv: Vec<String>, parent: &Env) -> Command<'f> {
+        let mut env = Headless::env(parent, &KEPT).signed_in();
+        if self.at_once {
+            for (name, value) in AT_ONCE {
+                env.0.insert(name.into(), value.into());
+            }
+        }
+        let command = Command::new(argv, self.within)
+            .env(env)
             .input(self.text.clone());
         match self.folders.first() {
             Some(dir) => command.cwd(dir),
@@ -415,13 +517,17 @@ answer the job, say what is missing.";
         }
     }
 
-    fn argv(&self, home: &Home) -> Vec<String> {
+    /// Its command line, with the file `unnamed` for a system prompt that stands in one.
+    fn argv(&self, home: &Home, unnamed: Option<&Path>) -> Vec<String> {
         let tools = self.tools.names();
         let claude = home.claude();
         let session = Headless {
             program: &claude,
             model: self.model.id(),
-            prompt: &self.system,
+            prompt: match (&self.system, unnamed) {
+                (System::Words(words), _) => words.as_str().into(),
+                (System::Unnamed(_), path) => Prompt::File(path.unwrap_or(Path::new(""))),
+            },
             tools: &tools,
         };
         let mut argv = session.argv(&["--output-format", "json"]);
@@ -431,6 +537,7 @@ answer the job, say what is missing.";
         if self.tools == Tools::Web {
             argv.extend(["--allowedTools".to_owned(), tools]);
         }
+        argv.extend(self.flags.iter().cloned());
         for dir in self.folders.0.iter().skip(1) {
             argv.extend(["--add-dir".to_owned(), dir.display().to_string()]);
         }

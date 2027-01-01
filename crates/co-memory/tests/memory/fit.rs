@@ -1,0 +1,362 @@
+//! The program of a look over models and a search that the test holds.
+
+use std::{
+    collections::BTreeSet,
+    error::Error,
+    fs,
+    sync::{
+        Arc,
+        Condvar,
+        Mutex,
+    },
+    time::{
+        Duration,
+        Instant,
+    },
+};
+
+use co_core::{
+    SystemClock,
+    ToolUseId,
+    Whole as _,
+};
+use co_memory::{
+    described::{
+        Measure,
+        Text,
+        TextKind,
+    },
+    finder::{
+        About,
+        Purse,
+        fit::{
+            Answered,
+            End,
+            Fitting,
+            Helpers,
+            Look,
+            Mind,
+            Question,
+            Quoted as _,
+            Readable,
+            Unanswered,
+            Way,
+            WorkState,
+        },
+    },
+};
+use co_session::session::Thread;
+use jiff::Timestamp;
+
+type Outcomes<T = ()> = Result<T, Box<dyn Error>>;
+
+/// Longer than any look here takes.
+const SOON: Duration = Duration::from_secs(20);
+
+/// What answers a look, and what it was asked.
+#[derive(Default)]
+struct Models {
+    /// What the one that reads says; none fails.
+    reader: Option<&'static str>,
+    /// What the one that sifts the situations says; none never answers.
+    situations: Option<&'static str>,
+    /// Places that the search finds for each line.
+    near: Vec<(usize, f32)>,
+    /// What the stronger one says; none fails.
+    writer: Option<&'static str>,
+    asked: Mutex<Vec<Question>>,
+}
+
+impl Models {
+    /// The question that the stronger one got.
+    fn read(&self) -> Option<String> {
+        let asked = self.asked.lock().whole();
+        let strong = asked.iter().find(|one| one.mind == Mind::Strong);
+        strong.map(|one| one.asks.clone())
+    }
+}
+
+impl Helpers for Models {
+    fn ask(&self, question: &Question) -> Result<Answered, Unanswered> {
+        self.asked.lock().whole().push(question.clone());
+        let says = match (question.mind, question.schema) {
+            (Mind::Strong, _) => self.writer,
+            (Mind::Quick, Some(_)) => self.reader,
+            (Mind::Quick, None) => match self.situations {
+                Some(says) => Some(says),
+                None => {
+                    // Nothing ever wakes it.
+                    let (never, held) = (Condvar::new(), Mutex::new(()));
+                    drop(never.wait_while(held.lock().whole(), |()| true));
+                    None
+                }
+            },
+        };
+        let failed = Unanswered {
+            end: End::Failed,
+            dollars: 0.25,
+        };
+        let text = says.ok_or(failed)?.to_owned();
+        Ok(Answered { text, dollars: 0.5 })
+    }
+
+    fn nearest(
+        &self,
+        _: &[Readable],
+        lines: &[(Measure, String)],
+        _: usize,
+    ) -> Result<Vec<Vec<(usize, f32)>>, Unanswered> {
+        Ok(lines.iter().map(|_| self.near.clone()).collect())
+    }
+}
+
+fn text(nth: usize, words: &str) -> Readable {
+    Readable {
+        text: Text {
+            id: format!("N-{nth}"),
+            kind: TextKind::Note,
+            words: words.to_owned(),
+            moments: Vec::new(),
+            from: None,
+            reach: "every member".to_owned(),
+            until: "somebody ends it".to_owned(),
+            kept_by: None,
+            task: None,
+        },
+        when: Vec::new(),
+        gist: String::new(),
+    }
+}
+
+/// A look by `ways` over ten texts, which ends after `within`.
+fn look(ways: &[Way], within: Duration) -> Look {
+    let texts = (0..10).map(|nth| text(nth, &format!("Oven {nth} stays on all night.")));
+    Look {
+        about: About::Call {
+            id: ToolUseId("toolu_1".to_owned()),
+            tool: "Bash".to_owned(),
+            input: r#"{"command":"oven off"}"#.to_owned(),
+            failed: false,
+        },
+        state: WorkState {
+            role: Some("baker".to_owned()),
+            thread: Thread::Main,
+            transcript: None,
+            length: 0,
+            at: Timestamp::now(),
+        },
+        texts: texts.collect(),
+        ways: ways.iter().copied().collect(),
+        ends: Timestamp::now() + within,
+    }
+}
+
+fn fitting(look: Look, models: &Arc<Models>) -> Fitting {
+    look.fitting(Arc::<Models>::clone(models), &SystemClock)
+}
+
+/// The places come by turns, each once, six at the most; the report names the others too. Breaks: put one way's finds before the
+/// other's; hand a text over twice; or leave the places of a way with few finds empty.
+#[test]
+fn the_ways_take_turns() -> Outcomes {
+    let models = Arc::new(Models {
+        reader: Some(
+            r#"{"found":[{"n":5,"words":"Oven 5 stays on","do":""},{"n":1,"words":"Oven 1 stays","do":""},{"n":6,"words":"Oven 6 stays","do":""},
+                {"n":7,"words":"Oven 7 stays","do":""},{"n":8,"words":"Oven 8 stays","do":""},{"n":9,"words":"Oven 9 stays","do":""},
+                {"n":2,"words":"Another line","do":""},{"n":99,"words":"Oven","do":""}]}"#,
+        ),
+        situations: Some("None but these:\n1, 3, 9"),
+        near: vec![(0, 0.9), (4, 0.8), (1, 0.7)],
+        writer: Some(r#"{"memories":[]}"#),
+        ..Models::default()
+    });
+    let Fitting { bears, report } =
+        fitting(look(&[Way::Situations, Way::Reader], SOON), &models);
+    assert!(bears.is_empty());
+    assert!(!report.is_failed(), "that none bears is an answer");
+    let read = models.read().ok_or("the writer read nothing")?;
+    let given: Vec<&str> = read
+        .lines()
+        .filter(|line| line.starts_with("Oven "))
+        .collect();
+    let of = |nth: usize| format!("Oven {nth} stays on all night.");
+    assert_eq!(given, [0, 5, 1, 6, 7, 8].map(of));
+    let named: Vec<usize> = report
+        .ways
+        .iter()
+        .map(|(_, part)| part.named.len())
+        .collect();
+    assert_eq!(named, [2, 6]);
+    assert!((report.dollars() - 1.5).abs() < 1e-9, "{report:?}");
+    Ok(())
+}
+
+/// A way that never answers costs its own part alone, and the look still ends in its time. Breaks: wait for the last way; give up the
+/// whole look; or say of a look in which nothing answered that nothing fits.
+#[test]
+fn a_late_way_loses_its_own_part() {
+    let models = Arc::new(Models {
+        reader: Some(r#"{"found":[{"n":3,"words":"Oven 3 stays","do":""}]}"#),
+        near: vec![(4, 0.9)],
+        writer: Some(
+            r#"{"memories":[{"n":1,"touches":"","otherwise":"","bears":true,"proof":"Stays on ALL night","say":"Leave it on."}]}"#,
+        ),
+        ..Models::default()
+    });
+    let began = Instant::now();
+    let both = &[Way::Situations, Way::Reader];
+    let Fitting { bears, report } = fitting(look(both, Duration::from_secs(4)), &models);
+    assert!(began.elapsed() < Duration::from_secs(4));
+    assert_eq!(bears.len(), 1, "{report:?}");
+    assert_eq!(bears[0].id, "N-3");
+    let ends: Vec<End> = report.ways.iter().map(|(_, part)| part.end).collect();
+    assert_eq!(ends, [End::Late, End::Answered]);
+    assert!(!report.is_failed());
+    assert!(report.ways[0].1.dollars > 0.0, "nobody knows what it cost");
+
+    let silent = Arc::new(Models::default());
+    let none = fitting(look(&[Way::Reader], SOON), &silent);
+    assert!(none.report.is_failed() && none.report.writer.is_none());
+    let unread = Arc::new(Models {
+        reader: models.reader,
+        ..Models::default()
+    });
+    let none = fitting(look(&[Way::Reader], SOON), &unread);
+    assert!(none.report.is_failed(), "{:?}", none.report);
+}
+
+/// What the writer keeps has its words in the text. Breaks: take a proof that stands nowhere, one of two words, or a number of
+/// no text.
+#[test]
+fn what_is_kept_is_proven() {
+    for (answer, kept) in [
+        (
+            r#""n":1,"bears":true,"proof":"stays on all night","say":"a""#,
+            1,
+        ),
+        (
+            r#""n":1,"bears":true,"proof":"goes off at night","say":"a""#,
+            0,
+        ),
+        (r#""n":1,"bears":true,"proof":"all night","say":"a""#, 0),
+        (
+            r#""n":1,"bears":true,"proof":"stays on all night","say":" ""#,
+            0,
+        ),
+        (
+            r#""n":1,"bears":false,"proof":"stays on all night","say":"a""#,
+            0,
+        ),
+        (
+            r#""n":0,"bears":true,"proof":"stays on all night","say":"a""#,
+            0,
+        ),
+        (
+            r#""n":7,"bears":true,"proof":"stays on all night","say":"a""#,
+            0,
+        ),
+    ] {
+        let writer =
+            format!(r#"{{"memories":[{{"touches":"","otherwise":"",{answer}}}]}}"#);
+        let models = Arc::new(Models {
+            reader: Some(r#"{"found":[{"n":3,"words":"Oven 3 stays","do":""}]}"#),
+            writer: Some(writer.leak()),
+            ..Models::default()
+        });
+        let found = fitting(look(&[Way::Reader], SOON), &models);
+        assert_eq!(found.bears.len(), kept, "{answer}");
+    }
+}
+
+/// The whole line in which the copied words stand is shown. Breaks: cut it at the words; or stop at a letter of several bytes.
+#[test]
+fn a_copied_part_gives_its_whole_line() {
+    let text = "Asked: may it cool?\nNever open the oven — not «before» ten.\nÜber Nacht bleibt er an.";
+    for (words, line) in [
+        (
+            "open the OVEN",
+            Some("Never open the oven — not «before» ten."),
+        ),
+        (
+            "oven, not before ten",
+            Some("Never open the oven — not «before» ten."),
+        ),
+        ("über nacht bleibt", Some("Über Nacht bleibt er an.")),
+        ("the oven", None),
+        ("open an oven", None),
+        ("", None),
+    ] {
+        assert_eq!(text.line_of(words), line, "{words}");
+    }
+    assert_eq!("Ask first.".line_of("ask first"), Some("Ask first."));
+}
+
+/// The steps before the call reach the models, and a transcript that grew since does not. Breaks: read it to its end.
+#[test]
+fn the_models_read_the_steps_before() -> Outcomes {
+    let folder = tempfile::tempdir()?;
+    let path = folder.path().join("talk.jsonl");
+    let before = concat!(
+        r#"{"type":"user","isSidechain":false,"cwd":"/work/shop","message":{"content":"Bake ten loaves."}}"#,
+        "\n",
+        r#"{"type":"assistant","isSidechain":false,"message":{"content":[{"type":"text","text":"I begin."},{"type":"tool_use","name":"Bash","input":{"command":"oven on"}}]}}"#,
+        "\n",
+        r#"{"type":"user","isSidechain":false,"message":{"content":[{"type":"tool_result","is_error":true,"content":[{"type":"text","text":"no gas"}]}]}}"#,
+        "\n",
+        r#"{"type":"user","isSidechain":true,"message":{"content":"A helper's words."}}"#,
+        "\n",
+    );
+    let after =
+        r#"{"type":"user","isSidechain":false,"message":{"content":"Said later."}}"#;
+    fs::write(&path, format!("{before}{after}\n"))?;
+    let models = Arc::new(Models {
+        reader: Some(r#"{"found":[]}"#),
+        ..Models::default()
+    });
+    let mut asked = look(&[Way::Reader], SOON);
+    asked.state.transcript = Some(path);
+    asked.state.length = before.len() as u64;
+    fitting(asked, &models);
+    let asked = models.asked.lock().whole();
+    let now = &asked[0].asks;
+    for part in [
+        "The worker: baker, in the folder /work/shop.",
+        "WHAT IT WAS TOLD LAST:\nBake ten loaves.",
+        "SAYS: I begin.\nCALLS Bash: {\"command\":\"oven on\"}\nFAILED: no gas",
+        "THE CALL THAT JUST ENDED:\nBash {\"command\":\"oven off\"}",
+    ] {
+        assert!(now.contains(part), "{part}: {now}");
+    }
+    for part in ["helper", "Said later"] {
+        assert!(!now.contains(part), "{now}");
+    }
+    Ok(())
+}
+
+/// No look begins past the dollars of a day, one that never tells counts whole, and the next day begins anew. Breaks: count what a
+/// look told alone; forget it with the daemon; or give a new day what an older one left.
+#[test]
+fn a_day_has_its_dollars() -> Outcomes {
+    let folder = tempfile::tempdir()?;
+    let path = folder.path().join("state").join(Purse::FILE);
+    let (today, tomorrow) = ("2026-01-01".parse()?, "2026-01-02".parse()?);
+    let purse = Purse::at(path.clone());
+    assert!(
+        !purse.takes(today, 0.5, 0.0)?,
+        "without a limit none begins"
+    );
+    assert!(purse.takes(today, 0.5, 1.0)?);
+    assert!(purse.takes(today, 0.5, 1.0)?);
+    let purse = Purse::at(path);
+    assert!(!purse.takes(today, 0.5, 1.0)?);
+    purse.returns(today, 0.4)?;
+    assert!(!purse.takes(today, 0.5, 1.0)?);
+    purse.returns(today, 0.4)?;
+    assert!(purse.takes(today, 0.5, 1.0)?);
+    assert!(purse.takes(tomorrow, 0.9, 1.0)?);
+    purse.returns(today, 0.9)?;
+    assert!(!purse.takes(tomorrow, 0.5, 1.0)?);
+    let ways = BTreeSet::from([Way::Situations, Way::Reader]);
+    assert!(Look::most(&ways) > Look::most(&BTreeSet::from([Way::Situations])));
+    Ok(())
+}

@@ -32,6 +32,10 @@ nix.workspace = true
 rustix.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+# sha2: the digest of a long system prompt names the conversation whose cache holds it.
+sha2.workspace = true
+# tempfile: a system prompt that no other process may read, in a file without a name.
+tempfile.workspace = true
 thiserror.workspace = true
 # toml: the tools that every wake starts without, a file of this crate.
 toml.workspace = true
@@ -40,7 +44,6 @@ tracing.workspace = true
 [dev-dependencies]
 co-fixtures = { workspace = true, features = ["test-helpers"] }
 co-messages = { workspace = true, features = ["test-helpers"] }
-tempfile.workspace = true
 
 [lints]
 workspace = true

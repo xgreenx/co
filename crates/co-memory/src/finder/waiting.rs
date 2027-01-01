@@ -420,6 +420,7 @@ impl Waiting {
             memories: kept.ids(),
             dollars: kept.found.dollars,
             later,
+            report: kept.found.report.clone(),
         }
     }
 

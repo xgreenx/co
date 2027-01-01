@@ -1,5 +1,7 @@
 //! `build/memory.toml`: where a member's note goes.
 
+use std::collections::BTreeSet;
+
 use co_core::{
     Build,
     ConfigError,
@@ -8,13 +10,16 @@ use co_core::{
 };
 use serde::Deserialize;
 
-use crate::Model;
+use crate::{
+    Model,
+    finder::fit::Way,
+};
 
 /// The table in the build folder.
 pub const FILE: &str = "memory.toml";
 
 /// `build/memory.toml`.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct MemoryToml {
     /// Whether `co hook write` refuses a write into a Claude project's memory folder. The file must say it: a slip in the
@@ -26,6 +31,45 @@ pub struct MemoryToml {
     /// Whether the daemon has a model say of each text when it matters, which costs money.
     #[serde(default)]
     describes: bool,
+    /// The looks for what fits a member's step.
+    #[serde(default)]
+    looks: LooksToml,
+}
+
+/// `[looks]`: how the daemon finds what fits a member's step. Each way costs money, and each is off where the file does not say
+/// otherwise.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct LooksToml {
+    /// Whether the situations of the texts are held against what the member does.
+    situations: bool,
+    /// Whether small models read the short form of every text.
+    reader: bool,
+    /// The most dollars that the looks of a UTC day may cost; none begins without it.
+    dollars_a_day: f64,
+}
+
+impl LooksToml {
+    /// That of `build`, read at each look.
+    pub fn of(build: &Build) -> Result<LooksToml, ConfigError> {
+        let file = build.read_if_there::<MemoryToml>(FILE)?;
+        Ok(file.map(|file| file.looks).unwrap_or_default())
+    }
+
+    /// The ways that are on.
+    pub fn ways(&self) -> BTreeSet<Way> {
+        let ways = [
+            (Way::Situations, self.situations),
+            (Way::Reader, self.reader),
+        ];
+        let on = ways.into_iter().filter(|(_, is_on)| *is_on);
+        on.map(|(way, _)| way).collect()
+    }
+
+    /// The most dollars of a day.
+    pub fn dollars_a_day(&self) -> f64 {
+        self.dollars_a_day
+    }
 }
 
 impl Switches for MemoryToml {
@@ -34,10 +78,13 @@ impl Switches for MemoryToml {
             only_way,
             model: _,
             describes,
+            looks,
         } = self;
         vec![
             ("only_way".to_owned(), (*only_way).into()),
             ("describes".to_owned(), (*describes).into()),
+            ("looks.situations".to_owned(), looks.situations.into()),
+            ("looks.reader".to_owned(), looks.reader.into()),
         ]
     }
 }

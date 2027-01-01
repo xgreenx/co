@@ -172,7 +172,7 @@ impl Answerer {
         let session = Headless {
             program: &self.program,
             model: &self.model,
-            prompt,
+            prompt: prompt.into(),
             tools: "",
         };
         session.argv(&[self.payer.flags(), &bounds.flags()].concat())

@@ -1,0 +1,83 @@
+//! The one filter behind the ways: a stronger model reads what they name whole beside the last steps, and keeps what bears.
+
+use std::time::Duration;
+
+use serde::Deserialize;
+
+use super::{
+    Answered,
+    Bears,
+    Helpers,
+    Mind,
+    Question,
+    Quoted as _,
+    Unanswered,
+};
+use crate::described::Text;
+
+/// What the model is told. It is asked for a sentence of its own too, which holds it to the step; nobody is shown that one.
+const PROMPT: &str = include_str!("writer.md");
+/// The form of its answer.
+const SCHEMA: &str = include_str!("writer.json");
+/// The most characters of a text that it reads.
+const GIVEN: usize = 6_000;
+
+#[derive(Deserialize)]
+struct Weighed {
+    memories: Vec<Weigh>,
+}
+
+#[derive(Deserialize)]
+struct Weigh {
+    /// The number of the text, from 1.
+    n: usize,
+    bears: bool,
+    /// The words of the text that say so.
+    proof: String,
+    say: String,
+}
+
+/// Those of `texts` that bear on the state `now`, in their order, and what the answer cost.
+pub(super) fn kept(
+    helpers: &dyn Helpers,
+    texts: &[&Text],
+    now: &str,
+    within: Duration,
+) -> Result<(Vec<Bears>, f64), Unanswered> {
+    let read: Vec<String> = (1..)
+        .zip(texts)
+        .map(|(n, text)| {
+            let since = text.from.map(|from| format!(", {from}"));
+            let words: String = text.words.trim().chars().take(GIVEN).collect();
+            format!(
+                "MEMORY {n} ({}{}, holds for {}):\n{words}",
+                text.kind,
+                since.unwrap_or_default(),
+                text.reach
+            )
+        })
+        .collect();
+    let Answered { text, dollars } = helpers.ask(&Question {
+        mind: Mind::Strong,
+        long: PROMPT.to_owned(),
+        asks: format!(
+            "THE MEMORIES:\n\n{}\n\n\nTHE STATE OF THE WORK:\n\n{now}",
+            read.join("\n\n")
+        ),
+        schema: Some(SCHEMA),
+        within,
+    })?;
+    let Ok(Weighed { memories }) = serde_json::from_str(&text) else {
+        return Err(Unanswered::unread(dollars));
+    };
+    let bears = (1..).zip(texts).filter_map(|(n, text)| {
+        let weigh = memories.iter().find(|weigh| weigh.n == n)?;
+        let holds = weigh.bears && !weigh.say.trim().is_empty();
+        (holds && text.words.line_of(&weigh.proof).is_some()).then(|| Bears {
+            id: text.id.clone(),
+            key: text.key(),
+            words: weigh.proof.clone(),
+        })
+    });
+    Ok((bears.collect(), dollars))
+}

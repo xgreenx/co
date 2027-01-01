@@ -41,6 +41,7 @@ mod done;
 mod draftreviews;
 mod duties;
 mod exchanged;
+mod fits;
 mod git;
 mod gitssh;
 mod guardruns;

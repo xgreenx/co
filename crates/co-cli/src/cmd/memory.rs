@@ -1,5 +1,6 @@
 //! `memory`: the notes members write for each other, and the switch of the looks for what fits a member's step.
 
+mod fit;
 pub mod propose;
 mod reader;
 
@@ -131,6 +132,10 @@ enum Action {
         #[arg(long)]
         words_too: bool,
     },
+    /// Find what of the memory bears on a step: reads one on standard input with the texts that its member may read, as the daemon
+    /// writes them, and prints the ids with what each part of the look did.
+    #[command(hide = true)]
+    Fit,
     /// Make the vectors of the passages on standard input, a JSON list, for `near`: the daemon starts it.
     #[command(hide = true)]
     Encode,
@@ -163,6 +168,7 @@ impl Command for MemoryArgs {
                 QueueCheck::Resolve
             }
             Action::Look
+            | Action::Fit
             | Action::On { .. }
             | Action::Off { .. }
             | Action::Near { .. }
@@ -230,6 +236,7 @@ impl Command for MemoryArgs {
                 })?;
                 Vectors::of(ctx.company.build(), ctx.company.home()?)?.keep(&passages)?;
             }
+            Action::Fit => ctx.fits()?,
             Action::Look => NoteReader::of(&ctx.company)?.serve()?,
             Action::Read { note } => {
                 let store = ctx.company.store(&checked)?;

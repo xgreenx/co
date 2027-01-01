@@ -73,7 +73,7 @@ impl Judged<'_> {
         let session = Headless {
             program: &claude,
             model: Model::Judge.id(),
-            prompt: Judged::SYSTEM,
+            prompt: Judged::SYSTEM.into(),
             tools: "",
         };
         let command =

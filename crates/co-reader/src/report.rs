@@ -387,7 +387,7 @@ impl ReportReader {
         let session = Headless {
             program: &self.program,
             model,
-            prompt: PROMPT,
+            prompt: PROMPT.into(),
             tools: "",
         };
         Ok(session.argv(&[&["--effort", "low"], &bounds.flags()[..]].concat()))
