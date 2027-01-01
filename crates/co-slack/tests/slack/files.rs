@@ -18,6 +18,7 @@ use co_reader::{
 };
 use co_slack::{
     Before,
+    ChatContext,
     ChatStep,
     ChatWords,
     Heard,
@@ -612,27 +613,50 @@ fn a_file_inside_a_mail_is_named_beside_the_words_of_the_mail_alone() {
     assert_eq!(names(quote), ["Refund", "inside an e-mail: in.png"]);
 }
 
-/// Break: name each file of an e-mail in its quote, and one with many of long names leaves the team nothing of the thread.
+/// Breaks: name each file of an e-mail in its quote, or each one beside a message, and many of long names leave the team nothing of
+/// the thread; or name some as if they were all.
 #[test]
-fn an_e_mail_of_many_files_leaves_the_thread_its_room() {
+fn many_files_leave_the_thread_its_room() {
     let long = "b".repeat(200);
+    let one =
+        kept("a.png", PICTURE).replace("<!channel> evil.example @/etc/hosts", &long);
+    let many = thread("U0ADA", &vec![one; 400].join(","));
+    let beside = slack(&[(REPLIES, &[many])]).holding("a.png", PICTURE);
+    let mut office = Office::that_reads(Ask::Question);
+    office.knows = false;
+    let context = on_a_mail(beside, office).context();
+    let [said] = &context.before[..] else {
+        panic!("{context:?}")
+    };
+    assert_eq!((said.files.len(), said.unnamed, context.cut), (10, 390, 0));
+
     let inside = inside("F0IN", PICTURE.len()).replace("in.png", &long);
     let refused = Reply(200, "", r#"{"ok":false,"error":"not_visible"}"#);
     let mail = holding(&vec![inside; 400]);
     let slack = slack(&[(REPLIES, &[mail]), (INFO, &[refused])]);
     let mut office = Office::that_reads(Ask::Question);
     office.knows = false;
-    let came = on_a_mail(slack, office);
-    let context = came.office.did().into_iter().find_map(|did| match did {
-        Did::Asked(question) => Some(question.context),
-        _ => None,
-    });
-    let context = context.expect("it went to the team");
+    let context = on_a_mail(slack, office).context();
     let [_, quote] = &context.before[..] else {
         panic!("{context:?}")
     };
     assert_eq!(quote.words, Some(ChatWords::from(MAIL.to_owned())));
-    assert_eq!((quote.files.len(), context.cut), (10, 0));
+    // The e-mail's own name is the first.
+    assert_eq!(
+        (quote.files.len(), quote.unnamed, context.cut),
+        (10, 391, 0)
+    );
+}
+
+impl Came {
+    /// What was said before the question, as it went to the team.
+    fn context(&self) -> ChatContext {
+        let asked = self.office.did().into_iter().find_map(|did| match did {
+            Did::Asked(question) => Some(question.context),
+            _ => None,
+        });
+        asked.expect("it went to the team")
+    }
 }
 
 /// A file inside an e-mail as Slack lists it, with its id.

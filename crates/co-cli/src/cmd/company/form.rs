@@ -647,12 +647,6 @@ impl HandIn {
                     }
                     false => "",
                 };
-                let met = match has_met {
-                    true => {
-                        " The answers by `--met` are recorded: say none of them again."
-                    }
-                    false => "",
-                };
                 let held = as_before.beside();
                 let held = match held.is_empty() {
                     true => String::new(),
@@ -662,7 +656,7 @@ impl HandIn {
                     ),
                 };
                 return Err(why.and(Refusal::new(format!(
-                    "Your review stays in its form, {}, which stands for a findings file: mend the answer there and `co verdict {link}{round} --last`{anew}.{again}{met}{held}",
+                    "Your review stays in its form, {}, which stands for a findings file: mend the answer there and `co verdict {link}{round} --last`{anew}.{again}{held}",
                     path.display()
                 ))));
             }
