@@ -233,7 +233,7 @@ impl Context<'_> {
             ));
         }
         let store = company.reader()?;
-        let directory = Directory::load(&**store)?;
+        let directory = Directory::load(store)?;
         let session = company.session()?;
         let caller = directory.member(session).unwrap_or(&session.id);
         let mut readers = vec![caller.to_owned()];
