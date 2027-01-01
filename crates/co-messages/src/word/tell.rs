@@ -246,10 +246,6 @@ impl WorkNotices {
                     from => (None, from),
                 };
                 to.extend(named);
-                if directory.leads_work(&holder) {
-                    to.insert(holder);
-                    return while_run(row);
-                }
                 let row = work(row)?;
                 let on = |from: &String| {
                     self.room.read(|mailroom| mailroom.is_still_on(&row, from))
@@ -258,10 +254,14 @@ impl WorkNotices {
                     row: row.clone(),
                     leaves: Some(from),
                 });
-                leaves
-                    .into_iter()
-                    .chain([AtRow::read_by(row.clone())])
-                    .collect()
+                let holds = match directory.leads_work(&holder) {
+                    true => {
+                        to.insert(holder);
+                        None
+                    }
+                    false => Some(AtRow::read_by(row.clone())),
+                };
+                leaves.into_iter().chain(holds).collect()
             }
         })
     }

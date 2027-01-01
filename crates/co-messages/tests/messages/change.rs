@@ -239,15 +239,20 @@ impl Desk {
     }
 
     /// Has the chats of `runs` run the rows beside them, and no other one run any: each a row and its member's key. All
-    /// but the lead are workers.
+    /// but the lead are workers. One who stands at a row behind another is still on it, though the owner gave it to that one.
     fn runs(&self, runs: &[(&str, &str)]) {
         let mut runners = Runners::default();
         for key in ["developer", "peer"] {
             runners.is_worker(format!("local_{key}"));
         }
-        for (row, key) in runs {
+        for (n, (row, key)) in runs.iter().enumerate() {
             let work = format!("developer/work/{}/{row}", self.task);
-            runners.runs(work.parse().expect("an action"), format!("local_{key}"));
+            let (work, member) =
+                (work.parse().expect("an action"), format!("local_{key}"));
+            match runs[..n].iter().any(|(had, _)| had == row) {
+                true => runners.leaves(work, member),
+                false => runners.runs(work, member),
+            }
         }
         let file = PathBuf::from("staff/events.jsonl");
         self.room.run(runners, Some(LogEnd { file, end: 0 }));
@@ -1304,21 +1309,29 @@ fn a_plan_edited_by_hand_takes_the_member_once_the_edit_is_gone() {
 }
 
 /// Breaks: lay it at the row alone, where the chat that is still on it reads it and the new member never does; write to who had
-/// the row though their chat runs something else; or tell again with the word's second try.
+/// the row though their chat runs something else; leave them to work on beside a lead who has it now, before and after that is
+/// known to the mailroom; or tell again with the word's second try.
 #[test]
 fn who_is_put_on_a_row_and_who_had_it_read_of_it_at_the_row_once() {
-    put_on_menu(&[("Menu", "peer")], &["local_peer", MENU, LEAD]);
-    put_on_menu(&[("Till", "peer")], &[MENU, LEAD]);
+    let worker = "dry-developer";
+    put_on_menu(worker, &[("Menu", "peer")], &["local_peer", MENU, LEAD]);
+    put_on_menu(worker, &[("Till", "peer")], &[MENU, LEAD]);
+    let lead = "dry-team-lead";
+    put_on_menu(lead, &[("Menu", "peer")], &["local_peer", LEAD]);
+    let known = [("Menu", "team-lead"), ("Menu", "peer")];
+    put_on_menu(lead, &known, &["local_peer", LEAD]);
+    put_on_menu(lead, &[("Till", "peer")], &[LEAD]);
 }
 
-/// Puts the developer on the row `Menu`, which the peer took, while the chats run `runs`: the word reaches `reads`, once.
-fn put_on_menu(runs: &[(&str, &str)], reads: &[&str]) {
+/// Puts `member` on the row `Menu`, which the peer took, while the chats run `runs`: the word reaches `reads`, once.
+fn put_on_menu(member: &str, runs: &[(&str, &str)], reads: &[&str]) {
     let desk = Desk::open();
     desk.hire("developer", "developer");
+    desk.hire("team-lead", "team-lead");
     desk.plans(&["Menu. draw | dry-peer (took; was free (developer)) | open"]);
     desk.write("local_peer", takes("peer", "Menu"));
     desk.runs(runs);
-    let word = desk.assign("dry-developer", "Menu");
+    let word = desk.assign(member, "Menu");
     let said = desk
         .words
         .press("this Mac, Safari", 1, word)
@@ -1328,7 +1341,7 @@ fn put_on_menu(runs: &[(&str, &str)], reads: &[&str]) {
     let (text, to) = desk.tell(&said).expect("a notice");
 
     assert!(
-        text.contains("put dry-developer on row Menu of T-0001 (W-0001)"),
+        text.contains(&format!("put {member} on row Menu of T-0001 (W-0001)")),
         "{text}"
     );
     assert!(text.contains("dry-peer had it"), "{text}");

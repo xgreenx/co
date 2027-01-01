@@ -975,9 +975,8 @@ impl Reach {
     }
 
     /// Refuses the answer of `member` to the owner's word `answered` where somebody else gives it, as
-    /// [`Mailroom::answers_instead`] tells. A manager stands in for a team lead at a
-    /// comment, and whoever the word reached for one who
-    /// left the staff or whom `limits` keep off.
+    /// [`Mailroom::answers_instead`] tells. A manager stands in for a team lead at a comment, and whoever
+    /// the word reached for one who left the staff or whom `limits` keep off.
     fn answers_word(
         &self,
         answered: &Answered,
