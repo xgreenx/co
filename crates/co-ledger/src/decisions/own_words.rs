@@ -110,10 +110,14 @@ impl Ledger {
         let mut heard: BTreeMap<(String, String), Heard> = BTreeMap::new();
         for (id, (decision, answered)) in &behind {
             let new = self.heard(decision, moment, tasks, reader);
-            let asked = new.questions.clone();
+            let (asked, proof) = (new.questions.clone(), new.proof);
             // A reader who has not the whole of it gets the words of each decision on it.
             let key = (self.stands_on(decision), new.text.clone());
             let one = heard.entry(key).or_insert(new);
+            // That one decision on it was copied makes the message no less sure.
+            if matches!(proof, Proof::Typed(_)) {
+                one.proof = proof;
+            }
             for question in asked {
                 if !one.questions.contains(&question) {
                     one.questions.push(question);

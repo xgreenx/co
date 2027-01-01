@@ -16,6 +16,7 @@ use co_fixtures::tasks::{
 };
 use co_ledger::{
     Projects,
+    Signature,
     decisions::{
         Draft,
         Ends,
@@ -31,6 +32,7 @@ use co_ledger::{
         RowName,
         Source,
         Texts,
+        Tie,
     },
 };
 use co_store::{
@@ -416,5 +418,51 @@ fn an_intake_that_many_decisions_cite_is_read_once() -> Outcome {
         );
     }
     assert_eq!(*asked.paths.borrow(), ["T-0001/intake.md"]);
+    Ok(())
+}
+
+/// Breaks: call a copied line proven or whole because its message was found; print what it lacks; or call a message less sure
+/// once a copied decision stands on it beside one that was recorded from it.
+#[test]
+fn a_found_message_is_told_by_its_length_until_it_is_kept() -> Outcome {
+    let shop = Shop::open()?;
+    let said = message(1, "Sell tea at noon. Sell cake at one.")?;
+    let copied = |draft| Draft {
+        message: None,
+        ..draft
+    };
+    let level = || of_task("T-0001", &["Tea"]);
+    shop.decide_with("T-0001", (&said, "Sell tea at noon."), level()?, copied)?;
+    // The helper keeps each message that it records a decision on.
+    let store = shop.folder.store();
+    let log = shop.folder.root().join("decisions/events.jsonl");
+    let lines = std::fs::read_to_string(&log)?;
+    let lines = lines.lines().filter(|line| !line.contains("\"message\","));
+    std::fs::write(
+        &log,
+        lines.map(|line| format!("{line}\n")).collect::<String>(),
+    )?;
+    let signature = Signature {
+        by: "manager",
+        at: said.at,
+    };
+    let tie = Tie::of(&said, "Sell tea at noon.");
+    let line = Ledger::of(store)?.tie("P-0001".parse()?, tie, signature);
+    let line = line.ok_or("a copy")?;
+    store.write(|write| write.add_rows(&[line], "a tie"))?;
+
+    let (told, _) = shop.told(&["Tea"], &BTreeSet::new(), usize::MAX)?;
+    let head = format!(
+        "found by day and words, and {OWNER} typed 18 characters more, `#task/T-0001/said/{}` on the page, a copied line",
+        said.id
+    );
+    assert!(told.contains(&head), "{told}");
+    assert!(!told.contains("Sell cake"), "{told}");
+
+    shop.decide("T-0001", (&said, "Sell cake at one."), level()?)?;
+    let (told, _) = shop.told(&["Tea"], &BTreeSet::new(), usize::MAX)?;
+    assert!(told.contains("typed in the manager's chat"), "{told}");
+    assert!(!told.contains("found by day"), "{told}");
+    assert_eq!(told.matches("Summary").count(), 2, "{told}");
     Ok(())
 }

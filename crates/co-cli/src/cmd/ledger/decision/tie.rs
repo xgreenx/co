@@ -56,6 +56,7 @@ use co_ledger::{
         Tie,
     },
 };
+use co_store::store::ReadStore;
 use serde::{
     Deserialize,
     Serialize,
@@ -194,10 +195,9 @@ impl ToRead {
         &self,
         message: Option<&Message>,
         (words, closed): (&[KeptWords], &ClosedTasks),
-        ledger: &Ledger,
-        office: &Pen<'_>,
+        copies: &Copies<'_>,
     ) -> Result<Option<Message>, Refusal> {
-        let id = &self.id;
+        let (id, ledger) = (&self.id, copies.ledger);
         let stands = |decision: &DecisionId| {
             let decision = ledger.recorded(*decision)?;
             (ledger.entry_of(decision) == Some(id)).then_some(decision)
@@ -214,7 +214,7 @@ impl ToRead {
         let mut message = message.cloned().ok_or_else(|| {
             Refusal::new(format!("{id} is not in your conversations any more"))
         })?;
-        if message.beyond(&DecisionTie::copies(&on, ledger, office)) != self.text {
+        if message.beyond(&copies.all(&on)) != self.text {
             return Err(Refusal::new(format!(
                 "{id}: its text is not the one of the part, so nobody read what would be kept: write the parts anew"
             )));
@@ -296,8 +296,7 @@ impl DecisionTie {
             DecisionTie::outside(to, store.root())?;
         }
         let ledger = Ledger::of(store)?;
-        let owner = Reader::owner();
-        let line = |decision: &Decision| ledger.texts(decision, store, &owner).text;
+        let copies = Copies::of(&ledger, office);
         let copied = ledger.copied();
         let asked: Vec<_> = copied
             .iter()
@@ -308,7 +307,7 @@ impl DecisionTie {
             .iter()
             .zip(messages)
             .filter_map(|(decision, message)| {
-                Some((decision.id, Tie::of(&message?, &line(decision))))
+                Some((decision.id, Tie::of(&message?, &copies.line(decision))))
             });
         let found: Vec<(DecisionId, Tie)> = found.collect();
 
@@ -346,13 +345,12 @@ impl DecisionTie {
                     tracing::warn!(%id, "co decision tie: a tied message is not in the conversations any more");
                     return None;
                 };
-                let copies = DecisionTie::copies(&decisions, &ledger, office);
                 Some(ToRead {
                     id,
                     sent,
                     decisions: decisions.iter().map(|decision| decision.id).collect(),
                     answer: Vec::new(),
-                    text: message.beyond(&copies),
+                    text: message.beyond(&copies.all(&decisions)),
                 })
             });
             done.parts = Part::write(to_read.collect(), to)?;
@@ -397,6 +395,7 @@ impl DecisionTie {
             office.managers("the decision ledger belongs")?;
             let by = office.caller()?;
             let ledger = Ledger::of(write)?;
+            let copies = Copies::of(&ledger, office);
             let mut lines = Vec::new();
             let mut changed: Vec<&Decision> = Vec::new();
             for (one, said) in &answers {
@@ -414,8 +413,7 @@ impl DecisionTie {
                     }
                     Said::Whole(words) => {
                         let message = messages.get(&one.id.to_string());
-                        let whole =
-                            one.whole(message, (words, &closed), &ledger, office)?;
+                        let whole = one.whole(message, (words, &closed), &copies)?;
                         let line = whole.and_then(|whole| ledger.keep(&whole));
                         done.kept += usize::from(line.is_some());
                         lines.extend(line);
@@ -458,14 +456,34 @@ impl DecisionTie {
         }
         messages
     }
+}
 
-    /// The texts that `decisions` have of their message: the lines that they cite, and their own words.
-    fn copies(decisions: &[&Decision], ledger: &Ledger, office: &Pen<'_>) -> Vec<String> {
-        let owner = Reader::owner();
-        let copies = decisions.iter().flat_map(|decision| {
-            let line = ledger.texts(decision, office.office.store, &owner).text;
-            [line, decision.words.clone()]
-        });
+/// What decisions copied of their messages. Each file that they cite is read once.
+struct Copies<'c> {
+    ledger: &'c Ledger,
+    store: &'c ReadStore,
+    owner: Reader<'static>,
+}
+
+impl<'c> Copies<'c> {
+    fn of(ledger: &'c Ledger, office: &'c Pen<'_>) -> Copies<'c> {
+        Copies {
+            ledger,
+            store: office.office.store,
+            owner: Reader::owner(),
+        }
+    }
+
+    /// The line that `decision` cites, else its own words.
+    fn line(&self, decision: &Decision) -> String {
+        self.ledger.texts(decision, self.store, &self.owner).text
+    }
+
+    /// The lines that `decisions` cite, and their own words.
+    fn all(&self, decisions: &[&Decision]) -> Vec<String> {
+        let copies = decisions
+            .iter()
+            .flat_map(|decision| [self.line(decision), decision.words.clone()]);
         copies.collect()
     }
 }
