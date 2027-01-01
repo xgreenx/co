@@ -293,7 +293,8 @@ fn a_look_that_can_find_nothing_asks_nobody() {
 }
 
 /// Each kind of step has its own words, and the end of a turn brings the changes before it. Breaks: leave the newest prompt out, whose
-/// line is not written yet; take a file that was read for a change; or look for as few texts at a plan as at a call.
+/// line is not written yet; take a file that was read for a change; look for as few texts at a plan as at a call; or tell of a review
+/// otherwise than of the end of a turn.
 #[test]
 fn each_step_is_told_in_its_own_words() -> Result<(), Box<dyn Error>> {
     let folder = tempfile::tempdir()?;
@@ -345,6 +346,14 @@ fn each_step_is_told_in_its_own_words() -> Result<(), Box<dyn Error>> {
             vec![
                 "The change:\n{\"file_path\":\"list.md\"}\n\nThe answer",
                 "end their turn:\nAll baked.",
+            ],
+        ),
+        (
+            About::Review("It opens early.".to_owned()),
+            5,
+            vec![
+                "The change:\n{\"file_path\":\"list.md\"}\n\nThe answer",
+                "end their turn:\nIt opens early.",
             ],
         ),
     ] {
