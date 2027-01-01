@@ -42,6 +42,7 @@ pub use document::{
 pub use headless::{
     Headless,
     HeadlessEnd,
+    Prompt,
     SignedIn,
 };
 pub use job::{

@@ -490,6 +490,7 @@ pub(super) const UNMEASURED: &[&str] = &[
     "look later",
     "memory learned",
     "memory encode",
+    "memory fit",
     "memory look",
     "memory near",
     "memory propose",

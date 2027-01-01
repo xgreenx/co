@@ -633,7 +633,7 @@ impl Reader<'_> {
         let session = Headless {
             program: &self.program,
             model: &self.config.model,
-            prompt: &prompt,
+            prompt: prompt.as_str().into(),
             tools: "",
         };
         Ok(session.argv(&[&["--effort", "medium"], &bounds.flags()[..]].concat()))

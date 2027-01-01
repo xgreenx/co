@@ -42,8 +42,8 @@ use serde_json::value::RawValue;
 
 /// Takes the members' steps and the switch.
 pub struct MemorySteps<C> {
-    /// The looks; none while the daemon has no finder.
-    pub looks: Option<Looks>,
+    /// The looks.
+    pub looks: Looks,
     /// For whom they are on.
     pub switch: Arc<Switch>,
     /// The store, whose roster tells a member's conversation.
@@ -64,9 +64,6 @@ impl<C: Clock> MemorySteps<C> {
     /// step of a session that runs inside another one is the outer one's by its processes, so none is looked for that names another
     /// conversation.
     fn step(&self, caller: &Caller, asked: StepAsk) -> Result<(), Refusal> {
-        let Some(looks) = &self.looks else {
-            return Ok(());
-        };
         let asking = self.identify.asking(caller)?;
         if !self.switch.is_on(asking.member.as_str()) {
             return Ok(());
@@ -91,7 +88,8 @@ impl<C: Clock> MemorySteps<C> {
             session,
         };
         let projects = self.home.claude_projects();
-        looks.add(Step::of(asked, who, &projects, self.clock.now()));
+        self.looks
+            .add(Step::of(asked, who, &projects, self.clock.now()));
         Ok(())
     }
 
@@ -122,7 +120,7 @@ impl<C: Clock> MemorySteps<C> {
         Ok(Switched {
             all,
             apart: apart.collect(),
-            has_finder: self.looks.is_some(),
+            has_finder: self.looks.is_on(),
         })
     }
 

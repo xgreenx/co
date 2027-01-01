@@ -43,6 +43,7 @@ use co_memory::finder::{
     Looks,
     LooksAt,
     Memory,
+    NoLook,
     Outcome as Ended,
     Step,
     Switch,
@@ -55,6 +56,7 @@ use co_messages::{
     members::KeptStaff,
 };
 use co_store::roster::Roster;
+use jiff::Timestamp;
 use serde::Deserialize;
 use serde_json::value::RawValue;
 use tempfile::TempDir;
@@ -95,7 +97,11 @@ impl Identify for Sits {
 struct Repeats;
 
 impl Finder for Repeats {
-    fn command(&self, step: &Step) -> Program<'static> {
+    fn is_on(&self) -> bool {
+        true
+    }
+
+    fn command(&self, step: &Step, _: Timestamp) -> Result<Program<'static>, NoLook> {
         let given = match &step.about {
             About::Call {
                 tool,
@@ -106,7 +112,7 @@ impl Finder for Repeats {
             About::Prompt(words) => format!("prompt {words}"),
             About::Words(words) => format!("words {words}"),
         };
-        Program::new(["/bin/cat".to_owned()], Duration::MAX).input(given)
+        Ok(Program::new(["/bin/cat".to_owned()], Duration::MAX).input(given))
     }
 
     fn found(&self, _: &Step, printed: &[u8]) -> Result<Found, Refusal> {
@@ -116,8 +122,10 @@ impl Finder for Repeats {
                 id: format!("N-{}", text.len()),
                 kind: Kind::Note,
                 text,
+                shows: String::new(),
             }],
             dollars: None,
+            ..Found::default()
         })
     }
 }
@@ -143,13 +151,13 @@ impl Desk {
         let switch = Arc::new(Switch::of(&home, &StoreId::of(desk.folder.root())?));
         let store = desk.folder.shared().reading();
         let steps = MemorySteps {
-            looks: Some(Looks::start(LooksAt {
+            looks: Looks::start(LooksAt {
                 finder: Arc::new(Repeats),
                 home: home.clone(),
                 switch: Arc::clone(&switch),
                 within: SOON,
                 running: LookPrograms::below(desk.home.path()),
-            })?),
+            })?,
             switch,
             store: Arc::clone(store),
             staff: Arc::new(KeptStaff::of(Arc::clone(store))),

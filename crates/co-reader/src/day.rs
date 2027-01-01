@@ -290,7 +290,7 @@ impl DayReader {
         let session = Headless {
             program: &self.program,
             model,
-            prompt: PROMPT,
+            prompt: PROMPT.into(),
             tools: "",
         };
         let most = (dollars * ABOVE).to_string();

@@ -412,6 +412,18 @@ fn a_first_daemon_makes_a_state_folder_of_its_user_s_alone_and_writes_before_its
     assert_eq!(whats, [&What::Begins]);
 }
 
+/// Break: end the daemon over a `memory.toml` that does not read, and nobody is served for the sake of the looks.
+#[test]
+fn a_daemon_serves_without_the_settings_of_the_looks() {
+    let lab = Lab::open();
+    fs::write(lab.build().path().join("memory.toml"), "no = [toml").expect("the file");
+    let daemon = lab
+        .rehearsing(lab.copy.root(), lab.home.path())
+        .expect("a rehearsal");
+    let started = daemon.start().map(drop);
+    assert!(started.is_ok(), "{started:?}");
+}
+
 /// The program itself writes down what happens to it, from before its duties begin. Breaks: write down only what the log lets
 /// through; forget what stood in the file, or keep what is older than two days; leave out whose turn a warning or a state that
 /// did not read is of; leave out the state; let a second start, which is refused, lay another file in its place.

@@ -3,5 +3,6 @@
 
 mod described;
 mod finder;
+mod fit;
 mod model;
 mod search;

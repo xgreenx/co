@@ -494,6 +494,12 @@ impl Staffed {
         self.closed.named(id).is_none() || self.task(id).is_some_and(shows)
     }
 
+    /// Whether `session` is on the task `id`.
+    pub(crate) fn is_on(&self, id: &str, session: &str) -> bool {
+        let task = self.task(id);
+        task.is_some_and(|task| task.members.contains_key(session))
+    }
+
     /// The task `id`, when its log reads.
     fn task(&self, id: &str) -> Option<&Task> {
         self.tasks.iter().find(|task| task.id == id)

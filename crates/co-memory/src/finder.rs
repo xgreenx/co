@@ -1,6 +1,7 @@
 //! A look for the memories that fit a member's step, beside the work: [`Looks`] runs a [`Finder`]'s program for each step while
 //! the member goes on, [`Waiting`] keeps what it found until a hook hands it over, and [`Switch`] says for whom it looks.
 
+pub mod fit;
 mod looks;
 mod programs;
 mod switch;
@@ -38,6 +39,10 @@ use serde::{
     Serialize,
 };
 
+pub use fit::{
+    Purse,
+    Report,
+};
 pub use looks::{
     Looks,
     LooksAt,
@@ -56,6 +61,8 @@ pub use waiting::{
 
 /// The characters of a step's input or words that a look gets.
 const GIVEN: usize = 20_000;
+/// What a transcript's line holds for each tool call. A text that quotes it has its quotes escaped.
+const CALL: &str = r#""type":"tool_use""#;
 /// The characters of a step by which a member knows it again.
 const NAMED: usize = 60;
 
@@ -249,6 +256,8 @@ pub enum Kind {
     Decision,
     /// A member's note or a lesson, which is a tip.
     Note,
+    /// A part of one of the company's own texts.
+    Rule,
 }
 
 impl Kind {
@@ -257,24 +266,20 @@ impl Kind {
         match self {
             Kind::Decision => "decision",
             Kind::Note => "note",
+            Kind::Rule => "rule",
         }
     }
 
     /// What its reader has to know of all of this kind.
     fn weight(self) -> &'static str {
         match self {
-            Kind::Decision => "A decision binds you.",
+            Kind::Decision => {
+                "A decision binds you where it holds, and permits nothing beyond that."
+            }
             Kind::Note => {
                 "A note is a tip, no permission: the code and the owner's decisions win."
             }
-        }
-    }
-
-    /// The command that prints the one with this `id` whole.
-    fn shows(self, id: &str) -> String {
-        match self {
-            Kind::Decision => format!("co decision show {id}"),
-            Kind::Note => format!("co recall {id}"),
+            Kind::Rule => "A rule holds where no decision says otherwise.",
         }
     }
 }
@@ -288,6 +293,9 @@ pub struct Memory {
     pub kind: Kind,
     /// What the member reads of it.
     pub text: String,
+    /// The command that prints all of it, wherever the member stands.
+    #[serde(default)]
+    pub shows: String,
 }
 
 /// What a look found.
@@ -298,6 +306,9 @@ pub struct Found {
     /// What the look cost; none where it paid nothing or does not know.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dollars: Option<f64>,
+    /// What each part of the look did; empty for a finder that doesn't tell.
+    #[serde(default)]
+    pub report: Report,
 }
 
 impl Memory {
@@ -308,10 +319,7 @@ impl Memory {
 
     /// Its beginning within `most`, and the command that prints all of it.
     fn begins(self, most: usize) -> Memory {
-        let rest = format!(
-            "…\nThis is its beginning: `{}` prints all.",
-            self.kind.shows(&self.id)
-        );
+        let rest = format!("…\nThis is its beginning: `{}` prints all.", self.shows);
         let mut left = most.saturating_sub(rest.encode_utf16().count());
         let fits = |c: &char| {
             let room = left.checked_sub(c.len_utf16());
@@ -344,14 +352,31 @@ impl Found {
     }
 }
 
+/// Why a finder has no program for a step.
+#[derive(Debug, thiserror::Error)]
+pub enum NoLook {
+    /// No way to find a memory is on.
+    #[error("no way to find a memory is on")]
+    Off,
+    /// The looks of this day cost all that they may.
+    #[error("the looks of today cost all that they may")]
+    Spent,
+    /// What the program would read does not read.
+    #[error("{0}")]
+    Unread(#[from] Refusal),
+}
+
 /// A way to find the memories that fit a step: a program, so that whatever it does ends with its process group.
 pub trait Finder: Send + Sync {
-    /// The program that looks for `step`. Words of the conversation go to its standard input, never into its arguments, which
-    /// every process of the machine can read. How long it may run is not its to say.
-    fn command(&self, step: &Step) -> Command<'static>;
+    /// Whether it looks for anything now.
+    fn is_on(&self) -> bool;
 
-    /// What the program found for `step`, by all it `printed`. A step holds words from outside, which may steer a program: it prints
-    /// ids alone, and the text of each comes from the store here, once its member may read it.
+    /// The program that looks for `step` and is ended at `ends`. Words of the conversation go to its standard input, never into its arguments, which
+    /// every process of the machine can read.
+    fn command(&self, step: &Step, ends: Timestamp) -> Result<Command<'static>, NoLook>;
+
+    /// What the program found for `step`, by all it `printed`. A step holds words from outside, which may steer a program: what
+    /// the member is shown comes from the store here, once it may read it, and never from what was printed.
     fn found(&self, step: &Step, printed: &[u8]) -> Result<Found, Refusal>;
 }
 
@@ -369,6 +394,8 @@ pub enum Outcome {
     Failed,
     /// It ran out of time.
     Late,
+    /// None began, since those of the day cost all that they may.
+    Spent,
     /// A newer step took its place before it began.
     Replaced,
     /// It was turned off for its member.
@@ -404,6 +431,9 @@ pub struct Logged {
     /// How many calls of its reader began between the step and what was found.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub later: Option<usize>,
+    /// What each part of it did.
+    #[serde(default)]
+    pub report: Report,
 }
 
 impl Logged {
@@ -424,6 +454,7 @@ impl Logged {
             memories: Vec::new(),
             dollars: None,
             later: None,
+            report: Report::default(),
         }
     }
 
@@ -456,7 +487,7 @@ pub struct Switched {
     pub all: bool,
     /// Each member for whom it is otherwise, by its name, and how it is.
     pub apart: BTreeMap<String, bool>,
-    /// Whether this version of the daemon has a finder: without one nothing is looked for.
+    /// Whether a way to find a memory is on: without one nothing is looked for.
     pub has_finder: bool,
 }
 

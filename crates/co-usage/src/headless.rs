@@ -24,6 +24,21 @@ const SWITCHES: [&str; 5] = [
     "FORCE_PROMPT_CACHING_5M",
 ];
 
+/// A session's whole system prompt.
+#[derive(Clone, Copy, Debug)]
+pub enum Prompt<'s> {
+    /// These words, which stand on the command line, where every process of the machine can read them.
+    Words(&'s str),
+    /// What the file at this path holds: for a long one, and for one that not everybody may read.
+    File(&'s Path),
+}
+
+impl<'s> From<&'s str> for Prompt<'s> {
+    fn from(words: &'s str) -> Prompt<'s> {
+        Prompt::Words(words)
+    }
+}
+
 /// A session that reads its input from stdin and ends with its answer. It loads no settings, hooks, CLAUDE.md,
 /// auto-memory, skills or tool servers but those its flags name, and no conversation of it is kept.
 #[derive(Clone, Copy, Debug)]
@@ -33,7 +48,7 @@ pub struct Headless<'s> {
     /// The model, by its id in a model call.
     pub model: &'s str,
     /// Its whole system prompt.
-    pub prompt: &'s str,
+    pub prompt: Prompt<'s>,
     /// claude's own tools it gets, joined by commas; empty for none.
     pub tools: &'s str,
 }
@@ -42,13 +57,17 @@ impl Headless<'_> {
     /// Its command line, `flags` last: how it prints, and what this session has besides.
     pub fn argv(&self, flags: &[&str]) -> Vec<String> {
         let program = self.program.display().to_string();
+        let (flag, prompt) = match self.prompt {
+            Prompt::Words(words) => ("--system-prompt", words.to_owned()),
+            Prompt::File(path) => ("--system-prompt-file", path.display().to_string()),
+        };
         let own = [
             program.as_str(),
             "-p",
             "--model",
             self.model,
-            "--system-prompt",
-            self.prompt,
+            flag,
+            &prompt,
             "--tools",
             self.tools,
             "--setting-sources",

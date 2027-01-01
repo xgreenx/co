@@ -1,5 +1,6 @@
 //! `memory`: the notes members write for each other, and the switch of the looks for what fits a member's step.
 
+mod fit;
 pub mod propose;
 mod reader;
 
@@ -131,6 +132,10 @@ enum Action {
         #[arg(long)]
         words_too: bool,
     },
+    /// Find what of the memory bears on a step: reads one on standard input with the texts that its member may read, as the daemon
+    /// writes them, and prints the ids with what each part of the look did.
+    #[command(hide = true)]
+    Fit,
     /// Make the vectors of the passages on standard input, a JSON list, for `near`: the daemon starts it.
     #[command(hide = true)]
     Encode,
@@ -163,6 +168,7 @@ impl Command for MemoryArgs {
                 QueueCheck::Resolve
             }
             Action::Look
+            | Action::Fit
             | Action::On { .. }
             | Action::Off { .. }
             | Action::Near { .. }
@@ -231,6 +237,7 @@ impl Command for MemoryArgs {
                 let (build, home) = (ctx.company.build(), ctx.company.home()?);
                 Vectors::of(build, home, &ctx.company.state_dir()?)?.keep(&passages)?;
             }
+            Action::Fit => ctx.fits()?,
             Action::Look => NoteReader::of(&ctx.company)?.serve()?,
             Action::Read { note } => {
                 let store = ctx.company.store(&checked)?;
@@ -322,7 +329,7 @@ impl Context<'_> {
         let lacks = match has_finder {
             true => "",
             false => {
-                "This version of the daemon has no finder, so it looks for nothing yet.\n"
+                "No way to find one is on in `[looks]` of build/memory.toml, so nothing is looked for yet.\n"
             }
         };
         let out: &mut dyn Write = self.out;

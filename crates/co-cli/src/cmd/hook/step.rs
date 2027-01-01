@@ -152,7 +152,6 @@ impl<'a> Steps<'a> {
         let mut hands = Beside {
             steps: self,
             seen: Seen::of_thread(self.home, &conversation, &thread),
-            thread: &thread,
             added,
         };
         let waiting = Waiting::of(self.home, &id);
@@ -167,19 +166,7 @@ struct Beside<'a> {
     steps: &'a Steps<'a>,
     /// What the reader has read.
     seen: Seen,
-    /// The reader.
-    thread: &'a Thread,
     added: &'a mut Vec<String>,
-}
-
-impl Beside<'_> {
-    /// What is noted of the memory `id` once the reader has it. The notes of a conversation are its subagents' too.
-    fn named(&self, id: &str) -> String {
-        match self.thread {
-            Thread::Main => format!("memory {id}"),
-            Thread::Sub(agent) => format!("memory {id} of {agent}"),
-        }
-    }
 }
 
 impl Hands for Beside<'_> {
@@ -194,8 +181,7 @@ impl Hands for Beside<'_> {
     }
 
     fn has(&self, id: &str) -> bool {
-        let has = self.seen.has(&[self.named(id)]);
-        has.is_ok_and(|has| !has.is_empty())
+        !self.seen.memories(&[id]).is_empty()
     }
 
     fn add(&mut self, text: String) -> bool {
@@ -209,7 +195,7 @@ impl Hands for Beside<'_> {
     }
 
     fn read(&mut self, ids: &[String], place: u64) {
-        let names: Vec<String> = ids.iter().map(|id| self.named(id)).collect();
+        let names: Vec<String> = ids.iter().map(|id| self.seen.memory(id)).collect();
         let told = self.seen.told_at(names.iter().map(String::as_str), place);
         if let Err(error) = told {
             tracing::warn!(%error, "co hook: a memory is not noted as read, so it may be told again");

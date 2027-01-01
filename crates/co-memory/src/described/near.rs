@@ -84,11 +84,21 @@ pub struct Passages {
 impl Passages {
     /// Those of `texts`, as `described` has them.
     pub fn of(texts: Vec<Text>, described: &Descriptions) -> Passages {
+        let when = |text: &Text| described.of(text).map(|known| known.when.clone());
+        let texts = texts.into_iter().map(|text| {
+            let when = when(&text).unwrap_or_default();
+            (text, when)
+        });
+        Passages::beside(texts)
+    }
+
+    /// Those of texts that each have their situations beside them.
+    pub fn beside(texts: impl IntoIterator<Item = (Text, Vec<String>)>) -> Passages {
+        let (texts, situations): (Vec<Text>, Vec<Vec<String>>) =
+            texts.into_iter().unzip();
         let mut each = Vec::new();
-        for (place, text) in texts.iter().enumerate() {
-            let when = described.of(text).map(|known| known.when.as_slice());
-            let when = when.unwrap_or_default().iter();
-            each.extend(when.map(|said| (place, By::Situation, said.clone())));
+        for (place, (text, when)) in texts.iter().zip(&situations).enumerate() {
+            each.extend(when.iter().map(|said| (place, By::Situation, said.clone())));
             let moments = text.moments.iter();
             each.extend(moments.map(|said| (place, By::Moment, said.clone())));
             each.push((place, By::Words, text.words.clone()));

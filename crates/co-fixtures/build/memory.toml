@@ -13,3 +13,13 @@ describes = false
 repository = "BAAI/bge-small-en-v1.5"
 revision = "5c38ec7c405ec4b44b94cc5a9bb96e735b38267a"
 pooling = "first"
+
+# How the daemon finds, beside the work, what fits a member's step, for those whom `co memory on` names. Each way costs money, and
+# each is off without its line; what turns on here holds at the next step. `situations` holds the words of the step against the
+# situations of each text, and a small model sifts the nearest twenty, so it needs `describes`. `reader` has small models read the
+# short form of every text. The model that `writer` names reads what they find whole and keeps what bears on the work; without that
+# line nobody judges, and the best three are handed over. No look begins once those of the UTC day cost `dollars_a_day`.
+[looks]
+situations = false
+reader = false
+dollars_a_day = 0.0

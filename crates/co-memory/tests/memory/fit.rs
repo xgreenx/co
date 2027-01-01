@@ -1,0 +1,561 @@
+//! The program of a look over models and a search that the test holds.
+
+use std::{
+    collections::BTreeSet,
+    error::Error,
+    fs,
+    path::PathBuf,
+    sync::{
+        Arc,
+        Condvar,
+        Mutex,
+    },
+    time::{
+        Duration,
+        Instant,
+    },
+};
+
+use co_core::{
+    SystemClock,
+    ToolUseId,
+    Whole as _,
+};
+use co_memory::{
+    described::{
+        Measure,
+        Text,
+        TextKind,
+    },
+    finder::{
+        About,
+        Purse,
+        Step,
+        Who,
+        fit::{
+            Answered,
+            End,
+            Fitting,
+            Helpers,
+            Look,
+            Mind,
+            Question,
+            Quoted as _,
+            Readable,
+            Unanswered,
+            Way,
+            Weighed,
+            WorkState,
+        },
+    },
+};
+use co_session::session::Thread;
+use jiff::Timestamp;
+
+type Outcomes<T = ()> = Result<T, Box<dyn Error>>;
+
+/// Longer than any look here takes.
+const SOON: Duration = Duration::from_secs(20);
+
+/// What answers a look, and what it was asked.
+#[derive(Default)]
+struct Models {
+    /// What the one that reads says; none fails.
+    reader: Option<&'static str>,
+    /// What the one that sifts the situations says; none never answers.
+    situations: Option<&'static str>,
+    /// Places that the search finds for each line.
+    near: Vec<(usize, f32)>,
+    /// What the stronger one says; none fails.
+    writer: Option<&'static str>,
+    asked: Mutex<Vec<Question>>,
+}
+
+impl Models {
+    /// The question that the stronger one got.
+    fn read(&self) -> Option<String> {
+        let asked = self.asked.lock().whole();
+        let strong = asked.iter().find(|one| matches!(one.mind, Mind::Strong(_)));
+        strong.map(|one| one.asks.clone())
+    }
+}
+
+impl Helpers for Models {
+    fn ask(&self, question: &Question) -> Result<Answered, Unanswered> {
+        self.asked.lock().whole().push(question.clone());
+        let says = match (&question.mind, question.schema) {
+            (Mind::Strong(_), _) => self.writer,
+            (Mind::Quick, Some(_)) => self.reader,
+            (Mind::Quick, None) => match self.situations {
+                Some(says) => Some(says).filter(|says| !says.is_empty()),
+                None => {
+                    // Nothing ever wakes it.
+                    let (never, held) = (Condvar::new(), Mutex::new(()));
+                    drop(never.wait_while(held.lock().whole(), |()| true));
+                    None
+                }
+            },
+        };
+        let failed = Unanswered {
+            end: End::Failed,
+            dollars: 0.25,
+        };
+        let text = says.ok_or(failed)?.to_owned();
+        Ok(Answered { text, dollars: 0.5 })
+    }
+
+    fn nearest(
+        &self,
+        _: &[Readable],
+        lines: &[(Measure, String)],
+        _: usize,
+    ) -> Result<Vec<Vec<(usize, f32)>>, Unanswered> {
+        Ok(lines.iter().map(|_| self.near.clone()).collect())
+    }
+}
+
+fn text(nth: usize, words: &str) -> Readable {
+    Readable {
+        text: Text {
+            id: format!("N-{nth}"),
+            kind: TextKind::Note,
+            words: words.to_owned(),
+            moments: Vec::new(),
+            from: None,
+            reach: "every member".to_owned(),
+            until: "somebody ends it".to_owned(),
+            kept_by: None,
+            task: None,
+            says: None,
+            file: None,
+        },
+        when: Vec::new(),
+        gist: String::new(),
+    }
+}
+
+/// A look by `ways` over ten texts, which ends after `within`.
+fn look(ways: &[Way], within: Duration) -> Look {
+    let texts = (0..10).map(|nth| text(nth, &format!("Oven {nth} stays on all night.")));
+    Look {
+        about: About::Call {
+            id: ToolUseId("toolu_1".to_owned()),
+            tool: "Bash".to_owned(),
+            input: r#"{"command":"oven off"}"#.to_owned(),
+            failed: false,
+        },
+        state: WorkState {
+            role: Some("baker".to_owned()),
+            thread: Thread::Main,
+            transcript: None,
+            length: 0,
+            at: Timestamp::now(),
+        },
+        texts: texts.collect(),
+        ways: ways.iter().copied().collect(),
+        writer: Some("strong-1".to_owned()),
+        without: BTreeSet::new(),
+        folder: PathBuf::new(),
+        ends: Timestamp::now() + within,
+    }
+}
+
+fn fitting(look: Look, models: &Arc<Models>) -> Fitting {
+    look.fitting(Arc::<Models>::clone(models), &SystemClock)
+}
+
+/// The places come by turns, each once, six at the most; the report names the others too. Breaks: put one way's finds before the
+/// other's; hand a text over twice; or leave the places of a way with few finds empty.
+#[test]
+fn the_ways_take_turns() -> Outcomes {
+    let models = Arc::new(Models {
+        reader: Some(
+            r#"{"found":[{"n":5,"words":"Oven 5 stays on","do":""},{"n":1,"words":"Oven 1 stays","do":""},{"n":6,"words":"Oven 6 stays","do":""},
+                {"n":7,"words":"Oven 7 stays","do":""},{"n":8,"words":"Oven 8 stays","do":""},{"n":9,"words":"Oven 9 stays","do":""},
+                {"n":2,"words":"Another line","do":""},{"n":99,"words":"Oven","do":""}]}"#,
+        ),
+        situations: Some("None but these:\n1, 3, 9"),
+        near: vec![(0, 0.9), (4, 0.8), (1, 0.7)],
+        writer: Some(r#"{"memories":[]}"#),
+        ..Models::default()
+    });
+    let asked = look(&[Way::Situations, Way::Reader], SOON);
+    let Fitting { bears, report, .. } = fitting(asked, &models);
+    assert!(bears.is_empty());
+    assert!(!report.is_failed(), "that none bears is an answer");
+    let read = models.read().ok_or("the writer read nothing")?;
+    let given: Vec<&str> = read
+        .lines()
+        .filter(|line| line.starts_with("Oven "))
+        .collect();
+    let of = |nth: usize| format!("Oven {nth} stays on all night.");
+    assert_eq!(given, [0, 5, 1, 6, 7, 8].map(of));
+    let named: Vec<usize> = report
+        .ways
+        .iter()
+        .map(|(_, part)| part.named.len())
+        .collect();
+    assert_eq!(named, [2, 6]);
+    assert!((report.dollars() - 1.5).abs() < 1e-9, "{report:?}");
+    Ok(())
+}
+
+/// Without a writer the best three are handed over by turns, and no model judges them. Breaks: ask one all the same; hand over all that
+/// was found; or count a writer among what the look may cost.
+#[test]
+fn without_a_writer_the_best_three_are_handed_over() {
+    let models = Arc::new(Models {
+        reader: Some(
+            r#"{"found":[{"n":5,"words":"Oven 5 stays on","do":""},{"n":1,"words":"Oven 1 stays","do":""}]}"#,
+        ),
+        situations: Some("1, 2, 3"),
+        near: vec![(0, 0.9), (4, 0.8), (1, 0.7)],
+        ..Models::default()
+    });
+    let asked = Look {
+        writer: None,
+        ..look(&[Way::Situations, Way::Reader], SOON)
+    };
+    let most = asked.most();
+    let found = fitting(asked, &models);
+    let ids: Vec<&str> = found.bears.iter().map(|one| one.id.as_str()).collect();
+    assert_eq!(ids, ["N-0", "N-5", "N-4"]);
+    assert!(models.read().is_none(), "nobody judges");
+    assert!(found.report.writer.is_none() && !found.report.is_failed());
+    assert!((found.most - most).abs() < 1e-9, "{}", found.most);
+}
+
+/// What the search found goes on where the model that sifts it fails, and the report says so. Breaks: lose what was found; or tell of an
+/// unsifted list as of a sifted one.
+#[test]
+fn an_unsifted_list_goes_on_and_is_told() {
+    let models = Arc::new(Models {
+        situations: Some(""),
+        near: vec![(0, 0.9), (4, 0.8)],
+        ..Models::default()
+    });
+    let asked = Look {
+        writer: None,
+        ..look(&[Way::Situations], SOON)
+    };
+    let found = fitting(asked, &models);
+    assert_eq!(found.bears.len(), 2);
+    let (_, part) = &found.report.ways[0];
+    assert_eq!(part.end, End::Failed);
+    assert_eq!(part.named, ["N-0", "N-4"]);
+}
+
+/// A way that never answers costs its own part alone, and the look still ends in its time. Breaks: wait for the last way; give up the
+/// whole look; or say of a look in which nothing answered that nothing fits.
+#[test]
+fn a_late_way_loses_its_own_part() {
+    let models = Arc::new(Models {
+        reader: Some(r#"{"found":[{"n":3,"words":"Oven 3 stays","do":""}]}"#),
+        near: vec![(4, 0.9)],
+        writer: Some(
+            r#"{"memories":[{"n":1,"touches":"","where":"","worth":2,"proof":"Stays on ALL night","say":"Leave it on."}]}"#,
+        ),
+        ..Models::default()
+    });
+    let began = Instant::now();
+    let both = &[Way::Situations, Way::Reader];
+    let Fitting { bears, report, .. } =
+        fitting(look(both, Duration::from_secs(4)), &models);
+    assert!(began.elapsed() < Duration::from_secs(4));
+    assert_eq!(bears.len(), 1, "{report:?}");
+    assert_eq!(bears[0].id, "N-3");
+    let ends: Vec<End> = report.ways.iter().map(|(_, part)| part.end).collect();
+    assert_eq!(ends, [End::Late, End::Answered]);
+    assert!(!report.is_failed());
+    assert!(report.ways[0].1.dollars > 0.0, "nobody knows what it cost");
+
+    let silent = Arc::new(Models::default());
+    let none = fitting(look(&[Way::Reader], SOON), &silent);
+    assert!(none.report.is_failed() && none.report.writer.is_none());
+    let unread = Arc::new(Models {
+        reader: models.reader,
+        ..Models::default()
+    });
+    let none = fitting(look(&[Way::Reader], SOON), &unread);
+    assert!(none.report.is_failed(), "{:?}", none.report);
+}
+
+/// What the writer keeps has its words in the text. Breaks: take a proof that stands nowhere, one of two words, or a number of
+/// no text.
+#[test]
+fn what_is_kept_is_proven() {
+    for (answer, kept) in [
+        (
+            r#""n":1,"worth":2,"proof":"stays on all night","say":"a""#,
+            1,
+        ),
+        (
+            r#""n":1,"worth":2,"proof":"goes off at night","say":"a""#,
+            0,
+        ),
+        (r#""n":1,"worth":2,"proof":"all night","say":"a""#, 0),
+        (
+            r#""n":1,"worth":2,"proof":"stays on all night","say":" ""#,
+            0,
+        ),
+        (
+            r#""n":1,"worth":1,"proof":"stays on all night","say":"a""#,
+            0,
+        ),
+        (
+            r#""n":0,"worth":2,"proof":"stays on all night","say":"a""#,
+            0,
+        ),
+        (
+            r#""n":7,"worth":2,"proof":"stays on all night","say":"a""#,
+            0,
+        ),
+    ] {
+        let writer = format!(r#"{{"memories":[{{"touches":"","where":"",{answer}}}]}}"#);
+        let models = Arc::new(Models {
+            reader: Some(r#"{"found":[{"n":3,"words":"Oven 3 stays","do":""}]}"#),
+            writer: Some(writer.leak()),
+            ..Models::default()
+        });
+        let found = fitting(look(&[Way::Reader], SOON), &models);
+        assert_eq!(found.bears.len(), kept, "{answer}");
+    }
+}
+
+/// The two worthiest are kept, the better first. Breaks: keep their order in the list; keep all that are worth enough; or take the
+/// place of one without a proof.
+#[test]
+fn the_worthiest_two_are_kept() {
+    let of = |n: usize, worth: u8, proof: &str| {
+        format!(
+            r#"{{"n":{n},"touches":"","where":"","worth":{worth},"proof":"{proof}","say":"a"}}"#
+        )
+    };
+    let good = "stays on all night";
+    let graded = [
+        of(1, 2, good),
+        of(2, 3, "nowhere in it"),
+        of(3, 2, good),
+        of(4, 3, good),
+    ];
+    let models = Arc::new(Models {
+        reader: Some(
+            r#"{"found":[{"n":5,"words":"Oven 5 stays","do":""},{"n":1,"words":"Oven 1 stays","do":""},{"n":6,"words":"Oven 6 stays","do":""},{"n":7,"words":"Oven 7 stays","do":""}]}"#,
+        ),
+        writer: Some(format!(r#"{{"memories":[{}]}}"#, graded.join(",")).leak()),
+        ..Models::default()
+    });
+    let found = fitting(look(&[Way::Reader], SOON), &models);
+    let ids: Vec<&str> = found.bears.iter().map(|one| one.id.as_str()).collect();
+    assert_eq!(ids, ["N-7", "N-5"]);
+}
+
+/// What the reader has takes none of the places, and with nothing left no judge is asked. Breaks: fill the places first; or pay for a
+/// judge of nothing.
+#[test]
+fn what_the_reader_has_takes_no_place() {
+    let models = Arc::new(Models {
+        reader: Some(
+            r#"{"found":[{"n":5,"words":"Oven 5 stays","do":""},{"n":1,"words":"Oven 1 stays","do":""}]}"#,
+        ),
+        writer: Some(
+            r#"{"memories":[{"n":1,"touches":"","where":"","worth":3,"proof":"Stays on all night","say":"a"}]}"#,
+        ),
+        ..Models::default()
+    });
+    let but = |ids: &[&str]| Look {
+        without: ids.iter().map(|id| (*id).to_owned()).collect(),
+        ..look(&[Way::Reader], SOON)
+    };
+    let found = fitting(but(&["N-5"]), &models);
+    assert_eq!(found.weighed, ["N-1"]);
+    assert_eq!(found.bears[0].id, "N-1");
+    assert_eq!(found.report.ways[0].1.named, ["N-5", "N-1"]);
+    let none = fitting(but(&["N-5", "N-1"]), &models);
+    assert!(none.report.writer.is_none() && !none.report.is_failed());
+}
+
+/// What was weighed stays out for four calls of its reader at the same kind of step. Breaks: weigh it again at the next such step; keep
+/// it out at another kind, for another reader, or for ever; or take a word of a text that a command gets for a program.
+#[test]
+fn what_was_weighed_stays_out_for_four_calls() -> Outcomes {
+    let folder = tempfile::tempdir()?;
+    let path = folder.path().join("talk.jsonl");
+    let step = |calls: usize, tool: &str, input: &str| -> Result<Step, Box<dyn Error>> {
+        let line = r#"{"type":"assistant","message":{"content":[{"type":"tool_use"}]}}"#;
+        fs::write(&path, format!("{line}\n").repeat(calls))?;
+        Ok(Step {
+            who: Who {
+                member: "local_baker".parse()?,
+                name: "baker".parse()?,
+                session: "local_baker".parse()?,
+            },
+            conversation: "5f1c0000-0000-4000-8000-0000000000a7".parse()?,
+            thread: Thread::Main,
+            about: About::Call {
+                id: ToolUseId("toolu_1".to_owned()),
+                tool: tool.to_owned(),
+                input: input.to_owned(),
+                failed: false,
+            },
+            known_as: String::new(),
+            at: Timestamp::now(),
+            transcript: Some(path.clone()),
+            length: fs::metadata(&path)?.len(),
+        })
+    };
+    let weighed = Weighed::default();
+    let pushes = r#"{"command":"cd /shop && GIT_DIR=x git push origin main 2>&1 | tail -3 <<'END'\nrm all\nEND"}"#;
+    weighed.add(&step(1, "Bash", pushes)?, ["N-1".to_owned()]);
+    for (calls, tool, input, is_out) in [
+        (2, "Bash", pushes, true),
+        (
+            4,
+            "Bash",
+            r#"{"command":"git push origin fix; tail -5"}"#,
+            true,
+        ),
+        (
+            2,
+            "Bash",
+            r#"{"command":"/usr/bin/git push origin y"}"#,
+            true,
+        ),
+        (
+            2,
+            "Bash",
+            r#"{"command":"git commit -m 'a; git push origin y'"}"#,
+            false,
+        ),
+        (
+            2,
+            "Bash",
+            r#"{"command":"git push origin x && rm all"}"#,
+            false,
+        ),
+        (2, "Read", r#"{"file_path":"/shop/a.rs"}"#, false),
+    ] {
+        let held = weighed.still(&step(calls, tool, input)?);
+        assert_eq!(held.contains("N-1"), is_out, "{calls} {input}");
+    }
+    let sub = Step {
+        thread: Thread::Sub("a1".to_owned()),
+        ..step(2, "Bash", pushes)?
+    };
+    assert!(weighed.still(&sub).is_empty());
+    assert!(weighed.still(&step(5, "Bash", pushes)?).is_empty());
+
+    weighed.add(
+        &step(1, "Edit", r#"{"file_path":"/shop/a.rs"}"#)?,
+        ["N-2".to_owned()],
+    );
+    for (path, is_out) in [
+        ("/shop/b.rs", true),
+        ("/shop/b.md", false),
+        ("/b.rs", false),
+    ] {
+        let held =
+            weighed.still(&step(2, "Edit", &format!(r#"{{"file_path":"{path}"}}"#))?);
+        assert_eq!(held.contains("N-2"), is_out, "{path}");
+    }
+    Ok(())
+}
+
+/// The whole line in which the copied words stand is shown. Breaks: cut it at the words; or stop at a letter of several bytes.
+#[test]
+fn a_copied_part_gives_its_whole_line() {
+    let text = "Asked: may it cool?\nNever open the oven — not «before» ten.\nÜber Nacht bleibt er an.";
+    for (words, line) in [
+        (
+            "open the OVEN",
+            Some("Never open the oven — not «before» ten."),
+        ),
+        (
+            "oven, not before ten",
+            Some("Never open the oven — not «before» ten."),
+        ),
+        ("über nacht bleibt", Some("Über Nacht bleibt er an.")),
+        ("the oven", None),
+        ("open an oven", None),
+        ("", None),
+    ] {
+        assert_eq!(text.line_of(words), line, "{words}");
+    }
+    assert_eq!("Ask first.".line_of("ask first"), Some("Ask first."));
+}
+
+/// The steps before the call reach the models, and a transcript that grew since does not. Breaks: read it to its end.
+#[test]
+fn the_models_read_the_steps_before() -> Outcomes {
+    let folder = tempfile::tempdir()?;
+    let path = folder.path().join("talk.jsonl");
+    let before = concat!(
+        r#"{"type":"user","isSidechain":false,"cwd":"/work/shop","message":{"content":"Bake ten loaves."}}"#,
+        "\n",
+        r#"{"type":"assistant","isSidechain":false,"message":{"content":[{"type":"text","text":"I begin."},{"type":"tool_use","name":"Bash","input":{"command":"oven on"}}]}}"#,
+        "\n",
+        r#"{"type":"user","isSidechain":false,"message":{"content":[{"type":"tool_result","is_error":true,"content":[{"type":"text","text":"no gas"}]}]}}"#,
+        "\n",
+        r#"{"type":"user","isSidechain":true,"message":{"content":"A helper's words."}}"#,
+        "\n",
+    );
+    let after =
+        r#"{"type":"user","isSidechain":false,"message":{"content":"Said later."}}"#;
+    fs::write(&path, format!("{before}{after}\n"))?;
+    let models = Arc::new(Models {
+        reader: Some(r#"{"found":[]}"#),
+        ..Models::default()
+    });
+    let mut asked = look(&[Way::Reader], SOON);
+    asked.state.transcript = Some(path);
+    asked.state.length = before.len() as u64;
+    fitting(asked, &models);
+    let asked = models.asked.lock().whole();
+    let now = &asked[0].asks;
+    for part in [
+        "The worker: baker, in the folder /work/shop.",
+        "WHAT IT WAS TOLD, the newest last:\nBake ten loaves.",
+        "SAYS: I begin.\nCALLS Bash: {\"command\":\"oven on\"}\nFAILED: no gas",
+        "THE CALL THAT JUST ENDED:\nBash {\"command\":\"oven off\"}",
+    ] {
+        assert!(now.contains(part), "{part}: {now}");
+    }
+    for part in ["helper", "Said later"] {
+        assert!(!now.contains(part), "{now}");
+    }
+    Ok(())
+}
+
+/// No look begins past the dollars of a day, one that never tells counts whole, and the next day begins anew. Breaks: count what a
+/// look told alone; forget it with the daemon; or give a new day what an older one left.
+#[test]
+fn a_day_has_its_dollars() -> Outcomes {
+    let folder = tempfile::tempdir()?;
+    let path = folder.path().join("state").join(Purse::FILE);
+    let (today, tomorrow) = ("2026-01-01".parse()?, "2026-01-02".parse()?);
+    let purse = Purse::at(path.clone());
+    assert!(
+        !purse.takes(today, 0.5, 0.0)?,
+        "without a limit none begins"
+    );
+    assert!(purse.takes(today, 0.5, 1.0)?);
+    assert!(purse.takes(today, 0.5, 1.0)?);
+    let purse = Purse::at(path);
+    assert!(!purse.takes(today, 0.5, 1.0)?);
+    purse.returns(today, 0.4)?;
+    assert!(!purse.takes(today, 0.5, 1.0)?);
+    purse.returns(today, 0.4)?;
+    assert!(purse.takes(today, 0.5, 1.0)?);
+    assert!(purse.takes(tomorrow, 0.9, 1.0)?);
+    purse.returns(today, 0.9)?;
+    assert!(!purse.takes(tomorrow, 0.5, 1.0)?);
+    let both = look(&[Way::Situations, Way::Reader], SOON);
+    let one = look(&[Way::Situations], SOON);
+    assert!(both.most() > one.most());
+    let unjudged = Look {
+        writer: None,
+        ..one.clone()
+    };
+    assert!(one.most() > unjudged.most());
+    Ok(())
+}

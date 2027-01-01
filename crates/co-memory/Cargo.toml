@@ -18,6 +18,8 @@ bench = false
 co-core.workspace = true
 # co-session: the conversation that a look is for, and whether its transcript holds what was found.
 co-session.workspace = true
+# co-shlex: the programs that a member's command starts.
+co-shlex.workspace = true
 # co-sys: the folder of what waits, for this user alone, and the log's lines.
 co-sys.workspace = true
 # candle: the model of the dense half of the search, on the Apple GPU where there is one.

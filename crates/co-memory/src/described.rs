@@ -64,7 +64,7 @@ pub enum TextKind {
 co_core::named!(TextKind);
 
 /// A text of the memory that stands now.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Text {
     /// Its id, or its file and line.
     pub id: String,
@@ -82,6 +82,15 @@ pub struct Text {
     pub until: String,
     /// The task whose members alone may read it; none for one that every member may.
     pub kept_by: Option<TaskId>,
+    /// The one task that it holds for; none for one that reaches further.
+    pub task: Option<String>,
+    /// The owner's own words of a decision and what they settle, which its `words` hold beside what he was asked; none for another
+    /// text.
+    #[serde(skip)]
+    pub says: Option<String>,
+    /// The file that it is a part of; none for one of the store.
+    #[serde(skip)]
+    pub file: Option<PathBuf>,
 }
 
 /// The digest of a text's words.

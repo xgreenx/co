@@ -148,10 +148,12 @@ impl Memories {
             .if_there()
             .map_err(|error| Refusal::new(format!("{}: {error}", rulings.display())))?;
         let rulings = Unit::of_decisions_md(&rulings.unwrap_or_default());
-        texts.extend(rulings.iter().map(Remembered::remembered));
+        let checkout = self.build.checkout();
+        let rulings = rulings.iter().map(|one| one.in_file(&checkout));
+        texts.extend(rulings);
         let guides = Guide::all(&self.build)?;
         let parts = guides.iter().flat_map(Unit::of_guide);
-        texts.extend(parts.map(|part| part.remembered()));
+        texts.extend(parts.map(|part| part.in_file(&checkout)));
         Ok(texts)
     }
 
@@ -184,10 +186,36 @@ impl Rights {
     }
 }
 
+impl Rights {
+    /// Whether `text` is for each of them: what holds for one task alone is for its members.
+    pub fn is_for(&self, text: &Text) -> bool {
+        text.task.as_ref().is_none_or(|task| {
+            let mut readers = self.readers.iter();
+            readers.all(|reader| self.staffed.is_on(task, &reader.id))
+        })
+    }
+}
+
 /// What the memory holds as a [`Text`].
 trait Remembered {
     /// It, for every member to read.
     fn remembered(&self) -> Text;
+}
+
+/// A part of a file of the company's checkout.
+trait OfFile {
+    fn in_file(&self, checkout: &Path) -> Text;
+}
+
+impl OfFile for Unit {
+    /// It as the memory has it, with its file below `checkout`.
+    fn in_file(&self, checkout: &Path) -> Text {
+        let file = checkout.join(&self.file);
+        Text {
+            file: Some(file.canonicalize().unwrap_or(file)),
+            ..self.remembered()
+        }
+    }
 }
 
 /// A decision as those who read it may have it.
@@ -228,6 +256,9 @@ impl Remembered for Told<'_> {
                 None => "its end is not said".to_owned(),
             },
             kept_by: None,
+            task: decision.reaches_only().map(str::to_owned),
+            says: Some(format!("{}\n{}", self.words, decision.settles)),
+            file: None,
         }
     }
 }
@@ -255,6 +286,9 @@ impl Remembered for Standing {
             },
             until: "until somebody ends it".to_owned(),
             kept_by: None,
+            task: None,
+            says: None,
+            file: None,
         }
     }
 }
@@ -275,6 +309,9 @@ impl Remembered for Unit {
             reach: "every member".to_owned(),
             until: "until its text changes".to_owned(),
             kept_by: None,
+            task: None,
+            says: None,
+            file: None,
         }
     }
 }
@@ -353,6 +390,11 @@ impl Vectors {
     /// Makes the vectors that `passages` lack, and throws away those of no passage.
     pub fn keep(&self, passages: &[String]) -> Result<(), Refusal> {
         Search::keep(passages, &self.0, Backend::HERE).map_err(Vectors::failed)
+    }
+
+    /// The search over `passages` by the vectors that are kept.
+    pub(crate) fn beside(&self, passages: Passages) -> Result<Near, Refusal> {
+        Near::beside(passages, &self.0, Backend::HERE).map_err(Vectors::failed)
     }
 
     fn failed(error: SearchError) -> Refusal {

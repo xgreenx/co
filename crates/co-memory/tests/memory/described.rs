@@ -30,6 +30,9 @@ fn text(words: &str) -> Text {
         reach: "every member".to_owned(),
         until: "somebody ends it".to_owned(),
         kept_by: None,
+        task: None,
+        says: None,
+        file: None,
     }
 }
 
