@@ -2179,7 +2179,9 @@ fn a_start_by_hand_has_the_members_home_and_never_runs_beside_another() -> Outco
     fs::create_dir(home.join("work"))?;
     home.join("agy")
         .script("#!/bin/sh\necho \"$* in $HOME by $SSH_TTY at $(pwd -P)\"\n")?;
-    let folder = home.join(".cache/co-harness/dry-developer");
+    // The program gets the home as it was given; macOS itself follows a link in it before it asks the lock.
+    let launchers = Home::at(company.home.path()).launchers();
+    let folder = launchers.join("dry-developer");
     let login = ["harness", "cli", "dry-developer", "--", "login", "--now"];
 
     let ran = company.run(&login)?;
