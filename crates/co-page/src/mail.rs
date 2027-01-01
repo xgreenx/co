@@ -61,7 +61,8 @@ pub struct Mail {
 pub struct TaskMail {
     /// The task.
     pub task: TaskId,
-    /// How many entries of its talk stand above the last one that the owner was shown.
+    /// How many entries of its talk stand above the last one that the owner was shown. It is no sum of `rows`: a merge for
+    /// two rows counts at both, and an entry of no row at none.
     pub unread: usize,
     /// The rows of its plan with something unread, by name, those that ended too.
     pub rows: Vec<RowMail>,

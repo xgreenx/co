@@ -544,7 +544,7 @@ where
         self.open.read_ahead();
     }
 
-    /// A row holds the questions it waits for, the owner's comments and the answers to them.
+    /// A row holds the questions it waits for and how many comments the owner made; an answer to one moves the same count.
     fn moved(&self, room: &Room, mailroom: &Mailroom) -> Moved {
         Moved::of(room, mailroom, Self::PARTS, FromMail::Rows)
     }

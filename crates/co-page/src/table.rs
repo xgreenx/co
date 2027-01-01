@@ -41,10 +41,7 @@ use co_ledger::{
         TimeUsed,
     },
 };
-use co_messages::word::{
-    Said,
-    Word,
-};
+use co_messages::word::Said;
 use co_shown::Line;
 use co_store::{
     Need,
@@ -81,17 +78,9 @@ use crate::{
         Links as _,
         Reader,
     },
-    seen::{
-        Seen,
-        Upto,
-    },
     talk::{
         Judge,
         TaskTalk,
-        pieces::{
-            OwnWord,
-            Piece,
-        },
     },
     tasks::{
         Bases,
@@ -249,9 +238,8 @@ pub struct RowFacts {
     pub requests: Vec<Requested>,
     /// What it is in plain words; none where nobody wrote them.
     pub plain: Option<Plain>,
-    /// What was said at it.
-    #[serde(flatten)]
-    pub said: SaidAt,
+    /// How many comments of the owner's stand at it, of those that the page may show.
+    pub comments: usize,
 }
 
 /// One thing that a row waits for.
@@ -298,15 +286,6 @@ pub enum Awaits {
         /// Its number.
         id: u64,
     },
-}
-
-/// How much was said at a row, by what the page may show.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SaidAt {
-    /// The owner's comments.
-    pub comments: usize,
-    /// The answers to them that the owner has not read.
-    pub unseen: usize,
 }
 
 /// A request of a row.
@@ -436,8 +415,6 @@ impl<'r> FromIterator<&'r TableRow> for Sum {
 pub struct WorkTable<S, A> {
     /// The talk, and with it the store, the staff and the questions a row may wait for.
     pub talk: Arc<TaskTalk<A>>,
-    /// How far the owner read each talk.
-    pub seen: Arc<Seen>,
     /// Who tells how far each row is.
     pub stages: Arc<S>,
     /// Who tells how the requests' reviews stand.
@@ -478,7 +455,6 @@ where
         };
         let reviews = self.reviews.reviews();
         let words = self.talk.words.all()?;
-        let upto = self.seen.upto()?;
         let open = tasks.iter().filter(|task| task.open());
         let epics = open
             .filter_map(|task| {
@@ -494,8 +470,8 @@ where
                     },
                 )
             })
-            .map(|open| Ok(open.epic(&self.said(&open, &words, &upto)?)))
-            .collect::<Result<Vec<Epic>, Refusal>>()?;
+            .map(|open| open.epic(&open.comments(&words)))
+            .collect::<Vec<Epic>>();
         let untold = untold.or_else(|| stages.as_ref()?.failed.clone());
         let sum: Sum = epics.iter().flat_map(|epic| &epic.rows).collect();
         Ok(Table {
@@ -510,47 +486,6 @@ where
             stages_missing: untold.and_then(|untold| reader.line(&untold, &[])),
             unread_in: missing,
         })
-    }
-}
-
-impl<S, A> WorkTable<S, A> {
-    /// What `words`, those of all tasks, and their answers say at each row of `open`, read up to `upto`.
-    fn said(
-        &self,
-        open: &Open<'_>,
-        words: &[Said],
-        upto: &Upto,
-    ) -> Result<BTreeMap<RowName, SaidAt>, Refusal> {
-        let judge = Judge {
-            reader: open.told.reader,
-            staff: &[],
-            places: open.told.places,
-            repos: &open.repos,
-            task: Some(&open.id),
-        };
-        let at_rows = words.iter().filter(|said| {
-            let word = said.word.as_ref();
-            word.is_some_and(|word| {
-                word.at_row().is_some() && word.task() == Some(&open.id)
-            })
-        });
-        let at_rows = at_rows.map(|said| OwnWord {
-            said,
-            row: said.word.as_ref().and_then(Word::at_row).cloned(),
-        });
-        let mut pieces: BTreeMap<_, _> = at_rows.map(Piece::said).collect();
-        self.talk.add_answers(&mut pieces)?;
-        let mut rows: BTreeMap<RowName, SaidAt> = BTreeMap::new();
-        for (place, piece) in &pieces {
-            let Some(row) = piece.row() else { continue };
-            let said = rows.entry(row.clone()).or_default();
-            said.comments +=
-                usize::from(piece.word().is_some_and(|word| judge.word(word).is_some()));
-            said.unseen += usize::from(
-                upto.leaves(&open.id, place, piece) && judge.mail(piece).is_some(),
-            );
-        }
-        Ok(rows)
     }
 }
 
@@ -596,14 +531,36 @@ impl<'t> Open<'t> {
         self.told.reader.line(text, &self.repos)
     }
 
-    /// The task with its unfinished rows, in their order, and what was `said` at each.
-    fn epic(&self, said: &BTreeMap<RowName, SaidAt>) -> Epic {
+    /// How many of `words`, those of all tasks, are comments at each row that the page may show.
+    fn comments(&self, words: &[Said]) -> BTreeMap<RowName, usize> {
+        let judge = Judge {
+            reader: self.told.reader,
+            staff: &[],
+            places: self.told.places,
+            repos: &self.repos,
+            task: Some(&self.id),
+        };
+        let mut rows = BTreeMap::new();
+        for said in words {
+            if let Some(word) = &said.word
+                && word.task() == Some(&self.id)
+                && let Some(row) = word.at_row()
+                && judge.word(said).is_some()
+            {
+                *rows.entry(row.clone()).or_default() += 1;
+            }
+        }
+        rows
+    }
+
+    /// The task with its unfinished rows, in their order, and how many `comments` stand at each.
+    fn epic(&self, comments: &BTreeMap<RowName, usize>) -> Epic {
         let mut rows: Vec<TableRow> = Vec::new();
         let plan = self.told.lineup.now.rows(&self.task.id);
         for row in plan.iter().filter(|row| row.open()) {
             // The orders name the first of two rows of one word alone.
             if rows.iter().all(|other| other.facts.key.row != row.id()) {
-                rows.extend(self.row(row, said));
+                rows.extend(self.row(row, comments));
             }
         }
         rows.sort_by_key(|row| row.place);
@@ -660,7 +617,7 @@ impl<'t> Open<'t> {
     }
 
     /// One row; none where the page never shows it.
-    fn row(&self, row: &Row, said: &BTreeMap<RowName, SaidAt>) -> Option<TableRow> {
+    fn row(&self, row: &Row, comments: &BTreeMap<RowName, usize>) -> Option<TableRow> {
         if self
             .told
             .reader
@@ -704,11 +661,11 @@ impl<'t> Open<'t> {
             moved: standing.and_then(|standing| standing.moved),
             requests: standing.map_or_else(Vec::new, |standing| self.requests(standing)),
             plain: row.plain.as_ref().and_then(|plain| self.plain(plain)),
-            said: row
+            comments: row
                 .id()
                 .parse()
                 .ok()
-                .and_then(|name: RowName| said.get(&name).copied())
+                .and_then(|name: RowName| comments.get(&name).copied())
                 .unwrap_or_default(),
             key,
         };

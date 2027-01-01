@@ -235,7 +235,6 @@ pub(crate) fn sample() -> Outcome<Table> {
         .write_at(Some("Calendar"), "2026-05-04T09:20:00Z", "T-0001", print)?;
     let route = WorkTable {
         talk: Arc::new(said.talk()),
-        seen: Arc::clone(&said.seen),
         stages: Arc::new(Told::<StagesRoute>(stages)),
         reviews: Arc::new(Called),
     };
