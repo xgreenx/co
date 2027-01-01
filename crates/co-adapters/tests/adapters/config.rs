@@ -80,6 +80,11 @@ fn a_member_reads_its_row_and_its_cli_under_the_home() {
     let start = install.program.start(Vendor::Kimi, &[], &work, &[]);
     let command = start.expect("a start").command().expect("its command");
     assert_eq!(command.get_current_dir(), Some(work.as_path()));
+    let programs = config.programs(Path::new("/Users/x"));
+    assert!(
+        programs.contains(&install.program.path().to_owned()),
+        "{programs:?}"
+    );
     let works = config.works(Path::new("/Users/x"));
     assert_eq!(works.get(&member_name("ruby-1")), Some(&work));
 }

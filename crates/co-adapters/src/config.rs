@@ -122,6 +122,12 @@ impl HarnessToml {
             .collect()
     }
 
+    /// The CLI of each vendor under `home`.
+    pub fn programs(&self, home: &Path) -> Vec<PathBuf> {
+        let rows = self.launcher.adapter.values();
+        rows.map(|row| home.join(&row.executable)).collect()
+    }
+
     /// The vendor's CLI under `home` for the member of `row`: each start of it stands in the member's work folder, is led by
     /// `locks` and is noted in the launcher's `record`.
     pub fn install(

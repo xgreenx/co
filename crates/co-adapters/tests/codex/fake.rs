@@ -53,7 +53,9 @@ enum Asked {
 
 impl Asked {
     fn of(args: &[String]) -> Asked {
-        match args {
+        // The switches that stand before the subcommand.
+        let switches = args.chunks(2).take_while(|pair| pair[0] == "-c").count();
+        match &args[2 * switches..] {
             [login, status, ..] if login == "login" && status == "status" => {
                 Asked::Status
             }

@@ -895,10 +895,10 @@ impl Found {
             self.wrong.push(format!("build/{SHELL}: {fault}"));
             return;
         }
-        let works = HarnessToml::if_there(build);
-        let fault = works.map(|harness| {
-            let home = home.path().canonicalize().ok()?;
-            lock.own_fault(&home, &harness.works(&home))
+        let harness = lock.own.as_ref().map(|_| HarnessToml::if_there(build));
+        let fault = harness.transpose().map(|harness| {
+            let (harness, home) = (harness?, home.path().canonicalize().ok()?);
+            lock.own_fault(&home, &harness.works(&home), &harness.programs(&home))
         });
         match fault {
             Ok(None) => {}

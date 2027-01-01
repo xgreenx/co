@@ -83,6 +83,14 @@ impl Vendor {
         }
     }
 
+    /// The words that each start of its program begins with, whatever it is for.
+    fn standing(self) -> Vec<String> {
+        match self {
+            Vendor::Codex => codex::standing(),
+            Vendor::Antigravity | Vendor::Kimi => Vec::new(),
+        }
+    }
+
     /// How long a CLI's sign-in status command may run.
     const STATUS_WITHIN: Duration = Duration::from_secs(30);
 

@@ -192,15 +192,15 @@ impl Job {
 }
 
 /// A path followed to its end.
-struct Followed {
+pub(crate) struct Followed {
     /// Each link on the way.
-    links: Vec<PathBuf>,
-    /// What it leads to.
-    end: PathBuf,
+    pub(crate) links: Vec<PathBuf>,
+    /// What it leads to, there or not.
+    pub(crate) end: PathBuf,
 }
 
 impl Followed {
-    fn of(path: &Path) -> Followed {
+    pub(crate) fn of(path: &Path) -> Followed {
         let names = |path: &Path| -> Vec<OsString> {
             let names = path.components().filter(|name| *name != Component::CurDir);
             names

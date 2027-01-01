@@ -293,11 +293,14 @@ impl Command for SettingsArgs {
                 };
                 let parts =
                     LockFolder::of(ctx.company.home()?).map_err(|e| refused(&e))?;
-                let works = HarnessToml::if_there(&Build::at(root.join("build")))
-                    .map_err(|e| refused(&e))?
-                    .works(parts.home());
-                if let Some(fault) = lock.own_fault(parts.home(), &works) {
-                    return Err(refused(&fault));
+                if lock.own.is_some() {
+                    let harness = HarnessToml::if_there(&Build::at(root.join("build")))
+                        .map_err(|e| refused(&e))?;
+                    let home = parts.home();
+                    let (works, programs) = (harness.works(home), harness.programs(home));
+                    if let Some(fault) = lock.own_fault(home, &works, &programs) {
+                        return Err(refused(&fault));
+                    }
                 }
                 let (standing, said) = lock
                     .clone()

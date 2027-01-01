@@ -1175,8 +1175,8 @@ impl LockFolder {
         Ok(false)
     }
 
-    /// Lays the profile of `lock`, the sign and the script, which comes last: it asks for the other two. A lock whose
-    /// table says it is off is switched off; one that somebody switched off stays so. A file that holds its text already
+    /// Lays the files of `lock` in their order: the script behind the profiles and the signs, which it asks for, and the list of
+    /// [`Own`] last. A lock whose table says it is off is switched off; one that somebody switched off stays so. A file that holds its text already
     /// keeps its time, which [`LockFolder::changed_at`] tells.
     pub fn lay(&self, lock: &Lock) -> io::Result<()> {
         fs::create_dir_all(&self.folder)?;

@@ -2,6 +2,7 @@
 //! Each summon runs `fake-codex`, which answers with what Codex 0.177.4 printed (`tests/codex/RECORDING.md`).
 
 use std::{
+    borrow::Cow,
     fs::{
         self,
         DirBuilder,
@@ -178,11 +179,14 @@ impl Installed {
     ) -> Result<Planned, AdapterError> {
         adapter.setup(&card(), &self.user())?;
         let conversation = conversation.map(|id| Conversation(id.to_owned()));
-        Ok(Planned::of(adapter.turn(
-            &card(),
-            conversation.as_ref(),
-            prompt,
-        )?))
+        let turn = adapter.turn(&card(), conversation.as_ref(), prompt)?;
+        let program = adapter.program();
+        let start =
+            program.start(adapter.vendor(), &turn.args, &self.user(), &adapter.env())?;
+        let command = start.command().expect("a command");
+        let args = command.get_args().map(|arg| arg.to_string_lossy());
+        let args = args.map(Cow::into_owned).collect();
+        Ok(Planned { turn, args })
     }
 
     /// Runs `planned` to its exit in the work folder, as the launcher does, and hears each line it printed.
@@ -238,6 +242,7 @@ struct Switches {
     approval_policy: String,
     cli_auth_credentials_store: String,
     project_doc_max_bytes: i64,
+    project_root_markers: Vec<String>,
     check_for_update_on_startup: bool,
     analytics: Enabled,
     feedback: Enabled,
@@ -276,7 +281,7 @@ struct Policy {
     exclude: Vec<String>,
 }
 
-/// A summon's turn, with its argv as text.
+/// A summon's turn, with the words that its program starts with.
 #[derive(Debug)]
 struct Planned {
     turn: Turn,
@@ -284,11 +289,6 @@ struct Planned {
 }
 
 impl Planned {
-    fn of(turn: Turn) -> Planned {
-        let args = turn.args.clone();
-        Planned { turn, args }
-    }
-
     /// The turn's switches, each `-c key=value`, read as the TOML Codex reads them.
     fn switches(&self) -> Switches {
         let values: Vec<&str> = self
@@ -338,7 +338,7 @@ fn a_first_summon_starts_a_thread_on_the_card_and_names_it() {
         .turn(adapter.as_mut(), None, "run the probe command")
         .expect("a turn");
     let args = &turn.args;
-    assert_eq!(&args[..2], ["exec", "--json"]);
+    assert_eq!(&turn.turn.args[..2], ["exec", "--json"]);
     assert_eq!(args.last().map(String::as_str), Some("-"));
     assert!(!args.iter().any(|arg| arg == "resume"), "{args:?}");
     assert_eq!(
@@ -418,10 +418,7 @@ fn no_sign_in_halts_the_member_with_the_owner_s_step() {
     };
     assert_eq!(vendor, Vendor::Codex);
     assert!(
-        why.contains(
-            "`co harness cli amber-1 -- login --device-auth -c 'cli_auth_credentials_store=\"file\"' \
-             -c 'analytics.enabled=false'`"
-        ),
+        why.contains("`co harness cli amber-1 -- login --device-auth`"),
         "{why}"
     );
     let mode = fs::metadata(installed.home())
@@ -496,10 +493,10 @@ fn a_missing_code_mode_host_is_refused_by_its_path() {
     }
 }
 
-/// The switches run the member with no sandbox or approval of Codex's own, keep the sign-in in Codex's home, turn off
-/// what reaches out, and pass no credential variable to the member's commands. Breaks: drop a switch, and Codex sends
-/// analytics or update checks, or keeps the sign-in in the keychain; inherit every variable, and a command reads a
-/// token from the environment.
+/// The switches run the member with no sandbox or approval of Codex's own, keep the sign-in in Codex's home, turn off what
+/// reaches out, look for no settings above the work folder, and pass no credential variable to the member's commands. Breaks:
+/// drop a switch, and Codex sends analytics or update checks, or keeps the sign-in in the keychain; inherit every variable,
+/// and a command reads a token from the environment.
 #[test]
 fn the_switches_turn_off_what_reaches_out_and_pass_no_credential_variable() {
     let installed = Installed::with(Host::Executable);
@@ -539,6 +536,7 @@ fn the_switches_turn_off_what_reaches_out_and_pass_no_credential_variable() {
         ),
         (0, false)
     );
+    assert_eq!(switches.project_root_markers, [""; 0]);
     assert_eq!(
         (switches.analytics, switches.feedback),
         (Enabled { enabled: false }, Enabled { enabled: false })

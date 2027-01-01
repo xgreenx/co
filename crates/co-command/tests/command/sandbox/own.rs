@@ -5,6 +5,7 @@ use std::{
     collections::BTreeMap,
     error::Error,
     fs,
+    os::unix::fs::symlink,
     path::{
         Path,
         PathBuf,
@@ -17,7 +18,6 @@ use std::{
         self,
         Write as _,
     },
-    os::unix::fs::symlink,
     process::Command,
 };
 
@@ -544,7 +544,8 @@ fn a_changed_table_of_one_s_own_leaves_the_sessions_lock_as_it_was() -> Outcome 
     Ok(())
 }
 
-/// Breaks, each in turn: leave out one of the four looks at the table.
+/// Breaks, each in turn: leave out one of the five looks at the table; or leave out of the way to a
+/// program a link, one in the middle, a linked folder, its end, or an end that is not there.
 #[test]
 fn a_table_that_opens_what_is_not_closed_is_refused() -> Outcome {
     let home = Home::open()?;
@@ -552,12 +553,14 @@ fn a_table_that_opens_what_is_not_closed_is_refused() -> Outcome {
         .into_iter()
         .map(|name| Ok((name.parse()?, home.folder.join("work").join(name))))
         .collect::<Result<_, Box<dyn Error>>>()?;
-    let fault = |from: &str, to: &str| -> Result<String, Box<dyn Error>> {
-        let lock: Lock = toml::from_str(&TABLE.replace(from, to))?;
-        let fault = lock.own_fault(&home.folder, &members);
-        Ok(fault.map(|fault| fault.to_string()).unwrap_or_default())
-    };
-    assert_eq!(fault("", "")?, "");
+    let one = [home.folder.join("programs/one")];
+    let fault =
+        |from: &str, to: &str, programs: &[PathBuf]| -> Result<String, Box<dyn Error>> {
+            let lock: Lock = toml::from_str(&TABLE.replace(from, to))?;
+            let fault = lock.own_fault(&home.folder, &members, programs);
+            Ok(fault.map(|fault| fault.to_string()).unwrap_or_default())
+        };
+    assert_eq!(fault("", "", &one)?, "");
     for (from, to, why) in [
         // `bo` is not in `who`, and its row is looked at all the same.
         ("\"~/work/bo\", ", "", "~/work/bo"),
@@ -569,9 +572,44 @@ fn a_table_that_opens_what_is_not_closed_is_refused() -> Outcome {
         ),
         (", \"~/work/{name}\"]", "]", "ann works in"),
         ("only = [\"ann\"]", "only = [\"cy\"]", "`cy`"),
+        (", \"~/programs\"]", "]", "programs/one"),
     ] {
-        let said = fault(from, to)?;
+        let said = fault(from, to, &one)?;
         assert!(said.contains(why), "{why}: {said:?}");
+    }
+    // What a member writes is in `kept` too, and a link is replaced as its end is.
+    Home::write(&home.folder.join("work/ann/one"), "a program")?;
+    symlink(
+        home.folder.join("work/ann/one"),
+        home.folder.join("programs/out"),
+    )?;
+    fs::create_dir(home.folder.join("open"))?;
+    symlink(&one[0], home.folder.join("open/in"))?;
+    symlink(
+        home.folder.join("open/in"),
+        home.folder.join("programs/through"),
+    )?;
+    symlink(
+        home.folder.join("open/later"),
+        home.folder.join("programs/later"),
+    )?;
+    symlink(
+        home.folder.join("programs"),
+        home.folder.join("open/folder"),
+    )?;
+    symlink("one", home.folder.join("programs/beside"))?;
+    let beside = [home.folder.join("programs/beside")];
+    assert_eq!(fault("", "", &beside)?, "");
+    for program in [
+        "work/ann/one",
+        "programs/out",
+        "open/in",
+        "programs/through",
+        "programs/later",
+        "open/folder/one",
+    ] {
+        let said = fault("", "", &[home.folder.join(program)])?;
+        assert!(said.contains("the program"), "{program}: {said:?}");
     }
     Ok(())
 }
