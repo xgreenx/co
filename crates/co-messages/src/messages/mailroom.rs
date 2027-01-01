@@ -421,7 +421,8 @@ impl Mailroom {
             torn,
             ..
         } = own.parsed(Part::Own, |line| {
-            if let Parsed::Known(Record::Genesis(genesis), _) = &line
+            if let Parsed::Known(record, _) = &line
+                && let Record::Genesis(genesis) = &**record
                 && genesis.history != history
             {
                 return Err(MailroomError::History {

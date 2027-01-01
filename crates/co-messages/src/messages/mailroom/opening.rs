@@ -10,6 +10,7 @@ use std::{
     panic,
     sync::mpsc::{
         self,
+        Receiver,
         SyncSender,
     },
     thread,
@@ -50,15 +51,15 @@ struct Batch {
 }
 
 /// What a line holds.
-pub(super) enum Parsed {
+pub(crate) enum Parsed {
     /// A record, which for an imported line is the one that it keeps.
-    Known(Record, LineAt),
+    Known(Box<Record>, LineAt),
     /// One of a kind that this co does not know.
     Unknown(String),
 }
 
 /// A file as it was read to its end.
-pub(super) struct Whole {
+pub(crate) struct Whole {
     /// How long it is in whole lines.
     pub end: u64,
     /// How many those are.
@@ -74,7 +75,7 @@ pub(super) struct Whole {
 impl LogFile {
     /// Runs `fold` on what each line of this file, the log's `part`, holds, in their order, but for a history's blank
     /// lines. The first line that is not as it has to be, or that `fold` refuses, ends it with its error.
-    pub(super) fn parsed(
+    pub(crate) fn parsed(
         &self,
         part: Part,
         mut fold: impl FnMut(Parsed) -> Result<(), MailroomError>,
@@ -85,15 +86,7 @@ impl LogFile {
             for _ in 0..PARSERS {
                 let (give, batches) = mpsc::sync_channel::<Batch>(AHEAD);
                 let (tell, lane) = mpsc::sync_channel(AHEAD);
-                scope.spawn(move || {
-                    Work::of_this_thread();
-                    for batch in batches {
-                        // Nobody listens once the fold refused a line.
-                        if tell.send(self.parse(part, &batch)).is_err() {
-                            return;
-                        }
-                    }
-                });
+                scope.spawn(move || self.parses(part, &batches, &tell));
                 given.push(give);
                 lanes.push(lane);
             }
@@ -112,6 +105,21 @@ impl LogFile {
                 .join()
                 .unwrap_or_else(|panicked| panic::resume_unwind(panicked))
         })
+    }
+
+    /// Tells what each of `batches` holds, until no more comes or nobody listens, as once the fold refused a line.
+    fn parses(
+        &self,
+        part: Part,
+        batches: &Receiver<Batch>,
+        tell: &SyncSender<Vec<Result<Parsed, MailroomError>>>,
+    ) {
+        Work::of_this_thread();
+        for batch in batches {
+            if tell.send(self.parse(part, &batch)).is_err() {
+                return;
+            }
+        }
     }
 
     /// Gives the file's lines to `lanes` in turn, a batch to each.
@@ -217,7 +225,7 @@ impl LogFile {
         if matches!(at.part, Part::History) {
             return Ok(match record {
                 Record::Unknown => Parsed::Unknown(self.kind(line, number)?),
-                record => Parsed::Known(record, at),
+                record => Parsed::Known(Box::new(record), at),
             });
         }
         if number == 1 && !matches!(record, Record::Genesis(_)) {
@@ -229,9 +237,9 @@ impl LogFile {
                 Record::Unknown => {
                     Parsed::Unknown(self.kind(imported.line.as_bytes(), number)?)
                 }
-                inner => Parsed::Known(inner, at),
+                inner => Parsed::Known(Box::new(inner), at),
             },
-            record => Parsed::Known(record, at),
+            record => Parsed::Known(Box::new(record), at),
         })
     }
 }
