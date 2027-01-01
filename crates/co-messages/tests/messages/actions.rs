@@ -187,7 +187,7 @@ fn exchanging(exchanged: &'static [&'static str]) -> Desk {
 }
 
 /// Has each member run the actions beside it.
-trait Running {
+pub(crate) trait Running {
     fn runs(&self, runs: &[(&str, &str)]);
 
     /// The same, while the seats of the reviews `open` wait for a reader.
@@ -235,7 +235,7 @@ impl Running for Room {
 
 impl Desk {
     /// The same, where [`ME`] and [`OTHER`] lead no task.
-    fn of_workers(mut self) -> Desk {
+    pub(crate) fn of_workers(mut self) -> Desk {
         let mut directory = directory();
         let leads = [LEAD.to_owned()].into();
         directory.roles.insert(TEAM_LEAD.to_owned(), leads);
@@ -279,7 +279,7 @@ impl Desk {
         self.says(ME, "other", words(), &text).expect("an ask").id
     }
 
-    fn sends(&self) -> WatcherSends {
+    pub(crate) fn sends(&self) -> WatcherSends {
         WatcherSends {
             room: Arc::clone(&self.room),
             staff: Arc::clone(&self.sending.staff),
@@ -593,7 +593,7 @@ fn an_answer_that_rides_waits_where_nobody_works_as_any_other() {
         about,
     };
     let answer = desk.resolved(OTHER, rides).id;
-    let ends = desk.sends().end_at(&[action_of(ROW)].into());
+    let ends = desk.sends().end_at(&[(action_of(ROW), None)].into());
     ends.expect("the end");
     let told = desk.over(OTHER);
     assert_eq!(told.len(), 1);
@@ -619,7 +619,7 @@ fn an_answer_that_nobody_reads_waits_and_its_sender_hears_of_it_at_the_end() {
     let waited = desk.room.read(Mailroom::waited_at);
     assert_eq!(waited, [action_of(ROW)].into());
 
-    let ends = || desk.sends().end_at(&[action_of(ROW)].into());
+    let ends = || desk.sends().end_at(&[(action_of(ROW), None)].into());
     ends().expect("the end");
     assert_eq!(waits(), []);
     let told = desk.over(OTHER);
@@ -987,7 +987,7 @@ fn an_ask_at_an_action_that_ended_ends_and_its_sender_hears_so() {
     let sent = desk.to(LEAD, ROW, words()).expect("an ask").id;
     let kept = desk.to(LEAD, SECOND, words()).expect("an ask").id;
     desk.sends()
-        .end_at(&[action_of(ROW)].into())
+        .end_at(&[(action_of(ROW), None)].into())
         .expect("the asks end");
     desk.room.read(|mailroom| {
         let waits: Vec<MessageId> = mailroom
@@ -1212,7 +1212,7 @@ fn the_end_of_a_workers_merge_line_goes_to_its_row_or_a_lead() {
 fn what_became_of_a_workers_message_is_told_at_its_row_or_to_a_lead() {
     let ended = |desk: &Desk| {
         desk.sends()
-            .end_at(&[action_of(SECOND)].into())
+            .end_at(&[(action_of(SECOND), None)].into())
             .expect("the end");
     };
     let unheard = |desk: &Desk| {
@@ -1274,7 +1274,7 @@ fn a_lead_reads_the_words_of_a_workers_message_that_nobody_read() {
     let desk = desk();
     let sent = desk.to(ME, SECOND, words()).expect("a message").id;
     desk.has_a_worker(false);
-    let ends = desk.sends().end_at(&[action_of(SECOND)].into());
+    let ends = desk.sends().end_at(&[(action_of(SECOND), None)].into());
     ends.expect("the end");
     let told = desk.room.logged(sent.next());
     assert_eq!(told.to, [LEAD]);
@@ -1289,7 +1289,7 @@ fn a_lead_reads_the_words_of_a_message_to_a_review_from_a_row_that_its_sender_le
     let sent = desk.to(ME, REVIEW, words()).expect("a message").id;
     assert_eq!(desk.room.logged(sent).from, Some(action_of(ROW)));
     desk.has_a_worker(false);
-    let ends = desk.sends().end_at(&[action_of(REVIEW)].into());
+    let ends = desk.sends().end_at(&[(action_of(REVIEW), None)].into());
     ends.expect("the end");
     let told = desk.room.logged(sent.next());
     assert_eq!(told.to, [LEAD]);

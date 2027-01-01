@@ -2,13 +2,17 @@
 //! the sender finds it in `co next`.
 
 use std::{
-    collections::BTreeSet,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
     fmt,
 };
 
 use co_core::{
     At,
     ChatTaskId,
+    MANAGER,
     QuestionId,
     Refusal,
     WATCHER,
@@ -189,22 +193,60 @@ impl Mailroom {
     }
 }
 
+impl Sent {
+    /// This open ask of the owner's, which lay at `action` until that was over, as it goes on `to` an address and its members at
+    /// `at`. Its id is the one it has until it is logged.
+    fn goes_on(
+        &self,
+        action: &Action,
+        (address, to): (String, Vec<String>),
+        at: At,
+    ) -> Sent {
+        Sent {
+            at,
+            to,
+            address,
+            text: format!(
+                "{}\nFrom co: {action} is over and nobody answered this there, so you are asked.",
+                self.text
+            ),
+            reply: Some(self.id),
+            moved_from: Some(action.to_string()),
+            ..self.clone()
+        }
+    }
+}
+
 impl WatcherSends {
     /// Ends what waits at each action of `over`, which nobody works on: its sender hears that nobody answered it, or read it. A
-    /// lead who hears so in the place of a worker reads its words there.
-    pub fn end_at(&self, over: &BTreeSet<Action>) -> Result<(), NoticeError> {
+    /// lead who hears so in the place of a worker reads its words there. An open comment of the owner's goes on to the lead that
+    /// `over` has for the action, or to the managers.
+    pub fn end_at(
+        &self,
+        over: &BTreeMap<Action, Option<String>>,
+    ) -> Result<(), NoticeError> {
         let at: At = self.clock.now().into();
         let waiting = |mailroom: &Mailroom| -> Vec<(Action, Sent)> {
             let unrun = mailroom.unrun().into_iter();
-            let ended = unrun.filter(|(action, _)| over.contains(action));
+            let ended = unrun.filter(|(action, _)| over.contains_key(action));
             ended.map(|(action, sent)| (action, sent.clone())).collect()
         };
         let waits = self.room.read(waiting);
         if waits.is_empty() {
             return Ok(());
         }
+        let directory = self.staff.reach()?.directory;
+        let managers = match waits.iter().any(|(_, sent)| sent.word().is_some()) {
+            true => directory.resolve(MANAGER)?,
+            false => Vec::new(),
+        };
+        let asked = |action: &Action| match over.get(action).cloned().flatten() {
+            Some(lead) => (directory.label(&lead).to_owned(), vec![lead]),
+            None => (MANAGER.to_owned(), managers.clone()),
+        };
         let records = |mailroom: &Mailroom| -> Vec<Record> {
             let (mut ended, mut told) = (Vec::new(), Vec::new());
+            let mut moved = Vec::new();
             let unrun = mailroom.unrun().into_iter();
             let still: BTreeSet<MessageId> = unrun.map(|(_, sent)| sent.id).collect();
             for (action, sent) in
@@ -212,6 +254,16 @@ impl WatcherSends {
             {
                 let id = sent.id;
                 let is_ask = mailroom.is_open(id);
+                if is_ask && sent.word().is_some() {
+                    moved.push(sent.goes_on(action, asked(action), at));
+                    // Its next taker, where the action opens again, reads no comment that somebody else has.
+                    ended.push(Record::Read(Read {
+                        id,
+                        reader: WATCHER.to_owned(),
+                        at,
+                    }));
+                    continue;
+                }
                 if sent.sender != WATCHER {
                     told.push(mailroom.unread_there(action, sent, at));
                 }
@@ -231,7 +283,11 @@ impl WatcherSends {
                     }),
                 });
             }
+            let many = told.len();
             ended.extend(mailroom.numbered(told.into_iter()));
+            let ids = mailroom.next_ids().skip(many);
+            let moved = moved.into_iter().zip(ids);
+            ended.extend(moved.map(|(sent, id)| Record::Sent(Sent { id, ..sent })));
             ended
         };
         self.room

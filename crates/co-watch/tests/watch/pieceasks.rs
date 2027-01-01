@@ -354,3 +354,55 @@ fn the_record_of_the_version_before_reads() {
     let text = serde_json::to_string(&marked).expect("a text");
     assert_eq!(text, r#"{"told":["M-200001"],"rung":["M-200002"]}"#);
 }
+
+/// Breaks: tell the lead of a comment that waits half an hour, who heard of it twice before; or close it at the end of its row,
+/// where no lead reads it.
+#[test]
+fn a_comment_of_the_owners_goes_on_to_the_lead_at_the_end_of_its_row() {
+    let desk = Desk::new();
+    desk.at("2026-12-17T10:00:00Z");
+    let ask = desk.room.read(Mailroom::next_id);
+    let line = format!(
+        r#"{{"id":"{ask}","at":"2026-12-17T10:00:00+00:00","sender":"W-0001","name":"owner","to":["{ROW}"],"address":"{ROW}","text":"Is it off?"}}"#
+    );
+    let sent: Sent = serde_json::from_str(&line).expect("a comment");
+    desk.room.add(vec![Record::Sent(sent)]).expect("a send");
+    let staff_log = LogEnd {
+        file: PathBuf::from("staff/events.jsonl"),
+        end: 0,
+    };
+    desk.room.run(Runners::default(), Some(staff_log));
+    let staff = Arc::new(Stands {
+        staff: desk.staff.clone(),
+        standing: Mutex::new(Standing::Open),
+        lead: Some("local_team-lead"),
+    });
+    let mut duty = PieceAsks {
+        sends: desk.duties.sends.clone(),
+        staff: staff.clone(),
+        tasks: desk.staff.clone(),
+        attendance: Rows::default(),
+        offers: Bell::hung().0,
+        next: None,
+    };
+    desk.at("2026-12-17T10:31:00Z");
+    let Passed::Told(told) = desk.duties.turn(&mut duty) else {
+        panic!("the turn did not run")
+    };
+    assert_eq!(told, []);
+    let queue = || {
+        desk.room.read(|mailroom| {
+            let asks = mailroom.inbox("local_team-lead").queue();
+            asks.map(|sent| (sent.reply, sent.sender.clone()))
+                .collect::<Vec<_>>()
+        })
+    };
+    assert_eq!(queue(), []);
+
+    *staff.standing.lock().expect("a standing") = Standing::Over;
+    for minute in ["40", "50"] {
+        desk.at(&format!("2026-12-17T10:{minute}:00Z"));
+        desk.duties.turn(&mut duty);
+        assert_eq!(queue(), [(Some(ask), "W-0001".to_owned())]);
+    }
+}

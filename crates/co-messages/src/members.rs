@@ -36,7 +36,10 @@ use co_core::{
     Whole as _,
     daemon::Caller,
 };
-use co_ledger::Reminders;
+use co_ledger::{
+    Reminders,
+    decisions::RowName,
+};
 use co_store::{
     Row,
     action::{
@@ -87,6 +90,10 @@ use crate::{
         },
     },
     queue::Owing,
+    word::{
+        GoesTo,
+        NoPiece,
+    },
 };
 
 /// Who a message can reach at one instant: the members the tasks and the roster name.
@@ -680,6 +687,72 @@ impl KeptStaff {
         let plan = self.store.plan(id).map_err(Refusal::of)?;
         let planned = plan.named(&[&row.row]).into_iter().next();
         Ok(task.zip(planned))
+    }
+
+    /// Whom a comment of the owner's about `task`, or about its `row`, asks by the settings `set`: of a task with a single
+    /// piece that one, though it names none.
+    pub fn goes_to(
+        &self,
+        task: &TaskId,
+        row: Option<&RowName>,
+        set: &SettingsSet,
+    ) -> Result<GoesTo, Refusal> {
+        let found = self.read(|index, roster| {
+            let gone = roster.gone(&set.limits);
+            let found = index.task(task)?;
+            let lead = found.lead(&gone);
+            // Without a team lead, the managers run the task.
+            let lead = lead.filter(|lead| {
+                found
+                    .members
+                    .get(*lead)
+                    .is_some_and(|role| role == TEAM_LEAD)
+            });
+            Some((found.open(), lead.map(str::to_owned)))
+        })?;
+        let (is_open, lead) = found.unwrap_or_default();
+        if !is_open {
+            let why = NoPiece::Closed;
+            return Ok(GoesTo::Member { lead, why });
+        }
+        let row = match row {
+            Some(row) => row.to_string(),
+            None => {
+                let plan = self.store.plan(task.as_str()).map_err(Refusal::of)?;
+                let rows = plan.rows();
+                let mut pieces = rows.iter().filter(|row| !row.dropped());
+                match (pieces.next(), pieces.next()) {
+                    (Some(only), None) => only.id().to_owned(),
+                    _ => {
+                        let why = NoPiece::Epic;
+                        return Ok(GoesTo::Member { lead, why });
+                    }
+                }
+            }
+        };
+        let row = Subtask {
+            task: task.clone(),
+            row,
+        };
+        let Some(action) = self.key(NamedAction::Row(row.clone()))? else {
+            let why = NoPiece::Unplanned;
+            return Ok(GoesTo::Member { lead, why });
+        };
+        if self.told(&action, set)?.standing != Standing::Open {
+            let why = NoPiece::Over;
+            return Ok(GoesTo::Member { lead, why });
+        }
+        let roster = self.members()?.roster;
+        let planned = self.planned(&row)?;
+        let holder =
+            planned.and_then(|(task, planned)| task.holder(&planned, &roster).cloned());
+        Ok(match holder.is_some_and(|holder| holder.is_launched()) {
+            true => GoesTo::Member {
+                lead,
+                why: NoPiece::OtherProgram,
+            },
+            false => GoesTo::Piece { action, lead },
+        })
     }
 
     /// The later looks that nobody took yet, each with the name of who wrote it, who looks.

@@ -26,6 +26,7 @@ use co_fixtures::{
     clock::StoppedAt,
     tasks::TaskFolder,
 };
+use co_ledger::decisions::RowName;
 use co_messages::{
     awaited::Item,
     envelope::{
@@ -57,6 +58,8 @@ use co_messages::{
         Came,
         Company,
         Form,
+        GoesTo,
+        NoPiece,
         Word,
         WordMail,
         Words,
@@ -74,6 +77,7 @@ use jiff::SignedDuration;
 use tempfile::TempDir;
 
 use crate::{
+    actions::Running as _,
     question_owner::{
         Book,
         questioning,
@@ -81,7 +85,9 @@ use crate::{
     resolve::{
         BOSS,
         Desk,
+        LEAD,
         ME,
+        OTHER,
         start,
     },
     traffic::HIDDEN,
@@ -92,6 +98,15 @@ use crate::{
 };
 
 const SAFARI: &str = "this Mac, Safari";
+
+/// The work on the row that the comments are about.
+const OVEN: &str = "developer/work/T-0001/Oven";
+
+/// What stands below each comment.
+const WRITTEN: &str = "\nFrom co: it was written in this Mac, Safari.";
+
+/// What stands above a comment in the managers' copy, when `me` is asked as the team lead.
+const ALONG: &str = "From co: me answers this. You read along, and may answer it too.\n";
 
 /// What stands above a word in the managers' copy, when `me` answers it.
 const COPY: &str = "From co: me answers this, and you read along.\n";
@@ -120,9 +135,27 @@ impl Company for Everybody {
         Ok(true)
     }
 
-    /// The first task has a team lead.
-    fn lead(&self, task: &TaskId) -> Result<Option<String>, Refusal> {
-        Ok((task.to_string() == "T-0001").then(|| ME.to_owned()))
+    /// The first task has a team lead, `me`. Its rows and those of the second are pieces of work, which [`LEAD`] leads in the
+    /// first, but for one that is over.
+    fn goes_to(&self, task: &TaskId, row: Option<&RowName>) -> Result<GoesTo, Refusal> {
+        let is_first = task.to_string() == "T-0001";
+        let lead = |lead: &str| is_first.then(|| lead.to_owned());
+        Ok(match row {
+            None => GoesTo::Member {
+                lead: lead(ME),
+                why: NoPiece::Epic,
+            },
+            Some(row) if row.to_string() == "Over" => GoesTo::Member {
+                lead: lead(LEAD),
+                why: NoPiece::Over,
+            },
+            Some(row) => GoesTo::Piece {
+                action: format!("developer/work/{task}/{row}")
+                    .parse()
+                    .expect("an action"),
+                lead: lead(LEAD),
+            },
+        })
     }
 
     fn files(&self) -> Result<BTreeSet<Sum>, Refusal> {
@@ -260,6 +293,21 @@ impl Post {
         self.desk.resolve(who, answer)
     }
 
+    /// The number of the first word.
+    fn word(&self) -> Option<WordId> {
+        "W-0001".parse().ok()
+    }
+
+    /// What the watcher told of comments that wait, and whom.
+    fn waits(&self) -> Vec<(String, Vec<String>)> {
+        let room = &self.desk.room;
+        let ids =
+            room.read(|mailroom| mailroom.traffic().sent_since(WATCHER, start().into()));
+        let sent = ids.into_iter().map(|id| room.logged(id));
+        let waits = sent.filter(|sent| sent.text.contains("waits 10 minutes"));
+        waits.map(|sent| (sent.text, sent.to)).collect()
+    }
+
     /// The asks that wait for `who`'s answer.
     fn asked(&self, who: &str) -> Vec<MessageId> {
         self.desk
@@ -280,6 +328,14 @@ fn about(task: &str, text: &str) -> Word {
         task: task.parse().expect("a task"),
         row: None,
         text: text.to_owned(),
+    }
+}
+
+fn at_row(task: &str, row: &str) -> Word {
+    Word::About {
+        task: task.parse().expect("a task"),
+        row: Some(row.parse().expect("a row")),
+        text: "is it off?".to_owned(),
     }
 }
 
@@ -405,11 +461,12 @@ fn a_sentence_about_a_task_asks_its_team_lead_or_else_the_managers() {
             ("manager", boss.as_slice(), true)
         ]
     );
-    let told = "About T-0001: is the oven off?";
+    let told = format!("About T-0001: is the oven off?{WRITTEN}");
     assert_eq!(
         (sent[0].text.as_str(), sent[1].text.as_str()),
-        (told, format!("{COPY}{told}").as_str())
+        (told.as_str(), format!("{ALONG}{told}").as_str())
     );
+    assert!(sent[0].prompts() && !sent[1].prompts());
     let sent = post.say(2, about("T-0002", "is the oven off?"));
     assert_eq!(sent.len(), 1, "{sent:?}");
     assert_eq!(
@@ -418,39 +475,184 @@ fn a_sentence_about_a_task_asks_its_team_lead_or_else_the_managers() {
     );
 }
 
-/// Breaks: send it to the task's team lead, and the managers read along; or leave the row out of its sentence, and its
-/// reader does not know what it is about.
+/// Breaks: ask the lead or the managers, and the one who works on it hears of it second-hand; leave the lead to their next
+/// prompt; wake the managers beside a lead; or tell a worker nothing of what a comment can't allow.
 #[test]
-fn a_comment_at_a_row_asks_the_managers() {
+fn a_comment_at_a_piece_asks_whoever_works_on_it() {
     let post = Post::new();
-    let comment = Word::About {
-        task: "T-0001".parse().expect("a task"),
-        row: Some("Oven".parse().expect("a row")),
-        text: "is it off?".to_owned(),
+    let sent = post.say(1, at_row("T-0001", "Oven"));
+    let to = |sent: &[Sent]| -> Vec<(String, bool, bool)> {
+        let each = sent.iter();
+        each.map(|sent| (sent.to.concat(), sent.notice, sent.prompts()))
+            .collect()
     };
-    let sent = post.say(1, comment);
-    assert_eq!(sent.len(), 1, "{sent:?}");
     assert_eq!(
-        (sent[0].to.as_slice(), sent[0].notice),
-        ([BOSS.to_owned()].as_slice(), false)
+        to(&sent),
+        [
+            (OVEN.to_owned(), false, true),
+            (LEAD.to_owned(), true, true),
+            (BOSS.to_owned(), true, false),
+        ]
     );
-    assert_eq!(sent[0].text, "About T-0001/Oven: is it off?");
+    let text = &sent[0].text;
+    let told = format!("About T-0001/Oven: is it off?{WRITTEN}");
+    assert!(text.starts_with(&told), "{text}");
+    assert!(text.contains("no yes to a merge"), "{text}");
+
+    let sent = post.say(2, at_row("T-0002", "Oven"));
+    let piece = "developer/work/T-0002/Oven".to_owned();
+    assert_eq!(
+        to(&sent),
+        [(piece, false, true), (BOSS.to_owned(), true, true)],
+        "nobody leads it"
+    );
+
+    let sent = post.say(3, at_row("T-0001", "Over"));
+    assert_eq!(
+        to(&sent),
+        [
+            (LEAD.to_owned(), false, true),
+            (BOSS.to_owned(), true, false)
+        ]
+    );
+    assert!(sent[0].text.contains("this piece is over"), "{sent:?}");
 }
 
-/// Breaks: tell of it before its time, at each look, or after its answer; tell of a word about a whole task, whose team
-/// lead has it; or tell of an old one for ever.
+/// Break: send a lead who has the piece a copy beside the ask, and they read one comment twice.
 #[test]
-fn a_comment_nobody_answers_in_ten_minutes_is_told_to_the_managers_once() {
+fn a_lead_who_has_the_piece_gets_its_comment_once() {
     let post = Post::new();
-    let comment = |row: Option<&str>| Word::About {
-        task: "T-0001".parse().expect("a task"),
-        row: row.map(|row| row.parse().expect("a row")),
-        text: "is it off?".to_owned(),
-    };
-    let [oven, door] = ["Oven", "Door"]
-        .map(|row| post.say(1 + u8::from(row == "Door"), comment(Some(row)))[0].id);
-    post.say(3, comment(None));
-    post.answer(BOSS, door, "It is shut.", false)
+    post.desk.room.runs(&[(OVEN, LEAD)]);
+    let sent = post.say(1, at_row("T-0001", "Oven"));
+    let to: Vec<String> = sent.iter().map(|sent| sent.to.concat()).collect();
+    assert_eq!(to, [OVEN, BOSS]);
+    assert!(
+        sent[1].prompts(),
+        "somebody beside the lead hears it at once"
+    );
+    assert_eq!(post.asked(LEAD), [sent[0].id]);
+}
+
+/// Break: address it to the member who has the piece, and a hand-over before the read loses it.
+#[test]
+fn a_comment_waits_at_its_piece_for_whoever_works_on_it_next() {
+    let post = Post::new();
+    post.desk.room.runs(&[]);
+    let ask = post.say(1, at_row("T-0001", "Oven"))[0].id;
+    for (has, lacks) in [(ME, OTHER), (OTHER, ME)] {
+        post.desk.room.runs(&[(OVEN, has)]);
+        assert_eq!((post.asked(has), post.asked(lacks)), (vec![ask], vec![]));
+    }
+}
+
+/// Breaks: let a lead or a manager answer what lies at a piece; let a second answer through once one is there; keep the ask of
+/// the others open; or refuse more from who answered.
+#[test]
+fn the_first_answer_to_a_comment_is_the_only_one() {
+    let post = Post::new();
+    post.desk.room.runs(&[(OVEN, ME)]);
+    let sent = post.say(1, at_row("T-0001", "Oven"));
+    let [ask, lead, boss] = [0, 1, 2].map(|n: usize| sent[n].id);
+    for (who, item) in [(LEAD, lead), (BOSS, boss)] {
+        let refused = post.answer(who, item, "It is.", false).expect_err(who);
+        assert!(
+            refused.starts_with("me answers W-0001") && refused.contains("T-0001/Oven"),
+            "{refused}"
+        );
+    }
+    post.answer(ME, ask, "It is.", false).expect("the answer");
+    post.answer(ME, ask, "And clean.", false).expect("more");
+    let refused = post
+        .answer(LEAD, lead, "It is on.", false)
+        .expect_err("a second answer");
+    assert!(refused.contains("answered by me already"), "{refused}");
+
+    let sent = post.say(2, about("T-0001", "is the oven off?"));
+    let (ask, copy) = (sent[0].id, sent[1].id);
+    assert_eq!(post.asked(ME), [ask]);
+    post.answer(BOSS, copy, "It is.", false)
+        .expect("a manager may");
+    assert_eq!(post.asked(ME), []);
+    let refused = post
+        .answer(ME, ask, "It is on.", false)
+        .expect_err("a second answer");
+    assert!(refused.contains("answered by boss already"), "{refused}");
+}
+
+/// Breaks: tell the comment's number that nobody answered, which no session reads; close the ask and log another, and the old
+/// one is answered beside it; leave it unread at the piece, and its next taker reads what the lead has; or count the ten minutes from
+/// the comment, and nobody hears that the lead is silent.
+#[test]
+fn a_comment_open_at_the_end_of_its_piece_moves_to_the_lead_once() {
+    for is_read in [true, false] {
+        let post = Post::new();
+        post.desk.room.runs(&[(OVEN, ME)]);
+        let ask = post.say(1, at_row("T-0001", "Oven"))[0].id;
+        if is_read {
+            let at = post.desk.at();
+            post.desk.room.mark_read(ME, &[ask], at).expect("a read");
+        }
+        post.desk.room.runs(&[]);
+        post.desk.wind(SignedDuration::from_hours(2));
+        let over = [(OVEN.parse().expect("an action"), Some(LEAD.to_owned()))];
+        for _ in 0..2 {
+            let ends = post.desk.sends().end_at(&over.clone().into());
+            ends.expect("the end");
+        }
+        let [moved] = post.asked(LEAD)[..] else {
+            panic!("one ask: {:?}", post.asked(LEAD))
+        };
+        let sent = post.desk.room.logged(moved);
+        assert_eq!((sent.reply, sent.word()), (Some(ask), post.word()));
+        assert!(
+            sent.text.contains("is over and nobody answered"),
+            "{sent:?}"
+        );
+
+        post.desk.room.runs(&[(OVEN, OTHER)]);
+        let unread = post
+            .desk
+            .room
+            .read(|mailroom| mailroom.inbox(OTHER).unread().count());
+        assert_eq!((unread, post.asked(OTHER)), (0, vec![]), "it opened again");
+        post.desk.room.runs(&[]);
+
+        post.desk.wind(SignedDuration::from_mins(11));
+        post.mail.tend();
+        let told = post.waits();
+        let [(text, to)] = told.as_slice() else {
+            panic!("one word: {told:?}")
+        };
+        assert_eq!(to, &[BOSS]);
+        assert!(text.contains("or wake lead-1"), "{text}");
+
+        if is_read {
+            post.answer(ME, ask, "It is.", false)
+                .expect("who read it there");
+            assert_eq!(post.asked(LEAD), []);
+            post.answer(LEAD, moved, "It is on.", false)
+                .expect_err("a second answer");
+        } else {
+            post.answer(LEAD, moved, "It is.", false).expect("the lead");
+        }
+    }
+}
+
+/// Breaks: tell of it before its time, at each look, after its answer or for ever; tell the lead to answer what is refused to
+/// them; or tell a lead who has the piece about themselves.
+#[test]
+fn a_comment_nobody_answers_in_ten_minutes_is_told_once_to_who_can_help() {
+    let post = Post::new();
+    post.desk.room.runs(&[("developer/work/T-0001/Sink", LEAD)]);
+    let door = post.say(1, at_row("T-0002", "Door"));
+    post.say(2, at_row("T-0001", "Oven"));
+    post.say(3, at_row("T-0001", "Sink"));
+    let copy = post.say(4, about("T-0001", "is it off?"))[1].id;
+    post.desk.room.runs(&[
+        ("developer/work/T-0002/Door", ME),
+        ("developer/work/T-0001/Sink", LEAD),
+    ]);
+    post.answer(ME, door[0].id, "It is shut.", false)
         .expect("an answer");
     let told = |minutes: i64| {
         let now = start() + SignedDuration::from_mins(minutes);
@@ -459,19 +661,25 @@ fn a_comment_nobody_answers_in_ten_minutes_is_told_to_the_managers_once() {
             ..post.next()
         };
         next.tend();
-        let ids = next
-            .room
-            .read(|mailroom| mailroom.traffic().sent_since(WATCHER, start().into()));
-        let sent = ids.into_iter().map(|id| next.room.logged(id));
-        let waits = sent.filter(|sent| sent.text.contains("waits"));
-        waits.map(|sent| (sent.text, sent.to)).collect::<Vec<_>>()
+        post.waits()
     };
     assert_eq!(told(9), []);
     assert_eq!(told(61), [], "it is an old one");
-    let text = format!(
-        "W-0001 waits 10 minutes for its answer: About T-0001/Oven: is it off?\nAnswer it with `co msg send owner --re {oven}`."
+    let at_piece = |word: u32, row: &str| {
+        format!(
+            "W-000{word} waits 10 minutes for its answer at developer/work/T-0001/{row}: About T-0001/{row}: is it \
+             off?\nFind somebody for it, or speak with whoever has it."
+        )
+    };
+    let whole = format!(
+        "W-0004 waits 10 minutes for its answer: About T-0001: is it off?\nAnswer it with `co msg send owner --re {copy}`, or \
+         wake me."
     );
-    let once = [(text, vec![BOSS.to_owned()])];
+    let once = [
+        (at_piece(2, "Oven"), vec![LEAD.to_owned()]),
+        (at_piece(3, "Sink"), vec![BOSS.to_owned()]),
+        (whole, vec![BOSS.to_owned()]),
+    ];
     assert_eq!(told(11), once);
     assert_eq!(told(12), once);
 }
@@ -639,26 +847,19 @@ fn an_answer_takes_the_files_that_the_page_may_show() {
     assert_eq!(kept, [picture.sum, note.sum].into());
 }
 
-/// Breaks: let the managers answer on their copy, and the owner reads two answers; or keep the one it asks from
-/// answering.
+/// Breaks: let a manager answer a line to a worker on their copy; or keep the one it asks from answering.
 #[test]
-fn only_the_member_a_word_asks_answers_it() {
-    let post = Post::new();
-    let sent = post.say(1, about("T-0001", "is the oven off?"));
-    let refused = || {
-        let why = "me answers W-0001, and the owner gets one answer: write to me what it should say";
-        Err::<Resolved, _>(why.to_owned())
-    };
-    let answer = |who, item: &Sent| post.answer(who, item.id, "It is.", false);
+fn only_the_member_a_line_asks_answers_it() {
+    let post = Post::of(Desk::new().of_workers());
+    let sent = post.say(1, line("me", "is the oven off?"));
+    let refused = post
+        .answer(BOSS, sent[1].id, "It is.", false)
+        .expect_err("another's");
     assert_eq!(
-        answer(BOSS, &sent[1]),
-        refused(),
-        "before the team lead's answer"
+        refused,
+        "me answers W-0001, and the owner gets one answer: write to me what it should say"
     );
-    assert!(answer(ME, &sent[0]).is_ok());
-    assert_eq!(answer(BOSS, &sent[1]), refused(), "after it");
-    let sent = post.say(2, about("T-0002", "is the oven off?"));
-    assert!(answer(BOSS, &sent[0]).is_ok(), "nobody leads the task");
+    assert!(post.answer(ME, sent[0].id, "It is.", false).is_ok());
 }
 
 /// Break: take the owner's name as any address, or an item that is no word of his to the caller, and a member writes to

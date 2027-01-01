@@ -94,6 +94,10 @@ use co_messages::{
         traffic::Works as _,
     },
     queue::Owing,
+    word::{
+        GoesTo,
+        NoPiece,
+    },
 };
 use co_store::{
     action::Action,
@@ -1365,4 +1369,73 @@ fn a_request_is_of_the_first_row_that_it_was_linked_for() {
     };
     logs.by("local_dev", row.into());
     assert_eq!(of().as_deref(), Some(HELD));
+}
+
+/// Breaks, each in turn: ask the lead of a task with one piece; count a dropped one; ask at a piece that is over, that no plan
+/// holds, of a closed task or of a member who takes no row; or name a manager as the lead.
+#[test]
+fn a_comment_goes_to_the_piece_or_says_why_to_nobody_there() {
+    let logs = Logs::open();
+    logs.task("T-0001", "local_dev");
+    logs.hire("local_dev", "dev");
+    logs.hire("local_lead", "lead-1");
+    let plan = |rows: &str| {
+        let text = format!("| task | owner | state |\n|---|---|---|\n{rows}");
+        fs::write(logs.root.join("T-0001").join("plan.md"), text)
+            .unwrap_or_else(|e| panic!("{e}"));
+    };
+    let goes = |row: Option<&str>| {
+        let task = "T-0001".parse().expect("a task");
+        let row = row.map(|row| row.parse().expect("a row"));
+        let set = settings(StaffLimits::default()).now();
+        logs.kept()
+            .goes_to(&task, row.as_ref(), &set)
+            .unwrap_or_else(|e| panic!("{e}"))
+    };
+    let held = || GoesTo::Piece {
+        action: HELD.parse().expect("an action"),
+        lead: None,
+    };
+    let member = |why| GoesTo::Member { lead: None, why };
+    assert_eq!(goes(None), member(NoPiece::Epic), "no plan yet");
+
+    let one =
+        format!("| Held | {TAKEN} | open |\n| Left | free (developer) | dropped |\n");
+    plan(&one);
+    assert_eq!((goes(None), goes(Some("Held"))), (held(), held()));
+    assert_eq!(goes(Some("Left")), member(NoPiece::Over));
+    assert_eq!(goes(Some("Never")), member(NoPiece::Unplanned));
+    plan(&format!("{one}| Next | free (developer) | open |\n"));
+    assert_eq!(
+        (goes(None), goes(Some("Held"))),
+        (member(NoPiece::Epic), held())
+    );
+
+    let lead = Assigned {
+        role: "team-lead".into(),
+        member: "local_lead".into(),
+        name: "lead-1".into(),
+        repo: None,
+        reviews: String::new(),
+    };
+    logs.event("T-0001", lead.into());
+    assert_eq!(goes(Some("Held")).lead(), Some("local_lead"));
+    let claude = hired(AT, "local_gem", "gem", "developer");
+    let gemini = claude.replace(
+        r#""role": "developer""#,
+        r#""role": "developer", "harness": "gemini""#,
+    );
+    assert_ne!(gemini, claude);
+    logs.append("staff", &gemini);
+    plan("| Held | only gem | open |\n");
+    let GoesTo::Member { why, .. } = goes(Some("Held")) else {
+        panic!("it takes no row: {gemini}")
+    };
+    assert_eq!(why, NoPiece::OtherProgram);
+    logs.step("T-0001", "done");
+    let closed = GoesTo::Member {
+        lead: Some("local_lead".to_owned()),
+        why: NoPiece::Closed,
+    };
+    assert_eq!(goes(Some("Held")), closed);
 }

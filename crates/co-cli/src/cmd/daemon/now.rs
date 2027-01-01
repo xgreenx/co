@@ -10,15 +10,18 @@ use co_core::{
     MANAGER,
     MemberName,
     Refusal,
-    TEAM_LEAD,
     TaskId,
 };
+use co_ledger::decisions::RowName;
 use co_messages::{
     awaited::Item,
     files::Sum,
     members::KeptStaff,
     messages::room::Room,
-    word::Company,
+    word::{
+        Company,
+        GoesTo,
+    },
 };
 use co_roles::roles::Catalog;
 use co_store::{
@@ -75,15 +78,8 @@ impl Company for Now {
         self.staff.read(|index, _| index.task(task).is_some())
     }
 
-    fn lead(&self, task: &TaskId) -> Result<Option<String>, Refusal> {
-        let set = self.settings.now();
-        self.staff.read(|index, roster| {
-            let gone = roster.gone(&set.limits);
-            let found = index.task(task).filter(|found| found.open())?;
-            let lead = found.lead(&gone)?;
-            // Without a team lead, the manager runs the task.
-            (found.members.get(lead)? == TEAM_LEAD).then(|| lead.to_owned())
-        })
+    fn goes_to(&self, task: &TaskId, row: Option<&RowName>) -> Result<GoesTo, Refusal> {
+        self.staff.goes_to(task, row, &self.settings.now())
     }
 
     fn files(&self) -> Result<BTreeSet<Sum>, Refusal> {

@@ -31,6 +31,7 @@ use co_core::{
     company::OWNER,
     daemon::Serves,
 };
+use co_ledger::decisions::RowName;
 use co_store::settings::Settings;
 use jiff::{
     SignedDuration,
@@ -43,6 +44,8 @@ use super::{
     FileRoom,
     FileRoomRoute,
     Form,
+    GoesTo,
+    NoPiece,
     Said,
     ShowRoute,
     SpeakerRoute,
@@ -123,8 +126,8 @@ pub trait Company: Send + Sync {
     /// Whether there is such a task, open or closed.
     fn known(&self, task: &TaskId) -> Result<bool, Refusal>;
 
-    /// The session of the team lead at work on the task; none without one, and none for a closed task.
-    fn lead(&self, task: &TaskId) -> Result<Option<String>, Refusal>;
+    /// Whom a comment about the task asks, or about this row of its plan.
+    fn goes_to(&self, task: &TaskId, row: Option<&RowName>) -> Result<GoesTo, Refusal>;
 
     /// The files that go with the members' answers and notes and with what came from the chat, every one of them or none
     /// told.
@@ -319,9 +322,16 @@ impl Words {
         self.asked(&word, files, &log, self.clock.now())
     }
 
-    /// The session of the team lead at work on `task`, as [`Company::lead`] finds it.
-    pub(crate) fn lead(&self, task: &TaskId) -> Result<Option<String>, Refusal> {
-        self.company.lead(task)
+    /// Whom a comment about `task`, or its `row`, asks: what sends it and what tells the owner who reads it both ask here.
+    /// The managers where that does not read, so that no comment waits for a plan that somebody has to mend.
+    pub fn goes_to(&self, task: &TaskId, row: Option<&RowName>) -> GoesTo {
+        self.company.goes_to(task, row).unwrap_or_else(|error| {
+            tracing::warn!(%task, %error, "who works on it does not read: the managers are asked");
+            GoesTo::Member {
+                lead: None,
+                why: NoPiece::Epic,
+            }
+        })
     }
 
     /// Writes down what the owner sent with `form`, as it `came` in, and answers it with its number. The same form sent

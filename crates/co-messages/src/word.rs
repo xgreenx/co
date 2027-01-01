@@ -46,6 +46,7 @@ use crate::{
 };
 
 mod change;
+mod goes_to;
 mod log;
 mod mail;
 mod said;
@@ -57,6 +58,10 @@ pub use change::{
     Applied,
     Changes,
     NotChanged,
+};
+pub use goes_to::{
+    GoesTo,
+    NoPiece,
 };
 pub use log::LogError;
 pub use mail::WordMail;

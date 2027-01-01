@@ -32,10 +32,7 @@ use crate::{
     members::Reach,
     messages::{
         WatcherNotice,
-        mailroom::{
-            Line,
-            Mailroom,
-        },
+        mailroom::Mailroom,
         record::{
             Merge,
             Parked,
@@ -239,7 +236,7 @@ impl Sending {
     }
 
     /// `answer` to the owner's word that reached the caller as `item`, which the page shows beside the word. Refused
-    /// where the word asks another member, so that it gets one answer.
+    /// where somebody else answers the word, so that it gets one answer: the same append that logs the answer decides it.
     fn to_owner(
         &self,
         asking: &Asking,
@@ -252,64 +249,28 @@ impl Sending {
                 "the owner has no queue for --ask: send the answer without it, and ask in its words",
             ));
         }
+        let member = asking.member.as_str();
         let word = self
             .room
             .message(item)?
-            .filter(|sent| sent.reaches(asking.member.as_str()))
+            .filter(|sent| {
+                sent.reaches(member)
+                    || self.room.read(|mailroom| mailroom.reached(member, item))
+            })
             .and_then(|sent| sent.word())
             .ok_or_else(|| {
                 Refusal::new(format!(
                     "{item} is no word of the owner's to you, and he reads nothing else"
                 ))
             })?;
-        let (instead, reach) = self.answers_instead(asking.member.as_str(), word)?;
-        if let Some(name) = instead {
-            return Err(Refusal::new(format!(
-                "{name} answers {word}, and the owner gets one answer: write to {name} what it should say"
-            )));
-        }
         let resolves = Resolves {
             id: item,
             answers: Some(word.to_string()),
             own: true,
             files,
         };
-        self.send(asking, answer, Some(resolves), reach)
+        self.send(asking, answer, Some(resolves), None)
             .map(|logged| Resolved::Sent(logged.sent))
-    }
-
-    /// The name of the member whom `word` asks in `member`'s place; none where it asks `member` or nobody, or where
-    /// whom it asks left the staff or is off. Returns the staff snapshot read when it had to consult it.
-    fn answers_instead(
-        &self,
-        member: &str,
-        word: WordId,
-    ) -> Result<(Option<String>, Option<Reach>), Refusal> {
-        let (sent, _) = self.room.read(|mailroom| mailroom.word_lines(word));
-        let sent = sent
-            .iter()
-            .map(Line::message)
-            .collect::<Result<Vec<Sent>, _>>()?;
-        let asked: Vec<&str> = sent
-            .iter()
-            .filter(|sent| !sent.notice)
-            .flat_map(|sent| sent.to.iter().map(String::as_str))
-            .collect();
-        if asked.contains(&member) {
-            return Ok((None, None));
-        }
-        let reach = self.staff.reach()?;
-        let directory = &reach.directory;
-        let limits = &self.settings.now().limits;
-        let answers = |asked: &&str| {
-            directory.left(asked).is_none()
-                && limits.off(directory.label(asked)).is_none()
-        };
-        let instead = asked
-            .into_iter()
-            .find(answers)
-            .map(|asked| directory.label(asked).to_owned());
-        Ok((instead, Some(reach)))
     }
 
     /// The caller's ask `item` handed on to the member `to`, with the caller's `text`, as a new ask in `to`'s queue.
