@@ -34,6 +34,7 @@ use co_core::{
     HookRoom,
     PrRow,
     Refusal,
+    ReposAdded,
     TakeSaid,
     Taken,
     daemon::{
@@ -43,6 +44,7 @@ use co_core::{
     },
 };
 use co_fixtures::tasks::{
+    REPO,
     URL,
     linked,
     pull,
@@ -653,6 +655,47 @@ fn a_row_of_rust_begins_with_its_rules() -> Outcome {
     let rules = [shown("cat ~/rust/SKILL.md", "No unwrap.\n")];
     assert_eq!(case.lays(&row("Core"), &[])?, rules);
     assert_eq!(case.lays(&row("Core"), &[])?, []);
+    Ok(())
+}
+
+/// A rule says a line for the repository of the task. Breaks: leave it out behind the take, or say it again in a
+/// conversation that holds it; say it for a row of the task's other repository, or one that leaves open where it is; or keep
+/// silent of the only repository that a task has.
+#[test]
+fn a_row_of_a_repository_begins_with_what_its_rule_says() -> Outcome {
+    let rule = format!(
+        "[[rule]]\nname = \"site\"\nwhen = [{{ row = \"{REPO}\" }}]\n\
+         say = {{ live = true, line = \"Keep the tour true.\" }}\n"
+    );
+    let plan = format!(
+        "| row | owner | files | state |\n|---|---|---|---|\n\
+         | **Page. one** | dry-developer | {REPO}: src/page.ts | open |\n\
+         | **Shop. two** | dry-developer | acme/shop: src/page.ts | open |\n\
+         | **Open. three** | dry-developer | the pages found | open |\n"
+    );
+    let take = [shown("co take", "you took it\n")];
+    let said = [shown("co take", "you took it\n\nKeep the tour true.\n")];
+    for (beside, row, is_told) in [
+        (Some("acme/shop"), "Page", true),
+        (Some("acme/shop"), "Shop", false),
+        (Some("acme/shop"), "Open", false),
+        (None, "Open", true),
+    ] {
+        let case = Case::open()?;
+        fs::write(case.home.path().join("triggers.toml"), &rule)?;
+        if let Some(repo) = beside {
+            let added = ReposAdded {
+                repos: vec![repo.to_owned()],
+            };
+            case.folder
+                .append(&case.task, &session(DEV), added.into(), None)?;
+        }
+        fs::write(case.folder.root().join(&case.task).join("plan.md"), &plan)?;
+        let action = format!("developer/work/{}/{row}", case.task);
+        let first = if is_told { &said } else { &take };
+        assert_eq!(&case.lays(&action, &take)?, first, "{beside:?} {row}");
+        assert_eq!(case.lays(&action, &take)?, take, "{beside:?} {row}, again");
+    }
     Ok(())
 }
 

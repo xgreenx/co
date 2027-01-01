@@ -293,18 +293,6 @@ impl ToolCall {
             || self.diffs_rust()
     }
 
-    /// A search in Rust, as a call that touches it and names no file.
-    pub(crate) fn seeks_rust() -> ToolCall {
-        ToolCall {
-            tool_name: "Grep".to_owned(),
-            tool_input: ToolInput {
-                kind: Some("rust".to_owned()),
-                ..ToolInput::default()
-            },
-            ..ToolCall::default()
-        }
-    }
-
     /// Whether the call showed the conversation the skill `file`: a Read of it, a `cat` whose
     /// output goes nowhere else, or the Skill tool loading its folder. Paths compare by their last two parts, the folder and the file,
     /// as `~`, `$HOME` and an absolute path all name it.

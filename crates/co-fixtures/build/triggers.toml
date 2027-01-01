@@ -12,6 +12,12 @@ tried = ["co", "cargo", "grep", "ls", "git diff", "git merge"]
 after = "20m"
 say = "What took so long, and can it be made faster?"
 
+# What whoever begins a row of a repository keeps in mind there: a row whose files name it, or whose task has no other.
+[[rule]]
+name = "website"
+when = [{ row = "acme/website" }]
+say = { live = true, line = "Where your change adds a page to the website, name it in docs/tour.md in the same request." }
+
 [[rule]]
 name = "long-sleep"
 when = [{ sleep = "60" }]

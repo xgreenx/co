@@ -241,11 +241,33 @@ impl Lines {
         conversation: &Conversation,
         calls: &[ToolCall],
     ) -> Vec<Reads> {
-        let mut reads: Vec<Reads> = Vec::new();
-        for said in calls
+        let said = calls
             .iter()
-            .flat_map(|call| table.said_on(call, &self.home))
-        {
+            .flat_map(|call| table.said_on(call, &self.home));
+        self.files(conversation, said)
+    }
+
+    /// The line of each rule without a file among `said` that `conversation` was not told yet.
+    pub fn untold<'t>(
+        &self,
+        conversation: &Conversation,
+        said: impl IntoIterator<Item = Said<'t>>,
+    ) -> Vec<Said<'t>> {
+        said.into_iter()
+            .filter(|said| {
+                said.files.is_empty() && !self.is_marked(conversation, said.rule)
+            })
+            .collect()
+    }
+
+    /// The files of each rule among `said` that `conversation` was not told yet, as [`Lines::reads`] gives them.
+    pub fn files<'t>(
+        &self,
+        conversation: &Conversation,
+        said: impl IntoIterator<Item = Said<'t>>,
+    ) -> Vec<Reads> {
+        let mut reads: Vec<Reads> = Vec::new();
+        for said in said {
             if said.files.is_empty()
                 || reads.iter().any(|read| read.rule == said.rule)
                 || self.is_marked(conversation, said.rule)

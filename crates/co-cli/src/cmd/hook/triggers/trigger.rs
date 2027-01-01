@@ -1,5 +1,9 @@
 //! What fires a rule: each kind of trigger, and the event it fires on.
 
+use std::slice;
+
+use co_core::Repo;
+use co_store::Row;
 use co_sys::Bytes;
 use serde::Deserialize;
 
@@ -14,8 +18,11 @@ use crate::cmd::hook::triggers::{
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Trigger {
-    /// A tool call that touches Rust, by `co hook post`'s own test.
+    /// A tool call that touches Rust, by `co hook post`'s own test, or a row whose files are of Rust.
     Rust,
+    /// A row whose work is in this repository, as its chat comes to it: its files name it, or its task has no other. A replay
+    /// knows no row, so it never fires there.
+    Row(Repo),
     /// A pattern found in a tool call's name, or in a path, pattern, skill, search or command line the call names.
     Call(Pattern),
     /// A pattern found in the path of the file a tool wrote.
@@ -47,7 +54,7 @@ pub enum Trigger {
 }
 
 impl Trigger {
-    /// Whether it fires at a call or a company message, the events that bring a rule's file.
+    /// Whether it fires at a call, a row or a company message, the events that bring a rule's file.
     pub(crate) fn brings_a_file(&self) -> bool {
         !matches!(
             self,
@@ -68,6 +75,7 @@ impl Trigger {
             | Trigger::Message(pattern)
             | Trigger::Prompt(pattern) => Some(pattern),
             Trigger::Rust
+            | Trigger::Row(_)
             | Trigger::Sleep(_)
             | Trigger::CutVariable
             | Trigger::DiskUnder(_)
@@ -75,6 +83,15 @@ impl Trigger {
             | Trigger::BareNumber
             | Trigger::Battery(_)
             | Trigger::PowerBack => None,
+        }
+    }
+
+    /// Whether the trigger fires as the chat of `row` comes to it, a row of a task in `repos`.
+    pub(crate) fn fires_at(&self, row: &Row, repos: &[Repo]) -> bool {
+        match self {
+            Trigger::Rust => row.holds_rust(),
+            Trigger::Row(repo) => row.names_repo(repo) || repos == slice::from_ref(repo),
+            _ => false,
         }
     }
 
