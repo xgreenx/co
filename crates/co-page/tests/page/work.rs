@@ -316,10 +316,10 @@ fn what_lies_at_the_row_counts_from_before_the_take() {
     const DAY: u32 = 24 * 3600;
     let hidden = format!("Please read {HIDDEN}.");
     for (second, text, notice, told) in [
-        (TOOK + 1, "Which colour?", false, Some(1)),
+        (TOOK + 11, "Which colour?", false, Some(1)),
         (TOOK + DAY + 50, "Which colour?", false, Some(1)),
         (TOOK + 2, "Which colour?", false, Some(0)),
-        (TOOK + 1, &*hidden, false, None),
+        (TOOK + 11, &*hidden, false, None),
         (TOOK + DAY + 50, &*hidden, false, None),
         (TOOK + DAY + 50, &*hidden, true, Some(1)),
         (TOOK + 2, &*hidden, false, Some(0)),
@@ -328,7 +328,6 @@ fn what_lies_at_the_row_counts_from_before_the_take() {
             let desk = Desk::of_row();
             // dev-1 gave it back, and dev-2 took it two days later, in another conversation.
             let took = TOOK + 2 * DAY;
-            let second = if told == Some(0) { second } else { second + 10 };
             desk.returns(TOOK + 5, DEV);
             desk.takes(took, "local_two", "dev-2");
             desk.sends(second, "dev-3", text, |sent| {
@@ -367,30 +366,29 @@ fn a_row_that_nobody_works_on_has_no_chat() {
 /// count hidden work, or an ask for it, up to the return alone.
 #[test]
 fn hidden_work_after_the_return_counts_while_the_conversation_goes_on() {
-    for (last, shown) in [(TOOK + 9, true), (TOOK + 10, false), (TOOK + 15, false)] {
-        for (asked, runs) in [(true, true), (true, false), (false, true), (false, false)]
-        {
-            let desk = Desk::of_row();
-            desk.returns(TOOK + 5, DEV);
-            desk.takes(TOOK + 7, "local_rev", "rev-1");
-            desk.says(last, "I go on.");
-            if asked {
-                let text = format!("Please read {HIDDEN}.");
-                desk.sends(TOOK + 10, "dev-2", &text, |sent| {
-                    sent.to = vec![DEV.into()];
-                });
-            } else {
-                desk.page
-                    .log("T-0008", TOOK + 10, DEV, verdict(HIDDEN).into());
-            }
-            let lain = desk.found.lain((1, Some(at(BEGAN))), "local_rev", runs);
-            desk.finds(vec![Ok(lain)]);
-            let work = desk.work();
-            let case = format!("the last line at {last}, asked: {asked}, runs: {runs}");
-            match shown {
-                true => assert!(matches!(work, Work::Chat(_)), "{case}: {work:?}"),
-                false => assert_eq!(work, Work::NotShown(Why::Hidden), "{case}"),
-            }
+    let work = |last, asked, runs| {
+        let desk = Desk::of_row();
+        desk.returns(TOOK + 5, DEV);
+        desk.takes(TOOK + 7, "local_rev", "rev-1");
+        desk.says(last, "I go on.");
+        if asked {
+            let text = format!("Please read {HIDDEN}.");
+            desk.sends(TOOK + 10, "dev-2", &text, |sent| sent.to = vec![DEV.into()]);
+        } else {
+            let body = verdict(HIDDEN).into();
+            desk.page.log("T-0008", TOOK + 10, DEV, body);
+        }
+        let lain = desk.found.lain((1, Some(at(BEGAN))), "local_rev", runs);
+        desk.finds(vec![Ok(lain)]);
+        desk.work()
+    };
+    for (asked, runs) in [(true, true), (true, false), (false, true), (false, false)] {
+        let case = format!("asked: {asked}, runs: {runs}");
+        let before = work(TOOK + 9, asked, runs);
+        assert!(matches!(before, Work::Chat(_)), "{case}: {before:?}");
+        for last in [TOOK + 10, TOOK + 15] {
+            let after = work(last, asked, runs);
+            assert_eq!(after, Work::NotShown(Why::Hidden), "{case}, {last}");
         }
     }
 }
