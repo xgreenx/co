@@ -51,6 +51,41 @@ fn the_shipped_programs_start_as_their_rows_say() {
     assert!(lanes.started("just").is_none());
 }
 
+/// Of pnpm and npx the queue starts what the settings name, words in their order; a script's own name that only begins
+/// alike is none of it, and a question for the help starts nothing in the queue. Breaks: move `-C ts` behind the command,
+/// take the value of an option for the command, or queue a help.
+#[test]
+fn a_package_manager_queues_what_the_settings_name() {
+    let folder = TempDir::new().expect("a folder");
+    let text = "programs = [\"npx playwright test\", \"pnpm -C ts test\", \"pnpm exec playwright test\"]";
+    fs::write(folder.path().join("lanes.toml"), text).expect("the settings");
+    let lanes = Lanes::of(&Build::at(folder.path())).expect("they read");
+    for (line, queued) in [
+        ("pnpm test", true),
+        ("pnpm t --run", true),
+        ("pnpm -C ts test", true),
+        ("pnpm exec playwright test a.spec.ts", true),
+        ("npx playwright test", true),
+        ("pnpm test:link", false),
+        ("pnpm test --help", false),
+        ("pnpm --filter t install", false),
+        ("pnpm install", false),
+        ("npx playwright show-report", false),
+        ("npx tsc", false),
+        ("pnpm", false),
+    ] {
+        let words = words(line);
+        let (name, own) = words.split_first().expect("a program");
+        let program = lanes.started(name).expect("a program");
+        assert!(program.row().runs_rest_as_typed(), "{name}");
+        let asked = program.asked(own);
+        assert_eq!(lanes.queues(&asked.judged()), queued, "{line}");
+        if !line.starts_with("pnpm t ") {
+            assert_eq!(asked.command, words, "{line}");
+        }
+    }
+}
+
 /// Cargo reads its options on either side of its command, so the queue's list finds the command first. Break: leave the
 /// options where they are typed, or the short name as it is.
 #[test]
