@@ -6,6 +6,8 @@ use std::path::{
     PathBuf,
 };
 
+use co_core::Repo;
+use co_store::Row;
 use serde::{
     Deserialize,
     Serialize,
@@ -150,6 +152,12 @@ impl Rule {
             _ => self.tool.is_empty(),
         };
         its_tool && self.when.iter().any(|trigger| trigger.fires_on(event))
+    }
+
+    /// Whether any of its triggers fires as the chat of `row` comes to it, a row of a task in `repos`.
+    pub(crate) fn fires_at(&self, row: &Row, repos: &[Repo]) -> bool {
+        self.tool.is_empty()
+            && self.when.iter().any(|trigger| trigger.fires_at(row, repos))
     }
 
     /// Whether a member of `role` reads it: one for every role, or one that names it.

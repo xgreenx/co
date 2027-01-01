@@ -36,7 +36,6 @@ use co_review::{
 };
 use co_session::shown::ShownCall;
 use co_store::{
-    Row,
     action::{
         Act,
         NamedAction,
@@ -78,16 +77,16 @@ use crate::{
         },
         hook::{
             call::ToolCall,
-            lines::{
-                Lines,
-                Reads,
-            },
+            lines::Lines,
             post::Conversation,
             seen::{
                 Seen,
                 SeenPart,
             },
-            triggers::Table,
+            triggers::{
+                Said,
+                Table,
+            },
         },
     },
 };
@@ -353,7 +352,7 @@ impl Opens for TakesReviews {
 }
 
 /// Opens an action as `opens` does, behind the texts that the rules of `triggers.toml` say at it, which its member would read
-/// first: for a review those that its calls fire, for a row whose files are of Rust those that Rust does.
+/// first: for a review those that its calls fire, for a row those that it does, whose lines without a text stand behind its take.
 pub struct WithRules<O> {
     /// What opens the action.
     pub opens: O,
@@ -366,54 +365,66 @@ pub struct WithRules<O> {
 }
 
 impl<O> WithRules<O> {
-    /// The texts for the chat that `came`, whose action `calls` open.
-    fn reads(&self, came: Came<'_>, calls: &[ShownCall]) -> Result<Vec<Reads>, Refusal> {
+    /// Lays the texts of the rules for the chat that `came` before `calls`, which open its action, and the lines of those that
+    /// its row fires behind the first one, its take. The rules that it reads so.
+    fn lays(
+        &self,
+        came: Came<'_>,
+        calls: &mut Vec<ShownCall>,
+    ) -> Result<Vec<String>, Refusal> {
         let conversation: Conversation =
             came.conversation.parse().map_err(Refusal::of)?;
         let store = self.store.reading();
-        let calls: Vec<ToolCall> = match &came.action.act {
-            Act::Work(at) => {
-                let plan = store.plan(at.task.as_str()).map_err(Refusal::of)?;
-                let rows = plan.rows();
-                let row = rows.iter().find(|row| row.id() == at.row);
-                let is_rust = row.is_some_and(Row::holds_rust);
-                is_rust.then(ToolCall::seeks_rust).into_iter().collect()
-            }
-            _ => calls.iter().map(ToolCall::from).collect(),
-        };
-        if calls.is_empty() {
-            return Ok(Vec::new());
-        }
         let roster = store.roster()?;
         let role = roster.by_session(came.session);
         let role = role.map(|member| member.role.as_str());
         let table = Table::of(&self.build)?.for_role(role);
-        Ok(Lines::of(&self.home).reads(&table, &conversation, &calls))
+        let lines = Lines::of(&self.home);
+        let mut rules = Vec::new();
+        let reads = match &came.action.act {
+            Act::Work(at) => {
+                let plan = store.plan(at.task.as_str()).map_err(Refusal::of)?;
+                let rows = plan.rows();
+                let Some(row) = rows.iter().find(|row| row.id() == at.row) else {
+                    return Ok(rules);
+                };
+                let task = store.load(at.task.as_str()).map_err(Refusal::of)?;
+                let said: Vec<Said<'_>> = table.said_at_row(row, &task.repos).collect();
+                if let Some(take) = calls.first_mut() {
+                    for said in lines.untold(&conversation, said.iter().cloned()) {
+                        take.printed.push_str(&format!("\n{}\n", said.line));
+                        rules.push(said.rule.to_owned());
+                    }
+                }
+                lines.files(&conversation, said)
+            }
+            _ => {
+                let fire: Vec<ToolCall> = calls.iter().map(ToolCall::from).collect();
+                lines.reads(&table, &conversation, &fire)
+            }
+        };
+        let (named, texts): (Vec<String>, Vec<ShownCall>) =
+            reads.into_iter().map(|read| (read.rule, read.call)).unzip();
+        rules.extend(named);
+        calls.splice(..0, texts);
+        Ok(rules)
     }
 }
 
 impl<O: Opens> Opens for WithRules<O> {
     fn opens(&self, came: Came<'_>) -> Result<Opened, Refusal> {
         let Opened {
-            calls,
+            mut calls,
             left,
             mut marks,
         } = self.opens.opens(came)?;
-        let reads = match self.reads(came, &calls) {
-            Ok(read) => read,
+        match self.lays(came, &mut calls) {
+            Ok(rules) => marks.rules = rules,
             Err(why) => {
                 tracing::warn!(session = came.session, action = %came.action, %why, "a chat reads its rules itself");
-                return Ok(Opened { calls, left, marks });
             }
-        };
-        let (rules, texts): (Vec<String>, Vec<ShownCall>) =
-            reads.into_iter().map(|read| (read.rule, read.call)).unzip();
-        marks.rules = rules;
-        Ok(Opened {
-            calls: texts.into_iter().chain(calls).collect(),
-            left,
-            marks,
-        })
+        }
+        Ok(Opened { calls, left, marks })
     }
 
     fn lands(&self, came: Came<'_>, laid: &LaidCalls) -> Result<(), Refusal> {

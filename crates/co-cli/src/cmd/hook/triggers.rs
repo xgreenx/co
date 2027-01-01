@@ -1,7 +1,7 @@
 //! `hook triggers`: plain trigger rules. `build/triggers.toml` lists each rule: what
-//! fires it in a Claude Code conversation (a tool call that touches Rust, a pattern in a call, in a tool's output, in a
-//! company message or in a person's prompt), for which roles and tools, and the facts it delivers there, word for word
-//! as the memory store holds them.
+//! fires it in a Claude Code conversation (a tool call that touches Rust, a row of a repository, a pattern in a call, in a
+//! tool's output, in a company message or in a person's prompt), for which roles and tools, and the facts it delivers
+//! there, word for word as the memory store holds them.
 //! `co hook triggers --transcript <file>` reads a conversation's transcript and prints, one JSON line each, where each
 //! rule first fires and where its facts reach the conversation.
 
@@ -30,9 +30,11 @@ use co_core::{
     Positions,
     Refusal,
     Refuses,
+    Repo,
     Switches,
     pattern,
 };
+use co_store::Row;
 use jiff::SignedDuration;
 use regex::Regex;
 use serde::{
@@ -149,9 +151,9 @@ pub enum TableError {
     /// The build folder holds no `triggers.toml` that is a list of rules.
     #[error(transparent)]
     Config(#[from] ConfigError),
-    /// A rule says a file, and one of its triggers speaks at no call and no company message.
+    /// A rule says a file, and one of its triggers speaks at no call, no row and no company message.
     #[error(
-        "{TABLE}: the rule {0} says a file, which only a call or a company message can bring"
+        "{TABLE}: the rule {0} says a file, which only a call, a row or a company message can bring"
     )]
     Unheard(String),
     /// A rule holds an expression that cannot be built, such as one that is too large.
@@ -348,6 +350,17 @@ impl Table {
     /// What each live rule that a company message in `text` fires says.
     pub fn said_of<'t>(&'t self, text: &str) -> impl Iterator<Item = Said<'t>> {
         self.said_at(Event::messages(text, 0))
+    }
+
+    /// What each live rule that `row`, of a task in `repos`, fires says as its chat comes to it.
+    pub fn said_at_row(
+        &self,
+        row: &Row,
+        repos: &[Repo],
+    ) -> impl Iterator<Item = Said<'_>> {
+        self.live()
+            .filter(|(rule, _)| rule.fires_at(row, repos))
+            .map(|(rule, line)| rule.said(line))
     }
 
     /// What each live rule that one of `events` fires says.
