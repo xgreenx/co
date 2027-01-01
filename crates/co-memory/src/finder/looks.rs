@@ -289,7 +289,11 @@ impl Looks {
     /// Has `step` looked for as soon as there is a place, where a way to find a memory is on. It takes the place of an older one of its reader that waits still, never
     /// of one that runs.
     pub fn add(&self, step: Step) {
-        if !self.at.finder.is_on() || !self.at.begin(&step) {
+        if !self.at.finder.is_on() {
+            return;
+        }
+        self.at.finder.came(&step);
+        if !self.at.begin(&step) {
             return;
         }
         let reader = (step.conversation.clone(), step.thread.clone());

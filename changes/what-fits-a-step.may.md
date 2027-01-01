@@ -11,8 +11,10 @@
   - `writer = "<model>"` names the model that reads what the ways named, six texts at the most, and keeps what bears, or nothing.
     What a page, an issue or a tool's output claims never makes it leave a text out. Without it nobody judges, and the best three
     are handed over.
-  - What the reader has in view does not come up again, nor what was weighed for it within its last four calls at the same kind of
-    step.
+  - What the reader has in view or is about to get does not come up again, nor what the writer read for it within its last twenty
+    calls. One that it gave more than the two lowest grades comes up again once the step is of another kind, and one of the highest
+    grade that the reader did not get comes up at the next step. A prompt ends all of this rest, and at
+    the words that end a turn and at a review nothing rests that was read at a call.
   - The member reads the store's own words: for whom they hold, what ends them, the line that bears on the step where a model
     judged, and the rest.
   - Above them, on a line of its own, stands the judge's sentence on what they mean for the step, called a model's reading that

@@ -18,7 +18,10 @@ use std::{
         Command as Process,
         Stdio,
     },
-    sync::Arc,
+    sync::{
+        Arc,
+        Mutex,
+    },
     thread,
     time::{
         Duration,
@@ -32,6 +35,7 @@ use co_core::{
     Home,
     Refusal,
     ToolUseId,
+    Whole as _,
     daemon::StoreId,
 };
 use co_memory::finder::{
@@ -786,6 +790,50 @@ fn a_long_step_keeps_its_name() {
     };
     let asked = StepAsk::of(conversation(1), Thread::Main, about);
     assert_eq!(asked.known_as, "your Write `/work/a.rs`");
+}
+
+/// A finder that hears of the steps and looks for none.
+#[derive(Default)]
+struct Hears(Mutex<Vec<About>>);
+
+impl Finder for Hears {
+    fn is_on(&self) -> bool {
+        true
+    }
+
+    fn came(&self, step: &Step) {
+        self.0.lock().whole().push(step.about.clone());
+    }
+
+    fn command(&self, _: &Step, _: Timestamp) -> Result<Command<'static>, NoLook> {
+        Err(NoLook::Off)
+    }
+
+    fn found(&self, _: &Step, _: &[u8]) -> Result<Found, Refusal> {
+        Ok(Found::default())
+    }
+}
+
+/// Breaks: tell the finder of a step only once its look begins, which never comes where a newer step takes its place.
+#[test]
+fn the_finder_hears_of_each_step_as_it_comes() -> Outcomes {
+    let desk = Desk::open()?;
+    let hears = Arc::new(Hears::default());
+    let finder: Arc<dyn Finder> = Arc::<Hears>::clone(&hears);
+    let looks = Looks::start(LooksAt {
+        finder,
+        ..desk.looks(String::new(), SOON)
+    })?;
+    let prompt = Step {
+        about: About::Prompt("Now sweep.".to_owned()),
+        ..step(1, "toolu_1")
+    };
+    for step in [prompt, step(1, "toolu_2")] {
+        let about = step.about.clone();
+        looks.add(step);
+        assert_eq!(hears.0.lock().whole().last(), Some(&about));
+    }
+    Ok(())
 }
 
 /// A finder that is wrong in itself.

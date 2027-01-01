@@ -35,6 +35,7 @@ pub use purse::Purse;
 pub use say::Sentence;
 pub use state::WorkState;
 pub use weighed::Weighed;
+use writer::Judged;
 
 use super::{
     About,
@@ -200,13 +201,24 @@ pub struct Bears {
     pub say: String,
 }
 
+/// A text that the writer weighed.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Graded {
+    /// Its id.
+    pub id: String,
+    /// The digest of the words that were weighed: another text may have its id by now.
+    pub key: Key,
+    /// What it was worth for the step, from 0 to 3; none where the writer passed over it.
+    pub worth: Option<u8>,
+}
+
 /// What the program prints.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Fitting {
     /// What bears on the step, the best first.
     pub bears: Vec<Bears>,
-    /// The ids that the writer weighed; none where it gave no answer.
-    pub weighed: Vec<String>,
+    /// What the writer weighed; none where it gave no answer.
+    pub weighed: Vec<Graded>,
     /// The most dollars that the look might have cost.
     pub most: f64,
     /// What each part did.
@@ -240,7 +252,8 @@ pub struct Look {
     pub ways: BTreeSet<Way>,
     /// The model that judges what they find; none where nobody does.
     pub writer: Option<String>,
-    /// The ids of the texts that its reader has, or that were weighed for it just now: none of them comes up again.
+    /// The ids of the texts that its reader has or is about to get, and of those that rest for it by [`Weighed::still`]: none of them
+    /// comes up again.
     pub without: BTreeSet<String>,
     /// The daemon's own folder of the store, which holds the vectors of the situations.
     pub folder: PathBuf,
@@ -428,19 +441,21 @@ impl Look {
             &now,
             whole.saturating_sub(began.elapsed()),
         );
-        let (bears, lost, dollars) = match kept {
-            Ok((bears, dollars)) => (bears, None, dollars),
-            Err(Unanswered { lost, dollars }) => (Vec::new(), Some(lost), dollars),
+        let (bears, weighed, lost, dollars) = match kept {
+            Ok(Judged {
+                bears,
+                weighed,
+                dollars,
+            }) => (bears, weighed, None, dollars),
+            Err(Unanswered { lost, dollars }) => {
+                (Vec::new(), Vec::new(), Some(lost), dollars)
+            }
         };
         let named = bears.iter().map(|one| one.id.clone()).collect();
         report.writer = Some(Part::of(lost, dollars, asked.elapsed(), named));
-        let weighed = places.iter().filter_map(|place| look.texts.get(*place));
         Fitting {
             bears,
-            weighed: match lost {
-                None => weighed.map(|one| one.text.id.clone()).collect(),
-                Some(_) => Vec::new(),
-            },
+            weighed,
             most,
             report,
         }
