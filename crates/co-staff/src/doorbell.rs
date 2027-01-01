@@ -1,7 +1,7 @@
 //! The doorbell: one line on the socket a member's session listens on, which a mod that delivers reads as a
 //! ring and answers by delivering the member's unread messages between turns. A ring for another chat, whose process
-//! ended, the mod passes on by a message of the app's, which starts that chat. A mod that does so says it when asked: one
-//! from before that drops such a ring, and closes the connection of who asks.
+//! ended, the mod passes on by a message of the app's, which starts that chat. A mod says when asked
+//! that it does so: one from before it learned to answer closes the connection of who asks, whether it passes rings on or not.
 
 use std::{
     fs::{
@@ -196,7 +196,8 @@ impl Doorbell {
         self.open(session).is_ok()
     }
 
-    /// Asks the mod of `session`, and reads its line.
+    /// Asks the mod of `session`, and reads its line. An older one reads the question and answers nothing; a connection that
+    /// breaks is a listener that ended, of a mod that may say yes once it listens again.
     fn asks(&self, session: &CompanySession) -> io::Result<bool> {
         let question = Question {
             v: RING_VERSION,
@@ -208,24 +209,9 @@ impl Doorbell {
         let mut socket = self.open(session)?;
         setsockopt(&socket, sockopt::ReceiveTimeout, &self.answer)?;
         let mut answer = String::new();
-        let read = socket
-            .write_all((line + "\n").as_bytes())
-            .and_then(|()| BufReader::new(socket).read_line(&mut answer));
-        match read {
-            Ok(_) => {
-                Ok(serde_json::from_str(&answer).is_ok_and(|Answer { passes }| passes))
-            }
-            // It closed before the line was through.
-            Err(error)
-                if matches!(
-                    error.kind(),
-                    ErrorKind::BrokenPipe | ErrorKind::ConnectionReset
-                ) =>
-            {
-                Ok(false)
-            }
-            Err(error) => Err(error),
-        }
+        socket.write_all((line + "\n").as_bytes())?;
+        BufReader::new(socket).read_line(&mut answer)?;
+        Ok(serde_json::from_str(&answer).is_ok_and(|Answer { passes }| passes))
     }
 
     /// The connection a ring to `session` writes its line on, close-on-exec as std and Python make theirs. Its send

@@ -70,13 +70,15 @@ pub struct Lost {
     pub at: Option<At>,
 }
 
-/// A process whose mod passes no ring on: it runs since before its mod could, as a session keeps the mod that it started with.
+/// A process whose mod does not say that it passes a ring on: it runs since before its mod could say so, as a session keeps the
+/// mod that it started with. No call goes through it, though it may pass one on.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Silent {
     /// The process.
     #[serde(flatten)]
     pub by: Passer,
-    /// When it was asked. It is asked again once a person typed in its chat since, who may have loaded the mod anew.
+    /// When it was asked, or last looked at. It is asked again once a person typed in its chat since, who may have loaded the mod
+    /// anew.
     pub at: At,
 }
 
@@ -170,7 +172,7 @@ pub struct Down {
     /// Whether its member was woken in another conversation than the chat opens, which no call starts it in.
     #[serde(default, skip_serializing_if = "Not::not")]
     pub left: bool,
-    /// Whether nothing called it, as no chat that runs passes a call on.
+    /// Whether nothing called it: no chat that runs took the call, and one or more do not say that they pass one on.
     #[serde(default, skip_serializing_if = "Not::not")]
     pub silent: bool,
     /// Whether the managers were told of either.
@@ -213,7 +215,7 @@ impl RingState {
         self.lost.iter().any(|one| one.by == *by)
     }
 
-    /// Whether `by` passes no call on.
+    /// Whether `by` does not say that it passes a call on.
     fn is_silent(&self, by: &Passer) -> bool {
         self.silent.iter().any(|one| one.by == *by)
     }
@@ -367,9 +369,11 @@ impl Ringer {
         records: &Sessions,
         staff: &dyn Staffed,
     ) -> Vec<Passer> {
-        state
-            .silent
-            .retain(|one| self.typed(records, &one.by, one.at).is_none());
+        let looked = At::from(self.clock.now());
+        state.silent.retain_mut(|one| {
+            let since = std::mem::replace(&mut one.at, looked);
+            self.typed(records, &one.by, since).is_none()
+        });
         let up = self.up(records, staff, state);
         if state.lost.is_empty() || state.hears(&up).is_some() {
             return up;
@@ -414,19 +418,18 @@ impl Ringer {
         said == Some(true)
     }
 
-    /// The chat to load the mod anew in, and how many run, where none of them passes a call on.
+    /// The chat to load the mod anew in, and how many run that do not say that they pass a call on; none where each says it.
     fn reloads(
         &self,
         records: &Sessions,
         staff: &dyn Staffed,
         state: &RingState,
     ) -> Option<Unstarted> {
-        let running = self.running(records, staff, state);
-        let is_silent = running.iter().all(|by| state.is_silent(by));
-        let first = running.first().filter(|_| is_silent)?;
+        let mut silent = self.running(records, staff, state);
+        silent.retain(|by| state.is_silent(by));
         Some(Unstarted::Silent {
-            processes: running.len(),
-            reload_in: first.chat.clone(),
+            processes: silent.len(),
+            reload_in: silent.first()?.chat.clone(),
         })
     }
 
@@ -507,15 +510,20 @@ impl Ringer {
                 processes: up.len(),
                 write_in: by.chat.clone(),
             });
-        let unheard = unheard.or_else(|| self.reloads(records, staff, &kept.state));
+        let silent = self.reloads(records, staff, &kept.state);
         untold
             .into_iter()
-            .map(|member| UncalledChat {
-                since: kept.state.down.get(&member).map(|down| down.since),
-                why: self
-                    .unstarted(&kept.state, &member)
-                    .or_else(|| unheard.clone()),
-                member,
+            .map(|member| {
+                let down = kept.state.down.get(&member);
+                let why = match down.is_some_and(|down| down.silent) {
+                    true => &silent,
+                    false => &unheard,
+                };
+                UncalledChat {
+                    since: down.map(|down| down.since),
+                    why: self.unstarted(&kept.state, &member).or_else(|| why.clone()),
+                    member,
+                }
             })
             .collect()
     }

@@ -699,7 +699,7 @@ pub trait Ring {
     /// Rings `session`; whether the session took the ring.
     fn ring(&self, session: &CompanySession) -> bool;
 
-    /// Whether the chat `by` passes a ring on, as its mod says; none where nothing listens there, or no word came in time.
+    /// Whether the mod of the chat `by` says that it passes a ring on; none where nothing listens there, or no word came in time.
     fn passes(&self, by: &CompanySession) -> Option<bool>;
 
     /// Has the chat `by` pass a ring on to `chat`, whose process ended; whether `by` took it.

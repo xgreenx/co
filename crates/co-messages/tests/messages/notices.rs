@@ -608,9 +608,9 @@ fn uncalled_says_since_when_and_why_the_chat_does_not_start() {
                 processes: 19,
                 reload_in: session("local_other"),
             },
-            "nothing calls it: 19 chats run, and each began before its plugin could start another one. Whoever sits at the \
-             app types `/reload-plugins` in the chat of local_other, once, and any words after it: closed chats are called \
-             through that one from then on."
+            "nothing calls it: 19 of the chats that run keep a plugin from before it could say that it starts others, and no \
+             other chat took the call. Whoever sits at the app types `/reload-plugins` in the chat of local_other, once, and \
+             any words after it: closed chats are called through that one from then on."
                 .to_owned(),
         ),
     ];

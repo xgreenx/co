@@ -316,7 +316,7 @@ pub struct RingState {
     /// The processes that run through which the last call started nothing, the one it was longest ago for first.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub lost: Vec<Lost>,
-    /// The processes that run whose mod passes no ring on. None is asked for a call.
+    /// The processes that run whose mod does not say that it passes a ring on. No call goes through them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub silent: Vec<Silent>,
     /// Whether each call that is counted went through a chat that said before that it passes one on. A state of a ringer that

@@ -562,6 +562,38 @@ fn where_no_chat_passes_a_call_on_none_is_spent_and_the_managers_hear_what_mends
     assert_eq!(bench.passed(), [bench.passes(UP)]);
 }
 
+/// Breaks: tell nobody why a chat is not called where one that runs gives no word beside the silent ones; name that one to load
+/// the mod anew in; or read again what was typed before the last look.
+#[test]
+fn the_managers_hear_of_a_silent_chat_beside_one_that_gives_no_word() {
+    let deaf = Doorbell {
+        silent: BTreeSet::from([UP.to_owned()]).into(),
+        deaf: BTreeSet::from([ALSO_UP.to_owned()]),
+        ..Doorbell::default()
+    };
+    let bench = Bench::chat_down(Bench::staff_of_peer(), deaf, &[UP, ALSO_UP]);
+    let ringer = bench.ringer();
+    assert_eq!(bench.tick(&ringer).len(), 1);
+    let why = Unstarted::Silent {
+        processes: 1,
+        reload_in: member(UP),
+    };
+    assert_eq!(bench.told_why(), [Some(why)]);
+
+    bench.later(SignedDuration::from_hours(1));
+    bench.mail.owes("peer", &[("M-200002", false)]);
+    assert_eq!(bench.tick(&ringer).len(), 1);
+    let looked = Timestamp::from(Bench::now()) + SignedDuration::from_hours(1);
+    let silent = bench.ring().silent;
+    assert_eq!(
+        silent
+            .iter()
+            .map(|one| one.at.into())
+            .collect::<Vec<Timestamp>>(),
+        [looked]
+    );
+}
+
 /// Break: give the calls back for one that was typed in last and passes none on, and lose them through the others.
 #[test]
 fn a_silent_chat_that_a_person_typed_in_gives_no_calls_back() {

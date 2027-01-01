@@ -169,9 +169,10 @@ pub enum Unstarted {
         /// The member in whose chat a person writes, so that the app hears it.
         write_in: CompanySession,
     },
-    /// No chat that runs passes a call on: each began before its mod could, and nothing was called.
+    /// Nothing was called: chats run that do not say that they pass a call on, as each began before its mod could say so, and no
+    /// other took it.
     Silent {
-        /// How many processes of chats run.
+        /// How many processes of chats do not say it.
         processes: usize,
         /// The member in whose chat a person loads the mod anew.
         reload_in: CompanySession,
@@ -1066,9 +1067,9 @@ impl<'a> fmt::Display for Uncalled<'a> {
                 reload_in,
             }) => write!(
                 f,
-                ", and nothing calls it: {processes} chats run, and each began before its plugin could start another one. \
-                 Whoever sits at the app types `/reload-plugins` in the chat of {}, once, and any words after it: closed \
-                 chats are called through that one from then on.",
+                ", and nothing calls it: {processes} of the chats that run keep a plugin from before it could say that it starts \
+                 others, and no other chat took the call. Whoever sits at the app types `/reload-plugins` in the chat of {}, \
+                 once, and any words after it: closed chats are called through that one from then on.",
                 name(reload_in)
             )?,
         }

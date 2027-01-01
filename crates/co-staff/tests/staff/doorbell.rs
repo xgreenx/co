@@ -189,6 +189,27 @@ fn a_chat_passes_a_ring_on_where_its_mod_says_so() {
     assert_eq!(nobody.passes(&company_session("local_x-1")), None);
 }
 
+/// Break: take a listener that ended with the question unread for a mod that passes none on. Linux alone resets the connection
+/// of such a one.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_listener_that_ends_before_it_reads_the_question_says_nothing() {
+    use nix::sys::socket::{
+        MsgFlags,
+        recv,
+    };
+    let sockets = Sockets::new();
+    let listener = sockets.bind("local_x-1");
+    let ends = thread::spawn(move || {
+        let (stream, _) = listener.accept().expect("a question connects");
+        let came = recv(stream.as_raw_fd(), &mut [0], MsgFlags::MSG_PEEK);
+        assert_eq!(came, Ok(1), "it lies there unread");
+    });
+    let doorbell: &dyn Ring = &sockets.doorbell(GIVES_UP);
+    assert_eq!(doorbell.passes(&company_session("local_x-1")), None);
+    ends.join().expect("the listener ends");
+}
+
 /// Break: write the ring on the called chat's own socket, where nothing listens.
 #[test]
 fn a_ring_passed_on_names_the_called_chat_on_the_socket_of_the_one_that_runs() {
