@@ -131,7 +131,7 @@ fn card() -> Card {
     }
 }
 
-/// Breaks, each in turn: leave the lock's words, or its variables, out of a turn, a status or a read of the usage; start one
+/// Breaks, each in turn: leave the lock's words, or its variables, out of a turn, a status, a look at the release or a read of the usage; start one
 /// of them where co stands; or leave Codex's switches to each start.
 #[test]
 fn each_start_of_each_vendor_begins_with_the_lock() {
@@ -142,6 +142,12 @@ fn each_start_of_each_vendor_begins_with_the_lock() {
         let home = installed.home();
 
         adapter.signed_in(&card(), &home).expect_err("no answer");
+        let tried = adapter.tried(&home);
+        assert_eq!(
+            tried.is_err(),
+            vendor == Vendor::Codex,
+            "{vendor}: {tried:?}"
+        );
         adapter
             .usage()
             .read(&home, &adapter.env())
@@ -153,8 +159,12 @@ fn each_start_of_each_vendor_begins_with_the_lock() {
             .expect("a start");
         let cli = installed.at("cli").display().to_string();
         let led = installed.said("lead.led");
-        // Kimi's sign-in is read from its file, and no program is asked.
-        let asked = if vendor == Vendor::Kimi { 1 } else { 2 };
+        // Kimi's sign-in is read from its file, and no program is asked. Codex is asked for its release too.
+        let asked = match vendor {
+            Vendor::Kimi => 1,
+            Vendor::Antigravity => 2,
+            Vendor::Codex => 3,
+        };
         assert_eq!(led.lines().count(), asked, "{vendor}: {led}");
         let locked = |line: &str| line.starts_with(&format!("holds {cli}"));
         assert!(led.lines().all(locked), "{vendor}: {led}");
@@ -203,6 +213,9 @@ fn nothing_starts_where_the_lock_is_not_laid() {
         ];
         if vendor != Vendor::Kimi {
             refused.push(adapter.signed_in(&card(), &home));
+        }
+        if vendor == Vendor::Codex {
+            refused.push(adapter.tried(&home));
         }
         for refused in refused {
             assert!(

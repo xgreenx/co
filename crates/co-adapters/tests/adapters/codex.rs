@@ -3,6 +3,7 @@
 
 use std::{
     borrow::Cow,
+    collections::BTreeMap,
     fs::{
         self,
         DirBuilder,
@@ -250,6 +251,7 @@ struct Switches {
     features: Features,
     web_search: String,
     agents: Enabled,
+    hooks: Hooks,
     shell_environment_policy: Policy,
     developer_instructions: Option<String>,
 }
@@ -277,6 +279,39 @@ struct Features {
     view_image: bool,
     image_generation: bool,
     goals: bool,
+    hooks: bool,
+}
+
+/// The hooks of a start, and what Codex holds of each by its key.
+#[derive(Debug, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+struct Hooks {
+    #[serde(rename = "PreToolUse")]
+    pre_tool_use: Vec<Matched>,
+    state: BTreeMap<String, Known>,
+}
+
+#[derive(Debug, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+struct Matched {
+    matcher: String,
+    hooks: Vec<Hook>,
+}
+
+#[derive(Debug, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+struct Hook {
+    r#type: String,
+    command: String,
+    #[serde(rename = "onFailure")]
+    on_failure: String,
+}
+
+#[derive(Debug, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+struct Known {
+    enabled: bool,
+    trusted_hash: String,
 }
 
 #[derive(Debug, Deserialize, PartialEq)]
@@ -564,7 +599,8 @@ fn the_switches_turn_off_what_reaches_out_and_pass_no_credential_variable() {
             memories: false,
             view_image: false,
             image_generation: false,
-            goals: false
+            goals: false,
+            hooks: true
         }
     );
     assert_eq!(switches.web_search, "disabled");
@@ -587,6 +623,71 @@ fn the_switches_turn_off_what_reaches_out_and_pass_no_credential_variable() {
             "{name}"
         );
     }
+}
+
+/// Breaks: leave out or change one of the hook's parts. `examples/patch_tool.rs` tries them with the real release.
+#[test]
+fn the_patch_tool_is_off_at_each_start_and_a_member_changes_files_by_commands() {
+    let installed = Installed::with(Host::Executable);
+    installed.sign_in();
+    let mut adapter = installed.adapter();
+    installed.summon(adapter.as_mut(), None, "run the probe command");
+    for conversation in [None, Some(THREAD)] {
+        let turn = installed
+            .turn(adapter.as_mut(), conversation, "go")
+            .expect("a turn");
+        let switches = turn.switches();
+        assert!(switches.features.hooks, "{conversation:?}");
+        let hook = Hook {
+            r#type: "command".to_owned(),
+            command:
+                "echo 'The patch tool is off: change files by commands.' >&2; exit 2"
+                    .to_owned(),
+            on_failure: "block".to_owned(),
+        };
+        let known = Known {
+            enabled: true,
+            trusted_hash:
+                "sha256:257bdb767d08950bde45376c075a4280f4ee85392a18384fd692aff183ed775c"
+                    .to_owned(),
+        };
+        let key = "/<session-flags>/config.toml:pre_tool_use:0:0".to_owned();
+        assert_eq!(
+            switches.hooks,
+            Hooks {
+                pre_tool_use: vec![Matched {
+                    matcher: "^apply_patch$".to_owned(),
+                    hooks: vec![hook],
+                }],
+                state: BTreeMap::from([(key, known)]),
+            },
+            "{conversation:?}"
+        );
+        let bypass = |arg: &String| arg.contains("bypass");
+        assert!(!turn.args.iter().any(bypass), "{:?}", turn.args);
+    }
+}
+
+/// Break: start whatever release stands at the path, and one that no trial has seen runs the member.
+#[test]
+fn a_release_that_the_adapter_was_not_tried_with_halts_the_member() {
+    let installed = Installed::with(Host::Executable);
+    installed.sign_in();
+    installed
+        .opt()
+        .join("codex")
+        .script("#!/bin/sh\necho codex-cli 0.178.0\n")
+        .expect("another release");
+    let mut adapter = installed.adapter();
+
+    let refused = adapter
+        .setup(&card(), &installed.user())
+        .expect_err("another release");
+
+    assert!(
+        matches!(&refused, AdapterError::Version { vendor: Vendor::Codex, found } if found == "codex-cli 0.178.0"),
+        "{refused:?}"
+    );
 }
 
 /// Breaks: follow a link to Codex's home or to the launcher's folder, and the folder that it leads to is closed to others.

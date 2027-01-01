@@ -2161,6 +2161,36 @@ impl Unread {
     }
 }
 
+/// Break: look at the release at a summon alone, and a start by hand runs one that no trial has seen.
+#[test]
+fn a_start_by_hand_refuses_a_codex_that_was_not_tried() -> Outcome {
+    let company = Unread::open()?;
+    let build = company.installed.0.path().join("build");
+    let approvals = "approvals.toml";
+    fs::copy(
+        Build::compiled().path().join(approvals),
+        build.join(approvals),
+    )?;
+    let harness = "[member.dry-developer]\nwork = \"work\"\n\
+                   [launcher.adapter.codex]\nexecutable = \"codex\"\nmodel = \"one\"\n";
+    fs::write(build.join("harness.toml"), harness)?;
+    let staff = company.tasks().join(FOLDER).join("events.jsonl");
+    let hired = fs::read_to_string(&staff)?;
+    fs::write(&staff, hired.replace("antigravity", "codex"))?;
+    let home = company.home.path().canonicalize()?;
+    fs::create_dir(home.join("work"))?;
+    home.join("codex-code-mode-host").script("#!/bin/sh\n")?;
+    home.join("codex").script(
+        "#!/bin/sh\ncase \"$*\" in *--version) echo codex-cli 0.178.0 ;; *) echo started ;; esac\n",
+    )?;
+
+    let ran = company.run(&["harness", "cli", "dry-developer", "--", "login"])?;
+
+    assert_eq!((ran.code, ran.out.as_str()), (Some(1), ""));
+    assert!(ran.err.contains("codex-cli 0.178.0"), "{}", ran.err);
+    Ok(())
+}
+
 /// Breaks: start the CLI by hand without its own home or its variables; without the lock that was laid, as the company's table
 /// is gone; or beside a start of its launcher's, and two renew one sign-in.
 #[test]

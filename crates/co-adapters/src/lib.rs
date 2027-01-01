@@ -364,6 +364,12 @@ pub trait Adapter: Send {
         Ok(())
     }
 
+    /// Whether the CLI, asked under its `home`, is the release that its adapter was tried with: [`AdapterError::Version`] where
+    /// it is another one. An adapter that runs with any release asks nothing.
+    fn tried(&self, _home: &Path) -> Result<(), AdapterError> {
+        Ok(())
+    }
+
     /// What a conversation keeps from its start: one that began on another text is not resumed. The card, for a CLI that keeps
     /// nothing else.
     fn binds(&self, card: &Card) -> Result<String, AdapterError> {
