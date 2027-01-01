@@ -300,7 +300,7 @@ impl RowEnds for LiveOffers {
     fn frees(&self, row: &Subtask) -> Result<bool, Refusal> {
         let set = self.looks.settings();
         let mut company = self.looks.company(&set);
-        Ok(company.leaves_whole(&*self.looks.github(), row)?)
+        Ok(company.leaves_whole(self.looks.github(), row)?)
     }
 }
 

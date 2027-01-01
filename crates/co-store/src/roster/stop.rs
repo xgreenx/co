@@ -149,11 +149,6 @@ impl EndedHold {
         self.except.stops(task, row)
     }
 
-    /// Whether it stopped a pull request of `task` linked for `rows` while it stood.
-    pub fn holds_request(&self, task: &str, rows: &[String]) -> bool {
-        !self.except.lets_request(task, rows)
-    }
-
     /// Whether it held every row of `task` while it stood.
     pub fn holds_all(&self, task: &str) -> bool {
         !self.except.touches(task)
