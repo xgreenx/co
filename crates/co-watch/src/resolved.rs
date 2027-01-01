@@ -1080,14 +1080,11 @@ impl<O: Offering> Resolved<O> {
             {
                 continue;
             }
-            let reviews = have
-                .iter()
-                .any(|own| own.session == session && own.group.is_some());
             // An earlier call that it has not read yet is a piece on its way.
             let is_rung = |mailroom: &Mailroom| {
                 mailroom.inbox(session).unread().any(|sent| sent.prompts())
             };
-            if reviews
+            if have.reads(session)
                 || self.offers.launcher(one.member) != Presence::Idle
                 || self.room.read(is_rung)
             {

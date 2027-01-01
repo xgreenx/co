@@ -1299,6 +1299,13 @@ fn a_launched_member_with_a_review_or_without_its_launcher_is_looked_at_again() 
         session: NEON.1.to_owned(),
         group: group.clone(),
     };
+    let link = PrLinked {
+        url: pull(pr!(7)).into(),
+        author: String::new(),
+    };
+    desk.tasks
+        .append(TASK, &session(DEVELOPER), link.into(), None)
+        .unwrap();
     desk.roster(Change::Assigned(assigned), "seats");
     assert_eq!(desk.calls(Launched::UP), (vec![], true), "it reviews");
     let released = Released {
