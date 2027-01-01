@@ -25,6 +25,7 @@ use std::{
         Path,
         PathBuf,
     },
+    time::Duration,
 };
 
 use co_core::{
@@ -36,6 +37,7 @@ use co_core::{
     IfThere as _,
     LaunchdJob,
     Loaded,
+    Pid,
     RunError,
     System,
     company::LAUNCHD_PREFIX,
@@ -54,9 +56,10 @@ use serde::{
 use thiserror::Error;
 
 use super::{
+    BUILT,
     CURRENT,
     Failed,
-    START,
+    LAUNCH,
     Step,
     Stop,
     Tree,
@@ -147,7 +150,8 @@ impl Job {
         }
     }
 
-    /// Its notes in `bin`: the settings it read since its start, each with what it found, written as it reads them.
+    /// Its notes in `bin`: the settings it read since its start, each with what it found. It writes them as it reads, but
+    /// for one whose sandbox keeps it from that, for which the update does ([`Job::opened`]).
     pub fn notes(self) -> &'static str {
         match self {
             Job::Webhook => ".co-settings-webhook",
@@ -155,6 +159,33 @@ impl Job {
             Job::Slack => ".co-settings-slack",
             Job::Daemon => ".co-settings-daemon",
         }
+    }
+
+    /// The files of `build` that it goes by from its start, where its sandbox lets it write nothing in `bin`: those that the
+    /// sandbox opens to it, and the sandbox itself. None for a job that writes its own notes.
+    pub fn opened(self) -> Option<&'static [&'static str]> {
+        match self {
+            Job::Slack => Some(&[
+                "approvals.toml",
+                "roles.toml",
+                "routing.toml",
+                "slack/sandbox",
+            ]),
+            Job::Webhook | Job::Page | Job::Daemon => None,
+        }
+    }
+
+    /// Writes the notes of a job that can't, before an update starts it in `checkout`. A file that changes before the job
+    /// reads it costs one restart more. A start by launchd itself leaves the notes as they are.
+    fn note_ahead(self, checkout: &Path) -> io::Result<()> {
+        let Some(opened) = self.opened() else {
+            return Ok(());
+        };
+        let build = checkout.join(BUILT);
+        Noted::ahead(
+            checkout.join("bin").join(self.notes()),
+            opened.iter().map(|file| build.join(file)),
+        )
     }
 
     /// Begins this job's notes in the `bin` of `build`'s checkout. Notes that cannot begin are logged: with none, every
@@ -222,21 +253,27 @@ impl Job {
     /// Whether launchd has it loaded; never on a machine without launchd.
     pub(crate) fn loaded(self, env: &Env) -> bool {
         let label = self.label();
-        let loaded = LaunchdJob { label: &label }.loaded(&Launchctl { env });
+        let launchctl = Launchctl {
+            env,
+            within: LAUNCH,
+        };
+        let loaded = LaunchdJob { label: &label }.loaded(&launchctl);
         loaded.is_ok_and(|loaded| loaded.is_some())
     }
 }
 
-/// Runs each call of `launchctl` in `env`, with the program that its PATH names, for [`START`] at most.
+/// Runs each call of `launchctl` in `env`, with the program that its PATH names.
 struct Launchctl<'e> {
     env: &'e Env,
+    /// How long each may take.
+    within: Duration,
 }
 
 impl CommandRunner for Launchctl<'_> {
     fn run(&self, command: &Command) -> Result<Done, RunError> {
         let words = command.argv().iter().skip(1).cloned();
         let argv = iter::once("launchctl".to_owned()).chain(words);
-        System::default().run(&Command::new(argv, START).env(self.env.clone()))
+        System::default().run(&Command::new(argv, self.within).env(self.env.clone()))
     }
 }
 
@@ -298,6 +335,28 @@ enum KickError {
          session or a terminal outside the lock"
     )]
     Within,
+    /// launchctl ran out of its time, and what launchd runs for the job now is not its new process.
+    #[error("launchctl ran out of its time, and {0}")]
+    Late(Late),
+}
+
+/// What is wrong with a job once launchctl ran out of its time.
+#[derive(Debug, Error)]
+enum Late {
+    /// It runs no process.
+    #[error("no process of it runs")]
+    Stopped,
+    /// The process from before goes on.
+    #[error("its process {} from before still runs", .0.0)]
+    Before(Pid),
+    /// Its new process runs another program than the one that serves.
+    #[error("its new process {} runs {}", .pid.0, .file.display())]
+    Another {
+        /// The process.
+        pid: Pid,
+        /// The program.
+        file: PathBuf,
+    },
 }
 
 impl Update<'_> {
@@ -363,7 +422,7 @@ impl Update<'_> {
                 Err(e) => {
                     writeln!(
                         err,
-                        "co update: {target} did not restart ({e}); the next update tries again"
+                        "co update: {target} did not restart as it should ({e}); the next update tries again"
                     )
                     .ok();
                     let failed = Failed {
@@ -377,27 +436,68 @@ impl Update<'_> {
         all
     }
 
-    /// Restarts `job` if launchd has it loaded: whether it restarted. A job whose pinned code requirement is stale
-    /// is loaded again from its plist, as a kickstart would spawn the new binary against the old requirement and
-    /// launchd would refuse it with EX_CONFIG on every respawn. `marker` names that plist from before the job is
-    /// unloaded, so the next update loads a job that this one left unloaded. Where it could not be loaded again, it is not
-    /// unloaded.
+    /// Restarts `job` if launchd has it loaded: whether it restarted. Where launchctl runs out of its time, what launchd
+    /// runs for the job then decides.
     fn kick(&self, job: Job, marker: &Path) -> Result<bool, KickError> {
-        let launchctl = Launchctl { env: self.env };
+        let launchctl = Launchctl {
+            env: self.env,
+            within: self.waits.launchd,
+        };
         let label = job.label();
-        let job = LaunchdJob { label: &label };
+        let launched = LaunchdJob { label: &label };
+        let loaded = launched.loaded(&launchctl)?;
+        // An empty marker names no plist that an update left unloaded.
+        if loaded.is_none() && fs::metadata(marker)?.len() == 0 {
+            return Ok(false);
+        }
+        if let Err(error) = job.note_ahead(&self.checkout) {
+            tracing::warn!(%job, %error, "co update: the settings this job is to read are not written down");
+        }
+        let before = loaded.as_ref().and_then(|loaded| loaded.pid);
+        match Update::start(&launchctl, launched, loaded, marker) {
+            Err(KickError::Launchctl(RunError::Timeout { .. })) => {
+                let now = launched.pid(&launchctl)?;
+                self.took_over(before, now).map_err(KickError::Late)?;
+            }
+            ended => ended?,
+        }
+        Ok(true)
+    }
+
+    /// Whether `now`, the process that launchd runs for a job, began since `before` ran and runs the program that serves.
+    fn took_over(&self, before: Option<Pid>, now: Option<Pid>) -> Result<(), Late> {
+        let pid = now.ok_or(Late::Stopped)?;
+        if before == Some(pid) {
+            return Err(Late::Before(pid));
+        }
+        let file = Process(pid.0).file().ok_or(Late::Stopped)?;
+        let serves = self.checkout.join("bin").join(CURRENT).canonicalize();
+        match serves.is_ok_and(|serves| serves == file) {
+            true => Ok(()),
+            false => Err(Late::Another { pid, file }),
+        }
+    }
+
+    /// Starts `job` anew as launchd has it `loaded`, or loads it from the plist that `marker` names. A job whose pinned
+    /// code requirement is stale is loaded again from its plist, as a kickstart would spawn the new binary against the old
+    /// requirement and launchd would refuse it with EX_CONFIG on every respawn. `marker` names that plist from before the
+    /// job is unloaded, so the next update loads a job that this one left unloaded. Where it could not be loaded again, it
+    /// is not unloaded.
+    fn start(
+        launchctl: &Launchctl<'_>,
+        job: LaunchdJob<'_>,
+        loaded: Option<Loaded>,
+        marker: &Path,
+    ) -> Result<(), KickError> {
         let loads = || match Handover::sandbox()? {
             Sandbox::Within => Err(KickError::Within),
             Sandbox::Starts | Sandbox::Unknown => Ok(()),
         };
-        let Some(loaded) = job.loaded(&launchctl)? else {
+        let Some(loaded) = loaded else {
             let plist = fs::read_to_string(marker)?;
-            if plist.is_empty() {
-                return Ok(false);
-            }
             loads()?;
-            LaunchdJob::load(&launchctl, &plist)?;
-            return Ok(true);
+            LaunchdJob::load(launchctl, &plist)?;
+            return Ok(());
         };
         match loaded {
             Loaded {
@@ -407,12 +507,12 @@ impl Update<'_> {
             } => {
                 loads()?;
                 fs::write(marker, &plist)?;
-                job.unload(&launchctl)?;
-                LaunchdJob::load(&launchctl, &plist)?;
+                job.unload(launchctl)?;
+                LaunchdJob::load(launchctl, &plist)?;
             }
-            Loaded { .. } => job.restart(&launchctl)?,
+            Loaded { .. } => job.restart(launchctl)?,
         }
-        Ok(true)
+        Ok(())
     }
 
     /// The names of the programs in `bin` that run now.

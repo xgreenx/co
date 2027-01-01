@@ -176,8 +176,8 @@ impl fmt::Display for Failed {
             Step::Restart(job) => {
                 return write!(
                     f,
-                    "co update: {job} did not restart, so it serves the binary it started on; the next update tries \
-                     again"
+                    "co update: {job} did not restart as it should, and the log says what is wrong; the next \
+                     update tries again"
                 );
             }
             Step::Other => write!(f, "co update: an update of {tree} failed"),
