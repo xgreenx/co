@@ -1549,6 +1549,32 @@ pub struct LintsPassed {
     pub because: String,
 }
 
+/// A linked PR that moves the company to another version of `co` and nothing else, as the daemon made and tried it: at this
+/// head it needs no review.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct VersionTried {
+    /// The PR's link.
+    pub url: Stored<ChangeName>,
+    /// The commit that the trial passed.
+    pub head: Sha,
+    /// From which version to which.
+    #[serde(flatten)]
+    pub moves: VersionMove,
+}
+
+/// The company's move from one version of `co` to another.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VersionMove {
+    /// The repository of `co`.
+    pub of: Repo,
+    /// The commit of it that the company names before the move.
+    pub from: Sha,
+    /// The one that it names after it.
+    pub to: Sha,
+    /// Whether that is a version which served before, to which the company goes back.
+    pub back: bool,
+}
+
 /// A message in a PR's review thread; its text is in the task's `threads/` file.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Message {
@@ -2170,6 +2196,7 @@ bodies! {
     PrTagged => "tagged",
     PrUntagged => "untagged",
     LintsPassed => "lints-passed",
+    VersionTried => "version-tried",
     Message => "message",
     Verdict => "verdict",
     Blocker => "blocker",
@@ -2255,6 +2282,7 @@ impl Body {
             Body::PrTagged(body) => body.url.by_number(&number_of),
             Body::PrUntagged(body) => body.url.by_number(&number_of),
             Body::LintsPassed(body) => body.url.by_number(&number_of),
+            Body::VersionTried(body) => body.url.by_number(&number_of),
             Body::PrHolds(body) => body.url.by_number(&number_of),
             Body::PrMends(body) => {
                 body.url.by_number(&number_of);

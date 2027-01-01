@@ -103,6 +103,7 @@ use co_core::{
     TaskId,
     Told,
     Verdict,
+    VersionTried,
     WATCHER,
     WordAnswered,
     WordId,
@@ -593,6 +594,8 @@ pub struct Task {
     pub tag_notes: ByChange<IndexMap<String, TagNote>>,
     /// The files of each linked PR that its merge waits for no lint at, with these lints.
     pub lints_passed: ByChange<PassedFiles>,
+    /// The last trial of each linked PR that moves the company to another version of `co`.
+    pub versions_tried: ByChange<VersionTried>,
     /// The change whose branch each change went onto.
     pub went_into: ByChange<ChangeName>,
     /// The findings of each merged change that a row of the plan holds.
@@ -1063,6 +1066,10 @@ impl Task {
                 let url = passed.url.of(&*self).first().into_owned();
                 self.lints_passed.entry(url).or_default().join(passed);
             }
+            Body::VersionTried(tried) => {
+                let url = tried.url.of(&*self).first().into_owned();
+                self.versions_tried.insert(url, (**tried).clone());
+            }
             Body::PrUntagged(untagged) => {
                 let url = untagged.url.of(&*self).first().into_owned();
                 let kept = self.tags.get(&url).into_iter().flatten();
@@ -1300,6 +1307,7 @@ impl Task {
         self.tagged.shows(link, number);
         self.tag_notes.shows(link, number);
         self.lints_passed.shows(link, number);
+        self.versions_tried.shows(link, number);
         self.went_into.shows(link, number);
         self.left_over.shows(link, number);
         if let Some(request) = request {

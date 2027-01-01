@@ -317,6 +317,7 @@ impl Hands {
             | Body::Blocker(_)
             | Body::Deployed(_)
             | Body::PrOutside(_)
+            | Body::VersionTried(_)
             | Body::ReplyBegun(_)
             | Body::ReplyUndone(_)
             // The daemon posts what a team lead sends, and takes their other ends of an item with it.

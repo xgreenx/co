@@ -1931,7 +1931,7 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C, &dyn Needs> {
         let (task, subject) = (self.task, pr.subject());
         let recorded = task.required_at(&subject, &task.thread(&subject), Some(sha));
         let facts = self.needs.facts(task, &pr.name(), sha);
-        let needed = task.needed(pr, recorded, facts);
+        let needed = task.needed((pr, Some(sha)), recorded, facts);
         if !needed.is_known() {
             return Ok(false);
         }

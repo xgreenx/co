@@ -25,7 +25,10 @@ use co_messages::{
     messages::record::ByItself,
     msg::notices::WatcherSends,
 };
-use co_store::order::Subtask;
+use co_store::{
+    order::Subtask,
+    settings::SettingsSet,
+};
 use co_watch::{
     followmain::MainNews,
     offers::OfferNews,
@@ -97,14 +100,15 @@ impl Drives for LiveDrives {
         } = opened;
         let set = self.looks.settings();
         self.looks.company(&set).link_own(&self.row, pr)?;
+        let reviews = self.reviews(&set, opened);
         let trial: String = passed
             .iter()
             .map(|command| format!("\n- `{command}`"))
             .collect();
         let merges = opened.merges();
         let text = format!(
-            "**The next version of co waits for its reviews:** {pr}\nWhat: every member works with the newest version of \
-             co.\n{merges}\nIts trial passed:\n- its program on a store of its own{trial}"
+            "**The next version of co waits to merge:** {pr}\nWhat: every member works with the newest version of \
+             co.\n{reviews}{merges}\nIts trial passed:\n- its program on a store of its own{trial}"
         );
         let files: Vec<&str> = [PIN, LOCKED]
             .into_iter()
@@ -135,6 +139,28 @@ impl Drives for LiveDrives {
 
     fn looked(&self) {
         self.merges.base_moved(&self.company);
+    }
+}
+
+impl LiveDrives {
+    /// Which reviews `opened` needs, a line for who reads of it; empty where the settings ask for all of them anyway. It needs
+    /// none once the store holds that its version was tried, and every one where a fact for that fails.
+    fn reviews(&self, set: &SettingsSet, opened: &Opened) -> String {
+        let Opened { pr, head, laid, .. } = opened;
+        let table = &set.config.approvals.merge;
+        if !table.takes_tried_versions(&pr.repo) || !laid.is_empty() {
+            return String::new();
+        }
+        let env = Env::current();
+        let proofs = self.looks.proofs(&env);
+        let taken = proofs.version(pr, head).and_then(|tried| {
+            let mut company = self.looks.company(set);
+            Ok(company.takes_version(&*self.github, pr, tried)?)
+        });
+        match taken {
+            Ok(()) => "It needs no review: each change in it had its own.\n".to_owned(),
+            Err(why) => format!("It needs its reviews: {why}\n"),
+        }
     }
 }
 

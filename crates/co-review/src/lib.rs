@@ -100,4 +100,5 @@ pub mod tested;
 pub mod theirs;
 pub mod untaken;
 pub mod verdict;
+pub mod versions;
 pub mod wanted;

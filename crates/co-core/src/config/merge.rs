@@ -321,6 +321,10 @@ pub struct MergeTable {
     /// The lines that name a commit of another repository.
     #[serde(default)]
     pub pins: Vec<PinnedLine>,
+    /// The repositories whose PR needs no review while it only moves the company to another version of `co`, as the daemon
+    /// made and tried it.
+    #[serde(default)]
+    pub unreviewed_versions: Vec<Repo>,
     /// What merges by itself; none for nothing.
     #[serde(default, rename = "self")]
     by_itself: Option<SelfMerges>,
@@ -339,6 +343,7 @@ impl Switches for MergeTable {
             tested: _,
             own_checks: _,
             pins: _,
+            unreviewed_versions: _,
             rulings: _,
         } = self;
         vec![("gate.merge.self".to_owned(), by_itself.is_some().into())]
@@ -378,6 +383,11 @@ impl MergeTable {
         self.own_checks
             .get(repo)
             .is_some_and(|tasks| tasks.iter().any(|named| named == task))
+    }
+
+    /// Whether a PR of `repo` that only moves the company to a version which the daemon tried needs no review.
+    pub fn takes_tried_versions(&self, repo: &Repo) -> bool {
+        self.unreviewed_versions.contains(repo)
     }
 
     fn tested_rules(&self, repo: &Repo) -> impl Iterator<Item = &TestedRule> {

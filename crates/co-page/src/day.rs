@@ -486,6 +486,7 @@ impl Reader {
             | Body::PrTagged(_)
             | Body::PrUntagged(_)
             | Body::LintsPassed(_)
+            | Body::VersionTried(_)
             | Body::Message(_)
             | Body::Pinned(_)
             | Body::Standing(_)

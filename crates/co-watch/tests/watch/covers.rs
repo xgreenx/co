@@ -20,6 +20,8 @@ use co_core::{
     Refusal,
     Repo,
     Verdict,
+    VersionMove,
+    VersionTried,
     WATCHER,
 };
 use co_fixtures::{
@@ -439,4 +441,34 @@ fn who_is_asked_for_the_decision_alone_takes_that_and_no_review() {
     };
     assert_eq!(action(ARCHITECT), "architect/cover/ada/company#9");
     assert_eq!(action(AUDITOR), "security-auditor/review/ada/company#9");
+}
+
+/// Breaks: call the reviewers that its paths ask for, or the auditor whose check they ask for; or call nobody once its head
+/// moved on from the one that was tried.
+#[test]
+fn a_tried_version_calls_nobody_at_the_commit_that_was_tried() {
+    let tried = |head: &str| VersionTried {
+        url: pull(URL).into(),
+        head: commit_id(head),
+        moves: VersionMove {
+            of: "acme/co".parse().unwrap(),
+            from: commit_id(HEAD),
+            to: commit_id(NEXT),
+            back: false,
+        },
+    };
+    let (mut seats, _) = seats_of(ASKED);
+    seats.write(WATCHER, tried(HEAD));
+    assert!(seats.turn().is_empty());
+    assert!(
+        seats
+            .duty
+            .board
+            .seats(&pull(URL))
+            .is_none_or(|followed| followed.seats.is_empty())
+    );
+
+    let (mut moved, _) = seats_of(ASKED);
+    moved.write(WATCHER, tried(NEXT));
+    assert!(!moved.turn().is_empty());
 }

@@ -15,6 +15,8 @@ use co_core::{
     PinnedLine,
     PullRequestRef,
     SET_FILES,
+    VersionMove,
+    VersionTried,
 };
 use co_fixtures::tasks::{
     HEAD,
@@ -276,4 +278,29 @@ fn settings_that_ask_for_nothing_leave_nothing_but_the_merge()
     case.verdict("peer", Decision::Approve, On::pr(HEAD, EVERY));
     assert_eq!(known.lacks(&case), Lacks::all(&[]));
     Ok(())
+}
+
+/// PR 9 moves the company to a version that the daemon tried at [`HEAD`]. Breaks: ask for the reviews of its paths all the
+/// same, in one of the three places; or let the trial of one commit count at another.
+#[test]
+fn a_tried_version_needs_no_review_at_the_commit_that_was_tried() {
+    let tried = |head: &str| VersionTried {
+        url: pull(URL).into(),
+        head: commit_id(head),
+        moves: VersionMove {
+            of: REPO.parse().expect("a repository"),
+            from: commit_id("1"),
+            to: commit_id("2"),
+            back: false,
+        },
+    };
+    let known = Known::of("build/co/Cargo.lock");
+    let mut case = Case::new();
+    case.by("manager", tried(HEAD));
+    assert_eq!(known.lacks(&case), Lacks::all(&[]));
+
+    let mut moved = Case::new();
+    moved.by("manager", tried(OLDER));
+    assert_eq!(known.lacks(&moved).merge, None);
+    assert_eq!(known.lacks_at(&moved, OLDER).seats, Vec::<Group>::new());
 }

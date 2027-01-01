@@ -23,6 +23,7 @@ use co_core::{
     Ruling,
     Sha,
     Verdict,
+    VersionMove,
     Whole as _,
     company::OWNER_WORD,
 };
@@ -51,6 +52,8 @@ pub struct Said {
     approves: BTreeMap<String, Vec<String>>,
     /// Why a task asks the owner about it.
     asking: Option<Critical>,
+    /// The version to which it moves the company and nothing else, tried at its head.
+    version: Option<VersionMove>,
 }
 
 impl Said {
@@ -65,14 +68,24 @@ impl Said {
         self.approves.contains_key(role)
     }
 
+    /// The version to which it moves the company and nothing else, tried at its head: it needs no review there.
+    pub fn version(&self) -> Option<&VersionMove> {
+        self.version.as_ref()
+    }
+
     /// Whether the owner said yes to its head.
     pub fn is_by_the_owner(&self) -> bool {
         self.approves.contains_key(OWNER_WORD)
     }
 
-    /// Whose merge one is by the table's `ruling`: the owner's too while a task asks them.
+    /// Whose merge one is by the table's `ruling`: the owner's too while a task asks them. A tried version waits for no check of
+    /// a reviewer.
     pub fn over(&self, ruling: Ruling) -> Ruling {
         match ruling {
+            Ruling::Owner(Critical::Path {
+                why: HeldBy::Asked { .. },
+                ..
+            }) if self.version.is_some() => self.unasked(Ruling::Company),
             Ruling::Owner(why) => Ruling::Owner(why),
             others => self.unasked(others),
         }
@@ -97,7 +110,7 @@ impl Said {
         repo: &Repo,
         files: &[Changed<'_>],
     ) -> Vec<Group> {
-        if self.is_owners(table, repo, files) {
+        if self.version.is_some() || self.is_owners(table, repo, files) {
             return Vec::new();
         }
         let roles = table.awaited(repo, files, |role, check| self.holds(role, check));
@@ -139,6 +152,7 @@ impl Said {
             })
         );
         Ok(match ruling {
+            ruling if self.version.is_some() => self.over(ruling),
             _ if asked && pin(files)?.groups().is_some() => self.unasked(Ruling::Company),
             ruling => self.over(ruling),
         })
@@ -176,6 +190,7 @@ impl<C: Carries + ?Sized, N> Turns<'_, '_, C, N> {
                 .map(|(role, last)| (role.to_owned(), last.checks.clone()))
                 .collect(),
             asking: tasks.into_iter().find_map(|task| task.owner_asked_for(pr)),
+            version: self.task.version_tried(pr, sha).cloned(),
         })
     }
 }
@@ -353,6 +368,28 @@ impl<G: GitHub + ?Sized> Judge<'_, G> {
                 .into_iter()
                 .collect(),
         }))
+    }
+
+    /// The fact that fails of the version to which `moves` takes the company, in words, by which it would need its reviews after
+    /// all; none where each holds: it is only ahead of the one before it, and each merge between the two had its reviews, as
+    /// `approvals` says. One that the company goes back to has served, and is asked neither.
+    pub fn unfit(
+        &self,
+        moves: &VersionMove,
+        approvals: &dyn Approvals,
+    ) -> Result<Option<String>, GitHubError> {
+        let VersionMove { of, from, to, .. } = moves;
+        if moves.back {
+            return Ok(None);
+        }
+        if !self.github.contains(of, from, to.as_str())? {
+            return Ok(Some(format!("{of}@{to} is not only ahead of {from}")));
+        }
+        let commit = Commit {
+            repo: of.clone(),
+            rev: to.clone(),
+        };
+        self.unreviewed(&commit, from, approvals)
     }
 
     /// The merge into `commit`'s main after `from` that lacked its reviews, in words; none where each had them. A commit

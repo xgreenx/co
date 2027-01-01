@@ -88,15 +88,15 @@ pub(crate) const PATH: &str = "build/company.toml";
 /// The repository whose commit the line names.
 pub(crate) const OF: &str = "acme/site";
 /// The commit it named, the one it names now, and the pull request's base.
-const WAS: &str = "1111111111111111111111111111111111111111";
-const NEW: &str = "2222222222222222222222222222222222222222";
+pub(crate) const WAS: &str = "1111111111111111111111111111111111111111";
+pub(crate) const NEW: &str = "2222222222222222222222222222222222222222";
 const BASE: &str = "3333333333333333333333333333333333333333";
 /// A commit on the line's main between the one it named and the one it names now.
 const BETWEEN: &str = "4444444444444444444444444444444444444444";
 /// The files of each commit on the line's main.
 const TREE: &str = "5555555555555555555555555555555555555555";
 /// A request merged into the line's main.
-const MERGED: &str = "https://github.com/acme/site/pull/5";
+pub(crate) const MERGED: &str = "https://github.com/acme/site/pull/5";
 /// A request that no task links.
 const UNLINKED: &str = "https://github.com/ada/company/pull/77";
 const PINS: &str = r#"
@@ -110,14 +110,14 @@ requires = ["team-lead"]
 
 /// A pull request, and what GitHub says of the commit it names.
 pub(crate) struct Case {
-    files: Vec<FileDiff>,
+    pub(crate) files: Vec<FileDiff>,
     /// The commits that main holds, and those that the new one follows.
     main: Vec<&'static str>,
-    follows: Vec<&'static str>,
-    run: ActionsRun,
+    pub(crate) follows: Vec<&'static str>,
+    pub(crate) run: ActionsRun,
     /// The merges after the named commit up to the new one, newest first: each one's request, none for a push, and
     /// who merged it.
-    merges: Vec<(Option<&'static str>, &'static str)>,
+    pub(crate) merges: Vec<(Option<&'static str>, &'static str)>,
 }
 
 impl Case {
@@ -164,7 +164,7 @@ impl Case {
         case
     }
 
-    fn github(&self) -> FakeGitHub {
+    pub(crate) fn github(&self) -> FakeGitHub {
         let mut github = merging();
         self.tell(&mut github, URL);
         github

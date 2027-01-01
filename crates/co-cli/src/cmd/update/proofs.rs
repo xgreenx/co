@@ -12,9 +12,12 @@ use std::{
 use co_core::{
     Env,
     IfThere as _,
+    PullRequestRef,
     Refusal,
     Replace as _,
     Sha,
+    VersionMove,
+    VersionTried,
     company::ORIGIN_MAIN,
 };
 use co_github::{
@@ -215,25 +218,7 @@ impl Proofs<'_> {
     /// version's trial on this machine passed, it changes the pin alone, what it pins is sound and does not lie behind
     /// what main names, and the version before it passed its look.
     pub fn merges(&self, head: &Sha) -> Result<(), Refusal> {
-        let commit = self.pin(head)?.source();
-        let tried = self.tried(&commit)?.filter(|tried| tried.head == *head);
-        let tried = tried.ok_or_else(|| {
-            Refusal::new(format!("no trial of this machine passed {head}"))
-        })?;
-        let changed = self.main.git(&[
-            "diff",
-            "--name-only",
-            "-z",
-            &format!("{ORIGIN_MAIN}...{head}"),
-        ])?;
-        if let Some(other) = changed
-            .split_terminator('\0')
-            .find(|path| ![PIN, LOCKED].contains(path))
-        {
-            return Err(Refusal::new(format!(
-                "{head} changes {other}, which is no part of the pin"
-            )));
-        }
+        let (commit, tried) = self.moved_alone(head)?;
         if !self.stands(head)? {
             return Err(Refusal::new(format!(
                 "{head} was tried over another version than main names now"
@@ -253,6 +238,50 @@ impl Proofs<'_> {
             )));
         }
         self.sound(&commit, head)
+    }
+
+    /// The move of the request `pr` from one version to another. Refused unless its head `head` is the commit that the trial on
+    /// this machine passed, and changes the pin alone.
+    pub fn version(
+        &self,
+        pr: &PullRequestRef,
+        head: &Sha,
+    ) -> Result<VersionTried, Refusal> {
+        let (commit, tried) = self.moved_alone(head)?;
+        Ok(VersionTried {
+            url: pr.clone().into(),
+            head: head.clone(),
+            moves: VersionMove {
+                of: commit.repo,
+                from: self.pin(&format!("{head}^"))?.source().rev,
+                to: commit.rev,
+                back: tried.back,
+            },
+        })
+    }
+
+    /// The commit that `head` pins, with its trial. Refused unless that passed `head` itself, and it changes the pin alone.
+    fn moved_alone(&self, head: &Sha) -> Result<(Commit, Tried), Refusal> {
+        let commit = self.pin(head)?.source();
+        let tried = self.tried(&commit)?.filter(|tried| tried.head == *head);
+        let tried = tried.ok_or_else(|| {
+            Refusal::new(format!("no trial of this machine passed {head}"))
+        })?;
+        let changed = self.main.git(&[
+            "diff",
+            "--name-only",
+            "-z",
+            &format!("{ORIGIN_MAIN}...{head}"),
+        ])?;
+        if let Some(other) = changed
+            .split_terminator('\0')
+            .find(|path| ![PIN, LOCKED].contains(path))
+        {
+            return Err(Refusal::new(format!(
+                "{head} changes {other}, which is no part of the pin"
+            )));
+        }
+        Ok((commit, tried))
     }
 
     /// Whether origin's main still names the version over which `head`, the request of another one, was tried.
