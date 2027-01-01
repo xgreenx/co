@@ -231,7 +231,10 @@ const BLOCKING_P0: &str = "https://github.com/acme/infra/issues/8";
 /// What ends every answer to a question.
 const NONE_FITS: &str = "\nNone of these fits? Then recall has no answer: look in the code and the verdicts, or ask \
                          your team lead.\n";
-/// How `co recall` ends the notes it shows.
+/// What stands above the notes of an answer.
+const NOTES: &str = "notes of members that may fit, each by its first sentence; `co recall <its id>` prints it whole:";
+
+/// How `co recall` ends the notes it prints whole.
 const WRONG: &str = "A note here is wrong or out of date? `co note recheck <its id> --because \"<what is wrong>\"`: nobody \
                      is shown it until it is judged again.";
 
@@ -2492,14 +2495,17 @@ fn a_member_sends_a_note_back_or_ends_it() -> Outcome {
     Ok(())
 }
 
-/// A live note answers whoever asks, with its roles and its source: the nearest before the owner's decisions, the others
-/// after them. Its topic stands in the list of its roles' members alone; one that waits answers nobody. Breaks: look at
-/// the asker's roles, or print every note first.
+/// Each live note that fits a question answers whoever asks by its first sentence, behind the owner's decisions, also one
+/// that no event brings; its id prints it whole, and nothing else. Its topic stands in the list of its roles' members
+/// alone; one that waits answers nobody. Breaks: look at the asker's roles, print a note first, print each whole, or leave
+/// out the notes past the limit of the records.
 #[test]
 fn recall_answers_everybody_from_the_live_notes() -> Outcome {
     let desk = Desk::open();
     let now: At = NOW.parse()?;
-    let disk = "Clean the build output of a clone nobody builds in.";
+    let first = "Clean the build output of a clone nobody builds in.";
+    let disk =
+        "Clean the build output of a clone nobody builds in. Ask its owner before.";
     let topic = |topic: &str, question: &str| {
         Some(Topic {
             topic: topic.to_owned(),
@@ -2517,8 +2523,14 @@ fn recall_answers_everybody_from_the_live_notes() -> Outcome {
             true,
         ),
         (
-            note("A full disk stops every build.", "df", &[]),
-            topic("builds", "Why does no build start?"),
+            Form {
+                needed: Needed::Topic(Topic {
+                    topic: "builds".to_owned(),
+                    question: "Why does no build start?".to_owned(),
+                }),
+                ..note("A full disk stops every build.", "df", &[])
+            },
+            None,
             true,
         ),
         (
@@ -2559,17 +2571,30 @@ fn recall_answers_everybody_from_the_live_notes() -> Outcome {
         Ok::<_, Refusal>(())
     })?;
     let printed = desk.recall(&["what may I clean, the disk is full"], false)?;
-    let source = "  source: D-004, docs/decisions.md";
-    let nearest = format!(
-        "the nearest note of members; it may not answer:\nN-0001 (manager) {disk}\n{source}\n\n"
+    let notes = format!(
+        "{NOTES}\nN-0001 {first}\nN-0002 A full disk stops every build.\n{NONE_FITS}"
     );
-    let more = format!(
-        "\nmore notes of members, nearest first:\nN-0002 A full disk stops every build.\n{source}\n\n{WRONG}\n{NONE_FITS}"
+    assert_eq!(printed, notes, "only notes fit");
+    desk.add("manager", decision("clean the disk once it is full"))?;
+    let printed = desk.recall(&["what may I clean, the disk is full"], false)?;
+    let decisions = printed.strip_suffix(&format!("\n{notes}"));
+    assert!(
+        decisions.is_some_and(|text| text.contains("clean the disk once it is full")),
+        "{printed}"
     );
-    let decisions = printed
-        .strip_prefix(&nearest)
-        .and_then(|rest| rest.strip_suffix(&more));
-    assert!(decisions.is_some_and(|text| !text.is_empty()), "{printed}");
+    let whole = format!(
+        "N-0001 (manager) {disk}\n  source: D-004, docs/decisions.md\n\n{WRONG}\n"
+    );
+    assert_eq!(desk.recall(&["N-0001"], false)?, whole);
+    let fewest = RecallArgs {
+        terms: vec!["what may I clean, the disk is full".to_owned()],
+        all: false,
+        limit: 1,
+        topics: false,
+        repo: None,
+    };
+    let printed = desk.by("manager", |office| fewest.run(office, &desk.mail))?;
+    assert!(printed.ends_with(&notes), "{printed}");
     assert!(
         desk.topics("manager")?
             .ends_with("They are about:\n\nbuilds, disk, parser\n")
@@ -2586,19 +2611,18 @@ fn recall_answers_everybody_from_the_live_notes() -> Outcome {
         repo: Some("acme-labs/parser".parse()?),
     };
     let printed = desk.by("manager", |office| about.run(office, &desk.mail))?;
-    let kept = "may not answer:\nN-0005 (manager) [acme-labs/parser] The parser's disk holds its database.\n";
-    assert!(printed.contains(kept), "{printed}");
+    let kept = format!("{NOTES}\nN-0005 The parser's disk holds its database.\n");
+    assert!(printed.contains(&kept), "{printed}");
     let resting = desk.recall(&["D-004"], false)?;
     assert!(
-        resting.contains(&format!("may not answer:\nN-0001 (manager) {disk}\n")),
+        resting.contains(&format!("{NOTES}\nN-0001 {first}\n")),
         "{resting}"
     );
-    assert_eq!(resting.matches(WRONG).count(), 1, "{resting}");
     let lock = desk.recall(&["where does the lock of the lane live"], false)?;
     assert!(
-        lock.contains(
-            "may not answer:\nN-0003 (developer) The lane's lock lives on the disk.\n"
-        ),
+        lock.contains(&format!(
+            "{NOTES}\nN-0003 The lane's lock lives on the disk.\n"
+        )),
         "{lock}"
     );
     let again = "No note shares two words with this. Ask it in other words, or see `co recall --topics`.";

@@ -1,8 +1,8 @@
 //! Notes: what a member learned, with the moment another member needs it.
 //!
 //! One log outside every task, `notes/events.jsonl` on the tasks branch. A new note waits for a reader; a live one is
-//! shown at its event, and one without an event to nobody; an ended one stays in the log and is over for good. A note
-//! that replaces another ends it by going live.
+//! found by a question, and shown at its event where it has one; an ended one stays in the log and is over for good. A
+//! note that replaces another ends it by going live.
 
 mod form;
 mod near;
@@ -125,7 +125,7 @@ pub struct Moved {
 pub enum State {
     /// It waits for a reader and is shown to no one.
     Waiting,
-    /// Its reader let it in: it is shown, once an event brings it.
+    /// Its reader let it in: a question finds it, and its event brings it.
     Live,
     /// It is over.
     Ended(End),
@@ -344,7 +344,7 @@ impl Notes {
             .filter(|standing| standing.state == State::Live)
     }
 
-    /// The live notes that an event brings: the only ones a member is shown, also where a question finds them.
+    /// The live notes that an event brings, which a member is shown without a question.
     pub fn shown(&self) -> impl Iterator<Item = &Standing> {
         self.live().filter(|standing| standing.event().is_some())
     }

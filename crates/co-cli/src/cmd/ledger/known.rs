@@ -1,4 +1,4 @@
-//! The notes part of `co recall`: the shown notes nearest to a question, by their words and by their meaning, and the
+//! The notes part of `co recall`: the live notes nearest to a question, by their words and by their meaning, and the
 //! topics of those for the roles of the member who asks.
 
 use std::fmt;
@@ -36,7 +36,9 @@ use co_store::{
 pub(crate) const VECTORS: &str = "co/notes";
 /// What a member does next where no note shares enough words with a question.
 const AGAIN: &str = "Ask it in other words, or see `co recall --topics`.";
-/// How a member sends back a note of the answer, once below them all.
+/// What stands above the notes that stand as one line each.
+const NOTES: &str = "notes of members that may fit, each by its first sentence; `co recall <its id>` prints it whole:";
+/// How a member sends back a note that stands whole, once below them all.
 const WRONG: &str = "A note here is wrong or out of date? `co note recheck <its id> --because \"<what is wrong>\"`: nobody \
                      is shown it until it is judged again.";
 /// What stands before the topics a session starts with.
@@ -45,15 +47,14 @@ const TOPICS: &str = "Members before you left notes: how things here behave, wha
                       rule, a value or how something behaves, and after a result you did not expect. Where the code or \
                       a decision says otherwise, that wins. They are about:";
 
-/// What the notes say to a question, in two parts: the decisions stand between them, so a reader who cuts the output after
-/// a few lines still holds the best of each.
+/// What the notes say to a question.
 #[derive(Debug, Default)]
 pub(crate) struct Answered {
-    /// The nearest note, with an empty line after it; empty where none answers.
-    pub nearest: String,
-    /// The other notes and how to send one back, or that none answers, after an empty line; empty where there is nothing
-    /// to say.
-    pub rest: String,
+    /// The notes that fit, a line for each and whole where the question is its id; else that none fits, and nothing while
+    /// there is no note.
+    pub text: String,
+    /// Whether one fits.
+    pub fits: bool,
 }
 
 /// The live notes, and the roles of the member who asks.
@@ -91,15 +92,15 @@ impl Known {
         })
     }
 
-    /// The `limit` notes nearest to `question` of those that may answer it, whoever asks, each with its roles, its
-    /// places and its source; with `repo`, those of that repository alone. By words and by meaning; by words where the
-    /// model is missing or does not run. One line where none answers, and nothing while no note is shown.
-    pub(crate) fn answer(
-        &self,
-        question: &str,
-        limit: usize,
-        repo: Option<&Repo>,
-    ) -> Answered {
+    /// Whether `question` holds the ids of live notes and nothing else, so that no record answers it.
+    pub(crate) fn asks_notes(&self, question: &str) -> bool {
+        self.notes.asks_notes(question)
+    }
+
+    /// The live notes that may answer `question`, whoever asks, nearest first; with `repo`, those of that repository alone.
+    /// Each stands as its id and its first sentence, and one that the question names whole, with its roles, its places and
+    /// its source. Ordered by words and by meaning; by words where the model is missing or does not run.
+    pub(crate) fn answer(&self, question: &str, repo: Option<&Repo>) -> Answered {
         let about = |standing: &&Standing| {
             repo.is_none_or(|repo| {
                 standing.note.places().any(|place| place == repo.as_str())
@@ -107,54 +108,51 @@ impl Known {
         };
         let mut seen = self.notes.answering(question);
         seen.retain(about);
-        let meant = (!seen.is_empty() && self.files.stands())
-            .then(|| Self::meant(&seen, question, limit, &self.files));
-        let near = match meant {
-            Some(Ok(near)) => near,
-            unmeant => {
-                if let Some(Err(error)) = unmeant {
+        let by_id = Notes::asks_ids(question);
+        if !by_id && seen.len() > 1 && self.files.stands() {
+            match Self::meant(&seen, question, &self.files) {
+                Ok(near) => seen = near,
+                Err(error) => {
                     tracing::warn!(%error, "the notes were searched by words alone");
                 }
-                seen.truncate(limit);
-                seen
             }
-        };
-        let mut answered = Answered::default();
-        match near.split_first() {
-            Some((nearest, more)) => {
-                answered.nearest = format!(
-                    "the nearest note of members; it may not answer:\n{}\n",
-                    Entry(nearest)
-                );
-                if !more.is_empty() {
-                    let more: String = more
-                        .iter()
-                        .map(|standing| Entry(standing).to_string())
-                        .collect();
-                    answered.rest =
-                        format!("\nmore notes of members, nearest first:\n{more}");
-                }
-                answered.rest.push_str(&format!("\n{WRONG}\n"));
-            }
-            None if self.notes.shown().next().is_some() => {
-                let on = repo.map_or_else(String::new, |repo| format!(" about {repo}"));
-                answered.rest = match Notes::asks_ids(question) {
-                    true => format!("\nNo note{on} names it.\n"),
-                    false => {
-                        format!("\nNo note{on} shares two words with this. {AGAIN}\n")
-                    }
-                };
-            }
-            None => {}
         }
-        answered
+        if seen.is_empty() {
+            let on = repo.map_or_else(String::new, |repo| format!(" about {repo}"));
+            let text = match self.notes.live().next() {
+                None => String::new(),
+                Some(_) if by_id => format!("No note{on} names it.\n"),
+                Some(_) => format!("No note{on} shares two words with this. {AGAIN}\n"),
+            };
+            return Answered { text, fits: false };
+        }
+        let (named, near): (Vec<_>, Vec<_>) = seen
+            .into_iter()
+            .partition(|standing| Notes::asks_for(question, standing.note.id));
+        let mut parts = Vec::new();
+        if !named.is_empty() {
+            let whole: String = named
+                .into_iter()
+                .map(|standing| Entry(standing).to_string())
+                .collect();
+            parts.push(format!("{whole}\n{WRONG}\n"));
+        }
+        if !near.is_empty() {
+            let lines = near.into_iter().map(|Standing { note, .. }| {
+                format!("{} {}\n", note.id, note.form.text.first_sentence())
+            });
+            parts.push(format!("{NOTES}\n{}", lines.collect::<String>()));
+        }
+        Answered {
+            text: parts.join("\n"),
+            fits: true,
+        }
     }
 
-    /// The notes of `seen` nearest to `question` by words and by meaning, best first.
+    /// The notes of `seen` by how near they are to `question` in words and in meaning, best first.
     fn meant<'n>(
         seen: &[&'n Standing],
         question: &str,
-        limit: usize,
         files: &SearchFiles,
     ) -> Result<Vec<&'n Standing>, SearchError> {
         let passages: Vec<Passage> = seen
@@ -171,7 +169,7 @@ impl Known {
             Backend::Cpu
         };
         let search = Search::open(&passages, files, backend)?;
-        let found = search.search(&[question.to_owned()], limit)?;
+        let found = search.search(&[question.to_owned()], seen.len())?;
         let places = found.iter().flat_map(|ranked| &ranked.0);
         Ok(places
             .filter_map(|scored| seen.get(scored.number).copied())

@@ -156,6 +156,11 @@ impl Hits {
         self.hits.is_empty()
     }
 
+    /// Whether neither a record nor a place in the company's own texts matched.
+    pub fn found_nothing(&self) -> bool {
+        self.hits.is_empty() && self.guides.is_empty()
+    }
+
     /// Whether it asks in words and no record of the owner's answers it: each holds less than half of them.
     pub fn unanswered(&self) -> bool {
         self.asks() && !self.answered
