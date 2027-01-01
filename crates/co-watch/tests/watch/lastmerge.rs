@@ -305,7 +305,7 @@ impl Case {
         sent.map(|sent| (sent.to.join(" "), sent.text)).collect()
     }
 
-    /// What it keeps reads as the version before wrote it, which looked at no design.
+    /// What it keeps reads as the version before wrote it, which read no design.
     fn forgets_looks(&self) {
         let name = LastMerge::<Kept>::NAME;
         let kept = self
@@ -314,7 +314,7 @@ impl Case {
             .path()
             .join(format!("watch-told/{name}.json"));
         let text = fs::read_to_string(kept).unwrap();
-        let before = text.replace(",\"looked\":true", "");
+        let before = text.replace(",\"rows_read\":true", "");
         assert_ne!(before, text, "what was said is kept");
         self.desk.saved(name, &before);
     }
@@ -562,7 +562,8 @@ fn a_row_whose_design_lists_none_is_free_and_its_lead_has_nothing_to_do() {
     assert_eq!(case.told(), []);
 }
 
-/// Break: take what the version before said of a merged design, which looked for no rows, for an answer on them.
+/// Breaks: take what the version before said of a merged design, which looked for no rows, for an answer on them; or forget it
+/// where GitHub is silent, and the lead reads the same ask twice.
 #[test]
 fn a_row_whose_design_merged_before_this_version_is_free_too() {
     let mut case = Case::new();
@@ -572,6 +573,9 @@ fn a_row_whose_design_merged_before_this_version_is_free_too() {
     case.settles(URL, PrState::Merged);
     assert_eq!(case.told().len(), 1);
     case.forgets_looks();
+    *case.kept.whole.lock().unwrap() = None;
+    assert_eq!(case.told(), [], "nobody knows yet");
+    *case.kept.whole.lock().unwrap() = Some(false);
     assert_eq!(case.told(), [], "the same word goes out once");
 
     *case.kept.whole.lock().unwrap() = Some(true);

@@ -212,9 +212,9 @@ struct Said {
     /// When its builder last worked on something else since, so that the question lay unheard at the row.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     left: Option<At>,
-    /// Of a design, whether it was looked at if it lists rows; the version before looked at none.
+    /// Of a design, whether it was read if it lists rows; the version before read none.
     #[serde(default, skip_serializing_if = "Not::not")]
-    looked: bool,
+    rows_read: bool,
 }
 
 /// A merged row at one pass.
@@ -275,7 +275,7 @@ impl Round {
         let before = told.rows.get(id).and_then(|rows| rows.get(&name));
         let before = before.filter(|said| said.merged == merged);
         let said = match before {
-            Some(said) if said.looked => said.clone(),
+            Some(said) if said.rows_read => Some(said.clone()),
             _ => {
                 let freed = task.id.parse().map_err(Refusal::of).and_then(|task| {
                     let row = row.id().to_owned();
@@ -290,7 +290,7 @@ impl Round {
                         );
                         self.tells.push(Tell::notice(lead, &text, Wake::Ride));
                         // Nobody has to act on it, so nothing of it stands open.
-                        String::new()
+                        Some(String::new())
                     }
                     Ok(false) => {
                         let text = format!(
@@ -301,21 +301,28 @@ impl Round {
                         if before.is_none_or(|said| said.text != text) {
                             self.tells.push(Tell::owed(lead, &text, Wake::Now));
                         }
-                        text
+                        Some(text)
                     }
                     Err(error) => {
                         tracing::warn!(%error, task = %id, row = row.id(), "co_watch::lastmerge: whether a merged design lists rows is not known yet");
                         self.wakes(now + RETRY);
-                        return;
+                        None
                     }
                 };
-                Said {
-                    merged,
-                    text,
-                    looked: true,
-                    ..Said::default()
+                match text {
+                    Some(text) => Some(Said {
+                        merged,
+                        text,
+                        rows_read: true,
+                        ..Said::default()
+                    }),
+                    // What was said stands until an answer comes: dropped, it goes out a second time.
+                    None => before.cloned(),
                 }
             }
+        };
+        let Some(said) = said else {
+            return;
         };
         self.said
             .rows
