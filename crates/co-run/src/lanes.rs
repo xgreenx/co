@@ -918,7 +918,12 @@ impl Lanes {
     /// The copies that the runs of `repo` go over in `lane`, beside the queue `runs`; none where they go elsewhere.
     pub fn copies(&self, repo: &Repo, lane: Lane, runs: &Runs) -> Option<Copies> {
         let copied = lane.is_here() && self.repo.get(repo)?.copy;
-        copied.then(|| Copies::of(runs, repo, self.copies.clone()))
+        copied.then(|| self.copies_of_commits(repo, runs))
+    }
+
+    /// The copies that the runs of a commit of `repo` go over here, whatever the settings say of its other runs.
+    pub fn copies_of_commits(&self, repo: &Repo, runs: &Runs) -> Copies {
+        Copies::of(runs, repo, self.copies.clone())
     }
 
     /// How runs go quietly while `file` stands.

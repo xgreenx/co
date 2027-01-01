@@ -872,9 +872,11 @@ impl Turn {
         }
         // A repository's script sees to it itself.
         let quiet = self.entry.quiet && !scripted;
-        if quiet {
-            words = self.quiet.words(words);
-        }
+        let before = match quiet {
+            true => self.quiet.before(),
+            false => Vec::new(),
+        };
+        words.splice(..0, before.iter().cloned());
         let mut copy = None;
         let mut command = match (starts, &what.tree) {
             (Starts::Script(script), Some(tree)) => {
@@ -893,7 +895,8 @@ impl Turn {
             }
             (Starts::Copy(copies), Some(tree)) => {
                 let laid = copies.at(what, self.entry.place.unwrap_or(1));
-                match laid.command(what, tree, &words, folders) {
+                let words = words.split_at(before.len());
+                match laid.command(what, tree, words, folders) {
                     Ok(command) => {
                         copy = Some(laid);
                         command

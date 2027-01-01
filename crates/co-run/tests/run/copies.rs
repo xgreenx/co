@@ -42,7 +42,11 @@ use co_run::{
     Lane,
     Lanes,
     Line,
+    Made,
     Places,
+    Quiet,
+    RepositoryRow,
+    Rows,
     RunsError,
     State,
     What,
@@ -81,9 +85,15 @@ impl Machine {
     }
 
     fn ends(&self, what: What, copies: Copies) -> Outcome<State> {
+        self.ends_heeding(what, copies, Quiet::default())
+    }
+
+    /// The same, where the run goes quietly once `quiet` holds.
+    fn ends_heeding(&self, what: What, copies: Copies, quiet: Quiet) -> Outcome<State> {
         let place = self.runs.add(what, SystemClock.now().into())?;
         let id = place.id();
-        let (mut turn, _log) = place.taken(&self.runs)?;
+        let (turn, _log) = place.taken(&self.runs)?;
+        let mut turn = turn.heeding(quiet);
         let (stop, news) = (
             FileStop(self.folder.path().into()),
             Told(self.folder.path().into()),
@@ -285,6 +295,96 @@ fn a_run_has_the_priority_of_what_starts_it() -> Outcome {
         plain,
         "in its clone, beside another"
     );
+    Ok(())
+}
+
+/// Rows by which `run` makes something in each copy.
+fn making(run: String) -> Rows {
+    let made = Made {
+        from: vec![".".into()],
+        run,
+        when: None,
+    };
+    Rows {
+        usual: RepositoryRow {
+            made: vec![made],
+            ..RepositoryRow::default()
+        },
+        ..Rows::default()
+    }
+}
+
+/// Breaks: hand on settings or programs that a run left in its home; lose what it fetched; or follow a link that it left in the
+/// place of its home, and remove what lies there.
+#[test]
+fn the_home_of_a_run_keeps_what_was_fetched_alone() -> Outcome {
+    let (queue, lanes) = Machine::copying()?;
+    let commit: Sha = queue.clone().commit_all("a change").trim().parse()?;
+    let (said, outside) = (queue.path("said"), queue.path("outside"));
+    fs::create_dir(&outside)?;
+    fs::write(outside.join("own"), "")?;
+    let finds = format!(
+        "cd \"$HOME\" && echo \"$(find . -type f | sort | tr '\\n' ' ')\" >> '{}'",
+        said.display()
+    );
+    let leaves = format!(
+        "{finds}; mkdir -p .npm/_npx .npm/_cacache Library/Caches Library/Preferences; \
+         touch .npmrc .npm/_npx/one .npm/_cacache/one Library/Caches/one Library/Preferences/one"
+    );
+    let links = format!(
+        "{finds}; cd /; mv \"$HOME\" \"$HOME.aside\"; ln -s '{}' \"$HOME\"",
+        outside.display()
+    );
+    for script in [&leaves, &links, &finds] {
+        let what = What {
+            repo: Some("acme/tool".parse()?),
+            commit: Some(commit.clone()),
+            of_commit: true,
+            line: Some(Line::Request(7)),
+            lane: Lane::Short,
+            ..queue.what(&["sh", "-c", script])
+        };
+        let copies = lanes
+            .copies_of_commits(&"acme/tool".parse()?, &queue.runs)
+            .making(making("true".to_owned()));
+        queue.passes(what, copies)?;
+    }
+    let fetched = "./.npm/_cacache/one ./Library/Caches/one ";
+    assert_eq!(fs::read_to_string(&said)?, format!("\n{fetched}\n\n"));
+    let left: Vec<_> = fs::read_dir(&outside)?.collect::<Result<_, _>>()?;
+    assert_eq!(left.len(), 1, "{left:?}");
+    assert!(outside.join("own").exists());
+    Ok(())
+}
+
+/// Break: start what makes something at full speed while the command after it goes quietly.
+#[test]
+fn what_a_quiet_run_makes_is_made_quietly() -> Outcome {
+    let (queue, _) = Machine::copying()?;
+    let file = queue.path("lanes.toml");
+    let settings = fs::read_to_string(&file)?;
+    let pace = "[quiet]\nbefore = [\"env\", \"PACE=slow\"]\n";
+    fs::write(&file, format!("{settings}\n{pace}"))?;
+    let lanes = Lanes::of(&Build::at(queue.folder.path()))?;
+    let commit: Sha = queue.clone().commit_all("a change").trim().parse()?;
+    let said = queue.path("said");
+    let says =
+        |who: &str| format!("echo \"{who} ${{PACE-fast}}\" >> '{}'", said.display());
+    let what = What {
+        repo: Some("acme/tool".parse()?),
+        commit: Some(commit),
+        of_commit: true,
+        lane: Lane::Main,
+        ..queue.what(&["sh", "-c", &says("ran")])
+    };
+    let copies = lanes
+        .copies_of_commits(&"acme/tool".parse()?, &queue.runs)
+        .making(making(says("made")));
+    let holds = queue.path("quiet");
+    fs::write(&holds, "")?;
+    let ended = queue.ends_heeding(what, copies, lanes.quiet(Some(holds)))?;
+    assert_eq!(ended, State::Ended(End::Passed));
+    assert_eq!(fs::read_to_string(&said)?, "made slow\nran slow\n");
     Ok(())
 }
 

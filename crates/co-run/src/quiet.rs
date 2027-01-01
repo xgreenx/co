@@ -41,9 +41,9 @@ impl Quiet {
         self.file.as_ref().is_some_and(|file| file.exists())
     }
 
-    /// The words that start `command` quietly.
-    pub(crate) fn words(&self, command: Vec<String>) -> Vec<String> {
-        self.how.before.iter().cloned().chain(command).collect()
+    /// The words before a command that start it quietly.
+    pub(crate) fn before(&self) -> Vec<String> {
+        self.how.before.clone()
     }
 
     /// The variables of a quiet run.

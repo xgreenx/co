@@ -16,6 +16,7 @@ use std::{
 };
 
 use crate::{
+    away::SUBMODULE,
     entry::What,
     lanes::Lane,
     package::Manifest,
@@ -87,6 +88,26 @@ pub enum TreeError {
 
 impl Refuses for TreeError {}
 
+/// Why no copy can hold the files of a commit, with what to do instead.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum NoCopy {
+    /// A copy has the name of its repository.
+    #[error(
+        "the copy of a commit has the name of its repository, and the clone's `origin` names none on GitHub: \
+         `git remote add origin <its address>`, then add it again"
+    )]
+    Nameless,
+    /// Git lays none of them in a copy.
+    #[error(
+        "the copy of a commit holds no submodule, and this one has {}: leave out `--commit` and `--mac`, and the other machine \
+         runs it with them. What macOS alone answers does not run for this repository",
+        .0.join(", ")
+    )]
+    Submodules(Vec<String>),
+}
+
+impl Refuses for NoCopy {}
+
 impl What {
     /// The commit whose files these are; none when some are not committed.
     pub fn committed(&self) -> Result<Option<&Sha>, TreeError> {
@@ -94,6 +115,22 @@ impl What {
             return Ok(None);
         };
         Ok(Files::are_of(&self.clone, commit, tree)?.then_some(commit))
+    }
+
+    /// Why no copy has all its files; none where one has.
+    pub fn no_copy(&self) -> Result<Option<NoCopy>, TreeError> {
+        let Some(tree) = &self.tree else {
+            return Ok(None);
+        };
+        let listed = Files::asked(&self.clone, &["ls-tree", "-r", "-z", tree.as_str()])?;
+        let listed = listed.checked()?.stdout;
+        let listed = String::from_utf8_lossy(&listed);
+        let submodules = listed.split_terminator('\0').filter_map(|entry| {
+            let (kind, path) = entry.split_once('\t')?;
+            kind.starts_with(SUBMODULE).then(|| path.to_owned())
+        });
+        let submodules: Vec<String> = submodules.collect();
+        Ok((!submodules.is_empty()).then_some(NoCopy::Submodules(submodules)))
     }
 
     /// The clone's files that git does not know yet and that go with a run all the same: all but those it ignores and those
