@@ -53,7 +53,7 @@ struct Heard {
     proof: Proof,
     /// Whether the log keeps it whole; else its text is a line that somebody copied.
     whole: bool,
-    /// The address on the page that opens it; none for a copied line.
+    /// The address on the page that opens it, or the line that copies it; none where no message is known.
     link: Option<String>,
     /// What it answers, as each decision on it has it.
     questions: Vec<String>,

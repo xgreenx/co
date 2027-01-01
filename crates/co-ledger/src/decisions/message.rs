@@ -213,7 +213,7 @@ pub enum Proof {
     Page,
     /// Somebody copied them, and `co` found the one message of that time that holds them.
     Found {
-        /// By how many characters the message is longer than the copy; none where the log keeps the message.
+        /// How many characters of the message the copy lacks; none where the log keeps the message.
         longer: Option<usize>,
     },
     /// Somebody copied them, and no message is known that holds them.

@@ -33,6 +33,7 @@ use clap::{
     Args,
 };
 use co_core::{
+    Approvals,
     At,
     ClosedTasks,
     DecisionId,
@@ -57,6 +58,7 @@ use co_ledger::{
     },
 };
 use co_store::store::ReadStore;
+use co_sys::OwnFolder as _;
 use serde::{
     Deserialize,
     Serialize,
@@ -175,46 +177,30 @@ impl ToRead {
         Ok((!self.answer.is_empty()).then_some(Said::Whole(words)))
     }
 
-    /// Each of its decisions that is still tied to it, with the line that ends that.
-    fn untied(
-        &self,
-        ledger: &Ledger,
-        signature: Signature<'_>,
-    ) -> Result<Vec<(DecisionId, Line)>, Refusal> {
-        let mut untied = Vec::new();
-        for &decision in &self.decisions {
-            let line = ledger.untie(decision, &self.id, signature)?;
-            untied.extend(line.map(|line| (decision, line)));
-        }
-        Ok(untied)
-    }
-
-    /// `message`, which it is, with `words` marked as those of members of `closed` tasks; none where the log keeps it already.
-    /// Refused where the message is not what was read here, or still speaks of a closed task outside of `words`.
+    /// `message`, which it is, as the log is to keep it: with `words` marked as those of members of `closed` tasks, beside the
+    /// marks that it has there. Refused where the message is not what was read here, or still speaks of a closed task outside
+    /// of them.
     fn whole(
         &self,
         message: Option<&Message>,
         (words, closed): (&[KeptWords], &ClosedTasks),
-        copies: &Copies<'_>,
-    ) -> Result<Option<Message>, Refusal> {
-        let (id, ledger) = (&self.id, copies.ledger);
+        ledger: &Ledger,
+        approvals: &Approvals,
+    ) -> Result<Message, Refusal> {
+        let id = &self.id;
         let stands = |decision: &DecisionId| {
-            let decision = ledger.recorded(*decision)?;
-            (ledger.entry_of(decision) == Some(id)).then_some(decision)
+            let decision = ledger.recorded(*decision);
+            decision.is_some_and(|decision| ledger.entry_of(decision) == Some(id))
         };
-        let on: Option<Vec<&Decision>> = self.decisions.iter().map(stands).collect();
-        let on = on.ok_or_else(|| {
-            Refusal::new(format!(
+        if !self.decisions.iter().all(stands) {
+            return Err(Refusal::new(format!(
                 "{id}: a decision that the part names is not tied to it"
-            ))
-        })?;
-        if ledger.keeps(id) {
-            return Ok(None);
+            )));
         }
         let mut message = message.cloned().ok_or_else(|| {
             Refusal::new(format!("{id} is not in your conversations any more"))
         })?;
-        if message.beyond(&copies.all(&on)) != self.text {
+        if !message.is_whole_in(&self.text) {
             return Err(Refusal::new(format!(
                 "{id}: its text is not the one of the part, so nobody read what would be kept: write the parts anew"
             )));
@@ -232,6 +218,7 @@ impl ToRead {
             })?;
             message.kept.push(kept);
         }
+        let message = ledger.kept(message, approvals)?;
         let unmarked = |task: TaskId| {
             Refusal::new(format!(
                 "{id} speaks of {task}, whose texts stay with its members: answer with those words, \"{task}=<words>\""
@@ -241,7 +228,7 @@ impl ToRead {
         anybody
             .reads(&message.text, &message.kept)
             .map_err(unmarked)?;
-        Ok(Some(message))
+        Ok(message)
     }
 }
 
@@ -253,7 +240,7 @@ struct Found {
     tied: usize,
     /// How many of these say all that their message does.
     whole: usize,
-    /// How many messages say more than the copies of decisions that hold.
+    /// How many messages a manager is to read: they say more than the copies of decisions that hold, or are kept already.
     to_read: usize,
     /// The parts that hold these; empty where nothing was written.
     parts: Vec<PathBuf>,
@@ -262,9 +249,8 @@ struct Found {
 }
 
 /// What the answers of a part did.
-#[derive(Default)]
 struct Answered {
-    /// How many messages the log keeps whole by it.
+    /// How many messages the log keeps whole by it, or with more marks.
     kept: usize,
     /// The decisions whose message is the wrong one.
     wrong: Vec<DecisionId>,
@@ -307,7 +293,7 @@ impl DecisionTie {
             .iter()
             .zip(messages)
             .filter_map(|(decision, message)| {
-                Some((decision.id, Tie::of(&message?, &copies.line(decision))))
+                Some((decision.id, Tie::of(&message?, &copies.all(&[*decision]))))
             });
         let found: Vec<(DecisionId, Tie)> = found.collect();
 
@@ -320,10 +306,9 @@ impl DecisionTie {
         let before = ledger.shortened().map(|(decision, tie)| (decision.id, tie));
         let new = found.iter().map(|(id, tie)| (*id, tie));
         let mut short: BTreeMap<(At, EntryId), Vec<&Decision>> = BTreeMap::new();
-        for (id, tie) in before.chain(new.filter(|(_, tie)| tie.longer > 0)) {
-            if ledger.keeps(&tie.message) {
-                continue;
-            }
+        // What the log keeps already shows at once, so the manager sees whether the decision belongs to it.
+        let new = new.filter(|(_, tie)| tie.longer > 0 || ledger.keeps(&tie.message));
+        for (id, tie) in before.chain(new) {
             let of = (tie.sent, tie.message.clone());
             short.entry(of).or_default().extend(holds(id));
         }
@@ -354,7 +339,7 @@ impl DecisionTie {
                 })
             });
             done.parts = Part::write(to_read.collect(), to)?;
-            office.store.write(|write| {
+            let tied = office.store.write(|write| {
                 office.managers("the decision ledger belongs")?;
                 let by = office.caller()?;
                 let ledger = Ledger::of(write)?;
@@ -367,8 +352,18 @@ impl DecisionTie {
                     .filter_map(|(id, tie)| ledger.tie(*id, tie.clone(), signature()));
                 let lines: Vec<Line> = lines.collect();
                 write.add_rows(&lines, "decisions tied to their messages")?;
-                Ok::<_, Refusal>(())
-            })?;
+                // The marks of a kept message hide words of a decision from now on.
+                let kept = found.iter().filter(|(_, tie)| ledger.keeps(&tie.message));
+                let kept = kept.filter_map(|(id, _)| ledger.recorded(*id));
+                office.print_pages(write, kept)
+            });
+            if tied.is_err() && !done.parts.is_empty() {
+                // Nothing is tied to what they hold.
+                to.remove_own().map_err(|error| {
+                    Refusal::new(format!("{}: {error}", to.display()))
+                })?;
+            }
+            tied?;
         }
         done.took = began.elapsed();
         Ok(done)
@@ -380,24 +375,29 @@ impl DecisionTie {
             .map_err(|error| Refusal::new(format!("{}: {error}", part.display())))?;
         let part: Part = toml::from_str(&text)
             .map_err(|error| Refusal::new(format!("{}: {error}", part.display())))?;
-        let mut done = Answered::default();
+        let mut open = 0;
         let mut answers = Vec::new();
         for one in &part.message {
             match one.said()? {
                 Some(said) => answers.push((one, said)),
-                None => done.open += 1,
+                None => open += 1,
             }
         }
         let ids = answers.iter().map(|(one, _)| one.id.to_string()).collect();
         let messages = DecisionTie::cut(chat.named(&ids)?, office);
         let closed = office.build.closed_tasks().map_err(Refusal::of)?;
+        let approvals = &office.config.approvals;
         office.store.write(|write| {
             office.managers("the decision ledger belongs")?;
             let by = office.caller()?;
             let ledger = Ledger::of(write)?;
-            let copies = Copies::of(&ledger, office);
+            // The store may run this again, so it counts from nothing.
+            let mut done = Answered {
+                kept: 0,
+                wrong: Vec::new(),
+                open,
+            };
             let mut lines = Vec::new();
-            let mut changed: Vec<&Decision> = Vec::new();
             for (one, said) in &answers {
                 let signature = Signature {
                     by: &by,
@@ -405,28 +405,28 @@ impl DecisionTie {
                 };
                 match said {
                     Said::Wrong => {
-                        let untied = one.untied(&ledger, signature)?;
-                        let (decisions, ends): (Vec<_>, Vec<_>) =
-                            untied.into_iter().unzip();
+                        let untied = ledger.untie(&one.id, signature).into_iter();
+                        let (decisions, ends): (Vec<_>, Vec<_>) = untied.unzip();
                         done.wrong.extend(decisions);
                         lines.extend(ends);
                     }
                     Said::Whole(words) => {
                         let message = messages.get(&one.id.to_string());
-                        let whole = one.whole(message, (words, &closed), &copies)?;
-                        let line = whole.and_then(|whole| ledger.keep(&whole));
+                        let whole =
+                            one.whole(message, (words, &closed), &ledger, approvals)?;
+                        let line = ledger.keep(&whole);
                         done.kept += usize::from(line.is_some());
                         lines.extend(line);
                     }
                 }
-                changed
-                    .extend(one.decisions.iter().filter_map(|id| ledger.recorded(*id)));
             }
             write.add_rows(&lines, "messages behind decisions")?;
-            office.print_pages(write, changed)?;
-            Ok::<_, Refusal>(())
-        })?;
-        Ok(done)
+            let on = answers
+                .iter()
+                .flat_map(|(one, _)| ledger.on_message(&one.id));
+            office.print_pages(write, on)?;
+            Ok::<_, Refusal>(done)
+        })
     }
 
     /// Refused where the new folder `to` would stand in the store below `root`, which every member reads.
@@ -474,16 +474,12 @@ impl<'c> Copies<'c> {
         }
     }
 
-    /// The line that `decision` cites, else its own words.
-    fn line(&self, decision: &Decision) -> String {
-        self.ledger.texts(decision, self.store, &self.owner).text
-    }
-
-    /// The lines that `decisions` cite, and their own words.
+    /// The line that each of `decisions` cites, and its own words.
     fn all(&self, decisions: &[&Decision]) -> Vec<String> {
-        let copies = decisions
-            .iter()
-            .flat_map(|decision| [self.line(decision), decision.words.clone()]);
+        let copies = decisions.iter().flat_map(|decision| {
+            let line = self.ledger.texts(decision, self.store, &self.owner).text;
+            [line, decision.words.clone()]
+        });
         copies.collect()
     }
 }
@@ -497,7 +493,7 @@ impl Part {
 #   [\"T-0001=<words>\", …]              these words, without the marks, stay with the members of that closed task
 #   [\"wrong message\"]                   the decisions were not copied from it
 # Where you can't tell whether words are private, they are.
-# An empty answer leaves the message as it is.
+# An empty answer leaves the message as it is. Words that were marked once stay marked.
 ";
 
     /// Writes `messages` in parts into the new folder `to`, which this account alone may open. No message, no folder.
@@ -566,7 +562,7 @@ impl fmt::Display for Found {
         )?;
         writeln!(
             f,
-            "{to_read} messages say more than the lines of decisions that hold."
+            "{to_read} messages are to read: they say more than the lines of decisions that hold, or are kept already."
         )?;
         for part in parts {
             writeln!(f, "  {}", part.display())?;
@@ -584,7 +580,10 @@ impl fmt::Display for Found {
 impl fmt::Display for Answered {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let Answered { kept, wrong, open } = self;
-        writeln!(f, "{kept} messages are kept whole.")?;
+        writeln!(
+            f,
+            "{kept} messages are kept whole, or with more words marked."
+        )?;
         if !wrong.is_empty() {
             let wrong: Vec<String> = wrong.iter().map(ToString::to_string).collect();
             writeln!(f, "Not proven again, by your word: {}", wrong.join(", "))?;

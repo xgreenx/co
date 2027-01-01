@@ -1,10 +1,11 @@
 //! The link from a decision that somebody recorded from a copy to the message that it was copied from.
 
+use std::ops::Range;
+
 use co_core::{
     At,
     DecisionId,
     OneLine as _,
-    Refusal,
     pasted,
 };
 use serde::{
@@ -40,53 +41,72 @@ pub struct Tie {
     pub session: String,
     /// When it was sent.
     pub sent: At,
-    /// By how many characters the owner's own words in it are longer than the line that copies them.
+    /// How many characters of the owner's own words in it the copies lack.
     pub longer: usize,
 }
 
 impl Tie {
-    /// That to `message`, whose words `line` copies.
-    pub fn of(message: &Message, line: &str) -> Tie {
-        let length = |text: &str| text.one_line().chars().count();
+    /// That to `message`, which `copies` were taken from.
+    pub fn of(message: &Message, copies: &[String]) -> Tie {
+        let own = pasted::blanked(&message.text);
+        let lacks = message.lacking(copies).into_iter();
         Tie {
             message: message.id.clone(),
             session: message.session.clone(),
             sent: message.at,
-            longer: length(&message.own()).saturating_sub(length(line)),
+            longer: lacks.map(|part| own[part].one_line().chars().count()).sum(),
         }
     }
 }
 
 impl Message {
-    /// Its text with each part that none of `lines`, which copy it, holds between marks.
-    pub fn beyond(&self, lines: &[String]) -> String {
+    /// Where the parts of its text stand that none of `copies` holds, in its order: what was pasted is always among them.
+    fn lacking(&self, copies: &[String]) -> Vec<Range<usize>> {
         let own = pasted::blanked(&self.text);
-        let copied = lines.iter().flat_map(|line| match found(&own, line) {
+        let copied = copies.iter().flat_map(|copy| match found(&own, copy) {
             Some(whole) => vec![whole],
-            None => sentences(line)
-                .filter_map(|sentence| found(&own, &line[sentence]))
+            None => sentences(copy)
+                .filter_map(|sentence| found(&own, &copy[sentence]))
                 .collect(),
         });
+        // A copy runs over what was pasted between its words.
+        let mut lacking: Vec<Range<usize>> = pasted::blocks(&self.text).collect();
         let mut from = 0;
-        let mut beyond = Vec::new();
         let end = self.text.len()..self.text.len();
         for copied in joined(copied.collect()).into_iter().chain([end]) {
-            beyond.push(from..copied.start);
+            lacking.push(from..copied.start);
             from = copied.end;
         }
-        let [before, after] = MARKS;
-        let mut marked = self.text.clone();
-        for part in beyond.into_iter().rev() {
+        let parts = joined(lacking).into_iter().filter_map(|part| {
             let text = &self.text[part.clone()];
-            if !text.chars().any(char::is_alphanumeric) {
-                continue;
-            }
             let start = part.start + text.len() - text.trim_start().len();
             let end = part.start + text.trim_end().len();
+            text.chars()
+                .any(char::is_alphanumeric)
+                .then_some(start..end)
+        });
+        parts.collect()
+    }
+
+    /// Its text with each part that none of `copies` holds between marks.
+    pub fn beyond(&self, copies: &[String]) -> String {
+        let [before, after] = MARKS;
+        let mut marked = self.text.clone();
+        for Range { start, end } in self.lacking(copies).into_iter().rev() {
             marked.insert_str(end, after);
             marked.insert_str(start, before);
         }
         marked
+    }
+
+    /// Whether `marked` is its whole text, wherever marks stand in it.
+    pub fn is_whole_in(&self, marked: &str) -> bool {
+        let bare = |text: &str| {
+            MARKS
+                .iter()
+                .fold(text.to_owned(), |text, mark| text.replace(mark, ""))
+        };
+        bare(&self.text) == bare(marked)
     }
 }
 
@@ -144,28 +164,23 @@ impl Ledger {
         })
     }
 
-    /// The line that says, signed `signature`, that `message` is the wrong one for decision `id`, which no later look ties again;
-    /// none where that was said before. Refused where the decision is not tied to it.
+    /// Each decision that is tied to `message`, with the line that says, signed `signature`, that it is the wrong one: no later
+    /// look ties the decision again.
     pub fn untie(
         &self,
-        id: DecisionId,
         message: &EntryId,
         signature: Signature<'_>,
-    ) -> Result<Option<Line>, Refusal> {
-        if self.untied.contains(&id) {
-            return Ok(None);
-        }
-        if self.tied.get(&id).is_none_or(|tie| tie.message != *message) {
-            return Err(Refusal::new(format!("{id} is not tied to {message}")));
-        }
-        Ok(Some(Line {
-            v: Version,
-            row: Row::Untied {
+    ) -> Vec<(DecisionId, Line)> {
+        let tied = self.tied.iter().filter(|(_, tie)| tie.message == *message);
+        let untied = tied.map(|(&id, tie)| {
+            let row = Row::Untied {
                 id,
-                message: message.clone(),
+                message: tie.message.clone(),
                 by: signature.by.to_owned(),
                 at: signature.at,
-            },
-        }))
+            };
+            (id, Line { v: Version, row })
+        });
+        untied.collect()
     }
 }

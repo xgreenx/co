@@ -244,10 +244,13 @@ impl Ledger {
     }
 
     /// The closed task with whose members `message` stays, where `reader` is none of them: one decision on it that was recorded
-    /// there is enough.
+    /// there, or that cites a line of it, is enough.
     pub fn stays_with(&self, message: &Message, reader: &Reader<'_>) -> Option<TaskId> {
         let on = self.on_message(&message.id);
-        reader.kept_from(on.filter_map(|decision| decision.task.as_deref()))
+        reader.kept_from(on.flat_map(|decision| {
+            let own = decision.task.as_deref().into_iter();
+            own.chain(decision.source.task())
+        }))
     }
 
     /// The owner's words behind `decision` for `reader`; else the task with whose members they stay.

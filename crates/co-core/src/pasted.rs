@@ -1,6 +1,9 @@
 //! What a person pasted into a message, as Claude Code marks it.
 
-use std::sync::LazyLock;
+use std::{
+    ops::Range,
+    sync::LazyLock,
+};
 
 use regex::{
     Captures,
@@ -23,6 +26,11 @@ pub fn blanked(text: &str) -> String {
     PASTED
         .replace_all(text, |block: &Captures<'_>| " ".repeat(block[0].len()))
         .into_owned()
+}
+
+/// Where the pasted blocks stand in `text`.
+pub fn blocks(text: &str) -> impl Iterator<Item = Range<usize>> {
+    PASTED.find_iter(text).map(|block| block.range())
 }
 
 /// `text` with each pasted block by its first line alone, and how many blocks are longer than that.

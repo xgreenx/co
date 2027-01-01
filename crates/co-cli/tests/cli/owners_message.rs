@@ -748,7 +748,7 @@ fn a_copied_decision_is_tied_to_the_one_message_of_its_time() {
         (Proof::Found { longer }, Some(id(n)))
     };
     let tied = [
-        found(8, 2),
+        found(7, 2),
         unproven(),
         unproven(),
         unproven(),
@@ -870,4 +870,50 @@ fn a_read_message_is_kept_whole_under_its_old_decision() {
 
     let again = shop.co("manager", &["decision", "tie", "--dry-run"]);
     assert!(again.out.contains("\n0 are tied"), "{}", again.out);
+}
+
+/// Breaks: drop words that are marked once the message is kept; or leave them on the page of the task.
+#[test]
+fn a_second_answer_marks_words_of_a_message_that_is_kept() {
+    let shop = Shop::open();
+    let safe = "The safe is behind the clock.";
+    let text = format!("Sell tea in the shop. {safe}");
+    shop.typed(CLAUDE, &[(1, "2026-12-17T10:00:00.000Z", &text)]);
+    shop.copied("2026-12-17T10:00Z", "Sell tea in the shop.");
+    let part = shop.tie();
+    let first = shop.answer(&part, &["\"none\""]);
+    assert_eq!(first.code, Some(0), "{}", first.err);
+    assert!(shop.shown("developer", "P-0001").contains("clock"));
+
+    let second = shop.answer(&part, &[&format!("\"T-0008={safe}\"")]);
+    assert!(second.out.starts_with("1 messages"), "{}", second.out);
+    let shown = shop.shown("developer", "P-0001");
+    assert!(!shown.contains("clock"), "{shown}");
+}
+
+/// Breaks: show a kept message under a decision that was tied to it, and ask nobody; or untie the decisions alone that still hold.
+#[test]
+fn a_tie_to_a_kept_message_is_put_to_the_manager_and_ends_for_all() {
+    let shop = Shop::open();
+    let text = "Sell tea in the shop. Always.";
+    shop.typed(CLAUDE, &[(1, "2026-12-17T10:00:00.000Z", text)]);
+    let kept = shop.add(&id(1), &["--keep", "none"]);
+    assert_eq!(kept.code, Some(0), "{}", kept.err);
+    for _ in 0..2 {
+        shop.copied("2026-12-17T10:00Z", "Sell tea in the shop.");
+    }
+    let over = ["decision", "end", "P-0002", "--why", "the shop closed"];
+    assert_eq!(shop.co("manager", &over).code, Some(0));
+    let part = shop.tie();
+    assert!(
+        part.contains("P-0003") && !part.contains("P-0002"),
+        "{part}"
+    );
+
+    let wrong = shop.answer(&part, &["\"wrong message\""]);
+    assert!(wrong.out.contains("P-0002, P-0003"), "{}", wrong.out);
+    let behind = shop.behind();
+    let unproven = (Proof::Unknown, None);
+    assert_eq!(behind[1..], [unproven.clone(), unproven]);
+    assert!(matches!(behind[0].0, Proof::Typed(_)));
 }

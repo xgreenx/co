@@ -956,7 +956,7 @@ fn a_link_to_a_message_that_is_not_kept_opens_its_copy() {
         at: heard.at,
     };
     let copied = ledger.copied()[0].id;
-    let tie = Tie::of(&heard, "Paint it red.");
+    let tie = Tie::of(&heard, &["Paint it red.".to_owned()]);
     let line = ledger.tie(copied, tie, signature).expect("a copy");
     text += &format!("{}\n", line.line().expect("a line"));
     std::fs::write(log, text).expect("the log");
