@@ -1,10 +1,7 @@
 //! The rows that wait no more: who hears of one, what a lead hears, and a pass that is the first, repeated or failed.
 
 use std::{
-    collections::{
-        BTreeMap,
-        BTreeSet,
-    },
+    collections::BTreeSet,
     fs,
     slice,
     sync::Arc,
@@ -12,7 +9,6 @@ use std::{
 
 use co_core::{
     Finished,
-    Left,
     Moved,
     Orbit,
     Paused,
@@ -764,6 +760,35 @@ fn a_row_that_comes_free_while_its_takers_work_is_offered_once_one_rests() {
     }
     assert_eq!(desk.heard(), [told(PEER, "T-0001 Last is free")]);
     assert_eq!(desk.heard(), []);
+}
+
+/// Breaks: tell whoever takes such a row that it waits for nothing now; or forget who had it.
+#[test]
+fn a_row_that_nobody_heard_of_changes_from_how_it_stands() {
+    let last = |owner: &str| format!("| Last | {owner} | Mark | open |");
+    let desk = Desk::waits(&[
+        "| Mark | dry-team-lead | | open |",
+        &last("free (developer)"),
+    ]);
+    desk.opens(&[(LEAD, "Mark")]);
+    let asleep = || {
+        let told = desk.duties.turn(&mut desk.duty(AtWork));
+        assert_eq!(told, Passed::Told(Vec::new()));
+    };
+    let plan = |owner: &str| {
+        desk.after(&["| Mark | dry-team-lead | | done |", &last(owner)]);
+    };
+    plan("free (developer)");
+    asleep();
+    plan("dry-peer (took; was free (developer))");
+    assert_eq!(desk.heard(), [], "its taker knows of it");
+    plan("free (developer)");
+    asleep();
+    asleep();
+    assert_eq!(
+        desk.heard(),
+        [told(PEER, "T-0001 Last is free, dry-peer had it")]
+    );
 }
 
 /// Break: offer it to a member again that heard of it as its turn ended.
@@ -1585,38 +1610,10 @@ fn a_row_whose_take_is_refused_calls_nobody_and_its_lead_hears_why_once() {
         sent.map(|sent| (sent.to.join(" "), sent.text))
             .collect::<Vec<_>>()
     };
-    let why = "T-0001 row `Read` names neon-1, and nobody is called to it: its take would be refused: it is too large.";
+    let why = "T-0001 row `Read` names neon-1, and its take would be refused, so nobody is called to it: it is too large.";
     assert_eq!(refused(), [(LEAD.to_owned(), why.to_owned())]);
     assert_eq!(refused(), [], "a later pass");
     assert_eq!(desk.calls(Launched::UP), (vec![call("Read")], false));
-}
-
-/// Break: call a member to the row that it gave back a moment ago.
-#[test]
-fn a_row_given_back_by_the_one_it_names_is_its_leads() {
-    let desk = Desk::waits(&["| Read | dry-peer (took; was only dry-peer) | | open |"]);
-    assert_eq!(desk.heard(), []);
-    let left = Left {
-        name: "dry-peer".to_owned(),
-        row: "Read".to_owned(),
-        waits: Vec::new(),
-        branch: None,
-        done: String::new(),
-        left: String::new(),
-        tried: String::new(),
-        known: String::new(),
-        changes: String::new(),
-        because: None,
-        back: Some("It is for another role.".to_owned()),
-        handed_on: BTreeMap::new().into(),
-    };
-    desk.tasks
-        .append(TASK, &session(PEER), left.into(), None)
-        .unwrap();
-    desk.after(&["| Read | only dry-peer | | open |"]);
-    let text = "T-0001 row `Read` names dry-peer, and nobody is called to it: dry-peer gave it back. Name somebody else";
-    assert_eq!(desk.heard(), [(LEAD.to_owned(), true, text.to_owned())]);
-    assert_eq!(desk.heard(), [], "a later pass");
 }
 
 /// Break: count a member whose program a person starts in a terminal as called, where no message starts it.

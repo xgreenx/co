@@ -214,12 +214,12 @@ pub struct ResolvedTold {
     /// The rows that called the one member whom they name and stand open since, each with the session that was called.
     #[serde(default)]
     called: ByRow,
-    /// Since when each row stands open that called nobody yet.
+    /// Since when each row stands open that called nobody yet, by the task and the row's id.
     #[serde(default)]
-    uncalled: Since,
-    /// Since when each free row stands open whose offer reached nobody, as each who could take it was at work.
+    uncalled: BTreeMap<String, BTreeMap<String, At>>,
+    /// The free rows whose offer reached nobody, as each who could take them was at work, by the task and the row's id.
     #[serde(default)]
-    unoffered: Since,
+    unoffered: BTreeMap<String, BTreeMap<String, Unoffered>>,
     /// Those whose take refuses that member, each with the reason that its lead heard.
     #[serde(default)]
     refused: ByRow,
@@ -228,8 +228,15 @@ pub struct ResolvedTold {
 /// A text for each of some rows, by the task and the row's id.
 type ByRow = BTreeMap<String, BTreeMap<String, String>>;
 
-/// Since when each of some rows stands open, by the task and the row's id.
-type Since = BTreeMap<String, BTreeMap<String, At>>;
+/// A free row whose offer reached nobody.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+struct Unoffered {
+    /// Since when it stands open.
+    since: At,
+    /// Who had it when it came free, by name.
+    #[serde(default)]
+    had: Option<String>,
+}
 
 /// A row that waits for nothing and names one member alone.
 struct Calls<'l> {
@@ -357,8 +364,9 @@ pub enum ResolvedError {
 struct Turned {
     /// Who hears of them.
     tells: Vec<Tell>,
-    /// The free ones, each by its task and its id, whose offer reached nobody, as each who could take it was at work.
-    unheard: Vec<(String, String)>,
+    /// The free ones, each by its task and its id, whose offer reached nobody, as each who could take it was at work, with who had
+    /// it.
+    unheard: Vec<(String, String, Option<String>)>,
 }
 
 /// The open tasks and their plans as one pass reads them.
@@ -845,6 +853,7 @@ impl Look {
         offers: &impl Offering,
     ) -> Result<Turned, Refusal> {
         let mut unheard = Vec::new();
+        let hold = self.roster.hold.as_ref();
         let (mut tells, mut free) = (Vec::new(), Vec::new());
         let mut unpointed: BTreeMap<&str, Vec<String>> = BTreeMap::new();
         let mut stepless: BTreeMap<&str, Vec<String>> = BTreeMap::new();
@@ -865,12 +874,25 @@ impl Look {
                     Some(Mark::Taken(by)) => Some(by.as_str()),
                     _ => None,
                 };
-                let since = told.unoffered.get(&task.id).and_then(|rows| rows.get(id));
+                let waits = told.unoffered.get(&task.id).and_then(|rows| rows.get(id));
+                let waits = waits.filter(|_| Look::newly_free(row, mark, None));
+                if let Some(waits) = waits
+                    && !Look::newly_free(row, mark, was)
+                {
+                    let had = waits.had.as_deref();
+                    if hold.is_some_and(|hold| hold.stops(task, row)) {
+                        unheard.push((task.id.clone(), id.to_owned(), waits.had.clone()));
+                    } else if Look::hearers(task, row, waits.since).next().is_none() {
+                        free.push(Vacancy {
+                            task,
+                            row,
+                            had,
+                            heard: BTreeSet::new(),
+                        });
+                    }
+                    continue;
+                }
                 match (was, mark) {
-                    _ if Look::newly_free(row, mark, was)
-                        && since.is_some_and(|since| {
-                            Look::hearers(task, row, *since).next().is_some()
-                        }) => {}
                     _ if Look::newly_free(row, mark, was) => free.push(Vacancy {
                         task,
                         row,
@@ -970,7 +992,8 @@ impl Look {
             let (task, id) = (one.task, one.row.id());
             match offer {
                 Offer::Told(heard) if heard.is_empty() => {
-                    unheard.push((task.id.clone(), id.to_owned()));
+                    let had = one.had.map(str::to_owned);
+                    unheard.push((task.id.clone(), id.to_owned(), had));
                 }
                 Offer::Told(heard) => tells.extend(heard),
                 Offer::Beside => {}
@@ -1152,26 +1175,19 @@ impl<O: Offering> Resolved<O> {
                 }
                 continue;
             }
-            let name = &one.member.name;
-            let why = match one.task.gave_back(one.row.id(), name) {
-                true => Some(format!("{name} gave it back. Name somebody else")),
-                false => {
-                    let refusal = self.offers.refusal(one.task, one.row, one.member);
-                    refusal
-                        .map(|why| format!("its take would be refused: {}", why.reason()))
-                }
-            };
-            let Some(why) = why else {
+            let Some(why) = self.offers.refusal(one.task, one.row, one.member) else {
                 waiting.push(one);
                 continue;
             };
             self.again = Some(now + LOOK);
-            one.note(&why, &mut told.refused);
-            if heard != Some(why.as_str()) {
+            one.note(why.reason(), &mut told.refused);
+            if heard != Some(why.reason()) {
                 let text = format!(
-                    "{} row `{}` names {name}, and nobody is called to it: {why}",
+                    "{} row `{}` names {}, and its take would be refused, so nobody is called to it: {}",
                     one.task.id,
                     one.row.id(),
+                    one.member.name,
+                    why.reason()
                 );
                 tells.push(Tell::act(look.lead(one.task), text, Wake::Now));
             }
@@ -1302,18 +1318,12 @@ impl<O: Offering> Duty for Resolved<O> {
                 let Turned { mut tells, unheard } =
                     look.turned(&marks, &before, told, &self.offers)?;
                 let waited = mem::take(&mut told.unoffered);
-                for (task, id) in unheard {
-                    // It stays as it was, so that the next pass offers it.
-                    let was = before.get(&task).and_then(|rows| rows.get(&id));
-                    let rows = marks.entry(task.clone()).or_default();
-                    match was {
-                        Some(was) => rows.insert(id.clone(), was.clone()),
-                        None => rows.remove(&id),
-                    };
+                for (task, id, had) in unheard {
                     let since = waited.get(&task).and_then(|rows| rows.get(&id));
-                    let since = since.copied().unwrap_or_else(|| Look::opened_by(now));
+                    let since =
+                        since.map_or_else(|| Look::opened_by(now), |waits| waits.since);
                     let rows = told.unoffered.entry(task).or_default();
-                    rows.insert(id, since);
+                    rows.insert(id, Unoffered { since, had });
                     self.again = Some(now + LOOK);
                 }
                 tells.extend(
