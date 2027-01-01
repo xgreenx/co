@@ -97,7 +97,7 @@ pub struct NoToolchain(String);
 impl Toolchain {
     /// The toolchain that `rustup which` names in `folder`, or for `named`, such as `nightly-2026-08-10`, with the
     /// session's own settings of rustup, cargo and rustc left out and nothing installed. One that lies outside `toolchains`,
-    /// rustup's folder of them, is refused.
+    /// the folder of them in rustup's own, is refused.
     pub fn of(
         rustup: &Path,
         toolchains: &Path,
@@ -113,6 +113,7 @@ impl Toolchain {
             .current_dir(folder)
             .env_clear()
             .envs(Env::current().without_toolchain().0)
+            .envs(toolchains.parent().map(|home| ("RUSTUP_HOME", home)))
             .env("RUSTUP_AUTO_INSTALL", "0")
             .output_alone()
             .doing("start", rustup)?;

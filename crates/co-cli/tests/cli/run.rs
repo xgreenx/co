@@ -921,6 +921,138 @@ fn a_run_for_another_machine_alone_is_never_queued_for_this_one() {
     assert_eq!(listed.lines().count(), 4, "{listed}");
 }
 
+/// A company whose own store no variable tells, so that its queue lies below the home that the user database records, and a
+/// member whose program has another `HOME`.
+struct OtherHome {
+    company: Renamed,
+    case: Case,
+    /// The members' work folder, as the settings name it below the user's home.
+    work: PathBuf,
+    /// The member's `HOME`.
+    own: PathBuf,
+}
+
+impl OtherHome {
+    fn open() -> OtherHome {
+        let (company, case) = Case::copied("echo \"$HOME\" >> \"$JOURNAL\"");
+        let root = case.home.path().canonicalize().expect("the folder");
+        let above = "../".repeat(OtherHome::users().path().components().count() - 1);
+        let work = root.join("work");
+        let below = work.strip_prefix("/").expect("a path").display();
+        let file = company.at("bin/co.toml");
+        let settings = fs::read_to_string(&file).expect("the settings");
+        let named = settings.replacen(
+            "work = \"company-work\"",
+            &format!("work = \"{above}{below}\""),
+            1,
+        );
+        assert_ne!(named, settings, "the sample names no work folder");
+        fs::write(&file, named).expect("the settings");
+        company.leaves_github().expect("a company on this computer");
+        for (name, role, harness) in [
+            ("manager", "manager", "claude"),
+            ("joan", "developer", "codex"),
+        ] {
+            case.staff(Change::Hired {
+                at: at(),
+                session: format!("local_{name}"),
+                name: name.to_owned(),
+                role: role.to_owned(),
+                harness: harness.to_owned(),
+            });
+        }
+        symlink(case.folder.root(), company.at(".tasks")).expect("the store");
+        // So deep that the way to the work folder leads elsewhere from here.
+        let own = root.join("a/home/of/its/own/below/all/others");
+        fs::create_dir_all(&own).expect("its home");
+        OtherHome {
+            company,
+            case,
+            work,
+            own,
+        }
+    }
+
+    fn users() -> Home {
+        Home::of_user().expect("this user's home")
+    }
+
+    /// Adds a test of what `clone` holds now: whether it was queued, and what co said.
+    fn adds(&self, clone: &Path) -> (bool, String) {
+        let commit = clone.commit_all("a change");
+        let mut command = self
+            .case
+            .command(clone, "", &Case::of_commit(commit.trim()));
+        command
+            .env_remove("CO_STORE")
+            .env_remove("CLAUDE_CODE_HOST_SESSION_ID")
+            .env("HOME", &self.own)
+            .env("JOURNAL", self.case.path("journal"));
+        let ran = command.output().expect("co runs");
+        let said = String::from_utf8_lossy(&ran.stderr).into_owned();
+        (ran.status.success(), said)
+    }
+}
+
+/// Breaks: look below `HOME` for the queue; or hand that `HOME` on to what runs.
+#[test]
+fn a_member_with_a_home_of_its_own_adds_to_the_one_queue() {
+    let other = OtherHome::open();
+    let (is_queued, said) = other.adds(&other.case.path("clone"));
+    assert!(is_queued, "{said}");
+
+    let lock = other.work.join("runs/1.lock");
+    let lock = File::open(lock).expect("its run is in the one queue");
+    lock.lock_shared().expect("it ends");
+    let queue = Runs::at(other.work.join("runs")).expect("the queue");
+    let end = queue.one(1).expect("the run").entry.end;
+    assert_eq!(end, Some(End::Passed));
+    let users = OtherHome::users();
+    assert_eq!(
+        other.case.journal(),
+        format!("{}\n", users.path().display())
+    );
+    let left = fs::read_dir(&other.own).expect("its home").count();
+    assert_eq!(left, 0, "the queue wrote below the member's home");
+}
+
+/// Break: look below `HOME` for the members' work folders.
+#[test]
+fn code_of_another_vendor_s_member_stays_off_this_machine_whatever_home_is_set() {
+    let other = OtherHome::open();
+    let clone = other.work.join("joan/clone");
+    fs::create_dir_all(&clone).expect("a folder");
+    clone.init("main");
+    let engine = "https://github.com/ada/engine.git";
+    clone.run(&["remote", "add", "origin", engine]);
+    fs::write(clone.join("Cargo.toml"), "[workspace]\n").expect("the manifest");
+    let (is_queued, said) = other.adds(&clone);
+    assert!(
+        !is_queued && said.contains("joan's, who works in codex"),
+        "{said}"
+    );
+}
+
+/// The toolchain stands below the member's `HOME` alone, where no run looks for it. Break: look there, and one that stands in
+/// the user's home is missed.
+#[test]
+fn a_toolchain_is_looked_for_in_the_user_s_home_whatever_home_is_set() {
+    let other = OtherHome::open();
+    let lock = format!(
+        "[lock]\non = true\nwho = {{ all-but = [\"team-lead\"] }}\nplaces = []\nkept = [\"{TOOLCHAINS}\"]\n"
+    );
+    fs::write(other.company.at("build/shell.toml"), lock).expect("the settings");
+    let channel = "0.0.1";
+    let own = other.own.join(".rustup/toolchains").join(channel);
+    fs::create_dir_all(own).expect("a toolchain of its own");
+    let clone = other.case.path("clone");
+    let names = format!("[toolchain]\nchannel = \"{channel}\"\n");
+    fs::write(clone.join("rust-toolchain.toml"), names).expect("a toolchain file");
+    let (is_queued, said) = other.adds(&clone);
+    let missing = format!("the Rust toolchain {channel} is not on this machine");
+    assert!(!is_queued && said.contains(&missing), "{said}");
+}
+
 /// Breaks: record no role; take one for whoever is no member; or take the reason that a clone of another harness brings for
 /// the adder's own.
 #[test]

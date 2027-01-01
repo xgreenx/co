@@ -201,16 +201,18 @@ impl<'a> Formatters<'a> {
         ":(glob).github/workflows/*",
     ];
 
-    /// Those with the variables of `env`, looked for in the `folders` of `home` too.
+    /// Those with the variables of `env` and with `home` as their HOME, looked for in its `folders` too.
     pub(crate) fn new(
         company: &'a Company<'a>,
         env: &Env,
         (home, folders): (&'a Home, &'a ProgramFolders),
         toolchain: Option<&'a str>,
     ) -> Formatters<'a> {
+        let mut env = env.clone().without_builds();
+        env.0.insert("HOME".into(), home.path().into());
         Formatters {
             company,
-            env: env.clone().without_builds().with_programs(folders),
+            env: env.with_programs(folders),
             toolchain,
             home,
             folders,
