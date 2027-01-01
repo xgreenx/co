@@ -373,6 +373,28 @@ impl Desk {
         Told::read(&outside, carry, last, moved).expect("a look")
     }
 
+    /// The sources a look of [`OpenRequests`] reads from `github`, with this task's store and a fresh carry whose
+    /// known commits lie in `cache`.
+    fn request_sources(
+        &self,
+        github: &Arc<FakeGitHub>,
+        cache: &std::path::Path,
+    ) -> RequestSources {
+        let github = Arc::clone(github);
+        let reading = github.clone();
+        RequestSources {
+            store: Arc::clone(self.folder.shared().reading()),
+            settings: configured(self.config.clone(), StaffLimits::default()),
+            github: github.clone(),
+            carry: Arc::new(KeptCarry::new(
+                github,
+                Known::new(cache),
+                Carry::monotonic(),
+            )),
+            checks: Box::new(move |prs| reading.checks(prs)),
+        }
+    }
+
     /// What waits on `local_<key>` by what GitHub `told`.
     fn answer(&self, key: &str, told: Option<&Told>) -> Result<Next, NextError> {
         let ledger = Ledger::of(self.folder.store()).expect("the decisions");
@@ -1780,18 +1802,7 @@ fn a_draft_waits_for_no_role() {
         let github = Arc::new(github);
         let cache = TempDir::new().expect("a folder");
         let standings = Arc::new(OpenRequests::of(room(cache.path())));
-        let reading = github.clone();
-        let looks = RequestSources {
-            store: Arc::clone(desk.folder.shared().reading()),
-            settings: configured(desk.config.clone(), StaffLimits::default()),
-            github: github.clone(),
-            carry: Arc::new(KeptCarry::new(
-                github,
-                Known::new(cache.path()),
-                Carry::monotonic(),
-            )),
-            checks: Box::new(move |prs| reading.checks(prs)),
-        };
+        let looks = desk.request_sources(&github, cache.path());
         standings
             .look(&looks, &KeptFiles::default())
             .expect("a look");
@@ -3551,6 +3562,47 @@ fn a_requests_files_are_listed_after_a_look_and_told_at_their_head() {
     assert_eq!(files(), Some(vec!["b.rs".to_owned()]));
 }
 
+/// The daemon counts the file diffs it keeps for the open requests: for each request whose files are listed, their
+/// owned bytes, the largest, and how many are open; none before the first list. Breaks, each in turn: count before the
+/// files are listed; leave a file's patch out of the bytes; or count the separate paths twice or not at all.
+#[test]
+fn the_daemon_counts_the_file_diffs_it_keeps() {
+    use co_core::daemon::{
+        CountsMemory,
+        MemoryKind,
+        MemoryTable,
+    };
+    let desk = Desk::open();
+    let cache = TempDir::new().expect("a folder");
+    let mut github = github(ci(HEAD, RollupState::Success, &[]));
+    github.files = [(URL.to_owned(), vec!["a.rs".to_owned(), "b.rs".to_owned()])].into();
+    github.patches = [
+        ("a.rs".to_owned(), "aaa".to_owned()),
+        ("b.rs".to_owned(), "bbbbbb".to_owned()),
+    ]
+    .into();
+    let github = Arc::new(github);
+    let looks = desk.request_sources(&github, cache.path());
+    let standings = OpenRequests::of(room(cache.path()));
+    let kept = KeptFiles::default();
+    standings.hear(&event(Kind::PullRequest));
+    standings.look(&looks, &kept).expect("a look");
+    assert_eq!(standings.held(), vec![], "none before the files are listed");
+    standings.list(&looks, &kept, standings.changes());
+    // a.rs: 4 (filename) + 8 ("modified") + 3 (patch); b.rs: 4 + 8 + 6; and the paths "a.rs" + "b.rs" = 8.
+    let bytes = (4 + 8 + 3) + (4 + 8 + 6) + 8;
+    assert_eq!(
+        standings.held(),
+        vec![MemoryTable {
+            kind: MemoryKind::GitHubFiles,
+            entries: 1,
+            open: Some(1),
+            bytes,
+            largest: Some(bytes),
+        }]
+    );
+}
+
 /// Something done beside a request, as a label or another text, moves nothing that is held of it as the event names it.
 /// Breaks: ask at each label; or pass over one that names another head, another base or a draft, as the event before it may
 /// be lost, or a changed title, base or merge by itself.
@@ -3674,18 +3726,7 @@ fn the_requests_under_review_are_not_known_before_the_first_look() {
             activities: [(URL.to_owned(), activity)].into(),
             ..github(ci)
         });
-        let reading = github.clone();
-        let looks = RequestSources {
-            store: Arc::clone(desk.folder.shared().reading()),
-            settings: configured(desk.config.clone(), StaffLimits::default()),
-            github: github.clone(),
-            carry: Arc::new(KeptCarry::new(
-                github,
-                Known::new(cache.path()),
-                Carry::monotonic(),
-            )),
-            checks: Box::new(move |prs| reading.checks(prs)),
-        };
+        let looks = desk.request_sources(&github, cache.path());
         standings
             .look(&looks, &KeptFiles::default())
             .expect("a look");

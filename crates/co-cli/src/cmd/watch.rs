@@ -6,7 +6,11 @@ use co_command::ghapp::AppConfig;
 use co_core::{
     Refusal,
     daemon,
-    daemon::StoreId,
+    daemon::{
+        HeldMemory,
+        MemoryRoute,
+        StoreId,
+    },
 };
 use co_ledger::{
     decisions::Ledger,
@@ -22,6 +26,7 @@ use co_store::{
     raised::TaskQuestions,
     task::Tasks as _,
 };
+use co_sys::Bytes;
 use co_watch::{
     conflicts::ConflictsTold,
     costs::{
@@ -50,6 +55,7 @@ use jiff::{
     Timestamp,
 };
 use std::{
+    fmt,
     io::Write,
     process::ExitCode,
 };
@@ -85,7 +91,8 @@ pub enum WatchArgs {
     /// spared in the last seven days, a line for each repository: every piece that went into a request after its link
     /// counts as one that would have had the same reviews and one run of ci in a request of its own. Then for each of these
     /// days how many requests somebody else than their author helped with (`co pr helped`) or put a change into, and how
-    /// long the finished branches waited that got a place or went into another request.
+    /// long the finished branches waited that got a place or went into another request. Last, what the daemon holds in
+    /// memory now: its whole footprint, the file diffs it keeps for the open requests, and the bytes no table counts yet.
     Costs,
     /// What the co daemon asked of GitHub in the last hour: each login's calls by the part that made them and by route,
     /// beside what GitHub says is used of its limits.
@@ -140,8 +147,8 @@ impl Company<'_> {
         )))
     }
 
-    /// Prints the newest version's last full eight minutes, or its first while that goes on, what joining spared, and what
-    /// came of each lint's finds.
+    /// Prints the newest version's last full eight minutes, or its first while that goes on, what joining spared, what
+    /// came of each lint's finds, and what the daemon holds in memory now, as the daemon counts it on demand.
     fn costs(&self, out: &mut dyn Write) -> Result<ExitCode, Refusal> {
         let home = self.records_home()?;
         let reader = self.reader()?;
@@ -177,6 +184,17 @@ impl Company<'_> {
             out.print(format_args!(
                 "\nwhat the lints found in the last thirty days\n{lints}"
             ))?;
+        }
+        if let Ok(daemon) = self.daemon() {
+            match daemon::ask::<MemoryRoute>(daemon, &(), ANSWER) {
+                Ok(memory) => out.print(format_args!(
+                    "\nwhat the daemon holds now\n{}",
+                    HeldMemoryLines(&memory)
+                ))?,
+                Err(error) => out.print(format_args!(
+                    "\nwhat the daemon holds now: not read: {error}\n"
+                ))?,
+            }
         }
         Ok(ExitCode::SUCCESS)
     }
@@ -231,5 +249,38 @@ impl Company<'_> {
         };
         Next::of(&self.session()?.id, &reads, self.queue()?)
             .map_err(|error| refused(error.to_string()))
+    }
+}
+
+/// What the daemon holds as `co costs` prints it: the whole footprint, a line for each counted table (its kind, how
+/// many entries and how many of an open or not-yet-told request, the bytes it holds and its largest single entry), and
+/// the bytes no table names yet.
+struct HeldMemoryLines<'h>(&'h HeldMemory);
+
+impl fmt::Display for HeldMemoryLines<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if let Some(footprint) = self.0.footprint {
+            writeln!(f, "footprint {}", Bytes(footprint))?;
+        }
+        for table in &self.0.tables {
+            let entries = if table.entries == 1 {
+                "entry"
+            } else {
+                "entries"
+            };
+            write!(f, "- {}: {} {entries}", table.kind, table.entries)?;
+            if let Some(open) = table.open {
+                write!(f, ", {open} open or not told yet")?;
+            }
+            write!(f, ", {}", Bytes(table.bytes as u64))?;
+            if let Some(largest) = table.largest {
+                write!(f, ", the largest {}", Bytes(largest as u64))?;
+            }
+            writeln!(f)?;
+        }
+        if let Some(unnamed) = self.0.unnamed() {
+            writeln!(f, "- not counted yet: {}", Bytes(unnamed))?;
+        }
+        Ok(())
     }
 }

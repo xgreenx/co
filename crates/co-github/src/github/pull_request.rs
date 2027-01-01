@@ -405,6 +405,17 @@ impl FileDiff {
         std::iter::once(self.filename.as_str()).chain(self.previous_filename.as_deref())
     }
 
+    /// The bytes its strings own: its path, status, old path, blob and patch. The patch, the full diff text, holds
+    /// most of them. The fixed fields are left out, since a count of what a daemon keeps resident is about the
+    /// buffers.
+    pub fn diff_bytes(&self) -> usize {
+        self.filename.len()
+            + self.status.len()
+            + self.previous_filename.as_deref().map_or(0, str::len)
+            + self.blob.as_deref().map_or(0, str::len)
+            + self.patch.as_deref().map_or(0, str::len)
+    }
+
     /// Every path of `files`, with the old one of each that was renamed.
     pub fn all_paths(files: &[FileDiff]) -> Vec<String> {
         files

@@ -40,6 +40,11 @@ use co_core::{
     Ruling,
     Sha,
     Whole as _,
+    daemon::{
+        CountsMemory,
+        MemoryKind,
+        MemoryTable,
+    },
 };
 use co_github::{
     Activity,
@@ -1759,5 +1764,38 @@ impl Hears for OpenRequests {
         }
         self.heard.fetch_add(1, Ordering::SeqCst);
         self.room.wake();
+    }
+}
+
+impl CountsMemory for OpenRequests {
+    /// The file diffs the standings keep, one [`MemoryKind::GitHubFiles`] table: an entry for each request whose files
+    /// GitHub listed whole, how many of those are open or not told yet, the owned bytes of every diff's patch and
+    /// paths, and the bytes of the single request that holds the most. A request whose list GitHub cut short holds no
+    /// diff and is left out. The lock is held only to take the snapshot, never through the count.
+    fn held(&self) -> Vec<MemoryTable> {
+        let told = self.told();
+        let listed = told.requests.values().filter_map(|standing| {
+            let files = standing.listed.as_ref()?;
+            (files.files().is_some() || files.paths().is_some())
+                .then_some((standing, files))
+        });
+        let (mut entries, mut open, mut bytes, mut largest) = (0, 0, 0usize, 0usize);
+        for (standing, files) in listed {
+            let held = files.diff_bytes();
+            entries += 1;
+            open += usize::from(standing.open());
+            bytes += held;
+            largest = largest.max(held);
+        }
+        if entries == 0 {
+            return Vec::new();
+        }
+        vec![MemoryTable {
+            kind: MemoryKind::GitHubFiles,
+            entries,
+            open: Some(open),
+            bytes,
+            largest: Some(largest),
+        }]
     }
 }
