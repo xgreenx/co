@@ -3,7 +3,8 @@
 //! conversation.
 //!
 //! Every event (a line the CLI prints, its exit, a ring, a signal) goes through one channel and is handled on the
-//! thread that runs [`Launcher::run`], so the launcher's state has one writer.
+//! thread that runs [`Launcher::run`], so the launcher's state has one writer. Its record alone has a second one, the
+//! program that notes a start of its own in it.
 
 use std::{
     collections::{
@@ -552,8 +553,14 @@ impl Launcher<'_> {
     /// Runs the member until a signal stops it or the co build moves between turns; a running process is stopped and
     /// the record cleared either way.
     pub fn run(mut self) -> Exit {
-        if self.seated() {
-            self.read_usage();
+        match self.seated() {
+            Ok(true) => self.read_usage(),
+            Ok(false) => {}
+            Err(error) => tracing::warn!(
+                member = %self.launch.member,
+                %error,
+                "co_staff::harness::launcher::Launcher::run: the lock of the CLI did not open, so its usage is not read"
+            ),
         }
         let exit = self.serve();
         self.stop_turn();
@@ -577,9 +584,7 @@ impl Launcher<'_> {
                 if self.moved() {
                     return Exit::Reload;
                 }
-                if self.seated() {
-                    self.summon();
-                }
+                self.summon();
                 continue;
             }
             if idle {
@@ -644,24 +649,14 @@ impl Launcher<'_> {
     }
 
     /// Whether the launcher holds the lock of the member's CLI; where somebody else does, its end comes as an event.
-    fn seated(&mut self) -> bool {
+    fn seated(&mut self) -> io::Result<bool> {
         if self.seat.is_some() {
-            return true;
-        }
-        if self.waiting {
-            return false;
+            return Ok(true);
         }
         let path = self.launch.folder().join(SEAT);
-        match FileLock::try_open(&path) {
-            Ok(Some(seat)) => {
-                self.seat = Some(seat);
-                return true;
-            }
-            Ok(None) => {}
-            Err(error) => {
-                self.halt(&format!("{}: {error}", path.display()));
-                return false;
-            }
+        self.seat = FileLock::try_open(&path)?;
+        if self.seat.is_some() {
+            return Ok(true);
         }
         tracing::info!(
             member = %self.launch.member,
@@ -670,7 +665,7 @@ impl Launcher<'_> {
         self.waiting = true;
         let sender = self.sender.clone();
         thread::spawn(move || drop(sender.send(Event::Seat(FileLock::open(&path)))));
-        false
+        Ok(false)
     }
 
     /// Goes on once a person's start of the CLI ended.
@@ -681,7 +676,9 @@ impl Launcher<'_> {
                 self.seat = Some(seat);
                 self.read_usage();
             }
-            Err(error) => self.halt(&format!("the lock of its CLI: {error}")),
+            Err(error) => {
+                self.failed(Why::Broke(format!("the lock of its CLI: {error}")))
+            }
         }
     }
 
@@ -828,6 +825,16 @@ impl Launcher<'_> {
             .collect();
         if fresh.is_empty() {
             return;
+        }
+        match self.seated() {
+            Ok(true) => {}
+            Ok(false) => {
+                self.ask = Some(Instant::now());
+                return;
+            }
+            Err(error) => {
+                return self.failed(Why::Broke(format!("the lock of its CLI: {error}")));
+            }
         }
         let shown: Vec<String> = fresh.iter().map(MessageId::to_string).collect();
         let summon = Summon {
