@@ -20,8 +20,10 @@ use serde::Deserialize;
 
 use super::{
     Answered,
+    Cause,
     Helpers,
     Look,
+    Lost,
     Mind,
     Named,
     Question,
@@ -94,6 +96,14 @@ impl Said {
         let (from, to) = (answer.find('{')?, answer.rfind('}')?);
         serde_json::from_str(answer.get(from..=to)?).ok()
     }
+}
+
+/// The texts that are searched.
+struct Guides {
+    /// The place of each in the look's texts.
+    places: Vec<usize>,
+    /// Each with its situations alone.
+    texts: Vec<Readable>,
 }
 
 /// A text that is near to a sentence.
@@ -250,7 +260,8 @@ impl Look {
             dollars,
             lost: None,
         };
-        if self.about.only_looks() {
+        let guides = self.guides();
+        if self.about.only_looks() || guides.texts.is_empty() {
             return Ok(none(0.0));
         }
         let scene = self.state.scene(&self.about);
@@ -263,10 +274,12 @@ impl Look {
         })?;
         let Said { acts } =
             Said::read(&text).ok_or_else(|| Unanswered::unread(dollars))?;
-        let near = self.near(helpers, &acts).map_err(|error| Unanswered {
-            dollars: dollars + error.dollars,
-            ..error
-        })?;
+        let near = self
+            .near(helpers, &guides, &acts)
+            .map_err(|error| Unanswered {
+                dollars: dollars + error.dollars,
+                ..error
+            })?;
         let near: Vec<(usize, &Near<'_>)> = (1..)
             .zip(&near)
             .filter(|(_, one)| !self.without.contains(&one.text.text.id))
@@ -303,10 +316,14 @@ impl Look {
             match answer {
                 Ok(answered) => {
                     dollars += answered.dollars;
+                    let verdicts = verdicts(&answered.text);
+                    if verdicts.is_empty() {
+                        lost = Some(Lost::Failed(Cause::Unread));
+                        continue;
+                    }
                     heard = true;
-                    let yes = yes(&answered.text);
                     let part = near.iter().skip(first).step_by(WEIGHERS);
-                    kept.extend(part.filter(|(nth, _)| yes.contains(nth)));
+                    kept.extend(part.filter(|(nth, _)| verdicts.contains(&(*nth, true))));
                 }
                 Err(error) => {
                     dollars += error.dollars;
@@ -326,13 +343,8 @@ impl Look {
         })
     }
 
-    /// The texts nearest to each of `sentences` by their situations alone, every one once, the nearest first. One that only tells
-    /// what happened is none of them.
-    fn near<'l>(
-        &'l self,
-        helpers: &dyn Helpers,
-        sentences: &'l [String],
-    ) -> Result<Vec<Near<'l>>, Unanswered> {
+    /// The texts that a sentence can be held against: each has a situation and guides later work.
+    fn guides(&self) -> Guides {
         let guide = self.texts.iter().enumerate();
         let guide = guide
             .filter(|(_, one)| !one.when.is_empty() && one.holds != Some(Holds::Past));
@@ -344,14 +356,25 @@ impl Look {
                 (place, one)
             })
             .unzip();
-        if sentences.is_empty() || texts.is_empty() {
+        Guides { places, texts }
+    }
+
+    /// Those of `guides` that are nearest to each of `sentences` by their situations alone, every one once, the nearest first.
+    fn near<'l>(
+        &'l self,
+        helpers: &dyn Helpers,
+        guides: &Guides,
+        sentences: &'l [String],
+    ) -> Result<Vec<Near<'l>>, Unanswered> {
+        let Guides { places, texts } = guides;
+        if sentences.is_empty() {
             return Ok(Vec::new());
         }
         let lines: Vec<(Measure, String)> = sentences
             .iter()
             .map(|sentence| (Measure::Meaning, sentence.clone()))
             .collect();
-        let found = helpers.nearest(&texts, &lines, self.about.near())?;
+        let found = helpers.nearest(texts, &lines, self.about.near())?;
         let mut best: BTreeMap<usize, Near<'l>> = BTreeMap::new();
         for (sentence, ranking) in sentences.iter().zip(found) {
             for (nth, score) in ranking {
@@ -380,13 +403,19 @@ impl Look {
     }
 }
 
-/// The numbers to which `answer` says yes: a line for each, `<number> | yes | <the act> | <what changes>`.
-fn yes(answer: &str) -> Vec<usize> {
+/// Each number that `answer` judges, and whether it says yes: a line for each, `<number> | no | <why>` or
+/// `<number> | yes | <the act> | <what changes>`.
+fn verdicts(answer: &str) -> Vec<(usize, bool)> {
     let lines = answer.lines().filter_map(|line| {
         let mut cells = line.split('|').map(str::trim);
         let (nth, says) = (cells.next()?, cells.next()?);
         cells.next()?;
-        (says == "yes").then(|| nth.parse().ok()).flatten()
+        let says = match says {
+            "yes" => true,
+            "no" => false,
+            _ => return None,
+        };
+        Some((nth.parse().ok()?, says))
     });
     lines.collect()
 }

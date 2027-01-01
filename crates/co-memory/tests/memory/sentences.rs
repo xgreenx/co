@@ -164,7 +164,7 @@ fn minds() -> Minds {
                 2,
                 "2 | yes | ends the shift | asks first\n1 | yes | not its own | none",
             ),
-            (3, "3 | yes"),
+            (3, "3 | no | a later act\n3 | yes"),
         ]
         .into(),
         ..Minds::default()
@@ -261,17 +261,35 @@ fn a_failed_question_loses_its_own_part() {
     }
 }
 
-/// A call that changes nothing costs nothing. Break: ask a model at each file that is read.
+/// An answer that judges nothing is none. Break: take it for one by which no text changes the work.
 #[test]
-fn a_call_that_only_looks_asks_nobody() {
-    let minds = Arc::new(minds());
-    let mut look = asked();
-    if let About::Call { tool, .. } = &mut look.about {
+fn an_answer_without_a_verdict_is_lost() {
+    let mut one = minds();
+    one.weighs.insert(2, "I can't judge these.");
+    let found = fitting(asked(), &Arc::new(one));
+    assert_eq!(found.named(), ["N-7"]);
+    let (_, part) = &found.report.ways[0];
+    assert_eq!((part.end, part.cause), (End::Failed, Some(Cause::Unread)));
+}
+
+/// A call that changes nothing costs nothing, nor does a step while no text has a situation. Breaks: ask a model at each file that is
+/// read; or ask for sentences that nothing is held against.
+#[test]
+fn a_look_that_can_find_nothing_asks_nobody() {
+    let mut reads = asked();
+    if let About::Call { tool, .. } = &mut reads.about {
         *tool = "Grep".to_owned();
     }
-    let found = fitting(look, &minds);
-    assert!(minds.asked.lock().whole().is_empty());
-    assert!(!found.report.is_failed() && found.report.dollars() == 0.0);
+    let mut undescribed = asked();
+    for one in &mut undescribed.texts {
+        one.when.clear();
+    }
+    for look in [reads, undescribed] {
+        let minds = Arc::new(minds());
+        let found = fitting(look, &minds);
+        assert!(minds.asked.lock().whole().is_empty());
+        assert!(!found.report.is_failed() && found.report.dollars() == 0.0);
+    }
 }
 
 /// Each kind of step has its own words, and the end of a turn brings the changes before it. Breaks: leave the newest prompt out, whose
