@@ -36,7 +36,8 @@ pub enum Sentence {
     Unproved,
 }
 
-/// What a sentence may name: the words and the pieces between backticks of stored texts.
+/// What a sentence may name: the words and the pieces between backticks of stored texts. Signs alone, such as a full stop behind a
+/// piece or the star of a list, are no words.
 struct Named<'t> {
     words: BTreeSet<&'t str>,
     codes: BTreeSet<&'t str>,
@@ -46,6 +47,7 @@ impl<'t> Named<'t> {
     fn of(texts: &[&'t str]) -> Named<'t> {
         let parted = |sign: char| sign.is_whitespace() || sign == '`';
         let words = texts.iter().flat_map(|text| text.split(parted));
+        let words = words.filter(|word| word.contains(char::is_alphanumeric));
         let codes = texts
             .iter()
             .flat_map(|text| text.split('`').skip(1).step_by(2));

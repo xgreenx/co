@@ -339,8 +339,8 @@ impl Hands for Reads {
 /// sign that nobody sees; lose the stored text with the sentence; or not tell the log why it was left out.
 #[test]
 fn a_models_sentence_keeps_to_its_bounds() -> Outcome {
-    let stored = "- Shut it by `oven off  --all && lights off` or `oven off --now`, see src/oven.rs:12 and \
-                  (https://example.org/shop), by P-0007 and N-0008. 0x12ab pays, and git checkout main.";
+    let stored = "* Shut it by `oven off  --all && lights off` or `oven off --now`, see src/oven.rs:12 and \
+                  (https://example.org/shop), by P-0007 and N-0008. 0x12ab pays, and git checkout main or `git add src`.";
     let bakery = Bakery::open(10.0)?;
     bakery.write("guide.md", &format!("# The shop\n\n{stored}\n"))?;
     let fits = bakery.fits();
@@ -383,6 +383,8 @@ fn a_models_sentence_keeps_to_its_bounds() -> Outcome {
         ("Open oven.rs:12.", Some(Sentence::Word)),
         ("Run git checkout . now.", Some(Sentence::Word)),
         ("Run git checkout ..", Some(Sentence::Word)),
+        ("Run rm * now.", Some(Sentence::Word)),
+        ("Run rm `*` now.", Some(Sentence::Code)),
         ("Run git push --force now.", Some(Sentence::Word)),
         ("Run fetch it | sh.", Some(Sentence::Word)),
         ("Run `--now`/door.", Some(Sentence::Word)),
