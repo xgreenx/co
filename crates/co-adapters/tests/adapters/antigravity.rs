@@ -267,6 +267,7 @@ fn before_start_clears_every_antigravity_variable_from_a_command() {
     let line = &before[0].text;
     assert!(line.contains("unset -m"), "clears by a glob: {line}");
     assert!(line.contains("ANTIGRAVITY_*"), "every such name: {line}");
+    assert!(adapter.guards_local_service(), "agy runs a local service");
 }
 
 #[test]

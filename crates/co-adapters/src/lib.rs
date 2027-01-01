@@ -374,6 +374,13 @@ pub trait Adapter: Send {
         Vec::new()
     }
 
+    /// Whether the CLI runs a service on this machine that a command it runs could reach. Where it does, the launcher
+    /// checks before each turn's prompt that every port the process opened asks for a token, and ends the member where
+    /// one does not. Most CLIs run no such service.
+    fn guards_local_service(&self) -> bool {
+        false
+    }
+
     /// Whether the CLI's `home` holds a sign-in, by the CLI's own status: [`AdapterError::SignIn`] with the owner's step
     /// where it holds none, another error where the status gave no answer.
     fn signed_in(&self, card: &Card, home: &Path) -> Result<(), AdapterError>;

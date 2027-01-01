@@ -8,7 +8,7 @@ pub const SANDBOX_TESTS: &str = "sandbox";
 pub const MAC_TESTS: [&str; 2] = [SANDBOX_TESTS, "macos"];
 /// The code of `co` that the [`MAC_TESTS`] answer for, each a file or a folder of the repository. A file that no line names
 /// counts where it holds one of the [`SANDBOX_WORDS`].
-pub const MAC_TESTED: [&str; 28] = [
+pub const MAC_TESTED: [&str; 29] = [
     "crates/co-callers/src/apart/alone.rs",
     "crates/co-callers/src/checkout.rs",
     "crates/co-callers/src/compiled.rs",
@@ -34,6 +34,7 @@ pub const MAC_TESTED: [&str; 28] = [
     "crates/co-core/src/stand.rs",
     "crates/co-disk/src/users.rs",
     "crates/co-messages/src/server.rs",
+    "crates/co-staff/src/harness/guard.rs",
     "crates/co-sys/src",
     "crates/co-watch/src/guests.rs",
     "crates/co-watch/src/kernel",

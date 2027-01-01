@@ -413,6 +413,11 @@ impl Adapter for Antigravity {
         }]
     }
 
+    /// agy runs a language server on two loopback ports for the duration of a turn.
+    fn guards_local_service(&self) -> bool {
+        true
+    }
+
     /// By `antigravity login --status`.
     fn signed_in(&self, card: &Card, home: &Path) -> Result<(), AdapterError> {
         let status = ["login", "--status"].map(str::to_owned);

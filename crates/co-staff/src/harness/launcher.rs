@@ -101,7 +101,10 @@ use thiserror::Error;
 
 use crate::{
     doorbell::Doorbell,
-    harness::tokens::Tally as _,
+    harness::{
+        guard::Guard,
+        tokens::Tally as _,
+    },
 };
 
 /// The lock a launcher holds in its folder while it runs.
@@ -113,6 +116,11 @@ pub const SEAT: &str = "program";
 pub const STATE: &str = "state";
 /// How the name of a file begins that is to take the place of one of the setup.
 const SPARE: &str = ".setup-";
+
+/// How long a turn's start waits for the CLI's on-machine service to open its first port before the check calls it
+/// blind. The service listens within a fraction of a second of the process starting; a turn that opens none this long,
+/// while the process runs on, is a fault.
+const GUARD_WINDOW: Duration = Duration::from_secs(15);
 
 /// How long the plan's limits the launcher read stay fresh: a turn that ends later reads them again. The launcher
 /// reads them at its start and after each turn; between reads the board counts a window whose reset passed as reset.
@@ -951,7 +959,7 @@ impl Launcher<'_> {
         self.runs += 1;
         let run = self.runs;
         let pid = child.id().cast_signed();
-        thread::spawn(move || drop(input.write_all(&stdin)));
+        // The output is read first, so the CLI writes freely while the service check runs before the prompt goes in.
         let lines = Sink(self.sender.clone());
         let out = thread::spawn(move || lines.lines(run, Output::Stdout, output));
         let lines = Sink(self.sender.clone());
@@ -989,6 +997,32 @@ impl Launcher<'_> {
             signed_out: false,
             stopped: false,
         });
+        // Before the prompt: where the CLI runs a service on this machine, every port it opened must ask for a token,
+        // so a command the turn runs cannot reach it. A service that answers a tokenless request ends the member.
+        let feed = if self.launch.adapter.guards_local_service() {
+            match Guard::of(Pid(pid), GUARD_WINDOW, || Pid(pid).read().is_some()) {
+                Guard::Sound => true,
+                // The process ended before any port showed: no command ran, and its exit is handled as a turn's end.
+                Guard::Gone => false,
+                Guard::Open(why) => {
+                    tracing::warn!(
+                        member = %self.launch.member,
+                        pid,
+                        %why,
+                        "co_staff::harness::launcher::Launcher::start: the CLI's local service answered without a token"
+                    );
+                    self.halt("its program's local service does not ask for its token");
+                    false
+                }
+            }
+        } else {
+            true
+        };
+        if feed {
+            thread::spawn(move || drop(input.write_all(&stdin)));
+        } else {
+            drop(input);
+        }
     }
 
     /// Writes the adapter's files and the skills under the CLI's home, each skill's file with its own permissions.

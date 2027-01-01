@@ -38,6 +38,8 @@ impl Launchers {
     }
 }
 
+/// The check that a vendor CLI's on-machine service asks for its token before each start.
+pub mod guard;
 /// A harness member's launcher: `co harness run <member>`.
 pub mod launcher;
 mod tokens;

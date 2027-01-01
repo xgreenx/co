@@ -4,9 +4,14 @@
 mod agent;
 mod card;
 mod doorbell;
+mod guard;
 mod judge;
 mod launcher;
 mod list;
+#[cfg(target_os = "macos")]
+mod macos {
+    mod guard;
+}
 mod profile;
 mod resume;
 mod wake;

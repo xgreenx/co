@@ -1043,6 +1043,7 @@ dependencies = [
  "jiff 0.2.46",
  "nix",
  "rustix",
+ "rustls",
  "serde",
  "serde_json",
  "tempfile",
