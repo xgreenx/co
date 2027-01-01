@@ -1467,6 +1467,7 @@ fn each_command_meets_the_queue_as_it_says() {
                 "research new wallet",
                 "research run wallet --arms today,new-way --cases better-known",
                 "research show wallet",
+                "memory fit",
                 "memory look",
                 "memory on dev-1",
                 "memory off",

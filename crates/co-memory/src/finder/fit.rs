@@ -314,13 +314,9 @@ impl Look {
             };
         }
         let asked = Instant::now();
-        let read: Vec<&Text> = places
-            .iter()
-            .filter_map(|place| Some(&look.texts.get(*place)?.text))
-            .collect();
-        let kept = writer::kept(
+        let kept = look.kept(
             &*helpers,
-            &read,
+            &places,
             &now,
             whole.saturating_sub(began.elapsed()),
         );
@@ -353,8 +349,8 @@ impl Look {
             let within = within.saturating_sub(TELLS);
             thread::spawn(move || {
                 let found = match way {
-                    Way::Situations => situations::named(&look, &*helpers, &now, within),
-                    Way::Reader => reader::named(&look, &*helpers, &now, within),
+                    Way::Situations => look.by_situations(&*helpers, &now, within),
+                    Way::Reader => look.by_reading(&*helpers, &now, within),
                 };
                 // Nobody hears one that is late.
                 tell.send((found, began.elapsed())).ok();

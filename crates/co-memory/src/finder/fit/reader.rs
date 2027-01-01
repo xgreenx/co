@@ -25,7 +25,7 @@ const PROMPT: &str = include_str!("reader.md");
 /// The form of its answer.
 const SCHEMA: &str = include_str!("reader.json");
 /// How many read at once.
-pub(super) const PARTS: usize = 3;
+pub(crate) const PARTS: usize = 3;
 /// The characters of a part: with the state of the work it stays below 100,000 tokens, where a small model's price rises.
 const PART: usize = 225_000;
 /// The characters of a short form: as many as [`PARTS`] parts hold, and never fewer than the last.
@@ -100,62 +100,64 @@ fn parts(texts: &[Readable]) -> (Vec<String>, usize) {
     (parts.split_off(without), most)
 }
 
-/// The texts that the readers name for the state `now`: the first of each, then the second of each.
-pub(super) fn named(
-    look: &Look,
-    helpers: &dyn Helpers,
-    now: &str,
-    within: Duration,
-) -> Result<Named, Unanswered> {
-    let (parts, most) = parts(&look.texts);
-    let answers: Vec<Result<Answered, Unanswered>> = thread::scope(|scope| {
-        let asked: Vec<_> = parts
-            .iter()
-            .map(|part| {
-                let question = Question {
-                    mind: Mind::Quick,
-                    long: format!("{PROMPT}{part}"),
-                    asks: now.to_owned(),
-                    schema: Some(SCHEMA),
-                    within,
-                };
-                scope.spawn(move || helpers.ask(&question))
-            })
-            .collect();
-        asked.into_iter().map(|asked| asked.joined()).collect()
-    });
-    let mut dollars = 0.0;
-    let mut lists: Vec<Vec<usize>> = Vec::new();
-    let mut failed = None;
-    for answer in answers {
-        match answer {
-            Ok(answered) => {
-                dollars += answered.dollars;
-                match serde_json::from_str::<Sifted>(&answered.text) {
-                    Ok(Sifted { found }) => lists.push(
-                        found
-                            .iter()
-                            .filter(|sift| sift.names(&look.texts, most))
-                            .map(|sift| sift.n)
-                            .collect(),
-                    ),
-                    Err(_) => failed = Some(Unanswered::unread(0.0)),
+impl Look {
+    /// The texts that the readers name for the state `now`: the first of each, then the second of each.
+    pub(crate) fn by_reading(
+        &self,
+        helpers: &dyn Helpers,
+        now: &str,
+        within: Duration,
+    ) -> Result<Named, Unanswered> {
+        let (parts, most) = parts(&self.texts);
+        let answers: Vec<Result<Answered, Unanswered>> = thread::scope(|scope| {
+            let asked: Vec<_> = parts
+                .iter()
+                .map(|part| {
+                    let question = Question {
+                        mind: Mind::Quick,
+                        long: format!("{PROMPT}{part}"),
+                        asks: now.to_owned(),
+                        schema: Some(SCHEMA),
+                        within,
+                    };
+                    scope.spawn(move || helpers.ask(&question))
+                })
+                .collect();
+            asked.into_iter().map(|asked| asked.joined()).collect()
+        });
+        let mut dollars = 0.0;
+        let mut lists: Vec<Vec<usize>> = Vec::new();
+        let mut failed = None;
+        for answer in answers {
+            match answer {
+                Ok(answered) => {
+                    dollars += answered.dollars;
+                    match serde_json::from_str::<Sifted>(&answered.text) {
+                        Ok(Sifted { found }) => lists.push(
+                            found
+                                .iter()
+                                .filter(|sift| sift.names(&self.texts, most))
+                                .map(|sift| sift.n)
+                                .collect(),
+                        ),
+                        Err(_) => failed = Some(Unanswered::unread(0.0)),
+                    }
+                }
+                Err(error) => {
+                    dollars += error.dollars;
+                    failed = Some(error);
                 }
             }
-            Err(error) => {
-                dollars += error.dollars;
-                failed = Some(error);
-            }
         }
+        // One reader that answers counts, whatever the others do.
+        if let (Some(error), true) = (failed, lists.is_empty()) {
+            return Err(Unanswered { dollars, ..error });
+        }
+        Ok(Named {
+            places: Look::by_turns(lists.iter().map(Vec::as_slice)),
+            dollars,
+        })
     }
-    // One reader that answers counts, whatever the others do.
-    if let (Some(error), true) = (failed, lists.is_empty()) {
-        return Err(Unanswered { dollars, ..error });
-    }
-    Ok(Named {
-        places: Look::by_turns(lists.iter().map(Vec::as_slice)),
-        dollars,
-    })
 }
 
 impl Sift {

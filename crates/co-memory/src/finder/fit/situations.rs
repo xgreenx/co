@@ -58,45 +58,46 @@ impl Readable {
     }
 }
 
-/// The texts whose situations the step is in, `now` being the state of the work. What nobody sifted goes on as it was found.
-pub(super) fn named(
-    look: &Look,
-    helpers: &dyn Helpers,
-    now: &str,
-    within: Duration,
-) -> Result<Named, Unanswered> {
-    let began = Instant::now();
-    let step = look.about.words();
-    let lines = [
-        (Measure::Meaning, step.chars().take(MEANT).collect()),
-        (Measure::WordsToo, step.to_owned()),
-    ];
-    let places = nearest(helpers.nearest(&look.texts, &lines, DEEP)?);
-    if places.is_empty() {
-        return Ok(Named {
-            places,
-            dollars: 0.0,
+impl Look {
+    /// The texts whose situations the step is in, `now` being the state of the work. What nobody sifted goes on as it was found.
+    pub(crate) fn by_situations(
+        &self,
+        helpers: &dyn Helpers,
+        now: &str,
+        within: Duration,
+    ) -> Result<Named, Unanswered> {
+        let began = Instant::now();
+        let step = self.about.words();
+        let lines = [
+            (Measure::Meaning, step.chars().take(MEANT).collect()),
+            (Measure::WordsToo, step.to_owned()),
+        ];
+        let places = nearest(helpers.nearest(&self.texts, &lines, DEEP)?);
+        if places.is_empty() {
+            return Ok(Named {
+                places,
+                dollars: 0.0,
+            });
+        }
+        let listed = places.iter().zip(1..).filter_map(|(place, nth)| {
+            self.texts.get(*place).map(|text| text.sifted(nth))
         });
+        let listed: Vec<String> = listed.collect();
+        let answer = helpers.ask(&Question {
+            mind: Mind::Quick,
+            long: SIFT.to_owned(),
+            asks: format!("{now}\n\nThe memories:\n\n{}", listed.join("\n\n")),
+            schema: None,
+            within: within.saturating_sub(began.elapsed()),
+        });
+        Ok(match answer {
+            Ok(Answered { text, dollars }) => Named {
+                places: kept(&text, &places),
+                dollars,
+            },
+            Err(Unanswered { dollars, .. }) => Named { places, dollars },
+        })
     }
-    let listed = places
-        .iter()
-        .zip(1..)
-        .filter_map(|(place, nth)| look.texts.get(*place).map(|text| text.sifted(nth)));
-    let listed: Vec<String> = listed.collect();
-    let answer = helpers.ask(&Question {
-        mind: Mind::Quick,
-        long: SIFT.to_owned(),
-        asks: format!("{now}\n\nThe memories:\n\n{}", listed.join("\n\n")),
-        schema: None,
-        within: within.saturating_sub(began.elapsed()),
-    });
-    Ok(match answer {
-        Ok(Answered { text, dollars }) => Named {
-            places: kept(&text, &places),
-            dollars,
-        },
-        Err(Unanswered { dollars, .. }) => Named { places, dollars },
-    })
 }
 
 /// The [`SIFTED`] places that stand best in all rankings together.

@@ -56,7 +56,7 @@ impl Clipped for str {
 
 impl WorkState {
     /// It with the step `about`. A transcript that does not read leaves its part out.
-    pub(super) fn told(&self, about: &About) -> String {
+    pub(crate) fn told(&self, about: &About) -> String {
         let last = self.transcript.clone().map(|path| {
             Transcript::at(path).last_steps(&self.thread, self.length, STEPS)
         });
