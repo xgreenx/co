@@ -1452,6 +1452,12 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                 let why = format!("{pr} has no review, and {error}.");
                 stops.push(Stop::company(why).by(Mover::Nobody(Comes::Checks)));
             }
+            if !self.config.approvals.merge.takes_tried_versions(&pr.repo) {
+                stops.push(Stop::company(format!(
+                    "{pr} has no review, and `unreviewed_versions` of [gate.merge] does not name {} any more.",
+                    pr.repo
+                )));
+            }
         }
         stops.extend(self.owes_a_coworker(github, state, pr)?);
         let runs = self.unnamed(github, request, state)?.into_iter();

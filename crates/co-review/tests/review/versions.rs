@@ -204,3 +204,16 @@ fn nobody_merges_a_tried_version_by_hand_before_its_checks_passed() -> Outcome {
     );
     Ok(())
 }
+
+/// Break: let a team lead merge a version by hand, with no review, after the settings ask for its reviews again.
+#[test]
+fn nobody_merges_a_tried_version_by_hand_once_the_settings_ask_for_reviews() -> Outcome {
+    let desk = Desk::open()?;
+    desk.write_as("manager", tried(false)?)?;
+    let stopped = desk.unmerged(&Case::good())?;
+    assert!(
+        matches!(stopped.as_slice(), [why] if why.contains("unreviewed_versions")),
+        "{stopped:?}"
+    );
+    Ok(())
+}
