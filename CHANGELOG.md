@@ -4,6 +4,385 @@ What each version changes for a company, and what the company has to do. `co --v
 
 The middle number grows when a company has to do something: a settings file, a command or a stored line it relies on has changed or gone. The last one grows for all else.
 
+## 0.13.0
+
+**What you have to do**
+
+- **Tell your reviewers that each new finding needs `mend`** in a findings file: `now`, `later` or `leave`. One of a `high` or
+  `medium` severity is always `now`. A file with a finding that lacks it is refused, and so is a review that asks for changes and
+  leaves nothing open for `now`. No line of a finding's text begins with `Mend:`.
+- **Take each key that cargo does not have out of its settings:** a light command, such as `co cargo fmt`, refuses a
+  `.cargo/config.toml` of the checkout, of a folder above it or of the sessions' `CARGO_HOME` with a key at the top that `co` does not know, and
+  names the file and the key. A later cargo may start a program by it.
+- **To put a member in another vendor's program under the lock,** add `[lock.own]` to `build/shell.toml`, run
+  `co settings lay --lock` and then `co settings check`. An older version of `co` refuses the table, so take it out before a step
+  back.
+- **`[[closed]]` in `build/expected.toml` is refused,** as each other key that nobody knows. Take such lines out before the
+  update: nothing has asked them since shell commands are judged by the system alone.
+- **Take `draft` out of `[waits]` in `times.toml`** before this version serves: no draft of a design has a clock any more, and the
+  file is refused with a key that nobody knows. The version before reads the file without it too. Texts of yours that name
+  `co pr propose` lose it as well.
+- **`co hook write` starts before Claude's file tools alone,** so a command waits for it no more. With the update, put
+  `Write|Edit|MultiEdit` in the place of the `matcher` of that hook in `.claude/settings.json`: `co settings check` asks for it.
+
+**What you may add**
+
+- **A team lead closes a task that `co` opened for a coworker's request:** `co step <task> done --note "stopped: <why>"`. A manager
+  may too, a member of the task or not. Without a reason it is refused, and the log names who closed it. Every other task is
+  closed by its manager, as before.
+- **A request whose review was stopped calls nobody any more and gets no new task by itself,** at a later push neither. `co pr theirs` lists it with the task
+  that was stopped, and `co pr theirs <link>` has it reviewed again.
+- **A check of your own may run longer than two minutes:** `within = "15m"` beside `run` in `build/checks.toml` is how long its
+  program has to end, less than its `every`. It starts once what the others found is told, and they wait until it ended. After
+  a failure its address hears at once, and it is tried again at its next `every`. A version before this one refuses the key.
+- **The owner's page can hand a comment that nobody has read to the team lead** (the word `to_lead`). The lead is asked at once, or
+  the managers where nobody leads the task, and whoever takes the row next no longer gets the comment. Where somebody read it
+  first, the press changes nothing and says who has it. `page.talk` tells in `to_lead` whether a comment can be handed on.
+- **A question of a review may be for findings alone:** `needs = "findings"` in a `[[round]]` of `reviews.toml` has it come after the
+  others, and a review that found nothing is not asked it. A version before this one refuses the key.
+- **A rule of `triggers.toml` can speak as a chat comes to a row of a repository,** with `when = [{ row =
+  "<owner>/<name>" }]`. The chat reads the rule's line behind its take, once in a conversation, and a text that the
+  rule names before it. A row is of the repository where its files name it, or where its task has no other. A version
+  before this one refuses the table with such a rule.
+- **A pull request that only moves the company to another version of `co` may merge with no review:** `unreviewed_versions`
+  under `[gate.merge]` of `approvals.toml` names the repositories. It holds for the very commit that the daemon made and
+  tried, which changes the pin's two files alone, while the new version is ahead of the old one and every pull request
+  merged between them had its reviews. It merges by itself once the checks of the version's commit passed. Where a fact
+  fails, also at the merge, or the key is taken out, the reviews are asked as before. A version before this one refuses the key.
+- **`co harness cli <member> -- <words>` starts the member's vendor CLI by hand,** such as for its sign-in: with the member's
+  home and variables, and under its lock. It is refused while the launcher runs the program, and the launcher waits for its end.
+- **A kind of change can go without the rounds of a review:** `skip_rounds = ["<importance>"]` in `reviews.toml` names importances of
+  `routing.toml`. A request of which each file has one of them is asked no `[[round]]`. A version before this one refuses the key.
+- **The page's answers say how much of each epic is done and how long its longest chain of pieces still takes.**
+  `page.tasks` and the epics of `page.stream` have a `chain`: how many open pieces wait for each other, those of other
+  epics among them, and the time those take by `times.toml`. It says `at_least` where nobody can tell the time of all
+  that the epic waits for, and counts the pieces that never begin, as they wait for each other in a ring. The epics of
+  `page.stream` have the `points` of `page.tasks` too, open and done.
+- **A decision that was recorded from a copy finds the owner's message behind it:** a manager runs `co decision tie --dry-run`, which
+  counts, then `co decision tie --to <new folder>`. It looks in the manager's own conversations for the one message within five
+  minutes of the decision, or of its day where no time is known, that holds its words; words of fewer than 16 characters have to be
+  all of it. The decisions log gets the link and how many characters the copy lacks, and none of the text. `co decision show`, a take
+  and a review then say "found by day and words", and the link opens the copied line.
+- **Messages that say more than their copy are kept once a manager has read them:** the folder holds them in parts of some 10,000
+  tokens, which its owner's account alone may open. Write `none`, `<task>=<words>` or `wrong message` into an answer and run
+  `co decision tie --read <part>`. The decision keeps its id, its rows and its points, and shows the whole message from then on.
+  A part may be read again: words marked later are hidden from then on, and what was marked once stays so. A message called wrong
+  is not tied again. One that the log keeps already is put to the manager too, since the decision shows it at once. Earlier versions pass over the new lines of the log and warn of each.
+- **`co pnpm` and `co npx`** put what `programs` of `build/lanes.toml` names into the queue, `pnpm test` always, and run every
+  other command as it is typed. Link `bin/builds/pnpm` and `bin/builds/npx` to the stand-in of cargo, and a bare `pnpm test`
+  waits its turn. For a Playwright that pnpm starts, name `pnpm exec playwright test` in `programs`.
+  - Any other command, such as `npm test`, gets into the queue by `co run add` alone.
+  - `rest_as_typed = true` in a row of `[start]` does the same for a program of your own.
+- **The version before refuses a file with `rest_as_typed`:** write it once this one serves.
+- **The page's answers give the size of each pull request beside its link,** the files it changes and the lines it adds and removes, as `size`: in the list of what waits for the owner, under a new `requests`, in a task's open requests and in the list of merges. It is GitHub's own count at the newest head, and is left out where GitHub has not told it yet.
+- **The owner's page can show the work on a piece as it goes on** (`page.work`): of a row, or of a review by its change and
+  its reader. The answer says who has the piece, whether their chat runs its conversation or it rests, and since when. Its
+  lines are what the member was asked, what they write, what each command is for, and which files they read and change. What
+  tools print, what files hold, the text of commands and the member's thoughts are in no answer.
+  - It is shown only while the conversation was begun for that one piece. Otherwise the answer says why not: a lead's, one of
+    several pieces, hidden work, a member of another program, or a conversation that is gone.
+  - `page.review` stays for the page of before and is answered by the same code. So a review that was taken into a
+    conversation with other work is no longer shown, nor is one in a chat that never changes its conversation.
+
+**Changed**
+
+- **Whoever began a review while the request was a draft hears that it is ready,** where the message went to the author of the
+  request before.
+- **`co code` prints the whole block around a line where it used to end early without a word:** an SQL function with a blank
+  line in its body, a Terraform resource with a `<<EOF` text at the left edge, and likewise a multi-line text in a script, a
+  shell loop's `done`, a `case` whose patterns stand as deep as it does, a quote within `"$(…)"`, a `where` in Rust, an `except*`
+  in Python, a pattern with a quote in a template's `${…}` and a fenced part of a page. Where nothing closes what a block opens,
+  the answer says that it may be cut.
+- **A run in one folder of a repository** is no longer told to compile packages anew because the same command ran in another
+  folder of it.
+- **`co pr link` reminds the author of a change of co's own code that has no note in `changes/`.** It refuses nothing.
+- **A closed chat is called only through one whose plugin says that it can:** some plugins took a call and dropped it, and
+  nothing told them apart. A chat keeps the plugin that it started with, and one from before `inbox-push` 0.6.0 does not say
+  it: none goes through such a chat any more, those on 0.5 included, which passed calls on, until `/reload-plugins` is typed
+  there. It costs no call, and the managers read in which chat to type it. Calls that were counted before come back once.
+- **After the app was away, a closed chat is started through one that the app hears:** a chat whose call last started another
+  one is asked first, and once that call is lost, the one in which a person typed last. A chat whose calls were all lost
+  before gets them back then, once. Where a call was lost through every chat that runs, one is made in place of three, and
+  the managers read how many run and what mends it.
+- **A finished clone stays while any repository beside the members' folders borrows its objects,** also one in a folder that
+  `clones` of `disk.toml` does not name. Before, such a clone went, and git in its borrower missed objects. Beside a folder
+  of `clones` at the home's own top nothing is looked for.
+- **A coworker's request is reviewed in a conversation of its own for each role,** and read again in that same one, however long
+  after and whoever reads. A coworker is somebody outside the staff whom GitHub names one of the repository's own people. Their
+  requests shared a conversation with other work before, and a re-review began anew once the cache was gone.
+- **Their new words stand at the start of a re-review,** before the change. A verdict on such a request answers each word that
+  speaks to a finding of the reviewer's role. In a long thread the newest is printed, and `co pr words <link>` prints older ones.
+- **What we find goes to the author as one comment that a team lead sends:** `co pr reply <link>` writes the draft with the findings
+  and the answers, and `co pr reply <link> --send` posts it once. The lead of the task is asked once a round is over, or a word of
+  theirs waits, and again for a finding that they pushed for and that its reviewer found not mended. After a merge the comment says what is for a next change. Nobody who linked the request is told to push.
+- **A finding on such a request says `goes_out`:** `yes`, `money`, `keys` or `design`. A verdict without it is refused, and so is
+  a `changes` without findings. All but `yes` stays out of the draft, and a comment that tells of it is not sent.
+- **`[[kept_back]]` in `reviews.toml` keeps findings on files back** until the entry is taken out: `repo`, `paths`, `decision`.
+- **A company without an App** gets the same draft: its lead posts the comment by hand and names its link as `posted`.
+- **What the owner writes on such a request** goes to the team lead, as does a review without words.
+- **The approval on GitHub and the merge wait** until the author was sent all of it.
+- **A large row is offered as soon as its design leaves it one piece,** and one that names a member calls them then. Before, it counted as
+  free while its design was open, so its merge told nobody. While the design is open, its lead no longer hears that no member can take
+  the row.
+- **The application in Slack reads the files inside a forwarded e-mail,** such as its PDF: it asks Slack where each lies, with
+  the right to read files that it has. Before, it said of each that Slack does not offer it for download. Where Slack refuses
+  one, the answer says so. Restart the daemon before the application: an earlier one can't read a task or a question with such
+  a file.
+- **A new task's plan takes rows at once:** the plan that a task begins with counts as written by `co`, and `co plan` records the
+  text it is handed also where the file reads so already. Before, the daemon wrote no row into such a plan.
+- **A plan that refuses the rows of open findings twice is told to the lead of its task,** not to the manager after an hour.
+- **Whoever reads a change judges its author's answers** where the change needs no review of the role that does it else. Before,
+  its merge waited for a judgement that nobody was asked for.
+- **A request that waits for an answer or for its judgement names whose move it is,** and a merge line that its reader parked
+  until the merge is told to a lead again once only the merge is missing.
+- **The application in Slack reads an e-mail that was forwarded into a channel,** when it is asked in the e-mail's thread: its
+  sender, its subject and its text as Slack lists them, and the files inside it. The team gets it as a quote of somebody else,
+  which `co slack thread` prints. A file that is not read says whether Slack does not offer it, its download failed or it came
+  in another size.
+- **A member whose program has a `HOME` of its own adds its runs to the one queue of the machine, by its rules.** `co run`,
+  `co cargo` and `co forge` looked for the queue, the toolchains and the work folders below that `HOME`, and refused each run of
+  cargo with "the Rust toolchain is not on this machine". They go by the home that the user database records, and so does the
+  format of a commit. A run from the work folder of a member in another vendor's program goes to the other machine alone,
+  whatever `HOME` says.
+- **Each start of a vendor's program stands in the member's work folder,** the read of its usage and of its sign-in too. They
+  started in the company's checkout, whose folders the program then read its settings from.
+- **A launcher writes the card, the settings and the skills of its member through no link, and keeps Codex's home through none.**
+  Where one stands in the place of such a file or folder, or of a folder above it up to the launcher's own, the member is halted
+  and its managers are told which path it is.
+- **A lead is asked of their own finished folders alone:** the letter about a worker's folder no longer goes to a lead, who can't
+  judge it. `co disk --finished` lists such a folder at each round, those too that a lead was asked of before.
+- **`co code <name>` tells the other lines that hold the name too:** those of a README, a manifest, a comment or a string. They
+  stand behind the code and its calls, with their count and the first ones, whole words and files that are no code first.
+- **`co code --text <name>` looks for a name as a text:** every line that holds it, and not its callers.
+- **A request that a person opens gets a review task by itself,** whether or not it asks anybody: `[theirs]` in `reviews.toml` names
+  the `organisations` on GitHub and `since`, the moment from which on. The owner's own requests count, a bot's do not, and a draft
+  waits until it is ready. A stranger's request makes none, nor does one that merged before the program heard of it. One that somebody
+  holds gets its task once the hold ends. One that closed and was opened again is reviewed anew at its new commit.
+  Without the table nothing changes.
+- **`co pr theirs` lists the open requests of people that no task reviews,** each with why, and `co pr theirs <link>` lets one in, for
+  a team lead or the manager.
+- **A coworker's request that merges or closes is reviewed to its end:** its seats stay open, its author still gets what was found, and
+  only then its task goes on and closes. Before, a merge closed the seats that nobody had taken.
+- **Whoever goes on with a request that was sent back reads where its author's work stands:** the branch, the commit, the clone,
+  and how much there is not committed. `co take` names it, also beside a summary.
+- **`co recall` finds each live note, also one that no event brings, and no note opens an answer:** the owner's decisions
+  come first, and behind them each note that fits stands as one line, its id and its first sentence. `co recall N-0001` prints
+  that note whole and nothing else. `--limit` counts the records alone.
+- **`co settings check` tells of each `Read` rule of `permissions.deny` whose path no place of the lock covers.** Commands
+  read such a path. It is no fault: a program that a command starts may need it.
+- **A main branch that was renamed is read by its new name at the next look,** also while the open requests are not known, as
+  after a start of the daemon. The copy kept the old name, whose last commit passed for the newest one for up to an hour.
+- **A review names the daemon's copy also at a long file that goes,** so that the command which prints its lines runs in any
+  folder.
+- **What a call says beside the form of a review stays until the verdict:** `--checks`, `--critical`, `--met` and `--clone` of an
+  earlier call go into the form, and the question of the next round names them. A later word on the same decision takes the place
+  of the earlier one, and what the call of a refused verdict said is not kept.
+- **An approve in one call after a push that changed no file says what its reviewer was given.** After any other push the change is
+  read first, and the refusal names the command that prints it.
+- **An open row that only a member of another vendor's program may begin calls that member,** once for each time it opens: such a
+  member starts on a message alone, and a row with `only <name>` woke nobody. The call names the command that takes the row and
+  the messages that wait there. It waits while the member is off, at rest, in a turn or has a row or a review in work, and
+  while its launcher is down; of several rows one calls at a time. Where the take would refuse that member, the row's lead
+  hears why instead, and the row calls once that is mended. A row without its `feature`, where that is asked, is asked of its
+  lead first.
+- **An open row that names one member alone calls that member in Claude Code too,** once for each time it opens and one row at a time. Before,
+  the word lay at the row, where nobody read it. A member in a turn, with a piece in work, at rest, off or stopped by a person is not
+  called.
+- **A free row waits for the end of a turn:** a member whom `next_piece` in `routing.toml` names, and who is in a turn, hears of it as that
+  turn ends. Before, the offer came in the middle of the turn and counted as heard, so the row was never offered to that member
+  again. A free row whose takers are all at work is offered once one of them rests, where it was offered to nobody.
+- **`co run add --commit <id> --mac <reason>` starts in every repository:** each such run goes over a copy of its commit, with no
+  line in `lanes.toml`. What `made` of `server.toml` says for the repository, such as its packages, is made in that copy first.
+  No package runs a script of its own there, and where something is made the run has a home folder of its own. A `made` line
+  now has to work on your own machine too.
+- **A commit that no copy can hold is refused with what to do instead:** one with submodules, or of a clone whose `origin` names
+  no repository.
+- **A line at the top level of a script brings its statement,** not the whole file: `co code`, the code that a hook adds behind a
+  plain read or search, and the text beside a review cut JavaScript and TypeScript at the import, constant, type or call that
+  holds the line. Of a long one, as a file of tests or a table, the largest part up to about 150 lines stands, and never a part of a function.
+- **A long constant stands as far as it is near the line that was asked for.** `co code <name>` prints it whole.
+- **What stands around a line of a script is chosen before the next line is read,** so the work of `co code` and of the text beside a
+  review has a bound.
+- **A member in another vendor's program can start under the members' lock, with its own sign-in alone open in it.** The table
+  `[lock.own]` of `build/shell.toml` says who does, and what such a member writes, where its program keeps its settings and
+  which files are its sign-in. Its program alone reads and writes the sign-in and writes the settings; the commands that it
+  starts do neither. Each start goes this way: a turn, the status of a sign-in and a read of the plan's usage. Where the lock is
+  not laid, the member is halted and its managers are told which command lays it.
+- **Antigravity's member runs commands alone.** Its tools for files are off, since they run in the program itself, and its
+  sign-in is kept in a file by a variable that `co` sets. Its next turn begins a new conversation.
+- **A launcher ends a status or a read of the usage that a former one left, as it does with a turn.**
+- **A commit of `co` that changes tests or workflows alone brings no version:** the next one that changes more brings it along, and
+  `next.log` names the commit that was passed over.
+- **A coworker is told that a finding is no longer asked for,** also where another one at the same place stays with us. Before, `co`
+  refused the comment.
+- **The ask about a coworker's request names apart the findings of which nobody said whether they go out.** They stand in the draft
+  and wait for the lead's `yes`; the ask said that no draft holds them.
+- **The name of a file inside an e-mail stands with the words of that e-mail.** The manager gets it only where `manager_reads` in
+  `slack.toml` is `everybody`. Before, an e-mail earlier in a thread brought it along with the words of whoever forwarded it.
+- **The answer to a question lies at the research that its asker answers beside other work.** It went to a row of the asker's before,
+  where another conversation read it.
+- **The word that a rest is over goes to the member's row** where another member has taken on its research meanwhile.
+- **`co next` names a question to who asked it** where no other member of the role can come, as `co free` and `co take` do. A member
+  whose conversation is not known counts for none of them.
+- **`co code` finds a function by its bare name where its contract has several of that name,** and a name that begins with `crate::`
+  or with the folder of its package, such as `gate_keeper::` for `crates/gate-keeper`.
+- **A verdict with `--last` leaves the turn open where other reviewers ask for a change,** so that its writer can answer whether it
+  stands.
+- **Who is told that every review of a branch is in reads who merges it:** the roles of the merge gate, a manager alone, or the
+  owner first, as the merge itself decides.
+- **A message about something that fails quotes the last lines of the error,** which say why, and the one about its end no longer
+  names a watch as one that tells no alarm.
+- **Who heard the alarm of a watch hears its change and its end too:** with several leads, those went to whichever was free,
+  while the first went on with a fault that was over.
+- **An answer of `co code` that is longer than the session shows of any call keeps no later one back.** Its two ends come
+  behind the call, around the path of a file that holds all of it, and the answers after it follow.
+- **`co update` says that a service did not restart only where it did not:** when `launchctl` runs out of its time, `co` looks
+  at the process that launchd runs for the service, and tells what is still wrong with it. `launchctl` has a minute now, not
+  30 seconds.
+- **The application in Slack restarts only for a new version or a change of what it goes by:** its sandbox keeps it from
+  noting that, so each update started it anew. `co update` notes it now, the sandbox's own file included, before it starts
+  the application.
+- **An alarm of a watch that nobody read goes to a lead at work:** where the lead who heard the alarm before it is off since,
+  another lead hears it. Before, the managers got it in that lead's place.
+- **`co daemon --rehearse`** ends with the process that started it, also where that was killed.
+- **The build of a version on your own machine** keeps nothing of our packages that earlier versions compiled.
+- **`co code --at <commit>` lists a folder that is typed without a `/` at its end:** it used to print git's own bytes of the
+  folder, as if it were a file. `--history <name>` says where the name is a folder too, and which command tells that one's
+  history.
+- **`co code` takes a short id, a path to leave out and quotation marks.** `--at <owner>/<name>@<short id>` reads a commit that the
+  daemon's copy lacks too: GitHub tells its full id. `--in ':!docs'` leaves out what git leaves out by it, for `--history` too.
+  A text in quotation marks that stands nowhere is looked for once more without them, and the answer says so.
+- **`co code --at <owner>/<name>@<branch>` reads the newest commit of a branch or a tag** in any folder, as its help said.
+- **A comment of the owner's about a row goes to whoever works on it,** or waits there for whoever takes it next. The team lead and the
+  managers read along. About a whole task its team lead is asked, and a manager may answer too. The first answer is the only one.
+  One that is open when its row ends goes to the team lead. `page.talk` tells in `goes_to` who reads a comment, and the browser
+  that each was written in.
+- **Each start of Codex has the switches of its turns,** one by hand too, and looks for no settings above the member's work
+  folder. Its sign-in is now `co harness cli <member> -- login --device-auth`, without a switch to copy.
+- **`co settings lay --lock` and `co settings check` refuse a program of `build/harness.toml` that a command could replace:**
+  with `[lock.own]` it, each link on the way to it and its end have to lie in a path of `kept`, and in none of `writes`. Without
+  that table neither looks at the programs.
+- **Each finding of a review says what becomes of it:** `mend` is `now`, `later` or `leave`. `now` stops the merge, a small one
+  too, and one of a high or medium severity is always `now`. A review that asks for changes names one for `now`. `later` goes
+  into one row a day for each repository, written once the oldest waited a day, into the task that `later` of
+  `reviews.toml` names. `leave` makes no row.
+- **`co findings known` lists the known issues that merged requests left,** and what waits for a row, with `--since` a day.
+  `--weeks` counts the findings of each kind and how many are mended. `--row` has a team lead write those that wait at once.
+- **A review can be asked in rounds:** `co verdict <link>` answers with the next `[[round]]` of `reviews.toml`, and
+  `co verdict <link> --round <n>` hands in its answer. The last round records the verdict.
+- **A request of a person that was held as it opened makes its review task once the hold ends.** It waited for a push of its author
+  or the daemon's next start.
+- **An answer by `--met` that a round of a review keeps goes once another call recorded answers,** also where the verdict of that
+  call was refused. The number names another miss from then on, so `co` asks again.
+- **An e-mail forwarded into Slack is named beside its own words alone,** not beside those of whoever forwarded it: its sender
+  chose the name.
+- **The first lines of a `co code` answer come again where the cut of a long one took a part of them.** They say what the index did
+  not read.
+- **An alarm of a watch goes on without a lead who heard it and is off since:** another lead hears its changes and its end, or
+  the managers do, once each. Before, the managers got them in that lead's place, twice where no other lead was there.
+- **What the daemon compiled of a dependency from git** goes once the repository names another commit of it, and that commit's
+  checkout too. Before, each commit stayed beside the next, and a repository that moves such a dependency often filled the disk.
+- **One architect writes the design of a large or risky row, and three others read it to prove it wrong** before anybody writes
+  code: another architect, a developer, and a security auditor or the role that `--role` names for the other program. Nobody
+  hands in a draft of their own any more, and `co pr propose` is gone. The author of a design gets no seat on it, in another
+  conversation neither.
+- **A row of 8 points says in its cell `risk` what it touches:** money, keys, sign-in, private data, shared format, or `none`.
+  `co plan` asks for it once, where the row is new or gets that number. One that touches any is designed first, as one of 13 points
+  is. A row that somebody took is asked nothing.
+- **`co plan row` opens the design by itself** where the row needs one. `--without <member>`, there and at `co pr design`, leaves
+  somebody out of writing and of reading it.
+- **A merged design without a `rows.md` frees its row** at the points it has, whole to one developer. Before, a lead had to
+  lower them by hand.
+- **A task whose texts stay with its members gets no design by `co`:** its large rows are free, and `co plan row` tells the lead to
+  have a design read by hand.
+- **`co msg send <link of a design>` reaches everybody on it,** and names whom it did not reach.
+- **`co code` answers the looks at code that needed git by hand.** It prints the whole block around a line of a file that is no
+  code: a Terraform resource, a workflow's job, an SQL statement, a table of a TOML file, a paragraph. A folder is listed with
+  its files and their sizes. `--history <what>` tells which commits changed a name, a file, a folder or a text, with the lines
+  they changed there.
+- **A file of code up to 400 lines comes whole,** and a longer one as its outline, with the command that prints its text.
+- **A repository without an index is read too,** by git alone: its files, folders, texts, blocks and histories.
+- **`--at` takes the beginning of a commit's id,** also behind `<owner>/<name>@`; of several commits that begin so it names each.
+- **A text that no line holds as it is written** is looked for once more, in other letters and as a pattern. One question without
+  an answer no longer ends the call.
+- **A review names `co code` for each file that it leaves out,** in place of `git show`.
+- **Where rows were edited past `co plan`, it names them in each refusal of what a plan says:** also in the question on the
+  split, the one on what two rows share, the refusal to give a piece to a member at work, and that of a table out of shape.
+- **A `co verdict` that is refused after its answers by `--met` were recorded says so.** Said again, they would count for other
+  misses.
+- **A message or an e-mail in Slack is quoted with ten file names at most, and says how many more it has,** so one with many
+  files no longer pushes what was said before out of what the team reads.
+- **`co plan` judges an edit that was made past it.** Where `plan.md` reads otherwise than `co plan` last wrote it, each check of the
+  next write compares with that earlier text: a row typed done by hand is refused, a row opened again by hand stands in the log, and each
+  owner of a new row gets its brief. A refusal names the rows that were edited so. The command prints what changed since, and names the rows that it took over.
+- **A request that waits for the owner's answer about a point calls nobody.** `co pr state` says so. Its author is called for what else they
+  owe there, and within ten minutes after the owner said no, or the question was taken back.
+- **A lead reads how many answers of an author wait for a role's judgement,** where that role approved already and nobody was called.
+  Before, the ask said that the request lacks its review.
+- **A finding that its author heard of off the request, and that its reviewer then withdraws, reaches the team lead,** by its role, number and
+  place.
+- **What reviews leave for later makes one row a day for each repository.** It takes all that waits once the oldest
+  waited a day, since its merge or a later review, and its points go by how many places it mends. `co findings known --row` still
+  writes it at once, and waits up to two minutes for GitHub.
+- **What several reviewers of a request say of one place is one point of that row,** with each one's words and name.
+  `co findings known` lists such a place once.
+- **What a finished row held does not come back** when another reviewer of the same request said the same of that place: the next
+  row says which it left out. Another finding of the place does come, and names the finished row. A point whose line changed since
+  its review says so.
+- **`co pr theirs` answers a manager** who holds the role in a task alone.
+- **`co code` prints one line, and the hook behind the call puts its answer into the conversation,** so no `| head`, `| tail`
+  or `>` of the line cuts it. It goes to whoever ran the line, a subagent too. One without room comes with the next command
+  that goes through. The answer is printed as before with `--whole`, in a script, and in a session without the hooks. What it
+  begins with, such as the code that the index did not read, stands once for each commit.
+- **The daemon repeats less work while nothing changes:** the folders that runs compiled for ended requests are looked for once for all
+  repositories, and no run is read where none is to go; the runs since a moment are found without a look through the
+  whole folder of runs; and the asks that a write can end are compared only with the writes on
+  what they wait for.
+- **A change is not blamed for a folder that git ignores and that the commit before it lacked too.** The index of that commit is no longer read
+  to tell so.
+- **The managers hear each change of a watch's alarm once** while nobody else can read it, since nobody has its role, or all of
+  it rest or are off. They got it twice before, as an alarm and as a notice.
+- **A decision keeps the owner's whole message, and whoever builds, designs or reviews a row reads it:** `co decision add
+  --message "<a few words of it, or its id>"` finds the one message in the manager's own conversation and keeps it in the
+  decisions log, whole and unchanged from then on. `--on "<text>"` or `--item <n>` keeps the question that it answers. A take, a
+  hand-in and a review print each message once in a conversation: the question, the message, the part that the row answers
+  between ⟪ and ⟫, what of it is over, and then the summaries. A later one prints the part to answer again and names the rest by
+  its decisions. The list of summaries that a take and a design's call printed
+  is gone.
+- **A manager reads a message before every member can:** where it holds more than the words named, `co decision add` prints it
+  and asks for `--keep "<task>=<words>"`, the words that stay with that task's members, or `--keep none`; so it does where its id
+  names it. It refuses a text that names such a task outside of the kept words, and a decision whose own words hold some of
+  them. Words marked by a later
+  decision leave every text of an earlier one: recall, the list, the page of a task. A feature answers no marked and no pasted
+  words. A message that a closed task has recorded gives another task's intake the named words alone. A credential is cut out of the message, the question and the line of the
+  intake.
+- **`co decision show` says how sure it is that the owner typed the words:** typed in the manager's chat, typed on the page, or
+  not proven; and whether the conversation says the same today.
+- **The page opens at one message:** `page.talk` takes `said`, the id of a message or of a word, and answers the part around
+  it.
+- **After a restart of the daemon the page is there sooner.** Four threads check and parse the message log beside each other,
+  and one folds it in the order logged as before; each line's chain is still checked. While the log is opened, the first ask
+  of `page.stream` already has git tell when the plans' lines were written.
+- **The daemon asks GitHub less about open pull requests:** one question for the open requests of all repositories of an account,
+  one look for the events of one push or merge, and none for a label or another text, unless it names another head, base or
+  draft state than the one known.
+- **The tests for macOS alone that give way are told:** where the build of a version goes first, the daemon tries them again
+  after ten minutes, and a team lead hears of it once they gave way for three hours.
+- **The compiler of the next version stays:** the program before it removes no compiler while a kept version names one that it
+  does not know.
+- **A launcher that launchd still has is unloaded first:** the commands for a person name `launchctl bootout` before
+  `launchctl bootstrap`.
+- **An answer by `--met` that a round of a review keeps goes once its reviewer gives a verdict elsewhere.** The number names another
+  miss from then on, so `co` asks again.
+- **A `co verdict <link> approve` that is refused once its form is whole keeps its answers there, and none of its `--checks` and
+  `--critical`,** as its message says. While the form still lacks something, it keeps them too.
+- **A finding that its author heard of off the request is asked for again** where its reviewer finds it not mended. The team lead
+  gets its role, number and place, and its words stand in no draft. Neither do those of one marked `money`, `keys` or `design`
+  whose author read of it in a comment.
+- **A file inside an e-mail forwarded into Slack is told as one:** to its asker, and to the manager, who gets it only where
+  `manager_reads` in `slack.toml` is `everybody`. For an assistant `co slack thread <S-…>` lists each file and its place. Restart the
+  daemon before the application: an earlier one can't read a task or a question with such a file.
+
 ## 0.12.0
 
 **What you have to do**
