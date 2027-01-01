@@ -739,11 +739,10 @@ impl Works {
                     if at < oldest {
                         return false;
                     }
-                    if sent.sender == had.member {
-                        if at < since {
-                            mail.answered.extend(sent.reply);
-                        }
-                    } else if at < had.until {
+                    let is_own = sent.sender == had.member;
+                    if is_own && at < since {
+                        mail.answered.extend(sent.reply);
+                    } else if !is_own && at < had.until {
                         mail.sent.push(sent);
                     }
                     true
