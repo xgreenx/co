@@ -321,6 +321,8 @@ pub struct Undecided {
     pub about: About,
     /// The word that answers it.
     pub word: WordId,
+    /// The item of the owner's list that asked it.
+    pub item: Option<u32>,
     /// The line it settles.
     pub settles: String,
     /// The decision it replaces.
@@ -466,6 +468,7 @@ impl Questions {
             let undecided = Undecided {
                 id: ended.id,
                 about: open.question.about,
+                item: open.item,
                 word: *word,
                 settles: settles.clone(),
                 replaces: *replaces,

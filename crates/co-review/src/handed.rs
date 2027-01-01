@@ -20,10 +20,7 @@ use co_core::{
     Verdict,
     company::OWNER,
 };
-use co_ledger::decisions::{
-    RowName,
-    WORDS_DECIDE,
-};
+use co_ledger::decisions::RowName;
 use co_store::{
     Row,
     called::called,
@@ -302,7 +299,6 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             }
             Some(decided) if decided.is_empty() => {}
             Some(decided) => {
-                let _ = writeln!(lines, "{OWNER} decided about it. {}", *WORDS_DECIDE);
                 lines += &decided;
             }
         }

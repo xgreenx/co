@@ -284,6 +284,7 @@ impl Hall {
             word: None,
             message: None,
             on: None,
+            item: None,
             keep: Vec::new(),
             keeps: None,
             feature: Some(Touches(Vec::new())),

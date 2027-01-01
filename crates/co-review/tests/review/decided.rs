@@ -83,6 +83,7 @@ impl Decided for Path {
                 named: Vec::new(),
                 word: None,
                 message: None,
+                question: None,
                 by: None,
                 asked: None,
             };

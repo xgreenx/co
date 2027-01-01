@@ -486,6 +486,7 @@ impl Office {
                 reach: Some(reach.clone()),
                 word: None,
                 message: None,
+                question: None,
                 keeps: keeps.map(str::to_owned),
                 wanted: None,
             };
@@ -2287,6 +2288,7 @@ fn a_point_built_otherwise_is_asked_of_the_owner_with_what_was_said()
         named: Vec::new(),
         word: None,
         message: None,
+        question: None,
         by: None,
         asked: None,
     };

@@ -59,7 +59,10 @@ use super::{
 };
 use crate::{
     answer,
-    awaited::Item,
+    awaited::{
+        Item,
+        Put,
+    },
     button::Mark,
     messages::{
         WatcherNotice,
@@ -111,6 +114,8 @@ pub struct OwnersAnswer<'a> {
     pub about: &'a About,
     /// The line it settles.
     pub settles: &'a str,
+    /// The question as it was put to the owner; none where its item is not known any more.
+    pub put: Option<&'a Put>,
     /// The decision it replaces, which was in force when the question was asked.
     pub replaces: Option<DecisionId>,
     /// The word.
@@ -701,9 +706,13 @@ impl Questioning {
 
     fn decide_one(&self, one: &Undecided) -> Result<(), Refusal> {
         let said = self.deciding.words.get(one.word)?;
+        let put = one
+            .item
+            .and_then(|n| self.sending.room.read(|mailroom| mailroom.put(n)));
         let decision = self.deciding.decides.decide(&OwnersAnswer {
             about: &one.about,
             settles: &one.settles,
+            put: put.as_ref(),
             replaces: one.replaces,
             said: &said,
         })?;

@@ -1,17 +1,17 @@
 //! What a person typed into a member's conversations, and the one message of it that some words stand in.
 
-use std::collections::HashMap;
+use std::{
+    collections::HashMap,
+    path::Path,
+};
 
 use co_core::{
     At,
     Refusal,
 };
-use co_ledger::{
-    Day,
-    decisions::{
-        EntryId,
-        Message,
-    },
+use co_ledger::decisions::{
+    EntryId,
+    Message,
 };
 use co_session::{
     conversation::Conversations,
@@ -22,7 +22,6 @@ use co_session::{
 use jiff::{
     SignedDuration,
     Timestamp,
-    tz::TimeZone,
 };
 
 /// A member's conversations, the one it is in and those it left for an empty one.
@@ -84,27 +83,22 @@ impl Chat {
         }
     }
 
-    /// For each of `asked`, the day that words were said on and the words: the one message of that day that holds them; none
-    /// where no message or more than one does.
-    pub fn of_days(
-        &self,
-        asked: &[(Day, &str)],
-    ) -> Result<Vec<Option<Message>>, Refusal> {
-        let found: Vec<Option<&(Timestamp, Prompted)>> = asked
-            .iter()
-            .map(|(day, words)| {
-                let mut fits = self.typed.iter().filter(|(at, prompt)| {
-                    at.to_zoned(TimeZone::UTC).date() == day.date()
-                        && prompt.quotes(words)
-                });
-                fits.next().filter(|_| fits.next().is_none())
-            })
-            .collect();
-        let wanted: Vec<&(Timestamp, Prompted)> =
-            found.iter().copied().flatten().collect();
-        let messages = self.messages(&wanted)?;
-        let of = |typed: &(Timestamp, Prompted)| messages.get(&typed.1.uuid).cloned();
-        Ok(found.into_iter().map(|typed| typed.and_then(of)).collect())
+    /// What `message` says in its conversation under `projects` now; none where that is gone or holds it no more.
+    pub fn says_now(
+        projects: &Path,
+        message: &Message,
+    ) -> Result<Option<String>, Refusal> {
+        let session = message.session.parse().map_err(Refusal::of)?;
+        let transcript = Transcript::of_session(projects, &session);
+        let Some(transcript) = transcript.map_err(|error| Chat::unread(&error))? else {
+            return Ok(None);
+        };
+        let at = Timestamp::from(message.at);
+        let turns = transcript.turns(at, at + SignedDuration::from_millis(1));
+        let turns = turns.map_err(|error| Chat::unread(&error))?;
+        let id = message.id.to_string();
+        let now = turns.into_iter().find(|turn| turn.entry == id);
+        Ok(now.map(|now| now.text.trim().to_owned()))
     }
 
     /// The messages of `wanted` with their text as it was written, by their entries' ids: each transcript is read once.

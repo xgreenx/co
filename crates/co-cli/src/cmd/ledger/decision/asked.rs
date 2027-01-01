@@ -19,7 +19,10 @@ use super::{
     DecisionAdd,
     Whom,
 };
-use crate::cmd::ledger::Office;
+use crate::cmd::{
+    ledger::Office,
+    word::Quoted,
+};
 
 /// The questions, each with its flag.
 const QUESTIONS: &str = include_str!("questions.txt");
@@ -33,12 +36,22 @@ const MISSING: &str = "…";
 pub struct Asked {
     /// The lines of those that hold for the same task or level and are nearest to it, best first.
     pub near: Vec<String>,
+    /// The message and the question that its recorder reads whole before they are kept, where that is still to be done.
+    pub read: Option<String>,
     /// The call to send again, its words quoted for the shell.
     pub line: String,
 }
 
 impl fmt::Display for Asked {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if let Some(read) = &self.read {
+            writeln!(
+                f,
+                "Every member will read all of this, behind the decision. Read it, and name to --keep the words on a task \
+                 whose texts stay with its members, \"T-0001=<words>\", once for each, or none:"
+            )?;
+            write!(f, "{}", Quoted(read))?;
+        }
         f.write_str(QUESTIONS)?;
         if !self.near.is_empty() {
             writeln!(f, "\nNearest that hold:")?;
@@ -51,10 +64,10 @@ impl fmt::Display for Asked {
 }
 
 impl DecisionAdd {
-    /// Its questions, with `words` for its words, on `ledger` as `office` reads it now.
+    /// Its questions, with `words` for its words and what is still to `read`, on `ledger` as `office` reads it now.
     pub(crate) fn asks(
         &self,
-        words: &str,
+        (words, read): (&str, Option<String>),
         ledger: &Ledger,
         office: &Office<'_>,
     ) -> Result<Asked, Refusal> {
@@ -78,12 +91,13 @@ impl DecisionAdd {
         });
         Ok(Asked {
             near: near.unwrap_or_default(),
-            line: self.again(words)?,
+            line: self.again(words, read.is_some())?,
+            read,
         })
     }
 
     /// The call that records it with `words`, each answer given so far in place and `…` for each missing one.
-    fn again(&self, words: &str) -> Result<String, Refusal> {
+    fn again(&self, words: &str, unread: bool) -> Result<String, Refusal> {
         let answer = |given: Option<String>| given.unwrap_or_else(|| MISSING.to_owned());
         let reach = &self.reach;
         let of_task = !matches!(reach.whom, Some(Whom::Wider(_)));
@@ -93,7 +107,14 @@ impl DecisionAdd {
             ("settles", Some(answer(self.settles.clone()))),
             ("task", self.task.as_ref().map(ToString::to_string)),
             ("keeps", self.keeps.clone()),
-            ("words", self.word.is_none().then(|| words.to_owned())),
+            (
+                "words",
+                (self.word.is_none() && self.message.is_none()).then(|| words.to_owned()),
+            ),
+            ("message", self.message.clone()),
+            ("on", self.on.clone()),
+            ("item", self.item.map(|n| n.to_string())),
+            ("keep", unread.then(|| MISSING.to_owned())),
             ("word", self.word.map(|word| word.to_string())),
             (
                 "for",
@@ -128,7 +149,11 @@ impl DecisionAdd {
             ),
         ];
         let mut call = "bin/co decision add".to_owned();
-        for (name, value) in flags {
+        let keeps = self
+            .keep
+            .iter()
+            .map(|keep| ("keep", Some(keep.to_string())));
+        for (name, value) in flags.into_iter().chain(keeps) {
             if let Some(value) = value {
                 let quoted = try_quote(&value)
                     .map_err(|error| Refusal::new(format!("--{name}: {error}")))?;

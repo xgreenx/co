@@ -866,6 +866,7 @@ impl Said {
                     .expect("a sentence")
                     .to_owned(),
                 message: Some(message.id.clone()),
+                question: None,
                 ..cart()
             }
         }));
@@ -919,7 +920,8 @@ fn a_message_stands_whole_in_place_of_its_copy() {
 }
 
 /// Breaks: start the part at the saying, so that nothing said after it shows; answer the newest part in place of an unknown id;
-/// or show the text of one that the page may not show.
+/// show the text of one that the page may not show; or mark for the owner what a message says of a task that stays with its
+/// members.
 #[test]
 fn a_link_opens_the_part_around_its_saying() {
     let said = Said::open();
@@ -927,10 +929,10 @@ fn a_link_opens_the_part_around_its_saying() {
         .map(|n| message(n, &format!("Line {n}.")))
         .collect();
     messages[10].text = "Line 10. T-0008 is ready.".to_owned();
-    messages[11].text = "Line 11. T-0008 is ready.".to_owned();
-    messages[11].kept = vec![Kept {
-        task: task("T-0008"),
-        words: "T-0008 is ready.".to_owned(),
+    messages[12].text = "Line 12. The tea is hot.".to_owned();
+    messages[12].kept = vec![Kept {
+        task: task("T-0009"),
+        words: "The tea is hot.".to_owned(),
     }];
     said.hears(&messages);
     let around = |n: usize| said.around(&messages[n].id.to_string()).expect("a part");
@@ -948,21 +950,25 @@ fn a_link_opens_the_part_around_its_saying() {
     assert_eq!(around(99).texts()[0], "Line 99.");
 
     let hidden = around(10);
-    assert_eq!(hidden.hidden, 1);
     let texts = hidden.texts();
-    assert!(
-        texts.iter().all(|text| !text.contains("T-0008")),
-        "{texts:?}"
-    );
-    assert!(
-        texts
+    let lacks = |n: &usize| {
+        !texts
             .iter()
-            .any(|text| text.starts_with("Line 11. [left out")),
+            .any(|text| text.starts_with(&format!("Line {n}.")))
+    };
+    let missing: Vec<usize> = (0..30).filter(lacks).collect();
+    // The page's list names a task that the one speaks of, and the decision on the other.
+    assert_eq!((missing, hidden.hidden), (vec![10, 11], 2), "{texts:?}");
+    assert!(
+        texts.iter().any(|text| *text == "Line 12. The tea is hot."),
         "{texts:?}"
     );
 
     let word = said.write(1, "is the oven off?");
-    for unknown in [message(200 % 60 + 100, "").id.to_string(), word.to_string()] {
+    for unknown in [
+        message(TalkRoute::MOST * 2 + 1, "").id.to_string(),
+        word.to_string(),
+    ] {
         let refused = said
             .around(&unknown)
             .expect_err("another talk's")

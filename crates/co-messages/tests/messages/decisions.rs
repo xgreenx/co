@@ -255,6 +255,7 @@ impl Company {
             reach: Some(reach),
             word: None,
             message: None,
+            question: None,
             keeps: None,
             wanted: None,
         })

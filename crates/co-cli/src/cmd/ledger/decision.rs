@@ -9,7 +9,6 @@ mod listed;
 mod none;
 mod show;
 mod sort;
-mod tie;
 
 use std::{
     collections::BTreeSet,
@@ -38,6 +37,7 @@ use co_core::{
         Daemon,
         ask,
     },
+    pasted,
 };
 use co_github::Carry;
 use co_ledger::{
@@ -45,17 +45,22 @@ use co_ledger::{
     Signature,
     decisions::{
         self,
+        Cuts as _,
         Decision,
         Draft,
+        Kept,
         Ledger,
         Level,
         Message,
         OwnRows,
+        OwnerAsked,
         Part,
         Proof,
+        Reader,
         Said,
         Saying,
         Spoken,
+        Texts,
         Wanted,
         Work,
     },
@@ -69,6 +74,7 @@ use co_ledger::{
     },
 };
 use co_messages::{
+    awaited::PutRoute,
     envelope::Outgoing,
     word::ShowRoute,
 };
@@ -88,7 +94,6 @@ use co_review::{
     plan::Planned,
     split::SplitAnswer,
 };
-use co_session::prompt::Prompted;
 use co_store::{
     log::LogRow as _,
     order::Subtask,
@@ -127,7 +132,6 @@ pub use none::{
 };
 pub use show::DecisionShow;
 pub use sort::DecisionSort;
-pub use tie::DecisionTie;
 
 use show::Whole;
 
@@ -159,9 +163,6 @@ pub enum DecisionCommand {
     None(DecisionNone),
     /// Manager: say for whom recorded decisions hold and what ends them; the last word counts.
     Sort(DecisionSort),
-    /// Manager: find, for each decision recorded from a copy, the one message of its day in your chat that holds its words,
-    /// and keep that message whole.
-    Tie(DecisionTie),
     /// Manager: end a decision whose event happened, or that fell away.
     End(DecisionEnd),
     /// The decisions that hold for a task, one of its rows, a repository, a project or the company, a line each.
@@ -226,12 +227,45 @@ pub struct DecisionAdd {
     /// from there, with its time, and writes its line into the task's intake.
     #[arg(long, value_name = "HIS WORDS")]
     pub message: Option<String>,
-    /// With --message: what it answers or is about, in a few words, for whoever reads the line later.
-    #[arg(long, requires = "message", value_name = "WHAT")]
+    /// What the owner was asked in the chat, where the words alone say too little. Readers see it before the words.
+    #[arg(long, value_name = "QUESTION", conflicts_with = "item")]
     pub on: Option<String>,
-    /// With --message: words in it on a task whose texts stay with its members, as `T-0001=<words>`; nobody else reads them.
-    #[arg(long, requires = "message", value_name = "TASK=WORDS")]
-    pub keep: Vec<KeptWords>,
+    /// The number of the item on the owner's list that the words answer, answered already or not: it is copied as it was put.
+    #[arg(long, value_name = "N")]
+    pub item: Option<u32>,
+    /// What of the message or the question is not for every member: words on a task whose texts stay with its members, as
+    /// `T-0001=<words>`, or `none` once you have read all of it.
+    #[arg(long, value_name = "TASK=WORDS")]
+    pub keep: Vec<Keep>,
+}
+
+/// What of a text is not for every member, as somebody who read all of it says.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Keep {
+    /// Nothing.
+    Nothing,
+    /// These words.
+    Words(KeptWords),
+}
+
+impl FromStr for Keep {
+    type Err = Refusal;
+
+    fn from_str(text: &str) -> Result<Keep, Refusal> {
+        match text {
+            "none" => Ok(Keep::Nothing),
+            words => words.parse().map(Keep::Words),
+        }
+    }
+}
+
+impl fmt::Display for Keep {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Keep::Nothing => f.write_str("none"),
+            Keep::Words(KeptWords { task, words }) => write!(f, "{task}={words}"),
+        }
+    }
 }
 
 /// Words of a message on a task whose texts stay with its members, as `T-0001=<words>`.
@@ -255,6 +289,7 @@ impl FromStr for KeptWords {
 }
 
 /// The owner's words a decision is recorded with, and where they stand.
+#[derive(Clone)]
 struct Given {
     said: Said,
     /// The line that holds them; none for a message, whose line this writes.
@@ -262,6 +297,8 @@ struct Given {
     words: String,
     /// The message of the manager's chat that they are.
     message: Option<Message>,
+    /// What the owner was asked.
+    question: Option<OwnerAsked>,
     /// The word from the page that holds them.
     word: Option<Spoken>,
 }
@@ -413,8 +450,10 @@ impl fmt::Display for Unbuilt<'_> {
 /// A decision `co decision add` recorded, and what it did to the notes.
 #[derive(Debug)]
 pub struct Recorded {
-    /// The message it was taken from; none for words given otherwise.
-    pub message: Option<Message>,
+    /// The texts behind it, as whoever records it reads them.
+    pub texts: Texts,
+    /// How sure it is that the owner typed its words.
+    pub proof: Proof,
     /// The decision.
     pub decision: Decision,
     /// An open row under the decision it replaces, for each member who has one and none that it holds for itself: no
@@ -444,17 +483,6 @@ pub struct Released {
     pub address: String,
 }
 
-impl Recorded {
-    /// How sure it is that the owner typed its words.
-    fn proof(&self) -> Proof {
-        match (&self.message, &self.decision.word) {
-            (Some(_), _) => Proof::Typed,
-            (None, Some(_)) => Proof::Page,
-            (None, None) => Proof::Unknown,
-        }
-    }
-}
-
 impl fmt::Display for Recorded {
     /// The decision whole, so its words stand beside the line that sums them up, then a line for each note.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -464,7 +492,9 @@ impl fmt::Display for Recorded {
             "{}",
             Whole {
                 decision,
-                said: (self.message.as_ref(), self.proof()),
+                texts: &self.texts,
+                proof: self.proof,
+                today: None,
                 hold: None
             }
         )?;
@@ -496,13 +526,67 @@ impl DecisionAdd {
         daemon: &dyn Daemon,
         typed: impl FnOnce(&str) -> Result<Message, Refusal>,
     ) -> Result<Given, Refusal> {
-        if let Some(named) = &self.message {
-            let mut message = typed(named)?.without_credentials(&office.config.approvals);
-            for KeptWords { task, words } in &self.keep {
-                message = message
-                    .keeping(task, slice::from_ref(words))
-                    .map_err(Refusal::of)?;
+        let approvals = &office.config.approvals;
+        let question = match (&self.on, self.item) {
+            (Some(text), _) => Some(OwnerAsked {
+                item: None,
+                task: None,
+                text: approvals.cut(text.trim()),
+                kept: Vec::new(),
+            }),
+            (None, Some(n)) => {
+                let put = ask::<PutRoute>(daemon, &n, ANSWER)?;
+                Some(OwnerAsked {
+                    item: Some(n),
+                    task: put.task,
+                    text: approvals.cut(&put.text),
+                    kept: Vec::new(),
+                })
             }
+            (None, None) => None,
+        };
+        let given = self.words_given(office, daemon, typed)?;
+        self.keeping(Given { question, ..given })
+    }
+
+    /// `given` with each part that `--keep` names marked in the message or the question that holds it.
+    fn keeping(&self, mut given: Given) -> Result<Given, Refusal> {
+        let words = self.keep.iter().filter_map(|keep| match keep {
+            Keep::Nothing => None,
+            Keep::Words(words) => Some(words),
+        });
+        for KeptWords { task, words } in words {
+            let marks = |text: &str, kept: &mut Vec<Kept>| {
+                let found = Kept::of(task, words, text);
+                kept.extend(found.clone());
+                found.is_some()
+            };
+            let message = given.message.as_mut();
+            let message = message.is_some_and(|one| marks(&one.text, &mut one.kept));
+            let question = given.question.as_mut();
+            let question = question.is_some_and(|one| marks(&one.text, &mut one.kept));
+            if !message && !question {
+                return Err(Refusal::new(format!(
+                    "neither the message nor the question holds {words:?}: copy the words as they stand there"
+                )));
+            }
+        }
+        Ok(given)
+    }
+
+    /// The owner's words, without the question.
+    fn words_given(
+        &self,
+        office: &Pen<'_>,
+        daemon: &dyn Daemon,
+        typed: impl FnOnce(&str) -> Result<Message, Refusal>,
+    ) -> Result<Given, Refusal> {
+        if let Some(named) = &self.message {
+            let read = typed(named)?;
+            let message = Message {
+                text: office.config.approvals.cut(&read.text),
+                ..read
+            };
             let words = match *named == message.id.to_string() {
                 true => Self::of_all(&message)?,
                 false => named.clone(),
@@ -512,6 +596,7 @@ impl DecisionAdd {
                 source: None,
                 words,
                 message: Some(message),
+                question: None,
                 word: None,
             });
         }
@@ -521,6 +606,7 @@ impl DecisionAdd {
                 said: word.at.into(),
                 source: Some(word.id.into()),
                 message: None,
+                question: None,
                 words: word.quote()?.to_owned(),
                 word: Some(Spoken {
                     id: word.id,
@@ -543,6 +629,7 @@ impl DecisionAdd {
                 said,
                 source: Some(source.clone()),
                 message: None,
+                question: None,
                 words,
                 word: None,
             }),
@@ -555,7 +642,7 @@ impl DecisionAdd {
     /// The words of a decision on all of `message`. Refused where it links several requests, since a yes to one of them would
     /// count for each.
     fn of_all(message: &Message) -> Result<String, Refusal> {
-        let words = Prompted::unpasted(&message.text);
+        let words = message.own();
         let linked: BTreeSet<String> = PullRequestRef::linked(&words)
             .map(|pr| pr.to_string())
             .collect();
@@ -569,17 +656,37 @@ impl DecisionAdd {
         }
     }
 
-    /// The line of `task`'s intake that holds `message`, whose own words are `words`: the one that an earlier decision on it
-    /// cites or that quotes it already, else a new one at the end.
+    /// The message and the question, where they hold more than the words that --message names and nobody said yet, with --keep,
+    /// what of them is not for every member: whoever records them reads them whole first.
+    fn to_read(&self, given: &Given, before: &Ledger) -> Option<String> {
+        if !self.keep.is_empty() {
+            return None;
+        }
+        let message = given.message.as_ref().filter(|message| {
+            let named = message.own().one_line() == given.words.one_line();
+            !named
+                && message.text.one_line() != given.words.one_line()
+                && before.keep(message).is_some()
+        });
+        let question = given.question.as_ref().filter(|_| self.item.is_some());
+        let texts = [
+            question.map(|one| one.text.as_str()),
+            message.map(|one| one.text.as_str()),
+        ];
+        let texts: Vec<&str> = texts.into_iter().flatten().collect();
+        (!texts.is_empty()).then(|| texts.join("\n\n"))
+    }
+
+    /// The line of `task`'s intake that quotes `words`, which the owner said at `said` when `asked`: the one that stands there
+    /// already, else a new one at the end.
     fn line_of(
         &self,
         write: &mut Write<'_>,
         task: &TaskId,
-        message: &Message,
-        words: &str,
+        (said, words): (Said, &str),
+        asked: Option<&str>,
     ) -> Result<decisions::Source, Refusal> {
         let intake = write.text(task.as_str(), TaskFile::Intake)?;
-        let said: Said = message.at.into();
         let held = Saying::all(&intake).into_iter().find(|saying| {
             saying.said.day() == said.day()
                 && saying.words.one_line().contains(&words.one_line())
@@ -587,10 +694,15 @@ impl DecisionAdd {
         let number = match held {
             Some(saying) => saying.number,
             None => {
-                let about = self.on.as_ref().map(|on| {
+                let about = match (asked, self.item) {
                     // A bracket of its own would end the line's.
-                    format!(" ({})", on.one_line().replace('(', "[").replace(')', "]"))
-                });
+                    (Some(asked), _) => {
+                        Some(asked.one_line().replace('(', "[").replace(')', "]"))
+                    }
+                    (None, Some(n)) => Some(format!("item {n}")),
+                    (None, None) => None,
+                };
+                let about = about.map(|about| format!(" ({about})"));
                 let line = format!(
                     "- **{OWNER}, {said}, chat**{}: \"{}\"\n",
                     about.unwrap_or_default(),
@@ -649,10 +761,16 @@ impl DecisionAdd {
         let mut company = office.company();
         office.store.write(|write| {
             office.managers("the decision ledger belongs")?;
+            let mut given = given.clone();
+            let before = Ledger::of(write)?;
+            let message = given.message.take();
+            let message = message.map(|read| before.kept(read, &office.config.approvals));
+            given.message = message.transpose()?;
+            let read = self.to_read(&given, &before);
             let built = self.feature.is_some() || new.is_some();
-            let answered = !self.reach.lacks() && self.replaces.is_some() && built;
+            let answered = !self.reach.lacks() && self.replaces.is_some() && built && read.is_none();
             let Some(settles) = self.settles.as_ref().filter(|_| answered) else {
-                return Ok(Added::Asked(self.asks(&given.words, &Ledger::of(write)?, office)?));
+                return Ok(Added::Asked(self.asks((&given.words, read), &before, office)?));
             };
             let stays = self.feature.as_ref().map_or(&[][..], |Touches(stays)| stays);
             let added = new.as_ref().map(|new| (new, pin.as_ref()));
@@ -662,22 +780,31 @@ impl DecisionAdd {
                 Some(reach) => Some(reach),
                 None => self.reach.reach(own)?,
             };
+            let unmarked = |kept: TaskId| {
+                Refusal::new(format!(
+                    "the message or the question speaks of {kept}, whose texts stay with its members: give those words to --keep \"{kept}=<words>\""
+                ))
+            };
+            let anybody = Reader::anybody(closed.clone());
+            if let Some(message) = &given.message {
+                anybody.reads(&message.text, &message.kept).map_err(unmarked)?;
+            }
+            if let Some(question) = &given.question {
+                anybody.reads(&question.text, &question.kept).map_err(unmarked)?;
+            }
             let source = match (&given.source, &given.message) {
                 (Some(source), _) => source.clone(),
                 (None, Some(message)) => {
                     let own = own.ok_or_else(|| {
                         Refusal::new("a message is written into the intake of a task: name it with --task")
                     })?;
-                    let message = &Ledger::of(write)?.kept(message.clone());
-                    let shown = message.text_in(Some(own.as_str()));
-                    let kept = TaskId::named_in(&shown)
-                        .find(|named| named != own && closed.named(named.as_str()).is_some());
-                    if let Some(kept) = kept {
-                        return Err(Refusal::new(format!(
-                            "the message speaks of {kept}, whose texts stay with its members: give those words to --keep \"{kept}=<words>\""
-                        )));
-                    }
-                    self.line_of(write, own, message, &Prompted::unpasted(&shown))?
+                    let own_line = Reader::members(own, closed.clone());
+                    let shown = own_line.reads(&message.text, &message.kept).map_err(unmarked)?;
+                    let asked = given.question.as_ref().filter(|asked| asked.item.is_none());
+                    let asked = asked.map(|asked| own_line.reads(&asked.text, &asked.kept));
+                    let asked = asked.transpose().map_err(unmarked)?;
+                    let (said, words) = (message.at.into(), pasted::without(&shown));
+                    self.line_of(write, own, (said, &words), asked.as_deref())?
                 }
                 (None, None) => return Err(Refusal::new("a decision needs --source, --word or --message")),
             };
@@ -693,6 +820,7 @@ impl DecisionAdd {
                 wanted: Some(features.into()),
                 word: given.word.clone(),
                 message: given.message.as_ref().map(|message| message.id.clone()),
+                question: given.question.clone(),
             };
             let said = match &given.message {
                 Some(message) => message.text.clone(),
@@ -751,6 +879,7 @@ impl DecisionAdd {
             if let Some(reach) = &decision.reach {
                 reach.check(&*write, &projects)?;
             }
+            let after = Ledger::of(write)?;
             let released = replaced
                 .map(|old| office.released(old, &decision, &projects))
                 .transpose()?;
@@ -759,7 +888,8 @@ impl DecisionAdd {
                 _ => None,
             };
             Ok(Added::Recorded(Box::new(Recorded {
-                message: given.message.clone(),
+                texts: after.texts(&decision, &*write, &Reader::owner()),
+                proof: after.proof(&decision),
                 released: released.unwrap_or_default(),
                 decision,
                 rechecked,

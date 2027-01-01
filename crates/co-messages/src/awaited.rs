@@ -77,6 +77,20 @@ pub struct Item {
     pub question: Option<QuestionId>,
 }
 
+impl Item {
+    /// What the owner was asked with it: the question, the situation, the choices and the advice.
+    pub(crate) fn put(&self) -> String {
+        let mut text = self.what.clone();
+        if let Some(details) = &self.details {
+            text += &format!("\nSituation: {}", details.why);
+            for choice in &details.choices {
+                text += &format!("\n- {choice}");
+            }
+        }
+        text + &format!("\nAdvised: {}", self.recommend)
+    }
+}
+
 /// Which blocker: its number counts within its task alone.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BlockerRef {
@@ -414,6 +428,27 @@ impl Route for DoneRoute {
     const NAME: &'static str = "wait.done";
     type Ask = u32;
     type Answer = Item;
+}
+
+/// An item as it was put to the owner, on the list still or not.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Put {
+    /// Its number.
+    pub n: u32,
+    /// The task that it belongs to; none for one of the whole company.
+    pub task: Option<TaskId>,
+    /// Its question, the situation, the choices and what was advised.
+    pub text: String,
+}
+
+/// `wait.put`: an item as it was put to the owner, for a manager who records the answer.
+pub struct PutRoute;
+
+impl Route for PutRoute {
+    const NAME: &'static str = "wait.put";
+    type Ask = u32;
+    type Answer = Put;
+    const WRITES: bool = false;
 }
 
 /// `wait.list`: the owner's list, for any member.

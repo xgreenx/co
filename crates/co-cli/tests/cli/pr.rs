@@ -875,6 +875,7 @@ fn of_a_point(owner: &str) -> Result<(Case, TempDir), Box<dyn Error>> {
         named: Vec::new(),
         word: None,
         message: None,
+        question: None,
         by: None,
         asked: None,
     };

@@ -209,6 +209,7 @@ impl Desk {
                 reach: None,
                 word: None,
                 message: None,
+                question: None,
                 keeps: None,
                 wanted: None,
             };

@@ -228,7 +228,7 @@ impl<'p> Pieces<'p> {
                     continue
                 }
                 None => match (
-                    self.ledger.message_of(decision).0,
+                    self.ledger.message_of(decision),
                     Saying::of_decision(self.sayings, decision),
                 ) {
                     (Some(message), copy) => {

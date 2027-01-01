@@ -661,16 +661,15 @@ impl Judge<'_> {
         })
     }
 
-    /// `message` whole, with a mark where it speaks of another task whose texts stay with its members.
+    /// `message` whole: the owner reads all that they said.
     fn message(&self, message: &Message, recorded: &[Recorded<'_>]) -> Option<What> {
         let settled = self.settled(recorded)?;
         if settled.is_empty() {
             return None;
         }
-        let task = self.task.map(TaskId::as_str);
         Some(What::Said {
             message: Some(message.id.clone()),
-            text: self.passage(&message.text_in(task), &[], self.repos)?,
+            text: self.passage(&message.text, &[], self.repos)?,
             settled,
         })
     }

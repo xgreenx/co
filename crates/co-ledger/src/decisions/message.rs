@@ -1,4 +1,5 @@
-//! A message of the owner's from the manager's chat: kept once, whole, and named by each decision that stands on it.
+//! A message of the owner's from the manager's chat: kept once, whole, and named by each decision that stands on it; and the
+//! question that it answers.
 
 use std::{
     fmt,
@@ -10,6 +11,7 @@ use co_core::{
     Approvals,
     At,
     TaskId,
+    pasted,
 };
 use serde::{
     Deserialize,
@@ -48,13 +50,13 @@ impl FromStr for EntryId {
     }
 }
 
-co_core::as_text!(EntryId);
-
 impl fmt::Display for EntryId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.0)
     }
 }
+
+co_core::as_text!(EntryId);
 
 /// A message that the owner typed in the manager's chat. It stays readable once the conversation is gone.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -72,94 +74,117 @@ pub struct Message {
     pub kept: Vec<Kept>,
 }
 
-/// Words of a message on a task whose texts stay with its members.
+/// What the owner was asked, where the words alone say too little: a yes, a number. It is the words of whoever asked, so no
+/// check of a yes reads it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OwnerAsked {
+    /// The number of the item on the owner's list that asked it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub item: Option<u32>,
+    /// The task that it was asked for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task: Option<TaskId>,
+    /// Its text.
+    pub text: String,
+    /// The words in it on tasks whose texts stay with their members.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub kept: Vec<Kept>,
+}
+
+/// Words of a text on a task whose texts stay with its members.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Kept {
     /// The task.
     pub task: TaskId,
-    /// The words, as they stand in the message.
+    /// The words, as they stand in the text.
     pub words: String,
 }
 
-/// Words that a message does not hold.
-#[derive(Clone, Debug, PartialEq, Eq, Error)]
-#[error("the message does not hold {0:?}: copy the words as they stand there")]
-pub struct NotHeld(String);
+impl Kept {
+    /// The words as they stand in `text`; none where it does not hold them.
+    pub fn of(task: &TaskId, words: &str, text: &str) -> Option<Kept> {
+        let found = found(text, words)?;
+        Some(Kept {
+            task: task.clone(),
+            words: text[found].to_owned(),
+        })
+    }
+
+    /// `text` with a mark in the place of each part of `kept`.
+    pub(crate) fn hide<'k>(text: &str, kept: impl Iterator<Item = &'k Kept>) -> String {
+        // All are found in the text as it was said: a mark put in for one part may break up another that holds it.
+        let places = kept
+            .flat_map(|kept| text.match_indices(&kept.words))
+            .map(|(at, words)| at..at + words.len());
+        let mut hidden = text.to_owned();
+        for place in joined(places.collect()).into_iter().rev() {
+            hidden.replace_range(place, KEPT);
+        }
+        hidden
+    }
+}
+
+/// `places` in their order, those that touch as one.
+pub(crate) fn joined(mut places: Vec<Range<usize>>) -> Vec<Range<usize>> {
+    places.sort_by_key(|place| place.start);
+    places.dedup_by(|next, place| {
+        let touches = next.start <= place.end;
+        if touches {
+            place.end = place.end.max(next.end);
+        }
+        touches
+    });
+    places
+}
+
+/// Cuts what may stand in no log.
+pub trait Cuts {
+    /// `text` with a mark in the place of each credential.
+    fn cut(&self, text: &str) -> String;
+}
+
+impl Cuts for Approvals {
+    fn cut(&self, text: &str) -> String {
+        let mut cut = text.to_owned();
+        // From the last one back, so that the places before stay right.
+        for place in self.secrets_in(text).into_iter().rev() {
+            cut.replace_range(place, CREDENTIAL);
+        }
+        cut
+    }
+}
 
 impl Message {
-    /// It with a mark in the place of each credential.
-    pub fn without_credentials(mut self, approvals: &Approvals) -> Message {
-        // From the last one back, so that the places before stay right.
-        for Range { start, end } in approvals.secrets_in(&self.text).into_iter().rev() {
-            self.text.replace_range(start..end, CREDENTIAL);
-        }
-        self
+    /// Its text without what the owner pasted into it, which is not their own.
+    pub fn own(&self) -> String {
+        pasted::without(&self.text)
     }
 
-    /// It with `words` as what it says on `task`. Refused where it does not hold them.
-    pub fn keeping(
-        mut self,
-        task: &TaskId,
-        words: &[String],
-    ) -> Result<Message, NotHeld> {
-        for words in words {
-            let found = found(&self.text, words).ok_or_else(|| NotHeld(words.clone()))?;
-            self.kept.push(Kept {
-                task: task.clone(),
-                words: self.text[found].to_owned(),
-            });
-        }
-        Ok(self)
-    }
-
-    /// Its text for whoever reads it beside a decision of `task`: a mark stands where it speaks of another task whose texts
-    /// stay with its members.
-    pub fn text_in(&self, task: Option<&str>) -> String {
-        let hidden = self
-            .kept
-            .iter()
-            .filter(|kept| Some(kept.task.as_str()) != task);
-        // All are found in the text as it was said: a mark put in for one part may break up another that holds it.
-        let mut places: Vec<Range<usize>> = hidden
-            .flat_map(|kept| self.text.match_indices(&kept.words))
-            .map(|(at, words)| at..at + words.len())
-            .collect();
-        places.sort_by_key(|place| place.start);
-        places.dedup_by(|next, place| {
-            let touches = next.start <= place.end;
-            if touches {
-                place.end = place.end.max(next.end);
-            }
-            touches
-        });
-        let mut text = self.text.clone();
-        for place in places.into_iter().rev() {
-            text.replace_range(place, KEPT);
-        }
-        text
+    /// Whether `other`, the same message read anew, says what this one does, once `approvals` cut both.
+    pub fn says(&self, other: &str, approvals: &Approvals) -> bool {
+        approvals.cut(&self.text) == approvals.cut(other)
     }
 }
 
 /// How sure it is that the owner typed the words of a decision.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Proof {
-    /// `co` took them from the message itself.
-    Typed,
+    /// `co` read them in the message itself, at this moment.
+    Typed(At),
     /// They stand in the log of the owner's page.
     Page,
-    /// Exactly one message of their day holds them.
-    Found,
-    /// No message is known that holds them.
+    /// Somebody copied them, and no message is known that holds them.
     Unknown,
 }
 
 impl fmt::Display for Proof {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
-            Proof::Typed => "typed by the owner",
-            Proof::Page => "typed by the owner on the page",
-            Proof::Found => "found by day and words",
-            Proof::Unknown => "not proven",
-        })
+        match self {
+            Proof::Typed(read) => {
+                write!(f, "typed in the manager's chat, read at {read}")
+            }
+            Proof::Page => f.write_str("typed on the owner's page"),
+            Proof::Unknown => f.write_str("not proven"),
+        }
     }
 }

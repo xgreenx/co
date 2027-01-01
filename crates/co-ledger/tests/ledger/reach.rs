@@ -147,6 +147,7 @@ impl Office {
             reach,
             word: None,
             message: None,
+            question: None,
             keeps: None,
             wanted: None,
         };

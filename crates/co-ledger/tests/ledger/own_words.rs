@@ -1,0 +1,327 @@
+//! What a reader gets of the owner's texts behind a decision, and the one block that puts them before whoever works on a row.
+
+use std::{
+    collections::BTreeSet,
+    error::Error,
+};
+
+use co_core::Build;
+use co_fixtures::tasks::{
+    TaskFolder,
+    session,
+};
+use co_ledger::{
+    Projects,
+    decisions::{
+        Draft,
+        Ends,
+        Kept,
+        Ledger,
+        Level,
+        Message,
+        Moment,
+        OwnerAsked,
+        Piece,
+        Reach,
+        Reader,
+        RowName,
+        Texts,
+    },
+};
+use co_store::{
+    stamp::UtcDay as _,
+    task::Tasks as _,
+};
+
+use crate::decisions::approvals;
+
+type Outcome<T = ()> = Result<T, Box<dyn Error>>;
+
+const PLAN: &str = "| task | owner | state |\n|---|---|---|\n| Tea | dev-1 | open |\n| Cake | dev-2 | open |\n";
+
+/// A company with T-0001, whose rows are [`PLAN`], and T-0008, whose texts stay with its members: `local_keeper` is one.
+struct Shop {
+    folder: TaskFolder,
+}
+
+/// The message `n` with `text`.
+fn message(n: u32, text: &str) -> Outcome<Message> {
+    Ok(Message {
+        id: format!("0a1b2c3d-0000-4000-8000-{n:012}").parse()?,
+        session: "5e6f7a8b-9c0d-4e1f-8a2b-3c4d5e6f7a8b".to_owned(),
+        at: format!("2026-12-17T09:{n:02}:00+00:00").parse()?,
+        text: text.to_owned(),
+        kept: Vec::new(),
+    })
+}
+
+impl Shop {
+    fn open() -> Outcome<Shop> {
+        let folder = TaskFolder::open();
+        folder.staffed();
+        folder.create_up_to("T-0008", "Sealed", &session("local_keeper"));
+        std::fs::write(folder.root().join("T-0001/plan.md"), PLAN)?;
+        Ok(Shop { folder })
+    }
+
+    /// Records a decision of `task` on `words` of `message`, for `level`.
+    fn decide(
+        &self,
+        task: &str,
+        (message, words): (&Message, &str),
+        level: Level,
+    ) -> Outcome<String> {
+        self.decide_with(task, (message, words), level, |draft| draft)
+    }
+
+    fn decide_with(
+        &self,
+        task: &str,
+        (message, words): (&Message, &str),
+        level: Level,
+        with: impl FnOnce(Draft) -> Draft,
+    ) -> Outcome<String> {
+        let ends = match &level {
+            Level::Task { .. } => Ends::Task,
+            _ => Ends::Replaced,
+        };
+        let reach = Reach::of(level, ends)?;
+        let draft = Draft {
+            said: message.at.into(),
+            words: words.to_owned(),
+            settles: format!("on {words}"),
+            task: Some(task.to_owned()),
+            source: "chat:1".parse()?,
+            supersedes: None,
+            reach: Some(reach),
+            keeps: None,
+            wanted: None,
+            word: None,
+            message: Some(message.id.clone()),
+            question: None,
+        };
+        let store = self.folder.store();
+        let checked = with(draft).checked(&approvals(), store)?;
+        let ledger = Ledger::of(store)?;
+        let (decision, line) =
+            ledger.add(checked, "2026-12-17T10:00:00+00:00".parse()?)?;
+        let lines: Vec<_> = ledger.keep(message).into_iter().chain([line]).collect();
+        store.write(|write| write.add_rows(&lines, "a decision"))?;
+        Ok(decision.id.to_string())
+    }
+
+    /// What the member `local_<key>` may have of the texts behind `decision`.
+    fn texts(&self, key: &str, decision: &str) -> Outcome<Texts> {
+        let store = self.folder.store();
+        let ledger = Ledger::of(store)?;
+        let decision = ledger
+            .recorded(decision.parse()?)
+            .ok_or("no such decision")?;
+        let session = session(&format!("local_{key}"));
+        let reader =
+            Reader::member(store.reading(), &session, Build::compiled().closed_tasks()?);
+        Ok(ledger.texts(decision, store, &reader))
+    }
+
+    /// The block for `rows` of T-0001, for a conversation that has `has`, with `room`.
+    fn told(
+        &self,
+        rows: &[&str],
+        has: &BTreeSet<String>,
+        room: usize,
+    ) -> Outcome<(String, Vec<String>)> {
+        let store = self.folder.store();
+        let task = store.load("T-0001")?;
+        let ledger = Ledger::of(store)?;
+        let moment = Moment::at(store, store.now().utc_day());
+        let projects = Projects::of(&Build::compiled())?;
+        let holding = ledger.holding(&task, &projects, &moment);
+        let rows: Vec<RowName> = rows
+            .iter()
+            .map(|row| row.parse())
+            .collect::<Result<_, _>>()?;
+        let piece = Piece {
+            task: &task,
+            rows: &rows,
+            features: &BTreeSet::new(),
+        };
+        let reader = Reader::anybody(Build::compiled().closed_tasks()?);
+        let words = ledger.own_words(piece, (&holding, &moment), store, &reader);
+        let told = words.told(has, room);
+        Ok((told.to_string(), told.bodies()))
+    }
+}
+
+/// For `rows` of `task`, all of it without one.
+fn of_task(task: &str, rows: &[&str]) -> Outcome<Level> {
+    Ok(Level::Task {
+        task: task.parse()?,
+        rows: rows
+            .iter()
+            .map(|row| row.parse())
+            .collect::<Result<_, _>>()?,
+    })
+}
+
+/// A decision of a closed task for the whole company gives others its own words alone, and its members all. Breaks: ask whose
+/// the decision is for in place of where it was recorded; let an open task's decision on the same message free it; or leave
+/// out the question.
+#[test]
+fn the_rest_of_a_closed_tasks_message_stays_with_its_members() -> Outcome {
+    let shop = Shop::open()?;
+    let said = message(1, "Lock the door. The key is under the mat.")?;
+    let asked = |draft| Draft {
+        question: Some(OwnerAsked {
+            item: Some(7),
+            task: Some("T-0008".parse().expect("a task")),
+            text: "Who has the key?".to_owned(),
+            kept: Vec::new(),
+        }),
+        ..draft
+    };
+    shop.decide_with("T-0008", (&said, "Lock the door."), Level::Company, asked)?;
+    shop.decide("T-0001", (&said, "Lock the door."), Level::Company)?;
+    for decision in ["P-0001", "P-0002"] {
+        let other = shop.texts("developer", decision)?;
+        assert_eq!(
+            (other.text.as_str(), &other.question),
+            ("Lock the door.", &None)
+        );
+        assert_eq!(
+            other.to_string(),
+            "the rest stays with the members of T-0008"
+        );
+    }
+    let member = shop.texts("keeper", "P-0001")?;
+    assert_eq!((member.text, member.kept_by), (said.text, None));
+    assert_eq!(member.question.as_deref(), Some("Who has the key?"));
+    Ok(())
+}
+
+/// Breaks: show the marked words to everybody, or to nobody; or show a text that names a closed task without a mark, as one
+/// kept before the task was closed does.
+#[test]
+fn a_marked_part_of_an_open_tasks_message_is_hidden_from_others_alone() -> Outcome {
+    let shop = Shop::open()?;
+    let sealed = "T-0008 pays in gold.";
+    let mut said = message(1, &format!("Sell tea. {sealed} Sell cake."))?;
+    let task = "T-0008".parse()?;
+    said.kept.extend(Kept::of(&task, sealed, &said.text));
+    shop.decide("T-0001", (&said, "Sell tea."), Level::Company)?;
+    let other = shop.texts("developer", "P-0001")?.text;
+    assert!(
+        other.starts_with("Sell tea. [left out") && other.ends_with("Sell cake."),
+        "{other}"
+    );
+    assert!(!other.contains("gold"), "{other}");
+    assert_eq!(shop.texts("keeper", "P-0001")?.text, said.text);
+
+    let unmarked = message(2, "Sell milk. T-0008 waits.")?;
+    let id = shop.decide("T-0001", (&unmarked, "Sell milk."), Level::Company)?;
+    assert_eq!(shop.texts("developer", &id)?.text, "Sell milk.");
+    Ok(())
+}
+
+/// The order that names the row comes first, its part marked; one for the whole task comes whole without a mark; one for
+/// another row does not come. What was replaced says so. Breaks: leave out the whole task's, print a message twice, also for two rows, mark
+/// all of it, or show a replaced part as one that holds.
+#[test]
+fn a_row_reads_each_message_once_and_whole() -> Outcome {
+    let shop = Shop::open()?;
+    let whole = message(1, "Be quick.\nAnd be kind.")?;
+    let tea = message(2, "Sell tea at noon. Sell cake at one. Open at six.")?;
+    shop.decide("T-0001", (&whole, "Be quick."), of_task("T-0001", &[])?)?;
+    shop.decide(
+        "T-0001",
+        (&tea, "Open at six."),
+        of_task("T-0001", &["Tea"])?,
+    )?;
+    shop.decide(
+        "T-0001",
+        (&tea, "Sell tea at noon."),
+        of_task("T-0001", &["Tea"])?,
+    )?;
+    shop.decide(
+        "T-0001",
+        (&tea, "Sell cake at one."),
+        of_task("T-0001", &["Cake"])?,
+    )?;
+    let seven = message(3, "Open at seven.")?;
+    let replaces = Some("P-0002".parse()?);
+    shop.decide_with(
+        "T-0001",
+        (&seven, "Open at seven."),
+        of_task("T-0001", &["Cake"])?,
+        |draft| Draft {
+            supersedes: replaces,
+            ..draft
+        },
+    )?;
+    let (told, _) = shop.told(&["Tea"], &BTreeSet::new(), usize::MAX)?;
+    assert_eq!(told.matches("Sell cake at one.").count(), 1, "{told}");
+    assert!(
+        told.contains("> ⟪Sell tea at noon.⟫ Sell cake at one. Open at six.\n"),
+        "{told}"
+    );
+    assert!(told.contains("> Be quick.\n  > And be kind.\n"), "{told}");
+    assert!(told.find("Sell tea") < told.find("Be quick"), "{told}");
+    assert!(
+        told.contains("P-0002 on \"Open at six.\"") && told.contains("Over, "),
+        "{told}"
+    );
+    assert!(!told.contains("seven"), "{told}");
+    let (both, _) = shop.told(&["Tea", "Cake"], &BTreeSet::new(), usize::MAX)?;
+    assert_eq!(both.matches("> Be quick.\n").count(), 1, "{both}");
+    Ok(())
+}
+
+/// Breaks: print again what the conversation has; drop the part to answer with it; or lose a message that has no room.
+#[test]
+fn a_conversation_is_told_what_is_new_and_what_has_no_room() -> Outcome {
+    let shop = Shop::open()?;
+    let (tea, cake) = (
+        message(1, "Sell tea. Smile.")?,
+        message(2, &"Bake. ".repeat(200))?,
+    );
+    shop.decide("T-0001", (&tea, "Sell tea."), of_task("T-0001", &["Tea"])?)?;
+    shop.decide("T-0001", (&cake, "Bake."), of_task("T-0001", &[])?)?;
+    let (told, bodies) = shop.told(&["Tea"], &BTreeSet::new(), usize::MAX)?;
+    assert!(told.contains("Smile."), "{told}");
+    let (again, _) = shop.told(&["Tea"], &bodies.into_iter().collect(), usize::MAX)?;
+    assert!(
+        !again.contains("Smile.") && !again.contains("Bake. Bake."),
+        "{again}"
+    );
+    assert!(
+        again.contains("> ⟪Sell tea.⟫") && again.contains("Summary P-0002"),
+        "{again}"
+    );
+    let (short, _) = shop.told(&["Tea"], &BTreeSet::new(), 600)?;
+    assert!(
+        short.contains("Smile.") && short.contains("1 more had no room"),
+        "{short}"
+    );
+    assert!(short.contains("`co decision show P-0002`"), "{short}");
+    Ok(())
+}
+
+/// Breaks: print a pasted text whole among the owner's words, or say nothing of what is left out.
+#[test]
+fn what_was_pasted_stands_by_its_first_line() -> Outcome {
+    let shop = Shop::open()?;
+    let text =
+        "Sell this.\n<pasted_content id=\"1\">\nA long list\nof teas\n</pasted_content>";
+    let said = message(1, text)?;
+    shop.decide(
+        "T-0001",
+        (&said, "Sell this."),
+        of_task("T-0001", &["Tea"])?,
+    )?;
+    let (told, _) = shop.told(&["Tea"], &BTreeSet::new(), usize::MAX)?;
+    assert!(
+        told.contains("[pasted: A long list …]") && !told.contains("of teas"),
+        "{told}"
+    );
+    assert!(told.contains("`co decision show P-0001`"), "{told}");
+    Ok(())
+}

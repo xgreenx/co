@@ -1,5 +1,5 @@
-//! `co decision add --message` and `co decision tie`: the owner's whole message behind a decision, as the manager's own chat
-//! holds it.
+//! `co decision add --message`: the owner's whole message behind a decision, as the manager's own chat holds it, and who
+//! reads what of it.
 
 use std::{
     collections::BTreeMap,
@@ -19,6 +19,10 @@ use co_ledger::decisions::{
     Proof,
 };
 use co_messages::{
+    awaited::{
+        Put,
+        PutRoute,
+    },
     messages::record::Sent,
     msg::asleep::HandsRoute,
     queue::{
@@ -26,16 +30,7 @@ use co_messages::{
         OpenRoute,
     },
 };
-use co_store::{
-    log::LogRow as _,
-    roster::{
-        Began,
-        Change,
-        FOLDER,
-        InHand,
-    },
-    store::StoreError,
-};
+use co_store::roster::InHand;
 use serde_json::value::RawValue;
 use tempfile::TempDir;
 
@@ -51,15 +46,18 @@ use crate::{
     },
 };
 
-/// The manager's Claude conversation, and the one it left before.
+/// The manager's Claude conversation.
 const CLAUDE: &str = "5e6f7a8b-9c0d-4e1f-8a2b-3c4d5e6f7a8b";
-const BEFORE: &str = "4d5e6f7a-8b9c-4d0e-9f1a-2b3c4d5e6f7a";
-const DAY: &str = "2026-12-17";
 
 /// A staffed task, whose manager is `local_manager`, and a home with the manager's chat.
 struct Shop {
     folder: TaskFolder,
     home: TempDir,
+}
+
+/// What looks like a key of GitHub's.
+fn key() -> String {
+    format!("ghp_{}", "a1B2".repeat(9))
 }
 
 /// The id of the message `n`.
@@ -88,6 +86,11 @@ impl Shop {
         };
         stand_in.serve(
             |request: Request<Box<RawValue>>| match request.route.as_str() {
+                PutRoute::NAME => Answer::of(&Put {
+                    n: 7,
+                    task: None,
+                    text: format!("Is {} the key?", key()),
+                }),
                 OpenRoute::NAME => Answer::of(&Vec::<Item>::new()),
                 HandsRoute::NAME => Answer::of(&BTreeMap::<String, InHand>::new()),
                 _ => Answer::of(&None::<Sent>),
@@ -103,7 +106,7 @@ impl Shop {
         let lines = typed.iter().map(|(n, at, words)| {
             let words = serde_json::to_string(words).expect("a text");
             format!(
-                r#"{{"type":"user","uuid":"{}","timestamp":"{at}","isSidechain":false,"origin":{{"kind":"human"}},"message":{{"role":"user","content":{words}}}}}"#,
+                r#"{{"type":"user","uuid":"{}","timestamp":"{at}","isSidechain":false,"origin":{{"kind":"human"}},"promptSource":"sdk","message":{{"role":"user","content":{words}}}}}"#,
                 id(*n)
             ) + "\n"
         });
@@ -138,41 +141,20 @@ impl Shop {
         self.co("manager", &args)
     }
 
-    /// What `co decision add` prints for `words` that somebody copied on `said`.
-    fn copied(&self, said: &str, words: &str) {
-        let mut args = vec!["decision", "add", "--words", words, "--said", said];
-        args.extend(["--source", "chat:1", "--settles", "what the shop sells"]);
-        args.extend([
-            "--for",
-            "company",
-            "--ends",
-            "replaced",
-            "--replaces",
-            "none",
-        ]);
-        args.extend(["--feature", "none"]);
-        let ran = self.co("manager", &args);
+    /// What `co decision show` prints of `decision` for the member `local_<key>`.
+    fn shown(&self, key: &str, decision: &str) -> String {
+        let ran = self.co(key, &["decision", "show", decision]);
         assert_eq!(ran.code, Some(0), "{}", ran.err);
+        ran.out
     }
 
     fn ledger(&self) -> Ledger {
         Ledger::of(self.folder.store()).expect("the ledger")
     }
-
-    /// By number, the message each decision stands on and how sure that is.
-    fn behind(&self) -> Vec<(Option<String>, Proof)> {
-        let ledger = self.ledger();
-        let history = ledger.history().into_iter().rev();
-        history
-            .map(|(decision, _)| {
-                let (message, proof) = ledger.message_of(decision);
-                (message.map(|message| message.id.to_string()), proof)
-            })
-            .collect()
-    }
 }
 
-/// A message that asks for two merges is kept whole, and a decision about the first is no yes to the second. Breaks: store the
+/// A message that asks for two merges is kept whole, and a decision about the first is no yes to the second, nor to one that
+/// the question names. Breaks: store the
 /// folded text, or the whole message as the decision's words.
 #[test]
 fn a_decision_keeps_the_whole_message_and_cites_its_part() {
@@ -180,7 +162,15 @@ fn a_decision_keeps_the_whole_message_and_cites_its_part() {
     let text = "Merge https://github.com/ada/shop/pull/7 today.\n\nAnd \"maybe\" https://github.com/ada/shop/pull/8 later.";
     shop.typed(CLAUDE, &[(1, "2026-12-17T10:30:00.000Z", text)]);
     let first = "Merge https://github.com/ada/shop/pull/7 today.";
-    let ran = shop.add(first, &["--on", "the two requests (both)"]);
+    let ran = shop.add(
+        first,
+        &[
+            "--on",
+            "merge https://github.com/ada/shop/pull/9 (both)",
+            "--keep",
+            "none",
+        ],
+    );
     assert_eq!(ran.code, Some(0), "{}", ran.err);
 
     let ledger = shop.ledger();
@@ -188,10 +178,20 @@ fn a_decision_keeps_the_whole_message_and_cites_its_part() {
     assert_eq!(decision.words, first);
     let links = |url: &str| decision.links(&url.parse().expect("a request"));
     assert!(links("https://github.com/ada/shop/pull/7"));
-    assert!(!links("https://github.com/ada/shop/pull/8"));
-    let (message, proof) = ledger.message_of(decision);
-    let message = message.expect("the message");
-    assert_eq!((message.text.as_str(), proof), (text, Proof::Typed));
+    for other in [
+        "https://github.com/ada/shop/pull/8",
+        "https://github.com/ada/shop/pull/9",
+    ] {
+        assert!(!links(other), "{other}");
+    }
+    let message = ledger.message_of(decision).expect("the message");
+    assert_eq!(message.text, text);
+    assert!(matches!(ledger.proof(decision), Proof::Typed(_)));
+    let asked = decision.question.as_ref().expect("the question");
+    assert_eq!(
+        asked.text,
+        "merge https://github.com/ada/shop/pull/9 (both)"
+    );
     assert_eq!(
         (message.id.to_string(), message.session.as_str()),
         (id(1), CLAUDE)
@@ -209,7 +209,7 @@ fn a_decision_keeps_the_whole_message_and_cites_its_part() {
         panic!("one line for one message: {intake}")
     };
     assert!(
-        line.contains("(the two requests [both]): \"Merge"),
+        line.contains("(merge https://github.com/ada/shop/pull/9 [both]): \"Merge"),
         "{line}"
     );
     let log = fs::read_to_string(shop.folder.root().join("decisions/events.jsonl"))
@@ -217,10 +217,7 @@ fn a_decision_keeps_the_whole_message_and_cites_its_part() {
     assert_eq!(log.matches(r#""kind": "message""#).count(), 1, "{log}");
 
     let shown = shop.co("developer", &["decision", "show", "P-0001"]).out;
-    assert!(
-        shown.contains("These words are typed by the owner."),
-        "{shown}"
-    );
+    assert!(shown.contains(", and the same there today."), "{shown}");
     assert!(
         shown.contains("> And \"maybe\" https://github.com/ada/shop/pull/8 later."),
         "{shown}"
@@ -249,11 +246,37 @@ fn words_that_name_no_single_message_record_nothing() {
         "{}",
         none.err
     );
+    let typed = shop
+        .home
+        .path()
+        .join(format!(".claude/projects/-mgr/{CLAUDE}.jsonl"));
+    let mut transcript = fs::read_to_string(&typed).expect("the transcript");
+    for (n, origin) in (3..).zip(["peer", "plugin", "task-notification"]) {
+        transcript += &format!(
+            r#"{{"type":"user","uuid":"{}","timestamp":"2026-12-17T10:32:00.000Z","isSidechain":false,"origin":{{"kind":"{origin}"}},"message":{{"role":"user","content":"Sell coffee."}}}}"#,
+            id(n)
+        );
+        transcript += "\n";
+    }
+    fs::write(&typed, transcript).expect("the transcript");
+    for words in ["Sell coffee.", &id(3), &id(4), &id(5)] {
+        let none = shop.add(words, &[]);
+        assert!(
+            none.err.contains("no message that a person typed"),
+            "{words}: {}",
+            none.err
+        );
+    }
     assert!(!shop.folder.root().join("decisions/events.jsonl").exists());
 
     let named = shop.add(&id(2), &[]);
     assert_eq!(named.code, Some(0), "{}", named.err);
-    assert_eq!(shop.behind(), [(Some(id(2)), Proof::Typed)]);
+    let ledger = shop.ledger();
+    let (decision, _) = ledger.history()[0];
+    assert_eq!(
+        decision.message.as_ref().map(ToString::to_string),
+        Some(id(2))
+    );
     assert_eq!(
         shop.ledger().history()[0].0.words,
         "Yes, sell tea. And cake."
@@ -269,7 +292,7 @@ fn words_on_a_closed_task_stay_out_of_what_others_read() {
     let sealed = "The key of T-0008 lies behind the clock.";
     let text = format!("Sell tea. {sealed} Sell cake.");
     shop.typed(CLAUDE, &[(1, "2026-12-17T10:30:00.000Z", &text)]);
-    let refused = shop.add("Sell tea.", &[]);
+    let refused = shop.add("Sell tea.", &["--keep", "none"]);
     assert!(refused.err.contains("T-0008"), "{}", refused.err);
     let keep = format!("T-0008={sealed}");
     let ran = shop.add("Sell tea.", &["--keep", &keep]);
@@ -279,86 +302,108 @@ fn words_on_a_closed_task_stay_out_of_what_others_read() {
 
     assert!(!shop.folder.file("T-0001", "intake.md").contains("clock"));
     for decision in ["P-0001", "P-0002"] {
-        let shown = shop.co("developer", &["decision", "show", decision]).out;
+        let shown = shop.shown("developer", decision);
         assert!(
-            shown.contains("Sell tea.") && !shown.contains("clock"),
+            shown.contains("Sell cake.") && !shown.contains("clock"),
             "{shown}"
         );
     }
 }
 
-/// Breaks: read the conversation that the chat is in alone; tie a decision to one of two messages, to one of another day or to
-/// one that speaks of a closed task; write in a dry run; or write again what is tied.
+/// Whoever records a message reads all of it first. Breaks: keep what nobody read; ask for a message that is nothing but the
+/// words named; or ask once more for one that is kept.
 #[test]
-fn an_older_decision_is_tied_to_the_one_message_of_its_day() {
+fn a_message_is_read_whole_before_it_is_kept() {
     let shop = Shop::open();
-    for (conversation, empty) in [(BEFORE, false), (CLAUDE, true)] {
-        let began = Change::from(Began {
-            at: "2026-12-17T09:00:00+00:00".parse().expect("a moment"),
-            session: "local_manager".to_owned(),
-            conversation: conversation.to_owned(),
-            empty,
-        });
-        let line = began.line().expect("a roster line");
-        let store = shop.folder.store();
-        store
-            .log(FOLDER, "staff", |_| Ok::<_, StoreError>(vec![line.clone()]))
-            .expect("the staff log");
-    }
-    shop.typed(
-        BEFORE,
-        &[
-            (2, "2026-12-16T10:00:00.000Z", "Sell cake."),
-            (1, "2026-12-17T10:00:00.000Z", "Sell  tea.\nAlways."),
-        ],
-    );
     shop.typed(
         CLAUDE,
         &[
-            (3, "2026-12-17T11:00:00.000Z", "Sell milk."),
-            (4, "2026-12-17T12:00:00.000Z", "Sell milk."),
-            (5, "2026-12-17T13:00:00.000Z", "Sell jam. T-0008 is done."),
+            (
+                1,
+                "2026-12-17T10:30:00.000Z",
+                "Sell tea.\nThe safe is open.",
+            ),
+            (2, "2026-12-17T10:31:00.000Z", "Sell milk."),
         ],
     );
-    for words in ["Sell tea.", "Sell cake.", "Sell milk.", "Sell jam."] {
-        shop.copied(DAY, words);
-    }
-    let unproven = || (None, Proof::Unknown);
-    let dry = shop.co("manager", &["decision", "tie", "--dry-run"]);
+    let asked = shop.add("Sell tea.", &[]);
+    assert_ne!(asked.code, Some(0));
+    assert!(asked.out.contains("> The safe is open."), "{}", asked.out);
     assert!(
-        dry.out.starts_with("1 decisions stand on"),
-        "{}{}",
-        dry.out,
-        dry.err
-    );
-    assert_eq!(
-        shop.behind(),
-        [unproven(), unproven(), unproven(), unproven()]
-    );
-
-    let refused = shop.co("developer", &["decision", "tie"]);
-    assert_ne!(refused.code, Some(0), "{}", refused.out);
-    let tied = shop.co("manager", &["decision", "tie"]);
-    assert!(tied.out.contains("P-0002, P-0003"), "{}", tied.out);
-    assert!(
-        tied.out
-            .contains("P-0004 stays unproven: its message speaks of T-0008"),
+        asked.out.contains("--message 'Sell tea.'") && asked.out.contains("--keep '…'"),
         "{}",
-        tied.out
+        asked.out
     );
-    let found = (Some(id(1)), Proof::Found);
-    assert_eq!(
-        shop.behind(),
-        [found.clone(), unproven(), unproven(), unproven()]
-    );
-    let ledger = shop.ledger();
-    let history = ledger.history();
-    let (oldest, _) = history.last().expect("four decisions");
-    let (message, _) = ledger.message_of(oldest);
-    let text = &message.expect("kept").text;
-    assert_eq!(text, "Sell  tea.\nAlways.");
+    assert!(!shop.folder.root().join("decisions/events.jsonl").exists());
 
-    let again = shop.co("manager", &["decision", "tie"]);
-    assert!(again.out.starts_with("0 decisions"), "{}", again.out);
-    assert_eq!(shop.behind()[0], found);
+    for (words, keep) in [
+        ("Sell milk.", &[][..]),
+        ("Sell tea.", &["--keep", "none"]),
+        ("The safe is open.", &[]),
+    ] {
+        let ran = shop.add(words, keep);
+        assert_eq!(ran.code, Some(0), "{words}: {}{}", ran.out, ran.err);
+    }
+}
+
+/// What was kept of a message stays as it was. Breaks: keep the altered text for the second decision; or say of it that it is
+/// the same there today.
+#[test]
+fn a_conversation_that_was_altered_changes_no_kept_text() {
+    let shop = Shop::open();
+    let typed = |text: &str| shop.typed(CLAUDE, &[(1, "2026-12-17T10:30:00.000Z", text)]);
+    typed("Sell tea. Sell cake.");
+    assert_eq!(shop.add("Sell tea.", &["--keep", "none"]).code, Some(0));
+    typed("Sell tea. Sell cake. Sell the shop.");
+    let refused = shop.add("Sell the shop.", &["--keep", "none"]);
+    assert!(
+        refused.err.contains("says something else by now"),
+        "{}",
+        refused.err
+    );
+    let shown = shop.shown("developer", "P-0001");
+    assert!(
+        shown.contains("the conversation says something else today")
+            && !shown.contains("Sell the shop"),
+        "{shown}"
+    );
+    fs::remove_file(
+        shop.home
+            .path()
+            .join(format!(".claude/projects/-mgr/{CLAUDE}.jsonl")),
+    )
+    .expect("gone");
+    let shown = shop.shown("developer", "P-0001");
+    assert!(
+        shown.contains("is gone") && shown.contains("> Sell tea. Sell cake."),
+        "{shown}"
+    );
+}
+
+/// Breaks: keep a key that stands in the message or in the question; or call a message altered since its key is cut.
+#[test]
+fn no_key_reaches_the_log() {
+    let key = key();
+    let text = format!("Sell tea. The key is {key} now.");
+    let on = format!("Is {key} the key?");
+    for asked in [["--on", on.as_str()], ["--item", "7"]] {
+        let shop = Shop::open();
+        shop.typed(CLAUDE, &[(1, "2026-12-17T10:30:00.000Z", &text)]);
+        let ran = shop.add("Sell tea.", &[&["--keep", "none"], &asked[..]].concat());
+        assert_eq!(ran.code, Some(0), "{}", ran.err);
+        let log = fs::read_to_string(shop.folder.root().join("decisions/events.jsonl"))
+            .expect("the log");
+        let intake = shop.folder.file("T-0001", "intake.md");
+        assert!(
+            !log.contains(&key) && !intake.contains(&key),
+            "{log}{intake}"
+        );
+        assert_eq!(
+            log.matches("[a credential is left out]").count(),
+            2,
+            "{log}"
+        );
+        let shown = shop.shown("developer", "P-0001");
+        assert!(shown.contains("the same there today"), "{shown}");
+    }
 }

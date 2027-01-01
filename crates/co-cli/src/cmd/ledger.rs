@@ -361,11 +361,6 @@ impl Command for LedgerArgs {
             }
             LedgerArgs::Decision(DecisionCommand::Fix(fix)) => fix.run(&writes()?)?,
             LedgerArgs::Decision(DecisionCommand::Sort(sort)) => sort.run(&writes()?)?,
-            LedgerArgs::Decision(DecisionCommand::Tie(tie)) => {
-                let hearing = company.hearing(company.reader()?)?;
-                let chat = hearing.chat(&company.session()?.id)?;
-                tie.run(&writes()?, &chat)?.to_string()
-            }
             LedgerArgs::Decision(DecisionCommand::End(end)) => end.run(&writes()?)?,
             LedgerArgs::Decision(DecisionCommand::List(list)) => list.run(&reads()?)?,
             LedgerArgs::Decision(DecisionCommand::Show(show)) => show.run(&reads()?)?,

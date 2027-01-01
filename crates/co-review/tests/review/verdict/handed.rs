@@ -156,7 +156,7 @@ fn the_files_that_the_row_does_not_own_are_named() -> Outcome {
     let handed = clone.handed("peer")?.ok_or("nothing handed")?;
     let outside = "files outside those of the row:\n  b2.txt\n  b3.txt\n  b4.txt\n  b5.txt\n  shop/doorbell.txt\n";
     assert!(
-        handed.contains(&format!("{outside}{OWNER} decided")),
+        handed.contains(&format!("{outside}**What {OWNER} said.**")),
         "{handed}"
     );
     let bare = Clone::open(100)?.handed("peer")?.ok_or("nothing handed")?;
@@ -164,9 +164,10 @@ fn the_files_that_the_row_does_not_own_are_named() -> Outcome {
     Ok(())
 }
 
-/// Breaks: leave out the row, how to see it live, the aim, or the decisions of the row with the owner's words; leave those of a wider level uncounted, or list them, and they drown the rest; print a decision for another row or another repository of the
-/// task; or count the header
-/// of a file among its lines.
+/// Breaks: leave out the row, how to see it live, the aim, or the owner's words on the row or its whole task; take two
+/// decisions whose words stand apart for one message; leave those of a wider level uncounted, or list them, and they drown
+/// the rest; print a decision for another row or another repository of the task; or count the header of a file among its
+/// lines.
 #[test]
 fn a_reviewer_is_handed_what_the_change_is_for_and_what_was_decided() -> Outcome {
     let clone = Clone::open(100)?.for_a_row()?;
@@ -176,17 +177,15 @@ fn a_reviewer_is_handed_what_the_change_is_for_and_what_was_decided() -> Outcome
         "Nobody enters the shop at night.",
         "row Lock: the lock holds one key. Two keys never fit Files: company: a.txt, b1.txt, shop/door, shop/*.md.",
         "how to see Lock live, in its builder's words: `shop lock --show`, which has to show: one key\n",
-        "- P-0001: \"words of P-0001\" It settles: the lock is brass\n",
-        "1 for all of T-0001 (`co decision list T-0001`)",
+        "  > ⟪words of P-0001⟫\n  Summary P-0001: the lock is brass\n",
+        "  > words of P-0003\n  Summary P-0003: no key leaves the shop\n",
         &format!("1 for {REPO} (`co decision list --for {REPO}`)"),
         "1 for the company (`co decision list --for company`)",
-        "co decision show <id>",
     ] {
         assert!(before.contains(part), "{part}: {before}");
     }
     for other in [
         "the door is",
-        "no key leaves the shop",
         "a tag before each release",
         "nobody works on Sunday",
         "the infra is rented",

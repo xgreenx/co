@@ -16,6 +16,7 @@ mod page;
 mod plain;
 mod point;
 mod reach;
+mod reader;
 mod recall;
 mod said;
 mod saying;
@@ -33,14 +34,19 @@ pub use kept::{
     ReadLedger,
 };
 pub use message::{
+    Cuts,
     EntryId,
     EntryIdError,
     Kept,
     Message,
-    NotHeld,
+    OwnerAsked,
     Proof,
 };
-pub use own_words::OwnWords;
+pub use own_words::{
+    OwnWords,
+    Piece,
+    ToldWords,
+};
 pub use page::{
     Held,
     Holding,
@@ -69,6 +75,10 @@ pub use reach::{
     ReachError,
     RowName,
     RowNameError,
+};
+pub use reader::{
+    Reader,
+    Texts,
 };
 pub use recall::{
     Hits,
@@ -194,6 +204,9 @@ pub struct Decision {
     /// The message of the manager's chat that `co` took the words from; none for words that somebody copied.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub message: Option<EntryId>,
+    /// What the owner was asked, where the words alone say too little. No check of a yes reads it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub question: Option<OwnerAsked>,
     /// The member that recorded it; none where the owner's own answer did, and in lines written before this was kept.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub by: Option<String>,
@@ -286,6 +299,8 @@ pub struct Draft {
     pub word: Option<Spoken>,
     /// The message of the manager's chat that holds them, which the log has or gets in the same write.
     pub message: Option<EntryId>,
+    /// What the owner was asked.
+    pub question: Option<OwnerAsked>,
 }
 
 /// What a later row says of a recorded decision: for whom it holds and what ends it, and what it settles.
@@ -346,8 +361,6 @@ pub struct Ledger {
     agreed: BTreeSet<Source>,
     /// The owner's messages by their ids.
     messages: BTreeMap<EntryId, Message>,
-    /// The message each decision stands on that was recorded from a copy.
-    tied: BTreeMap<DecisionId, EntryId>,
 }
 
 /// A line of the decisions log.
@@ -414,13 +427,6 @@ enum Row {
     },
     /// A message of the owner's, once, whatever stands on it. A later row for it says what of it stays with a task's members.
     Message(Message),
-    /// That decision `id`, recorded from a copy, stands on `message`: the only one of its day that holds its words.
-    Tied {
-        id: DecisionId,
-        message: EntryId,
-        by: String,
-        at: At,
-    },
     /// A kind this version does not know.
     #[serde(other)]
     Other,
@@ -510,11 +516,12 @@ impl Draft {
         }
         let ends = self.reach.as_ref().map(|reach| reach.ends().to_string());
         approvals.clean(&format!(
-            "{words}\n{settles}\n{}\n{}\n{}\n{}",
+            "{words}\n{settles}\n{}\n{}\n{}\n{}\n{}",
             keeps.as_deref().unwrap_or_default(),
             self.source,
             ends.unwrap_or_default(),
-            self.word.as_ref().map_or("", |word| &word.sentence)
+            self.word.as_ref().map_or("", |word| &word.sentence),
+            self.question.as_ref().map_or("", |question| &question.text)
         ))?;
         if let Some(task) = &self.task
             && !(Task::is_id(task) && tasks.folders()?.contains(task))
@@ -548,7 +555,6 @@ impl FromStr for Ledger {
         let mut plain: BTreeMap<Source, Mark> = BTreeMap::new();
         let mut agreed: BTreeSet<Source> = BTreeSet::new();
         let mut messages: BTreeMap<EntryId, Message> = BTreeMap::new();
-        let mut tied: BTreeMap<DecisionId, EntryId> = BTreeMap::new();
         let mut lines = 0;
         for Line { row, .. } in Line::rows(log)? {
             lines += 1;
@@ -625,9 +631,6 @@ impl FromStr for Ledger {
                 Row::Message(message) => {
                     messages.insert(message.id.clone(), message);
                 }
-                Row::Tied { id, message, .. } => {
-                    tied.insert(id, message);
-                }
                 Row::Other => {
                     tracing::warn!(
                         row = lines,
@@ -669,7 +672,6 @@ impl FromStr for Ledger {
             plain,
             agreed,
             messages,
-            tied,
         })
     }
 }
@@ -696,68 +698,59 @@ impl Ledger {
         self.current.values()
     }
 
-    /// The message that `decision` stands on, with how sure that is; no message where its words came from the page, or where
-    /// none is known.
-    pub fn message_of(&self, decision: &Decision) -> (Option<&Message>, Proof) {
-        if decision.word.is_some() {
-            return (None, Proof::Page);
-        }
-        let (id, proof) = match (&decision.message, self.tied.get(&decision.id)) {
-            (Some(id), _) => (id, Proof::Typed),
-            (None, Some(id)) => (id, Proof::Found),
-            (None, None) => return (None, Proof::Unknown),
-        };
-        match self.messages.get(id) {
-            Some(message) => (Some(message), proof),
-            None => (None, Proof::Unknown),
+    /// The message that `decision` stands on; none where its words came from the page, or where somebody copied them.
+    pub fn message_of(&self, decision: &Decision) -> Option<&Message> {
+        self.messages.get(decision.message.as_ref()?)
+    }
+
+    /// How sure it is that the owner typed the words of `decision`.
+    pub fn proof(&self, decision: &Decision) -> Proof {
+        let first = self.message_of(decision).and_then(|message| {
+            let read = self.on_message(&message.id).map(|on| on.at);
+            read.min_by_key(|at| Timestamp::from(*at))
+        });
+        match (first, &decision.word) {
+            (Some(read), _) => Proof::Typed(read),
+            (None, Some(_)) => Proof::Page,
+            (None, None) => Proof::Unknown,
         }
     }
 
-    /// `message` with each part that an earlier line says stays with a task's members.
-    pub fn kept(&self, mut message: Message) -> Message {
-        let known = self.messages.get(&message.id);
-        for kept in known.iter().flat_map(|known| &known.kept) {
-            if !message.kept.contains(kept) {
-                message.kept.push(kept.clone());
+    /// Each decision that stands on the message `id`, those that are over too.
+    pub fn on_message(&self, id: &EntryId) -> impl Iterator<Item = &Decision> {
+        let every = self.every().into_values();
+        every.filter(move |decision| decision.message.as_ref() == Some(id))
+    }
+
+    /// The message that the log keeps for `read`, which is read anew and cut by `approvals`: its text stays as it was kept
+    /// first, and the marks of both stand on it. Refused where the conversation says something else by now.
+    pub fn kept(&self, read: Message, approvals: &Approvals) -> Result<Message, Refusal> {
+        let Some(known) = self.messages.get(&read.id) else {
+            return Ok(read);
+        };
+        if !known.says(&read.text, approvals) {
+            return Err(Refusal::new(format!(
+                "the conversation says something else by now than what was kept of the message {}: `co decision show` of a \
+                 decision on it prints that",
+                read.id
+            )));
+        }
+        let mut message = known.clone();
+        for kept in read.kept {
+            if !message.kept.contains(&kept) {
+                message.kept.push(kept);
             }
         }
-        message
+        Ok(message)
     }
 
     /// The line that keeps `message` as [`Ledger::kept`] has it; none where the log holds it so already.
     pub fn keep(&self, message: &Message) -> Option<Line> {
-        let message = self.kept(message.clone());
-        let known = self.messages.get(&message.id) == Some(&message);
-        (!known).then_some(Line {
+        let known = self.messages.get(&message.id) == Some(message);
+        (!known).then(|| Line {
             v: Version,
-            row: Row::Message(message),
+            row: Row::Message(message.clone()),
         })
-    }
-
-    /// The lines that tie decision `id`, recorded from a copy, to `message`, which holds its words, signed `signature`.
-    /// Refused when the ledger records no decision `id`, and when its message is known.
-    pub fn tie(
-        &self,
-        id: DecisionId,
-        message: &Message,
-        signature: Signature<'_>,
-    ) -> Result<Vec<Line>, Refusal> {
-        let (_, proof) = self.message_of(self.known(id)?);
-        if proof != Proof::Unknown {
-            return Err(Refusal::new(format!(
-                "the words of {id} are {proof} already"
-            )));
-        }
-        let tied = Line {
-            v: Version,
-            row: Row::Tied {
-                id,
-                message: message.id.clone(),
-                by: signature.by.to_owned(),
-                at: signature.at,
-            },
-        };
-        Ok(Vec::from_iter(self.keep(message).into_iter().chain([tied])))
     }
 
     /// Whether `id` is recorded and nothing replaced it.
@@ -861,6 +854,7 @@ impl Ledger {
             named: Vec::new(),
             word: draft.word,
             message: draft.message,
+            question: draft.question,
             by,
             asked: None,
         };

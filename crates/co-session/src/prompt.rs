@@ -12,7 +12,10 @@ use std::{
     time::SystemTime,
 };
 
-use co_core::pattern;
+use co_core::{
+    pasted,
+    pattern,
+};
 use jiff::Timestamp;
 use memchr::memmem;
 use regex::{
@@ -48,9 +51,6 @@ const COMMAND: &str = "<command-";
 /// The app's notes inside a prompt: from the first opening tag to the last closing one, or to the end.
 static REMINDER: LazyLock<Regex> =
     pattern!(r"(?s)<system-reminder>(?:.*</system-reminder>|.*)");
-/// A block the app marks as pasted, closed or running to the end.
-static PASTED: LazyLock<Regex> =
-    pattern!(r"(?s)<pasted_content\b[^>]*>(?:.*?</pasted_content>|.*)");
 /// An entry's own id and time pair, as Claude Code writes them next to each other.
 static OWN_TIMESTAMP: LazyLock<BytesRegex> =
     pattern!(bytes r#"(?-u)"uuid":"[0-9a-f-]{36}","timestamp":"([^"]+)""#);
@@ -76,11 +76,6 @@ pub struct Prompted {
 }
 
 impl Prompted {
-    /// `text`, a prompt as written, without the blocks that the app marks as pasted.
-    pub fn unpasted(text: &str) -> String {
-        PASTED.replace_all(text, "").trim().to_owned()
-    }
-
     /// Whether a person typed exactly `words`, the whole prompt, however its spaces fall.
     pub fn says(&self, words: &str) -> bool {
         self.person && self.words == Words(words).folded()
@@ -102,7 +97,7 @@ impl Prompted {
 
     /// The words the person wrote: all but the blocks the app marks as pasted.
     pub fn own(&self) -> String {
-        Words(&PASTED.replace_all(&self.words, " ")).folded()
+        Words(&pasted::without(&self.words)).folded()
     }
 }
 

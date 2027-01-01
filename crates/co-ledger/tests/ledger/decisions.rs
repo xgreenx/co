@@ -166,6 +166,7 @@ impl<'r> Row<'r> {
             reach: self.reach.clone(),
             word: None,
             message: None,
+            question: None,
             keeps: None,
             wanted: self.wanted.clone(),
         })
@@ -1341,6 +1342,7 @@ fn a_source_in_a_task_folder_spelt_unlike_it_is_refused() -> Outcome {
         named: Vec::new(),
         word: None,
         message: None,
+        question: None,
         by: None,
         asked: None,
         keeps: None,

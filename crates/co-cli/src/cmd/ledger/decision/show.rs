@@ -4,6 +4,7 @@ use std::fmt;
 
 use clap::Args;
 use co_core::{
+    Config,
     DecisionId,
     Refusal,
     company::OWNER,
@@ -15,9 +16,12 @@ use co_ledger::decisions::{
     Message,
     Moment,
     Proof,
+    Reader,
+    Texts,
 };
 
 use crate::cmd::{
+    daemon::chat::Chat,
     ledger::Office,
     word::Quoted,
 };
@@ -34,10 +38,52 @@ pub struct DecisionShow {
 pub(crate) struct Whole<'d> {
     /// The decision.
     pub decision: &'d Decision,
-    /// The message it stands on, where one is known, and how sure it is that the owner typed the words.
-    pub said: (Option<&'d Message>, Proof),
+    /// The texts behind it, as its reader may have them.
+    pub texts: &'d Texts,
+    /// How sure it is that the owner typed the words.
+    pub proof: Proof,
+    /// What the conversation says of the message now; none leaves that out.
+    pub today: Option<Today>,
     /// Whether it holds; none leaves that line out.
     pub hold: Option<&'d Hold>,
+}
+
+/// What the conversation says of a kept message now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Today {
+    /// The same.
+    Same,
+    /// Something else.
+    Differs,
+    /// Nothing: it is gone, or does not read.
+    Gone,
+}
+
+impl Today {
+    /// That of `message`, each text cut by today's patterns for credentials.
+    fn of(office: &Office<'_>, message: &Message) -> Result<Today, Refusal> {
+        let approvals = Config::load(office.build)?.approvals;
+        let now = Chat::says_now(&office.home.claude_projects(), message);
+        let now = now.unwrap_or_else(|error| {
+            tracing::warn!(%error, "co decision show: the conversation of a message");
+            None
+        });
+        Ok(match now {
+            Some(now) if message.says(&now, &approvals) => Today::Same,
+            Some(_) => Today::Differs,
+            None => Today::Gone,
+        })
+    }
+}
+
+impl fmt::Display for Today {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Today::Same => ", and the same there today",
+            Today::Differs => ", and the conversation says something else today",
+            Today::Gone => "; the conversation is gone or does not read",
+        })
+    }
 }
 
 impl DecisionShow {
@@ -51,9 +97,16 @@ impl DecisionShow {
             office.shown(&self.id.to_string(), &task.parse()?)?;
         }
         let hold = ledger.hold(decision, &Moment::at(office.store, office.today()));
+        let reader =
+            Reader::member(office.store, office.session, office.build.closed_tasks()?);
+        let message = ledger.message_of(decision);
         let whole = Whole {
             decision,
-            said: ledger.message_of(decision),
+            texts: &ledger.texts(decision, office.store, &reader),
+            proof: ledger.proof(decision),
+            today: message
+                .map(|message| Today::of(office, message))
+                .transpose()?,
             hold: Some(&hold),
         };
         Ok(whole.to_string())
@@ -71,17 +124,35 @@ impl fmt::Display for Whole<'_> {
             decision.said.short(),
             decision.source
         )?;
+        let Texts {
+            question,
+            text,
+            kept_by,
+        } = self.texts;
+        if let Some(question) = question {
+            writeln!(f, "Asked by us:")?;
+            write!(f, "{}", Quoted(question))?;
+        }
         writeln!(f, "{OWNER}'s words:")?;
         write!(f, "{}", Quoted(&decision.words))?;
         if let Some(word) = &decision.word {
             writeln!(f, "{} from the page, in whole:", word.id)?;
-            write!(f, "{}", Quoted(&word.way.tell(&word.sentence)))?;
+        } else if let Some(message) = &decision.message {
+            writeln!(f, "The message {message}, in whole:")?;
         }
-        let (message, proof) = self.said;
-        writeln!(f, "These words are {proof}.")?;
-        if let Some(message) = message {
-            writeln!(f, "The whole message of {}, {}:", message.at, message.id)?;
-            write!(f, "{}", Quoted(&message.text_in(decision.task.as_deref())))?;
+        let behind = decision.word.is_some() || decision.message.is_some();
+        match kept_by {
+            Some(_) => writeln!(f, "{}", self.texts)?,
+            None if behind => write!(f, "{}", Quoted(text))?,
+            None if *text != decision.words => {
+                writeln!(f, "The line that copies them, in whole:")?;
+                write!(f, "{}", Quoted(text))?;
+            }
+            None => {}
+        }
+        match self.today {
+            Some(today) => writeln!(f, "These words are {}{today}.", self.proof)?,
+            None => writeln!(f, "These words are {}.", self.proof)?,
         }
         writeln!(f, "Settles: {}", decision.settles)?;
         for point in decision.points() {

@@ -58,6 +58,7 @@ pub(crate) fn cart() -> Draft {
         reach: None,
         word: None,
         message: None,
+        question: None,
         keeps: None,
         wanted: None,
     }

@@ -45,6 +45,7 @@ mod live;
 mod made;
 mod okapi;
 mod orbit;
+pub mod pasted;
 mod pattern;
 mod point;
 mod pr_state;

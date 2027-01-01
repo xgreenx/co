@@ -11,10 +11,12 @@ use co_core::{
     SystemClock,
 };
 use co_ledger::decisions::{
+    Cuts as _,
     Draft,
     Ends,
     Ledger,
     Level,
+    OwnerAsked,
     Reach,
     Spoken,
     Wanted,
@@ -68,6 +70,7 @@ impl Decides for LedgerDecides {
         let OwnersAnswer {
             about,
             settles,
+            put,
             replaces,
             said,
         } = *answer;
@@ -77,6 +80,14 @@ impl Decides for LedgerDecides {
             if let Some(recorded) = ledger.on_word(said.id) {
                 return Ok(recorded);
             }
+            let set = self.settings.now();
+            let approvals = &set.config.approvals;
+            let question = put.map(|put| OwnerAsked {
+                item: Some(put.n),
+                task: put.task.clone(),
+                text: approvals.cut(&put.text),
+                kept: Vec::new(),
+            });
             let draft = Draft {
                 said: said.at.into(),
                 words: words.to_owned(),
@@ -92,11 +103,11 @@ impl Decides for LedgerDecides {
                     way: said.way,
                 }),
                 message: None,
+                question,
                 keeps: None,
                 wanted: Some(Wanted::Unsaid),
             };
-            let set = self.settings.now();
-            let checked = draft.checked(&set.config.approvals, &*write)?;
+            let checked = draft.checked(approvals, &*write)?;
             let now: At = SystemClock.now().into();
             let (decision, line) = ledger.add(checked, now)?;
             write.add_rows(&[line], "decision")?;
