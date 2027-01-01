@@ -591,15 +591,7 @@ impl<S> TaskTalk<S> {
                 let of = match word {
                     Word::Answer { item, .. }
                     | Word::AskBack { item, .. }
-                    | Word::Later { item, .. } => {
-                        mailroom.task_of_item(*item).map(|task| {
-                            let asked = mailroom.questions().about_item(*item);
-                            About {
-                                task: task.clone(),
-                                row: asked.and_then(|about| about.row.clone()),
-                            }
-                        })
-                    }
+                    | Word::Later { item, .. } => mailroom.place_of_item(*item),
                     other => match other.names() {
                         Some(word) => places.get(&word).cloned(),
                         None => other.task().map(|task| About {

@@ -55,6 +55,7 @@ use crate::{
         WatcherNotice,
     },
     msg::acted::Named,
+    question::About,
 };
 use co_core::{
     At,
@@ -975,6 +976,15 @@ impl Mailroom {
     /// company.
     pub fn task_of_item(&self, n: u32) -> Option<&TaskId> {
         self.index.item_tasks.get(&n)
+    }
+
+    /// The task of item `n` of the owner's list, with the row that its question is about.
+    pub fn place_of_item(&self, n: u32) -> Option<About> {
+        let asked = self.questions().about_item(n);
+        Some(About {
+            task: self.task_of_item(n)?.clone(),
+            row: asked.and_then(|about| about.row.clone()),
+        })
     }
 
     /// The items of `task` that left the owner's list, by their numbers.

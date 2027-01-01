@@ -45,7 +45,6 @@ use crate::{
     talk::{
         Said,
         finished,
-        merged_for,
         question,
         task,
     },
@@ -206,7 +205,7 @@ fn what_is_unread_at_a_row_is_all_that_its_talk_has() {
     let desk = Desk::open("2026-01-01T00:00:00Z");
     let page = &desk.said.page;
     let url = "https://github.com/acme/shop/pull/2";
-    merged_for(page, 60, url, ["Oven", "Door"]);
+    page.merged_for(60, url, ["Oven", "Door"]);
     for (second, row) in [(70, Some("Oven")), (71, None)] {
         let told = Told {
             text: "It is in.".into(),
@@ -319,7 +318,7 @@ fn what_merged_on_one_day_is_one_line() {
 fn a_merge_for_two_rows_is_read_at_either() {
     let desk = Desk::open("2026-01-01T00:00:00Z");
     let url = "https://github.com/acme/shop/pull/2";
-    merged_for(&desk.said.page, 60, url, ["Oven", "Door"]);
+    desk.said.page.merged_for(60, url, ["Oven", "Door"]);
     assert_eq!(
         desk.rows(),
         [("Door".to_owned(), 1), ("Oven".to_owned(), 1)]

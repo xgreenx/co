@@ -856,16 +856,18 @@ pub(crate) fn finished(row: &str, dropped: Option<&str>) -> Body {
     finished.into()
 }
 
-/// dev-1's request at `url`, for `rows`, merged at `second`.
-pub(crate) fn merged_for(page: &Page, second: u32, url: &str, rows: [&str; 2]) {
-    let [row, beside] = rows.map(str::to_owned);
-    let named = PrRow {
-        url: pull(url).into(),
-        row,
-        beside: vec![beside],
-    };
-    page.merges("T-0001", second, url);
-    page.log("T-0001", second, DEV, named.into());
+impl Page {
+    /// dev-1's request at `url`, for `rows`, merged at `second`.
+    pub(crate) fn merged_for(&self, second: u32, url: &str, rows: [&str; 2]) {
+        let [row, beside] = rows.map(str::to_owned);
+        let named = PrRow {
+            url: pull(url).into(),
+            row,
+            beside: vec![beside],
+        };
+        self.merges("T-0001", second, url);
+        self.log("T-0001", second, DEV, named.into());
+    }
 }
 
 /// Breaks: leave a question, the owner's answer to it, a note, a late answer, a merge or the end out of the row's talk; show
@@ -876,7 +878,7 @@ fn the_talk_at_a_row_has_all_that_is_its_own() {
     let page = &said.page;
     let url = |number: u32| format!("https://github.com/acme/shop/pull/{number}");
     page.merges("T-0001", 50, &url(1));
-    merged_for(page, 60, &url(2), ["Oven", "Door"]);
+    page.merged_for(60, &url(2), ["Oven", "Door"]);
     let told = |second, row: Option<&str>, late: Option<&str>| {
         let told = Told {
             text: format!("Note {second}."),
