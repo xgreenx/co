@@ -399,9 +399,6 @@ impl Update<'_> {
             }
             let label = job.label();
             let target = LaunchdJob { label: &label }.target();
-            if let Err(error) = job.note_ahead(&self.checkout) {
-                tracing::warn!(%job, %error, "co update: the settings this job is to read are not written down");
-            }
             match self.kick(job, &marker) {
                 Ok(restarted) => {
                     if let Err(e) = fs::remove_file(&marker) {
@@ -442,17 +439,24 @@ impl Update<'_> {
             within: self.waits.launchd,
         };
         let label = job.label();
-        let job = LaunchdJob { label: &label };
-        let loaded = job.loaded(&launchctl)?;
-        let before = loaded.as_ref().and_then(|loaded| loaded.pid);
-        match Update::start(&launchctl, job, loaded, marker) {
-            Err(KickError::Launchctl(RunError::Timeout { .. })) => {
-                let now = job.pid(&launchctl)?;
-                self.took_over(before, now).map_err(KickError::Late)?;
-                Ok(true)
-            }
-            ended => ended,
+        let launched = LaunchdJob { label: &label };
+        let loaded = launched.loaded(&launchctl)?;
+        // An empty marker names no plist that an update left unloaded.
+        if loaded.is_none() && fs::metadata(marker)?.len() == 0 {
+            return Ok(false);
         }
+        if let Err(error) = job.note_ahead(&self.checkout) {
+            tracing::warn!(%job, %error, "co update: the settings this job is to read are not written down");
+        }
+        let before = loaded.as_ref().and_then(|loaded| loaded.pid);
+        match Update::start(&launchctl, launched, loaded, marker) {
+            Err(KickError::Launchctl(RunError::Timeout { .. })) => {
+                let now = launched.pid(&launchctl)?;
+                self.took_over(before, now).map_err(KickError::Late)?;
+            }
+            ended => ended?,
+        }
+        Ok(true)
     }
 
     /// Whether `now`, the process that launchd runs for a job, began since `before` ran and runs the program that serves.
@@ -469,7 +473,7 @@ impl Update<'_> {
         }
     }
 
-    /// Starts `job` anew as launchd has it `loaded`: whether it has. A job whose pinned code requirement is stale
+    /// Starts `job` anew as launchd has it `loaded`, or loads it from the plist that `marker` names. A job whose pinned code requirement is stale
     /// is loaded again from its plist, as a kickstart would spawn the new binary against the old requirement and
     /// launchd would refuse it with EX_CONFIG on every respawn. `marker` names that plist from before the job is
     /// unloaded, so the next update loads a job that this one left unloaded. Where it could not be loaded again, it is not
@@ -479,19 +483,16 @@ impl Update<'_> {
         job: LaunchdJob<'_>,
         loaded: Option<Loaded>,
         marker: &Path,
-    ) -> Result<bool, KickError> {
+    ) -> Result<(), KickError> {
         let loads = || match Handover::sandbox()? {
             Sandbox::Within => Err(KickError::Within),
             Sandbox::Starts | Sandbox::Unknown => Ok(()),
         };
         let Some(loaded) = loaded else {
             let plist = fs::read_to_string(marker)?;
-            if plist.is_empty() {
-                return Ok(false);
-            }
             loads()?;
             LaunchdJob::load(launchctl, &plist)?;
-            return Ok(true);
+            return Ok(());
         };
         match loaded {
             Loaded {
@@ -506,7 +507,7 @@ impl Update<'_> {
             }
             Loaded { .. } => job.restart(launchctl)?,
         }
-        Ok(true)
+        Ok(())
     }
 
     /// The names of the programs in `bin` that run now.
