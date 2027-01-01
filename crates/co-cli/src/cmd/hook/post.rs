@@ -68,6 +68,7 @@ use co_review::{
     own_piece::GoesOn,
     reading::Printed,
 };
+use co_session::session::Thread;
 use co_store::roster::Session;
 use co_sys::{
     OwnFolder as _,
@@ -94,10 +95,7 @@ use crate::{
             Behind,
             Block,
             StopHook,
-            answers::{
-                Taker,
-                Thread,
-            },
+            answers::Taker,
             call::ToolCall,
             lines::{
                 Lines,
@@ -123,6 +121,7 @@ use crate::{
                 SeenPart,
             },
             settings::SETTINGS,
+            step::Steps,
             triggers::PlainCode,
         },
         msg::Desk,
@@ -412,6 +411,11 @@ impl PostInput {
         self.tool_use_id.as_ref()
     }
 
+    /// The words of the prompt.
+    pub(crate) fn prompt(&self) -> Option<&str> {
+        self.prompt.as_deref()
+    }
+
     /// When the call began, as far as its hook can tell at `now`; none where Claude Code does not say how long it took.
     pub(crate) fn began(&self, now: Timestamp) -> Option<Timestamp> {
         let took = Duration::from_millis(self.duration_ms?);
@@ -440,6 +444,11 @@ impl PostInput {
             .ok_or(Skipped::Unnamed)?
             .parse()?;
         Ok(Some(conversation))
+    }
+
+    /// What the hook ran for.
+    pub(crate) fn event(&self) -> Event {
+        self.hook_event_name
     }
 
     /// Who reads what the hook adds, and in which conversation; none for a mod's call.
@@ -783,6 +792,14 @@ impl PostHook {
                     roomy = Roomy::of(text, answered.as_ref(), shown);
                     taker.takes(false, (&mut added, &mut roomy));
                 }
+                // A subagent's call.
+                if let (Ok(input), Ok(home)) =
+                    (serde_json::from_str::<PostInput>(text), Home::of_env())
+                {
+                    let steps = Steps::of(&ctx.company, &home);
+                    steps.add_found(&input, &mut added);
+                    steps.tell_input(&input, text);
+                }
             }
             Ok(Some((_, input, _))) if self.is_stale(ctx, &input) => {
                 Block::of("Every message that this prompt names is read.".to_owned())
@@ -941,6 +958,11 @@ impl PostHook {
                 if let Some((mut look, reads)) = look.filter(|_| !ends && !is_left) {
                     look.within = PlainCode::left(look.within, started.elapsed());
                     additions.add_beside(&look, (text, reads), &mut roomy, &mut added);
+                }
+                if !ends && !is_left {
+                    let steps = Steps::of(&ctx.company, &home);
+                    steps.add_found(&input, &mut added);
+                    steps.tell_input(&input, text);
                 }
             }
             Err(skipped) => {
