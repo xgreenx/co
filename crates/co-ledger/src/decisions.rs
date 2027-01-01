@@ -9,11 +9,14 @@
 
 mod asker;
 mod kept;
+mod message;
 mod near;
+mod own_words;
 mod page;
 mod plain;
 mod point;
 mod reach;
+mod reader;
 mod recall;
 mod said;
 mod saying;
@@ -29,6 +32,20 @@ pub use asker::{
 pub use kept::{
     KeptLedger,
     ReadLedger,
+};
+pub use message::{
+    Cuts,
+    EntryId,
+    EntryIdError,
+    Kept,
+    Message,
+    OwnerAsked,
+    Proof,
+};
+pub use own_words::{
+    OwnWords,
+    Piece,
+    ToldWords,
 };
 pub use page::{
     Held,
@@ -58,6 +75,10 @@ pub use reach::{
     ReachError,
     RowName,
     RowNameError,
+};
+pub use reader::{
+    Reader,
+    Texts,
 };
 pub use recall::{
     Hits,
@@ -180,6 +201,12 @@ pub struct Decision {
     /// The word from the owner's page that holds the words; none for words the owner said elsewhere.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub word: Option<Spoken>,
+    /// The message of the manager's chat that `co` took the words from; none for words that somebody copied.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<EntryId>,
+    /// What the owner was asked, where the words alone say too little. No check of a yes reads it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub question: Option<OwnerAsked>,
     /// The member that recorded it; none where the owner's own answer did, and in lines written before this was kept.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub by: Option<String>,
@@ -270,6 +297,10 @@ pub struct Draft {
     pub wanted: Option<Wanted>,
     /// The word from the owner's page that holds the words, looked up in this Mac's own log.
     pub word: Option<Spoken>,
+    /// The message of the manager's chat that holds them, which the log has or gets in the same write.
+    pub message: Option<EntryId>,
+    /// What the owner was asked.
+    pub question: Option<OwnerAsked>,
 }
 
 /// What a later row says of a recorded decision: for whom it holds and what ends it, and what it settles.
@@ -328,10 +359,12 @@ pub struct Ledger {
     plain: BTreeMap<Source, Mark>,
     /// Those of `plain` that a second person confirmed.
     agreed: BTreeSet<Source>,
+    /// The owner's messages by their ids.
+    messages: BTreeMap<EntryId, Message>,
 }
 
 /// A line of the decisions log.
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
 pub struct Line {
     v: Version,
     #[serde(flatten)]
@@ -347,7 +380,7 @@ impl Rows for Line {
 }
 
 /// What a line of the decisions log records.
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
 enum Row {
     /// A decision added.
@@ -392,6 +425,8 @@ enum Row {
         by: String,
         at: At,
     },
+    /// A message of the owner's, once, whatever stands on it. A later row for it says what of it stays with a task's members.
+    Message(Message),
     /// A kind this version does not know.
     #[serde(other)]
     Other,
@@ -416,6 +451,21 @@ impl Decision {
         Line {
             v: Version,
             row: Row::Added(Box::new(self.clone())),
+        }
+    }
+
+    /// Puts a mark in its words and in the part of each feature where `message`, which holds them, keeps some with a task's
+    /// members: a later decision may have marked them. Those of the closed task that records it for itself alone stay, since
+    /// nobody else reads it.
+    fn hide(&mut self, message: &Message) {
+        let own = self.task.as_deref();
+        let own = own.filter(|own| self.reaches_only() == Some(*own));
+        let kept = message.kept.iter();
+        let hidden: Vec<&Kept> = kept
+            .filter(|kept| Some(kept.task.as_str()) != own)
+            .collect();
+        for words in [&mut self.words].into_iter().chain(self.parts.values_mut()) {
+            *words = message.without(words, &hidden);
         }
     }
 
@@ -481,11 +531,12 @@ impl Draft {
         }
         let ends = self.reach.as_ref().map(|reach| reach.ends().to_string());
         approvals.clean(&format!(
-            "{words}\n{settles}\n{}\n{}\n{}\n{}",
+            "{words}\n{settles}\n{}\n{}\n{}\n{}\n{}",
             keeps.as_deref().unwrap_or_default(),
             self.source,
             ends.unwrap_or_default(),
-            self.word.as_ref().map_or("", |word| &word.sentence)
+            self.word.as_ref().map_or("", |word| &word.sentence),
+            self.question.as_ref().map_or("", |question| &question.text)
         ))?;
         if let Some(task) = &self.task
             && !(Task::is_id(task) && tasks.folders()?.contains(task))
@@ -518,6 +569,7 @@ impl FromStr for Ledger {
         let mut nothing: BTreeMap<DecisionId, Option<String>> = BTreeMap::new();
         let mut plain: BTreeMap<Source, Mark> = BTreeMap::new();
         let mut agreed: BTreeSet<Source> = BTreeSet::new();
+        let mut messages: BTreeMap<EntryId, Message> = BTreeMap::new();
         let mut lines = 0;
         for Line { row, .. } in Line::rows(log)? {
             lines += 1;
@@ -591,12 +643,21 @@ impl FromStr for Ledger {
                 Row::Ended { id, why, .. } => {
                     ended.insert(id, why);
                 }
+                Row::Message(message) => {
+                    messages.insert(message.id.clone(), message);
+                }
                 Row::Other => {
                     tracing::warn!(
                         row = lines,
                         "co_ledger::decisions: a row of a kind this version does not know"
                     );
                 }
+            }
+        }
+        for decision in every.values_mut() {
+            let message = decision.message.as_ref().and_then(|id| messages.get(id));
+            if let Some(message) = message {
+                decision.hide(message);
             }
         }
         let mut replaced: BTreeMap<DecisionId, Vec<Decision>> = BTreeMap::new();
@@ -631,6 +692,7 @@ impl FromStr for Ledger {
             nothing,
             plain,
             agreed,
+            messages,
         })
     }
 }
@@ -655,6 +717,61 @@ impl Ledger {
     /// The current decisions, in the order they were added.
     pub(crate) fn current(&self) -> impl Iterator<Item = &Decision> {
         self.current.values()
+    }
+
+    /// The message that `decision` stands on; none where its words came from the page, or where somebody copied them.
+    pub fn message_of(&self, decision: &Decision) -> Option<&Message> {
+        self.messages.get(decision.message.as_ref()?)
+    }
+
+    /// How sure it is that the owner typed the words of `decision`.
+    pub fn proof(&self, decision: &Decision) -> Proof {
+        let first = self.message_of(decision).and_then(|message| {
+            let read = self.on_message(&message.id).map(|on| on.at);
+            read.min_by_key(|at| Timestamp::from(*at))
+        });
+        match (first, &decision.word) {
+            (Some(read), _) => Proof::Typed(read),
+            (None, Some(_)) => Proof::Page,
+            (None, None) => Proof::Unknown,
+        }
+    }
+
+    /// Each decision that stands on the message `id`, those that are over too.
+    pub fn on_message(&self, id: &EntryId) -> impl Iterator<Item = &Decision> {
+        let every = self.every().into_values();
+        every.filter(move |decision| decision.message.as_ref() == Some(id))
+    }
+
+    /// The message that the log keeps for `read`, which is read anew and cut by `approvals`: its text stays as it was kept
+    /// first, and the marks of both stand on it. Refused where the conversation says something else by now.
+    pub fn kept(&self, read: Message, approvals: &Approvals) -> Result<Message, Refusal> {
+        let Some(known) = self.messages.get(&read.id) else {
+            return Ok(read);
+        };
+        if !known.says(&read.text, approvals) {
+            return Err(Refusal::new(format!(
+                "the conversation says something else by now than what was kept of the message {}: `co decision show` of a \
+                 decision on it prints that",
+                read.id
+            )));
+        }
+        let mut message = known.clone();
+        for kept in read.kept {
+            if !message.kept.contains(&kept) {
+                message.kept.push(kept);
+            }
+        }
+        Ok(message)
+    }
+
+    /// The line that keeps `message` as [`Ledger::kept`] has it; none where the log holds it so already.
+    pub fn keep(&self, message: &Message) -> Option<Line> {
+        let known = self.messages.get(&message.id) == Some(message);
+        (!known).then(|| Line {
+            v: Version,
+            row: Row::Message(message.clone()),
+        })
     }
 
     /// Whether `id` is recorded and nothing replaced it.
@@ -757,6 +874,8 @@ impl Ledger {
             parts: BTreeMap::new(),
             named: Vec::new(),
             word: draft.word,
+            message: draft.message,
+            question: draft.question,
             by,
             asked: None,
         };

@@ -146,6 +146,8 @@ impl Office {
             supersedes: old.map(|old| old.id),
             reach,
             word: None,
+            message: None,
+            question: None,
             keeps: None,
             wanted: None,
         };

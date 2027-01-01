@@ -67,6 +67,7 @@ use co_session::{
         Stopped,
     },
     prompt::Prompted,
+    session::SessionId,
     transcript::Transcript,
     typed::Typed,
 };
@@ -78,6 +79,7 @@ use co_watch::{
 };
 use thiserror::Error;
 
+use super::chat::Chat;
 use crate::cmd::counted::Counted;
 
 /// A person's stop of a member, as one look judged it.
@@ -303,6 +305,36 @@ impl StoreHearing {
     /// What a person typed into `member`'s current Claude conversation, oldest first, each prompt once: the whole of
     /// its transcript and of those an app restart continued.
     pub fn typed(&self, member: &str) -> Result<Vec<Prompted>, Refusal> {
+        let Some(conversations) = self.conversations(member)? else {
+            return Ok(Vec::new());
+        };
+        let typed = Typed::past(conversations.transcripts(), &HashMap::new(), &self.co)
+            .map_err(|error| {
+            Refusal::new(format!("your conversation does not read: {error}"))
+        })?;
+        Ok(typed.prompts)
+    }
+
+    /// `member`'s chat: the conversation it is in and those it left for an empty one. None of a transcript that is gone.
+    pub fn chat(&self, member: &str) -> Result<Chat, Refusal> {
+        let unread = |e: &dyn fmt::Display| {
+            Refusal::new(format!("your conversation does not read: {e}"))
+        };
+        let mut conversations = Vec::from_iter(self.conversations(member)?);
+        for left in self.left(member)? {
+            let session: SessionId = left.parse().map_err(|e| unread(&e))?;
+            let transcript = Transcript::of_session(&self.projects, &session)
+                .map_err(|e| unread(&e))?;
+            if let Some(transcript) = transcript {
+                let of = Conversations::of(&transcript, &self.reads);
+                conversations.push(of.map_err(|e| unread(&e))?);
+            }
+        }
+        Chat::read(conversations, &self.co)
+    }
+
+    /// `member`'s current Claude conversation with those an app restart continued; none where no transcript holds it.
+    fn conversations(&self, member: &str) -> Result<Option<Conversations>, Refusal> {
         let company = self
             .company()
             .ok_or_else(|| Refusal::of(Untold::Store(self.staff.root().to_owned())))?;
@@ -310,7 +342,7 @@ impl StoreHearing {
         let Some(claude) =
             state.current(&self.records.all()?, &company.directory, member)
         else {
-            return Ok(Vec::new());
+            return Ok(None);
         };
         let unread = |e: &dyn fmt::Display| {
             Refusal::new(format!("your conversation does not read: {e}"))
@@ -318,13 +350,11 @@ impl StoreHearing {
         let Some(transcript) =
             Transcript::of_session(&self.projects, &claude).map_err(|e| unread(&e))?
         else {
-            return Ok(Vec::new());
+            return Ok(None);
         };
         let conversations =
             Conversations::of(&transcript, &self.reads).map_err(|e| unread(&e))?;
-        let typed = Typed::past(conversations.transcripts(), &HashMap::new(), &self.co)
-            .map_err(|e| unread(&e))?;
-        Ok(typed.prompts)
+        Ok(Some(conversations))
     }
 
     /// A person's stop of `member`, judged over the company as it stands now.

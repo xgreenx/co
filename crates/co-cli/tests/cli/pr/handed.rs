@@ -73,6 +73,11 @@ use co_fixtures::{
         verdict_of,
     },
 };
+use co_ledger::decisions::{
+    Ends,
+    Level,
+    Reach,
+};
 use co_messages::{
     envelope::Received,
     messages::record::{
@@ -135,6 +140,7 @@ use super::{
     copies_of,
 };
 use crate::{
+    decided::Decides as _,
     ran::Ran,
     stand_in::{
         Answer,
@@ -1224,6 +1230,7 @@ const COMPACTED: &str = r#"{"type":"system","subtype":"compact_boundary"}"#;
 
 /// Breaks: take what was printed for read, where it went through a pipe or into a file; tell the whole to who has the look
 /// before; leave a subagent without a way to the whole, or take what it read for read by its session; count that look as a read of a step alone; or tell only what is new to a conversation that was compacted since,
+/// print again what the owner said, or hold it back after a compaction;
 /// or fail where git lost the commit, and not say why the whole stands there.
 #[test]
 fn a_later_take_prints_what_is_new_to_its_conversation() -> Result<(), Box<dyn Error>> {
@@ -1240,6 +1247,13 @@ fn a_later_take_prints_what_is_new_to_its_conversation() -> Result<(), Box<dyn E
     };
     push("first\n");
     case.linked(NEW);
+    let level = Level::Task {
+        task: case.task.parse()?,
+        rows: Vec::new(),
+    };
+    let order = Reach::of(level, Ends::Task)?;
+    case.folder.root().decided_for(vec![("P-0001", order)])?;
+    let order = "  > Doors open.\n";
     let origin = format!("https://github.com/{REPO}.git");
     git(&checkout.path(), &["remote", "add", "origin", &origin]);
     let heard = Heard::peer(&case);
@@ -1271,6 +1285,11 @@ fn a_later_take_prints_what_is_new_to_its_conversation() -> Result<(), Box<dyn E
     );
     assert!(told.contains("     4 +third\n"), "{told}");
     assert!(!told.contains("second\n"), "{told}");
+    assert!(
+        told.contains("in this conversation already: P-0001\n"),
+        "{told}"
+    );
+    assert!(!told.contains(order), "{told}");
     assert!(told.contains(r#""read": "whole""#), "{told}");
 
     // A subagent has the conversation of its session and none of its reading.
@@ -1301,6 +1320,7 @@ fn a_later_take_prints_what_is_new_to_its_conversation() -> Result<(), Box<dyn E
         told.contains("this conversation was compacted since"),
         "{told}"
     );
+    assert!(told.contains(order), "{told}");
     assert!(told.contains("+first\n"), "{told}");
 
     // As after a push that rewrites the branch, once git has thrown the old commit away.

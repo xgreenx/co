@@ -616,6 +616,8 @@ struct Seat {
     since: &'static str,
 }
 
+/// A Claude conversation with a transcript.
+const CONVERSATION: &str = "5e6f7a8b-9c0d-4e1f-8a2b-3c4d5e6f7a8b";
 /// Since when each caller has a review, as the daemon tells it.
 const READ_SINCE: &str = "2026-12-17T10:00:00+00:00";
 /// What `co finish` takes for the proof of a row.
@@ -1017,6 +1019,73 @@ impl Case {
         fs::write(&path, text).expect("a saved file");
         path.display().to_string()
     }
+}
+
+/// Breaks: cut a long message of the owner's at the take; print it into a conversation that has it; or hold it back where a
+/// compaction took it.
+#[test]
+fn a_take_prints_what_the_owner_said_whole_and_once_in_a_conversation() {
+    let case = Case::new();
+    let _post = case.daemon();
+    case.hire("dev-9", "developer");
+    case.plan("| task | owner | state |\n|---|---|---|\n| A. the oven | free (developer) | open |\n");
+    let words = format!("Bake it. {}That is all.", "Slowly. ".repeat(1_500));
+    let file = case.saved("words.txt", &words);
+    let recorded = case.co(
+        "manager",
+        &[
+            "decision",
+            "add",
+            "--said",
+            "2026-12-17",
+            "--source",
+            "chat:1",
+            "--words-file",
+            &file,
+            "--settles",
+            "it is baked",
+            "--task",
+            &case.task,
+            "--for",
+            "task",
+            "--rows",
+            "all",
+            "--ends",
+            "task",
+            "--replaces",
+            "none",
+            "--feature",
+            "none",
+        ],
+        "",
+    );
+    assert_eq!(recorded.code, Some(0), "{}{}", recorded.out, recorded.err);
+
+    let project = case.home.path().join(".claude/projects/-dev");
+    fs::create_dir_all(&project).expect("a project");
+    let transcript = project.join(format!("{CONVERSATION}.jsonl"));
+    fs::write(&transcript, "{}\n").expect("a transcript");
+    let takes = || {
+        let member = Member {
+            home: case.home.path(),
+            store: case.folder.root(),
+            session: "local_dev-9",
+        };
+        let took = member.co(CONVERSATION, &["take", &case.task, "A"], "");
+        assert_eq!(took.code, Some(0), "{}{}", took.out, took.err);
+        took.out
+    };
+    let first = takes();
+    assert!(first.contains(&words), "{first}");
+    let again = takes();
+    assert!(
+        again.contains("in this conversation already: P-0001\n"),
+        "{again}"
+    );
+    assert!(!again.contains("Slowly."), "{again}");
+    let compacted = "{}\n{\"subtype\":\"compact_boundary\"}\n";
+    fs::write(&transcript, compacted).expect("a compaction");
+    assert!(takes().contains(&words));
 }
 
 /// Breaks: store a note's file without asking for room, and refused notes fill the disk; or take it from anywhere, and a

@@ -1403,6 +1403,7 @@ fn a_question_reaches_the_daemon_as_the_routes_own_ask() {
         task: Some("T-0001".parse().expect("a task")),
         row: None,
         before: talk.next,
+        said: None,
     };
     assert_eq!(company.asked::<TalkRoute>(), [ask]);
 

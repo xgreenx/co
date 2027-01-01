@@ -124,7 +124,7 @@ fn a_long_output_leaves_its_ends_and_a_file() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-/// Breaks: cut a review that `co pr take` prints beside other commands, a second one too, or one whose last blanks Claude Code
+/// Breaks: cut a review that `co pr take` prints, or what the owner said that a take or a hand-in prints, beside other commands, a second one too, or one whose last blanks Claude Code
 /// took away; spare what stands beside it; or take a line inside of a review for the begin of another.
 #[test]
 fn a_review_stays_whole_whatever_stands_beside_it() -> Result<(), Box<dyn Error>> {
@@ -136,6 +136,8 @@ fn a_review_stays_whole_whatever_stands_beside_it() -> Result<(), Box<dyn Error>
         "co pr take 7",
         "cd /work; co pr take 7 2>&1",
         "$CO pr take 7 --part 2",
+        "co take T-0001 Oven",
+        "co pr hand 7 form.md",
         "\"$HOME/shop/bin/co\" pr take 7 && gh pr view 7",
     ] {
         let beside = format!("{}\n{shown}", "b".repeat(9_000));

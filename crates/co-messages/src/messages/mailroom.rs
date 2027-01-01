@@ -157,6 +157,7 @@ use crate::{
     awaited::{
         Item,
         NotListed,
+        Put,
     },
     envelope::Seq,
     files::Sum,
@@ -941,6 +942,17 @@ impl Mailroom {
     /// The item `n` of the owner's list; none where it is not on it.
     pub fn awaited_item(&self, n: u32) -> Option<&Awaited> {
         self.index.items.get(&n)
+    }
+
+    /// The item `n` as it was put to the owner, on the list still or not.
+    pub fn put(&self, n: u32) -> Option<Put> {
+        let ended = || self.index.ended.get(&n).map(|ended| &ended.item);
+        let item = self.awaited_item(n).or_else(ended)?;
+        Some(Put {
+            n,
+            task: self.task_of_item(n).cloned(),
+            text: self.item(item).put(),
+        })
     }
 
     /// The task that the item `n` of the owner's list belongs to, on the list still or not; none for one of the whole

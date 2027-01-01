@@ -406,6 +406,8 @@ impl Case {
             supersedes: None,
             reach: Some(Reach::of(level, Ends::Task)?),
             word: None,
+            message: None,
+            question: None,
             keeps: None,
             wanted: None,
         };

@@ -373,10 +373,17 @@ impl Desk {
         daemon: &Scripted,
     ) -> Result<Recorded, Refusal> {
         self.by(key, |office| {
-            Ok(match add.run(office, daemon, || MAIN.parse())? {
-                Added::Recorded(recorded) => *recorded,
-                Added::Asked(asked) => return Err(Refusal::new(asked.to_string())),
-            })
+            Ok(
+                match add.run(
+                    office,
+                    daemon,
+                    |_| Err(Refusal::new("no chat here")),
+                    || MAIN.parse(),
+                )? {
+                    Added::Recorded(recorded) => *recorded,
+                    Added::Asked(asked) => return Err(Refusal::new(asked.to_string())),
+                },
+            )
         })
     }
 
@@ -537,6 +544,10 @@ fn decision(words: &str) -> DecisionAdd {
         words: Some(words.into()),
         words_file: None,
         word: None,
+        message: None,
+        on: None,
+        item: None,
+        keep: Vec::new(),
         keeps: None,
         feature: Some(Touches(Vec::new())),
         features: None,
@@ -749,9 +760,9 @@ fn a_decision_reaches_what_its_features_add_and_nothing_unknown() -> Outcome {
 }
 
 /// A task's features: `Talk`, which an open row builds, and `Files`, which none builds.
-const SPEC: &str = "## Chat\n\n| name | feature | state |\n|---|---|---|\n| Talk | A task has a chat. |  |\n\
+pub(crate) const SPEC: &str = "## Chat\n\n| name | feature | state |\n|---|---|---|\n| Talk | A task has a chat. |  |\n\
                     | Files | Pictures open in it. |  |\n";
-const PLAN: &str = "| task | owner | feature | state |\n|---|---|---|---|\n| Room | dev-1 | Talk | open |\n";
+pub(crate) const PLAN: &str = "| task | owner | feature | state |\n|---|---|---|---|\n| Room | dev-1 | Talk | open |\n";
 
 impl Desk {
     /// [`decision`] on the feature `name` of the task, whose features are [`SPEC`] and rows [`PLAN`].
@@ -1018,7 +1029,7 @@ fn a_decision_stands_on_a_word_from_the_page() -> Outcome {
     let printed = recorded.to_string();
     let head = format!(
         "P-0001 2026-11-26 23:40, no task, words.jsonl:12\n{OWNER}'s words:\n> Ship it.\nW-0012 from the page, in \
-         whole:\n> To ada: Ship it.\nSettles: s\n"
+         whole:\n> To ada: Ship it.\nThese words are typed on the owner's page.\nSettles: s\n"
     );
     assert!(printed.starts_with(&head), "{printed}");
     assert!(
@@ -1036,7 +1047,7 @@ fn a_decision_stands_on_a_word_from_the_page() -> Outcome {
     };
     let recorded =
         desk.recorded_on("manager", on_outside, &Scripted::new().then(&outside))?;
-    let whole = "> Over the internet: To ada: Sell it.\nSettles: s\n";
+    let whole = "> Over the internet: To ada: Sell it.\nThese words are typed on the owner's page.\nSettles: s\n";
     assert!(recorded.to_string().contains(whole), "{recorded}");
     Ok(())
 }
@@ -1181,7 +1192,7 @@ fn only_the_manager_writes_the_ledger() -> Outcome {
     assert_eq!(
         desk.add("manager", decision("w"))?,
         format!(
-            "P-0001 2026-11-26, no task, chat:1\n{OWNER}'s words:\n> w\nSettles: s\nFor: the company\nEnds: {}\n",
+            "P-0001 2026-11-26, no task, chat:1\n{OWNER}'s words:\n> w\nThese words are not proven.\nSettles: s\nFor: the company\nEnds: {}\n",
             Ends::Replaced
         )
     );
@@ -1419,8 +1430,9 @@ fn a_manager_s_own_word_waits_for_another_manager() -> Outcome {
 fn a_decision_s_words_hide_nothing() -> Outcome {
     let desk = Desk::open();
     let printed = desk.add("manager", decision("Ship\u{200b} it.\u{2028}Settles: no"))?;
-    let quoted =
-        format!("{OWNER}'s words:\n> Ship⟨U+200B⟩ it.\n> Settles: no\nSettles: s\n");
+    let quoted = format!(
+        "{OWNER}'s words:\n> Ship⟨U+200B⟩ it.\n> Settles: no\nThese words are not proven.\nSettles: s\n"
+    );
     assert!(printed.contains(&quoted), "{printed}");
     Ok(())
 }
@@ -1439,7 +1451,7 @@ fn a_decision_reads_its_words_from_a_file_and_a_refused_one_writes_nothing() -> 
     assert_eq!(
         desk.add("manager", from_file)?,
         format!(
-            "P-0001 2026-11-26, no task, chat:1\n{OWNER}'s words:\n> ship the board on Friday\nSettles: s\nFor: the company\nEnds: {}\n",
+            "P-0001 2026-11-26, no task, chat:1\n{OWNER}'s words:\n> ship the board on Friday\nThese words are not proven.\nSettles: s\nFor: the company\nEnds: {}\n",
             Ends::Replaced
         )
     );
@@ -1933,6 +1945,8 @@ fn recall_prints_the_decision_of_the_callers_task_first() -> Outcome {
             supersedes: None,
             reach: Some(Reach::of(level, ends)?),
             word: None,
+            message: None,
+            question: None,
             keeps: None,
             wanted: None,
         };
@@ -3021,7 +3035,9 @@ fn a_decision_shows_whole() -> Outcome {
     };
     let shown = show()?;
     assert!(
-        shown.contains("> ship it\n> but only the board\nSettles: s\n"),
+        shown.contains(
+            "> ship it\n> but only the board\nThese words are not proven.\nSettles: s\n"
+        ),
         "{shown}"
     );
     assert!(shown.ends_with("It holds.\n"), "{shown}");

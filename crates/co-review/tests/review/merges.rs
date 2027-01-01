@@ -54,6 +54,8 @@ impl Desk {
             supersedes: None,
             reach: Some(Reach::of(level, ends)?),
             word: None,
+            message: None,
+            question: None,
             keeps: None,
             wanted: None,
         };

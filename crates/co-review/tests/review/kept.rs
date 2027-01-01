@@ -1,6 +1,7 @@
 //! What a reviewer reads of a change that they read at an earlier commit.
 
 use std::{
+    collections::BTreeSet,
     fs,
     path::PathBuf,
 };
@@ -163,6 +164,7 @@ impl Case {
             base: self.base.clone(),
             known: beside.known,
             parts: Vec::new(),
+            words: BTreeSet::new(),
         };
         Ok((text, look))
     }

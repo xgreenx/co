@@ -12,7 +12,6 @@ use co_core::{
     Critical,
     DecisionId,
     HeldBy,
-    OneLine as _,
     PullRequestRef,
     PushRef,
     Refusal,
@@ -29,7 +28,6 @@ use co_ledger::{
     Projects,
     decisions::{
         Decision,
-        Held,
         Hold,
         Holding,
         Ledger,
@@ -37,13 +35,15 @@ use co_ledger::{
         Line,
         Moment,
         Over,
+        OwnWords,
         PAGE,
+        Piece,
         Reach,
+        Reader,
         RowName,
     },
 };
 use co_store::{
-    Row,
     log::LogRow as _,
     stamp::UtcDay as _,
     store::{
@@ -60,9 +60,16 @@ use co_store::{
     },
 };
 
-use crate::company::{
-    Company,
-    CompanyError,
+use crate::{
+    company::{
+        Company,
+        CompanyError,
+    },
+    handed::{
+        Handed,
+        HasWords,
+    },
+    kept::mark,
 };
 
 /// The owner's recorded yes to a merge that is theirs.
@@ -180,19 +187,10 @@ pub trait Holdings {
         projects: &Projects,
     ) -> Result<BTreeMap<String, usize>, CompanyError>;
 
-    /// What holds for `task`: for the whole of it and for its rows by their names.
+    /// What the decisions for the whole of `task` settle, a line each, for the task's page; empty where there is none.
     fn decided_for_task(
         &self,
         task: &Task,
-        projects: &Projects,
-    ) -> Result<DecidedIn, CompanyError>;
-
-    /// What holds for `rows` of `task` and for the whole of it, a line each, and the command that prints them with what
-    /// holds more widely.
-    fn decided_for(
-        &self,
-        task: &Task,
-        rows: &[RowName],
         projects: &Projects,
     ) -> Result<String, CompanyError>;
 }
@@ -219,39 +217,21 @@ impl Holdings for ReadStore {
         &self,
         task: &Task,
         projects: &Projects,
-    ) -> Result<DecidedIn, CompanyError> {
-        let ledger = Ledger::of(self)?;
-        let moment = Moment::at(self, self.now().utc_day())
-            .knowing([(task.id.clone(), task.open())]);
-        let holding = ledger.holding(task, projects, &moment);
-        Ok(DecidedIn {
-            task: task.id.clone(),
-            own: holding.own.iter().map(Settled::from).collect(),
-        })
-    }
-
-    fn decided_for(
-        &self,
-        task: &Task,
-        rows: &[RowName],
-        projects: &Projects,
     ) -> Result<String, CompanyError> {
         let ledger = Ledger::of(self)?;
         let moment = Moment::at(self, self.now().utc_day())
             .knowing([(task.id.clone(), task.open())]);
         let holding = ledger.holding(task, projects, &moment);
-        let lines = holding
-            .for_rows(rows)
-            .map(|held| format!("- {}: {}\n", held.decision.id, held.decision.settles));
-        let lines: String = lines.collect();
-        Ok(format!(
-            "**What {OWNER} decided for it** (`co decision list {}` prints these and the wider ones):\n{}",
-            task.id,
-            match lines.is_empty() {
-                true => "- nothing for it alone\n".to_owned(),
-                false => lines,
-            }
-        ))
+        let whole = holding.own.iter().filter(
+            |held| !matches!(held.reach.level(), Level::Task { rows, .. } if !rows.is_empty()),
+        );
+        let lines: String = whole
+            .map(|held| format!("  {}: {}\n", held.decision.id, held.decision.settles))
+            .collect();
+        Ok(match lines.is_empty() {
+            true => lines,
+            false => format!("decisions for all of it\n{lines}"),
+        })
     }
 }
 
@@ -306,61 +286,93 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         Ok(Wider(&holding).to_string())
     }
 
-    /// The owner's decisions that hold for `rows` of `task` in `repo`: a line with his words for each that names one of the
-    /// rows, and one that counts those of the whole task, of the repository, its projects and the company, with the commands that print
-    /// them. None where their log does not read.
+    /// The owner's whole words behind `rows` of `task` for a review in `repo`, as the member that acts may have them and as far as
+    /// `to` has them not, with what holds more widely counted. None where the log of the decisions does not read.
     pub(crate) fn decided_in(
         &self,
-        task: &Task,
-        rows: &[RowName],
+        (task, rows): (&Task, &[RowName]),
         repo: &Repo,
-    ) -> Result<Option<String>, CompanyError> {
+        to: HasWords<'_>,
+    ) -> Result<Option<Handed>, CompanyError> {
         let Some(ledger) = self.ledger() else {
             return Ok(None);
         };
-        let store = self.store.as_ref();
         let projects = Projects::of(self.build)?;
-        let holding =
-            ledger.holding(task, &projects, &Moment::at(store, store.now().utc_day()));
-        let line = |held: &Held<'_>| {
-            let Decision {
-                id, words, settles, ..
-            } = held.decision;
-            format!("- {id}: \"{}\" It settles: {settles}\n", words.one_line())
-        };
-        let (whole, own): (Vec<&Held<'_>>, Vec<&Held<'_>>) =
-            holding.for_rows(rows).partition(
-                |held| matches!(held.reach.level(), Level::Task { rows, .. } if rows.is_empty()),
-            );
-        let mut lines: String = own.into_iter().map(line).collect();
-        let mut beside = Vec::new();
-        if !whole.is_empty() {
-            let (count, id) = (whole.len(), &task.id);
-            beside.push(format!("{count} for all of {id} (`co decision list {id}`)"));
-        }
-        let wider = holding.wider_counts().into_iter();
-        let here = wider.filter(|(level, _)| match level {
-            Level::Repository(of) => of == repo,
-            Level::Project(name) => projects.of_repo(repo).any(|of| of == name),
-            Level::Company => true,
-            Level::Task { .. } => false,
-        });
-        beside.extend(here.map(|(level, count)| Counted { level, count }.to_string()));
-        if !beside.is_empty() {
-            lines += &format!("- not only for this: {}\n", beside.join(", "));
-        }
-        Ok(Some(lines))
+        let (words, wider) = self.behind(&ledger, task, rows, (&projects, Some(repo)))?;
+        let has = words.bodies().into_iter();
+        let has = has.filter(|body| to.marks.contains(&mark(body))).collect();
+        let told = words.told(&has, to.room);
+        Ok(Some(Handed {
+            text: format!("{told}{wider}"),
+            words: told.bodies().iter().map(|body| mark(body)).collect(),
+        }))
     }
 
-    /// What the owner decided for `task`, as a member that begins one of its subtasks reads it; none, with a warning, where that
-    /// does not read: the work goes on.
-    pub fn decided_for_task(&self, task: &Task) -> DecidedIn {
-        let decided = Projects::of(self.build)
+    /// The owner's words behind `rows` of `task`, and a line that counts what holds more widely in `repo`, by one read of the
+    /// log; empty where there is nothing.
+    fn behind(
+        &self,
+        ledger: &Ledger,
+        task: &Task,
+        rows: &[RowName],
+        (projects, repo): (&Projects, Option<&Repo>),
+    ) -> Result<(OwnWords, String), CompanyError> {
+        let store = self.store.as_ref();
+        let moment = Moment::at(store, store.now().utc_day())
+            .knowing([(task.id.clone(), task.open())]);
+        let holding = ledger.holding(task, projects, &moment);
+        let named: Vec<String> = rows.iter().map(ToString::to_string).collect();
+        let features = store.plan(&task.id)?.features_of(&task.id, &named);
+        let piece = Piece {
+            task,
+            rows,
+            features: &features,
+        };
+        let words = ledger.own_words(piece, (&holding, &moment), store, &self.reader()?);
+        let is_here = |level: &Level| {
+            repo.is_some_and(|repo| match level {
+                Level::Task { .. } => false,
+                Level::Company => true,
+                Level::Repository(of) => of == repo,
+                Level::Project(name) => projects.of_repo(repo).any(|of| of == name),
+            })
+        };
+        let wider = holding.wider_counts().into_iter();
+        let wider = wider.filter(|(level, _)| is_here(level));
+        let counted: Vec<String> = wider
+            .map(|(level, count)| Counted { level, count }.to_string())
+            .collect();
+        let wider = match counted.is_empty() {
+            true => String::new(),
+            false => format!("- not only for this: {}\n", counted.join(", ")),
+        };
+        Ok((words, wider))
+    }
+
+    /// The member that acts, as a reader of the owner's words.
+    fn reader(&self) -> Result<Reader<'_>, CompanyError> {
+        let closed = self.build.closed_tasks()?;
+        Ok(Reader::member(self.store.as_ref(), &self.session, closed))
+    }
+
+    /// The owner's whole words behind `rows` of `task`, as the member that acts on them reads them; none, with a warning,
+    /// where they do not read: the work goes on.
+    pub fn own_words<'r>(
+        &self,
+        task: &Task,
+        rows: impl Iterator<Item = &'r str>,
+    ) -> OwnWords {
+        let rows: Vec<RowName> = rows.filter_map(|row| row.parse().ok()).collect();
+        let words = Projects::of(self.build)
             .map_err(CompanyError::from)
-            .and_then(|projects| self.store.as_ref().decided_for_task(task, &projects));
-        decided.unwrap_or_else(|error| {
-            tracing::warn!(task = task.id, %error, "co-review: what the owner decided for the task was not read");
-            DecidedIn::default()
+            .and_then(|projects| {
+                let ledger = Ledger::of(self.store.as_ref())?;
+                let (words, _) = self.behind(&ledger, task, &rows, (&projects, None))?;
+                Ok(words)
+            });
+        words.unwrap_or_else(|error| {
+            tracing::warn!(task = task.id, %error, "co-review: the owner's words behind a row were not read");
+            OwnWords::default()
         })
     }
 
@@ -728,111 +740,6 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         Ledger::of(self.store.as_ref())
             .inspect_err(|error| tracing::warn!(%error, "co-review: the decision log does not read"))
             .ok()
-    }
-}
-
-/// What the owner decided for one task, read once: whoever takes a subtask reads what holds for the whole of it and what holds
-/// for that one by its name.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct DecidedIn {
-    task: String,
-    /// The oldest first.
-    own: Vec<Settled>,
-}
-
-/// What one decision for a task settles.
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct Settled {
-    id: DecisionId,
-    settles: String,
-    /// The subtasks that it is for; none for the whole task.
-    rows: Vec<RowName>,
-}
-
-impl From<&Held<'_>> for Settled {
-    fn from(held: &Held<'_>) -> Settled {
-        let rows = match held.reach.level() {
-            Level::Task { rows, .. } => rows.clone(),
-            Level::Repository(_) | Level::Project(_) | Level::Company => Vec::new(),
-        };
-        Settled {
-            id: held.decision.id,
-            settles: held.decision.settles.clone(),
-            rows,
-        }
-    }
-}
-
-impl DecidedIn {
-    /// What holds for the whole task.
-    pub fn whole(&self) -> Decided<'_> {
-        let whole = self.own.iter().filter(|one| one.rows.is_empty());
-        Decided {
-            task: &self.task,
-            row: None,
-            decided: whole.collect(),
-        }
-    }
-
-    /// What holds for the subtask `row` by its name.
-    pub fn for_row<'d>(&'d self, row: &'d Row) -> Decided<'d> {
-        let named = |one: &&Settled| one.rows.iter().any(|name| name.names(row));
-        Decided {
-            task: &self.task,
-            row: Some(row.id()),
-            decided: self.own.iter().filter(named).collect(),
-        }
-    }
-}
-
-/// The decisions for the whole of a task, or for one of its subtasks by its name.
-#[derive(Clone, Debug)]
-pub struct Decided<'d> {
-    task: &'d str,
-    /// The subtask; none for the whole task.
-    row: Option<&'d str>,
-    decided: Vec<&'d Settled>,
-}
-
-impl Decided<'_> {
-    /// How many decisions a text that gives somebody work lists; more are counted, with the command that prints them.
-    const LISTED: usize = 8;
-
-    /// Every one of them, for the task's page; empty where there is none.
-    pub fn page(&self) -> String {
-        match self.decided.is_empty() {
-            true => String::new(),
-            false => format!("decisions for all of it\n{}", self.lines()),
-        }
-    }
-
-    fn lines(&self) -> String {
-        let lines = self
-            .decided
-            .iter()
-            .map(|Settled { id, settles, .. }| format!("  {id}: {settles}\n"));
-        lines.collect()
-    }
-}
-
-/// What a member that begins one of the subtasks reads; empty where there is none.
-impl fmt::Display for Decided<'_> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let Decided { task, row, decided } = self;
-        let (whom, list) = match row {
-            Some(row) => (format!("{task}/{row}"), format!("{task} --row {row}")),
-            None => (format!("all of {task}"), (*task).to_owned()),
-        };
-        match decided.len() {
-            0 => Ok(()),
-            1..=Decided::LISTED => {
-                write!(f, "{OWNER} decided for {whom}:\n{}", self.lines())
-            }
-            many => writeln!(
-                f,
-                "{OWNER} decided {many} things for {whom}: `co decision list {list}` prints them."
-            ),
-        }
     }
 }
 

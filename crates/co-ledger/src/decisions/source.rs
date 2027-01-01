@@ -98,11 +98,18 @@ impl Source {
         let Some(cited) = self.cited()? else {
             return Ok(words.to_owned());
         };
-        let sayings = Saying::all(&tasks.text_at(cited)?);
-        let line = sayings
-            .into_iter()
-            .find(|saying| saying.number == self.line.get());
-        Ok(line.map_or_else(|| words.to_owned(), |saying| saying.words))
+        Ok(self.said_in(&Saying::all(&tasks.text_at(cited)?), words))
+    }
+
+    /// The same, where `sayings` are those of the file that it cites.
+    pub(crate) fn said_in(&self, sayings: &[Saying], words: &str) -> String {
+        let mut cited = sayings
+            .iter()
+            .filter(|saying| saying.number == self.line.get());
+        cited
+            .next()
+            .map_or(words, |saying| &saying.words)
+            .to_owned()
     }
 
     /// Refused unless the store file it cites, spelt as `tasks` lists it, holds the first line of `words` on its line;

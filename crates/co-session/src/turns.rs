@@ -43,6 +43,8 @@ pub enum By {
 /// A text of the main conversation, the app's own notes in it left out.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Turn {
+    /// Its entry's id.
+    pub entry: String,
     /// When it was said.
     pub at: Timestamp,
     /// By whom.
@@ -76,8 +78,13 @@ impl Transcript {
             if at.duration_until(from) > APART {
                 break;
             }
-            if (from..to).contains(&at) && seen.insert(uuid) {
-                turns.push(Turn { at, by, text });
+            if (from..to).contains(&at) && seen.insert(uuid.clone()) {
+                turns.push(Turn {
+                    entry: uuid,
+                    at,
+                    by,
+                    text,
+                });
             }
         }
         turns.reverse();

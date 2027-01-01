@@ -194,6 +194,8 @@ fn decision(
         supersedes: decision.supersedes,
         reach: decision.reach,
         word: decision.word,
+        message: decision.message,
+        question: None,
         keeps: None,
         wanted: None,
     };
