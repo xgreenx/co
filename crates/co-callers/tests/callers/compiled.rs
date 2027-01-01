@@ -1265,7 +1265,7 @@ fn a_build_keeps_the_incremental_folders_of_the_next_alone() -> Outcome {
     Ok(())
 }
 
-/// Breaks: keep what was compiled of a package at a commit that nothing names any more; remove it while another workspace names
+/// Breaks: keep what was compiled of a package at a commit that nothing names any more, or its checkout; remove either while another workspace names
 /// it, or after a build that lacks a part; or have the next build compile again what this one took.
 #[test]
 fn of_a_package_by_its_commit_the_named_ones_alone_stay() -> Outcome {
@@ -1307,11 +1307,28 @@ fn of_a_package_by_its_commit_the_named_ones_alone_stay() -> Outcome {
     };
     let builds = || -> Outcome<BTreeSet<String>> {
         let commit: Sha = program.path().commit_all("a commit").parse()?;
-        program.build().run(&commit, &System::default())?;
+        // By its steps in a fence, so with a cargo home of its own.
+        let build = Build {
+            whose: Whose::Within(Bounds::default()),
+            ..program.build()
+        };
+        build.run(&commit, &System::default())?;
         let parts = program.kept.path().join("target/debug/build/laid");
         let parts = fs::read_dir(parts)?
             .map(|one| Ok(one?.file_name().to_string_lossy().into_owned()));
         parts.collect()
+    };
+    // Cargo names each by the first letters of its commit.
+    let holds = |revs: &[&str]| -> Outcome {
+        let checkouts = program.kept.path().join("store/git/checkouts");
+        let repository = fs::read_dir(checkouts)?.next().ok_or("a repository")??;
+        let each = fs::read_dir(repository.path())?
+            .map(|one| Ok(one?.file_name().to_string_lossy().into_owned()));
+        let each: Vec<String> = each.collect::<Outcome<_>>()?;
+        assert_eq!(each.len(), revs.len(), "{each:?}");
+        let is_there = |rev: &&str| each.iter().any(|one| rev.starts_with(&**one));
+        assert!(revs.iter().all(is_there), "{each:?} of {revs:?}");
+        Ok(())
     };
     program.write("apart/src/lib.rs", "")?;
     names("", "top", &first)?;
@@ -1323,15 +1340,18 @@ fn of_a_package_by_its_commit_the_named_ones_alone_stay() -> Outcome {
     let of_both = builds()?;
     assert!(of_both.is_superset(&of_first), "`apart` names the first");
     assert_eq!(of_both.len(), 2 * of_first.len());
+    holds(&[&first, &second])?;
 
     names("apart/", "under", &second)?;
     program.write("src/lib.rs", "pub fn wrong() -> u8 {\n    \"1\"\n}\n")?;
     assert_eq!(builds()?, of_both, "a part was not read");
+    holds(&[&first, &second])?;
 
     program.write("src/lib.rs", "")?;
     let of_second = builds()?;
     assert!(of_second.is_disjoint(&of_first));
     assert_eq!(of_second.len(), of_first.len());
+    holds(&[&second])?;
 
     let written = || -> Outcome<std::time::SystemTime> {
         let part = of_second.first().ok_or("a part")?;
@@ -1354,6 +1374,7 @@ fn of_a_package_by_its_commit_the_named_ones_alone_stay() -> Outcome {
         names(folder.0, folder.1, &third)?;
     }
     assert!(builds()?.is_disjoint(&of_second));
+    holds(&[&third])?;
     Ok(())
 }
 

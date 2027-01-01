@@ -23,6 +23,7 @@ use crate::{
         AppleGit as _,
         Fenced,
         Fencing,
+        STORE,
         Step,
         Variables,
         Written as _,
@@ -86,10 +87,9 @@ const LARGEST: Bytes = Bytes(500_000_000);
 const RELEASE: [&str; 2] = ["build", "--release"];
 /// The profile of the program.
 const PROFILE: &str = "work";
-/// In a build's folder: the checkout, what cargo compiled, and its packages.
+/// In a build's folder: the checkout, and what cargo compiled.
 const CODE: &str = "code";
 const TARGET: &str = "target";
-const STORE: &str = "store";
 /// Beside them, the compiler that they are of.
 const BUILT_BY: &str = "compiler";
 /// Clippy's own source in the checkout, which `clippy/fetch.sh` brings and which no commit holds.

@@ -9,6 +9,7 @@ use std::{
         BTreeMap,
         BTreeSet,
     },
+    ffi::OsString,
     fs,
     io,
     path::{
@@ -35,6 +36,7 @@ pub(crate) struct Part {
     package_id: String,
     #[serde(default)]
     filenames: Vec<PathBuf>,
+    manifest_path: Option<PathBuf>,
     /// The folder that its build script wrote to, whose path the package may be compiled with.
     pub(crate) out_dir: Option<PathBuf>,
     target: Option<Named>,
@@ -98,6 +100,36 @@ impl LastBuild<'_> {
             return Ok(());
         };
         self.renew(&build, |part| part.is_own() || part.is_by_commit())
+    }
+
+    /// Removes each checkout below `store`, the cargo home of these builds alone, of a commit from which it took nothing. What
+    /// git fetched stays, so cargo lays one that is named again without a network.
+    pub(crate) fn checkouts_stay(&self, store: &Path) -> io::Result<()> {
+        let checkouts = store.join("git/checkouts");
+        // Build scripts of packages from git may write there.
+        if !checkouts.exists() || checkouts.canonicalize()? != checkouts {
+            return Ok(());
+        }
+        // Each lies in the folder of its repository.
+        let mut named: BTreeMap<OsString, BTreeSet<String>> = BTreeMap::new();
+        for manifest in Part::all(self.told).filter_map(|part| part.manifest_path) {
+            let real = manifest.canonicalize().unwrap_or(manifest);
+            let mut below = real.strip_prefix(&checkouts).into_iter().flatten();
+            if let (Some(repository), Some(commit)) = (below.next(), below.next()) {
+                let commits = named.entry(repository.to_owned()).or_default();
+                commits.insert(commit.to_string_lossy().into_owned());
+            }
+        }
+        for repository in fs::read_dir(&checkouts)? {
+            let repository = repository?;
+            if !repository.file_type()?.is_dir() {
+                continue;
+            }
+            let commits = named.get(&repository.file_name()).into_iter().flatten();
+            let commits: Vec<&str> = commits.map(String::as_str).collect();
+            repository.path().keep_only(&commits)?;
+        }
+        Ok(())
     }
 
     /// The folder of what cargo compiled, a folder in it for each package; none where there is none, or a link in its place.

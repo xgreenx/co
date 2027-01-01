@@ -9,14 +9,12 @@ use crate::{
     LastBuild,
     LeftIn,
     Whose,
-    apart::{
-        last_build::Part,
-        making::{
-            MakeError,
-            Making,
-            io_at,
-        },
+    apart::making::{
+        MakeError,
+        Making,
+        io_at,
     },
+    last_build::Part,
     toolchain::TESTED_CLIPPY,
 };
 use co_core::{

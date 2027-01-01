@@ -30,6 +30,7 @@ use crate::{
         FencedError,
         Fencing,
         Left,
+        STORE,
         Step,
         Toolchain,
         Written as _,
@@ -1577,9 +1578,10 @@ impl Build<'_> {
     }
 
     /// Removes the incremental folders of earlier builds but for those `kept`, and where each workspace was read whole what they
-    /// compiled of packages that have another name by now.
+    /// compiled of packages that have another name by now, with the checkouts of those from git.
     fn keep(&self, kept: &Kept) -> io::Result<()> {
-        let target = self.folder.canonicalize()?.join("target");
+        let folder = self.folder.canonicalize()?;
+        let target = folder.join("target");
         if kept.broken.is_empty() {
             let last = LastBuild {
                 target: &target,
@@ -1587,6 +1589,7 @@ impl Build<'_> {
                 told: kept.told.as_bytes(),
             };
             last.stays_of_commits()?;
+            last.checkouts_stay(&folder.join(STORE))?;
         }
         let folder = target.join("debug/incremental");
         // The code that was compiled writes there too, and a link of its would lead out of the folder.
