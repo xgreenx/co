@@ -82,6 +82,7 @@ impl Common<'_> {
         let resolving = Resolving {
             sending: sending.clone(),
             files,
+            words: self.words.clone(),
         };
         let blockers = OpenBlockers(Arc::new(KeptBlockers {
             staff: self.staff.clone(),

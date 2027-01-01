@@ -232,7 +232,7 @@ pub struct Received {
     pub message: Message,
     /// Each of its recipients as the staff names it now, in `to`'s order: a member's name, else its session.
     pub labels: Vec<String>,
-    /// The member an ask moved from unbegun, as the staff names it now.
+    /// The member an ask moved from unbegun, as the staff names it now, or the action that it lay at until that was over.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub moved_from: Option<String>,
 }

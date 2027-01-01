@@ -31,7 +31,6 @@ use co_messages::{
     },
     members::Staff as _,
     messages::room::Part,
-    word::Company as _,
 };
 use co_reader::Leaving;
 use co_slack::{

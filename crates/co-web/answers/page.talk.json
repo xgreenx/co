@@ -8,6 +8,7 @@
       "id": "W-0003",
       "text": "Print the day on the bill too.",
       "task": "T-0001",
+      "browser": "browser",
       "readers": [
         {
           "member": "lead-1",
@@ -55,6 +56,7 @@
       "id": "W-0002",
       "text": "When can I see the calendar?",
       "task": "T-0001",
+      "browser": "browser",
       "readers": [
         {
           "member": "lead-1",
@@ -125,5 +127,10 @@
     }
   ],
   "next": null,
-  "hidden": 0
+  "hidden": 0,
+  "goes_to": {
+    "is": "member",
+    "lead": "lead-1",
+    "why": "epic"
+  }
 }

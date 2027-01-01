@@ -107,10 +107,6 @@ impl Company for Studio {
         Ok(["T-0001", "T-0002"].contains(&task.to_string().as_str()))
     }
 
-    fn lead(&self, _: &TaskId) -> Result<Option<String>, Refusal> {
-        Ok(None)
-    }
-
     fn files(&self) -> Result<BTreeSet<Sum>, Refusal> {
         let files = self.files.lock().expect("the files").clone();
         files.ok_or_else(|| Refusal::new("a log does not load"))

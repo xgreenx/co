@@ -1,6 +1,6 @@
 //! What waits at an action nobody works on: a member at rest that has the row hears at once that it waits there, the lead
 //! of its task hears of a member's ask that waits long and who asked of an answer, and once the action is over the sender of
-//! an ask hears that nobody answered it.
+//! an ask hears that nobody answered it, where a comment of the owner's goes on to the lead.
 
 use std::{
     collections::{
@@ -205,18 +205,20 @@ impl<A: Attendance> Duty for PieceAsks<A> {
         }
         self.next = None;
         let rings = self.rings(&lie, rung, now)?;
-        let (mut over, mut late) = (BTreeSet::new(), Vec::new());
+        let (mut over, mut late) = (BTreeMap::new(), Vec::new());
         let mut is_offered = false;
         let set = self.sends.settings.now();
         for (action, sent) in lie {
             let Told { standing, lead, .. } = self.staff.told(&action, &set)?;
             if standing == Standing::Over {
-                over.insert(action);
+                over.insert(action, lead);
                 continue;
             }
             is_offered |= matches!(action.act, Act::Research(_));
-            // Whoever goes on with the action reads the watcher's own: no lead has to find somebody for it.
-            if told.contains(&sent.id) || sent.sender == WATCHER {
+            // Whoever goes on with the action reads the watcher's own: no lead has to find somebody for it. Of the owner's the
+            // lead hears as it comes, and again sooner than here.
+            if told.contains(&sent.id) || sent.sender == WATCHER || sent.word().is_some()
+            {
                 continue;
             }
             let due = Timestamp::from(sent.at) + OVERDUE;

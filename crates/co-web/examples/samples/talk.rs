@@ -39,7 +39,10 @@ use co_fixtures::{
     tasks::pull,
 };
 use co_github::RunStand;
-use co_ledger::decisions::Draft;
+use co_ledger::decisions::{
+    Draft,
+    RowName,
+};
 use co_messages::{
     awaited::Item,
     messages::{
@@ -78,8 +81,10 @@ use co_messages::{
     },
     word::{
         Came,
+        CommentReader,
         Company as WordCompany,
         Form,
+        NoPiece,
         Word,
         WordMail,
         Worded,
@@ -92,11 +97,10 @@ use co_page::{
         Mail as Signs,
         Unread,
     },
-    place::PartOf,
     seen::Seen,
     talk::{
         Ask,
-        Entry,
+        Talk,
         TaskTalk,
     },
 };
@@ -143,8 +147,11 @@ impl WordCompany for Led {
         Ok(true)
     }
 
-    fn lead(&self, _: &TaskId) -> Result<Option<String>, Refusal> {
-        Ok(Some(LEAD.into()))
+    fn goes_to(&self, _: &TaskId, _: Option<&RowName>) -> Result<CommentReader, Refusal> {
+        Ok(CommentReader::Member {
+            lead: Some(LEAD.into()),
+            why: NoPiece::Epic,
+        })
     }
 
     fn files(&self) -> Result<BTreeSet<Sum>, Refusal> {
@@ -350,7 +357,7 @@ pub(crate) fn mail() -> Outcome<Signs> {
 }
 
 /// `page.talk`: the talk of the first task.
-pub(crate) fn sample() -> Outcome<PartOf<Entry>> {
+pub(crate) fn sample() -> Outcome<Talk> {
     let ask = Ask {
         task: Some("T-0001".parse()?),
         row: None,

@@ -34,10 +34,7 @@ use co_messages::{
         },
         room::Part,
     },
-    word::{
-        Company as _,
-        Words,
-    },
+    word::Words,
 };
 use co_slack::{
     AskRoute,

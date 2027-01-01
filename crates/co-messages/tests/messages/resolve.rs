@@ -17,7 +17,10 @@ use std::{
     },
 };
 
-use crate::traffic::Screened;
+use crate::{
+    traffic::Screened,
+    word_mail::Everybody,
+};
 use co_core::{
     At,
     Clock,
@@ -149,6 +152,7 @@ use co_messages::{
         Sending,
         Settlements,
     },
+    word::Words,
 };
 use co_store::{
     Need,
@@ -1166,6 +1170,12 @@ impl Desk {
                 files: self.files(),
                 judges: Arc::new(Screened::sample()).judges(),
             },
+            words: Arc::new(Words::open(
+                &self.folder.path().join("words"),
+                Arc::new(Everybody),
+                self.sending.settings.clone(),
+                self.clock.clone(),
+            )),
         }
     }
 

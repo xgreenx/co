@@ -144,10 +144,13 @@ impl fmt::Display for Header<'_> {
         }
         match moved_from {
             // One that went to its piece left nobody waiting.
-            Some(from) if !Action::is_named(&envelope.address) => {
+            Some(_) if Action::is_named(&envelope.address) => Ok(()),
+            Some(from) if Action::is_named(from) => {
+                write!(f, " (moved from {from}, which is over)")
+            }
+            Some(from) => {
                 write!(f, " (moved from {}, who had not begun it)", called(from))
             }
-            Some(_) => Ok(()),
             None => Ok(()),
         }
     }

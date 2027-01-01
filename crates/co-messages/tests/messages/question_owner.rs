@@ -235,10 +235,6 @@ impl Company for Listed {
         Ok(true)
     }
 
-    fn lead(&self, _: &TaskId) -> Result<Option<String>, Refusal> {
-        Ok(None)
-    }
-
     fn files(&self) -> Result<BTreeSet<Sum>, Refusal> {
         Ok(self.0.read(|mailroom| mailroom.files().clone()))
     }

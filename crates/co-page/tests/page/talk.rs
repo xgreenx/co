@@ -39,6 +39,7 @@ use co_ledger::{
         Kept,
         Ledger,
         Message,
+        RowName,
         Spoken,
         Tie,
     },
@@ -57,7 +58,10 @@ use co_messages::{
     },
     members::KeptStaff,
     messages::{
-        mailroom::Mailroom,
+        mailroom::{
+            Mailroom,
+            Runners,
+        },
         questions::{
             Asked,
             PutToOwner,
@@ -78,18 +82,23 @@ use co_messages::{
             Room,
         },
     },
-    msg::question::{
-        Decides,
-        Deciding,
-        OwnersAnswer,
-        Questioning,
+    msg::{
+        decisions::LogEnd,
+        question::{
+            Decides,
+            Deciding,
+            OwnersAnswer,
+            Questioning,
+        },
     },
     question::About,
     send::Sending,
     word::{
         Came,
+        CommentReader,
         Company,
         Form,
+        NoPiece,
         Word,
         WordMail,
         Worded,
@@ -103,11 +112,13 @@ use co_page::{
         Ask,
         Entry,
         LateRow,
+        Reads,
         Settled,
         Stands,
         TalkRoute,
         TaskTalk,
         What,
+        Why,
         WordReader,
     },
     waits::{
@@ -153,6 +164,9 @@ pub(crate) fn question() -> Awaited {
 /// A company that has every member, kind of worker and task a word names, and the owner's list of its room.
 pub(crate) struct Everybody(pub(crate) Arc<Room>);
 
+/// The work on the one row of the company's first task.
+const MENU: &str = "developer/work/T-0001/Menu";
+
 impl Company for Everybody {
     fn item(&self, n: u32) -> Option<Item> {
         self.0
@@ -175,8 +189,22 @@ impl Company for Everybody {
         Ok(true)
     }
 
-    fn lead(&self, _: &TaskId) -> Result<Option<String>, Refusal> {
-        Ok(None)
+    /// A comment about a row goes to it, and the managers are asked about a whole task.
+    fn goes_to(
+        &self,
+        _: &TaskId,
+        row: Option<&RowName>,
+    ) -> Result<CommentReader, Refusal> {
+        Ok(match row {
+            Some(_) => CommentReader::Piece {
+                action: MENU.parse().expect("an action"),
+                lead: None,
+            },
+            None => CommentReader::Member {
+                lead: None,
+                why: NoPiece::Epic,
+            },
+        })
     }
 
     fn files(&self) -> Result<BTreeSet<Sum>, Refusal> {
@@ -445,7 +473,7 @@ impl Said {
     }
 
     fn talk(&self, ask: Ask) -> Result<PartOf<Entry>, Refusal> {
-        self.route().serve(ask)
+        self.route().serve(ask).map(|talk| talk.part)
     }
 
     /// The newest part of the talk of `task`.
@@ -1375,4 +1403,95 @@ fn a_word_stands_in_the_talk_of_its_task_with_its_decision() {
         general.entries[0].heard(),
         ("Yes, red.", vec!["P-0001".to_owned()])
     );
+}
+
+/// Breaks: look for the mail of a piece by its whole key, and a comment that nobody read counts as read; name who reads it from
+/// another source than what sends it; or keep the old reader's name after a hand-over.
+#[test]
+fn a_comment_at_a_piece_says_who_will_read_it_and_who_has() {
+    let said = Said::open();
+    said.page.log(
+        "T-0001",
+        1,
+        "local_manager",
+        assigned("developer", "local_two", "dev-2"),
+    );
+    let row: RowName = "Menu".parse().expect("a row");
+    let about = Word::About {
+        task: task("T-0001"),
+        row: Some(row.clone()),
+        text: "Is it dry?".into(),
+    };
+    said.say(1, about);
+    said.mail.deliver().expect("it goes");
+    let looks = || {
+        let ask = Ask {
+            task: Some(task("T-0001")),
+            row: Some(row.clone()),
+            ..Ask::default()
+        };
+        let talk = said.route().serve(ask).expect("a talk");
+        let What::Word {
+            stands, browser, ..
+        } = &talk.part.entries[0].what
+        else {
+            panic!("a word in {talk:?}")
+        };
+        assert!(browser.is_some());
+        (talk.goes_to, stands.clone())
+    };
+    let runs = |member: Option<&str>| {
+        let mut runners = Runners::default();
+        if let Some(member) = member {
+            runners.runs(MENU.parse().expect("an action"), member);
+        }
+        let staff = LogEnd {
+            file: "staff/events.jsonl".into(),
+            end: 0,
+        };
+        said.mail.room.run(runners, Some(staff));
+    };
+    let screen = said.page.days.screens.screen().expect("a judge");
+    let piece = |by: Option<&str>| {
+        Some(Reads::Piece {
+            key: Line::of(MENU, &screen, &[]).ok(),
+            by: by.map(|by| by.parse().expect("a name")),
+            works: by.is_some(),
+        })
+    };
+    runs(None);
+    let (goes_to, stands) = looks();
+    assert_eq!(goes_to, piece(None));
+    assert!(
+        matches!(stands, Some(Stands::Sent { to: None, .. })),
+        "{stands:?}"
+    );
+
+    runs(Some(DEV));
+    assert_eq!(looks().0, piece(Some("dev-1")));
+    runs(Some("local_two"));
+    let ask = said.mail.room.read(|mailroom| {
+        let unread = mailroom.inbox("local_two").unread();
+        unread.map(|sent| sent.id).collect::<Vec<_>>()
+    });
+    said.mail
+        .room
+        .mark_read("local_two", &ask, at(30))
+        .expect("a read");
+    let (goes_to, stands) = looks();
+    assert_eq!(goes_to, piece(Some("dev-2")));
+    assert!(
+        matches!(&stands, Some(Stands::Taken { by: Some(by), .. }) if by.as_str() == "dev-2"),
+        "{stands:?}"
+    );
+
+    let whole = said.route().serve(Ask {
+        task: Some(task("T-0001")),
+        ..Ask::default()
+    });
+    let managers = Reads::Member {
+        lead: None,
+        why: Why::Epic,
+    };
+    assert_eq!(whole.expect("a talk").goes_to, Some(managers));
 }

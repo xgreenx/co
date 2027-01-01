@@ -59,6 +59,8 @@ use co_messages::{
         room::Room,
     },
     word::{
+        CommentReader,
+        NoPiece,
         Said,
         Word,
         Words,
@@ -70,6 +72,7 @@ use co_shown::{
     Screens,
 };
 use co_store::{
+    action::Action,
     store::ReadStore,
     task::{
         TaskFile,
@@ -109,8 +112,69 @@ impl TalkRoute {
 impl Route for TalkRoute {
     const NAME: &'static str = "page.talk";
     type Ask = Ask;
-    type Answer = PartOf<Entry>;
+    type Answer = Talk;
     const WRITES: bool = false;
+}
+
+/// A part of a talk, and who reads what the owner writes there.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Talk {
+    /// The part.
+    #[serde(flatten)]
+    pub part: PartOf<Entry>,
+    /// Whom a comment written there now asks; none in the general talk.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub goes_to: Option<Reads>,
+}
+
+/// Whom a comment asks.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "is", rename_all = "snake_case")]
+pub enum Reads {
+    /// Whoever works on a piece, now or once somebody takes it.
+    Piece {
+        /// The piece's key; none where the page may not show its name.
+        key: Option<Line>,
+        /// Who has it; none while nobody does, and for a member without a name.
+        by: Option<MemberName>,
+        /// Whether their chat is on it now. One whose chat is on something else is called back.
+        works: bool,
+    },
+    /// The team lead of the task, or the managers.
+    Member {
+        /// The lead; none where the managers answer.
+        lead: Option<MemberName>,
+        /// Why no piece is asked.
+        why: Why,
+    },
+}
+
+/// Why a comment asks nobody at a piece.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Why {
+    /// It is about a whole task.
+    Epic,
+    /// No plan holds the piece.
+    NoPiece,
+    /// The piece is over.
+    Over,
+    /// The task is closed.
+    Closed,
+    /// Whoever has the piece works in another vendor's program, which takes no row.
+    OtherProgram,
+}
+
+impl From<NoPiece> for Why {
+    fn from(why: NoPiece) -> Why {
+        match why {
+            NoPiece::Epic => Why::Epic,
+            NoPiece::Unplanned => Why::NoPiece,
+            NoPiece::Over => Why::Over,
+            NoPiece::Closed => Why::Closed,
+            NoPiece::OtherProgram => Why::OtherProgram,
+        }
+    }
 }
 
 /// Which part of which talk is asked for.
@@ -199,6 +263,9 @@ pub enum What {
         /// The row of the task's plan that it is about.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         row: Option<RowName>,
+        /// The browser it was written in, as the owner named it; none where the page may not show that.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        browser: Option<Line>,
         /// Who got it as a message; empty until it goes out.
         readers: Vec<WordReader>,
         /// How far it is; none once it is answered, and for one that asks nobody.
@@ -281,7 +348,7 @@ pub struct Settled {
 /// A member that got a word.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WordReader {
-    /// The member, whoever holds an ask that moved on; none for one without a name.
+    /// The member, whoever holds an ask that moved on; none for one without a name, and at a piece that nobody has.
     pub member: Option<MemberName>,
     /// Whether it asks the member for an answer; the others got a copy.
     pub asked: bool,
@@ -302,7 +369,7 @@ pub enum Stands {
     },
     /// Nobody it waits for has read it.
     Sent {
-        /// The member it waits for; none for one without a name.
+        /// The member it waits for; none for one without a name, and at a piece that nobody has.
         to: Option<MemberName>,
         /// Since when it waits there.
         since: At,
@@ -367,7 +434,7 @@ impl<S: Serves<Route = StaffRoute>> Serves for TaskTalk<S> {
 
     /// A part of the talk. An entry with any text that names what the page never shows is in `hidden` alone, and a task
     /// the page never shows is refused in the words of one that does not exist.
-    fn serve(&self, ask: Ask) -> Result<PartOf<Entry>, Refusal> {
+    fn serve(&self, ask: Ask) -> Result<Talk, Refusal> {
         let Ask {
             task,
             row,
@@ -433,9 +500,14 @@ impl<S: Serves<Route = StaffRoute>> Serves for TaskTalk<S> {
             repos,
             task: task.as_ref(),
         };
-        Place::part(all, before.as_ref(), TalkRoute::MOST, |place, piece| {
+        let goes_to = task.as_ref().map(|task| {
+            let goes = self.words.goes_to(task, row.as_ref());
+            self.reads(goes, &judge)
+        });
+        let part = Place::part(all, before.as_ref(), TalkRoute::MOST, |place, piece| {
             self.entry(place.clone(), &piece, &judge)
-        })
+        })?;
+        Ok(Talk { part, goes_to })
     }
 }
 
@@ -541,6 +613,7 @@ impl<S> TaskTalk<S> {
                     files: said.files.clone(),
                     task: judge.task.cloned(),
                     row: said.word.as_ref().and_then(Word::at_row).cloned(),
+                    browser: judge.reader.line(&said.browser, &[]),
                     readers,
                     stands,
                     settled,
@@ -569,6 +642,27 @@ impl<S> TaskTalk<S> {
         }))
     }
 
+    /// Who reads a comment that `goes` there, as the page names them.
+    fn reads(&self, goes: CommentReader, judge: &Judge<'_>) -> Reads {
+        match goes {
+            CommentReader::Piece { action, .. } => {
+                let (by, works) = self.room.read(|mailroom| {
+                    let by = mailroom.worker_of(&action);
+                    (
+                        by.and_then(|by| judge.reader.member(by)),
+                        mailroom.runner(&action).is_some(),
+                    )
+                });
+                let key = judge.reader.line(&action.to_string(), judge.repos);
+                Reads::Piece { key, by, works }
+            }
+            CommentReader::Member { lead, why } => Reads::Member {
+                lead: lead.and_then(|lead| judge.reader.member(&lead)),
+                why: why.into(),
+            },
+        }
+    }
+
     /// The refusal where a message of `word` or an answer to it does not read.
     fn unread(word: &Said, error: &MailroomError) -> Refusal {
         Refusal::new(format!("the messages of {} do not read: {error}", word.id))
@@ -587,6 +681,10 @@ impl<S> TaskTalk<S> {
         for line in sent {
             let mut message =
                 line.message().map_err(|error| Self::unread(word, &error))?;
+            // An ask that moved stands where it lies now, by the message that it moved from.
+            if message.reply.is_some() {
+                continue;
+            }
             if !message.notice {
                 let held = self
                     .room
@@ -596,11 +694,17 @@ impl<S> TaskTalk<S> {
                         line.message().map_err(|error| Self::unread(word, &error))?;
                 }
             }
+            let action = message.action();
             self.room.read(|mailroom| {
                 for to in &message.to {
-                    let inbox = mailroom.inbox(to);
+                    // At a piece whoever works on it reads it.
+                    let inbox = mailroom.inbox(&Action::place_of(to));
+                    let session = match &action {
+                        Some(action) => mailroom.worker_of(action).unwrap_or_default(),
+                        None => to,
+                    };
                     let reader = WordReader {
-                        member: judge.reader.member(to),
+                        member: judge.reader.member(session),
                         asked: !message.notice,
                         read: !inbox.waits(message.id),
                         until: inbox
@@ -610,7 +714,7 @@ impl<S> TaskTalk<S> {
                     if reader.asked {
                         let stand = judge.stands(
                             &reader,
-                            to,
+                            session,
                             message.at,
                             inbox.read_at(message.id),
                         );

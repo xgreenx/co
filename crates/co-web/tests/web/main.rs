@@ -159,6 +159,7 @@ use co_page::{
     },
     talk::{
         self,
+        Talk,
         TalkRoute,
     },
 };
@@ -1347,10 +1348,13 @@ fn a_question_reaches_the_daemon_as_the_routes_own_ask() {
         next: Some("2026-05-04T10:00:00+00:00".parse().expect("a moment")),
         unread: 1,
     };
-    let talk = PartOf {
-        entries: Vec::new(),
-        next: Some("2026-05-04T09:30:00/W-0001".parse().expect("a place")),
-        hidden: 5,
+    let talk = Talk {
+        part: PartOf {
+            entries: Vec::new(),
+            next: Some("2026-05-04T09:30:00/W-0001".parse().expect("a place")),
+            hidden: 5,
+        },
+        goes_to: None,
     };
     let plan = Rows {
         rows: Vec::new(),
@@ -1396,13 +1400,13 @@ fn a_question_reaches_the_daemon_as_the_routes_own_ask() {
     let answer = page
         .get("/answers/page.talk?task=T-0001&before=2026-05-04T09%3A30%3A00%2FW-0001");
     assert_eq!(
-        serde_json::from_str::<PartOf<talk::Entry>>(&answer.body).expect("the answer"),
+        serde_json::from_str::<Talk>(&answer.body).expect("the answer"),
         talk
     );
     let ask = talk::Ask {
         task: Some("T-0001".parse().expect("a task")),
         row: None,
-        before: talk.next,
+        before: talk.part.next,
         said: None,
     };
     assert_eq!(company.asked::<TalkRoute>(), [ask]);

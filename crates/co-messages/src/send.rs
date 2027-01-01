@@ -72,6 +72,7 @@ use crate::{
     },
     messages::{
         mailroom::{
+            Instead,
             Line,
             Mailroom,
         },
@@ -232,8 +233,18 @@ pub(crate) struct Resolves {
     /// Whether it is the recipient's own message to the sender: an answer to it asks nothing back even where it is no
     /// open ask.
     pub(crate) own: bool,
+    /// Whether it is a comment of the owner's about a task or a row, which a manager may answer for a team lead.
+    pub(crate) comment: bool,
     /// The files that go with the answer.
     pub(crate) files: Vec<Attached>,
+}
+
+/// The owner's word that a message answers.
+struct Answered {
+    /// Its number.
+    word: WordId,
+    /// Whether it is a comment, as [`Resolves::comment`] tells.
+    comment: bool,
 }
 
 /// The members whose chats could come to a research, by session.
@@ -387,6 +398,12 @@ impl Sending {
             .as_ref()
             .and_then(|resolves| resolves.answers.clone());
         let answer = answers.is_some();
+        let word = resolves.as_ref().and_then(|resolves| {
+            Some(Answered {
+                word: resolves.answers.as_ref()?.parse().ok()?,
+                comment: resolves.comment,
+            })
+        });
         let mut comers = Comers::default();
         let mut research = None;
         let (address, to) = match answers {
@@ -451,10 +468,16 @@ impl Sending {
                     .as_ref()
                     .map(|resolves| resolves.holds(mailroom, asking.member.as_str()))
                     .transpose()?;
-                let line = resolves.as_ref().map(|resolves| resolves.id);
+                let item = resolves.as_ref().map(|resolves| resolves.id);
                 let line =
-                    line.filter(|&id| notice && answer && mailroom.ends_merge_line(id));
+                    item.filter(|&id| notice && answer && mailroom.ends_merge_line(id));
                 let member = asking.member.as_str();
+                let mut ends = Vec::new();
+                if let Some(word) = word {
+                    reach.answers_word(&word, member, mailroom, &set.limits)?;
+                    let resolved = item.filter(|_| holds == Some(true));
+                    ends = mailroom.ends_word(word.word, member, resolved, at);
+                }
                 // The conversation that asks reads the answer, whichever row of its member's waits for it.
                 let mut own = works_on.into_iter();
                 let own = own.find(|action| mailroom.is_run_by(action, member));
@@ -550,6 +573,7 @@ impl Sending {
                         let records = [Record::Sent(sent.clone())]
                             .into_iter()
                             .chain(line)
+                            .chain(ends)
                             .collect();
                         Ok::<_, Refusal>((records, (sent, sessions, passed_over)))
                     }
@@ -948,6 +972,49 @@ impl Reach {
                 })
             })
             .collect()
+    }
+
+    /// Refuses the answer of `member` to the owner's word `answered` where somebody else gives it, as
+    /// [`Mailroom::answers_instead`] tells. A manager stands in for a team lead at a comment, and whoever
+    /// the word reached for one who left the staff or whom `limits` keep off.
+    fn answers_word(
+        &self,
+        answered: &Answered,
+        member: &str,
+        mailroom: &Mailroom,
+        limits: &StaffLimits,
+    ) -> Result<(), Refusal> {
+        let &Answered { word, comment } = answered;
+        let directory = &self.directory;
+        let stands_in = |asked: &str| {
+            directory.left(asked).is_some()
+                || limits.off(directory.label(asked)).is_some()
+                || comment && directory.is_manager(member) && directory.leads_work(asked)
+        };
+        let instead = mailroom
+            .answers_instead(word, member, stands_in)
+            .map_err(Refusal::of)?;
+        let why = match instead {
+            None => return Ok(()),
+            Some(Instead::Answered(by)) => format!(
+                "{word} is answered by {} already, and the owner gets one answer",
+                directory.label(&by)
+            ),
+            Some(Instead::Piece { place, runner }) => {
+                let who = runner.as_deref().map(|runner| directory.label(runner));
+                format!(
+                    "{} answers {word}, and the owner gets one answer: write to {place} what it should say",
+                    who.unwrap_or("whoever takes the piece on")
+                )
+            }
+            Some(Instead::Asked(asked)) => {
+                let name = directory.label(&asked);
+                format!(
+                    "{name} answers {word}, and the owner gets one answer: write to {name} what it should say"
+                )
+            }
+        };
+        Err(Refusal::new(why))
     }
 
     /// The standing members in the position `role`, by session.
