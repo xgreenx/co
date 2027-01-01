@@ -138,10 +138,17 @@ pub struct Conversations {
 }
 
 impl Conversations {
-    /// The conversations whose current transcript is `current`, in the order of their paths; `kept` holds what
-    /// earlier reads took of their entries' ids.
-    pub fn of(current: &Transcript, kept: &Reads) -> Result<Self, Unreadable> {
-        let since = Transcript::since();
+    /// The conversations whose current transcript is `current` at `now`, in the order of their paths; `kept` holds what
+    /// earlier reads took of their entries' ids. A sibling silent past [`Transcript::RETAIN`] is left out: a restart
+    /// re-emits the earlier transcript's entries into the current one, so the current already holds any marker or prompt
+    /// of what it continued, and one idle that long belongs to no conversation under way. The current transcript stays
+    /// however long it is silent.
+    pub fn of(
+        current: &Transcript,
+        kept: &Reads,
+        now: SystemTime,
+    ) -> Result<Self, Unreadable> {
+        let since = Transcript::retain_since(now);
         let mut transcripts = Vec::new();
         for transcript in current
             .siblings()
@@ -214,15 +221,30 @@ impl Conversations {
 }
 
 impl Transcript {
-    /// The marks since SINCE in the conversations of the member whose current transcript this is, and their lines
+    /// The marks in the conversations of the member whose current transcript this is at `now`, and their lines
     /// that may be one and do not parse, oldest first, each once. A line that does not parse, dated by the marker
-    /// before it, sorts before that marker. `kept` holds what earlier reads took, so only what grew since is read.
-    pub fn marks(&self, co: &str, kept: &Reads) -> Result<Vec<Mark>, Unreadable> {
+    /// before it, sorts before that marker. `kept` holds what earlier reads took, so only what grew since is read. A
+    /// sibling silent past [`Transcript::RETAIN`] is left out, as [`Conversations::of`] leaves it out and for the same
+    /// reason; this transcript stays however long it is silent.
+    pub fn marks(
+        &self,
+        co: &str,
+        kept: &Reads,
+        now: SystemTime,
+    ) -> Result<Vec<Mark>, Unreadable> {
+        let since = Transcript::retain_since(now);
         let mut found: Vec<Mark> = Vec::new();
         for transcript in self
             .siblings()
             .map_err(|error| Unreadable::io(self.path(), &error))?
         {
+            if transcript.path() != self.path()
+                && !transcript
+                    .written_since(since)
+                    .map_err(|error| Unreadable::io(transcript.path(), &error))?
+            {
+                continue;
+            }
             let marks = kept.marks(&transcript, co)?;
             if marks.is_empty() || !kept.shares(self, &transcript)? {
                 continue;
@@ -264,6 +286,19 @@ impl Transcript {
         Ok(metadata.modified()? >= since)
     }
 
+    /// How long a sibling silent is still read and its ids kept: the one window that [`Conversations::of`] and
+    /// [`Transcript::marks`] skip a sibling past, and that [`Reads::forget_stale`] lets its ids go past, so no id is
+    /// dropped that is still asked for.
+    pub(crate) const RETAIN: Duration = Duration::from_secs(2 * 24 * 60 * 60);
+
+    /// The moment [`Transcript::RETAIN`] before `now`, never before co began reading transcripts: a sibling written
+    /// since it is read, one older is left out.
+    fn retain_since(now: SystemTime) -> SystemTime {
+        now.checked_sub(Self::RETAIN)
+            .unwrap_or(SystemTime::UNIX_EPOCH)
+            .max(Self::since())
+    }
+
     /// The ids of the transcript's entries: those `kept` holds and those of the lines past its place, or all of them
     /// when it no longer holds; none of a transcript removed before the read.
     fn ids(&self, kept: Option<Ids>) -> io::Result<Ids> {
@@ -298,7 +333,10 @@ impl Transcript {
 /// What earlier reads took of each transcript: its marks, and its entries' ids, which tell the transcripts one the app
 /// restarted from. A transcript that has not changed since is not opened; one that grew is read past its place. Each
 /// transcript is read under a lock of its own, so reads of two transcripts run at once and two reads of one take turns.
-/// Saved and read back, it lets a restarted daemon read only what each transcript grew by since.
+/// Saved and read back, it lets a restarted daemon read a transcript it still looks at only where that grew. The ids of
+/// a transcript silent past [`Transcript::RETAIN`] are let go by [`Reads::forget_stale`], and such a transcript is not
+/// looked at as a sibling, so it is not read again; only a member's current transcript, read whatever its age, is read
+/// whole once after its ids are let go.
 #[derive(Default, Serialize, Deserialize)]
 pub struct Reads {
     marks: Grown<Marked>,
@@ -331,24 +369,19 @@ impl Reads {
         Ok(serde_json::from_slice(&reads[1..])?)
     }
 
-    /// How long a transcript's entry ids and prompts are kept once it stops being written. They only cache what a
-    /// later read of [`Reads::shares`] or [`Conversations::prompts_after`] takes again from the file, so a transcript
-    /// removed or silent this long loses them: a chat resumed after it is written again, so it is read anew. Its marks
-    /// stay while its file does, so a stop that stands is never forgotten.
-    const RETAIN: Duration = Duration::from_secs(2 * 24 * 60 * 60);
-
-    /// Lets go of the read-state a restarted daemon need not keep: the entry ids and prompts of a transcript removed or
-    /// not written within [`Reads::RETAIN`] of `now`, and every trace of a removed one. The ids and prompts are a cache
-    /// that a later read takes again from the file; the marks of a transcript that still stands are kept, so a person's
-    /// stop that has not been lifted is still found. Each transcript's file is read for its time now, so a chat silent
-    /// this long loses its ids even where its file's time stood still; a read that fails keeps the state, to lose none
-    /// over a passing fault.
+    /// Lets go of the read-state a restarted daemon need not keep: the entry ids of a transcript removed or silent past
+    /// [`Transcript::RETAIN`] of `now`, and every trace of a removed one. The ids of a silent one are safe to drop
+    /// because [`Conversations::of`] and [`Transcript::marks`] skip a sibling silent that long, so no read asks for them
+    /// again; only the current transcript of an idle member is read on, whatever its age, and it is one file. The marks
+    /// and prompts of a transcript whose file still exists are kept, each small, so a judge of it reads nothing anew.
+    /// A file's time is read now, so a chat silent this long is let go even where its time stood still; a read that
+    /// fails keeps the state, to lose none over a passing fault.
     pub fn forget_stale(&self, now: SystemTime) {
         let here = |path: &Path| !matches!(Stat::of(path), Ok(None));
         let fresh = |path: &Path| match Stat::of(path) {
             Ok(Some(stat)) => now
                 .duration_since(stat.modified)
-                .map_or(true, |age| age <= Self::RETAIN),
+                .map_or(true, |age| age <= Transcript::RETAIN),
             Ok(None) => false,
             Err(_) => true,
         };

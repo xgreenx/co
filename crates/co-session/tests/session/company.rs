@@ -403,7 +403,7 @@ impl Company {
     /// The marks the member's conversations hold.
     pub(crate) fn marks(&self, member: &str) -> Vec<Mark> {
         Transcript::at(self.path(member))
-            .marks(CO, &Reads::default())
+            .marks(CO, &Reads::default(), instant(LATER))
             .expect("readable marks")
     }
 

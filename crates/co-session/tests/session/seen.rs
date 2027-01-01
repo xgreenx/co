@@ -162,7 +162,9 @@ fn a_later_instant_reads_a_grown_transcript_only_past_where_an_earlier_one_stopp
     let current = Transcript::at(company.path("dev-1"));
     let kept = Reads::default();
     let names = |kept: &Reads| -> Vec<String> {
-        let marks = current.marks(CO, kept).expect("readable marks");
+        let marks = current
+            .marks(CO, kept, instant(LATER))
+            .expect("readable marks");
         marks
             .into_iter()
             .filter_map(|mark| match mark {
@@ -191,7 +193,9 @@ fn a_transcript_rewritten_to_the_same_length_is_read_whole() {
     let transcript = Transcript::at(company.path("dev-1"));
     let kept = Reads::default();
     let names = |kept: &Reads| -> Vec<String> {
-        let marks = transcript.marks(CO, kept).expect("readable marks");
+        let marks = transcript
+            .marks(CO, kept, instant(LATER))
+            .expect("readable marks");
         marks
             .into_iter()
             .filter_map(|mark| match mark {

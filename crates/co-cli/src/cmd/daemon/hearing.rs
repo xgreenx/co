@@ -330,7 +330,11 @@ impl StoreHearing {
             let transcript = Transcript::of_session(&self.projects, &session)
                 .map_err(|e| unread(&e))?;
             if let Some(transcript) = transcript {
-                let of = Conversations::of(&transcript, &self.reads);
+                let of = Conversations::of(
+                    &transcript,
+                    &self.reads,
+                    SystemTime::from(self.clock.now()),
+                );
                 conversations.push(of.map_err(|e| unread(&e))?);
             }
         }
@@ -356,8 +360,12 @@ impl StoreHearing {
         else {
             return Ok(None);
         };
-        let conversations =
-            Conversations::of(&transcript, &self.reads).map_err(|e| unread(&e))?;
+        let conversations = Conversations::of(
+            &transcript,
+            &self.reads,
+            SystemTime::from(self.clock.now()),
+        )
+        .map_err(|e| unread(&e))?;
         Ok(Some(conversations))
     }
 

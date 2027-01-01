@@ -439,10 +439,9 @@ impl Cuts<'_> {
             return Rc::clone(read);
         }
         let began = Instant::now();
-        let read = Rc::new(
-            self.transcript(member)
-                .and_then(|transcript| transcript.marks(&self.staff.co, self.kept)),
-        );
+        let read = Rc::new(self.transcript(member).and_then(|transcript| {
+            transcript.marks(&self.staff.co, self.kept, self.now)
+        }));
         self.spend(|spent| {
             spent.members += 1;
             spent.marks += began.elapsed();
@@ -471,7 +470,7 @@ impl Cuts<'_> {
         let began = Instant::now();
         let conversations = self
             .transcript(member)
-            .and_then(|transcript| Conversations::of(&transcript, self.kept));
+            .and_then(|transcript| Conversations::of(&transcript, self.kept, self.now));
         self.spend(|spent| spent.conversations += began.elapsed());
         conversations
     }
