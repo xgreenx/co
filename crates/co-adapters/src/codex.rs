@@ -74,7 +74,7 @@ const EXCLUDED: &[&str] = &[
 /// Codex's settings at every start, each a `-c` switch: no sandbox or approval of its own, as the Claude members run; its
 /// sign-in in a file of its home, not the keychain, so it reads and refreshes it in one place; no instructions from the work
 /// folder's `AGENTS.md`, and no settings from a folder above; no reports, update checks or apps; no web search, agents of its
-/// own or image viewer among its tools; and no credential variable passed to the member's commands.
+/// own, goals or image tools; and no credential variable passed to the member's commands.
 const SWITCHES: &[(&str, Setting)] = &[
     ("sandbox_mode", Setting::Text("danger-full-access")),
     ("approval_policy", Setting::Text("never")),
@@ -91,6 +91,9 @@ const SWITCHES: &[(&str, Setting)] = &[
     ("features.plugins", Setting::Flag(false)),
     ("features.memories", Setting::Flag(false)),
     ("features.view_image", Setting::Flag(false)),
+    ("features.image_generation", Setting::Flag(false)),
+    // A goal starts turns by itself; a summon is one.
+    ("features.goals", Setting::Flag(false)),
     ("web_search", Setting::Text("disabled")),
     // Wins over the model's own entry and over a resumed thread, which `features.multi_agent` does not.
     ("agents.enabled", Setting::Flag(false)),

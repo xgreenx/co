@@ -275,6 +275,8 @@ struct Features {
     plugins: bool,
     memories: bool,
     view_image: bool,
+    image_generation: bool,
+    goals: bool,
 }
 
 #[derive(Debug, Deserialize, PartialEq)]
@@ -499,8 +501,8 @@ fn a_missing_code_mode_host_is_refused_by_its_path() {
 /// The switches run the member with no sandbox or approval of Codex's own, keep the sign-in in Codex's home, turn off what
 /// reaches out and the tools its work does not need, look for no settings above the work folder, and pass no credential
 /// variable to the member's commands. Breaks: drop a switch, and Codex sends analytics or update checks, keeps the sign-in
-/// in the keychain, or offers web search, agents of its own or its image viewer; inherit every variable, and a command reads
-/// a token from the environment.
+/// in the keychain, or offers web search, agents of its own, goals or its image tools; inherit every variable, and a command
+/// reads a token from the environment.
 #[test]
 fn the_switches_turn_off_what_reaches_out_and_pass_no_credential_variable() {
     let installed = Installed::with(Host::Executable);
@@ -560,7 +562,9 @@ fn the_switches_turn_off_what_reaches_out_and_pass_no_credential_variable() {
             apps: false,
             plugins: false,
             memories: false,
-            view_image: false
+            view_image: false,
+            image_generation: false,
+            goals: false
         }
     );
     assert_eq!(switches.web_search, "disabled");
