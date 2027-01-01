@@ -60,6 +60,14 @@ type Outcomes<T = ()> = Result<T, Box<dyn Error>>;
 /// Longer than any look here takes.
 pub(crate) const SOON: Duration = Duration::from_secs(20);
 
+/// What was searched for.
+#[derive(Debug, PartialEq)]
+struct Searched {
+    lines: Vec<(Measure, String)>,
+    /// How many texts of each line.
+    most: usize,
+}
+
 /// What answers a look, and what it was asked.
 #[derive(Default)]
 struct Models {
@@ -72,8 +80,7 @@ struct Models {
     /// What the stronger one says; none fails.
     writer: Option<&'static str>,
     asked: Mutex<Vec<Question>>,
-    /// The lines that were searched for, and how many texts of each.
-    searched: Mutex<Vec<(Vec<(Measure, String)>, usize)>>,
+    searched: Mutex<Vec<Searched>>,
 }
 
 impl Models {
@@ -115,7 +122,10 @@ impl Helpers for Models {
         lines: &[(Measure, String)],
         most: usize,
     ) -> Result<Vec<Vec<(usize, f32)>>, Unanswered> {
-        self.searched.lock().whole().push((lines.to_vec(), most));
+        self.searched.lock().whole().push(Searched {
+            lines: lines.to_vec(),
+            most,
+        });
         Ok(lines.iter().map(|_| self.near.clone()).collect())
     }
 }
@@ -234,7 +244,11 @@ fn a_call_is_searched_by_what_its_input_says() {
         }
         fitting(asked, &models);
         let lines = [Measure::Meaning, Measure::Words].map(|by| (by, says.to_owned()));
-        assert_eq!(*models.searched.lock().whole(), [(lines.to_vec(), 10)]);
+        let searched = Searched {
+            lines: lines.to_vec(),
+            most: 10,
+        };
+        assert_eq!(*models.searched.lock().whole(), [searched]);
     }
 }
 
