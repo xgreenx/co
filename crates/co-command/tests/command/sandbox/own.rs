@@ -328,6 +328,7 @@ fn a_program_alone_writes_its_home() -> Outcome {
         "echo x >> cache/ann/state/home/settings",
         "echo x > work/ann/n && mv work/ann/n cache/ann/state/home/settings",
         "rm cache/ann/state/home/settings",
+        "mv cache/ann/state/home/settings work/ann/s",
         "ln cache/ann/state/home/settings work/ann/s && echo x >> work/ann/s",
         "mkdir cache/ann/state/home/new",
         "echo x > cache/ann/code/new",
