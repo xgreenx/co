@@ -45,7 +45,11 @@ use co_store::roster::{
     Member,
     Roster,
 };
-use co_sys::FileLock;
+use co_sys::{
+    FileLock,
+    OwnFolder as _,
+    PlainFolder,
+};
 
 use crate::{
     Company,
@@ -164,6 +168,12 @@ impl CliArgs {
         }
         let placed = Placed::of(&ctx.company, &self.member, refused)?;
         let folder = placed.record.folder();
+        let launchers = ctx.company.home()?.launchers();
+        let state = Path::new(placed.name.as_str()).join(STATE);
+        let made = launchers
+            .make_own()
+            .and_then(|()| PlainFolder::made_below(&launchers, &state));
+        made.map_err(|e| refused(&PlainFolder::explained(e)))?;
         let seat = FileLock::try_open(&folder.join(SEAT)).map_err(|e| refused(&e))?;
         let runs = LauncherRecord::read(folder)
             .map_err(|e| refused(&e))?

@@ -15,6 +15,7 @@ use std::{
     sync::LazyLock,
 };
 
+use co_adapters::config::HarnessToml;
 use co_command::{
     laid::{
         Installed,

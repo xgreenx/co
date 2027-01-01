@@ -2176,7 +2176,6 @@ fn a_start_by_hand_has_the_members_home_and_never_runs_beside_another() -> Outco
     home.join("agy")
         .script("#!/bin/sh\necho \"$* in $HOME by $SSH_TTY at $(pwd -P)\"\n")?;
     let folder = home.join(".cache/co-harness/dry-developer");
-    fs::create_dir_all(&folder)?;
     let login = ["harness", "cli", "dry-developer", "--", "login", "--now"];
 
     let ran = company.run(&login)?;
