@@ -1632,7 +1632,7 @@ fn code_of_a_named_repository_is_read_in_any_folder() -> Outcome {
     fs::create_dir(&tools)?;
     let (short, branch) = (&newer[..9], "0".repeat(8));
     tools.join("gh").stand_in(&format!(
-        "#!/bin/sh\ncase \"$*\" in\n*/compare/{short}...{short}*|*/compare/{branch}...{branch}*) \
+        "#!/bin/sh\ncase \"$*\" in\n*/compare/{short}...{short}*|*/compare/{branch}...{branch}*|*/compare/to/come...to/come*) \
          echo '{{\"merge_base_commit\":{{\"sha\":\"{newer}\"}}}}' ;;\n\
          *) echo 'gh: Not Found (HTTP 404)' >&2; exit 1 ;;\nesac\n"
     ))?;
@@ -1674,7 +1674,15 @@ fn code_of_a_named_repository_is_read_in_any_folder() -> Outcome {
         let whole = format!("The code of {newer}");
         assert!(short.stdout.starts_with(&whole), "{call}: {short}");
     }
+    let tip = ran(elsewhere, "to/come", &["stop"])?;
+    assert!(tip.stdout.contains("let held = Kept;"), "{tip}");
+    assert!(
+        tip.stdout.starts_with(&format!("The code of {newer}")),
+        "{tip}"
+    );
     for (commit, why) in [
+        ("no-such", "GitHub names no branch or tag `no-such`"),
+        ("main~1", "`this.computer/station@main~1`"),
         (&*"0".repeat(40), "it was not fetched"),
         (&"0".repeat(9), "GitHub names none: "),
         (&branch, "GitHub names none: it means "),
