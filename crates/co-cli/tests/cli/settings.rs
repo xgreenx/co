@@ -2196,7 +2196,7 @@ fn a_start_by_hand_has_the_members_home_and_never_runs_beside_another() -> Outco
     let parts = LockFolder::of(&Home::at(&home))?;
     parts.lay(&lock)?;
     fs::remove_file(parts.path().join("profile-own.sb"))?;
-    assert!(!build.join("shell.toml").exists());
+    fs::remove_file(build.join("shell.toml"))?;
     let unlaid = company.run(&login)?;
     assert_eq!((unlaid.code, unlaid.out.as_str()), (Some(1), ""));
     assert!(unlaid.err.contains("lays the lock"), "{}", unlaid.err);

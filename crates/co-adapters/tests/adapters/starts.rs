@@ -223,7 +223,7 @@ fn a_read_of_the_usage_leaves_nothing_of_the_cli_behind() {
     let made = Command::new("mkfifo").arg(&pipe).status();
     assert!(made.expect("mkfifo runs").success());
     let script = format!(
-        "#!/bin/sh\nexec 3> '{}'\n(sleep 20; echo stayed >&3) &\nread -r _\n",
+        "#!/bin/sh\nexec 3> '{}'\n(sleep 20; echo stayed >&3) > /dev/null &\nread -r _\n",
         pipe.display()
     );
     installed.at("cli").script(&script).expect("the CLI");
