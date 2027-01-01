@@ -29,7 +29,6 @@ use co_memory::{
         fit::{
             Bears,
             Fitting,
-            Look,
             Quoted as _,
             Readable,
         },
