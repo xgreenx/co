@@ -1210,7 +1210,7 @@ impl Desk {
 /// The call of the row `id`, whose label is its name.
 fn call(id: &str) -> String {
     format!(
-        "T-0001 row `{id}` waits for nothing, and you alone can begin it: run `bin/co take T-0001 {id}`.\n{id}"
+        "T-0001 row `{id}` waits for nothing and is yours to begin: run `bin/co take T-0001 {id}`.\n{id}"
     )
 }
 

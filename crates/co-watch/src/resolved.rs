@@ -3,7 +3,7 @@
 //! wait for something that never comes, or are held for something that ended. An ask parked until such a thing comes
 //! back to its member's queue.
 //!
-//! A member in another vendor's program begins on a message alone: an open row that nobody else can begin calls it, once for
+//! A member in another vendor's program begins on a message alone: an open row that names no other calls it, once for
 //! each time the row opens and one row at a time, while its launcher runs and it has no piece in work.
 
 use std::{
@@ -64,6 +64,7 @@ use co_store::{
     order::{
         OrderError,
         Orders,
+        Places,
         Subtask,
     },
     raised::{
@@ -201,7 +202,7 @@ pub struct ResolvedTold {
     /// The tasks the owner had paused.
     #[serde(default)]
     paused: BTreeSet<String>,
-    /// The rows that called the one member who can begin them and stand open since, each with that member's name.
+    /// The rows that called the one member whom they name and stand open since, each with that member's name.
     #[serde(default)]
     called: Called,
 }
@@ -209,7 +210,7 @@ pub struct ResolvedTold {
 /// Names of members, by the task and the id of a row.
 type Called = BTreeMap<String, BTreeMap<String, String>>;
 
-/// A row that waits for nothing and that one member alone can begin, who runs in another vendor's program.
+/// A row that waits for nothing and names one member alone, who runs in another vendor's program.
 struct Calls<'l> {
     task: &'l Task,
     row: &'l Row,
@@ -388,6 +389,13 @@ impl Look {
     /// The unfinished rows of `task`.
     fn rows(&self, task: &Task) -> impl Iterator<Item = &Row> {
         self.waits.rows(&task.id).iter().filter(|row| row.open())
+    }
+
+    /// Which of the open rows come first.
+    fn places(&self) -> Places {
+        let open = self.open();
+        self.orders
+            .places(open.map(|task| (task, self.rows(task).cloned().collect())))
     }
 
     /// How each row stands. No row of a paused task can be begun.
@@ -902,10 +910,7 @@ impl Look {
             return Ok(tells);
         }
         // The first offer is the one that a member at rest reads first.
-        let open = self
-            .open()
-            .map(|task| (task, self.rows(task).cloned().collect()));
-        let places = self.orders.places(open);
+        let places = self.places();
         free.sort_by_cached_key(|one: &Vacancy<'_>| places.of(&one.task.id, one.row));
         for (one, offer) in free.iter().zip(offers.offers(&free)?) {
             let (task, id) = (one.task, one.row.id());
@@ -1062,10 +1067,7 @@ impl<O: Offering> Resolved<O> {
         if rows.is_empty() {
             return Ok(Vec::new());
         }
-        let open = look
-            .open()
-            .map(|task| (task, look.rows(task).cloned().collect()));
-        let places = look.orders.places(open);
+        let places = look.places();
         rows.sort_by_cached_key(|one| places.of(&one.task.id, one.row));
         let have = self
             .staff
@@ -1113,7 +1115,7 @@ impl<O: Offering> Resolved<O> {
         });
         let co = self.co.display();
         let mut text = format!(
-            "{} row `{}` waits for nothing, and you alone can begin it: run `{co} take {} {}`.\n{}",
+            "{} row `{}` waits for nothing and is yours to begin: run `{co} take {} {}`.\n{}",
             task.id,
             row.id(),
             task.id,
