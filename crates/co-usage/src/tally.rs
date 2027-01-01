@@ -520,6 +520,7 @@ impl Tally {
                 reader: &mut self.reader(),
                 piece: self.piece,
                 prices,
+                launchers: &self.places.harness,
             },
         )
     }

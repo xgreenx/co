@@ -61,13 +61,18 @@ use co_cli::{
     },
     provenance::Provenance,
 };
-use co_command::lock::LockedPath;
+use co_command::lock::{
+    Lock,
+    LockFolder,
+    LockedPath,
+};
 use co_core::{
     Acts,
     Build,
     Env,
     HOST_SESSION,
     Home,
+    LauncherRecord,
     Pid,
     Proc,
     Refusal,
@@ -2154,6 +2159,83 @@ impl Unread {
             .current_dir(self.installed.0.path());
         Ok(Ran::of(&mut co))
     }
+}
+
+/// Breaks: start the CLI by hand without its own home or its variables; without the lock that was laid, as the company's table
+/// is gone; or beside a start of its launcher's, and two renew one sign-in.
+#[test]
+fn a_start_by_hand_has_the_members_home_and_never_runs_beside_another() -> Outcome {
+    let company = Unread::open()?;
+    let build = company.installed.0.path().join("build");
+    let approvals = "approvals.toml";
+    fs::copy(
+        Build::compiled().path().join(approvals),
+        build.join(approvals),
+    )?;
+    let harness = "[member.dry-developer]\nwork = \"work\"\n\
+                   [launcher.adapter.antigravity]\nexecutable = \"agy\"\nmodel = \"one\"\n";
+    fs::write(build.join("harness.toml"), harness)?;
+    let home = company.home.path().canonicalize()?;
+    fs::create_dir(home.join("work"))?;
+    home.join("agy")
+        .script("#!/bin/sh\necho \"$* in $HOME by $SSH_TTY at $(pwd -P)\"\n")?;
+    let folder = home.join(".cache/co-harness/dry-developer");
+    let login = ["harness", "cli", "dry-developer", "--", "login", "--now"];
+
+    let ran = company.run(&login)?;
+
+    let state = folder.join("state");
+    let said = format!(
+        "login --now in {} by file at {}\n",
+        state.display(),
+        home.join("work").display()
+    );
+    assert_eq!((ran.code, ran.out), (Some(0), said), "{}", ran.err);
+    let lock = "on = true\nwho = { only = [] }\nplaces = []\n[own]\nwho = { only = [\"dry-developer\"] }\n";
+    let lock: Lock = toml::from_str(lock)?;
+    let parts = LockFolder::of(&Home::at(&home))?;
+    parts.lay(&lock)?;
+    fs::remove_file(parts.path().join("profile-own.sb"))?;
+    fs::remove_file(build.join("shell.toml"))?;
+    let unlaid = company.run(&login)?;
+    assert_eq!((unlaid.code, unlaid.out.as_str()), (Some(1), ""));
+    assert!(unlaid.err.contains("lays the lock"), "{}", unlaid.err);
+    parts.lay(&Lock { own: None, ..lock })?;
+    let held = FileLock::try_open(&folder.join("program"))?.ok_or("nobody holds it")?;
+    let beside = company.run(&login)?;
+    drop(held);
+    let left = LauncherRecord {
+        harness: Pid::own().read().map(|own| own.start()),
+        ..LauncherRecord::default()
+    };
+    left.save(&folder)?;
+    for refused in [beside, company.run(&login)?] {
+        assert_eq!((refused.code, refused.out.as_str()), (Some(1), ""));
+        assert!(refused.err.contains("runs now"), "{}", refused.err);
+    }
+    Ok(())
+}
+
+/// Breaks: lay a lock whose table opens what it does not close, or call such a table right.
+#[test]
+fn a_table_that_opens_more_than_it_closes_is_wrong() -> Outcome {
+    let checkout = Checkout::open()?;
+    let root = checkout.0.path();
+    let (home, env) = (Home::at(checkout.1.path()), Env::current());
+    let harness = "[member.ann]\nwork = \"work/ann\"\n";
+    fs::write(root.join("build/harness.toml"), harness)?;
+    for (kept, wrong) in [("~/work/ann", false), ("~/other", true)] {
+        let table = format!(
+            "[lock]\non = true\nwho = {{ only = [] }}\nplaces = []\nkept = [\"{kept}\"]\n\
+             [lock.own]\nwho = {{ only = [] }}\nwrites = [\"~/work/{{name}}\"]\n"
+        );
+        fs::write(root.join("build/shell.toml"), table)?;
+        let found = Found::at(root, &home, &env, &StaffRoll::Unread)?;
+        let fault = "`~/work/ann` of `[lock.own]` lies in no path of `[lock] kept`";
+        let told = found.wrong().iter().any(|one| one.contains(fault));
+        assert_eq!(told, wrong, "{kept}: {:?}", found.wrong());
+    }
+    Ok(())
 }
 
 /// Breaks: load the approvals as the store opens to read; take the load out of `co harness run`.

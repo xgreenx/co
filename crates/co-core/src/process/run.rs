@@ -58,6 +58,7 @@ use rustix::{
 use super::{
     Env,
     GitVersion,
+    Pid,
     alone::StartsAlone as _,
     said::{
         Said,
@@ -403,11 +404,23 @@ impl Default for System {
 
 impl CommandRunner for System {
     fn run(&self, command: &Command) -> Result<Done, RunError> {
+        self.run_noted(command, |_| {})
+    }
+}
+
+impl System {
+    /// [`CommandRunner::run`], with its process told to `started` as soon as it runs.
+    pub fn run_noted(
+        &self,
+        command: &Command,
+        started: impl FnOnce(Pid),
+    ) -> Result<Done, RunError> {
         let program = command.program();
         let mut child = self.spawn(command).map_err(|source| RunError::Spawn {
             program: program.clone(),
             source,
         })?;
+        started(Pid(child.id().cast_signed()));
         let until = Instant::now() + command.deadline;
         let said =
             Background::start(command.said.clone().map(|said| said.to(&mut child)));

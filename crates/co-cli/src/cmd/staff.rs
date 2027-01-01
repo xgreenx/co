@@ -3,6 +3,7 @@
 mod last_turn;
 pub(crate) mod manager;
 pub mod overview;
+pub mod program;
 mod rest_end;
 
 use clap::{
@@ -11,10 +12,7 @@ use clap::{
     Subcommand,
     ValueEnum,
 };
-use co_adapters::{
-    Vendor,
-    config::HarnessToml,
-};
+use co_adapters::Vendor;
 use co_core::{
     At,
     Build,
@@ -27,7 +25,6 @@ use co_core::{
     HookRoom,
     LauncherRecord,
     MANAGER,
-    MemberName,
     PlanLimit,
     Refusal,
     SessionRecords,
@@ -192,6 +189,7 @@ use crate::{
                 Part,
                 RequestsRoute,
             },
+            program::Placed,
             rest_end::BackAtWork,
         },
     },
@@ -217,6 +215,9 @@ pub enum HarnessCommand {
     Run(RunArgs),
     /// each harness member's plan limits, as its launcher last read them
     Usage(UsageArgs),
+    /// run the member's vendor CLI by hand, such as for its sign-in, with its home and under its lock; never beside its
+    /// launcher's own run of it
+    Cli(program::CliArgs),
 }
 
 /// `co harness usage`.
@@ -448,6 +449,8 @@ impl CliCommand for StaffArgs {
             StaffArgs::Harness(HarnessCommand::Run(_)) => QueueCheck::Read,
             // A program that watches the plans reads the limits whatever waits in a queue.
             StaffArgs::Harness(HarnessCommand::Usage(_)) => QueueCheck::Read,
+            // A sign-in that ran out keeps its member from every message, whatever waits in the manager's queue.
+            StaffArgs::Harness(HarnessCommand::Cli(_)) => QueueCheck::Read,
         }
     }
 
@@ -495,6 +498,7 @@ impl CliCommand for StaffArgs {
             StaffArgs::Staff(StaffCommand::Overview(overview)) => overview.run(ctx),
             StaffArgs::Harness(HarnessCommand::Run(run)) => run.run(ctx),
             StaffArgs::Harness(HarnessCommand::Usage(usage)) => usage.run(ctx),
+            StaffArgs::Harness(HarnessCommand::Cli(cli)) => cli.run(ctx),
             StaffArgs::Staff(StaffCommand::Card(card)) => {
                 let company = &ctx.company;
                 let home = company.records_home()?;
@@ -1464,28 +1468,21 @@ impl RunArgs {
         };
         let company = &ctx.company;
         let home = company.home()?;
-        let build = company.build().pinned().map_err(|e| refused(&e))?;
-        // An outside harness starts only while the company's settings read.
-        company.config()?;
-        let roster = Roster::of(&**company.reader()?).map_err(|e| refused(&e))?;
-        let member = roster
-            .member(&self.member)
-            .ok_or_else(|| refused(&"no member of the staff has that name"))?;
-        let vendor: Vendor = member.harness.parse().map_err(|e| refused(&e))?;
-        let session: CompanySession = member.session.parse().map_err(|e| refused(&e))?;
-        let name: MemberName = member.name.parse().map_err(|e| refused(&e))?;
-        let config = HarnessToml::of(&build).map_err(|e| refused(&e))?;
-        let row = config.member(&name).map_err(|e| refused(&e))?;
-        let work = home.path().join(&row.work);
-        let folder = home.launchers().join(name.as_str());
-        let install = config
-            .install(vendor, home.path(), folder.clone())
-            .map_err(|e| refused(&e))?;
-        let adapter = vendor.adapter(install).map_err(|e| refused(&e))?;
+        let Placed {
+            build,
+            member,
+            name,
+            session,
+            config,
+            row,
+            work,
+            record,
+            adapter,
+        } = Placed::of(company, &self.member, refused)?;
         let main = company.main_checkout()?;
         let pinned = company.role_card(&main, &member.role)?;
         let co = home.co().display().to_string();
-        let text = row.card(Card::of(member, &build).map_err(|e| refused(&e))?.text(
+        let text = row.card(Card::of(&member, &build).map_err(|e| refused(&e))?.text(
             &pinned,
             &co,
             Hears::Wake,
@@ -1496,13 +1493,13 @@ impl RunArgs {
         let unwound = Unwound::hold().map_err(|e| refused(&e))?;
         let launcher = Launch {
             card: co_adapters::Card {
-                role: member.role.clone(),
+                role: member.role,
                 name: name.clone(),
                 text,
             },
             member: name,
             session,
-            folder,
+            record,
             work,
             doorbell: &doorbell,
             skills: config

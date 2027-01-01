@@ -13,6 +13,11 @@ use std::{
     time::Duration,
 };
 
+use rustix::io::{
+    FdFlags,
+    fcntl_setfd,
+};
+
 /// The lock of a file, held until this is dropped or the process ends.
 #[derive(Debug)]
 pub struct FileLock(File);
@@ -60,6 +65,11 @@ impl FileLock {
             Err(TryLockError::WouldBlock) => Ok(None),
             Err(TryLockError::Error(error)) => Err(error),
         }
+    }
+
+    /// Keeps the lock for the program that this process becomes, and for what that one starts: it ends with the last of them.
+    pub fn outlives_this(&self) -> io::Result<()> {
+        Ok(fcntl_setfd(&self.0, FdFlags::empty())?)
     }
 
     /// The locked file; a copy of its descriptor in a child does not keep the lock past this.

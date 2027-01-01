@@ -31,9 +31,12 @@ use co_fixtures::{
 };
 use tempfile::TempDir;
 
-use crate::heard::{
-    Got,
-    Recorded,
+use crate::{
+    heard::{
+        Got,
+        Recorded,
+    },
+    starts,
 };
 
 const MODEL: &str = "kimi-code/k3.1-pro";
@@ -88,7 +91,7 @@ impl Installed {
 
     fn install(&self) -> Install {
         Install {
-            executable: self.executable(),
+            program: starts::free(self.executable(), self.root.path()),
             model: MODEL.to_owned(),
             folder: self.root.path().to_owned(),
         }
@@ -131,18 +134,9 @@ fn a_new_session_runs_on_the_card_and_is_kept_at_the_turns_end() {
             ("KIMI_CODE_NO_AUTO_UPDATE", "1".to_owned()),
         ]
     );
-    let exe = installed.executable().display().to_string();
     assert_eq!(
-        turn.argv,
-        [
-            exe.as_str(),
-            "--output-format",
-            "stream-json",
-            "-m",
-            MODEL,
-            "-p",
-            PROMPT
-        ]
+        turn.args,
+        ["--output-format", "stream-json", "-m", MODEL, "-p", PROMPT]
     );
     assert!(turn.stdin.is_empty());
     assert_eq!(
@@ -160,11 +154,9 @@ fn a_summon_resumes_the_session_it_names() {
         .turn(&card(), Some(&Conversation(RESUMED.to_owned())), PROMPT)
         .expect("the turn");
 
-    let exe = installed.executable().display().to_string();
     assert_eq!(
-        turn.argv,
+        turn.args,
         [
-            exe.as_str(),
             "--output-format",
             "stream-json",
             "-m",
@@ -278,7 +270,6 @@ fn a_member_kimi_has_not_signed_in_halts_on_the_owners_step() {
         .setup(&card(), &installed.home())
         .expect_err("no sign-in");
 
-    let home = installed.home().display().to_string();
     assert!(
         matches!(
             error,
@@ -292,7 +283,7 @@ fn a_member_kimi_has_not_signed_in_halts_on_the_owners_step() {
     assert_eq!(
         error.to_string(),
         format!(
-            "kimi's sign-in is missing: ruby-1 needs `kimi login` with HOME={home}, which {OWNER} runs in a terminal"
+            "kimi's sign-in is missing: the member needs `co harness cli ruby-1 -- login`, which {OWNER} runs in a terminal"
         )
     );
 }

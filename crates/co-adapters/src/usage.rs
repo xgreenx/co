@@ -2,10 +2,6 @@
 //! process a read asks over its standard streams.
 
 use std::{
-    ffi::{
-        OsStr,
-        OsString,
-    },
     io::{
         self,
         BufRead,
@@ -16,7 +12,6 @@ use std::{
     process::{
         Child,
         ChildStdin,
-        Command,
         Stdio,
     },
     sync::mpsc::{
@@ -32,14 +27,20 @@ use std::{
 };
 
 use co_core::{
+    Pid,
     PlanLimit,
     StartsAlone as _,
+};
+use co_sys::{
+    LeadsGroup as _,
+    NewSession as _,
 };
 use thiserror::Error;
 
 use crate::{
     AdapterError,
     Vendor,
+    program::Program,
 };
 
 /// How long one usage read may take, the CLI's start included.
@@ -117,9 +118,10 @@ pub enum NoUsage {
     Code(Option<u16>),
 }
 
-/// A CLI process a usage read asks over its stdin and stdout, ended when dropped.
+/// A CLI process a usage read asks over its stdin and stdout, ended with all that it started when dropped.
 pub(crate) struct Asked {
     vendor: Vendor,
+    program: Program,
     child: Child,
     input: Option<ChildStdin>,
     lines: Receiver<String>,
@@ -127,29 +129,32 @@ pub(crate) struct Asked {
 }
 
 impl Asked {
-    /// `argv` started with `home` as its `HOME` and `env` beside it, its stdout read line by line on a thread.
+    /// `program` started with `args`, `home` as its `HOME` and `env` beside it, its stdout read line by line on a thread. It
+    /// stands in the record until this is dropped, and leads a session, which the next launcher can end whole.
     pub(crate) fn start(
         vendor: Vendor,
-        argv: (&OsStr, &[OsString]),
+        (program, args): (&Program, &[String]),
         home: &Path,
         env: &[(&'static str, String)],
     ) -> Result<Asked, AdapterError> {
-        let failed = |why| AdapterError::Usage { vendor, why };
-        let (program, args) = argv;
-        let mut child = Command::new(program)
-            .args(args)
-            .env("HOME", home)
-            .envs(env.iter().map(|(name, value)| (*name, value)))
+        let not_started = |source| AdapterError::Usage {
+            vendor,
+            why: NoUsage::NotStarted {
+                program: program.path().display().to_string(),
+                source,
+            },
+        };
+        let start = program.start(vendor, args, home, env)?;
+        let mut child = start
+            .command()
+            .map_err(not_started)?
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
+            .new_session()
             .start_alone()
-            .map_err(|source| {
-                failed(NoUsage::NotStarted {
-                    program: program.to_string_lossy().into_owned(),
-                    source,
-                })
-            })?;
+            .map_err(not_started)?;
+        program.started(Pid(child.id().cast_signed()));
         let input = child.stdin.take();
         let output = child.stdout.take();
         let (sender, lines) = mpsc::channel();
@@ -164,6 +169,7 @@ impl Asked {
         }
         Ok(Asked {
             vendor,
+            program: program.clone(),
             child,
             input,
             lines,
@@ -201,11 +207,12 @@ impl Asked {
 impl Drop for Asked {
     fn drop(&mut self) {
         drop(self.input.take());
-        if let Err(error) = self.child.kill() {
-            tracing::debug!(%error, "co_adapters::usage::Asked::drop: the usage read's CLI had ended");
+        if let Err(error) = self.child.kill_group() {
+            tracing::debug!(%error, "co_adapters::usage::Asked::drop: nothing of the usage read's CLI was left");
         }
         if let Err(error) = self.child.wait() {
             tracing::warn!(%error, "co_adapters::usage::Asked::drop: the usage read's CLI was not reaped");
         }
+        self.program.ended();
     }
 }

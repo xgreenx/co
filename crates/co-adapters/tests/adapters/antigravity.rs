@@ -39,9 +39,12 @@ use yaml_rust2::{
     YamlLoader,
 };
 
-use crate::heard::{
-    Got,
-    Recorded,
+use crate::{
+    heard::{
+        Got,
+        Recorded,
+    },
+    starts,
 };
 
 const MODEL: &str = "gemini-4-neon-high";
@@ -145,7 +148,7 @@ impl Installed {
 
     fn install(&self) -> Install {
         Install {
-            executable: self.executable(),
+            program: starts::free(self.executable(), self.root.path()),
             model: MODEL.to_owned(),
             folder: self.root.path().to_owned(),
         }
@@ -222,7 +225,7 @@ fn the_setup_writes_the_main_agent_and_settings_with_no_credits() {
                 path: PathBuf::from(".gemini/config/agents/red-team.md"),
                 text: format!(
                     "---\nname: red-team\ndescription: \"moss-1, the company's red-team\"\nmainAgent: true\ntools:\n  - \
-                     read_file\n  - edit_file\n  - write_file\n  - run_command\n---\n{CARD}"
+                     run_command\n---\n{CARD}"
                 ),
             },
             Written {
@@ -234,7 +237,10 @@ fn the_setup_writes_the_main_agent_and_settings_with_no_credits() {
     assert_eq!(adapter.skills(), PathBuf::from(".gemini/config/skills"));
     assert_eq!(
         adapter.env(),
-        [("AGY_CLI_DISABLE_AUTO_UPDATE", "true".to_owned())]
+        [
+            ("AGY_CLI_DISABLE_AUTO_UPDATE", "true".to_owned()),
+            ("SSH_TTY", "file".to_owned()),
+        ]
     );
 }
 
@@ -245,10 +251,7 @@ fn a_new_conversation_reads_the_prompt_as_one_stream_json_line() {
 
     let turn = adapter.turn(&card(), None, PROMPT).expect("the turn");
 
-    let exe = installed.executable().display().to_string();
-    let mut expected = vec![exe.as_str()];
-    expected.extend(FLAGS);
-    assert_eq!(turn.argv, expected);
+    assert_eq!(turn.args, FLAGS);
     let text = String::from_utf8(turn.stdin).expect("UTF-8");
     let (line, rest) = text.split_once('\n').expect("one line");
     assert_eq!(rest, "");
@@ -276,10 +279,9 @@ fn a_summon_resumes_the_conversation_it_names() {
         )
         .expect("the turn");
 
-    let exe = installed.executable().display().to_string();
-    let mut expected = vec![exe.as_str(), "--conversation", CONVERSATION];
+    let mut expected = vec!["--conversation", CONVERSATION];
     expected.extend(FLAGS);
-    assert_eq!(turn.argv, expected);
+    assert_eq!(turn.args, expected);
 }
 
 /// The numbers are a real conversation's: its third turn, read partly from the cache.
@@ -490,9 +492,8 @@ fn only_a_status_that_finds_no_sign_in_names_the_owners_step() {
     assert_eq!(
         missing.to_string(),
         format!(
-            "antigravity's sign-in is missing: the member needs `antigravity login` with its own HOME={}, which {OWNER} \
-             runs in a terminal",
-            home.display()
+            "antigravity's sign-in is missing: the member needs `co harness cli moss-1 -- login`, which {OWNER} runs in a \
+             terminal"
         )
     );
     assert!(matches!(broke, AdapterError::Run { .. }), "{broke:?}");

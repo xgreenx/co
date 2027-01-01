@@ -6,18 +6,23 @@ use std::{
         Path,
         PathBuf,
     },
+    sync::Arc,
 };
 
 use co_adapters::{
-    Install,
     Vendor,
     config::{
         ConfigError,
         HarnessToml,
     },
 };
-use co_core::Build;
+use co_core::{
+    Build,
+    SharedRecord,
+};
 use co_fixtures::member_name;
+
+use crate::starts::Words;
 
 const HARNESS: &str = r#"
 [member.ruby-1]
@@ -54,21 +59,26 @@ fn a_member_reads_its_row_and_its_cli_under_the_home() {
     assert_eq!(red.work, PathBuf::from("acme/work/ruby-1"));
     assert_eq!(config.skills(), ["plain-words", "rust-rules"]);
 
+    let folder = PathBuf::from("/Users/x/.cache/co-harness/ruby-1");
     let install = config
         .install(
             Vendor::Kimi,
             Path::new("/Users/x"),
-            PathBuf::from("/Users/x/.cache/co-harness/ruby-1"),
+            Arc::new(Words::Lead(Vec::new())),
+            Arc::new(SharedRecord::at(folder.clone())),
         )
         .expect("kimi has a table");
     assert_eq!(
-        install,
-        Install {
-            executable: PathBuf::from("/Users/x/.local/bin/kimi"),
-            model: "kimi-k2".to_owned(),
-            folder: PathBuf::from("/Users/x/.cache/co-harness/ruby-1"),
-        }
+        install.program.path(),
+        Path::new("/Users/x/.local/bin/kimi")
     );
+    assert_eq!(
+        (install.model.as_str(), install.folder),
+        ("kimi-k2", folder)
+    );
+    let work = PathBuf::from("/Users/x/acme/work/ruby-1");
+    let works = config.works(Path::new("/Users/x"));
+    assert_eq!(works.get(&member_name("ruby-1")), Some(&work));
 }
 
 /// Break: give each member its role's card alone.
@@ -101,7 +111,12 @@ fn a_member_or_cli_with_no_table_is_refused() {
         "{member:?}"
     );
     let cli = config
-        .install(Vendor::Codex, Path::new("/Users/x"), PathBuf::new())
+        .install(
+            Vendor::Codex,
+            Path::new("/Users/x"),
+            Arc::new(Words::Unlaid),
+            Arc::new(SharedRecord::at(PathBuf::new())),
+        )
         .expect_err("codex has no table");
     assert!(
         matches!(cli, ConfigError::NoAdapter(Vendor::Codex)),

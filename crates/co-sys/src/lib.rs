@@ -50,7 +50,10 @@ pub use process::{
     Process,
     Spent,
 };
-pub use session::NewSession;
+pub use session::{
+    LeadsGroup,
+    NewSession,
+};
 pub use size::Size;
 pub use space::{
     Bytes,

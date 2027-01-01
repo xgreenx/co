@@ -15,10 +15,11 @@ pub mod antigravity;
 pub mod codex;
 pub mod config;
 pub mod kimi;
+pub mod program;
 pub mod usage;
 
 use std::{
-    ffi::OsString,
+    error::Error as StdError,
     fmt,
     io,
     path::{
@@ -31,15 +32,12 @@ use std::{
 
 use co_core::{
     CliTokens,
-    Command,
-    CommandRunner,
     Done,
-    Env,
     MemberName,
     RunError,
-    System,
 };
 use jiff::Timestamp;
+use program::Program;
 use serde::{
     Deserialize,
     Serialize,
@@ -97,11 +95,11 @@ impl Vendor {
         }
     }
 
-    /// Runs `argv` under `home` and `env` to check sign-in: [`AdapterError::SignIn`] with `missing`'s reason when it
+    /// Runs `program` with `args` under `home` and `env` to check sign-in: [`AdapterError::SignIn`] with `missing`'s reason when it
     /// flags a missing sign-in, [`AdapterError::Run`] when the command failed to run or exited non-zero otherwise.
     pub(crate) fn check_sign_in(
         self,
-        argv: impl IntoIterator<Item = String>,
+        (program, args): (&Program, &[String]),
         home: &Path,
         env: &[(&'static str, String)],
         missing: impl FnOnce(&Done) -> Option<String>,
@@ -110,9 +108,8 @@ impl Vendor {
             vendor: self,
             source,
         };
-        let done = System::default()
-            .run(&Command::new(argv, Self::STATUS_WITHIN).env(Env::of_member(home, env)))
-            .map_err(ran)?;
+        let start = program.start(self, args, home, env)?;
+        let done = program.answers(start, Self::STATUS_WITHIN).map_err(ran)?;
         if let Some(why) = missing(&done) {
             return Err(AdapterError::SignIn { vendor: self, why });
         }
@@ -145,10 +142,10 @@ impl FromStr for Vendor {
 co_core::from_text!(Vendor);
 
 /// Where a vendor's CLI sits and what it runs, from `[launcher.adapter.<vendor>]`, and the launcher's own folder.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 pub struct Install {
-    /// The CLI's executable.
-    pub executable: PathBuf,
+    /// The CLI.
+    pub program: Program,
     /// The model id the CLI runs, as the vendor names it.
     pub model: String,
     /// The launcher's folder, `~/.cache/co-harness/<member>`: what the launcher keeps for the CLI, such as a sign-in
@@ -159,31 +156,13 @@ pub struct Install {
 impl Install {
     /// Refuses an install of `vendor` whose executable is no file.
     pub(crate) fn stands(&self, vendor: Vendor) -> Result<(), AdapterError> {
-        match self.executable.is_file() {
+        match self.program.path().is_file() {
             true => Ok(()),
             false => Err(AdapterError::Missing {
                 vendor,
-                path: self.executable.clone(),
+                path: self.program.path().to_owned(),
             }),
         }
-    }
-}
-
-/// What a vendor's CLI runs with when a member's adapter asks it something itself.
-pub(crate) trait MemberEnv {
-    /// This process's environment, with the member's `home` and the adapter's `vars`.
-    fn of_member(home: &Path, vars: &[(&'static str, String)]) -> Self;
-}
-
-impl MemberEnv for Env {
-    fn of_member(home: &Path, vars: &[(&'static str, String)]) -> Env {
-        let mut env = Env::current();
-        env.0.insert("HOME".into(), home.into());
-        env.0.extend(
-            vars.iter()
-                .map(|(name, value)| ((*name).into(), value.into())),
-        );
-        env
     }
 }
 
@@ -234,11 +213,11 @@ pub enum Ended {
     },
 }
 
-/// The process that carries one summon: the CLI's command line, and the bytes its stdin reads before it is closed.
+/// What carries one summon: the arguments of the CLI, and the bytes its stdin reads before it is closed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Turn {
-    /// The CLI and its arguments.
-    pub argv: Vec<OsString>,
+    /// The CLI's arguments.
+    pub args: Vec<String>,
     /// What its stdin reads.
     pub stdin: Vec<u8>,
 }
@@ -340,6 +319,14 @@ pub enum AdapterError {
         #[source]
         why: NoUsage,
     },
+    /// The CLI may not start, since the lock that holds the member is not as it has to be.
+    #[error("{vendor}: {why}")]
+    Locked {
+        /// The vendor.
+        vendor: Vendor,
+        /// Why.
+        why: Box<dyn StdError + Send + Sync>,
+    },
     /// A command of the CLI the adapter runs before a summon gave no answer it reads.
     #[error("{vendor}: {source}")]
     Run {
@@ -357,8 +344,23 @@ pub trait Adapter: Send {
     /// The vendor.
     fn vendor(&self) -> Vendor;
 
+    /// The CLI, which makes the words of each start.
+    fn program(&self) -> &Program;
+
     /// Variables the CLI reads, beside the launcher's `HOME`, which is the CLI's home.
     fn env(&self) -> Vec<(&'static str, String)>;
+
+    /// Keeps what the CLI writes outside its `HOME`: an error where a link stands in its place or above it. A CLI that writes
+    /// nowhere else keeps nothing.
+    fn keep_home(&self) -> Result<(), AdapterError> {
+        Ok(())
+    }
+
+    /// What a conversation keeps from its start: one that began on another text is not resumed. The card, for a CLI that keeps
+    /// nothing else.
+    fn binds(&self, card: &Card) -> Result<String, AdapterError> {
+        Ok(card.text.clone())
+    }
 
     /// The files written under the CLI's `home` before each summon: its settings and the card. A file the CLI's own
     /// sign-in writes too is rebuilt on what the sign-in left there. A missing sign-in and a command that gave no

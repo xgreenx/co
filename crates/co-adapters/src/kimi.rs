@@ -5,11 +5,11 @@
 
 use std::{
     collections::BTreeMap,
-    ffi::OsString,
-    fs,
+    ffi::OsStr,
     io::{
         self,
         ErrorKind,
+        Read as _,
     },
     path::{
         Path,
@@ -21,6 +21,7 @@ use co_core::{
     IfThere as _,
     company::OWNER,
 };
+use co_sys::PlainFolder;
 use serde::{
     Deserialize,
     de::IgnoredAny,
@@ -39,6 +40,7 @@ use crate::{
     Turn,
     Vendor,
     Written,
+    program::Program,
     usage::ReadUsage,
 };
 
@@ -49,8 +51,11 @@ pub use usage::WebUsage;
 /// The member's card: Kimi puts it in place of its default main agent's prompt, in each session it starts.
 const SYSTEM: &str = ".kimi-code/SYSTEM.md";
 
-/// Kimi's settings, where its sign-in lists the account's models.
-const CONFIG: &str = ".kimi-code/config.toml";
+/// Kimi's own folder under the CLI's home.
+const FOLDER: &str = ".kimi-code";
+
+/// Kimi's settings in it, where its sign-in lists the account's models.
+const CONFIG: &str = "config.toml";
 
 /// The folder under the CLI's home Kimi reads skills from.
 const SKILLS: &str = ".kimi-code/skills";
@@ -93,7 +98,7 @@ struct SignedIn {
 
 /// Kimi at its install.
 struct Kimi {
-    executable: PathBuf,
+    program: Program,
     model: String,
     /// Why the plan's usage limit refused the turn's last model call, while Kimi tries it again.
     limited: Option<String>,
@@ -103,10 +108,32 @@ impl Kimi {
     fn of(install: Install) -> Result<Kimi, AdapterError> {
         install.stands(Vendor::Kimi)?;
         Ok(Kimi {
-            executable: install.executable,
+            program: install.program,
             model: install.model,
             limited: None,
         })
+    }
+
+    /// Kimi's settings in `home`; none where there are none. Kimi's commands write beside them, so no link is followed below
+    /// the launcher's folder.
+    fn settings(home: &Path) -> io::Result<Option<String>> {
+        let (launcher, name) = home
+            .parent()
+            .zip(home.file_name())
+            .ok_or_else(|| io::Error::other("the home has no folder above it"))?;
+        let Some(folder) =
+            PlainFolder::below(launcher, &Path::new(name).join(FOLDER)).if_there()?
+        else {
+            return Ok(None);
+        };
+        let Some(file) = folder.open_plain(OsStr::new(CONFIG)).if_there()? else {
+            return Ok(None);
+        };
+        let mut file =
+            file.ok_or_else(|| io::Error::new(ErrorKind::InvalidData, "no plain file"))?;
+        let mut text = String::new();
+        file.read_to_string(&mut text)?;
+        Ok(Some(text))
     }
 
     /// What the rest of a [`FAILED`] line means: a lost session, a turn the usage limit refused, or a failed turn.
@@ -134,6 +161,10 @@ impl Adapter for Kimi {
         Vendor::Kimi
     }
 
+    fn program(&self) -> &Program {
+        &self.program
+    }
+
     /// No telemetry, and no update an interactive run staged: the release that runs stays the one installed.
     fn env(&self) -> Vec<(&'static str, String)> {
         vec![
@@ -152,13 +183,12 @@ impl Adapter for Kimi {
 
     /// By Kimi's own file, which has to list the adapter's model too.
     fn signed_in(&self, card: &Card, home: &Path) -> Result<(), AdapterError> {
-        let path = home.join(CONFIG);
+        let path = home.join(FOLDER).join(CONFIG);
         let step = format!(
-            "{} needs `kimi login` with HOME={}, which {OWNER} runs in a terminal",
-            card.name,
-            home.display()
+            "the member needs `co harness cli {} -- login`, which {OWNER} runs in a terminal",
+            card.name
         );
-        let text = match fs::read_to_string(&path).if_there() {
+        let text = match Kimi::settings(home).map_err(PlainFolder::explained) {
             Ok(Some(text)) => text,
             Ok(None) => {
                 return Err(AdapterError::SignIn {
@@ -215,19 +245,18 @@ impl Adapter for Kimi {
         prompt: &str,
     ) -> Result<Turn, AdapterError> {
         self.limited = None;
-        let mut argv: Vec<OsString> = vec![
-            self.executable.clone().into(),
-            "--output-format".into(),
-            "stream-json".into(),
-            "-m".into(),
-            self.model.clone().into(),
+        let mut args: Vec<String> = vec![
+            "--output-format".to_owned(),
+            "stream-json".to_owned(),
+            "-m".to_owned(),
+            self.model.clone(),
         ];
         if let Some(conversation) = conversation {
-            argv.extend(["-S".into(), conversation.0.clone().into()]);
+            args.extend(["-S".to_owned(), conversation.0.clone()]);
         }
-        argv.extend(["-p".into(), prompt.into()]);
+        args.extend(["-p".to_owned(), prompt.to_owned()]);
         Ok(Turn {
-            argv,
+            args,
             stdin: Vec::new(),
         })
     }
@@ -266,7 +295,7 @@ impl Adapter for Kimi {
 
     fn usage(&self) -> Box<dyn ReadUsage> {
         Box::new(WebUsage {
-            executable: self.executable.clone(),
+            program: self.program.clone(),
         })
     }
 }

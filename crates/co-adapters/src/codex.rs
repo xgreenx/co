@@ -4,7 +4,6 @@
 //! the adapter reads no file in it.
 
 use std::{
-    ffi::OsString,
     fs,
     io::{
         self,
@@ -37,6 +36,7 @@ use crate::{
     Turn,
     Vendor,
     Written,
+    program::Program,
     usage::ReadUsage,
 };
 
@@ -64,6 +64,9 @@ const NO_THREAD: &str = "no rollout found for thread id";
 /// Where Codex keeps its sign-in: a file in its home, not the keychain, so it reads and refreshes it in one place.
 const STORE: (&str, Setting) = ("cli_auth_credentials_store", Setting::Text("file"));
 
+/// Codex's reports of its own use, which are off.
+const ANALYTICS: (&str, Setting) = ("analytics.enabled", Setting::Flag(false));
+
 /// The variables no command Codex runs inherits: the names a credential would carry.
 const EXCLUDED: &[&str] = &[
     "*KEY*",
@@ -83,7 +86,7 @@ const SWITCHES: &[(&str, Setting)] = &[
     STORE,
     ("project_doc_max_bytes", Setting::Count(0)),
     ("check_for_update_on_startup", Setting::Flag(false)),
-    ("analytics.enabled", Setting::Flag(false)),
+    ANALYTICS,
     ("feedback.enabled", Setting::Flag(false)),
     ("otel.exporter", Setting::Text("none")),
     ("otel.metrics_exporter", Setting::Text("none")),
@@ -216,8 +219,8 @@ impl Event {
 
 /// Codex at its install, its home in the launcher's folder.
 struct Codex {
-    /// The executable, its links resolved: Codex starts its code-mode host from the folder it runs from.
-    executable: String,
+    /// The program at its real path: Codex starts its code-mode host from the folder it runs from.
+    program: Program,
     model: String,
     home: PathBuf,
 }
@@ -227,20 +230,17 @@ impl Codex {
     /// and runs no command the member asks for.
     fn of(install: Install) -> Result<Codex, AdapterError> {
         let unread = |source| AdapterError::Io {
-            path: install.executable.clone(),
+            path: install.program.path().to_owned(),
             source,
         };
-        let executable =
-            install
-                .executable
-                .canonicalize()
-                .map_err(|source| match source.kind() {
-                    ErrorKind::NotFound => AdapterError::Missing {
-                        vendor: Vendor::Codex,
-                        path: install.executable.clone(),
-                    },
-                    _ => unread(source),
-                })?;
+        let named = install.program.path();
+        let executable = named.canonicalize().map_err(|source| match source.kind() {
+            ErrorKind::NotFound => AdapterError::Missing {
+                vendor: Vendor::Codex,
+                path: named.to_owned(),
+            },
+            _ => unread(source),
+        })?;
         let host = executable.with_file_name(HOST);
         let runs = fs::metadata(&host)
             .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0);
@@ -250,17 +250,32 @@ impl Codex {
                 path: host,
             });
         }
-        let executable = executable.into_os_string().into_string().map_err(|_| {
-            unread(io::Error::new(
+        if executable.to_str().is_none() {
+            return Err(unread(io::Error::new(
                 ErrorKind::InvalidData,
                 "its path is not UTF-8",
-            ))
-        })?;
+            )));
+        }
         Ok(Codex {
-            executable,
+            program: install.program.at(executable),
             model: install.model,
             home: install.folder.join(HOME),
         })
+    }
+}
+
+/// The adapter that runs the CLI `install` names.
+pub fn adapter(install: Install) -> Result<Box<dyn Adapter>, AdapterError> {
+    Ok(Box::new(Codex::of(install)?))
+}
+
+impl Adapter for Codex {
+    fn vendor(&self) -> Vendor {
+        Vendor::Codex
+    }
+
+    fn program(&self) -> &Program {
+        &self.program
     }
 
     /// Codex's home, made private: `codex login` needs it to exist, and the sign-in it writes there is the member's. A link
@@ -281,17 +296,6 @@ impl Codex {
                 source,
             })
     }
-}
-
-/// The adapter that runs the CLI `install` names.
-pub fn adapter(install: Install) -> Result<Box<dyn Adapter>, AdapterError> {
-    Ok(Box::new(Codex::of(install)?))
-}
-
-impl Adapter for Codex {
-    fn vendor(&self) -> Vendor {
-        Vendor::Codex
-    }
 
     /// `RUST_LOG` bounds what Codex prints to stderr, the launcher's log.
     fn env(&self) -> Vec<(&'static str, String)> {
@@ -311,19 +315,20 @@ impl Adapter for Codex {
 
     /// By `codex login status`, run as the summons run it.
     fn signed_in(&self, card: &Card, home: &Path) -> Result<(), AdapterError> {
-        let mut argv = vec![
-            self.executable.clone(),
-            "login".to_owned(),
-            "status".to_owned(),
-        ];
-        argv.extend(Switch::of(STORE).args());
-        Vendor::Codex.check_sign_in(argv, home, &self.env(), |done| {
+        let mut args = vec!["login".to_owned(), "status".to_owned()];
+        args.extend(Switch::of(STORE).args());
+        Vendor::Codex.check_sign_in((&self.program, &args), home, &self.env(), |done| {
             (done.code == Some(1)).then(|| {
+                let switches: String = [STORE, ANALYTICS]
+                    .map(|switch| {
+                        let [flag, value] = Switch::of(switch).args();
+                        format!(" {flag} '{value}'")
+                    })
+                    .concat();
                 format!(
-                    "is missing: {} needs `codex login --device-auth` under its CODEX_HOME, {}, which {OWNER} \
-                     runs in a terminal",
-                    card.name,
-                    self.home.display()
+                    "is missing: the member needs `co harness cli {} -- login --device-auth{switches}`, which {OWNER} runs \
+                     in a terminal",
+                    card.name
                 )
             })
         })
@@ -340,21 +345,20 @@ impl Adapter for Codex {
         conversation: Option<&Conversation>,
         prompt: &str,
     ) -> Result<Turn, AdapterError> {
-        let mut argv = vec![
-            self.executable.clone(),
+        let mut args = vec![
             "exec".to_owned(),
             "--json".to_owned(),
             "--skip-git-repo-check".to_owned(),
             "-m".to_owned(),
             self.model.clone(),
         ];
-        argv.extend(
+        args.extend(
             SWITCHES
                 .iter()
                 .flat_map(|switch| Switch::of(*switch).args()),
         );
         match conversation {
-            None => argv.extend(
+            None => args.extend(
                 Switch(
                     "developer_instructions",
                     toml::Value::String(card.text.clone()),
@@ -362,12 +366,12 @@ impl Adapter for Codex {
                 .args(),
             ),
             Some(conversation) => {
-                argv.extend(["resume".to_owned(), conversation.0.clone()])
+                args.extend(["resume".to_owned(), conversation.0.clone()])
             }
         }
-        argv.push("-".to_owned());
+        args.push("-".to_owned());
         Ok(Turn {
-            argv: argv.into_iter().map(OsString::from).collect(),
+            args,
             stdin: prompt.as_bytes().to_vec(),
         })
     }
@@ -395,7 +399,7 @@ impl Adapter for Codex {
 
     fn usage(&self) -> Box<dyn ReadUsage> {
         Box::new(ServerUsage {
-            executable: self.executable.clone(),
+            program: self.program.clone(),
             switches: Switch::of(STORE).args().into(),
         })
     }

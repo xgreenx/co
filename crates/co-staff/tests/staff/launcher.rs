@@ -3,7 +3,7 @@
 //! notice, the lock, the reload and the memories a summon carries.
 
 use std::{
-    ffi::OsString,
+    error::Error,
     fs::{
         self,
         OpenOptions,
@@ -20,11 +20,13 @@ use std::{
             symlink,
         },
         net::UnixStream,
+        process::ExitStatusExt as _,
     },
     path::{
         Path,
         PathBuf,
     },
+    process::Command,
     sync::{
         Arc,
         Condvar,
@@ -50,6 +52,10 @@ use co_adapters::{
     Turn,
     Vendor,
     Written,
+    program::{
+        Locks,
+        Program,
+    },
     usage::{
         ReadUsage,
         UsageRead,
@@ -60,8 +66,11 @@ use co_core::{
     CompanySession,
     LauncherRecord,
     LimitWindow,
+    Pid,
     PlanLimit,
     RunError,
+    SharedRecord,
+    StartLead,
     daemon::Unanswered,
 };
 use co_fixtures::{
@@ -82,10 +91,15 @@ use co_staff::{
         Launch,
         LaunchError,
         Mail,
+        SEAT,
         Stopper,
         Timing,
         Unread,
     },
+};
+use co_sys::{
+    FileLock,
+    NewSession as _,
 };
 use co_usage::TurnLine;
 use jiff::Timestamp;
@@ -191,6 +205,19 @@ const PATIENCE: Duration = Duration::from_secs(15);
 struct Script {
     sh: &'static str,
     mailbox: Mailbox,
+    program: Program,
+}
+
+/// The member's lock: laid, or not.
+struct Laid(bool);
+
+impl Locks for Laid {
+    fn lead(&self, _program: &Path) -> Result<StartLead, Box<dyn Error + Send + Sync>> {
+        match self.0 {
+            true => Ok(StartLead::default()),
+            false => Err("the lock is not laid".into()),
+        }
+    }
 }
 
 impl Script {
@@ -216,6 +243,10 @@ impl Script {
 impl Adapter for Script {
     fn vendor(&self) -> Vendor {
         Vendor::Kimi
+    }
+
+    fn program(&self) -> &Program {
+        &self.program
     }
 
     fn env(&self) -> Vec<(&'static str, String)> {
@@ -257,9 +288,7 @@ impl Adapter for Script {
             .map(|conversation| conversation.0.clone())
             .unwrap_or_default();
         Ok(Turn {
-            argv: ["/bin/sh", "-c", self.sh, "sh", &resumed]
-                .map(OsString::from)
-                .into(),
+            args: ["-c", self.sh, "sh", &resumed].map(str::to_owned).into(),
             stdin: format!("{prompt}\n").into_bytes(),
         })
     }
@@ -534,10 +563,22 @@ impl Place {
     }
 
     fn launch<'m>(&'m self, sh: &'static str, mailbox: &'m Mailbox) -> Launch<'m> {
+        self.launch_under(Laid(true), sh, mailbox)
+    }
+
+    /// A launcher whose CLI starts under `lock`.
+    fn launch_under<'m>(
+        &'m self,
+        lock: Laid,
+        sh: &'static str,
+        mailbox: &'m Mailbox,
+    ) -> Launch<'m> {
+        let record = Arc::new(SharedRecord::at(self.folder()));
+        let program = Program::new("/bin/sh".into(), Arc::new(lock), Arc::clone(&record));
         Launch {
             member: member_name("ruby-9"),
             session: session(),
-            folder: self.folder(),
+            record,
             work: self.root.path().join("work"),
             doorbell: &self.doorbell,
             card: Card {
@@ -551,6 +592,7 @@ impl Place {
             adapter: Box::new(Script {
                 sh,
                 mailbox: mailbox.clone(),
+                program,
             }),
             mail: mailbox,
             timing: FAST,
@@ -559,9 +601,14 @@ impl Place {
 
     /// Runs a launcher with one message, whose CLI ends its turn, until it halts or that turn is over: the managers' notices.
     fn told_by_a_halt_or_a_done_turn(&self) -> Vec<String> {
+        self.told_under(Laid(true))
+    }
+
+    /// The same, the CLI under `lock`.
+    fn told_under(&self, lock: Laid) -> Vec<String> {
         let mailbox = Mailbox::holding(&[1]);
         let launcher = self
-            .launch(DONE, &mailbox)
+            .launch_under(lock, DONE, &mailbox)
             .open()
             .expect("the launcher opens");
         let stop = StopOnDrop(launcher.stopper());
@@ -721,7 +768,6 @@ fn a_turns_end_keeps_the_plans_limits_read_once_while_fresh() {
 fn a_link_on_the_way_to_a_file_of_the_setup_halts_the_member_and_nothing_is_written_through_it()
  {
     for (link, leads_to_a_file) in [
-        ("", false),
         ("state", false),
         ("state/agent", false),
         ("state/agent/card.md", true),
@@ -734,8 +780,7 @@ fn a_link_on_the_way_to_a_file_of_the_setup_halts_the_member_and_nothing_is_writ
         fs::create_dir(&outside).expect("a folder outside");
         let theirs = outside.join("theirs");
         fs::write(&theirs, "theirs").expect("a file outside");
-        // `components` leaves out the end that joining nothing adds.
-        let at: PathBuf = place.folder().join(link).components().collect();
+        let at = place.folder().join(link);
         fs::create_dir_all(at.parent().expect("a folder above")).expect("the folders");
         let leads = if leads_to_a_file { &theirs } else { &outside };
         symlink(leads, &at).expect("a link");
@@ -751,6 +796,137 @@ fn a_link_on_the_way_to_a_file_of_the_setup_halts_the_member_and_nothing_is_writ
             .map(|written| outside.join(written).exists());
         assert_eq!(through, [false; 5], "a link at {link:?}");
     }
+}
+
+/// Break: open the launcher's folder by its path, and the lock and the record are written where a link in its place leads.
+#[test]
+fn a_link_in_the_place_of_the_launchers_folder_opens_no_launcher() {
+    let place = Place::new();
+    let outside = place.root.path().join("outside");
+    fs::create_dir(&outside).expect("a folder outside");
+    let above = place.folder();
+    fs::create_dir_all(above.parent().expect("a folder above")).expect("the folder");
+    symlink(&outside, place.folder()).expect("a link");
+    let mailbox = Mailbox::holding(&[1]);
+
+    let refused = place.launch(DONE, &mailbox).open().err();
+
+    let refused = refused.expect("no launcher opens").to_string();
+    assert!(refused.contains("a link"), "{refused}");
+    let written = fs::read_dir(&outside).expect("the folder outside").count();
+    assert_eq!(written, 0);
+}
+
+/// Break: start the CLI without its lock, or go on to summon the member.
+#[test]
+fn a_member_whose_lock_is_not_laid_is_halted_and_nothing_starts() {
+    let place = Place::new();
+
+    let told = place.told_under(Laid(false));
+
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert!(told[0].contains("the lock is not laid"), "{told:?}");
+    assert_eq!(place.state("starts"), "");
+}
+
+/// Break: summon the member beside a person's start of its CLI, and two renew one sign-in.
+#[test]
+fn a_summon_waits_for_the_end_of_a_start_by_hand() {
+    let place = Place::new();
+    fs::create_dir_all(place.folder()).expect("the launcher's folder");
+    let by_hand = FileLock::try_open(&place.folder().join(SEAT));
+    let by_hand = by_hand.expect("the lock").expect("nobody holds it");
+    let mailbox = Mailbox::holding(&[1]);
+    let launcher = place
+        .launch(DONE, &mailbox)
+        .open()
+        .expect("the launcher opens");
+    let stop = StopOnDrop(launcher.stopper());
+
+    thread::scope(|scope| {
+        scope.spawn(|| {
+            let stop = stop;
+            place.queue_ring();
+            assert_eq!(
+                (mailbox.steps().asks, place.state("reads")),
+                (0, String::new())
+            );
+            drop(by_hand);
+            mailbox.over(1);
+            drop(stop);
+        });
+        launcher.run()
+    });
+
+    assert_eq!(place.state("starts").lines().count(), 1);
+    let free = FileLock::try_open(&place.folder().join(SEAT)).expect("the lock");
+    assert!(free.is_some(), "a person may start the CLI again");
+}
+
+/// What a start by hand left running holds the lock as it did. Breaks: wait without a word; tell of it again; or summon the
+/// member no more.
+#[test]
+fn a_start_by_hand_that_does_not_end_is_told_once() {
+    let place = Place::new();
+    fs::create_dir_all(place.folder()).expect("the launcher's folder");
+    let seat = place.folder().join(SEAT);
+    let by_hand = FileLock::try_open(&seat).expect("the lock");
+    let mailbox = Mailbox::holding(&[1]);
+    let quick = Timing {
+        turn_quiet: Duration::from_millis(300),
+        ..FAST
+    };
+    let launcher = Launch {
+        timing: quick,
+        ..place.launch(DONE, &mailbox)
+    }
+    .open()
+    .expect("the launcher opens");
+    let stop = StopOnDrop(launcher.stopper());
+
+    thread::scope(|scope| {
+        scope.spawn(|| {
+            let stop = stop;
+            mailbox.wait("the managers' notice", |steps| !steps.told.is_empty());
+            place.queue_ring();
+            drop(by_hand);
+            mailbox.over(1);
+            drop(stop);
+        });
+        launcher.run()
+    });
+
+    let told = mailbox.told();
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert!(
+        told[0].contains(&format!("`lsof '{}'`", seat.display())),
+        "{told:?}"
+    );
+    assert_eq!(place.state("starts").lines().count(), 1);
+}
+
+/// Break: end only what ran a turn, and a status or a read of the usage that outlived its launcher renews the sign-in beside
+/// the next one.
+#[test]
+fn what_a_former_launcher_left_is_ended_also_where_no_turn_ran() {
+    let place = Place::new();
+    fs::create_dir_all(place.folder()).expect("the launcher's folder");
+    let mut left = Command::new("/bin/sleep")
+        .arg("60")
+        .new_session()
+        .spawn()
+        .expect("a process");
+    let record = SharedRecord::at(place.folder());
+    record.started(Pid(left.id().cast_signed()));
+    assert!(!place.record().busy);
+    let mailbox = Mailbox::holding(&[]);
+
+    let launcher = place.launch(DONE, &mailbox).open();
+
+    let ended = left.wait().expect("its end");
+    assert_eq!(ended.signal(), Some(9));
+    assert_eq!(place.record().harness, None);
+    drop(launcher.expect("the launcher opens"));
 }
 
 /// Breaks: record no refusal, and a member at its limit looks as if it rested; or keep the refusal after a done turn.

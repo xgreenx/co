@@ -6,4 +6,5 @@ mod codex;
 mod config;
 mod heard;
 mod kimi;
+mod starts;
 mod vendor;

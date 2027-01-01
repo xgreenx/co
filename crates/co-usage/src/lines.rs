@@ -12,7 +12,10 @@ use std::{
     path::Path,
 };
 
-use co_sys::PlainFile as _;
+use co_sys::{
+    PlainFile as _,
+    PlainFolder,
+};
 use memmap2::MmapMut;
 
 /// The most a reader's pages keep between reads: those a line longer than that grew are let go at the next read.
@@ -51,11 +54,39 @@ impl Reader {
         limit: u64,
         whole: bool,
     ) -> Piece<'_> {
+        self.read_opened(path, path.open_plain(), (offset, limit, whole))
+    }
+
+    /// The same of the log at `path` below the folder `base`, reached through no link there: who writes the log makes the folders
+    /// on the way too.
+    pub fn read_below(
+        &mut self,
+        base: &Path,
+        path: &Path,
+        (offset, limit, whole): (u64, u64, bool),
+    ) -> Piece<'_> {
+        let opened = || {
+            let below = path.strip_prefix(base).map_err(io::Error::other)?;
+            let (folder, name) =
+                below.parent().zip(below.file_name()).ok_or_else(|| {
+                    io::Error::new(ErrorKind::InvalidInput, "a log needs a name")
+                })?;
+            PlainFolder::below(base, folder)?.open_plain(name)
+        };
+        self.read_opened(path, opened(), (offset, limit, whole))
+    }
+
+    fn read_opened(
+        &mut self,
+        path: &Path,
+        opened: io::Result<Option<File>>,
+        (offset, limit, whole): (u64, u64, bool),
+    ) -> Piece<'_> {
         if self.capacity() > KEPT {
             self.pages = None;
         }
         self.filled = 0;
-        let Ok(Some(file)) = path.open_plain() else {
+        let Ok(Some(file)) = opened else {
             return Piece {
                 lines: &[],
                 end: offset,

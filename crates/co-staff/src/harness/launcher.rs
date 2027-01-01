@@ -3,7 +3,8 @@
 //! conversation.
 //!
 //! Every event (a line the CLI prints, its exit, a ring, a signal) goes through one channel and is handled on the
-//! thread that runs [`Launcher::run`], so the launcher's state has one writer.
+//! thread that runs [`Launcher::run`], so the launcher's state has one writer. Its record alone has a second one, the
+//! program that notes a start of its own in it.
 
 use std::{
     collections::{
@@ -27,14 +28,16 @@ use std::{
         PathBuf,
     },
     process::{
-        Command,
         ExitStatus,
         Stdio,
     },
-    sync::mpsc::{
-        self,
-        Receiver,
-        Sender,
+    sync::{
+        Arc,
+        mpsc::{
+            self,
+            Receiver,
+            Sender,
+        },
     },
     thread,
     time::{
@@ -67,6 +70,7 @@ use co_core::{
     MemberName,
     Pid,
     ProcessStart,
+    SharedRecord,
     StartsAlone as _,
     Uncopied,
     company::LAUNCHD_PREFIX,
@@ -102,8 +106,11 @@ use crate::{
 
 /// The lock a launcher holds in its folder while it runs.
 const LOCK: &str = "lock";
+/// The lock in its folder that is held while the member's CLI runs, by the launcher or by a person's start of it: each renews
+/// its sign-in, and two at once would spoil it.
+pub const SEAT: &str = "program";
 /// The CLI's home under the launcher's folder: its sign-in, its conversations and the files `setup` writes.
-const STATE: &str = "state";
+pub const STATE: &str = "state";
 /// How the name of a file begins that is to take the place of one of the setup.
 const SPARE: &str = ".setup-";
 
@@ -181,8 +188,8 @@ pub struct Launch<'m> {
     pub member: MemberName,
     /// Its session, whose ring socket the launcher listens on.
     pub session: CompanySession,
-    /// The launcher's folder, `~/.cache/co-harness/<member>`.
-    pub folder: PathBuf,
+    /// What it keeps in its folder, `~/.cache/co-harness/<member>`; the adapter's program notes its starts there.
+    pub record: Arc<SharedRecord>,
     /// The member's work folder, where the CLI runs.
     pub work: PathBuf,
     /// Where sessions listen for rings.
@@ -256,6 +263,8 @@ enum Event {
     Stop(i32),
     /// The read of the plan's usage ended.
     Usage(Result<UsageRead, AdapterError>),
+    /// Nobody else runs the member's CLI any more: the lock that says so, or why it did not open.
+    Seat(io::Result<FileLock>),
 }
 
 /// Stops a running launcher, from another thread or a signal's handler.
@@ -304,6 +313,13 @@ struct Failure {
     signed_out: bool,
 }
 
+/// A wait for the end of a start that is not the launcher's.
+struct Waiting {
+    since: Instant,
+    /// The managers heard of it.
+    told: bool,
+}
+
 /// A member's launcher holding its lock, its record and its ring socket.
 pub struct Launcher<'m> {
     launch: Launch<'m>,
@@ -312,7 +328,6 @@ pub struct Launcher<'m> {
     socket: Option<PathBuf>,
     events: Receiver<Event>,
     sender: Sender<Event>,
-    record: LauncherRecord,
     built: Option<PathBuf>,
     running: Option<Running>,
     runs: u64,
@@ -331,6 +346,10 @@ pub struct Launcher<'m> {
     /// A read of the plan's usage runs; no summon starts beside it, as both use the member's sign-in, which the CLI
     /// may refresh.
     reading: bool,
+    /// The lock of the member's CLI, from before it starts until nothing of it runs.
+    seat: Option<FileLock>,
+    /// Somebody else runs the member's CLI, and a thread waits for its end.
+    waiting: Option<Waiting>,
     /// The CLI's usage answer was logged: once per launcher, so a change of the vendor's shape shows.
     answered: bool,
 }
@@ -339,7 +358,7 @@ impl<'m> Launch<'m> {
     /// Takes the member's lock, stops a process a former launcher left, records this launcher and listens for rings.
     pub fn open(self) -> Result<Launcher<'m>, LaunchError> {
         let lock = self.lock()?;
-        let record = self.record()?;
+        self.record()?;
         let listener =
             self.doorbell
                 .listen(&self.session)
@@ -365,7 +384,6 @@ impl<'m> Launch<'m> {
             socket,
             events,
             sender,
-            record,
             built,
             running: None,
             runs: 0,
@@ -378,54 +396,93 @@ impl<'m> Launch<'m> {
             signal: None,
             summoned: BTreeSet::new(),
             reading: false,
+            seat: None,
+            waiting: None,
             answered: false,
         })
     }
 
-    /// Makes the launcher's folder and takes the member's lock in it.
+    /// The launcher's folder.
+    fn folder(&self) -> &Path {
+        self.record.folder()
+    }
+
+    /// The folder `below` the launcher's own, each missing part made, the launcher's own too. A link in the place of one is
+    /// refused.
+    fn made(&self, below: &Path) -> io::Result<PlainFolder> {
+        let launchers = self.folder().parent().unwrap_or(self.folder());
+        let path = self.folder().join(below);
+        let below = path.strip_prefix(launchers).map_err(io::Error::other)?;
+        PlainFolder::made_below(launchers, below)
+    }
+
+    /// Makes the launcher's folder, for this user alone, and takes the member's lock in it.
     fn lock(&self) -> Result<FileLock, LaunchError> {
-        self.folder
-            .make_own()
-            .map_err(LaunchError::io(&self.folder))?;
-        let path = self.folder.join(LOCK);
+        let folder = self.folder();
+        let made = || -> io::Result<()> {
+            folder.parent().unwrap_or(folder).make_own()?;
+            self.made(Path::new(""))?.close_to_others()
+        };
+        made()
+            .map_err(PlainFolder::explained)
+            .map_err(LaunchError::io(folder))?;
+        let path = folder.join(LOCK);
         let lock = FileLock::try_open(&path).map_err(LaunchError::io(&path))?;
         lock.ok_or(LaunchError::Held(path))
     }
 
     /// Records this process as the member's launcher, with no CLI running: one a former launcher left is stopped.
     /// Refused where the record does not read: it may name one that still runs.
-    fn record(&self) -> Result<LauncherRecord, LaunchError> {
-        let file = self.folder.join(LauncherRecord::FILE);
-        let mut record =
-            LauncherRecord::read(&self.folder).map_err(LaunchError::io(&file))?;
-        if let Some(left) = record.harness.take().filter(ProcessStart::runs) {
-            Group(left.pid.0).signal(Signal::KILL);
-            tracing::warn!(
-                member = %self.member,
-                pid = left.pid.0,
-                "co_staff::harness::launcher::Launch::record: stopped the CLI a former launcher left"
-            );
-        }
-        record.launcher = Pid::own().read().map(|proc| proc.start());
-        record.busy = false;
-        record
-            .save(&self.folder)
-            .map_err(LaunchError::io(&self.folder))?;
-        Ok(record)
+    fn record(&self) -> Result<(), LaunchError> {
+        let file = self.folder().join(LauncherRecord::FILE);
+        let opened = self.record.open(|record| {
+            if let Some(left) = record.harness.take().filter(ProcessStart::runs) {
+                Group(left.pid.0).signal(Signal::KILL);
+                tracing::warn!(
+                    member = %self.member,
+                    pid = left.pid.0,
+                    "co_staff::harness::launcher::Launch::record: stopped the CLI a former launcher left"
+                );
+            }
+            record.launcher = Pid::own().read().map(|proc| proc.start());
+            record.busy = false;
+        });
+        opened.map_err(LaunchError::io(&file))
+    }
+
+    /// Makes the way to the CLI's home, and to what the CLI keeps beside it, through no link.
+    fn homes(&self) -> Result<(), SetupError> {
+        self.made(Path::new(STATE))
+            .map_err(PlainFolder::explained)
+            .map_err(SetupError::io(&self.folder().join(STATE)))?;
+        Ok(self.adapter.keep_home()?)
+    }
+
+    /// The bytes and the mode of the file `below` the folder `source` of a skill, opened through no link.
+    fn copied(source: &Path, below: &Path) -> io::Result<(Vec<u8>, u32)> {
+        let (folder, name) = below.parent().zip(below.file_name()).ok_or_else(|| {
+            io::Error::new(io::ErrorKind::InvalidInput, "a file needs a name")
+        })?;
+        let file = PlainFolder::below(source, folder)?.open_plain(name)?;
+        let mut file = file.ok_or_else(|| {
+            io::Error::new(io::ErrorKind::InvalidInput, "it is no plain file")
+        })?;
+        let mode = file.metadata()?.permissions().mode();
+        let mut bytes = Vec::new();
+        file.read_to_end(&mut bytes)?;
+        Ok((bytes, mode))
     }
 
     /// Writes the file `below` the launcher's folder whole, with `mode`. A link in the place of the launcher's folder, of one
     /// on the way or of the file is refused, and nothing is written through one that takes such a place meanwhile.
     fn write(&self, below: &Path, bytes: &[u8], mode: u32) -> Result<(), SetupError> {
-        let path = self.folder.join(below);
-        let launchers = self.folder.parent().unwrap_or(&self.folder);
+        let path = self.folder().join(below);
         let written = || -> io::Result<()> {
-            let below = path.strip_prefix(launchers).map_err(io::Error::other)?;
             let (folder, name) =
                 below.parent().zip(below.file_name()).ok_or_else(|| {
                     io::Error::new(io::ErrorKind::InvalidInput, "a file needs a name")
                 })?;
-            let folder = PlainFolder::made_below(launchers, folder)?;
+            let folder = self.made(folder)?;
             // Opened for the refusal of a link alone.
             folder.open_plain(name).if_there()?;
             folder.replace_as(name, SPARE, bytes, mode)
@@ -503,12 +560,19 @@ impl Launcher<'_> {
     /// Runs the member until a signal stops it or the co build moves between turns; a running process is stopped and
     /// the record cleared either way.
     pub fn run(mut self) -> Exit {
-        self.read_usage();
+        match self.seated() {
+            Ok(true) => self.read_usage(),
+            Ok(false) => {}
+            Err(error) => tracing::warn!(
+                member = %self.launch.member,
+                %error,
+                "co_staff::harness::launcher::Launcher::run: the lock of the CLI did not open, so its usage is not read"
+            ),
+        }
         let exit = self.serve();
         self.stop_turn();
         self.end_read();
-        self.record.launcher = None;
-        self.save();
+        self.launch.record.change(|record| record.launcher = None);
         if let Some(socket) = &self.socket {
             drop(fs::remove_file(socket));
         }
@@ -522,14 +586,23 @@ impl Launcher<'_> {
                 return Exit::Signal(signal);
             }
             let now = Instant::now();
-            if self.running.is_none()
-                && !self.reading
-                && self.ask.is_some_and(|at| at <= now)
-            {
+            let idle = self.running.is_none() && !self.reading;
+            if idle && self.waiting.is_none() && self.ask.is_some_and(|at| at <= now) {
                 if self.moved() {
                     return Exit::Reload;
                 }
                 self.summon();
+                continue;
+            }
+            if idle {
+                self.seat = None;
+            }
+            if let Some(waiting) = &mut self.waiting
+                && !waiting.told
+                && waiting.since + self.launch.timing.turn_quiet <= now
+            {
+                waiting.told = true;
+                self.tell_of_the_wait();
                 continue;
             }
             if let Some(running) = &self.running
@@ -553,12 +626,17 @@ impl Launcher<'_> {
     }
 
     /// The soonest moment the loop has work without an event: the next ask while no process or usage read runs, else
-    /// the running process's quiet limit.
+    /// the running process's quiet limit, or that of a wait for somebody else's start.
     fn next_wake(&self) -> Option<Instant> {
         match &self.running {
             Some(running) => Some(running.heard + self.launch.timing.turn_quiet),
             None if self.reading => None,
-            None => self.ask,
+            None => match &self.waiting {
+                Some(waiting) => {
+                    (!waiting.told).then(|| waiting.since + self.launch.timing.turn_quiet)
+                }
+                None => self.ask,
+            },
         }
     }
 
@@ -585,8 +663,58 @@ impl Launcher<'_> {
             }
             Event::Line(..) | Event::Exited(..) => {}
             Event::Usage(read) => self.read(read),
+            Event::Seat(seat) => self.sit(seat),
         }
         None
+    }
+
+    /// Whether the launcher holds the lock of the member's CLI; where somebody else does, its end comes as an event.
+    fn seated(&mut self) -> io::Result<bool> {
+        if self.seat.is_some() {
+            return Ok(true);
+        }
+        let path = self.launch.folder().join(SEAT);
+        self.seat = FileLock::try_open(&path)?;
+        if self.seat.is_some() {
+            return Ok(true);
+        }
+        tracing::info!(
+            member = %self.launch.member,
+            "co_staff::harness::launcher::Launcher::seated: a person runs the member's CLI; its end is awaited"
+        );
+        self.waiting = Some(Waiting {
+            since: Instant::now(),
+            told: false,
+        });
+        let sender = self.sender.clone();
+        thread::spawn(move || drop(sender.send(Event::Seat(FileLock::open(&path)))));
+        Ok(false)
+    }
+
+    /// Tells the managers that the member rests behind a start that does not end: what that one left running holds the lock too.
+    fn tell_of_the_wait(&self) {
+        let seat = self.launch.folder().join(SEAT);
+        self.tell(&format!(
+            "launcher for {}: it has not summoned the member for {:?}, since another start of its program holds {seat}. \
+             `lsof '{seat}'` names the process; once that ended, the summons go on by themselves.",
+            self.launch.member,
+            self.launch.timing.turn_quiet,
+            seat = seat.display()
+        ));
+    }
+
+    /// Goes on once a person's start of the CLI ended.
+    fn sit(&mut self, seat: io::Result<FileLock>) {
+        self.waiting = None;
+        match seat {
+            Ok(seat) => {
+                self.seat = Some(seat);
+                self.read_usage();
+            }
+            Err(error) => {
+                self.failed(Why::Broke(format!("the lock of its CLI: {error}")))
+            }
+        }
     }
 
     fn current(&self, run: u64) -> bool {
@@ -617,11 +745,12 @@ impl Launcher<'_> {
             Some(Heard::Lost) => {
                 tracing::warn!(
                     member = %self.launch.member,
-                    conversation = %self.record.conversation,
+                    conversation = %self.launch.record.now().conversation,
                     "co_staff::harness::launcher::Launcher::line: the conversation is gone; the next summon starts anew"
                 );
-                self.record.conversation.clear();
-                self.save();
+                self.launch
+                    .record
+                    .change(|record| record.conversation.clear());
                 if let Some(running) = &mut self.running {
                     running.lost = true;
                 }
@@ -650,12 +779,11 @@ impl Launcher<'_> {
         let more = match counted {
             Counted::Call(call) => call,
             Counted::Conversation(all) => {
-                let Some(more) = self
+                let before = self
+                    .launch
                     .record
-                    .counted
-                    .replace(all)
-                    .and_then(|before| all.since(before))
-                else {
+                    .change(|record| record.counted.replace(all));
+                let Some(more) = before.and_then(|before| all.since(before)) else {
                     tracing::warn!(
                         member = %self.launch.member,
                         "co_staff::harness::launcher::Launcher::count: nothing says what the conversation had used before \
@@ -680,7 +808,7 @@ impl Launcher<'_> {
             asked: running.asked.iter().map(MessageId::to_string).collect(),
             tokens,
         };
-        if let Err(error) = turn.add_to(&self.launch.folder) {
+        if let Err(error) = turn.add_to(self.launch.folder()) {
             tracing::warn!(
                 member = %self.launch.member,
                 %error,
@@ -691,8 +819,9 @@ impl Launcher<'_> {
 
     /// Records the conversation the CLI named: the next summon resumes it.
     fn keep(&mut self, conversation: Conversation) {
-        self.record.conversation = conversation.0;
-        self.save();
+        self.launch
+            .record
+            .change(|record| record.conversation = conversation.0);
     }
 
     /// Notes how the running summon's turn ended, for its exit to act on.
@@ -732,27 +861,43 @@ impl Launcher<'_> {
         if fresh.is_empty() {
             return;
         }
+        match self.seated() {
+            Ok(true) => {}
+            Ok(false) => {
+                self.ask = Some(Instant::now());
+                return;
+            }
+            Err(error) => {
+                return self.failed(Why::Broke(format!("the lock of its CLI: {error}")));
+            }
+        }
         let shown: Vec<String> = fresh.iter().map(MessageId::to_string).collect();
         let summon = Summon {
             ids: shown.iter().map(String::as_str).collect(),
             co: &self.launch.co,
         }
         .to_string();
-        let was = self.record.conversation.clone();
-        if self.record.bind(&self.launch.card.text) {
+        let binds = match self.launch.adapter.binds(&self.launch.card) {
+            Ok(binds) => binds,
+            Err(error) => return self.halt(&error.to_string()),
+        };
+        let was = self.launch.record.now().conversation;
+        let (dropped, kept) = self.launch.record.change(|record| {
+            let dropped = record.bind(&binds);
+            if record.conversation.is_empty() {
+                record.counted = Some(CliTokens::default());
+            }
+            (dropped, record.conversation.clone())
+        });
+        if dropped {
             tracing::warn!(
                 member = %self.launch.member,
                 conversation = %was,
-                "co_staff::harness::launcher::Launcher::summon: the card changed; a new conversation starts"
+                "co_staff::harness::launcher::Launcher::summon: what it began on changed; a new conversation starts"
             );
         }
-        if self.record.conversation.is_empty() {
-            self.record.counted = Some(CliTokens::default());
-        }
-        let home = self.launch.folder.join(STATE);
-        let conversation = Some(&self.record.conversation)
-            .filter(|id| !id.is_empty())
-            .map(|id| Conversation(id.clone()));
+        let home = self.launch.folder().join(STATE);
+        let conversation = Some(kept).filter(|id| !id.is_empty()).map(Conversation);
         let turn = self.setup(&home).and_then(|()| {
             self.launch
                 .adapter
@@ -773,20 +918,25 @@ impl Launcher<'_> {
 
     /// Starts the summon's process, its stdin fed `turn.stdin` and closed, its stdout read line by line.
     fn start(&mut self, turn: Turn, home: &Path, asked: Vec<MessageId>) {
-        let Turn { argv, stdin } = turn;
-        let Some((program, args)) = argv.split_first() else {
-            return self.halt("its adapter gave no command for the summon");
+        let Turn { args, stdin } = turn;
+        let adapter = &self.launch.adapter;
+        let start =
+            adapter
+                .program()
+                .start(adapter.vendor(), &args, home, &adapter.env());
+        let start = match start {
+            Ok(start) => start,
+            Err(error) => return self.halt(&error.to_string()),
         };
-        let spawned = Command::new(program)
-            .args(args)
-            .current_dir(&self.launch.work)
-            .env("HOME", home)
-            .envs(self.launch.adapter.env())
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .new_session()
-            .start_alone();
+        let spawned = start.command().and_then(|mut command| {
+            command
+                .current_dir(&self.launch.work)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .new_session()
+                .start_alone()
+        });
         let mut child = match spawned {
             Ok(child) => child,
             Err(error) => {
@@ -817,14 +967,17 @@ impl Launcher<'_> {
             drop(err.join());
             drop(exits.send(Event::Exited(run, status)));
         });
-        self.record.harness = Pid(pid).read().map(|proc| proc.start());
-        self.record.busy = true;
-        self.save();
+        let started = Pid(pid).read().map(|proc| proc.start());
+        let conversation = self.launch.record.change(|record| {
+            record.harness = started;
+            record.busy = true;
+            record.conversation.clone()
+        });
         tracing::info!(
             member = %self.launch.member,
             pid,
             asked = asked.len(),
-            conversation = %self.record.conversation,
+            %conversation,
             "co_staff::harness::launcher::Launcher::start: summoned the member"
         );
         self.summoned.extend(asked.iter().copied());
@@ -843,6 +996,7 @@ impl Launcher<'_> {
 
     /// Writes the adapter's files and the skills under the CLI's home, each skill's file with its own permissions.
     fn setup(&mut self, home: &Path) -> Result<(), SetupError> {
+        self.launch.homes()?;
         let state = Path::new(STATE);
         for written in self.launch.adapter.setup(&self.launch.card, home)? {
             let text = written.text.as_bytes();
@@ -856,9 +1010,9 @@ impl Launcher<'_> {
             let to = skills.join(name);
             for file in source.plain_files(&[])? {
                 let from = source.join(&file);
-                let bytes = fs::read(&from).map_err(SetupError::io(&from))?;
-                let about = fs::metadata(&from).map_err(SetupError::io(&from))?;
-                let mode = about.permissions().mode();
+                let (bytes, mode) = Launch::copied(source, &file)
+                    .map_err(PlainFolder::explained)
+                    .map_err(SetupError::io(&from))?;
                 self.launch.write(&to.join(&file), &bytes, mode)?;
             }
         }
@@ -871,9 +1025,10 @@ impl Launcher<'_> {
         let Some(running) = self.running.take() else {
             return
         };
-        self.record.harness = None;
-        self.record.busy = false;
-        self.save();
+        self.launch.record.change(|record| {
+            record.harness = None;
+            record.busy = false;
+        });
         self.spend(&running);
         if running.ended != Some(Ended::Done) {
             for id in &running.asked {
@@ -900,9 +1055,9 @@ impl Launcher<'_> {
                 self.backoff = timing.backoff_first;
                 self.limit = timing.limit_first;
                 self.ask = Some(now);
-                if self.record.refused_until.take().is_some() {
-                    self.save();
-                }
+                self.launch
+                    .record
+                    .change(|record| record.refused_until = None);
                 self.read_usage();
             }
             (Some(Ended::Limited { error, refresh }), _) => {
@@ -920,8 +1075,10 @@ impl Launcher<'_> {
                     .unwrap_or_default();
                 let wait = self.limit.max(lifts);
                 self.ask = Some(now + wait);
-                self.record.refused_until = Timestamp::now().checked_add(wait).ok();
-                self.save();
+                let until = Timestamp::now().checked_add(wait).ok();
+                self.launch
+                    .record
+                    .change(|record| record.refused_until = until);
                 self.limit = (self.limit * 2).min(timing.limit_max);
             }
             (_, true) => self.signed_out(),
@@ -937,17 +1094,27 @@ impl Launcher<'_> {
     /// Starts a read of the plan's usage on a thread of its own, unless one runs or the last one is fresh.
     fn read_usage(&mut self) {
         let fresh = self
+            .launch
             .record
+            .now()
             .limits_at
             .and_then(|at| at.checked_add(LIMITS_FRESH).ok())
             .is_some_and(|stale| Timestamp::now() < stale);
         if self.reading || fresh {
             return;
         }
+        if let Err(error) = self.launch.homes() {
+            tracing::warn!(
+                member = %self.launch.member,
+                %error,
+                "co_staff::harness::launcher::Launcher::read_usage: the CLI's home is not in its place"
+            );
+            return;
+        }
         self.reading = true;
         let usage = self.launch.adapter.usage();
         let env = self.launch.adapter.env();
-        let home = self.launch.folder.join(STATE);
+        let home = self.launch.folder().join(STATE);
         let sender = self.sender.clone();
         thread::spawn(move || drop(sender.send(Event::Usage(usage.read(&home, &env)))));
     }
@@ -965,9 +1132,10 @@ impl Launcher<'_> {
                         "co_staff::harness::launcher::Launcher::read: the CLI's usage answer"
                     );
                 }
-                self.record.limits = limits;
-                self.record.limits_at = Some(Timestamp::now());
-                self.save();
+                self.launch.record.change(|record| {
+                    record.limits = limits;
+                    record.limits_at = Some(Timestamp::now());
+                });
             }
             Err(error) => tracing::warn!(
                 member = %self.launch.member,
@@ -992,11 +1160,12 @@ impl Launcher<'_> {
     /// Asks the CLI's status after it said at a summon that it holds no sign-in, as it does of one that stands when its
     /// check ran out of time. Only a status that says so too counts toward a halt.
     fn signed_out(&mut self) {
-        let home = self.launch.folder.join(STATE);
+        let home = self.launch.folder().join(STATE);
         match self.launch.adapter.signed_in(&self.launch.card, &home) {
             Err(error @ AdapterError::SignIn { .. }) => {
                 self.failed(Why::SignedOut(error.to_string()))
             }
+            Err(error @ AdapterError::Locked { .. }) => self.halt(&error.to_string()),
             Ok(()) => self.refused("its own status says the sign-in stands"),
             Err(error) => {
                 self.refused(&format!("its own status gave no answer: {error}"))
@@ -1114,7 +1283,10 @@ impl Launcher<'_> {
                     }
                     Event::Stop(signal) => self.signal = self.signal.or(Some(signal)),
                     Event::Usage(read) => self.read(read),
-                    Event::Line(..) | Event::Exited(..) | Event::Ring => {}
+                    Event::Line(..)
+                    | Event::Exited(..)
+                    | Event::Ring
+                    | Event::Seat(_) => {}
                 }
             }
         }
@@ -1124,16 +1296,6 @@ impl Launcher<'_> {
             "co_staff::harness::launcher::Launcher::stop_turn: the process group outlived its SIGKILL"
         );
         self.exited(Err(io::Error::from(io::ErrorKind::TimedOut)));
-    }
-
-    fn save(&self) {
-        if let Err(error) = self.record.save(&self.launch.folder) {
-            tracing::warn!(
-                member = %self.launch.member,
-                %error,
-                "co_staff::harness::launcher::Launcher::save: the record was not written"
-            );
-        }
     }
 
     /// Whether the co build the launcher started on was replaced.

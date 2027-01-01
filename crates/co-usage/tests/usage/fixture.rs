@@ -863,6 +863,7 @@ impl Reading for Read {
                 reader: &mut Reader::default(),
                 piece,
                 prices: &Prices::default(),
+                launchers: path.parent().unwrap_or(path),
             },
         );
         self.cursor = grown.cursor;
