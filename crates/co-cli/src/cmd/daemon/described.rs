@@ -428,11 +428,11 @@ impl Describes {
         });
         let mut failed = None;
         for (question, answer) in asked.iter().zip(answers) {
-            let spent = match &answer {
-                Ok(answer) => Some(&answer.spent),
-                Err(error) => error.spent(),
+            let dollars = match &answer {
+                Ok(answer) => answer.spent.tokens.usd,
+                // One that was ended may have cost all that it might.
+                Err(error) => f64::from(error.cents(ONE).0) / 100.0,
             };
-            let dollars = spent.map_or(0.0, |spent| spent.tokens.usd);
             described.pay(day, dollars).map_err(unsaved)?;
             match answer {
                 Ok(answer) => {
@@ -440,8 +440,13 @@ impl Describes {
                         .answered(question, &answer.text)
                         .map_err(unsaved)?;
                 }
-                // A model that does not answer is no fault of a text.
-                Err(error) => failed = Some(error),
+                Err(error) => {
+                    // What the model was paid for and did not answer is a try of its texts; a dead model is no fault of theirs.
+                    if error.spent().is_some_and(|spent| spent.tokens.usd > 0.0) {
+                        described.answered(question, "").map_err(unsaved)?;
+                    }
+                    failed = Some(error);
+                }
             }
         }
         tracing::info!(

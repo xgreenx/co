@@ -42,11 +42,33 @@ type Outcome<T = ()> = Result<T, Box<dyn Error>>;
 
 const NOW: &str = "2026-12-20T10:00:00Z";
 
-/// A claude that says the same of up to ten entries, and keeps the command line of each start. One that is dead ends with an error.
-#[derive(Default)]
+/// A claude that says the same of up to ten entries, and keeps the command line of each start.
 struct Claude {
     started: Mutex<Vec<String>>,
-    dead: bool,
+    /// What each start costs.
+    dollars: f64,
+    /// It ends with an error in place of an answer.
+    fails: bool,
+}
+
+impl Claude {
+    fn new(dollars: f64, fails: bool) -> Arc<Claude> {
+        Arc::new(Claude {
+            started: Mutex::default(),
+            dollars,
+            fails,
+        })
+    }
+}
+
+impl Default for Claude {
+    fn default() -> Claude {
+        Claude {
+            started: Mutex::default(),
+            dollars: 0.25,
+            fails: false,
+        }
+    }
 }
 
 impl CommandRunner for Claude {
@@ -59,8 +81,8 @@ impl CommandRunner for Claude {
         });
         let lines = lines.collect::<Vec<_>>().join("\\n");
         let printed = format!(
-            r#"{{"is_error":{},"total_cost_usd":0.25,"result":"{lines}"}}"#,
-            self.dead
+            r#"{{"is_error":{},"total_cost_usd":{},"result":"{lines}"}}"#,
+            self.fails, self.dollars
         );
         Ok(Done {
             program: "claude".to_owned(),
@@ -205,28 +227,48 @@ fn each_text_is_described_once_where_the_settings_say_so() -> Outcome {
     Ok(())
 }
 
-/// Breaks: count a dead model against a text; forget what it cost; or go on paying past the day's most.
+/// Breaks: count a dead model against a text; or call a pass without an answer a good one.
 #[test]
-fn a_dead_model_delays_a_description_and_costs_no_more_than_a_day_may() -> Outcome {
+fn a_dead_model_delays_a_description() -> Outcome {
     let bakery = Bakery::open(true)?;
-    let claude = Arc::new(Claude {
-        dead: true,
-        ..Claude::default()
-    });
-    let mut duty = bakery.duty(&claude);
-    // Two questions a pass, a quarter of a dollar each.
-    for _ in 0..10 {
+    let mut duty = bakery.duty(&Claude::new(0.0, true));
+    for _ in 0..5 {
         assert!(duty.pass(&mut (), now()?).is_err());
     }
-    duty.pass(&mut (), now()?)?;
-    assert_eq!(claude.started.lock().whole().len(), 20);
-
     let texts = duty.nearby.memories.texts(now()?)?;
     assert_eq!(bakery.descriptions()?.lacking(&texts), 4);
-    let tomorrow = "2026-12-21T10:00:00Z".parse()?;
-    let awake = Arc::new(Claude::default());
-    bakery.duty(&awake).pass(&mut (), tomorrow)?;
+    bakery.duty(&Arc::default()).pass(&mut (), now()?)?;
     assert_eq!(bakery.descriptions()?.lacking(&texts), 0);
+    Ok(())
+}
+
+/// Breaks: pay without end for a text that the model refuses each time.
+#[test]
+fn a_paid_refusal_is_a_try_of_its_texts() -> Outcome {
+    let bakery = Bakery::open(true)?;
+    let claude = Claude::new(0.01, true);
+    let mut duty = bakery.duty(&claude);
+    while duty.pass(&mut (), now()?).is_err() {
+        assert!(claude.started.lock().whole().len() < 20, "it goes on");
+    }
+    // The four texts in two questions, then each alone twice.
+    assert_eq!(claude.started.lock().whole().len(), 2 + 4 * 2);
+    Ok(())
+}
+
+/// Breaks: go on paying past the most of a day; or not at all the day after.
+#[test]
+fn a_day_costs_no_more_than_it_may() -> Outcome {
+    let bakery = Bakery::open(true)?;
+    let claude = Claude::new(3.0, false);
+    let mut duty = bakery.duty(&claude);
+    duty.pass(&mut (), now()?)?;
+    assert_eq!(claude.started.lock().whole().len(), 2);
+    fs::write(bakery.path().join("guide.md"), "- Lock the door.\n")?;
+    duty.pass(&mut (), now()?)?;
+    assert_eq!(claude.started.lock().whole().len(), 2);
+    duty.pass(&mut (), "2026-12-21T10:00:00Z".parse()?)?;
+    assert_eq!(claude.started.lock().whole().len(), 3);
     Ok(())
 }
 
