@@ -144,6 +144,25 @@ impl Log {
         Room::of(Mailroom::open(&self.path).expect("an open"))
     }
 
+    /// The last message that [`Log::grow`] leaves.
+    const LONG: u32 = 64;
+
+    /// Appends to `room`, which is this log's, messages up to [`Log::LONG`] and reads of some: over 10 MB in lines
+    /// of up to 450 KB, more than an open holds at once in all its batches.
+    fn grow(&self, room: &Room) {
+        for n in 5..=Log::LONG {
+            let (from, to) = if n % 3 == 0 { (DEV, LEAD) } else { (LEAD, DEV) };
+            let Record::Sent(mut long) = sent(n, from, to) else {
+                unreachable!("a message")
+            };
+            long.text = format!("{n} ").repeat((n as usize * 7919) % 150_000 + 1);
+            room.add(vec![Record::Sent(long)]).expect("an append");
+            if n % 4 == 0 {
+                room.add(vec![read(n - 1, to)]).expect("an append");
+            }
+        }
+    }
+
     /// The file the daemon writes.
     fn current(&self) -> PathBuf {
         self.path.join("events.jsonl")
@@ -262,6 +281,56 @@ fn a_line_edited_outside_the_daemon_stops_the_start_at_that_line() {
         matches!(error, MailroomError::Broken { line: 3, .. }),
         "{error}"
     );
+}
+
+/// A log of many batches, each line of another length: what the open checks and parses beside each other folds as the
+/// appends folded it, one after another. Breaks: fold a batch as it is parsed; lose the last one; number a batch's
+/// lines from its own start; take a batch's first line for one that follows nothing.
+#[test]
+fn a_long_log_reopens_as_its_appends_left_it() {
+    let log = Log::started();
+    let room = log.opened();
+    log.grow(&room);
+    let reopened = log.opened();
+    for member in [LEAD, DEV] {
+        assert!(reopened.alike(&room, member), "{member}");
+    }
+    assert_eq!(reopened.read(Mailroom::next_id), id(Log::LONG + 1));
+    for n in 1..=Log::LONG {
+        let text = |room: &Room| {
+            let line = room.line(id(n)).expect("its line");
+            line.message().expect("a read").text
+        };
+        assert_eq!(text(&reopened), text(&room), "message {n}");
+    }
+    let next = Log::LONG + 1;
+    reopened
+        .add(vec![sent(next, LEAD, DEV)])
+        .expect("an append");
+    drop(reopened);
+    assert!(log.opened().unread(DEV).contains(&id(next)));
+}
+
+/// Any line of a long log that is edited stops the start there, also where later ones are broken too. Breaks: name the
+/// bad line that a thread finds first; take the chain that a batch's last line carries without checking that line.
+#[test]
+fn the_first_of_the_edited_lines_of_a_long_log_stops_the_start() {
+    let log = Log::started();
+    log.grow(&log.opened());
+    let whole = log.lines();
+    for first in (1..whole.len()).step_by(9) {
+        let mut edited = whole.clone();
+        for line in edited[first..].iter_mut().step_by(7) {
+            *line = line.replacen("local_", "lokal_", 1);
+        }
+        log.write(&edited);
+        let error = Mailroom::open(&log.path).expect_err("a broken chain");
+        assert!(
+            matches!(error, MailroomError::Broken { line, .. } if line == first + 1),
+            "line {}: {error}",
+            first + 1
+        );
+    }
 }
 
 #[test]

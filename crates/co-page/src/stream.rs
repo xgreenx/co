@@ -65,8 +65,10 @@ use serde::{
 
 pub use topics::{
     Lately,
+    Moved,
     OpenMail,
     OpenWork,
+    ReadsAhead,
     RecentDay,
     Source,
     Told,
@@ -96,7 +98,6 @@ use crate::{
         QueuedRun,
         Tested,
     },
-    stream::topics::Moved,
     switches::Switches,
     table::{
         EpicFacts,
@@ -985,6 +986,12 @@ impl Streams {
     /// What is there of `sources`, the topics of `ask`, for its caller, after a new look at each where something moved.
     fn look(&self, sources: &[&dyn Source], ask: &Stream) -> Found {
         let mut state = self.state.lock().whole();
+        // After a start the messages take a while to open, and the next line waits for them.
+        for source in sources {
+            if !state.topics.contains_key(&source.topic()) {
+                source.begin();
+            }
+        }
         let marks = self.room.read(|mailroom| self.marks(sources, mailroom));
         state.shows(marks.unnamed);
         let mut next = None;

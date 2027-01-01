@@ -31,6 +31,7 @@ use co_page::{
         Lately,
         OpenMail,
         OpenWork,
+        ReadsAhead,
         RecentDay,
         Stream,
         Streams,
@@ -68,6 +69,10 @@ use crate::{
     traffic,
     wishes,
 };
+
+impl ReadsAhead for Told<TasksRoute> {
+    fn read_ahead(&self) {}
+}
 
 /// The answers of the routes whose samples come from the sample company itself.
 pub(crate) struct Sampled {

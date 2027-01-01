@@ -462,8 +462,18 @@ pub trait Source: Send + Sync {
     /// How often each thing moved in `room` that it comes from.
     fn moved(&self, room: &Room, mailroom: &Mailroom) -> Moved;
 
+    /// Reads what [`Source::tell`] will need and no message tells: before its first answer, as the messages may still be
+    /// opened then.
+    fn begin(&self) {}
+
     /// What it is now.
     fn tell(&self) -> Result<Told, Refusal>;
+}
+
+/// A handler that can read a part of its answer ahead.
+pub trait ReadsAhead {
+    /// Reads what takes long and no message tells, and keeps it for the answers.
+    fn read_ahead(&self);
 }
 
 /// What a source tells of its topic.
@@ -524,10 +534,14 @@ impl<T, O> OpenWork<T, O> {
 impl<T, O> Source for OpenWork<T, O>
 where
     T: Serves<Route = TableRoute, Error = Refusal>,
-    O: Serves<Route = TasksRoute, Error = Refusal>,
+    O: Serves<Route = TasksRoute, Error = Refusal> + ReadsAhead,
 {
     fn topic(&self) -> Topic {
         Topic::Table
+    }
+
+    fn begin(&self) {
+        self.open.read_ahead();
     }
 
     /// A row holds the questions it waits for, the owner's comments and the answers to them.

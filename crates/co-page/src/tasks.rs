@@ -102,6 +102,7 @@ use crate::{
         Links as _,
         Reader,
     },
+    stream::ReadsAhead,
     written::Written,
 };
 
@@ -445,6 +446,20 @@ impl Serves for OpenTasks {
             unread: unread_in.len(),
             unread_in,
         })
+    }
+}
+
+impl ReadsAhead for OpenTasks {
+    /// When the lines of each open task's plan were written, which git tells.
+    fn read_ahead(&self) {
+        let open = self.staff.read(|index, _| {
+            let ids = index.open().filter_map(|task| task.id.parse().ok());
+            ids.collect::<Vec<TaskId>>()
+        });
+        // Where the tasks do not read, the answer says so.
+        let open = open.unwrap_or_default();
+        self.written
+            .begin(&self.store, &open.iter().collect::<Vec<_>>());
     }
 }
 
