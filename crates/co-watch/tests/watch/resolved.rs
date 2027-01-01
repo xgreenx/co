@@ -1294,6 +1294,30 @@ fn an_open_row_calls_the_launched_member_who_alone_begins_it_once_each_time_it_o
 }
 
 #[test]
+fn a_member_hired_anew_under_its_name_is_called_to_the_row_that_called_the_one_before() {
+    let desk = Desk::launches(&["| Read | only neon-1 | | open |"]);
+    assert_eq!(desk.calls(Launched::UP), (vec![call("Read")], false));
+    let hired = Change::Hired {
+        at: NOW.parse::<jiff::Timestamp>().unwrap().into(),
+        session: "local_neon-2".to_owned(),
+        name: NEON.0.to_owned(),
+        role: "developer".to_owned(),
+        harness: "antigravity".to_owned(),
+    };
+    desk.roster(hired, "staff hire");
+    desk.at(NOW);
+    let Passed::Told(ids) = desk.duties.turn(&mut desk.duty(Launched::UP)) else {
+        panic!("the pass did not run")
+    };
+    let sent: Vec<_> = ids.into_iter().map(|id| desk.room.logged(id)).collect();
+    let own = sent.iter().filter(|sent| sent.to == ["local_neon-2"]);
+    assert_eq!(
+        own.map(|sent| &sent.text).collect::<Vec<_>>(),
+        [&call("Read")]
+    );
+}
+
+#[test]
 fn a_row_that_waits_or_is_held_calls_its_launched_member_once_it_opens() {
     let desk = Desk::launches(&[
         "| Mark | dry-developer | | open |",
@@ -1324,8 +1348,8 @@ fn a_launched_member_at_work_is_called_to_its_next_row_once_that_ends() {
     };
     assert_eq!(
         desk.calls(at_work),
-        (vec![], false),
-        "the end of a row is news by itself"
+        (vec![], true),
+        "a draft made ready ends its work without news"
     );
     desk.after(&["| Read | only neon-1 | | done |", next]);
     assert_eq!(desk.calls(Launched::UP), (vec![call("Next")], false));
@@ -1338,7 +1362,7 @@ fn two_rows_call_a_launched_member_one_after_the_other() {
         "| Next | only neon-1 | | open |",
     ];
     let desk = Desk::launches(&rows);
-    assert_eq!(desk.calls(Launched::UP), (vec![call("Read")], false));
+    assert_eq!(desk.calls(Launched::UP), (vec![call("Read")], true));
     assert_eq!(desk.calls(Launched::UP), (vec![call("Next")], false));
     assert_eq!(desk.calls(Launched::UP), (vec![], false));
 }
@@ -1434,9 +1458,11 @@ fn a_row_whose_take_is_refused_calls_nobody_and_its_lead_hears_why_once() {
             refuses: Some("it is too large."),
             ..Launched::UP
         };
-        let Passed::Told(ids) = desk.duties.turn(&mut desk.duty(offers)) else {
+        let mut duty = desk.duty(offers);
+        let Passed::Told(ids) = desk.duties.turn(&mut duty) else {
             panic!("the pass did not run")
         };
+        assert!(duty.again.is_some(), "the settings change without news");
         let sent = ids.into_iter().map(|id| desk.room.logged(id));
         sent.map(|sent| (sent.to.join(" "), sent.text))
             .collect::<Vec<_>>()

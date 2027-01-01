@@ -210,7 +210,7 @@ pub struct ResolvedTold {
     /// The tasks the owner had paused.
     #[serde(default)]
     paused: BTreeSet<String>,
-    /// The rows that called the one member whom they name and stand open since, each with that member's name.
+    /// The rows that called the one member whom they name and stand open since, each with the session that was called.
     #[serde(default)]
     called: ByRow,
     /// Those whose take refuses that member, each with the reason that its lead heard.
@@ -235,9 +235,9 @@ impl Calls<'_> {
         Some(text)
     }
 
-    /// Whether `called` has its call to that member.
+    /// Whether `called` has its call to that member's session.
     fn is_in(&self, called: &ByRow) -> bool {
-        self.within(called) == Some(self.member.name.as_str())
+        self.within(called) == Some(self.member.session.as_str())
     }
 
     /// Writes `text` for its row into `texts`.
@@ -1057,9 +1057,9 @@ impl Look {
 
 impl<O: Offering> Resolved<O> {
     /// What is told of `rows`, each of which one member alone can begin, with `told` moved on past it: the first for each
-    /// member that can begin now and did not hear of it, and to its lead each that the take refuses its member. Where a
-    /// launcher, a turn or a review keeps one from it, the duty looks again after [`LOOK`]; the end of a row or of a rest brings
-    /// a pass by itself.
+    /// member that can begin now and did not hear of it, and to its lead each that the take refuses its member. Where a row
+    /// calls nobody yet, the duty looks again after [`LOOK`]: a launcher, a turn, a review, a stage of work and the settings
+    /// change without news. The end of a hold or of a rest is news.
     fn call(
         &mut self,
         look: &Look,
@@ -1075,13 +1075,16 @@ impl<O: Offering> Resolved<O> {
         let mut waiting = Vec::new();
         for one in rows {
             if one.is_in(&called) {
-                one.note(&one.member.name, &mut told.called);
+                one.note(&one.member.session, &mut told.called);
                 continue;
             }
             let heard = one.within(&refused);
             if hold.is_some_and(|hold| hold.stops(one.task, one.row))
                 || look.gone.runs_nothing(&one.member.session)
             {
+                if look.gone.has(&one.member.session) {
+                    self.again = Some(now + LOOK);
+                }
                 if let Some(heard) = heard {
                     one.note(heard, &mut told.refused);
                 }
@@ -1091,6 +1094,7 @@ impl<O: Offering> Resolved<O> {
                 waiting.push(one);
                 continue;
             };
+            self.again = Some(now + LOOK);
             one.note(why.reason(), &mut told.refused);
             if heard != Some(why.reason()) {
                 let text = format!(
@@ -1115,13 +1119,12 @@ impl<O: Offering> Resolved<O> {
         let mut seen = BTreeSet::new();
         for one in waiting {
             let session = one.member.session.as_str();
-            if !seen.insert(session) || at_work.contains(session) {
-                continue;
-            }
             // What starts a turn and is not read yet is a piece on its way.
             let is_rung =
                 |mailroom: &Mailroom| mailroom.inbox(session).unread().any(Sent::summons);
-            if have.reads(session)
+            if !seen.insert(session)
+                || at_work.contains(session)
+                || have.reads(session)
                 || self.offers.launcher(one.member) != Presence::Idle
                 || self.room.read(is_rung)
             {
@@ -1129,7 +1132,7 @@ impl<O: Offering> Resolved<O> {
                 continue;
             }
             tells.push(self.summons(look, &one)?);
-            one.note(&one.member.name, &mut told.called);
+            one.note(session, &mut told.called);
         }
         Ok(tells)
     }
