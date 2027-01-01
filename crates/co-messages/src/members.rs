@@ -55,6 +55,7 @@ use co_store::{
     roster::{
         Callers,
         Directory,
+        Member,
         Roster,
         Session,
     },
@@ -743,25 +744,26 @@ impl KeptStaff {
             task: task.clone(),
             row,
         };
-        let Some(action) = self.key(NamedAction::Row(row.clone()))? else {
+        let Some((task, planned)) = self.planned(&row)? else {
             let why = NoPiece::Unplanned;
             return Ok(GoesTo::Member { lead, why });
         };
-        if self.told(&action, set)?.standing != Standing::Open {
+        if !planned.open() {
             let why = NoPiece::Over;
             return Ok(GoesTo::Member { lead, why });
         }
         let roster = self.members()?.roster;
-        let planned = self.planned(&row)?;
-        let holder =
-            planned.and_then(|(task, planned)| task.holder(&planned, &roster).cloned());
-        Ok(match holder.is_some_and(|holder| holder.is_launched()) {
-            true => GoesTo::Member {
-                lead,
-                why: NoPiece::OtherProgram,
-            },
-            false => GoesTo::Piece { action, lead },
-        })
+        let holder = task.holder(&planned, &roster);
+        if holder.is_some_and(Member::is_launched) {
+            let why = NoPiece::OtherProgram;
+            return Ok(GoesTo::Member { lead, why });
+        }
+        let row = Subtask {
+            row: planned.id().to_owned(),
+            ..row
+        };
+        let action = task.work_on(&planned, row, &roster);
+        Ok(GoesTo::Piece { action, lead })
     }
 
     /// The later looks that nobody took yet, each with the name of who wrote it, who looks.
