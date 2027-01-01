@@ -17,6 +17,10 @@ use std::{
         self,
         Write as _,
     },
+    net::{
+        TcpListener,
+        TcpStream,
+    },
     os::unix::fs::symlink,
     process::Command,
 };
@@ -129,11 +133,15 @@ enum Act {
     Shell,
     /// It starts the program at the path.
     Start,
+    /// It listens on a free port, and has a program of its own connect there.
+    Serve,
+    /// It connects to the address.
+    Connect,
 }
 
 #[cfg(target_os = "macos")]
 impl Act {
-    const ALL: [Act; 7] = [
+    const ALL: [Act; 9] = [
         Act::Read,
         Act::Add,
         Act::Replace,
@@ -141,6 +149,8 @@ impl Act {
         Act::Remove,
         Act::Shell,
         Act::Start,
+        Act::Serve,
+        Act::Connect,
     ];
     /// The variable that names the act.
     const NAME: &str = "CO_OWN_ACT";
@@ -191,6 +201,16 @@ impl Act {
                     .status()?;
                 went.success().then_some(()).ok_or("the program failed")?;
             }
+            Act::Serve => {
+                let server = TcpListener::bind("127.0.0.1:0")?;
+                io::stdout().write_all(b"it listens\n")?;
+                let port = server.local_addr()?.port().to_string();
+                let went = Command::new("/usr/bin/nc")
+                    .args(["-z", "-w", "3", "127.0.0.1", &port])
+                    .status()?;
+                went.success().then_some(()).ok_or("no connection")?;
+            }
+            Act::Connect => drop(TcpStream::connect(on)?),
         }
         Ok(())
     }
@@ -438,6 +458,28 @@ fn no_other_start_of_the_program_opens_its_places() -> Outcome {
     // The copy starts, as any program of a command.
     let (went, said) = home.acts(Act::Shell, "work/ann/one --list")?;
     assert!(went && said.contains(": test"), "{said}");
+    Ok(())
+}
+
+/// Breaks: leave the rule on connections out; or close them to the commands, or the program's own ones, too.
+#[test]
+#[cfg(target_os = "macos")]
+fn a_program_takes_no_connection_and_makes_its_own() -> Outcome {
+    let home = Home::with_program()?;
+    let (went, said) = home.acts(Act::Serve, "")?;
+    assert!(!went && said.contains("it listens"), "{said}");
+    assert!(said.contains("no connection"), "{said}");
+
+    fs::copy(
+        home.folder.join("programs/one"),
+        home.folder.join("work/ann/one"),
+    )?;
+    let words = Act::WORDS.join(" ");
+    let serves = format!("CO_OWN_ACT=Serve CO_OWN_ON= work/ann/one {words}");
+    let outside = TcpListener::bind("127.0.0.1:0")?;
+    let address = outside.local_addr()?.to_string();
+    let acts = [(Act::Shell, serves.as_str()), (Act::Connect, &address)];
+    assert_eq!(home.otherwise(true, &acts)?, [""; 0]);
     Ok(())
 }
 
