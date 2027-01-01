@@ -1265,6 +1265,98 @@ fn a_build_keeps_the_incremental_folders_of_the_next_alone() -> Outcome {
     Ok(())
 }
 
+/// Breaks: keep what was compiled of a package at a commit that nothing names any more; remove it while another workspace names
+/// it, or after a build that lacks a part; or have the next build compile again what this one took.
+#[test]
+fn of_a_package_by_its_commit_the_named_ones_alone_stay() -> Outcome {
+    let away = tempfile::tempdir()?;
+    let laid = away.path();
+    laid.init("main");
+    let at = |version: u8| -> Outcome<String> {
+        laid.put(
+            "Cargo.toml",
+            "[package]\nname = \"laid\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+        )?;
+        let code = format!("pub fn lays() -> u8 {{\n    {version}\n}}\n");
+        laid.put("src/lib.rs", &code)?;
+        Ok(laid.commit_all("a version"))
+    };
+    let (first, second, third) = (at(1)?, at(2)?, at(3)?);
+    let program = Program::of(&[
+        (
+            "Cargo.toml",
+            "[package]\nname = \"top\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+        ),
+        ("src/lib.rs", ""),
+    ])?;
+    let url = format!("file://{}", laid.canonicalize()?.display());
+    let names = |folder: &str, name: &str, rev: &str| -> Outcome {
+        let package = format!("name = \"{name}\"\nversion = \"0.1.0\"\n");
+        program.write(
+            &format!("{folder}Cargo.toml"),
+            &format!(
+                "[package]\n{package}edition = \"2024\"\n[dependencies]\nlaid = {{ git = \"{url}\", rev = \"{rev}\" }}\n[workspace]\n"
+            ),
+        )?;
+        program.write(
+            &format!("{folder}Cargo.lock"),
+            &format!(
+                "version = 4\n\n[[package]]\nname = \"laid\"\nversion = \"0.1.0\"\nsource = \"git+{url}?rev={rev}#{rev}\"\n\n[[package]]\n{package}dependencies = [\n \"laid\",\n]\n"
+            ),
+        )
+    };
+    let builds = || -> Outcome<BTreeSet<String>> {
+        let commit: Sha = program.path().commit_all("a commit").parse()?;
+        program.build().run(&commit, &System::default())?;
+        let parts = program.kept.path().join("target/debug/build/laid");
+        let parts = fs::read_dir(parts)?
+            .map(|one| Ok(one?.file_name().to_string_lossy().into_owned()));
+        parts.collect()
+    };
+    program.write("apart/src/lib.rs", "")?;
+    names("", "top", &first)?;
+    names("apart/", "under", &first)?;
+    let of_first = builds()?;
+    assert!(!of_first.is_empty());
+
+    names("", "top", &second)?;
+    let of_both = builds()?;
+    assert!(of_both.is_superset(&of_first), "`apart` names the first");
+    assert_eq!(of_both.len(), 2 * of_first.len());
+
+    names("apart/", "under", &second)?;
+    program.write("src/lib.rs", "pub fn wrong() -> u8 {\n    \"1\"\n}\n")?;
+    assert_eq!(builds()?, of_both, "a part was not read");
+
+    program.write("src/lib.rs", "")?;
+    let of_second = builds()?;
+    assert!(of_second.is_disjoint(&of_first));
+    assert_eq!(of_second.len(), of_first.len());
+
+    let written = || -> Outcome<std::time::SystemTime> {
+        let part = of_second.first().ok_or("a part")?;
+        let part = program
+            .kept
+            .path()
+            .join("target/debug/build/laid")
+            .join(part);
+        Ok(part
+            .join("fingerprint/invoked.timestamp")
+            .metadata()?
+            .modified()?)
+    };
+    let before = written()?;
+    program.write("README.md", "")?;
+    assert_eq!(builds()?, of_second);
+    assert_eq!(written()?, before, "it was compiled again");
+
+    for folder in [("", "top"), ("apart/", "under")] {
+        names(folder.0, folder.1, &third)?;
+    }
+    assert!(builds()?.is_disjoint(&of_second));
+    Ok(())
+}
+
 /// Breaks: remove an incremental folder after a build that lacks a crate or the tests of one.
 #[test]
 fn a_build_that_lacks_a_part_leaves_each_incremental_folder() -> Outcome {

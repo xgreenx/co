@@ -5,6 +5,7 @@ use crate::{
     BuildError,
     Files,
     Index,
+    LastBuild,
     NoPart,
     Opened,
     checkout::CheckoutError,
@@ -1329,6 +1330,8 @@ struct Kept {
     untold: BTreeSet<String>,
     /// The crates of each workspace that was not read whole, by its folder: what did not compile now may with the next commit.
     broken: BTreeMap<PathBuf, BTreeSet<String>>,
+    /// What cargo told of each workspace, a line for each part that it took.
+    told: String,
 }
 
 impl Kept {
@@ -1552,7 +1555,7 @@ impl Build<'_> {
             && unread.all(|why| matches!(why, NoPart::InCommit(_) | NoPart::Ignored(_)))
             && let Err(error) = self.keep(&so_far.kept)
         {
-            tracing::warn!(%error, "the incremental folders that no build takes up stay");
+            tracing::warn!(%error, "what no build takes up stays");
         }
         let missing = [&compiled.unread, &compiled.apart, &compiled.no_tests];
         if missing.iter().any(|parts| !parts.is_empty()) {
@@ -1573,10 +1576,19 @@ impl Build<'_> {
         Ok(compiled)
     }
 
-    /// Removes the incremental folders of earlier builds but for those `kept`.
+    /// Removes the incremental folders of earlier builds but for those `kept`, and where each workspace was read whole what they
+    /// compiled of packages that have another name by now.
     fn keep(&self, kept: &Kept) -> io::Result<()> {
-        let below = Path::new("target/debug/incremental");
-        let folder = self.folder.canonicalize()?.join(below);
+        let target = self.folder.canonicalize()?.join("target");
+        if kept.broken.is_empty() {
+            let last = LastBuild {
+                target: &target,
+                profile: "debug",
+                told: kept.told.as_bytes(),
+            };
+            last.stays_of_commits()?;
+        }
+        let folder = target.join("debug/incremental");
         // The code that was compiled writes there too, and a link of its would lead out of the folder.
         if !folder.exists() || folder.canonicalize()? != folder {
             return Ok(());
@@ -1803,6 +1815,7 @@ impl Build<'_> {
         };
         let said = mem::take(&mut done.stdout);
         let said = String::from_utf8_lossy(&said);
+        so_far.kept.told.push_str(&said);
         let (lines, messages): (Vec<&str>, Vec<Message>) = said
             .lines()
             .filter_map(|line| Some((line, serde_json::from_str(line).ok()?)))

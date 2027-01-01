@@ -161,6 +161,30 @@ fn of_own_packages_the_last_build_alone_stays() -> Outcome {
     Ok(())
 }
 
+/// Breaks: remove what an earlier build compiled of a package from a registry; or keep that of one which a commit names.
+#[test]
+fn of_a_registry_s_packages_each_build_stays() -> Outcome {
+    for (from, stay) in [
+        ("registry+https://example.invalid/index#lend@0.2.0", 2),
+        ("git+https://example.invalid/lend?rev=2#lend@0.2.0", 1),
+    ] {
+        let shop = Shop::new(TESTS)?;
+        shop.builds()?;
+        shop.lends_by("0.2.0")?;
+        let told = String::from_utf8(shop.builds()?)?;
+        let lend = format!("path+file://{}/lend#0.2.0", shop.code.display());
+        assert!(told.contains(&lend), "{told}");
+
+        shop.last(told.replace(&lend, from).as_bytes())
+            .stays_of_commits()?;
+
+        assert_eq!(shop.parts("lend")?, stay, "{from}");
+        assert!(shop.of_profile("incremental").exists());
+        assert_eq!(compiled(&shop.builds()?), 0, "the next build compiled");
+    }
+    Ok(())
+}
+
 /// Break: follow a link that a build left in the place of a folder.
 #[test]
 fn a_link_in_place_of_the_folder_is_not_followed() -> Outcome {
