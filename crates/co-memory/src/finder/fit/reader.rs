@@ -128,7 +128,6 @@ impl Look {
         let mut dollars = 0.0;
         let mut lists: Vec<Vec<usize>> = Vec::new();
         let mut failed = None;
-        let asked = answers.len();
         for answer in answers {
             match answer {
                 Ok(answered) => {
@@ -158,7 +157,6 @@ impl Look {
             places: Look::by_turns(lists.iter().map(Vec::as_slice)),
             dollars,
             lost: None,
-            unheard: asked - lists.len(),
         })
     }
 }

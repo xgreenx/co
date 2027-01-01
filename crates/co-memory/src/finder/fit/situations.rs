@@ -78,7 +78,6 @@ impl Look {
                 places,
                 dollars: 0.0,
                 lost: None,
-                unheard: 0,
             });
         }
         let listed = places.iter().zip(1..).filter_map(|(place, nth)| {
@@ -97,13 +96,11 @@ impl Look {
                 places: kept(&text, &places),
                 dollars,
                 lost: None,
-                unheard: 0,
             },
             Err(Unanswered { dollars, lost }) => Named {
                 places,
                 dollars,
                 lost: Some(lost),
-                unheard: 0,
             },
         })
     }

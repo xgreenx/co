@@ -208,7 +208,6 @@ fn printed(bears: Vec<Bears>) -> Outcome<Vec<u8>> {
         dollars: 0.25,
         milliseconds: 5,
         named: Vec::new(),
-        unheard: 0,
     };
     Ok(serde_json::to_vec(&Fitting {
         weighed: bears.iter().map(|one| one.id.clone()).collect(),

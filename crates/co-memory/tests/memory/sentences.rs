@@ -225,7 +225,7 @@ fn what_cannot_guide_is_not_weighed() {
 }
 
 /// One that weighs and fails loses its own part; where all fail, and where the sentences do not read, the way failed and its cost is
-/// told. Breaks: give up what the others kept; name a list that lacks a part as if it were whole; hand on what nobody weighed; or lose the dollars of the questions before.
+/// told. Breaks: give up what the others kept; tell of a list that lacks a part as of a whole one; hand on what nobody weighed; or lose the dollars of the questions before.
 #[test]
 fn a_failed_question_loses_its_own_part() {
     let mut one = minds();
@@ -233,9 +233,8 @@ fn a_failed_question_loses_its_own_part() {
     let found = fitting(asked(), &Arc::new(one));
     assert_eq!(found.named(), ["N-7"]);
     let (_, part) = &found.report.ways[0];
-    assert_eq!(part.end, End::Answered);
+    assert_eq!((part.end, part.cause), (End::Failed, Some(Cause::Service)));
     assert!((part.dollars - 1.75).abs() < 1e-9, "{part:?}");
-    assert_eq!(part.unheard, 1);
     for (broken, cause, dollars) in [
         (
             Minds {
@@ -257,7 +256,6 @@ fn a_failed_question_loses_its_own_part() {
         let found = fitting(asked(), &Arc::new(broken));
         let (_, part) = &found.report.ways[0];
         assert_eq!((part.end, part.cause), (End::Failed, Some(cause)));
-        assert_eq!(part.unheard, 0, "the whole way failed");
         assert!((part.dollars - dollars).abs() < 1e-9, "{part:?}");
         assert!(found.named().is_empty() && found.report.is_failed());
     }
