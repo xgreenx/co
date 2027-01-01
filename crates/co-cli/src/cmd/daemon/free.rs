@@ -14,7 +14,12 @@ use co_core::{
     DoingRoute,
     Refusal,
     Subject,
-    daemon::Serves,
+    daemon::{
+        CountsHeld,
+        Holds,
+        HoldsRoute,
+        Serves,
+    },
 };
 use co_github::MainRow;
 use co_messages::answer::{
@@ -147,5 +152,20 @@ impl Answer<AlsoChangedRoute> for AlsoChanges {
             let name = task.name_of(session, &roster);
             Some(Author { session, name })
         }))
+    }
+}
+
+/// Answers what the daemon keeps in memory now, each kept table counted only when asked.
+pub struct TellsHeld {
+    /// What GitHub last told of the open requests, whose file diffs are the table it counts.
+    pub standings: Arc<OpenRequests>,
+}
+
+impl Serves for TellsHeld {
+    type Route = HoldsRoute;
+    type Error = Refusal;
+
+    fn serve(&self, (): ()) -> Result<Holds, Refusal> {
+        Ok(Holds::of(&[&*self.standings as &dyn CountsHeld]))
     }
 }

@@ -40,6 +40,11 @@ use co_core::{
     Ruling,
     Sha,
     Whole as _,
+    daemon::{
+        CountsHeld,
+        HeldKind,
+        HeldTable,
+    },
 };
 use co_github::{
     Activity,
@@ -1759,5 +1764,36 @@ impl Hears for OpenRequests {
         }
         self.heard.fetch_add(1, Ordering::SeqCst);
         self.room.wake();
+    }
+}
+
+impl CountsHeld for OpenRequests {
+    /// The file diffs the standings hold, one [`HeldKind::GitHubFiles`] table: an entry for each open request whose
+    /// files were listed, how many of those are open, the owned bytes of every diff's patch and paths, and the bytes
+    /// of the single request that holds the most. The lock is held only to take the snapshot, never through the count.
+    fn held(&self) -> Vec<HeldTable> {
+        let told = self.told();
+        let listed = told
+            .requests
+            .values()
+            .filter_map(|standing| Some((standing, standing.listed.as_ref()?)));
+        let (mut entries, mut open, mut bytes, mut largest) = (0, 0, 0usize, 0usize);
+        for (standing, files) in listed {
+            let held = files.diff_bytes();
+            entries += 1;
+            open += usize::from(standing.open());
+            bytes += held;
+            largest = largest.max(held);
+        }
+        if entries == 0 {
+            return Vec::new();
+        }
+        vec![HeldTable {
+            kind: HeldKind::GitHubFiles,
+            entries,
+            open: Some(open),
+            bytes,
+            largest: Some(largest),
+        }]
     }
 }

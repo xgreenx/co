@@ -6,7 +6,11 @@ use co_command::ghapp::AppConfig;
 use co_core::{
     Refusal,
     daemon,
-    daemon::StoreId,
+    daemon::{
+        Holds,
+        HoldsRoute,
+        StoreId,
+    },
 };
 use co_ledger::{
     decisions::Ledger,
@@ -22,6 +26,7 @@ use co_store::{
     raised::TaskQuestions,
     task::Tasks as _,
 };
+use co_sys::Bytes;
 use co_watch::{
     conflicts::ConflictsTold,
     costs::{
@@ -50,6 +55,7 @@ use jiff::{
     Timestamp,
 };
 use std::{
+    fmt,
     io::Write,
     process::ExitCode,
 };
@@ -178,6 +184,18 @@ impl Company<'_> {
                 "\nwhat the lints found in the last thirty days\n{lints}"
             ))?;
         }
+        if let Ok(daemon) = self.daemon() {
+            match daemon::ask::<HoldsRoute>(daemon, &(), ANSWER) {
+                Ok(holds) if !holds.tables.is_empty() => out.print(format_args!(
+                    "\nwhat the daemon holds now\n{}",
+                    HeldTables(&holds)
+                ))?,
+                Ok(_) => {}
+                Err(error) => out.print(format_args!(
+                    "\nwhat the daemon holds now: not read: {error}\n"
+                ))?,
+            }
+        }
         Ok(ExitCode::SUCCESS)
     }
 
@@ -231,5 +249,31 @@ impl Company<'_> {
         };
         Next::of(&self.session()?.id, &reads, self.queue()?)
             .map_err(|error| refused(error.to_string()))
+    }
+}
+
+/// The daemon's kept tables as `co costs` prints them: a line each, the kind, how many entries and how many of an open
+/// request, the bytes it holds and its largest single entry.
+struct HeldTables<'h>(&'h Holds);
+
+impl fmt::Display for HeldTables<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        for table in &self.0.tables {
+            let entries = if table.entries == 1 {
+                "entry"
+            } else {
+                "entries"
+            };
+            write!(f, "- {}: {} {entries}", table.kind, table.entries)?;
+            if let Some(open) = table.open {
+                write!(f, ", {open} of an open request")?;
+            }
+            write!(f, ", {}", Bytes(table.bytes as u64))?;
+            if let Some(largest) = table.largest {
+                write!(f, ", the largest {}", Bytes(largest as u64))?;
+            }
+            writeln!(f)?;
+        }
+        Ok(())
     }
 }
