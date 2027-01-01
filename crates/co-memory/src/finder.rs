@@ -21,6 +21,7 @@ use co_core::{
     CompanySession,
     Home,
     MemberName,
+    PullRequestRef,
     Refusal,
     ToolUseId,
     daemon::Route,
@@ -85,6 +86,8 @@ pub enum About {
     Prompt(String),
     /// The words that end a turn.
     Words(String),
+    /// What a review says that its reader hands in.
+    Review(String),
 }
 
 /// The fields of a tool's input by which a member knows its call again.
@@ -117,6 +120,7 @@ impl About {
             },
             About::Prompt(words) => About::Prompt(cut(words)),
             About::Words(words) => About::Words(cut(words)),
+            About::Review(words) => About::Review(cut(words)),
         }
     }
 
@@ -124,7 +128,7 @@ impl About {
     fn call(&self) -> Option<&ToolUseId> {
         match self {
             About::Call { id, .. } => Some(id),
-            About::Prompt(_) | About::Words(_) => None,
+            About::Prompt(_) | About::Words(_) | About::Review(_) => None,
         }
     }
 
@@ -149,6 +153,7 @@ impl About {
             }
             About::Prompt(words) => format!("the prompt {}", short(words)),
             About::Words(words) => format!("your words {}", short(words)),
+            About::Review(words) => format!("your review {}", short(words)),
         }
     }
 }
@@ -180,12 +185,45 @@ impl StepAsk {
             about: about.cut(),
         }
     }
+
+    /// That of the hand-in of the review of `change` in `conversation`, which says `words`.
+    pub fn hand_in(
+        conversation: SessionId,
+        change: &PullRequestRef,
+        words: String,
+    ) -> StepAsk {
+        StepAsk {
+            conversation,
+            thread: Thread::Main,
+            known_as: format!("your review of {change}"),
+            about: About::Review(words).cut(),
+        }
+    }
 }
 
 impl Route for StepRoute {
     const NAME: &'static str = "memory.step";
     type Ask = StepAsk;
     type Answer = ();
+}
+
+/// `memory.hand_in`: what bears on a review that its member is about to hand in, which is looked for while the caller waits. None
+/// where nothing does, and where the looks are off for the member.
+pub struct HandInRoute;
+
+/// What a look found, in the words that its reader reads.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Remembered {
+    /// The words.
+    pub text: String,
+    /// The ids of the memories in them.
+    pub ids: Vec<String>,
+}
+
+impl Route for HandInRoute {
+    const NAME: &'static str = "memory.hand_in";
+    type Ask = StepAsk;
+    type Answer = Option<Remembered>;
 }
 
 /// Whose step it is.

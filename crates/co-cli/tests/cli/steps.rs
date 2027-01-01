@@ -2,6 +2,7 @@
 //! test, and a later hook hands over what was found.
 
 use std::{
+    collections::BTreeMap,
     error::Error,
     fs,
     io::Write as _,
@@ -28,15 +29,19 @@ use co_core::{
         Handler as _,
         Reply,
         Request,
+        Socket,
         StoreId,
+        ask,
     },
 };
 use co_fixtures::tasks::TaskFolder;
+use co_ledger::times::Waits;
 use co_memory::finder::{
     About,
     FOUND,
     Finder,
     Found,
+    HandInRoute,
     Kind,
     Logged,
     LookPrograms,
@@ -45,7 +50,9 @@ use co_memory::finder::{
     Memory,
     NoLook,
     Outcome as Ended,
+    Remembered,
     Step,
+    StepAsk,
     Switch,
 };
 use co_messages::{
@@ -55,7 +62,15 @@ use co_messages::{
     },
     members::KeptStaff,
 };
-use co_store::roster::Roster;
+use co_store::{
+    action::Act,
+    roster::Roster,
+};
+use co_watch::calls::{
+    CallBoard,
+    Followed,
+    OpenSeat,
+};
 use jiff::Timestamp;
 use serde::Deserialize;
 use serde_json::value::RawValue;
@@ -73,6 +88,7 @@ use crate::{
 type Outcome<T = ()> = Result<T, Box<dyn Error>>;
 
 const CONVERSATION: &str = "5f1c0000-0000-4000-8000-0000000000a7";
+const URL: &str = "https://github.com/ada/shop/pull/9";
 /// Longer than any look here takes.
 const SOON: Duration = Duration::from_secs(20);
 
@@ -111,6 +127,7 @@ impl Finder for Repeats {
             } => format!("{tool} {input} {}", if *failed { "failed" } else { "went" }),
             About::Prompt(words) => format!("prompt {words}"),
             About::Words(words) => format!("words {words}"),
+            About::Review(words) => format!("review {words}"),
         };
         Ok(Program::new(["/bin/cat".to_owned()], Duration::MAX).input(given))
     }
@@ -136,15 +153,25 @@ struct Desk {
     folder: TaskFolder,
     /// The session whose hooks run.
     session: String,
+    /// The review seats.
+    board: CallBoard,
 }
 
 impl Desk {
     /// The same, with the daemon's answers for the member `who`.
     fn open(who: &'static str) -> Outcome<Desk> {
+        let desk = Desk::begun(who)?;
+        desk.reads(None)?;
+        Ok(desk)
+    }
+
+    /// The same before the daemon knows who has a review seat.
+    fn begun(who: &'static str) -> Outcome<Desk> {
         let desk = Desk {
             home: short_home(),
             folder: TaskFolder::open(),
             session: format!("local_{who}"),
+            board: CallBoard::of(Waits::default().into()),
         };
         desk.folder.staffed();
         let home = Home::at(desk.home.path());
@@ -162,6 +189,7 @@ impl Desk {
             store: Arc::clone(store),
             staff: Arc::new(KeptStaff::of(Arc::clone(store))),
             identify: Arc::new(Sits(who)),
+            board: desk.board.clone(),
             home,
             clock: SystemClock,
         };
@@ -180,6 +208,36 @@ impl Desk {
             }
         });
         Ok(desk)
+    }
+
+    /// The member has the review seat of `url`, and nobody another one.
+    fn reads(&self, url: Option<&str>) -> Outcome {
+        let mut followed = BTreeMap::new();
+        if let Some(url) = url {
+            let seat = r#"{"group":["developer"],"name":null,"since":"2026-12-20T10:00:00+00:00"}"#;
+            let mut seat: OpenSeat = serde_json::from_str(seat)?;
+            seat.to = Some(self.session.clone());
+            seat.act = Some(Act::Review {
+                change: url.parse()?,
+                seat: None,
+            });
+            let one = Followed {
+                seats: vec![seat],
+                ..Followed::default()
+            };
+            followed.insert(url.parse()?, one);
+        }
+        self.board.show(followed, BTreeMap::new());
+        Ok(())
+    }
+
+    /// What the daemon tells the member of its review of `url`, which says `words`.
+    fn review(&self, url: &str, words: &str) -> Outcome<Option<Remembered>> {
+        let socket =
+            Home::at(self.home.path()).daemon_socket(&StoreId::of(self.folder.root())?);
+        let asked =
+            StepAsk::hand_in(CONVERSATION.parse()?, &url.parse()?, words.to_owned());
+        Ok(ask::<HandInRoute>(&Socket::at(socket)?, &asked, SOON)?)
     }
 
     /// Runs `co` with `args` in the member's session: whether it went through, and what it printed.
@@ -437,5 +495,35 @@ fn a_subagent_reads_a_memory_once() -> Outcome {
     desk.waits(2)?;
     let told = desk.call("toolu_5", "true", None)?;
     assert!(told.contains("to your Bash `dddd`"), "{told}");
+    Ok(())
+}
+
+/// Who reads a request looks first without a memory, and is told at once of its own review what bears on it, also once its time for the
+/// seat is over. Breaks: look for a step of a member with a review seat, or before anybody knows who has one; ask for the seat at the
+/// hand-in; keep what was found for a later hook; or look for no step once the seat is gone.
+#[test]
+fn a_reader_of_a_request_is_told_at_its_hand_in() -> Outcome {
+    let desk = Desk::begun("team-lead")?;
+    desk.co(&["memory", "on"], "")?;
+    let places = Home::at(desk.home.path()).cache(FOUND).join(CONVERSATION);
+    desk.call("toolu_0", "git push", None)?;
+    desk.reads(Some(URL))?;
+    desk.call("toolu_1", "git push", None)?;
+    desk.hook("prompt", "UserPromptSubmit", r#""prompt":"go on""#)?;
+    assert!(!places.exists(), "a look begins with its place");
+
+    desk.reads(None)?;
+    let told = desk.review(URL, "it opens")?.ok_or("nothing is told")?;
+    for part in [&format!("to your review of {URL} ("), "review it opens"] {
+        assert!(told.text.contains(part), "{told:?}");
+    }
+    let logged: Logged = serde_json::from_str(desk.log()?.trim())?;
+    assert_eq!((logged.outcome, logged.memories), (Ended::Shown, told.ids));
+    assert!(!places.exists(), "nothing waits for a hook");
+
+    desk.call("toolu_2", "ls", None)?;
+    desk.waits(1)?;
+    desk.co(&["memory", "off"], "")?;
+    assert_eq!(desk.review(URL, "it opens")?, None);
     Ok(())
 }

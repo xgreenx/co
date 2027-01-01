@@ -21,6 +21,7 @@ use co_core::{
     Sha,
     Subject,
     TaskId,
+    VerdictAct,
 };
 use co_github::{
     GitHub,
@@ -78,6 +79,7 @@ use crate::{
         hook::{
             post::Conversation,
             seen::LOOKS,
+            step::Steps,
         },
         msg::Print as _,
     },
@@ -587,10 +589,34 @@ impl HandIn {
                 path.display()
             ))
         })?;
-        if let Some(question) = ended.open_round().and_then(|next| questions.opens(next))
-        {
-            ended.write(&path)?;
-            out.print(question)?;
+        // Its reviewer looked without a memory so far, which could have steered where it looks.
+        let steps = Steps::of(place, place.home()?);
+        let is_first = form.open_round().is_none_or(|open| open == 1);
+        let is_own = reviewer.voice().act == VerdictAct::Work || said.on_behalf.is_some();
+        let is_due = is_first && !form.remembered && !is_own;
+        let told = is_due
+            .then(|| steps.on_review(pr, || form.in_words(&path)))
+            .flatten();
+        let question = ended.open_round().and_then(|next| questions.opens(next));
+        if question.is_some() || told.is_some() {
+            if let Some(question) = question {
+                ended.write(&path)?;
+                out.print(question)?;
+            } else {
+                let mut kept = form.clone();
+                kept.remembered = true;
+                kept.write(&path)?;
+                out.print(format_args!(
+                    "No verdict is recorded yet, and nobody is told of one: read first what the company's memory holds on your review \
+                     of {pr}. Your form stays as it is: {}. What it lacks by this, add there; then the same call again records your \
+                     verdict.\n",
+                    path.display()
+                ))?;
+            }
+            if let Some(told) = told {
+                out.print(format_args!("\n{}\n", told.text))?;
+                steps.has_read(&told);
+            }
             return Ok(Leaves::Round);
         }
         let latest =

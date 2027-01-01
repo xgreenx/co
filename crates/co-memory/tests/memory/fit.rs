@@ -204,6 +204,30 @@ fn the_ways_take_turns() -> Outcomes {
     Ok(())
 }
 
+/// Break: tell the judge of a review that is handed in that its worker stopped.
+#[test]
+fn the_judge_of_a_review_knows_that_it_goes_on() -> Outcomes {
+    let models = Arc::new(Models {
+        reader: Some(r#"{"found":[{"n":3,"words":"Oven 3 stays","do":""}]}"#),
+        writer: Some(r#"{"memories":[]}"#),
+        ..Models::default()
+    });
+    let asked = Look {
+        about: About::Review("It opens early.".to_owned()),
+        ..look(&[Way::Reader], SOON)
+    };
+    fitting(asked, &models);
+    let read = models.read().ok_or("the writer read nothing")?;
+    for part in [
+        "Now: it hands in its review of a change, to which it can still add a finding",
+        "THE REVIEW THAT IT HANDS IN:\nIt opens early.",
+    ] {
+        assert!(read.contains(part), "no {part} in {read}");
+    }
+    assert!(!read.contains("ended its turn"), "{read}");
+    Ok(())
+}
+
 /// Without a writer the best three are handed over by turns, and no model judges them. Breaks: ask one all the same; hand over all that
 /// was found; or count a writer among what the look may cost.
 #[test]

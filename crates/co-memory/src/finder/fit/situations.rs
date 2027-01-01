@@ -42,7 +42,7 @@ impl About {
     fn words(&self) -> &str {
         match self {
             About::Call { input, .. } => input,
-            About::Prompt(words) | About::Words(words) => words,
+            About::Prompt(words) | About::Words(words) | About::Review(words) => words,
         }
     }
 }

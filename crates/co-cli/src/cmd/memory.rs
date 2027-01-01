@@ -102,7 +102,8 @@ enum Action {
         learned: Learned,
     },
     /// Have the daemon look, beside the work, for the memories that fit each step, and hand them over at a later one: for all, or for
-    /// one member. It holds at once, in the sessions that run too. A manager's or a team lead's to turn on.
+    /// one member. Who reviews a change gets none before its first look, and then what bears on the review as it is handed in. It
+    /// holds at once, in the sessions that run too. A manager's or a team lead's to turn on.
     On {
         /// The member, by its name; all without it.
         member: Option<String>,

@@ -69,7 +69,9 @@ impl About {
         let (tool, input) = match self {
             About::Call { tool, input, .. } => (tool.as_str(), input),
             About::Prompt(_) => return ["a prompt".to_owned()].into(),
-            About::Words(words) => return [format!("says {words}")].into(),
+            About::Words(words) | About::Review(words) => {
+                return [format!("says {words}")].into();
+            }
         };
         let given: Given = serde_json::from_str(input).unwrap_or_default();
         if FILES.contains(&tool) {
