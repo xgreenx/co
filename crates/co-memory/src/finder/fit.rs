@@ -242,7 +242,7 @@ pub trait Helpers: Send + Sync {
 }
 
 /// What a part found, with what it cost.
-struct Named {
+pub(crate) struct Named {
     /// Places in the look's texts, the best first.
     places: Vec<usize>,
     dollars: f64,

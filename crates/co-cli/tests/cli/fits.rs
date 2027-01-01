@@ -120,6 +120,18 @@ impl Bakery {
         Ok(fs::write(path, text)?)
     }
 
+    /// A look of its finder, as the daemon starts it, for a claude below `home`.
+    fn program(&self, home: &Path, within: Duration) -> Outcome<Command<'static>> {
+        let command = self.fits().command(&step()?, Timestamp::now() + within)?;
+        let mut env = Env::current();
+        env.0.insert("HOME".into(), home.into());
+        let path = format!("{}:/usr/bin:/bin", home.display());
+        env.0.insert("PATH".into(), path.into());
+        let co = env!("CARGO_BIN_EXE_co").to_owned();
+        let argv = [co, "memory".to_owned(), "fit".to_owned()];
+        Ok(command.with_argv(argv).env(env).ends_within(within))
+    }
+
     fn fits(&self) -> Fits<Stands> {
         let store = Arc::new(ReadStore::folder(self.0.path().join("tasks")));
         let state = self.0.path().join("state");
@@ -284,18 +296,6 @@ fn home_with(script: &str) -> Outcome<TempDir> {
     Ok(home)
 }
 
-/// The look of `bakery`'s finder, as the daemon starts it, for a claude below `home`.
-fn program(bakery: &Bakery, home: &Path, within: Duration) -> Outcome<Command<'static>> {
-    let command = bakery.fits().command(&step()?, Timestamp::now() + within)?;
-    let mut env = Env::current();
-    env.0.insert("HOME".into(), home.into());
-    let path = format!("{}:/usr/bin:/bin", home.display());
-    env.0.insert("PATH".into(), path.into());
-    let co = env!("CARGO_BIN_EXE_co").to_owned();
-    let argv = [co, "memory".to_owned(), "fit".to_owned()];
-    Ok(command.with_argv(argv).env(env).ends_within(within))
-}
-
 /// The whole program: the models get the texts where no other process reads them, and it prints the ids of what bears. Breaks: put a
 /// text or the step on claude's command line; leave its file in a folder; or give it a tool.
 #[test]
@@ -315,7 +315,7 @@ printf '{"is_error":false,"result":"","total_cost_usd":0.01,"structured_output":
 "#,
     )?;
     let done =
-        System::default().run_noted(&program(&bakery, home.path(), SOON)?, |_| {})?;
+        System::default().run_noted(&bakery.program(home.path(), SOON)?, |_| {})?;
     assert!(done.succeeded(), "{}", done.said());
     let Fitting { bears, report } = serde_json::from_slice(&done.stdout)?;
     let argv = fs::read_to_string(home.path().join("argv"))?;
@@ -339,7 +339,7 @@ fn a_look_that_is_ended_leaves_no_model() -> Outcome {
     let held = home.path().join("held");
     assert!(Process::new("mkfifo").arg(&held).status()?.success());
     // The program itself counts on far longer.
-    let command = program(&bakery, home.path(), Duration::from_secs(300))?;
+    let command = bakery.program(home.path(), Duration::from_secs(300))?;
     let command = command.ends_within(Duration::from_secs(6)).guest(1_000);
     let look = thread::spawn(move || System::default().run_noted(&command, |_| {}));
     // Its end comes once nobody holds the pipe.
