@@ -254,8 +254,8 @@ impl FailedHook {
         }
         if let (true, Ok(home)) = (is_read, Home::of_env()) {
             let steps = Steps::of(&ctx.company, &home);
-            steps.tell_input(&input.whose, &text);
             steps.add_found(&input.whose, &mut added);
+            steps.tell_input(&input.whose, &text);
         }
         if !added.is_empty() {
             Output::of(Event::PostToolUseFailure, added.join(GAP)).print(ctx)?;

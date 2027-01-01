@@ -797,8 +797,8 @@ impl PostHook {
                     (serde_json::from_str::<PostInput>(text), Home::of_env())
                 {
                     let steps = Steps::of(&ctx.company, &home);
-                    steps.tell_input(&input, text);
                     steps.add_found(&input, &mut added);
+                    steps.tell_input(&input, text);
                 }
             }
             Ok(Some((_, input, _))) if self.is_stale(ctx, &input) => {
@@ -961,8 +961,8 @@ impl PostHook {
                 }
                 if !ends && !is_left {
                     let steps = Steps::of(&ctx.company, &home);
-                    steps.tell_input(&input, text);
                     steps.add_found(&input, &mut added);
+                    steps.tell_input(&input, text);
                 }
             }
             Err(skipped) => {

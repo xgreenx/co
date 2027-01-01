@@ -139,7 +139,8 @@ impl<'a> Steps<'a> {
         }
     }
 
-    /// Adds what was found for the reader of `input`, in the room left after `added`.
+    /// Adds what was found for the reader of `input`, in the room left after `added`. It goes before [`Steps::tell_input`]: what is
+    /// found for a step comes with a later one.
     pub(crate) fn add_found(&self, input: &PostInput, added: &mut Vec<String>) {
         let Some((conversation, thread)) = input.reader() else {
             return;
