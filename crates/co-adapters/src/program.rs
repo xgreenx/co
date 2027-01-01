@@ -64,11 +64,6 @@ pub struct Start {
 }
 
 impl Start {
-    /// Its words: what starts the lock, the program, and its arguments.
-    pub fn argv(&self) -> &[String] {
-        &self.argv
-    }
-
     /// The command that it is.
     pub fn command(&self) -> io::Result<Command> {
         let (program, args) = self
@@ -110,7 +105,8 @@ impl Program {
         Program { executable, ..self }
     }
 
-    /// The start of `vendor`'s program with `args`, `home` as its `HOME` and the adapter's `vars`, which come before the lock's.
+    /// The start of `vendor`'s program with its standing words and `args`, `home` as its `HOME` and the adapter's `vars`, which
+    /// come before the lock's.
     pub fn start(
         &self,
         vendor: Vendor,
@@ -126,6 +122,7 @@ impl Program {
         let argv = words
             .into_iter()
             .chain([self.executable.display().to_string()])
+            .chain(vendor.standing())
             .chain(args.iter().cloned());
         // A later one of two values holds.
         let own = own

@@ -169,19 +169,40 @@ pub enum OwnFault {
         /// Its work folder.
         work: PathBuf,
     },
+    /// A program that a command could put its own in the place of, and so read the sign-in.
+    #[error(
+        "the program {} has to lie in a path of `[lock] kept`, and in none of `[lock.own] writes`",
+        .0.display()
+    )]
+    Program(PathBuf),
     /// A name of `who` that no member in another vendor's program has.
     #[error("`{0}` of `[lock.own] who` has no row in build/harness.toml")]
     Nobody(String),
 }
 
 impl Own {
-    /// Why no lock is laid by it beside `lock` in `home`, for the work folders of `members`, whomever `who` names of them.
+    /// Why no lock is laid by it beside `lock` in `home`, for the work folders of `members` and the `programs` that they start,
+    /// whomever `who` names of them.
     fn fault(
         &self,
         lock: &Lock,
         home: &Path,
         members: &BTreeMap<MemberName, PathBuf>,
+        programs: &[PathBuf],
     ) -> Option<OwnFault> {
+        for program in programs {
+            // A link and its end each name what starts.
+            let ends = [Some(program.clone()), program.canonicalize().ok()];
+            for path in ends.into_iter().flatten() {
+                let written = members.keys().any(|name| {
+                    let mut writes = self.writes.iter().map(|path| path.of(name));
+                    writes.any(|written| written.holds(&path, home))
+                });
+                if written || !lock.keeps(&path, home) {
+                    return Some(OwnFault::Program(path));
+                }
+            }
+        }
         for (name, work) in members {
             let kept = self.writes.iter().chain(&self.homes);
             for path in kept.map(|path| path.of(name)) {
@@ -235,14 +256,15 @@ impl Lock {
             .transpose()?)
     }
 
-    /// Why its `[lock.own]` opens nothing in `home` for the members of other vendors' programs, each with its work folder;
-    /// none where it is sound, or not there.
+    /// Why its `[lock.own]` opens nothing in `home` for the members of other vendors' programs, each with its work folder, and
+    /// for the `programs`; none where it is sound, or not there.
     pub fn own_fault(
         &self,
         home: &Path,
         members: &BTreeMap<MemberName, PathBuf>,
+        programs: &[PathBuf],
     ) -> Option<OwnFault> {
-        self.own.as_ref()?.fault(self, home, members)
+        self.own.as_ref()?.fault(self, home, members, programs)
     }
 }
 

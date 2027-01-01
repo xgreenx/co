@@ -137,7 +137,6 @@ impl Window {
 /// `codex app-server`'s answer for the plan's usage.
 pub struct ServerUsage {
     pub(crate) program: Program,
-    pub(crate) switches: Vec<String>,
 }
 
 impl ServerUsage {
@@ -173,8 +172,7 @@ impl ReadUsage for ServerUsage {
             vendor: Vendor::Codex,
             why,
         };
-        let mut args = vec!["app-server".to_owned()];
-        args.extend(self.switches.iter().cloned());
+        let args = ["app-server".to_owned()];
         let mut server = Asked::start(Vendor::Codex, (&self.program, &args), home, env)?;
         let hello = Initialize {
             client_info: ClientInfo {

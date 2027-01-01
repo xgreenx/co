@@ -2218,25 +2218,45 @@ fn a_start_by_hand_has_the_members_home_and_never_runs_beside_another() -> Outco
     Ok(())
 }
 
-/// Breaks: lay a lock whose table opens what it does not close, or call such a table right.
+/// Breaks: lay a lock whose table opens what it does not close, or call such a table right; look at no program; or read the
+/// members' programs where the table opens nothing for them.
 #[test]
 fn a_table_that_opens_more_than_it_closes_is_wrong() -> Outcome {
     let checkout = Checkout::open()?;
     let root = checkout.0.path();
     let (home, env) = (Home::at(checkout.1.path()), Env::current());
-    let harness = "[member.ann]\nwork = \"work/ann\"\n";
-    fs::write(root.join("build/harness.toml"), harness)?;
-    for (kept, wrong) in [("~/work/ann", false), ("~/other", true)] {
+    let wrong = |harness: &str,
+                 kept: &str,
+                 own: &str|
+     -> Result<Vec<String>, Box<dyn Error>> {
+        fs::write(root.join("build/harness.toml"), harness)?;
         let table = format!(
-            "[lock]\non = true\nwho = {{ only = [] }}\nplaces = []\nkept = [\"{kept}\"]\n\
-             [lock.own]\nwho = {{ only = [] }}\nwrites = [\"~/work/{{name}}\"]\n"
+            "[lock]\non = true\nwho = {{ only = [] }}\nplaces = []\nkept = [{kept}]\n{own}"
         );
         fs::write(root.join("build/shell.toml"), table)?;
         let found = Found::at(root, &home, &env, &StaffRoll::Unread)?;
-        let fault = "`~/work/ann` of `[lock.own]` lies in no path of `[lock] kept`";
-        let told = found.wrong().iter().any(|one| one.contains(fault));
-        assert_eq!(told, wrong, "{kept}: {:?}", found.wrong());
+        let told = found.wrong().iter().cloned();
+        Ok(told.filter(|one| one.contains("[lock.own]")).collect())
+    };
+    let harness = "[member.ann]\nwork = \"work/ann\"\n\
+                   [launcher.adapter.codex]\nexecutable = \"tools/one\"\nmodel = \"one\"\n";
+    let own = "[lock.own]\nwho = { only = [] }\nwrites = [\"~/work/{name}\"]\n";
+    let (work, tools) = ("\"~/work/ann\"", "\"~/tools\"");
+    assert_eq!(wrong(harness, &format!("{work}, {tools}"), own)?, [""; 0]);
+    for (kept, fault) in [
+        (
+            tools,
+            "`~/work/ann` of `[lock.own]` lies in no path of `[lock] kept`",
+        ),
+        (work, "tools/one has to lie in a path of `[lock] kept`"),
+    ] {
+        let told = wrong(harness, kept, own)?;
+        assert!(
+            told.iter().any(|one| one.contains(fault)),
+            "{kept}: {told:?}"
+        );
     }
+    assert_eq!(wrong("no table", work, "")?, [""; 0]);
     Ok(())
 }
 

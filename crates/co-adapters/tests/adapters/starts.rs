@@ -3,6 +3,7 @@
 
 use std::{
     error::Error,
+    ffi::OsStr,
     fs,
     path::{
         Path,
@@ -130,8 +131,8 @@ fn card() -> Card {
     }
 }
 
-/// Breaks, each in turn: leave the lock's words, or its variables, out of a turn, a status or a read of the usage; or start
-/// one of them where co stands.
+/// Breaks, each in turn: leave the lock's words, or its variables, out of a turn, a status or a read of the usage; start one
+/// of them where co stands; or leave Codex's switches to each start.
 #[test]
 fn each_start_of_each_vendor_begins_with_the_lock() {
     for vendor in Vendor::ALL {
@@ -151,7 +152,6 @@ fn each_start_of_each_vendor_begins_with_the_lock() {
             .start(vendor, &["go".to_owned()], &home, &adapter.env())
             .expect("a start");
         let cli = installed.at("cli").display().to_string();
-        assert_eq!(turn.argv(), [lead, cli.clone(), "go".to_owned()]);
         let led = installed.said("lead.led");
         // Kimi's sign-in is read from its file, and no program is asked.
         let asked = if vendor == Vendor::Kimi { 1 } else { 2 };
@@ -170,6 +170,19 @@ fn each_start_of_each_vendor_begins_with_the_lock() {
             "{vendor}: {ran}"
         );
         let turn = turn.command().expect("its command");
+        assert_eq!(turn.get_program(), lead.as_str(), "{vendor}");
+        let words: Vec<&OsStr> = turn.get_args().collect();
+        assert_eq!(words[0], cli.as_str(), "{vendor}");
+        assert_eq!(words.last(), Some(&OsStr::new("go")), "{vendor}");
+        // Codex's own switches stand in each start, one by hand too.
+        let standing = " -c project_root_markers=[] ";
+        let stands = vendor == Vendor::Codex;
+        assert!(
+            led.lines().all(|line| line.contains(standing) == stands),
+            "{vendor}: {led}"
+        );
+        let by_hand = words.contains(&OsStr::new("project_root_markers=[]"));
+        assert_eq!(by_hand, stands, "{vendor}: {words:?}");
         assert_eq!(turn.get_current_dir(), Some(work.as_path()), "{vendor}");
     }
 }

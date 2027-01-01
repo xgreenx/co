@@ -61,12 +61,6 @@ const LIMIT: &str = "You\u{2019}ve hit your usage limit";
 /// What Codex 0.177.4 prints on stderr when the thread a summon resumes is gone; recorded as [`LIMIT`] is.
 const NO_THREAD: &str = "no rollout found for thread id";
 
-/// Where Codex keeps its sign-in: a file in its home, not the keychain, so it reads and refreshes it in one place.
-const STORE: (&str, Setting) = ("cli_auth_credentials_store", Setting::Text("file"));
-
-/// Codex's reports of its own use, which are off.
-const ANALYTICS: (&str, Setting) = ("analytics.enabled", Setting::Flag(false));
-
 /// The variables no command Codex runs inherits: the names a credential would carry.
 const EXCLUDED: &[&str] = &[
     "*KEY*",
@@ -77,16 +71,18 @@ const EXCLUDED: &[&str] = &[
     "*AUTH*",
 ];
 
-/// Codex's settings at every summon, each a `-c` switch: no sandbox or approval of its own, as the Claude members
-/// run; its sign-in where [`STORE`] keeps it; no instructions from the work folder's `AGENTS.md`; nothing reaching
-/// out but the model calls; and no credential variable passed to the member's commands.
+/// Codex's settings at every start, each a `-c` switch: no sandbox or approval of its own, as the Claude members run; its
+/// sign-in in a file of its home, not the keychain, so it reads and refreshes it in one place; no instructions from the work
+/// folder's `AGENTS.md`, and no settings from a folder above; nothing reaching out but the model calls; and no credential
+/// variable passed to the member's commands.
 const SWITCHES: &[(&str, Setting)] = &[
     ("sandbox_mode", Setting::Text("danger-full-access")),
     ("approval_policy", Setting::Text("never")),
-    STORE,
+    ("cli_auth_credentials_store", Setting::Text("file")),
     ("project_doc_max_bytes", Setting::Count(0)),
+    ("project_root_markers", Setting::Names(&[])),
     ("check_for_update_on_startup", Setting::Flag(false)),
-    ANALYTICS,
+    ("analytics.enabled", Setting::Flag(false)),
     ("feedback.enabled", Setting::Flag(false)),
     ("otel.exporter", Setting::Text("none")),
     ("otel.metrics_exporter", Setting::Text("none")),
@@ -134,6 +130,12 @@ impl Switch<'_> {
     fn args(&self) -> [String; 2] {
         ["-c".to_owned(), format!("{}={}", self.0, self.1)]
     }
+}
+
+/// The words that stand before those of every start: [`SWITCHES`].
+pub(crate) fn standing() -> Vec<String> {
+    let switches = SWITCHES.iter().map(|switch| Switch::of(*switch));
+    switches.flat_map(|switch| switch.args()).collect()
 }
 
 /// A line `codex exec --json` prints, by its `type`.
@@ -315,18 +317,11 @@ impl Adapter for Codex {
 
     /// By `codex login status`, run as the summons run it.
     fn signed_in(&self, card: &Card, home: &Path) -> Result<(), AdapterError> {
-        let mut args = vec!["login".to_owned(), "status".to_owned()];
-        args.extend(Switch::of(STORE).args());
+        let args = ["login", "status"].map(str::to_owned);
         Vendor::Codex.check_sign_in((&self.program, &args), home, &self.env(), |done| {
             (done.code == Some(1)).then(|| {
-                let switches: String = [STORE, ANALYTICS]
-                    .map(|switch| {
-                        let [flag, value] = Switch::of(switch).args();
-                        format!(" {flag} '{value}'")
-                    })
-                    .concat();
                 format!(
-                    "is missing: the member needs `co harness cli {} -- login --device-auth{switches}`, which {OWNER} runs \
+                    "is missing: the member needs `co harness cli {} -- login --device-auth`, which {OWNER} runs \
                      in a terminal",
                     card.name
                 )
@@ -352,11 +347,6 @@ impl Adapter for Codex {
             "-m".to_owned(),
             self.model.clone(),
         ];
-        args.extend(
-            SWITCHES
-                .iter()
-                .flat_map(|switch| Switch::of(*switch).args()),
-        );
         match conversation {
             None => args.extend(
                 Switch(
@@ -400,7 +390,6 @@ impl Adapter for Codex {
     fn usage(&self) -> Box<dyn ReadUsage> {
         Box::new(ServerUsage {
             program: self.program.clone(),
-            switches: Switch::of(STORE).args().into(),
         })
     }
 }

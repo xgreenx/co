@@ -439,6 +439,8 @@ fn a_lay_names_the_members_whose_commands_began_before_it() -> Outcome {
     fs::create_dir(&build)?;
     let table = "[lock]\non = true\nwho = { only = [\"one\"] }\nplaces = [\"~/shut\"]\n";
     fs::write(build.join("shell.toml"), table)?;
+    // This table opens nothing for a program, so what starts them is not read.
+    fs::write(build.join("harness.toml"), "no table")?;
     Origin::git(installed.0.path(), &["init", "--quiet"])?;
     let tasks = tempfile::tempdir()?;
     let staff = tasks.path().join(FOLDER);
