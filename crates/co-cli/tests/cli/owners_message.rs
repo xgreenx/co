@@ -351,12 +351,11 @@ fn an_older_decision_is_tied_to_the_one_message_of_its_day() {
         shop.behind(),
         [found.clone(), unproven(), unproven(), unproven()]
     );
-    let text = shop
-        .ledger()
-        .message(&id(1).parse().expect("an id"))
-        .expect("kept")
-        .text
-        .clone();
+    let ledger = shop.ledger();
+    let history = ledger.history();
+    let (oldest, _) = history.last().expect("four decisions");
+    let (message, _) = ledger.message_of(oldest);
+    let text = &message.expect("kept").text;
     assert_eq!(text, "Sell  tea.\nAlways.");
 
     let again = shop.co("manager", &["decision", "tie"]);

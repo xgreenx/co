@@ -62,10 +62,8 @@ impl Ledger {
     /// the rows, and of each that holds at `moment` and asks for one of the features.
     pub fn own_words(
         &self,
-        (task, rows): (&Task, &[RowName]),
-        features: &BTreeSet<String>,
-        holding: &Holding<'_>,
-        moment: &Moment<'_, impl Tasks + ?Sized>,
+        (task, rows, features): (&Task, &[RowName], &BTreeSet<String>),
+        (holding, moment): (&Holding<'_>, &Moment<'_, impl Tasks + ?Sized>),
         tasks: &(impl Tasks + ?Sized),
     ) -> OwnWords {
         let mut behind: BTreeMap<DecisionId, (&Decision, Vec<&str>)> = BTreeMap::new();
@@ -182,39 +180,41 @@ impl fmt::Display for OwnWords {
              marks; a summary is somebody else's words."
         )?;
         for heard in &self.0 {
-            let Heard {
-                said,
-                proof,
-                link,
-                text,
-                decisions,
-                ..
-            } = heard;
-            write!(f, "- {said}, {proof}")?;
-            if let Some(link) = link {
-                write!(f, ", `{link}` on the page")?;
+            heard.fmt(f)?;
+        }
+        Ok(())
+    }
+}
+
+impl fmt::Display for Heard {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "- {}, {}", self.said, self.proof)?;
+        if let Some(link) = &self.link {
+            write!(f, ", `{link}` on the page")?;
+        }
+        writeln!(f, ":")?;
+        let whole = self.text.chars().count() <= WHOLE;
+        let [before, after] = MARKS;
+        let lines = match whole {
+            true => self.marked(),
+            false => {
+                let places = self.answered().into_iter();
+                let parts =
+                    places.map(|place| format!("{before}{}{after}\n", &self.text[place]));
+                parts.collect()
             }
-            writeln!(f, ":")?;
-            if text.chars().count() > WHOLE {
-                for place in heard.answered() {
-                    for line in text[place].every_line() {
-                        writeln!(f, "  > {before}{line}{after}")?;
-                    }
-                }
-                if let Some((id, _)) = decisions.first() {
-                    writeln!(
-                        f,
-                        "  It is long: `co decision show {id}` prints all of it. Read it before you begin."
-                    )?;
-                }
-            } else {
-                for line in heard.marked().every_line() {
-                    writeln!(f, "  > {line}")?;
-                }
-            }
-            for (id, settles) in decisions {
-                writeln!(f, "  Summary {id}: {settles}")?;
-            }
+        };
+        for line in lines.every_line() {
+            writeln!(f, "  > {line}")?;
+        }
+        if let Some((id, _)) = self.decisions.first().filter(|_| !whole) {
+            writeln!(
+                f,
+                "  It is long: `co decision show {id}` prints all of it. Read it before you begin."
+            )?;
+        }
+        for (id, settles) in &self.decisions {
+            writeln!(f, "  Summary {id}: {settles}")?;
         }
         Ok(())
     }

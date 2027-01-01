@@ -596,7 +596,7 @@ impl DecisionAdd {
                     about.unwrap_or_default(),
                     words.one_line()
                 );
-                let mut text = intake.clone();
+                let mut text = intake;
                 if !text.is_empty() && !text.ends_with('\n') {
                     text.push('\n');
                 }

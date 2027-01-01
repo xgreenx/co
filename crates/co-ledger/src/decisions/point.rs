@@ -122,7 +122,7 @@ pub(crate) fn parted(
 }
 
 /// Where `part` stands in `words`, where each run of blanks in either matches any run in the other.
-pub(super) fn found(words: &str, part: &str) -> Option<Range<usize>> {
+pub(crate) fn found(words: &str, part: &str) -> Option<Range<usize>> {
     let wanted: Vec<&str> = part.split_whitespace().collect();
     let first = *wanted.first()?;
     let mut starts = words.match_indices(first).map(|(start, _)| start);

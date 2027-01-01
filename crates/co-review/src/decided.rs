@@ -285,7 +285,7 @@ impl Holdings for ReadStore {
         let holding = ledger.holding(task, projects, &moment);
         let named: Vec<String> = rows.iter().map(ToString::to_string).collect();
         let features = self.plan(&task.id)?.features_of(&task.id, &named);
-        Ok(ledger.own_words((task, rows), &features, &holding, &moment, self))
+        Ok(ledger.own_words((task, rows, &features), (&holding, &moment), self))
     }
 }
 

@@ -16,7 +16,6 @@ use co_ledger::{
         Proof,
     },
 };
-use co_store::store::Write;
 
 use crate::cmd::{
     daemon::chat::Chat,

@@ -943,7 +943,7 @@ fn a_link_opens_the_part_around_its_saying() {
         .expect("the saying");
     assert_eq!(
         (at, part.entries.len()),
-        (TalkRoute::MOST / 2 - 1, TalkRoute::MOST)
+        (TalkRoute::MOST / 2, TalkRoute::MOST)
     );
     assert_eq!(around(99).texts()[0], "Line 99.");
 

@@ -696,11 +696,6 @@ impl Ledger {
         self.current.values()
     }
 
-    /// The message `id`.
-    pub fn message(&self, id: &EntryId) -> Option<&Message> {
-        self.messages.get(id)
-    }
-
     /// The message that `decision` stands on, with how sure that is; no message where its words came from the page, or where
     /// none is known.
     pub fn message_of(&self, decision: &Decision) -> (Option<&Message>, Proof) {
@@ -732,7 +727,8 @@ impl Ledger {
     /// The line that keeps `message` as [`Ledger::kept`] has it; none where the log holds it so already.
     pub fn keep(&self, message: &Message) -> Option<Line> {
         let message = self.kept(message.clone());
-        (self.messages.get(&message.id) != Some(&message)).then(|| Line {
+        let known = self.messages.get(&message.id) == Some(&message);
+        (!known).then_some(Line {
             v: Version,
             row: Row::Message(message),
         })
