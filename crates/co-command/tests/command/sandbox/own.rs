@@ -461,14 +461,14 @@ fn no_other_start_of_the_program_opens_its_places() -> Outcome {
     Ok(())
 }
 
-/// Breaks: leave the rule on connections out; or close them to the commands, or the program's own ones, too.
+/// macOS refuses the program as it begins to listen. Breaks: leave the rule on connections out; or close them to the commands, or the program's own ones, too.
 #[test]
 #[cfg(target_os = "macos")]
 fn a_program_takes_no_connection_and_makes_its_own() -> Outcome {
     let home = Home::with_program()?;
     let (went, said) = home.acts(Act::Serve, "")?;
-    assert!(!went && said.contains("it listens"), "{said}");
-    assert!(said.contains("no connection"), "{said}");
+    assert!(!went && said.contains("PermissionDenied"), "{said}");
+    assert!(!said.contains("it listens"), "{said}");
 
     fs::copy(
         home.folder.join("programs/one"),
