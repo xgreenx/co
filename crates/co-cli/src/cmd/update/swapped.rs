@@ -473,11 +473,11 @@ impl Update<'_> {
         }
     }
 
-    /// Starts `job` anew as launchd has it `loaded`, or loads it from the plist that `marker` names. A job whose pinned code requirement is stale
-    /// is loaded again from its plist, as a kickstart would spawn the new binary against the old requirement and
-    /// launchd would refuse it with EX_CONFIG on every respawn. `marker` names that plist from before the job is
-    /// unloaded, so the next update loads a job that this one left unloaded. Where it could not be loaded again, it is not
-    /// unloaded.
+    /// Starts `job` anew as launchd has it `loaded`, or loads it from the plist that `marker` names. A job whose pinned
+    /// code requirement is stale is loaded again from its plist, as a kickstart would spawn the new binary against the old
+    /// requirement and launchd would refuse it with EX_CONFIG on every respawn. `marker` names that plist from before the
+    /// job is unloaded, so the next update loads a job that this one left unloaded. Where it could not be loaded again, it
+    /// is not unloaded.
     fn start(
         launchctl: &Launchctl<'_>,
         job: LaunchdJob<'_>,
