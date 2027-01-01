@@ -34,10 +34,7 @@ use co_ledger::{
         StepsDone,
     },
 };
-use co_messages::{
-    msg::press::routes::KeepsSeen as _,
-    word::Word,
-};
+use co_messages::word::Word;
 use co_page::table::{
     Answered,
     Awaited,
