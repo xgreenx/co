@@ -1054,14 +1054,19 @@ impl Giver<'_> {
             _ => return self.holds(Hands::Daemon, path, ""),
         }
         let said: Said = NotHanded::reads(path, line)?;
-        let of_a_chat = matches!(said.kind.as_deref(), Some("began" | "holds"));
-        if folder != "staff" || of_a_chat {
+        let kind = said.kind.unwrap_or_default();
+        let is_givers = match (folder, kind.as_str()) {
+            ("staff", kind) => matches!(kind, "began" | "holds"),
+            // The conversation that the owner typed the message in.
+            ("decisions", "message") => false,
+            _ => true,
+        };
+        if is_givers {
             said.session.iter().try_for_each(|by| self.is(path, by))?;
         }
         if let Some(by) = &said.by {
             self.is(path, by)?;
         }
-        let kind = said.kind.unwrap_or_default();
         self.holds(Hands::of_log(folder, &kind), path, &kind)
     }
 

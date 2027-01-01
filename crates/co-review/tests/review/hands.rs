@@ -291,7 +291,8 @@ fn a_kind_comes_from_the_roles_that_may_hand_it_in() -> Outcome {
     Ok(())
 }
 
-/// Breaks: read no line outside the tasks; take a member's name for a program's; or let the owner's name pass.
+/// Breaks: read no line outside the tasks; take a member's name for a program's; let the owner's name pass; or take the
+/// conversation that the owner typed a message in for who hands it in.
 #[test]
 fn a_line_of_another_log_names_nobody_else() -> Outcome {
     let mut case = Case::open()?;
@@ -324,6 +325,11 @@ fn a_line_of_another_log_names_nobody_else() -> Outcome {
     let tied = |by: &str| {
         format!(
             r#"{{"v":1,"kind":"tied","id":"P-0001","to":{{"message":"0a1b2c3d-0000-4000-8000-000000000001","session":"c-1","sent":"{AT}","longer":3}},"by":"{by}","at":"{AT}"}}"#
+        )
+    };
+    let message = |more: &str| {
+        format!(
+            r#"{{"v":1,"kind":"message","id":"0a1b2c3d-0000-4000-8000-000000000001","session":"5e6f7a8b-9c0d-4e1f-8a2b-3c4d5e6f7a8b","at":"{AT}","text":"Sell tea."{more}}}"#
         )
     };
     let hired = format!(
@@ -364,6 +370,10 @@ fn a_line_of_another_log_names_nobody_else() -> Outcome {
         ("manager", "decisions", corrected, true),
         ("team-lead", "decisions", tied("team-lead"), false),
         ("manager", "decisions", tied("manager"), true),
+        ("developer", "decisions", message(""), false),
+        ("team-lead", "decisions", message(""), false),
+        ("manager", "decisions", message(""), true),
+        ("manager", "decisions", message(r#","by":"aud-9""#), false),
         ("developer", "staff", hired.clone(), false),
         ("manager", "staff", hired, true),
         ("team-lead", "staff", rest("team-lead"), true),

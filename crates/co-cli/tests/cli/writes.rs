@@ -90,7 +90,7 @@ impl Identify for Seat {
 }
 
 /// The daemon's handler as the one who applies a store's writes, and what it answered last.
-struct Applier {
+pub(crate) struct Applier {
     writes: Writes,
     answered: Arc<Mutex<Option<Applied>>>,
 }
@@ -100,12 +100,15 @@ impl Way for Applier {
         let ask = to_raw_value(handed).expect("an ask");
         let answer = match self.writes.handle(&CALLER, WriteRoute::NAME, &ask) {
             Reply::Answer(answer) => {
-                serde_json::from_str(answer.get()).expect("an answer")
+                serde_json::from_str::<Applied>(answer.get()).expect("an answer")
             }
             Reply::Refused(why) => panic!("{why}"),
         };
-        *self.answered.lock().expect("the answer") = Some(answer);
-        Ok(Hand::Kept)
+        *self.answered.lock().expect("the answer") = Some(answer.clone());
+        match answer {
+            Applied::Took(hand) => Ok(hand),
+            Applied::Refused(why) => Err(StoreError::NotTaken(why)),
+        }
     }
 }
 
@@ -140,22 +143,28 @@ impl LogRow for Gripe {
 }
 
 impl Seat {
-    /// What the daemon answers this caller for `rows`.
-    fn hands<R: LogRow>(self, folder: &TaskFolder, rows: &[R]) -> Applied {
+    /// The daemon of `folder`, to which this caller hands its writes.
+    pub(crate) fn applier(self, folder: &TaskFolder) -> Applier {
         let store = Arc::clone(folder.shared());
-        let answered = Arc::default();
-        let applier = Applier {
+        Applier {
             writes: Writes::of(
                 Arc::clone(&store),
                 Arc::new(KeptStaff::of(Arc::clone(store.reading()))),
                 Arc::new(self),
             ),
-            answered: Arc::clone(&answered),
-        };
+            answered: Arc::default(),
+        }
+    }
+
+    /// What the daemon answers this caller for `rows`.
+    fn hands<R: LogRow>(self, folder: &TaskFolder, rows: &[R]) -> Applied {
+        let applier = self.applier(folder);
+        let answered = Arc::clone(&applier.answered);
+        // A refusal is an answer too.
         Store::folder(folder.root())
             .handing(applier)
             .write(|write| write.add_rows(rows, "rows"))
-            .expect("a write");
+            .ok();
         let answered = answered.lock().expect("the answer").take();
         answered.expect("a write that was handed over")
     }
