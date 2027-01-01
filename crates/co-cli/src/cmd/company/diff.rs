@@ -159,7 +159,7 @@ impl Command for DiffArgs {
         let cwd = env::current_dir()
             .map_err(|e| Refusal::new(format!("no working folder: {e}")))?;
         let co = place.showing()?;
-        let runs = Runs::home(place.home()?)?;
+        let runs = Runs::home(&place.records_home()?)?;
         let pr = match self.found(&co)? {
             Found::Branch(change) => {
                 let clone = Checkout::at(cwd.join(&self.clone));
@@ -369,7 +369,7 @@ impl DiffArgs {
         };
         let github = place.github()?.with_reserve();
         let source = Source::github(place.build().fetches_as());
-        let runs = Runs::home(place.home()?)?;
+        let runs = Runs::home(&place.records_home()?)?;
         let followed = InClone::of(place, &pull.reference.repo, &cwd.join(&self.clone));
         let length = place.build().review_length()?;
         let room = Room {

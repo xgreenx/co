@@ -49,12 +49,14 @@ use co_command::{
     names::{
         Going,
         Names,
+        NamesError,
     },
 };
 use co_core::{
     At,
     Clock,
     GitDir,
+    Home,
     MANAGER,
     Pid,
     Refusal,
@@ -523,20 +525,24 @@ impl Follow for Changes {
 /// The company's queue, its settings beside it.
 pub(crate) struct Queue<'c, 'e> {
     company: &'c Company<'e>,
+    /// The home of the one queue and of the toolchains, [`Company::records_home`]: a member's own `HOME` may be another.
+    home: Home,
     pub(crate) runs: Runs,
 }
 
 impl<'c, 'e> Queue<'c, 'e> {
     pub(crate) fn of(company: &'c Company<'e>) -> Result<Queue<'c, 'e>, Refusal> {
+        let home = company.records_home()?;
         Ok(Queue {
             company,
-            runs: Runs::home(company.home()?)?,
+            runs: Runs::home(&home)?,
+            home,
         })
     }
 
     /// Why the code of `clone` runs on another machine alone; none for a clone of ours.
     fn foreign(&self, clone: &Path) -> Result<Option<String>, Refusal> {
-        let work = self.company.home()?.work();
+        let work = self.home.work();
         let work = work.canonicalize().unwrap_or(work);
         let roster = self.company.reader()?.roster()?;
         let owner = roster.harnesses().find(|(name, harness)| {
@@ -852,6 +858,14 @@ impl<'c, 'e> Queue<'c, 'e> {
         Runners::readable(self.company.build())
     }
 
+    /// The names that no run may carry off. git tells the owner's from the settings in the queue's home: another `HOME` has
+    /// none, and the search would pass the owner's address over.
+    fn names(&self) -> Result<Names, NamesError> {
+        let mut env = self.company.env().clone();
+        env.0.insert("HOME".into(), self.home.path().into());
+        Names::of(self.company.build(), &self.home, env)
+    }
+
     /// Refuses a run over files of a public repository that name this company: the push would refuse them after the wait.
     /// What its `main` holds as it is here went through a push.
     /// Tests called by name, the step between two changes, go all the same.
@@ -870,11 +884,7 @@ impl<'c, 'e> Queue<'c, 'e> {
         {
             return Ok(());
         }
-        let names = Names::of(
-            self.company.build(),
-            self.company.home()?,
-            self.company.env().clone(),
-        )?;
+        let names = self.names()?;
         let names = match commit {
             Some(_) => names.steady(),
             None => names,
@@ -904,7 +914,7 @@ impl<'c, 'e> Queue<'c, 'e> {
             return Ok(None)
         };
         let Some(repo) = git
-            .repository(places(), &self.company.records_home()?)
+            .repository(places(), &self.home)
             .filter(|repo| lanes.sends(repo).is_some())
         else {
             return Ok(None);
@@ -936,7 +946,7 @@ impl<'c, 'e> Queue<'c, 'e> {
                     match (self.company.calls()?, provenance::whole_commit()) {
                         (Some(door), Some(co)) => Ok(Machine::through(door, co)),
                         (_, co) => {
-                            let folder = self.company.home()?.path().join(folder);
+                            let folder = self.home.path().join(folder);
                             Machine::of(&folder, co.as_ref())
                         }
                     }
@@ -1044,7 +1054,7 @@ impl<'c, 'e> Queue<'c, 'e> {
         let folder = lanes.machine().ok_or_else(|| {
             Refusal::new("`machine` of `[leaves]` names no other machine")
         })?;
-        let folder = self.company.home()?.path().join(folder);
+        let folder = self.home.path().join(folder);
         let machine = Machine::of(&folder, Some(&args.program))
             .map_err(|why| Refusal::new(format!("co run call: {why}")))?;
         let caller = io::stdin()
@@ -1087,7 +1097,7 @@ impl<'c, 'e> Queue<'c, 'e> {
         if !is_cargo || self.company.var(TOOLCHAIN).is_some() {
             return Ok(None);
         }
-        let toolchains = KeptPrograms::toolchains_of(self.company.home()?);
+        let toolchains = KeptPrograms::toolchains_of(&self.home);
         if !self.closes(what, &toolchains)? {
             return Ok(None);
         }
@@ -1104,7 +1114,7 @@ impl<'c, 'e> Queue<'c, 'e> {
         let Some(lock) = self.lock_of(what)? else {
             return Ok(false);
         };
-        Ok(lock.keeps(path, self.company.home()?.path()))
+        Ok(lock.keeps(path, self.home.path()))
     }
 
     /// The lock that holds whoever added `what`; none where none does.
@@ -1125,7 +1135,7 @@ impl<'c, 'e> Queue<'c, 'e> {
         let Some(lock) = self.lock_of(what)? else {
             return Ok(Vec::new());
         };
-        let home = self.company.home()?.path();
+        let home = self.home.path();
         let within = folders.within(home);
         Ok(within.filter(|folder| lock.keeps(folder, home)).collect())
     }
@@ -1133,7 +1143,7 @@ impl<'c, 'e> Queue<'c, 'e> {
     /// The CARGO_HOME of a run here of `what`: the sessions' own where the lock closes the shared one to its member, since
     /// cargo unpacks into it. Nobody whom the lock does not hold builds what a member's command could write there.
     fn cargo_home(&self, what: &What) -> Result<Option<PathBuf>, Refusal> {
-        let shared = self.company.home()?.path().join(".cargo/registry");
+        let shared = self.home.path().join(".cargo/registry");
         if what.of_commit || !self.closes(what, &shared)? {
             return Ok(None);
         }
@@ -1162,10 +1172,7 @@ impl Search for Queue<'_, '_> {
         commit: &Sha,
         readers: Readers,
     ) -> Result<Option<String>, String> {
-        let company = self.company;
-        let home = company.home().map_err(|error| error.to_string())?;
-        let names = Names::of(company.build(), home, company.env().clone())
-            .map_err(|error| error.to_string())?;
+        let names = self.names().map_err(|error| error.to_string())?;
         NameSearch(names).finds(clone, base, commit, readers)
     }
 }
@@ -1417,15 +1424,15 @@ impl AddArgs {
         let folder = std::env::current_dir()
             .map_err(|error| Refusal::new(format!("no folder: {error}")))?;
         let look = queue.look(&folder, lanes)?;
-        let home = queue.company.records_home()?;
+        let home = &queue.home;
         Ok(Ground {
             files: match &self.commit {
                 Some(commit) => {
                     let repo = GitDir::of(&folder)
-                        .and_then(|git| git.repository(places(), &home));
+                        .and_then(|git| git.repository(places(), home));
                     Files::at(&folder, repo, commit)
                 }
-                None => Files::of(&folder, &home),
+                None => Files::of(&folder, home),
             }?,
             look,
             heads: HeadAsk::default(),
@@ -2124,7 +2131,7 @@ impl AnewArgs {
         let line = self.request.map_or(Line::Main, Line::Request);
         let of_versions = self.repo.as_str() == PROGRAM_REPOSITORY && line == Line::Main;
         let beside = match of_versions {
-            true => Way::kept_builds(&company.home()?.work().join(BUILDS)).into(),
+            true => Way::kept_builds(&queue.home.work().join(BUILDS)).into(),
             false => Vec::new(),
         };
         let went = queue.runs.compile_anew(&self.repo, line, &beside)?;
@@ -2140,11 +2147,13 @@ impl AnewArgs {
 
 impl TurnArgs {
     /// Hands the place, which this process has as its input, on to one that outlives it.
-    fn starts(&self) -> Result<ExitCode, Refusal> {
+    fn starts(&self, home: &Home) -> Result<ExitCode, Refusal> {
         let program = std::env::current_exe();
         let started = program.and_then(|program| {
             let mut turn = Command::new(program);
-            turn.args(["run", TURN, &self.id.to_string()]);
+            // rustup and the folders of programs are looked for below HOME, and a member may have one of its own.
+            turn.args(["run", TURN, &self.id.to_string()])
+                .env("HOME", home.path());
             turn.new_session().start_alone()
         });
         started.map_err(|error| {
@@ -2155,7 +2164,7 @@ impl TurnArgs {
 
     fn run(self, queue: &Queue<'_, '_>) -> Result<ExitCode, Refusal> {
         if self.apart {
-            return self.starts();
+            return self.starts(&queue.home);
         }
         let entry = queue.runs.one(self.id)?.entry;
         if let Some(target) = entry.target().cloned() {
@@ -2179,7 +2188,7 @@ impl TurnArgs {
         let stop = StaffHold::of(queue.company, &what)?;
         let mut programs = Programs {
             kept: KeptPrograms::of(
-                queue.company.home()?,
+                &queue.home,
                 &queue.company.state_dir()?,
                 ShellToml::folders(queue.company.build()),
             ),

@@ -114,7 +114,7 @@ impl Company<'_> {
     pub(crate) fn kept_copy(&self, program: &Kept) -> Result<PathBuf, Refusal> {
         let folders = ShellToml::folders(self.build());
         Programs {
-            kept: KeptPrograms::of(self.home()?, &self.state_dir()?, folders),
+            kept: KeptPrograms::of(&self.records_home()?, &self.state_dir()?, folders),
             lays: &self.lays(),
             cargo_home: None,
             closed: Vec::new(),
@@ -126,7 +126,7 @@ impl Company<'_> {
     /// half unpacked in it moved aside.
     pub(crate) fn sessions_cargo(&self) -> Result<PathBuf, Refusal> {
         let sessions = SessionsCargo {
-            shared: self.home()?.path().join(".cargo"),
+            shared: self.records_home()?.path().join(".cargo"),
             own: self.members_dir()?.join("cargo"),
         };
         Self::aside(sessions.laid()?);
@@ -289,7 +289,7 @@ impl StartCommand {
                 "a light command of cargo reads the settings of the folder it starts in alone: leave out `{option}`"
             )));
         }
-        let home = ctx.company.home()?;
+        let home = &ctx.company.records_home()?;
         let folders = ShellToml::folders(ctx.company.build());
         let kept = KeptPrograms::of(home, &ctx.company.state_dir()?, folders.clone());
         let folder = env::current_dir()

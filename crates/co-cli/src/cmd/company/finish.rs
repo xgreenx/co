@@ -118,7 +118,7 @@ impl Command for FinishArgs {
                 ask::<ShowRoute>(place.daemon()?, message, ANSWER)?;
             }
         }
-        let runs = QueueRuns::of(place.home()?.clone());
+        let runs = QueueRuns::of(place.records_home()?);
         let done = Done {
             results: &results,
             seen: seen.as_ref(),
