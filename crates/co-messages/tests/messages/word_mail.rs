@@ -709,7 +709,8 @@ fn a_press_hands_a_comment_that_nobody_read_to_the_lead_once() {
 }
 
 /// Breaks: look whether it is unread before the append alone, and a comment that somebody reads meanwhile has two who
-/// answer; say nothing of why a press did nothing; or refuse the same press again that was carried out.
+/// answer; say nothing of why a press did nothing; refuse the same press again that was carried
+/// out; or refuse for good one whose comment has not gone out yet.
 #[test]
 fn a_press_and_a_read_at_the_same_moment_have_one_winner() {
     let press = |post: &Post, word| {
@@ -766,6 +767,18 @@ fn a_press_and_a_read_at_the_same_moment_have_one_winner() {
     for _ in 0..2 {
         assert_eq!(press(&post, word), refused);
     }
+
+    let post = Post::new();
+    post.desk.room.runs(&[(OVEN, ME)]);
+    let unsent = post.mail.words.press(SAFARI, 1, at_row("T-0001", "Oven"));
+    let word = unsent.expect("a comment").id;
+    let later = press(&post, word);
+    assert!(
+        matches!(&later, Worded::Refused(why) if why.contains("tries again")),
+        "{later:?}"
+    );
+    post.mail.deliver().expect("both go");
+    assert_eq!((post.asked(ME).len(), post.asked(LEAD).len()), (0, 1));
 
     let (post, ask, word) = begun();
     post.desk.room.runs(&[(OVEN, LEAD)]);
