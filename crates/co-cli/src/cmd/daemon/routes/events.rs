@@ -213,7 +213,6 @@ impl Common<'_> {
         });
         let table = Arc::new(WorkTable {
             talk: Arc::new(self.talk()),
-            seen: Arc::clone(&self.seen),
             stages: stages.clone(),
             reviews: Arc::new(self.board.clone()),
         });

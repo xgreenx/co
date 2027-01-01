@@ -185,7 +185,6 @@
               "gives": "Small gardens buy too."
             },
             "comments": 0,
-            "unseen": 0,
             "more": {
               "says": null,
               "taken": null,
@@ -264,7 +263,6 @@
               "gives": "No more calls about a delivery that never comes."
             },
             "comments": 2,
-            "unseen": 1,
             "more": {
               "says": null,
               "taken": "2026-05-04T09:35:00+00:00",
@@ -303,7 +301,6 @@
             ],
             "plain": null,
             "comments": 0,
-            "unseen": 0,
             "more": {
               "says": null,
               "taken": null,
@@ -333,7 +330,6 @@
             "requests": [],
             "plain": null,
             "comments": 0,
-            "unseen": 0,
             "more": {
               "says": null,
               "taken": null,
@@ -372,7 +368,6 @@
             "requests": [],
             "plain": null,
             "comments": 0,
-            "unseen": 0,
             "more": {
               "says": null,
               "taken": null,
@@ -404,7 +399,6 @@
             "requests": [],
             "plain": null,
             "comments": 0,
-            "unseen": 0,
             "more": null
           }
         },
@@ -430,7 +424,6 @@
             "requests": [],
             "plain": null,
             "comments": 0,
-            "unseen": 0,
             "more": {
               "says": null,
               "taken": null,
@@ -473,7 +466,6 @@
               "gives": null
             },
             "comments": 0,
-            "unseen": 0,
             "more": {
               "says": null,
               "taken": null,

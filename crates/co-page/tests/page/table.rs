@@ -137,7 +137,6 @@ impl Desk {
     ) -> impl Serves<Route = TableRoute, Error = Refusal> + use<> {
         WorkTable {
             talk: Arc::new(self.said.route()),
-            seen: Arc::clone(&self.seen),
             stages: Arc::new(Told(stages)),
             reviews: Arc::new(called),
         }
@@ -490,26 +489,23 @@ fn the_table_stands_while_nobody_tells_the_stages() {
     );
 }
 
-/// Breaks: count what was said at another row or at none; count the answers as comments; count an answer that was read at
-/// its row; or count a comment that names what is listed.
+/// Breaks: count what was said at another row or at none; or count a comment that names what is listed.
 #[test]
-fn a_row_counts_its_comments_and_the_answers_that_are_unread() {
+fn a_row_counts_its_comments() {
     let desk = Desk::open(BEGAN);
     let rows = [
         "Oven | dev-1 | any | 5 | | | | open",
         "Door | dev-1 | any | 3 | | | | open",
     ];
     desk.said.page.write("T-0001", "plan.md", &plan(&rows));
-    let said = || {
+    let comments = || {
         let table = desk.table(Err("GitHub is still being read"));
         let rows = table.epics[0].rows.iter();
-        rows.map(|row| (row.facts.said.comments, row.facts.said.unseen))
-            .collect::<Vec<_>>()
+        rows.map(|row| row.facts.comments).collect::<Vec<_>>()
     };
-    assert_eq!(said(), [(0, 0), (0, 0)]);
+    assert_eq!(comments(), [0, 0]);
     desk.answered_at(None, 1, "It is.");
     desk.answered_at(Some("Oven"), 2, "It is off.");
-    let read = desk.newest().place.to_string();
     desk.answered_at(Some("Oven"), 3, "Still.");
     let hidden = Word::About {
         task: task("T-0001"),
@@ -517,13 +513,7 @@ fn a_row_counts_its_comments_and_the_answers_that_are_unread() {
         text: format!("Is it as in {HIDDEN}?"),
     };
     desk.said.say(4, hidden);
-    assert_eq!(said(), [(2, 2), (0, 0)]);
-
-    let oven = "Oven".parse().expect("a row");
-    desk.seen
-        .seen(&task("T-0001"), Some(&oven), &read)
-        .expect("a mark");
-    assert_eq!(said(), [(2, 1), (0, 0)]);
+    assert_eq!(comments(), [2, 0]);
 }
 
 /// Breaks: count a cancelled row in the sum; show one that somebody else dropped, or that is open again in the plan; or
