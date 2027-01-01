@@ -24,7 +24,10 @@ use std::{
         Mutex,
         TryLockError,
     },
-    time::SystemTime,
+    time::{
+        Duration,
+        SystemTime,
+    },
 };
 
 use co_core::{
@@ -328,6 +331,32 @@ impl Reads {
         Ok(serde_json::from_slice(&reads[1..])?)
     }
 
+    /// How long a transcript's entry ids and prompts are kept once it stops being written. They only cache what a
+    /// later read of [`Reads::shares`] or [`Conversations::prompts_after`] takes again from the file, so a transcript
+    /// removed or silent this long loses them: a chat resumed after it is written again, so it is read anew. Its marks
+    /// stay while its file does, so a stop that stands is never forgotten.
+    const RETAIN: Duration = Duration::from_secs(2 * 24 * 60 * 60);
+
+    /// Lets go of the read-state a restarted daemon need not keep: the entry ids and prompts of a transcript removed or
+    /// not written within [`Reads::RETAIN`] of `now`, and every trace of a removed one. The ids and prompts are a cache
+    /// that a later read takes again from the file; the marks of a transcript that still stands are kept, so a person's
+    /// stop that has not been lifted is still found. Each transcript's file is read for its time now, so a chat silent
+    /// this long loses its ids even where its file's time stood still; a read that fails keeps the state, to lose none
+    /// over a passing fault.
+    pub fn forget_stale(&self, now: SystemTime) {
+        let here = |path: &Path| !matches!(Stat::of(path), Ok(None));
+        let fresh = |path: &Path| match Stat::of(path) {
+            Ok(Some(stat)) => now
+                .duration_since(stat.modified)
+                .map_or(true, |age| age <= Self::RETAIN),
+            Ok(None) => false,
+            Err(_) => true,
+        };
+        self.ids.forget(fresh);
+        self.heard.forget(here);
+        self.marks.forget(here);
+    }
+
     /// Writes the reads to `path`, after a line with the name of what they hold, and replaces the file whole. A
     /// transcript under a read now is left out, so the next daemon reads it from its start.
     pub fn save(&self, path: &Path) -> io::Result<()> {
@@ -432,6 +461,16 @@ impl<T: Clone> Grown<T> {
 }
 
 impl<T> Grown<T> {
+    /// Drops every transcript whose path `keep` refuses; a transcript under a read now is kept, since its slot cannot be
+    /// read without waiting on that read.
+    fn forget(&self, keep: impl Fn(&Path) -> bool) {
+        let mut slots = self.0.lock().whole();
+        slots.retain(|path, slot| match slot.try_lock() {
+            Err(TryLockError::WouldBlock) => true,
+            _ => keep(path),
+        });
+    }
+
     /// Each file's kept value and the stat it was taken at, in the order of the paths; a file under a read now is left out.
     fn kept(&self) -> Vec<(PathBuf, Stat, Arc<T>)> {
         let slots = self.0.lock().whole();

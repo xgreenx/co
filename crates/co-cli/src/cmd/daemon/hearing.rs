@@ -217,8 +217,10 @@ impl StoreHearing {
         }
     }
 
-    /// The hearing with `reads` as what earlier looks read of the transcripts, as [`StoreHearing::save`] left them.
+    /// The hearing with `reads` as what earlier looks read of the transcripts, as [`StoreHearing::save`] left them, the
+    /// read-state of transcripts long silent or gone let go at once, so a daemon does not carry it from the file.
     pub fn keeping(self, reads: Reads) -> StoreHearing {
+        reads.forget_stale(SystemTime::from(self.clock.now()));
         StoreHearing { reads, ..self }
     }
 
@@ -230,8 +232,10 @@ impl StoreHearing {
         }
     }
 
-    /// Saves what its looks read of the transcripts to `file`, for the next daemon to keep.
+    /// Saves what its looks read of the transcripts to `file`, for the next daemon to keep, the read-state of
+    /// transcripts long silent or gone let go first, so the file does not grow without bound.
     pub fn save(&self, file: &Path) -> io::Result<()> {
+        self.reads.forget_stale(SystemTime::from(self.clock.now()));
         self.reads.save(file)
     }
 
