@@ -24,7 +24,7 @@ const SCHEMA: &str = include_str!("writer.json");
 /// The most characters of a text that it reads.
 const GIVEN: usize = 6_000;
 /// What of 0 to 3 a text has to be worth to be kept: one that is worth less comes at too many steps that need nothing.
-pub(super) const ENOUGH: u8 = 3;
+pub(crate) const ENOUGH: u8 = 3;
 /// How many are kept at the most.
 const MOST: usize = 2;
 
