@@ -58,6 +58,14 @@ const FINISHED: &str = "finished:";
 /// The closing note of a task stopped before its work was done: its close asks nobody what they learned.
 pub const STOPPED: &str = "stopped:";
 
+/// Whether the closing note `note` says more than how the task ends.
+pub(crate) fn says_why(note: &str) -> bool {
+    let why = [STOPPED, FINISHED]
+        .iter()
+        .find_map(|how| note.strip_prefix(how));
+    !why.unwrap_or(note).trim().is_empty()
+}
+
 /// The state of each of a task's linked PRs on GitHub. A PR without one settles nothing and holds its task's
 /// merge step.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -183,11 +191,29 @@ impl Company<'_> {
         })
     }
 
-    /// Moves the task one step along its route; closing it is the manager's. The manager closes a stopped or finished
-    /// task from any step with a note starting `stopped:` or `finished:`; any other note keeps the route's order. Every
-    /// close needs its blockers resolved and its questions ended, and one that is not `stopped:` records who has not
-    /// said yet what they learned (`learned-owed`), whose queues then hold the task until each does. A note that holds a
-    /// credential is refused.
+    /// Refused where this session may not end `task`, which `co` opened for a review: its team lead and every manager may,
+    /// a member of it or not, with a note that says why.
+    fn may_end_review(&self, task: &Task, note: &str) -> Result<(), CompanyError> {
+        let staff = self.staff()?;
+        let own = staff.by_session(&self.session.id);
+        if own.is_none_or(|member| member.role != MANAGER) {
+            self.member_in(task, &staff, &[MANAGER, TEAM_LEAD])?;
+        }
+        if !says_why(note) {
+            return Err(Refusal::new(format!(
+                "{id} ends with a note that says why: co step {id} done --note \"{STOPPED} <why>\".",
+                id = task.id
+            ))
+            .into());
+        }
+        Ok(())
+    }
+
+    /// Moves the task one step along its route; closing it is the manager's, and the team lead's too where `co` opened it
+    /// for a review ([`Task::is_opened_for_review`]). They close a stopped or finished task from any step with a note
+    /// starting `stopped:` or `finished:`; any other note keeps the route's order. Every close needs its blockers resolved
+    /// and its questions ended, and one that is not `stopped:` records who has not said yet what they learned
+    /// (`learned-owed`), whose queues then hold the task until each does. A note that holds a credential is refused.
     pub fn step(
         &mut self,
         task_id: &str,
@@ -206,7 +232,11 @@ impl Company<'_> {
         };
         store.write(|write| {
             let mut task = write.load(task_id)?;
-            self.member(&task, roles)?;
+            if step == Step::Done && task.is_opened_for_review() {
+                self.may_end_review(&task, note)?;
+            } else {
+                self.member(&task, roles)?;
+            }
             self.clean(note)?;
             if !task.open() {
                 return Err(Refusal::new(format!("{task_id} is at done; the next step is none, not {step}.")).into());

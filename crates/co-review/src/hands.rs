@@ -27,6 +27,7 @@ use co_core::{
     RoleKey,
     RoleNames,
     SECURITY_AUDITOR,
+    StepTaken,
     TEAM_LEAD,
     TaskId,
     Verdict,
@@ -92,7 +93,10 @@ use crate::{
     company::Company,
     opened::Opener,
     plan::HandFile,
-    step::AUTO,
+    step::{
+        AUTO,
+        says_why,
+    },
 };
 
 /// The folder of a task's threads.
@@ -534,6 +538,9 @@ impl Giver<'_> {
             Body::PrSettled(settled) => {
                 self.may_settle(task, path, settled, event.body.kind())?;
             }
+            Body::StepTaken(taken) if self.ends_review(task, path, taken)? => {
+                return Ok(());
+            }
             Body::ChangeOpened(opened) => {
                 self.may_change(task, path, |opener| opener.may_open(opened))?;
             }
@@ -549,6 +556,23 @@ impl Giver<'_> {
             _ => {}
         }
         self.holds(Hands::of(&event.body), path, event.body.kind())
+    }
+
+    /// Whether `taken` is the end, with why, of a `task` that `co` opened for a review, and this member is its team lead.
+    fn ends_review(
+        &self,
+        task: &str,
+        path: &str,
+        taken: &StepTaken,
+    ) -> Result<bool, NotHanded> {
+        if taken.step != Step::Done.name() || !says_why(&taken.note) {
+            return Ok(false);
+        }
+        let task = self.store.shared(task);
+        let task = task.map_err(|error| NotHanded::unread(path, error))?;
+        let own = task.member_id(self.asking.member.as_str());
+        let leads = task.members.get(own).is_some_and(|role| role == TEAM_LEAD);
+        Ok(leads && task.is_opened_for_review())
     }
 
     /// Refused where `verdict` says that it is a review apart from any work, and the conversation that this member's chat runs

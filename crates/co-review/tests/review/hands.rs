@@ -17,6 +17,7 @@ use co_core::{
     LookOpened,
     LookTaken,
     PANEL,
+    Pinned,
     PrHandedUp,
     PrRow,
     PrSettled,
@@ -27,6 +28,7 @@ use co_core::{
     PushRef,
     ReviewEnded,
     ScopePlaces,
+    StepTaken,
     TakeSaid,
     Taken,
     Verdict,
@@ -799,6 +801,36 @@ fn no_line_gives_its_giver_a_role() -> Outcome {
         let line = format!(r#"{{"v":1,"at":"{AT}","session":"local_{key}",{rest}}}"#);
         let handed = case.adds(key, &case.log(), &line)?;
         assert_eq!(handed.is_ok(), may, "{key}, {rest}: {handed:?}");
+    }
+    Ok(())
+}
+
+/// Breaks: leave the end of such a task to a manager, whatever the command says; take one that does not say why; or let a lead
+/// of another task end it, or this one's a task that somebody opened.
+#[test]
+fn a_lead_hands_in_the_end_of_a_review_that_co_opened() -> Outcome {
+    let desk = Desk::open()?;
+    let commit = commit_id(HEAD);
+    desk.write_as("manager", Pinned { commit })?;
+    desk.hire("lead-9", "team-lead", "claude")?;
+    let review = desk.reviews("bo", "Keys")?.ok_or("a task")?.id;
+    let case = Case::of(desk)?;
+    for (key, task, note, may) in [
+        ("team-lead", &review, "stopped: not now", true),
+        ("manager", &review, "stopped: not now", true),
+        ("team-lead", &review, "stopped: ", false),
+        ("team-lead", &review, "", false),
+        ("lead-9", &review, "stopped: not now", false),
+        ("developer", &review, "stopped: not now", false),
+        ("team-lead", &case.desk.task, "stopped: not now", false),
+    ] {
+        let taken = StepTaken {
+            step: "done".to_owned(),
+            note: note.to_owned(),
+        };
+        let line = case.event(key, taken)?;
+        let handed = case.adds(key, &format!("{task}/events.jsonl"), &line)?;
+        assert_eq!(handed.is_ok(), may, "{key}, {task}, {note:?}: {handed:?}");
     }
     Ok(())
 }

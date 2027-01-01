@@ -670,6 +670,17 @@ impl Task {
             && link.is_some_and(|link| self.coworkers.contains(link))
     }
 
+    /// Whether `co` itself opened the task, for the review of a coworker's request that it linked. One that it opened for a
+    /// message of a chat is none.
+    pub fn is_opened_for_review(&self) -> bool {
+        let mut own = self.events.iter().filter(|event| event.session == WATCHER);
+        let is_opened = own
+            .next()
+            .is_some_and(|event| matches!(event.body, Body::Created(_)));
+        let links = |event: &Arc<Event>| matches!(&event.body, Body::PrLinked(linked) if !linked.author.is_empty());
+        is_opened && self.chatted.is_empty() && own.any(links)
+    }
+
     /// Whether `role` has reviewed `change`, which a coworker opened, so that whoever reviews it for that role reads it again.
     pub fn is_read_again(&self, change: &impl NamesChange, role: &RoleKey) -> bool {
         let thread = self.thread(&change.subject());

@@ -4,6 +4,8 @@ use co_core::{
     Decision,
     Mend,
     Pinned,
+    PrCoworkers,
+    PrLinked,
     PrState,
     Tags,
     Verdict,
@@ -12,6 +14,7 @@ use co_fixtures::{
     github::OWNER_LOGIN,
     tasks::{
         HEAD,
+        assigned,
         commit_id,
         found,
         pull,
@@ -30,17 +33,23 @@ use co_store::task::{
     Tasks as _,
 };
 
-use crate::fixture::{
-    Desk,
-    Outcome,
+use crate::{
+    fixture::{
+        Desk,
+        Outcome,
+        Refused as _,
+    },
+    new::chatted,
 };
 
+/// How a review is called off.
+const STOP: &str = "stopped: its author asks when they want it";
 const LEAD: &str = "local_team-lead";
 const NEW: &str = co_fixtures::pr!(31);
 
 impl Desk {
     /// The task of the request that `author` opened with `title`; none where one links it already.
-    fn reviews(&self, author: &str, title: &str) -> Outcome<Option<Task>> {
+    pub(crate) fn reviews(&self, author: &str, title: &str) -> Outcome<Option<Task>> {
         let pr = pull(NEW);
         let theirs = TheirRequest {
             pr: &pr,
@@ -115,5 +124,92 @@ fn a_credential_in_the_title_keeps_no_request_unread() -> Outcome {
     let secret = format!("ghp_{}", "a1B2".repeat(9));
     let task = desk.reviews("bo", &secret)?.ok_or("a task")?;
     assert_eq!(task.title, format!("Review: {NEW}"));
+    Ok(())
+}
+
+impl Desk {
+    /// The task of a request that `co` opened, whose staff has a manager where `managed`.
+    fn of_theirs(&self, managed: bool) -> Outcome<Task> {
+        let commit = commit_id(HEAD);
+        self.write_as("manager", Pinned { commit })?;
+        let task = self.reviews("bo", "Keys")?.ok_or("a task")?;
+        if managed {
+            self.write_to(
+                &task.id,
+                "team-lead",
+                assigned("manager", "local_manager", "dry-manager"),
+            )?;
+        }
+        Ok(self.store().load(&task.id)?)
+    }
+}
+
+/// Breaks: leave the end to a manager who is a member; take one without a reason; or let whoever reviews there end it.
+#[test]
+fn a_review_that_co_opened_is_ended_by_its_lead_or_a_manager_with_why() -> Outcome {
+    for managed in [true, false] {
+        for key in ["team-lead", "manager"] {
+            let desk = Desk::open()?;
+            desk.hire("manager", "manager", "claude")?;
+            let id = desk.of_theirs(managed)?.id;
+            let reads = assigned("developer", "local_peer", "dry-peer");
+            desk.write_to(&id, "team-lead", reads)?;
+            let ends = |key: &str, note: &str| desk.co(key).step(&id, Step::Done, note);
+            for note in ["", " ", "stopped:", "finished: "] {
+                assert_eq!(
+                    ends(key, note).refused(),
+                    format!(
+                        "{id} ends with a note that says why: co step {id} done --note \"stopped: <why>\"."
+                    ),
+                    "{key}, {note:?}"
+                );
+            }
+            assert_eq!(
+                ends("peer", STOP).refused(),
+                format!(
+                    "this belongs to manager or team-lead; this session is developer in {id}."
+                )
+            );
+            let refused = ends("architect", STOP).refused();
+            assert!(refused.contains("is not a member of"), "{refused}");
+
+            let task = ends(key, STOP)?;
+            let last = task.steps.last().ok_or("a step")?;
+            assert_eq!(
+                (last.step, last.session.as_str(), last.note.as_str()),
+                (Step::Done, format!("local_{key}").as_str(), STOP),
+                "managed: {managed}"
+            );
+        }
+    }
+    Ok(())
+}
+
+/// Breaks: go by the coworker's request alone, and a lead ends any task that links one; or by who opened the task alone, and a
+/// lead ends the work that a chat gave.
+#[test]
+fn a_task_that_links_a_coworkers_request_is_no_review_that_co_opened() -> Outcome {
+    let desk = Desk::open()?;
+    let linked = PrLinked {
+        url: pull(NEW).into(),
+        author: "bo".to_owned(),
+    };
+    desk.write_as("developer", linked)?;
+    desk.write_as("developer", PrCoworkers { url: pull(NEW) })?;
+    assert!(!desk.store().load(&desk.task)?.is_opened_for_review());
+    assert_eq!(
+        desk.co("team-lead")
+            .step(&desk.task, Step::Done, STOP)
+            .refused(),
+        format!(
+            "this belongs to manager; this session is team-lead in {}.",
+            desk.task
+        )
+    );
+
+    let id = desk.of_theirs(false)?.id;
+    assert!(desk.store().load(&id)?.is_opened_for_review());
+    desk.write_to(&id, "manager", chatted("1766000003.000100")?)?;
+    assert!(!desk.store().load(&id)?.is_opened_for_review());
     Ok(())
 }

@@ -26,7 +26,8 @@ pub struct StepArgs {
     /// The step it moves to.
     step: Step,
     /// With done: closes a stopped or finished task from any step; after `stopped: …` nobody is
-    /// asked what they learned.
+    /// asked what they learned. A task that co opened for a coworker's request is closed by its team lead too, and
+    /// the note says why.
     #[arg(long, default_value = "")]
     note: String,
 }
