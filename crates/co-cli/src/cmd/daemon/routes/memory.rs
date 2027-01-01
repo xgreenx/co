@@ -29,9 +29,14 @@ use crate::cmd::daemon::{
 };
 
 impl Common<'_> {
-    /// What finds the memories for a step; none where `[looks]` of `memory.toml` turned no way on as the daemon began.
+    /// What finds the memories for a step; none where `[looks]` of `memory.toml` turned no way on as the daemon began, or did not read:
+    /// the daemon serves without it.
     fn finder(&self) -> Result<Option<Arc<dyn Finder>>, Refusal> {
-        if LooksToml::of(&self.daemon.build)?.ways().is_empty() {
+        let looks = LooksToml::of(&self.daemon.build).unwrap_or_else(|error| {
+            tracing::warn!(%error, "co memory: no memory is looked for");
+            LooksToml::default()
+        });
+        if looks.ways().is_empty() {
             return Ok(None);
         }
         let program = env::current_exe().map_err(|error| {
