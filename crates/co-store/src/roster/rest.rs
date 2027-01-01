@@ -69,7 +69,7 @@ impl Roster {
     }
 
     /// The sessions of the members put to rest.
-    pub(crate) fn resting(&self) -> BTreeSet<String> {
+    pub fn resting(&self) -> BTreeSet<String> {
         let members = self.members().iter();
         let resting = members.filter(|member| self.rest_of(&member.name).is_some());
         resting.map(|member| member.session.clone()).collect()

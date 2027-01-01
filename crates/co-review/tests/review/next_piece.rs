@@ -497,6 +497,9 @@ fn a_row_that_waits_by_the_plan_keeps_its_member_for_its_run_alone() -> Outcome 
         let plan = desk.file("plan.md");
         let plan = plan.replacen("| any |", &format!("| {waits} |"), 1);
         fs::write(desk.path("plan.md"), plan)?;
+        let mut now = desk.co("manager").each_now(&Roster::of(desk.store())?)?;
+        let now = now.remove("local_dev-row").ok_or("no dev-row")?;
+        assert_eq!(now.has_taken(), expected.is_none(), "{waits}");
         let named = desk.piece("dev-row", Ended)?;
         assert_eq!(named.as_deref(), expected, "{waits}");
         let took = desk

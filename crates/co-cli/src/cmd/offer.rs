@@ -59,6 +59,7 @@ use co_store::{
         Roster,
     },
     store::Store,
+    task::Task,
 };
 use co_watch::{
     calls::KnowsSizes as _,
@@ -282,6 +283,17 @@ impl Offering for LiveOffers {
 
     fn launcher(&self, member: &Member) -> Presence {
         self.launchers.state(&member.name)
+    }
+
+    fn refusal(&self, task: &Task, row: &Row, member: &Member) -> Option<Refusal> {
+        Freed::refusal(member, row, task, &self.looks.settings().limits)
+    }
+
+    fn at_work(&self, roster: &Roster) -> Result<BTreeSet<String>, Refusal> {
+        let set = self.looks.settings();
+        let now = self.looks.company(&set).each_now(roster)?.into_iter();
+        let at_work = now.filter(|(_, now)| now.has_taken());
+        Ok(at_work.map(|(session, _)| session).collect())
     }
 }
 

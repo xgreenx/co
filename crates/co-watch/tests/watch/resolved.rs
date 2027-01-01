@@ -1,6 +1,7 @@
 //! The rows that wait no more: who hears of one, what a lead hears, and a pass that is the first, repeated or failed.
 
 use std::{
+    collections::BTreeSet,
     fs,
     slice,
     sync::Arc,
@@ -44,6 +45,7 @@ use co_messages::messages::{
     room::Part,
 };
 use co_store::{
+    Row,
     action::Action,
     roster::{
         Assigned,
@@ -51,9 +53,14 @@ use co_store::{
         Except,
         Member,
         Released,
+        RestEnd,
+        Roster,
         Why,
     },
-    task::Step,
+    task::{
+        Step,
+        Task,
+    },
 };
 use co_watch::{
     duty::{
@@ -70,7 +77,10 @@ use co_watch::{
     },
 };
 
-use crate::duties::Desk;
+use crate::duties::{
+    Desk,
+    Wakes as _,
+};
 
 /// The staffed task (co-fixtures' `TaskFolder::staffed`).
 const TASK: &str = "T-0001";
@@ -119,6 +129,14 @@ impl Offering for To {
     fn launcher(&self, _: &Member) -> Presence {
         Presence::Down
     }
+
+    fn refusal(&self, _: &Task, _: &Row, _: &Member) -> Option<Refusal> {
+        None
+    }
+
+    fn at_work(&self, _: &Roster) -> Result<BTreeSet<String>, Refusal> {
+        Ok(BTreeSet::new())
+    }
 }
 
 impl Offering for AtWork {
@@ -136,6 +154,14 @@ impl Offering for AtWork {
 
     fn launcher(&self, _: &Member) -> Presence {
         Presence::Down
+    }
+
+    fn refusal(&self, _: &Task, _: &Row, _: &Member) -> Option<Refusal> {
+        None
+    }
+
+    fn at_work(&self, _: &Roster) -> Result<BTreeSet<String>, Refusal> {
+        Ok(BTreeSet::new())
     }
 }
 
@@ -440,6 +466,14 @@ impl Offering for WithSteps {
     fn launcher(&self, _: &Member) -> Presence {
         Presence::Down
     }
+
+    fn refusal(&self, _: &Task, _: &Row, _: &Member) -> Option<Refusal> {
+        None
+    }
+
+    fn at_work(&self, _: &Roster) -> Result<BTreeSet<String>, Refusal> {
+        Ok(BTreeSet::new())
+    }
 }
 
 /// Offers as [`To`] does, where a row that names no feature is offered to nobody.
@@ -460,6 +494,14 @@ impl Offering for WithFeature {
 
     fn launcher(&self, _: &Member) -> Presence {
         Presence::Down
+    }
+
+    fn refusal(&self, _: &Task, _: &Row, _: &Member) -> Option<Refusal> {
+        None
+    }
+
+    fn at_work(&self, _: &Roster) -> Result<BTreeSet<String>, Refusal> {
+        Ok(BTreeSet::new())
     }
 }
 
@@ -1120,12 +1162,18 @@ const NEON: (&str, &str) = ("neon-1", "local_neon");
 struct Launched {
     launcher: Presence,
     asks_feature: bool,
+    /// Whether [`NEON`] has a row in work.
+    at_work: bool,
+    /// Why the take refuses it each row.
+    refuses: Option<&'static str>,
 }
 
 impl Launched {
     const UP: Launched = Launched {
         launcher: Presence::Idle,
         asks_feature: false,
+        at_work: false,
+        refuses: None,
     };
 }
 
@@ -1144,6 +1192,15 @@ impl Offering for Launched {
 
     fn launcher(&self, _: &Member) -> Presence {
         self.launcher
+    }
+
+    fn refusal(&self, _: &Task, _: &Row, _: &Member) -> Option<Refusal> {
+        self.refuses.map(Refusal::new)
+    }
+
+    fn at_work(&self, _: &Roster) -> Result<BTreeSet<String>, Refusal> {
+        let at_work = self.at_work.then(|| NEON.1.to_owned());
+        Ok(at_work.into_iter().collect())
     }
 }
 
@@ -1248,8 +1305,12 @@ fn a_row_that_waits_or_is_held_calls_its_launched_member_once_it_opens() {
         "| Read | only neon-1 | | held (until run 128) |",
     ]);
     assert_eq!(desk.calls(Launched::UP), (vec![], false));
-    desk.after(&["| Read | only neon-1 | | open |"]);
-    assert_eq!(desk.calls(Launched::UP), (vec![call("Read")], false));
+    desk.after(&[
+        "| Mark | dry-developer | | done |",
+        "| Read | only neon-1 | Mark | open |",
+    ]);
+    let came = format!("{}\nWhat it waited for:\n- `Mark` is done.", call("Read"));
+    assert_eq!(desk.calls(Launched::UP), (vec![came], false));
 }
 
 #[test]
@@ -1257,8 +1318,12 @@ fn a_launched_member_at_work_is_called_to_its_next_row_once_that_ends() {
     let next = "| Next | only neon-1 | | open |";
     let desk =
         Desk::launches(&["| Read | neon-1 (took; was only neon-1) | | open |", next]);
+    let at_work = Launched {
+        at_work: true,
+        ..Launched::UP
+    };
     assert_eq!(
-        desk.calls(Launched::UP),
+        desk.calls(at_work),
         (vec![], false),
         "the end of a row is news by itself"
     );
@@ -1324,6 +1389,62 @@ fn a_launched_member_that_rests_is_not_called() {
     let desk = Desk::launches(&["| Read | only neon-1 | | open |"]);
     desk.rests(NEON.0);
     assert_eq!(desk.calls(Launched::UP), (vec![], false));
+    let ends = || {
+        let end = Change::RestEnd(RestEnd {
+            at: NOW.parse::<jiff::Timestamp>().unwrap().into(),
+            name: NEON.0.to_owned(),
+            by: MANAGER.to_owned(),
+        });
+        desk.roster(end, "rest end");
+        desk.room.moved(Part::Store);
+    };
+    assert!(desk.duty(Launched::UP).is_woken_by(ends));
+    assert_eq!(desk.calls(Launched::UP), (vec![call("Read")], false));
+}
+
+#[test]
+fn an_unread_answer_that_starts_no_turn_keeps_no_row_from_calling() {
+    let desk = Desk::launches(&["| Read | only neon-1 | | open |"]);
+    let answer = WatcherNotice {
+        address: NEON.1.to_owned(),
+        to: vec![NEON.1.to_owned()],
+        text: "The second part.".to_owned(),
+        at: NOW.parse::<jiff::Timestamp>().unwrap().into(),
+        wake: Wake::Now,
+    };
+    let id = desk.room.read(Mailroom::next_id);
+    let sent = Sent {
+        sender: PEER.to_owned(),
+        name: "dry-peer".to_owned(),
+        notice: false,
+        answer: true,
+        ..answer.sent(id)
+    };
+    assert!(sent.prompts());
+    desk.room.add(vec![Record::Sent(sent)]).unwrap();
+    assert_eq!(desk.calls(Launched::UP), (vec![call("Read")], false));
+}
+
+#[test]
+fn a_row_whose_take_is_refused_calls_nobody_and_its_lead_hears_why_once() {
+    let desk = Desk::launches(&["| Read | only neon-1 | | open |"]);
+    let refused = || {
+        desk.at(NOW);
+        let offers = Launched {
+            refuses: Some("it is too large."),
+            ..Launched::UP
+        };
+        let Passed::Told(ids) = desk.duties.turn(&mut desk.duty(offers)) else {
+            panic!("the pass did not run")
+        };
+        let sent = ids.into_iter().map(|id| desk.room.logged(id));
+        sent.map(|sent| (sent.to.join(" "), sent.text))
+            .collect::<Vec<_>>()
+    };
+    let why = "T-0001 row `Read` names neon-1, and its take would be refused, so nobody is called to it: it is too large.";
+    assert_eq!(refused(), [(LEAD.to_owned(), why.to_owned())]);
+    assert_eq!(refused(), [], "a later pass");
+    assert_eq!(desk.calls(Launched::UP), (vec![call("Read")], false));
 }
 
 #[test]
