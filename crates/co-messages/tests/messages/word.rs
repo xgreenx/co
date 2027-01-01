@@ -395,6 +395,17 @@ fn each_form_makes_its_sentence() {
     );
     let undo = Word::Undo { word: id("W-0009") };
     assert_eq!(desk.sentence(16, undo), "Undo: Move T-0001 to Next.");
+    let to_lead = Word::ToLead { word: id("W-0011") };
+    assert!(to_lead.by_program() && !to_lead.undoable());
+    assert_eq!(
+        desk.sentence(25, to_lead),
+        "Ask the lead now: About T-0001: The oven is hot."
+    );
+    let no_comment = Word::ToLead { word: id("W-0009") };
+    assert!(matches!(
+        desk.words.ask(no_comment, &[]),
+        Err(NotSaid::NoComment(_))
+    ));
     let row = RowName::try_from("Oven".to_owned()).unwrap();
     assert_eq!(
         desk.sentence(24, assign(Some(row))),

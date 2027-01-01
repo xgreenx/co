@@ -51,6 +51,8 @@ pub(crate) enum Piece<'p> {
     /// A word of the owner's from the page.
     Word {
         said: &'p Said,
+        /// The row that it is said at, or that the word which it hands on is.
+        row: Option<&'p RowName>,
         recorded: Vec<Recorded<'p>>,
     },
     /// A line of the task's `intake.md`.
@@ -95,17 +97,16 @@ impl<'p> Piece<'p> {
 
     /// The row that it is said at: that of the owner's word, or of the word it answers.
     pub(crate) fn row(&self) -> Option<&'p RowName> {
-        let said = match self {
-            Piece::Word { said, .. } => said,
-            Piece::Answer { to, .. } => to,
+        match self {
+            Piece::Word { row, .. } => *row,
+            Piece::Answer { to, .. } => to.word.as_ref().and_then(Word::at_row),
             Piece::Saying { .. }
             | Piece::Message { .. }
             | Piece::Decided { .. }
             | Piece::Note { .. }
             | Piece::Question(_)
-            | Piece::Merged(_) => return None,
-        };
-        said.word.as_ref().and_then(Word::at_row)
+            | Piece::Merged(_) => None,
+        }
     }
 
     /// Whether it is the saying `id`, by the messages that `ledger` knows its decisions to stand on.
@@ -167,7 +168,15 @@ impl<'p> Piece<'p> {
     pub(crate) fn said(said: &'p Said) -> (Place, Piece<'p>) {
         let recorded = Vec::new();
         let place = Place::logged(said.at, Number::Word(said.id));
-        (place, Piece::Word { said, recorded })
+        let row = said.word.as_ref().and_then(Word::at_row);
+        (
+            place,
+            Piece::Word {
+                said,
+                row,
+                recorded,
+            },
+        )
     }
 }
 
@@ -225,6 +234,19 @@ impl<'p> Pieces<'p> {
         let mut own: HashMap<(Moment, &str), Place> = HashMap::new();
         let mut pieces: BTreeMap<Place, Piece<'p>> =
             self.words.into_iter().map(Piece::said).collect();
+        // A press stands in the chat of the row whose comment it hands on.
+        let handed = |piece: &Piece<'p>| {
+            let named = piece.word()?.word.as_ref()?.names()?;
+            pieces.get(words.get(&named)?)?.row()
+        };
+        let pressed = pieces
+            .iter()
+            .filter_map(|(place, piece)| handed(piece).map(|row| (place.clone(), row)));
+        for (place, at) in pressed.collect::<Vec<_>>() {
+            if let Some(Piece::Word { row, .. }) = pieces.get_mut(&place) {
+                *row = Some(at);
+            }
+        }
         for saying in self.sayings {
             let recorded = Vec::new();
             pieces.insert(of_saying(saying), Piece::Saying { saying, recorded });

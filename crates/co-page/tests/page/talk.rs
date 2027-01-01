@@ -1406,7 +1406,8 @@ fn a_word_stands_in_the_talk_of_its_task_with_its_decision() {
 }
 
 /// Breaks: look for the mail of a piece by its whole key, and a comment that nobody read counts as read; name who reads it from
-/// another source than what sends it; or keep the old reader's name after a hand-over.
+/// another source than what sends it; keep the old reader's name after a hand-over; offer the lead a comment that somebody
+/// has; or leave a press out of the chat of its row.
 #[test]
 fn a_comment_at_a_piece_says_who_will_read_it_and_who_has() {
     let said = Said::open();
@@ -1422,7 +1423,7 @@ fn a_comment_at_a_piece_says_who_will_read_it_and_who_has() {
         row: Some(row.clone()),
         text: "Is it dry?".into(),
     };
-    said.say(1, about);
+    said.say(1, about.clone());
     said.mail.deliver().expect("it goes");
     let looks = || {
         let ask = Ask {
@@ -1432,13 +1433,16 @@ fn a_comment_at_a_piece_says_who_will_read_it_and_who_has() {
         };
         let talk = said.route().serve(ask).expect("a talk");
         let What::Word {
-            stands, browser, ..
+            stands,
+            browser,
+            to_lead,
+            ..
         } = &talk.part.entries[0].what
         else {
             panic!("a word in {talk:?}")
         };
         assert!(browser.is_some());
-        (talk.goes_to, stands.clone())
+        (talk.goes_to, stands.clone(), *to_lead)
     };
     let runs = |member: Option<&str>| {
         let mut runners = Runners::default();
@@ -1460,7 +1464,8 @@ fn a_comment_at_a_piece_says_who_will_read_it_and_who_has() {
         })
     };
     runs(None);
-    let (goes_to, stands) = looks();
+    let (goes_to, stands, to_lead) = looks();
+    assert!(to_lead, "nobody has read it");
     assert_eq!(goes_to, piece(None));
     assert!(
         matches!(stands, Some(Stands::Sent { to: None, .. })),
@@ -1478,12 +1483,43 @@ fn a_comment_at_a_piece_says_who_will_read_it_and_who_has() {
         .room
         .mark_read("local_two", &ask, at(30))
         .expect("a read");
-    let (goes_to, stands) = looks();
+    let (goes_to, stands, to_lead) = looks();
+    assert!(!to_lead, "dev-2 has read it");
     assert_eq!(goes_to, piece(Some("dev-2")));
     assert!(
         matches!(&stands, Some(Stands::Taken { by: Some(by), .. }) if by.as_str() == "dev-2"),
         "{stands:?}"
     );
+
+    runs(None);
+    let word = said.say(2, about);
+    said.say(3, Word::ToLead { word });
+    said.mail.deliver().expect("it goes");
+    let at = |row: Option<&RowName>| {
+        let ask = Ask {
+            task: Some(task("T-0001")),
+            row: row.cloned(),
+            ..Ask::default()
+        };
+        said.route().serve(ask).expect("a talk").part.entries
+    };
+    for entries in [at(Some(&row)), at(None)] {
+        let [pressed, comment, ..] = &entries[..] else {
+            panic!("a press and its comment: {entries:?}")
+        };
+        assert!(
+            matches!(&pressed.what, What::Word { row: Some(at), .. } if *at == row),
+            "{pressed:?}"
+        );
+        let What::Word {
+            stands, to_lead, ..
+        } = &comment.what
+        else {
+            panic!("a word: {comment:?}")
+        };
+        assert!(!to_lead, "it is handed on");
+        assert!(matches!(stands, Some(Stands::Sent { .. })), "{stands:?}");
+    }
 
     let whole = said.route().serve(Ask {
         task: Some(task("T-0001")),

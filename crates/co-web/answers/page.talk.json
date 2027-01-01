@@ -1,6 +1,44 @@
 {
   "entries": [
     {
+      "place": "2026-05-04T09:30:00/W-0004",
+      "day": "2026-05-04",
+      "at": "2026-05-04T09:30:00+00:00",
+      "kind": "word",
+      "id": "W-0004",
+      "text": "Show the bus stop too.",
+      "task": "T-0001",
+      "row": "Map",
+      "browser": "browser",
+      "readers": [
+        {
+          "member": null,
+          "asked": true,
+          "read": false,
+          "until": null
+        },
+        {
+          "member": "lead-1",
+          "asked": false,
+          "read": false,
+          "until": null
+        },
+        {
+          "member": "manager",
+          "asked": false,
+          "read": false,
+          "until": null
+        }
+      ],
+      "to_lead": true,
+      "stands": {
+        "is": "sent",
+        "to": null,
+        "since": "2026-05-04T09:30:00+00:00"
+      },
+      "settled": []
+    },
+    {
       "place": "2026-05-04T09:20:00/W-0003",
       "day": "2026-05-04",
       "at": "2026-05-04T09:20:00+00:00",

@@ -60,6 +60,7 @@ pub use change::{
     NotChanged,
 };
 pub use log::LogError;
+pub(crate) use mail::NO_YES;
 pub use mail::WordMail;
 pub use reader::{
     CommentReader,
@@ -237,6 +238,11 @@ pub enum Word {
         /// The word.
         word: WordId,
     },
+    /// Hands a comment that nobody has read at its piece of work to the task's team lead.
+    ToLead {
+        /// The comment.
+        word: WordId,
+    },
 }
 
 /// What a word has beside its kind.
@@ -320,7 +326,11 @@ impl Word {
             Word::Pause { task, .. } => sets(Thing::Pause, task),
             Word::Later { .. } => alters(Altered::Item),
             Word::Quiet { .. } => alters(Altered::Builds),
-            Word::Staff { .. } | Word::Stop | Word::GoOn | Word::Undo { .. } => none,
+            Word::Staff { .. }
+            | Word::Stop
+            | Word::GoOn
+            | Word::Undo { .. }
+            | Word::ToLead { .. } => none,
         }
     }
 
@@ -330,9 +340,17 @@ impl Word {
     }
 
     /// The task it names; none for a form without one, which may still belong to the task of its item or of the word it
-    /// takes back.
+    /// takes back or hands on.
     pub fn task(&self) -> Option<&TaskId> {
         self.parts().task
+    }
+
+    /// The word that it takes back or hands on, in whose task it stands.
+    pub fn names(&self) -> Option<WordId> {
+        match self {
+            Word::Undo { word } | Word::ToLead { word } => Some(*word),
+            _ => None,
+        }
     }
 
     /// The row it says something about.
@@ -356,6 +374,7 @@ impl Word {
                 Word::Stop
                     | Word::GoOn
                     | Word::Undo { .. }
+                    | Word::ToLead { .. }
                     | Word::Assign { row: Some(_), .. }
                     | Word::PlaceTask { .. }
                     | Word::PlaceRow { .. }
@@ -365,7 +384,7 @@ impl Word {
     }
 
     /// The sentence it makes. `about` is what it answers or takes back, in words: the item's question, or the sentence of
-    /// the word that [`Word::Undo`] names. `files`: how many it carries.
+    /// the word that [`Word::Undo`] or [`Word::ToLead`] names. `files`: how many it carries.
     fn sentence(&self, about: &str, files: usize) -> String {
         let written = |text| Written { text, files };
         match self {
@@ -440,6 +459,7 @@ impl Word {
             }
             Word::Quiet { on: false } => "This Mac builds at full speed.".to_owned(),
             Word::Undo { .. } => format!("Undo: {about}"),
+            Word::ToLead { .. } => format!("Ask the lead now: {about}"),
         }
     }
 }

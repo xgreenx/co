@@ -201,7 +201,7 @@ pub struct Sent {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reply: Option<MessageId>,
     /// The member whose queue the ask `reply` leaves, for one that moved to another member unbegun, or the action that it lay
-    /// at until that was over: its asker is still its sender.
+    /// at: its asker is still its sender.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub moved_from: Option<String>,
     /// An answer whose sender asks for one back, or a watcher's message that does: it waits in the recipient's queue as

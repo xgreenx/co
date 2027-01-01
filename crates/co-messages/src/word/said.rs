@@ -214,6 +214,9 @@ pub enum NotSaid {
     /// The word can't be taken back.
     #[error("{0} can't be taken back")]
     Fixed(WordId),
+    /// The word is no comment, which alone is handed to a team lead.
+    #[error("{0} is no comment about a task")]
+    NoComment(WordId),
     /// The form was sent before with something else in it.
     #[error("you sent this already, as {0}")]
     Sent(WordId),
@@ -509,7 +512,7 @@ impl Words {
         }
     }
 
-    /// What `word` answers or takes back, in words, empty for any other; refused where it names something that isn't
+    /// What `word` answers, takes back or hands on, in words, empty for any other; refused where it names something that isn't
     /// there any more.
     fn about(&self, word: &Word, log: &Log, now: Timestamp) -> Result<String, NotSaid> {
         let listed = |n: u32| self.company.item(n).ok_or(NotListed(n));
@@ -551,6 +554,13 @@ impl Words {
                 return match said.word.as_ref().is_some_and(Word::undoable) {
                     true => Ok(said.sentence.clone()),
                     false => Err(NotSaid::Fixed(*word)),
+                };
+            }
+            Word::ToLead { word } => {
+                let said = log.get(*word)?;
+                return match &said.word {
+                    Some(Word::About { .. }) => Ok(said.sentence.clone()),
+                    _ => Err(NotSaid::NoComment(*word)),
                 };
             }
             _ => {}

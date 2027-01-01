@@ -151,6 +151,7 @@ pub enum Says {
     Pause,
     Quiet,
     Undo,
+    ToLead,
 }
 
 /// A place in a script of the page.

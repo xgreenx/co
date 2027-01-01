@@ -61,6 +61,7 @@ use crate::{
         reads::Reading,
     },
     send::Sending,
+    word::NO_YES,
 };
 
 /// `msg.taken`: the caller has a message.
@@ -194,26 +195,35 @@ impl Mailroom {
 }
 
 impl Sent {
-    /// This open ask of the owner's, which lay at `action` until that was over, as it goes on `to` an address and its members at
-    /// `at`. Its id is the one it has until it is logged.
-    fn goes_on(
+    /// What is logged as this open ask of the owner's, which lay at `action`, goes on `to` an address and its members as `id`,
+    /// who read below it `why` they are asked. Whoever takes the action next reads no comment that somebody else has, so the
+    /// watcher marks it read there.
+    pub(crate) fn goes_on(
         &self,
         action: &Action,
         (address, to): (String, Vec<String>),
-        at: At,
-    ) -> Sent {
-        Sent {
+        why: &str,
+        (id, at): (MessageId, At),
+    ) -> [Record; 2] {
+        let read = Read {
+            id: self.id,
+            reader: WATCHER.to_owned(),
+            at,
+        };
+        let asked = Sent {
+            id,
             at,
             to,
             address,
             text: format!(
-                "{}\nFrom co: {action} is over and nobody answered this there, so you are asked.",
-                self.text
+                "{}\nFrom co: {why}",
+                self.text.strip_suffix(NO_YES).unwrap_or(&self.text)
             ),
             reply: Some(self.id),
             moved_from: Some(action.to_string()),
             ..self.clone()
-        }
+        };
+        [Record::Read(read), Record::Sent(asked)]
     }
 }
 
@@ -255,13 +265,7 @@ impl WatcherSends {
                 let id = sent.id;
                 let is_ask = mailroom.is_open(id);
                 if is_ask && sent.word().is_some() {
-                    moved.push(sent.goes_on(action, asked(action), at));
-                    // Its next taker, where the action opens again, reads no comment that somebody else has.
-                    ended.push(Record::Read(Read {
-                        id,
-                        reader: WATCHER.to_owned(),
-                        at,
-                    }));
+                    moved.push((action, sent));
                     continue;
                 }
                 if sent.sender != WATCHER {
@@ -286,8 +290,12 @@ impl WatcherSends {
             let many = told.len();
             ended.extend(mailroom.numbered(told.into_iter()));
             let ids = mailroom.next_ids().skip(many);
-            let moved = moved.into_iter().zip(ids);
-            ended.extend(moved.map(|(sent, id)| Record::Sent(Sent { id, ..sent })));
+            ended.extend(moved.into_iter().zip(ids).flat_map(|((action, sent), id)| {
+                let why = format!(
+                    "{action} is over and nobody answered this there, so you are asked."
+                );
+                sent.goes_on(action, asked(action), &why, (id, at))
+            }));
             ended
         };
         self.room

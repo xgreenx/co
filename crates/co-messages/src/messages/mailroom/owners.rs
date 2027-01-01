@@ -15,6 +15,7 @@ use crate::messages::{
     record::{
         MessageId,
         Record,
+        Sent,
     },
     taken::Taken,
 };
@@ -35,7 +36,50 @@ pub(crate) enum Instead {
     Asked(String),
 }
 
+/// Why a word is not handed from its piece of work to the team lead.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NotHanded {
+    /// It has gone to nobody yet.
+    Unsent,
+    /// The team lead or the managers are asked already.
+    WithMembers,
+    /// The owner has an answer.
+    Answered,
+    /// Somebody read it at its piece.
+    Read {
+        /// Who has the piece, by session; none while nobody does.
+        by: Option<String>,
+    },
+    /// The team lead has the piece, by session.
+    Leads(String),
+}
+
 impl Mailroom {
+    /// The ask of `word` that the owner may hand to `lead`, with the piece of work where it waits: nobody has read it there, and
+    /// somebody else than `lead` has the piece, or nobody.
+    pub fn handed(
+        &self,
+        word: WordId,
+        lead: Option<&str>,
+    ) -> Result<(Action, &Sent), NotHanded> {
+        let id = self.word_ask(word).ok_or(NotHanded::Unsent)?;
+        let place = self.lies_at(id).ok_or(NotHanded::WithMembers)?;
+        let mail = self.inbox(place);
+        let sent = mail.ask(id).filter(|_| self.word_waits(word));
+        let sent = sent.ok_or(NotHanded::Answered)?;
+        let action = sent.action().ok_or(NotHanded::WithMembers)?;
+        let worker = self.worker_of(&action);
+        if !mail.waits(id) {
+            return Err(NotHanded::Read {
+                by: worker.map(str::to_owned),
+            });
+        }
+        match worker.filter(|worker| lead == Some(*worker)) {
+            Some(lead) => Err(NotHanded::Leads(lead.to_owned())),
+            None => Ok((action, sent)),
+        }
+    }
+
     /// The one ask of `word` where the word itself lies now: the newest that it sent, since one that moves keeps the word as its
     /// sender. An ask by which a member handed it on is that member's own. None for a word that asks nobody.
     pub fn word_ask(&self, word: WordId) -> Option<MessageId> {

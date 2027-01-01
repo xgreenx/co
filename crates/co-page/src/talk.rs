@@ -6,7 +6,10 @@ pub(crate) mod pieces;
 use std::{
     collections::BTreeMap,
     fmt,
-    ops::Bound,
+    ops::{
+        Bound,
+        Not,
+    },
     str::FromStr,
     sync::Arc,
 };
@@ -268,6 +271,10 @@ pub enum What {
         browser: Option<Line>,
         /// Who got it as a message; empty until it goes out.
         readers: Vec<WordReader>,
+        /// Whether the owner can hand it to the team lead now: it waits at a piece of work where nobody has read it, and the lead
+        /// does not have that piece.
+        #[serde(default, skip_serializing_if = "Not::not")]
+        to_lead: bool,
         /// How far it is; none once it is answered, and for one that asks nobody.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         stands: Option<Stands>,
@@ -500,12 +507,15 @@ impl<S: Serves<Route = StaffRoute>> Serves for TaskTalk<S> {
             repos,
             task: task.as_ref(),
         };
-        let goes_to = task.as_ref().map(|task| {
-            let goes = self.words.goes_to(task, row.as_ref());
-            self.reads(goes, &judge)
-        });
+        let goes = task
+            .as_ref()
+            .map(|task| self.words.goes_to(task, row.as_ref()));
+        // Every row of a task has its one lead.
+        let lead = goes.as_ref().and_then(CommentReader::lead);
+        let lead = lead.map(str::to_owned);
+        let goes_to = goes.map(|goes| self.reads(goes, &judge));
         let part = Place::part(all, before.as_ref(), TalkRoute::MOST, |place, piece| {
-            self.entry(place.clone(), &piece, &judge)
+            self.entry(place.clone(), &piece, lead.as_deref(), &judge)
         })?;
         Ok(Talk { part, goes_to })
     }
@@ -545,8 +555,10 @@ impl<S> TaskTalk<S> {
                     Word::Answer { item, .. }
                     | Word::AskBack { item, .. }
                     | Word::Later { item, .. } => mailroom.task_of_item(*item).cloned(),
-                    Word::Undo { word } => tasks.get(word).cloned(),
-                    named => named.task().cloned(),
+                    other => match other.names() {
+                        Some(word) => tasks.get(&word).cloned(),
+                        None => other.task().cloned(),
+                    },
                 };
                 tasks.extend(of.map(|of| (said.id, of)));
             }
@@ -592,15 +604,20 @@ impl<S> TaskTalk<S> {
         })
     }
 
-    /// The entry of `piece`; none where the page may not show it.
+    /// The entry of `piece`, in a task that `lead` leads; none where the page may not show it.
     fn entry(
         &self,
         place: Place,
         piece: &Piece<'_>,
+        lead: Option<&str>,
         judge: &Judge<'_>,
     ) -> Result<Option<Entry>, Refusal> {
         let (at, what) = match piece {
-            Piece::Word { said, recorded } => {
+            Piece::Word {
+                said,
+                row,
+                recorded,
+            } => {
                 let (Some(text), Some(settled)) =
                     (judge.word(said), judge.settled(recorded))
                 else {
@@ -612,9 +629,12 @@ impl<S> TaskTalk<S> {
                     text,
                     files: said.files.clone(),
                     task: judge.task.cloned(),
-                    row: said.word.as_ref().and_then(Word::at_row).cloned(),
+                    row: row.cloned(),
                     browser: judge.reader.line(&said.browser, &[]),
                     readers,
+                    to_lead: self
+                        .room
+                        .read(|mailroom| mailroom.handed(said.id, lead).is_ok()),
                     stands,
                     settled,
                 };

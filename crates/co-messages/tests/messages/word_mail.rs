@@ -6,9 +6,11 @@ use std::{
     io::Write as _,
     sync::{
         Arc,
+        Barrier,
         Mutex,
         mpsc,
     },
+    thread,
 };
 
 use co_core::{
@@ -69,6 +71,7 @@ use co_messages::{
         NoPiece,
         Word,
         WordMail,
+        Worded,
         Words,
         WorkNotices,
     },
@@ -619,6 +622,7 @@ fn a_comment_open_at_the_end_of_its_piece_moves_to_the_lead_once() {
         };
         let sent = post.desk.room.logged(moved);
         assert_eq!((sent.reply, sent.word()), (Some(ask), post.word()));
+        assert!(!sent.text.contains("ask your lead"), "{sent:?}");
         assert!(
             sent.text.contains("is over and nobody answered"),
             "{sent:?}"
@@ -627,7 +631,7 @@ fn a_comment_open_at_the_end_of_its_piece_moves_to_the_lead_once() {
         let received = Received::of(&sent, &staff.directory).expect("a message");
         let header = Header(&received).to_string();
         assert!(
-            header.ends_with(&format!("(moved from {OVEN}, which is over)")),
+            header.ends_with(&format!("(moved from {OVEN})")),
             "{header}"
         );
 
@@ -656,6 +660,136 @@ fn a_comment_open_at_the_end_of_its_piece_moves_to_the_lead_once() {
                 .expect_err("a second answer");
         } else {
             post.answer(LEAD, moved, "It is.", false).expect("the lead");
+        }
+    }
+}
+
+/// Breaks: leave the comment with whoever takes the piece next, who answers beside the lead; send it again with the next
+/// look; or send it to a lead where nobody leads the task.
+#[test]
+fn a_press_hands_a_comment_that_nobody_read_to_the_lead_once() {
+    for (task, asked, name) in [("T-0001", LEAD, "lead-1"), ("T-0002", BOSS, "manager")] {
+        let post = Post::new();
+        post.desk.room.runs(&[]);
+        let comment = post.say(1, at_row(task, "Oven"))[0].clone();
+        let word = comment.word().expect("its number");
+        let pressed = post.say(2, Word::ToLead { word });
+        post.next().deliver().expect("nothing is left");
+
+        let [moved] = post.asked(asked)[..] else {
+            panic!("one ask: {:?}", post.asked(asked))
+        };
+        let sent = post.desk.room.logged(moved);
+        assert_eq!((sent.reply, sent.word()), (Some(comment.id), Some(word)));
+        assert!(sent.prompts() && sent.text.contains("nobody has read this at"));
+        assert!(!sent.text.contains("ask your lead"), "{sent:?}");
+        let [told] = &pressed[..] else {
+            panic!("one notice: {pressed:?}")
+        };
+        assert_eq!(
+            (told.to.as_slice(), told.notice),
+            (&[BOSS.to_owned()][..], true)
+        );
+        assert!(
+            told.text.ends_with(&format!("{name} is asked now.")),
+            "{told:?}"
+        );
+
+        let piece = format!("developer/work/{task}/Oven");
+        post.desk.room.runs(&[(piece.as_str(), OTHER)]);
+        let unread = |mailroom: &Mailroom| mailroom.inbox(OTHER).unread().count();
+        assert_eq!(
+            (post.desk.room.read(unread), post.asked(OTHER)),
+            (0, vec![])
+        );
+        post.answer(asked, moved, "It is.", false)
+            .expect("who is asked now");
+        assert_eq!(post.asked(asked), []);
+    }
+}
+
+/// Breaks: look whether it is unread before the append alone, and a comment that somebody reads meanwhile has two who
+/// answer; say nothing of why a press did nothing; or refuse the same press again that was carried out.
+#[test]
+fn a_press_and_a_read_at_the_same_moment_have_one_winner() {
+    let press = |post: &Post, word| {
+        let word = Word::ToLead { word };
+        let mark = post
+            .mail
+            .words
+            .ask(word.clone(), &[])
+            .expect("it asks")
+            .mark;
+        let came = Came {
+            browser: SAFARI,
+            way: Way::Inside,
+        };
+        post.mail.say(came, &sent(2, mark, word))
+    };
+    let begun = || {
+        let post = Post::new();
+        post.desk.room.runs(&[(OVEN, ME)]);
+        let ask = post.say(1, at_row("T-0001", "Oven"))[0].clone();
+        let word = ask.word().expect("its number");
+        (post, ask.id, word)
+    };
+    let reads = |post: &Post, ask| {
+        let at = post.desk.at();
+        post.desk.room.mark_read(ME, &[ask], at).expect("a read")
+    };
+
+    let (post, ask, word) = begun();
+    reads(&post, ask);
+    let refused = Worded::Refused("me has read W-0001".to_owned());
+    assert_eq!(press(&post, word), refused);
+    assert_eq!(press(&post, word), refused, "the same press again");
+    assert_eq!((post.asked(ME), post.asked(LEAD)), (vec![ask], vec![]));
+    let told = post.messages("W-0002".parse().expect("the press"));
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert!(told[0].text.contains("That changed nothing: me has read"));
+    assert!(told[0].notice, "nobody has to answer a press");
+
+    let (post, ask, word) = begun();
+    for _ in 0..2 {
+        assert!(matches!(press(&post, word), Worded::Said { .. }));
+    }
+    reads(&post, ask);
+    assert_eq!((post.asked(ME).len(), post.asked(LEAD).len()), (0, 1));
+    let moved = post.asked(LEAD)[0];
+    post.answer(LEAD, moved, "It is.", false).expect("the lead");
+    assert!(matches!(press(&post, word), Worded::Said { .. }));
+
+    let (post, ask, word) = begun();
+    reads(&post, ask);
+    post.answer(ME, ask, "It is.", false).expect("the worker");
+    let refused = Worded::Refused("W-0001 is answered already".to_owned());
+    for _ in 0..2 {
+        assert_eq!(press(&post, word), refused);
+    }
+
+    let (post, ask, word) = begun();
+    post.desk.room.runs(&[(OVEN, LEAD)]);
+    let refused = Worded::Refused("lead-1 has this piece".to_owned());
+    assert_eq!(press(&post, word), refused);
+    assert_eq!(post.asked(LEAD), [ask]);
+
+    for _ in 0..8 {
+        let (post, ask, word) = begun();
+        let start = Barrier::new(2);
+        let pressed = thread::scope(|scope| {
+            let reader = scope.spawn(|| {
+                start.wait();
+                reads(&post, ask);
+            });
+            start.wait();
+            let pressed = press(&post, word);
+            reader.join().expect("the read ends");
+            pressed
+        });
+        let has = (post.asked(ME).len(), post.asked(LEAD).len());
+        match pressed {
+            Worded::Said { .. } => assert_eq!(has, (0, 1)),
+            _ => assert_eq!(has, (1, 0)),
         }
     }
 }
