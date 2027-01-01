@@ -5,6 +5,7 @@
 mod acts;
 mod ancestry;
 mod at;
+mod change_notes;
 mod chat;
 mod company;
 mod config;

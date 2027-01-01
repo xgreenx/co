@@ -89,6 +89,7 @@ pub use at::{
 };
 pub use build_machine::MachineFolder;
 pub use change_notes::{
+    LacksNote,
     NOTE_ASKS,
     NOTES,
 };

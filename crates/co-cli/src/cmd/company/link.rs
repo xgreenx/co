@@ -12,6 +12,7 @@ use co_core::{
     AnsweredPoint,
     ChangeName,
     DecisionId,
+    LacksNote,
     NamesChange as _,
     PullRequestRef,
     PushCounts,
@@ -19,6 +20,7 @@ use co_core::{
     Sha,
     ShortSha as _,
     TaskId,
+    company::PROGRAM_REPOSITORY,
 };
 use co_github::{
     Answers,
@@ -154,7 +156,14 @@ impl<G: GitHub> AsksAuthor<'_, G> {
         let owner = post.place;
         let given = self.answers.map(|answers| Answering { answers, owner });
         let told = co.ask_author(self.github, at, given, self.all)?;
-        post.asked(co, at, &told)
+        post.asked(co, at, &told)?;
+        if pr.reference.repo.as_str() == PROGRAM_REPOSITORY {
+            let files = self.github.changed_files(pr)?;
+            if let Some(lacks) = LacksNote::of(&files) {
+                post.out.print(format_args!("{lacks}\n"))?;
+            }
+        }
+        Ok(())
     }
 }
 
