@@ -170,10 +170,17 @@ impl Kept {
             1 => ", one step ago".to_owned(),
             calls => format!(", {calls} steps ago"),
         };
-        let listed = memories.iter().map(|Memory { id, kind, text, .. }| {
+        let listed = memories.iter().map(|one| {
+            let Memory { id, kind, text, .. } = one;
+            let reading = one.reading().map(|reading| format!("\n{reading}"));
             let text = text.trim().replace('\n', "\n  ");
-            format!("\n- {} {id}: {text}", kind.word())
+            format!(
+                "{}\n- {} {id}: {text}",
+                reading.unwrap_or_default(),
+                kind.word()
+            )
         });
+        let listed: Vec<String> = listed.collect();
         let kinds: BTreeSet<Kind> = memories.iter().map(|one| one.kind).collect();
         let weights: Vec<&str> = kinds.into_iter().map(Kind::weight).collect();
         format!(
@@ -181,7 +188,7 @@ impl Kept {
             self.step,
             self.mark(),
             weights.join(" "),
-            listed.collect::<String>()
+            listed.join("\n")
         )
     }
 }

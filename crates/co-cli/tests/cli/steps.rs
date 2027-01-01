@@ -121,6 +121,7 @@ impl Finder for Repeats {
             memories: vec![Memory {
                 id: format!("N-{}", text.len()),
                 kind: Kind::Note,
+                says: None,
                 text,
                 shows: String::new(),
             }],

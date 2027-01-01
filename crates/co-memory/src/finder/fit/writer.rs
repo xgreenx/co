@@ -19,7 +19,7 @@ use super::{
 };
 use crate::described::Text;
 
-/// What the model is told. It is asked for a sentence of its own too, which holds it to the step; nobody is shown that one.
+/// What the model is told.
 const PROMPT: &str = include_str!("writer.md");
 /// The form of its answer.
 const SCHEMA: &str = include_str!("writer.json");
@@ -88,9 +88,17 @@ impl Look {
             let weigh = memories.iter().find(|weigh| weigh.n == n)?;
             let holds = weigh.worth >= ENOUGH && !weigh.say.trim().is_empty();
             (holds && text.words.line_of(&weigh.proof).is_some()).then(|| {
-                let words = weigh.proof.clone();
+                let (words, say) = (weigh.proof.clone(), weigh.say.clone());
                 let (id, key) = (text.id.clone(), text.key());
-                (weigh.worth, Bears { id, key, words })
+                (
+                    weigh.worth,
+                    Bears {
+                        id,
+                        key,
+                        words,
+                        say,
+                    },
+                )
             })
         });
         let mut bears: Vec<(u8, Bears)> = bears.collect();

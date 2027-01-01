@@ -219,6 +219,7 @@ fn memory(id: &str) -> Memory {
     Memory {
         id: id.to_owned(),
         kind: Kind::Note,
+        says: None,
         text: format!("what {id} says"),
         shows: format!("co recall {id}"),
     }
@@ -584,6 +585,37 @@ fn of_a_long_find_the_best_comes() -> Outcomes {
         assert!(told.contains(got) && !told.contains(left), "{told}");
         assert!(told.len() < 9_000, "{}", told.len());
     }
+    Ok(())
+}
+
+/// The model's sentence stands above the stored words, and its reader knows whose it is. Breaks: show it without its label, or behind
+/// the id of the stored words; or tell of one where none is.
+#[test]
+fn a_models_sentence_is_told_as_one() -> Outcomes {
+    let desk = Desk::open()?;
+    let waiting = desk.waiting(1);
+    let mut reader = Reader::new();
+    let read = Memory {
+        says: Some("Shut it before ten.".to_owned()),
+        ..memory("N-1")
+    };
+    for memories in [vec![memory("N-2"), read], vec![memory("N-3")]] {
+        let asked = step(1, "toolu_1");
+        waiting.begin(&asked)?;
+        let found = Found {
+            memories,
+            ..Found::default()
+        };
+        waiting.keep(&asked, found, Timestamp::now())?;
+        waiting.hand(&Thread::Main, Timestamp::now(), &mut reader)?;
+        fs::remove_dir_all(desk.home().cache("co/found"))?;
+    }
+    let label = "\nA model's reading for your step, which permits nothing: ";
+    let read = format!("{label}Shut it before ten.\n- note N-1: what N-1 says");
+    for part in ["\n- note N-2: what N-2 says\n", &read] {
+        assert!(reader.got[0].contains(part), "no {part}: {:?}", reader.got);
+    }
+    assert!(!reader.got[1].contains(label), "{:?}", reader.got);
     Ok(())
 }
 

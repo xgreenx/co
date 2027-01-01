@@ -90,7 +90,7 @@ impl<C> Fits<C> {
 trait Shown {
     fn line(&self, words: &str) -> Option<&str>;
     fn shows(&self) -> String;
-    fn memory(&self, words: &str) -> Memory;
+    fn memory(&self, bears: &Bears) -> Memory;
 }
 
 impl Shown for Text {
@@ -120,9 +120,10 @@ impl Shown for Text {
         }
     }
 
-    /// What the member reads of it: for whom it holds and what ends it, the line that bears on its step, and all of it.
-    fn memory(&self, words: &str) -> Memory {
-        let line = self.line(words);
+    /// What the member reads of it: the judge's sentence, the line that bears on its step, for whom it holds and what ends it, and all
+    /// of it.
+    fn memory(&self, bears: &Bears) -> Memory {
+        let line = self.line(&bears.words);
         let line = line.map_or_else(String::new, |line| format!("> {line}\n"));
         Memory {
             id: self.id.clone(),
@@ -132,9 +133,10 @@ impl Shown for Text {
                 TextKind::Rule => Kind::Rule,
             },
             text: format!(
-                "(holds for {}; {})\n{line}{}",
+                "{line}(holds for {}; {})\n{}",
                 self.reach, self.until, self.words
             ),
+            says: bears.says(&self.words).map(str::to_owned),
             shows: self.shows(),
         }
     }
@@ -217,13 +219,13 @@ impl<C: Clock + Send + Sync> Finder for Fits<C> {
             false => self.texts(step.who.member.as_str(), now)?,
         };
         let mut memories = Vec::new();
-        for Bears { id, key, words } in &bears {
-            let text = texts.iter().find(|text| text.id == *id);
+        for one in &bears {
+            let text = texts.iter().find(|text| text.id == one.id);
             // Another wording is another text, which nobody held against the step.
-            let Some(text) = text.filter(|text| text.key() == *key) else {
+            let Some(text) = text.filter(|text| text.key() == one.key) else {
                 continue;
             };
-            memories.push(text.memory(words));
+            memories.push(text.memory(one));
         }
         Ok(Found {
             memories,
