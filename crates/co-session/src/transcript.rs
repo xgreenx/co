@@ -34,7 +34,10 @@ use crate::{
         Said,
         Unparsed,
     },
-    session::SessionId,
+    session::{
+        SessionId,
+        Thread,
+    },
 };
 
 /// What a read of a transcript's prompts found, in its order, its unfinished last line read too.
@@ -114,6 +117,21 @@ impl Transcript {
             }
         }
         Ok(None)
+    }
+
+    /// That of `thread` in this session: a subagent's is a file of its own. None for a subagent whose id is no plain name.
+    pub fn of_thread(self, thread: &Thread) -> Option<Self> {
+        let Thread::Sub(id) = thread else {
+            return Some(self);
+        };
+        let is_plain = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
+        (!id.is_empty() && id.chars().all(is_plain)).then(|| Self {
+            path: self
+                .path
+                .with_extension("")
+                .join("subagents")
+                .join(format!("agent-{id}.jsonl")),
+        })
     }
 
     /// A time a transcript writes, such as `2026-12-17T10:33:00.123Z`.

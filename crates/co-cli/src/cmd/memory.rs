@@ -1,4 +1,4 @@
-//! `memory`: the notes members write for each other.
+//! `memory`: the notes members write for each other, and the switch of the looks for what fits a member's step.
 
 pub mod propose;
 mod reader;
@@ -17,6 +17,12 @@ use co_core::{
     NoteId,
     Refusal,
     TaskId,
+    daemon::ask,
+};
+use co_memory::finder::{
+    SwitchAsk,
+    SwitchRoute,
+    Switched,
 };
 use co_messages::queue::QueueCheck;
 
@@ -33,6 +39,7 @@ use crate::{
             },
         },
         msg::{
+            ANSWER,
             BodyFile,
             Print,
         },
@@ -45,7 +52,7 @@ const FOLDER: &str = "memory";
 /// `memory`: company memory.
 #[derive(Debug, Subcommand)]
 pub enum MemoryArgs {
-    /// The notes members write for each other.
+    /// The notes members write for each other, and for whom the daemon looks for what fits a step.
     Memory(MemoryCommand),
 }
 
@@ -70,6 +77,17 @@ enum Action {
         task: TaskId,
         /// The note, `N-0001`, or `nothing`.
         learned: Learned,
+    },
+    /// Have the daemon look, beside the work, for the memories that fit each step, and hand them over at a later one: for all, or for
+    /// one member. It holds at once, in the sessions that run too. A manager's or a team lead's to turn on.
+    On {
+        /// The member, by its name; all without it.
+        member: Option<String>,
+    },
+    /// End that at once, for all or for one member. What was found and not handed over yet goes. Every member may.
+    Off {
+        /// The member, by its name; all without it, those turned on by name too.
+        member: Option<String>,
     },
     /// Serve the note reader's look-ups on standard input and output, as its session's tool server.
     #[command(hide = true)]
@@ -99,7 +117,7 @@ impl Command for MemoryArgs {
             Action::Propose { .. } | Action::Read { .. } | Action::Learned { .. } => {
                 QueueCheck::Resolve
             }
-            Action::Look => QueueCheck::Read,
+            Action::Look | Action::On { .. } | Action::Off { .. } => QueueCheck::Read,
         }
     }
 
@@ -133,6 +151,8 @@ impl Command for MemoryArgs {
                 let out: &mut dyn Write = ctx.out;
                 out.print(said)?;
             }
+            Action::On { member } => ctx.turns_looks(true, member)?,
+            Action::Off { member } => ctx.turns_looks(false, member)?,
             Action::Look => NoteReader::of(&ctx.company)?.serve()?,
             Action::Read { note } => {
                 let store = ctx.company.store(&checked)?;
@@ -141,5 +161,33 @@ impl Command for MemoryArgs {
             }
         }
         Ok(ExitCode::SUCCESS)
+    }
+}
+
+impl Context<'_> {
+    /// Has the daemon turn the looks `on` or off for `member`, or for all, and prints for whom they are on then.
+    fn turns_looks(&mut self, on: bool, member: Option<String>) -> Result<(), Refusal> {
+        let asked = SwitchAsk { on, member };
+        let Switched {
+            all,
+            apart,
+            has_finder,
+        } = ask::<SwitchRoute>(self.company.daemon()?, &asked, ANSWER)?;
+        let names: Vec<String> = apart.into_keys().collect();
+        let names = names.join(", ");
+        let whom = match (all, names.is_empty()) {
+            (false, true) => "off for everybody".to_owned(),
+            (true, true) => "on for everybody".to_owned(),
+            (false, false) => format!("on for {names} alone"),
+            (true, false) => format!("on for everybody but {names}"),
+        };
+        let lacks = match has_finder {
+            true => "",
+            false => {
+                "This version of the daemon has no finder, so it looks for nothing yet.\n"
+            }
+        };
+        let out: &mut dyn Write = self.out;
+        out.print(format_args!("the looks for memories are {whom}\n{lacks}"))
     }
 }

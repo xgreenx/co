@@ -249,6 +249,12 @@ impl<'lock> Command<'lock> {
         self
     }
 
+    /// The same command, given up on past `deadline`.
+    pub fn ends_within(mut self, deadline: Duration) -> Command<'lock> {
+        self.deadline = deadline;
+        self
+    }
+
     /// Its arguments.
     pub fn argv(&self) -> &[String] {
         &self.argv

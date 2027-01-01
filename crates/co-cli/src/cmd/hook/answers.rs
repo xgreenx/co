@@ -23,6 +23,7 @@ use co_core::{
     Proc,
 };
 use co_review::kept::mark;
+use co_session::session::Thread;
 use co_sys::OwnFolder as _;
 use jiff::Timestamp;
 use serde::{
@@ -121,16 +122,6 @@ impl Ran {
             since: Timestamp::from_second(shell.since).ok()?,
         })
     }
-}
-
-/// Who reads the results of a call.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub(crate) enum Thread {
-    /// The conversation itself.
-    Main,
-    /// The subagent with this id.
-    Sub(String),
 }
 
 /// Whom an answer waits for.

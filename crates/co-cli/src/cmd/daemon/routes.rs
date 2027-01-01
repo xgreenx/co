@@ -7,6 +7,7 @@ mod disk;
 mod docker;
 mod events;
 mod mail;
+mod memory;
 mod merges;
 mod orders;
 mod prompts;
@@ -244,6 +245,7 @@ impl Common<'_> {
             self.disk_frees(),
             self.docker_holds(),
             self.mail(),
+            self.memory(),
             self.merges(),
             self.orders(),
             self.prompts(),

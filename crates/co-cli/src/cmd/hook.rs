@@ -32,6 +32,7 @@ pub mod searched;
 pub mod seen;
 pub mod settings;
 pub mod shelltoml;
+mod step;
 pub mod triggers;
 pub mod unlisted;
 pub mod values;
@@ -54,6 +55,10 @@ use co_core::{
         Unanswered,
         ask,
     },
+};
+use co_memory::finder::{
+    About,
+    FOUND,
 };
 use co_messages::{
     envelope::{
@@ -87,6 +92,7 @@ use co_review::{
         PieceRoute,
     },
 };
+use co_session::session::Thread;
 use co_watch::calls::HearRoute;
 use serde::{
     Deserialize,
@@ -135,6 +141,7 @@ use crate::{
                 ClonesHook,
                 SettingsHook,
             },
+            step::Steps,
             triggers::{
                 Table,
                 TriggersHook,
@@ -148,7 +155,13 @@ use crate::{
 
 /// The folders in the home's cache that hold what is known of each conversation, under its name: each goes where the conversation
 /// goes. The looks are first: a stop behind them leaves a new conversation without a look, never with one that it did not read.
-pub const NOTED: [&str; 4] = [seen::LOOKS, seen::SEEN, lines::TOLD, answers::ANSWERS];
+pub const NOTED: [&str; 5] = [
+    seen::LOOKS,
+    seen::SEEN,
+    lines::TOLD,
+    answers::ANSWERS,
+    FOUND,
+];
 
 /// How long each ask of the daemon waits: they answer at once or not at all, so the hook, its judge included, ends in the
 /// 30 s `.claude/settings.json` gives it, and a headless wake's 4 h limit holds it many times over.
@@ -401,6 +414,7 @@ impl StopHook {
             .map_err(Allowed::Unread)
             .and_then(|_| {
                 self.replied(ctx, &text);
+                self.told(ctx, &text);
                 self.decide(ctx, &text, EndsBy::Words)
             });
         match decided {
@@ -437,6 +451,19 @@ impl StopHook {
             });
         if let Err(error) = kept {
             tracing::warn!(%error, "co hook stop: the reply's line was not kept");
+        }
+    }
+
+    /// Tells the daemon of the words that end the turn: what a look finds for them waits for the next prompt and wakes nobody.
+    fn told(&self, ctx: &Context<'_>, text: &str) {
+        let input = serde_json::from_str::<StopInput>(text).ok();
+        let words = input.and_then(|input| input.last_assistant_message);
+        if let (Some(words), Ok(home)) = (words, Home::of_env()) {
+            let steps = Steps {
+                company: &ctx.company,
+                home: &home,
+            };
+            steps.tell(Thread::Main, About::Words(words));
         }
     }
 

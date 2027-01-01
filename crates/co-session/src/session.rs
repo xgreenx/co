@@ -17,6 +17,16 @@ use serde::{
 #[serde(try_from = "String", into = "String")]
 pub struct SessionId(String);
 
+/// Who reads the results of a call.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Thread {
+    /// The conversation itself.
+    Main,
+    /// The subagent with this id.
+    Sub(String),
+}
+
 /// Why a text is no session id.
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 #[error(

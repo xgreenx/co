@@ -28,6 +28,7 @@ mod lacking;
 pub mod localmerge;
 pub mod locked;
 pub mod managers;
+pub mod memory;
 pub mod moving;
 pub mod needing;
 pub mod news;

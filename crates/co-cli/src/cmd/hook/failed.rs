@@ -50,6 +50,7 @@ use crate::{
             PostInput,
         },
         refused::Gained,
+        step::Steps,
         triggers::FailedText,
     },
 };
@@ -191,6 +192,7 @@ impl FailedHook {
         let mut taker = Home::of_env()
             .ok()
             .and_then(|home| Taker::of((&input.whose, call.as_ref()), &home, now));
+        let mut is_read = true;
         // A subagent's turn is not the conversation's.
         if let (Some(taker), None) = (&mut taker, &whose) {
             taker.takes(false, (&mut added, &mut None));
@@ -248,6 +250,15 @@ impl FailedHook {
                 taker.takes(is_over, (&mut added, &mut None));
             }
             additions.add_note(&steps, &mut added);
+            is_read = !is_over;
+        }
+        if let (true, Ok(home)) = (is_read, Home::of_env()) {
+            let steps = Steps {
+                company: &ctx.company,
+                home: &home,
+            };
+            steps.tell_input(&input.whose, &text);
+            steps.add_found(&input.whose, &mut added);
         }
         if !added.is_empty() {
             Output::of(Event::PostToolUseFailure, added.join(GAP)).print(ctx)?;
