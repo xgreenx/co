@@ -147,29 +147,6 @@ impl Memories {
             readers: sessions.collect(),
         })
     }
-
-    /// Those of [`Memories::texts`] that the member with the id `member` may read.
-    pub fn readable_by(
-        &self,
-        member: &str,
-        now: Timestamp,
-    ) -> Result<Vec<Text>, Refusal> {
-        let rights = self.rights(&[member.to_owned()])?;
-        let mut texts = self.texts(now)?;
-        texts.retain(|text| rights.may_read(text));
-        Ok(texts)
-    }
-
-    /// The one of them with the id `id`; none where it is over, or where `member` may not read it.
-    pub fn one(
-        &self,
-        id: &str,
-        member: &str,
-        now: Timestamp,
-    ) -> Result<Option<Text>, Refusal> {
-        let texts = self.readable_by(member, now)?;
-        Ok(texts.into_iter().find(|text| text.id == id))
-    }
 }
 
 /// What some members may all read.

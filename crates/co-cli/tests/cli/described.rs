@@ -157,14 +157,13 @@ fn the_texts_are_those_that_stand_each_with_its_readers() -> Outcome {
             ("guide.md:3", TextKind::Rule, None),
         ]
     );
-    let memories = &duty.nearby.memories;
-    let readable = memories.readable_by("local_stranger", now()?)?;
-    let ids: Vec<&str> = readable.iter().map(|text| text.id.as_str()).collect();
+    let rights = duty
+        .nearby
+        .memories
+        .rights(&["local_stranger".to_owned()])?;
+    let readable = texts.iter().filter(|text| rights.may_read(text));
+    let ids: Vec<&str> = readable.map(|text| text.id.as_str()).collect();
     assert_eq!(ids, ["P-0001", "guide.md:3"]);
-    for (id, there) in [("P-0001", true), ("P-0002", false), ("P-0003", false)] {
-        let one = memories.one(id, "local_stranger", now()?)?;
-        assert_eq!(one.is_some(), there, "{id}");
-    }
     Ok(())
 }
 
