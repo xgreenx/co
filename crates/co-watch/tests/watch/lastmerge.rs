@@ -500,7 +500,7 @@ fn the_looks_of_an_earlier_version_are_told_of_to_nobody() {
 }
 
 /// Makes the request at `url` a design of its row.
-fn designs(url: &str) -> PrTagged {
+pub(crate) fn designs(url: &str) -> PrTagged {
     PrTagged {
         url: pull(url).into(),
         importance: "design:architect".to_owned(),

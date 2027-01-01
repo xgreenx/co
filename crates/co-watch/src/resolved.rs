@@ -30,6 +30,7 @@ use co_core::{
     Finished,
     MANAGER,
     PrState,
+    PullRequestRef,
     Refusal,
     StaffLimits,
     TaskId,
@@ -64,6 +65,7 @@ use co_store::{
     What,
     action::Action,
     holds_name,
+    large_row::LargeRow,
     order::{
         OrderError,
         Orders,
@@ -386,6 +388,8 @@ struct Look {
     listed: Option<Listed>,
     /// Whether a row that does not say which features it serves is offered to nobody.
     asks_feature: bool,
+    /// Which large rows wait for their design.
+    limits: StaffLimits,
 }
 
 impl Look {
@@ -412,6 +416,7 @@ impl Look {
             gone: roster.gone(limits),
             roster,
             asks_feature: offers.asks_feature()?,
+            limits: limits.clone(),
             listed: offers
                 .asks_steps()
                 .then(|| Listed::of(store, tasks.iter().map(|task| &**task))),
@@ -440,7 +445,8 @@ impl Look {
             .places(open.map(|task| (task, self.rows(task).cloned().collect())))
     }
 
-    /// How each row stands. No row of a paused task can be begun.
+    /// How each row stands. No row of a paused task can be begun. One that is being designed is left out, so that it comes
+    /// free anew once its design leaves it one piece.
     fn marks(&self) -> Marks {
         let of = |task: &Task| {
             let (mut ids, mut twice) = (BTreeSet::new(), BTreeSet::new());
@@ -454,12 +460,21 @@ impl Look {
                 false => self.mark(task, row),
             };
             self.rows(task)
+                .filter(|row| !self.in_design(task, row))
                 .map(|row| (row.id().to_owned(), mark(row)))
                 .collect()
         };
         self.open()
             .map(|task| (task.id.clone(), of(task)))
             .collect()
+    }
+
+    /// Whether the design of `row` is open, or merged and not yet split into its rows. Of a large row without one its lead
+    /// hears how to open it, as of any that nobody can take.
+    fn in_design(&self, task: &Task, row: &Row) -> bool {
+        self.limits.designs_first_in(&task.id)
+            && LargeRow::of(task, row).is_some()
+            && task.has_design(row.id())
     }
 
     /// Leaves each row that the owner's hold stops as `before` has it, so that its change is told once the hold ends.
@@ -473,10 +488,13 @@ impl Look {
             };
             let before = before.and_then(|before| before.get(&task.id));
             for row in self.rows(task).filter(|row| hold.stops(task, row)) {
-                match before.and_then(|rows| rows.get(row.id())) {
-                    Some(was) => marks.insert(row.id().to_owned(), was.clone()),
-                    None => marks.remove(row.id()),
-                };
+                let was = before.and_then(|rows| rows.get(row.id()));
+                match (marks.get_mut(row.id()), was) {
+                    (Some(mark), Some(was)) => *mark = was.clone(),
+                    _ => {
+                        marks.remove(row.id());
+                    }
+                }
             }
         }
     }
@@ -1368,6 +1386,8 @@ struct Seen {
     /// How many pull requests the tasks link, how many of these are settled, how many merged, how many
     /// releases are out, how many runs are over, and how many requests someone outside the company opened.
     outside: [usize; 6],
+    /// The designs that left a row one piece.
+    whole: BTreeSet<PullRequestRef>,
     /// The owner's hold.
     hold: Option<Hold>,
     /// The members put to rest.
@@ -1383,7 +1403,7 @@ struct Followed {
 }
 
 /// What wakes the duty: another text of an open task's plan, a task opened, closed, paused or let go on, a pull
-/// request linked, settled or opened again, a release published, a run over, a request known to be from outside, a
+/// request linked, settled or opened again, a design that left its row one piece, a release published, a run over, a request known to be from outside, a
 /// question ended, the owner's hold or a member's rest began or ended, or an ask parked until another thing than before.
 struct PlanNews {
     store: Arc<ReadStore>,
@@ -1424,6 +1444,11 @@ impl PlanNews {
                 tasks.iter().map(|task| task.runs_over.len()).sum(),
                 tasks.iter().map(|task| task.outside.len()).sum(),
             ],
+            whole: tasks
+                .iter()
+                .flat_map(|task| task.left_whole.values())
+                .map(|design| design.url.clone())
+                .collect(),
             hold: roster.as_ref().and_then(|roster| roster.hold.clone()),
             resting: roster.map(|roster| roster.resting()).unwrap_or_default(),
         })

@@ -36,10 +36,7 @@ use co_store::{
         Sight,
         Steps,
     },
-    task::{
-        Of,
-        Task,
-    },
+    task::Task,
 };
 
 use crate::cmd::{
@@ -283,9 +280,7 @@ impl PlanRowArgs {
             )));
         }
         let row = self.write_of(None).row_over(held)?;
-        let has_design = merged
-            .or_else(|| task.open_requests_of(&self.row.row, Of::Design).next())
-            .is_some();
+        let has_design = task.has_design(&self.row.row);
         if !asked && (has_design || LargeRow::of(task, &row).is_none()) {
             return Ok(None);
         }
