@@ -47,6 +47,7 @@ use co_memory::{
         Who,
         fit::{
             Bears,
+            Cause,
             End,
             Fitting,
             Look,
@@ -59,6 +60,10 @@ use co_memory::{
 };
 use co_session::session::Thread;
 use co_store::store::ReadStore;
+use co_usage::{
+    JobSpend,
+    Jobs,
+};
 use jiff::Timestamp;
 use tempfile::TempDir;
 
@@ -133,6 +138,20 @@ impl Bakery {
         Ok(command.with_argv(argv).env(env).ends_within(within))
     }
 
+    fn jobs(&self) -> Jobs {
+        Jobs::of(&self.0.path().join("members"), &self.0.path().join("state"))
+    }
+
+    /// What `co usage` counts of the member's questions: each model, with its input tokens and its dollars.
+    fn counted(&self) -> Outcome<Vec<(String, u64, f64)>> {
+        let log = fs::read_to_string(self.jobs().log("local_developer"))?;
+        let lines = log.lines().map(|line| {
+            let job: JobSpend = serde_json::from_str(line)?;
+            Ok((job.model, job.tokens.input, job.tokens.usd))
+        });
+        lines.collect()
+    }
+
     fn fits(&self) -> Fits<Stands> {
         let store = Arc::new(ReadStore::folder(self.0.path().join("tasks")));
         let state = self.0.path().join("state");
@@ -142,11 +161,12 @@ impl Bakery {
                     store: Arc::clone(&store),
                     ledger: Arc::new(KeptLedger::of(store)),
                     build: Build::at(self.0.path().join("build")),
+                    home: Home::at(self.0.path()),
                 },
-                home: Home::at(self.0.path()),
                 state: state.clone(),
             }),
             program: PathBuf::from("/opt/co"),
+            jobs: self.jobs(),
             purse: Purse::at(state.join(Purse::FILE)),
             weighed: Weighed::default(),
             clock: Stands,
@@ -181,6 +201,7 @@ fn step() -> Outcome<Step> {
 fn printed(bears: Vec<Bears>) -> Outcome<Vec<u8>> {
     let part = Part {
         end: End::Answered,
+        cause: None,
         dollars: 0.25,
         milliseconds: 5,
         named: Vec::new(),
@@ -373,7 +394,7 @@ case "$all" in
 *) said='{"memories":[{"n":1,"touches":"oven","where":"it opens","worth":3,"proof":"Never before ten","say":"Wait."}]}';;
 esac
 grep -q 'oven stays shut' "$HOME/system.$$" "$HOME/asked.$$" || exit 1
-printf '{"is_error":false,"result":"","total_cost_usd":0.01,"structured_output":%s}' "$said"
+printf '{"is_error":false,"result":"","total_cost_usd":0.01,"modelUsage":{"m":{"inputTokens":7,"outputTokens":1,"cacheReadInputTokens":0,"cacheCreationInputTokens":0}},"structured_output":%s}' "$said"
 "#,
     )?;
     let done =
@@ -384,12 +405,39 @@ printf '{"is_error":false,"result":"","total_cost_usd":0.01,"structured_output":
     let ids: Vec<&str> = bears.iter().map(|one| one.id.as_str()).collect();
     assert_eq!(ids, ["P-0001"], "{report:?} {argv}");
     assert!((report.dollars() - 0.02).abs() < 1e-9, "{report:?}");
+    let counted = bakery.counted()?;
+    assert_eq!(counted.len(), 2, "the reader's question and the judge's");
+    assert_eq!((counted[1].0.as_str(), counted[1].1), ("strong-1", 7));
     for word in ["shut", "floor", "oven"] {
         assert!(!argv.contains(word), "{word}: {argv}");
     }
     assert!(argv.contains("--tools  --setting-sources"), "{argv}");
     assert!(argv.contains("/dev/fd/"), "{argv}");
     assert!(argv.contains("--model strong-1"), "{argv}");
+    Ok(())
+}
+
+/// Each question counts among its member's jobs, one that failed too, and the report names why it failed without what claude said.
+/// Breaks: count answers alone; or put claude's words into the report.
+#[test]
+fn a_question_that_failed_is_counted_and_names_its_cause() -> Outcome {
+    let bakery = Bakery::open(10.0)?;
+    let home = home_with(
+        r#"cat > /dev/null
+printf '{"is_error":true,"api_error_status":404,"result":"no such model in the oven","total_cost_usd":0.02,"modelUsage":{"m":{"inputTokens":9,"outputTokens":0,"cacheReadInputTokens":0,"cacheCreationInputTokens":0}}}'
+"#,
+    )?;
+    let done =
+        System::default().run_noted(&bakery.program(home.path(), SOON)?, |_| {})?;
+    assert!(done.succeeded(), "{}", done.said());
+    let told = String::from_utf8(done.stdout)?;
+    let Fitting { report, .. } = serde_json::from_str(&told)?;
+    let (_, part) = &report.ways[0];
+    assert_eq!((part.end, part.cause), (End::Failed, Some(Cause::Model)));
+    assert!(!told.contains("oven"), "{told}");
+    let counted = bakery.counted()?;
+    assert_eq!(counted.len(), 1);
+    assert_eq!((counted[0].1, counted[0].2), (9, 0.02));
     Ok(())
 }
 

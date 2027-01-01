@@ -33,6 +33,7 @@ use co_staff::{
     architect::Architect,
 };
 use co_usage::{
+    Fault,
     JobSpend,
     Tokens,
 };
@@ -459,6 +460,40 @@ fn a_job_that_claude_ended_says_why() {
         .expect_err("a refusal");
 
     assert_eq!(refused.to_string(), "claude: Reached maximum budget ($1.5)");
+}
+
+/// The results are those that claude printed for a name of no model, for a question past its money and without a sign-in. Break: take one
+/// for another.
+#[test]
+fn an_error_names_what_kept_claude_from_an_answer() {
+    let desk = Desk::new();
+    let refused = |status: u16| {
+        format!(
+            r#"{{"subtype":"success","is_error":true,"api_error_status":{status},"result":"refused"}}"#
+        )
+    };
+    for (printed, kept) in [
+        (refused(404), Fault::Model),
+        (refused(401), Fault::SignIn),
+        (refused(429), Fault::Limit),
+        (refused(529), Fault::Service),
+        (refused(400), Fault::Other),
+        (
+            r#"{"subtype":"success","is_error":true,"api_error_status":null,"result":"Not logged in · Please run /login"}"#.to_owned(),
+            Fault::SignIn,
+        ),
+        (
+            r#"{"subtype":"error_max_budget_usd","is_error":true,"errors":["Reached maximum budget ($0.1)"]}"#.to_owned(),
+            Fault::Money,
+        ),
+    ] {
+        desk.prints(&printed, "", 1);
+        let failed = desk.answer(&desk.job("find the lock"));
+        assert!(
+            matches!(&failed, Err(AgentError::Failed { fault, .. }) if *fault == kept),
+            "{printed}: {failed:?}"
+        );
+    }
 }
 
 #[test]

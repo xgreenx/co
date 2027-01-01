@@ -36,6 +36,7 @@ use co_core::{
     },
 };
 use co_usage::{
+    Fault,
     Headless,
     HeadlessEnd,
     JobSpend,
@@ -111,6 +112,7 @@ impl Model {
             tokens: ending.spent(),
             searches: ending.searches(),
         };
+        let fault = ending.fault();
         let structured = ending.structured_output;
         let structured = structured.map(|answer| answer.get().to_owned());
         match (ending.is_error, structured.or(ending.result)) {
@@ -121,6 +123,7 @@ impl Model {
                     (None, false) => ending.errors.join("; "),
                     (None, true) => "an error with no result".to_owned(),
                 },
+                fault,
                 spent,
             }),
         }
@@ -347,6 +350,8 @@ pub enum AgentError {
     Failed {
         /// What it says.
         said: String,
+        /// What kept it from an answer.
+        fault: Fault,
         /// What the job spent until then.
         spent: Spent,
     },

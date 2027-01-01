@@ -118,7 +118,7 @@ fn a_sentence_that_an_open_item_covers_is_given_with_its_number() {
 fn a_judge_that_fails_says_so_with_what_it_spent() {
     let failed = Room::answering("the limit is reached", true).verdict();
 
-    let Err(AgentError::Failed { said, spent }) = failed else {
+    let Err(AgentError::Failed { said, spent, .. }) = failed else {
         panic!("not a failed judge: {failed:?}");
     };
     assert_eq!(

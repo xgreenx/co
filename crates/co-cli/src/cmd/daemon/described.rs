@@ -63,6 +63,7 @@ use co_memory::{
         Near,
         PROMPT,
         Passages,
+        Says,
         Text,
         TextKind,
     },
@@ -108,10 +109,12 @@ pub struct Memories {
     pub ledger: Arc<KeptLedger>,
     /// The settings, whose checkout holds the company's own texts.
     pub build: Build,
+    /// The home, which holds the skills of every session beside the checkout's, and the search's model.
+    pub home: Home,
 }
 
 impl Memories {
-    /// Each decision that is not over at `now`, each live note, and each part of the company's own texts.
+    /// Each decision that is not over at `now`, each live note, and each part of the company's own texts and of its skills.
     pub fn texts(&self, now: Timestamp) -> Result<Vec<Text>, Refusal> {
         let closed = self.build.closed_tasks()?;
         let ledger = self.ledger.read().map_err(Refusal::from)?.ledger;
@@ -154,7 +157,22 @@ impl Memories {
         let guides = Guide::all(&self.build)?;
         let parts = guides.iter().flat_map(Unit::of_guide);
         texts.extend(parts.map(|part| part.in_file(&checkout)));
+        texts.extend(self.skills());
         Ok(texts)
+    }
+
+    /// The parts of the skills in the checkout and of those in the home, which are named by their whole path.
+    fn skills(&self) -> Vec<Text> {
+        let checkout = self.build.checkout();
+        let own = Home::at(&checkout).claude_skills();
+        let every = self.home.claude_skills();
+        let mut skills = Guide::skills(&checkout, &own);
+        // They are one folder where the checkout is the home.
+        if every.canonicalize().ok() != own.canonicalize().ok() {
+            skills.extend(Guide::skills(Path::new(""), &every));
+        }
+        let parts = skills.iter().flat_map(Unit::of_guide);
+        parts.map(|part| part.in_file(&checkout)).collect()
     }
 
     /// What the members with these ids may all read.
@@ -257,7 +275,10 @@ impl Remembered for Told<'_> {
             },
             kept_by: None,
             task: decision.reaches_only().map(str::to_owned),
-            says: Some(format!("{}\n{}", self.words, decision.settles)),
+            says: Some(Says {
+                words: self.words.clone(),
+                settles: decision.settles.clone(),
+            }),
             file: None,
         }
     }
@@ -321,8 +342,6 @@ impl Remembered for Unit {
 pub struct Nearby {
     /// The texts.
     pub memories: Memories,
-    /// The home, which holds the search's model.
-    pub home: Home,
     /// The daemon's own folder of the store, with the descriptions and the vectors.
     pub state: PathBuf,
 }
@@ -347,7 +366,7 @@ impl Nearby {
         texts.retain(|text| rights.may_read(text));
         let described = self.descriptions()?;
         let (of, lacking) = (texts.len(), described.lacking(&texts));
-        let files = Vectors::of(&self.memories.build, &self.home, &self.state)?;
+        let files = Vectors::of(&self.memories.build, &self.memories.home, &self.state)?;
         let passages = Passages::of(texts, &described).only(&asked.by);
         let near = Near::beside(passages, &files.0, Backend::HERE);
         let found = near
@@ -433,12 +452,8 @@ impl Describes {
         texts: Vec<Text>,
         described: &Descriptions,
     ) -> Result<(), Refusal> {
-        let Nearby {
-            memories,
-            home,
-            state,
-        } = &*self.nearby;
-        let files = Vectors::of(&memories.build, home, state)?.0;
+        let Nearby { memories, state } = &*self.nearby;
+        let files = Vectors::of(&memories.build, &memories.home, state)?.0;
         if !files.stands() {
             return Ok(());
         }
@@ -490,7 +505,7 @@ impl Describes {
             return Ok(());
         }
         let asked = &questions[..questions.len().min(BESIDE)];
-        let (runner, home) = (&*self.runner, &self.nearby.home);
+        let (runner, home) = (&*self.runner, &self.nearby.memories.home);
         let answers: Vec<_> = thread::scope(|scope| {
             let asks: Vec<_> = asked
                 .iter()
