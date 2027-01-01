@@ -222,6 +222,7 @@ impl Desk {
             if Instant::now() > until {
                 return Err(format!("no {files} answers wait").into());
             }
+            #[expect(clippy::disallowed_methods, reason = "nothing announces a file")]
             thread::sleep(Duration::from_millis(5));
         }
         Ok(())

@@ -442,6 +442,8 @@ pub(super) const ASKS: &[Asks] = &[
         &["queue.resolve"],
     ),
     asks("manager", "msg gate on", &["queue.gate"]),
+    asks("manager", "memory on", &["memory.switch"]),
+    asks("developer", "memory off", &["memory.switch"]),
     asks("developer", "action T-0001/Menu", &["action.held"]),
     asks("developer", "wait add --recommend r look", &["wait.add"]),
     asks("developer", "wait done 1", &["wait.done"]),

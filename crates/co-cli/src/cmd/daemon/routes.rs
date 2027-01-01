@@ -245,7 +245,7 @@ impl Common<'_> {
             self.disk_frees(),
             self.docker_holds(),
             self.mail(),
-            self.memory(),
+            self.memory()?,
             self.merges(),
             self.orders(),
             self.prompts(),

@@ -14,6 +14,7 @@ use co_core::{
     IfThere as _,
     MemberName,
     Replace as _,
+    Whole as _,
     daemon::StoreId,
 };
 use co_sys::OwnFolder as _;
@@ -119,10 +120,7 @@ impl Switch {
         on: bool,
         turned: Turned,
     ) -> io::Result<Switches> {
-        let _turn = self
-            .turn
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let turn = self.turn.lock().whole();
         let mut switches = match member {
             None => Switches::default(),
             Some(_) => self.now()?,
@@ -134,6 +132,7 @@ impl Switch {
         }
         let text = serde_json::to_vec(&switches).map_err(io::Error::other)?;
         self.file.replace_with(&text)?;
+        drop(turn);
         Ok(switches)
     }
 }

@@ -7,7 +7,6 @@ use std::{
         Condvar,
         Mutex,
         MutexGuard,
-        PoisonError,
     },
     thread,
     time::Duration,
@@ -20,6 +19,7 @@ use co_core::{
     RunError,
     System,
     SystemClock,
+    Whole as _,
 };
 use co_session::session::{
     SessionId,
@@ -61,7 +61,7 @@ impl LooksAt {
     pub const WITHIN: Duration = Duration::from_secs(30);
 
     /// Looks for `step`, and keeps what it finds until a hook hands it over.
-    fn look(&self, step: &Step) {
+    pub fn look(&self, step: &Step) {
         let is_on = || self.switch.is_on(step.member.as_str());
         let ends = |outcome| {
             Logged::of(step, SystemClock.now(), outcome).write(&self.home);
@@ -146,7 +146,7 @@ struct Steps {
 
 impl Steps {
     fn lock(&self) -> MutexGuard<'_, IndexMap<Reader, Step>> {
-        self.waiting.lock().unwrap_or_else(PoisonError::into_inner)
+        self.waiting.lock().whole()
     }
 
     /// The next one, once there is one.
@@ -156,10 +156,7 @@ impl Steps {
             if let Some((_, step)) = waiting.shift_remove_index(0) {
                 return step;
             }
-            waiting = self
-                .rung
-                .wait(waiting)
-                .unwrap_or_else(PoisonError::into_inner);
+            waiting = self.rung.wait(waiting).whole();
         }
     }
 }

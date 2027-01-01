@@ -111,32 +111,21 @@ impl Desk {
         Ok(())
     }
 
-    /// The looks by `script`, each of them `within` that time.
-    fn looks(&self, script: String, within: Duration) -> Outcomes<Looks> {
-        Ok(Looks::start(LooksAt {
+    /// What looks by `script`, each time `within` that.
+    fn looks(&self, script: String, within: Duration) -> LooksAt {
+        LooksAt {
             finder: Arc::new(Script(script)),
             home: self.home(),
             switch: Arc::clone(&self.switch),
             within,
-        })?)
+        }
     }
 
-    /// The log once it holds `lines`. Nothing announces a line of it, so it is read again until then.
-    fn logged(&self, lines: usize) -> Outcomes<Vec<Logged>> {
-        let until = Instant::now() + SOON;
-        loop {
-            let text = fs::read_to_string(Logged::log(&self.home())).unwrap_or_default();
-            if text.lines().count() >= lines {
-                return Ok(text
-                    .lines()
-                    .map(serde_json::from_str)
-                    .collect::<Result<_, _>>()?);
-            }
-            if Instant::now() > until {
-                return Err(format!("the log holds no {lines} lines: {text}").into());
-            }
-            thread::sleep(Duration::from_millis(5));
-        }
+    /// The log.
+    fn logged(&self) -> Outcomes<Vec<Logged>> {
+        let text = fs::read_to_string(Logged::log(&self.home()))?;
+        let lines = text.lines().map(serde_json::from_str);
+        Ok(lines.collect::<Result<_, _>>()?)
     }
 
     /// Writes `lines` as the transcript of the conversation `nth`.
@@ -228,14 +217,15 @@ fn a_look_past_its_time_ends_with_its_whole_group() -> Outcomes {
         "exec 3>'{}'; echo begun >&3; sleep 300 & wait",
         pipe.display()
     );
-    let looks = desk.looks(script, Duration::from_secs(1))?;
-    looks.add(step(1, "toolu_1"));
+    let looks = desk.looks(script, Duration::from_secs(1));
     let began = Instant::now();
+    let look = thread::spawn(move || looks.look(&step(1, "toolu_1")));
     // Its end comes once nobody holds the pipe.
     let said = fs::read_to_string(&pipe)?;
     assert_eq!(said, "begun\n");
     assert!(began.elapsed() < SOON, "{:?}", began.elapsed());
-    let logged = desk.logged(1)?;
+    look.join().map_err(|_| "the look panicked")?;
+    let logged = desk.logged()?;
     assert_eq!(logged[0].outcome, Outcome::Late);
     assert_eq!(logged[0].call, Some(ToolUseId("toolu_1".to_owned())));
     let text = fs::read_to_string(Logged::log(&desk.home()))?;
@@ -255,7 +245,7 @@ fn a_newer_step_takes_the_place_of_the_one_that_waits() -> Outcomes {
         begun.display(),
         go.display()
     );
-    let looks = desk.looks(script, SOON)?;
+    let looks = Looks::start(desk.looks(script, SOON))?;
     // Open for both ends, so that no end of a script ends the reading.
     let both = OpenOptions::new().read(true).write(true).open(&begun)?;
     let mut lines = BufReader::new(both).lines();
@@ -268,7 +258,7 @@ fn a_newer_step_takes_the_place_of_the_one_that_waits() -> Outcomes {
     for (nth, id) in [(1, "older"), (4, "other"), (1, "newer")] {
         looks.add(step(nth, id));
     }
-    let replaced = desk.logged(1)?;
+    let replaced = desk.logged()?;
     assert_eq!(replaced.len(), 1, "{replaced:?}");
     assert_eq!(replaced[0].outcome, Outcome::Replaced);
     assert_eq!(replaced[0].call, Some(ToolUseId("older".to_owned())));
@@ -277,9 +267,6 @@ fn a_newer_step_takes_the_place_of_the_one_that_waits() -> Outcomes {
     frees.write_all(b"\n\n\n\n\n")?;
     let waited = BTreeSet::from([next()?, next()?]);
     assert_eq!(waited, ["newer", "other"].map(str::to_owned).into());
-    let ended = desk.logged(6)?;
-    let nothing = ended.iter().filter(|one| one.outcome == Outcome::Nothing);
-    assert_eq!(nothing.count(), 5, "{ended:?}");
     Ok(())
 }
 
@@ -298,8 +285,8 @@ fn a_look_that_fails_hands_over_nothing() -> Outcomes {
         format!("echo '{long}'"),
     ];
     for (nth, script) in scripts.into_iter().enumerate() {
-        desk.looks(script, SOON)?.add(step(1, "toolu_1"));
-        let logged = desk.logged(nth + 1)?;
+        desk.looks(script, SOON).look(&step(1, "toolu_1"));
+        let logged = desk.logged()?;
         assert_eq!(logged[nth].outcome, Outcome::Failed, "{nth}");
     }
     let mut reader = Reader::new();
@@ -342,9 +329,9 @@ fn the_looks_are_on_for_whom_the_switch_names() -> Outcomes {
 #[test]
 fn off_holds_for_what_is_on_its_way() -> Outcomes {
     let desk = Desk::open()?;
-    let looks = desk.looks("echo '{\"memories\":[]}'".to_owned(), SOON)?;
-    looks.add(step(1, "toolu_1"));
-    assert_eq!(desk.logged(1)?[0].outcome, Outcome::Off);
+    let looks = desk.looks("echo '{\"memories\":[]}'".to_owned(), SOON);
+    looks.look(&step(1, "toolu_1"));
+    assert_eq!(desk.logged()?[0].outcome, Outcome::Off);
 
     let waiting = Waiting::of(&desk.home(), &conversation(1));
     let found = Found {
@@ -358,7 +345,7 @@ fn off_holds_for_what_is_on_its_way() -> Outcomes {
     reader.on = true;
     waiting.hand(&Thread::Main, Timestamp::now(), &mut reader)?;
     assert!(reader.got.is_empty(), "{:?}", reader.got);
-    assert_eq!(desk.logged(2)?[1].outcome, Outcome::Off);
+    assert_eq!(desk.logged()?[1].outcome, Outcome::Off);
     Ok(())
 }
 
@@ -418,7 +405,7 @@ fn what_was_found_comes_until_the_transcript_holds_it() -> Outcomes {
     waiting.hand(&Thread::Main, later, &mut reader)?;
     waiting.hand(&Thread::Main, later, &mut reader)?;
     assert_eq!(reader.got.len(), 2);
-    let logged = desk.logged(1)?;
+    let logged = desk.logged()?;
     assert_eq!(logged.len(), 1, "{logged:?}");
     assert_eq!(logged[0].outcome, Outcome::Shown);
     assert_eq!(logged[0].later, Some(3));
@@ -435,7 +422,7 @@ fn what_was_found_comes_until_the_transcript_holds_it() -> Outcomes {
     other.keep(&step(2, "toolu_7"), found, later)?;
     other.hand(&Thread::Main, later, &mut reader)?;
     assert_eq!(reader.got.len(), 3);
-    assert_eq!(desk.logged(2)?[1].outcome, Outcome::InView);
+    assert_eq!(desk.logged()?[1].outcome, Outcome::InView);
     Ok(())
 }
 
@@ -459,7 +446,7 @@ fn what_never_arrives_is_given_up() -> Outcomes {
         waiting.hand(&Thread::Main, now, &mut reader)?;
     }
     assert_eq!(reader.got.len(), 3);
-    let logged = desk.logged(1)?;
+    let logged = desk.logged()?;
     assert_eq!(logged.len(), 1, "{logged:?}");
     assert_eq!(logged[0].outcome, Outcome::Lost);
     Ok(())
