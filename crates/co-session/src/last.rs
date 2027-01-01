@@ -131,7 +131,7 @@ impl Content<Part> {
 impl Kind {
     /// The step that `text` of this one is; none where it is empty.
     fn words(self, text: String) -> Option<Last> {
-        (!text.trim().is_empty()).then(|| match self {
+        (!text.trim().is_empty()).then_some(match self {
             Kind::User => Last::Told(text),
             Kind::Assistant | Kind::Other => Last::Said(text),
         })

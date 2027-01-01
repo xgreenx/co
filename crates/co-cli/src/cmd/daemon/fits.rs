@@ -66,7 +66,7 @@ impl<C> Fits<C> {
 
     /// The line of `text` in which the copied `words` stand. Of a decision it is one of the owner's own words or of what they settle:
     /// the question that he was asked is none of his. None where it stands elsewhere.
-    fn line<'t>(&self, text: &'t Text, words: &str) -> Result<Option<String>, Refusal> {
+    fn line(&self, text: &Text, words: &str) -> Result<Option<String>, Refusal> {
         let ledger = self.nearby.memories.ledger.read().map_err(Refusal::from)?;
         let mut decisions = ledger.ledger.current();
         let decision = decisions.find(|one| one.id.to_string() == text.id);

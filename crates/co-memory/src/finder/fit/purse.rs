@@ -48,23 +48,26 @@ impl Purse {
     /// Takes `dollars` for a look that begins on `day`, where the day's looks with it cost no more than `most`. Whether it did. What
     /// a look did not spend comes back by [`Purse::returns`]; one that never tells has spent all of it.
     pub fn takes(&self, day: Date, dollars: f64, most: f64) -> io::Result<bool> {
-        let _turn = self.turn.lock().whole();
+        let turn = self.turn.lock().whole();
         let paid = self.paid(day)? + dollars;
         if paid > most {
             return Ok(false);
         }
         self.keep(Paid { day, dollars: paid })?;
+        drop(turn);
         Ok(true)
     }
 
     /// Gives back `dollars` of what was taken on `day`; nothing once another day began.
     pub fn returns(&self, day: Date, dollars: f64) -> io::Result<()> {
-        let _turn = self.turn.lock().whole();
+        let turn = self.turn.lock().whole();
         let Some(paid) = self.read()?.filter(|paid| paid.day == day) else {
             return Ok(());
         };
         let dollars = (paid.dollars - dollars).max(0.0);
-        self.keep(Paid { day, dollars })
+        let kept = self.keep(Paid { day, dollars });
+        drop(turn);
+        kept
     }
 
     /// What the looks of `day` cost so far.
