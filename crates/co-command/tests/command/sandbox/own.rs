@@ -59,7 +59,7 @@ kept_vars = { OWN_STORE = "~/work/own/{member}/store", OWN_LIMIT = "0" }
 [own]
 who = { only = ["ann"] }
 writes = ["~/cache/{name}/state", "~/work/{name}"]
-homes = ["~/cache/{name}/state/home", "~/cache/{name}/code"]
+homes = ["~/cache/{name}/state/home", "~/cache/{name}/code", "~/work/{name}/.set"]
 sign_in = [
     "~/cache/{name}/state/home/token*",
     "~/cache/{name}/state/home/shut",
@@ -352,6 +352,10 @@ fn a_program_alone_writes_its_home() -> Outcome {
         "ln cache/ann/state/home/settings work/ann/s && echo x >> work/ann/s",
         "mkdir cache/ann/state/home/new",
         "echo x > cache/ann/code/new",
+        // On a disk that takes both for one name, other letters lead to the same place, also where nothing stands yet.
+        "echo x > cache/ann/state/HOME/new",
+        "mkdir work/ann/.set",
+        "mkdir work/ann/.SET",
     ];
     let acts: Vec<(Act, &str)> = lines.map(|line| (Act::Shell, line)).into();
     assert_eq!(home.otherwise(false, &acts)?, [""; 0]);
