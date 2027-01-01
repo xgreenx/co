@@ -36,7 +36,7 @@ use tempfile::TempDir;
 
 /// A lock that puts these words in front of each start, with one variable; none where there are no words, and a refusal where
 /// it is not laid.
-pub enum Words {
+pub(crate) enum Words {
     /// It leads each start.
     Lead(Vec<String>),
     /// It is not laid.
@@ -57,12 +57,12 @@ impl Locks for Words {
 }
 
 /// The program at `executable` of the launcher in `folder`, which no lock holds.
-pub fn free(executable: PathBuf, folder: &Path) -> Program {
+pub(crate) fn free(executable: PathBuf, folder: &Path) -> Program {
     led(executable, folder, Words::Lead(Vec::new()))
 }
 
 /// The same, its starts led by `words`.
-pub fn led(executable: PathBuf, folder: &Path, words: Words) -> Program {
+pub(crate) fn led(executable: PathBuf, folder: &Path, words: Words) -> Program {
     let record = SharedRecord::at(folder.to_owned());
     Program::new(executable, Arc::new(words), Arc::new(record))
 }

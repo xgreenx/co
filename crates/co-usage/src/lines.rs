@@ -69,7 +69,7 @@ impl Reader {
             let below = path.strip_prefix(base).map_err(io::Error::other)?;
             let (folder, name) =
                 below.parent().zip(below.file_name()).ok_or_else(|| {
-                    io::Error::new(io::ErrorKind::InvalidInput, "a log needs a name")
+                    io::Error::new(ErrorKind::InvalidInput, "a log needs a name")
                 })?;
             PlainFolder::below(base, folder)?.open_plain(name)
         };
