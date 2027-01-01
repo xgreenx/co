@@ -19,10 +19,8 @@ use std::{
         TcpStream,
     },
     process::Command,
-    sync::{
-        Arc,
-        mpsc,
-    },
+    sync::Arc,
+    thread,
     time::{
         Duration,
         Instant,
@@ -185,8 +183,6 @@ impl Guard {
         probe: impl Fn(u16) -> Answer,
     ) -> Guard {
         let deadline = Instant::now() + window;
-        // A waiter held open for the poll: a receive that times out is the wait between looks for a port.
-        let (_waker, waiter) = mpsc::channel::<()>();
         let open = loop {
             let open = match ports() {
                 Ok(open) => open,
@@ -206,7 +202,11 @@ impl Guard {
                     open.len()
                 ));
             }
-            let _ = waiter.recv_timeout(Duration::from_millis(50));
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "nothing announces a port opening: an outside CLI opens it, and the finder is the only window onto it, so the look is a bounded poll"
+            )]
+            thread::sleep(Duration::from_millis(50));
         };
         for port in &open {
             match probe(*port) {
