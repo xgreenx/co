@@ -41,10 +41,20 @@ impl Session {
 
     /// What the hook `hook` adds, `more` the fields of its input beside the conversation's.
     fn hook(&self, hook: &str, more: &str) -> Result<String, Box<dyn Error>> {
+        self.hook_in("5f1c-a7", hook, more)
+    }
+
+    /// The same in `conversation`.
+    fn hook_in(
+        &self,
+        conversation: &str,
+        hook: &str,
+        more: &str,
+    ) -> Result<String, Box<dyn Error>> {
         let (transcript, folder) =
             (self.transcript.display(), self.desk.home.path().display());
         let input = format!(
-            r#"{{"session_id":"5f1c-a7","transcript_path":"{transcript}","cwd":"{folder}",{more}}}"#
+            r#"{{"session_id":"{conversation}","transcript_path":"{transcript}","cwd":"{folder}",{more}}}"#
         );
         self.desk.hook(hook, &input)
     }
@@ -215,6 +225,23 @@ fn a_command_that_was_stopped_is_kept_no_more() -> Tested {
     assert!(folder.join(&stopped).exists(), "nothing was stopped");
     stops(
         r#"{"message":"Stopped","task_id":"b1","task_type":"local_bash","command":"make all"}"#,
+    )?;
+    assert!(!folder.join(&stopped).exists());
+    assert!(folder.join(&other).exists(), "it runs on");
+    Ok(())
+}
+
+/// Breaks: look for the record in the conversation of the stop alone: a `/clear` ends no command; or take one of another task.
+#[test]
+fn a_command_from_before_a_clear_is_kept_no_more_once_stopped() -> Tested {
+    let session = Session::open()?;
+    let folder = session.desk.home.path().join(".cache/co/long-run/5f1c-a7");
+    let stopped = session.starts("make all", "b1", 0)?;
+    let other = session.starts("make docs", "b2", 0)?;
+    session.hook_in(
+        "6a2d-b8",
+        "post",
+        r#""hook_event_name":"PostToolUse","tool_name":"TaskStop","tool_use_id":"toolu_s","tool_input":{"task_id":"b1"},"tool_response":{"message":"Stopped","task_id":"b1"}"#,
     )?;
     assert!(!folder.join(&stopped).exists());
     assert!(folder.join(&other).exists(), "it runs on");

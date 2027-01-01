@@ -11,6 +11,7 @@ use std::{
     fmt,
     fs,
     io,
+    iter,
     path::{
         Path,
         PathBuf,
@@ -546,8 +547,8 @@ impl LongRuns {
         }
     }
 
-    /// Takes away the record of the command that `call` stopped, where it is a TaskStop that went through. A record that stays is
-    /// logged.
+    /// Takes away the record of the command that `call` stopped, where it is a TaskStop that went through. It lies with another
+    /// conversation where the command began before a `/clear`.
     pub(crate) fn stop(&self, call: &ToolCall) {
         let answer = call.tool_response.as_ref();
         let Some(stopped) = answer
@@ -556,17 +557,29 @@ impl LongRuns {
         else {
             return;
         };
-        let taken = || -> Result<(), Refusal> {
-            for (file, behind) in Behind::kept_in(&self.folder)? {
-                if behind.task.as_ref() == Some(stopped) {
-                    fs::remove_file(file).if_there().map_err(Refusal::of)?;
-                }
-            }
-            Ok(())
+        let every = self.folder.parent().map(fs::read_dir);
+        let others = every.into_iter().flatten().flatten().flatten();
+        let others = others.map(|entry| entry.path());
+        iter::once(self.folder.clone())
+            .chain(others.filter(|folder| *folder != self.folder))
+            .any(|folder| LongRuns::forgets(&folder, stopped));
+    }
+
+    /// Whether the record of the task `stopped` lay in `folder`, which then holds it no more. One that stays is logged.
+    fn forgets(folder: &Path, stopped: &str) -> bool {
+        let taken = || -> Result<bool, Refusal> {
+            let kept = Behind::kept_in(folder)?.into_iter();
+            let mut of_it =
+                kept.filter(|(_, behind)| behind.task.as_deref() == Some(stopped));
+            let Some((file, _)) = of_it.next() else {
+                return Ok(false);
+            };
+            fs::remove_file(file).if_there().map_err(Refusal::of)?;
+            Ok(true)
         };
-        if let Err(error) = taken() {
-            tracing::warn!(%error, %stopped, "co hook: the record of a stopped command stays");
-        }
+        taken()
+            .inspect_err(|error| tracing::warn!(%error, %stopped, "co hook: a stopped command was not looked for"))
+            .unwrap_or_default()
     }
 
     /// The questions about those of `ended` that ran long by themselves, as far as `room` holds them. Each end is asked
