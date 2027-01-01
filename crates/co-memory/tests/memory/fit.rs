@@ -473,8 +473,8 @@ fn what_the_reader_has_takes_no_place() {
     assert!(none.report.writer.is_none() && !none.report.is_failed());
 }
 
-/// What was weighed stays out for twenty calls of its reader: what was worth nothing at every step, and what was worth a little, or got
-/// no grade, at the same kind of step. Breaks: weigh it again sooner; keep what is near to the work out at another kind; keep a text out
+/// What was weighed stays out for twenty calls of its reader: what was worth 0 or 1 at every step, and what was worth more, or got no
+/// grade, at the same kind of step. Breaks: weigh it again sooner; keep what is near to the work out at another kind; keep a text out
 /// for another reader, or for ever; or take a word of a text that a command gets for a program.
 #[test]
 fn what_was_weighed_stays_out_for_twenty_calls() -> Outcomes {
@@ -513,7 +513,8 @@ fn what_was_weighed_stays_out_for_twenty_calls() -> Outcomes {
         &step(1, "Bash", pushes)?,
         vec![
             graded("N-0", Some(0)),
-            graded("N-1", Some(1)),
+            graded("N-5", Some(1)),
+            graded("N-1", Some(2)),
             graded("N-9", None),
         ],
     );
@@ -549,7 +550,9 @@ fn what_was_weighed_stays_out_for_twenty_calls() -> Outcomes {
         for id in ["N-1", "N-9"] {
             assert_eq!(held.contains(id), is_out, "{id} {calls} {input}");
         }
-        assert!(held.contains("N-0"), "{calls} {input}");
+        for id in ["N-0", "N-5"] {
+            assert!(held.contains(id), "{id} {calls} {input}");
+        }
     }
     let sub = Step {
         thread: Thread::Sub("a1".to_owned()),

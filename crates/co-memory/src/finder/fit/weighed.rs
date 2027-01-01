@@ -39,6 +39,8 @@ use super::{
 
 /// For how many calls of its reader it holds.
 const HOLDS: usize = 20;
+/// The most that a text was worth which stays out at every kind of step: hardly one of them is worth showing soon after.
+const FAR: u8 = 1;
 /// How long it is known at the most.
 const KNOWN: Duration = Duration::from_secs(60 * 60);
 /// The tools whose kind of step is the folder and the ending of their file.
@@ -198,8 +200,8 @@ impl Weighed {
         drop(readers);
     }
 
-    /// The texts that need no weighing for `step`: within the last calls of its reader each was found worth nothing, or was weighed
-    /// for every kind of step that this one is. One that is near to the work may settle a step of another kind.
+    /// The texts that need no weighing for `step`: within the last calls of its reader each was found to be [`FAR`] from the work, or
+    /// was weighed for every kind of step that this one is. One that is nearer may settle a step of another kind.
     pub fn still(&self, step: &Step) -> BTreeSet<String> {
         let reader = (step.conversation.clone(), step.thread.clone());
         let mut readers = self.0.lock().whole();
@@ -217,7 +219,7 @@ impl Weighed {
                 let mut same = looks.iter().filter(|look| look.kinds.contains(kind));
                 same.any(|look| look.texts.iter().any(|one| one.id == text.id))
             };
-            text.worth == Some(0) || kinds.iter().all(for_kind)
+            text.worth.is_some_and(|worth| worth <= FAR) || kinds.iter().all(for_kind)
         });
         let held = held.map(|text| text.id.clone()).collect();
         drop(readers);
