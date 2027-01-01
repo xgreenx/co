@@ -448,8 +448,8 @@ fn a_found_message_is_told_by_its_length_until_it_is_kept() -> Outcome {
     };
     let tie = Tie::of(&said, "Sell tea at noon.");
     let line = Ledger::of(store)?.tie("P-0001".parse()?, tie, signature);
-    let line = line.ok_or("a copy")?;
-    store.write(|write| write.add_rows(&[line], "a tie"))?;
+    let lines = [line.ok_or("a copy")?];
+    store.write(|write| write.add_rows(&lines, "a tie"))?;
 
     let (told, _) = shop.told(&["Tea"], &BTreeSet::new(), usize::MAX)?;
     let head = format!(
