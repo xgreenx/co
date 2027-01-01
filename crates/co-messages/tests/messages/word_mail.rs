@@ -34,6 +34,7 @@ use co_messages::{
         Kind,
         MessageId,
         Outgoing,
+        Received,
         SendRoute,
     },
     files::{
@@ -46,9 +47,12 @@ use co_messages::{
         WATCHER,
         record::Sent,
     },
-    msg::answer_files::{
-        NoteFiles,
-        NoteFilesRoute,
+    msg::{
+        answer_files::{
+            NoteFiles,
+            NoteFilesRoute,
+        },
+        shown::Header,
     },
     queue::{
         Resolve,
@@ -607,6 +611,13 @@ fn a_comment_open_at_the_end_of_its_piece_moves_to_the_lead_once() {
         assert!(
             sent.text.contains("is over and nobody answered"),
             "{sent:?}"
+        );
+        let staff = post.desk.sending.staff.reach().expect("the staff");
+        let received = Received::of(&sent, &staff.directory).expect("a message");
+        let header = Header(&received).to_string();
+        assert!(
+            header.ends_with(&format!("(moved from {OVEN}, which is over)")),
+            "{header}"
         );
 
         post.desk.room.runs(&[(OVEN, OTHER)]);
