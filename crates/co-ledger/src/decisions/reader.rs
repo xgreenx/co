@@ -45,7 +45,7 @@ enum Who<'r> {
         store: &'r ReadStore,
         session: &'r Session,
         /// The tasks and members, read at the first text that names a closed task.
-        staffed: OnceCell<Option<(Listing, Directory)>>,
+        staffed: OnceCell<Option<Box<(Listing, Directory)>>>,
     },
 }
 
@@ -122,14 +122,15 @@ impl<'r> Reader<'r> {
                         let tasks = store.tasks()?;
                         let roster = store.roster().map_err(Refusal::of)?;
                         let directory = Directory::of(tasks.iter(), &roster);
-                        Ok::<_, Refusal>((tasks, directory))
+                        Ok::<_, Refusal>(Box::new((tasks, directory)))
                     };
                     let read = read().inspect_err(
                         |error| tracing::warn!(%error, "co_ledger::decisions: who is on a closed task does not read"),
                     );
                     read.ok()
                 });
-                staffed.as_ref().is_some_and(|(tasks, directory)| {
+                staffed.as_ref().is_some_and(|staffed| {
+                    let (tasks, directory) = &**staffed;
                     let mut tasks = tasks.iter();
                     tasks
                         .find(|one| one.id == task.as_str())

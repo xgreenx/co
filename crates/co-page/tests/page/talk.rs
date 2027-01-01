@@ -959,10 +959,7 @@ fn a_link_opens_the_part_around_its_saying() {
     let missing: Vec<usize> = (0..30).filter(lacks).collect();
     // The page's list names a task that the one speaks of, and the decision on the other.
     assert_eq!((missing, hidden.hidden), (vec![10, 11], 2), "{texts:?}");
-    assert!(
-        texts.iter().any(|text| *text == "Line 12. The tea is hot."),
-        "{texts:?}"
-    );
+    assert!(texts.contains(&"Line 12. The tea is hot."), "{texts:?}");
 
     let word = said.write(1, "is the oven off?");
     for unknown in [
