@@ -112,7 +112,7 @@ requires = ["team-lead"]
 pub(crate) struct Case {
     pub(crate) files: Vec<FileDiff>,
     /// The commits that main holds, and those that the new one follows.
-    main: Vec<&'static str>,
+    pub(crate) main: Vec<&'static str>,
     pub(crate) follows: Vec<&'static str>,
     pub(crate) run: ActionsRun,
     /// The merges after the named commit up to the new one, newest first: each one's request, none for a push, and
