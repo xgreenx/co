@@ -231,3 +231,24 @@ fn each_text_comes_once_by_its_nearest_passage() -> Outcome {
     assert_eq!(own, ["oven", "secret", "flour"]);
     Ok(())
 }
+
+/// By the words alone a text counts by all its passages together, and one that shares no word still has its place. Breaks: rank each
+/// passage by itself; leave out what shares nothing; or put the later of two that share as much first.
+#[test]
+fn a_text_shares_words_by_all_its_passages() {
+    let texts = [
+        ("rye", vec!["Shutting the door"]),
+        ("secret", vec!["Turning an oven off"]),
+        ("flour", vec!["Heating an oven"]),
+        ("oven", vec!["Baking at night", "Turning the oven off"]),
+        ("salt", vec!["Counting loaves"]),
+        ("undescribed", vec![]),
+    ];
+    let texts = texts.map(|(words, when)| {
+        (text(words), when.into_iter().map(str::to_owned).collect())
+    });
+    let passages = Passages::beside(texts).only(&[By::Situation]);
+    let found = passages.sharing("ovenOff --night", 9, |text| text.words != "secret");
+    let found: Vec<&str> = found.iter().map(|one| one.text.words.as_str()).collect();
+    assert_eq!(found, ["oven", "flour", "rye", "salt"]);
+}

@@ -13,6 +13,16 @@ fn terms_are_lowercase_ascii_runs_less_stop_words() {
     );
 }
 
+/// Breaks: leave `readFile` one word; count a lone sign; or drop a stop word.
+#[test]
+fn parted_terms_are_the_words_of_names() {
+    assert_eq!(
+        Terms::parted("the readFile of N-7 in HTMLPage"),
+        Terms::parted("The read file OF in htmlpage")
+    );
+    assert_ne!(Terms::parted("the oven"), Terms::parted("oven"));
+}
+
 #[test]
 fn bm25_weights_are_searchserves_doubles() {
     let index = Bm25::of(["alpha beta", "alpha"]);

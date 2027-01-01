@@ -72,6 +72,8 @@ struct Models {
     /// What the stronger one says; none fails.
     writer: Option<&'static str>,
     asked: Mutex<Vec<Question>>,
+    /// The lines that were searched for, and how many texts of each.
+    searched: Mutex<Vec<(Vec<(Measure, String)>, usize)>>,
 }
 
 impl Models {
@@ -111,8 +113,9 @@ impl Helpers for Models {
         &self,
         _: &[Readable],
         lines: &[(Measure, String)],
-        _: usize,
+        most: usize,
     ) -> Result<Vec<Vec<(usize, f32)>>, Unanswered> {
+        self.searched.lock().whole().push((lines.to_vec(), most));
         Ok(lines.iter().map(|_| self.near.clone()).collect())
     }
 }
@@ -203,6 +206,36 @@ fn the_ways_take_turns() -> Outcomes {
     assert_eq!(named, [2, 6]);
     assert!((report.dollars() - 1.5).abs() < 1e-9, "{report:?}");
     Ok(())
+}
+
+/// A call is searched for by what its input says, by meaning and by words apart, among all texts; one whose input was cut by what is
+/// left of it. Breaks: search for the names of its fields or the signs of JSON; lose the string that was cut; join the meaning into the
+/// ranking by words; or count the first of a ranking alone.
+#[test]
+fn a_call_is_searched_by_what_its_input_says() {
+    for (given, says) in [
+        (
+            r#"{"command":"oven \"off\"\nlight on","times":3,"at":[{"door":"back: 2"},"é"],"now":true}"#,
+            "oven \"off\"\nlight on\nback: 2\né",
+        ),
+        (
+            r#"{"file_path": "list.md", "content": "Ten\nloaves\"#,
+            "list.md\nTen\nloaves",
+        ),
+        (r#"{"file_path": "list.md", "cont"#, "list.md\ncont"),
+    ] {
+        let models = Arc::new(Models {
+            situations: Some("none"),
+            ..Models::default()
+        });
+        let mut asked = look(&[Way::Situations], SOON);
+        if let About::Call { input, .. } = &mut asked.about {
+            *input = given.to_owned();
+        }
+        fitting(asked, &models);
+        let lines = [Measure::Meaning, Measure::Words].map(|by| (by, says.to_owned()));
+        assert_eq!(*models.searched.lock().whole(), [(lines.to_vec(), 10)]);
+    }
 }
 
 /// Break: tell the judge of a review that is handed in that its worker stopped.
