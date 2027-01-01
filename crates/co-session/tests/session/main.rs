@@ -7,6 +7,7 @@ mod company;
 mod course;
 mod cut;
 mod fixture;
+mod forget;
 mod kept;
 mod prompt;
 mod refused;

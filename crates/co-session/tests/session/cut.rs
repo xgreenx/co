@@ -314,12 +314,13 @@ fn an_earlier_conversation_not_written_since_is_not_read() {
     company.restart("dev-1", &[]);
     let current = Transcript::at(company.path("dev-1"));
     let read = |current: &Transcript| {
-        let mut paths: Vec<_> = Conversations::of(current, &Reads::default())
-            .expect("conversations")
-            .transcripts()
-            .iter()
-            .map(|transcript| transcript.path().to_owned())
-            .collect();
+        let mut paths: Vec<_> =
+            Conversations::of(current, &Reads::default(), instant(LATER))
+                .expect("conversations")
+                .transcripts()
+                .iter()
+                .map(|transcript| transcript.path().to_owned())
+                .collect();
         paths.sort();
         paths
     };
@@ -522,9 +523,12 @@ fn a_conversation_sharing_only_its_unfinished_last_line_is_one_of_the_member_s()
     let first =
         Fields::said("dev-1 first", Shape::text("start"), 0.0, Some("peer")).written();
     company.write(&fork, &[Fields::peer("other", T)], &first);
-    let conversations =
-        Conversations::of(&Transcript::at(company.path("dev-1")), &Reads::default())
-            .expect("conversations");
+    let conversations = Conversations::of(
+        &Transcript::at(company.path("dev-1")),
+        &Reads::default(),
+        instant(LATER),
+    )
+    .expect("conversations");
     let mut paths: Vec<_> = conversations
         .transcripts()
         .iter()
