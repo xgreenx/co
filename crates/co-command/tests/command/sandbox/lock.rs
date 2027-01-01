@@ -238,6 +238,39 @@ fn a_link_that_climbs_to_a_kept_place_leaves_its_folder_whole() -> Outcome {
     Ok(())
 }
 
+/// The disk of a Mac takes `PROGRAM` for `program`, and a file that is not there yet has no spelling of its own to go by.
+///
+/// Break: hold a kept path in the case that the table spells it in alone.
+#[test]
+#[cfg(target_os = "macos")]
+fn a_kept_file_is_not_made_in_another_case() -> Outcome {
+    let home = Home::open()?;
+    fs::create_dir(home.folder.join("own"))?;
+    let mut lock: Lock = toml::from_str(TABLE)?;
+    lock.kept = vec!["~/own/program".parse()?, "~/own/settings*".parse()?];
+    home.lock.lay(&lock)?;
+
+    let mut made = Vec::new();
+    for name in ["program", "PROGRAM", "settings.local", "SETTINGS.local"] {
+        for line in [
+            format!("echo x > own/{name}"),
+            format!("echo x > work/new && mv work/new own/{name}"),
+        ] {
+            let (went, said) = home.runs("member", &line)?;
+            let file = home.folder.join("own").join(name);
+            if went || file.exists() {
+                made.push(format!("{line}: {said}"));
+                fs::remove_file(file).if_there()?;
+            }
+        }
+    }
+
+    assert_eq!(made, [""; 0]);
+    let (went, said) = home.runs("member", "echo x > own/OTHER")?;
+    assert!(went, "the folder takes another file: {said}");
+    Ok(())
+}
+
 /// Break: leave `kept` or the lock's folder out of the profile, and the line that writes there goes well.
 #[test]
 #[cfg(target_os = "macos")]
