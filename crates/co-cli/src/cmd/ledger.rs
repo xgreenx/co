@@ -470,7 +470,7 @@ impl Office<'_> {
 }
 
 /// The company's tasks and members, read once for a whole search, and the tasks that stay with their members.
-struct Staffed {
+pub(crate) struct Staffed {
     tasks: Listing,
     directory: Directory,
     closed: ClosedTasks,
@@ -478,7 +478,7 @@ struct Staffed {
 
 impl Staffed {
     /// The tasks and members of `store`, `build` naming the closed ones.
-    fn of(store: &ReadStore, build: &Build) -> Result<Staffed, Refusal> {
+    pub(crate) fn of(store: &ReadStore, build: &Build) -> Result<Staffed, Refusal> {
         let tasks = store.tasks()?;
         let directory = Directory::of(tasks.iter(), &Roster::of(store)?);
         Ok(Staffed {
@@ -489,7 +489,7 @@ impl Staffed {
     }
 
     /// Whether `session` may read what the task `id` keeps.
-    fn shows(&self, id: &str, session: &Session) -> bool {
+    pub(crate) fn shows(&self, id: &str, session: &Session) -> bool {
         let shows = |task| self.directory.shows(task, session, &self.closed);
         self.closed.named(id).is_none() || self.task(id).is_some_and(shows)
     }

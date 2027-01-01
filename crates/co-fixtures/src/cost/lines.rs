@@ -574,6 +574,10 @@ const UNMEASURED: &[(&str, &str)] = &[
     ),
     ("locked sessions", "it reads the sessions' own records"),
     (
+        "memory-described",
+        "it stands in `co-cli`, out of reach of the tests that count; a text that was described is not asked about again",
+    ),
+    (
         "note-sources",
         "it grows with the notes, which the tests' company has none of",
     ),

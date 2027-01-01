@@ -47,6 +47,10 @@ use crate::{
 const FUSION: f64 = 60.0;
 /// The least depth of each half, however short the answer.
 const LEAST: usize = 100;
+/// How many passages without a vector a program beside the one that keeps them encodes.
+const BESIDE: usize = 64;
+/// How many vectors are made between two writes of their file.
+const PART: usize = 256;
 /// The one kind of model that the encoder runs.
 const BERT: &str = "bert";
 
@@ -141,15 +145,64 @@ impl Search {
     ) -> Result<Search, SearchError> {
         let encoder = Encoder::load(files, backend)?;
         let mut vectors = Vectors::read(files.vectors(backend), encoder.width())?;
-        let missing = passages
-            .iter()
-            .map(|passage| passage.text.as_str())
-            .filter(|text| vectors.get(text).is_none())
-            .collect::<Vec<_>>();
+        let missing = vectors.missing(passages.iter().map(|one| one.text.as_str()));
         if !missing.is_empty() {
-            let found = encoder.encode(&missing)?;
-            vectors.keep(&missing, &found)?;
+            vectors.add(&missing, &encoder.encode(&missing)?);
+            vectors.write()?;
         }
+        Search::of(passages, encoder, &vectors)
+    }
+
+    /// The same for a program beside the one that keeps the vectors, by [`Search::keep`]: it writes none. It encodes the first
+    /// [`BESIDE`] that are missing for itself and leaves out the passages of the others, so that a new store takes it no minutes.
+    pub fn beside(
+        passages: &[Passage],
+        files: &SearchFiles,
+        backend: Backend,
+    ) -> Result<Search, SearchError> {
+        let encoder = Encoder::load(files, backend)?;
+        let mut vectors = Vectors::read(files.vectors(backend), encoder.width())?;
+        let missing = vectors.missing(passages.iter().map(|one| one.text.as_str()));
+        let (first, left) = missing.split_at(missing.len().min(BESIDE));
+        if !first.is_empty() {
+            vectors.add(first, &encoder.encode(first)?);
+        }
+        if !left.is_empty() {
+            tracing::warn!(
+                left = left.len(),
+                "co memory: passages without a vector yet are not searched"
+            );
+        }
+        let there = passages.iter();
+        let there = there.filter(|one| vectors.get(&one.text).is_some());
+        let there: Vec<Passage> = there.cloned().collect();
+        Search::of(&there, encoder, &vectors)
+    }
+
+    /// Makes the vectors that `passages` lack in the folder of `files`, a part at a time so that a stop loses little, and throws away
+    /// those of no passage: the folder is this search's alone.
+    pub fn keep(
+        passages: &[String],
+        files: &SearchFiles,
+        backend: Backend,
+    ) -> Result<(), SearchError> {
+        let encoder = Encoder::load(files, backend)?;
+        let mut vectors = Vectors::read(files.vectors(backend), encoder.width())?;
+        for part in vectors
+            .missing(passages.iter().map(String::as_str))
+            .chunks(PART)
+        {
+            vectors.add(part, &encoder.encode(part)?);
+            vectors.write()?;
+        }
+        vectors.forget_all_but(passages.iter().map(String::as_str))
+    }
+
+    fn of(
+        passages: &[Passage],
+        encoder: Encoder,
+        vectors: &Vectors,
+    ) -> Result<Search, SearchError> {
         let mut dense = Vec::with_capacity(passages.len() * encoder.width());
         for passage in passages {
             dense.extend_from_slice(
@@ -165,7 +218,7 @@ impl Search {
     }
 
     /// The passages by cosine to `query`, best first, at most `depth`; a tie goes to the earlier passage.
-    fn dense_scored(&self, query: &[f32], depth: usize) -> Vec<usize> {
+    fn dense_scored(&self, query: &[f32], depth: usize) -> Vec<(usize, f32)> {
         let similarity = self
             .dense
             .chunks_exact(query.len())
@@ -175,6 +228,9 @@ impl Search {
         order.sort_by(|&a, &b| similarity[b].total_cmp(&similarity[a]));
         order.truncate(depth);
         order
+            .into_iter()
+            .map(|place| (place, similarity[place]))
+            .collect()
     }
 
     /// Reciprocal rank fusion of the passages' places, best first, at most `depth`; a tie goes to the place met first,
@@ -214,17 +270,31 @@ impl Search {
                     .into_iter()
                     .map(|(place, _)| place)
                     .collect();
-                let passages =
-                    Self::fused([self.dense_scored(vector, half), words], half)
-                        .into_iter()
-                        .map(|(place, score)| Scored {
-                            number: self.keys[place],
-                            score: score as f32,
-                        })
-                        .take(depth)
-                        .collect();
+                let dense = self.dense_scored(vector, half);
+                let dense = dense.into_iter().map(|(place, _)| place).collect();
+                let passages = Self::fused([dense, words], half)
+                    .into_iter()
+                    .map(|(place, score)| Scored {
+                        number: self.keys[place],
+                        score: score as f32,
+                    })
+                    .take(depth)
+                    .collect();
                 Ranked(passages)
             })
             .collect())
+    }
+
+    /// Every passage by its cosine to `text` alone, best first: for passages that say a thing in other words than `text` does.
+    pub fn nearest(&self, text: &str) -> Result<Ranked, SearchError> {
+        let vector = self.encoder.encode(&[text])?;
+        let near = self.dense_scored(&vector, self.keys.len()).into_iter();
+        Ok(Ranked(
+            near.map(|(place, score)| Scored {
+                number: self.keys[place],
+                score,
+            })
+            .collect(),
+        ))
     }
 }

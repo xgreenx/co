@@ -171,12 +171,34 @@ impl Folders {
     }
 }
 
+/// What a job has beside its text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Tools {
+    /// Those that read its folders.
+    Folders,
+    /// The web.
+    Web,
+    /// None.
+    None,
+}
+
+impl Tools {
+    /// Their names, as claude takes them.
+    fn names(self) -> String {
+        match self {
+            Tools::Folders => READ.join(","),
+            Tools::Web => WEB.join(","),
+            Tools::None => String::new(),
+        }
+    }
+}
+
 /// One job for the agent.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Job {
     text: String,
     model: Model,
-    web: bool,
+    tools: Tools,
     folders: Folders,
     system: String,
     within: Duration,
@@ -334,11 +356,23 @@ answer the job, say what is missing.";
         Ok(Job {
             text,
             model,
-            web,
+            tools: match web {
+                true => Tools::Web,
+                false => Tools::Folders,
+            },
             folders,
             system: Job::SYSTEM.to_owned(),
             within: Job::WITHIN,
             most: None,
+        })
+    }
+
+    /// The job `text` on `model`, which has no tool and no folder: it answers from its text alone.
+    pub fn of_text(text: String, model: Model) -> Result<Job, AgentError> {
+        let job = Job::of(text, model, false, Folders(Vec::new()))?;
+        Ok(Job {
+            tools: Tools::None,
+            ..job
         })
     }
 
@@ -382,10 +416,7 @@ answer the job, say what is missing.";
     }
 
     fn argv(&self, home: &Home) -> Vec<String> {
-        let tools = match self.web {
-            true => WEB.join(","),
-            false => READ.join(","),
-        };
+        let tools = self.tools.names();
         let claude = home.claude();
         let session = Headless {
             program: &claude,
@@ -397,7 +428,7 @@ answer the job, say what is missing.";
         if let Some(most) = self.most {
             argv.extend(["--max-budget-usd".to_owned(), most.to_string()]);
         }
-        if self.web {
+        if self.tools == Tools::Web {
             argv.extend(["--allowedTools".to_owned(), tools]);
         }
         for dir in self.folders.0.iter().skip(1) {

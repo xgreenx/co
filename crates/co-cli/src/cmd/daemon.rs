@@ -9,6 +9,7 @@ pub mod contentseats;
 pub mod copies;
 pub mod decided;
 pub mod deciding;
+pub mod described;
 pub mod designs;
 pub mod draftreviews;
 pub mod duties;

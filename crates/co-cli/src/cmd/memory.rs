@@ -4,8 +4,12 @@ pub mod propose;
 mod reader;
 
 use std::{
-    io::Write,
+    io::{
+        self,
+        Write,
+    },
     process::ExitCode,
+    sync::Arc,
 };
 
 use clap::{
@@ -15,22 +19,40 @@ use clap::{
 use co_core::{
     Learned,
     NoteId,
+    OneLine as _,
     Refusal,
     TaskId,
     daemon::ask,
 };
-use co_memory::finder::{
-    SwitchAsk,
-    SwitchRoute,
-    Switched,
+use co_ledger::decisions::KeptLedger;
+use co_memory::{
+    MemoryToml,
+    described::{
+        By,
+        Candidate,
+        Measure,
+    },
+    finder::{
+        SwitchAsk,
+        SwitchRoute,
+        Switched,
+    },
 };
 use co_messages::queue::QueueCheck;
+use co_store::roster::Directory;
 
 use crate::{
     Checked,
     Command,
     Context,
     cmd::{
+        daemon::described::{
+            Asked,
+            Memories,
+            Nearby,
+            Nearest,
+            Vectors,
+        },
         memory::{
             propose::Proposal,
             reader::{
@@ -90,6 +112,28 @@ enum Action {
         /// The member, by its name; all without it, those turned on by name too.
         member: Option<String>,
     },
+    /// Print the texts of the memory that are nearest to some words, by when each matters and by its own words: decisions, notes and
+    /// the company's own texts that you may read.
+    Near {
+        /// What somebody does or is about to do, in a sentence.
+        words: String,
+        /// Only what this member may read too, by its name.
+        #[arg(long = "for")]
+        member: Option<String>,
+        /// The most texts.
+        #[arg(long, default_value_t = 10)]
+        most: usize,
+        /// Which of a text's passages count: situation, what a model says of when it matters; moment, what its writer says of that;
+        /// words, its own. It may stand several times; all count without it.
+        #[arg(long)]
+        by: Vec<By>,
+        /// Hold the words themselves against the passages too, beside their meaning: for a command, a path or an id.
+        #[arg(long)]
+        words_too: bool,
+    },
+    /// Make the vectors of the passages on standard input, a JSON list, for `near`: the daemon starts it.
+    #[command(hide = true)]
+    Encode,
     /// Serve the note reader's look-ups on standard input and output, as its session's tool server.
     #[command(hide = true)]
     Look,
@@ -118,7 +162,11 @@ impl Command for MemoryArgs {
             Action::Propose { .. } | Action::Read { .. } | Action::Learned { .. } => {
                 QueueCheck::Resolve
             }
-            Action::Look | Action::On { .. } | Action::Off { .. } => QueueCheck::Read,
+            Action::Look
+            | Action::On { .. }
+            | Action::Off { .. }
+            | Action::Near { .. }
+            | Action::Encode => QueueCheck::Read,
         }
     }
 
@@ -154,6 +202,35 @@ impl Command for MemoryArgs {
             }
             Action::On { member } => ctx.turns_looks(true, member)?,
             Action::Off { member } => ctx.turns_looks(false, member)?,
+            Action::Near {
+                words,
+                member,
+                most,
+                by,
+                words_too,
+            } => {
+                let asked = Asked {
+                    words,
+                    most,
+                    by: match by.is_empty() {
+                        true => vec![By::Situation, By::Moment, By::Words],
+                        false => by,
+                    },
+                    measure: match words_too {
+                        true => Measure::WordsToo,
+                        false => Measure::Meaning,
+                    },
+                };
+                ctx.near(&asked, member.as_deref())?;
+            }
+            Action::Encode => {
+                let passages: Vec<String> = serde_json::from_reader(io::stdin().lock())
+                    .map_err(|error| {
+                    Refusal::new(format!("the passages: {error}"))
+                })?;
+                let (build, home) = (ctx.company.build(), ctx.company.home()?);
+                Vectors::of(build, home, &ctx.company.state_dir()?)?.keep(&passages)?;
+            }
             Action::Look => NoteReader::of(&ctx.company)?.serve()?,
             Action::Read { note } => {
                 let store = ctx.company.store(&checked)?;
@@ -166,6 +243,66 @@ impl Command for MemoryArgs {
 }
 
 impl Context<'_> {
+    /// Prints the texts nearest to what is `asked` that the caller may read, and `member` too where it names one: of each what it is,
+    /// what of it is near, and its words.
+    fn near(&mut self, asked: &Asked, member: Option<&str>) -> Result<(), Refusal> {
+        let company = &self.company;
+        let build = company.build();
+        if !MemoryToml::describes(build)? {
+            return Err(Refusal::new(
+                "no text is described here: `describes` in build/memory.toml is off",
+            ));
+        }
+        let store = company.reader()?;
+        let directory = Directory::load(store)?;
+        let session = company.session()?;
+        let caller = directory.member(session).unwrap_or(&session.id);
+        let mut readers = vec![caller.to_owned()];
+        if let Some(name) = member {
+            match &directory.resolve(name)?[..] {
+                [one] => readers.push(one.clone()),
+                _ => {
+                    return Err(Refusal::new(format!(
+                        "{name} names several members: name one"
+                    )));
+                }
+            }
+        }
+        let nearby = Nearby {
+            memories: Memories {
+                store: Arc::clone(store),
+                ledger: Arc::new(KeptLedger::of(Arc::clone(store))),
+                build: build.clone(),
+            },
+            home: company.home()?.clone(),
+            state: company.state_dir()?,
+        };
+        let Nearest { texts, of, lacking } = nearby.to(asked, company.now(), &readers)?;
+        let out: &mut dyn Write = self.out;
+        for Candidate {
+            text,
+            by,
+            passage,
+            score,
+        } in texts
+        {
+            let near = match by {
+                By::Situation => format!("when: {}", passage.one_line()),
+                By::Moment => format!("its writer's moment: {}", passage.one_line()),
+                By::Words => "its own words".to_owned(),
+            };
+            out.print(format_args!(
+                "{score:.3} {} ({}; for {}; {})\n  {near}\n  {}\n",
+                text.id,
+                text.kind,
+                text.reach,
+                text.until,
+                text.words.trim().replace('\n', "\n  ")
+            ))?;
+        }
+        out.print(format_args!("of {of} texts, {lacking} not described yet\n"))
+    }
+
     /// Has the daemon turn the looks `on` or off for `member`, or for all, and prints for whom they are on then.
     fn turns_looks(&mut self, on: bool, member: Option<String>) -> Result<(), Refusal> {
         let asked = SwitchAsk { on, member };

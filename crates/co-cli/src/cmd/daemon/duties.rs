@@ -17,6 +17,7 @@ mod coworkers;
 mod crowded;
 mod days;
 mod deploys;
+mod described;
 mod design_asks;
 mod disk_clean;
 mod disk_space;
@@ -215,6 +216,10 @@ const TIMED: &[Timed] = &[
     Timed {
         names: &["design-asks"],
         start: |starting| starting.design_asks(),
+    },
+    Timed {
+        names: &["memory-described"],
+        start: |starting| starting.described(),
     },
     Timed {
         names: &["last-merge"],

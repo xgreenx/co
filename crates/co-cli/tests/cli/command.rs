@@ -1468,6 +1468,8 @@ fn each_command_meets_the_queue_as_it_says() {
                 "research run wallet --arms today,new-way --cases better-known",
                 "research show wallet",
                 "memory look",
+                "memory near oven",
+                "memory encode",
                 "memory on dev-1",
                 "memory off",
                 "slack look --git git shelf.json",

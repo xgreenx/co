@@ -269,3 +269,11 @@ why = "it takes room that the code around a change fills"
 needs = "reviews in which a reader looked for what else a changed file holds"
 by = "team-lead"
 switch = { file = "reviews.toml", key = "printed.outline" }
+
+[[feature]]
+name = "when each text matters"
+does = "a model names the situations in which each decision, note and rule matters, and `co memory near` finds them by it"
+why = "it costs money: a question for each ten new texts"
+needs = "a yes to what the first pass over all texts costs"
+by = "manager"
+switch = { file = "memory.toml", key = "describes" }

@@ -747,7 +747,7 @@ impl Ledger {
     }
 
     /// The current decisions, in the order they were added.
-    pub(crate) fn current(&self) -> impl Iterator<Item = &Decision> {
+    pub fn current(&self) -> impl Iterator<Item = &Decision> {
         self.current.values()
     }
 

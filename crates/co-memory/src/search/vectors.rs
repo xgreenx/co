@@ -2,7 +2,10 @@
 //! passages: one record per passage, its 32-byte digest then its vector as little-endian f32.
 
 use std::{
-    collections::HashMap,
+    collections::{
+        HashMap,
+        HashSet,
+    },
     fs,
     path::PathBuf,
 };
@@ -63,16 +66,43 @@ impl Vectors {
         self.known.get(&Self::sum(passage)).map(Vec::as_slice)
     }
 
-    /// Keeps the passages' vectors, laid end to end, and writes the file again whole: a reader sees the old file or
-    /// the new one, never part of one.
-    pub(crate) fn keep(
-        &mut self,
-        passages: &[&str],
-        vectors: &[f32],
-    ) -> Result<(), SearchError> {
+    /// Those of `passages` without a kept vector, each once.
+    pub(crate) fn missing<'p>(
+        &self,
+        passages: impl Iterator<Item = &'p str>,
+    ) -> Vec<&'p str> {
+        let mut seen = HashSet::new();
+        passages
+            .filter(|passage| {
+                let sum = Self::sum(passage);
+                !self.known.contains_key(&sum) && seen.insert(sum)
+            })
+            .collect()
+    }
+
+    /// Adds the passages' vectors, laid end to end.
+    pub(crate) fn add(&mut self, passages: &[&str], vectors: &[f32]) {
         for (passage, vector) in passages.iter().zip(vectors.chunks_exact(self.width)) {
             self.known.insert(Self::sum(passage), vector.to_vec());
         }
+    }
+
+    /// Throws away the vector of each passage that is none of `passages`.
+    pub(crate) fn forget_all_but<'p>(
+        &mut self,
+        passages: impl Iterator<Item = &'p str>,
+    ) -> Result<(), SearchError> {
+        let stand: HashSet<Sum> = passages.map(Self::sum).collect();
+        let before = self.known.len();
+        self.known.retain(|sum, _| stand.contains(sum));
+        match self.known.len() == before {
+            true => Ok(()),
+            false => self.write(),
+        }
+    }
+
+    /// Writes the file again whole: a reader sees the old file or the new one, never part of one.
+    pub(crate) fn write(&self) -> Result<(), SearchError> {
         let mut bytes = Vec::with_capacity(self.known.len() * (32 + 4 * self.width));
         for (sum, vector) in &self.known {
             bytes.extend_from_slice(sum);
