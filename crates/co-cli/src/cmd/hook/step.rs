@@ -20,7 +20,6 @@ use co_core::{
 };
 use co_memory::finder::{
     About,
-    HandInAsk,
     HandInRoute,
     Hands,
     LooksAt,
@@ -166,7 +165,7 @@ impl<'a> Steps<'a> {
         words: impl FnOnce() -> String,
     ) -> Option<Remembered> {
         let conversation = Conversation::of_env(self.company.env())?;
-        let asked = |conversation| HandInAsk::of(conversation, pr.clone(), words());
+        let asked = |conversation| StepAsk::hand_in(conversation, pr, words());
         let told = self.asks::<HandInRoute>(conversation.as_str(), asked, FOR_REVIEW);
         told.unwrap_or_else(|error| {
             tracing::warn!(%error, %pr, "co verdict: what the memory holds on a review is not known");

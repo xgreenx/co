@@ -148,9 +148,9 @@ use co_lints::{
     Linted,
 };
 use co_memory::finder::{
-    HandInAsk,
     HandInRoute,
     Remembered,
+    StepAsk,
 };
 use co_messages::{
     envelope::{
@@ -402,7 +402,7 @@ struct Queue {
     hands: BTreeMap<String, InHand>,
     /// What the memory holds on a review, and each review that it was asked about.
     remembers: Option<Remembered>,
-    reviewed: Vec<HandInAsk>,
+    reviewed: Vec<StepAsk>,
 }
 
 /// A command that runs in the background of a chat.
@@ -434,7 +434,7 @@ fn piece() -> GivenPiece {
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum Written {
-    HandIn(Box<HandInAsk>),
+    HandIn(Box<StepAsk>),
     /// Of which actions the conversations are asked for.
     Held(Which),
     Decisions(DecisionsAsk),

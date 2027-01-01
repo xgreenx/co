@@ -1,10 +1,7 @@
 //! The rounds of a review: each hand-in of the form ends one, and the next one's question asks its reviewer to look again. The
 //! form holds which round is open, so whoever goes on with the review goes on there.
 
-use std::{
-    num::NonZeroUsize,
-    path::Path,
-};
+use std::path::Path;
 
 use co_core::{
     At,
@@ -19,6 +16,7 @@ use serde::{
     Deserialize,
     Serialize,
 };
+use serde_json::value::RawValue;
 
 use super::{
     Entries,
@@ -29,6 +27,11 @@ use super::{
     WrongFields,
 };
 use crate::reading::Reading;
+
+/// The most characters of the findings by which a memory is looked for.
+const FINDINGS: usize = 2_000;
+/// The same of the change.
+const CHANGE: usize = 12_000;
 
 /// How far a review is that is asked in rounds.
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -58,6 +61,25 @@ struct Says {
     name: Option<String>,
     text: Option<String>,
     why: Option<String>,
+}
+
+/// An entry of a review as a line of text.
+trait Line {
+    fn line(&self) -> Option<String>;
+}
+
+impl Line for RawValue {
+    /// What it is about; none where it does not read.
+    fn line(&self) -> Option<String> {
+        let Says {
+            place,
+            name,
+            text,
+            why,
+        } = self.says()?;
+        let parts: Vec<String> = [place, name, text, why].into_iter().flatten().collect();
+        Some(format!("- {}\n", parts.join(": ")))
+    }
 }
 
 impl Rounds {
@@ -102,8 +124,9 @@ impl ReviewForm {
         self.review.findings.len() > self.review.taken_back()
     }
 
-    /// What its reviewer says of the change so far, and then how the change begins that lies beside the form at `path`: the words by
-    /// which a memory is found that bears on them.
+    /// The words by which a memory is found that bears on the review: its findings, how the change begins that lies beside the form
+    /// at `path`, and the components. Who reads them may see their beginning alone, or their two ends, so the findings leave room
+    /// for the change.
     pub fn in_words(&self, path: &Path) -> String {
         let Entries {
             findings,
@@ -114,26 +137,16 @@ impl ReviewForm {
             let said: Option<TakenBack> = raw.says();
             said.is_none_or(|said| said.withdrawn.is_none())
         });
-        let lines = stands.chain(components).filter_map(|raw| {
-            let Says {
-                place,
-                name,
-                text,
-                why,
-            } = raw.says()?;
-            let parts: Vec<String> =
-                [place, name, text, why].into_iter().flatten().collect();
-            Some(format!("- {}\n", parts.join(": ")))
-        });
-        let said: String = lines.collect();
-        let change = Reading::part(&ReviewForm::text(path), NonZeroUsize::MIN);
+        let found: String = stands.filter_map(|raw| raw.line()).collect();
+        let found: String = found.chars().take(FINDINGS).collect();
+        let change = Reading::change(&ReviewForm::text(path), CHANGE);
         let change = change.unwrap_or_else(|error| {
             tracing::warn!(%error, "co_review::form::rounds: the change beside a form does not read");
-            None
+            String::new()
         });
-        let change = change.map(|part| part.text).unwrap_or_default();
+        let holds: String = components.iter().filter_map(|raw| raw.line()).collect();
         format!(
-            "I hand in my review of {}. What I found, and what holds:\n{said}\nThe change:\n{change}",
+            "I hand in my review of {}. What I found:\n{found}\nThe change:\n{change}\nWhat I looked at:\n{holds}",
             self.request
         )
     }

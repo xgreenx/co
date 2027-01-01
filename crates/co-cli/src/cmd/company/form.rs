@@ -21,6 +21,7 @@ use co_core::{
     Sha,
     Subject,
     TaskId,
+    VerdictAct,
 };
 use co_github::{
     GitHub,
@@ -591,7 +592,8 @@ impl HandIn {
         // Its reviewer looked without a memory so far, which could have steered where it looks.
         let steps = Steps::of(place, place.home()?);
         let is_first = form.open_round().is_none_or(|open| open == 1);
-        let is_due = is_first && !form.remembered && said.on_behalf.is_none();
+        let is_own = reviewer.voice().act == VerdictAct::Work || said.on_behalf.is_some();
+        let is_due = is_first && !form.remembered && !is_own;
         let told = is_due
             .then(|| steps.on_review(pr, || form.in_words(&path)))
             .flatten();

@@ -15,7 +15,6 @@ use co_core::{
     },
 };
 use co_memory::finder::{
-    HandInAsk,
     HandInRoute,
     Looks,
     Remembered,
@@ -66,13 +65,13 @@ pub struct MemorySteps<C> {
 }
 
 impl<C: Clock> MemorySteps<C> {
-    /// Has the step `asked` looked for, where the looks are on for its member. None of a member that has the seat of a review, nor
-    /// while nobody knows who has one: a reader of a change looks at it first without a memory, which could steer where it looks.
+    /// Has the step `asked` looked for, where the looks are on for its member. None of a member that reviews a change, nor while
+    /// nobody knows who does: a reader of a change looks at it first without a memory, which could steer where it looks.
     fn step(&self, caller: &Caller, asked: StepAsk) -> Result<(), Refusal> {
         let Some(who) = self.whose(caller, &asked)? else {
             return Ok(());
         };
-        let reviews = self.board.reviews_now(who.member.as_str(), None);
+        let reviews = self.board.reviews_now(who.member.as_str());
         if reviews.unwrap_or(true) {
             return Ok(());
         }
@@ -80,22 +79,14 @@ impl<C: Clock> MemorySteps<C> {
         Ok(())
     }
 
-    /// What bears on the review `asked`, for a member that the looks are on for and that has a seat of the change.
-    fn review(
+    /// What bears on the review `asked` that a member hands in, for whom the looks are on.
+    fn hand_in(
         &self,
         caller: &Caller,
-        asked: HandInAsk,
+        asked: StepAsk,
     ) -> Result<Option<Remembered>, Refusal> {
-        let HandInAsk { change, step } = asked;
-        let Some(who) = self.whose(caller, &step)? else {
-            return Ok(None);
-        };
-        let change = Some(change.into());
-        let reviews = self.board.reviews_now(who.member.as_str(), change);
-        if !reviews.unwrap_or(false) {
-            return Ok(None);
-        }
-        Ok(self.looks.now(&self.step_of(step, who)))
+        let who = self.whose(caller, &asked)?;
+        Ok(who.and_then(|who| self.looks.now(&self.step_of(asked, who))))
     }
 
     fn step_of(&self, asked: StepAsk, who: Who) -> Step {
@@ -189,7 +180,7 @@ impl<C: Clock + Send + Sync> Handler for MemorySteps<C> {
     ) -> Reply<Box<RawValue>> {
         match route {
             SwitchRoute::NAME => SwitchRoute::reply(ask, |ask| self.turn(caller, ask)),
-            HandInRoute::NAME => HandInRoute::reply(ask, |ask| self.review(caller, ask)),
+            HandInRoute::NAME => HandInRoute::reply(ask, |ask| self.hand_in(caller, ask)),
             _ => StepRoute::reply(ask, |ask| self.step(caller, ask)),
         }
     }

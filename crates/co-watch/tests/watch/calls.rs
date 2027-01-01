@@ -2577,6 +2577,34 @@ fn a_seat_that_its_last_reader_let_pass_stays_open_to_the_role() {
     seats.take(SECOND, None).unwrap();
 }
 
+/// Who reads on after its time still reviews, until a verdict fills the seat. Breaks: count who has the seat now alone; count everybody
+/// once the board is filled; or say that nobody reviews while nobody knows it.
+#[test]
+fn a_reader_whose_time_is_over_still_reviews() {
+    let mut seats = Seats::of(READY);
+    seats.second("dry-second", Presence::Idle);
+    let board = seats.duty.board.clone();
+    assert_eq!(board.reviews_now(FIRST), None);
+    seats.called();
+    assert_eq!(board.reviews_now(FIRST), Some(false));
+    seats.take(FIRST, Some(URL)).unwrap();
+    assert_eq!(board.reviews_now(FIRST), Some(true));
+    seats.desk.at("2026-12-17T10:20:00Z");
+    seats.called();
+    assert_eq!(seats.reader(), None, "its time is over");
+    assert_eq!(board.reviews_now(FIRST), Some(true));
+    seats.take(SECOND, Some(URL)).unwrap();
+    seats.called();
+    for (member, reviews) in [(FIRST, true), (SECOND, true), (LEAD, false)] {
+        assert_eq!(board.reviews_now(member), Some(reviews), "{member}");
+    }
+    seats.verdict(SECOND, "developer", Decision::Approve);
+    seats.called();
+    for member in [FIRST, SECOND] {
+        assert_eq!(board.reviews_now(member), Some(false), "{member}");
+    }
+}
+
 /// Break: hand an open seat to its last reader, who rests again, though the role heard that the first take gets it.
 #[test]
 fn an_open_seat_is_only_taken() {

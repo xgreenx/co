@@ -1525,8 +1525,8 @@ impl Spoken {
     /// What each review said that the memory was asked about.
     fn reviewed(&self) -> Vec<String> {
         let queue = self.desk.sent.1.lock().expect("the queue");
-        let words = queue.reviewed.iter().map(|asked| match &asked.step.about {
-            About::Words(words) => words.clone(),
+        let words = queue.reviewed.iter().map(|asked| match &asked.about {
+            About::Review(words) => words.clone(),
             other => panic!("{other:?}"),
         });
         words.collect()

@@ -41,7 +41,6 @@ use co_memory::finder::{
     FOUND,
     Finder,
     Found,
-    HandInAsk,
     HandInRoute,
     Kind,
     Logged,
@@ -53,6 +52,7 @@ use co_memory::finder::{
     Outcome as Ended,
     Remembered,
     Step,
+    StepAsk,
     Switch,
 };
 use co_messages::{
@@ -127,6 +127,7 @@ impl Finder for Repeats {
             } => format!("{tool} {input} {}", if *failed { "failed" } else { "went" }),
             About::Prompt(words) => format!("prompt {words}"),
             About::Words(words) => format!("words {words}"),
+            About::Review(words) => format!("review {words}"),
         };
         Ok(Program::new(["/bin/cat".to_owned()], Duration::MAX).input(given))
     }
@@ -234,7 +235,8 @@ impl Desk {
     fn review(&self, url: &str, words: &str) -> Outcome<Option<Remembered>> {
         let socket =
             Home::at(self.home.path()).daemon_socket(&StoreId::of(self.folder.root())?);
-        let asked = HandInAsk::of(CONVERSATION.parse()?, url.parse()?, words.to_owned());
+        let asked =
+            StepAsk::hand_in(CONVERSATION.parse()?, &url.parse()?, words.to_owned());
         Ok(ask::<HandInRoute>(&Socket::at(socket)?, &asked, SOON)?)
     }
 
@@ -496,38 +498,32 @@ fn a_subagent_reads_a_memory_once() -> Outcome {
     Ok(())
 }
 
-/// Who reads a request looks first without a memory, and is told of its own review what bears on it, at once. Breaks: look for a step
-/// of a member with a review seat, or before anybody knows who has one; tell of a request whose seat is another's; keep what was
-/// found for a later hook; or look for no step once the seat is gone.
+/// Who reads a request looks first without a memory, and is told at once of its own review what bears on it, also once its time for the
+/// seat is over. Breaks: look for a step of a member with a review seat, or before anybody knows who has one; ask for the seat at the
+/// hand-in; keep what was found for a later hook; or look for no step once the seat is gone.
 #[test]
 fn a_reader_of_a_request_is_told_at_its_hand_in() -> Outcome {
     let desk = Desk::begun("team-lead")?;
     desk.co(&["memory", "on"], "")?;
-    let other = "https://github.com/ada/shop/pull/10";
     let places = Home::at(desk.home.path()).cache(FOUND).join(CONVERSATION);
     desk.call("toolu_0", "git push", None)?;
-    assert_eq!(desk.review(URL, "it opens")?, None);
     desk.reads(Some(URL))?;
     desk.call("toolu_1", "git push", None)?;
     desk.hook("prompt", "UserPromptSubmit", r#""prompt":"go on""#)?;
     assert!(!places.exists(), "a look begins with its place");
 
-    assert_eq!(desk.review(other, "it opens")?, None);
-    assert_eq!(desk.log()?, "");
+    desk.reads(None)?;
     let told = desk.review(URL, "it opens")?.ok_or("nothing is told")?;
-    for part in [&format!("to your review of {URL} ("), "words it opens"] {
+    for part in [&format!("to your review of {URL} ("), "review it opens"] {
         assert!(told.text.contains(part), "{told:?}");
     }
     let logged: Logged = serde_json::from_str(desk.log()?.trim())?;
     assert_eq!((logged.outcome, logged.memories), (Ended::Shown, told.ids));
     assert!(!places.exists(), "nothing waits for a hook");
 
-    desk.reads(None)?;
-    assert_eq!(desk.review(URL, "it opens")?, None);
     desk.call("toolu_2", "ls", None)?;
     desk.waits(1)?;
     desk.co(&["memory", "off"], "")?;
-    desk.reads(Some(URL))?;
     assert_eq!(desk.review(URL, "it opens")?, None);
     Ok(())
 }

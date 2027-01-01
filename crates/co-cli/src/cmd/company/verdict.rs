@@ -182,7 +182,8 @@ impl FromStr for Judges {
 
 /// Record this session's role verdict, which answers the PR author's open ask for that review: `co verdict <link>` hands in
 /// the form that `co pr take <link>` wrote, and `co verdict <link> approve` fills it in first, by what the line says. A form
-/// with gaps, or of an earlier head, records nothing and says why. After the verdict, `co verdict <link>` writes a form for
+/// with gaps, or of an earlier head, records nothing and says why. For whom `co memory on` names, the first hand-in may print what
+/// the company's memory holds on the review: where that says so, the same call again records it. After the verdict, `co verdict <link>` writes a form for
 /// another one at the same commit, which judges the findings of the first.
 #[derive(Debug, Args)]
 pub struct VerdictArgs {
@@ -277,7 +278,7 @@ pub enum Leaves {
     Nothing,
     /// What was printed asks for more.
     More,
-    /// Nothing is recorded yet: the question of the review's next round was printed.
+    /// Nothing is recorded yet: the question of the review's next round was printed, or what the company's memory holds on it.
     Round,
 }
 

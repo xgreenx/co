@@ -183,6 +183,9 @@ pub struct OpenSeat {
     /// The sessions of those in whose chats the daemon does not open it: who gave it back at this commit, or let its time pass.
     #[serde(skip)]
     pub passed: BTreeSet<String>,
+    /// The sessions of those of them whose time passed.
+    #[serde(skip)]
+    pub late: BTreeSet<String>,
     /// The session of who gave the last verdict for it.
     #[serde(skip)]
     pub last: Option<String>,
@@ -520,22 +523,17 @@ impl CallBoard {
         self.came.lock().whole().insert(member, at);
     }
 
-    /// Whether `member` has the seat of a review: of `change` where one is named, else of any. None before the first pass of the
-    /// duty.
-    pub fn reviews_now(&self, member: &str, change: Option<ChangeName>) -> Option<bool> {
+    /// Whether `member` reviews a change: it has the seat, or its time for that passed and no verdict fills the seat, which it may
+    /// read on for. None before the first pass of the duty.
+    pub fn reviews_now(&self, member: &str) -> Option<bool> {
         if !self.is_filled() {
             return None;
         }
-        let change = change.map(|change| self.listed(change));
         let followed = self.followed.lock().whole();
-        let mut named = followed
-            .iter()
-            .filter(|(name, _)| change.as_ref().is_none_or(|change| change == *name));
-        Some(named.any(|(_, one)| {
-            one.seats.iter().any(|seat| {
-                seat.to.as_deref() == Some(member)
-                    && !matches!(seat.act, Some(Act::Draft { .. }))
-            })
+        let mut seats = followed.values().flat_map(|one| &one.seats);
+        Some(seats.any(|seat| {
+            let reads = seat.to.as_deref() == Some(member) || seat.late.contains(member);
+            reads && !matches!(seat.act, Some(Act::Draft { .. }))
         }))
     }
 

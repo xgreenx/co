@@ -463,7 +463,7 @@ A `git push` of a member has its commit checked there first. It waits for the ch
 
 `co memory near "<what somebody is about to do>"` finds decisions, notes and the company's own texts by when each matters. It needs the same files. With `describes = true` in [`memory.toml`](crates/co-fixtures/build/memory.toml) a model names the situations of each text, which costs money; without it nothing is described or searched.
 
-With `[looks]` in the same file the daemon finds beside the work what bears on a member's step, for those whom `co memory on` names. Each way to find it costs money and is off until its line turns it on. `writer` names the model that keeps of the finds what bears; without it the best three are handed over. No look begins past `dollars_a_day`.
+With `[looks]` in the same file the daemon finds beside the work what bears on a member's step, for those whom `co memory on` names. Each way to find it costs money and is off until its line turns it on. `writer` names the model that keeps of the finds what bears; without it the best three are handed over. No look begins past `dollars_a_day`, nor at a step of a member that reviews a change: the answer to its first hand-in by `co verdict` brings what bears on the review.
 
 ## Set up a project in Rust, TypeScript or Solidity
 

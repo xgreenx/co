@@ -75,6 +75,9 @@ impl WorkState {
             About::Call { .. } => "a call just ended",
             About::Prompt(_) => "it was told something",
             About::Words(_) => "it ended its turn",
+            About::Review(_) => {
+                "it hands in its review of a change, to which it can still add a finding"
+            }
         };
         let mut parts = vec![format!(
             "The worker: {}, in the folder {}. Now: {event}, {}.",
@@ -126,6 +129,9 @@ impl WorkState {
             }
             About::Words(words) => {
                 format!("WHAT IT SAYS NOW:\n{}", words.clipped(6_000))
+            }
+            About::Review(words) => {
+                format!("THE REVIEW THAT IT HANDS IN:\n{}", words.clipped(6_000))
             }
         });
         parts.join("\n\n")

@@ -1956,6 +1956,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
             asked: call.asked,
             left: BTreeSet::new(),
             passed,
+            late: call.late.clone(),
             last: vacant.last.as_ref().map(|last| last.by.clone()),
             waits: waits && call.to.is_none() && !call.nobody,
             nobody: call.nobody,
