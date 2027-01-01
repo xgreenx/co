@@ -91,12 +91,17 @@ impl ServerTable {
         !from.is_empty() && from.iter().all(|path| path.components().all(within))
     }
 
-    /// What the runs of all repositories need; none while the script sets that.
+    /// What the runs of all repositories need there; none while the script sets that.
     pub fn rows(self) -> Option<Rows> {
-        Some(Rows {
-            usual: self.usual?,
+        self.usual.is_some().then(|| self.each())
+    }
+
+    /// What the table says of the repositories, whoever sets it on the machine.
+    pub fn each(self) -> Rows {
+        Rows {
+            usual: self.usual.unwrap_or_default(),
             each: self.repository,
-        })
+        }
     }
 }
 

@@ -1180,7 +1180,7 @@ fn a_test_for_macos_alone_is_asked_of_the_manager_where_a_server_takes_the_rest(
 
 /// Whoever read a commit starts it and nothing else. Breaks: run the files that lie in the clone; start a program that the
 /// clone's own settings or attributes name; run what the clone puts in the commit's place; take another commit for one that the clone lacks; or start in the clone's
-/// folder.
+/// folder, also where no line of the settings has the repository's runs go over a copy.
 #[test]
 fn a_run_of_a_commit_takes_nothing_from_the_folder_it_is_added_in() {
     let (company, case) = Case::copied("cat read.rs >> \"$HOME/journal\"");
@@ -1226,8 +1226,107 @@ fn a_run_of_a_commit_takes_nothing_from_the_folder_it_is_added_in() {
     let settings = fs::read_to_string(&lanes).expect("the settings");
     let settings = settings.replace("copy = true", "");
     fs::write(&lanes, settings).expect("the settings");
-    let said = case.refused("ada", &[&["add", "--commit", commit], &test[..]].concat());
-    assert!(said.contains("starts over a copy"), "{said}");
+    case.passes("ada", &[&["add", "--commit", commit], &test[..]].concat());
+    case.ended(2);
+    assert_eq!(case.journal(), "as it was read\n".repeat(2));
+    assert!(!started.exists(), "a program of the clone's settings ran");
+}
+
+/// Breaks: start the command before its packages are there; take those that lie in the clone; let a package run a script of its
+/// own; read the settings in the home of whoever adds the run; make what the command does not need, or has no files here; go on
+/// where a step failed; or make anything for a repository whose runs all go over a copy, or for the folder's own files.
+#[test]
+fn a_run_of_a_commit_makes_what_the_repository_needs() {
+    let script = "echo \"$(cat ../made 2>/dev/null || echo nothing) $(ls ../node_modules 2>/dev/null || true)\" >> \"$JOURNAL\"";
+    let (company, case) = Case::copied(script);
+    let rows = "[[repository.\"ada/engine\".made]]\nfrom = [\"package.json\", \"lock\"]\n\
+                run = 'echo \"$npm_config_ignore_scripts $pnpm_config_ignore_scripts ${HOME##*/} $(ls -A \"$HOME\" | wc -l | tr -d \" \")\" > made'\n\
+                [[repository.\"ada/engine\".made]]\nfrom = [\"none\"]\nrun = \"echo absent >> made\"\n\
+                [[repository.\"ada/engine\".made]]\nfrom = [\"lock\"]\nrun = \"echo other >> made\"\nwhen = \"^npx \"\n\
+                [[repository.\"ada/engine\".made]]\nfrom = [\"lock\"]\nrun = \"[ ! -e fails ]; true\"\n";
+    fs::write(company.at("build/server.toml"), rows).expect("the rows");
+    let lanes = company.at("build/lanes.toml");
+    let settings = fs::read_to_string(&lanes).expect("the settings");
+    let journal = case.path("journal").display().to_string();
+    let named = format!("env = {{ JOURNAL = {journal:?}, ENGINE");
+    let copied = settings.replacen("env = { ENGINE", &named, 1);
+    assert_ne!(copied, settings);
+    let alone = copied.replace("copy = true", "");
+    fs::write(&lanes, &alone).expect("the settings");
+
+    let clone = case.path("clone");
+    fs::create_dir(clone.join("page")).expect("a folder");
+    for (file, text) in [
+        (".gitignore", "node_modules\n"),
+        ("lock", ""),
+        ("page/Cargo.toml", "[workspace]\n"),
+    ] {
+        fs::write(clone.join(file), text).expect("a file");
+    }
+    let commit = clone.commit_all("a page");
+    fs::create_dir(clone.join("node_modules")).expect("a folder");
+    fs::write(clone.join("node_modules/theirs"), "").expect("a file");
+    fs::write(case.path(".npmrc"), "script-shell=theirs\n").expect("a file");
+
+    let test = ["--mac", "macos", "--", "cargo", "test", "a_name"];
+    let of_commit = [&["add", "--commit", commit.trim()], &test[..]].concat();
+    let page = clone.join("page");
+    let adds = |words: &[&str]| {
+        let ran = case.run_in(&page, "ada", words);
+        let said = String::from_utf8_lossy(&ran.stderr);
+        assert!(ran.status.success(), "{said}");
+    };
+    adds(&of_commit);
+    case.passed(1);
+    assert_eq!(case.journal(), "true true home 0 \n");
+
+    fs::write(&lanes, &copied).expect("the settings");
+    adds(&of_commit);
+    case.passed(2);
+    adds(&[&["add"], &test[..]].concat());
+    case.passed(3);
+    assert_eq!(case.journal(), "true true home 0 \nnothing \nnothing \n");
+
+    fs::write(&lanes, &alone).expect("the settings");
+    let fails = rows.replace("[ ! -e fails ]; true", "false; true");
+    fs::write(company.at("build/server.toml"), fails).expect("the rows");
+    adds(&of_commit);
+    case.ended(4);
+    let listed = case.passes("ada", &["list", "--all"]);
+    assert!(listed.contains("failed"), "{listed}");
+    assert_eq!(case.journal().lines().count(), 3, "the command started");
+}
+
+/// Breaks: start a commit without the files of its submodules; name a command that is refused, to whoever adds the run or to a
+/// member who asks the manager for it; or start the run of a clone without a repository in its folder.
+#[test]
+fn a_commit_that_no_copy_can_hold_is_told_what_to_do_instead() {
+    let (_company, case) = Case::with_a_door();
+    let clone = case.path("clone");
+    let head = clone.head();
+    let link = format!("160000,{},lib/part", head.trim());
+    clone.run(&["update-index", "--add", "--cacheinfo", &link]);
+    clone.run(&["commit", "-q", "-m", "a part"]);
+    fs::create_dir_all(clone.join("lib/part")).expect("a folder");
+    let commit = clone.head();
+    let test = ["--mac", "macos", "--", "cargo", "test", "opens"];
+    let of_commit = [&["add", "--commit", commit.trim()], &test[..]].concat();
+    for words in [&of_commit[..], &[&["add"], &test[..]].concat()] {
+        let said = case.refused("ada", words);
+        assert!(
+            said.contains("holds no submodule, and this one has lib/part"),
+            "{said}"
+        );
+        assert!(!said.contains("co run add"), "{said}");
+    }
+
+    clone.run(&["remote", "remove", "origin"]);
+    let said = case.refused("ada", &of_commit);
+    assert!(said.contains("git remote add origin"), "{said}");
+    assert_eq!(
+        case.passes("ada", &["list", "--all"]),
+        "the queue is empty\n"
+    );
 }
 
 /// Breaks: refuse the test of a commit that somebody types in a terminal; add it for anybody but the manager; run the files

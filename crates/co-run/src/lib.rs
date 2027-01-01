@@ -220,6 +220,7 @@ pub use server::{
 };
 pub use tree::{
     Files,
+    NoCopy,
     TreeError,
 };
 pub use turn::{
