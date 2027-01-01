@@ -39,7 +39,7 @@ pub struct WorkState {
 }
 
 /// The characters that a text may take, from its two ends.
-pub(super) trait Clipped {
+pub(crate) trait Clipped {
     fn clipped(&self, most: usize) -> String;
 }
 
@@ -58,7 +58,7 @@ impl Clipped for str {
 
 impl WorkState {
     /// The `most` last steps before it, and the last words that the worker was told; none of a transcript that does not read.
-    pub(super) fn last(&self, most: usize) -> LastSteps {
+    pub(crate) fn last(&self, most: usize) -> LastSteps {
         let last = self.transcript.clone().map(|path| {
             Transcript::at(path).last_steps(&self.thread, self.length, most, TOLD)
         });

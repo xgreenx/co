@@ -131,9 +131,16 @@ fn fitting(look: Look, minds: &Arc<Minds>) -> Fitting {
     look.fitting(Arc::<Minds>::clone(minds), &SystemClock)
 }
 
-fn named(found: &Fitting) -> Vec<&str> {
-    let (_, part) = &found.report.ways[0];
-    part.named.iter().map(String::as_str).collect()
+/// What the first way of a look named.
+trait Names {
+    fn named(&self) -> Vec<&str>;
+}
+
+impl Names for Fitting {
+    fn named(&self) -> Vec<&str> {
+        let (_, part) = &self.report.ways[0];
+        part.named.iter().map(String::as_str).collect()
+    }
 }
 
 /// Two sentences that share a text, and three who weigh.
@@ -173,7 +180,7 @@ fn what_is_near_to_a_sentence_and_changes_the_work_is_named() {
     let look = asked();
     let most = look.most();
     let found = fitting(look, &minds);
-    assert_eq!(named(&found), ["N-0", "N-7"]);
+    assert_eq!(found.named(), ["N-0", "N-7"]);
     assert!((found.report.dollars() - 2.0).abs() < 1e-9);
     assert!((most - 0.4).abs() < 1e-9, "{most}");
     let searched = minds.searched.lock().whole();
@@ -224,7 +231,7 @@ fn a_failed_question_loses_its_own_part() {
     let mut one = minds();
     one.weighs.remove(&2);
     let found = fitting(asked(), &Arc::new(one));
-    assert_eq!(named(&found), ["N-7"]);
+    assert_eq!(found.named(), ["N-7"]);
     let (_, part) = &found.report.ways[0];
     assert_eq!(part.end, End::Answered);
     assert!((part.dollars - 1.75).abs() < 1e-9, "{part:?}");
@@ -250,7 +257,7 @@ fn a_failed_question_loses_its_own_part() {
         let (_, part) = &found.report.ways[0];
         assert_eq!((part.end, part.cause), (End::Failed, Some(cause)));
         assert!((part.dollars - dollars).abs() < 1e-9, "{part:?}");
-        assert!(named(&found).is_empty() && found.report.is_failed());
+        assert!(found.named().is_empty() && found.report.is_failed());
     }
 }
 
