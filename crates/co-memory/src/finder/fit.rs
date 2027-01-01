@@ -3,6 +3,7 @@
 
 mod purse;
 mod reader;
+mod say;
 mod situations;
 mod state;
 mod weighed;
@@ -185,6 +186,9 @@ pub struct Bears {
     pub key: Key,
     /// The words of it that say so, as the model copied them; empty where nobody judged. Nobody is shown these: see [`Quoted`].
     pub words: String,
+    /// What the judge says of it for this step; empty where nobody judged. Nobody is shown it but by [`Bears::says`].
+    #[serde(default)]
+    pub say: String,
 }
 
 /// What the program prints.
@@ -342,6 +346,7 @@ impl Text {
             id: self.id.clone(),
             key: self.key(),
             words: String::new(),
+            say: String::new(),
         }
     }
 }

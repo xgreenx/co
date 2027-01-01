@@ -11,7 +11,8 @@
   - What the reader has in view does not come up again, nor what was weighed for it within its last four calls at the same kind of
     step.
   - The member reads the store's own words alone: for whom they hold, what ends them, the line that bears on the step where a model
-    judged, and the rest. No sentence of a model is shown.
+    judged, and the rest. Above them stands the judge's sentence on what it means for the step, told as a model's reading and no order.
+    One of several lines, of more than 600 characters, or with a link or joined commands that the stored text lacks is left out.
   - `memory-looks.jsonl` tells for each look what each way named, how it ended, its dollars and its milliseconds. A look for which
     the day had no dollars left ends as `spent`. Of a part that failed it names the cause in one word, such as `sign-in` or `model`.
   - `co usage` counts each question to a model among the jobs of the member whose step it was. One that was ended before it told its

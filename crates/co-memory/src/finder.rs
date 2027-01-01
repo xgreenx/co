@@ -291,7 +291,10 @@ pub struct Memory {
     pub id: String,
     /// What it is.
     pub kind: Kind,
-    /// What the member reads of it.
+    /// How a model reads it for the step; none where nobody judged, or its words kept to no bounds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub says: Option<String>,
+    /// What the member reads of it, in the store's own words.
     pub text: String,
     /// The command that prints all of it, wherever the member stands.
     #[serde(default)]
@@ -314,13 +317,17 @@ pub struct Found {
 impl Memory {
     /// How much of a hook's room its text takes.
     fn length(&self) -> usize {
-        self.text.encode_utf16().count()
+        let says = self.says.as_deref().unwrap_or_default();
+        says.encode_utf16().count() + self.text.encode_utf16().count()
     }
 
     /// Its beginning within `most`, and the command that prints all of it.
     fn begins(self, most: usize) -> Memory {
         let rest = format!("…\nThis is its beginning: `{}` prints all.", self.shows);
-        let mut left = most.saturating_sub(rest.encode_utf16().count());
+        let says = self.says.as_deref().unwrap_or_default();
+        let mut left = most
+            .saturating_sub(rest.encode_utf16().count())
+            .saturating_sub(says.encode_utf16().count());
         let fits = |c: &char| {
             let room = left.checked_sub(c.len_utf16());
             left = room.unwrap_or(0);

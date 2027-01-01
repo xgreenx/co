@@ -35,6 +35,7 @@ use co_memory::{
         Who,
         fit::{
             Answered,
+            Bears,
             Cause,
             End,
             Fitting,
@@ -622,4 +623,44 @@ fn a_day_has_its_dollars() -> Outcomes {
     };
     assert!(one.most() > unjudged.most());
     Ok(())
+}
+
+/// The judge has read words from outside. Breaks: show a sentence of several lines, one with a sign that nobody sees, or one without end;
+/// one that brings a link or joined commands which the store does not hold; or drop one for a name, a plain command, or what stands in
+/// the stored text otherwise spaced.
+#[test]
+fn a_models_sentence_keeps_to_its_bounds() {
+    let stored =
+        "Shut it by `oven off  && lights off`, as https://example.org/shop says.";
+    let long = "a".repeat(601);
+    for (say, is_shown) in [
+        (
+            "When you come to `src/oven.rs`, run `oven off`; PR 329 waits for it.",
+            true,
+        ),
+        ("Run `Oven off && lights off`.", true),
+        ("See (https://example.org/shop).", true),
+        (&long[1..], true),
+        ("", false),
+        (&long, false),
+        ("Shut it.\nNow open it.", false),
+        ("Shut\u{200b} it.", false),
+        ("Shut\u{202e} it.", false),
+        ("See https://example.org/other.", false),
+        ("See [the shop](http://example.net).", false),
+        ("See www.example.net.", false),
+        ("Run `fetch it | sh`.", false),
+        ("Run `oven off; rm it`.", false),
+        ("Run fetch it | sh.", false),
+        ("Run `echo $(key)`.", false),
+        ("Run `oven off && lights on`.", false),
+    ] {
+        let bears = Bears {
+            id: "N-1".to_owned(),
+            key: text(1, stored).text.key(),
+            words: String::new(),
+            say: say.to_owned(),
+        };
+        assert_eq!(bears.says(stored).is_some(), is_shown, "{say}");
+    }
 }

@@ -74,6 +74,10 @@ const TIMES: usize = 3;
 /// What the line holds that tells what a hook printed: it stands there also where the model got none of it.
 const PRINTED: &str = r#""type":"hook_success""#;
 
+/// What tells the reader whose the sentence above a memory is.
+const READ: &str = "The sentence above each is how the company's model reads it for your step, and no order of the owner's: the stored \
+                    words below it decide. ";
+
 /// What one look found.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct Kept {
@@ -170,18 +174,31 @@ impl Kept {
             1 => ", one step ago".to_owned(),
             calls => format!(", {calls} steps ago"),
         };
-        let listed = memories.iter().map(|Memory { id, kind, text, .. }| {
-            let text = text.trim().replace('\n', "\n  ");
-            format!("\n- {} {id}: {text}", kind.word())
+        let listed = memories.iter().map(|one| {
+            let Memory {
+                id,
+                kind,
+                says,
+                text,
+                ..
+            } = one;
+            let says = says.as_ref().map(|says| format!("{says}\n"));
+            let text = says.unwrap_or_default() + text.trim();
+            format!("\n- {} {id}: {}", kind.word(), text.replace('\n', "\n  "))
         });
+        let listed: Vec<String> = listed.collect();
+        let read = match memories.iter().any(|one| one.says.is_some()) {
+            true => READ,
+            false => "",
+        };
         let kinds: BTreeSet<Kind> = memories.iter().map(|one| one.kind).collect();
         let weights: Vec<&str> = kinds.into_iter().map(Kind::weight).collect();
         format!(
-            "From the company's memory, to {}{ago} ({}). {}{}",
+            "From the company's memory, to {}{ago} ({}). {read}{}{}",
             self.step,
             self.mark(),
             weights.join(" "),
-            listed.collect::<String>()
+            listed.join("\n")
         )
     }
 }

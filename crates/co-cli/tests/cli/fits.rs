@@ -248,6 +248,7 @@ fn what_is_shown_comes_from_the_store() -> Outcome {
             id: id.to_owned(),
             key: of(id)?.key(),
             words: words.to_owned(),
+            say: "Keep it shut.".to_owned(),
         })
     };
     let swept = bears("guide.md:3", "sweep the floor")?;
@@ -277,9 +278,12 @@ fn what_is_shown_comes_from_the_store() -> Outcome {
         let told = found.memories.first();
         assert_eq!(told.is_some(), line.is_some(), "{id}: {found:?}");
         if let (Some(memory), Some(line)) = (told, line) {
-            assert!(memory.text.starts_with("(holds for "), "{}", memory.text);
-            assert!(memory.text.contains(line), "{line}: {}", memory.text);
+            assert!(memory.text.contains("(holds for "), "{}", memory.text);
+            let text = format!("\n{}", memory.text);
+            assert!(text.contains(line), "{line}: {text}");
             assert!(!memory.text.contains("NEVER"), "{}", memory.text);
+            assert_eq!(memory.says.as_deref(), Some("Keep it shut."));
+            assert!(!memory.text.contains("Keep it"), "{}", memory.text);
             let is_rule = memory.kind == Kind::Rule;
             assert_eq!(is_rule, id.starts_with("guide"));
             // The member may stand in a folder with a guide of its own.
@@ -328,6 +332,7 @@ fn a_look_knows_the_ones_before() -> Outcome {
         id: rule.id.clone(),
         key: rule.key(),
         words: String::new(),
+        say: String::new(),
     };
     fits.found(&asked, &printed(vec![bears])?)?;
     assert_eq!(without()?, ["guide.md:3"]);
