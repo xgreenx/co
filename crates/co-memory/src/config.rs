@@ -43,6 +43,8 @@ pub struct MemoryToml {
 pub struct LooksToml {
     /// Whether the situations of the texts are held against what the member does.
     situations: bool,
+    /// Whether a small model says in sentences what the member does and comes to next, for the situations to be held against.
+    sentences: bool,
     /// Whether small models read the short form of every text.
     reader: bool,
     /// The model that keeps of what the ways found what bears on the step. Without it nobody judges: the best few are handed over.
@@ -62,6 +64,7 @@ impl LooksToml {
     pub fn ways(&self) -> BTreeSet<Way> {
         let ways = [
             (Way::Situations, self.situations),
+            (Way::Sentences, self.sentences),
             (Way::Reader, self.reader),
         ];
         let on = ways.into_iter().filter(|(_, is_on)| *is_on);
@@ -91,6 +94,7 @@ impl Switches for MemoryToml {
             ("only_way".to_owned(), (*only_way).into()),
             ("describes".to_owned(), (*describes).into()),
             ("looks.situations".to_owned(), looks.situations.into()),
+            ("looks.sentences".to_owned(), looks.sentences.into()),
             ("looks.reader".to_owned(), looks.reader.into()),
             ("looks.writer".to_owned(), looks.writer.is_some().into()),
         ]

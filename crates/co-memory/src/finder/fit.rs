@@ -3,6 +3,7 @@
 
 mod purse;
 mod reader;
+mod sentences;
 mod situations;
 mod state;
 mod weighed;
@@ -38,6 +39,7 @@ use super::{
     Step,
 };
 use crate::described::{
+    Holds,
     Key,
     Measure,
     Text,
@@ -60,6 +62,8 @@ const TELLS: Duration = Duration::from_secs(1);
 pub enum Way {
     /// By the situations that stand beside each text, held against what the worker is doing.
     Situations,
+    /// By the same situations, held against what a small model says in sentences that the worker is doing and comes to next.
+    Sentences,
     /// By a small model that reads the short form of every text.
     Reader,
 }
@@ -209,6 +213,9 @@ pub struct Readable {
     pub when: Vec<String>,
     /// It in one sentence; empty until then too.
     pub gist: String,
+    /// How long it guides, as far as a model said.
+    #[serde(default)]
+    pub holds: Option<Holds>,
 }
 
 /// What the program reads on its standard input: all that it knows of the company.
@@ -258,6 +265,7 @@ impl Way {
     fn questions(self) -> usize {
         match self {
             Way::Situations => 1,
+            Way::Sentences => sentences::QUESTIONS,
             Way::Reader => reader::PARTS,
         }
     }
@@ -445,6 +453,7 @@ impl Look {
             thread::spawn(move || {
                 let found = match way {
                     Way::Situations => look.by_situations(&*helpers, &now, within),
+                    Way::Sentences => look.by_sentences(&*helpers, within),
                     Way::Reader => look.by_reading(&*helpers, &now, within),
                 };
                 // Nobody hears one that is late.

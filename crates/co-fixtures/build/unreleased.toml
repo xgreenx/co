@@ -287,6 +287,14 @@ by = "manager"
 switch = { file = "memory.toml", key = "looks.situations" }
 
 [[feature]]
+name = "memories found by what the worker is doing"
+does = "a small model says in sentences what the worker is doing and comes to next, and of the texts whose situations are nearest to these it leaves those that change the work"
+why = "it costs money at each step of a member for whom the looks are on, more than the situations alone, and brings more that is not needed"
+needs = "a trial that shows that the work gets better by it beside the other ways"
+by = "manager"
+switch = { file = "memory.toml", key = "looks.sentences" }
+
+[[feature]]
 name = "memories found by reading all"
 does = "small models read the short form of every text of the memory, and what they name comes to a stronger one, which keeps what bears on the step"
 why = "it costs money at each step of a member for whom the looks are on"
