@@ -2,6 +2,7 @@
 //! nearest a small model leaves those that settle what the step settles.
 
 use std::{
+    borrow::Cow,
     collections::BTreeMap,
     time::{
         Duration,
@@ -28,8 +29,6 @@ use crate::{
 const SIFT: &str = include_str!("sift.md");
 /// The characters of a step whose meaning is looked for: more do not fit into the search's model.
 const MEANT: usize = 3_000;
-/// How many texts of each ranking count.
-const DEEP: usize = 100;
 /// How many of the nearest are sifted.
 const SIFTED: usize = 20;
 /// The constant of the rankings' sum: a text at place r adds 1 / (60 + r).
@@ -38,12 +37,47 @@ const FUSION: f64 = 60.0;
 const BEGINS: usize = 300;
 
 impl About {
-    /// The words of the step.
-    fn words(&self) -> &str {
+    /// The words of the step: of a call what its input says, a line each, without the names of the fields.
+    fn words(&self) -> Cow<'_, str> {
         match self {
-            About::Call { input, .. } => input,
-            About::Prompt(words) | About::Words(words) | About::Review(words) => words,
+            About::Call { input, .. } => input.values().join("\n").into(),
+            About::Prompt(words) | About::Words(words) | About::Review(words) => {
+                words.into()
+            }
         }
+    }
+}
+
+/// JSON whose end may be cut off, which no parser reads.
+trait CutJson {
+    /// Its strings in their order, at any depth, without the names of fields. One that is cut counts as far as it goes.
+    fn values(&self) -> Vec<String>;
+}
+
+impl CutJson for str {
+    fn values(&self) -> Vec<String> {
+        let mut values = Vec::new();
+        let mut rest = self;
+        // Outside a string JSON has no quotation mark.
+        while let Some((_, begun)) = rest.split_once('"') {
+            let mut escaped = false;
+            let end = begun.find(|letter| {
+                let ends = letter == '"' && !escaped;
+                escaped = letter == '\\' && !escaped;
+                ends
+            });
+            let (said, after) = match end {
+                Some(end) => (&begun[..end], &begun[end + 1..]),
+                None if escaped => (&begun[..begun.len() - 1], ""),
+                None => (begun, ""),
+            };
+            rest = after;
+            if !rest.trim_start().starts_with(':') {
+                let read = serde_json::from_str(&format!("\"{said}\""));
+                values.push(read.unwrap_or_else(|_| said.to_owned()));
+            }
+        }
+        values
     }
 }
 
@@ -68,11 +102,19 @@ impl Look {
     ) -> Result<Named, Unanswered> {
         let began = Instant::now();
         let step = self.about.words();
+        // Nothing is near to no words, yet each ranking would name its first.
+        if step.trim().is_empty() {
+            return Ok(Named {
+                places: Vec::new(),
+                dollars: 0.0,
+                lost: None,
+            });
+        }
         let lines = [
             (Measure::Meaning, step.chars().take(MEANT).collect()),
-            (Measure::WordsToo, step.to_owned()),
+            (Measure::Words, step.into_owned()),
         ];
-        let places = nearest(helpers.nearest(&self.texts, &lines, DEEP)?);
+        let places = nearest(helpers.nearest(&self.texts, &lines, self.texts.len())?);
         if places.is_empty() {
             return Ok(Named {
                 places,

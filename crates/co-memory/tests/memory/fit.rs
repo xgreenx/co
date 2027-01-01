@@ -60,6 +60,14 @@ type Outcomes<T = ()> = Result<T, Box<dyn Error>>;
 /// Longer than any look here takes.
 pub(crate) const SOON: Duration = Duration::from_secs(20);
 
+/// What was searched for.
+#[derive(Debug, PartialEq)]
+struct Searched {
+    lines: Vec<(Measure, String)>,
+    /// How many texts of each line.
+    most: usize,
+}
+
 /// What answers a look, and what it was asked.
 #[derive(Default)]
 struct Models {
@@ -72,6 +80,7 @@ struct Models {
     /// What the stronger one says; none fails.
     writer: Option<&'static str>,
     asked: Mutex<Vec<Question>>,
+    searched: Mutex<Vec<Searched>>,
 }
 
 impl Models {
@@ -111,8 +120,12 @@ impl Helpers for Models {
         &self,
         _: &[Readable],
         lines: &[(Measure, String)],
-        _: usize,
+        most: usize,
     ) -> Result<Vec<Vec<(usize, f32)>>, Unanswered> {
+        self.searched.lock().whole().push(Searched {
+            lines: lines.to_vec(),
+            most,
+        });
         Ok(lines.iter().map(|_| self.near.clone()).collect())
     }
 }
@@ -203,6 +216,58 @@ fn the_ways_take_turns() -> Outcomes {
     assert_eq!(named, [2, 6]);
     assert!((report.dollars() - 1.5).abs() < 1e-9, "{report:?}");
     Ok(())
+}
+
+/// A call is searched for by what its input says, by meaning and by words apart, among all texts; one whose input was cut by what is
+/// left of it. Breaks: search for the names of its fields or the signs of JSON; lose the string that was cut; join the meaning into the
+/// ranking by words; or count the first of a ranking alone.
+#[test]
+fn a_call_is_searched_by_what_its_input_says() {
+    for (given, says) in [
+        (
+            r#"{"command":"oven \"off\"\nlight on","times":3,"at":[{"door":"back: 2"},"é"],"now":true}"#,
+            "oven \"off\"\nlight on\nback: 2\né",
+        ),
+        (
+            r#"{"file_path": "list.md", "content": "Ten\nloaves\"#,
+            "list.md\nTen\nloaves",
+        ),
+        (r#"{"file_path": "list.md", "cont"#, "list.md\ncont"),
+    ] {
+        let models = Arc::new(Models {
+            situations: Some("none"),
+            ..Models::default()
+        });
+        let mut asked = look(&[Way::Situations], SOON);
+        if let About::Call { input, .. } = &mut asked.about {
+            *input = given.to_owned();
+        }
+        fitting(asked, &models);
+        let lines = [Measure::Meaning, Measure::Words].map(|by| (by, says.to_owned()));
+        let searched = Searched {
+            lines: lines.to_vec(),
+            most: 10,
+        };
+        assert_eq!(*models.searched.lock().whole(), [searched]);
+    }
+}
+
+/// Breaks: search for no words, by which the oldest texts are as near as any; or have a model sift them.
+#[test]
+fn a_call_that_says_nothing_finds_nothing() {
+    let models = Arc::new(Models {
+        situations: Some("1"),
+        near: vec![(0, 0.9)],
+        ..Models::default()
+    });
+    let mut asked = look(&[Way::Situations], SOON);
+    if let About::Call { input, .. } = &mut asked.about {
+        *input = r#"{"times":3}"#.to_owned();
+    }
+    let found = fitting(asked, &models);
+    assert!(models.searched.lock().whole().is_empty());
+    assert!(models.asked.lock().whole().is_empty());
+    assert!(found.bears.is_empty() && !found.report.is_failed());
 }
 
 /// Break: tell the judge of a review that is handed in that its worker stopped.
