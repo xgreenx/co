@@ -44,6 +44,8 @@ cargo build -p co-adapters --example patch_tool
 target/debug/examples/patch_tool <the new release's codex>
 ```
 
+Run it under an account that holds no credentials: nobody has tried the release yet, and it may read what that account can.
+
 It starts the release with the switches of `src/codex.rs` against a model on loopback that asks for patches, and exits 1
 where one goes through, or where none does with the hook off, since it then shows nothing. Where the hook's hash is another
 one, `hooks/list` of `codex app-server` names it. Then the files above are recorded again.

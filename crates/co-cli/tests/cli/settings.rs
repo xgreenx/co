@@ -2161,9 +2161,10 @@ impl Unread {
     }
 }
 
-/// Break: look at the release at a summon alone, and a start by hand runs one that no trial has seen.
+/// Breaks: look at the release at a summon alone, and a start by hand runs one that no trial has seen; or note the look in the
+/// record, which nobody opened here, and the member loses its conversation.
 #[test]
-fn a_start_by_hand_refuses_a_codex_that_was_not_tried() -> Outcome {
+fn a_start_by_hand_runs_the_tried_codex_alone_and_leaves_the_record() -> Outcome {
     let company = Unread::open()?;
     let build = company.installed.0.path().join("build");
     let approvals = "approvals.toml";
@@ -2184,10 +2185,27 @@ fn a_start_by_hand_refuses_a_codex_that_was_not_tried() -> Outcome {
         "#!/bin/sh\ncase \"$*\" in *--version) echo codex-cli 0.178.0 ;; *) echo started ;; esac\n",
     )?;
 
-    let ran = company.run(&["harness", "cli", "dry-developer", "--", "login"])?;
+    let folder = Home::at(company.home.path())
+        .launchers()
+        .join("dry-developer");
+    fs::create_dir_all(&folder)?;
+    let kept = LauncherRecord {
+        conversation: "thread-1".to_owned(),
+        ..LauncherRecord::default()
+    };
+    kept.save(&folder)?;
+    let login = ["harness", "cli", "dry-developer", "--", "login"];
 
-    assert_eq!((ran.code, ran.out.as_str()), (Some(1), ""));
-    assert!(ran.err.contains("codex-cli 0.178.0"), "{}", ran.err);
+    let other = company.run(&login)?;
+    home.join("codex").script(
+        "#!/bin/sh\ncase \"$*\" in *--version) echo codex-cli 0.177.4 ;; *) echo started ;; esac\n",
+    )?;
+    let tried = company.run(&login)?;
+
+    assert_eq!((other.code, other.out.as_str()), (Some(1), ""));
+    assert!(other.err.contains("codex-cli 0.178.0"), "{}", other.err);
+    assert_eq!((tried.code, tried.out.as_str()), (Some(0), "started\n"));
+    assert_eq!(LauncherRecord::read(&folder)?, kept);
     Ok(())
 }
 

@@ -287,12 +287,14 @@ pub enum AdapterError {
         why: String,
     },
     /// The CLI is not the version its adapter speaks: a person installs that one.
-    #[error("{vendor} reports {found}, not the version its adapter speaks")]
+    #[error("{vendor} reports {found}, and its adapter was tried with {wanted} alone")]
     Version {
         /// The vendor.
         vendor: Vendor,
         /// The version the CLI reports.
         found: String,
+        /// The version to install.
+        wanted: &'static str,
     },
     /// A file the CLI needs is missing.
     #[error("{vendor} needs {path}, which is missing")]

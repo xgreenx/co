@@ -172,6 +172,7 @@ impl ReadUsage for ServerUsage {
             vendor: Vendor::Codex,
             why,
         };
+        self.program.is_tried(home, env)?;
         let args = ["app-server".to_owned()];
         let mut server = Asked::start(Vendor::Codex, (&self.program, &args), home, env)?;
         let hello = Initialize {

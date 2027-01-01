@@ -277,6 +277,34 @@ impl Event {
     }
 }
 
+impl Program {
+    /// Whether it is the [`RELEASE`], by `codex --version`, under the lock as each start is.
+    fn is_tried(
+        &self,
+        home: &Path,
+        env: &[(&'static str, String)],
+    ) -> Result<(), AdapterError> {
+        let asked = ["--version".to_owned()];
+        let done = self
+            .start(Vendor::Codex, &asked, home, env)?
+            .answers_unnoted(Vendor::STATUS_WITHIN)
+            .and_then(|done| done.checked())
+            .map_err(|source| AdapterError::Run {
+                vendor: Vendor::Codex,
+                source,
+            })?;
+        let found = String::from_utf8_lossy(&done.stdout).trim().to_owned();
+        match found == RELEASE {
+            true => Ok(()),
+            false => Err(AdapterError::Version {
+                vendor: Vendor::Codex,
+                found,
+                wanted: RELEASE,
+            }),
+        }
+    }
+}
+
 /// Codex at its install, its home in the launcher's folder.
 struct Codex {
     /// The program at its real path: Codex starts its code-mode host from the folder it runs from.
@@ -357,29 +385,8 @@ impl Adapter for Codex {
             })
     }
 
-    /// By `codex --version`, under the lock as each start is.
     fn tried(&self, home: &Path) -> Result<(), AdapterError> {
-        let ran = |source| AdapterError::Run {
-            vendor: Vendor::Codex,
-            source,
-        };
-        let asked = ["--version".to_owned()];
-        let start = self
-            .program
-            .start(Vendor::Codex, &asked, home, &self.env())?;
-        let done = self
-            .program
-            .answers(start, Vendor::STATUS_WITHIN)
-            .and_then(|done| done.checked())
-            .map_err(ran)?;
-        let found = String::from_utf8_lossy(&done.stdout).trim().to_owned();
-        match found == RELEASE {
-            true => Ok(()),
-            false => Err(AdapterError::Version {
-                vendor: Vendor::Codex,
-                found,
-            }),
-        }
+        self.program.is_tried(home, &self.env())
     }
 
     /// `RUST_LOG` bounds what Codex prints to stderr, the launcher's log.

@@ -668,7 +668,7 @@ fn the_patch_tool_is_off_at_each_start_and_a_member_changes_files_by_commands() 
     }
 }
 
-/// Break: start whatever release stands at the path, and one that no trial has seen runs the member.
+/// Breaks: start whatever release stands at the path, for a turn or for a read of the usage.
 #[test]
 fn a_release_that_the_adapter_was_not_tried_with_halts_the_member() {
     let installed = Installed::with(Host::Executable);
@@ -685,8 +685,15 @@ fn a_release_that_the_adapter_was_not_tried_with_halts_the_member() {
         .expect_err("another release");
 
     assert!(
-        matches!(&refused, AdapterError::Version { vendor: Vendor::Codex, found } if found == "codex-cli 0.178.0"),
+        matches!(refused, AdapterError::Version { .. }),
         "{refused:?}"
+    );
+    let why = "codex reports codex-cli 0.178.0, and its adapter was tried with codex-cli 0.177.4 alone";
+    assert_eq!(refused.to_string(), why);
+    let read = adapter.usage().read(&installed.user(), &adapter.env());
+    assert!(
+        matches!(read, Err(AdapterError::Version { .. })),
+        "{read:?}"
     );
 }
 
