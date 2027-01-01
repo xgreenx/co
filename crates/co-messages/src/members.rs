@@ -748,7 +748,7 @@ impl KeptStaff {
             let why = NoPiece::Unplanned;
             return Ok(GoesTo::Member { lead, why });
         };
-        if !planned.open() {
+        if planned.ended() {
             let why = NoPiece::Over;
             return Ok(GoesTo::Member { lead, why });
         }
