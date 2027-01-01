@@ -15,6 +15,7 @@ use std::{
     env,
     io::{
         self,
+        Read as _,
         Write as _,
     },
     net::{
@@ -22,7 +23,10 @@ use std::{
         TcpStream,
     },
     os::unix::fs::symlink,
-    process::Command,
+    process::{
+        Command,
+        Stdio,
+    },
 };
 
 use co_command::lock::{
@@ -133,7 +137,7 @@ enum Act {
     Shell,
     /// It starts the program at the path.
     Start,
-    /// It listens on a free port, and has a program of its own connect there.
+    /// It listens on a free port, and has a program of its own send a line there.
     Serve,
     /// It connects to the address.
     Connect,
@@ -205,10 +209,23 @@ impl Act {
                 let server = TcpListener::bind("127.0.0.1:0")?;
                 io::stdout().write_all(b"it listens\n")?;
                 let port = server.local_addr()?.port().to_string();
-                let went = Command::new("/usr/bin/nc")
-                    .args(["-z", "-w", "3", "127.0.0.1", &port])
-                    .status()?;
-                went.success().then_some(()).ok_or("no connection")?;
+                let mut sends = Command::new("/usr/bin/nc")
+                    .args(["-w", "1", "127.0.0.1", &port])
+                    .stdin(Stdio::piped())
+                    .spawn()?;
+                let mut line = sends.stdin.take().ok_or("no stdin")?;
+                // It may be refused already, which is what the test asks.
+                drop(line.write_all(b"a line"));
+                drop(line);
+                sends.wait()?;
+                // The sender has ended, so its connection waits here or never comes.
+                server.set_nonblocking(true)?;
+                let (mut connection, _) = server.accept()?;
+                connection.set_nonblocking(false)?;
+                let mut got = String::new();
+                connection.read_to_string(&mut got)?;
+                io::stdout().write_all(format!("it got {got}\n").as_bytes())?;
+                (got == "a line").then_some(()).ok_or("no line came")?;
             }
             Act::Connect => drop(TcpStream::connect(on)?),
         }
@@ -465,14 +482,14 @@ fn no_other_start_of_the_program_opens_its_places() -> Outcome {
     Ok(())
 }
 
-/// macOS refuses the program as it begins to listen. Breaks: leave the rule on connections out; or close them to the commands, or the program's own ones, too.
+/// The program listens, and no line reaches it. Breaks: leave the rule on connections out; or close them to the commands, or the program's own ones, too.
 #[test]
 #[cfg(target_os = "macos")]
 fn a_program_takes_no_connection_and_makes_its_own() -> Outcome {
     let home = Home::with_program()?;
     let (went, said) = home.acts(Act::Serve, "")?;
-    assert!(!went && said.contains("PermissionDenied"), "{said}");
-    assert!(!said.contains("it listens"), "{said}");
+    assert!(!went && said.contains("it listens"), "{said}");
+    assert!(!said.contains("it got"), "{said}");
 
     fs::copy(
         home.folder.join("programs/one"),
