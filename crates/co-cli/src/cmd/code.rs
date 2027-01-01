@@ -465,7 +465,7 @@ impl<'h> Shelves<'h> {
 pub(crate) enum Unread {
     /// The folder is in no clone.
     #[error(
-        "co code: {} is in no clone of a repository: run it in one, or name the commit as `--at <owner>/<name>@<full id>`, \
+        "co code: {} is in no clone of a repository: run it in one, or name the commit as `--at <owner>/<name>@<commit or branch>`, \
          which is read in any folder",
         .0.display()
     )]

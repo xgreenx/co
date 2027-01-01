@@ -1682,7 +1682,7 @@ fn code_of_a_named_repository_is_read_in_any_folder() -> Outcome {
     );
     for (commit, why) in [
         ("no-such", "GitHub names no branch or tag `no-such`"),
-        ("main~1", "`this.computer/station@main~1`"),
+        ("main~1", "is in no clone of a repository"),
         (&*"0".repeat(40), "it was not fetched"),
         (&"0".repeat(9), "GitHub names none: "),
         (&branch, "GitHub names none: it means "),
