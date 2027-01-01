@@ -211,6 +211,9 @@ pub struct ReviewForm {
     /// How far it is, for a review that is asked in rounds.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     rounds: Option<Rounds>,
+    /// Whether its reviewer was shown what the company's memory holds on it, for a review that is not asked in rounds.
+    #[serde(default, skip_serializing_if = "ops::Not::not")]
+    pub remembered: bool,
     /// How much of the change its reviewer was given at an earlier head, each part of it printed, where no push changed a file
     /// since: an approve in one call at this one says the same of it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -537,6 +540,7 @@ impl ReviewForm {
             met: old.met,
             met_after: old.met_after,
             words: old.words,
+            remembered: moved.is_none() && old.remembered,
             review,
             ..self
         })
@@ -1046,6 +1050,7 @@ impl Known<'_> {
             met: Vec::new(),
             met_after: None,
             rounds: None,
+            remembered: false,
             gave: None,
             unread: BTreeSet::new(),
             is_coworkers: false,

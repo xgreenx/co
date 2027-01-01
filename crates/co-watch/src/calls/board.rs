@@ -520,6 +520,25 @@ impl CallBoard {
         self.came.lock().whole().insert(member, at);
     }
 
+    /// Whether `member` has the seat of a review: of `change` where one is named, else of any. None before the first pass of the
+    /// duty.
+    pub fn reviews_now(&self, member: &str, change: Option<ChangeName>) -> Option<bool> {
+        if !self.is_filled() {
+            return None;
+        }
+        let change = change.map(|change| self.listed(change));
+        let followed = self.followed.lock().whole();
+        let mut named = followed
+            .iter()
+            .filter(|(name, _)| change.as_ref().is_none_or(|change| change == *name));
+        Some(named.any(|(_, one)| {
+            one.seats.iter().any(|seat| {
+                seat.to.as_deref() == Some(member)
+                    && !matches!(seat.act, Some(Act::Draft { .. }))
+            })
+        }))
+    }
+
     /// Whether a pass of the duty has filled it: before the first one nobody knows which seats are open.
     pub fn is_filled(&self) -> bool {
         self.filled.load(Ordering::Acquire)

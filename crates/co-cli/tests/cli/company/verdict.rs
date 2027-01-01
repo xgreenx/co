@@ -43,6 +43,11 @@ use co_github::{
     Login,
     Note,
 };
+use co_memory::finder::{
+    About,
+    Switch,
+    Turned,
+};
 use co_messages::{
     answer,
     doubles::{
@@ -1498,6 +1503,98 @@ fn a_review_that_is_asked_in_rounds_is_recorded_with_the_last_one() {
     let form = spoken.desk.form("auditor").expect("a form");
     let form = fs::read_to_string(form).expect("the form");
     assert!(!form.contains("rounds"), "{form}");
+}
+
+impl Spoken {
+    /// The looks for memories are on, and one holds `text`.
+    fn remembers(&self, text: &str) {
+        let home = Home::at(self.desk.case.home.path());
+        let id = StoreId::of(self.desk.case.folder.root()).expect("the store");
+        let turned = Turned {
+            by: "dry-team-lead".parse().expect("a name"),
+            at: Timestamp::now(),
+        };
+        let switch = Switch::of(&home, &id);
+        switch.turn(None, true, turned).expect("the switch");
+        self.desk.sent.1.lock().expect("the queue").remembers = Some(Remembered {
+            text: text.to_owned(),
+            ids: vec!["P-0001".to_owned()],
+        });
+    }
+
+    /// What each review said that the memory was asked about.
+    fn reviewed(&self) -> Vec<String> {
+        let queue = self.desk.sent.1.lock().expect("the queue");
+        let words = queue.reviewed.iter().map(|asked| match &asked.step.about {
+            About::Words(words) => words.clone(),
+            other => panic!("{other:?}"),
+        });
+        words.collect()
+    }
+}
+
+/// Breaks: show a memory before the reviewer's first look is handed in, once more at a later round, or in place of the question;
+/// or look for it by another text than the findings.
+#[test]
+fn a_memory_comes_with_the_answer_to_the_first_round() {
+    let spoken = Spoken::new();
+    spoken.asks_rounds();
+    spoken.remembers("The gate stays shut.");
+    let refused = spoken.hands_in(&[]).0.expect_err("a form with gaps");
+    assert!(!refused.to_string().contains("stays shut"), "{refused}");
+    assert_eq!(spoken.reviewed(), Vec::<String>::new());
+
+    spoken.fills(&FOUND);
+    let first = spoken.is_asked(&[]);
+    let places = ["Look again.", "The gate stays shut."].map(|part| first.find(part));
+    assert!(places[0].is_some() && places[0] < places[1], "{first}");
+    let reviewed = spoken.reviewed();
+    assert_eq!(reviewed.len(), 1);
+    let said = format!("my review of {URL}");
+    for part in [&said, "- build/approvals.toml:1: It opens.", "- the gate"] {
+        assert!(reviewed[0].contains(part), "no {part} in {}", reviewed[0]);
+    }
+    for words in [&[][..], &["--round", "2"]] {
+        let later = spoken.is_asked(words);
+        assert!(!later.contains("stays shut"), "{later}");
+    }
+    assert_eq!(spoken.reviewed().len(), 1);
+}
+
+/// Breaks: record a verdict of a review without rounds before its reviewer read what the memory holds; hold up one on which it holds
+/// nothing, or of a member with the looks off, or ask for that one; or look again at the second call.
+#[test]
+fn a_memory_comes_before_a_verdict_without_rounds() {
+    let line = ["approve", "--sha", HEAD, "--checks", "not-critical"];
+    for words in [&[][..], &line] {
+        let spoken = Spoken::new();
+        spoken.remembers("The gate stays shut.");
+        match words {
+            [] => spoken.fills(&FOUND),
+            _ => spoken.fills(&[(r#""components": []"#, HELD)]),
+        }
+        let first = spoken.is_asked(words);
+        for part in ["No verdict is recorded yet", "The gate stays shut."] {
+            assert!(first.contains(part), "no {part} in {first}");
+        }
+        let (handed, said) = spoken.hands_in(words);
+        let left = handed.unwrap_or_else(|e| panic!("{e}\n{said}"));
+        assert_ne!(left, Leaves::Round, "{said}");
+        assert!(spoken.given().is_some(), "{said}");
+        assert_eq!(spoken.reviewed().len(), 1);
+    }
+    for (is_on, asks) in [(true, 1), (false, 0)] {
+        let spoken = Spoken::new();
+        if is_on {
+            spoken.remembers("");
+            spoken.desk.sent.1.lock().expect("the queue").remembers = None;
+        }
+        spoken.fills(&FOUND);
+        let (handed, said) = spoken.hands_in(&[]);
+        handed.unwrap_or_else(|e| panic!("{e}\n{said}"));
+        assert!(spoken.given().is_some(), "{said}");
+        assert_eq!(spoken.reviewed().len(), asks);
+    }
 }
 
 /// Breaks: ask a round of a request whose files all have an importance that the settings skip; or none of one with another file,

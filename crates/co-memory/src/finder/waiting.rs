@@ -56,6 +56,7 @@ use super::{
     Logged,
     Memory,
     Outcome,
+    Remembered,
     Step,
 };
 
@@ -114,7 +115,36 @@ struct Spoken {
     timestamp: Option<Timestamp>,
 }
 
+impl Found {
+    /// What the reader of `step` reads of it at once, the look having ended at `end`.
+    pub(crate) fn told(self, step: &Step, end: Timestamp) -> Remembered {
+        let kept = Kept::of(step, self, end);
+        let memories: Vec<&Memory> = kept.found.memories.iter().collect();
+        Remembered {
+            text: kept.text(&memories, 0),
+            ids: kept.ids(),
+        }
+    }
+}
+
 impl Kept {
+    /// What was `found` for `step` at `end`, which nobody has yet.
+    fn of(step: &Step, found: Found, end: Timestamp) -> Kept {
+        Kept {
+            thread: step.thread.clone(),
+            member: step.who.member.clone(),
+            session: step.who.session.clone(),
+            call: step.about.call().cloned(),
+            step: step.known_as.clone(),
+            start: step.at,
+            end,
+            length: step.length,
+            found,
+            handed: Vec::new(),
+            given: Vec::new(),
+        }
+    }
+
     /// The words by which the transcript shows that it holds this one: no other look has them.
     fn mark(&self) -> String {
         format!("look {}", self.start.as_nanosecond())
@@ -265,19 +295,7 @@ impl Waiting {
 
     /// Keeps what was `found` for `step` at `end`, in the place that [`Waiting::begin`] made. False where that is gone.
     pub fn keep(&self, step: &Step, found: Found, end: Timestamp) -> io::Result<bool> {
-        let kept = Kept {
-            thread: step.thread.clone(),
-            member: step.who.member.clone(),
-            session: step.who.session.clone(),
-            call: step.about.call().cloned(),
-            step: step.known_as.clone(),
-            start: step.at,
-            end,
-            length: step.length,
-            found,
-            handed: Vec::new(),
-            given: Vec::new(),
-        };
+        let kept = Kept::of(step, found, end);
         let place = self.place(step)?;
         let text = serde_json::to_vec(&kept).map_err(io::Error::other)?;
         // Never made anew: the folder may be another conversation's by now.

@@ -21,6 +21,7 @@ use co_core::{
     CompanySession,
     Home,
     MemberName,
+    PullRequestRef,
     Refusal,
     ToolUseId,
     daemon::Route,
@@ -186,6 +187,51 @@ impl Route for StepRoute {
     const NAME: &'static str = "memory.step";
     type Ask = StepAsk;
     type Answer = ();
+}
+
+/// `memory.hand_in`: what bears on a review that its member is about to hand in, which is looked for while the caller waits. None
+/// where nothing does, where the looks are off for the member, and where it has no seat of the change.
+pub struct HandInRoute;
+
+/// A `memory.hand_in` ask.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HandInAsk {
+    /// The change that is reviewed.
+    pub change: PullRequestRef,
+    /// The review, as a step of its member.
+    pub step: StepAsk,
+}
+
+impl HandInAsk {
+    /// That of the review of `change` in `conversation`, which says `words`.
+    pub fn of(
+        conversation: SessionId,
+        change: PullRequestRef,
+        words: String,
+    ) -> HandInAsk {
+        let step = StepAsk {
+            conversation,
+            thread: Thread::Main,
+            known_as: format!("your review of {change}"),
+            about: About::Words(words).cut(),
+        };
+        HandInAsk { change, step }
+    }
+}
+
+/// What a look found, in the words that its reader reads.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Remembered {
+    /// The words.
+    pub text: String,
+    /// The ids of the memories in them.
+    pub ids: Vec<String>,
+}
+
+impl Route for HandInRoute {
+    const NAME: &'static str = "memory.hand_in";
+    type Ask = HandInAsk;
+    type Answer = Option<Remembered>;
 }
 
 /// Whose step it is.
