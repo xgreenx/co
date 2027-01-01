@@ -120,7 +120,8 @@ impl Ledger {
     pub fn shortened(&self) -> impl Iterator<Item = (&Decision, &Tie)> {
         self.tied.iter().filter_map(|(id, tie)| {
             let is_short = tie.longer > 0 && !self.keeps(&tie.message);
-            Some((self.recorded(*id)?, tie)).filter(|_| is_short)
+            let decision = self.recorded(*id)?;
+            is_short.then_some((decision, tie))
         })
     }
 

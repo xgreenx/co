@@ -5,7 +5,6 @@ use std::{
     collections::{
         BTreeMap,
         HashMap,
-        HashSet,
     },
     fmt,
     fs::{
@@ -35,6 +34,7 @@ use clap::{
 };
 use co_core::{
     At,
+    ClosedTasks,
     DecisionId,
     Refusal,
     TaskId,
@@ -172,6 +172,76 @@ impl ToRead {
             }
         }
         Ok((!self.answer.is_empty()).then_some(Said::Whole(words)))
+    }
+
+    /// Each of its decisions that is still tied to it, with the line that ends that.
+    fn untied(
+        &self,
+        ledger: &Ledger,
+        signature: Signature<'_>,
+    ) -> Result<Vec<(DecisionId, Line)>, Refusal> {
+        let mut untied = Vec::new();
+        for &decision in &self.decisions {
+            let line = ledger.untie(decision, &self.id, signature)?;
+            untied.extend(line.map(|line| (decision, line)));
+        }
+        Ok(untied)
+    }
+
+    /// `message`, which it is, with `words` marked as those of members of `closed` tasks; none where the log keeps it already.
+    /// Refused where the message is not what was read here, or still speaks of a closed task outside of `words`.
+    fn whole(
+        &self,
+        message: Option<&Message>,
+        (words, closed): (&[KeptWords], &ClosedTasks),
+        ledger: &Ledger,
+        office: &Pen<'_>,
+    ) -> Result<Option<Message>, Refusal> {
+        let id = &self.id;
+        let stands = |decision: &DecisionId| {
+            let decision = ledger.recorded(*decision)?;
+            (ledger.entry_of(decision) == Some(id)).then_some(decision)
+        };
+        let on: Option<Vec<&Decision>> = self.decisions.iter().map(stands).collect();
+        let on = on.ok_or_else(|| {
+            Refusal::new(format!(
+                "{id}: a decision that the part names is not tied to it"
+            ))
+        })?;
+        if ledger.keeps(id) {
+            return Ok(None);
+        }
+        let mut message = message.cloned().ok_or_else(|| {
+            Refusal::new(format!("{id} is not in your conversations any more"))
+        })?;
+        if message.beyond(&DecisionTie::copies(&on, ledger, office)) != self.text {
+            return Err(Refusal::new(format!(
+                "{id}: its text is not the one of the part, so nobody read what would be kept: write the parts anew"
+            )));
+        }
+        for KeptWords { task, words } in words {
+            if closed.named(task.as_str()).is_none() {
+                return Err(Refusal::new(format!(
+                    "{id}: every member reads the texts of {task}, so words named with it would stay with nobody"
+                )));
+            }
+            let kept = Kept::of(task, words, &message.text).ok_or_else(|| {
+                Refusal::new(format!(
+                    "{id} does not hold {words:?}: copy the words as they stand there, without the marks"
+                ))
+            })?;
+            message.kept.push(kept);
+        }
+        let unmarked = |task: TaskId| {
+            Refusal::new(format!(
+                "{id} speaks of {task}, whose texts stay with its members: answer with those words, \"{task}=<words>\""
+            ))
+        };
+        let anybody = Reader::anybody(closed.clone());
+        anybody
+            .reads(&message.text, &message.kept)
+            .map_err(unmarked)?;
+        Ok(Some(message))
     }
 }
 
@@ -323,7 +393,6 @@ impl DecisionTie {
         let ids = answers.iter().map(|(one, _)| one.id.to_string()).collect();
         let messages = DecisionTie::cut(chat.named(&ids)?, office);
         let closed = office.build.closed_tasks().map_err(Refusal::of)?;
-        let anybody = Reader::anybody(closed.clone());
         office.store.write(|write| {
             office.managers("the decision ledger belongs")?;
             let by = office.caller()?;
@@ -331,65 +400,28 @@ impl DecisionTie {
             let mut lines = Vec::new();
             let mut changed: Vec<&Decision> = Vec::new();
             for (one, said) in &answers {
-                let id = &one.id;
-                let words = match said {
-                    Said::Whole(words) => words,
+                let signature = Signature {
+                    by: &by,
+                    at: office.now,
+                };
+                match said {
                     Said::Wrong => {
-                        for &decision in &one.decisions {
-                            let signature = Signature {
-                                by: &by,
-                                at: office.now,
-                            };
-                            let line = ledger.untie(decision, id, signature)?;
-                            done.wrong.extend(line.is_some().then_some(decision));
-                            lines.extend(line);
-                            changed.extend(ledger.recorded(decision));
+                        for (decision, line) in one.untied(&ledger, signature)? {
+                            done.wrong.push(decision);
+                            lines.push(line);
                         }
-                        continue;
                     }
-                };
-                let stands = |decision: &DecisionId| {
-                    let decision = ledger.recorded(*decision)?;
-                    (ledger.entry_of(decision) == Some(id)).then_some(decision)
-                };
-                let on: Option<Vec<&Decision>> = one.decisions.iter().map(stands).collect();
-                let on = on.ok_or_else(|| {
-                    Refusal::new(format!("{id}: a decision that the part names is not tied to it"))
-                })?;
-                let mut message = messages.get(&id.to_string()).cloned().ok_or_else(|| {
-                    Refusal::new(format!("{id} is not in your conversations any more"))
-                })?;
-                if ledger.keeps(id) {
-                    continue;
-                }
-                let copies = DecisionTie::copies(&on, &ledger, office);
-                if message.beyond(&copies) != one.text {
-                    return Err(Refusal::new(format!(
-                        "{id}: its text is not the one of the part, so nobody read what would be kept: write the parts anew"
-                    )));
-                }
-                for KeptWords { task, words } in words {
-                    if closed.named(task.as_str()).is_none() {
-                        return Err(Refusal::new(format!(
-                            "{id}: every member reads the texts of {task}, so words named with it would stay with nobody"
-                        )));
+                    Said::Whole(words) => {
+                        let message = messages.get(&one.id.to_string());
+                        let whole =
+                            one.whole(message, (words, &closed), &ledger, office)?;
+                        let line = whole.and_then(|whole| ledger.keep(&whole));
+                        done.kept += usize::from(line.is_some());
+                        lines.extend(line);
                     }
-                    let kept = Kept::of(task, words, &message.text).ok_or_else(|| {
-                        Refusal::new(format!(
-                            "{id} does not hold {words:?}: copy the words as they stand there, without the marks"
-                        ))
-                    })?;
-                    message.kept.push(kept);
                 }
-                let unmarked = |task: TaskId| {
-                    Refusal::new(format!(
-                        "{id} speaks of {task}, whose texts stay with its members: answer with those words, \"{task}=<words>\""
-                    ))
-                };
-                anybody.reads(&message.text, &message.kept).map_err(unmarked)?;
-                lines.extend(ledger.keep(&message));
-                done.kept += 1;
-                changed.extend(on);
+                changed
+                    .extend(one.decisions.iter().filter_map(|id| ledger.recorded(*id)));
             }
             write.add_rows(&lines, "messages behind decisions")?;
             office.print_pages(write, changed)?;
