@@ -232,6 +232,18 @@ fn the_toolchain_is_the_one_rustup_names_in_its_folder() {
     );
 }
 
+/// Break: leave rustup to look below the `HOME` of whoever asks, which may hold no toolchain.
+#[test]
+fn rustup_looks_in_the_folder_that_its_answer_is_checked_against() {
+    let machine = Machine::new();
+    let rustup = machine.home.path().join("rustup");
+    let script =
+        format!("#!/bin/sh\necho \"$RUSTUP_HOME/toolchains/{NIGHTLY}/bin/cargo\"\n");
+    machine.put(&rustup, &script);
+    let named = machine.kept().toolchain(&rustup, machine.home.path(), None);
+    assert_eq!(Kept::Cargo(named.expect("a toolchain")), nightly());
+}
+
 /// The sessions' CARGO_HOME begins as a clone of the shared index and downloads, made once. Breaks: give sessions the
 /// shared one, or clone it at each start.
 #[test]
