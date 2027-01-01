@@ -503,7 +503,7 @@ while [ "$1" != --system-prompt-file ]; do shift; done
 cat "$2" > "$HOME/system.$$"; cat > "$HOME/asked.$$"
 case "$all" in
 *'"found"'*) said='{"found":[{"n":1,"words":"The oven stays shut","do":"wait"}]}';;
-*) said='{"memories":[{"n":1,"touches":"oven","where":"it opens","worth":3,"proof":"Never before ten","say":"Wait."}]}';;
+*) said='{"asked":"bread","step":"open the oven","memories":[{"n":1,"touches":"oven","without":"It opens too early.","worth":3,"proof":"Never before ten","say":"Wait."}]}';;
 esac
 grep -q 'oven stays shut' "$HOME/system.$$" "$HOME/asked.$$" || exit 1
 printf '{"is_error":false,"result":"","total_cost_usd":0.01,"modelUsage":{"m":{"inputTokens":7,"outputTokens":1,"cacheReadInputTokens":0,"cacheCreationInputTokens":0}},"structured_output":%s}' "$said"

@@ -317,7 +317,7 @@ fn a_late_way_loses_its_own_part() {
         reader: Some(r#"{"found":[{"n":3,"words":"Oven 3 stays","do":""}]}"#),
         near: vec![(4, 0.9)],
         writer: Some(
-            r#"{"memories":[{"n":1,"touches":"","where":"","worth":2,"proof":"Stays on ALL night","say":"Leave it on."}]}"#,
+            r#"{"asked":"","step":"","memories":[{"n":1,"touches":"","without":"It goes dark.","worth":2,"proof":"Stays on ALL night","say":"Leave it on."}]}"#,
         ),
         ..Models::default()
     });
@@ -344,38 +344,46 @@ fn a_late_way_loses_its_own_part() {
     assert!(none.report.is_failed(), "{:?}", none.report);
 }
 
-/// What the writer keeps has its words in the text. Breaks: take a proof that stands nowhere, one of two words, or a number of
-/// no text.
+/// What the writer keeps has its words in the text, and something goes wrong without it. Breaks: take a proof that stands nowhere, one
+/// of two words, a number of no text, or a text without which nothing goes wrong.
 #[test]
 fn what_is_kept_is_proven() {
     for (answer, kept) in [
         (
-            r#""n":1,"worth":2,"proof":"stays on all night","say":"a""#,
+            r#""n":1,"without":"It goes dark.","worth":2,"proof":"stays on all night","say":"a""#,
             1,
         ),
         (
-            r#""n":1,"worth":2,"proof":"goes off at night","say":"a""#,
-            0,
-        ),
-        (r#""n":1,"worth":2,"proof":"all night","say":"a""#, 0),
-        (
-            r#""n":1,"worth":2,"proof":"stays on all night","say":" ""#,
+            r#""n":1,"without":"It goes dark.","worth":2,"proof":"goes off at night","say":"a""#,
             0,
         ),
         (
-            r#""n":1,"worth":1,"proof":"stays on all night","say":"a""#,
+            r#""n":1,"without":"It goes dark.","worth":2,"proof":"all night","say":"a""#,
             0,
         ),
         (
-            r#""n":0,"worth":2,"proof":"stays on all night","say":"a""#,
+            r#""n":1,"without":"It goes dark.","worth":2,"proof":"stays on all night","say":" ""#,
             0,
         ),
         (
-            r#""n":7,"worth":2,"proof":"stays on all night","say":"a""#,
+            r#""n":1,"without":"It goes dark.","worth":1,"proof":"stays on all night","say":"a""#,
+            0,
+        ),
+        (
+            r#""n":0,"without":"It goes dark.","worth":2,"proof":"stays on all night","say":"a""#,
+            0,
+        ),
+        (
+            r#""n":7,"without":"It goes dark.","worth":2,"proof":"stays on all night","say":"a""#,
+            0,
+        ),
+        (
+            r#""n":1,"without":" ","worth":2,"proof":"stays on all night","say":"a""#,
             0,
         ),
     ] {
-        let writer = format!(r#"{{"memories":[{{"touches":"","where":"",{answer}}}]}}"#);
+        let writer =
+            format!(r#"{{"asked":"","step":"","memories":[{{"touches":"",{answer}}}]}}"#);
         let models = Arc::new(Models {
             reader: Some(r#"{"found":[{"n":3,"words":"Oven 3 stays","do":""}]}"#),
             writer: Some(writer.leak()),
@@ -392,7 +400,7 @@ fn what_is_kept_is_proven() {
 fn the_worthiest_two_are_kept() {
     let of = |n: usize, worth: u8, proof: &str| {
         format!(
-            r#"{{"n":{n},"touches":"","where":"","worth":{worth},"proof":"{proof}","say":"a"}}"#
+            r#"{{"n":{n},"touches":"","without":"It goes dark.","worth":{worth},"proof":"{proof}","say":"a"}}"#
         )
     };
     let good = "stays on all night";
@@ -406,7 +414,13 @@ fn the_worthiest_two_are_kept() {
         reader: Some(
             r#"{"found":[{"n":5,"words":"Oven 5 stays","do":""},{"n":1,"words":"Oven 1 stays","do":""},{"n":6,"words":"Oven 6 stays","do":""},{"n":7,"words":"Oven 7 stays","do":""}]}"#,
         ),
-        writer: Some(format!(r#"{{"memories":[{}]}}"#, graded.join(",")).leak()),
+        writer: Some(
+            format!(
+                r#"{{"asked":"","step":"","memories":[{}]}}"#,
+                graded.join(",")
+            )
+            .leak(),
+        ),
         ..Models::default()
     });
     let found = fitting(look(&[Way::Reader], SOON), &models);
@@ -423,7 +437,7 @@ fn what_the_reader_has_takes_no_place() {
             r#"{"found":[{"n":5,"words":"Oven 5 stays","do":""},{"n":1,"words":"Oven 1 stays","do":""}]}"#,
         ),
         writer: Some(
-            r#"{"memories":[{"n":1,"touches":"","where":"","worth":3,"proof":"Stays on all night","say":"a"}]}"#,
+            r#"{"asked":"","step":"","memories":[{"n":1,"touches":"","without":"It goes dark.","worth":3,"proof":"Stays on all night","say":"a"}]}"#,
         ),
         ..Models::default()
     });

@@ -6,8 +6,9 @@
   - `reader = true` has three small models read the short form of every text.
   - `dollars_a_day` is the most that the looks of a UTC day may cost; without it none begins. A look that is cut off counts as all
     that it might have cost.
-  - `writer = "<model>"` names the model that reads what the ways named, six texts at the most, and keeps what bears, or nothing.
-    Without it nobody judges, and the best three are handed over.
+  - `writer = "<model>"` names the model that reads what the ways named, six texts at the most. It keeps two at the most, each only
+    where the step in hand, or the act that it leads to directly, would go wrong without it. What a page, an issue or a tool's
+    output claims never makes it leave a text out. Without `writer` nobody judges, and the best three are handed over.
   - What the reader has in view does not come up again, nor what was weighed for it within its last four calls at the same kind of
     step.
   - The member reads the store's own words: for whom they hold, what ends them, the line that bears on the step where a model
