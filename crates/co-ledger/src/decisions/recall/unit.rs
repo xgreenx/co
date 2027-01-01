@@ -64,6 +64,9 @@ const ROW: char = '|';
 /// A table's or a section's rule, which says nothing.
 static RULE: LazyLock<Regex> = pattern!(r"^[|\s:-]*$");
 
+/// The company's decision record, whose entries recall reads as the ledger's.
+const DECISIONS_MD: &str = "docs/decisions.md";
+
 /// Where a record comes from, in the order ties keep: the ledger and `docs/decisions.md` first,
 /// then the task files, then meetings, then the company's own texts, then messages and threads, which only relay the
 /// owner.
@@ -267,9 +270,6 @@ fn day(text: &str) -> Option<String> {
 }
 
 impl Unit {
-    /// The company's decision record, whose entries recall reads as the ledger's.
-    pub const DECISIONS_MD: &str = "docs/decisions.md";
-
     /// A task file's rows, items and paragraphs.
     pub fn of_file(task: &TaskId, title: &str, file: TaskFile, text: &str) -> Vec<Unit> {
         let tier = match file {
@@ -288,7 +288,7 @@ impl Unit {
     /// The rows, items and paragraphs of one of the company's own texts; none for `docs/decisions.md`, whose entries are
     /// records of their own.
     pub fn of_guide(guide: &Guide) -> Vec<Unit> {
-        if guide.file == Unit::DECISIONS_MD {
+        if guide.file == DECISIONS_MD {
             return Vec::new();
         }
         let place = Place {
@@ -327,7 +327,7 @@ impl Unit {
                     tier: Tier::Ledger,
                     task: String::new(),
                     title: String::new(),
-                    file: Unit::DECISIONS_MD.to_owned(),
+                    file: DECISIONS_MD.to_owned(),
                     heading: entry
                         .split_once("**")
                         .map_or(entry, |(heading, _)| heading)
@@ -450,7 +450,7 @@ impl Unit {
 
     /// The id a `docs/decisions.md` entry's heading starts with, `D-001`; none for any other record.
     pub fn entry(&self) -> Option<&str> {
-        match self.file == Unit::DECISIONS_MD {
+        match self.file == DECISIONS_MD {
             true => self.heading.split_whitespace().next(),
             false => None,
         }

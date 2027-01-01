@@ -20,6 +20,8 @@ use super::super::About;
 
 /// How many of the last steps a model reads.
 const STEPS: usize = 16;
+/// How many of the last words that the worker was told: they say where its work goes.
+const TOLD: usize = 3;
 
 /// Where the work stands at a step.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -58,7 +60,7 @@ impl WorkState {
     /// It with the step `about`. A transcript that does not read leaves its part out.
     pub(crate) fn told(&self, about: &About) -> String {
         let last = self.transcript.clone().map(|path| {
-            Transcript::at(path).last_steps(&self.thread, self.length, STEPS)
+            Transcript::at(path).last_steps(&self.thread, self.length, STEPS, TOLD)
         });
         let last = last.transpose().unwrap_or_else(|error| {
             tracing::warn!(%error, "co memory: the last steps do not read");
@@ -80,8 +82,13 @@ impl WorkState {
             folder.as_deref().unwrap_or("not known"),
             self.at
         )];
-        if let Some(told) = told {
-            parts.push(format!("WHAT IT WAS TOLD LAST:\n{}", told.clipped(2_500)));
+        if !told.is_empty() {
+            let told: Vec<String> =
+                told.iter().map(|words| words.clipped(2_000)).collect();
+            parts.push(format!(
+                "WHAT IT WAS TOLD, the newest last:\n{}",
+                told.join("\n---\n")
+            ));
         }
         if !steps.is_empty() {
             let steps: Vec<String> = steps

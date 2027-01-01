@@ -6,3 +6,6 @@
     never in the daemon, which has the vectors made by a program that ends.
   - A text holds from the moment it is recorded, whether the model answers or not. Its description goes once the text is changed, ended
     or replaced.
+  - The daemon keeps the descriptions in `memory-described.json` and the vectors in the folder `memory-vectors`, both in its folder of
+    the store. Where `kept` of `[lock]` in `build/shell.toml` names that folder's files one by one, name these two and lay the lock
+    before you take this version: else a member's command can write them.

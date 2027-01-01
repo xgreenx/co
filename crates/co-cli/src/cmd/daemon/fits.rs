@@ -62,39 +62,37 @@ impl<C> Fits<C> {
         texts.sort_by_key(|text| (text.task.is_some(), text.from.map(Timestamp::from)));
         Ok(texts)
     }
+}
 
-    /// The line of `text` in which the copied `words` stand. Of a decision it is one of the owner's own words or of what they settle:
+/// What is shown of a text.
+trait Shown {
+    fn line(&self, words: &str) -> Option<&str>;
+    fn memory(&self, words: &str) -> Memory;
+}
+
+impl Shown for Text {
+    /// The line of it in which the copied `words` stand. Of a decision it is one of the owner's own words or of what they settle:
     /// the question that he was asked is none of his. None where it stands elsewhere.
-    fn line(&self, text: &Text, words: &str) -> Result<Option<String>, Refusal> {
-        let ledger = self.nearby.memories.ledger.read().map_err(Refusal::from)?;
-        let mut decisions = ledger.ledger.current();
-        let decision = decisions.find(|one| one.id.to_string() == text.id);
-        let line = match decision {
-            Some(decision) => decision
-                .words
-                .line_of(words)
-                .or_else(|| decision.settles.line_of(words)),
-            None => text.words.line_of(words),
-        };
-        Ok(line.map(str::to_owned))
+    fn line(&self, words: &str) -> Option<&str> {
+        self.says.as_ref().unwrap_or(&self.words).line_of(words)
     }
 
-    /// What the member reads of `text`: for whom it holds and what ends it, the line that bears on its step, and all of it.
-    fn memory(&self, text: &Text, words: &str) -> Result<Memory, Refusal> {
-        let line = self.line(text, words)?;
+    /// What the member reads of it: for whom it holds and what ends it, the line that bears on its step, and all of it.
+    fn memory(&self, words: &str) -> Memory {
+        let line = self.line(words);
         let line = line.map_or_else(String::new, |line| format!("> {line}\n"));
-        Ok(Memory {
-            id: text.id.clone(),
-            kind: match text.kind {
+        Memory {
+            id: self.id.clone(),
+            kind: match self.kind {
                 TextKind::Decision => Kind::Decision,
                 TextKind::Note => Kind::Note,
                 TextKind::Rule => Kind::Rule,
             },
             text: format!(
-                "(holds for {}; until {})\n{line}{}",
-                text.reach, text.until, text.words
+                "(holds for {}; {})\n{line}{}",
+                self.reach, self.until, self.words
             ),
-        })
+        }
     }
 }
 
@@ -120,7 +118,13 @@ impl<C: Clock + Send + Sync> Finder for Fits<C> {
         let roster = self.nearby.memories.store.roster().map_err(Refusal::of)?;
         let role = roster.by_session(member).map(|member| member.role.clone());
         let writer = looks.writer().map(str::to_owned);
-        let look = step.look(role, texts.collect(), (ways, writer), ends);
+        let look = step.look(
+            role,
+            texts.collect(),
+            (ways, writer),
+            self.nearby.state.clone(),
+            ends,
+        );
         let most = look.most();
         let look = serde_json::to_vec(&look).map_err(Refusal::of)?;
         let taken = self.purse.takes(now.utc_day(), most, looks.dollars_a_day());
@@ -160,7 +164,7 @@ impl<C: Clock + Send + Sync> Finder for Fits<C> {
             let Some(text) = text.filter(|text| text.key() == *key) else {
                 continue;
             };
-            memories.push(self.memory(text, words)?);
+            memories.push(text.memory(words));
         }
         Ok(Found {
             memories,

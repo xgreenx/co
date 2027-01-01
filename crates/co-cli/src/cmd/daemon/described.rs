@@ -4,12 +4,16 @@
 use std::{
     env,
     fmt,
+    fs,
     hash::{
         DefaultHasher,
         Hash as _,
         Hasher as _,
     },
-    path::PathBuf,
+    path::{
+        Path,
+        PathBuf,
+    },
     sync::Arc,
     thread,
     time::Duration,
@@ -21,7 +25,9 @@ use co_core::{
     CommandRunner,
     Env,
     Home,
+    IfThere as _,
     Refusal,
+    RunError,
     ScopedAnswer as _,
 };
 use co_ledger::{
@@ -32,6 +38,7 @@ use co_ledger::{
         KeptLedger,
         Line as DecisionLine,
         Moment,
+        Reader,
         Unit,
     },
     notes::{
@@ -61,6 +68,7 @@ use co_memory::{
     },
 };
 use co_staff::agent::{
+    AgentError,
     Cents,
     Job,
     Model,
@@ -79,15 +87,15 @@ use jiff::Timestamp;
 
 use crate::cmd::ledger::Staffed;
 
-/// The folder of the passages' vectors, in the home's cache: this search's alone.
-const VECTORS: &str = "co/described";
+/// The folder of the passages' vectors, in the daemon's own folder of the store: this search's alone.
+const VECTORS: &str = "memory-vectors";
 /// How many questions the model gets at once.
 const BESIDE: usize = 4;
 /// How long the model has for one.
 const WITHIN: Duration = Duration::from_secs(150);
 /// The most that one may cost.
 const ONE: Cents = Cents(10);
-/// The most dollars that the questions of a day may cost, above those for a whole store.
+/// The most dollars that the questions of a day may cost.
 const A_DAY: f64 = 5.0;
 /// How long the program has that makes the vectors: those of a whole store take minutes on a busy machine.
 const ENCODES: Duration = Duration::from_secs(20 * 60);
@@ -111,10 +119,21 @@ impl Memories {
         let decisions = ledger
             .current()
             .filter(|decision| !matches!(ledger.hold(decision, &moment), Hold::Over(_)));
+        let anybody = Reader::anybody(closed.clone());
         let mut texts: Vec<Text> = decisions
-            .map(|decision| Text {
-                kept_by: decision.kept_by(&closed).cloned(),
-                ..decision.remembered()
+            .map(|decision| {
+                let kept_by = decision.kept_by(&closed);
+                let members = kept_by.map(|task| Reader::members(task, closed.clone()));
+                let reader = members.as_ref().unwrap_or(&anybody);
+                Text {
+                    kept_by: kept_by.cloned(),
+                    ..Told {
+                        decision,
+                        question: reader.question(decision).and_then(Result::ok),
+                        words: ledger.words(decision, reader),
+                    }
+                    .remembered()
+                }
             })
             .collect();
 
@@ -124,13 +143,15 @@ impl Memories {
         }
         texts.extend(notes.live().map(Remembered::remembered));
 
-        for guide in Guide::all(&self.build)? {
-            let parts = match guide.file == Unit::DECISIONS_MD {
-                true => Unit::of_decisions_md(&guide.text),
-                false => Unit::of_guide(&guide),
-            };
-            texts.extend(parts.iter().map(Remembered::remembered));
-        }
+        let rulings = self.build.decisions_md();
+        let rulings = fs::read_to_string(&rulings)
+            .if_there()
+            .map_err(|error| Refusal::new(format!("{}: {error}", rulings.display())))?;
+        let rulings = Unit::of_decisions_md(&rulings.unwrap_or_default());
+        texts.extend(rulings.iter().map(Remembered::remembered));
+        let guides = Guide::all(&self.build)?;
+        let parts = guides.iter().flat_map(Unit::of_guide);
+        texts.extend(parts.map(|part| part.remembered()));
         Ok(texts)
     }
 
@@ -179,35 +200,46 @@ trait Remembered {
     fn remembered(&self) -> Text;
 }
 
-impl Remembered for Decision {
+/// A decision as those who read it may have it.
+struct Told<'d> {
+    decision: &'d Decision,
+    /// What the owner was asked, where they may have it.
+    question: Option<String>,
+    /// The owner's words, with a mark in the place of what they may not have.
+    words: String,
+}
+
+impl Remembered for Told<'_> {
     fn remembered(&self) -> Text {
+        let decision = self.decision;
         let asked = self.question.as_ref();
-        let asked = asked.map(|question| format!("Asked: {}\n", question.text));
-        let keeps = self.keeps.as_ref();
+        let asked = asked.map(|question| format!("Asked: {question}\n"));
+        let keeps = decision.keeps.as_ref();
         let keeps = keeps.map(|keeps| format!("\nKeeps for the owner: {keeps}"));
         Text {
-            id: self.id.to_string(),
+            id: decision.id.to_string(),
             kind: TextKind::Decision,
             words: format!(
                 "{}\"{}\"\nSettles: {}{}",
                 asked.unwrap_or_default(),
                 self.words,
-                self.settles,
+                decision.settles,
                 keeps.unwrap_or_default()
             ),
             moments: Vec::new(),
-            from: Some(self.at),
-            reach: match (&self.reach, &self.task) {
+            from: Some(decision.at),
+            reach: match (&decision.reach, &decision.task) {
                 (Some(reach), _) => reach.level().to_string(),
                 (None, Some(task)) => format!("not said, recorded in {task}"),
                 (None, None) => "not said".to_owned(),
             },
-            until: match &self.reach {
+            until: match &decision.reach {
                 Some(reach) => reach.ends().to_string(),
-                None => "not said".to_owned(),
+                None => "its end is not said".to_owned(),
             },
             kept_by: None,
-            task: self.reaches_only().map(str::to_owned),
+            task: decision.reaches_only().map(str::to_owned),
+            says: Some(format!("{}\n{}", self.words, decision.settles)),
         }
     }
 }
@@ -233,9 +265,10 @@ impl Remembered for Standing {
                 true => "every member".to_owned(),
                 false => format!("the roles {}", roles.join(", ")),
             },
-            until: "somebody ends it".to_owned(),
+            until: "until somebody ends it".to_owned(),
             kept_by: None,
             task: None,
+            says: None,
         }
     }
 }
@@ -254,9 +287,10 @@ impl Remembered for Unit {
             moments: Vec::new(),
             from: None,
             reach: "every member".to_owned(),
-            until: "its text changes".to_owned(),
+            until: "until its text changes".to_owned(),
             kept_by: None,
             task: None,
+            says: None,
         }
     }
 }
@@ -266,9 +300,9 @@ impl Remembered for Unit {
 pub struct Nearby {
     /// The texts.
     pub memories: Memories,
-    /// The home, which holds the search's model and the vectors.
+    /// The home, which holds the search's model.
     pub home: Home,
-    /// The daemon's own folder, with the descriptions.
+    /// The daemon's own folder of the store, with the descriptions and the vectors.
     pub state: PathBuf,
 }
 
@@ -292,7 +326,7 @@ impl Nearby {
         texts.retain(|text| rights.may_read(text));
         let described = self.descriptions()?;
         let (of, lacking) = (texts.len(), described.lacking(&texts));
-        let files = Vectors::of(&self.memories.build, &self.home)?;
+        let files = Vectors::of(&self.memories.build, &self.home, &self.state)?;
         let passages = Passages::of(texts, &described).only(&asked.by);
         let near = Near::beside(passages, &files.0, Backend::HERE);
         let found = near
@@ -322,9 +356,9 @@ pub struct Asked {
 pub struct Vectors(SearchFiles);
 
 impl Vectors {
-    /// Those below `home`, by the model that `build` names.
-    pub fn of(build: &Build, home: &Home) -> Result<Vectors, Refusal> {
-        let folder = home.cache(VECTORS);
+    /// Those in `state`, the daemon's own folder of the store, by the model that `build` names and `home` holds.
+    pub fn of(build: &Build, home: &Home, state: &Path) -> Result<Vectors, Refusal> {
+        let folder = state.join(VECTORS);
         Ok(Vectors(SearchFiles::of(
             Encoding::of(build)?,
             home,
@@ -367,7 +401,7 @@ pub struct Describes {
     pub runner: Arc<dyn CommandRunner + Send + Sync>,
     /// Whether questions are left for the next pass.
     pub left: bool,
-    /// The digest of the passages whose vectors were made last.
+    /// The digest of the passages whose vectors were made last, and of their file.
     pub encoded: Option<u64>,
 }
 
@@ -378,8 +412,13 @@ impl Describes {
         texts: Vec<Text>,
         described: &Descriptions,
     ) -> Result<(), Refusal> {
-        let Nearby { memories, home, .. } = &*self.nearby;
-        if !Vectors::of(&memories.build, home)?.0.stands() {
+        let Nearby {
+            memories,
+            home,
+            state,
+        } = &*self.nearby;
+        let files = Vectors::of(&memories.build, home, state)?.0;
+        if !files.stands() {
             return Ok(());
         }
         let passages = Passages::of(texts, described).numbered();
@@ -387,8 +426,10 @@ impl Describes {
             passages.into_iter().map(|passage| passage.text).collect();
         let mut digest = DefaultHasher::new();
         passages.hash(&mut digest);
+        let vectors = files.vectors(Backend::HERE);
+        vectors.hash(&mut digest);
         let digest = digest.finish();
-        if self.encoded == Some(digest) {
+        if self.encoded == Some(digest) && vectors.is_file() {
             return Ok(());
         }
         let failed = |why: &dyn fmt::Display| {
@@ -415,8 +456,8 @@ impl Describes {
     ) -> Result<(), Refusal> {
         let unsaved =
             |error| Refusal::new(format!("a description was not kept: {error}"));
-        let questions = described.questions(texts);
         let day = now.utc_day();
+        let questions = described.questions(texts, day);
         if questions.is_empty() {
             return Ok(());
         }
@@ -455,13 +496,16 @@ impl Describes {
             match answer {
                 Ok(answer) => {
                     described
-                        .answered(question, &answer.text)
+                        .answered(question, &answer.text, day)
                         .map_err(unsaved)?;
                 }
                 Err(error) => {
                     // What the model was paid for and did not answer is a try of its texts; a dead model is no fault of theirs.
-                    if error.spent().is_some_and(|spent| spent.tokens.usd > 0.0) {
-                        described.answered(question, "").map_err(unsaved)?;
+                    let paid = error.spent().is_some_and(|spent| spent.tokens.usd > 0.0);
+                    if matches!(error, AgentError::Run(RunError::Timeout { .. })) {
+                        described.timed_out(question, day).map_err(unsaved)?;
+                    } else if paid {
+                        described.answered(question, "", day).map_err(unsaved)?;
                     }
                     failed = Some(error);
                 }
@@ -478,7 +522,7 @@ impl Describes {
                 "the texts are not described: {error}"
             ))),
             None => {
-                self.left = !described.questions(texts).is_empty();
+                self.left = !described.questions(texts, day).is_empty();
                 Ok(())
             }
         }
@@ -516,8 +560,8 @@ impl Duty for Describes {
             Refusal::new(format!("the descriptions are not kept: {error}"))
         })?;
         let said = self.describe(&texts, &mut described, now);
-        // A new store's vectors are made once, after its last question.
-        if !self.left {
+        // A new store is searched by its own words while its questions run, and by the situations after the last one.
+        if !self.left || self.encoded.is_none() {
             self.encode(texts, &described)?;
         }
         said.map(|()| Vec::new())

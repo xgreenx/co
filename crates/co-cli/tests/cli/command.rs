@@ -1469,6 +1469,8 @@ fn each_command_meets_the_queue_as_it_says() {
                 "research show wallet",
                 "memory fit",
                 "memory look",
+                "memory near oven",
+                "memory encode",
                 "memory on dev-1",
                 "memory off",
                 "slack look --git git shelf.json",

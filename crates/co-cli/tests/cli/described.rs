@@ -8,6 +8,7 @@ use std::{
         Arc,
         Mutex,
     },
+    time::Duration,
 };
 
 use co_cli::cmd::daemon::described::{
@@ -26,7 +27,9 @@ use co_core::{
 };
 use co_ledger::decisions::KeptLedger;
 use co_memory::{
+    Backend,
     Model,
+    SearchFiles,
     described::{
         Descriptions,
         Text,
@@ -47,17 +50,37 @@ struct Claude {
     started: Mutex<Vec<String>>,
     /// What each start costs.
     dollars: f64,
-    /// It ends with an error in place of an answer.
-    fails: bool,
+    how: How,
+}
+
+/// How a claude ends.
+#[derive(Clone, Copy, PartialEq)]
+enum How {
+    Answers,
+    /// With an error in place of an answer.
+    Refuses,
+    /// Only once its time is over.
+    Hangs,
 }
 
 impl Claude {
-    fn new(dollars: f64, fails: bool) -> Arc<Claude> {
+    fn new(dollars: f64, how: How) -> Arc<Claude> {
         Arc::new(Claude {
             started: Mutex::default(),
             dollars,
-            fails,
+            how,
         })
+    }
+}
+
+impl Claude {
+    /// How often the program was started that makes the vectors.
+    fn encodes(&self) -> usize {
+        let started = self.started.lock().whole();
+        let encodes = started
+            .iter()
+            .filter(|argv| argv.ends_with("memory encode"));
+        encodes.count()
     }
 }
 
@@ -66,7 +89,7 @@ impl Default for Claude {
         Claude {
             started: Mutex::default(),
             dollars: 0.25,
-            fails: false,
+            how: How::Answers,
         }
     }
 }
@@ -74,6 +97,12 @@ impl Default for Claude {
 impl CommandRunner for Claude {
     fn run(&self, command: &Command<'_>) -> Result<Done, RunError> {
         self.started.lock().whole().push(command.argv().join(" "));
+        if self.how == How::Hangs {
+            return Err(RunError::Timeout {
+                program: "claude".to_owned(),
+                deadline: Duration::from_secs(150),
+            });
+        }
         let lines = (1..=10).map(|n| {
             format!(
                 r#"{{\"n\":{n},\"holds\":\"standing\",\"known\":\"ours\",\"work\":\"baking\",\"when\":[\"Heating an oven\"],\"gist\":\"Heat it.\"}}"#
@@ -82,7 +111,8 @@ impl CommandRunner for Claude {
         let lines = lines.collect::<Vec<_>>().join("\\n");
         let printed = format!(
             r#"{{"is_error":{},"total_cost_usd":{},"result":"{lines}"}}"#,
-            self.fails, self.dollars
+            self.how == How::Refuses,
+            self.dollars
         );
         Ok(Done {
             program: "claude".to_owned(),
@@ -94,7 +124,8 @@ impl CommandRunner for Claude {
     }
 }
 
-/// A company with four decisions, one of them over and one of a task that stays with its members, and one guide.
+/// A company with six decisions, and one guide. One decision is over, one is of a task that stays with its members, and two are for
+/// all with a question that stays there, whole or in part.
 struct Bakery(TempDir);
 
 impl Bakery {
@@ -115,11 +146,23 @@ impl Bakery {
             decision("P-0001", "Heat the oven first.", company),
             decision("P-0002", "Hide the dough.", r#","task":"T-0008""#),
             decision("P-0003", "Sell on Monday.", company),
+            decision(
+                "P-0004",
+                "Yes.",
+                &format!(r#"{company},"task":"T-0008","question":{{"text":"Is the dough secret?"}}"#),
+            ),
+            decision(
+                "P-0005",
+                "No.",
+                &format!(
+                    r#"{company},"question":{{"text":"Shall rye bake longer?","kept":[{{"task":"T-0008","words":"rye"}}]}}"#
+                ),
+            ),
             r#"{"v":1,"kind":"ended","id":"P-0003","why":"sold","by":"manager","at":"2026-12-02T00:00:00+00:00"}"#.to_owned() + "\n",
         ];
         write("tasks/decisions/events.jsonl", &log.concat())?;
         write("build/notes.toml", "task = \"\"\nclosed = [\"T-0008\"]\n")?;
-        write("build/recall.toml", "guides = [\"guide.md\", \"docs\"]\n")?;
+        write("build/recall.toml", "guides = [\"guide.md\"]\n")?;
         write(
             "build/memory.toml",
             &format!("only_way = false\ndescribes = {describes}\n"),
@@ -154,6 +197,17 @@ impl Bakery {
         }
     }
 
+    /// Lays files where the search's model stands.
+    fn holds_the_model(&self) -> Outcome {
+        let model = self.path().join(".cache/co/memory/models");
+        let model = model.join(Model::default().to_string());
+        fs::create_dir_all(&model)?;
+        for file in ["config.json", "tokenizer.json", "model.safetensors"] {
+            fs::write(model.join(file), "{}")?;
+        }
+        Ok(())
+    }
+
     fn descriptions(&self) -> Outcome<Descriptions> {
         let path = self.path().join("state").join(Descriptions::FILE);
         Ok(Descriptions::open(path)?)
@@ -183,8 +237,10 @@ fn the_texts_are_those_that_stand_each_with_its_readers() -> Outcome {
         [
             ("P-0001", TextKind::Decision, None),
             ("P-0002", TextKind::Decision, Some("T-0008")),
-            ("guide.md:3", TextKind::Rule, None),
+            ("P-0004", TextKind::Decision, None),
+            ("P-0005", TextKind::Decision, None),
             ("D-001", TextKind::Decision, None),
+            ("guide.md:3", TextKind::Rule, None),
         ]
     );
     let rights = duty
@@ -193,7 +249,24 @@ fn the_texts_are_those_that_stand_each_with_its_readers() -> Outcome {
         .rights(&["local_stranger".to_owned()])?;
     let readable = texts.iter().filter(|text| rights.may_read(text));
     let ids: Vec<&str> = readable.map(|text| text.id.as_str()).collect();
-    assert_eq!(ids, ["P-0001", "guide.md:3", "D-001"]);
+    assert_eq!(ids, ["P-0001", "P-0004", "P-0005", "D-001", "guide.md:3"]);
+    Ok(())
+}
+
+/// Breaks: give to all the question that a closed task's members were asked behind a decision for all, or the part of one that stays
+/// with them.
+#[test]
+fn a_question_of_a_closed_task_stays_with_its_members() -> Outcome {
+    let bakery = Bakery::open(true)?;
+    let texts = bakery.duty(&Arc::default()).nearby.memories.texts(now()?)?;
+    let words = |id: &str| {
+        let text = texts.iter().find(|text| text.id == id);
+        text.map(|text| text.words.clone()).ok_or("no such text")
+    };
+    assert_eq!(words("P-0004")?, "\"Yes.\"\nSettles: Yes.");
+    let asked = words("P-0005")?;
+    assert!(asked.contains("bake longer?"), "{asked}");
+    assert!(!asked.contains("rye"), "{asked}");
     Ok(())
 }
 
@@ -231,12 +304,12 @@ fn each_text_is_described_once_where_the_settings_say_so() -> Outcome {
 #[test]
 fn a_dead_model_delays_a_description() -> Outcome {
     let bakery = Bakery::open(true)?;
-    let mut duty = bakery.duty(&Claude::new(0.0, true));
+    let mut duty = bakery.duty(&Claude::new(0.0, How::Refuses));
     for _ in 0..5 {
         assert!(duty.pass(&mut (), now()?).is_err());
     }
     let texts = duty.nearby.memories.texts(now()?)?;
-    assert_eq!(bakery.descriptions()?.lacking(&texts), 4);
+    assert_eq!(bakery.descriptions()?.lacking(&texts), 6);
     bakery.duty(&Arc::default()).pass(&mut (), now()?)?;
     assert_eq!(bakery.descriptions()?.lacking(&texts), 0);
     Ok(())
@@ -246,13 +319,29 @@ fn a_dead_model_delays_a_description() -> Outcome {
 #[test]
 fn a_paid_refusal_is_a_try_of_its_texts() -> Outcome {
     let bakery = Bakery::open(true)?;
-    let claude = Claude::new(0.01, true);
+    let claude = Claude::new(0.01, How::Refuses);
     let mut duty = bakery.duty(&claude);
     while duty.pass(&mut (), now()?).is_err() {
         assert!(claude.started.lock().whole().len() < 20, "it goes on");
     }
-    // The four texts in two questions, then each alone twice.
-    assert_eq!(claude.started.lock().whole().len(), 2 + 4 * 2);
+    // The six texts in two questions, then each alone twice.
+    assert_eq!(claude.started.lock().whole().len(), 2 + 6 * 2);
+    Ok(())
+}
+
+/// Breaks: ask all day long about texts whose question runs out of time.
+#[test]
+fn a_model_that_hangs_is_asked_three_times_a_day() -> Outcome {
+    let bakery = Bakery::open(true)?;
+    let claude = Claude::new(0.0, How::Hangs);
+    let mut duty = bakery.duty(&claude);
+    while duty.pass(&mut (), now()?).is_err() {
+        assert!(claude.started.lock().whole().len() < 20, "it goes on");
+    }
+    let day = claude.started.lock().whole().len();
+    assert_eq!(day, 2 + 6 * 2);
+    assert!(duty.pass(&mut (), "2026-12-21T10:00:00Z".parse()?).is_err());
+    assert!(claude.started.lock().whole().len() > day);
     Ok(())
 }
 
@@ -260,7 +349,7 @@ fn a_paid_refusal_is_a_try_of_its_texts() -> Outcome {
 #[test]
 fn a_day_costs_no_more_than_it_may() -> Outcome {
     let bakery = Bakery::open(true)?;
-    let claude = Claude::new(3.0, false);
+    let claude = Claude::new(3.0, How::Answers);
     let mut duty = bakery.duty(&claude);
     duty.pass(&mut (), now()?)?;
     assert_eq!(claude.started.lock().whole().len(), 2);
@@ -279,28 +368,39 @@ fn another_program_makes_the_vectors_once() -> Outcome {
     let bakery = Bakery::open(true)?;
     let claude = Arc::new(Claude::default());
     let mut duty = bakery.duty(&claude);
-    let encodes = |claude: &Claude| {
-        let started = claude.started.lock().whole();
-        let encodes = started
-            .iter()
-            .filter(|argv| argv.ends_with("memory encode"));
-        encodes.count()
-    };
     duty.pass(&mut (), now()?)?;
-    assert_eq!(encodes(&claude), 0);
+    assert_eq!(claude.encodes(), 0);
 
-    let model = bakery.path().join(".cache/co/memory/models");
-    let model = model.join(Model::default().to_string());
-    fs::create_dir_all(&model)?;
-    for file in ["config.json", "tokenizer.json", "model.safetensors"] {
-        fs::write(model.join(file), "{}")?;
-    }
-    for _ in 0..2 {
-        duty.pass(&mut (), now()?)?;
-    }
-    assert_eq!(encodes(&claude), 1);
+    bakery.holds_the_model()?;
+    duty.pass(&mut (), now()?)?;
+    assert_eq!(claude.encodes(), 1);
+    let (home, state) = (Home::at(bakery.path()), bakery.path().join("state"));
+    let folder = state.join("memory-vectors");
+    fs::create_dir_all(&folder)?;
+    let files = SearchFiles::of(Model::default(), &home, &folder);
+    fs::write(files.vectors(Backend::HERE), "")?;
+    duty.pass(&mut (), now()?)?;
+    assert_eq!(claude.encodes(), 1);
     fs::write(bakery.path().join("guide.md"), "- Lock the door.\n")?;
     duty.pass(&mut (), now()?)?;
-    assert_eq!(encodes(&claude), 2);
+    assert_eq!(claude.encodes(), 2);
+    fs::remove_file(files.vectors(Backend::HERE))?;
+    duty.pass(&mut (), now()?)?;
+    assert_eq!(claude.encodes(), 3);
+    Ok(())
+}
+
+/// Breaks: leave a new store without vectors until its last question.
+#[test]
+fn a_new_store_has_vectors_before_its_last_question() -> Outcome {
+    let bakery = Bakery::open(true)?;
+    bakery.holds_the_model()?;
+    let rules = (0..50).map(|n| format!("- Rule {n}.\n"));
+    fs::write(bakery.path().join("guide.md"), rules.collect::<String>())?;
+    let claude = Arc::new(Claude::default());
+    let mut duty = bakery.duty(&claude);
+    duty.pass(&mut (), now()?)?;
+    assert!(duty.left);
+    assert_eq!(claude.encodes(), 1);
     Ok(())
 }

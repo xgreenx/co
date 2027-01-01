@@ -49,8 +49,8 @@ pub enum Last {
 pub struct LastSteps {
     /// The steps, the newest last.
     pub steps: Vec<Last>,
-    /// The last words that it was told, which may stand before all of these steps.
-    pub told: Option<String>,
+    /// The last words that it was told, the newest last, which may stand before all of these steps.
+    pub told: Vec<String>,
     /// The folder that it stood in.
     pub folder: Option<String>,
 }
@@ -163,12 +163,14 @@ impl Line {
 }
 
 impl Transcript {
-    /// The `most` last steps of `thread` in the first `length` bytes, which end with a whole line. None of a transcript that is gone.
+    /// The `most` last steps of `thread` in the first `length` bytes, which end with a whole line, and the `told` last words that it
+    /// was told. None of a transcript that is gone.
     pub fn last_steps(
         &self,
         thread: &Thread,
         length: u64,
         most: usize,
+        told: usize,
     ) -> io::Result<LastSteps> {
         let Some(file) = File::open(self.path()).if_there()? else {
             return Ok(LastSteps::default());
@@ -183,18 +185,21 @@ impl Transcript {
             }
             last.folder = last.folder.or(line.cwd.take());
             for step in line.steps().into_iter().rev() {
-                if let (None, Last::Told(words)) = (&last.told, &step) {
-                    last.told = Some(words.clone());
+                if let Last::Told(words) = &step
+                    && last.told.len() < told
+                {
+                    last.told.push(words.clone());
                 }
                 if last.steps.len() < most {
                     last.steps.push(step);
                 }
             }
-            if last.steps.len() == most && last.told.is_some() {
+            if last.steps.len() == most && last.told.len() == told {
                 break;
             }
         }
         last.steps.reverse();
+        last.told.reverse();
         Ok(last)
     }
 }

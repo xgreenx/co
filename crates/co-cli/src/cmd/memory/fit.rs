@@ -142,7 +142,7 @@ impl Context<'_> {
         let look: Look = serde_json::from_slice(&given).map_err(Refusal::of)?;
         let home = self.company.home()?.clone();
         let helpers = Beside {
-            vectors: Vectors::of(self.company.build(), &home)?,
+            vectors: Vectors::of(self.company.build(), &home, &look.folder)?,
             env: self.company.env().clone(),
             home,
         };

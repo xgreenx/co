@@ -3,6 +3,7 @@
 use std::{
     error::Error,
     fs,
+    path::PathBuf,
     sync::{
         Arc,
         Condvar,
@@ -121,6 +122,7 @@ fn text(nth: usize, words: &str) -> Readable {
             until: "somebody ends it".to_owned(),
             kept_by: None,
             task: None,
+            says: None,
         },
         when: Vec::new(),
         gist: String::new(),
@@ -147,6 +149,7 @@ fn look(ways: &[Way], within: Duration) -> Look {
         texts: texts.collect(),
         ways: ways.iter().copied().collect(),
         writer: Some("strong-1".to_owned()),
+        folder: PathBuf::new(),
         ends: Timestamp::now() + within,
     }
 }
@@ -244,7 +247,7 @@ fn a_late_way_loses_its_own_part() {
         reader: Some(r#"{"found":[{"n":3,"words":"Oven 3 stays","do":""}]}"#),
         near: vec![(4, 0.9)],
         writer: Some(
-            r#"{"memories":[{"n":1,"touches":"","otherwise":"","bears":true,"proof":"Stays on ALL night","say":"Leave it on."}]}"#,
+            r#"{"memories":[{"n":1,"touches":"","where":"","worth":2,"proof":"Stays on ALL night","say":"Leave it on."}]}"#,
         ),
         ..Models::default()
     });
@@ -277,33 +280,32 @@ fn a_late_way_loses_its_own_part() {
 fn what_is_kept_is_proven() {
     for (answer, kept) in [
         (
-            r#""n":1,"bears":true,"proof":"stays on all night","say":"a""#,
+            r#""n":1,"worth":2,"proof":"stays on all night","say":"a""#,
             1,
         ),
         (
-            r#""n":1,"bears":true,"proof":"goes off at night","say":"a""#,
+            r#""n":1,"worth":2,"proof":"goes off at night","say":"a""#,
             0,
         ),
-        (r#""n":1,"bears":true,"proof":"all night","say":"a""#, 0),
+        (r#""n":1,"worth":2,"proof":"all night","say":"a""#, 0),
         (
-            r#""n":1,"bears":true,"proof":"stays on all night","say":" ""#,
-            0,
-        ),
-        (
-            r#""n":1,"bears":false,"proof":"stays on all night","say":"a""#,
+            r#""n":1,"worth":2,"proof":"stays on all night","say":" ""#,
             0,
         ),
         (
-            r#""n":0,"bears":true,"proof":"stays on all night","say":"a""#,
+            r#""n":1,"worth":1,"proof":"stays on all night","say":"a""#,
             0,
         ),
         (
-            r#""n":7,"bears":true,"proof":"stays on all night","say":"a""#,
+            r#""n":0,"worth":2,"proof":"stays on all night","say":"a""#,
+            0,
+        ),
+        (
+            r#""n":7,"worth":2,"proof":"stays on all night","say":"a""#,
             0,
         ),
     ] {
-        let writer =
-            format!(r#"{{"memories":[{{"touches":"","otherwise":"",{answer}}}]}}"#);
+        let writer = format!(r#"{{"memories":[{{"touches":"","where":"",{answer}}}]}}"#);
         let models = Arc::new(Models {
             reader: Some(r#"{"found":[{"n":3,"words":"Oven 3 stays","do":""}]}"#),
             writer: Some(writer.leak()),
@@ -312,6 +314,34 @@ fn what_is_kept_is_proven() {
         let found = fitting(look(&[Way::Reader], SOON), &models);
         assert_eq!(found.bears.len(), kept, "{answer}");
     }
+}
+
+/// The two worthiest are kept, the better first. Breaks: keep their order in the list; keep all that are worth enough; or take the
+/// place of one without a proof.
+#[test]
+fn the_worthiest_two_are_kept() {
+    let of = |n: usize, worth: u8, proof: &str| {
+        format!(
+            r#"{{"n":{n},"touches":"","where":"","worth":{worth},"proof":"{proof}","say":"a"}}"#
+        )
+    };
+    let good = "stays on all night";
+    let graded = [
+        of(1, 2, good),
+        of(2, 3, "nowhere in it"),
+        of(3, 2, good),
+        of(4, 3, good),
+    ];
+    let models = Arc::new(Models {
+        reader: Some(
+            r#"{"found":[{"n":5,"words":"Oven 5 stays","do":""},{"n":1,"words":"Oven 1 stays","do":""},{"n":6,"words":"Oven 6 stays","do":""},{"n":7,"words":"Oven 7 stays","do":""}]}"#,
+        ),
+        writer: Some(format!(r#"{{"memories":[{}]}}"#, graded.join(",")).leak()),
+        ..Models::default()
+    });
+    let found = fitting(look(&[Way::Reader], SOON), &models);
+    let ids: Vec<&str> = found.bears.iter().map(|one| one.id.as_str()).collect();
+    assert_eq!(ids, ["N-7", "N-5"]);
 }
 
 /// The whole line in which the copied words stand is shown. Breaks: cut it at the words; or stop at a letter of several bytes.
@@ -367,7 +397,7 @@ fn the_models_read_the_steps_before() -> Outcomes {
     let now = &asked[0].asks;
     for part in [
         "The worker: baker, in the folder /work/shop.",
-        "WHAT IT WAS TOLD LAST:\nBake ten loaves.",
+        "WHAT IT WAS TOLD, the newest last:\nBake ten loaves.",
         "SAYS: I begin.\nCALLS Bash: {\"command\":\"oven on\"}\nFAILED: no gas",
         "THE CALL THAT JUST ENDED:\nBash {\"command\":\"oven off\"}",
     ] {

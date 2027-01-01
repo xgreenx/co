@@ -78,12 +78,16 @@ pub struct Text {
     pub from: Option<At>,
     /// For whom it holds.
     pub reach: String,
-    /// What ends it.
+    /// What ends it, as `until the task closes`.
     pub until: String,
     /// The task whose members alone may read it; none for one that every member may.
     pub kept_by: Option<TaskId>,
     /// The one task that it holds for; none for one that reaches further.
     pub task: Option<String>,
+    /// The owner's own words of a decision and what they settle, which its `words` hold beside what he was asked; none for another
+    /// text.
+    #[serde(skip)]
+    pub says: Option<String>,
 }
 
 /// The digest of a text's words.
@@ -172,7 +176,7 @@ impl Question<'_> {
         let entries = (1..).zip(&self.0).map(|(n, text)| {
             let words: String = text.words.chars().take(GIVEN).collect();
             format!(
-                "<entry n=\"{n}\">\nKind: {}\nHolds: {}\nUntil: {}\n\n{words}\n</entry>",
+                "<entry n=\"{n}\">\nKind: {}\nHolds: {}, {}\n\n{words}\n</entry>",
                 text.kind, text.reach, text.until
             )
         });
@@ -211,6 +215,9 @@ struct Made {
 struct Failed {
     version: Version,
     times: u32,
+    /// The UTC day after which it counts no more: that of a question that ran out of time, which a slow model may be to blame for.
+    #[serde(default)]
+    day: Option<Date>,
 }
 
 /// What the file holds.
@@ -259,17 +266,19 @@ impl Descriptions {
             .map(|made| &made.description)
     }
 
-    /// How often the model failed `key` by the prompt of now.
-    fn failures(&self, key: &Key, now: &Version) -> u32 {
+    /// How often the model failed `key` by the prompt of now, as it counts on `day`.
+    fn failures(&self, key: &Key, now: &Version, day: Date) -> u32 {
         let failed = self.held.failed.get(key);
         failed
             .filter(|failed| failed.version == *now)
+            .filter(|failed| failed.day.is_none_or(|on| on == day))
             .map_or(0, |failed| failed.times)
     }
 
     /// The questions about those of `texts` that no description by the prompt of now is there of, each wording once. One that the
-    /// model failed is asked about alone, and after [`TRIES`] no more until its words or the prompt change.
-    pub fn questions<'t>(&self, texts: &'t [Text]) -> Vec<Question<'t>> {
+    /// model failed is asked about alone, behind the others, and after [`TRIES`] no more until its words or the prompt change, or,
+    /// where a question ran out of time, until the day after `day`.
+    pub fn questions<'t>(&self, texts: &'t [Text], day: Date) -> Vec<Question<'t>> {
         let now = Version::now();
         let mut seen = BTreeSet::new();
         let mut together: BTreeMap<Option<&str>, Vec<&Text>> = BTreeMap::new();
@@ -280,7 +289,7 @@ impl Descriptions {
             if made.is_some_and(|made| made.version == now) {
                 continue;
             }
-            let failures = self.failures(&key, &now);
+            let failures = self.failures(&key, &now, day);
             if failures >= TRIES || !seen.insert(key) {
                 continue;
             }
@@ -299,14 +308,18 @@ impl Descriptions {
             .collect()
     }
 
-    /// Keeps what `answer` says to `question`, and which texts it says nothing of.
-    pub fn answered(&mut self, question: &Question<'_>, answer: &str) -> io::Result<()> {
-        let version = Version::now();
+    /// Keeps what `answer` says to `question` on `day`, and which texts it says nothing of.
+    pub fn answered(
+        &mut self,
+        question: &Question<'_>,
+        answer: &str,
+        day: Date,
+    ) -> io::Result<()> {
         for (key, description) in question.read(answer) {
             match description {
                 Some(description) => {
                     self.held.failed.remove(&key);
-                    let version = version.clone();
+                    let version = Version::now();
                     self.held.made.insert(
                         key,
                         Made {
@@ -315,14 +328,35 @@ impl Descriptions {
                         },
                     );
                 }
-                None => {
-                    let times = self.failures(&key, &version) + 1;
-                    let version = version.clone();
-                    self.held.failed.insert(key, Failed { version, times });
-                }
+                None => self.fail(key, day, false),
             }
         }
         self.save()
+    }
+
+    /// Keeps that `question` ran out of time on `day`.
+    pub fn timed_out(&mut self, question: &Question<'_>, day: Date) -> io::Result<()> {
+        for text in &question.0 {
+            self.fail(text.key(), day, true);
+        }
+        self.save()
+    }
+
+    /// Counts one more failure of `key` on `day`. Where one of them was `late`, all of them end with the day.
+    fn fail(&mut self, key: Key, day: Date, late: bool) {
+        let version = Version::now();
+        let times = self.failures(&key, &version, day) + 1;
+        let before = self.held.failed.remove(&key);
+        let was_late = before.is_some_and(|failed| failed.day == Some(day));
+        let day = (late || was_late).then_some(day);
+        self.held.failed.insert(
+            key,
+            Failed {
+                version,
+                times,
+                day,
+            },
+        );
     }
 
     /// Throws away what is kept of each text that is none of `texts`.

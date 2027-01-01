@@ -9,6 +9,7 @@ mod writer;
 
 use std::{
     collections::BTreeSet,
+    path::PathBuf,
     sync::{
         Arc,
         mpsc,
@@ -161,6 +162,8 @@ pub struct Look {
     pub ways: BTreeSet<Way>,
     /// The model that judges what they find; none where nobody does.
     pub writer: Option<String>,
+    /// The daemon's own folder of the store, which holds the vectors of the situations.
+    pub folder: PathBuf,
     /// When the program is ended.
     pub ends: Timestamp,
 }
@@ -284,6 +287,7 @@ impl Step {
         role: Option<String>,
         texts: Vec<Readable>,
         (ways, writer): (BTreeSet<Way>, Option<String>),
+        folder: PathBuf,
         ends: Timestamp,
     ) -> Look {
         Look {
@@ -298,6 +302,7 @@ impl Step {
             texts,
             ways,
             writer,
+            folder,
             ends,
         }
     }
