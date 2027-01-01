@@ -479,7 +479,7 @@ fn an_error_names_what_kept_claude_from_an_answer() {
         (refused(529), Fault::Service),
         (refused(400), Fault::Other),
         (
-            r#"{"subtype":"success","is_error":true,"api_error_status":null,"result":"Not logged in · Please run /login"}"#.to_owned(),
+            r#"{"subtype":"success","is_error":true,"api_error_status":null,"api_error":"no_credential","result":"Not logged in · Please run /login"}"#.to_owned(),
             Fault::SignIn,
         ),
         (

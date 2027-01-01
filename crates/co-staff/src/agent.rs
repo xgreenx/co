@@ -124,7 +124,7 @@ impl Model {
                     (None, true) => "an error with no result".to_owned(),
                 },
                 fault,
-                spent,
+                spent: Box::new(spent),
             }),
         }
     }
@@ -353,7 +353,7 @@ pub enum AgentError {
         /// What kept it from an answer.
         fault: Fault,
         /// What the job spent until then.
-        spent: Spent,
+        spent: Box<Spent>,
     },
 }
 

@@ -133,8 +133,8 @@ pub enum Fault {
 
 /// How claude names the end of a session that spent all that `--max-budget-usd` gives it.
 const SPENT: &str = "error_max_budget_usd";
-/// How the result begins where nobody is signed in: claude asked nothing, so no status stands beside it.
-const SIGNED_OUT: &str = "Not logged in";
+/// How claude names that nobody is signed in: it asked nothing, so no status stands beside it.
+const SIGNED_OUT: &str = "no_credential";
 
 /// The result claude prints, whole with `--output-format json` and as the last line of `stream-json`. `A` is the answer
 /// in the session's `--json-schema`.
@@ -149,6 +149,9 @@ pub struct HeadlessEnd<A> {
     /// The HTTP status of the vendor's refusal; none where it refused nothing.
     #[serde(default)]
     api_error_status: Option<u16>,
+    /// Claude's own name of the fault.
+    #[serde(default)]
+    api_error: Option<String>,
     /// The answer's text.
     #[serde(default)]
     pub result: Option<String>,
@@ -183,13 +186,12 @@ impl<A> HeadlessEnd<A> {
         if self.subtype.as_deref() == Some(SPENT) {
             return Fault::Money;
         }
-        let said = self.result.as_deref().unwrap_or_default();
         match self.api_error_status {
             Some(401 | 403) => Fault::SignIn,
             Some(404) => Fault::Model,
             Some(429) => Fault::Limit,
             Some(500..) => Fault::Service,
-            None if said.starts_with(SIGNED_OUT) => Fault::SignIn,
+            None if self.api_error.as_deref() == Some(SIGNED_OUT) => Fault::SignIn,
             _ => Fault::Other,
         }
     }
