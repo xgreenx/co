@@ -130,7 +130,7 @@ impl Board {
                 branch: "t010-board-prs".into(),
                 fork: false,
                 head: commit_id(head),
-                size: size(3),
+                size: Some(size(3)),
                 commit: None,
             };
             github.settled.insert(url.to_owned(), settlement);

@@ -163,11 +163,9 @@ pub fn head_by(author: &str, sha: impl AsRef<str>) -> Head {
         sha: commit_id(sha.as_ref()),
         title: "Keys that turn".to_owned(),
         ready_since: "2026-12-17T08:00:00+00:00".parse().unwrap(),
-        size: Size {
-            files: 1,
-            added: 1,
-            removed: 0,
-        },
+        additions: 1,
+        deletions: 0,
+        files: 1,
         state: PrState::Open,
         draft: false,
         fork: false,
@@ -207,11 +205,11 @@ pub fn ci_at(
 ) -> Ci {
     Ci {
         head: commit_id(head.as_ref()),
-        size: Size {
+        size: Some(Size {
             files: 0,
             added: 0,
             removed: 0,
-        },
+        }),
         draft: false,
         state,
         failing: Vec::new(),

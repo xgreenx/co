@@ -302,7 +302,7 @@ impl Ci {
         };
         Some(Self {
             head: commit.oid,
-            size: raw.size.into(),
+            size: Some(raw.size.into()),
             draft: raw.is_draft,
             state,
             refused: kept(NeverStarted::Billing),

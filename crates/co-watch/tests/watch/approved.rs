@@ -45,7 +45,6 @@ use co_github::{
     MergeState,
     MergeStatus,
     ReviewDecision,
-    Size,
 };
 use co_messages::{
     members::KeptStaff,
@@ -86,11 +85,9 @@ fn open() -> Head {
         sha: commit_id(HEAD),
         title: "Keys that turn".to_owned(),
         ready_since: "2026-12-17T08:00:00+00:00".parse().unwrap(),
-        size: Size {
-            files: 3,
-            added: 10,
-            removed: 2,
-        },
+        additions: 10,
+        deletions: 2,
+        files: 3,
         state: PrState::Open,
         draft: false,
         fork: false,

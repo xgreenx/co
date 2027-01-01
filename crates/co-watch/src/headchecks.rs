@@ -213,7 +213,7 @@ impl<G> HeadChecks<G> {
     pub fn size(&self, pr: &PullRequestRef) -> Option<Size> {
         let kept = self.kept.lock().whole();
         let (ci, _) = kept.get(pr)?.told.as_ref()?;
-        Some(ci.size)
+        ci.size
     }
 
     /// The PRs whose checks `event` may have moved: each is read again once somebody asks. Hearing it twice moves no

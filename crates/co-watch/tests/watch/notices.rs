@@ -1333,11 +1333,9 @@ fn asking() -> Head {
         sha: commit_id(HEAD),
         title: "Keys that turn".to_owned(),
         ready_since: "2026-12-17T08:00:00+00:00".parse().unwrap(),
-        size: Size {
-            files: 3,
-            added: 10,
-            removed: 2,
-        },
+        additions: 10,
+        deletions: 2,
+        files: 3,
         state: PrState::Open,
         draft: false,
         fork: false,
@@ -1453,11 +1451,11 @@ fn settlement(state: PrState) -> Settlement {
         branch: BRANCH.into(),
         fork: false,
         head: commit_id(HEAD),
-        size: Size {
+        size: Some(Size {
             files: 1,
             added: 1,
             removed: 0,
-        },
+        }),
         commit: (state == PrState::Merged).then(|| commit_id(MERGE)),
     }
 }
@@ -2830,11 +2828,8 @@ fn a_pr_told_at_a_head_is_not_told_again_when_its_size_changes() {
     assert_eq!(watched.next(), watched.requested(HEAD));
 
     let moved = Head {
-        size: Size {
-            files: 40,
-            added: 500,
-            removed: 2,
-        },
+        additions: 500,
+        files: 40,
         ..asking()
     };
     let moved = watched.reading(12, moved);

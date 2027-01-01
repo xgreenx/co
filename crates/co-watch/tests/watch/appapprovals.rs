@@ -54,7 +54,6 @@ use co_github::{
     Login,
     ReviewState,
     Seen,
-    Size,
 };
 use co_messages::{
     members::KeptStaff,
@@ -275,11 +274,9 @@ fn shown(opener: &str, draft: bool, reviews: Vec<GitHubReview>) -> FakeGitHub {
         sha: head(),
         title: "Keys that turn".to_owned(),
         ready_since: "2026-12-17T08:00:00+00:00".parse().unwrap(),
-        size: Size {
-            files: 3,
-            added: 10,
-            removed: 2,
-        },
+        additions: 10,
+        deletions: 2,
+        files: 3,
         state: PrState::Open,
         draft,
         fork: false,

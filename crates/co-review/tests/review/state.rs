@@ -643,11 +643,11 @@ impl Desk {
             branch: "feature".to_owned(),
             fork: false,
             head: HEAD.parse()?,
-            size: Size {
+            size: Some(Size {
                 files: 1,
                 added: 1,
                 removed: 0,
-            },
+            }),
             commit: None,
         })
     }

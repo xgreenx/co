@@ -52,10 +52,7 @@ use co_github::{
     Source,
     github::{
         login::Login,
-        pull_request::{
-            Head,
-            Size,
-        },
+        pull_request::Head,
         touched::{
             Committed,
             Touched,
@@ -260,11 +257,9 @@ impl Case {
                 sha: self.head.clone(),
                 title: "Keys that turn".to_owned(),
                 ready_since: "2026-12-17T08:00:00+00:00".parse().unwrap(),
-                size: Size {
-                    files: 1,
-                    added: 1,
-                    removed: 0,
-                },
+                additions: 1,
+                deletions: 0,
+                files: 1,
                 state: PrState::Open,
                 draft: false,
                 fork: false,

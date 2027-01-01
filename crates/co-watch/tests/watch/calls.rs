@@ -95,7 +95,6 @@ use co_github::{
     Login,
     OpenPull,
     RollupState,
-    Size,
 };
 use co_ledger::{
     reviews::{
@@ -277,11 +276,9 @@ impl Told {
             sha: commit_id(told.sha),
             title: "Keys that turn".to_owned(),
             ready_since: "2026-12-17T08:00:00+00:00".parse().unwrap(),
-            size: Size {
-                files: 1,
-                added: 10,
-                removed: 2,
-            },
+            additions: 10,
+            deletions: 2,
+            files: 1,
             state: told.state,
             draft: told.draft,
             fork: false,

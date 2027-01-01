@@ -135,11 +135,11 @@ impl Case {
             branch: "marks".to_owned(),
             fork: false,
             head: commit_id(head),
-            size: Size {
+            size: Some(Size {
                 files: 1,
                 added: 1,
                 removed: 0,
-            },
+            }),
             commit: commit.map(commit_id),
         };
         self.github.settled.insert(OTHER.to_owned(), settlement);

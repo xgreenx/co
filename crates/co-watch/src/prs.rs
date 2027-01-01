@@ -450,7 +450,9 @@ impl<G: GitHub> Prs<G> {
             }
         };
         let whole = settlements.into_iter().map(|(pr, settlement)| {
-            let settled = (settlement.state != PrState::Open).then_some(settlement.size);
+            let settled = settlement
+                .size
+                .filter(|_| settlement.state != PrState::Open);
             let told = told(&pr, settlement.state, settlement.title, settlement.head);
             (pr, Told { settled, ..told })
         });

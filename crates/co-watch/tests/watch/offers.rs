@@ -52,7 +52,6 @@ use co_github::{
     Login,
     MergeMethod,
     Seen,
-    Size,
 };
 use co_messages::{
     doubles::{
@@ -202,11 +201,9 @@ impl Desk {
             sha: commit_id(HEAD),
             title: "Keys that turn".to_owned(),
             ready_since: "2026-12-17T08:00:00+00:00".parse().unwrap(),
-            size: Size {
-                files: 1,
-                added: 1,
-                removed: 1,
-            },
+            additions: 1,
+            deletions: 1,
+            files: 1,
             state: PrState::Open,
             draft: false,
             fork: false,

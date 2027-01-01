@@ -84,11 +84,11 @@ impl Case {
             branch: "menu".to_owned(),
             fork: false,
             head: commit_id(HEAD),
-            size: Size {
+            size: Some(Size {
                 files: 1,
                 added: 1,
                 removed: 0,
-            },
+            }),
             commit: Some(commit_id(LANDED)),
         };
         github.settled.insert(URL.to_owned(), settled);

@@ -15,7 +15,6 @@ use crate::github::{
         Fragment,
         Nodes,
         PR_BATCH,
-        SizeRaw,
     },
     login::Login,
     pull_request::{
@@ -33,8 +32,9 @@ pub(crate) struct HeadRaw {
     head_ref_oid: Sha,
     title: String,
     created_at: Stamp,
-    #[serde(flatten)]
-    size: SizeRaw,
+    additions: u64,
+    deletions: u64,
+    changed_files: u64,
     state: PrState,
     is_draft: bool,
     is_cross_repository: bool,
@@ -116,7 +116,9 @@ impl From<HeadRaw> for Head {
                 .nodes
                 .last()
                 .map_or(raw.created_at.0, |readied| readied.created_at.0),
-            size: raw.size.into(),
+            additions: raw.additions,
+            deletions: raw.deletions,
+            files: raw.changed_files,
             state: raw.state,
             draft: raw.is_draft,
             fork: raw.is_cross_repository,

@@ -65,7 +65,6 @@ use co_github::{
     ReviewDecision,
     ReviewState,
     RollupState,
-    Size,
     Spoken,
     Tips,
 };
@@ -164,11 +163,9 @@ fn a_head_names_each_user_asked_to_review_it_and_when_last() {
         sha: commit_id(HEAD),
         title: "Keys that turn".to_owned(),
         ready_since: "2026-12-17T08:00:00+00:00".parse().unwrap(),
-        size: Size {
-            files: 3,
-            added: 10,
-            removed: 2,
-        },
+        additions: 10,
+        deletions: 2,
+        files: 3,
         state: PrState::Open,
         draft: false,
         fork: true,

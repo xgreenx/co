@@ -29,7 +29,6 @@ use co_github::{
     GitHub,
     Head,
     SearchKind,
-    Size,
 };
 use co_ledger::needs::REVIEW_REQUESTED;
 use co_messages::{
@@ -72,16 +71,13 @@ impl Reviews {
     fn text(task: &str, opening: &str, head: &Head) -> String {
         let Head {
             author,
-            size:
-                Size {
-                    files,
-                    added,
-                    removed,
-                },
+            additions,
+            deletions,
+            files,
             ..
         } = head;
         format!(
-            "{opening}by {author} (+{added}/-{removed}, files: {files}).\n\
+            "{opening}by {author} (+{additions}/-{deletions}, files: {files}).\n\
              Hand it to an idle member, who links it to {task} and reviews that head."
         )
     }

@@ -73,7 +73,7 @@ impl From<SettledRaw> for Settlement {
             branch: raw.head_ref_name.unwrap_or_default(),
             fork: raw.is_cross_repository,
             head: raw.head_ref_oid,
-            size: raw.size.into(),
+            size: Some(raw.size.into()),
             commit: raw.merge_commit.filter(|_| merged).map(|commit| commit.oid),
         }
     }

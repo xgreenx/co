@@ -889,8 +889,9 @@ pub struct LastCheck {
 pub struct Ci {
     /// The head commit.
     pub head: Sha,
-    /// How much the PR changes at that head.
-    pub size: Size,
+    /// How much the PR changes at that head; none where a daemon of an older version told it.
+    #[serde(default)]
+    pub size: Option<Size>,
     /// Whether the PR is a draft.
     pub draft: bool,
     /// How they stand together; None when the head runs no checks.
@@ -1208,8 +1209,12 @@ pub struct Head {
     pub title: String,
     /// When it was opened, or marked ready last where it was a draft.
     pub ready_since: At,
-    /// How much it changes.
-    pub size: Size,
+    /// Lines added.
+    pub additions: u64,
+    /// Lines deleted.
+    pub deletions: u64,
+    /// Files changed.
+    pub files: u64,
     /// Open, merged or closed.
     pub state: PrState,
     /// Whether GitHub marks it a draft.
@@ -1361,8 +1366,9 @@ pub struct Settlement {
     pub fork: bool,
     /// Its head commit when GitHub read it: for a merged PR, the head it merged.
     pub head: Sha,
-    /// How much it changes at that head.
-    pub size: Size,
+    /// How much it changes at that head; none where a daemon of an older version told it.
+    #[serde(default)]
+    pub size: Option<Size>,
     /// The commit a merge made on its base; None for a PR not merged.
     pub commit: Option<Sha>,
 }

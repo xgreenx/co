@@ -38,6 +38,7 @@ use co_github::{
     BranchChecks,
     Cause,
     CheckStands,
+    Ci,
     Committed,
     Compare,
     Cut,
@@ -272,11 +273,9 @@ fn full() -> FakeGitHub {
             sha: sha(HEAD),
             title: "Keys that turn".to_owned(),
             ready_since: "2026-12-17T08:00:00+00:00".parse().unwrap(),
-            size: Size {
-                files: 1,
-                added: 3,
-                removed: 2,
-            },
+            additions: 3,
+            deletions: 2,
+            files: 1,
             state: PrState::Open,
             draft: false,
             fork: false,
@@ -306,11 +305,11 @@ fn full() -> FakeGitHub {
             branch: "b/c".to_owned(),
             fork: false,
             head: sha(HEAD),
-            size: Size {
+            size: Some(Size {
                 files: 1,
                 added: 1,
                 removed: 0,
-            },
+            }),
             commit: Some(sha(OLDER)),
         },
     );
@@ -477,6 +476,27 @@ fn each_read_comes_back_whole_and_starts_no_gh() {
     });
     both.same(|github| github.issue_text(&pr));
     assert_eq!(gh.tokens(), Vec::<String>::new());
+}
+
+/// A command reads on while the daemon is of a version that told no size. Break: require the size.
+#[test]
+fn checks_and_settlements_read_without_a_size() {
+    let github = full();
+    let (mut ci, mut settled) = (github.ci[URL].clone(), github.settled[URL].clone());
+    let checks = serde_json::to_string(&ci).expect("the checks");
+    let settlement = serde_json::to_string(&settled).expect("the settlement");
+    let older = [
+        checks.replace(r#""size":{"files":0,"added":0,"removed":0},"#, ""),
+        settlement.replace(r#""size":{"files":1,"added":1,"removed":0},"#, ""),
+    ];
+    assert!(older.iter().all(|answer| !answer.contains("size")));
+    (ci.size, settled.size) = (None, None);
+    let [checks, settlement] = &older;
+    assert_eq!(serde_json::from_str::<Ci>(checks).expect("checks"), ci);
+    assert_eq!(
+        serde_json::from_str::<Settlement>(settlement).expect("a settlement"),
+        settled
+    );
 }
 
 /// Break: send a branch's name as a number, or without its repository.

@@ -39,7 +39,6 @@ use co_github::{
     Login,
     SearchHit,
     SearchKind,
-    Size,
     github::pull_request::Account,
 };
 use co_ledger::decisions::{
@@ -70,11 +69,9 @@ fn opened(member: bool) -> Head {
         sha: commit_id(&"c".repeat(40)),
         title: "Keys that turn".to_owned(),
         ready_since: "2026-12-17T08:00:00+00:00".parse().unwrap(),
-        size: Size {
-            files: 1,
-            added: 1,
-            removed: 0,
-        },
+        additions: 1,
+        deletions: 0,
+        files: 1,
         state: PrState::Open,
         draft: false,
         fork: false,

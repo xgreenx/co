@@ -88,7 +88,6 @@ use co_github::{
     ReviewState,
     RollupState,
     Seen,
-    Size,
     Tips,
 };
 use co_lints::Gap;
@@ -2681,11 +2680,9 @@ impl Joining for FakeGitHub {
                 sha: commit_id(OLD),
                 title: "Keys that turn".to_owned(),
                 ready_since: AT.parse()?,
-                size: Size {
-                    files: 1,
-                    added: 1,
-                    removed: 0,
-                },
+                additions: 1,
+                deletions: 0,
+                files: 1,
                 state: PrState::Open,
                 draft: false,
                 fork: false,

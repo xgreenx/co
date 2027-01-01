@@ -689,11 +689,11 @@ mod times {
                 branch: "t1".into(),
                 fork: true,
                 head: commit_id(HEAD),
-                size: Size {
+                size: Some(Size {
                     files: 3,
                     added: 10,
                     removed: 2,
-                },
+                }),
                 commit: Some(commit_id(MERGE)),
             })
         );

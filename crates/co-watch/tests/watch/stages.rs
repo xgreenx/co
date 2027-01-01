@@ -378,11 +378,11 @@ impl MergesOne for FakeGitHub {
             branch: "oven".to_owned(),
             fork: false,
             head: commit_id(HEAD),
-            size: Size {
+            size: Some(Size {
                 files: 1,
                 added: 1,
                 removed: 0,
-            },
+            }),
             commit: Some(commit_id(MERGE)),
         };
         self.settled.insert(url.to_owned(), settlement);

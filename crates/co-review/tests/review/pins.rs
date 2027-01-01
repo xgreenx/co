@@ -257,11 +257,11 @@ impl Case {
                 branch: "ship".to_owned(),
                 fork: false,
                 head: commit_id(HEAD),
-                size: Size {
+                size: Some(Size {
                     files: 1,
                     added: 1,
                     removed: 0,
-                },
+                }),
                 commit: None,
             };
             github.settled.extend(pr.map(|pr| (pr.to_owned(), settled)));
