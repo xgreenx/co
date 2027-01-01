@@ -3,6 +3,7 @@
 
 mod purse;
 mod reader;
+mod repositories;
 mod say;
 mod sentences;
 mod situations;
@@ -24,7 +25,10 @@ use std::{
     },
 };
 
-use co_core::Clock;
+use co_core::{
+    Clock,
+    Repo,
+};
 use jiff::Timestamp;
 use serde::{
     Deserialize,
@@ -33,6 +37,7 @@ use serde::{
 
 pub use purse::Purse;
 pub use say::Sentence;
+use state::STEPS;
 pub use state::WorkState;
 pub use weighed::Weighed;
 use writer::Judged;
@@ -149,6 +154,9 @@ pub struct Report {
     /// The ids that a way named and that rested from an earlier look, so that the writer did not read them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub rested: Vec<String>,
+    /// How many texts no way was given, since they hold for repositories that the work is not in.
+    #[serde(default)]
+    pub elsewhere: usize,
     /// What became of the judge's sentence on each memory that is shown, by its id. The daemon fills it in.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sentences: Vec<(String, Sentence)>,
@@ -352,6 +360,10 @@ pub trait Helpers: Send + Sync {
         lines: &[(Measure, String)],
         most: usize,
     ) -> Result<Vec<Vec<(usize, f32)>>, Unanswered>;
+
+    /// The repository that the file or folder at `path` is in, where `~/` begins the home; none where nothing tells, and for a
+    /// program, which a step runs from anywhere.
+    fn repository(&self, path: &str) -> Option<Repo>;
 }
 
 /// What a part found, with what it cost.
@@ -407,7 +419,7 @@ impl Look {
     }
 
     /// What bears on the step. A way that fails or is late costs its own part alone.
-    pub fn fitting(self, helpers: Arc<dyn Helpers>, clock: &dyn Clock) -> Fitting {
+    pub fn fitting(mut self, helpers: Arc<dyn Helpers>, clock: &dyn Clock) -> Fitting {
         let began = Instant::now();
         let left = Duration::try_from(self.ends.duration_since(clock.now()));
         let whole = left.unwrap_or_default().saturating_sub(PRINTS);
@@ -416,7 +428,9 @@ impl Look {
             None => whole,
         };
         let most = self.most();
-        let now: Arc<str> = self.state.told(&self.about).into();
+        let last = self.state.last(STEPS);
+        let elsewhere = self.leaves_elsewhere(&*helpers, &last);
+        let now: Arc<str> = self.state.told(&self.about, last).into();
         let look = Arc::new(self);
         let ways = look.each_way(&helpers, &now, finds);
         let mut places =
@@ -436,6 +450,7 @@ impl Look {
         let mut report = Report {
             ways: ways.into_iter().map(|(way, part, _)| (way, part)).collect(),
             rested,
+            elsewhere,
             ..Report::default()
         };
         let writer = look.writer.clone().filter(|_| !places.is_empty());

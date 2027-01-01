@@ -49,7 +49,7 @@ impl About {
 }
 
 /// JSON whose end may be cut off, which no parser reads.
-trait CutJson {
+pub(crate) trait CutJson {
     /// Its strings in their order, at any depth, without the names of fields. One that is cut counts as far as it goes.
     fn values(&self) -> Vec<String>;
 }

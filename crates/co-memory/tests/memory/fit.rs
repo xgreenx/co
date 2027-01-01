@@ -20,9 +20,11 @@ use std::{
 };
 
 use co_core::{
+    Repo,
     SystemClock,
     ToolUseId,
     Whole as _,
+    company::REPOSITORY,
 };
 use co_memory::{
     described::{
@@ -133,6 +135,15 @@ impl Helpers for Models {
         });
         Ok(lines.iter().map(|_| self.near.clone()).collect())
     }
+
+    /// What stands in `/shops/<name>` is of `acme/<name>`, and what stands in `/records` of the company's own.
+    fn repository(&self, path: &str) -> Option<Repo> {
+        if path.starts_with("/records") {
+            return REPOSITORY.parse().ok();
+        }
+        let name = path.strip_prefix("/shops/")?.split('/').next()?;
+        format!("acme/{name}").parse().ok()
+    }
 }
 
 fn text(nth: usize, words: &str) -> Readable {
@@ -147,6 +158,7 @@ fn text(nth: usize, words: &str) -> Readable {
             until: "somebody ends it".to_owned(),
             kept_by: None,
             task: None,
+            repositories: Vec::new(),
             says: None,
             file: None,
         },
@@ -843,6 +855,86 @@ fn a_day_has_its_dollars() -> Outcomes {
         ..one.clone()
     };
     assert!(one.most() > unjudged.most());
+    Ok(())
+}
+
+/// A step behind a conversation in which a command was called.
+struct Behind {
+    about: About,
+    before: &'static str,
+}
+
+impl Behind {
+    /// The place of the first text that is left at it, and how many were not given to a way.
+    fn left(self) -> Outcomes<(usize, usize)> {
+        let folder = tempfile::tempdir()?;
+        let path = folder.path().join("talk.jsonl");
+        let called = format!(
+            r#"{{"type":"assistant","cwd":"/shops/yard","message":{{"content":[{{"type":"tool_use","id":"t","name":"Bash","input":{{"command":"{}"}}}}]}}}}"#,
+            self.before
+        );
+        fs::write(&path, format!("{called}\n"))?;
+        let models = Arc::new(Models {
+            situations: Some("1"),
+            near: vec![(0, 0.9)],
+            ..Models::default()
+        });
+        let mut asked = look(&[Way::Situations], SOON);
+        asked.about = self.about;
+        asked.writer = None;
+        asked.state.length = fs::metadata(&path)?.len();
+        asked.state.transcript = Some(path);
+        let held: [&[&str]; 5] = [
+            &["acme/oven"],
+            &["acme/door"],
+            &["acme/door", "acme/ov*"],
+            &["acme/[", "acme/door"],
+            &[],
+        ];
+        asked.texts.truncate(held.len());
+        for (one, held) in asked.texts.iter_mut().zip(held) {
+            one.text.repositories = held.iter().map(|name| (*name).to_owned()).collect();
+        }
+        let Fitting { bears, report, .. } = fitting(asked, &models);
+        let searched = models.searched.lock().whole();
+        let most = searched.first().ok_or("nothing was searched")?.most;
+        assert_eq!(most + report.elsewhere, held.len());
+        let first = bears.first().ok_or("nothing came")?;
+        let first = first.id.trim_start_matches("N-").parse()?;
+        Ok((first, report.elsewhere))
+    }
+}
+
+/// A text that holds for other repositories than those whose files the step or the ones before it name takes no place in the search.
+/// Breaks: take the folder that the conversation stands in for the work's; leave out a text where one of the two sides is not known, or
+/// one that holds in one of several; take the company's records for the work that they tell of; or take a prompt for a part of the work before it.
+#[test]
+fn a_text_for_another_repository_takes_no_place() -> Outcomes {
+    let call = |command: &str| About::Call {
+        id: ToolUseId("toolu_1".to_owned()),
+        tool: "Bash".to_owned(),
+        input: format!(r#"{{"command":"{command}"}}"#),
+        failed: false,
+    };
+    let prompt = |words: &str| About::Prompt(words.to_owned());
+    for (about, before, first, elsewhere) in [
+        (call("cd /shops/oven && ls"), "ls", 0, 1),
+        (call("cat '/shops/door/list.md'"), "ls", 1, 1),
+        (call("ls"), "cat /shops/oven/a.rs", 0, 1),
+        (call("ls /shops/door"), "cat /shops/oven/a.rs", 0, 0),
+        (call("cat /shops/yard/a"), "ls", 3, 3),
+        (call("ls"), "ls", 0, 0),
+        (call("ls /tmp/oven"), "ls", 0, 0),
+        (call("cat /records/plan.md"), "ls", 0, 0),
+        (call("cat /records/plan.md"), "ls /shops/door", 1, 1),
+        (prompt("Go on."), "cat /shops/door/a.rs", 0, 0),
+        (prompt("Mend /shops/door/a.rs."), "ls", 1, 1),
+        (About::Words("Done.".to_owned()), "cat /shops/door/a", 1, 1),
+    ] {
+        let told = format!("{about:?} after {before}");
+        let left = Behind { about, before }.left()?;
+        assert_eq!(left, (first, elsewhere), "{told}");
+    }
     Ok(())
 }
 

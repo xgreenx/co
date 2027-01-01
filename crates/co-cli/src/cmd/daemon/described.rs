@@ -32,12 +32,15 @@ use co_core::{
 };
 use co_ledger::{
     Guide,
+    Projects,
     decisions::{
         Decision,
         Hold,
         KeptLedger,
+        Level,
         Line as DecisionLine,
         Moment,
+        Reach,
         Reader,
         Unit,
     },
@@ -123,6 +126,8 @@ impl Memories {
             .current()
             .filter(|decision| !matches!(ledger.hold(decision, &moment), Hold::Over(_)));
         let anybody = Reader::anybody(closed.clone());
+        let projects = Projects::if_there(&self.build).map_err(Refusal::of)?;
+        let projects = projects.unwrap_or_default();
         let mut texts: Vec<Text> = decisions
             .map(|decision| {
                 let kept_by = decision.kept_by(&closed);
@@ -134,6 +139,7 @@ impl Memories {
                         decision,
                         question: reader.question(decision).and_then(Result::ok),
                         words: ledger.words(decision, reader),
+                        projects: &projects,
                     }
                     .remembered()
                 }
@@ -244,6 +250,8 @@ struct Told<'d> {
     question: Option<String>,
     /// The owner's words, with a mark in the place of what they may not have.
     words: String,
+    /// The repositories of each project.
+    projects: &'d Projects,
 }
 
 impl Remembered for Told<'_> {
@@ -276,6 +284,11 @@ impl Remembered for Told<'_> {
             },
             kept_by: None,
             task: decision.reaches_only().map(str::to_owned),
+            repositories: match decision.reach.as_ref().map(Reach::level) {
+                Some(Level::Repository(repo)) => vec![repo.to_string()],
+                Some(Level::Project(name)) => self.projects.globs_of(name).to_vec(),
+                Some(Level::Task { .. } | Level::Company) | None => Vec::new(),
+            },
             says: Some(Says {
                 words: self.words.clone(),
                 settles: decision.settles.clone(),
@@ -309,6 +322,10 @@ impl Remembered for Standing {
             until: "until somebody ends it".to_owned(),
             kept_by: None,
             task: None,
+            repositories: {
+                let named = self.note.form.repositories.iter();
+                named.map(|repo| repo.to_lowercase()).collect()
+            },
             says: None,
             file: None,
         }
@@ -332,6 +349,7 @@ impl Remembered for Unit {
             until: "until its text changes".to_owned(),
             kept_by: None,
             task: None,
+            repositories: Vec::new(),
             says: None,
             file: None,
         }

@@ -34,7 +34,10 @@ use co_core::{
     System,
     ToolUseId,
 };
-use co_fixtures::Program as _;
+use co_fixtures::{
+    Program as _,
+    github::Repo as _,
+};
 use co_ledger::decisions::KeptLedger;
 use co_memory::{
     described::{
@@ -139,7 +142,17 @@ impl Bakery {
 
     /// A look of its finder, as the daemon starts it, for a claude below `home`.
     fn program(&self, home: &Path, within: Duration) -> Outcome<Command<'static>> {
-        let command = self.fits().command(&step()?, Timestamp::now() + within)?;
+        self.program_at(&step()?, home, within)
+    }
+
+    /// The same for `step`.
+    fn program_at(
+        &self,
+        step: &Step,
+        home: &Path,
+        within: Duration,
+    ) -> Outcome<Command<'static>> {
+        let command = self.fits().command(step, Timestamp::now() + within)?;
         let mut env = Env::current();
         env.0.insert("HOME".into(), home.into());
         let path = format!("{}:/usr/bin:/bin", home.display());
@@ -597,6 +610,68 @@ printf '{"is_error":false,"result":"","total_cost_usd":0.01,"modelUsage":{"m":{"
     assert!(argv.contains("--tools  --setting-sources"), "{argv}");
     assert!(argv.contains("/dev/fd/"), "{argv}");
     assert!(argv.contains("--model strong-1"), "{argv}");
+    Ok(())
+}
+
+/// A decision for a repository or a project names where it holds, and the program finds by a clone's files where the step is. Breaks:
+/// have a decision for a task or the company hold in one place; ask nothing of the path of a file that is not there yet; or take a
+/// program that the step runs for its work.
+#[test]
+fn the_program_leaves_out_what_holds_elsewhere() -> Outcome {
+    let bakery = Bakery::open(10.0)?;
+    let decision = |id: &str, level: &str| {
+        format!(
+            r#"{{"v":1,"kind":"added","id":"{id}","at":"2026-12-01T10:00:00+00:00","said":"2026-12-01","source":"chat:1","words":"Bake {id}.","settles":"It is baked","reach":{{"level":{level},"ends":"replaced"}}}}"#
+        ) + "\n"
+    };
+    let log = [
+        decision("P-0001", r#""company""#),
+        decision("P-0002", r#"{"repository":"acme/oven"}"#),
+        decision("P-0003", r#"{"repository":"acme/door"}"#),
+        decision("P-0004", r#"{"project":"bread"}"#),
+        decision("P-0005", r#"{"project":"gone"}"#),
+    ];
+    bakery.write("tasks/decisions/events.jsonl", &log.concat())?;
+    bakery.write("build/projects.toml", "bread = [\"Acme/ov*\"]\n")?;
+    let texts = bakery.fits().nearby.memories.texts(NOW.parse()?)?;
+    let held = texts
+        .iter()
+        .filter(|text| !text.repositories.is_empty())
+        .map(|text| (text.id.as_str(), text.repositories.join(" ")));
+    let held: Vec<(&str, String)> = held.collect();
+    let holds = [
+        ("P-0002", "acme/oven"),
+        ("P-0003", "acme/door"),
+        ("P-0004", "acme/ov*"),
+    ];
+    assert_eq!(held, holds.map(|(id, at)| (id, at.to_owned())));
+
+    let home = home_with("exit 1")?;
+    let clone = home.path().join("clones/door");
+    fs::create_dir_all(&clone)?;
+    clone.git(&["init", "-q"])?;
+    clone.git(&["remote", "add", "origin", "https://github.com/acme/door"])?;
+    clone.join("run").script("#!/bin/sh\n")?;
+    for (path, elsewhere) in [
+        ("~/clones/door/src/new.rs", 2),
+        ("~/clones/door/run", 0),
+        ("~/other/new.rs", 0),
+    ] {
+        let asked = Step {
+            about: About::Call {
+                id: ToolUseId("toolu_1".to_owned()),
+                tool: "Write".to_owned(),
+                input: format!(r#"{{"file_path":"{path}"}}"#),
+                failed: false,
+            },
+            ..step()?
+        };
+        let done = System::default()
+            .run_noted(&bakery.program_at(&asked, home.path(), SOON)?, |_| {})?;
+        assert!(done.succeeded(), "{}", done.said());
+        let Fitting { report, .. } = serde_json::from_slice(&done.stdout)?;
+        assert_eq!(report.elsewhere, elsewhere, "{path}");
+    }
     Ok(())
 }
 

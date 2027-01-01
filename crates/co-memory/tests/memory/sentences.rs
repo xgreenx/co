@@ -11,6 +11,7 @@ use std::{
 };
 
 use co_core::{
+    Repo,
     SystemClock,
     Whole as _,
 };
@@ -112,6 +113,10 @@ impl Helpers for Minds {
             near.collect()
         });
         Ok(found.collect())
+    }
+
+    fn repository(&self, _: &str) -> Option<Repo> {
+        None
     }
 }
 
