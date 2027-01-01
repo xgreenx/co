@@ -101,6 +101,8 @@ impl LogFile {
                     fold(line?)?;
                 }
             }
+            // A parser that panicked ends the fold early: the others then stop too, or the reader waits for them for good.
+            drop(lanes);
             reader
                 .join()
                 .unwrap_or_else(|panicked| panic::resume_unwind(panicked))
