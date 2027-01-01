@@ -358,12 +358,12 @@ impl Carried {
 }
 
 impl Copy {
-    /// Lays the files of `what` and gives the command that runs `words` over them.
+    /// Lays the files of `what` and gives the command that runs `words` over them, by the words `before` them.
     pub(crate) fn command(
         &self,
         what: &What,
         tree: &Sha,
-        words: &[String],
+        (before, words): (&[String], &[String]),
         folders: &ProgramFolders,
     ) -> Result<process::Command, CopyError> {
         let env = self.env(folders)?;
@@ -395,8 +395,9 @@ impl Copy {
             None => self.lay(&what.clone, tree),
         }?;
         self.set_cargo()?;
-        let mut command = self.starts(words);
-        let home = env.0.get(OsStr::new("HOME")).cloned();
+        let mut command = self.starts(before, words);
+        let var = |name: &str| env.0.get(OsStr::new(name)).map(PathBuf::from);
+        let rustup = var(RUSTUP).or_else(|| var("HOME").map(|home| home.join(".rustup")));
         let env = env
             .0
             .into_iter()
@@ -420,8 +421,8 @@ impl Copy {
             let own = self.place.join(HOME);
             fs::create_dir_all(&own).map_err(CopyError::io(&own))?;
             command.env("HOME", own);
-            if let Some(home) = home {
-                command.env(RUSTUP, Path::new(&home).join(".rustup"));
+            if let Some(rustup) = rustup {
+                command.env(RUSTUP, rustup);
             }
         }
         if let Some(carried) = &self.carried {
@@ -431,25 +432,24 @@ impl Copy {
         Ok(command)
     }
 
-    /// What starts `words`, behind all that is made from the files that lie there. What has none of its files is not made.
-    fn starts(&self, words: &[String]) -> process::Command {
+    /// What starts `words`, behind all that is made from the files that lie there, and all of it by the words `before`. What has
+    /// none of its files is not made.
+    fn starts(&self, before: &[String], words: &[String]) -> process::Command {
         let due = self.made.iter().filter(|made| {
             let mut from = made.from.iter();
             from.any(|from| self.files.join(from).exists())
         });
-        let due: Vec<&str> = due.map(|made| made.run.as_str()).collect();
-        if due.is_empty() {
-            let mut command = process::Command::new(&words[0]);
-            command.args(&words[1..]);
-            return command;
+        let due: Vec<&OsStr> = due.map(|made| made.run.as_ref()).collect();
+        let mut all: Vec<&OsStr> = before.iter().map(AsRef::as_ref).collect();
+        if !due.is_empty() {
+            all.extend(["/bin/bash", "-c", MAKES, "made"].map(OsStr::new));
+            all.push(self.files.as_os_str());
+            all.extend(due);
+            all.push(OsStr::new("--"));
         }
-        let mut command = process::Command::new("/bin/bash");
-        command
-            .args(["-c", MAKES, "made"])
-            .arg(&self.files)
-            .args(due)
-            .arg("--")
-            .args(words);
+        all.extend(words.iter().map(OsStr::new));
+        let mut command = process::Command::new(all[0]);
+        command.args(&all[1..]);
         command
     }
 

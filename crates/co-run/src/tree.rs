@@ -117,11 +117,8 @@ impl What {
         Ok(Files::are_of(&self.clone, commit, tree)?.then_some(commit))
     }
 
-    /// Why no copy can hold its files; none where one can.
+    /// Why no copy has all its files; none where one has.
     pub fn no_copy(&self) -> Result<Option<NoCopy>, TreeError> {
-        if self.repo.is_none() {
-            return Ok(Some(NoCopy::Nameless));
-        }
         let Some(tree) = &self.tree else {
             return Ok(None);
         };

@@ -49,11 +49,8 @@ pub(crate) const PACKAGES: &str = "cargo";
 const FETCHED: &[&str] = &["registry", "git"];
 /// The home folder of a run that makes what its command needs. What was fetched stays there, and no settings.
 pub(crate) const HOME: &str = "home";
-const CACHES: &[(&str, &[&str])] = &[
-    ("", &[".npm", "Library"]),
-    (".npm", &["_cacache"]),
-    ("Library", &["Caches"]),
-];
+const NPM: &str = ".npm";
+const LIBRARY: &str = "Library";
 /// How long a program that was killed has to be gone, and how often that is looked at: the system tells nobody but its
 /// parent.
 const GONE: Duration = Duration::from_secs(10);
@@ -149,17 +146,17 @@ impl OfLine {
             .map_err(CopyError::io(at))?;
         let files = at.join("files");
         let owner = files.join(self.repo.owner());
+        let home = at.join(HOME);
         for (folder, stays) in [
             (at.as_path(), STAYS),
             (&at.join(PACKAGES), FETCHED),
             (&files, &[self.repo.owner()]),
             (&owner, &[self.repo.name()]),
+            (&home, &[NPM, LIBRARY]),
+            (&home.join(NPM), &["_cacache"]),
+            (&home.join(LIBRARY), &["Caches"]),
         ] {
             folder.keep_only(stays).map_err(CopyError::io(folder))?;
-        }
-        for (below, stays) in CACHES {
-            let folder = at.join(HOME).join(below);
-            folder.keep_only(stays).map_err(CopyError::io(&folder))?;
         }
         Ok(format!("it finds {finds}"))
     }

@@ -47,7 +47,8 @@ pub struct ServerTable {
     /// What none of the above brings.
     #[serde(default)]
     pub need: Vec<Own>,
-    /// What the runs of every repository need, below its own row. Without it no row is read, and `starts` sets all.
+    /// What the runs of every repository need, below its own row. Without it the runs on the server read no row, and `starts`
+    /// sets all there.
     pub usual: Option<RepositoryRow>,
     /// What the runs of a repository need beside that, by its name.
     #[serde(default)]
