@@ -114,7 +114,7 @@ pub struct Memories {
 }
 
 impl Memories {
-    /// Each decision that is not over at `now`, each live note, and each part of the company's own texts and of its skills.
+    /// Each decision that is not over at `now`, each live note, and each part of the company's own texts, and each section of its skills.
     pub fn texts(&self, now: Timestamp) -> Result<Vec<Text>, Refusal> {
         let closed = self.build.closed_tasks()?;
         let ledger = self.ledger.read().map_err(Refusal::from)?.ledger;
@@ -161,7 +161,7 @@ impl Memories {
         Ok(texts)
     }
 
-    /// The parts of the skills in the checkout and of those in the home, which are named by their whole path.
+    /// The sections of the skills in the checkout and of those in the home, which are named by their whole path.
     fn skills(&self) -> Vec<Text> {
         let checkout = self.build.checkout();
         let own = Home::at(&checkout).claude_skills();
@@ -171,8 +171,9 @@ impl Memories {
         if every.canonicalize().ok() != own.canonicalize().ok() {
             skills.extend(Guide::skills(Path::new(""), &every));
         }
-        let parts = skills.iter().flat_map(Unit::of_guide);
-        parts.map(|part| part.in_file(&checkout)).collect()
+        let sections = skills.iter().flat_map(Unit::of_skill);
+        let texts = sections.map(|section| section.in_file(&checkout));
+        texts.collect()
     }
 
     /// What the members with these ids may all read.

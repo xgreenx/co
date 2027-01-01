@@ -253,8 +253,8 @@ fn the_texts_are_those_that_stand_each_with_its_readers() -> Outcome {
     Ok(())
 }
 
-/// The skills are texts too, each part with the file that holds it. Breaks: read another file of a skill's folder; or stop at a folder
-/// without one.
+/// The skills are texts too, each section whole and with the file that holds it. Breaks: take a section apart; read another file of a
+/// skill's folder; stop at a folder without one; or bring the same skill twice where the checkout is the home.
 #[test]
 fn the_company_s_skills_are_among_the_texts() -> Outcome {
     let bakery = Bakery::open(true)?;
@@ -262,7 +262,7 @@ fn the_company_s_skills_are_among_the_texts() -> Outcome {
     for (file, text) in [
         (
             "ovens/SKILL.md",
-            "---\nname: ovens\n---\n\n# Ovens\n\n- Heat slowly.\n",
+            "---\nname: ovens\n---\n\n# Ovens\n\n- Heat slowly.\n- Watch it.\n",
         ),
         ("ovens/draft.md", "- Heat fast.\n"),
         ("empty/draft.md", "- Nothing yet.\n"),
@@ -284,9 +284,11 @@ fn the_company_s_skills_are_among_the_texts() -> Outcome {
         [(&*ids[0], TextKind::Rule), (&*ids[1], TextKind::Rule)]
     );
     let whole = Some(skills.canonicalize()?.join("ovens/SKILL.md"));
-    for text in of_skills {
+    for text in of_skills.clone() {
         assert_eq!(text.file, whole);
     }
+    let words: Vec<&str> = of_skills.map(|text| text.words.as_str()).collect();
+    assert_eq!(words[1], "Ovens\n- Heat slowly.\n- Watch it.");
 
     let home = tempfile::tempdir()?;
     let file = home.path().join(".claude/skills/doors/SKILL.md");
