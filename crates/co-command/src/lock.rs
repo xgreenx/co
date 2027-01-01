@@ -44,6 +44,9 @@ use regex::{
 use serde::Deserialize;
 use thiserror::Error;
 
+use self::own::Own;
+
+pub mod own;
 pub mod packages;
 pub mod rules;
 pub mod writing;
@@ -89,6 +92,8 @@ pub struct Lock {
     /// Those whom its own `who` leaves out too stand under none. Where it has one, a session that is no member's stands
     /// under it.
     pub readers: Option<Readers>,
+    /// The members whose program is another vendor's, and what opens to each alone; without it none starts under the lock.
+    pub own: Option<Own>,
     /// The ports of this machine that no locked command calls, beside 22, which none calls ever.
     #[serde(default)]
     pub ports: Vec<NonZeroU16>,
@@ -372,6 +377,18 @@ impl TryFrom<String> for OwnValue {
 }
 
 impl OwnValue {
+    /// It in `home` for the member with the session `id`.
+    fn spelled(&self, home: &Path, id: &str) -> String {
+        match self {
+            OwnValue::Path(OnePath(path)) => path.spelled(home).display().to_string(),
+            OwnValue::OfMember {
+                above: OnePath(above),
+                below,
+            } => format!("{}/{id}{below}", above.spelled(home).display()),
+            OwnValue::Word(word) => word.clone(),
+        }
+    }
+
     /// It as `run.sh` spells it, for `home`: neither a path nor a word can hold a quote, and the shell takes the id it put
     /// into `$id` as text.
     fn quoted(&self, home: &Path) -> String {
@@ -1104,7 +1121,7 @@ impl LockFolder {
     }
 
     /// Each file co lays there for `lock`: its name, its text and its mode.
-    fn files(&self, lock: &Lock) -> [(&'static str, String, u32); 5] {
+    fn files(&self, lock: &Lock) -> Vec<(&'static str, String, u32)> {
         // Neither a name nor a path can hold a quote.
         let vars = lock.vars.iter().map(|(Variable(name), OnePath(path))| {
             let path = path.spelled(&self.home);
@@ -1119,13 +1136,16 @@ impl LockFolder {
             .replace("@FOLDER@", &self.folder.to_string_lossy())
             .replace("@OWN_VARS@\n", &own.collect::<String>())
             .replace("@VARS@\n", &vars.collect::<String>());
-        [
+        let own = self.own_profile(lock);
+        let own = own.map(|profile| (own::PROFILE, profile, 0o600));
+        let files = [
             (PROFILE, self.profile(lock), 0o600),
             ("profile-read.sb", self.reading(lock), 0o600),
             (SIGNS[0], "read outside the lock alone\n".to_owned(), 0o600),
             (SIGNS[1], "read outside the lock alone\n".to_owned(), 0o600),
-            ("run", script, 0o700),
-        ]
+        ];
+        let script = ("run", script, 0o700);
+        files.into_iter().chain(own).chain([script]).collect()
     }
 
     /// Lays the profile of `lock`, the sign and the script, which comes last: it asks for the other two. A lock whose
@@ -1157,10 +1177,12 @@ impl LockFolder {
         Ok(())
     }
 
-    /// When a file that co lays for `lock` changed last: what began before runs under another lock, or none.
+    /// When a file that co lays for `lock` changed last: what began before runs under another lock, or none. The profile of
+    /// [`Own`] is left out: no session runs under it, and each start of a program asks for it anew.
     pub fn changed_at(&self, lock: &Lock) -> io::Result<SystemTime> {
         let mut last = SystemTime::UNIX_EPOCH;
-        for (name, ..) in self.files(lock) {
+        let files = self.files(lock).into_iter().map(|(name, ..)| name);
+        for name in files.filter(|name| *name != own::PROFILE) {
             last = last.max(fs::metadata(self.folder.join(name))?.modified()?);
         }
         Ok(last)
