@@ -233,6 +233,7 @@ pub use github::{
         SearchHit,
         SearchKind,
         Settlement,
+        Size,
         Spoken,
         Tips,
         Title,

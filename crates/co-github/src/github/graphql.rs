@@ -33,6 +33,7 @@ mod paths;
 mod release;
 mod repositories;
 mod settled;
+mod size;
 mod squash;
 mod state;
 mod tips;
@@ -83,6 +84,7 @@ pub(crate) use repositories::{
     REPOSITORIES,
 };
 pub(crate) use settled::SettledRaw;
+pub(crate) use size::SizeRaw;
 pub(crate) use squash::{
     SQUASH,
     SquashAt,

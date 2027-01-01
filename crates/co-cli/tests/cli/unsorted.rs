@@ -102,7 +102,7 @@ impl World {
              *mergedAt*) cat <<'END'\n{{\"data\":{{\"p0\":{{\"pullRequest\":{{\"state\":\"MERGED\",\"title\":\"One\",\
              \"author\":{{\"login\":\"somebody\",\"__typename\":\"User\"}},\"authorAssociation\":\"MEMBER\",\"mergedAt\":\"{at}\",\
              \"mergedBy\":null,\"closedAt\":\"{at}\",\"baseRefName\":\"main\",\"headRefName\":\"change\",\
-             \"isCrossRepository\":false,\"headRefOid\":\"{NEWEST}\",\"mergeCommit\":{{\"oid\":\"{NEWEST}\"}}}}}}}}}}\nEND\n;;\n\
+             \"isCrossRepository\":false,\"changedFiles\":1,\"additions\":1,\"deletions\":0,\"headRefOid\":\"{NEWEST}\",\"mergeCommit\":{{\"oid\":\"{NEWEST}\"}}}}}}}}}}\nEND\n;;\n\
              *graphql*) cat <<'END'\n{{\"data\":{{\"repository\":{{\"commit\":{{\"oid\":\"{NEWEST}\"}},\"file\":{{\"text\":{starts}}}}}}}}}\nEND\n;;\n\
              *) echo '{{\"default_branch\":\"main\"}}';;\nesac\n"
         ))?;

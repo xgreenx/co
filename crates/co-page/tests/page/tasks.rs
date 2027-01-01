@@ -25,8 +25,12 @@ use co_fixtures::{
         GitStore,
         command,
     },
-    tasks::step,
+    tasks::{
+        linked,
+        step,
+    },
 };
+use co_github::Size;
 use co_page::tasks::{
     Bases,
     Filled,
@@ -109,6 +113,7 @@ impl Page {
             build: Build::at(self.home.path().join("build")),
             written: Arc::default(),
             ledger: self.ledger(),
+            sizes: self.sizes.clone(),
             movers: self.movers.clone(),
             carried: none_carried(),
         }
@@ -138,6 +143,27 @@ fn a_piece_that_is_done_with_a_note_is_done() {
 
     assert_eq!(texts(task.rows.iter().map(|row| &row.id)), ["Sign"]);
     assert_eq!(task.more.filled, Some(Filled { done: 1, all: 2 }));
+}
+
+const OPEN_REQUEST: &str = "https://github.com/acme/shop/pull/41";
+
+/// Breaks: leave the size out, say one before GitHub told it, or show the size of an earlier head.
+#[test]
+fn an_open_request_has_the_size_github_last_told() {
+    let page = Page::open();
+    page.log("T-0001", 1, "local_dev", linked(OPEN_REQUEST));
+    let size = || page.standing().remove(0).lists.prs[0].size;
+    assert_eq!(size(), None);
+    let four = Size {
+        files: 4,
+        added: 523,
+        removed: 160,
+    };
+    page.sizes.tells(OPEN_REQUEST, four);
+    assert_eq!(size(), Some(four));
+    let five = Size { files: 5, ..four };
+    page.sizes.tells(OPEN_REQUEST, five);
+    assert_eq!(size(), Some(five));
 }
 
 /// Breaks: add up all pieces as one; count a dropped one, or one that names what is listed; or call a piece that waits

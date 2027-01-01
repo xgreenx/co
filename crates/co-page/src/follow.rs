@@ -90,7 +90,7 @@ pub struct Marks {
     pub staff: u64,
     /// The items on the owner's list, the answers to them and where their buttons stand. A blocker stands in its task, so it moves `store`.
     pub waits: u64,
-    /// The pull requests, by GitHub's events.
+    /// The pull requests: each event of GitHub's that may move one, and each read that tells another size of a settled one.
     pub prs: u64,
     /// What the page never shows.
     pub unnamed: u64,

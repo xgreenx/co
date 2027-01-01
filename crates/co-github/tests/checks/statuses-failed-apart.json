@@ -4,6 +4,9 @@
             "pullRequest": {
                 "url": "https://github.com/acme-labs/engine/pull/35",
                 "headRefName": "drop-old-config",
+                "changedFiles": 3,
+                "additions": 10,
+                "deletions": 2,
                 "baseRefName": "master",
                 "title": "Keep a deal",
                 "isCrossRepository": true,

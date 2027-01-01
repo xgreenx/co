@@ -37,6 +37,7 @@ use co_github::{
     Ci,
     RollupState,
     Settlement,
+    Size,
     Title,
 };
 use co_messages::{
@@ -92,6 +93,8 @@ struct Board {
     github: Arc<FakeGitHub>,
     judge: Arc<Judge>,
     clock: Arc<Hands>,
+    /// The checks that `prs` reads.
+    checks: Arc<HeadChecks<FakeGitHub>>,
     prs: Arc<Prs<FakeGitHub>>,
     room: Arc<Room>,
     /// Where the room's messages lie.
@@ -127,6 +130,7 @@ impl Board {
                 branch: "t010-board-prs".into(),
                 fork: false,
                 head: commit_id(head),
+                size: Some(size(3)),
                 commit: None,
             };
             github.settled.insert(url.to_owned(), settlement);
@@ -147,14 +151,16 @@ impl Board {
         let judge = Arc::new(Judge::sample());
         let messages = tempfile::tempdir().expect("a folder");
         let room = room(messages.path());
+        let checks = Arc::new(HeadChecks::of(Arc::clone(&github), Arc::clone(&room)));
         Board {
             prs: Arc::new(Prs::of(
                 staff,
-                Arc::new(HeadChecks::of(Arc::clone(&github), Arc::clone(&room))),
+                Arc::clone(&checks),
                 judge.clone(),
                 clock.clone(),
                 Arc::clone(&room),
             )),
+            checks,
             room,
             _messages: messages,
             folder,
@@ -250,6 +256,15 @@ fn pr(url: &str) -> PullRequestRef {
 /// CI on `head` in `state`, no check named.
 fn checks(head: &str, state: Option<RollupState>) -> Ci {
     ci_at(head, state, "t010-board-prs", "main")
+}
+
+/// The size of a PR that changes `files` files.
+fn size(files: u64) -> Size {
+    Size {
+        files,
+        added: 0,
+        removed: 0,
+    }
 }
 
 /// GitHub's title of the PR at `url`: a listed task's id stands in [`OPEN`]'s, and marks a reader takes for the page's
@@ -469,6 +484,32 @@ fn own_titles_leave_a_stranger_s_out() {
     );
 }
 
+/// The size of an open PR is the one at its newest head, and that of a merged one stands from the read of its title on,
+/// which the page is told of. Breaks: keep the size of the first head, also where the checks told of one before the merge;
+/// or tell the page nothing of a merged PR's.
+#[test]
+fn a_size_is_that_of_the_newest_head() {
+    let board = Board::where_github(|github| {
+        let before = checks(OTHER, Some(RollupState::Success));
+        github.ci.insert(MERGED.to_owned(), before);
+    });
+    let sized = |url: &str| board.prs.size(&pr(url));
+    assert_eq!([URL, MERGED, HIDDEN].map(sized), [None; 3]);
+    let read = board
+        .checks
+        .read(&[pr(MERGED)], AT.parse().expect("a moment"));
+    read.expect("the checks");
+    assert_eq!(sized(MERGED), Some(size(0)));
+    let moves = || board.room.moves(Part::Prs);
+    let before = moves();
+    board.draw(&[URL, MERGED]);
+    assert_eq!(
+        [URL, MERGED, HIDDEN].map(sized),
+        [Some(size(0)), Some(size(3)), None]
+    );
+    assert!(moves() > before);
+}
+
 /// An open PR is read again [`PERIOD`] after its last read, a merged one never. Break: read at every ask, or read a
 /// merged PR again.
 #[test]
@@ -534,10 +575,11 @@ fn ci_that_goes_on_has_only_ended_checks_read_again() {
     let board = Board::open();
     board.draw(&[URL, OPEN, MERGED]);
     board.asked(Batch::Checks);
+    let drawn = board.room.moves(Part::Prs);
     for url in [URL, OPEN, MERGED] {
         board.goes_on(url);
     }
-    assert_eq!(board.room.moves(Part::Prs), 1);
+    assert_eq!(board.room.moves(Part::Prs), drawn + 1);
     board.draw(&[URL, OPEN, MERGED]);
     assert_eq!(board.asked(Batch::Checks), set(&[URL]));
 }

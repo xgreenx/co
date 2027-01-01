@@ -93,6 +93,7 @@ use crate::{
         Told,
         Unread,
     },
+    link::Sizes,
     plans::ids,
     reader::{
         Links as _,
@@ -321,6 +322,8 @@ pub struct OpenTasks {
     pub written: Arc<Written>,
     /// The decisions.
     pub ledger: Arc<KeptLedger>,
+    /// How much the tasks' requests change.
+    pub sizes: Arc<dyn Sizes>,
     /// Whose move each open request waits for.
     pub movers: Arc<dyn Movers>,
     /// Which verdicts of earlier commits count.
@@ -367,9 +370,9 @@ impl Serves for OpenTasks {
             carried: &*carried,
             now: self.store.now().into(),
         };
-        let heads = open
-            .iter()
-            .filter_map(|task| Head::of(task, &questions, &reader, &judged));
+        let heads = open.iter().filter_map(|task| {
+            Head::of(task, &questions, &reader, &judged, &*self.sizes)
+        });
         let shown = heads.filter(|head| {
             !reader
                 .screen
@@ -529,6 +532,7 @@ impl Head {
         questions: &TaskQuestions,
         reader: &Reader,
         judged: &Judged<'_>,
+        sizes: &dyn Sizes,
     ) -> Option<Head> {
         let repos = task.repos();
         Some(Head {
@@ -538,7 +542,7 @@ impl Head {
             place: task.place(),
             paused: task.paused.map(|pause| pause.since),
             merges_without_owner: task.merges_without_owner(),
-            prs: reader.prs(task, &repos, judged),
+            prs: reader.prs(task, &repos, judged, sizes),
             blockers: reader.blockers(task, questions, &repos),
             takes: task.row_takes.clone(),
             last: task.events.last()?.at,

@@ -13,6 +13,7 @@ use crate::github::{
         Named,
         Oid,
         STATE_BATCH,
+        SizeRaw,
     },
     pull_request::{
         Association,
@@ -37,6 +38,8 @@ pub(crate) struct SettledRaw {
     head_ref_name: Option<String>,
     is_cross_repository: bool,
     head_ref_oid: Sha,
+    #[serde(flatten)]
+    size: SizeRaw,
     merge_commit: Option<Oid>,
 }
 
@@ -70,6 +73,7 @@ impl From<SettledRaw> for Settlement {
             branch: raw.head_ref_name.unwrap_or_default(),
             fork: raw.is_cross_repository,
             head: raw.head_ref_oid,
+            size: Some(raw.size.into()),
             commit: raw.merge_commit.filter(|_| merged).map(|commit| commit.oid),
         }
     }

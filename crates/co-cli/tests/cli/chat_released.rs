@@ -28,8 +28,12 @@ use co_fixtures::{
         session,
     },
 };
+use co_github::Size;
 use co_ledger::decisions::KeptLedger;
-use co_page::tasks::OpenTasks;
+use co_page::{
+    link::Sizes,
+    tasks::OpenTasks,
+};
 use co_reader::SlackLevel;
 use co_watch::unnamed::StoreScreens;
 
@@ -59,9 +63,19 @@ impl Office {
             build,
             written: Arc::default(),
             ledger: Arc::new(KeptLedger::of(Arc::clone(self.company.shared().reading()))),
+            sizes: Arc::new(Untold),
             movers: Arc::new(FoundLast::of(None)),
             carried: none_carried(),
         }))
+    }
+}
+
+/// A GitHub that told no size yet.
+struct Untold;
+
+impl Sizes for Untold {
+    fn size(&self, _: &PullRequestRef) -> Option<Size> {
+        None
     }
 }
 

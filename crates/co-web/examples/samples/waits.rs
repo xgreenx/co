@@ -66,6 +66,7 @@ use co_page::waits::{
 use crate::{
     Build,
     Company,
+    Counted,
     HEAD,
     Hand,
     LEAD,
@@ -293,6 +294,7 @@ pub(crate) fn sample() -> Outcome<OnOwner> {
         screens: company.screens(),
         clock,
         build: company.build(),
+        sizes: Arc::new(Counted),
     };
     Ok(route.serve(())?)
 }

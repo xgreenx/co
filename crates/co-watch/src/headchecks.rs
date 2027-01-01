@@ -32,6 +32,7 @@ use co_github::{
     Hooks,
     Outcome,
     STANDS,
+    Size,
     TellsChecks,
     Unread,
 };
@@ -206,6 +207,13 @@ impl<G> HeadChecks<G> {
             Some((pr.clone(), ci.as_ref().clone(), *at))
         });
         told.collect()
+    }
+
+    /// How much `pr` changes at the head whose checks GitHub last told; none where it told of none. GitHub is not asked.
+    pub fn size(&self, pr: &PullRequestRef) -> Option<Size> {
+        let kept = self.kept.lock().whole();
+        let (ci, _) = kept.get(pr)?.told.as_ref()?;
+        ci.size
     }
 
     /// The PRs whose checks `event` may have moved: each is read again once somebody asks. Hearing it twice moves no

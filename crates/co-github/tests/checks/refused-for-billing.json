@@ -4,6 +4,9 @@
             "pullRequest": {
                 "url": "https://github.com/acme/site/pull/64",
                 "headRefName": "cy/faster-start",
+                "changedFiles": 3,
+                "additions": 10,
+                "deletions": 2,
                 "baseRefName": "main",
                 "title": "Keep a deal",
                 "isCrossRepository": false,

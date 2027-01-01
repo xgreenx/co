@@ -1,0 +1,1 @@
+- **The page's answers give the size of each pull request beside its link,** the files it changes and the lines it adds and removes, as `size`: in the list of what waits for the owner, under a new `requests`, in a task's open requests and in the list of merges. It is GitHub's own count at the newest head, and is left out where GitHub has not told it yet.

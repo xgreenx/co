@@ -60,6 +60,7 @@ use co_ledger::Projects;
 use co_messages::{
     messages::{
         mailroom::Mailroom,
+        record::Awaited,
         room::{
             Part,
             Room,
@@ -1404,6 +1405,17 @@ pub struct OpenRequests {
     asked: AtomicU64,
     /// The repositories of ours that somebody works in, by the duty that keeps where members work.
     worked: Mutex<BTreeSet<Repo>>,
+    /// The requests that the owner's list only mentions, as their checks were read last.
+    mentioned: Mutex<Mentioned>,
+}
+
+/// The requests that an item of the owner's list mentions and that are none of [`Told`]: no open task links one, and no
+/// button or open press is about it. An item may link any request, also one that GitHub does not know.
+#[derive(Debug, Default)]
+struct Mentioned {
+    prs: BTreeSet<PullRequestRef>,
+    /// When their checks were asked for.
+    read: Timestamp,
 }
 
 /// What the thread of [`OpenRequests`] reads.
@@ -1430,6 +1442,7 @@ impl OpenRequests {
             heard: AtomicU64::default(),
             asked: AtomicU64::default(),
             worked: Mutex::default(),
+            mentioned: Mutex::default(),
         }
     }
 
@@ -1582,6 +1595,7 @@ impl OpenRequests {
         match told {
             Ok(told) => {
                 told.say_untold((!first).then_some(&*last));
+                self.reads_mentioned(looks, &told, &moved);
                 self.tell(told);
                 Ok(())
             }
@@ -1676,6 +1690,41 @@ impl OpenRequests {
             self.room.moves(Part::Store),
             mailroom.list_changes(),
         ]
+    }
+
+    /// Has the checks of the requests read that the owner's list only mentions, for who keeps those: the page shows their
+    /// sizes. Read again once `moved` names one, others are mentioned, or the last read is [`PERIOD`] old, whatever came of
+    /// it: one that GitHub does not know would be asked for at each look.
+    fn reads_mentioned(&self, looks: &RequestSources, told: &Told, moved: &MovedRepos) {
+        let prs: BTreeSet<PullRequestRef> = self.room.read(|mailroom| {
+            let items = mailroom.awaited_items().flat_map(Awaited::requests);
+            items.filter(|pr| told.of(pr).is_none()).collect()
+        });
+        let read = looks.store.now();
+        let mut last = self.mentioned.lock().whole();
+        let stands = last.prs == prs
+            && read.duration_since(last.read).unsigned_abs() < PERIOD
+            && moved.named.is_disjoint(&prs);
+        if stands {
+            return;
+        }
+        *last = Mentioned { prs, read };
+        let asked = Vec::from_iter(last.prs.iter().cloned());
+        drop(last);
+        if asked.is_empty() {
+            return;
+        }
+        match (looks.checks)(&asked) {
+            Ok(answers) => {
+                let (_, unread) = answers.apart();
+                if !unread.is_empty() {
+                    tracing::warn!(%unread, "co_watch::standings: GitHub did not tell how large each request is that the owner's list mentions");
+                }
+            }
+            Err(error) => {
+                tracing::warn!(%error, "co_watch::standings: how large the requests are that the owner's list mentions is not known")
+            }
+        }
     }
 
     /// The requests that a button of the owner's list or an open press in `mailroom` is about.

@@ -57,7 +57,10 @@ use co_messages::{
         WorkNotices,
     },
 };
-use co_page::tasks::OpenTasks;
+use co_page::{
+    link::Sizes,
+    tasks::OpenTasks,
+};
 use co_store::board::TellsCarried;
 use co_watch::hook::Misses;
 
@@ -127,9 +130,15 @@ impl Common<'_> {
             build: self.daemon.build.clone(),
             written: Arc::clone(&self.written),
             ledger: Arc::clone(&self.ledger),
+            sizes: self.sizes(),
             movers: Arc::new(self.merge_looks.clone()),
             carried: self.tells_carried(),
         }
+    }
+
+    /// How much the open requests change.
+    fn sizes(&self) -> Arc<dyn Sizes> {
+        Arc::new(events::LastChecks(self.checks.clone()))
     }
 
     /// Which verdicts of earlier commits count and which reviews the open requests need, as they stand at each ask.

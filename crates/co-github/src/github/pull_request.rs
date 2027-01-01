@@ -884,11 +884,14 @@ pub struct LastCheck {
     pub commit: Sha,
 }
 
-/// A PR's head commit, whether it is a draft, and how the head's checks stand.
+/// A PR's head commit, how much it changes, whether it is a draft, and how the head's checks stand.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Ci {
     /// The head commit.
     pub head: Sha,
+    /// How much the PR changes at that head; none where a daemon of an older version told it.
+    #[serde(default)]
+    pub size: Option<Size>,
     /// Whether the PR is a draft.
     pub draft: bool,
     /// How they stand together; None when the head runs no checks.
@@ -1186,6 +1189,17 @@ impl Ci {
     }
 }
 
+/// How much a PR changes against its base, by GitHub's own count.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Size {
+    /// Files changed.
+    pub files: u64,
+    /// Lines added.
+    pub added: u64,
+    /// Lines removed.
+    pub removed: u64,
+}
+
 /// A PR's head commit and its size against the base, and whether its opener is one of the repo's own people.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Head {
@@ -1352,6 +1366,9 @@ pub struct Settlement {
     pub fork: bool,
     /// Its head commit when GitHub read it: for a merged PR, the head it merged.
     pub head: Sha,
+    /// How much it changes at that head; none where a daemon of an older version told it.
+    #[serde(default)]
+    pub size: Option<Size>,
     /// The commit a merge made on its base; None for a PR not merged.
     pub commit: Option<Sha>,
 }

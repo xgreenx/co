@@ -65,6 +65,7 @@ use co_core::{
     Orbit,
     PrLinked,
     Presence,
+    PullRequestRef,
     Refusal,
     StaffList,
     StaffRoute,
@@ -80,6 +81,7 @@ use co_core::{
         Serves,
     },
 };
+use co_github::Size;
 use co_ledger::{
     Signature,
     decisions::{
@@ -133,6 +135,7 @@ use co_page::{
     disk::DiskRoute,
     follow::FollowRoute,
     history::HistoryRoute,
+    link::Sizes,
     look::LookRoute,
     members::{
         AtLimit,
@@ -316,6 +319,20 @@ impl Hand {
 impl Clock for Hand {
     fn now(&self) -> Timestamp {
         *self.0.lock().whole()
+    }
+}
+
+/// How much each request changes.
+struct Counted;
+
+impl Sizes for Counted {
+    fn size(&self, pr: &PullRequestRef) -> Option<Size> {
+        // The page has to show a request that GitHub has yet to tell of, too.
+        (pr.number % 4 != 3).then_some(Size {
+            files: pr.number % 7 + 1,
+            added: pr.number * 19,
+            removed: pr.number * 5,
+        })
     }
 }
 
@@ -969,6 +986,7 @@ impl Company {
             written: Arc::default(),
             store: Arc::clone(self.store().reading()),
             ledger: self.ledger(),
+            sizes: Arc::new(Counted),
             movers: Arc::new(FoundLast::of(None)),
             carried: none_carried(),
         };

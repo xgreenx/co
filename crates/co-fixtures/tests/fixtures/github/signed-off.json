@@ -4,6 +4,9 @@
             "pullRequest": {
                 "url": "https://github.com/acme/site/pull/67",
                 "headRefName": "bo/search-page",
+                "changedFiles": 3,
+                "additions": 10,
+                "deletions": 2,
                 "baseRefName": "main",
                 "title": "Keep a deal",
                 "isCrossRepository": false,

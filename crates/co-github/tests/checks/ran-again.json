@@ -3,6 +3,9 @@
         "p0": {
             "pullRequest": {
                 "headRefName": "feature",
+                "changedFiles": 3,
+                "additions": 10,
+                "deletions": 2,
                 "baseRefName": "main",
                 "baseRef": {
                     "rules": {
@@ -131,6 +134,9 @@
         "p1": {
             "pullRequest": {
                 "headRefName": "feature",
+                "changedFiles": 3,
+                "additions": 10,
+                "deletions": 2,
                 "baseRefName": "main",
                 "baseRef": {
                     "rules": {
@@ -217,6 +223,9 @@
         "p2": {
             "pullRequest": {
                 "headRefName": "feature",
+                "changedFiles": 3,
+                "additions": 10,
+                "deletions": 2,
                 "baseRefName": "main",
                 "baseRef": {
                     "rules": {
@@ -303,6 +312,9 @@
         "p3": {
             "pullRequest": {
                 "headRefName": "feature",
+                "changedFiles": 3,
+                "additions": 10,
+                "deletions": 2,
                 "baseRefName": "main",
                 "baseRef": {
                     "rules": {
@@ -389,6 +401,9 @@
         "p4": {
             "pullRequest": {
                 "headRefName": "feature",
+                "changedFiles": 3,
+                "additions": 10,
+                "deletions": 2,
                 "baseRefName": "main",
                 "baseRef": {
                     "rules": {
@@ -475,6 +490,9 @@
         "p5": {
             "pullRequest": {
                 "headRefName": "feature",
+                "changedFiles": 3,
+                "additions": 10,
+                "deletions": 2,
                 "baseRefName": "main",
                 "baseRef": {
                     "rules": {

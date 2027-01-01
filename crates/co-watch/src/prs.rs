@@ -34,6 +34,7 @@ use co_github::{
     GitHubError,
     KeptCarry,
     News,
+    Size,
     Title,
     Unread,
 };
@@ -223,6 +224,8 @@ struct Told {
     title: Title,
     /// Its head, which a check's event may name alone.
     head: Sha,
+    /// How much it changed; none while it is open, when [`HeadChecks`] keeps that.
+    settled: Option<Size>,
     at: Timestamp,
 }
 
@@ -246,6 +249,11 @@ struct Kept {
 }
 
 impl Kept {
+    /// How much it changed, once GitHub told of it as settled.
+    fn settled(&self) -> Option<Size> {
+        self.told.as_ref()?.settled
+    }
+
     /// What GitHub is asked again at `now`; none while what it told stands.
     fn due(&self, now: Timestamp) -> Option<Extent> {
         let old = now.duration_since(self.asked).unsigned_abs() >= PERIOD;
@@ -303,7 +311,7 @@ pub struct Prs<G> {
     checks: Arc<HeadChecks<G>>,
     screens: Arc<dyn Screens>,
     clock: Arc<dyn Clock + Send + Sync>,
-    /// Told of each event that may move a PR kept here.
+    /// Told of each event that may move a PR kept here, and of each read that tells another size of a settled one.
     room: Arc<Room>,
     kept: Mutex<HashMap<PullRequestRef, Kept>>,
     /// Held over a read of GitHub, so two boards that ask at once read it once.
@@ -352,6 +360,13 @@ impl<G: GitHub> Prs<G> {
             }));
         }
         Ok(titles)
+    }
+
+    /// How much `pr` changes, or changed as it settled, as GitHub last told it; none where it told nothing of it. GitHub
+    /// is not asked.
+    pub fn size(&self, pr: &PullRequestRef) -> Option<Size> {
+        let settled = self.kept.lock().whole().get(pr).and_then(Kept::settled);
+        settled.or_else(|| self.checks.size(pr))
     }
 
     /// Each PR a task records as merged or closed.
@@ -430,12 +445,16 @@ impl<G: GitHub> Prs<G> {
                 standing: Standing::of(state, ci),
                 title,
                 head: ci.map_or(head, |ci| ci.head.clone()),
+                settled: None,
                 at,
             }
         };
         let whole = settlements.into_iter().map(|(pr, settlement)| {
+            let settled = settlement
+                .size
+                .filter(|_| settlement.state != PrState::Open);
             let told = told(&pr, settlement.state, settlement.title, settlement.head);
-            (pr, told)
+            (pr, Told { settled, ..told })
         });
         let checked = due.checks.into_iter().map(|(pr, (title, head))| {
             let told = told(&pr, PrState::Open, title, head);
@@ -455,12 +474,20 @@ impl<G: GitHub> Prs<G> {
             tracing::warn!(%unread, "co_watch::prs::Prs::keep: GitHub did not tell the board's PRs");
         }
         let mut kept = self.kept.lock().whole();
+        let mut sized = false;
         for pr in prs {
             let (told, failed) =
                 (told.remove(&pr), unread.why(&pr).map(ToString::to_string));
             let one = kept.entry(pr).or_default();
+            let before = one.settled();
             one.told = told.or(one.told.take());
             one.failed = failed;
+            sized |= one.settled() != before;
+        }
+        drop(kept);
+        // The size of a settled one comes with this read alone, and no event tells of that.
+        if sized {
+            self.room.moved(Part::Prs);
         }
     }
 }

@@ -4,6 +4,9 @@
             "pullRequest": {
                 "url": "https://github.com/acme/tools/pull/48",
                 "headRefName": "new-linter",
+                "changedFiles": 3,
+                "additions": 10,
+                "deletions": 2,
                 "baseRefName": "main",
                 "title": "Keep a deal",
                 "isCrossRepository": true,

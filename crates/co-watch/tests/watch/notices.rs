@@ -136,6 +136,7 @@ use co_github::{
     SearchHit,
     SearchKind,
     Settlement,
+    Size,
     Spoken,
     Title,
     Words,
@@ -1450,6 +1451,11 @@ fn settlement(state: PrState) -> Settlement {
         branch: BRANCH.into(),
         fork: false,
         head: commit_id(HEAD),
+        size: Some(Size {
+            files: 1,
+            added: 1,
+            removed: 0,
+        }),
         commit: (state == PrState::Merged).then(|| commit_id(MERGE)),
     }
 }

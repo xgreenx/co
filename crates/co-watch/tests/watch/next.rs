@@ -3219,6 +3219,81 @@ fn a_request_of_the_owners_list_is_read_until_its_item_is_gone_and_again_when_as
     assert!(!look());
 }
 
+/// Breaks: read no request that an item only links, and the page has no size of it; take one for a request in work, and one that
+/// GitHub does not know leaves all of its repository untold, or another's repository is built; ask for it at each look; or not
+/// again once it moved.
+#[test]
+fn a_request_that_an_item_only_links_is_read_and_is_none_in_work() {
+    let desk = Desk::open();
+    let cache = TempDir::new().expect("a folder");
+    let room = room(cache.path());
+    let standings = OpenRequests::of(room.clone());
+    let github = Arc::new(github_aside(MergeStatus::Clean));
+    let reading = github.clone();
+    let mentioned = Arc::new(Mutex::new(Vec::new()));
+    let asked = mentioned.clone();
+    let looks = RequestSources {
+        store: Arc::clone(desk.folder.shared().reading()),
+        settings: configured(desk.config.clone(), StaffLimits::default()),
+        github: github.clone(),
+        carry: Arc::new(KeptCarry::new(
+            github,
+            Known::new(cache.path()),
+            Carry::monotonic(),
+        )),
+        checks: Box::new(move |prs| {
+            let others = prs.iter().filter(|pr| **pr != pull(URL)).cloned();
+            asked.lock().expect("no panic").extend(others);
+            reading.checks(prs)
+        }),
+    };
+    // Those beside the task's own whose checks a look reads.
+    let look = || {
+        standings
+            .look(&looks, &KeptFiles::default())
+            .expect("a look");
+        standings.list_open(&looks);
+        mem::take(&mut *mentioned.lock().expect("no panic"))
+    };
+    let in_work = || {
+        (
+            standings.under_review(&pull(URL).repo),
+            standings.repositories(),
+        )
+    };
+    assert_eq!(look(), []);
+    let before = in_work();
+    assert!(before.0.is_some());
+
+    let unknown = "https://github.com/ada/company/pull/99999";
+    let elsewhere = "https://github.com/grace/engine/pull/5";
+    let item = Awaited {
+        n: 1,
+        by: "local_manager".to_owned(),
+        at: Stopped.now().into(),
+        what: format!("Merge {ASIDE} after {unknown} and {elsewhere}"),
+        recommend: "yes".parse().expect("an answer"),
+        link: None,
+        run: None,
+        details: None,
+        button: None,
+    };
+    room.add(vec![Record::Awaited(item)]).expect("the item");
+    let linked = [ASIDE, unknown, elsewhere].map(pull);
+    assert_eq!(look(), linked);
+    assert_eq!(in_work(), before);
+    assert!(standings.told().of(&pull(ASIDE)).is_none());
+
+    assert_eq!(look(), [], "nothing moved");
+    standings.hear(&GitHubEvent {
+        number: Some(pull(ASIDE).number),
+        ..event(Kind::PullRequest)
+    });
+    assert_eq!(look(), linked);
+    desk.folder.clock().pass(Duration::from_secs(5 * 60));
+    assert_eq!(look(), linked, "an event may be lost");
+}
+
 /// Breaks: tell of the linked ones alone as if they were all; take one that no task links for ours; tell a linked one twice; ask for the requests of a
 /// repository that no project names; pass over one that a glob alone names, or that GitHub told of since; ask for an account's
 /// repositories at each look, or never again once it did not answer; let go of what was told while the projects do not read; ask at each look; hear of no change; let go what GitHub told once it does not

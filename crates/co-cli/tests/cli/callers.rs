@@ -237,7 +237,7 @@ impl World {
             "#!/bin/sh\ncase \"$*\" in *graphql*) cat <<'END'\n{{\"data\":{{\"p0\":{{\"pullRequest\":{{\"state\":\"{state}\",\
              \"title\":\"One\",\"author\":{{\"login\":\"somebody\",\"__typename\":\"User\"}},\"authorAssociation\":\"MEMBER\",\
              \"mergedAt\":null,\"mergedBy\":null,\"closedAt\":null,\"baseRefName\":\"main\",\"headRefName\":\"change\",\
-             \"isCrossRepository\":false,\"headRefOid\":\"{head}\",\"mergeCommit\":{landed}}}}}}}}}\nEND\nexit;; esac\n\
+             \"isCrossRepository\":false,\"changedFiles\":1,\"additions\":1,\"deletions\":0,\"headRefOid\":\"{head}\",\"mergeCommit\":{landed}}}}}}}}}\nEND\nexit;; esac\n\
              cat <<'END'\n{{\"url\":\"{REQUEST}\",\"headRefOid\":\"{head}\",\"baseRefName\":\"main\",\
              \"baseRefOid\":\"{base}\",\"author\":{{\"login\":\"somebody\"}},\"changedFiles\":{files},\"additions\":{added},\
              \"deletions\":{removed},\"state\":\"{state}\",\"headRefName\":\"change\",\"isDraft\":false}}\nEND\n"

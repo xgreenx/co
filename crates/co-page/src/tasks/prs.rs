@@ -5,7 +5,10 @@ use co_core::{
     MemberName,
     Repo,
 };
-use co_github::AsTold;
+use co_github::{
+    AsTold,
+    Size,
+};
 use co_store::{
     Judged,
     Mover,
@@ -20,7 +23,11 @@ use serde::{
 };
 
 use crate::{
-    link::PrLink,
+    link::{
+        PrLink,
+        SizedPr,
+        Sizes,
+    },
     reader::Reader,
 };
 
@@ -33,6 +40,9 @@ pub struct OpenPr {
     pub repo: String,
     /// Its number.
     pub number: u64,
+    /// How much it changes; none where GitHub has not told it yet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<Size>,
     /// The member that linked it, who need not be its author.
     pub registered_by: Option<MemberName>,
     /// Whose move it is.
@@ -77,12 +87,13 @@ impl Next {
 
 impl Reader {
     /// The open pull requests of `task`, in the order linked, each with whose move it is by `judged`, whose movers read the
-    /// staff themselves.
+    /// staff themselves, and with what `sizes` knows of it.
     pub(crate) fn prs(
         &self,
         task: &Task,
         repos: &[Repo],
         judged: &Judged<'_>,
+        sizes: &dyn Sizes,
     ) -> Vec<OpenPr> {
         let mut carry = AsTold(judged.carried.as_ref());
         let mut turns = task.turns(&mut carry).by(judged.carried);
@@ -104,17 +115,22 @@ impl Reader {
             {
                 continue;
             }
-            let PrLink {
-                owner,
-                repo,
-                number,
-            } = PrLink::from(pr.clone());
+            let SizedPr {
+                pr:
+                    PrLink {
+                        owner,
+                        repo,
+                        number,
+                    },
+                size,
+            } = SizedPr::of(pr.clone(), sizes);
             let rows = task.rows_of(pr, Of::Any).iter();
             let rows = rows.filter(|row| !self.screen.names([row.as_str()], repos));
             open.push(OpenPr {
                 owner,
                 repo,
                 number,
+                size,
                 registered_by,
                 next: Next::of(judged.movers.of(pr, &turn, judged.now).as_ref()),
                 since: None,

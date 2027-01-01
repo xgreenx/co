@@ -23,6 +23,7 @@ use crate::github::{
         NeverStarted,
         Nodes,
         PR_BATCH,
+        SizeRaw,
         merge_state::BranchRef,
     },
     login::Login,
@@ -48,6 +49,8 @@ use rollup::{
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ChecksRaw {
     title: String,
+    #[serde(flatten)]
+    size: SizeRaw,
     head_ref_name: String,
     base_ref_name: String,
     #[serde(default)]
@@ -299,6 +302,7 @@ impl Ci {
         };
         Some(Self {
             head: commit.oid,
+            size: Some(raw.size.into()),
             draft: raw.is_draft,
             state,
             refused: kept(NeverStarted::Billing),
