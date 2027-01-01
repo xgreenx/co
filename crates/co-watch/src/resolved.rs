@@ -875,21 +875,20 @@ impl Look {
                     _ => None,
                 };
                 let waits = told.unoffered.get(&task.id).and_then(|rows| rows.get(id));
-                let waits = waits.filter(|_| Look::newly_free(row, mark, None));
-                if let Some(waits) = waits
-                    && !Look::newly_free(row, mark, was)
-                {
-                    let had = waits.had.as_deref();
-                    if hold.is_some_and(|hold| hold.stops(task, row)) {
-                        unheard.push((task.id.clone(), id.to_owned(), waits.had.clone()));
-                    } else if Look::hearers(task, row, waits.since).next().is_none() {
-                        free.push(Vacancy {
-                            task,
-                            row,
-                            had,
-                            heard: BTreeSet::new(),
-                        });
-                    }
+                let waits = waits.filter(|_| {
+                    Look::newly_free(row, mark, None) && !Look::newly_free(row, mark, was)
+                });
+                if let Some(waits) = waits {
+                    let held = hold.is_some_and(|hold| hold.stops(task, row));
+                    let heard = Look::hearers(task, row, waits.since).next().is_some();
+                    let stays = || (task.id.clone(), id.to_owned(), waits.had.clone());
+                    unheard.extend(held.then(stays));
+                    free.extend((!held && !heard).then(|| Vacancy {
+                        task,
+                        row,
+                        had: waits.had.as_deref(),
+                        heard: BTreeSet::new(),
+                    }));
                     continue;
                 }
                 match (was, mark) {
