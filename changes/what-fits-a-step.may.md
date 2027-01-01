@@ -21,8 +21,9 @@
     permits nothing. It is left out where it has several lines or more than 600 characters, where the line that proves it is
     none of the words that decide, or where the stored words lack a piece that it has in backticks or a word of it that is no plain
     prose, such as a link, a file, an option, an address or an id.
-  - `memory-looks.jsonl` tells for each look what each way named, how it ended, its dollars and its milliseconds. A look for which
-    the day had no dollars left ends as `spent`. Of a part that failed it names the cause in one word, such as `sign-in` or `model`.
+  - `memory-looks.jsonl` tells for each look what each way named, how it ended, its dollars and its milliseconds. It also
+    tells the grade of each text that the writer read, and which of the named ones rested from an earlier look. A look for which the day had no dollars left ends as `spent`. Of a part that failed it names the cause
+    in one word, such as `sign-in` or `model`.
     Of each judge's sentence it tells whether it was `said`, or by which bound it was left out, and none of its words.
   - `co usage` counts each question to a model among the jobs of the member whose step it was. One that was ended before it told its
     cost is not in that count; the log and the day's dollars take it for the most that it might have cost.

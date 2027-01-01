@@ -478,7 +478,9 @@ fn a_look_knows_the_ones_before() -> Outcome {
         let echo = command.with_argv(["/bin/cat".to_owned()]).ends_within(SOON);
         let told = System::default().run_noted(&echo, |_| {})?;
         let look: Look = serde_json::from_slice(&told.stdout)?;
-        Ok(look.without.into_iter().collect())
+        let held = look.without.into_iter().map(|id| format!("{id} is there"));
+        let rests = look.rests.into_iter().map(|id| format!("{id} rests"));
+        Ok(held.chain(rests).collect())
     };
     assert_eq!(without()?, Vec::<String>::new());
     let text = fits.nearby.memories.texts(NOW.parse()?)?;
@@ -493,7 +495,7 @@ fn a_look_knows_the_ones_before() -> Outcome {
         say: String::new(),
     };
     fits.found(&asked, &printed(vec![bears])?)?;
-    assert_eq!(without()?, ["guide.md:3"]);
+    assert_eq!(without()?, ["guide.md:3 rests"]);
     let comes = Found {
         memories: vec![Memory {
             id: "P-0001".to_owned(),
@@ -507,7 +509,7 @@ fn a_look_knows_the_ones_before() -> Outcome {
     let waiting = Waiting::of(&fits.nearby.memories.home, &asked.conversation);
     waiting.begin(&asked)?;
     assert!(waiting.keep(&asked, comes, NOW.parse()?)?);
-    assert_eq!(without()?, ["P-0001", "guide.md:3"]);
+    assert_eq!(without()?, ["P-0001 is there", "guide.md:3 rests"]);
 
     bakery.write("build/memory.toml", "only_way = false\n")?;
     assert!(!fits.is_on());

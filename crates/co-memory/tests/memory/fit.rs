@@ -49,6 +49,7 @@ use co_memory::{
             Question,
             Quoted as _,
             Readable,
+            Report,
             Unanswered,
             Way,
             Weighed,
@@ -176,6 +177,7 @@ pub(crate) fn look(ways: &[Way], within: Duration) -> Look {
         ways: ways.iter().copied().collect(),
         writer: Some("strong-1".to_owned()),
         without: BTreeSet::new(),
+        rests: BTreeSet::new(),
         folder: PathBuf::new(),
         jobs: PathBuf::new(),
         ends: Timestamp::now() + within,
@@ -841,5 +843,35 @@ fn a_day_has_its_dollars() -> Outcomes {
         ..one.clone()
     };
     assert!(one.most() > unjudged.most());
+    Ok(())
+}
+
+/// Breaks: lose a grade, or that the judge passed over a text; name as resting what its reader has or what no way named; or read no line
+/// that was written before.
+#[test]
+fn the_report_tells_where_a_text_was_lost() -> Outcomes {
+    let models = Arc::new(Models {
+        situations: Some("1, 2, 3, 4"),
+        near: vec![(0, 0.9), (1, 0.8), (2, 0.7), (3, 0.6)],
+        writer: Some(
+            r#"{"memories":[{"n":1,"touches":"","where":"","worth":1,"proof":"","say":""}]}"#,
+        ),
+        ..Models::default()
+    });
+    let ids = |ids: &[&str]| ids.iter().map(|id| (*id).to_owned()).collect();
+    let asked = Look {
+        without: ids(&["N-0"]),
+        rests: ids(&["N-0", "N-1", "N-9"]),
+        ..look(&[Way::Situations], SOON)
+    };
+    let Fitting { report, .. } = fitting(asked, &models);
+    assert_eq!(report.rested, ["N-1"]);
+    let grades = [("N-2".to_owned(), Some(1)), ("N-3".to_owned(), None)];
+    assert_eq!(report.grades, grades);
+    let line = serde_json::to_string(&report)?;
+    assert!(!line.contains("Oven"), "{line}");
+    assert_eq!(serde_json::from_str::<Report>(&line)?, report);
+    let before: Report = serde_json::from_str(r#"{"ways":[],"writer":null}"#)?;
+    assert_eq!(before, Report::default());
     Ok(())
 }

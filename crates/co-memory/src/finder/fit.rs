@@ -143,6 +143,12 @@ pub struct Report {
     pub ways: Vec<(Way, Part)>,
     /// The writer; none where the settings name none, and where no way named anything.
     pub writer: Option<Part>,
+    /// The grade from 0 to 3 that the writer gave each text that it read, by its id; none where it passed over one.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub grades: Vec<(String, Option<u8>)>,
+    /// The ids that a way named and that rested from an earlier look, so that the writer did not read them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rested: Vec<String>,
     /// What became of the judge's sentence on each memory that is shown, by its id. The daemon fills it in.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sentences: Vec<(String, Sentence)>,
@@ -252,9 +258,11 @@ pub struct Look {
     pub ways: BTreeSet<Way>,
     /// The model that judges what they find; none where nobody does.
     pub writer: Option<String>,
-    /// The ids of the texts that its reader has or is about to get, and of those that rest for it by [`Weighed::still`]: none of them
-    /// comes up again.
+    /// The ids of the texts that its reader has or is about to get: none of them comes up again.
     pub without: BTreeSet<String>,
+    /// The ids of those that rest for it by [`Weighed::still`], which do not come up either.
+    #[serde(default)]
+    pub rests: BTreeSet<String>,
     /// The daemon's own folder of the store, which holds the vectors of the situations.
     pub folder: PathBuf,
     /// The log that gets a line for what each of its questions to a model spent.
@@ -413,14 +421,21 @@ impl Look {
         let ways = look.each_way(&helpers, &now, finds);
         let mut places =
             Look::by_turns(ways.iter().map(|(_, _, places)| places.as_slice()));
+        let mut rested = Vec::new();
         places.retain(|place| {
-            let text = look.texts.get(*place);
-            text.is_some_and(|one| !look.without.contains(&one.text.id))
+            let Some(Readable { text, .. }) = look.texts.get(*place) else {
+                return false;
+            };
+            let has = look.without.contains(&text.id);
+            let rests = !has && look.rests.contains(&text.id);
+            rested.extend(rests.then(|| text.id.clone()));
+            !has && !rests
         });
         // The report names the others too.
         places.truncate(READ);
         let mut report = Report {
             ways: ways.into_iter().map(|(way, part, _)| (way, part)).collect(),
+            rested,
             ..Report::default()
         };
         let writer = look.writer.clone().filter(|_| !places.is_empty());
@@ -451,6 +466,8 @@ impl Look {
                 (Vec::new(), Vec::new(), Some(lost), dollars)
             }
         };
+        let grades = weighed.iter().map(|one| (one.id.clone(), one.worth));
+        report.grades = grades.collect();
         let named = bears.iter().map(|one| one.id.clone()).collect();
         report.writer = Some(Part::of(lost, dollars, asked.elapsed(), named));
         Fitting {

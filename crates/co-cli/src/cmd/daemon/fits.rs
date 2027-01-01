@@ -75,15 +75,19 @@ impl<C> Fits<C> {
         Ok(texts)
     }
 
-    /// The ids of those of `texts` that the reader of `step` has in view or is about to get at `now`, and of what was weighed for it just
-    /// now.
-    fn without(&self, step: &Step, texts: &[Text], now: Timestamp) -> BTreeSet<String> {
+    /// The ids of those of `texts` that were weighed for the reader of `step` just now.
+    fn rests(&self, step: &Step, texts: &[Text]) -> BTreeSet<String> {
         let rest = self.weighed.still(step);
         let rest = texts.iter().filter(|text| {
             let key = rest.get(&text.id);
             key.is_some_and(|key| *key == text.key())
         });
-        let mut without: BTreeSet<String> = rest.map(|text| text.id.clone()).collect();
+        rest.map(|text| text.id.clone()).collect()
+    }
+
+    /// The ids of those of `texts` that the reader of `step` has in view or is about to get at `now`.
+    fn without(&self, step: &Step, texts: &[Text], now: Timestamp) -> BTreeSet<String> {
+        let mut without = BTreeSet::new();
         let waiting = Waiting::of(&self.nearby.memories.home, &step.conversation);
         match waiting.coming(&step.thread, now) {
             Ok(coming) => without.extend(coming),
@@ -194,6 +198,7 @@ impl<C: Clock + Send + Sync> Finder for Fits<C> {
         let described = self.nearby.descriptions()?;
         let texts = self.texts(member, now)?;
         let without = self.without(step, &texts, now);
+        let rests = self.rests(step, &texts);
         let texts = texts.into_iter().map(|text| {
             let known = described.of(&text).cloned();
             let holds = known.as_ref().map(|known| known.holds);
@@ -214,6 +219,7 @@ impl<C: Clock + Send + Sync> Finder for Fits<C> {
             ways,
             writer: looks.writer().map(str::to_owned),
             without,
+            rests,
             folder: self.nearby.state.clone(),
             jobs: self.jobs.log(member),
             ends,
