@@ -24,6 +24,7 @@ use clap::{
     Subcommand,
 };
 use co_core::{
+    At,
     DecisionId,
     MANAGER,
     NoteId,
@@ -110,6 +111,7 @@ use co_store::{
         Tasks as _,
     },
 };
+use jiff::Timestamp;
 
 pub use asked::Asked;
 pub use confirm::{
@@ -620,7 +622,7 @@ impl DecisionAdd {
             (None, Some(file)) => file.read()?,
             (None, None) => {
                 return Err(Refusal::new(
-                    "a decision needs --words, --words-file or --word",
+                    "a decision needs --message, --words, --words-file or --word",
                 ))
             }
         };
@@ -634,7 +636,7 @@ impl DecisionAdd {
                 word: None,
             }),
             (None, _) | (_, None) => Err(Refusal::new(
-                "a decision needs --said and --source, or --word",
+                "a decision needs --said and --source, --message or --word",
             )),
         }
     }
@@ -656,6 +658,11 @@ impl DecisionAdd {
         }
     }
 
+    /// Whether --message names `message` by its id.
+    fn names_all(&self, message: &Message) -> bool {
+        self.message.as_ref() == Some(&message.id.to_string())
+    }
+
     /// The message and the question, where they hold more than the words that --message names and nobody said yet, with --keep,
     /// what of them is not for every member: whoever records them reads them whole first.
     fn to_read(&self, given: &Given, before: &Ledger) -> Option<String> {
@@ -663,10 +670,9 @@ impl DecisionAdd {
             return None;
         }
         let message = given.message.as_ref().filter(|message| {
-            let named = message.own().one_line() == given.words.one_line();
-            !named
-                && message.text.one_line() != given.words.one_line()
-                && before.keep(message).is_some()
+            let is_named = !self.names_all(message)
+                && message.text.one_line() == given.words.one_line();
+            !is_named && before.keep(message).is_some()
         });
         let question = given.question.as_ref().filter(|_| self.item.is_some());
         let texts = [
@@ -677,19 +683,25 @@ impl DecisionAdd {
         (!texts.is_empty()).then(|| texts.join("\n\n"))
     }
 
-    /// The line of `task`'s intake that quotes `words`, which the owner said at `said` when `asked`: the one that stands there
-    /// already, else a new one at the end.
+    /// The line of `intake`, that of `task`, which quotes `words`, said at `at` when `asked`: the one that stands there already,
+    /// else a new one at the end.
     fn line_of(
         &self,
-        write: &mut Write<'_>,
-        task: &TaskId,
-        (said, words): (Said, &str),
+        (write, task): (&mut Write<'_>, &TaskId),
+        (at, words): (At, &str),
+        intake: String,
         asked: Option<&str>,
     ) -> Result<decisions::Source, Refusal> {
-        let intake = write.text(task.as_str(), TaskFile::Intake)?;
+        let said: Said = at.into();
+        // The same words may be another answer, so the minute counts where the line has one.
+        let minute = |at: At| Timestamp::from(at).as_second() / 60;
         let held = Saying::all(&intake).into_iter().find(|saying| {
             saying.said.day() == said.day()
-                && saying.words.one_line().contains(&words.one_line())
+                && saying
+                    .said
+                    .moment()
+                    .is_none_or(|moment| minute(moment) == minute(at))
+                && saying.words.one_line() == words.one_line()
         });
         let number = match held {
             Some(saying) => saying.number,
@@ -786,6 +798,14 @@ impl DecisionAdd {
                 ))
             };
             let anybody = Reader::anybody(closed.clone());
+            // A decision for a closed task alone is read by its members alone.
+            let of_own = reach.as_ref().is_some_and(
+                |reach| matches!(reach.level(), Level::Task { task, .. } if Some(task) == own),
+            );
+            let reads = match own.filter(|_| of_own) {
+                Some(own) => Reader::members(own, closed.clone()),
+                None => Reader::anybody(closed.clone()),
+            };
             if let Some(message) = &given.message {
                 anybody.reads(&message.text, &message.kept).map_err(unmarked)?;
             }
@@ -798,13 +818,36 @@ impl DecisionAdd {
                     let own = own.ok_or_else(|| {
                         Refusal::new("a message is written into the intake of a task: name it with --task")
                     })?;
-                    let own_line = Reader::members(own, closed.clone());
-                    let shown = own_line.reads(&message.text, &message.kept).map_err(unmarked)?;
+                    let stays = before.stays_with(message, &reads);
+                    let is_whole = self.names_all(message);
+                    let shown = match &stays {
+                        Some(task) if is_whole => {
+                            return Err(Refusal::new(format!(
+                                "the message stays with the members of {task}: name with --message the words of it that are for all who read \
+                                 this decision"
+                            )))
+                        }
+                        Some(_) => given.words.clone(),
+                        None => pasted::without(&reads.reads(&message.text, &message.kept).map_err(unmarked)?),
+                    };
+                    if is_whole {
+                        given.words = shown.clone();
+                    } else if message.words_for(&given.words, &reads).one_line() != given.words.one_line() {
+                        return Err(Refusal::new(
+                            "the words of this decision hold some that --keep names, and every reader of it gets them: name with \
+                             --message those around them",
+                        ));
+                    }
                     let asked = given.question.as_ref().filter(|asked| asked.item.is_none());
-                    let asked = asked.map(|asked| own_line.reads(&asked.text, &asked.kept));
+                    let asked = asked.map(|asked| reads.reads(&asked.text, &asked.kept));
                     let asked = asked.transpose().map_err(unmarked)?;
-                    let (said, words) = (message.at.into(), pasted::without(&shown));
-                    self.line_of(write, own, (said, &words), asked.as_deref())?
+                    let cited = before.on_message(&message.id).filter(|one| one.task.as_deref() == Some(own.as_str()));
+                    let intake = write.text(own.as_str(), TaskFile::Intake)?;
+                    let cited = cited.map(|one| &one.source).find(|source| source.quotes(&intake, &given.words));
+                    match cited {
+                        Some(cited) => cited.clone(),
+                        None => self.line_of((write, own), (message.at, &shown), intake, asked.as_deref())?,
+                    }
                 }
                 (None, None) => return Err(Refusal::new("a decision needs --source, --word or --message")),
             };

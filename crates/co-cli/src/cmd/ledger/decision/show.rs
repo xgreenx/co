@@ -126,6 +126,8 @@ impl fmt::Display for Whole<'_> {
         )?;
         let Texts {
             question,
+            question_kept_by,
+            words,
             text,
             kept_by,
         } = self.texts;
@@ -133,8 +135,11 @@ impl fmt::Display for Whole<'_> {
             writeln!(f, "Asked by us:")?;
             write!(f, "{}", Quoted(question))?;
         }
+        if let Some(task) = question_kept_by {
+            writeln!(f, "What was asked stays with the members of {task}.")?;
+        }
         writeln!(f, "{OWNER}'s words:")?;
-        write!(f, "{}", Quoted(&decision.words))?;
+        write!(f, "{}", Quoted(words))?;
         if let Some(word) = &decision.word {
             writeln!(f, "{} from the page, in whole:", word.id)?;
         } else if let Some(message) = &decision.message {
@@ -144,7 +149,7 @@ impl fmt::Display for Whole<'_> {
         match kept_by {
             Some(_) => writeln!(f, "{}", self.texts)?,
             None if behind => write!(f, "{}", Quoted(text))?,
-            None if *text != decision.words => {
+            None if text != words => {
                 writeln!(f, "The line that copies them, in whole:")?;
                 write!(f, "{}", Quoted(text))?;
             }

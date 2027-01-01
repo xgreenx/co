@@ -13,6 +13,8 @@ use co_core::{
     DecisionId,
     EveryLine as _,
     OneLine as _,
+    TaskId,
+    WrittenOut,
     company::OWNER,
     pasted,
 };
@@ -58,6 +60,8 @@ struct Heard {
     text: String,
     /// What of it stays with a task's members; empty where nothing does.
     left_out: String,
+    /// The task with whose members the question stays.
+    question_kept_by: Option<TaskId>,
     /// The words of it that the rows answer; none where its orders are for the whole task alone.
     answered: Vec<String>,
     /// Each decision that stands on it and holds, with the line that sums it up.
@@ -164,7 +168,9 @@ impl Ledger {
             .flat_map(|message| self.on_message(&message.id));
         let over = on.filter(|other| texts.kept_by.is_none() || other.id == decision.id);
         let over = over.filter_map(|other| match self.hold(other, moment) {
-            Hold::Over(why) => Some((other.id, other.words.clone(), why.to_string())),
+            Hold::Over(why) => {
+                Some((other.id, self.words(other, reader), why.to_string()))
+            }
             Hold::Holds | Hold::Unsorted => None,
         });
         Heard {
@@ -175,6 +181,7 @@ impl Ledger {
                 .zip(decision.task.as_deref())
                 .map(|(said, of)| format!("#task/{of}/said/{said}")),
             left_out: texts.to_string(),
+            question_kept_by: texts.question_kept_by,
             questions: texts.question.into_iter().collect(),
             text: texts.text,
             answered: Vec::new(),
@@ -185,18 +192,14 @@ impl Ledger {
 }
 
 impl OwnWords {
-    /// Whether no decision is for the rows.
-    pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
-    }
-
     /// The text of each message as a reader has it, by which a conversation's own list of what it holds knows it again.
     pub fn bodies(&self) -> Vec<String> {
         self.0.iter().map(Heard::body).collect()
     }
 
     /// It for a conversation that holds the messages `has` already, in at most `room` characters: of a message that it has,
-    /// the part to answer and the summaries stand alone, and what has no room is named with the command that prints it.
+    /// the part to answer and its summaries stand alone, one without such a part is only named, and so is what has no room, with
+    /// the command that prints it.
     pub fn told<'w>(&'w self, has: &'w BTreeSet<String>, room: usize) -> ToldWords<'w> {
         ToldWords {
             heard: &self.0,
@@ -214,35 +217,56 @@ pub struct ToldWords<'w> {
 }
 
 impl ToldWords<'_> {
-    /// Each message that stands in it, as it is printed, and the decisions of those that have no room.
-    fn parts(&self) -> (Vec<(&Heard, String)>, Vec<DecisionId>) {
+    /// What becomes of each message.
+    fn parts(&self) -> Parts<'_> {
         let mut used = 0;
-        let (mut told, mut left) = (Vec::new(), Vec::new());
+        let mut parts = Parts::default();
         for heard in self.heard {
-            let text = match self.has.contains(&heard.body()) {
+            let is_held = self.has.contains(&heard.body());
+            if is_held && heard.answered.is_empty() && heard.over.is_empty() {
+                parts.held.extend(heard.decisions.iter().map(|(id, _)| *id));
+                continue;
+            }
+            let text = match is_held {
                 true => heard.again(),
                 false => heard.to_string(),
             };
-            used += text.chars().count();
-            match used <= self.room {
-                true => told.push((heard, text)),
-                false => left.extend(heard.decisions.first().map(|(id, _)| *id)),
+            let length = text.chars().count();
+            match used + length <= self.room {
+                true => {
+                    used += length;
+                    parts.told.push((heard, text));
+                }
+                false => parts
+                    .left
+                    .extend(heard.decisions.first().map(|(id, _)| *id)),
             }
         }
-        (told, left)
+        parts
     }
 
     /// The bodies that stand in it, for the conversation's list of what it holds.
     pub fn bodies(&self) -> Vec<String> {
-        let (told, _) = self.parts();
-        told.iter().map(|(heard, _)| heard.body()).collect()
+        let parts = self.parts();
+        parts.told.iter().map(|(heard, _)| heard.body()).collect()
     }
+}
+
+/// What one output does with each message.
+#[derive(Default)]
+struct Parts<'w> {
+    /// Each that stands in it, as it is printed.
+    told: Vec<(&'w Heard, String)>,
+    /// The decisions of those for the whole task that the conversation holds.
+    held: Vec<DecisionId>,
+    /// A decision of each that has no room.
+    left: Vec<DecisionId>,
 }
 
 impl fmt::Display for ToldWords<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let (told, left) = self.parts();
-        if told.is_empty() && left.is_empty() {
+        let Parts { told, held, left } = self.parts();
+        if told.is_empty() && held.is_empty() && left.is_empty() {
             return Ok(());
         }
         let [before, after] = MARKS;
@@ -253,6 +277,14 @@ impl fmt::Display for ToldWords<'_> {
         )?;
         for (_, text) in told {
             f.write_str(&text)?;
+        }
+        if !held.is_empty() {
+            let held: Vec<String> = held.iter().map(DecisionId::to_string).collect();
+            writeln!(
+                f,
+                "For the whole task, and in this conversation already: {}",
+                held.join(", ")
+            )?;
         }
         if !left.is_empty() {
             let shows = left.iter().map(|id| format!("`co decision show {id}`"));
@@ -282,7 +314,9 @@ impl Heard {
 
     /// Where the answered words stand in `text`, in its order.
     fn answered(&self, text: &str) -> Vec<Range<usize>> {
-        let places = self.answered.iter().filter_map(|words| found(text, words));
+        // What was pasted is not the owner's, though it may hold the same words.
+        let own = pasted::blanked(text);
+        let places = self.answered.iter().filter_map(|words| found(&own, words));
         joined(places.collect())
     }
 
@@ -325,7 +359,10 @@ impl Heard {
             *f += &format!("  Summary {id}: {settles}\n");
         }
         for (id, words, why) in &self.over {
-            *f += &format!("  Over, {why}: {id} on \"{}\"\n", words.one_line());
+            *f += &format!(
+                "  Over, {why}: {id} on \"{}\"\n",
+                WrittenOut(&words.one_line())
+            );
         }
     }
 
@@ -336,7 +373,7 @@ impl Heard {
         let [before, after] = MARKS;
         for place in self.answered(&self.text) {
             for line in self.text[place].every_line() {
-                text += &format!("  > {before}{line}{after}\n");
+                text += &format!("  > {before}{}{after}\n", WrittenOut(line));
             }
         }
         self.decided(&mut text);
@@ -350,12 +387,15 @@ impl fmt::Display for Heard {
         for question in &self.questions {
             told += "  Asked by us:\n";
             for line in question.every_line() {
-                told += &format!("  | {line}\n");
+                told += &format!("  | {}\n", WrittenOut(line));
             }
+        }
+        if let Some(task) = &self.question_kept_by {
+            told += &format!("  What was asked stays with the members of {task}.\n");
         }
         let (text, longer) = pasted::by_first_lines(&self.marked(&self.text));
         for line in text.every_line() {
-            told += &format!("  > {line}\n");
+            told += &format!("  > {}\n", WrittenOut(line));
         }
         if let Some((id, _)) = self.decisions.first().filter(|_| longer > 0) {
             told +=

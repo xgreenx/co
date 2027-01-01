@@ -854,10 +854,11 @@ fn message(n: usize, text: &str) -> Message {
 }
 
 impl Said {
-    /// Keeps `messages` in the decisions log and records a decision of T-0001 on each that cites its first sentence.
-    fn hears(&self, messages: &[Message]) {
+    /// Keeps `messages` in the decisions log and records a decision of T-0001 on each that cites its first sentence from `source`.
+    fn hears(&self, messages: &[Message], source: &str) {
         self.page.says(messages.iter().map(|message| {
             Draft {
+                source: source.parse().expect("a source"),
                 said: message.at.into(),
                 words: message
                     .text
@@ -889,21 +890,27 @@ impl Said {
     }
 }
 
-/// Breaks: show the copied line beside the message, or the cited part alone; or leave out the id that a link names.
+/// Breaks: show the copied line beside the message, or the cited part alone; leave out the id that a link names; or take another
+/// line with the same words for its copy.
 #[test]
 fn a_message_stands_whole_in_place_of_its_copy() {
     let said = Said::open();
     said.page.write(
         "T-0001",
         "intake.md",
-        &saying("2026-12-17T09:00Z", "Paint it red."),
+        &[
+            saying("2026-12-17T09:00Z", "Paint it red."),
+            saying("2026-12-17T08:00Z", "Paint it red."),
+        ]
+        .concat(),
     );
     let heard = message(0, "Paint it red. By Monday.");
-    said.hears(slice::from_ref(&heard));
+    said.hears(slice::from_ref(&heard), ".tasks/T-0001/intake.md:1");
     let talk = said.of("T-0001");
-    let [entry] = &talk.entries[..] else {
-        panic!("one entry in {talk:?}")
+    let [entry, other] = &talk.entries[..] else {
+        panic!("two entries in {talk:?}")
     };
+    assert_eq!(other.heard(), ("Paint it red.", Vec::new()));
     let What::Said {
         message,
         text,
@@ -934,7 +941,7 @@ fn a_link_opens_the_part_around_its_saying() {
         task: task("T-0009"),
         words: "The tea is hot.".to_owned(),
     }];
-    said.hears(&messages);
+    said.hears(&messages, "chat:1");
     let around = |n: usize| said.around(&messages[n].id.to_string()).expect("a part");
 
     let part = around(30);
@@ -972,6 +979,30 @@ fn a_link_opens_the_part_around_its_saying() {
             .to_string();
         assert!(refused.contains(&unknown), "{refused}");
     }
+}
+
+/// Breaks: refuse the link of a word that another talk holds, where a decision of this task was recorded from it.
+#[test]
+fn a_link_opens_a_word_of_another_talk_by_its_decision() {
+    let said = Said::open();
+    let word = said.write(1, "Yes, red.");
+    assert_eq!(said.general().entries.len(), 1);
+    said.page.write(
+        "T-0001",
+        "intake.md",
+        &saying("2026-12-17T09:30Z", "Yes, red."),
+    );
+    said.page.says([Draft {
+        source: word.into(),
+        word: Some(Spoken {
+            id: word,
+            sentence: "To dev-1: Yes, red.".into(),
+            way: Way::Inside,
+        }),
+        ..cart()
+    }]);
+    let part = said.around(&word.to_string()).expect("its decision");
+    assert!(part.texts().contains(&"Yes, red."), "{part:?}");
 }
 
 /// Break: answer the copy as read once the member read its own message, leave the answer out, or show no more what a parked ask

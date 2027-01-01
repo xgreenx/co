@@ -1,9 +1,6 @@
 //! The owner's whole words as a command prints them into a conversation: each message once.
 
-use std::{
-    collections::BTreeSet,
-    slice,
-};
+use std::collections::BTreeSet;
 
 use co_core::Refusal;
 use co_ledger::decisions::OwnWords;
@@ -39,18 +36,23 @@ impl ToldOnce {
         let conversation = Conversation::of_env(place.env()).zip(place.home().ok());
         let seen = conversation.map(|(conversation, home)| Seen::of(home, &conversation));
         let has = seen.as_ref().map(|seen| {
-            let bodies = words.bodies();
-            let of_each = bodies.iter().map(|body| seen.has(slice::from_ref(body)));
-            // One that it never held says nothing of the others.
-            of_each.filter_map(Result::ok).flatten().collect()
+            let has = seen.has(&words.bodies());
+            has.unwrap_or_else(|why| {
+                tracing::debug!(%why, "the owner's words are printed whole");
+                BTreeSet::new()
+            })
         });
-        let printed = Printed::of(place.env()).without(BESIDE);
         ToldOnce {
             words,
             has: has.unwrap_or_default(),
-            room: printed.part(),
+            room: ToldOnce::room(Printed::of(place.env())),
             seen,
         }
+    }
+
+    /// The characters that they take at most of an output that is `printed`.
+    pub(crate) fn room(printed: Printed) -> usize {
+        printed.without(BESIDE).part()
     }
 
     /// Prints them as a part that no hook cuts; nothing where there is none.

@@ -284,7 +284,8 @@ fn a_row_reads_each_message_once_and_whole() -> Outcome {
     Ok(())
 }
 
-/// Breaks: print again what the conversation has; drop the part to answer with it; or lose a message that has no room.
+/// Breaks: print again what the conversation has, also the summary of an order for the whole task; drop the part to answer with
+/// it; or lose a message that has no room, or a short one behind it.
 #[test]
 fn a_conversation_is_told_what_is_new_and_what_has_no_room() -> Outcome {
     let shop = Shop::open()?;
@@ -302,7 +303,11 @@ fn a_conversation_is_told_what_is_new_and_what_has_no_room() -> Outcome {
         "{again}"
     );
     assert!(
-        again.contains("> ⟪Sell tea.⟫") && again.contains("Summary P-0002"),
+        again.contains("> ⟪Sell tea.⟫") && !again.contains("Summary P-0002"),
+        "{again}"
+    );
+    assert!(
+        again.contains("in this conversation already: P-0002\n"),
         "{again}"
     );
     let (short, _) = shop.told(&["Tea"], &BTreeSet::new(), 600)?;
@@ -311,15 +316,22 @@ fn a_conversation_is_told_what_is_new_and_what_has_no_room() -> Outcome {
         "{short}"
     );
     assert!(short.contains("`co decision show P-0002`"), "{short}");
+    let small = message(3, "Open at six.")?;
+    shop.decide("T-0001", (&small, "Open at six."), of_task("T-0001", &[])?)?;
+    let (short, _) = shop.told(&["Tea"], &BTreeSet::new(), 900)?;
+    assert!(
+        short.contains("Open at six.") && short.contains("1 more had no room"),
+        "{short}"
+    );
     Ok(())
 }
 
-/// Breaks: print a pasted text whole among the owner's words, or say nothing of what is left out.
+/// Breaks: print a pasted text whole among the owner's words; say nothing of what is left out; mark the same words in the pasted
+/// text; or print as it is a character that nobody sees.
 #[test]
 fn what_was_pasted_stands_by_its_first_line() -> Outcome {
     let shop = Shop::open()?;
-    let text =
-        "Sell this.\n<pasted_content id=\"1\">\nA long list\nof teas\n</pasted_content>";
+    let text = "<pasted_content id=\"1\">\nA long list\nSell this.\nof teas\n</pasted_content>\nSell this.\nNow\u{202e}.";
     let said = message(1, text)?;
     shop.decide(
         "T-0001",
@@ -329,6 +341,11 @@ fn what_was_pasted_stands_by_its_first_line() -> Outcome {
     let (told, _) = shop.told(&["Tea"], &BTreeSet::new(), usize::MAX)?;
     assert!(
         told.contains("[pasted: A long list …]") && !told.contains("of teas"),
+        "{told}"
+    );
+    assert!(told.contains("> ⟪Sell this.⟫\n"), "{told}");
+    assert!(
+        told.contains("> Now") && !told.contains('\u{202e}'),
         "{told}"
     );
     assert!(told.contains("`co decision show P-0001`"), "{told}");

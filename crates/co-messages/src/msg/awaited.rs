@@ -404,12 +404,15 @@ impl Answer<ListRoute> for Sending {
 }
 
 impl Answer<PutRoute> for Sending {
-    /// The item for a manager; refused for a number that no item ever had.
+    /// The item for a manager; refused for a number that the list does not hold, of an item that ended too where it was of no
+    /// task.
     fn answer(&self, asking: &Asking, n: u32) -> Result<Put, Refusal> {
         self.managers_alone(asking)?;
         let put = self.room.read(|mailroom| mailroom.put(n));
         put.ok_or_else(|| {
-            Refusal::new(format!("no item {n} ever stood on the owner's list"))
+            Refusal::new(format!(
+                "the owner's list holds no item {n}, nor does it keep one of no task that ended: say with --on what was asked"
+            ))
         })
     }
 }

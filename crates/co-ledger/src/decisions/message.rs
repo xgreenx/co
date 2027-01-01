@@ -10,6 +10,7 @@ use std::{
 use co_core::{
     Approvals,
     At,
+    OneLine as _,
     TaskId,
     pasted,
 };
@@ -19,7 +20,10 @@ use serde::{
 };
 use thiserror::Error;
 
-use super::point::found;
+use super::{
+    Reader,
+    point::found,
+};
 
 /// What stands where a credential stood.
 const CREDENTIAL: &str = "[a credential is left out]";
@@ -112,13 +116,22 @@ impl Kept {
 
     /// `text` with a mark in the place of each part of `kept`.
     pub(crate) fn hide<'k>(text: &str, kept: impl Iterator<Item = &'k Kept>) -> String {
+        Kept::hide_in((text, 0..text.len()), kept)
+    }
+
+    /// The same for what stands at `of` in `text`, where a part of `kept` may begin before it or end behind it.
+    fn hide_in<'k>(
+        (text, of): (&str, Range<usize>),
+        kept: impl Iterator<Item = &'k Kept>,
+    ) -> String {
         // All are found in the text as it was said: a mark put in for one part may break up another that holds it.
         let places = kept
             .flat_map(|kept| text.match_indices(&kept.words))
-            .map(|(at, words)| at..at + words.len());
-        let mut hidden = text.to_owned();
+            .map(|(at, words)| at.max(of.start)..(at + words.len()).min(of.end))
+            .filter(|place| !place.is_empty());
+        let mut hidden = text[of.clone()].to_owned();
         for place in joined(places.collect()).into_iter().rev() {
-            hidden.replace_range(place, KEPT);
+            hidden.replace_range(place.start - of.start..place.end - of.start, KEPT);
         }
         hidden
     }
@@ -158,6 +171,25 @@ impl Message {
     /// Its text without what the owner pasted into it, which is not their own.
     pub fn own(&self) -> String {
         pasted::without(&self.text)
+    }
+
+    /// `words`, which are words of it, with a mark in the place of what `reader` may not have.
+    pub fn words_for(&self, words: &str, reader: &Reader<'_>) -> String {
+        let hidden: Vec<&Kept> = reader.hidden(&self.kept).collect();
+        if hidden.is_empty() {
+            return words.to_owned();
+        }
+        let place = found(&pasted::blanked(&self.text), words);
+        let place = place.filter(|place| {
+            pasted::without(&self.text[place.clone()]).one_line() == words.one_line()
+        });
+        match place {
+            Some(place) => {
+                let shown = Kept::hide_in((&self.text, place), hidden.into_iter());
+                pasted::without(&shown)
+            }
+            None => Kept::hide(words, hidden.into_iter()),
+        }
     }
 
     /// Whether `other`, the same message read anew, says what this one does, once `approvals` cut both.

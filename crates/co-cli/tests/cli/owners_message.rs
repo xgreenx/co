@@ -13,7 +13,10 @@ use co_core::{
         Route as _,
     },
 };
-use co_fixtures::tasks::TaskFolder;
+use co_fixtures::tasks::{
+    TaskFolder,
+    session,
+};
 use co_ledger::decisions::{
     Ledger,
     Proof,
@@ -269,7 +272,7 @@ fn words_that_name_no_single_message_record_nothing() {
     }
     assert!(!shop.folder.root().join("decisions/events.jsonl").exists());
 
-    let named = shop.add(&id(2), &[]);
+    let named = shop.add(&id(2), &["--keep", "none"]);
     assert_eq!(named.code, Some(0), "{}", named.err);
     let ledger = shop.ledger();
     let (decision, _) = ledger.history()[0];
@@ -307,6 +310,132 @@ fn words_on_a_closed_task_stay_out_of_what_others_read() {
             shown.contains("Sell cake.") && !shown.contains("clock"),
             "{shown}"
         );
+    }
+}
+
+/// Breaks: leave the marked words in the decision's own where its id names the message; take words that hold a marked part; or
+/// refuse the right call.
+#[test]
+fn marked_words_stand_in_no_decisions_own() {
+    let shop = Shop::open();
+    let sealed = "The key of T-0008 lies behind the clock.";
+    let text = format!("Sell tea.\n{sealed}\nSell cake.");
+    shop.typed(CLAUDE, &[(1, "2026-12-17T10:30:00.000Z", &text)]);
+    let keep = format!("T-0008={sealed}");
+    let around = shop.add(&format!("{sealed}\nSell cake."), &["--keep", &keep]);
+    assert!(around.err.contains("that --keep names"), "{}", around.err);
+    assert!(!shop.folder.root().join("decisions/events.jsonl").exists());
+
+    let whole = shop.add(&id(1), &["--keep", &keep]);
+    assert_eq!(whole.code, Some(0), "{}", whole.err);
+    assert!(!shop.ledger().history()[0].0.words.contains("clock"));
+    let shown = shop.shown("developer", "P-0001");
+    assert!(
+        shown.contains("> Sell cake.") && !shown.contains("clock"),
+        "{shown}"
+    );
+    assert!(!shop.folder.file("T-0001", "intake.md").contains("clock"));
+}
+
+/// Breaks: copy a message that stays with a closed task's members into the intake of another; or let its id give all of it to
+/// that one.
+#[test]
+fn a_closed_tasks_message_is_copied_into_no_other_intake() {
+    let shop = Shop::open();
+    shop.folder
+        .create_up_to("T-0008", "Sealed", &session("local_manager"));
+    let text = "Lock the door. The key is under the mat.";
+    shop.typed(CLAUDE, &[(1, "2026-12-17T10:30:00.000Z", text)]);
+    let of = |task: &str, words: &str| {
+        let args = [
+            "decision",
+            "add",
+            "--message",
+            words,
+            "--settles",
+            "it is locked",
+            "--task",
+            task,
+            "--for",
+            "company",
+            "--ends",
+            "replaced",
+            "--replaces",
+            "none",
+            "--feature",
+            "none",
+            "--keep",
+            "none",
+        ];
+        shop.co("manager", &args)
+    };
+    let first = of("T-0008", "Lock the door.");
+    assert_eq!(first.code, Some(0), "{}", first.err);
+    let all = of("T-0001", &id(1));
+    assert!(
+        all.err.contains("stays with the members of T-0008"),
+        "{}",
+        all.err
+    );
+    let second = of("T-0001", "Lock the door.");
+    assert_eq!(second.code, Some(0), "{}", second.err);
+    let intake = shop.folder.file("T-0001", "intake.md");
+    assert!(
+        intake.contains("\"Lock the door.\"") && !intake.contains("mat"),
+        "{intake}"
+    );
+}
+
+/// Breaks: cite an earlier answer of the day that holds the same words; or write one message down twice.
+#[test]
+fn each_message_has_a_line_of_its_own() {
+    let shop = Shop::open();
+    let typed = [
+        (1, "2026-12-17T10:30:00.000Z", "Yes, sell tea."),
+        (2, "2026-12-17T15:00:00.000Z", "Yes"),
+        (3, "2026-12-17T16:00:00.000Z", "Yes"),
+    ];
+    shop.typed(CLAUDE, &typed);
+    for n in [1, 2, 3, 2] {
+        let ran = shop.add(&id(n), &["--keep", "none"]);
+        assert_eq!(ran.code, Some(0), "{n}: {}", ran.err);
+    }
+    let ledger = shop.ledger();
+    let mut sources: Vec<String> = ledger
+        .history()
+        .iter()
+        .map(|(one, _)| one.source.to_string())
+        .collect();
+    sources.reverse();
+    let [tea, three, four, again] = &sources[..] else {
+        panic!("{sources:?}")
+    };
+    assert_eq!(three, again);
+    assert!(tea != three && three != four && tea != four, "{sources:?}");
+    assert_eq!(
+        shop.folder
+            .file("T-0001", "intake.md")
+            .matches("\"Yes\"")
+            .count(),
+        2
+    );
+}
+
+/// Breaks: keep what was pasted, or what an id names, without showing it to whoever records it.
+#[test]
+fn what_was_pasted_is_read_before_it_is_kept() {
+    for words in ["Sell this.", &id(1)] {
+        let shop = Shop::open();
+        let text = "Sell this.\n<pasted_content id=\"1\">\nA list\nThe safe is open.\n</pasted_content>";
+        shop.typed(CLAUDE, &[(1, "2026-12-17T10:30:00.000Z", text)]);
+        let asked = shop.add(words, &[]);
+        assert_ne!(asked.code, Some(0), "{words}");
+        assert!(
+            asked.out.contains("> The safe is open."),
+            "{words}: {}",
+            asked.out
+        );
+        assert!(!shop.folder.root().join("decisions/events.jsonl").exists());
     }
 }
 

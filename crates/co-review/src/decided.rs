@@ -1,10 +1,7 @@
 //! The owner's decisions where a member meets them: the counts in its brief, the task's page, and the board's count.
 
 use std::{
-    collections::{
-        BTreeMap,
-        BTreeSet,
-    },
+    collections::BTreeMap,
     fmt,
 };
 
@@ -63,9 +60,16 @@ use co_store::{
     },
 };
 
-use crate::company::{
-    Company,
-    CompanyError,
+use crate::{
+    company::{
+        Company,
+        CompanyError,
+    },
+    handed::{
+        Handed,
+        HasWords,
+    },
+    kept::mark,
 };
 
 /// The owner's recorded yes to a merge that is theirs.
@@ -189,24 +193,6 @@ pub trait Holdings {
         task: &Task,
         projects: &Projects,
     ) -> Result<String, CompanyError>;
-
-    /// The owner's whole words behind `rows` of `task`, as `reader` may have them.
-    fn own_words(
-        &self,
-        task: &Task,
-        rows: &[RowName],
-        projects: &Projects,
-        reader: &Reader<'_>,
-    ) -> Result<OwnWords, CompanyError>;
-
-    /// A line that counts the decisions that hold more widely than for `task`, in `repo`, with the commands that print them;
-    /// empty where there is none.
-    fn wider_than(
-        &self,
-        task: &Task,
-        projects: &Projects,
-        repo: &Repo,
-    ) -> Result<String, CompanyError>;
 }
 
 impl Holdings for ReadStore {
@@ -245,53 +231,6 @@ impl Holdings for ReadStore {
         Ok(match lines.is_empty() {
             true => lines,
             false => format!("decisions for all of it\n{lines}"),
-        })
-    }
-
-    fn own_words(
-        &self,
-        task: &Task,
-        rows: &[RowName],
-        projects: &Projects,
-        reader: &Reader<'_>,
-    ) -> Result<OwnWords, CompanyError> {
-        let ledger = Ledger::of(self)?;
-        let moment = Moment::at(self, self.now().utc_day())
-            .knowing([(task.id.clone(), task.open())]);
-        let holding = ledger.holding(task, projects, &moment);
-        let named: Vec<String> = rows.iter().map(ToString::to_string).collect();
-        let features = self.plan(&task.id)?.features_of(&task.id, &named);
-        let piece = Piece {
-            task,
-            rows,
-            features: &features,
-        };
-        Ok(ledger.own_words(piece, (&holding, &moment), self, reader))
-    }
-
-    fn wider_than(
-        &self,
-        task: &Task,
-        projects: &Projects,
-        repo: &Repo,
-    ) -> Result<String, CompanyError> {
-        let ledger = Ledger::of(self)?;
-        let moment = Moment::at(self, self.now().utc_day())
-            .knowing([(task.id.clone(), task.open())]);
-        let holding = ledger.holding(task, projects, &moment);
-        let wider = holding.wider_counts().into_iter();
-        let here = wider.filter(|(level, _)| match level {
-            Level::Task { .. } => false,
-            Level::Company => true,
-            Level::Repository(of) => of == repo,
-            Level::Project(name) => projects.of_repo(repo).any(|of| of == name),
-        });
-        let counted: Vec<String> = here
-            .map(|(level, count)| Counted { level, count }.to_string())
-            .collect();
-        Ok(match counted.is_empty() {
-            true => String::new(),
-            false => format!("- not only for this: {}\n", counted.join(", ")),
         })
     }
 }
@@ -347,22 +286,67 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         Ok(Wider(&holding).to_string())
     }
 
-    /// The owner's whole words behind `rows` of `task`, as the member that acts may have them, with what holds more widely in
-    /// `repo` counted. None where the log of the decisions does not read.
+    /// The owner's whole words behind `rows` of `task` for a review in `repo`, as the member that acts may have them and as far as
+    /// `to` has them not, with what holds more widely counted. None where the log of the decisions does not read.
     pub(crate) fn decided_in(
         &self,
+        (task, rows): (&Task, &[RowName]),
+        repo: &Repo,
+        to: HasWords<'_>,
+    ) -> Result<Option<Handed>, CompanyError> {
+        let Some(ledger) = self.ledger() else {
+            return Ok(None);
+        };
+        let projects = Projects::of(self.build)?;
+        let (words, wider) = self.behind(&ledger, task, rows, (&projects, Some(repo)))?;
+        let has = words.bodies().into_iter();
+        let has = has.filter(|body| to.marks.contains(&mark(body))).collect();
+        let told = words.told(&has, to.room);
+        Ok(Some(Handed {
+            text: format!("{told}{wider}"),
+            words: told.bodies().iter().map(|body| mark(body)).collect(),
+        }))
+    }
+
+    /// The owner's words behind `rows` of `task`, and a line that counts what holds more widely in `repo`, by one read of the
+    /// log; empty where there is nothing.
+    fn behind(
+        &self,
+        ledger: &Ledger,
         task: &Task,
         rows: &[RowName],
-        repo: &Repo,
-    ) -> Result<Option<String>, CompanyError> {
-        if self.ledger().is_none() {
-            return Ok(None);
-        }
-        let projects = Projects::of(self.build)?;
+        (projects, repo): (&Projects, Option<&Repo>),
+    ) -> Result<(OwnWords, String), CompanyError> {
         let store = self.store.as_ref();
-        let words = store.own_words(task, rows, &projects, &self.reader()?)?;
-        let words = words.told(&BTreeSet::new(), usize::MAX).to_string();
-        Ok(Some(words + &store.wider_than(task, &projects, repo)?))
+        let moment = Moment::at(store, store.now().utc_day())
+            .knowing([(task.id.clone(), task.open())]);
+        let holding = ledger.holding(task, projects, &moment);
+        let named: Vec<String> = rows.iter().map(ToString::to_string).collect();
+        let features = store.plan(&task.id)?.features_of(&task.id, &named);
+        let piece = Piece {
+            task,
+            rows,
+            features: &features,
+        };
+        let words = ledger.own_words(piece, (&holding, &moment), store, &self.reader()?);
+        let is_here = |level: &Level| {
+            repo.is_some_and(|repo| match level {
+                Level::Task { .. } => false,
+                Level::Company => true,
+                Level::Repository(of) => of == repo,
+                Level::Project(name) => projects.of_repo(repo).any(|of| of == name),
+            })
+        };
+        let wider = holding.wider_counts().into_iter();
+        let wider = wider.filter(|(level, _)| is_here(level));
+        let counted: Vec<String> = wider
+            .map(|(level, count)| Counted { level, count }.to_string())
+            .collect();
+        let wider = match counted.is_empty() {
+            true => String::new(),
+            false => format!("- not only for this: {}\n", counted.join(", ")),
+        };
+        Ok((words, wider))
     }
 
     /// The member that acts, as a reader of the owner's words.
@@ -382,8 +366,9 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let words = Projects::of(self.build)
             .map_err(CompanyError::from)
             .and_then(|projects| {
-                let store = self.store.as_ref();
-                store.own_words(task, &rows, &projects, &self.reader()?)
+                let ledger = Ledger::of(self.store.as_ref())?;
+                let (words, _) = self.behind(&ledger, task, &rows, (&projects, None))?;
+                Ok(words)
             });
         words.unwrap_or_else(|error| {
             tracing::warn!(task = task.id, %error, "co-review: the owner's words behind a row were not read");

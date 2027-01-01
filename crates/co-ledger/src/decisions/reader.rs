@@ -31,7 +31,10 @@ use super::{
     Ledger,
     Saying,
     Source,
-    message::Kept,
+    message::{
+        Kept,
+        Message,
+    },
 };
 
 /// Who reads the owner's texts: the one answer to which tasks' words this reader may have, of those that stay with their
@@ -125,8 +128,7 @@ impl<'r> Reader<'r> {
     /// `text` with a mark in the place of each part of `kept` that this reader may not have. Refused, with the task, where
     /// what is left still names one whose words they may not have.
     pub fn reads(&self, text: &str, kept: &[Kept]) -> Result<String, TaskId> {
-        let hidden = kept.iter().filter(|kept| !self.may_read(&kept.task));
-        let text = Kept::hide(text, hidden);
+        let text = Kept::hide(text, self.hidden(kept));
         let named = self.closed.each_named(&text).find(|task| !self.is_of(task));
         match named.cloned() {
             Some(task) => Err(task),
@@ -134,8 +136,10 @@ impl<'r> Reader<'r> {
         }
     }
 
-    fn may_read(&self, task: &TaskId) -> bool {
-        self.kept_from([task.as_str()]).is_none()
+    /// Those of `kept` that this reader may not have.
+    pub(crate) fn hidden<'k>(&self, kept: &'k [Kept]) -> impl Iterator<Item = &'k Kept> {
+        kept.iter()
+            .filter(|kept| self.kept_from([kept.task.as_str()]).is_some())
     }
 
     /// Whether the reader is a member of the closed `task`. Where the members do not read, nobody is.
@@ -177,9 +181,13 @@ impl<'r> Reader<'r> {
 pub struct Texts {
     /// What the owner was asked, in the words of whoever asked.
     pub question: Option<String>,
+    /// The task with whose members the question stays; there is none then.
+    pub question_kept_by: Option<TaskId>,
+    /// The decision's own words, with a mark in the place of what the reader may not have.
+    pub words: String,
     /// The owner's words: the whole message, or the line of an intake that copies them.
     pub text: String,
-    /// The task with whose members the rest stays; `text` is then the decision's own recorded words alone.
+    /// The task with whose members the rest stays; `text` is then [`Texts::words`] alone.
     pub kept_by: Option<TaskId>,
 }
 
@@ -202,33 +210,44 @@ impl Ledger {
         tasks: &(impl Tasks + ?Sized),
         reader: &Reader<'_>,
     ) -> Texts {
-        let (text, question) = (
-            self.text(decision, tasks, reader),
-            decision.question.as_ref().map(|question| {
-                let of = question.task.iter().map(TaskId::as_str);
-                match reader.kept_from(of.chain(decision.task.as_deref())) {
-                    Some(task) => Err(task),
-                    None => reader.reads(&question.text, &question.kept),
-                }
-            }),
-        );
-        match (text, question.transpose()) {
-            (Ok(text), Ok(question)) => Texts {
-                question,
-                text,
-                kept_by: None,
-            },
-            (Ok(text), Err(task)) => Texts {
-                question: None,
-                text,
-                kept_by: Some(task),
-            },
-            (Err(task), _) => Texts {
-                question: None,
-                text: decision.words.clone(),
-                kept_by: Some(task),
-            },
+        let question = decision.question.as_ref().map(|question| {
+            let of = question.task.iter().map(TaskId::as_str);
+            match reader.kept_from(of.chain(decision.task.as_deref())) {
+                Some(task) => Err(task),
+                None => reader.reads(&question.text, &question.kept),
+            }
+        });
+        let words = self.words(decision, reader);
+        let (question, question_kept_by) = match question.transpose() {
+            Ok(question) => (question, None),
+            Err(task) => (None, Some(task)),
+        };
+        let (text, kept_by) = match self.text(decision, tasks, reader) {
+            Ok(text) => (text, None),
+            Err(task) => (words.clone(), Some(task)),
+        };
+        Texts {
+            question,
+            question_kept_by,
+            words,
+            text,
+            kept_by,
         }
+    }
+
+    /// The words of `decision` as `reader` may have them: a later decision may have marked a part of them.
+    pub(crate) fn words(&self, decision: &Decision, reader: &Reader<'_>) -> String {
+        match self.message_of(decision) {
+            Some(message) => message.words_for(&decision.words, reader),
+            None => decision.words.clone(),
+        }
+    }
+
+    /// The closed task with whose members `message` stays, where `reader` is none of them: one decision on it that was recorded
+    /// there is enough.
+    pub fn stays_with(&self, message: &Message, reader: &Reader<'_>) -> Option<TaskId> {
+        let on = self.on_message(&message.id);
+        reader.kept_from(on.filter_map(|decision| decision.task.as_deref()))
     }
 
     /// The owner's words behind `decision` for `reader`; else the task with whose members they stay.
@@ -241,9 +260,7 @@ impl Ledger {
         let own = decision.task.as_deref();
         let (text, kept, kept_by) = match (self.message_of(decision), &decision.word) {
             (Some(message), _) => {
-                let on = self.on_message(&message.id);
-                let of = on.filter_map(|decision| decision.task.as_deref());
-                let kept_by = reader.kept_from(of);
+                let kept_by = self.stays_with(message, reader);
                 (message.text.clone(), message.kept.as_slice(), kept_by)
             }
             (None, Some(word)) => (

@@ -20,6 +20,7 @@ use co_ledger::decisions::{
     RowName,
     Said as Moment,
     Saying,
+    Source,
 };
 use co_messages::{
     messages::record::{
@@ -112,6 +113,13 @@ impl<'p> Piece<'p> {
         match (self, id) {
             (Piece::Word { said, .. }, SaidId::Word(id)) => said.id == *id,
             (Piece::Message { message, .. }, SaidId::Message(id)) => message.id == *id,
+            // A word of another talk stands here by the decision that was recorded from it.
+            (
+                Piece::Saying { recorded, .. } | Piece::Decided { recorded, .. },
+                SaidId::Word(id),
+            ) => recorded.iter().any(|(decision, _)| {
+                decision.word.as_ref().is_some_and(|word| word.id == *id)
+            }),
             _ => false,
         }
     }
@@ -231,8 +239,14 @@ impl<'p> Pieces<'p> {
                     self.ledger.message_of(decision),
                     Saying::of_decision(self.sayings, decision),
                 ) {
-                    (Some(message), copy) => {
-                        copies.extend(copy.map(|at| of_saying(&self.sayings[at])));
+                    (Some(message), _) => {
+                        // The line that it cites is its copy; another may hold the same words.
+                        let is_cited = |saying: &&Saying| {
+                            let task = self.task.map(TaskId::as_str).unwrap_or_default();
+                            Source::intake(task, saying.number).as_ref()
+                                == Some(&decision.source)
+                        };
+                        copies.extend(self.sayings.iter().find(is_cited).map(of_saying));
                         let number = Number::Said(message.id.clone());
                         let place = Place::logged(message.at, number);
                         pieces.entry(place.clone()).or_insert_with(|| {
