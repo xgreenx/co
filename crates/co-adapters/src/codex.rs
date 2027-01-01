@@ -61,7 +61,8 @@ const LIMIT: &str = "You\u{2019}ve hit your usage limit";
 /// What Codex 0.177.4 prints on stderr when the thread a summon resumes is gone; recorded as [`LIMIT`] is.
 const NO_THREAD: &str = "no rollout found for thread id";
 
-/// The variables no command Codex runs inherits: the names a credential would carry.
+/// The variables no command Codex runs inherits: the names a credential would carry, and git's settings as a whole. Of those
+/// `*KEY*` takes a part, and git refuses each command where one is missing.
 const EXCLUDED: &[&str] = &[
     "*KEY*",
     "*SECRET*",
@@ -69,6 +70,7 @@ const EXCLUDED: &[&str] = &[
     "*PASSWORD*",
     "*CREDENTIAL*",
     "*AUTH*",
+    "GIT_CONFIG_*",
 ];
 
 /// Codex's settings at every start, each a `-c` switch: no sandbox or approval of its own, as the Claude members run; its

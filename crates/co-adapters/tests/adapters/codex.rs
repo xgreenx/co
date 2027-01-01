@@ -496,7 +496,7 @@ fn a_missing_code_mode_host_is_refused_by_its_path() {
 /// The switches run the member with no sandbox or approval of Codex's own, keep the sign-in in Codex's home, turn off what
 /// reaches out, look for no settings above the work folder, and pass no credential variable to the member's commands. Breaks:
 /// drop a switch, and Codex sends analytics or update checks, or keeps the sign-in in the keychain; inherit every variable,
-/// and a command reads a token from the environment.
+/// and a command reads a token from the environment; or leave out a part of git's settings, and git refuses each command.
 #[test]
 fn the_switches_turn_off_what_reaches_out_and_pass_no_credential_variable() {
     let installed = Installed::with(Host::Executable);
@@ -566,6 +566,7 @@ fn the_switches_turn_off_what_reaches_out_and_pass_no_credential_variable() {
         "*PASSWORD*",
         "*CREDENTIAL*",
         "*AUTH*",
+        "GIT_CONFIG_*",
     ] {
         assert!(
             switches
