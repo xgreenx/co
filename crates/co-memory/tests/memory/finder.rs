@@ -351,7 +351,8 @@ fn off_holds_for_what_is_on_its_way() -> Outcomes {
 
 /// What was found is handed over once, comes again where the model spoke and the transcript lacks it, and is done with once the
 /// transcript holds it. Breaks: bring it behind each call; lose it where Claude Code dropped the hook's text; count it as read
-/// before the transcript holds it; or count the step's own call among the later ones.
+/// before the model got it; or count the step's own call, or a call's
+/// copy, among the later ones.
 #[test]
 fn what_was_found_comes_until_the_transcript_holds_it() -> Outcomes {
     let desk = Desk::open()?;
@@ -367,9 +368,12 @@ fn what_was_found_comes_until_the_transcript_holds_it() -> Outcomes {
         ..step(1, "toolu_1")
     };
     waiting.keep(&asked, found.clone(), Timestamp::now())?;
+    // Claude Code writes each call twice: as the model's answer, and in a copy of its next request.
     let call = |id: &str, at: Timestamp| {
+        let message =
+            format!(r#""message":{{"content":[{{"type":"tool_use","id":"{id}"}}]}}"#);
         format!(
-            "{{\"type\":\"assistant\",\"timestamp\":\"{at}\",\"message\":{{\"content\":[{{\"type\":\"tool_use\",\"id\":\"{id}\"}}]}}}}\n"
+            "{{\"type\":\"assistant\",\"timestamp\":\"{at}\",{message}}}\n{{\"type\":\"api-request-blob\",{message}}}\n"
         )
     };
     let mut lines = before.to_owned();
@@ -391,6 +395,11 @@ fn what_was_found_comes_until_the_transcript_holds_it() -> Outcomes {
         assert!(told.contains(part), "{told}");
     }
 
+    // What a hook printed stands there also where the model got none of it.
+    let printed = serde_json::to_string(&told)?;
+    lines += &format!(
+        "{{\"type\":\"attachment\",\"attachment\":{{\"type\":\"hook_success\",\"stdout\":{printed}}}}}\n"
+    );
     lines += &call("toolu_4", now + Duration::from_secs(1));
     desk.transcript(1, &lines)?;
     let later = now + Duration::from_secs(2);
@@ -399,7 +408,9 @@ fn what_was_found_comes_until_the_transcript_holds_it() -> Outcomes {
     assert!(!Logged::log(&desk.home()).exists());
 
     let holds = serde_json::to_string(&reader.got[1])?;
-    lines += &format!("{{\"type\":\"attachment\",\"content\":{holds}}}\n");
+    lines += &format!(
+        "{{\"type\":\"attachment\",\"attachment\":{{\"type\":\"hook_additional_context\",\"content\":[{holds}]}}}}\n"
+    );
     lines += &call("toolu_5", later + Duration::from_secs(1));
     desk.transcript(1, &lines)?;
     waiting.hand(&Thread::Main, later, &mut reader)?;

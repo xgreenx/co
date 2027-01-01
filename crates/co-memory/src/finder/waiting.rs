@@ -60,6 +60,8 @@ const TAKEN: &str = "taken-";
 const TIMES: usize = 3;
 /// What a transcript's line holds for each tool call. A text that quotes it has its quotes escaped.
 const CALL: &str = r#""type":"tool_use""#;
+/// What the line holds that tells what a hook printed: it stands there also where the model got none of it.
+const PRINTED: &str = r#""type":"hook_success""#;
 
 /// What one look found.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -117,20 +119,28 @@ impl Kept {
         for line in BufReader::new(file).split(b'\n') {
             let line = line?;
             let line = String::from_utf8_lossy(&line);
-            if line.contains(&mark) {
+            if line.contains(&mark) && !line.contains(PRINTED) {
                 since.holds = true;
                 return Ok(since);
             }
+            let calls = line.matches(CALL).count();
+            let last = self.handed.last();
+            if calls == 0 && last.is_none() {
+                continue;
+            }
+            // A call stands in copies of the model's requests too.
+            let Ok(Spoken { kind, timestamp }) = serde_json::from_str(&line) else {
+                continue;
+            };
+            if kind.is_none_or(|kind| kind != "assistant") {
+                continue;
+            }
             // The step's own call may be written only behind its hook.
             if !own.is_some_and(|own| line.contains(&own.0)) {
-                since.calls += line.matches(CALL).count();
+                since.calls += calls;
             }
-            if let Some(last) = self.handed.last()
-                && let Ok(Spoken { kind, timestamp }) = serde_json::from_str(&line)
-            {
-                let is_model = kind.is_some_and(|kind| kind == "assistant");
-                since.spoke |= is_model && timestamp.is_some_and(|at| at > *last);
-            }
+            since.spoke |=
+                last.is_some_and(|last| timestamp.is_some_and(|at| at > *last));
         }
         Ok(since)
     }
