@@ -295,7 +295,6 @@ impl Hands {
             | Body::ReposRemoved(_)
             | Body::Pinned(_)
             | Body::Moved(_)
-            | Body::Needed(_)
             | Body::Granted(_)
             | Body::RunGranted(_)
             | Body::WindowGranted(_)
@@ -304,6 +303,7 @@ impl Hands {
             | Body::PushLetGo(_) => Hands::Manager,
             // The last comes with a new `spec.md`.
             Body::Titled(_)
+            | Body::Needed(_)
             | Body::FeatureSaid(_)
             | Body::Released(_)
             | Body::PlanSplit(_)

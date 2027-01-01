@@ -471,7 +471,7 @@ impl Cuts<'_> {
         let began = Instant::now();
         let conversations = self
             .transcript(member)
-            .and_then(|transcript| Conversations::of(&transcript, self.kept));
+            .and_then(|transcript| Conversations::of(&transcript, self.kept, self.now));
         self.spend(|spent| spent.conversations += began.elapsed());
         conversations
     }

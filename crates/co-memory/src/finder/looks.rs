@@ -37,6 +37,7 @@ use super::{
     LookPrograms,
     NoLook,
     Outcome,
+    Remembered,
     Step,
     Switch,
     Waiting,
@@ -48,6 +49,8 @@ const AT_ONCE: usize = 3;
 const PRINTS: u64 = 64 * 1024;
 /// The most characters of all that it hands over: the rest of a hook's text is for what else the hook says.
 const MOST: usize = 8_000;
+/// How many memories the reader of a review gets at the most.
+const FOR_REVIEW: usize = 2;
 
 /// What the looks of one daemon work with.
 pub struct LooksAt {
@@ -97,14 +100,51 @@ impl LooksAt {
 
     /// Looks for `step`, which [`LooksAt::begin`] made a place for, and keeps what it finds until a hook hands it over.
     pub fn look(&self, step: &Step) {
-        let is_on = || self.switch.is_on(step.who.member.as_str());
-        if !is_on() {
+        if !self.is_on(step) {
             return self.end(step, Outcome::Off);
         }
         let waiting = self.waiting(step);
         if !waiting.is_begun(step) {
             return self.end(step, Outcome::Moved);
         }
+        let Some((found, logged)) = self.fitting(step) else {
+            return;
+        };
+        let outcome = match waiting.keep(step, found, logged.end) {
+            Ok(true) => return,
+            Ok(false) => Outcome::Moved,
+            Err(error) => {
+                tracing::warn!(%error, "co memory: what a look found is not kept");
+                Outcome::Failed
+            }
+        };
+        self.ends(step, Logged { outcome, ..logged });
+    }
+
+    /// Looks for `step` while its member waits, and gives what it reads; none where nothing fits.
+    fn tell(&self, step: &Step) -> Option<Remembered> {
+        if !self.is_on(step) {
+            self.end(step, Outcome::Off);
+            return None;
+        }
+        let (mut found, logged) = self.fitting(step)?;
+        found.memories.truncate(FOR_REVIEW);
+        let told = found.told(step, logged.end);
+        let logged = Logged {
+            outcome: Outcome::Shown,
+            memories: told.ids.clone(),
+            ..logged
+        };
+        logged.write(&self.home);
+        Some(told)
+    }
+
+    fn is_on(&self, step: &Step) -> bool {
+        self.switch.is_on(step.who.member.as_str())
+    }
+
+    /// What fits `step`, with its line of the log. Where nothing does, or the looks were turned off meanwhile, the look is ended.
+    fn fitting(&self, step: &Step) -> Option<(Found, Logged)> {
         let found = panic::catch_unwind(AssertUnwindSafe(|| self.found(step)));
         let found = found.unwrap_or_else(|_| {
             tracing::error!("co memory: a look panicked; the next one follows");
@@ -112,7 +152,10 @@ impl LooksAt {
         });
         let found = match found {
             Ok(found) => found.within(MOST),
-            Err(outcome) => return self.end(step, outcome),
+            Err(outcome) => {
+                self.end(step, outcome);
+                return None;
+            }
         };
         let end = SystemClock.now();
         let logged = Logged {
@@ -126,22 +169,16 @@ impl LooksAt {
                 true => Outcome::Failed,
                 false => logged.outcome,
             };
-            return self.ends(step, Logged { outcome, ..logged });
+            self.ends(step, Logged { outcome, ..logged });
+            return None;
         }
         // It may have been turned off meanwhile.
-        if !is_on() {
+        if !self.is_on(step) {
             let outcome = Outcome::Off;
-            return self.ends(step, Logged { outcome, ..logged });
+            self.ends(step, Logged { outcome, ..logged });
+            return None;
         }
-        let outcome = match waiting.keep(step, found, end) {
-            Ok(true) => return,
-            Ok(false) => Outcome::Moved,
-            Err(error) => {
-                tracing::warn!(%error, "co memory: what a look found is not kept");
-                Outcome::Failed
-            }
-        };
-        self.ends(step, Logged { outcome, ..logged });
+        Some((found, logged))
     }
 
     /// What the finder's program finds for `step`, or how else it ended. Why it failed goes to the daemon's log without what the
@@ -241,6 +278,12 @@ impl Looks {
     /// Whether a way to find a memory is on now.
     pub fn is_on(&self) -> bool {
         self.at.finder.is_on()
+    }
+
+    /// What its member reads of what fits `step`, looked for on the caller's thread; none where nothing fits or no way to find a
+    /// memory is on.
+    pub fn now(&self, step: &Step) -> Option<Remembered> {
+        self.is_on().then(|| self.at.tell(step)).flatten()
     }
 
     /// Has `step` looked for as soon as there is a place, where a way to find a memory is on. It takes the place of an older one of its reader that waits still, never

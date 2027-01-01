@@ -39,7 +39,7 @@ pub struct WorkState {
 }
 
 /// The characters that a text may take, from its two ends.
-trait Clipped {
+pub(crate) trait Clipped {
     fn clipped(&self, most: usize) -> String;
 }
 
@@ -57,24 +57,32 @@ impl Clipped for str {
 }
 
 impl WorkState {
-    /// It with the step `about`. A transcript that does not read leaves its part out.
-    pub(crate) fn told(&self, about: &About) -> String {
+    /// The `most` last steps before it, and the last words that the worker was told; none of a transcript that does not read.
+    pub(crate) fn last(&self, most: usize) -> LastSteps {
         let last = self.transcript.clone().map(|path| {
-            Transcript::at(path).last_steps(&self.thread, self.length, STEPS, TOLD)
+            Transcript::at(path).last_steps(&self.thread, self.length, most, TOLD)
         });
         let last = last.transpose().unwrap_or_else(|error| {
             tracing::warn!(%error, "co memory: the last steps do not read");
             None
         });
+        last.unwrap_or_default()
+    }
+
+    /// It with the step `about`. A transcript that does not read leaves its part out.
+    pub(crate) fn told(&self, about: &About) -> String {
         let LastSteps {
             steps,
             told,
             folder,
-        } = last.unwrap_or_default();
+        } = self.last(STEPS);
         let event = match about {
             About::Call { .. } => "a call just ended",
             About::Prompt(_) => "it was told something",
             About::Words(_) => "it ended its turn",
+            About::Review(_) => {
+                "it hands in its review of a change, to which it can still add a finding"
+            }
         };
         let mut parts = vec![format!(
             "The worker: {}, in the folder {}. Now: {event}, {}.",
@@ -126,6 +134,9 @@ impl WorkState {
             }
             About::Words(words) => {
                 format!("WHAT IT SAYS NOW:\n{}", words.clipped(6_000))
+            }
+            About::Review(words) => {
+                format!("THE REVIEW THAT IT HANDS IN:\n{}", words.clipped(6_000))
             }
         });
         parts.join("\n\n")

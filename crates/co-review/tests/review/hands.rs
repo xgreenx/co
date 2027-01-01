@@ -16,6 +16,7 @@ use co_core::{
     Joined,
     LookOpened,
     LookTaken,
+    Needed,
     PANEL,
     Pinned,
     PrHandedUp,
@@ -58,9 +59,15 @@ use co_fixtures::{
     },
 };
 use co_messages::answer::Asking;
-use co_review::hands::{
-    Giver,
-    NotHanded,
+use co_review::{
+    company::{
+        Company,
+        CompanyError,
+    },
+    hands::{
+        Giver,
+        NotHanded,
+    },
 };
 use co_store::{
     action::Action,
@@ -78,7 +85,11 @@ use co_store::{
         Why,
     },
     store::Handed,
-    task::Tasks as _,
+    task::{
+        Task,
+        Tasks as _,
+        Telling,
+    },
 };
 use serde_json::to_string;
 
@@ -288,6 +299,41 @@ fn a_kind_comes_from_the_roles_that_may_hand_it_in() -> Outcome {
         let refused = case.adds("manager", &case.log(), &line)?;
         assert!(refused.is_err(), "{refused:?}");
     }
+    Ok(())
+}
+
+/// Each command that a task's team lead may give beside its manager, as the daemon applies it. Break: name a manager alone for
+/// a kind whose command takes a lead's word, and the daemon refuses what the command let pass.
+#[test]
+fn the_daemon_takes_what_a_command_lets_a_lead_say_of_a_task() -> Outcome {
+    type Says = fn(&mut Company<'_>, &str) -> Result<Task, CompanyError>;
+    let commands: [(&str, Says); 5] = [
+        ("title", |co, task| co.retitle(task, "Buy seeds")),
+        ("released", |co, task| co.tell(task, Telling::Released)),
+        ("kept back", |co, task| co.tell(task, Telling::KeptBack)),
+        ("needed", |co, task| {
+            co.needed(task, Some("the row Menu asks for it".to_owned()))
+        }),
+        ("unsure", |co, task| co.needed(task, None)),
+    ];
+    for (key, giver) in [
+        ("team-lead", "local_team-lead"),
+        ("manager", "local_manager"),
+    ] {
+        for (name, says) in commands {
+            let mut desk = Desk::open()?;
+            desk.applied_for(giver)?;
+            let said = says(&mut desk.co(key), &desk.task);
+            assert!(said.is_ok(), "{key}, {name}: {:?}", said.err());
+        }
+    }
+    let case = Case::open()?;
+    let line = case.event("developer", Needed { because: None })?;
+    let refused = case.adds("developer", &case.log(), &line)?;
+    assert!(
+        matches!(refused, Err(NotHanded::Kind { .. })),
+        "{refused:?}"
+    );
     Ok(())
 }
 

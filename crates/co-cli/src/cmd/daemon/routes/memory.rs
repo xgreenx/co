@@ -69,6 +69,7 @@ impl Common<'_> {
             store: Arc::clone(self.daemon.store.reading()),
             staff: self.staff.clone(),
             identify: self.identify.clone(),
+            board: self.board.clone(),
             home,
             clock: SystemClock,
         })])

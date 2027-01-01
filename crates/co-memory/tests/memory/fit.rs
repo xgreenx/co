@@ -58,7 +58,7 @@ use jiff::Timestamp;
 type Outcomes<T = ()> = Result<T, Box<dyn Error>>;
 
 /// Longer than any look here takes.
-const SOON: Duration = Duration::from_secs(20);
+pub(crate) const SOON: Duration = Duration::from_secs(20);
 
 /// What answers a look, and what it was asked.
 #[derive(Default)]
@@ -134,11 +134,12 @@ fn text(nth: usize, words: &str) -> Readable {
         },
         when: Vec::new(),
         gist: String::new(),
+        holds: None,
     }
 }
 
 /// A look by `ways` over ten texts, which ends after `within`.
-fn look(ways: &[Way], within: Duration) -> Look {
+pub(crate) fn look(ways: &[Way], within: Duration) -> Look {
     let texts = (0..10).map(|nth| text(nth, &format!("Oven {nth} stays on all night.")));
     Look {
         about: About::Call {
@@ -201,6 +202,30 @@ fn the_ways_take_turns() -> Outcomes {
         .collect();
     assert_eq!(named, [2, 6]);
     assert!((report.dollars() - 1.5).abs() < 1e-9, "{report:?}");
+    Ok(())
+}
+
+/// Break: tell the judge of a review that is handed in that its worker stopped.
+#[test]
+fn the_judge_of_a_review_knows_that_it_goes_on() -> Outcomes {
+    let models = Arc::new(Models {
+        reader: Some(r#"{"found":[{"n":3,"words":"Oven 3 stays","do":""}]}"#),
+        writer: Some(r#"{"memories":[]}"#),
+        ..Models::default()
+    });
+    let asked = Look {
+        about: About::Review("It opens early.".to_owned()),
+        ..look(&[Way::Reader], SOON)
+    };
+    fitting(asked, &models);
+    let read = models.read().ok_or("the writer read nothing")?;
+    for part in [
+        "Now: it hands in its review of a change, to which it can still add a finding",
+        "THE REVIEW THAT IT HANDS IN:\nIt opens early.",
+    ] {
+        assert!(read.contains(part), "no {part} in {read}");
+    }
+    assert!(!read.contains("ended its turn"), "{read}");
     Ok(())
 }
 
@@ -317,7 +342,7 @@ fn a_late_way_loses_its_own_part() {
         reader: Some(r#"{"found":[{"n":3,"words":"Oven 3 stays","do":""}]}"#),
         near: vec![(4, 0.9)],
         writer: Some(
-            r#"{"memories":[{"n":1,"touches":"","where":"","worth":2,"proof":"Stays on ALL night","say":"Leave it on."}]}"#,
+            r#"{"memories":[{"n":1,"touches":"","where":"","worth":3,"proof":"Stays on ALL night","say":"Leave it on."}]}"#,
         ),
         ..Models::default()
     });
@@ -350,28 +375,28 @@ fn a_late_way_loses_its_own_part() {
 fn what_is_kept_is_proven() {
     for (answer, kept) in [
         (
-            r#""n":1,"worth":2,"proof":"stays on all night","say":"a""#,
+            r#""n":1,"worth":3,"proof":"stays on all night","say":"a""#,
             1,
         ),
         (
-            r#""n":1,"worth":2,"proof":"goes off at night","say":"a""#,
+            r#""n":1,"worth":3,"proof":"goes off at night","say":"a""#,
             0,
         ),
-        (r#""n":1,"worth":2,"proof":"all night","say":"a""#, 0),
+        (r#""n":1,"worth":3,"proof":"all night","say":"a""#, 0),
         (
-            r#""n":1,"worth":2,"proof":"stays on all night","say":" ""#,
-            0,
-        ),
-        (
-            r#""n":1,"worth":1,"proof":"stays on all night","say":"a""#,
+            r#""n":1,"worth":3,"proof":"stays on all night","say":" ""#,
             0,
         ),
         (
-            r#""n":0,"worth":2,"proof":"stays on all night","say":"a""#,
+            r#""n":1,"worth":2,"proof":"stays on all night","say":"a""#,
             0,
         ),
         (
-            r#""n":7,"worth":2,"proof":"stays on all night","say":"a""#,
+            r#""n":0,"worth":3,"proof":"stays on all night","say":"a""#,
+            0,
+        ),
+        (
+            r#""n":7,"worth":3,"proof":"stays on all night","say":"a""#,
             0,
         ),
     ] {
@@ -386,10 +411,10 @@ fn what_is_kept_is_proven() {
     }
 }
 
-/// The two worthiest are kept, the better first. Breaks: keep their order in the list; keep all that are worth enough; or take the
+/// Two are kept at the most, in the order of the list. Breaks: keep all that are worth enough; keep one that is worth less; or take the
 /// place of one without a proof.
 #[test]
-fn the_worthiest_two_are_kept() {
+fn two_at_the_most_are_kept() {
     let of = |n: usize, worth: u8, proof: &str| {
         format!(
             r#"{{"n":{n},"touches":"","where":"","worth":{worth},"proof":"{proof}","say":"a"}}"#
@@ -399,19 +424,20 @@ fn the_worthiest_two_are_kept() {
     let graded = [
         of(1, 2, good),
         of(2, 3, "nowhere in it"),
-        of(3, 2, good),
+        of(3, 3, good),
         of(4, 3, good),
+        of(5, 3, good),
     ];
     let models = Arc::new(Models {
         reader: Some(
-            r#"{"found":[{"n":5,"words":"Oven 5 stays","do":""},{"n":1,"words":"Oven 1 stays","do":""},{"n":6,"words":"Oven 6 stays","do":""},{"n":7,"words":"Oven 7 stays","do":""}]}"#,
+            r#"{"found":[{"n":5,"words":"Oven 5 stays","do":""},{"n":1,"words":"Oven 1 stays","do":""},{"n":6,"words":"Oven 6 stays","do":""},{"n":7,"words":"Oven 7 stays","do":""},{"n":8,"words":"Oven 8 stays","do":""}]}"#,
         ),
         writer: Some(format!(r#"{{"memories":[{}]}}"#, graded.join(",")).leak()),
         ..Models::default()
     });
     let found = fitting(look(&[Way::Reader], SOON), &models);
     let ids: Vec<&str> = found.bears.iter().map(|one| one.id.as_str()).collect();
-    assert_eq!(ids, ["N-7", "N-5"]);
+    assert_eq!(ids, ["N-6", "N-7"]);
 }
 
 /// What the reader has takes none of the places, and with nothing left no judge is asked. Breaks: fill the places first; or pay for a

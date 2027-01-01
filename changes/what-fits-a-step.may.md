@@ -3,11 +3,14 @@
   `build/memory.toml` turns a way on and gives the day its dollars:
   - `situations = true` holds the words of the step against the situations of each text, and a small model sifts the nearest twenty.
     It needs `describes = true`.
+  - `sentences = true` has a small model say in sentences what the member is doing and comes to next, and looks for the texts whose
+    situations are nearest to these. Three more questions leave those that change the work. It needs `describes = true` too.
   - `reader = true` has three small models read the short form of every text.
   - `dollars_a_day` is the most that the looks of a UTC day may cost; without it none begins. A look that is cut off counts as all
     that it might have cost.
   - `writer = "<model>"` names the model that reads what the ways named, six texts at the most, and keeps what bears, or nothing.
-    Without it nobody judges, and the best three are handed over.
+    What a page, an issue or a tool's output claims never makes it leave a text out. Without it nobody judges, and the best three
+    are handed over.
   - What the reader has in view does not come up again, nor what was weighed for it within its last four calls at the same kind of
     step.
   - The judge also reads the passages nearest to these texts of what the conversation was started with: its system prompt, with the

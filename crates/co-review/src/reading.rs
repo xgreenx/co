@@ -696,6 +696,25 @@ impl Reading {
         }))
     }
 
+    /// How the change itself begins in the text that lies in `folder`, at most `most` characters: behind what is told about it. Empty
+    /// where no text lies there.
+    pub fn change(folder: &Path, most: usize) -> io::Result<String> {
+        let heads = [Section::Change, Section::Plain, Section::Tests]
+            .map(|section| format!("\n## {section}\n\n"));
+        for number in (1..).map_while(NonZeroUsize::new) {
+            let Some(Part { text, .. }) = Reading::part(folder, number)? else {
+                break;
+            };
+            let begins = heads
+                .iter()
+                .filter_map(|head| Some(text.find(head)? + head.len()));
+            if let Some(change) = begins.min().and_then(|at| text.get(at..)) {
+                return Ok(change.chars().take(most).collect());
+            }
+        }
+        Ok(String::new())
+    }
+
     /// Writes each part to a file of `folder`, in place of those of another text, and gives the files in their order.
     pub fn write(&self, folder: &Path) -> io::Result<Vec<PathBuf>> {
         folder.make_own()?;

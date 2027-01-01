@@ -80,6 +80,7 @@ impl DraftWords {
             met: Vec::new(),
             met_after: None,
             rounds: None,
+            remembered: false,
             gave: None,
             unread: BTreeSet::new(),
             is_coworkers: false,

@@ -819,3 +819,58 @@ fn an_answer_about_a_trace_stays_while_neither_side_changes() -> Outcome {
     assert_eq!(text.matches(r#""shown":"""#).count(), 2, "{text}");
     Ok(())
 }
+
+/// A memory is looked for by what the reviewer found and by the change itself, which stands behind a long text about the request. Who
+/// searches reads the first 3,000 characters alone, and who judges the first 4,000 and the last 2,000. Breaks: give the text about the
+/// request in place of the change; look for the change in the first part alone; let long findings take all the room, or a long change
+/// push the components out; or name what was taken back.
+#[test]
+fn a_review_is_told_by_its_findings_and_its_change() -> Outcome {
+    let folder = tempfile::tempdir()?;
+    let path = folder.path().join("form.json");
+    let long = "+    bake(bread);\n".repeat(2_000);
+    let diff = format!(
+        "diff --git a/src/oven.rs b/src/oven.rs\n@@ -1 +1,2001 @@\n+fn opens_at_nine() {{}}\n{long}"
+    );
+    let finding = |text: &str, more: &str| {
+        format!(r#"{{"where":"src/oven.rs:1","text":"{text}"{more}}}"#)
+    };
+    let taken_back = finding("It burns.", r#","withdrawn":"it is cold""#);
+    let found = finding(&format!("It opens early. {}", "so ".repeat(2_000)), "");
+    for (findings, about) in [
+        (String::new(), 20_000),
+        (String::new(), 60_000),
+        (format!("{found},{taken_back}"), 20_000),
+    ] {
+        let form = format!(
+            r#"{{"request":"{URL}","task":"T-0001","head":"{}","review":{{"decision":"","read":"","findings":[{findings}],
+                "components":[{{"name":"the shop's hours","held":true,"why":"nobody reads them"}}]}}}}"#,
+            "a".repeat(40)
+        );
+        fs::write(&path, form)?;
+        let text = Reading::of(
+            &"How to hand it in.\n".repeat(about / 19),
+            &diff,
+            &Beside::default(),
+            Printed::said(None),
+        );
+        text.write(&ReviewForm::text(&path))?;
+        let words = ReviewForm::of(&path, &pull(URL))?.in_words(&path);
+        let begins: String = words.chars().take(3_000).collect();
+        assert!(begins.contains("fn opens_at_nine()"), "{begins}");
+        assert_eq!(begins.contains("It opens early."), !findings.is_empty());
+        assert!(!words.contains("How to hand it in."), "{begins}");
+        assert!(!words.contains("It burns."), "{begins}");
+        let ends = "- the shop's hours: nobody reads them\n";
+        assert!(
+            words.ends_with(ends) && words.len() < 20_000,
+            "{}",
+            words.len()
+        );
+    }
+    let bare = folder.path().join("bare.json");
+    fs::copy(&path, &bare)?;
+    let words = ReviewForm::of(&bare, &pull(URL))?.in_words(&bare);
+    assert!(words.contains("It opens early."), "{words}");
+    Ok(())
+}

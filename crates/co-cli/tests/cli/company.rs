@@ -147,6 +147,11 @@ use co_lints::{
     Gap,
     Linted,
 };
+use co_memory::finder::{
+    HandInRoute,
+    Remembered,
+    StepAsk,
+};
 use co_messages::{
     envelope::{
         AnsweredBy,
@@ -395,6 +400,9 @@ struct Queue {
     behind: KeepsChat,
     /// What each member has in hand.
     hands: BTreeMap<String, InHand>,
+    /// What the memory holds on a review, and each review that it was asked about.
+    remembers: Option<Remembered>,
+    reviewed: Vec<StepAsk>,
 }
 
 /// A command that runs in the background of a chat.
@@ -426,6 +434,7 @@ fn piece() -> GivenPiece {
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum Written {
+    HandIn(Box<StepAsk>),
     /// Of which actions the conversations are asked for.
     Held(Which),
     Decisions(DecisionsAsk),
@@ -724,6 +733,11 @@ impl Case {
                         over: false,
                         known_by: Vec::new(),
                     }])
+                }
+                (HandInRoute::NAME, Some(Written::HandIn(asked)), _) => {
+                    let mut queue = taken.1.lock().expect("the queue");
+                    queue.reviewed.push(*asked);
+                    Answer::of(&queue.remembers)
                 }
                 (RestRoute::NAME, _, _) => Answer::of(&taken.1.lock().expect("the queue").rest),
                 (NewsRoute::NAME, _, _) => Answer::of(&taken.1.lock().expect("the queue").news),

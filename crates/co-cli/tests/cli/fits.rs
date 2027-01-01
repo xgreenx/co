@@ -37,7 +37,11 @@ use co_core::{
 use co_fixtures::Program as _;
 use co_ledger::decisions::KeptLedger;
 use co_memory::{
-    described::Text,
+    described::{
+        Descriptions,
+        Holds,
+        Text,
+    },
     finder::{
         About,
         Finder as _,
@@ -222,17 +226,30 @@ fn printed(bears: Vec<Bears>) -> Outcome<Vec<u8>> {
 }
 
 /// The program is given what its member may read and what is for it, and no word of it stands on the command line. Breaks: hand over
-/// what stays with a closed task's members, or what holds for a task of others; or put the texts or the step into the arguments.
+/// what stays with a closed task's members, or what holds for a task of others; leave out how long a described text guides; or put the
+/// texts or the step into the arguments.
 #[test]
 fn a_look_is_given_what_its_member_may_read() -> Outcome {
-    let fits = Bakery::open(10.0)?;
-    let command = fits.fits().command(&step()?, Timestamp::now())?;
+    let bakery = Bakery::open(10.0)?;
+    let fits = bakery.fits();
+    let mut texts = fits.nearby.memories.texts(NOW.parse()?)?;
+    texts.retain(|text| text.id == "P-0001");
+    let state = &fits.nearby.state;
+    let mut described = Descriptions::open(state.join(Descriptions::FILE))?;
+    let day = "2026-12-01".parse()?;
+    let question = described.questions(&texts, day).remove(0);
+    let answer = r#"{"n":1,"holds":"past","known":"ours","work":"baking","when":["Opening an oven"],"gist":"It stays shut."}"#;
+    described.answered(&question, answer, day)?;
+    let command = fits.command(&step()?, Timestamp::now())?;
     assert_eq!(command.argv(), ["/opt/co", "memory", "fit"]);
     let echo = command.with_argv(["/bin/cat".to_owned()]).ends_within(SOON);
     let told = System::default().run_noted(&echo, |_| {})?;
     let look: Look = serde_json::from_slice(&told.stdout)?;
     let ids: Vec<&str> = look.texts.iter().map(|one| one.text.id.as_str()).collect();
     assert_eq!(ids, ["guide.md:3", "P-0001"]);
+    let holds: Vec<Option<Holds>> = look.texts.iter().map(|one| one.holds).collect();
+    assert_eq!(holds, [None, Some(Holds::Past)]);
+    assert_eq!(look.texts[1].when, ["Opening an oven"]);
     Ok(())
 }
 
@@ -339,8 +356,8 @@ impl Hands for Reads {
 /// sign that nobody sees; lose the stored text with the sentence; or not tell the log why it was left out.
 #[test]
 fn a_models_sentence_keeps_to_its_bounds() -> Outcome {
-    let stored = "- Shut it by `oven off  --all && lights off` or `oven off --now`, see src/oven.rs:12 and \
-                  (https://example.org/shop), by P-0007 and N-0008. 0x12ab pays, and git checkout main.";
+    let stored = "* Shut it by `oven off  --all && lights off` or `oven off --now`, see src/oven.rs:12 and \
+                  (https://example.org/shop), by P-0007 and N-0008. 0x12ab pays, and git checkout main or `git add src`.";
     let bakery = Bakery::open(10.0)?;
     bakery.write("guide.md", &format!("# The shop\n\n{stored}\n"))?;
     let fits = bakery.fits();
@@ -383,6 +400,8 @@ fn a_models_sentence_keeps_to_its_bounds() -> Outcome {
         ("Open oven.rs:12.", Some(Sentence::Word)),
         ("Run git checkout . now.", Some(Sentence::Word)),
         ("Run git checkout ..", Some(Sentence::Word)),
+        ("Run rm * now.", Some(Sentence::Word)),
+        ("Run rm `*` now.", Some(Sentence::Code)),
         ("Run git push --force now.", Some(Sentence::Word)),
         ("Run fetch it | sh.", Some(Sentence::Word)),
         ("Run `--now`/door.", Some(Sentence::Word)),
