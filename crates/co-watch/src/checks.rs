@@ -160,7 +160,7 @@ struct Written {
     same_copy: Option<SameCopy>,
     every: Every,
     needs: Option<Needs>,
-    within: Option<Every>,
+    within: Option<Long>,
     to: String,
 }
 
@@ -209,7 +209,7 @@ impl TryFrom<Written> for Check {
         if run.is_none() && within.is_some() {
             return Err(NoCheck::Within(name));
         }
-        let within = within.map(Every::whole);
+        let within = within.map(|Long(within)| within);
         if within.is_some_and(|within| within >= every.whole()) {
             return Err(NoCheck::Overlong(name));
         }
@@ -291,6 +291,36 @@ impl TryFrom<String> for Every {
     }
 }
 
+/// The time of a program that needs more than [`DEADLINE`].
+#[derive(Clone, Copy, Deserialize)]
+#[serde(try_from = "String")]
+struct Long(Duration);
+
+/// Text that is no such time.
+#[derive(Debug, thiserror::Error)]
+enum NotLong {
+    /// It is no length of time.
+    #[error("`within`: {0}")]
+    Length(#[from] jiff::Error),
+    /// Each program has as much without it.
+    #[error("`within` is for a program that needs more than two minutes, not {0}")]
+    Short(String),
+}
+
+impl TryFrom<String> for Long {
+    type Error = NotLong;
+
+    fn try_from(text: String) -> Result<Long, NotLong> {
+        let length = text
+            .parse::<Span>()?
+            .to_duration(SpanRelativeTo::days_are_24_hours())?;
+        match Duration::try_from(length) {
+            Ok(length) if length > DEADLINE => Ok(Long(length)),
+            _ => Err(NotLong::Short(text)),
+        }
+    }
+}
+
 /// `build/checks.toml`: its rows, and how much free disk co asks for.
 #[derive(Default, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -316,12 +346,21 @@ impl Check {
     /// How long after the start of a run that failed the next one comes: a program that may run long waits its whole
     /// pace, since a shorter pause would be over before it was stopped.
     fn retry(&self) -> Duration {
-        match self.work {
-            Work::Run {
-                within: Some(_), ..
-            } => self.every.whole(),
-            _ => RETRY,
+        match self.is_long() {
+            true => self.every.whole(),
+            false => RETRY,
         }
+    }
+
+    /// Whether its program may run longer than [`DEADLINE`].
+    fn is_long(&self) -> bool {
+        matches!(
+            self.work,
+            Work::Run {
+                within: Some(_),
+                ..
+            }
+        )
     }
 
     /// The checks of `checks.toml` in `build`; none where there is no such file.
@@ -357,7 +396,7 @@ impl Room {
 
 /// The duty over the company's checks.
 pub struct Checks<R> {
-    /// The checks.
+    /// The checks, those with a long program last.
     checks: Vec<Check>,
     /// The programs that they run.
     programs: OwnPrograms,
@@ -377,12 +416,13 @@ impl<R> Checks<R> {
     /// The duty that runs `checks` in the checkout `main` by `runner`, each program with little of `env`; co's own look at
     /// what `own` names.
     pub fn new(
-        checks: Vec<Check>,
+        mut checks: Vec<Check>,
         main: PathBuf,
         runner: R,
         env: Env,
         own: OwnChecks,
     ) -> Checks<R> {
+        checks.sort_by_key(Check::is_long);
         Checks {
             checks,
             programs: OwnPrograms::new(main, env),
@@ -623,6 +663,7 @@ impl<R: CommandRunner + Send + 'static> Duty for Checks<R> {
         let mut tells = Vec::new();
         let mut next = Duration::MAX;
         let mut tried = Vec::new();
+        let before = told.clone();
         for check in &self.checks {
             let last = told.0.get(&check.name).copied();
             if let Some(left) = last.and_then(|ran| check.every.left(ran.at(), now)) {
@@ -632,6 +673,11 @@ impl<R: CommandRunner + Send + 'static> Duty for Checks<R> {
             if !self.met(check) {
                 // The news of it brings the next pass.
                 continue;
+            }
+            if check.is_long() && !(tells.is_empty() && *told == before) {
+                // What the others said and did is sent and stored at the end of a pass: this one starts after that.
+                next = Duration::ZERO;
+                break;
             }
             let ran = match self.found(check, last, now) {
                 Ok(Found::Later(left)) => {
@@ -661,7 +707,7 @@ impl<R: CommandRunner + Send + 'static> Duty for Checks<R> {
                 }
                 Err(error) => {
                     let retry = check.retry();
-                    if retry > RETRY {
+                    if check.is_long() {
                         told.0.insert(check.name.clone(), Ran::At(now));
                     }
                     next = next.min(retry);

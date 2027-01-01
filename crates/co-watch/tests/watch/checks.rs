@@ -248,12 +248,13 @@ impl CommandRunner for Noted {
     }
 }
 
-/// Break: stop each program after the same time, and one that needs longer never ends.
+/// Breaks: stop each program after the same time; or start a long one in a pass that has something to send or to store,
+/// and both wait until it ended.
 #[test]
-fn a_program_has_the_time_that_its_row_gives() {
+fn a_long_program_has_its_time_and_starts_once_the_others_are_told() {
     let checkout = Checkout::new();
     checkout.program("disk", "true");
-    checkout.program("queue", "true");
+    checkout.program("queue", "echo 'Four wait.'");
     let rows = ROWS.replacen("every = \"1d\"", "every = \"1d\"\nwithin = \"15m\"", 1);
     let noted = Noted::default();
     let mut duty = Checks::new(
@@ -263,12 +264,17 @@ fn a_program_has_the_time_that_its_row_gives() {
         Env::current(),
         own(),
     );
+    let mut told = ChecksTold::default();
+    let times = || noted.0.lock().expect("the notes").clone();
+    let (short, long) = (Duration::from_secs(120), Duration::from_secs(900));
 
-    duty.pass(&mut ChecksTold::default(), at(NOON))
-        .expect("a pass");
+    let first = duty.pass(&mut told, at(NOON)).expect("a pass");
+    assert_eq!(first, [Tell::notice("team-lead", "Four wait.", Wake::Now)]);
+    assert_eq!(times(), [short]);
+    assert!(duty.every(at(NOON)) <= Duration::from_secs(1));
 
-    let noted = noted.0.lock().expect("the notes");
-    assert_eq!(*noted, [Duration::from_secs(900), Duration::from_secs(120)]);
+    assert!(duty.pass(&mut told, at(NOON)).expect("a pass").is_empty());
+    assert_eq!(times(), [short, long]);
 }
 
 /// Breaks: try a long program again after five minutes, and it starts anew as soon as it was stopped; or forget that it
@@ -277,14 +283,9 @@ fn a_program_has_the_time_that_its_row_gives() {
 fn a_long_program_that_fails_waits_for_its_next_turn() {
     let checkout = Checkout::new();
     checkout.program("walk", "echo ran >> walk.log; exit 3");
-    checkout.program("queue", "true");
-    let rows = ROWS.replace("\"disk\"", "\"walk\"").replacen(
-        "every = \"1d\"",
-        "every = \"6h\"\nwithin = \"15m\"",
-        1,
-    );
+    let row = "[[check]]\nname = \"walk\"\nrun = \"walk\"\nevery = \"6h\"\nwithin = \"15m\"\nto = \"manager\"\n";
     let mut duty = Checks::new(
-        checkout.load(&rows).expect("the checks"),
+        checkout.load(row).expect("the check"),
         checkout.root().to_owned(),
         System::default(),
         Env::current(),
@@ -783,6 +784,8 @@ fn a_row_names_one_check_with_all_its_figures() {
         (&format!("needs = \"docker\"\n{disk}"), "`needs`"),
         (&format!("within = \"15m\"\n{disk}"), "goes with `run`"),
         ("run = \"disk\"\nwithin = \"30d\"", "shorter than `every`"),
+        ("run = \"disk\"\nwithin = \"45s\"", "`within` is for"),
+        ("run = \"disk\"\nwithin = \"long\"", "`within`:"),
         ("docker_disc = { gb = 50, percent = 80 }", "docker_disc"),
         ("docker_disk = { gb = 50 }", "percent"),
         ("docker_disk = { gb = 50, percent = 101 }", "101 %"),
