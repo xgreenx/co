@@ -829,6 +829,9 @@ impl PostHook {
                 }
                 let Gained { refused, ended } = lines.gained(&conversation, text);
                 let runs = LongRuns::of(&home, &conversation);
+                if let Some(call) = &call {
+                    runs.stop(call);
+                }
                 if let (Some(id), Some(call), Some(folder)) =
                     (input.call(), &call, &input.cwd)
                 {
