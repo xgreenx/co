@@ -77,7 +77,7 @@ pub(crate) struct Built {
     features: BTreeSet<String>,
     /// The ids of the rows that leave open which features they serve.
     silent: BTreeSet<String>,
-    /// The merged design that each of the rows came from, by the row's id.
+    /// The merged design behind each of the rows, by the row's id.
     designed: BTreeMap<String, RowsDesigned>,
     /// The questions to the owner behind the answers that stand for the rows.
     asked: BTreeSet<QuestionId>,
@@ -98,7 +98,7 @@ impl Built {
             if row.names_no_feature {
                 built.silent.insert(row.id().to_owned());
             }
-            if let Some(design) = task.designed.get(row.id()) {
+            if let Some(design) = task.design_behind(row.id()) {
                 built.designed.insert(row.id().to_owned(), design.clone());
             }
             let said = task.points.get(row.id()).into_iter().flatten();
@@ -622,14 +622,14 @@ impl Company<'_> {
     }
 
     /// What stands for each point of the owner that `row` of `task` builds: the row's own answer, else that of the design
-    /// it came from.
+    /// behind it.
     pub fn agreed(
         &self,
         task: &Task,
         row: &str,
     ) -> Result<Vec<PointAgreed>, CompanyError> {
         let mut said = BTreeMap::new();
-        if let Some(design) = task.designed.get(row) {
+        if let Some(design) = task.design_behind(row) {
             let store: &ReadStore = self.store.as_ref();
             let plan = store.plan(&task.id)?;
             let builds = RowPoints::of(store, &task.id, &plan, &[row.to_owned()])?;

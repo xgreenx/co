@@ -238,9 +238,13 @@ fn a_row_of_eight_points_says_once_what_it_touches() {
         desk.0.plan()
     );
     assert_eq!(desk.row("team-lead", "Fee", &["--add", "In cents."]), None);
-    let why = desk.row("team-lead", "Fee", &["--set", "risk=money, keys"]);
-    let why = why.expect("no GitHub");
+    let risky = ["--set", "risk=money, keys", "--without", "dry-peer"];
+    let why = desk.row("team-lead", "Fee", &risky).expect("no GitHub");
     assert!(why.contains(OPENS), "{why}");
+    assert!(why.contains("/Fee --without dry-peer` opens it"), "{why}");
+    let emptied = desk.row("team-lead", "Fee", &["--set", "risk="]);
+    let why = emptied.expect("only `none` takes it back");
+    assert!(why.contains("--set \"risk=money\""), "{why}");
 
     let taken = "dry-developer (took; was free (developer))";
     let built = PAGE.replace("dry-developer", taken);
@@ -252,6 +256,23 @@ fn a_row_of_eight_points_says_once_what_it_touches() {
         None,
         "an old one"
     );
+}
+
+/// Breaks: write no large row of a task whose texts stay with its members, since nobody else may read its design; or say
+/// nothing of that.
+#[test]
+fn a_row_whose_texts_stay_with_its_members_is_written_without_a_design() {
+    let desk = TwoRows::designing();
+    desk.0.closes_its_task();
+    let row = format!("{}/Fee", desk.0.task());
+    let line = ["plan", "row", &row, "--set", "points=8", "--set"];
+    let told = |risk: &str| {
+        let line = [&line[..], &[risk]].concat();
+        desk.0.runs("team-lead", &line).expect("written")
+    };
+    assert!(!told("risk=none").contains("read one by hand"));
+    let told = told("risk=money");
+    assert!(told.contains("read one by hand"), "{told}");
 }
 
 /// Breaks: ask for a second design of a row whose design is open, or merged; or write the row before a role is refused there.

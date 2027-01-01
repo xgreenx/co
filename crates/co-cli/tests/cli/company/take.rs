@@ -617,3 +617,58 @@ fn a_member_writes_how_far_its_row_is_and_everybody_reads_it() {
         joins.err
     );
 }
+
+/// Break: hand over a row that its design left one piece without a word of that.
+#[test]
+fn a_take_shows_the_design_that_left_its_row_one_piece() {
+    let case = Case::new();
+    let _post = case.daemon();
+    case.hire("dev-9", "developer");
+    fs::write(case.path("plan.md"), PLAN).expect("a plan");
+    let design = "https://github.com/acme/designs/pull/7";
+    let of = PrRow {
+        url: pull(design).into(),
+        row: "A".to_owned(),
+        beside: Vec::new(),
+    };
+    let seat = PrTagged {
+        url: pull(design).into(),
+        importance: Designs::seat("architect"),
+        groups: vec![vec!["architect".to_owned()]],
+        holds: ScopePlaces::default(),
+        without: Vec::new(),
+    };
+    let merged = PrSettled {
+        url: pull(design).into(),
+        state: PrState::Merged,
+    };
+    let whole = RowsDesigned {
+        rows: Vec::new(),
+        of: "A".to_owned(),
+        url: pull(design),
+        commit: "d".repeat(40).parse().expect("a commit"),
+    };
+    let events = [
+        linked(design),
+        of.into(),
+        seat.into(),
+        merged.into(),
+        whole.into(),
+    ];
+    for body in events {
+        let by = session("local_team-lead");
+        let written = case.folder.append(&case.task, &by, body, None);
+        written.expect("an event");
+    }
+    let ran = case.co("dev-9", &["take", &case.task, "A"], "");
+    assert_eq!(ran.code, Some(0), "{}", ran.err);
+    let told = format!(
+        "\n{}/A has a design, which leaves it one piece: ",
+        case.task
+    );
+    assert!(
+        ran.out.contains(&told) && ran.out.contains(design),
+        "{}",
+        ran.out
+    );
+}

@@ -1215,6 +1215,15 @@ fn nobody_reads_a_design_of_their_own() {
         have.iter().any(|one| one.session == ARCHITECT)
     };
     assert!(has(&seats), "a word at their design reaches them");
+    let is_busy = |seats: &Seats| {
+        let set = seats.duty.settings.now();
+        seats.duty.staff.seats(&set).unwrap().reads(ARCHITECT)
+    };
+    assert!(is_busy(&seats));
+    seats.verdict(ARCHITECT, "architect", Decision::Approve);
+    seats.called();
+    assert!(!is_busy(&seats), "they handed it in, and may read another");
+    assert!(has(&seats));
     seats.github(Told {
         state: PrState::Merged,
         ..READY
@@ -1227,6 +1236,20 @@ fn nobody_reads_a_design_of_their_own() {
     seats.write(WATCHER, settled);
     seats.called();
     assert!(!has(&seats), "it is over");
+}
+
+/// Break: know the author of a design by their link alone, and one who forgot it reads their own.
+#[test]
+fn who_wrote_a_design_and_never_linked_it_gets_no_seat_on_it() {
+    let mut seats = Seats::of(DRAFT);
+    seats.calls_designers();
+    seats.called();
+    seats.take(ARCHITECT, Some(URL)).unwrap();
+    seats.github(READY);
+    for _ in 0..2 {
+        assert!(!seats.called().contains(&ARCHITECT.to_owned()));
+        assert!(seats.take(ARCHITECT, Some(URL)).is_err());
+    }
 }
 
 /// Breaks: call somebody who was left out to write the design, or to read it.

@@ -20,6 +20,7 @@ use std::{
     },
     io,
     mem,
+    ops::Not,
     sync::Arc,
     time::Duration,
 };
@@ -211,6 +212,9 @@ struct Said {
     /// When its builder last worked on something else since, so that the question lay unheard at the row.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     left: Option<At>,
+    /// Of a design, whether it was looked at if it lists rows; the version before looked at none.
+    #[serde(default, skip_serializing_if = "Not::not")]
+    looked: bool,
 }
 
 /// A merged row at one pass.
@@ -269,9 +273,10 @@ impl Round {
         };
         let (id, name) = (&task.id, LastMergeTold::design_of(row.id()));
         let before = told.rows.get(id).and_then(|rows| rows.get(&name));
-        let said = match before.filter(|said| said.merged == merged) {
-            Some(said) => said.clone(),
-            None => {
+        let before = before.filter(|said| said.merged == merged);
+        let said = match before {
+            Some(said) if said.looked => said.clone(),
+            _ => {
                 let freed = task.id.parse().map_err(Refusal::of).and_then(|task| {
                     let row = row.id().to_owned();
                     ends.frees(&Subtask { task, row })
@@ -293,7 +298,9 @@ impl Round {
                              of its `rows.md` into the plan in the place of `{row}`.",
                             row = row.id()
                         );
-                        self.tells.push(Tell::owed(lead, &text, Wake::Now));
+                        if before.is_none_or(|said| said.text != text) {
+                            self.tells.push(Tell::owed(lead, &text, Wake::Now));
+                        }
                         text
                     }
                     Err(error) => {
@@ -305,6 +312,7 @@ impl Round {
                 Said {
                     merged,
                     text,
+                    looked: true,
                     ..Said::default()
                 }
             }

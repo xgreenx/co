@@ -122,20 +122,27 @@ impl Command for PlanArgs {
         let out = &mut *ctx.out;
         match part {
             Some(PlanPart::Row(row)) => {
-                let designs_first =
-                    place.build().limits().map_err(Refusal::of)?.designs_first;
+                let limits = place.build().limits().map_err(Refusal::of)?;
                 let held = store.text(row.row.task.as_str(), HandFile::Plan.file())?;
                 let task = store.load(row.row.task.as_str())?;
-                let design = row.design(&co, designs_first, &task, &held)?;
+                let design = row.design(&co, &limits, &task, &held)?;
+                let by_hand = row.is_read_by_hand(&limits, &task, &held)?;
+                let named = row.row.clone();
                 let (id, planned) = row.write(&mut co)?;
                 place.tell_planned(out, store, &id, &[planned])?;
+                if by_hand {
+                    out.print(format_args!(
+                        "{named} gets no design by `co`, since the texts of {id} stay with its members: have them read one by hand \
+                         before somebody builds it.\n"
+                    ))?;
+                }
                 if let Some(design) = design {
-                    let row = design.row.clone();
+                    let (row, who) = (design.row.clone(), design.who.clone());
                     let opened = design.opens(place, &mut place.judging(store)?, out);
                     // The row is written, and nobody takes it before its design.
                     opened.map_err(|why| {
                         Refusal::new(format!(
-                            "{row} is written and its design is not open: {}. `co pr design {row}` opens it",
+                            "{row} is written and its design is not open: {}. `co pr design {row}{who}` opens it",
                             why.reason()
                         ))
                     })?;

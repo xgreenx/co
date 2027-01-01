@@ -305,6 +305,22 @@ impl Case {
         sent.map(|sent| (sent.to.join(" "), sent.text)).collect()
     }
 
+    /// What it keeps reads as the version before wrote it, which looked at no design.
+    fn forgets_looks(&self) {
+        let looked = ",\"looked\":true";
+        let files = fs::read_dir(self.desk.state.path()).unwrap();
+        let kept = files.filter_map(|file| {
+            let file = file.unwrap().path();
+            let text = fs::read_to_string(&file).ok()?;
+            text.contains(looked).then_some((file, text))
+        });
+        let kept: Vec<_> = kept.collect();
+        assert_eq!(kept.len(), 1, "what was said is kept once");
+        for (file, text) in kept {
+            fs::write(file, text.replace(looked, "")).unwrap();
+        }
+    }
+
     /// The peer's open asks.
     fn open(&self) -> usize {
         self.desk
@@ -546,6 +562,29 @@ fn a_row_whose_design_lists_none_is_free_and_its_lead_has_nothing_to_do() {
     let asks = |mailroom: &Mailroom| mailroom.inbox(to).queue().count();
     assert_eq!(case.desk.room.read(asks), 0);
     assert_eq!(case.told(), []);
+}
+
+/// Break: take what the version before said of a merged design, which looked for no rows, for an answer on them.
+#[test]
+fn a_row_whose_design_merged_before_this_version_is_free_too() {
+    let mut case = Case::new();
+    case.plan("| Menu: the page | free (developer) | | open |");
+    case.links(URL);
+    case.log(designs(URL));
+    case.settles(URL, PrState::Merged);
+    assert_eq!(case.told().len(), 1);
+    case.forgets_looks();
+    assert_eq!(case.told(), [], "the same word goes out once");
+
+    *case.kept.whole.lock().unwrap() = Some(true);
+    assert_eq!(case.told(), [], "it was looked at");
+    case.forgets_looks();
+    let told = case.told();
+    assert!(
+        told.iter()
+            .any(|(_, text)| text.contains("free as one piece")),
+        "{told:?}"
+    );
 }
 
 /// Breaks: tell of a design whose row the owner's stop holds while others go on; or never, once he lifts it.

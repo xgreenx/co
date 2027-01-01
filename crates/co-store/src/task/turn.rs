@@ -60,6 +60,7 @@ use super::{
     Needed,
     Needs,
     NoCarry,
+    Of,
     Task,
     Voice,
 };
@@ -738,6 +739,17 @@ impl Task {
     pub fn tagged_groups(&self, pr: &impl NamesChange) -> Vec<&Group> {
         let tagged = self.tagged.get(pr).into_iter();
         tagged.flat_map(|by| by.values().flatten()).collect()
+    }
+
+    /// Whether the member of `session` recorded a verdict of its own on the open design of `row`, as who hands it in does.
+    pub fn has_handed_in(&self, row: &str, session: &str) -> bool {
+        self.open_requests_of(row, Of::Design).any(|design| {
+            let thread = self.thread(&design.subject());
+            thread.iter().any(|entry| {
+                entry.verdict().is_some()
+                    && self.member_id(&entry.event.session) == session
+            })
+        })
     }
 
     /// The sessions of those who are to have no part in `pr`, the design of a row, neither writing nor reading it.

@@ -341,9 +341,10 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             let moved = held.is_none_or(|held| held.points != row.points);
             let changed = held.is_none_or(|held| held.risk != row.risk);
             match &row.risk {
-                Ok(None) => sized && moved,
+                // What a row said before is taken back by `none` alone.
+                Ok(None) => sized && (moved || changed),
                 Ok(Some(_)) => false,
-                Err(_) => changed,
+                Err(_) => changed || sized && moved,
             }
         };
         let open = after.every().iter();

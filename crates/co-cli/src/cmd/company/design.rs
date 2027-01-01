@@ -1,6 +1,7 @@
 //! `co pr design`: the draft request in which a row is designed before anybody writes its code.
 
 use std::{
+    fmt,
     io::Write,
     path::Path,
     process::ExitCode,
@@ -83,6 +84,18 @@ impl WhoReads {
             role: self.role.as_deref(),
             without: &self.without,
         }
+    }
+}
+
+impl fmt::Display for WhoReads {
+    /// As it was typed, behind a space each.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if let Some(role) = &self.role {
+            write!(f, " --role {role}")?;
+        }
+        self.without
+            .iter()
+            .try_for_each(|member| write!(f, " --without {member}"))
     }
 }
 

@@ -1,6 +1,7 @@
 //! How the rows of a merged design come into the plan in the place of the row that was designed.
 
 use std::{
+    cell::Cell,
     fs,
     path::Path,
     sync::Arc,
@@ -410,9 +411,12 @@ fn a_large_row_goes_to_nobody_before_it_is_split() -> Outcome {
         id: member.session.clone(),
         claude: None,
     };
+    let closed = Cell::new(false);
     let refused = |row: &str, designs_first: bool| -> Outcome<Option<String>> {
+        let of_task = desk.task.parse()?;
         let limits = StaffLimits {
             designs_first,
+            closed: closed.get().then_some(of_task).into_iter().collect(),
             ..StaffLimits::default()
         };
         let taker = Taker {
@@ -435,6 +439,13 @@ fn a_large_row_goes_to_nobody_before_it_is_split() -> Outcome {
     let opens = says(&format!("`co pr design {id}/Menu` opens its design"));
     assert_eq!(refused("Menu", true)?, Some(opens.clone()));
     assert_eq!(refused("Menu", false)?, None);
+    closed.set(true);
+    assert_eq!(
+        refused("Menu", true)?,
+        None,
+        "nobody else may read a design of it"
+    );
+    closed.set(false);
     assert_eq!(refused("Fee", true)?, None);
     let taken = refused("Roof", true)?.ok_or("it is dev-b's")?;
     assert!(taken.contains("is not free"), "{taken}");
@@ -521,6 +532,10 @@ fn a_design_without_rows_leaves_its_row_whole() -> Outcome {
     }
     let task = case.task()?;
     assert!(task.is_left_whole("Menu"));
+    let behind = task
+        .design_behind("Menu")
+        .ok_or("whoever takes it reads it")?;
+    assert_eq!((behind.of.as_str(), &behind.url), ("Menu", &pull(DESIGN)));
     let told = |event: &&Arc<Event>| matches!(event.body, Body::RowsDesigned(_));
     assert_eq!(task.events.iter().filter(told).count(), 1);
     Ok(())

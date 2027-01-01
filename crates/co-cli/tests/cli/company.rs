@@ -1504,6 +1504,14 @@ impl Desk {
         }
     }
 
+    /// The texts of its task stay with the members of that.
+    pub(crate) fn closes_its_task(&self) {
+        let notes = self.build.join("notes.toml");
+        fs::remove_file(&notes).expect("the link to it");
+        let closed = format!("task = \"T-0007\"\nclosed = [\"{}\"]\n", self.task());
+        fs::write(&notes, closed).expect("the notes' table");
+    }
+
     /// Puts `now` where the routing table says `was`.
     pub(crate) fn routes(&self, was: &str, now: &str) {
         let routing = self.build.join("routing.toml");

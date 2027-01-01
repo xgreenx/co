@@ -568,7 +568,7 @@ impl<G> StageReads<G> {
             false => vec![None; rows.len()],
         };
 
-        let designs_first = self.settings.now().limits.designs_first;
+        let set = self.settings.now();
         let (mut rows_told, mut left_out) = (BTreeMap::new(), BTreeSet::new());
         for (one, used) in rows.into_iter().zip(used) {
             let OpenRow {
@@ -615,7 +615,7 @@ impl<G> StageReads<G> {
             if task.is_unmended(row.id(), prs.iter().copied()) {
                 stood.next = Next::of(&state, &[], steps);
             }
-            if designs_first
+            if set.limits.designs_first_in(&task.id)
                 && matches!(stood.next, Next::Begin(_))
                 && let Some(large) = LargeRow::of(task, row)
             {

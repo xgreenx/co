@@ -63,6 +63,17 @@ impl RowWrite<'_> {
         })
     }
 
+    /// Those of [`RowWrite::ADDED`] that this writes a cell of, as a text names them.
+    fn added(&self) -> String {
+        let written =
+            |added: &&str| self.cells.iter().any(|cell| cell.heading == **added);
+        let added = RowWrite::ADDED.into_iter().filter(|added| written(&added));
+        added
+            .map(|added| format!("`{added}`"))
+            .collect::<Vec<_>>()
+            .join(" or ")
+    }
+
     /// The row as it reads in the plan `held` with this.
     pub fn row_over(&self, held: &str) -> Result<Row, Refusal> {
         let text = self.over(&self.widened(held)?)?;
@@ -129,8 +140,9 @@ impl Company<'_> {
         let file_now = store.text(task.as_str(), file)?;
         if row.widened(&file_now)? != file_now && self.edited_plan(&rewrite)?.is_some() {
             return Err(Refusal::new(format!(
-                "plan.md of {task} was edited past `co plan`, and this adds a column to it: write the whole plan \
-                 with `co plan` first, then this row."
+                "plan.md of {task} was edited past `co plan`, and this adds the column {} to it: write the whole plan \
+                 with `co plan` first, then this row.",
+                row.added()
             ))
             .into());
         }

@@ -18,7 +18,11 @@ use co_cli::cmd::daemon::draftreviews::{
     KnowsDrafts,
 };
 use co_core::{
+    Designs,
+    PrRow,
+    PrTagged,
     PullRequestRef,
+    ScopePlaces,
     Whole as _,
 };
 use co_fixtures::{
@@ -29,7 +33,9 @@ use co_fixtures::{
         TaskFolder,
         URL,
         commit_id,
+        linked,
         pull,
+        session,
     },
 };
 use co_messages::{
@@ -107,6 +113,26 @@ impl Case {
         ReviewForm::path(&self.home.path().join("work/auditor"), &pull(URL), position)
     }
 
+    /// The request is the design of a row, which `member` linked as theirs.
+    fn writes_the_design(&self, member: &str) {
+        let of = PrRow {
+            url: pull(URL).into(),
+            row: "Menu".to_owned(),
+            beside: Vec::new(),
+        };
+        let seat = PrTagged {
+            url: pull(URL).into(),
+            importance: Designs::seat("architect"),
+            groups: vec![vec!["architect".to_owned()]],
+            holds: ScopePlaces::default(),
+            without: Vec::new(),
+        };
+        for body in [linked(URL), of.into(), seat.into()] {
+            let written = self.tasks.append("T-0001", &session(member), body, None);
+            written.expect("an event");
+        }
+    }
+
     /// What a pass tells once the request stands so.
     fn hears(&self, told: &mut DraftReviewsTold, draft: Option<bool>) -> Vec<Tell> {
         *self.stands.0.lock().whole() = draft;
@@ -170,6 +196,20 @@ fn a_reviewer_hears_once_that_the_request_of_their_form_is_ready() {
     form.write(&path).expect("written");
     assert_eq!(case.hears(&mut told, Some(false)), []);
     assert_eq!(told, DraftReviewsTold::default());
+}
+
+/// Break: call the author of a design to the form that its take wrote while it was a draft.
+#[test]
+fn who_wrote_a_design_hears_of_no_review_of_it() {
+    let case = Case::new();
+    let task = "T-0001".parse().expect("a task");
+    let form = words("a race").form(task, &pull(URL), None);
+    form.expect("a form")
+        .write(&case.form(None))
+        .expect("written");
+    case.writes_the_design("local_auditor");
+    let sent = case.hears(&mut DraftReviewsTold::default(), Some(false));
+    assert_eq!(sent, []);
 }
 
 /// Breaks: open a pipe among the forms as a file, which waits for a writer for good.

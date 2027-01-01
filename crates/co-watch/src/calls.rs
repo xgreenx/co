@@ -101,7 +101,10 @@ use co_store::{
         Act,
         Action,
     },
-    assignments::Assignments,
+    assignments::{
+        Assignment,
+        Assignments,
+    },
     exchanges::Exchanges,
     index::Index,
     order::Subtask,
@@ -1141,9 +1144,15 @@ impl Round<'_> {
         whose
     }
 
-    /// Whether `session` wrote it or a part of it, or works on it.
+    /// Whether `session` wrote it or a part of it, or works on it: of a design also who has the seat in which it was written.
     fn wrote(&self, session: &str) -> bool {
-        self.open.is_by(session) || self.helpers.contains(session)
+        let designs = self.open.designs.clone().map(SeatOf::Design);
+        let has_it = |has: &Assignment| {
+            has.session == session && SeatOf::act(&has.action.act) == designs
+        };
+        self.open.is_by(session)
+            || self.helpers.contains(session)
+            || designs.is_some() && self.have.iter().any(has_it)
     }
 
     /// Whether `session` may fill `vacant`, by what it had to do with the request. Who wrote a part of it reads it apart from that
@@ -2180,13 +2189,16 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
             let one = open
                 .iter()
                 .find(|one| one.seats_of().any(|seat| seat == of));
-            // Its author goes on with it until its request is over.
+            let calls = one.and_then(|one| calls.get(&one.change.to_string()));
+            // Whoever wrote a design keeps its seat until its request is over, linked or not: once it is ready nobody is called to
+            // write it.
+            let is_written =
+                || !calls.is_some_and(|calls| calls.iter().any(|call| call.draft));
             let writes = matches!(of, SeatOf::Design(_))
-                && one.is_some_and(|one| one.is_by(&has.session));
+                && one.is_some_and(|one| one.is_by(&has.session) || is_written());
             if writes {
                 continue;
             }
-            let calls = one.and_then(|one| calls.get(&one.change.to_string()));
             let call = calls
                 .into_iter()
                 .flatten()

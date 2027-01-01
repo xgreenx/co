@@ -10,6 +10,7 @@ use clap::{
 use co_core::{
     PullRequestRef,
     Refusal,
+    StaffLimits,
     TaskId,
 };
 use co_github::GitHub;
@@ -266,13 +267,13 @@ impl PlanRowArgs {
     pub(crate) fn design(
         &self,
         co: &Company<'_>,
-        designs_first: bool,
+        limits: &StaffLimits,
         task: &Task,
         held: &str,
     ) -> Result<Option<DesignArgs>, Refusal> {
         let merged = task.merged_design(&self.row.row);
         let asked = !self.who.is_empty();
-        if !asked && !(designs_first && self.is_sized()) {
+        if !asked && !(limits.designs_first_in(&task.id) && self.is_sized()) {
             return Ok(None);
         }
         if let Some(merged) = merged.filter(|_| asked) {
@@ -294,6 +295,21 @@ impl PlanRowArgs {
             row: self.row.clone(),
             who: self.who.clone(),
         }))
+    }
+
+    /// Whether the row, written over the plan `held` of `task`, needs a design that the members of the task read by hand.
+    pub(crate) fn is_read_by_hand(
+        &self,
+        limits: &StaffLimits,
+        task: &Task,
+        held: &str,
+    ) -> Result<bool, Refusal> {
+        let by_hand = limits.designs_first && !limits.designs_first_in(&task.id);
+        if !by_hand || !self.is_sized() {
+            return Ok(false);
+        }
+        let row = self.write_of(None).row_over(held)?;
+        Ok(LargeRow::of(task, &row).is_some())
     }
 
     /// Writes the row through `co`: its task, and what was written.

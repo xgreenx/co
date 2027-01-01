@@ -27,6 +27,7 @@ use crate::{
     Plan,
     Row,
     action::{
+        Act,
         Action,
         Endings,
     },
@@ -64,6 +65,8 @@ pub struct Assignment {
     pub group: Option<Group>,
     /// The same, by the name under which a conversation was given it: that conversation is kept by this one.
     pub kept_by: Action,
+    /// Whether it waits for others: a design that its writer handed in.
+    pub rests: bool,
     /// How the member's chat gets to it; none where the conversation that it runs is the one for it.
     pub goes: Option<Goes>,
 }
@@ -186,6 +189,13 @@ impl Assignments {
             }
             let mut at = seat.at;
             let mut room = Room::Any;
+            let rests = match &seat.action.act {
+                Act::Draft { row, .. } => listing
+                    .iter()
+                    .find(|task| task.id == row.task.as_str())
+                    .is_some_and(|task| task.has_handed_in(&row.row, &seat.session)),
+                _ => false,
+            };
             if let Some(change) = seat.action.act.change() {
                 // Without a task nothing tells how far it is.
                 let Some(task) = listing.task_of(&change.subject()) else {
@@ -224,6 +234,7 @@ impl Assignments {
                 session: seat.session,
                 group,
                 room,
+                rests,
                 since,
                 took,
             });
@@ -238,6 +249,7 @@ impl Assignments {
                 since: has.since,
                 took: has.took,
                 group: Some(has.group.clone()),
+                rests: has.rests,
             }
         });
         Ok(Assignments {
@@ -260,9 +272,9 @@ impl Assignments {
         })
     }
 
-    /// Whether the member of `session` has a seat.
+    /// Whether the member of `session` has a seat with something to do.
     pub fn reads(&self, session: &str) -> bool {
-        let mut seats = self.iter().filter(|one| one.group.is_some());
+        let mut seats = self.iter().filter(|one| one.group.is_some() && !one.rests);
         seats.any(|one| one.session == session)
     }
 
@@ -310,6 +322,7 @@ impl Assignment {
             since: take.at,
             took: left.unwrap_or(take.at),
             group: None,
+            rests: false,
         })
     }
 
@@ -337,6 +350,8 @@ struct HasSeat {
     group: Group,
     /// Which conversation it goes on in.
     room: Room,
+    /// Whether it waits for others.
+    rests: bool,
     /// Since when it has the seat.
     since: At,
     /// When it took the seat last.
