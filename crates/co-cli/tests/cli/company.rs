@@ -1079,7 +1079,7 @@ fn a_take_prints_what_the_owner_said_whole_and_once_in_a_conversation() {
     assert!(first.contains(&words), "{first}");
     let again = takes();
     assert!(
-        again.contains("it stands in this conversation already"),
+        again.contains("in this conversation already: P-0001\n"),
         "{again}"
     );
     assert!(!again.contains("Slowly."), "{again}");

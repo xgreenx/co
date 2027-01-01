@@ -175,20 +175,25 @@ impl Message {
 
     /// `words`, which are words of it, with a mark in the place of what `reader` may not have.
     pub fn words_for(&self, words: &str, reader: &Reader<'_>) -> String {
-        let hidden: Vec<&Kept> = reader.hidden(&self.kept).collect();
+        self.without(words, &reader.hidden(&self.kept).collect::<Vec<_>>())
+    }
+
+    /// The same for each of `hidden`.
+    pub(crate) fn without(&self, words: &str, hidden: &[&Kept]) -> String {
         if hidden.is_empty() {
             return words.to_owned();
         }
+        let hidden = hidden.iter().copied();
         let place = found(&pasted::blanked(&self.text), words);
         let place = place.filter(|place| {
             pasted::without(&self.text[place.clone()]).one_line() == words.one_line()
         });
         match place {
             Some(place) => {
-                let shown = Kept::hide_in((&self.text, place), hidden.into_iter());
+                let shown = Kept::hide_in((&self.text, place), hidden);
                 pasted::without(&shown)
             }
-            None => Kept::hide(words, hidden.into_iter()),
+            None => Kept::hide(words, hidden),
         }
     }
 

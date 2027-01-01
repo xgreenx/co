@@ -454,6 +454,21 @@ impl Decision {
         }
     }
 
+    /// Puts a mark in its words and in the part of each feature where `message`, which holds them, keeps some with a task's
+    /// members: a later decision may have marked them. Those of the closed task that records it for itself alone stay, since
+    /// nobody else reads it.
+    fn hide(&mut self, message: &Message) {
+        let own = self.task.as_deref();
+        let own = own.filter(|own| self.reaches_only() == Some(*own));
+        let kept = message.kept.iter();
+        let hidden: Vec<&Kept> = kept
+            .filter(|kept| Some(kept.task.as_str()) != own)
+            .collect();
+        for words in [&mut self.words].into_iter().chain(self.parts.values_mut()) {
+            *words = message.without(words, &hidden);
+        }
+    }
+
     /// The one task it holds for, which is the one that records it until somebody sorts it; none for one that reaches
     /// further.
     pub fn reaches_only(&self) -> Option<&str> {
@@ -637,6 +652,12 @@ impl FromStr for Ledger {
                         "co_ledger::decisions: a row of a kind this version does not know"
                     );
                 }
+            }
+        }
+        for decision in every.values_mut() {
+            let message = decision.message.as_ref().and_then(|id| messages.get(id));
+            if let Some(message) = message {
+                decision.hide(message);
             }
         }
         let mut replaced: BTreeMap<DecisionId, Vec<Decision>> = BTreeMap::new();

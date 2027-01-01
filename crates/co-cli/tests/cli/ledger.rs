@@ -760,9 +760,9 @@ fn a_decision_reaches_what_its_features_add_and_nothing_unknown() -> Outcome {
 }
 
 /// A task's features: `Talk`, which an open row builds, and `Files`, which none builds.
-const SPEC: &str = "## Chat\n\n| name | feature | state |\n|---|---|---|\n| Talk | A task has a chat. |  |\n\
+pub(crate) const SPEC: &str = "## Chat\n\n| name | feature | state |\n|---|---|---|\n| Talk | A task has a chat. |  |\n\
                     | Files | Pictures open in it. |  |\n";
-const PLAN: &str = "| task | owner | feature | state |\n|---|---|---|---|\n| Room | dev-1 | Talk | open |\n";
+pub(crate) const PLAN: &str = "| task | owner | feature | state |\n|---|---|---|---|\n| Room | dev-1 | Talk | open |\n";
 
 impl Desk {
     /// [`decision`] on the feature `name` of the task, whose features are [`SPEC`] and rows [`PLAN`].
