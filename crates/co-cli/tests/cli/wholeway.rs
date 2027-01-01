@@ -95,6 +95,7 @@ use co_store::{
 use co_watch::{
     conversations::{
         Conversations,
+        LiesAt,
         exchange::{
             Came,
             Chats,
@@ -126,6 +127,8 @@ use crate::exchanged::{
 const PEER: &str = "local_peer";
 /// The conversation that its processes run.
 const PEER_RUNS: &str = "7d0c1f9e-5b2a-4c3d-8e4f-000000000003";
+/// What stands in conversations other than that of the review.
+const NO_REVIEW: [&str; 2] = ["the work", "the peer's own"];
 /// One more of that role, and the conversation that its processes run.
 const THIRD: &str = "local_third";
 const THIRD_RUNS: &str = "7d0c1f9e-5b2a-4c3d-8e4f-000000000004";
@@ -395,6 +398,36 @@ impl Way {
         Ok(Conversations::of(home, id, build)?.stored(action))
     }
 
+    /// Where a page finds the conversation of `action`, which never holds one of the `others`, words of another one; none while
+    /// it is to ask again.
+    fn lies(&self, action: &Action, others: &[&str]) -> Outcome<Option<LiesAt>> {
+        let Exchange {
+            home, id, build, ..
+        } = &self.duty;
+        let conversations = Conversations::of(home, id, build)?;
+        let roster = self.case.roster()?;
+        let lies = match conversations.alone(&roster, slice::from_ref(action)) {
+            Ok(lies) => lies,
+            Err(why) if why.to_string().contains("ask again") => return Ok(None),
+            Err(why) => return Err(why.into()),
+        };
+        if let LiesAt::Here(here) = &lies {
+            let text = fs::read_to_string(&here.file)?;
+            for words in others {
+                assert!(!text.contains(words), "{action} shows {words:?}: {here:?}");
+            }
+        }
+        Ok(Some(lies))
+    }
+
+    /// The same of a conversation that lies somewhere: whether a chat runs it.
+    fn runs_in_chat(&self, action: &Action, others: &[&str]) -> Outcome<bool> {
+        match self.lies(action, others)? {
+            Some(LiesAt::Here(here)) => Ok(here.runs.is_some()),
+            other => Err(format!("{action}: {other:?}").into()),
+        }
+    }
+
     /// The chat of `member` starts where no process of it runs, and a turn with `words` at `time` runs there and ends.
     fn turn(&mut self, member: &str, time: &str, words: &str) -> Outcome {
         if !self.duty.chats.chats.processes.runs(member)? {
@@ -591,6 +624,7 @@ impl Way {
             let (stopped, is_away) = (stop.stopped, stop.away.is_empty());
             drop(stop);
             if stopped {
+                self.lies(&Action::review("developer", pull(URL).into()), &NO_REVIEW)?;
                 // From each new state on, it stops at the first ask again.
                 asks = if seen.insert(self.stands()?) {
                     0
@@ -617,7 +651,8 @@ impl Way {
 /// meanwhile. The review's conversation is summed up in the peer's chat before its cache ends. Breaks: review over the memory
 /// of the work; go back to an empty conversation; leave what the hooks know of a conversation in the chat that it left; let the
 /// author's chat, or none, sum the review up; keep it in the peer's chat; or lose or double a conversation where the daemon
-/// stops on the way.
+/// stops on the way. Nor does a page find another conversation in the place of the review's at any step. Breaks: look for it by
+/// the staff log without the files of what is under way; or read a lent one in the chat that has it.
 #[test]
 fn a_piece_goes_its_whole_way_also_where_the_daemon_stops() -> Outcome {
     for stops in [false, true] {
@@ -663,11 +698,13 @@ fn a_piece_goes_its_whole_way_also_where_the_daemon_stops() -> Outcome {
         assert!(!answer.exists(), "it waits for the work");
         assert_eq!(way.knows()?, slice::from_ref(&review));
         assert_eq!(way.case.roster()?.begun_for(DEV), Some(&review));
+        assert_eq!(way.lies(&work, &[])?, Some(LiesAt::WithOthers), "not begun");
 
         way.message("09:29")?;
         let [brought, first, _] = way.hears()?;
         assert_eq!(brought, first, "the review had none before");
         way.turn(DEV, "09:30", "the review")?;
+        assert!(way.runs_in_chat(&review, &NO_REVIEW)?);
         way.message("09:31")?;
         way.writes(
             "09:32",
@@ -695,6 +732,7 @@ fn a_piece_goes_its_whole_way_also_where_the_daemon_stops() -> Outcome {
         assert!(tell.text.contains(&take), "{}", tell.text);
         assert_eq!(fs::read_to_string(&chat)?, talk);
         assert_eq!(fs::read_to_string(&kept_review)?, read);
+        assert!(!way.runs_in_chat(&review, &NO_REVIEW)?);
         assert!(!kept.exists());
         assert!(answer.exists(), "the work has it again");
         assert_eq!(way.knows()?, slice::from_ref(&work));
@@ -713,11 +751,13 @@ fn a_piece_goes_its_whole_way_also_where_the_daemon_stops() -> Outcome {
         assert!(tell.text.contains(&review.to_string()), "{}", tell.text);
         assert_eq!(fs::read_to_string(&own)?, read);
         assert!(!kept_review.exists());
+        assert_eq!(way.lies(&review, &[])?, None, "it is lent");
         way.turn(PEER, "10:22", "the summary")?;
         let summed = fs::read_to_string(&own)?;
         assert_eq!(way.goes("10:23", None)?, []);
         assert_eq!(fs::read_to_string(&own)?, peers);
         assert_eq!(fs::read_to_string(&kept_review)?, summed);
+        assert!(!way.runs_in_chat(&review, &NO_REVIEW)?);
 
         let words = [
             "the work goes on",

@@ -606,6 +606,20 @@ impl Conversations {
         Ok(moves.into_values().map(|one| one.action).collect())
     }
 
+    /// Whether a chat leaves the conversation of `action` or goes to it, or that of `session` goes to any.
+    pub(crate) fn is_moving(
+        &self,
+        action: &Action,
+        session: Option<&str>,
+    ) -> Result<bool, Refusal> {
+        let moves: BTreeMap<String, Move> = self.under_way(MOVES)?;
+        Ok(moves.iter().any(|(chat, one)| {
+            session == Some(chat)
+                || one.action == *action
+                || one.kept_by.as_ref() == Some(action)
+        }))
+    }
+
     /// Whether the exchange of the chat of `session` began, and the staff log of `roster` does not have it yet or no conversation
     /// lies in the chat: the log has the next one before that is laid. Where the chat itself asks, it does not end: the process
     /// that it ends came up again with the conversation that it was to leave.

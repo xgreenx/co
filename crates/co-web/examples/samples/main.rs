@@ -164,6 +164,7 @@ use co_page::{
         OpenTasks,
         Standing,
     },
+    work::WorkRoute,
 };
 use co_shown::{
     PageList,
@@ -230,6 +231,7 @@ fn main() -> Outcome<ExitCode> {
         learned: company.learned()?,
         switches: empty.switches()?,
     })?;
+    let (work, review) = review::sample()?;
     let mut stale = false;
     let answers = [
         (RowsRoute::NAME, json(&company.plan(&room)?)?),
@@ -241,7 +243,8 @@ fn main() -> Outcome<ExitCode> {
         (DiskRoute::NAME, json(&disk)?),
         (DecisionsRoute::NAME, json(&decisions::sample()?)?),
         (LookRoute::NAME, json(&look::sample()?)?),
-        (ReviewRoute::NAME, json(&review::sample()?)?),
+        (ReviewRoute::NAME, json(&review)?),
+        (WorkRoute::NAME, json(&work)?),
         (FollowRoute::NAME, json(&follow::sample()?)?),
         (StreamRoute::NAME, json(&changes)?),
         ("page.stream.by_topic", json(&changes)?),

@@ -7,8 +7,11 @@ use std::{
         BTreeSet,
     },
     fmt,
+    fs,
     io,
+    os::unix::fs::MetadataExt as _,
     path::PathBuf,
+    slice,
 };
 
 use co_core::{
@@ -16,6 +19,7 @@ use co_core::{
     Build,
     ConfigError,
     Home,
+    Refusal,
     daemon::{
         Route,
         StoreId,
@@ -146,6 +150,36 @@ pub struct Conversations {
     rest: Option<FreshRest>,
 }
 
+/// Where the conversation lies that was begun for one action alone.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LiesAt {
+    /// No conversation was given the action.
+    Nowhere,
+    /// The one that was given it knows more than that, or may.
+    WithOthers,
+    /// No transcript lies where it belongs.
+    Gone,
+    /// Here.
+    Here(Lying),
+}
+
+/// A conversation where it lies. Of two looks that find the same, no other one lay there between them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Lying {
+    /// Its transcript.
+    pub file: PathBuf,
+    /// What the disk knows that by.
+    pub inode: u64,
+    /// The chat that was the last to go on in it, by its member's session.
+    pub session: String,
+    /// Since when that chat runs it; none while none does.
+    pub runs: Option<At>,
+    /// When the daemon last laid a conversation in that chat.
+    pub laid: Option<At>,
+    /// When it began empty; none where the staff log does not tell it.
+    pub began: Option<At>,
+}
+
 impl Conversations {
     /// Those below `home`, for the store `id`, by the settings in `build`.
     pub fn of(
@@ -164,6 +198,75 @@ impl Conversations {
     /// Where the conversation that is kept by `action` lies while no chat holds it.
     pub fn stored(&self, action: &Action) -> PathBuf {
         self.stored.join(format!("{action}.jsonl"))
+    }
+
+    /// Where the conversation lies that the daemon began for one action alone, by the staff log of `roster`: a review has several
+    /// `names`, and of two conversations the one that began last counts. Refused while it or the chat that runs it is lent, or on
+    /// its way to another conversation: the files tell that before the log does.
+    pub fn alone(&self, roster: &Roster, names: &[Action]) -> Result<LiesAt, Refusal> {
+        let holding = names.iter().flat_map(|name| roster.holding(name));
+        let mut holding: Vec<Holding<'_>> = holding.collect();
+        holding.sort_by_key(|one| Reverse(one.since));
+        let keepers = names.iter().flat_map(|name| roster.kept_by(name));
+        let Some(keeper) = keepers.max_by_key(|keeper| roster.began(keeper)) else {
+            return Ok(match holding.is_empty() {
+                true => LiesAt::Nowhere,
+                false => LiesAt::WithOthers,
+            });
+        };
+        // Where a chat has it by the log, what the store has under the same key is an older one.
+        let (last_in, began) = (roster.last_in(keeper), roster.began(keeper));
+        let chat = holding.iter().find(|one| {
+            last_in == Some(one.session)
+                || roster.conversation_began(one.conversation) == began
+        });
+        // Also where its member left the staff and so runs nothing: a lent one may lie there still.
+        let there = chat.map(|one| one.session);
+        let mut moves = there.is_some_and(|chat| roster.lent.contains_key(chat));
+        for action in names.iter().chain([keeper]) {
+            moves |= self.is_moving(action, there)? || self.is_lent(action, there)?;
+        }
+        if moves {
+            return Err(Refusal::new(
+                "the conversation is on its way to another place; ask again",
+            ));
+        }
+        let alone = (slice::from_ref(keeper), true);
+        let is_alone =
+            |one: &Holding<'_>| roster.told_of(one.session, one.conversation) == alone;
+        if !names.contains(keeper)
+            || roster.content(keeper) != alone
+            || chat.is_some_and(|one| !is_alone(one))
+            || holding.iter().any(|one| one.runs && !is_alone(one))
+        {
+            return Ok(LiesAt::WithOthers);
+        }
+        let file = match chat {
+            Some(one) => {
+                let id: SessionId = one.conversation.parse().map_err(Refusal::of)?;
+                let found = Transcript::of_session(&self.home.claude_projects(), &id);
+                let found = found.map_err(Refusal::of)?;
+                found.map(|found| found.path().to_owned())
+            }
+            None => Some(self.stored(keeper)),
+        };
+        let inode = file.as_deref().map(fs::metadata).transpose();
+        let (file, inode) = match (file, inode) {
+            (Some(file), Ok(Some(found))) => (file, found.ino()),
+            (_, Err(error)) if error.kind() != io::ErrorKind::NotFound => {
+                return Err(Refusal::of(error));
+            }
+            _ => return Ok(LiesAt::Gone),
+        };
+        let session = chat.map(|one| one.session).or(last_in).unwrap_or_default();
+        Ok(LiesAt::Here(Lying {
+            file,
+            inode,
+            session: session.to_owned(),
+            runs: chat.filter(|one| one.runs).map(|one| one.since),
+            laid: roster.laid.get(session).copied(),
+            began,
+        }))
     }
 
     /// The last call of the model in the conversation of that name; none before the first, or where its transcript does not

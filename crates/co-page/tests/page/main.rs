@@ -29,3 +29,4 @@ mod talk;
 mod tasks;
 mod waits;
 mod wishes;
+mod work;

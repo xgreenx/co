@@ -248,6 +248,18 @@ impl Conversations {
         self.under_way(LOANS)
     }
 
+    /// Whether the conversation that `action` keeps is lent to a chat, or the chat of `session` has a lent one.
+    pub(crate) fn is_lent(
+        &self,
+        action: &Action,
+        session: Option<&str>,
+    ) -> Result<bool, Refusal> {
+        let loans = self.loans()?;
+        Ok(loans
+            .iter()
+            .any(|(chat, loan)| session == Some(chat) || loan.keeper == *action))
+    }
+
     /// Forgets the loan of the chat of `session`.
     pub(crate) fn end_loan(&self, session: &str) -> Result<(), Refusal> {
         self.end_under_way(LOANS, session)
