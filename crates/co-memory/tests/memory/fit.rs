@@ -38,6 +38,7 @@ use co_memory::{
             Cause,
             End,
             Fitting,
+            Graded,
             Helpers,
             Look,
             Lost,
@@ -440,8 +441,8 @@ fn two_at_the_most_are_kept() {
     assert_eq!(ids, ["N-6", "N-7"]);
 }
 
-/// What the reader has takes none of the places, and with nothing left no judge is asked. Breaks: fill the places first; or pay for a
-/// judge of nothing.
+/// What the reader has takes none of the places, and with nothing left no judge is asked. Breaks: fill the places first; pay for a judge
+/// of nothing; or give a text the grade of another one.
 #[test]
 fn what_the_reader_has_takes_no_place() {
     let models = Arc::new(Models {
@@ -457,18 +458,26 @@ fn what_the_reader_has_takes_no_place() {
         without: ids.iter().map(|id| (*id).to_owned()).collect(),
         ..look(&[Way::Reader], SOON)
     };
+    let weighed = |found: &Fitting| -> Vec<(String, Option<u8>)> {
+        let all = found.weighed.iter();
+        all.map(|one| (one.id.clone(), one.worth)).collect()
+    };
+    let both = fitting(but(&[]), &models);
+    let passed_over = ("N-1".to_owned(), None);
+    assert_eq!(weighed(&both), [("N-5".to_owned(), Some(3)), passed_over]);
     let found = fitting(but(&["N-5"]), &models);
-    assert_eq!(found.weighed, ["N-1"]);
+    assert_eq!(weighed(&found), [("N-1".to_owned(), Some(3))]);
     assert_eq!(found.bears[0].id, "N-1");
     assert_eq!(found.report.ways[0].1.named, ["N-5", "N-1"]);
     let none = fitting(but(&["N-5", "N-1"]), &models);
     assert!(none.report.writer.is_none() && !none.report.is_failed());
 }
 
-/// What was weighed stays out for four calls of its reader at the same kind of step. Breaks: weigh it again at the next such step; keep
-/// it out at another kind, for another reader, or for ever; or take a word of a text that a command gets for a program.
+/// What was weighed stays out for twenty calls of its reader: what was worth nothing at every step, and what was worth a little, or got
+/// no grade, at the same kind of step. Breaks: weigh it again sooner; keep what is near to the work out at another kind; keep a text out
+/// for another reader, or for ever; or take a word of a text that a command gets for a program.
 #[test]
-fn what_was_weighed_stays_out_for_four_calls() -> Outcomes {
+fn what_was_weighed_stays_out_for_twenty_calls() -> Outcomes {
     let folder = tempfile::tempdir()?;
     let path = folder.path().join("talk.jsonl");
     let step = |calls: usize, tool: &str, input: &str| -> Result<Step, Box<dyn Error>> {
@@ -496,11 +505,22 @@ fn what_was_weighed_stays_out_for_four_calls() -> Outcomes {
     };
     let weighed = Weighed::default();
     let pushes = r#"{"command":"cd /shop && GIT_DIR=x git push origin main 2>&1 | tail -3 <<'END'\nrm all\nEND"}"#;
-    weighed.add(&step(1, "Bash", pushes)?, ["N-1".to_owned()]);
+    let graded = |id: &str, worth| Graded {
+        id: id.to_owned(),
+        worth,
+    };
+    weighed.add(
+        &step(1, "Bash", pushes)?,
+        vec![
+            graded("N-0", Some(0)),
+            graded("N-1", Some(1)),
+            graded("N-9", None),
+        ],
+    );
     for (calls, tool, input, is_out) in [
         (2, "Bash", pushes, true),
         (
-            4,
+            20,
             "Bash",
             r#"{"command":"git push origin fix; tail -5"}"#,
             true,
@@ -526,18 +546,21 @@ fn what_was_weighed_stays_out_for_four_calls() -> Outcomes {
         (2, "Read", r#"{"file_path":"/shop/a.rs"}"#, false),
     ] {
         let held = weighed.still(&step(calls, tool, input)?);
-        assert_eq!(held.contains("N-1"), is_out, "{calls} {input}");
+        for id in ["N-1", "N-9"] {
+            assert_eq!(held.contains(id), is_out, "{id} {calls} {input}");
+        }
+        assert!(held.contains("N-0"), "{calls} {input}");
     }
     let sub = Step {
         thread: Thread::Sub("a1".to_owned()),
         ..step(2, "Bash", pushes)?
     };
     assert!(weighed.still(&sub).is_empty());
-    assert!(weighed.still(&step(5, "Bash", pushes)?).is_empty());
+    assert!(weighed.still(&step(21, "Bash", pushes)?).is_empty());
 
     weighed.add(
         &step(1, "Edit", r#"{"file_path":"/shop/a.rs"}"#)?,
-        ["N-2".to_owned()],
+        vec![graded("N-2", Some(2))],
     );
     for (path, is_out) in [
         ("/shop/b.rs", true),

@@ -57,6 +57,7 @@ use co_memory::{
             Cause,
             End,
             Fitting,
+            Graded,
             Look,
             Part,
             Report,
@@ -215,7 +216,13 @@ fn printed(bears: Vec<Bears>) -> Outcome<Vec<u8>> {
         named: Vec::new(),
     };
     Ok(serde_json::to_vec(&Fitting {
-        weighed: bears.iter().map(|one| one.id.clone()).collect(),
+        weighed: bears
+            .iter()
+            .map(|one| Graded {
+                id: one.id.clone(),
+                worth: Some(3),
+            })
+            .collect(),
         bears,
         most: 0.5,
         report: Report {

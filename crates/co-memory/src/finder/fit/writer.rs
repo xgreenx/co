@@ -7,6 +7,7 @@ use serde::Deserialize;
 use super::{
     Answered,
     Bears,
+    Graded,
     Helpers,
     Look,
     Mind,
@@ -43,16 +44,25 @@ struct Weigh {
     say: String,
 }
 
+/// The model's answer.
+pub(crate) struct Judged {
+    /// What bears on the work.
+    pub bears: Vec<Bears>,
+    /// All that it was given, with its grades.
+    pub weighed: Vec<Graded>,
+    /// What the answer cost.
+    pub dollars: f64,
+}
+
 impl Look {
-    /// Those of its texts at `places` that bear on the work at the state `now` by the model `writer`, and what the
-    /// answer cost.
+    /// What the model `writer` says of its texts at `places` for the work at the state `now`.
     pub(crate) fn kept(
         &self,
         (helpers, writer): (&dyn Helpers, String),
         places: &[usize],
         now: &str,
         within: Duration,
-    ) -> Result<(Vec<Bears>, f64), Unanswered> {
+    ) -> Result<Judged, Unanswered> {
         let texts = places.iter().filter_map(|place| self.texts.get(*place));
         let texts: Vec<&Text> = texts.map(|one| &one.text).collect();
         let read: Vec<String> = (1..)
@@ -81,8 +91,15 @@ impl Look {
         let Ok(Weighed { memories }) = serde_json::from_str(&text) else {
             return Err(Unanswered::unread(dollars));
         };
-        let bears = (1..).zip(&texts).filter_map(|(n, text)| {
-            let weigh = memories.iter().find(|weigh| weigh.n == n)?;
+        let weighs = (1..).map(|n| memories.iter().find(|weigh| weigh.n == n));
+        let weighs: Vec<(&Text, Option<&Weigh>)> =
+            texts.into_iter().zip(weighs).collect();
+        let weighed = weighs.iter().map(|(text, weigh)| Graded {
+            id: text.id.clone(),
+            worth: weigh.map(|weigh| weigh.worth),
+        });
+        let bears = weighs.iter().filter_map(|(text, weigh)| {
+            let weigh = (*weigh)?;
             let holds = weigh.worth >= ENOUGH && !weigh.say.trim().is_empty();
             (holds && text.words.line_of(&weigh.proof).is_some()).then(|| Bears {
                 id: text.id.clone(),
@@ -91,6 +108,10 @@ impl Look {
                 say: weigh.say.clone(),
             })
         });
-        Ok((bears.take(MOST).collect(), dollars))
+        Ok(Judged {
+            bears: bears.take(MOST).collect(),
+            weighed: weighed.collect(),
+            dollars,
+        })
     }
 }

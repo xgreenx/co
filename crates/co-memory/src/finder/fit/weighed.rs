@@ -1,4 +1,4 @@
-//! What a judge weighed for each reader lately: its no holds for a while at the same kind of step.
+//! What a judge weighed for each reader lately: its no holds for a while.
 
 use std::{
     collections::{
@@ -28,14 +28,17 @@ use co_shlex::Lexer;
 use jiff::Timestamp;
 use serde::Deserialize;
 
-use super::super::{
-    About,
-    CALL,
-    Step,
+use super::{
+    super::{
+        About,
+        CALL,
+        Step,
+    },
+    Graded,
 };
 
 /// For how many calls of its reader it holds.
-const HOLDS: usize = 4;
+const HOLDS: usize = 20;
 /// How long it is known at the most.
 const KNOWN: Duration = Duration::from_secs(60 * 60);
 /// The tools whose kind of step is the folder and the ending of their file.
@@ -48,7 +51,7 @@ struct Weighing {
     /// How long the transcript was at its step.
     length: u64,
     kinds: BTreeSet<String>,
-    ids: BTreeSet<String>,
+    texts: Vec<Graded>,
 }
 
 /// What was weighed for each reader, in the daemon's memory alone: after its start a text may be weighed once more.
@@ -176,28 +179,27 @@ impl Step {
 }
 
 impl Weighed {
-    /// The judge weighed the texts `ids` for `step`.
-    pub fn add(&self, step: &Step, ids: impl IntoIterator<Item = String>) {
-        let ids: BTreeSet<String> = ids.into_iter().collect();
+    /// The judge weighed `texts` for `step`.
+    pub fn add(&self, step: &Step, texts: Vec<Graded>) {
         let mut readers = self.0.lock().whole();
         readers.retain(|_, looks| {
             looks.retain(|look| look.at + KNOWN > step.at);
             !looks.is_empty()
         });
-        if !ids.is_empty() {
+        if !texts.is_empty() {
             let reader = (step.conversation.clone(), step.thread.clone());
             readers.entry(reader).or_default().push(Weighing {
                 at: step.at,
                 length: step.length,
                 kinds: step.about.kinds(),
-                ids,
+                texts,
             });
         }
         drop(readers);
     }
 
-    /// The texts that need no weighing for `step`: each was weighed within the last calls of its reader for every kind of step that
-    /// this one is.
+    /// The texts that need no weighing for `step`: within the last calls of its reader each was found worth nothing, or was weighed
+    /// for every kind of step that this one is. One that is near to the work may settle a step of another kind.
     pub fn still(&self, step: &Step) -> BTreeSet<String> {
         let reader = (step.conversation.clone(), step.thread.clone());
         let mut readers = self.0.lock().whole();
@@ -209,14 +211,15 @@ impl Weighed {
             calls.is_some_and(|calls| calls < HOLDS)
         });
         let kinds = step.about.kinds();
-        let ids = looks.iter().flat_map(|look| &look.ids);
-        let held = ids.filter(|id| {
-            kinds.iter().all(|kind| {
-                let mut same = looks.iter();
-                same.any(|look| look.kinds.contains(kind) && look.ids.contains(*id))
-            })
+        let texts = looks.iter().flat_map(|look| &look.texts);
+        let held = texts.filter(|text| {
+            let for_kind = |kind| {
+                let mut same = looks.iter().filter(|look| look.kinds.contains(kind));
+                same.any(|look| look.texts.iter().any(|one| one.id == text.id))
+            };
+            text.worth == Some(0) || kinds.iter().all(for_kind)
         });
-        let held = held.cloned().collect();
+        let held = held.map(|text| text.id.clone()).collect();
         drop(readers);
         held
     }
