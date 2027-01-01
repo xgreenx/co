@@ -83,11 +83,25 @@ impl Upto {
 
     /// Whether it leaves `piece`, which stands at `place` in the talk of `task`, unread.
     pub(crate) fn leaves(&self, task: &TaskId, place: &Place, piece: &Piece<'_>) -> bool {
-        let read = match piece.row() {
-            Some(row) => self.at_row(task, row),
-            None => self.of(task),
-        };
-        place > read
+        match piece {
+            // A day is as unread as any of its merges.
+            Piece::Merged(merges) => {
+                let mut merges = merges.iter();
+                merges.any(|merge| self.passes(task, &merge.rows, &merge.place()))
+            }
+            _ => self.passes(task, piece.row(), place),
+        }
+    }
+
+    /// Whether `place` lies above all that the owner was shown of `task` as a whole and at each of `rows`.
+    fn passes<'r>(
+        &self,
+        task: &TaskId,
+        rows: impl IntoIterator<Item = &'r RowName>,
+        place: &Place,
+    ) -> bool {
+        let mut rows = rows.into_iter();
+        place > self.of(task) && rows.all(|row| place > self.at_row(task, row))
     }
 }
 

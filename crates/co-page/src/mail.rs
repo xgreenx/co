@@ -1,7 +1,10 @@
 //! `page.mail`: in which open tasks something was said to the owner that they have not read.
 
 use std::{
-    collections::BTreeMap,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
     sync::Arc,
 };
 
@@ -13,7 +16,10 @@ use co_core::{
         Serves,
     },
 };
-use co_ledger::Projects;
+use co_ledger::{
+    Projects,
+    decisions::RowName,
+};
 use serde::{
     Deserialize,
     Serialize,
@@ -21,7 +27,6 @@ use serde::{
 
 use crate::{
     decisions::Places,
-    place::Place,
     reader::Reader,
     seen::Seen,
     talk::{
@@ -58,6 +63,17 @@ pub struct TaskMail {
     pub task: TaskId,
     /// How many entries of its talk stand above the last one that the owner was shown.
     pub unread: usize,
+    /// The rows of its plan with something unread, by name, those that ended too.
+    pub rows: Vec<RowMail>,
+}
+
+/// What the owner has not read at a row of a task's plan.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RowMail {
+    /// The row.
+    pub row: RowName,
+    /// How many entries of its own talk they were not shown, there or in that of the whole task.
+    pub unread: usize,
 }
 
 /// The `page.mail` route's handler.
@@ -89,18 +105,10 @@ impl<S: Send + Sync> Serves for Unread<S> {
         let words = self.talk.words.all()?;
         let upto = self.seen.upto()?;
         let mut tasks = Vec::new();
-        for (
-            task,
-            Logged {
-                title,
-                merges,
-                notes,
-            },
-        ) in open
-        {
+        for (task, logged) in open {
             let repos = places.of_task(task.as_str()).unwrap_or_default();
             if reader
-                .may_show(MailRoute::NAME, &task, Some(&title), repos)
+                .may_show(MailRoute::NAME, &task, Some(&logged.title), repos)
                 .is_err()
             {
                 continue;
@@ -112,19 +120,44 @@ impl<S: Send + Sync> Serves for Unread<S> {
                 repos,
                 task: Some(&task),
             };
+            let Logged {
+                mut merges,
+                entries,
+                ..
+            } = logged;
+            merges.retain(|merge| reader.names_pr(&merge.pr, repos));
             let of_task = self.talk.of_task(Some(&task), &words);
             let mut all: BTreeMap<_, _> = of_task.into_iter().map(Piece::said).collect();
             self.talk.add_answers(&mut all)?;
-            all.extend(self.talk.questions(&task));
-            all.extend(notes);
-            all.extend(Piece::by_day(reader.shown_merges(merges, repos)));
-            let counts = |(place, piece): &(&Place, &Piece<'_>)| {
+            self.talk.add_logged(&mut all, &task, entries);
+            all.retain(|place, piece| {
                 upto.leaves(&task, place, piece) && judge.mail(piece).is_some()
+            });
+            let days = |row: Option<&RowName>| {
+                let days = Piece::by_day(&merges, row).into_iter();
+                days.filter(|(place, day)| upto.leaves(&task, place, day))
+                    .count()
             };
-            let unread = all.iter().filter(counts).count();
-            if unread > 0 {
-                tasks.push(TaskMail { task, unread });
+            let unread = all.len() + days(None);
+            if unread == 0 {
+                continue;
             }
+            let mut rows: BTreeMap<&RowName, usize> = BTreeMap::new();
+            for row in all.values().filter_map(Piece::row) {
+                *rows.entry(row).or_default() += 1;
+            }
+            let merged: BTreeSet<&RowName> =
+                merges.iter().flat_map(|merge| &merge.rows).collect();
+            for row in merged {
+                *rows.entry(row).or_default() += days(Some(row));
+            }
+            let rows = rows.into_iter().filter(|(_, unread)| *unread > 0);
+            let rows = rows.filter_map(|(row, unread)| {
+                let row = judge.row(Some(row))?;
+                Some(RowMail { row, unread })
+            });
+            let rows = rows.collect();
+            tasks.push(TaskMail { task, unread, rows });
         }
         Ok(Mail { tasks })
     }

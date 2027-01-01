@@ -502,12 +502,18 @@
               {
                 "id": "P-0002",
                 "day": "2026-05-04",
-                "text": "Seeds are sold by weight."
+                "text": "Seeds are sold by weight.",
+                "rows": [
+                  "Calendar"
+                ]
               },
               {
                 "id": "P-0001",
                 "day": "2026-05-02",
-                "text": "The shop opens in one country first."
+                "text": "The shop opens in one country first.",
+                "rows": [
+                  "Calendar"
+                ]
               }
             ]
           }
@@ -1038,7 +1044,13 @@
         {
           "mail": {
             "task": "T-0001",
-            "unread": 4
+            "unread": 5,
+            "rows": [
+              {
+                "row": "Calendar",
+                "unread": 5
+              }
+            ]
           }
         },
         {
@@ -1143,8 +1155,10 @@
                 }
               ]
             },
-            "mark": "469bf0306979da4c3b22d6148c2a2313923323f313daea3b8c4000f7da106159",
-            "stand": null
+            "mark": "15e2d6925a72f01d41e865dd6ebaab6382c7e840fc3b2ebb69387e69af14a280",
+            "stand": null,
+            "question": true,
+            "row": "Calendar"
           }
         },
         {

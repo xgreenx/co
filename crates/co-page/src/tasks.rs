@@ -426,7 +426,7 @@ impl Serves for OpenTasks {
                 let own = standing
                     .get(head.id.as_str())
                     .map_or(&[][..], Vec::as_slice);
-                reader.decided(own, places)
+                reader.decided(head.id.as_str(), own, places)
             });
             self.open_task(head, decided, &around)
         });

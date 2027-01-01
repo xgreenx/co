@@ -212,6 +212,7 @@ pub use recall::{
     Recall,
 };
 pub use row_ends::{
+    EndedRow,
     RowEnd,
     RowEnds,
 };

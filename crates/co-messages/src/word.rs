@@ -252,6 +252,8 @@ struct Parts<'w> {
     text: Option<&'w str>,
     /// The task it names.
     task: Option<&'w TaskId>,
+    /// The row of that task's plan it names.
+    row: Option<&'w RowName>,
     /// The record that it changes alone, which held something else before; none for a word that nobody can take back.
     alters: Option<Altered<'w>>,
 }
@@ -293,6 +295,10 @@ impl Word {
             task: Some(task),
             ..none
         };
+        let at_row = |id, row| Parts {
+            row: Some(row),
+            ..task(id)
+        };
         let alters = |altered| Parts {
             alters: Some(altered),
             ..none
@@ -308,21 +314,31 @@ impl Word {
             | Word::Line { text: typed, .. } => text(typed),
             Word::About {
                 task: id,
+                row,
                 text: typed,
-                ..
             } => Parts {
                 task: Some(id),
+                row: row.as_ref(),
                 ..text(typed)
             },
-            Word::Assign { task: id, .. }
-            | Word::PlaceTask { task: id, .. }
-            | Word::PlaceRow { task: id, .. }
-            | Word::SetRow { task: id, .. }
-            | Word::UnsetRow { task: id, .. } => task(id),
+            Word::Assign { task: id, row, .. } => Parts {
+                row: row.as_ref(),
+                ..task(id)
+            },
+            Word::PlaceTask { task: id, .. } => task(id),
+            Word::PlaceRow { task: id, row, .. }
+            | Word::SetRow { task: id, row, .. }
+            | Word::UnsetRow { task: id, row, .. } => at_row(id, row),
             Word::Free { task, .. } => sets(Thing::Free, task),
             Word::Orbit { task, .. } => sets(Thing::Orbit, task),
-            Word::RowOrbit { task, row, .. } => sets(Thing::Row(row), task),
-            Word::Cancel { task, row } => sets(Thing::Cancel(row), task),
+            Word::RowOrbit { task, row, .. } => Parts {
+                row: Some(row),
+                ..sets(Thing::Row(row), task)
+            },
+            Word::Cancel { task, row } => Parts {
+                row: Some(row),
+                ..sets(Thing::Cancel(row), task)
+            },
             Word::Pause { task, .. } => sets(Thing::Pause, task),
             Word::Later { .. } => alters(Altered::Item),
             Word::Quiet { .. } => alters(Altered::Builds),
@@ -351,6 +367,11 @@ impl Word {
             Word::Undo { word } | Word::ToLead { word } => Some(*word),
             _ => None,
         }
+    }
+
+    /// The row it names, by what it says there or changes of it.
+    pub fn row(&self) -> Option<&RowName> {
+        self.parts().row
     }
 
     /// The row it says something about.

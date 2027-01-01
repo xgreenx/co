@@ -438,6 +438,30 @@ fn a_task_lists_the_decisions_that_hold_for_it() {
     assert_eq!(other.lists.decisions, []);
 }
 
+/// A decision names its rows in the list of the task whose plan has them. Breaks: leave the rows out, or name them in the list
+/// of the task that it was recorded in, whose plan may have a row of the same name.
+#[test]
+fn a_decision_names_its_rows_where_they_are() {
+    let page = Page::open();
+    page.log("T-0004", 0, "local_manager", created());
+    let plan = "| task | owner | state |\n|---|---|---|\n| Cart | dev-1 | open |\n| Till | dev-1 | open |\n";
+    page.write("T-0001", "plan.md", plan);
+    page.write("T-0004", "plan.md", plan);
+    let both = Some(held("T-0004", &["Cart", "Till"]));
+    page.record(Some("T-0001"), "2026-12-17", "The cart is red.", both);
+    page.decide("2026-12-16", "The shop sells cards.", held("T-0004", &[]));
+
+    let rows = page.whole().tasks.into_iter().map(|task| {
+        let decisions = task.lists.decisions.into_iter();
+        let rows = decisions.map(|decided| {
+            let rows = decided.rows.iter().map(ToString::to_string);
+            rows.collect::<Vec<_>>().join("+")
+        });
+        rows.collect::<Vec<_>>()
+    });
+    assert_eq!(rows.collect::<Vec<_>>(), [vec![""], vec!["Cart+Till", ""]]);
+}
+
 /// What was decided in a task stands in it also where it holds for more, or where nobody has said for whom. Break: list
 /// those alone that hold for the task and nothing else.
 #[test]

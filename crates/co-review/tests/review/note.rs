@@ -1,5 +1,7 @@
 //! `co tell`: a member's note to the owner.
 
+use std::fs;
+
 use co_core::{
     Assigned,
     Late,
@@ -8,6 +10,7 @@ use co_core::{
     TakeSaid,
     Taken,
     TimePart,
+    Told,
     attached::Attached,
 };
 use co_store::task::{
@@ -20,6 +23,16 @@ use crate::fixture::{
     Outcome,
     Refused as _,
 };
+
+/// A note about the whole task.
+fn note(text: &str) -> Told {
+    Told {
+        text: text.to_owned(),
+        files: Vec::new(),
+        row: None,
+        late: None,
+    }
+}
 
 /// What a note without files stores.
 fn bare() -> Result<Vec<Attached>, Refusal> {
@@ -37,22 +50,18 @@ fn a_note_stands_in_the_log_and_the_second_of_a_day_is_told_so() -> Outcome {
     let desk = Desk::open()?;
     assert!(!desk.co("developer").tell_owner(
         &desk.task,
-        "The oven is in.".into(),
-        None,
+        note("The oven is in."),
         bare
     )?);
-    assert!(!desk.co("team-lead").tell_owner(
-        &desk.task,
-        "It heats.".into(),
-        None,
-        bare
-    )?);
-    assert!(desk.co("developer").tell_owner(
-        &desk.task,
-        "It bakes.".into(),
-        None,
-        bare
-    )?);
+    assert!(
+        !desk
+            .co("team-lead")
+            .tell_owner(&desk.task, note("It heats."), bare)?
+    );
+    assert!(
+        desk.co("developer")
+            .tell_owner(&desk.task, note("It bakes."), bare)?
+    );
     let task = desk.store().load(&desk.task)?;
     let notes: Vec<(&str, &str)> = task
         .notes()
@@ -72,17 +81,17 @@ fn a_note_stands_in_the_log_and_the_second_of_a_day_is_told_so() -> Outcome {
 fn what_is_no_note_is_written_nowhere() -> Outcome {
     let desk = Desk::open()?;
     desk.co("nobody")
-        .tell_owner(&desk.task, "Hello.".into(), None, unasked)
+        .tell_owner(&desk.task, note("Hello."), unasked)
         .refused();
     let empty = desk
         .co("developer")
-        .tell_owner(&desk.task, " \n".into(), None, unasked)
+        .tell_owner(&desk.task, note(" \n"), unasked)
         .refused();
     assert!(empty.starts_with("the note is empty"), "{empty}");
     let secret = format!("use AKIA{}", "B".repeat(16));
     let secret = desk
         .co("developer")
-        .tell_owner(&desk.task, secret, None, unasked)
+        .tell_owner(&desk.task, note(&secret), unasked)
         .refused();
     assert!(secret.contains("a credential"), "{secret}");
     assert!(!secret.contains("AKIA"), "{secret}");
@@ -101,7 +110,7 @@ fn a_closed_task_takes_no_note() -> Outcome {
     desk.write_as("manager", done)?;
     let refusal = desk
         .co("developer")
-        .tell_owner(&desk.task, "One more.".into(), None, unasked)
+        .tell_owner(&desk.task, note("One more."), unasked)
         .refused();
     assert!(refusal.contains("is closed"), "{refusal}");
     Ok(())
@@ -114,20 +123,16 @@ fn a_closed_task_takes_no_note() -> Outcome {
 #[test]
 fn an_answer_about_a_row_s_time_stands_at_the_row() -> Outcome {
     let desk = Desk::open()?;
-    let late = |part| {
-        Some(Late {
+    let late = |text, part| Told {
+        late: Some(Late {
             row: "Oven".to_owned(),
             part,
-        })
+        }),
+        ..note(text)
     };
     let refusal = desk
         .co("developer")
-        .tell_owner(
-            &desk.task,
-            "Reviews.".into(),
-            late(TimePart::Reviews),
-            unasked,
-        )
+        .tell_owner(&desk.task, late("Reviews.", TimePart::Reviews), unasked)
         .refused();
     assert!(
         refusal.contains("no row `Oven` that somebody took"),
@@ -145,22 +150,16 @@ fn an_answer_about_a_row_s_time_stands_at_the_row() -> Outcome {
     };
     desk.write_as("developer", taken)?;
     let mut co = desk.co("developer");
-    assert!(!co.tell_owner(&desk.task, "The oven is in.".into(), None, bare)?);
+    assert!(!co.tell_owner(&desk.task, note("The oven is in."), bare)?);
     assert!(!co.tell_owner(
         &desk.task,
-        "Reviews came late.".into(),
-        late(TimePart::Reviews),
+        late("Reviews came late.", TimePart::Reviews),
         bare
     )?);
-    assert!(!co.tell_owner(
-        &desk.task,
-        "A run waited.".into(),
-        late(TimePart::Queues),
-        bare
-    )?);
+    assert!(!co.tell_owner(&desk.task, late("A run waited.", TimePart::Queues), bare)?);
     let refusal = desk
         .co("architect")
-        .tell_owner(&desk.task, "Not my row.".into(), late(TimePart::Work), bare)
+        .tell_owner(&desk.task, late("Not my row.", TimePart::Work), bare)
         .refused();
     assert!(refusal.contains("never took `Oven`"), "{refusal}");
     let anew = Assigned {
@@ -173,13 +172,42 @@ fn an_answer_about_a_row_s_time_stands_at_the_row() -> Outcome {
     desk.write_as("manager", anew)?;
     assert!(!desk.co("anew").tell_owner(
         &desk.task,
-        "The oven came late.".into(),
-        late(TimePart::Work),
+        late("The oven came late.", TimePart::Work),
         bare
     )?);
     let task = desk.store().load(&desk.task)?;
     let newest = task.late_answer("Oven").ok_or("no answer")?;
     assert_eq!(newest.told.text, "The oven came late.");
     assert_eq!(task.late_answer("Door").map(|note| note.line), None);
+    Ok(())
+}
+
+/// Breaks: lose the row; take a name that no row of the plan has, whose note would stand on no card; refuse one of a row that is
+/// done; or count a note at another row as the day's second.
+#[test]
+fn a_note_about_a_row_keeps_it() -> Outcome {
+    let desk = Desk::open()?;
+    let plan = "| task | owner | state |\n|---|---|---|\n| Oven it bakes | dry-developer | open |\n| Door | – | done |\n";
+    fs::write(desk.path("plan.md"), plan)?;
+    let at = |row: &str, text| Told {
+        row: Some(row.to_owned()),
+        ..note(text)
+    };
+    let mut co = desk.co("developer");
+    let refusal = co
+        .tell_owner(&desk.task, at("Ovn", "It bakes."), unasked)
+        .refused();
+    assert!(refusal.contains("has no row `Ovn`"), "{refusal}");
+    for (row, again) in [("Oven", false), ("Door", false), ("Oven", true)] {
+        assert_eq!(
+            co.tell_owner(&desk.task, at(row, "It is in."), bare)?,
+            again
+        );
+    }
+    assert!(!co.tell_owner(&desk.task, note("All is well."), bare)?);
+    let task = desk.store().load(&desk.task)?;
+    let rows: Vec<Option<&str>> =
+        task.notes().map(|note| note.told.row.as_deref()).collect();
+    assert_eq!(rows, [Some("Oven"), Some("Door"), Some("Oven"), None]);
     Ok(())
 }

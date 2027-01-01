@@ -5,7 +5,12 @@ use std::cmp::Reverse;
 use co_core::DecisionId;
 use co_ledger::{
     Day,
-    decisions::Decision,
+    decisions::{
+        Decision,
+        Level,
+        Reach,
+        RowName,
+    },
 };
 use co_shown::Line;
 use serde::{
@@ -27,13 +32,16 @@ pub struct Decided {
     pub day: Day,
     /// The line it settles.
     pub text: Option<Line>,
+    /// The rows of the task's plan that it holds for alone; empty where it names none of them.
+    pub rows: Vec<RowName>,
 }
 
 impl Reader {
-    /// `standing`, the decisions of a task, the last said first. One with any text that names what the page never shows
+    /// `standing`, the decisions of `task`, the last said first. One with any text that names what the page never shows
     /// is missing.
     pub(crate) fn decided(
         &self,
+        task: &str,
         standing: &[&Decision],
         places: &Places,
     ) -> Vec<Decided> {
@@ -45,6 +53,12 @@ impl Reader {
                 id: decision.id,
                 day: decision.said.day(),
                 text: self.line(&decision.settles, &repos),
+                rows: match decision.reach.as_ref().map(Reach::level) {
+                    Some(Level::Task { task: of, rows }) if of.as_str() == task => {
+                        rows.clone()
+                    }
+                    _ => Vec::new(),
+                },
             })
             .collect();
         decided.sort_by_key(|decided| Reverse((decided.day, decided.id)));

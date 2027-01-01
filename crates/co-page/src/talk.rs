@@ -61,6 +61,7 @@ use co_messages::{
         },
         room::Room,
     },
+    question::About,
     word::{
         CommentReader,
         NoPiece,
@@ -78,6 +79,7 @@ use co_store::{
     action::Action,
     store::ReadStore,
     task::{
+        RowEnd,
         TaskFile,
         Tasks as _,
     },
@@ -99,6 +101,7 @@ use crate::{
 };
 use pieces::{
     Logged,
+    OwnWord,
     Piece,
     Pieces,
     Recorded,
@@ -186,7 +189,7 @@ impl From<NoPiece> for Why {
 pub struct Ask {
     /// The task; the general talk, of no task, without one.
     pub task: Option<TaskId>,
-    /// The row of the task's plan whose comments and answers alone are asked for.
+    /// The row of the task's plan whose entries alone are asked for.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub row: Option<RowName>,
     /// The entry below which the answer starts; the newest without one.
@@ -263,7 +266,8 @@ pub enum What {
         files: Vec<Attached>,
         /// The task it stands in; none for one of no task.
         task: Option<TaskId>,
-        /// The row of the task's plan that it is about.
+        /// The row of the task's plan that it is about, by itself or by the question or the word that it is about; none where
+        /// the page may not show the row's name.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         row: Option<RowName>,
         /// The browser it was written in, as the owner named it; none where the page may not show that.
@@ -295,6 +299,9 @@ pub enum What {
     Answer {
         /// The word.
         to: WordId,
+        /// The row of the task's plan that the word is about; none where the page may not show the row's name.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        row: Option<RowName>,
         /// Who answers; none for a member without a name.
         by: Option<MemberName>,
         /// What it says; none where the page may not show it.
@@ -311,6 +318,9 @@ pub enum What {
         text: Option<Passage>,
         /// The files it carries.
         files: Vec<Attached>,
+        /// The row of the task's plan that it is about; none where the page may not show the row's name.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        row: Option<RowName>,
         /// The row whose time ran out that it answers for, and the part of that time; none where the page may not show
         /// the row's name.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -324,12 +334,39 @@ pub enum What {
         by: Option<MemberName>,
         /// The question; none where the page may not show it.
         text: Option<Line>,
+        /// The row of the task's plan that it is about; none where the page may not show the row's name.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        row: Option<RowName>,
     },
-    /// What merged on one day. It stands at the first merge of the day, so a day is unread once.
+    /// What merged on one day, in the talk at a row what merged for it. It stands at the last merge of the day.
     Merged {
         /// The pull requests, in the order merged.
         prs: Vec<PullRequestRef>,
     },
+    /// The end of a row of the task's plan. It leaves the talk where the row is open again.
+    Ended {
+        /// The row.
+        row: RowName,
+        /// How it ended.
+        end: End,
+        /// The rows that it was split into, those whose names the page may show.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        into: Vec<RowName>,
+        /// Its pull requests that merged, in the order they were named for it.
+        prs: Vec<PullRequestRef>,
+    },
+}
+
+/// How a row of a plan ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum End {
+    /// Its work is done.
+    Done,
+    /// It was given up or cancelled.
+    Dropped,
+    /// Its work goes on in other rows.
+    Split,
 }
 
 /// The row whose time ran out that a note answers for, as the page shows it.
@@ -484,15 +521,15 @@ impl<S: Serves<Route = StaffRoute>> Serves for TaskTalk<S> {
         };
         let mut all = pieces.placed();
         self.add_answers(&mut all)?;
-        if let Some(task) = &task {
-            all.extend(self.questions(task));
-        }
-        if let Some(Logged { merges, notes, .. }) = known {
-            all.extend(notes);
-            all.extend(Piece::by_day(reader.shown_merges(merges, repos)));
-        }
-        if let Some(row) = &row {
-            all.retain(|_, piece| piece.row() == Some(row));
+        if let Some((task, mut known)) = task.as_ref().zip(known) {
+            known
+                .merges
+                .retain(|merge| reader.names_pr(&merge.pr, repos));
+            self.add_logged(&mut all, task, known.entries);
+            if let Some(row) = &row {
+                all.retain(|_, piece| piece.row() == Some(row));
+            }
+            all.extend(Piece::by_day(&known.merges, row.as_ref()));
         }
 
         let before = match &said {
@@ -541,31 +578,48 @@ impl<S> TaskTalk<S> {
             .map(|(place, _)| place.clone()))
     }
 
-    /// The words of `all` that belong to `task`, or to no task.
+    /// The words of `all` that belong to `task`, or to no task, each with its row.
     pub(crate) fn of_task<'w>(
         &self,
         task: Option<&TaskId>,
         all: &'w [Said],
-    ) -> Vec<&'w Said> {
-        let mut tasks: BTreeMap<WordId, TaskId> = BTreeMap::new();
+    ) -> Vec<OwnWord<'w>> {
+        let mut places: BTreeMap<WordId, About> = BTreeMap::new();
         self.room.read(|mailroom| {
             for said in all {
                 let Some(word) = &said.word else { continue };
                 let of = match word {
                     Word::Answer { item, .. }
                     | Word::AskBack { item, .. }
-                    | Word::Later { item, .. } => mailroom.task_of_item(*item).cloned(),
+                    | Word::Later { item, .. } => {
+                        mailroom.task_of_item(*item).map(|task| {
+                            let asked = mailroom.questions().about_item(*item);
+                            About {
+                                task: task.clone(),
+                                row: asked.and_then(|about| about.row.clone()),
+                            }
+                        })
+                    }
                     other => match other.names() {
-                        Some(word) => tasks.get(&word).cloned(),
-                        None => other.task().cloned(),
+                        Some(word) => places.get(&word).cloned(),
+                        None => other.task().map(|task| About {
+                            task: task.clone(),
+                            row: other.row().cloned(),
+                        }),
                     },
                 };
-                tasks.extend(of.map(|of| (said.id, of)));
+                places.extend(of.map(|of| (said.id, of)));
             }
         });
-        all.iter()
-            .filter(|said| tasks.get(&said.id) == task)
-            .collect()
+        let own = all.iter().filter_map(|said| {
+            let about = places.remove(&said.id);
+            let of = about.as_ref().map(|about| &about.task);
+            (of == task).then(|| OwnWord {
+                said,
+                row: about.and_then(|about| about.row),
+            })
+        });
+        own.collect()
     }
 
     /// Puts each answer to a word among `pieces` beside them.
@@ -573,24 +627,39 @@ impl<S> TaskTalk<S> {
         &self,
         pieces: &mut BTreeMap<Place, Piece<'p>>,
     ) -> Result<(), Refusal> {
-        let words: Vec<&'p Said> = pieces.values().filter_map(Piece::word).collect();
-        for word in words {
+        let words = pieces.values().filter_map(|piece| match piece {
+            Piece::Word { word, .. } => Some(word.clone()),
+            _ => None,
+        });
+        let words: Vec<OwnWord<'p>> = words.collect();
+        for to in words {
             // The lines are found under the mailroom's lock and read off the disk without it.
-            let (_, answers) = self.room.read(|mailroom| mailroom.word_lines(word.id));
+            let (_, answers) = self.room.read(|mailroom| mailroom.word_lines(to.said.id));
             for line in answers {
+                let message = line.message();
                 let message =
-                    Box::new(line.message().map_err(|error| Self::unread(word, &error))?);
+                    Box::new(message.map_err(|error| Self::unread(to.said, &error))?);
                 let place = Place::logged(message.at, Number::Message(message.id));
-                pieces
-                    .entry(place)
-                    .or_insert(Piece::Answer { to: word, message });
+                let to = to.clone();
+                pieces.entry(place).or_insert(Piece::Answer { to, message });
             }
         }
         Ok(())
     }
 
+    /// Puts the open questions of `task` and the `entries` of its log among `pieces`.
+    pub(crate) fn add_logged<'p>(
+        &self,
+        pieces: &mut BTreeMap<Place, Piece<'p>>,
+        task: &TaskId,
+        entries: Vec<(Place, Piece<'p>)>,
+    ) {
+        pieces.extend(self.questions(task));
+        pieces.extend(entries);
+    }
+
     /// The questions of `task` to the owner that are open.
-    pub(crate) fn questions<'p>(&self, task: &TaskId) -> Vec<(Place, Piece<'p>)> {
+    fn questions<'p>(&self, task: &TaskId) -> Vec<(Place, Piece<'p>)> {
         self.room.read(|mailroom| {
             let open = mailroom.questions().open();
             let asked = open
@@ -598,7 +667,11 @@ impl<S> TaskTalk<S> {
                 .filter_map(|open| {
                     let item = mailroom.awaited_item(open.item?)?;
                     let place = Place::logged(open.since, Number::Item(item.n));
-                    Some((place, Piece::Question(Box::new(item.clone()))))
+                    let piece = Piece::Question {
+                        item: Box::new(item.clone()),
+                        row: open.question.about.row.clone(),
+                    };
+                    Some((place, piece))
                 });
             asked.collect()
         })
@@ -614,8 +687,7 @@ impl<S> TaskTalk<S> {
     ) -> Result<Option<Entry>, Refusal> {
         let (at, what) = match piece {
             Piece::Word {
-                said,
-                row,
+                word: OwnWord { said, row },
                 recorded,
             } => {
                 let (Some(text), Some(settled)) =
@@ -629,7 +701,7 @@ impl<S> TaskTalk<S> {
                     text,
                     files: said.files.clone(),
                     task: judge.task.cloned(),
-                    row: row.cloned(),
+                    row: judge.row(row.as_ref()),
                     browser: judge.reader.line(&said.browser, &[]),
                     readers,
                     to_lead: self
@@ -650,9 +722,10 @@ impl<S> TaskTalk<S> {
                 (first.said.moment(), judge.decided(first, recorded))
             }
             Piece::Answer { message, .. } => (Some(message.at), judge.mail(piece)),
-            Piece::Note { .. } | Piece::Question(_) | Piece::Merged(_) => {
-                (Some(place.at()), judge.mail(piece))
-            }
+            Piece::Note { .. }
+            | Piece::Question { .. }
+            | Piece::Merged(_)
+            | Piece::Ended { .. } => (Some(place.at()), judge.mail(piece)),
         };
         Ok(what.map(|what| Entry {
             day: place.day(),
@@ -818,9 +891,32 @@ impl Judge<'_> {
     pub(crate) fn mail(&self, piece: &Piece<'_>) -> Option<What> {
         match piece {
             Piece::Answer { to, message } => self.answer(to, message),
-            Piece::Note { by, told } => Some(self.note(by, told)),
-            Piece::Question(item) => self.question(item),
-            Piece::Merged(prs) => Some(What::Merged { prs: prs.clone() }),
+            Piece::Note { by, told, row } => Some(self.note(by, told, row.as_ref())),
+            Piece::Question { item, row } => self.question(item, row.as_ref()),
+            Piece::Merged(merges) => Some(What::Merged {
+                prs: merges.iter().map(|merge| merge.pr.clone()).collect(),
+            }),
+            Piece::Ended {
+                row,
+                end,
+                into,
+                prs,
+            } => {
+                let prs = prs.iter().filter(|pr| self.reader.names_pr(pr, self.repos));
+                Some(What::Ended {
+                    row: self.row(Some(row))?,
+                    end: match end {
+                        RowEnd::Done => End::Done,
+                        RowEnd::GivenUp if into.is_empty() => End::Dropped,
+                        RowEnd::GivenUp => End::Split,
+                    },
+                    into: into
+                        .iter()
+                        .filter_map(|part| self.row(Some(part)))
+                        .collect(),
+                    prs: prs.cloned().collect(),
+                })
+            }
             Piece::Word { .. }
             | Piece::Saying { .. }
             | Piece::Message { .. }
@@ -828,12 +924,18 @@ impl Judge<'_> {
         }
     }
 
-    fn note(&self, by: &str, told: &Told) -> What {
+    /// `row`, where the page may show its name.
+    pub(crate) fn row(&self, row: Option<&RowName>) -> Option<RowName> {
+        self.reader.row_name(row?, self.repos)
+    }
+
+    fn note(&self, by: &str, told: &Told, row: Option<&RowName>) -> What {
         let text = self.passage(&told.text, &[], self.repos);
         What::Note {
             by: self.reader.member(by),
             files: self.files(text.as_ref(), &told.files),
             text,
+            row: self.row(row),
             late: told.late.as_ref().and_then(|late| self.late(late)),
         }
     }
@@ -856,21 +958,23 @@ impl Judge<'_> {
         files.filter(shown).cloned().collect()
     }
 
-    fn question(&self, item: &Awaited) -> Option<What> {
+    fn question(&self, item: &Awaited, row: Option<&RowName>) -> Option<What> {
         let mut repos = self.repos.to_vec();
         self.reader.item(item, &[], &mut repos).ok()?;
         Some(What::Question {
             n: item.n,
             by: self.reader.member(&item.by),
             text: self.reader.line(&item.what, &repos),
+            row: self.row(row),
         })
     }
 
-    fn answer(&self, to: &Said, message: &Sent) -> Option<What> {
-        self.word(to)?;
+    fn answer(&self, to: &OwnWord<'_>, message: &Sent) -> Option<What> {
+        self.word(to.said)?;
         let text = self.passage(&message.text, &[], self.repos);
         Some(What::Answer {
-            to: to.id,
+            to: to.said.id,
+            row: self.row(to.row.as_ref()),
             by: self.reader.member(&message.sender),
             files: self.files(text.as_ref(), &message.files),
             text,

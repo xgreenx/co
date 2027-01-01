@@ -58,12 +58,16 @@ pub(crate) enum Number {
     Item(u32),
     /// A member's note: which event of the task's log it is, from 0.
     Note(usize),
+    /// The end of a row: which event of the task's log it is, from 0.
+    End(usize),
 }
 
 /// What stands before an item's number, which a line's has not.
 const ITEM: &str = "item-";
 /// What stands before a note's.
 const NOTE: &str = "note-";
+/// What stands before that of a row's end.
+const END: &str = "end-";
 /// What stands before the id of a message from a chat.
 const SAID: &str = "said-";
 
@@ -157,6 +161,7 @@ impl fmt::Display for Place {
             Number::Said(id) => write!(f, "{SAID}{id}"),
             Number::Item(n) => write!(f, "{ITEM}{n}"),
             Number::Note(line) => write!(f, "{NOTE}{line}"),
+            Number::End(line) => write!(f, "{END}{line}"),
         }
     }
 }
@@ -174,12 +179,14 @@ impl FromStr for Place {
             let pull = || number.parse().ok().map(Number::PullRequest);
             let item = || number.strip_prefix(ITEM)?.parse().ok().map(Number::Item);
             let note = || number.strip_prefix(NOTE)?.parse().ok().map(Number::Note);
+            let end = || number.strip_prefix(END)?.parse().ok().map(Number::End);
             let said = || number.strip_prefix(SAID)?.parse().ok().map(Number::Said);
             let logged = line().or_else(decision).or_else(word).or_else(message);
             let number = logged
                 .or_else(pull)
                 .or_else(item)
                 .or_else(note)
+                .or_else(end)
                 .or_else(said)?;
             Some(Place::new(at.parse().ok()?, number))
         };

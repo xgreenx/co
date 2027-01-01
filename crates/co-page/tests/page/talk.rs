@@ -11,12 +11,18 @@ use std::{
 };
 
 use co_core::{
+    Body,
     Build,
     DecisionId,
+    Finished,
     Late,
     MemberName,
+    PrRow,
     Presence,
+    PullRequestRef,
     Refusal,
+    RowOpened,
+    RowsDesigned,
     StaffLimits,
     StaffRow,
     TaskId,
@@ -30,7 +36,10 @@ use co_core::{
 use co_fixtures::{
     clock::Hands,
     settings::settings,
-    tasks::assigned,
+    tasks::{
+        assigned,
+        pull,
+    },
 };
 use co_ledger::{
     Signature,
@@ -110,6 +119,7 @@ use co_page::{
     place::PartOf,
     talk::{
         Ask,
+        End,
         Entry,
         LateRow,
         Reads,
@@ -338,19 +348,24 @@ impl Said {
             .expect("the item")
     }
 
-    fn mark(&self, n: u32) -> Mark {
+    pub(crate) fn mark(&self, n: u32) -> Mark {
         self.item(n).mark
     }
 
     /// Has dev-1 ask `item` on T-0001, straight on the owner's list.
     pub(crate) fn asks(&self, item: Awaited) {
+        self.asks_at(None, item);
+    }
+
+    /// The same about the row `row`.
+    pub(crate) fn asks_at(&self, row: Option<&str>, item: Awaited) {
         let question = Question {
             id: "Q-0001".parse().expect("a question"),
             at: item.at,
             asker: DEV.into(),
             about: About {
                 task: task("T-0001"),
-                row: None,
+                row: row.map(|row| row.parse().expect("a row")),
             },
             what: item.what.clone(),
             why: "Two menus are ready.".into(),
@@ -827,6 +842,160 @@ fn the_talk_at_a_row_is_its_comments_and_their_answers() {
     said.talk(at_oven(None)).expect_err("a row of no task");
 }
 
+/// The end of `row`, given up where `dropped` says why.
+pub(crate) fn finished(row: &str, dropped: Option<&str>) -> Body {
+    let finished = Finished {
+        row: row.to_owned(),
+        results: Vec::new(),
+        dropped: dropped.map(str::to_owned),
+        seen: None,
+        parts: Vec::new(),
+        met: Vec::new(),
+        beside: None,
+    };
+    finished.into()
+}
+
+/// dev-1's request at `url`, for `rows`, merged at `second`.
+pub(crate) fn merged_for(page: &Page, second: u32, url: &str, rows: [&str; 2]) {
+    let [row, beside] = rows.map(str::to_owned);
+    let named = PrRow {
+        url: pull(url).into(),
+        row,
+        beside: vec![beside],
+    };
+    page.merges("T-0001", second, url);
+    page.log("T-0001", second, DEV, named.into());
+}
+
+/// Breaks: leave a question, the owner's answer to it, a note, a late answer, a merge or the end out of the row's talk; show
+/// there what another row or the whole task has; or leave an entry's row out of the whole talk.
+#[test]
+fn the_talk_at_a_row_has_all_that_is_its_own() {
+    let said = Said::open();
+    let page = &said.page;
+    let url = |number: u32| format!("https://github.com/acme/shop/pull/{number}");
+    page.merges("T-0001", 50, &url(1));
+    merged_for(page, 60, &url(2), ["Oven", "Door"]);
+    let told = |second, row: Option<&str>, late: Option<&str>| {
+        let told = Told {
+            text: format!("Note {second}."),
+            files: Vec::new(),
+            row: row.map(str::to_owned),
+            late: late.map(|row| Late {
+                row: row.to_owned(),
+                part: TimePart::Work,
+            }),
+        };
+        page.log("T-0001", second, DEV, told.into());
+    };
+    told(72, Some("Oven"), None);
+    told(73, None, Some("Oven"));
+    told(74, Some("Door"), None);
+    told(75, None, None);
+    page.log("T-0001", 80, DEV, finished("Oven", None));
+    page.log("T-0001", 81, DEV, finished("Lamp", Some("no need")));
+    said.asks_at(Some("Oven"), question());
+    assert_eq!(said.item(1).row, Some("Oven".parse().expect("a row")));
+    let blue = Word::Answer {
+        item: 1,
+        mark: said.mark(1),
+        text: "Blue.".into(),
+    };
+    said.say(1, blue);
+
+    let at = |row: Option<&str>| {
+        let ask = Ask {
+            task: Some(task("T-0001")),
+            row: row.map(|row| row.parse().expect("a row")),
+            ..Ask::default()
+        };
+        let mut short: Vec<String> = Vec::new();
+        for Entry { what, .. } in said.talk(ask).expect("a talk").entries {
+            let links = |prs: Vec<PullRequestRef>| {
+                let numbers = prs.iter().map(|pr| format!("#{}", pr.number));
+                numbers.collect::<Vec<_>>().join(" ")
+            };
+            let name =
+                |row: Option<RowName>| row.map_or("-".into(), |row| row.to_string());
+            short.push(match what {
+                What::Word { text, row, .. } => {
+                    format!("{} {}", name(row), text.as_str())
+                }
+                What::Note { text, row, .. } => {
+                    format!("{} {}", name(row), text.expect("its text").as_str())
+                }
+                What::Question { n, row, .. } => format!("{} item {n}", name(row)),
+                What::Merged { prs } => format!("merged {}", links(prs)),
+                What::Ended { row, end, prs, .. } => {
+                    format!("{row} {end:?} {}", links(prs))
+                }
+                What::Said { .. } | What::Answer { .. } => panic!("nobody said {what:?}"),
+            });
+        }
+        short.sort();
+        short
+    };
+    let oven = [
+        "Oven Blue.",
+        "Oven Done #2",
+        "Oven Note 72.",
+        "Oven Note 73.",
+        "Oven item 1",
+        "merged #2",
+    ];
+    assert_eq!(at(Some("Oven")), oven);
+    assert_eq!(at(Some("Door")), ["Door Note 74.", "merged #2"]);
+    assert_eq!(at(Some("Lamp")), ["Lamp Dropped "]);
+    let others = ["- Note 75.", "Door Note 74.", "Lamp Dropped "];
+    assert_eq!(
+        at(None),
+        [&others[..], &oven[..5], &["merged #1 #2"]].concat()
+    );
+}
+
+/// A row has one end: that by which it stands ended now. Breaks: show the end of a row that is open again; move the end when
+/// it is said twice; show the end of a row that the page never names; or call a row given up whose work goes on in others.
+#[test]
+fn a_row_that_is_open_again_has_no_end() {
+    let said = Said::open();
+    let page = &said.page;
+    let ends = || {
+        let talk = said.of("T-0001");
+        let ends = talk.entries.into_iter().map(|entry| match entry.what {
+            What::Ended { row, end, .. } => (row.to_string(), end, entry.at),
+            what => panic!("an end: {what:?}"),
+        });
+        ends.collect::<Vec<_>>()
+    };
+    page.log("T-0001", 10, DEV, finished("Oven", None));
+    page.log("T-0001", 20, DEV, finished("Oven", None));
+    assert_eq!(ends(), [("Oven".to_owned(), End::Done, Some(at(10)))]);
+    let open = RowOpened { row: "Oven".into() };
+    page.log("T-0001", 30, DEV, open.into());
+    assert_eq!(ends(), []);
+    page.log("T-0001", 40, DEV, finished("Oven", Some("no need")));
+    page.log("T-0001", 50, DEV, finished("T-0008-lamp", None));
+    assert_eq!(ends(), [("Oven".to_owned(), End::Dropped, Some(at(40)))]);
+    assert_eq!(said.of("T-0001").hidden, 1);
+
+    let design = RowsDesigned {
+        rows: vec!["Door".into(), "Lamp".into()],
+        of: "Oven".into(),
+        url: pull("https://github.com/acme/shop/pull/3"),
+        commit: "c".repeat(40).parse().expect("a commit"),
+    };
+    page.log("T-0001", 60, DEV, design.into());
+    let What::Ended { end, into, .. } = said.of("T-0001").entries.remove(0).what else {
+        panic!("an end")
+    };
+    let into: Vec<String> = into.iter().map(ToString::to_string).collect();
+    assert_eq!(
+        (end, &into[..]),
+        (End::Split, &["Door", "Lamp"].map(str::to_owned)[..])
+    );
+}
+
 /// Break: say that the page may not show the task, or ask nothing about it.
 #[test]
 fn a_held_task_is_refused_like_none() {
@@ -1284,6 +1453,7 @@ fn an_answer_and_a_note_show_their_files_as_they_show_their_text() {
         let told = Told {
             text: text.into(),
             files: vec![file("oven.png"), file("T-0008.png")],
+            row: None,
             late: None,
         };
         said.page.log("T-0001", second, "local_dev", told.into());
@@ -1305,6 +1475,7 @@ fn a_late_note_names_its_row_only_where_the_page_may_show_it() {
         let told = Told {
             text: "Reviews came late.".into(),
             files: Vec::new(),
+            row: None,
             late: Some(Late {
                 row: row.to_owned(),
                 part: TimePart::Reviews,
@@ -1382,7 +1553,8 @@ fn a_word_stands_in_the_talk_of_its_task_with_its_decision() {
             | What::Answer { .. }
             | What::Note { .. }
             | What::Question { .. }
-            | What::Merged { .. } => None,
+            | What::Merged { .. }
+            | What::Ended { .. } => None,
         };
         talk.entries.iter().filter_map(word).collect()
     };
