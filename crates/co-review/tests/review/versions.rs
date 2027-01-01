@@ -150,8 +150,9 @@ fn a_tried_version_merges_on_no_review_while_its_facts_hold() -> Outcome {
     let mut state_of = desk.co("manager");
     let github = over_a_merge().github();
     let said = state_of.state(&github, &pull(URL))?.approved.said;
+    let gated = Desk::open()?.with_merge_table("")?;
     let judge = Judge {
-        table: &desk.config().approvals.merge,
+        table: &gated.config().approvals.merge,
         github: &github,
     };
     let files = Case::good().files;
