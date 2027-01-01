@@ -276,6 +276,7 @@ fn a_kind_comes_from_the_roles_that_may_hand_it_in() -> Outcome {
             to: commit_id("b"),
             back: false,
         },
+        fails: None,
     };
     for line in [
         cancelled.to_owned(),

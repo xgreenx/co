@@ -281,7 +281,8 @@ fn settings_that_ask_for_nothing_leave_nothing_but_the_merge()
 }
 
 /// PR 9 moves the company to a version that the daemon tried at [`HEAD`]. Breaks: ask for the reviews of its paths all the
-/// same, in one of the three places; or let the trial of one commit count at another.
+/// same, in one of the three places; let the trial of one commit count at another; or ask for none once the settings name the
+/// repository no more, or a fact failed.
 #[test]
 fn a_tried_version_needs_no_review_at_the_commit_that_was_tried() {
     let tried = |head: &str| VersionTried {
@@ -293,11 +294,24 @@ fn a_tried_version_needs_no_review_at_the_commit_that_was_tried() {
             to: commit_id("2"),
             back: false,
         },
+        fails: None,
     };
-    let known = Known::of("build/co/Cargo.lock");
+    let mut known = Known::of("build/co/Cargo.lock");
     let mut case = Case::new();
+    case.verdict("developer", Decision::Approve, On::pr(HEAD, EVERY));
     case.by("manager", tried(HEAD));
+    let asked = known.lacks(&case);
+    assert_ne!(asked.seats, Vec::<Group>::new());
+    assert_ne!(asked.merge, Some(Vec::new()));
+    let repo = REPO.parse().expect("a repository");
+    known.config.approvals.merge.unreviewed_versions.push(repo);
     assert_eq!(known.lacks(&case), Lacks::all(&[]));
+    let failed = VersionTried {
+        fails: Some("it is not ahead".to_owned()),
+        ..tried(HEAD)
+    };
+    case.by("manager", failed);
+    assert_eq!(known.lacks(&case), asked);
 
     let mut moved = Case::new();
     moved.by("manager", tried(OLDER));

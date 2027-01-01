@@ -149,7 +149,8 @@ impl<C: Carries + ?Sized, N> Turns<'_, '_, C, N> {
     /// approve counts there, or none was given that names a group, or that was given on the push that the request was opened
     /// from. Where `own` allows it, the author's approve meets the groups every PR needs, but for those a path it changes or a
     /// tag asks for too. None too where its files are not all known and nothing was written down; and where the settings ask
-    /// for no review, until somebody else than its author approves. A version that was tried there lacks none.
+    /// for no review, until somebody else than its author approves. A version that was tried there lacks none, while the
+    /// settings take one without reviews.
     pub fn missing<F: ChangedPaths>(
         &mut self,
         pr: &PullRequestRef,
@@ -158,7 +159,10 @@ impl<C: Carries + ?Sized, N> Turns<'_, '_, C, N> {
     ) -> Result<Option<Vec<Group>>, MissingError<C::Error>> {
         let subject = pr.into();
         let task = self.task;
-        if task.version_tried(pr, Some(sha)).is_some() {
+        let table = &own.config.approvals.merge;
+        if task.version_tried(pr, Some(sha)).is_some()
+            && table.takes_tried_versions(&pr.repo)
+        {
             return Ok(Some(Vec::new()));
         }
         let thread = task.thread(&subject);

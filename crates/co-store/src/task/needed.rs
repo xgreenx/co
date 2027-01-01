@@ -170,14 +170,18 @@ impl Task {
     /// ones, which its thread wrote down, where nothing is known of now or the list of its files may be cut short; and where
     /// they were judged as they stood: of a merged or closed change, of one that no request shows, whose files its author's
     /// checkout alone told, and of a file with a pinned line alone, whose reviews judged the line. None for a version that was
-    /// tried there.
+    /// tried there, while the settings take one without them.
     pub fn needed(
         &self,
         (change, sha): (&impl NamesChange, Option<&Sha>),
         recorded: Vec<Group>,
         facts: Option<Facts<'_>>,
     ) -> Needed {
-        if self.version_tried(change, sha).is_some() {
+        let asks_none = |facts: Facts<'_>| {
+            let table = &facts.config.approvals.merge;
+            table.takes_tried_versions(facts.repo)
+        };
+        if self.version_tried(change, sha).is_some() && facts.is_none_or(asks_none) {
             return Needed {
                 is_decided: true,
                 ..Needed::default()

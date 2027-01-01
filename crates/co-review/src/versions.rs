@@ -23,8 +23,21 @@ use crate::company::{
 };
 
 impl<S: AsRef<ReadStore>> Company<'_, S> {
-    /// Refused where `pr` is to merge at `head` with no review, as a version that was tried there, and a fact fails on which it
-    /// may: the settings still say so, and [`Judge::unfit`] finds nothing. Any other request passes.
+    /// The fact that fails of the move `moves`, by which it needs its reviews; none where each holds.
+    fn unfit(
+        &mut self,
+        github: &impl GitHub,
+        moves: &VersionMove,
+    ) -> Result<Option<String>, CompanyError> {
+        let table = &self.config.approvals.merge;
+        let judge = Judge { table, github };
+        Ok(judge.unfit(moves, &self.stored_reviews(github))?)
+    }
+}
+
+impl Company<'_> {
+    /// Refused where `pr` is to merge at `head` with no review, as a version that was tried there, and [`Judge::unfit`] finds a
+    /// fact that fails: that is written down, so its reviews are asked from then on. Any other request passes.
     pub fn version_stands(
         &mut self,
         github: &impl GitHub,
@@ -33,50 +46,55 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
     ) -> Result<(), CompanyError> {
         let listing = self.store.as_ref().tasks()?;
         let task = listing.task_of(&pr.into());
-        match task.and_then(|task| task.version_tried(pr, Some(head))) {
-            Some(moves) => self.takes_move(github, pr, moves),
-            None => Ok(()),
-        }
+        let Some(moves) = task.and_then(|task| task.version_tried(pr, Some(head))) else {
+            return Ok(());
+        };
+        let Some(fact) = self.unfit(github, moves)? else {
+            return Ok(());
+        };
+        let failed = VersionTried {
+            url: pr.clone().into(),
+            head: head.clone(),
+            moves: moves.clone(),
+            fails: Some(fact.clone()),
+        };
+        self.says_of(pr, &failed)?;
+        Err(Refusal::new(format!("{pr} needs its reviews: {fact}")).into())
     }
 
-    /// Refused, with the fact that fails, where `pr` may not make the move `moves` with no review.
-    fn takes_move(
+    /// Has `pr`, which a task links, need no review at the head that `tried` names. Refused, with the reason, where the settings
+    /// ask for its reviews or a fact fails. Said before, nothing is written.
+    pub fn takes_version(
         &mut self,
         github: &impl GitHub,
         pr: &PullRequestRef,
-        moves: &VersionMove,
+        tried: &VersionTried,
     ) -> Result<(), CompanyError> {
-        let table = &self.config.approvals.merge;
-        if !table.takes_tried_versions(&pr.repo) {
+        if !self.config.approvals.merge.takes_tried_versions(&pr.repo) {
             return Err(Refusal::new(format!(
                 "`unreviewed_versions` of [gate.merge] does not name {}",
                 pr.repo
             ))
             .into());
         }
-        let judge = Judge { table, github };
-        match judge.unfit(moves, &self.stored_reviews(github))? {
-            Some(fact) => Err(Refusal::new(fact).into()),
-            None => Ok(()),
+        if let Some(fact) = self.unfit(github, &tried.moves)? {
+            return Err(Refusal::new(fact).into());
         }
+        self.says_of(pr, tried)
     }
-}
 
-impl Company<'_> {
-    /// Has `pr`, which a task links, need no review at the head that `tried` names. Refused, with the fact that fails, where
-    /// [`Company::version_stands`] would refuse its merge. Said before, nothing is written.
-    pub fn takes_version(
+    /// Writes `tried` down in the task that links `pr`, where that does not stand there yet.
+    fn says_of(
         &mut self,
-        github: &impl GitHub,
         pr: &PullRequestRef,
-        tried: VersionTried,
+        tried: &VersionTried,
     ) -> Result<(), CompanyError> {
-        self.takes_move(github, pr, &tried.moves)?;
         let store = self.store;
         store.write(|write| {
             let listing = write.tasks()?;
             let task = self.linking(&listing, pr)?;
-            if task.version_tried(pr, Some(&tried.head)) != Some(&tried.moves) {
+            let moves = tried.fails.is_none().then_some(&tried.moves);
+            if task.version_tried(pr, Some(&tried.head)) != moves {
                 self.append(write, &task.id, tried.clone().into(), None)?;
             }
             Ok(())

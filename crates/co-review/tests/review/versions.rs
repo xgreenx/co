@@ -14,21 +14,28 @@ use co_fixtures::tasks::{
     pull,
 };
 use co_github::Conclusion;
-use co_review::merge::{
-    MergeRequest,
-    StopKind,
+use co_review::{
+    company::Company,
+    merge::{
+        MergeRequest,
+        StopKind,
+    },
 };
-use co_store::task::{
-    Judge,
-    NoReviews,
-    Said,
-    Tasks as _,
+use co_store::{
+    roster::Session,
+    task::{
+        Judge,
+        NoReviews,
+        Said,
+        Tasks as _,
+    },
 };
 
 use crate::{
     fixture::{
         Desk,
         Outcome,
+        approve,
     },
     pins::{
         Case,
@@ -51,6 +58,7 @@ fn tried(back: bool) -> Outcome<VersionTried> {
             to: commit_id(NEW),
             back,
         },
+        fails: None,
     })
 }
 
@@ -59,12 +67,33 @@ impl Desk {
     fn refuses(&self, case: &Case, tried: VersionTried) -> Option<String> {
         let took = self
             .co("manager")
-            .takes_version(&case.github(), &pull(URL), tried);
+            .takes_version(&case.github(), &pull(URL), &tried);
         took.err().map(|why| why.to_string())
+    }
+
+    /// Every review that PR 9 needs for its path.
+    fn reviewed(self) -> Outcome<Desk> {
+        for role in ["security-auditor", "architect"] {
+            self.write_as(role, approve(URL, role, &[role]))?;
+        }
+        self.approved(URL)
     }
 
     /// What stops the merge of PR 9 for a team lead for want of a review, or as the company's rule.
     fn unmerged(&self, case: &Case) -> Outcome<Vec<String>> {
+        Desk::held_up(self.co("team-lead"), case)
+    }
+
+    /// The same for the daemon.
+    fn unmerged_by_itself(&self, case: &Case) -> Outcome<Vec<String>> {
+        let daemon = Company {
+            session: Session::watcher(),
+            ..self.co("team-lead")
+        };
+        Desk::held_up(daemon, case)
+    }
+
+    fn held_up(mut co: Company<'_>, case: &Case) -> Outcome<Vec<String>> {
         let github = case.github();
         let request = MergeRequest {
             pr: pull(URL),
@@ -74,7 +103,6 @@ impl Desk {
             decision: None,
             reverts: None,
         };
-        let mut co = self.co("team-lead");
         let state = co.state(&github, &request.pr)?;
         let stops = co.stops(&github, &request, &state)?.into_iter();
         let ours = stops
@@ -150,7 +178,8 @@ fn a_tried_version_merges_on_no_review_while_its_facts_hold() -> Outcome {
     let mut state_of = desk.co("manager");
     let github = over_a_merge().github();
     let said = state_of.state(&github, &pull(URL))?.approved.said;
-    let gated = Desk::open()?.with_merge_table("")?;
+    drop(state_of);
+    let gated = Desk::open()?.with_merge_table("")?.taking_versions()?;
     let judge = Judge {
         table: &gated.config().approvals.merge,
         github: &github,
@@ -166,6 +195,7 @@ fn a_tried_version_merges_on_no_review_while_its_facts_hold() -> Outcome {
             .version_stands(&case.github(), &pull(URL), &commit_id(HEAD))
     };
     stands(over_a_merge())?;
+    assert_eq!(desk.unmerged(&over_a_merge())?, [""; 0]);
     let aside = Case {
         follows: vec![],
         ..over_a_merge()
@@ -174,6 +204,18 @@ fn a_tried_version_merges_on_no_review_while_its_facts_hold() -> Outcome {
         .expect_err("it is no later version")
         .to_string();
     assert!(refused.contains("is not only ahead of"), "{refused}");
+    let stopped = desk.unmerged(&over_a_merge())?;
+    assert!(
+        matches!(stopped.as_slice(), [why] if why.contains("no approval")),
+        "{stopped:?}"
+    );
+    let desk = desk.reviewed()?;
+    assert_eq!(desk.unmerged(&over_a_merge())?, [""; 0]);
+    desk.co("manager").version_stands(
+        &over_a_merge().github(),
+        &pull(URL),
+        &commit_id(HEAD),
+    )?;
     Ok(())
 }
 
@@ -205,15 +247,33 @@ fn nobody_merges_a_tried_version_by_hand_before_its_checks_passed() -> Outcome {
     Ok(())
 }
 
-/// Break: let a team lead merge a version by hand, with no review, after the settings ask for its reviews again.
+/// Break: let a team lead merge a version by hand where a request between the two versions lacks a review by now.
 #[test]
-fn nobody_merges_a_tried_version_by_hand_once_the_settings_ask_for_reviews() -> Outcome {
-    let desk = Desk::open()?;
+fn nobody_merges_a_tried_version_by_hand_once_a_fact_fails() -> Outcome {
+    let desk = Desk::open()?.taking_versions()?;
     desk.write_as("manager", tried(false)?)?;
-    let stopped = desk.unmerged(&Case::good())?;
+    let stopped = desk.unmerged(&over_a_merge())?;
     assert!(
-        matches!(stopped.as_slice(), [why] if why.contains("unreviewed_versions")),
+        matches!(stopped.as_slice(), [why] if why.contains("merged without the reviews")),
         "{stopped:?}"
     );
+    Ok(())
+}
+
+/// Break: ask the settings only as the version is tried, or of a person alone, and it merges with no review after they ask for
+/// its reviews again.
+#[test]
+fn a_tried_version_waits_for_its_reviews_once_the_settings_ask_for_them() -> Outcome {
+    let desk = Desk::open()?;
+    desk.write_as("manager", tried(false)?)?;
+    let good = Case::good();
+    for stopped in [desk.unmerged(&good)?, desk.unmerged_by_itself(&good)?] {
+        assert!(
+            matches!(stopped.as_slice(), [why] if why.contains("no approval")),
+            "{stopped:?}"
+        );
+    }
+    let desk = desk.reviewed()?;
+    assert_eq!(desk.unmerged(&good)?, [""; 0]);
     Ok(())
 }

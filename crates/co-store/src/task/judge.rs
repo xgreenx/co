@@ -68,9 +68,22 @@ impl Said {
         self.approves.contains_key(role)
     }
 
-    /// The version to which it moves the company and nothing else, tried at its head: it needs no review there.
-    pub fn version(&self) -> Option<&VersionMove> {
-        self.version.as_ref()
+    /// The version to which it moves the company and nothing else, tried at its head, where `table` has one merge into `repo`
+    /// with no review.
+    pub fn version(&self, table: &MergeTable, repo: &Repo) -> Option<&VersionMove> {
+        let tried = self.version.as_ref();
+        tried.filter(|_| table.takes_tried_versions(repo))
+    }
+
+    /// Whether nothing waits for `check` of `role` by `table` in `repo`: an approve says it, or it is a version that needs no
+    /// review.
+    pub fn passes(
+        &self,
+        (table, repo): (&MergeTable, &Repo),
+        role: &str,
+        check: &str,
+    ) -> bool {
+        self.version(table, repo).is_some() || self.holds(role, check)
     }
 
     /// Whether the owner said yes to its head.
@@ -78,14 +91,9 @@ impl Said {
         self.approves.contains_key(OWNER_WORD)
     }
 
-    /// Whose merge one is by the table's `ruling`: the owner's too while a task asks them. A tried version waits for no check of
-    /// a reviewer.
+    /// Whose merge one is by the table's `ruling`: the owner's too while a task asks them.
     pub fn over(&self, ruling: Ruling) -> Ruling {
         match ruling {
-            Ruling::Owner(Critical::Path {
-                why: HeldBy::Asked { .. },
-                ..
-            }) if self.version.is_some() => self.unasked(Ruling::Company),
             Ruling::Owner(why) => Ruling::Owner(why),
             others => self.unasked(others),
         }
@@ -110,10 +118,12 @@ impl Said {
         repo: &Repo,
         files: &[Changed<'_>],
     ) -> Vec<Group> {
-        if self.version.is_some() || self.is_owners(table, repo, files) {
+        if self.is_owners(table, repo, files) {
             return Vec::new();
         }
-        let roles = table.awaited(repo, files, |role, check| self.holds(role, check));
+        let roles = table.awaited(repo, files, |role, check| {
+            self.passes((table, repo), role, check)
+        });
         let silent = roles.into_iter().filter(|role| !self.has_approved(role));
         silent.map(|role| vec![role]).collect()
     }
@@ -126,7 +136,7 @@ impl Said {
         files: &[Changed<'_>],
     ) -> Ruling {
         self.over(table.ruling(repo, files, |role, check| {
-            !self.has_approved(role) || self.holds(role, check)
+            !self.has_approved(role) || self.passes((table, repo), role, check)
         }))
     }
 
@@ -143,7 +153,9 @@ impl Said {
             return Ok(Ruling::Owner(Critical::Unlisted));
         };
         let changed: Vec<Changed<'_>> = files.iter().map(Changed::from).collect();
-        let ruling = table.ruling(repo, &changed, |role, check| self.holds(role, check));
+        let ruling = table.ruling(repo, &changed, |role, check| {
+            self.passes((table, repo), role, check)
+        });
         let asked = matches!(
             ruling,
             Ruling::Owner(Critical::Path {
@@ -152,7 +164,6 @@ impl Said {
             })
         );
         Ok(match ruling {
-            ruling if self.version.is_some() => self.over(ruling),
             _ if asked && pin(files)?.groups().is_some() => self.unasked(Ruling::Company),
             ruling => self.over(ruling),
         })

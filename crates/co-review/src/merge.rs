@@ -1440,8 +1440,9 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                 stops.push(Stop::new(StopKind::Review, why).by(by));
             }
         }
-        // The daemon waits for the checks by itself, and reads them once more at the merge.
-        if let Some(moves) = state.approved.said.version()
+        // The daemon reads the checks and the facts at the merge, and asks for the reviews where a fact fails there.
+        let table = &self.config.approvals.merge;
+        if let Some(moves) = state.approved.said.version(table, &pr.repo)
             && self.session.id != WATCHER
         {
             let version = Commit {
@@ -1452,11 +1453,8 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                 let why = format!("{pr} has no review, and {error}.");
                 stops.push(Stop::company(why).by(Mover::Nobody(Comes::Checks)));
             }
-            if !self.config.approvals.merge.takes_tried_versions(&pr.repo) {
-                stops.push(Stop::company(format!(
-                    "{pr} has no review, and `unreviewed_versions` of [gate.merge] does not name {} any more.",
-                    pr.repo
-                )));
+            if let Some(fact) = state.unfit(github, table, &NoReviews)? {
+                stops.push(Stop::company(format!("{pr} has no review, and {fact}.")));
             }
         }
         stops.extend(self.owes_a_coworker(github, state, pr)?);

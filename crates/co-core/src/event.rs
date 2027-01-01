@@ -1560,6 +1560,9 @@ pub struct VersionTried {
     /// From which version to which.
     #[serde(flatten)]
     pub moves: VersionMove,
+    /// The fact that failed since, in words: it needs its reviews there after all.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fails: Option<String>,
 }
 
 /// The company's move from one version of `co` to another.

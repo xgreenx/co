@@ -257,6 +257,7 @@ impl Proofs<'_> {
                 to: commit.rev,
                 back: tried.back,
             },
+            fails: None,
         })
     }
 

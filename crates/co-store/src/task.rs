@@ -1068,7 +1068,10 @@ impl Task {
             }
             Body::VersionTried(tried) => {
                 let url = tried.url.of(&*self).first().into_owned();
-                self.versions_tried.insert(url, (**tried).clone());
+                match tried.fails {
+                    None => drop(self.versions_tried.insert(url, (**tried).clone())),
+                    Some(_) => drop(self.versions_tried.remove(&url)),
+                }
             }
             Body::PrUntagged(untagged) => {
                 let url = untagged.url.of(&*self).first().into_owned();

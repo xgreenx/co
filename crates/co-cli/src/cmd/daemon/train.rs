@@ -25,6 +25,7 @@ use co_messages::{
     messages::record::ByItself,
     msg::notices::WatcherSends,
 };
+use co_review::company::CompanyError;
 use co_store::{
     order::Subtask,
     settings::SettingsSet,
@@ -100,7 +101,7 @@ impl Drives for LiveDrives {
         } = opened;
         let set = self.looks.settings();
         self.looks.company(&set).link_own(&self.row, pr)?;
-        let reviews = self.reviews(&set, opened);
+        let reviews = self.reviews(&set, opened)?;
         let trial: String = passed
             .iter()
             .map(|command| format!("\n- `{command}`"))
@@ -144,22 +145,30 @@ impl Drives for LiveDrives {
 
 impl LiveDrives {
     /// Which reviews `opened` needs, a line for who reads of it; empty where the settings ask for all of them anyway. It needs
-    /// none once the store holds that its version was tried, and every one where a fact for that fails.
-    fn reviews(&self, set: &SettingsSet, opened: &Opened) -> String {
+    /// none once the store holds that its version was tried, and every one where a fact for that fails. Where a fact was not
+    /// read, that is the error.
+    fn reviews(&self, set: &SettingsSet, opened: &Opened) -> Result<String, Refusal> {
         let Opened { pr, head, laid, .. } = opened;
         let table = &set.config.approvals.merge;
         if !table.takes_tried_versions(&pr.repo) || !laid.is_empty() {
-            return String::new();
+            return Ok(String::new());
         }
+        let needs = |why: Refusal| format!("It needs its reviews: {why}\n");
         let env = Env::current();
-        let proofs = self.looks.proofs(&env);
-        let taken = proofs.version(pr, head).and_then(|tried| {
-            let mut company = self.looks.company(set);
-            Ok(company.takes_version(&*self.github, pr, tried)?)
-        });
-        match taken {
-            Ok(()) => "It needs no review: each change in it had its own.\n".to_owned(),
-            Err(why) => format!("It needs its reviews: {why}\n"),
+        let tried = match self.looks.proofs(&env).version(pr, head) {
+            Ok(tried) => tried,
+            Err(why) => return Ok(needs(why)),
+        };
+        let mut company = self.looks.company(set);
+        match company.takes_version(&*self.github, pr, &tried) {
+            Ok(()) if tried.moves.back => {
+                Ok("It needs no review: this version has served before.\n".to_owned())
+            }
+            Ok(()) => {
+                Ok("It needs no review: each change in it had its own.\n".to_owned())
+            }
+            Err(CompanyError::Refused(why)) => Ok(needs(why)),
+            Err(error) => Err(error.into()),
         }
     }
 }
