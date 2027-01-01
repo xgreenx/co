@@ -714,7 +714,7 @@ fn what_nobody_reads_goes() -> Outcomes {
         .home()
         .cache("co/found")
         .join(conversation(1).to_string());
-    fs::write(folder.join("00000000000000000001-main.json"), "{}")?;
+    fs::write(folder.join("00000000000000000001-conversation.json"), "{}")?;
     let left = || -> Outcomes<usize> { Ok(fs::read_dir(&folder)?.count()) };
     let mut reader = Reader::new();
     let waiting = desk.waiting(1);
@@ -782,7 +782,9 @@ fn a_look_outlives_no_daemon() -> Outcomes {
     if let Some(home) = env::var_os(DIES) {
         let home = PathBuf::from(home);
         let script = format!(
-            "trap '' HUP PIPE; exec 3>'{}'; echo begun >&3; sleep 300 & wait",
+            "trap '' HUP PIPE; until ls '{}'/* > /dev/null 2>&1; do sleep 0.05; done; \
+             exec 3>'{}'; echo begun >&3; sleep 300 & wait",
+            home.join("memory-looks").display(),
             home.join("held").display()
         );
         let at = Home::at(&home);
@@ -808,12 +810,7 @@ fn a_look_outlives_no_daemon() -> Outcomes {
     let mut said = String::new();
     lines.read_line(&mut said)?;
     assert_eq!(said, "begun\n");
-    let noted = desk.home.path().join("memory-looks");
     let began = Instant::now();
-    while fs::read_dir(&noted).map_or(0, Iterator::count) == 0 {
-        assert!(began.elapsed() < SOON, "the program is not noted");
-        thread::yield_now();
-    }
     daemon.kill()?;
     daemon.wait()?;
 

@@ -28,11 +28,11 @@ pub enum Thread {
 }
 
 impl Thread {
-    /// Its subagent's transcript without the ending, and `main` for the conversation itself: one word of a file's name. None for a
+    /// Its subagent's transcript without the ending, and `conversation` for that itself: one word of a file's name. None for a
     /// subagent whose id is no plain name.
     pub fn file_stem(&self) -> Option<String> {
         let Thread::Sub(id) = self else {
-            return Some("main".to_owned());
+            return Some("conversation".to_owned());
         };
         let is_plain = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
         (!id.is_empty() && id.chars().all(is_plain)).then(|| format!("agent-{id}"))
