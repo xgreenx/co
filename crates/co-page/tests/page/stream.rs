@@ -802,7 +802,7 @@ fn nothing_that_the_page_hides_is_in_the_stream() {
     assert_eq!((&order[..], &epic.rows[..]), (&place[..], &place[..]));
     assert_eq!(
         (
-            till.facts.said.comments,
+            till.facts.comments,
             &till.facts.next,
             &till.facts.requests[..]
         ),
