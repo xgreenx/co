@@ -383,17 +383,34 @@ fn a_member_of_claude_code_is_called_to_its_row_between_two_turns() {
     assert_eq!(called("idle"), [""; 0], "a later pass");
 }
 
-/// Break: offer a free row to a member without one in the middle of a turn, where it counts as heard though nobody can take it.
+/// Breaks: offer a free row in the middle of a turn to a member without one, where it counts as heard though nobody can take it; or
+/// pass over one to whom no end of a turn names the row.
 #[test]
-fn a_free_row_passes_over_a_member_in_a_turn() {
-    for (status, hears) in [("busy", false), ("idle", true)] {
-        let mut offers = Offers::new();
+fn a_free_row_waits_for_the_end_of_a_turn_that_names_it() {
+    for (status, names_next, hears) in [
+        ("busy", true, false),
+        ("busy", false, true),
+        ("idle", true, true),
+    ] {
+        let case = Case::new();
+        let settings = case.folder.suite().root().join("build");
+        link_sample(&settings);
+        let routing = settings.join("routing.toml");
+        let sample = fs::read_to_string(&routing).expect("the sample's routing");
+        fs::remove_file(&routing).expect("the link to the sample's");
+        let next = match names_next {
+            true => "next_piece = \"all\"",
+            false => "next_piece = []",
+        };
+        assert!(sample.contains("next_piece = []"));
+        fs::write(&routing, sample.replace("next_piece = []", next))
+            .expect("the routing");
+        let mut offers = Offers::of(case, Build::at(&settings));
         offers.chats("dev-1", status);
-        offers.chats("dev-2", "busy");
+        offers.chats("dev-2", status);
         offers.case.plans();
         let tells = offers.tells();
-        let heard = tells.iter().any(|tell| tell.address == "local_dev-1");
-        assert_eq!(heard, hears, "{status}");
-        assert!(tells.iter().all(|tell| tell.address != "local_dev-2"));
+        let is_offer = |tell: &Tell| tell.text.contains(" is free for a ");
+        assert_eq!(tells.iter().any(is_offer), hears, "{status}, {next}");
     }
 }

@@ -166,12 +166,13 @@ pub struct Idle<'m> {
 
 impl<'m> Idle<'m> {
     /// The members as they stand `now`, but for those with a row to work on that `machine` reads at work or
-    /// stopped, and those without one in whose chat a turn runs, as for a review or a research: as it ends they hear of their
-    /// next piece, and an offer that came before would count as heard. Those that `asked` have no such row, so one of them hears
+    /// stopped, and those without one in whose chat a turn runs, as for a review or a research, where they are among `named`: as
+    /// it ends `co` names them their next piece, and an offer that came before would count as heard. Those that `asked` have no such row, so one of them hears
     /// with its session down too. Where the sessions do not read, each member with a row to work on counts as at work.
     fn of(
         now: BTreeMap<String, MemberNow>,
         asked: BTreeSet<String>,
+        named: &BTreeSet<&str>,
         machine: &'m Machine,
     ) -> Idle<'m> {
         let sessions = machine.records().inspect_err(|error| {
@@ -182,7 +183,9 @@ impl<'m> Idle<'m> {
                 return !now.rests();
             };
             match machine.presence(member, sessions) {
-                Presence::Working | Presence::Stuck => true,
+                Presence::Working | Presence::Stuck => {
+                    !now.rests() || named.contains(member.as_str())
+                }
                 Presence::Down | Presence::Off => {
                     !now.rests() && !asked.contains(*member)
                 }
@@ -242,9 +245,13 @@ impl Offering for LiveOffers {
             turns,
             small,
         } = company.members_now(&roster)?;
+        let next_piece = &set.config.routing.next_piece;
+        let named = roster.members().iter();
+        let named = named.filter(|member| next_piece.serves(&member.name, &member.role));
+        let named = named.map(|member| member.session.as_str()).collect();
         let mut round = Round {
             roster: &roster,
-            idle: Idle::of(now, asked, &self.machine),
+            idle: Idle::of(now, asked, &named, &self.machine),
             turns,
             first: BTreeSet::new(),
             sizes: HashMap::new(),
