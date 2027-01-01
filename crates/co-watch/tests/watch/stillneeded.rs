@@ -401,10 +401,7 @@ fn a_lead_hears_how_they_end_a_review_that_co_opened() {
         url: pull(co_fixtures::pr!(31)).into(),
         author: "grace".to_owned(),
     };
-    for body in [
-        assigned("team-lead", LEAD, "dry-team-lead").into(),
-        linked.into(),
-    ] {
+    for body in [assigned("team-lead", LEAD, "dry-team-lead"), linked.into()] {
         let tasks = &case.desk.tasks;
         tasks
             .append(&review, &session(WATCHER), body, None)
