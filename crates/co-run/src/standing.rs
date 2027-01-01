@@ -43,10 +43,14 @@ use crate::{
 /// The folder of those that rest, beside the copies. The lock keeps it as it does each name with this ending.
 pub(crate) const KEPT: &str = "kept-commit";
 /// The build output and the packages stay from run to run, and the files, of which git writes those that differ.
-const STAYS: &[&str] = &["files", "target", PACKAGES];
+const STAYS: &[&str] = &["files", "target", PACKAGES, HOME];
 /// Cargo's own folder of a run, of which the packages alone stay: its settings there would hold for the next run.
 pub(crate) const PACKAGES: &str = "cargo";
 const FETCHED: &[&str] = &["registry", "git"];
+/// The home folder of a run that makes what its command needs. What was fetched stays there, and no settings.
+pub(crate) const HOME: &str = "home";
+const NPM: &str = ".npm";
+const LIBRARY: &str = "Library";
 /// How long a program that was killed has to be gone, and how often that is looked at: the system tells nobody but its
 /// parent.
 const GONE: Duration = Duration::from_secs(10);
@@ -142,11 +146,15 @@ impl OfLine {
             .map_err(CopyError::io(at))?;
         let files = at.join("files");
         let owner = files.join(self.repo.owner());
+        let home = at.join(HOME);
         for (folder, stays) in [
             (at.as_path(), STAYS),
             (&at.join(PACKAGES), FETCHED),
             (&files, &[self.repo.owner()]),
             (&owner, &[self.repo.name()]),
+            (&home, &[NPM, LIBRARY]),
+            (&home.join(NPM), &["_cacache"]),
+            (&home.join(LIBRARY), &["Caches"]),
         ] {
             folder.keep_only(stays).map_err(CopyError::io(folder))?;
         }

@@ -33,7 +33,9 @@ unpack = "folder"
 # stands = "dpkg-query -W libnss3"
 # brings = "apt-get install -yq libnss3"
 
-# What the runs of every repository need. Without this row no run reads the ones below, and the script that `starts` names sets all.
+# What the runs of every repository need. Without this row no run on this machine reads the ones below, and the script that `starts`
+# names sets all. A run of `co run add --commit` on your own machine carries out the `made` lines either way, in a home folder of its
+# own, unless `copy` of `lanes.toml` stands for the repository. It takes none of `tools` and `env`, so a line has to do without.
 # - `tools` are versions of the tools above, and `env` are variables.
 # - `made` stands before the command starts. It is made again once `from`, `run`, the tools or the variables change, and at each
 #   run where it leaves a file that git does not ignore. Where the repository has none of `from`, it is left out.

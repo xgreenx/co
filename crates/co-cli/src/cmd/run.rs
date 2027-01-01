@@ -109,6 +109,7 @@ use co_run::{
     Line,
     Look,
     Machine,
+    NoCopy,
     OURS,
     OfPush,
     Out,
@@ -316,7 +317,9 @@ pub struct AddArgs {
     #[arg(long, value_name = "WHY")]
     all: Option<String>,
     /// Runs the files of this commit of the clone, by its full id, whatever lies in the folder: for a commit that you read. It
-    /// starts over a copy or not at all. With `--mac macos` a terminal without a session takes it too, as the manager's.
+    /// starts over a copy or not at all, and first makes there what `made` of `server.toml` says for the repository, unless
+    /// `copy` of `lanes.toml` has all its runs go over one. With `--mac macos` a terminal without a session takes it too, as
+    /// the manager's.
     #[arg(long, value_name = "SHA", requires = "mac")]
     commit: Option<Sha>,
     /// The command, after `--`: its program and words, read by no shell.
@@ -906,18 +909,21 @@ impl<'c, 'e> Queue<'c, 'e> {
         else {
             return Ok(None);
         };
-        Ok(match self.starts(Some(&repo), Lane::Away, lanes)? {
-            Starts::There(sends) => sends.look(git.checkout(), &repo),
-            Starts::Folder | Starts::Copy(_) | Starts::Script(_) | Starts::Said(_) => {
-                None
-            }
-        })
+        Ok(
+            match self.starts((Some(&repo), false), Lane::Away, lanes)? {
+                Starts::There(sends) => sends.look(git.checkout(), &repo),
+                Starts::Folder
+                | Starts::Copy(_)
+                | Starts::Script(_)
+                | Starts::Said(_) => None,
+            },
+        )
     }
 
-    /// Where the runs of `repo` start in `lane`.
+    /// Where the runs of `repo` start in `lane`. One `of_commit` never starts here but over a copy.
     fn starts(
         &self,
-        repo: Option<&Repo>,
+        (repo, of_commit): (Option<&Repo>, bool),
         lane: Lane,
         lanes: &Lanes,
     ) -> Result<Starts<'_>, Refusal> {
@@ -956,7 +962,19 @@ impl<'c, 'e> Queue<'c, 'e> {
         if lane == Lane::Clippy {
             return Ok(Starts::Said(Box::new(AsksDaemon(self))));
         }
-        if let Some(copies) = repo.and_then(|repo| lanes.copies(repo, lane, &self.runs)) {
+        let mut copies = repo.and_then(|repo| lanes.copies(repo, lane, &self.runs));
+        if copies.is_none() && of_commit && lane.is_here() {
+            let repo = repo.ok_or_else(|| {
+                Refusal::new(format!("not queued: {}", NoCopy::Nameless))
+            })?;
+            let own = lanes.copies_of_commits(repo, &self.runs);
+            let table = ServerTable::of(self.company.build()).map_err(Refusal::of)?;
+            copies = Some(match table {
+                Some(table) => own.making(table.each()),
+                None => own,
+            });
+        }
+        if let Some(copies) = copies {
             return Ok(Starts::Copy(Box::new(match Queue::clippy(repo) {
                 Some(packed) => copies.carrying(TESTED_CLIPPY, packed),
                 None => copies,
@@ -981,12 +999,14 @@ impl<'c, 'e> Queue<'c, 'e> {
         lane: Lane,
         lanes: &Lanes,
     ) -> Result<Starts<'_>, Refusal> {
-        Ok(match self.starts(what.repo.as_ref(), lane, lanes)? {
-            Starts::Copy(copies) if what.of_commit => {
-                Starts::Copy(Box::new(self.standing_alone(*copies)?))
-            }
-            starts => starts,
-        })
+        Ok(
+            match self.starts((what.repo.as_ref(), what.of_commit), lane, lanes)? {
+                Starts::Copy(copies) if what.of_commit => {
+                    Starts::Copy(Box::new(self.standing_alone(*copies)?))
+                }
+                starts => starts,
+            },
+        )
     }
 
     /// `copies`, where a run of a commit takes its programs from the folders of the settings that the company's lock keeps
@@ -1470,7 +1490,11 @@ impl AddArgs {
             .map(|reason| lanes.stays(reason, files.repo.as_ref()))
             .transpose()?;
         // One sent back by the other machine runs in the main lane.
-        let back = queue.starts(files.repo.as_ref(), Lane::Main, lanes)?;
+        let back = queue.starts(
+            (files.repo.as_ref(), self.commit.is_some()),
+            Lane::Main,
+            lanes,
+        )?;
         if matches!(back, Starts::Copy(_)) {
             files.builds(&self.command)?;
             // The hook of a push has searched its commits, and the folder may hold other files by now.
@@ -1579,10 +1603,15 @@ impl AddArgs {
         {
             tracing::debug!(%error, "co run: GitHub's jobs are not asked for yet");
         }
+        if what.of_commit
+            && let Some(why) = what.no_copy()?
+        {
+            return Err(Refusal::new(format!("not queued: {why}")));
+        }
         // Where no other machine takes the rest, a member runs it here as any other.
         let is_macos = what.mac.as_deref() == Some(MACOS) && what.push.is_none();
         if is_macos && !is_managers {
-            let away = queue.starts(what.repo.as_ref(), Lane::Away, lanes)?;
+            let away = queue.starts((what.repo.as_ref(), false), Lane::Away, lanes)?;
             if matches!(away, Starts::There(_)) {
                 return Err(what.asked_for(Managers::Macos)?);
             }
@@ -1624,20 +1653,12 @@ impl AddArgs {
                 what.clone.join(&what.folder)
             }
         };
-        let both = [&first, &back];
-        let copied = match &self.commit {
-            Some(_) => both.iter().all(|starts| matches!(starts, Starts::Copy(_))),
-            None => !both.iter().any(|starts| matches!(starts, Starts::Folder)),
-        };
+        let copied = ![&first, &back]
+            .iter()
+            .any(|starts| matches!(starts, Starts::Folder));
         let keep = match (&self.commit, copied) {
-            (Some(commit), true) => {
+            (Some(commit), _) => {
                 format!("on the files of the commit {commit}; keep the clone until it ends")
-            }
-            (Some(_), false) => {
-                return Err(Refusal::new(
-                    "not queued: a run of `--commit` starts over a copy, and one of this repository would start in the clone's \
-                     own folder, on the files that lie there",
-                ))
             }
             (None, true) => {
                 "on the files as they are now; keep the folder until it ends".to_owned()

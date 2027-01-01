@@ -135,7 +135,7 @@ pub const GITHUB: &str = "https://github.com";
 const LEFT_BEHIND: &str = "test-results";
 
 /// How git writes a submodule, the two kinds of a file of text, and no file at all.
-const SUBMODULE: &str = "160000";
+pub(crate) const SUBMODULE: &str = "160000";
 const TEXT: [&str; 2] = ["100644", "100755"];
 const NO_FILE: &str = "000000";
 

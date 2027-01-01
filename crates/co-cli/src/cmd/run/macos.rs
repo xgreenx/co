@@ -85,6 +85,9 @@ impl AskedFor for What {
                 called(MANAGER)
             )));
         };
+        if let Some(no_copy) = self.no_copy()? {
+            return Ok(Refusal::new(format!("{why}. But {no_copy}")));
+        }
         let folder = self.clone.join(&self.folder);
         let folder = folder.to_string_lossy();
         let mut call = vec!["co", "run", "add"];

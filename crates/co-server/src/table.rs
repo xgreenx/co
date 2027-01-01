@@ -47,7 +47,8 @@ pub struct ServerTable {
     /// What none of the above brings.
     #[serde(default)]
     pub need: Vec<Own>,
-    /// What the runs of every repository need, below its own row. Without it no row is read, and `starts` sets all.
+    /// What the runs of every repository need, below its own row. Without it the runs on the server read no row, and `starts`
+    /// sets all there.
     pub usual: Option<RepositoryRow>,
     /// What the runs of a repository need beside that, by its name.
     #[serde(default)]
@@ -91,12 +92,17 @@ impl ServerTable {
         !from.is_empty() && from.iter().all(|path| path.components().all(within))
     }
 
-    /// What the runs of all repositories need; none while the script sets that.
+    /// What the runs of all repositories need there; none while the script sets that.
     pub fn rows(self) -> Option<Rows> {
-        Some(Rows {
-            usual: self.usual?,
+        self.usual.is_some().then(|| self.each())
+    }
+
+    /// What the table says of the repositories, whoever sets it on the machine.
+    pub fn each(self) -> Rows {
+        Rows {
+            usual: self.usual.unwrap_or_default(),
             each: self.repository,
-        })
+        }
     }
 }
 
