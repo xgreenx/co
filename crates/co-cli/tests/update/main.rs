@@ -35,12 +35,14 @@ use std::{
             symlink,
         },
         net::UnixListener,
+        process::CommandExt as _,
     },
     path::{
         Path,
         PathBuf,
     },
     process::{
+        Child,
         Command,
         ExitCode,
         Stdio,
@@ -153,10 +155,16 @@ use co_cli::{
     },
     unwound::Unwound,
 };
-use co_command::shim::{
-    Opening,
-    OpeningKind,
-    Shim,
+use co_command::{
+    laid::{
+        Laid,
+        Places,
+    },
+    shim::{
+        Opening,
+        OpeningKind,
+        Shim,
+    },
 };
 use co_core::{
     Acts,
@@ -340,16 +348,22 @@ const EVERY_JOB: [Job; 4] = [Job::Webhook, Job::Page, Job::Slack, Job::Daemon];
 
 /// A stand-in for launchctl: it logs each call; every job but the one ABSENT names is loaded when LOADED is set, the job
 /// STALE names prints a stale code requirement and its plist path, the kickstart of the job KICK_FAILS names fails, and so
-/// does every bootstrap when BOOTSTRAP_FAILS is set.
+/// does every bootstrap when BOOTSTRAP_FAILS is set. The job KICK_LATE names runs the process in `$LAUNCHES.pid`; its
+/// kickstart puts PID_NOW there, turns the link CURRENT to SERVES where that is set, and does not end.
 const LAUNCHCTL: &str = r#"#!/bin/sh
 echo "$*" >> "$LAUNCHES"
 case "$1" in
 print) [ -n "$LOADED" ] || exit 1
   case "$2" in */"$ABSENT") exit 1 ;; */"$STALE")
-    printf '%s\n' "gui/0/$STALE = {" "	path = /agents/$STALE.plist" "	properties = keepalive | runatload | inferred program | needs LWCR update | managed LWCR | has LWCR" "}" ;;
+    printf '%s\n' "gui/0/$STALE = {" "	path = /agents/$STALE.plist" "	properties = keepalive | runatload | inferred program | needs LWCR update | managed LWCR | has LWCR" "}" ;; */"$KICK_LATE")
+    [ ! -s "$LAUNCHES.pid" ] || echo "	pid = $(cat "$LAUNCHES.pid")" ;;
   esac ;;
 bootstrap) [ -z "$BOOTSTRAP_FAILS" ] ;;
-kickstart) [ -z "$KICK_FAILS" ] || case "$3" in */"$KICK_FAILS") exit 1 ;; esac ;;
+kickstart) case "$3" in */"$KICK_FAILS") exit 1 ;; */"$KICK_LATE")
+    printf %s "$PID_NOW" > "$LAUNCHES.pid"
+    [ -z "$SERVES" ] || ln -sfn "$SERVES" "$CURRENT"
+    exec sleep 60 ;;
+  esac ;;
 esac
 "#;
 
@@ -1009,7 +1023,9 @@ impl Checkout {
         };
         let launched = self.launches().len();
         let result = update.run(&mut out, &mut err);
-        self.started(Checkout::restarted(&self.launches()[launched..]));
+        // The update itself writes the notes of a job whose sandbox keeps it from that.
+        let restarted = Checkout::restarted(&self.launches()[launched..]);
+        self.started(restarted.into_iter().filter(|job| job.opened().is_none()));
         Ran {
             result,
             out: String::from_utf8(out).expect("its output"),
@@ -1195,6 +1211,16 @@ fn release_of(program: &str) -> String {
         "version = \"0.2.0\"\nsha256.aarch64-apple-darwin = \"{sum}\"\n\
          sha256.x86_64-unknown-linux-gnu = \"{sum}\"\nsha256.aarch64-unknown-linux-gnu = \"{sum}\""
     )
+}
+
+/// A process of the test, killed when this drops.
+struct Ended(Child);
+
+impl Drop for Ended {
+    fn drop(&mut self) {
+        self.0.kill().ok();
+        self.0.wait().ok();
+    }
 }
 
 /// A launchd label's kickstart, as launchctl is asked it.
@@ -2787,6 +2813,7 @@ fn a_new_program_may_take_long_for_its_first_answer_alone() {
     let waits = Waits {
         first: Duration::from_secs(60),
         later: Duration::from_secs(2),
+        ..Waits::default()
     };
     let slow = |words: &str| {
         let checkout = Checkout {
@@ -3660,6 +3687,100 @@ fn a_restart_that_did_not_take_is_retried_by_the_next_update() {
             .count(),
         2
     );
+}
+
+/// launchd may start a job after launchctl ran out of its time. Breaks: take the end of launchctl's time for a job that did
+/// not restart; or for one that did, whatever process launchd runs for it.
+#[test]
+fn a_restart_that_outlasts_launchctl_is_judged_by_the_process_that_runs() {
+    let job = Job::Slack;
+    let sleeps = |program: &Path| {
+        let mut sleeps = Command::new(program);
+        // One program may be many commands, and goes by this word.
+        let sleeps = sleeps.arg0("sleep").arg("600");
+        Ended(sleeps.spawn().expect("a process"))
+    };
+    for (is_new, serves, wrong) in [
+        (Some(true), true, None),
+        (Some(true), false, Some("its new process")),
+        (Some(false), true, Some("from before still runs")),
+        (None, true, Some("no process of it runs")),
+    ] {
+        let checkout = Checkout {
+            waits: Waits {
+                launchd: Duration::from_secs(3),
+                ..Waits::default()
+            },
+            ..Checkout::open()
+        };
+        let program = checkout.bin.join("program");
+        fs::copy("/bin/sleep", &program).expect("a program");
+        let [before, new] = [Path::new("/bin/sleep"), &program].map(sleeps);
+        let pid = |of: &Ended| of.0.id().to_string();
+        fs::write(checkout.launches.with_extension("pid"), pid(&before))
+            .expect("the process from before");
+        let now = is_new.map(|is_new| pid(if is_new { &new } else { &before }));
+        let current = checkout.bin.join("co-current").display().to_string();
+
+        let ran = checkout.update(&[
+            ("LOADED", "1"),
+            ("KICK_LATE", &job.to_string()),
+            ("PID_NOW", &now.unwrap_or_default()),
+            ("SERVES", if serves { "program" } else { "" }),
+            ("CURRENT", &current),
+        ]);
+
+        let Some(wrong) = wrong else {
+            assert_eq!(ran.told(), [], "{}", ran.err);
+            assert_eq!(checkout.markers(), BTreeSet::new());
+            assert!(!ran.err.contains("did not restart"), "{}", ran.err);
+            continue;
+        };
+        assert_eq!(ran.told(), [checkout.tree().failed(Step::Restart(job))]);
+        assert_eq!(checkout.markers(), [".co-restart-slack".to_owned()].into());
+        assert!(ran.err.contains(wrong), "{wrong}: {}", ran.err);
+    }
+}
+
+/// The sandbox of the application in Slack lets it write no notes. Breaks: leave them out, and each update starts it anew;
+/// note fewer files than it reads; or note what it does not read.
+#[test]
+fn the_application_in_slack_restarts_only_where_what_it_reads_changed() {
+    let checkout = Checkout::open();
+    fs::remove_file(checkout.bin.join(Job::Slack.notes())).expect("no notes");
+    let update = || {
+        let before = checkout.kicks().len();
+        let ran = checkout.update(&[("LOADED", "1")]);
+        assert_eq!(ran.stopped(), None, "{}", ran.err);
+        let slack = Job::Slack.kickstart();
+        checkout.kicks()[before..].contains(&slack)
+    };
+    assert!(update(), "a new program");
+    assert!(!update(), "nothing changed");
+    checkout.limit("one");
+    assert!(!update(), "it reads no limits");
+    for file in Job::Slack.opened().expect("its files") {
+        fs::write(checkout.root.join("build").join(file), "new").expect("a table");
+        checkout.root.commit_paths(&["build"], file);
+        checkout.merged();
+        assert!(update(), "{file} changed");
+        assert!(!update(), "{file} is as it read it");
+    }
+}
+
+/// Break: open another table to the application, and no update starts it anew when that changes.
+#[test]
+fn the_files_noted_for_the_application_in_slack_are_those_its_sandbox_opens() {
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../co-fixtures");
+    let places = Places::at(&fixtures, [".cargo/bin"]).expect("the company's places");
+    let sandbox = Laid::SlackSandbox.text(&places);
+    let opened: BTreeSet<&str> = sandbox
+        .split('"')
+        .filter_map(|path| path.split_once("/build/"))
+        .map(|(_, file)| file)
+        .collect();
+    let noted = Job::Slack.opened().expect("its files");
+    assert_eq!(opened, noted.iter().copied().collect());
 }
 
 #[test]

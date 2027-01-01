@@ -15,6 +15,7 @@ use std::{
 };
 
 use co_core::{
+    IfThere as _,
     Realpath as _,
     Replace as _,
     Seen,
@@ -119,6 +120,20 @@ impl Noted {
         *NOTES.lock().whole() = Some(noted);
         listen(Noted::read);
         Ok(())
+    }
+
+    /// Writes to `file` what stands at `paths` on the disk, in place of any notes before: for a job that is about to start,
+    /// reads these alone and can write no notes itself.
+    pub fn ahead(
+        file: PathBuf,
+        paths: impl IntoIterator<Item = PathBuf>,
+    ) -> io::Result<()> {
+        let mut noted = Noted::new(file);
+        for path in paths {
+            let found = Found::Missing.of(std::fs::read(&path).if_there()?);
+            noted.disk.insert(path, [found].into());
+        }
+        noted.write()
     }
 
     /// Notes in the notes of this process that a read of `path` from `source` found `seen`. Nothing happens before a job
