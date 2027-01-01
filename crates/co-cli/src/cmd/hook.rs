@@ -32,7 +32,7 @@ pub mod searched;
 pub mod seen;
 pub mod settings;
 pub mod shelltoml;
-mod step;
+pub(crate) mod step;
 pub mod triggers;
 pub mod unlisted;
 pub mod values;

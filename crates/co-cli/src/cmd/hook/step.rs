@@ -10,15 +10,20 @@ use co_core::{
     CompanySession,
     Home,
     HookRoom,
+    PullRequestRef,
     Refusal,
     daemon::{
+        Route,
         StoreId,
         ask,
     },
 };
 use co_memory::finder::{
     About,
+    HandInRoute,
     Hands,
+    LooksAt,
+    Remembered,
     StepAsk,
     StepRoute,
     Switch,
@@ -36,6 +41,7 @@ use crate::{
     cmd::{
         hook::{
             post::{
+                Conversation,
                 Event,
                 GAP,
                 PostInput,
@@ -48,6 +54,8 @@ use crate::{
 
 /// How long the daemon has to take a step, which it does before it looks: each step of a member waits on it.
 const DEADLINE: Duration = Duration::from_millis(500);
+/// How long a review waits for what bears on it: past the longest look.
+const FOR_REVIEW: Duration = LooksAt::WITHIN.saturating_add(Duration::from_secs(5));
 
 /// The tool call in a hook's input, as Claude Code wrote it.
 #[derive(Deserialize)]
@@ -118,24 +126,63 @@ impl<'a> Steps<'a> {
     /// Tells the daemon that `thread` of `conversation` came to the step `about`. Where that fails nothing is looked for, and the
     /// step goes on. A session for which the looks are off asks nobody.
     pub(crate) fn tell(&self, conversation: &str, thread: Thread, about: About) {
-        let told = || -> Result<(), Refusal> {
-            let switches = self.switch()?.now().map_err(Refusal::of)?;
-            if !switches.is_any() {
-                return Ok(());
-            }
-            let Some(desk) = self.desk() else {
-                return Ok(());
-            };
-            if !switches.is_on(desk.session.as_str()) {
-                return Ok(());
-            }
-            let conversation: SessionId = conversation.parse().map_err(Refusal::of)?;
-            let daemon = desk.daemon()?.restarting_within(Duration::ZERO);
-            let asked = StepAsk::of(conversation, thread, about);
-            ask::<StepRoute>(&daemon, &asked, DEADLINE).map_err(Refusal::of)
-        };
-        if let Err(error) = told() {
+        let asked = |conversation| StepAsk::of(conversation, thread, about);
+        if let Err(error) = self.asks::<StepRoute>(conversation, asked, DEADLINE) {
             tracing::warn!(%error, "co hook: the daemon was not told of a step");
+        }
+    }
+
+    /// What the daemon answers to what `asked` makes of `conversation`; none for a session for which the looks are off, which asks
+    /// nobody.
+    fn asks<R: Route>(
+        &self,
+        conversation: &str,
+        asked: impl FnOnce(SessionId) -> R::Ask,
+        within: Duration,
+    ) -> Result<Option<R::Answer>, Refusal> {
+        let switches = self.switch()?.now().map_err(Refusal::of)?;
+        if !switches.is_any() {
+            return Ok(None);
+        }
+        let Some(desk) = self.desk() else {
+            return Ok(None);
+        };
+        if !switches.is_on(desk.session.as_str()) {
+            return Ok(None);
+        }
+        let asked = asked(conversation.parse().map_err(Refusal::of)?);
+        let daemon = desk.daemon()?.restarting_within(Duration::ZERO);
+        ask::<R>(&daemon, &asked, within)
+            .map(Some)
+            .map_err(Refusal::of)
+    }
+
+    /// What the company's memory holds on the caller's review of `pr`, which says `words`, once it is looked for. None where that
+    /// fails: no review waits for a memory.
+    pub(crate) fn on_review(
+        &self,
+        pr: &PullRequestRef,
+        words: impl FnOnce() -> String,
+    ) -> Option<Remembered> {
+        let conversation = Conversation::of_env(self.company.env())?;
+        let asked = |conversation| StepAsk::hand_in(conversation, pr, words());
+        let told = self.asks::<HandInRoute>(conversation.as_str(), asked, FOR_REVIEW);
+        told.unwrap_or_else(|error| {
+            tracing::warn!(%error, %pr, "co verdict: what the memory holds on a review is not known");
+            None
+        })
+        .flatten()
+    }
+
+    /// Notes that the caller's conversation has the memories of `told` from now on.
+    pub(crate) fn has_read(&self, told: &Remembered) {
+        let Some(conversation) = Conversation::of_env(self.company.env()) else {
+            return;
+        };
+        let seen = Seen::of(self.home, &conversation);
+        let names: Vec<String> = told.ids.iter().map(|id| seen.memory(id)).collect();
+        if let Err(error) = seen.told(names.iter().map(String::as_str)) {
+            tracing::warn!(%error, "co verdict: a memory is not noted as read, so it may be told again");
         }
     }
 
