@@ -14,6 +14,7 @@ use clap::Args;
 use co_adapters::{
     Adapter,
     Vendor,
+    Written,
     config::{
         HarnessToml,
         MemberRow,
@@ -181,6 +182,19 @@ impl CliArgs {
         };
         let adapter = &placed.adapter;
         adapter.keep_home().map_err(|e| refused(&e))?;
+        // The same files the launcher lays before each summon (agy's `.zshenv`, which clears its service's variables
+        // from a command's shell): without them the program does not start.
+        for Written { path, text } in adapter.before_start() {
+            let name = path
+                .file_name()
+                .ok_or_else(|| refused(&"a start file needs a name"))?;
+            let parent = path.parent().unwrap_or(Path::new(""));
+            PlainFolder::made_below(&launchers, &state.join(parent))
+                .and_then(|folder| {
+                    folder.replace_as(name, ".cli-setup-", text.as_bytes(), 0o644)
+                })
+                .map_err(|e| refused(&PlainFolder::explained(e)))?;
+        }
         let start = adapter.program().start(
             adapter.vendor(),
             &self.words,

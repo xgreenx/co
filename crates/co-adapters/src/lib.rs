@@ -367,6 +367,13 @@ pub trait Adapter: Send {
     /// answer count as a failed summon; any other error halts the member.
     fn setup(&mut self, card: &Card, home: &Path) -> Result<Vec<Written>, AdapterError>;
 
+    /// Files that must stand under the CLI's `home` before every start, the launcher's summon and a person's
+    /// `co harness cli` alike, beyond those `setup` writes for a turn. The launcher writes them within `setup`; a start
+    /// whose write of one fails does not begin. A CLI that needs none returns an empty list.
+    fn before_start(&self) -> Vec<Written> {
+        Vec::new()
+    }
+
     /// Whether the CLI's `home` holds a sign-in, by the CLI's own status: [`AdapterError::SignIn`] with the owner's step
     /// where it holds none, another error where the status gave no answer.
     fn signed_in(&self, card: &Card, home: &Path) -> Result<(), AdapterError>;

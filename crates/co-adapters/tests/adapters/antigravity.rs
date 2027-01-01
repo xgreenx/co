@@ -232,6 +232,10 @@ fn the_setup_writes_the_main_agent_and_settings_with_no_credits() {
                 path: PathBuf::from(".gemini/antigravity-cli/settings.json"),
                 text: "{\n  \"enableTerminalSandbox\": false,\n  \"useG1Credits\": false\n}\n".to_owned(),
             },
+            Written {
+                path: PathBuf::from(".zshenv"),
+                text: "unset -m 'ANTIGRAVITY_*'\n".to_owned(),
+            },
         ]
     );
     assert_eq!(adapter.skills(), PathBuf::from(".gemini/config/skills"));
@@ -242,6 +246,27 @@ fn the_setup_writes_the_main_agent_and_settings_with_no_credits() {
             ("SSH_TTY", "file".to_owned()),
         ]
     );
+}
+
+/// The `.zshenv` the setup writes clears every `ANTIGRAVITY_*` variable, by a glob, so a name a later release adds goes
+/// too and no command inherits the address or token of agy's own local service.
+#[test]
+fn before_start_clears_every_antigravity_variable_from_a_command() {
+    let installed = Installed::new();
+    let adapter = installed.adapter();
+
+    let before = adapter.before_start();
+
+    assert_eq!(
+        before,
+        [Written {
+            path: PathBuf::from(".zshenv"),
+            text: "unset -m 'ANTIGRAVITY_*'\n".to_owned(),
+        }]
+    );
+    let line = &before[0].text;
+    assert!(line.contains("unset -m"), "clears by a glob: {line}");
+    assert!(line.contains("ANTIGRAVITY_*"), "every such name: {line}");
 }
 
 #[test]

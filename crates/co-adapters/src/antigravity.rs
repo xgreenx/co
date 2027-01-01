@@ -60,6 +60,14 @@ const SKILLS: &str = ".gemini/config/skills";
 /// agy's settings.
 const SETTINGS: &str = ".gemini/antigravity-cli/settings.json";
 
+/// The Zsh startup file under the CLI's home. Its one line clears every `ANTIGRAVITY_*` variable from the environment
+/// of each shell agy opens to run a command, so the command runs without the address and token of agy's own local
+/// service, which no command of ours reads.
+const ENV_FILE: &str = ".zshenv";
+
+/// The one line of [`ENV_FILE`]: `unset -m` with a glob clears a name a later release adds as well.
+const ENV_FILE_LINE: &str = "unset -m 'ANTIGRAVITY_*'\n";
+
 /// The main agent's tools: an agent file that names none gets a small read-only set, with no command to run. Each file goes
 /// through a command, since the lock can't tell a tool that agy runs in its own process from agy itself.
 const TOOLS: [&str; 1] = ["run_command"];
@@ -384,7 +392,7 @@ impl Adapter for Antigravity {
         #[expect(clippy::expect_used, reason = "two booleans always serialize")]
         let settings =
             serde_json::to_string_pretty(&settings).expect("two booleans serialize");
-        Ok(vec![
+        let mut written = vec![
             Written {
                 path: agent.path()?,
                 text: agent.file()?,
@@ -393,7 +401,16 @@ impl Adapter for Antigravity {
                 path: PathBuf::from(SETTINGS),
                 text: settings + "\n",
             },
-        ])
+        ];
+        written.extend(self.before_start());
+        Ok(written)
+    }
+
+    fn before_start(&self) -> Vec<Written> {
+        vec![Written {
+            path: PathBuf::from(ENV_FILE),
+            text: ENV_FILE_LINE.to_owned(),
+        }]
     }
 
     /// By `antigravity login --status`.
