@@ -1416,6 +1416,8 @@ impl Daemon {
             settings: self.settings.clone(),
             room: Arc::clone(room),
             offers: self.offers(room, kept),
+            co: self.home.co(),
+            again: None,
         }
     }
 
@@ -1435,6 +1437,7 @@ impl Daemon {
             store: Arc::clone(&self.store),
             machine: self.machine(kept),
             co: self.home.co(),
+            launchers: Launchers::of(&self.home),
         }
     }
 

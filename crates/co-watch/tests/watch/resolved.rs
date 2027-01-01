@@ -15,6 +15,7 @@ use co_core::{
     PrOutside,
     PrSettled,
     PrState,
+    Presence,
     Refusal,
     Resumed,
     RowMoved,
@@ -32,13 +33,25 @@ use co_fixtures::{
     },
 };
 use co_messages::messages::{
-    record::Wake,
+    WatcherNotice,
+    mailroom::Mailroom,
+    record::{
+        MessageId,
+        Record,
+        Sent,
+        Wake,
+    },
     room::Part,
 };
 use co_store::{
+    action::Action,
     roster::{
+        Assigned,
         Change,
         Except,
+        Member,
+        Released,
+        Why,
     },
     task::Step,
 };
@@ -102,6 +115,10 @@ impl Offering for To {
     fn asks_feature(&self) -> Result<bool, Refusal> {
         Ok(false)
     }
+
+    fn launcher(&self, _: &Member) -> Presence {
+        Presence::Down
+    }
 }
 
 impl Offering for AtWork {
@@ -115,6 +132,10 @@ impl Offering for AtWork {
 
     fn asks_feature(&self) -> Result<bool, Refusal> {
         Ok(false)
+    }
+
+    fn launcher(&self, _: &Member) -> Presence {
+        Presence::Down
     }
 }
 
@@ -195,6 +216,8 @@ impl Desk {
             settings: settings(StaffLimits::default()),
             room: Arc::clone(&self.room),
             offers,
+            co: "bin/co".into(),
+            again: None,
         }
     }
 
@@ -413,6 +436,10 @@ impl Offering for WithSteps {
     fn asks_feature(&self) -> Result<bool, Refusal> {
         Ok(false)
     }
+
+    fn launcher(&self, _: &Member) -> Presence {
+        Presence::Down
+    }
 }
 
 /// Offers as [`To`] does, where a row that names no feature is offered to nobody.
@@ -429,6 +456,10 @@ impl Offering for WithFeature {
 
     fn asks_feature(&self) -> Result<bool, Refusal> {
         Ok(true)
+    }
+
+    fn launcher(&self, _: &Member) -> Presence {
+        Presence::Down
     }
 }
 
@@ -1080,4 +1111,252 @@ fn a_new_row_that_can_start_is_told_to_the_member_it_names() {
     );
     let moved = hears(&["| Menu | dry-developer | | open |", later]);
     assert_eq!(moved, [DEVELOPER]);
+}
+
+/// The member in another vendor's program, and its session.
+const NEON: (&str, &str) = ("neon-1", "local_neon");
+
+/// Offers no row to anybody; the launchers of the members in another vendor's program are as this says.
+struct Launched {
+    launcher: Presence,
+    asks_feature: bool,
+}
+
+impl Launched {
+    const UP: Launched = Launched {
+        launcher: Presence::Idle,
+        asks_feature: false,
+    };
+}
+
+impl Offering for Launched {
+    fn offers(&self, rows: &[Vacancy<'_>]) -> Result<Vec<Offer>, Refusal> {
+        AtWork.offers(rows)
+    }
+
+    fn asks_steps(&self) -> bool {
+        false
+    }
+
+    fn asks_feature(&self) -> Result<bool, Refusal> {
+        Ok(self.asks_feature)
+    }
+
+    fn launcher(&self, _: &Member) -> Presence {
+        self.launcher
+    }
+}
+
+impl Desk {
+    /// The desk with [`NEON`] on the staff beside the others, and its plan the rows `lines`.
+    fn launches(lines: &[&str]) -> Desk {
+        let desk = Desk::waits(lines);
+        let (name, session) = NEON;
+        let hired = Change::Hired {
+            at: NOW.parse::<jiff::Timestamp>().unwrap().into(),
+            session: session.to_owned(),
+            name: name.to_owned(),
+            role: "developer".to_owned(),
+            harness: "antigravity".to_owned(),
+        };
+        desk.roster(hired, "staff hire");
+        desk.works(&[], &[]);
+        desk
+    }
+
+    /// The peer's ask `text` to whoever works on the row `id`.
+    fn sends_to(&self, id: &str, text: &str) -> MessageId {
+        let on = format!("developer/work/{TASK}/{id}");
+        let ask = WatcherNotice {
+            address: on.clone(),
+            to: vec![on],
+            text: text.to_owned(),
+            at: NOW.parse::<jiff::Timestamp>().unwrap().into(),
+            wake: Wake::Now,
+        };
+        let id = self.room.read(Mailroom::next_id);
+        let sent = Sent {
+            sender: PEER.to_owned(),
+            name: "dry-peer".to_owned(),
+            notice: false,
+            asks_back: true,
+            ..ask.sent(id)
+        };
+        self.room.add(vec![Record::Sent(sent)]).unwrap();
+        id
+    }
+
+    /// What [`NEON`] hears in a pass, which it reads at once, and whether the duty looks again within minutes.
+    fn calls(&self, offers: Launched) -> (Vec<String>, bool) {
+        self.at(NOW);
+        let mut duty = self.duty(offers);
+        let Passed::Told(ids) = self.duties.turn(&mut duty) else {
+            panic!("the pass did not run")
+        };
+        let sent = ids.into_iter().map(|id| self.room.logged(id));
+        let own: Vec<_> = sent
+            .filter(|sent| sent.to.iter().any(|to| to == NEON.1))
+            .collect();
+        let read: Vec<_> = own.iter().map(|sent| sent.id).collect();
+        let now: jiff::Timestamp = NOW.parse().unwrap();
+        self.room.mark_read(NEON.1, &read, now.into()).unwrap();
+        (
+            own.into_iter().map(|sent| sent.text).collect(),
+            duty.again.is_some(),
+        )
+    }
+}
+
+/// The call of the row `id`, whose label is its name.
+fn call(id: &str) -> String {
+    format!(
+        "T-0001 row `{id}` waits for nothing, and you alone can begin it: run `bin/co take T-0001 {id}`.\n{id}"
+    )
+}
+
+#[test]
+fn an_open_row_calls_the_launched_member_who_alone_begins_it_once_each_time_it_opens() {
+    let open = "| Read | only neon-1 | | open |";
+    let desk = Desk::launches(&[open]);
+    assert_eq!(
+        desk.calls(Launched::UP),
+        (vec![call("Read")], false),
+        "at the first pass"
+    );
+    assert_eq!(desk.calls(Launched::UP), (vec![], false), "a later pass");
+    desk.after(&["| Read | neon-1 (took; was only neon-1) | | open |"]);
+    assert_eq!(desk.calls(Launched::UP), (vec![], false), "it has the row");
+    desk.after(&[open]);
+    assert_eq!(
+        desk.calls(Launched::UP),
+        (vec![call("Read")], false),
+        "it is open again"
+    );
+    desk.after(&["| Read | only dry-peer | | open |"]);
+    assert_eq!(desk.calls(Launched::UP), (vec![], false), "it is another's");
+}
+
+#[test]
+fn a_row_that_waits_or_is_held_calls_its_launched_member_once_it_opens() {
+    let desk = Desk::launches(&[
+        "| Mark | dry-developer | | open |",
+        "| Read | only neon-1 | Mark | open |",
+    ]);
+    assert_eq!(desk.calls(Launched::UP), (vec![], false));
+    desk.after(&[
+        "| Mark | dry-developer | | done |",
+        "| Read | only neon-1 | | held (until run 128) |",
+    ]);
+    assert_eq!(desk.calls(Launched::UP), (vec![], false));
+    desk.after(&["| Read | only neon-1 | | open |"]);
+    assert_eq!(desk.calls(Launched::UP), (vec![call("Read")], false));
+}
+
+#[test]
+fn a_launched_member_at_work_is_called_to_its_next_row_once_that_ends() {
+    let next = "| Next | only neon-1 | | open |";
+    let desk =
+        Desk::launches(&["| Read | neon-1 (took; was only neon-1) | | open |", next]);
+    assert_eq!(
+        desk.calls(Launched::UP),
+        (vec![], false),
+        "the end of a row is news by itself"
+    );
+    desk.after(&["| Read | only neon-1 | | done |", next]);
+    assert_eq!(desk.calls(Launched::UP), (vec![call("Next")], false));
+}
+
+#[test]
+fn two_rows_call_a_launched_member_one_after_the_other() {
+    let rows = [
+        "| Read | only neon-1 | | open |",
+        "| Next | only neon-1 | | open |",
+    ];
+    let desk = Desk::launches(&rows);
+    assert_eq!(desk.calls(Launched::UP), (vec![call("Read")], false));
+    assert_eq!(desk.calls(Launched::UP), (vec![call("Next")], false));
+    assert_eq!(desk.calls(Launched::UP), (vec![], false));
+}
+
+#[test]
+fn a_launched_member_with_a_review_or_without_its_launcher_is_looked_at_again() {
+    let desk = Desk::launches(&["| Read | only neon-1 | | open |"]);
+    for launcher in [Presence::Down, Presence::Working] {
+        let offers = Launched {
+            launcher,
+            ..Launched::UP
+        };
+        assert_eq!(desk.calls(offers), (vec![], true), "{launcher:?}");
+    }
+    let (at, action) = (
+        NOW.parse::<jiff::Timestamp>().unwrap().into(),
+        Action::review("developer", pull(pr!(7)).into()),
+    );
+    let group = vec!["developer".to_owned()];
+    let assigned = Assigned {
+        at,
+        action: action.clone(),
+        session: NEON.1.to_owned(),
+        group: group.clone(),
+    };
+    desk.roster(Change::Assigned(assigned), "seats");
+    assert_eq!(desk.calls(Launched::UP), (vec![], true), "it reviews");
+    let released = Released {
+        at,
+        action,
+        session: NEON.1.to_owned(),
+        group,
+        why: Why::GivenBack,
+    };
+    desk.roster(Change::Released(released), "seats");
+    assert_eq!(desk.calls(Launched::UP), (vec![call("Read")], false));
+}
+
+#[test]
+fn a_launched_member_that_rests_is_not_called() {
+    let desk = Desk::launches(&["| Read | only neon-1 | | open |"]);
+    desk.rests(NEON.0);
+    assert_eq!(desk.calls(Launched::UP), (vec![], false));
+}
+
+#[test]
+fn a_call_names_the_messages_that_wait_at_its_row_and_they_are_the_takers() {
+    let desk = Desk::launches(&["| Read | only neon-1 | | open |"]);
+    let sent = desk.sends_to("Read", "Read the second part first.");
+    let (heard, _) = desk.calls(Launched::UP);
+    let waits = format!(
+        "{}\nAt the row wait {sent} from dry-peer: they are yours once you took it, and `bin/co msg inbox` prints them then.",
+        call("Read")
+    );
+    assert_eq!(heard, [waits]);
+    let key = "developer/work/T-0001/Read";
+    desk.works(&[(key, NEON.1)], &[(key, NEON.1)]);
+    let own = |mailroom: &Mailroom| -> Vec<_> {
+        mailroom
+            .inbox(NEON.1)
+            .unread()
+            .map(|sent| sent.id)
+            .collect()
+    };
+    assert_eq!(desk.room.read(own), [sent]);
+}
+
+#[test]
+fn a_row_that_names_no_feature_is_asked_of_its_lead_before_it_calls() {
+    let desk = Desk::launches(&["| Read | only neon-1 | | open |"]);
+    let asks = || Launched {
+        asks_feature: true,
+        ..Launched::UP
+    };
+    let plan = |feature: &str| {
+        let text = format!(
+            "| task | owner | after | state | points | feature |\n|---|---|---|---|---|---|\n| Read | only neon-1 | | open | 1 | \
+             {feature} |\n"
+        );
+        fs::write(desk.store.root().join(TASK).join("plan.md"), text).unwrap();
+    };
+    plan("");
+    assert_eq!(desk.calls(asks()), (vec![], false));
+    plan("none");
+    assert_eq!(desk.calls(asks()), (vec![call("Read")], false));
 }

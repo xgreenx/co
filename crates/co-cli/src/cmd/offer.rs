@@ -45,6 +45,7 @@ use co_review::{
         Untaken,
     },
 };
+use co_staff::harness::Launchers;
 use co_store::{
     Row,
     action::Action,
@@ -223,6 +224,8 @@ pub struct LiveOffers {
     pub machine: Machine,
     /// The `co` a take line names.
     pub co: PathBuf,
+    /// The launchers of the members that run another vendor's program.
+    pub launchers: Launchers,
 }
 
 impl Offering for LiveOffers {
@@ -275,6 +278,10 @@ impl Offering for LiveOffers {
     fn asks_feature(&self) -> Result<bool, Refusal> {
         let set = self.looks.settings();
         Ok(self.looks.company(&set).asks_before_code())
+    }
+
+    fn launcher(&self, member: &Member) -> Presence {
+        self.launchers.state(&member.name)
     }
 }
 
