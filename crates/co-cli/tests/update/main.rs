@@ -35,7 +35,6 @@ use std::{
             symlink,
         },
         net::UnixListener,
-        process::CommandExt as _,
     },
     path::{
         Path,
@@ -3694,11 +3693,12 @@ fn a_restart_that_did_not_take_is_retried_by_the_next_update() {
 #[test]
 fn a_restart_that_outlasts_launchctl_is_judged_by_the_process_that_runs() {
     let job = Job::Slack;
-    let sleeps = |program: &Path| {
-        let mut sleeps = Command::new(program);
-        // One program may be many commands, and goes by this word.
-        let sleeps = sleeps.arg0("sleep").arg("600");
-        Ended(sleeps.spawn().expect("a process"))
+    let tests = env::current_exe().expect("this test binary");
+    let waits = |program: &Path| {
+        let mut waits = Command::new(program);
+        waits.args(["--ignored", "--exact", "a_process_that_waits"]);
+        let waits = waits.stdin(Stdio::piped()).stdout(Stdio::null());
+        Ended(waits.spawn().expect("a process"))
     };
     for (is_new, serves, wrong) in [
         (Some(true), true, None),
@@ -3714,8 +3714,9 @@ fn a_restart_that_outlasts_launchctl_is_judged_by_the_process_that_runs() {
             ..Checkout::open()
         };
         let program = checkout.bin.join("program");
-        fs::copy("/bin/sleep", &program).expect("a program");
-        let [before, new] = [Path::new("/bin/sleep"), &program].map(sleeps);
+        // macOS ends a copy of one of its own programs at its start.
+        program.copy_of(&tests).expect("a program");
+        let [before, new] = [&tests, &program].map(|program| waits(program));
         let pid = |of: &Ended| of.0.id().to_string();
         fs::write(checkout.launches.with_extension("pid"), pid(&before))
             .expect("the process from before");
@@ -3742,6 +3743,13 @@ fn a_restart_that_outlasts_launchctl_is_judged_by_the_process_that_runs() {
     }
 }
 
+/// What launchd runs for the job in the case above: it ends once its input closes, which the end of its test does.
+#[test]
+#[ignore = "the case of a restart that outlasts launchctl starts it"]
+fn a_process_that_waits() {
+    io::copy(&mut io::stdin(), &mut io::sink()).expect("its input reads");
+}
+
 /// The sandbox of the application in Slack lets it write no notes. Breaks: leave them out, and each update starts it anew;
 /// note fewer files than it reads; or note what it does not read.
 #[test]
@@ -3760,7 +3768,9 @@ fn the_application_in_slack_restarts_only_where_what_it_reads_changed() {
     checkout.limit("one");
     assert!(!update(), "it reads no limits");
     for file in Job::Slack.opened().expect("its files") {
-        fs::write(checkout.root.join("build").join(file), "new").expect("a table");
+        let path = checkout.root.join("build").join(file);
+        fs::create_dir_all(path.parent().expect("its folder")).expect("its folder");
+        fs::write(path, "new").expect("the file");
         checkout.root.commit_paths(&["build"], file);
         checkout.merged();
         assert!(update(), "{file} changed");
@@ -3768,20 +3778,22 @@ fn the_application_in_slack_restarts_only_where_what_it_reads_changed() {
     }
 }
 
-/// Break: open another table to the application, and no update starts it anew when that changes.
+/// Breaks: open another table to the application, and no update starts it anew when that changes; or leave out the sandbox,
+/// and the application goes on in the old one.
 #[test]
-fn the_files_noted_for_the_application_in_slack_are_those_its_sandbox_opens() {
+fn the_files_noted_for_the_application_in_slack_are_its_sandbox_and_what_that_opens() {
     let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../co-fixtures");
     let places =
         laid::Places::at(&fixtures, [".cargo/bin"]).expect("the company's places");
     let sandbox = Laid::SlackSandbox.text(&places);
-    let opened: BTreeSet<&str> = sandbox
+    let mut read: BTreeSet<&str> = sandbox
         .split('"')
         .filter_map(|path| path.split_once("/build/"))
         .map(|(_, file)| file)
         .collect();
+    read.extend(Laid::SlackSandbox.path().strip_prefix("build/"));
     let noted = Job::Slack.opened().expect("its files");
-    assert_eq!(opened, noted.iter().copied().collect());
+    assert_eq!(read, noted.iter().copied().collect());
 }
 
 #[test]

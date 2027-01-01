@@ -161,17 +161,22 @@ impl Job {
         }
     }
 
-    /// The files of `build` that its sandbox opens to it, where that lets it write nothing in `bin`; none for a job that
-    /// writes its own notes.
+    /// The files of `build` that it goes by from its start, where its sandbox lets it write nothing in `bin`: those that the
+    /// sandbox opens to it, and the sandbox itself. None for a job that writes its own notes.
     pub fn opened(self) -> Option<&'static [&'static str]> {
         match self {
-            Job::Slack => Some(&["approvals.toml", "roles.toml", "routing.toml"]),
+            Job::Slack => Some(&[
+                "approvals.toml",
+                "roles.toml",
+                "routing.toml",
+                "slack/sandbox",
+            ]),
             Job::Webhook | Job::Page | Job::Daemon => None,
         }
     }
 
-    /// Writes the notes of a job that can't, before it starts in `checkout`. A file that changes before the job reads it
-    /// costs one restart more, and is never missed.
+    /// Writes the notes of a job that can't, before an update starts it in `checkout`. A file that changes before the job
+    /// reads it costs one restart more. A start by launchd itself leaves the notes as they are.
     fn note_ahead(self, checkout: &Path) -> io::Result<()> {
         let Some(opened) = self.opened() else {
             return Ok(());
@@ -417,7 +422,7 @@ impl Update<'_> {
                 Err(e) => {
                     writeln!(
                         err,
-                        "co update: {target} did not restart ({e}); the next update tries again"
+                        "co update: {target} did not restart as it should ({e}); the next update tries again"
                     )
                     .ok();
                     let failed = Failed {
