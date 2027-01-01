@@ -353,8 +353,8 @@ fn a_change_of_one_row_sends_that_row_alone() {
     let Entry::Epic(shop) = &heavier.set[0] else {
         panic!("the epic: {:?}", heavier.set)
     };
-    let points = shop.more.as_ref().map(|more| more.points.open);
-    assert_eq!(points, Some(11));
+    let points = shop.more.as_ref().and_then(|more| more.points);
+    assert_eq!(points.map(|points| points.open), Some(11));
     let next = heavier;
 
     let still = page
@@ -1169,7 +1169,7 @@ fn each_fact_that_the_table_lacks_is_told_alone() {
     let task_facts: [(&str, Change<TaskMore>); 5] = [
         ("merges", |task| task.merges_without_owner ^= true),
         ("filled", |task| task.filled = None),
-        ("points", |task| task.points.done += 3),
+        ("points", |task| task.points = None),
         ("chain", |task| task.chain = None),
         ("placed", |task| task.placed = Some(at(500))),
     ];

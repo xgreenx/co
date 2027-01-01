@@ -35,36 +35,37 @@ pub struct Chain {
     pub pieces: usize,
     /// How many of those belong to other epics.
     pub elsewhere: usize,
-    /// The time of its pieces by their points.
+    /// The time of its pieces by their points, also of those that are begun.
     pub minutes: Minutes,
-    /// How many of its pieces have no time, as they say no points or the settings give those none.
-    pub without: usize,
+    /// Whether the epic may take longer, as nobody can tell the time of all that it waits for: a piece has no time by its
+    /// points, is on hold, waits for something that is no piece, or is one that the page never shows, or some never begin.
+    pub at_least: bool,
     /// How many open pieces of the epic are in no chain, as they never begin: they wait for each other in a ring, for
     /// something that never comes, or for such a piece.
     pub stuck: usize,
 }
 
 impl Chain {
-    /// That of each of `heads` with open pieces, by `times`. A piece that the page never shows is in none.
-    pub(super) fn each(
+    /// That of each of `heads` with open pieces, by `times`. A piece that the page never shows is in none and in no number.
+    pub(crate) fn each(
         heads: &[Head],
         lineup: &Lineup,
         reader: &Reader,
         times: Option<&Times>,
     ) -> BTreeMap<TaskId, Chain> {
-        let pieces: Vec<(&Head, &Row)> = heads
-            .iter()
-            .flat_map(|head| {
-                let rows = lineup.now.rows(head.id.as_str()).iter();
-                let shown = rows.filter(|row| {
-                    row.open()
-                        && !reader
-                            .screen
-                            .names([head.id.as_str(), &row.line], &head.repos)
-                });
-                shown.map(move |row| (head, row))
-            })
-            .collect();
+        let mut pieces: Vec<(&Head, &Row)> = Vec::new();
+        let mut hides: BTreeSet<&TaskId> = BTreeSet::new();
+        for head in heads {
+            let rows = lineup.now.rows(head.id.as_str()).iter();
+            for row in rows.filter(|row| row.open()) {
+                let texts = [head.id.as_str(), &row.line];
+                match reader.screen.names(texts, &head.repos) {
+                    true => drop(hides.insert(&head.id)),
+                    false => pieces.push((head, row)),
+                }
+            }
+        }
+        let time = |row: &Row| times?.time(row.points?);
         let mut places: HashMap<(&TaskId, &str), Vec<usize>> = HashMap::new();
         for (place, (head, row)) in pieces.iter().enumerate() {
             places.entry((&head.id, row.id())).or_default().push(place);
@@ -72,20 +73,23 @@ impl Chain {
 
         let mut after: Vec<BTreeSet<usize>> = Vec::with_capacity(pieces.len());
         let mut never: BTreeSet<usize> = BTreeSet::new();
+        // Those whose own end nobody can tell.
+        let mut vague: BTreeSet<usize> = BTreeSet::new();
         let mut behind: Vec<Vec<usize>> = vec![Vec::new(); pieces.len()];
         for (place, (head, row)) in pieces.iter().enumerate() {
             let needed = lineup.now.awaited(&head.id, row);
-            let before: BTreeSet<usize> = needed
-                .iter()
-                .filter_map(|one| match &one.need.what {
-                    What::Row { task, id } => {
-                        places.get(&(task.as_ref().unwrap_or(&head.id), id.as_str()))
-                    }
-                    _ => None,
-                })
-                .flatten()
-                .copied()
-                .collect();
+            let found = needed.iter().map(|one| match &one.need.what {
+                What::Row { task, id } => {
+                    places.get(&(task.as_ref().unwrap_or(&head.id), id.as_str()))
+                }
+                _ => None,
+            });
+            let found: Vec<Option<&Vec<usize>>> = found.collect();
+            if time(row).is_none() || row.on_hold().is_some() || found.contains(&None) {
+                vague.insert(place);
+            }
+            let before: BTreeSet<usize> =
+                found.into_iter().flatten().flatten().copied().collect();
             for one in &before {
                 behind[*one].push(place);
             }
@@ -114,31 +118,37 @@ impl Chain {
         let begun: BTreeSet<usize> = order.iter().copied().collect();
         // A piece without a time weighs a little, so that a chain of them shows too.
         let weight = |place: usize| {
-            let points = pieces[place].1.points;
-            let time = points.and_then(|points| times?.time(points));
-            time.map_or(1, |Minutes(minutes)| minutes.max(1))
+            time(pieces[place].1).map_or(1, |Minutes(minutes)| minutes.max(1))
         };
         let chains = Chains::of(&after, order, weight);
         let mut each = BTreeMap::new();
         for head in heads {
             let own = |place: usize| pieces[place].0.id == head.id;
-            let all = (0..pieces.len()).filter(|place| own(*place));
-            let stuck = all.clone().filter(|place| !begun.contains(place)).count();
-            if all.count() == 0 {
+            let all: Vec<usize> = (0..pieces.len()).filter(|place| own(*place)).collect();
+            if all.is_empty() {
                 continue;
             }
+            let stuck = all.iter().filter(|place| !begun.contains(place)).count();
             let chain = chains.longest(own);
-            let rows = || chain.iter().map(|place| pieces[*place].1);
-            let given = times.map(|times| times.given(rows()));
+            let minutes = chain.iter().filter_map(|place| time(pieces[*place].1));
+            let minutes = Minutes(minutes.map(|Minutes(minutes)| minutes).sum());
+            // All that it waits for, its own pieces among them.
+            let mut waits: BTreeSet<usize> = BTreeSet::new();
+            let mut next = all;
+            while let Some(place) = next.pop() {
+                if waits.insert(place) {
+                    next.extend(&after[place]);
+                }
+            }
             each.insert(
                 head.id.clone(),
                 Chain {
                     pieces: chain.len(),
                     elsewhere: chain.iter().filter(|place| !own(**place)).count(),
-                    without: given
-                        .as_ref()
-                        .map_or(chain.len(), |given| given.without.len()),
-                    minutes: given.map(|given| given.minutes).unwrap_or_default(),
+                    minutes,
+                    at_least: stuck > 0
+                        || hides.contains(&head.id)
+                        || !waits.is_disjoint(&vague),
                     stuck,
                 },
             );

@@ -192,12 +192,12 @@ fn a_task_says_how_much_work_it_is_and_where_each_piece_stands() {
 
     assert_eq!(
         task.more.points,
-        Work {
+        Some(Work {
             open: 15,
             done: 3,
             open_without: 1,
             done_without: 1
-        }
+        })
     );
     let rows: Vec<_> = task
         .rows
@@ -290,10 +290,12 @@ fn pieces_that_never_begin_are_counted_and_stand_in_no_chain() {
             Some(Chain {
                 pieces: 1,
                 minutes: Minutes(40),
+                at_least: true,
                 stuck: 3,
                 ..Chain::default()
             }),
             Some(Chain {
+                at_least: true,
                 stuck: 1,
                 ..Chain::default()
             })
@@ -301,35 +303,55 @@ fn pieces_that_never_begin_are_counted_and_stand_in_no_chain() {
     );
 }
 
-/// Breaks: take a piece without a time for one of none, silently; show a chain of such pieces as one piece; say a chain
-/// for an epic whose pieces are all done; or count a piece that the page never shows.
+/// Breaks: choose the chain among the pieces with a time alone and say nothing of the others; show a chain of pieces
+/// without a time as one piece; or say a chain for an epic whose pieces are all done.
 #[test]
-fn a_chain_says_how_many_of_its_pieces_have_no_time() {
-    let shop = [
-        "Cart | dev-1 | any | | open",
-        "Till | dev-1 | Cart | 3 | open",
-        "Sign | dev-1 | Till | 21 | open",
-        "Lamp of T-0008 | dev-1 | Sign | 5 | open",
-    ];
-    let partly = Chain {
-        pieces: 3,
-        minutes: Minutes(40),
-        without: 2,
+fn a_chain_says_where_nobody_can_tell_the_whole_time() {
+    let none = ["Road | dev-1 | any | 5 | done"];
+    let whole = Chain {
+        pieces: 1,
+        minutes: Minutes(55),
         ..Chain::default()
     };
-    let town = ["Road | dev-1 | any | 5 | done"];
-    assert_eq!(chains(&shop, &town), [Some(partly), None]);
-
+    let open = Chain {
+        at_least: true,
+        ..whole
+    };
+    let long = "Lamp | dev-1 | any | 5 | open";
+    for (beside, chain) in [
+        ("Cart | dev-1 | any | 3 | open", whole),
+        // Each may take longer than the chain.
+        ("Cart | dev-1 | any | | open", open),
+        ("Cart | dev-1 | any | 21 | open", open),
+        ("Cart | dev-1 | any | 3 | held (the paint dries)", open),
+        ("Cart | dev-1 | run 128 | 3 | open", open),
+        ("Cart of T-0008 | dev-1 | any | 3 | open", open),
+    ] {
+        assert_eq!(
+            chains(&[long, beside], &none),
+            [Some(chain), None],
+            "{beside}"
+        );
+    }
+    // Another epic's piece that it waits for counts as its own, one that waits for it does not.
     let bare = [
         "Cart | dev-1 | any | | open",
         "Till | dev-1 | Cart | | open",
     ];
     let untimed = Chain {
         pieces: 2,
-        without: 2,
-        ..Chain::default()
+        minutes: Minutes(0),
+        ..open
     };
-    assert_eq!(chains(&bare, &town), [Some(untimed), None]);
+    let behind = ["Road | dev-1 | T-0001 Till | 5 | open"];
+    let after = Chain {
+        pieces: 3,
+        elsewhere: 2,
+        ..open
+    };
+    assert_eq!(chains(&bare, &behind), [Some(untimed), Some(after)]);
+    let untold = ["Road | dev-1 | T-0001 Lamp | | open"];
+    assert_eq!(chains(&[long], &untold)[0], Some(whole));
 }
 
 /// The name of a piece and the sentence on it are whole, and a piece that names what is listed is missing. Break: show the

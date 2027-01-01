@@ -94,7 +94,7 @@
                 "pieces": 1,
                 "elsewhere": 0,
                 "minutes": 0,
-                "without": 1,
+                "at_least": true,
                 "stuck": 0
               },
               "spec": null,
@@ -136,7 +136,7 @@
                 "pieces": 1,
                 "elsewhere": 0,
                 "minutes": 0,
-                "without": 1,
+                "at_least": true,
                 "stuck": 0
               },
               "spec": null,

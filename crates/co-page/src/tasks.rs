@@ -186,8 +186,9 @@ pub struct TaskMore {
     /// How much of its plan is done; none for a plan without rows.
     pub filled: Option<Filled>,
     /// How much work its plan is, by the points of the rows that `filled` counts.
+    /// None from a version that did not tell it.
     #[serde(default)]
-    pub points: Work,
+    pub points: Option<Work>,
     /// What it waits for the longest; none where no row is open.
     #[serde(default)]
     pub chain: Option<Chain>,
@@ -489,7 +490,7 @@ impl OpenTasks {
                 placed: head.place.map(|place| place.since),
                 merges_without_owner: head.merges_without_owner,
                 filled,
-                points,
+                points: Some(points),
                 chain: chains.get(&head.id).copied(),
                 spec: match specs {
                     Some(specs) => specs.counts(&head.id),
