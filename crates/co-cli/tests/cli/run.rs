@@ -967,6 +967,8 @@ fn a_member_with_a_home_of_its_own_meets_the_one_queue_and_its_rules() {
     let joans = work.join("joan/clone");
     fs::create_dir_all(&joans).expect("a folder");
     joans.init("main");
+    let engine = "https://github.com/ada/engine.git";
+    joans.run(&["remote", "add", "origin", engine]);
     fs::write(joans.join("Cargo.toml"), "[workspace]\n").expect("the manifest");
     let of_joan = joans.commit_all("a change");
     let clone = case.path("clone");
