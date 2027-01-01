@@ -53,6 +53,7 @@ impl Common<'_> {
             identify: self.identify.clone(),
             home,
             clock: SystemClock,
+            nearby: Arc::clone(&self.nearby),
         })])
     }
 }

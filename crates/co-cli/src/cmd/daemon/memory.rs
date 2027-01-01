@@ -6,6 +6,7 @@ use co_core::{
     Clock,
     Home,
     Refusal,
+    TaskId,
     daemon::{
         Caller,
         Handler,
@@ -13,18 +14,21 @@ use co_core::{
         Route as _,
     },
 };
-use co_memory::finder::{
-    Looks,
-    Step,
-    StepAsk,
-    StepRoute,
-    Switch,
-    SwitchAsk,
-    SwitchRoute,
-    Switched,
-    Switches,
-    Turned,
-    Who,
+use co_memory::{
+    described::Text,
+    finder::{
+        Looks,
+        Step,
+        StepAsk,
+        StepRoute,
+        Switch,
+        SwitchAsk,
+        SwitchRoute,
+        Switched,
+        Switches,
+        Turned,
+        Who,
+    },
 };
 use co_messages::{
     answer::{
@@ -35,12 +39,23 @@ use co_messages::{
 };
 use co_session::session::SessionId;
 use co_store::{
-    roster::Directory,
+    roster::{
+        Directory,
+        Session,
+    },
     store::ReadStore,
 };
 use serde_json::value::RawValue;
 
-/// Takes the members' steps and the switch.
+use super::described::{
+    NearAsk,
+    NearRoute,
+    Nearby,
+    Nearest,
+};
+use crate::cmd::ledger::Staffed;
+
+/// Takes the members' steps and the switch, and finds the texts nearest to some words.
 pub struct MemorySteps<C> {
     /// The looks; none while the daemon has no finder.
     pub looks: Option<Looks>,
@@ -56,6 +71,8 @@ pub struct MemorySteps<C> {
     pub home: Home,
     /// The time.
     pub clock: C,
+    /// The texts of the memory.
+    pub nearby: Arc<Nearby>,
 }
 
 impl<C: Clock> MemorySteps<C> {
@@ -126,6 +143,27 @@ impl<C: Clock> MemorySteps<C> {
         })
     }
 
+    /// The texts nearest to the words of `asked` that the caller may read, and the member too that it names.
+    fn near(&self, caller: &Caller, asked: &NearAsk) -> Result<Nearest, Refusal> {
+        let asking = self.identify.asking(caller)?;
+        let mut readers = vec![asking.member.to_string()];
+        if let Some(name) = &asked.member {
+            readers.push(self.one(&self.staff.reach()?.directory, name)?);
+        }
+        let readers = readers.into_iter().map(|id| Session { id, claude: None });
+        let readers: Vec<Session> = readers.collect();
+        let staffed = Staffed::of(&self.store, &self.nearby.memories.build)?;
+        let may_read = |text: &Text| {
+            let shows = |task: &TaskId| {
+                let mut readers = readers.iter();
+                readers.all(|reader| staffed.shows(task.as_str(), reader))
+            };
+            text.kept_by.as_ref().is_none_or(shows)
+        };
+        let now = self.clock.now();
+        self.nearby.to(&asked.words, asked.most, now, may_read)
+    }
+
     /// The one member that `name` names; refused for a role that several hold.
     fn one(&self, directory: &Directory, name: &str) -> Result<String, Refusal> {
         let mut named = directory.resolve(name)?;
@@ -140,7 +178,7 @@ impl<C: Clock> MemorySteps<C> {
 
 impl<C: Clock + Send + Sync> Handler for MemorySteps<C> {
     fn routes(&self) -> &'static [&'static str] {
-        &[StepRoute::NAME, SwitchRoute::NAME]
+        &[StepRoute::NAME, SwitchRoute::NAME, NearRoute::NAME]
     }
 
     fn handle(
@@ -151,6 +189,7 @@ impl<C: Clock + Send + Sync> Handler for MemorySteps<C> {
     ) -> Reply<Box<RawValue>> {
         match route {
             SwitchRoute::NAME => SwitchRoute::reply(ask, |ask| self.turn(caller, ask)),
+            NearRoute::NAME => NearRoute::reply(ask, |ask| self.near(caller, &ask)),
             _ => StepRoute::reply(ask, |ask| self.step(caller, ask)),
         }
     }

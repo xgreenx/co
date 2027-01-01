@@ -14,6 +14,7 @@
 )]
 
 pub mod config;
+pub mod described;
 pub mod finder;
 mod model;
 pub mod rank;

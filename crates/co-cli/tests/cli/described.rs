@@ -1,0 +1,216 @@
+//! The duty that has the texts of the memory described, with a model played by the test.
+
+use std::{
+    error::Error,
+    fs,
+    path::Path,
+    sync::{
+        Arc,
+        Mutex,
+    },
+};
+
+use co_cli::cmd::daemon::described::{
+    Describes,
+    Memories,
+    Nearby,
+};
+use co_core::{
+    Build,
+    Command,
+    CommandRunner,
+    Done,
+    Home,
+    RunError,
+    Whole as _,
+};
+use co_ledger::decisions::KeptLedger;
+use co_memory::described::{
+    Descriptions,
+    Text,
+    TextKind,
+};
+use co_store::store::ReadStore;
+use co_watch::duty::Duty as _;
+use jiff::Timestamp;
+use tempfile::TempDir;
+
+type Outcome<T = ()> = Result<T, Box<dyn Error>>;
+
+const NOW: &str = "2026-12-20T10:00:00Z";
+
+/// A claude that says the same of up to ten entries, and keeps the command line of each start. One that is dead ends with an error.
+#[derive(Default)]
+struct Claude {
+    started: Mutex<Vec<String>>,
+    dead: bool,
+}
+
+impl CommandRunner for Claude {
+    fn run(&self, command: &Command<'_>) -> Result<Done, RunError> {
+        self.started.lock().whole().push(command.argv().join(" "));
+        let lines = (1..=10).map(|n| {
+            format!(
+                r#"{{\"n\":{n},\"holds\":\"standing\",\"known\":\"ours\",\"work\":\"baking\",\"when\":[\"Heating an oven\"],\"gist\":\"Heat it.\"}}"#
+            )
+        });
+        let lines = lines.collect::<Vec<_>>().join("\\n");
+        let printed = format!(
+            r#"{{"is_error":{},"total_cost_usd":0.25,"result":"{lines}"}}"#,
+            self.dead
+        );
+        Ok(Done {
+            program: "claude".to_owned(),
+            code: Some(0),
+            signal: None,
+            stdout: printed.into_bytes(),
+            stderr: Vec::new(),
+        })
+    }
+}
+
+/// A company with four decisions, one of them over and one of a task that stays with its members, and one guide.
+struct Bakery(TempDir);
+
+impl Bakery {
+    fn open(describes: bool) -> Outcome<Bakery> {
+        let folder = tempfile::tempdir()?;
+        let write = |name: &str, text: &str| -> Outcome {
+            let path = folder.path().join(name);
+            fs::create_dir_all(path.parent().ok_or("a folder")?)?;
+            Ok(fs::write(path, text)?)
+        };
+        let decision = |id: &str, words: &str, more: &str| {
+            format!(
+                r#"{{"v":1,"kind":"added","id":"{id}","at":"2026-12-01T10:00:00+00:00","said":"2026-12-01","words":"{words}","settles":"{words}","source":"chat:1"{more}}}"#
+            ) + "\n"
+        };
+        let company = r#","reach":{"level":"company","ends":"replaced"}"#;
+        let log = [
+            decision("P-0001", "Heat the oven first.", company),
+            decision("P-0002", "Hide the dough.", r#","task":"T-0008""#),
+            decision("P-0003", "Sell on Monday.", company),
+            r#"{"v":1,"kind":"ended","id":"P-0003","why":"sold","by":"manager","at":"2026-12-02T00:00:00+00:00"}"#.to_owned() + "\n",
+        ];
+        write("tasks/decisions/events.jsonl", &log.concat())?;
+        write("build/notes.toml", "task = \"\"\nclosed = [\"T-0008\"]\n")?;
+        write("build/recall.toml", "guides = [\"guide.md\"]\n")?;
+        write(
+            "build/memory.toml",
+            &format!("only_way = false\ndescribes = {describes}\n"),
+        )?;
+        write("guide.md", "# The shop\n\n- Sweep the floor.\n")?;
+        Ok(Bakery(folder))
+    }
+
+    fn path(&self) -> &Path {
+        self.0.path()
+    }
+
+    fn duty(&self, claude: &Arc<Claude>) -> Describes {
+        let store = Arc::new(ReadStore::folder(self.path().join("tasks")));
+        Describes {
+            nearby: Arc::new(Nearby {
+                memories: Memories {
+                    store: Arc::clone(&store),
+                    ledger: Arc::new(KeptLedger::of(store)),
+                    build: Build::at(self.path().join("build")),
+                },
+                home: Home::at(self.path()),
+                state: self.path().join("state"),
+                warm: Mutex::default(),
+            }),
+            runner: Arc::clone(claude) as _,
+            left: false,
+        }
+    }
+
+    fn descriptions(&self) -> Outcome<Descriptions> {
+        let path = self.path().join("state").join(Descriptions::FILE);
+        Ok(Descriptions::open(path)?)
+    }
+}
+
+fn now() -> Outcome<Timestamp> {
+    Ok(NOW.parse()?)
+}
+
+/// Breaks: bring a decision that is over; leave out the company's own texts; or say of a text that stays with the members of a
+/// task that all may read it.
+#[test]
+fn the_texts_are_those_that_stand_each_with_its_readers() -> Outcome {
+    let bakery = Bakery::open(true)?;
+    let duty = bakery.duty(&Arc::default());
+    let texts = duty.nearby.memories.texts(now()?)?;
+    let told: Vec<(&str, TextKind, Option<&str>)> = texts
+        .iter()
+        .map(|text| {
+            let kept_by = text.kept_by.as_ref().map(|task| task.as_str());
+            (text.id.as_str(), text.kind, kept_by)
+        })
+        .collect();
+    assert_eq!(
+        told,
+        [
+            ("P-0001", TextKind::Decision, None),
+            ("P-0002", TextKind::Decision, Some("T-0008")),
+            ("guide.md:3", TextKind::Rule, None),
+        ]
+    );
+    Ok(())
+}
+
+/// Breaks: start the model for a company that did not ask for it; ask about a text again that is described; or give the session a
+/// tool.
+#[test]
+fn each_text_is_described_once_where_the_settings_say_so() -> Outcome {
+    let claude = Arc::new(Claude::default());
+    Bakery::open(false)?.duty(&claude).pass(&mut (), now()?)?;
+    assert_eq!(*claude.started.lock().whole(), Vec::<String>::new());
+
+    let bakery = Bakery::open(true)?;
+    let mut duty = bakery.duty(&claude);
+    for _ in 0..2 {
+        duty.pass(&mut (), now()?)?;
+    }
+    let started = claude.started.lock().whole().clone();
+    assert_eq!(started.len(), 2, "one for each group of readers");
+    for argv in &started {
+        assert!(argv.contains("--tools  --setting-sources"), "{argv}");
+        assert!(argv.contains("--max-budget-usd 0.10"), "{argv}");
+        assert!(!argv.contains("dough"), "a text in the arguments: {argv}");
+    }
+    let texts = duty.nearby.memories.texts(now()?)?;
+    let described = bakery.descriptions()?;
+    let when = |text: &Text| described.of(text).map(|known| known.when.clone());
+    for text in &texts {
+        assert_eq!(when(text), Some(vec!["Heating an oven".to_owned()]));
+    }
+    assert!((described.paid("2026-12-20".parse()?) - 0.5).abs() < 1e-9);
+    Ok(())
+}
+
+/// Breaks: count a dead model against a text; forget what it cost; or go on paying past the day's most.
+#[test]
+fn a_dead_model_delays_a_description_and_costs_no_more_than_a_day_may() -> Outcome {
+    let bakery = Bakery::open(true)?;
+    let claude = Arc::new(Claude {
+        dead: true,
+        ..Claude::default()
+    });
+    let mut duty = bakery.duty(&claude);
+    // Two questions a pass, a quarter of a dollar each.
+    for _ in 0..10 {
+        assert!(duty.pass(&mut (), now()?).is_err());
+    }
+    duty.pass(&mut (), now()?)?;
+    assert_eq!(claude.started.lock().whole().len(), 20);
+
+    let texts = duty.nearby.memories.texts(now()?)?;
+    assert_eq!(bakery.descriptions()?.lacking(&texts), 3);
+    let tomorrow = "2026-12-21T10:00:00Z".parse()?;
+    let awake = Arc::new(Claude::default());
+    bakery.duty(&awake).pass(&mut (), tomorrow)?;
+    assert_eq!(bakery.descriptions()?.lacking(&texts), 0);
+    Ok(())
+}

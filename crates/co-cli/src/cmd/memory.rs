@@ -6,6 +6,7 @@ mod reader;
 use std::{
     io::Write,
     process::ExitCode,
+    time::Duration,
 };
 
 use clap::{
@@ -19,10 +20,13 @@ use co_core::{
     TaskId,
     daemon::ask,
 };
-use co_memory::finder::{
-    SwitchAsk,
-    SwitchRoute,
-    Switched,
+use co_memory::{
+    described::By,
+    finder::{
+        SwitchAsk,
+        SwitchRoute,
+        Switched,
+    },
 };
 use co_messages::queue::QueueCheck;
 
@@ -31,6 +35,12 @@ use crate::{
     Command,
     Context,
     cmd::{
+        daemon::described::{
+            NearAsk,
+            NearRoute,
+            NearText,
+            Nearest,
+        },
         memory::{
             propose::Proposal,
             reader::{
@@ -46,6 +56,8 @@ use crate::{
     },
 };
 
+/// How long a search waits: past the load of its model and the vectors of texts that are new to it.
+const LOADS: Duration = Duration::from_secs(60);
 /// The folder of the memory commands' logs, in the work folder.
 const FOLDER: &str = "memory";
 
@@ -90,6 +102,18 @@ enum Action {
         /// The member, by its name; all without it, those turned on by name too.
         member: Option<String>,
     },
+    /// Print the texts of the memory that are nearest to some words, by when each matters and by its own words: decisions, notes and
+    /// the company's own texts that you may read.
+    Near {
+        /// What somebody does or is about to do, in a sentence.
+        words: String,
+        /// Only what this member may read too, by its name.
+        #[arg(long = "for")]
+        member: Option<String>,
+        /// The most texts.
+        #[arg(long, default_value_t = 10)]
+        most: usize,
+    },
     /// Serve the note reader's look-ups on standard input and output, as its session's tool server.
     #[command(hide = true)]
     Look,
@@ -118,7 +142,10 @@ impl Command for MemoryArgs {
             Action::Propose { .. } | Action::Read { .. } | Action::Learned { .. } => {
                 QueueCheck::Resolve
             }
-            Action::Look | Action::On { .. } | Action::Off { .. } => QueueCheck::Read,
+            Action::Look
+            | Action::On { .. }
+            | Action::Off { .. }
+            | Action::Near { .. } => QueueCheck::Read,
         }
     }
 
@@ -154,6 +181,15 @@ impl Command for MemoryArgs {
             }
             Action::On { member } => ctx.turns_looks(true, member)?,
             Action::Off { member } => ctx.turns_looks(false, member)?,
+            Action::Near {
+                words,
+                member,
+                most,
+            } => ctx.near(&NearAsk {
+                words,
+                most,
+                member,
+            })?,
             Action::Look => NoteReader::of(&ctx.company)?.serve()?,
             Action::Read { note } => {
                 let store = ctx.company.store(&checked)?;
@@ -166,6 +202,35 @@ impl Command for MemoryArgs {
 }
 
 impl Context<'_> {
+    /// Prints the texts that the daemon finds for `asked`: of each what it is, what of it is near, and its words.
+    fn near(&mut self, asked: &NearAsk) -> Result<(), Refusal> {
+        let Nearest { texts, of, lacking } =
+            ask::<NearRoute>(self.company.daemon()?, asked, LOADS)?;
+        let out: &mut dyn Write = self.out;
+        for NearText {
+            id,
+            kind,
+            words,
+            reach,
+            until,
+            by,
+            passage,
+            score,
+        } in texts
+        {
+            let near = match by {
+                By::Situation => format!("when: {passage}"),
+                By::Moment => format!("its writer's moment: {passage}"),
+                By::Words => "its own words".to_owned(),
+            };
+            out.print(format_args!(
+                "{score:.3} {id} ({kind}; for {reach}; until {until})\n  {near}\n  {}\n",
+                words.trim().replace('\n', "\n  ")
+            ))?;
+        }
+        out.print(format_args!("of {of} texts, {lacking} not described yet\n"))
+    }
+
     /// Has the daemon turn the looks `on` or off for `member`, or for all, and prints for whom they are on then.
     fn turns_looks(&mut self, on: bool, member: Option<String>) -> Result<(), Refusal> {
         let asked = SwitchAsk { on, member };

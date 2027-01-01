@@ -9,7 +9,10 @@ use std::{
         Command,
         Stdio,
     },
-    sync::Arc,
+    sync::{
+        Arc,
+        Mutex,
+    },
     thread,
     time::{
         Duration,
@@ -17,8 +20,15 @@ use std::{
     },
 };
 
-use co_cli::cmd::daemon::memory::MemorySteps;
+use co_cli::cmd::daemon::{
+    described::{
+        Memories,
+        Nearby,
+    },
+    memory::MemorySteps,
+};
 use co_core::{
+    Build,
     Command as Program,
     Home,
     Refusal,
@@ -32,6 +42,7 @@ use co_core::{
     },
 };
 use co_fixtures::tasks::TaskFolder;
+use co_ledger::decisions::KeptLedger;
 use co_memory::finder::{
     About,
     FOUND,
@@ -154,6 +165,16 @@ impl Desk {
             store: Arc::clone(store),
             staff: Arc::new(KeptStaff::of(Arc::clone(store))),
             identify: Arc::new(Sits(who)),
+            nearby: Arc::new(Nearby {
+                memories: Memories {
+                    store: Arc::clone(store),
+                    ledger: Arc::new(KeptLedger::of(Arc::clone(store))),
+                    build: Build::at(desk.home.path()),
+                },
+                home: home.clone(),
+                state: desk.home.path().to_owned(),
+                warm: Mutex::default(),
+            }),
             home,
             clock: SystemClock,
         };

@@ -2,7 +2,10 @@
 //! passages: one record per passage, its 32-byte digest then its vector as little-endian f32.
 
 use std::{
-    collections::HashMap,
+    collections::{
+        HashMap,
+        HashSet,
+    },
     fs,
     path::PathBuf,
 };
@@ -73,6 +76,24 @@ impl Vectors {
         for (passage, vector) in passages.iter().zip(vectors.chunks_exact(self.width)) {
             self.known.insert(Self::sum(passage), vector.to_vec());
         }
+        self.write()
+    }
+
+    /// Throws away the vector of each passage that is none of `passages`.
+    pub(crate) fn forget_all_but<'p>(
+        &mut self,
+        passages: impl Iterator<Item = &'p str>,
+    ) -> Result<(), SearchError> {
+        let stand: HashSet<Sum> = passages.map(Self::sum).collect();
+        let before = self.known.len();
+        self.known.retain(|sum, _| stand.contains(sum));
+        match self.known.len() == before {
+            true => Ok(()),
+            false => self.write(),
+        }
+    }
+
+    fn write(&self) -> Result<(), SearchError> {
         let mut bytes = Vec::with_capacity(self.known.len() * (32 + 4 * self.width));
         for (sum, vector) in &self.known {
             bytes.extend_from_slice(sum);

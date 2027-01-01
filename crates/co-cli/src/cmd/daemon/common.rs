@@ -137,6 +137,10 @@ use super::{
     },
     copies::CopyUse,
     deciding::LedgerDecides,
+    described::{
+        Memories,
+        Nearby,
+    },
     exchanging::{
         ChatProcesses,
         IdleChats,
@@ -215,6 +219,8 @@ pub struct Common<'d> {
     pub ledger: Arc<KeptLedger>,
     /// Who wrote to whom, as the page shows it.
     pub carried: Arc<Carried>,
+    /// The texts of the memory, by what each is for.
+    pub nearby: Arc<Nearby>,
     /// What GitHub last told of the open requests.
     pub standings: Arc<OpenRequests>,
     /// Tells those, and the open changes of the repositories of this computer.
@@ -454,6 +460,17 @@ impl<'d> Common<'d> {
                 home: daemon.home.path().to_owned(),
             }),
         });
+        let ledger = Arc::new(KeptLedger::of(Arc::clone(daemon.store.reading())));
+        let nearby = Nearby {
+            memories: Memories {
+                store: Arc::clone(daemon.store.reading()),
+                ledger: Arc::clone(&ledger),
+                build: daemon.build.clone(),
+            },
+            home: daemon.home.clone(),
+            state: daemon.home.state_dir(&daemon.id),
+            warm: Mutex::default(),
+        };
         Ok(Common {
             runs_turn: Arc::default(),
             waiting: Arc::new(Waiting::of(
@@ -476,7 +493,8 @@ impl<'d> Common<'d> {
             chat,
             seen: Arc::new(seen),
             written: Arc::default(),
-            ledger: Arc::new(KeptLedger::of(Arc::clone(daemon.store.reading()))),
+            nearby: Arc::new(nearby),
+            ledger,
             tally: Arc::new(tally),
             identify: Arc::new(WithOwnSeat {
                 seat: own_seat.clone(),
