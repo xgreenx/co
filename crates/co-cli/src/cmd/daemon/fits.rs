@@ -178,11 +178,13 @@ impl<C: Clock + Send + Sync> Finder for Fits<C> {
         let without = self.without(step, &texts);
         let texts = texts.into_iter().map(|text| {
             let known = described.of(&text).cloned();
+            let holds = known.as_ref().map(|known| known.holds);
             let (when, gist) = known.map(|known| (known.when, known.gist)).unzip();
             Readable {
                 text,
                 when: when.unwrap_or_default(),
                 gist: gist.unwrap_or_default(),
+                holds,
             }
         });
         let roster = self.nearby.memories.store.roster().map_err(Refusal::of)?;
