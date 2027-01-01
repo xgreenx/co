@@ -10,6 +10,7 @@ mod owners;
 mod running;
 
 pub(crate) use owners::Instead;
+pub use owners::NotHanded;
 pub use running::{
     AskedResearch,
     Runners,

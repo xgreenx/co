@@ -329,6 +329,7 @@ impl Formed for Word {
             Word::Pause { .. } => Says::Pause,
             Word::Quiet { .. } => Says::Quiet,
             Word::Undo { .. } => Says::Undo,
+            Word::ToLead { .. } => Says::ToLead,
         }
     }
 }
@@ -343,6 +344,7 @@ fn a_form_without_an_answer_has_the_word_it_is_sent_with() {
         ("task", r#","text":"a""#),
         ("go_on", ""),
         ("quiet", r#","on":true"#),
+        ("to_lead", r#","word":"W-0001""#),
     ] {
         let word: Word = serde_json::from_str(&format!(r#"{{"says":"{form}"{fields}}}"#))
             .expect("a form");

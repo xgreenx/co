@@ -147,10 +147,24 @@ impl WordCompany for Led {
         Ok(true)
     }
 
-    fn goes_to(&self, _: &TaskId, _: Option<&RowName>) -> Result<CommentReader, Refusal> {
-        Ok(CommentReader::Member {
-            lead: Some(LEAD.into()),
-            why: NoPiece::Epic,
+    /// The row `Map` waits for whoever takes it; of everything else the lead is asked.
+    fn goes_to(
+        &self,
+        task: &TaskId,
+        row: Option<&RowName>,
+    ) -> Result<CommentReader, Refusal> {
+        let lead = Some(LEAD.into());
+        Ok(match row.filter(|row| row.to_string() == "Map") {
+            Some(row) => CommentReader::Piece {
+                action: format!("developer/work/{task}/{row}")
+                    .parse()
+                    .map_err(Refusal::of)?,
+                lead,
+            },
+            None => CommentReader::Member {
+                lead,
+                why: NoPiece::Epic,
+            },
         })
     }
 
@@ -430,7 +444,7 @@ fn sundays(ask: MessageId) -> Outcome<Vec<Record>> {
 }
 
 /// The company of the talk. Its first task has two sayings from elsewhere, one with a decision that was replaced, two
-/// words on the page, one answered, a question that waits on the owner, and what merged.
+/// comments on the page, one answered and one at a row that nobody has, a question that waits on the owner, and what merged.
 fn told() -> Outcome<Told> {
     let company = Company::of(&MEMBERS)?;
     for (nth, task) in TASKS[..2].iter().enumerate() {
@@ -521,6 +535,12 @@ fn told() -> Outcome<Told> {
         "2026-05-04T09:20:00Z",
         "T-0001",
         "Print the day on the bill too.",
+    )?;
+    desk.write_at(
+        Some("Map"),
+        "2026-05-04T09:30:00Z",
+        "T-0001",
+        "Show the bus stop too.",
     )?;
 
     Ok(told)
