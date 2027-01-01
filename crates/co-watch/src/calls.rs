@@ -207,8 +207,7 @@ pub trait KnowsSides: Send + Sync {
     /// where it has none.
     fn sides(&self, task: &str, pr: &PullRequestRef) -> Vec<String>;
 
-    /// What whoever designs `rows` of `task` has to know: their goal, what the owner decided for them, and what to ask of
-    /// a design.
+    /// What whoever designs `rows` of `task` has to know: their goal, and what to ask of a design.
     fn brief(&self, task: &str, rows: &[String]) -> String;
 }
 

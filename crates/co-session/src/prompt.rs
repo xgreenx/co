@@ -12,7 +12,10 @@ use std::{
     time::SystemTime,
 };
 
-use co_core::pattern;
+use co_core::{
+    pasted,
+    pattern,
+};
 use jiff::Timestamp;
 use memchr::memmem;
 use regex::{
@@ -48,9 +51,6 @@ const COMMAND: &str = "<command-";
 /// The app's notes inside a prompt: from the first opening tag to the last closing one, or to the end.
 static REMINDER: LazyLock<Regex> =
     pattern!(r"(?s)<system-reminder>(?:.*</system-reminder>|.*)");
-/// A block the app marks as pasted, closed or running to the end.
-static PASTED: LazyLock<Regex> =
-    pattern!(r"(?s)<pasted_content\b[^>]*>(?:.*?</pasted_content>|.*)");
 /// An entry's own id and time pair, as Claude Code writes them next to each other.
 static OWN_TIMESTAMP: LazyLock<BytesRegex> =
     pattern!(bytes r#"(?-u)"uuid":"[0-9a-f-]{36}","timestamp":"([^"]+)""#);
@@ -97,7 +97,7 @@ impl Prompted {
 
     /// The words the person wrote: all but the blocks the app marks as pasted.
     pub fn own(&self) -> String {
-        Words(&PASTED.replace_all(&self.words, " ")).folded()
+        Words(&pasted::without(&self.words)).folded()
     }
 }
 

@@ -71,6 +71,7 @@ use super::{
     Keys,
     LinkArgs,
     join::Tools,
+    own_words::ToldOnce,
     seat::ToAdd,
     verdict::{
         Given,
@@ -350,6 +351,13 @@ impl Command for HandArgs {
             None => blank,
         };
         form.write(&path)?;
+        if is_new {
+            let own = co.store.load(task.as_str())?;
+            let words = co.own_words(&own, rows.iter().map(String::as_str));
+            let words = ToldOnce::of(place, words);
+            words.print(ctx.out)?;
+            words.is_told();
+        }
         let filled = form.filled();
         let (points, answers) = match &filled {
             Ok(filled) => (&filled.points, &filled.answers),

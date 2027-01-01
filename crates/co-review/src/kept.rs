@@ -186,6 +186,9 @@ pub struct Look {
     /// The marks of each part of its text, as it is printed first and again, and those of the looks that it rests on: who
     /// had one mark of each has read all of it.
     pub parts: Vec<BTreeSet<String>>,
+    /// The marks of the owner's messages that stand in it and in the looks that its reader had before.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub words: BTreeSet<String>,
 }
 
 impl Look {

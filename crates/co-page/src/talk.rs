@@ -5,6 +5,9 @@ pub(crate) mod pieces;
 
 use std::{
     collections::BTreeMap,
+    fmt,
+    ops::Bound,
+    str::FromStr,
     sync::Arc,
 };
 
@@ -35,7 +38,9 @@ use co_ledger::{
     Projects,
     decisions::{
         Decision,
+        EntryId,
         KeptLedger,
+        Message,
         RowName,
         Saying,
     },
@@ -74,6 +79,7 @@ use serde::{
     Deserialize,
     Serialize,
 };
+use thiserror::Error;
 
 use crate::{
     decisions::Places,
@@ -117,7 +123,48 @@ pub struct Ask {
     pub row: Option<RowName>,
     /// The entry below which the answer starts; the newest without one.
     pub before: Option<Place>,
+    /// The saying of the owner's that the answer is to hold in its middle, as a link names it. Refused beside `before` and
+    /// where the talk has none of that id; where the page may not show it, it counts in `hidden` and is not among the entries.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub said: Option<SaidId>,
 }
+
+/// What a link to one saying of the owner's names it by, `#task/<task>/said/<id>`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub enum SaidId {
+    /// A sentence or a press on the page.
+    Word(WordId),
+    /// A message of a chat.
+    Message(EntryId),
+}
+
+/// A text that is no id of a saying.
+#[derive(Clone, Debug, PartialEq, Eq, Error)]
+#[error("{0:?} is no id of a saying: W-0001 or 0f8fad5b-d9cb-469f-a165-70867728950e")]
+pub struct SaidIdError(String);
+
+impl FromStr for SaidId {
+    type Err = SaidIdError;
+
+    fn from_str(text: &str) -> Result<SaidId, SaidIdError> {
+        let word = text.parse().map(SaidId::Word);
+        let message = |_| text.parse().map(SaidId::Message);
+        word.or_else(message)
+            .map_err(|_| SaidIdError(text.to_owned()))
+    }
+}
+
+impl fmt::Display for SaidId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            SaidId::Word(id) => id.fmt(f),
+            SaidId::Message(id) => id.fmt(f),
+        }
+    }
+}
+
+co_core::as_text!(SaidId);
 
 /// One entry of a talk.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -161,6 +208,9 @@ pub enum What {
     },
     /// What the owner said elsewhere.
     Said {
+        /// The message they are, whole; none where no message is known that holds them.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        message: Option<EntryId>,
         /// The owner's words.
         text: Passage,
         /// The decisions that stand on them, the first recorded first.
@@ -316,7 +366,18 @@ impl<S: Serves<Route = StaffRoute>> Serves for TaskTalk<S> {
 
     /// A part of the talk. An entry with any text that names what the page never shows is in `hidden` alone, and a task
     /// the page never shows is refused in the words of one that does not exist.
-    fn serve(&self, Ask { task, row, before }: Ask) -> Result<PartOf<Entry>, Refusal> {
+    fn serve(&self, ask: Ask) -> Result<PartOf<Entry>, Refusal> {
+        let Ask {
+            task,
+            row,
+            before,
+            said,
+        } = ask;
+        if before.is_some() && said.is_some() {
+            return Err(Refusal::new(
+                "a part starts below an entry or holds a saying, not both",
+            ));
+        }
         if task.is_none() && row.is_some() {
             return Err(Refusal::new("a row is asked for with its task"));
         }
@@ -344,7 +405,7 @@ impl<S: Serves<Route = StaffRoute>> Serves for TaskTalk<S> {
             task: task.as_ref(),
             sayings: &sayings,
             words: self.of_task(task.as_ref(), &words),
-            history: ledger.history(),
+            ledger: &ledger,
         };
         let mut all = pieces.placed();
         self.add_answers(&mut all)?;
@@ -359,6 +420,10 @@ impl<S: Serves<Route = StaffRoute>> Serves for TaskTalk<S> {
             all.retain(|_, piece| piece.row() == Some(row));
         }
 
+        let before = match &said {
+            Some(said) => Self::around(said, &all)?,
+            None => before,
+        };
         let list = self.at_work.serve(()).map_err(Refusal::of)?;
         let judge = Judge {
             reader: &reader,
@@ -374,6 +439,24 @@ impl<S: Serves<Route = StaffRoute>> Serves for TaskTalk<S> {
 }
 
 impl<S> TaskTalk<S> {
+    /// The place below which a part starts that holds `said` in its middle; none where the newest entries hold it.
+    fn around(
+        said: &SaidId,
+        all: &BTreeMap<Place, Piece<'_>>,
+    ) -> Result<Option<Place>, Refusal> {
+        let (place, _) =
+            all.iter()
+                .find(|(_, piece)| piece.is(said))
+                .ok_or_else(|| {
+                    Refusal::new(format!("nothing in this talk has the id {said}"))
+                })?;
+        let newer = (Bound::Excluded(place), Bound::Unbounded);
+        let mut newer = all.range::<Place, _>(newer);
+        Ok(newer
+            .nth(TalkRoute::MOST / 2)
+            .map(|(place, _)| place.clone()))
+    }
+
     /// The words of `all` that belong to `task`, or to no task.
     pub(crate) fn of_task<'w>(
         &self,
@@ -464,6 +547,9 @@ impl<S> TaskTalk<S> {
             }
             Piece::Saying { saying, recorded } => {
                 (saying.said.moment(), judge.saying(saying, recorded))
+            }
+            Piece::Message { message, recorded } => {
+                (Some(message.at), judge.message(message, recorded))
             }
             Piece::Decided { first, recorded } => {
                 (first.said.moment(), judge.decided(first, recorded))
@@ -568,9 +654,23 @@ impl Judge<'_> {
 
     fn saying(&self, saying: &Saying, recorded: &[Recorded<'_>]) -> Option<What> {
         Some(What::Said {
+            message: None,
             // Judged with its line, whose head says where it was said and to whom.
             text: self.passage(&saying.words, &[&saying.line], self.repos)?,
             settled: self.settled(recorded)?,
+        })
+    }
+
+    /// `message` whole: the owner reads all that they said.
+    fn message(&self, message: &Message, recorded: &[Recorded<'_>]) -> Option<What> {
+        let settled = self.settled(recorded)?;
+        if settled.is_empty() {
+            return None;
+        }
+        Some(What::Said {
+            message: Some(message.id.clone()),
+            text: self.passage(&message.text, &[], self.repos)?,
+            settled,
         })
     }
 
@@ -582,6 +682,7 @@ impl Judge<'_> {
             return None;
         }
         Some(What::Said {
+            message: None,
             text: self.passage(&first.words, &[], &self.places.of_decision(first)?)?,
             settled,
         })
@@ -594,7 +695,10 @@ impl Judge<'_> {
             Piece::Note { by, told } => Some(self.note(by, told)),
             Piece::Question(item) => self.question(item),
             Piece::Merged(prs) => Some(What::Merged { prs: prs.clone() }),
-            Piece::Word { .. } | Piece::Saying { .. } | Piece::Decided { .. } => None,
+            Piece::Word { .. }
+            | Piece::Saying { .. }
+            | Piece::Message { .. }
+            | Piece::Decided { .. } => None,
         }
     }
 

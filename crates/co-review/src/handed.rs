@@ -4,6 +4,7 @@
 //! judged with the change.
 
 use std::{
+    collections::BTreeSet,
     fmt::{
         self,
         Write as _,
@@ -20,10 +21,7 @@ use co_core::{
     Verdict,
     company::OWNER,
 };
-use co_ledger::decisions::{
-    RowName,
-    WORDS_DECIDE,
-};
+use co_ledger::decisions::RowName;
 use co_store::{
     Row,
     called::called,
@@ -157,9 +155,39 @@ impl fmt::Display for Others<'_> {
     }
 }
 
+/// What a reader has of the owner's words, and how much more of them fits.
+#[derive(Clone, Copy, Debug)]
+pub struct HasWords<'a> {
+    /// The marks of the messages that stand in its conversation.
+    pub marks: &'a BTreeSet<String>,
+    /// The most characters of them that are printed.
+    pub room: usize,
+}
+
+impl HasWords<'static> {
+    /// One who has none of them, and as much room as they take.
+    pub const NOTHING: HasWords<'static> = HasWords {
+        marks: &BTreeSet::new(),
+        room: usize::MAX,
+    };
+}
+
+/// What a reviewer reads before a change.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Handed {
+    /// The text.
+    pub text: String,
+    /// The marks of the owner's messages that stand in it.
+    pub words: BTreeSet<String>,
+}
+
 impl<S: AsRef<ReadStore>> Company<'_, S> {
     /// What the reviewer that asks for a change reads before it; none for its author, and for who has no role in its task.
-    pub fn handed(&self, asked: &DiffAsk<'_>) -> Result<Option<String>, CompanyError> {
+    pub fn handed(
+        &self,
+        asked: &DiffAsk<'_>,
+        to: HasWords<'_>,
+    ) -> Result<Option<Handed>, CompanyError> {
         let DiffAsk { change, whole, .. } = *asked;
         let name = &change.name;
         let reviewer = match self.reviewer(name, asked.on_behalf) {
@@ -177,7 +205,10 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let files: Vec<&str> = whole.paths().collect();
         let size = Size::of(&whole.diff);
         let seat = self.seat(&change.repo, role, &files);
-        let purpose = self.purpose((task, others), change, &files)?;
+        let Handed {
+            text: purpose,
+            words,
+        } = self.purpose((task, others), change, &files, to)?;
         let approver = Approver {
             config: self.config,
             task,
@@ -199,10 +230,11 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             None => None,
         };
         let word = word.map(|word| format!("{word}\n")).unwrap_or_default();
-        Ok(Some(format!(
+        let text = format!(
             "{seat}; files: {}, {size}\n{purpose}{word}{back}",
             files.len()
-        )))
+        );
+        Ok(Some(Handed { text, words }))
     }
 
     /// As what a reader in `role` reads a change of `files`, and for which of them where not for each.
@@ -236,7 +268,8 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         (task, others): (&Task, &[Task]),
         change: &Change,
         files: &[&str],
-    ) -> Result<String, CompanyError> {
+        to: HasWords<'_>,
+    ) -> Result<Handed, CompanyError> {
         let store = self.store.as_ref();
         let goal = Goal::of(&store.text(&task.id, TaskFile::Intake)?);
         let aim = goal.map(|goal| format!(": {}", unmarked(goal.whole.trim())));
@@ -293,19 +326,19 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             );
         }
         let rows: Vec<RowName> = named.iter().filter_map(|id| id.parse().ok()).collect();
-        match self.decided_in(task, &rows, &change.repo)? {
+        let mut words = BTreeSet::new();
+        match self.decided_in((task, &rows), &change.repo, to)? {
             None => {
                 lines += &format!(
                     "{OWNER}'s decisions do not read now: `co decision list {}`\n",
                     task.id
                 )
             }
-            Some(decided) if decided.is_empty() => {}
             Some(decided) => {
-                let _ = writeln!(lines, "{OWNER} decided about it. {}", *WORDS_DECIDE);
-                lines += &decided;
+                lines += &decided.text;
+                words = decided.words;
             }
         }
-        Ok(lines)
+        Ok(Handed { text: lines, words })
     }
 }

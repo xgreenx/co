@@ -23,6 +23,7 @@ use co_ledger::decisions::{
     Wanted,
 };
 use co_messages::{
+    awaited::Put,
     button::Mark,
     msg::question::{
         Decides as _,
@@ -60,7 +61,7 @@ fn answer(n: u32) -> Said {
 }
 
 /// Breaks: refuse an answer whose older decision was replaced meanwhile, or let it end nothing; add a decision with
-/// each call; cut the owner's words; let one of a row hold for its whole task; refuse the answer to a row that left the
+/// each call; cut the owner's words; lose the question they answer; let one of a row hold for its whole task; refuse the answer to a row that left the
 /// plan.
 #[test]
 fn an_answer_is_one_decision_however_often_it_is_recorded() {
@@ -76,9 +77,15 @@ fn an_answer_is_one_decision_however_often_it_is_recorded() {
     let decide = |said: &Said, row: &str, replaces: Option<DecisionId>| {
         let about: About = format!("{}/{row}", task.id).parse().expect("a row");
         let settles = "Only the drinks go live.";
+        let put = Put {
+            n: 1,
+            task: Some(about.task.clone()),
+            text: "Does the menu go live?".to_owned(),
+        };
         let answer = OwnersAnswer {
             about: &about,
             settles,
+            put: Some(&put),
             replaces,
             said,
         };
@@ -94,6 +101,11 @@ fn an_answer_is_one_decision_however_often_it_is_recorded() {
     let rows = |id: DecisionId| {
         let decision = ledger.recorded(id).expect("it stands");
         assert_eq!(decision.words, "Only the drinks.\nThe rest waits.");
+        let question = decision.question.as_ref().expect("the question");
+        assert_eq!(
+            (question.item, question.text.as_str()),
+            (Some(1), "Does the menu go live?")
+        );
         // Nobody asked the owner what to build, so `co next` asks the task's lead.
         assert_eq!(decision.wanted, Some(Wanted::Unsaid));
         match &decision.reach.as_ref().expect("a reach").level() {

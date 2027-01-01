@@ -874,6 +874,8 @@ fn of_a_point(owner: &str) -> Result<(Case, TempDir), Box<dyn Error>> {
         parts: BTreeMap::from([(keys, "One key opens all".to_owned())]),
         named: Vec::new(),
         word: None,
+        message: None,
+        question: None,
         by: None,
         asked: None,
     };

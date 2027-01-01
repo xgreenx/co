@@ -8,14 +8,11 @@ use std::{
 };
 
 use co_core::{
-    Build,
     PullRequestRef,
     Refusal,
 };
-use co_ledger::Projects;
 use co_review::{
     answers::AuthorsSides,
-    company::CompanyError,
     design::Briefs as _,
 };
 use co_store::store::ReadStore;
@@ -39,7 +36,6 @@ use crate::cmd::daemon::{
 /// What a call says beside the request: the other sides of its bonds, by its author's answers, or what a design is of.
 struct Bonded {
     store: Arc<ReadStore>,
-    build: Build,
 }
 
 impl KnowsSides for Bonded {
@@ -52,10 +48,7 @@ impl KnowsSides for Bonded {
     }
 
     fn brief(&self, task: &str, rows: &[String]) -> String {
-        let brief = Projects::of(&self.build)
-            .map_err(CompanyError::from)
-            .and_then(|projects| self.store.brief(task, rows, &projects));
-        brief.unwrap_or_else(|error| {
+        self.store.brief(task, rows).unwrap_or_else(|error| {
             tracing::warn!(%error, task, "co daemon: what a design is of did not read");
             format!("What it is of did not read: `co plan {task}` and `co decision list {task}` print it.")
         })
@@ -93,7 +86,6 @@ impl Starting<'_> {
             ),
             sides: Arc::new(Bonded {
                 store: Arc::clone(daemon.store.reading()),
-                build: daemon.build.clone(),
             }),
             designs: Arc::new(ToldDesigns {
                 store: Arc::clone(&daemon.store),

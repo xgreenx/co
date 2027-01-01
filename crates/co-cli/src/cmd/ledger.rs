@@ -328,14 +328,21 @@ impl Command for LedgerArgs {
         };
         let printed = match self {
             LedgerArgs::Decision(DecisionCommand::Add(add)) => {
-                let recorded =
-                    match add.run(&writes()?, company.daemon()?, || company.new_pin())? {
-                        Added::Asked(asked) => {
-                            ctx.out.write_all(asked.to_string().as_bytes()).ok();
-                            return Ok(ExitCode::FAILURE);
-                        }
-                        Added::Recorded(recorded) => recorded,
-                    };
+                let recorded = match add.run(
+                    &writes()?,
+                    company.daemon()?,
+                    |named| {
+                        let hearing = company.hearing(company.reader()?)?;
+                        hearing.chat(&company.session()?.id)?.message(named)
+                    },
+                    || company.new_pin(),
+                )? {
+                    Added::Asked(asked) => {
+                        ctx.out.write_all(asked.to_string().as_bytes()).ok();
+                        return Ok(ExitCode::FAILURE);
+                    }
+                    Added::Recorded(recorded) => recorded,
+                };
                 let mut printed = recorded.to_string();
                 printed.push_str(&built(recorded.planned.as_ref())?);
                 printed.push_str(&told(recorded.notices()));

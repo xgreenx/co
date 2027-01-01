@@ -14,7 +14,10 @@ use co_core::{
     Refusal,
     WordId,
 };
-use co_ledger::Day;
+use co_ledger::{
+    Day,
+    decisions::EntryId,
+};
 use co_messages::messages::record::MessageId;
 use jiff::{
     Timestamp,
@@ -47,6 +50,8 @@ pub(crate) enum Number {
     Word(WordId),
     /// A message.
     Message(MessageId),
+    /// A message of the owner's from a chat.
+    Said(EntryId),
     /// A pull request.
     PullRequest(PullRequestRef),
     /// An item of the owner's list, one that left it too.
@@ -59,6 +64,8 @@ pub(crate) enum Number {
 const ITEM: &str = "item-";
 /// What stands before a note's.
 const NOTE: &str = "note-";
+/// What stands before the id of a message from a chat.
+const SAID: &str = "said-";
 
 /// A part of a talk or of a task's history.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -147,6 +154,7 @@ impl fmt::Display for Place {
             Number::Word(id) => write!(f, "{id}"),
             Number::Message(id) => write!(f, "{id}"),
             Number::PullRequest(pr) => write!(f, "{pr}"),
+            Number::Said(id) => write!(f, "{SAID}{id}"),
             Number::Item(n) => write!(f, "{ITEM}{n}"),
             Number::Note(line) => write!(f, "{NOTE}{line}"),
         }
@@ -166,8 +174,13 @@ impl FromStr for Place {
             let pull = || number.parse().ok().map(Number::PullRequest);
             let item = || number.strip_prefix(ITEM)?.parse().ok().map(Number::Item);
             let note = || number.strip_prefix(NOTE)?.parse().ok().map(Number::Note);
+            let said = || number.strip_prefix(SAID)?.parse().ok().map(Number::Said);
             let logged = line().or_else(decision).or_else(word).or_else(message);
-            let number = logged.or_else(pull).or_else(item).or_else(note)?;
+            let number = logged
+                .or_else(pull)
+                .or_else(item)
+                .or_else(note)
+                .or_else(said)?;
             Some(Place::new(at.parse().ok()?, number))
         };
         read().ok_or_else(|| PlaceError(text.to_owned()))

@@ -132,6 +132,10 @@ impl Common<'_> {
                 sending.clone(),
                 identify.clone(),
             )),
+            Arc::new(Served::<awaited::PutRoute, _>::of(
+                sending.clone(),
+                identify.clone(),
+            )),
             Arc::new(Served::<awaited::ListRoute, _>::of(
                 sending,
                 identify.clone(),

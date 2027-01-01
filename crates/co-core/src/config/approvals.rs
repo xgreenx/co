@@ -3,6 +3,7 @@
 use std::{
     collections::BTreeMap,
     iter,
+    ops::Range,
     path::PathBuf,
     str::FromStr,
     sync::Arc,
@@ -172,6 +173,9 @@ pub struct CredentialShapes {
 }
 
 impl CredentialShapes {
+    /// How the line that opens a key begins; its end has `END` in place of `BEGIN`.
+    pub const OPENS: &str = "-----BEGIN ";
+
     /// Its patterns, `table` named in an error; an empty list would let every credential pass.
     pub fn patterns(&self, table: &str) -> Result<Arc<[Regex]>, ConfigError> {
         if self.refuse.is_empty() {
@@ -267,6 +271,33 @@ impl Approvals {
     /// The first credential-shaped string in `text`, shortened, or none.
     pub fn secret(&self, text: &str) -> Option<String> {
         Approvals::found(&self.secrets, text)
+    }
+
+    /// Where each credential-shaped string stands in `text`, in its order; those that touch one another as one.
+    pub fn secrets_in(&self, text: &str) -> Vec<Range<usize>> {
+        let kinds = self.secrets.iter();
+        let mut found: Vec<Range<usize>> = kinds
+            .flat_map(|kind| CredentialShapes::each(kind, text))
+            .map(|found| {
+                // What follows the line that opens a key is part of it, up to its closing line, or to the end without one.
+                let opens = found.as_str().find(CredentialShapes::OPENS);
+                let end = opens.map_or(found.end(), |at| {
+                    let closing = found.as_str()[at..].replacen("BEGIN", "END", 1);
+                    let closes = text[found.end()..].find(&closing);
+                    closes.map_or(text.len(), |at| found.end() + at + closing.len())
+                });
+                found.start()..end
+            })
+            .collect();
+        found.sort_by_key(|one| one.start);
+        found.dedup_by(|next, one| {
+            let touches = next.start <= one.end;
+            if touches {
+                one.end = one.end.max(next.end);
+            }
+            touches
+        });
+        found
     }
 
     /// The first credential-shaped string in `text`, shortened, or none: also one that marks a reader does not see split.

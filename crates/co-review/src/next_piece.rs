@@ -17,7 +17,6 @@ use co_store::{
     Label,
     order::Subtask,
     roster::Member,
-    task::Tasks as _,
 };
 use jiff::{
     SignedDuration,
@@ -41,7 +40,6 @@ use crate::{
         Company,
         CompanyError,
     },
-    decided::DecidedIn,
     free::FreeRow,
     last_row::Board,
     untaken::OfferedRow,
@@ -134,8 +132,6 @@ pub struct Looking<'a> {
 pub struct NextPiece {
     /// The row with its task.
     pub free: FreeRow,
-    /// What the owner decided for its task.
-    pub decided: DecidedIn,
     /// Why its member is free.
     pub rest: AtRest,
     /// The row, where its member has it already and its chat runs another conversation than the row's own.
@@ -161,7 +157,6 @@ impl fmt::Display for NextPiece {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let NextPiece {
             free,
-            decided,
             rest,
             elsewhere,
         } = self;
@@ -174,7 +169,7 @@ impl fmt::Display for NextPiece {
             }
             None => write!(f, "{free}")?,
         }
-        write!(f, "\n{}", decided.whole())?;
+        writeln!(f)?;
         let go_on = elsewhere.as_ref().map_or_else(
             || "Go on with it now".to_owned(),
             |row| GoesBack(row).to_string(),
@@ -356,11 +351,8 @@ impl Company<'_> {
         };
         let taken = free.row.taker().map(|_| free.subtask()).transpose()?;
         let elsewhere = self.elsewhere((member, &roster), taken)?.into_keys().next();
-        let task = self.store.shared(&free.task)?;
-        let decided = self.decided_for_task(&task);
         Ok(Some(NextPiece {
             free,
-            decided,
             rest,
             elsewhere,
         }))

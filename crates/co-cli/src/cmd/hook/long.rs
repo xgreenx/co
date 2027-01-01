@@ -1,5 +1,5 @@
 //! What a conversation reads of a long output. The settings may show more of one than [`Printed::LEAST`], for the review that
-//! `co pr take` prints and the code of `co code`: of any other output past that, its ends stand there and the path of a file that holds all. A failed
+//! `co pr take` prints, the code of `co code` and the owner's words at `co take` and `co pr hand`: of any other output past that, its ends stand there and the path of a file that holds all. A failed
 //! command's output Claude Code cuts itself: `hook failed`.
 
 use std::{
@@ -47,7 +47,7 @@ const END: usize = 2_000;
 /// What stands in the line before a [`Whole`], around the number of its characters.
 const LINE: (&str, &str) = ("co prints the next ", " characters whole");
 
-/// A review as `co pr take` prints it, or code as `co code` does. A line before it tells the hook how long it is, so that it stays whole whatever the same
+/// A review as `co pr take` prints it, code as `co code` does, or the owner's words as `co take` does. A line before it tells the hook how long it is, so that it stays whole whatever the same
 /// call prints beside it.
 pub struct Whole(pub String);
 
@@ -293,15 +293,17 @@ impl LongInput {
         names.then(|| folder.join(format!("{id}.txt")))
     }
 
-    /// Whether the command line holds a call of `co pr take`, by whatever name it calls the program, or of `co code`.
+    /// Whether the command line holds a call of a command that prints a [`Whole`]: `co pr take` or `co pr hand`, by whatever name it calls the
+    /// program, `co take` or `co code`.
     fn prints_whole(&self) -> bool {
         let line = self.tool_input.command.as_deref().unwrap_or_default();
         let words = ToolInput::split(line).filter(|word| !word.is_empty());
         let words: Vec<&str> = words.collect();
         let is_co = |word: &str| word.rsplit('/').next() == Some("co") || word == "$CO";
-        words
-            .windows(2)
-            .any(|two| two == ["pr", "take"] || (is_co(two[0]) && two[1] == "code"))
+        words.windows(2).any(|two| {
+            let of_co = is_co(two[0]) && ["code", "take"].contains(&two[1]);
+            of_co || two == ["pr", "take"] || two == ["pr", "hand"]
+        })
     }
 }
 

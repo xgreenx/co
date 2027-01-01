@@ -18,10 +18,6 @@ use co_core::{
     ScopePlaces,
     TEAM_LEAD,
 };
-use co_ledger::{
-    Projects,
-    decisions::RowName,
-};
 use co_store::{
     Plan,
     Points,
@@ -42,7 +38,6 @@ use crate::{
         Company,
         CompanyError,
     },
-    decided::Holdings as _,
     plan::{
         HandFile,
         PastCo,
@@ -154,37 +149,23 @@ impl Design {
 
 /// What whoever designs rows of a task has to know before they write.
 pub trait Briefs {
-    /// It for `rows` of `task`: their goal, what the owner decided for them, what to ask of a design, and what a text from
-    /// outside is.
-    fn brief(
-        &self,
-        task: &str,
-        rows: &[String],
-        projects: &Projects,
-    ) -> Result<String, CompanyError>;
+    /// It for `rows` of `task`: their goal, what to ask of a design, and what a text from outside is.
+    fn brief(&self, task: &str, rows: &[String]) -> Result<String, CompanyError>;
 }
 
 impl Briefs for ReadStore {
-    fn brief(
-        &self,
-        task: &str,
-        rows: &[String],
-        projects: &Projects,
-    ) -> Result<String, CompanyError> {
+    fn brief(&self, task: &str, rows: &[String]) -> Result<String, CompanyError> {
         let task = self.load(task)?;
         let plan = self.plan(&task.id)?;
         let named: Vec<Row> = rows.iter().filter_map(|id| plan.open_row(id)).collect();
         let goals: Vec<String> = named.iter().map(Design::says).collect();
-        let names: Vec<RowName> =
-            rows.iter().filter_map(|row| row.parse().ok()).collect();
-        let decided = self.decided_for(&task, &names, projects)?;
         let points = RowPoints::of(self, &task.id, &plan, rows)?.to_string();
         let points = match points.is_empty() {
             true => points,
             false => format!("{points}\n\n"),
         };
         Ok(format!(
-            "{}\n{decided}\n{points}{SPECIAL}\n\n{DATA}",
+            "{}\nWhat the owner said of it comes with the take of its request.\n\n{points}{SPECIAL}\n\n{DATA}",
             goals.join("\n")
         ))
     }

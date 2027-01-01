@@ -1,6 +1,9 @@
 //! What a reviewer is handed around a change: what it is for, what the owner decided about that, and what others found.
 
-use std::fs;
+use std::{
+    collections::BTreeSet,
+    fs,
+};
 
 use co_core::{
     PrDecided,
@@ -28,7 +31,11 @@ use co_review::{
         DiffAsk,
         Whole,
     },
-    handed::Others,
+    handed::{
+        Handed,
+        HasWords,
+        Others,
+    },
 };
 use co_store::task::{
     Task,
@@ -63,15 +70,25 @@ const INTAKE: &str = "- **Goal**: Nobody enters the shop at night.\n- **Repos**:
 impl Clone {
     /// What `key` is handed beside the change.
     fn handed(&self, key: &str) -> Outcome<Option<String>> {
+        let to = HasWords::NOTHING;
+        Ok(self.handed_to(key, to)?.map(|handed| handed.text))
+    }
+
+    /// The same for one that has the owner's words that `to` names.
+    fn handed_to(&self, key: &str, to: HasWords<'_>) -> Outcome<Option<Handed>> {
         let change = Change::try_from(&self.pr())?;
         let clone = Checkout::at(&self.path);
-        Ok(self.bench.co(key).handed(&DiffAsk {
-            change: &change,
-            clone: &clone,
-            whole: &Whole::of(&change, &clone)?,
-            since: false,
-            on_behalf: None,
-        })?)
+        let handed = self.bench.co(key).handed(
+            &DiffAsk {
+                change: &change,
+                clone: &clone,
+                whole: &Whole::of(&change, &clone)?,
+                since: false,
+                on_behalf: None,
+            },
+            to,
+        )?;
+        Ok(handed)
     }
 
     /// The request is for the row `Lock` of a task with an aim, and the owner decided about both rows, the task, its
@@ -156,7 +173,7 @@ fn the_files_that_the_row_does_not_own_are_named() -> Outcome {
     let handed = clone.handed("peer")?.ok_or("nothing handed")?;
     let outside = "files outside those of the row:\n  b2.txt\n  b3.txt\n  b4.txt\n  b5.txt\n  shop/doorbell.txt\n";
     assert!(
-        handed.contains(&format!("{outside}{OWNER} decided")),
+        handed.contains(&format!("{outside}**What {OWNER} said.**")),
         "{handed}"
     );
     let bare = Clone::open(100)?.handed("peer")?.ok_or("nothing handed")?;
@@ -164,9 +181,10 @@ fn the_files_that_the_row_does_not_own_are_named() -> Outcome {
     Ok(())
 }
 
-/// Breaks: leave out the row, how to see it live, the aim, or the decisions of the row with the owner's words; leave those of a wider level uncounted, or list them, and they drown the rest; print a decision for another row or another repository of the
-/// task; or count the header
-/// of a file among its lines.
+/// Breaks: leave out the row, how to see it live, the aim, or the owner's words on the row or its whole task; take two
+/// decisions whose words stand apart for one message; leave those of a wider level uncounted, or list them, and they drown
+/// the rest; print a decision for another row or another repository of the task; or count the header of a file among its
+/// lines.
 #[test]
 fn a_reviewer_is_handed_what_the_change_is_for_and_what_was_decided() -> Outcome {
     let clone = Clone::open(100)?.for_a_row()?;
@@ -176,23 +194,49 @@ fn a_reviewer_is_handed_what_the_change_is_for_and_what_was_decided() -> Outcome
         "Nobody enters the shop at night.",
         "row Lock: the lock holds one key. Two keys never fit Files: company: a.txt, b1.txt, shop/door, shop/*.md.",
         "how to see Lock live, in its builder's words: `shop lock --show`, which has to show: one key\n",
-        "- P-0001: \"words of P-0001\" It settles: the lock is brass\n",
-        "1 for all of T-0001 (`co decision list T-0001`)",
+        "  > ⟪words of P-0001⟫\n  Summary P-0001: the lock is brass\n",
+        "  > words of P-0003\n  Summary P-0003: no key leaves the shop\n",
         &format!("1 for {REPO} (`co decision list --for {REPO}`)"),
         "1 for the company (`co decision list --for company`)",
-        "co decision show <id>",
     ] {
         assert!(before.contains(part), "{part}: {before}");
     }
     for other in [
         "the door is",
-        "no key leaves the shop",
         "a tag before each release",
         "nobody works on Sunday",
         "the infra is rented",
     ] {
         assert!(!before.contains(other), "{other}: {before}");
     }
+    Ok(())
+}
+
+/// Breaks: print again what the reader has; leave out the part to judge by with it, or that an order for the whole task holds;
+/// or print past the room without naming what is left.
+#[test]
+fn a_reader_who_has_the_owners_words_gets_what_to_judge_by_alone() -> Outcome {
+    let clone = Clone::open(100)?.for_a_row()?;
+    let to = |marks, room| clone.handed_to("peer", HasWords { marks, room });
+    let nothing = BTreeSet::new();
+    let first = to(&nothing, usize::MAX)?.ok_or("nothing handed")?;
+    assert_eq!(first.words.len(), 2, "{first:?}");
+    let again = to(&first.words, usize::MAX)?.ok_or("nothing handed")?.text;
+    assert!(
+        again.contains("  > ⟪words of P-0001⟫\n  Summary P-0001: the lock is brass\n"),
+        "{again}"
+    );
+    assert!(
+        again.contains("in this conversation already: P-0003\n"),
+        "{again}"
+    );
+    assert!(!again.contains("words of P-0003"), "{again}");
+    let short = to(&nothing, 10)?.ok_or("nothing handed")?;
+    assert!(short.words.is_empty(), "{short:?}");
+    assert!(
+        short.text.contains("`co decision show P-0003`"),
+        "{short:?}"
+    );
     Ok(())
 }
 

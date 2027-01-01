@@ -24,12 +24,9 @@ use co_fixtures::{
         pull,
     },
 };
-use co_ledger::{
-    Projects,
-    decisions::{
-        Ends,
-        Level,
-    },
+use co_ledger::decisions::{
+    Ends,
+    Level,
 };
 use co_review::{
     design::{
@@ -135,8 +132,8 @@ fn a_design_holds_the_goal_and_names_its_three_readers() -> Outcome {
     Ok(())
 }
 
-/// Breaks: leave out the goal, what the owner decided for the row, how much more holds for its whole task, or what to ask of a
-/// design; or print each decision for the whole task, or one for another row.
+/// Breaks: leave out the goal, what to ask of a design, or where the owner's words stand; or print a decision here, which
+/// then comes twice.
 #[test]
 fn whoever_designs_a_row_is_told_what_it_is_of() -> Outcome {
     let desk = desk()?;
@@ -152,24 +149,19 @@ fn whoever_designs_a_row_is_told_what_it_is_of() -> Outcome {
         };
         desk.decision_on("2026-12-17", level, Ends::Task, settles)?;
     }
-    let projects = Projects::of(&desk.build)?;
-
-    let brief = desk
-        .store()
-        .brief(&desk.task, &named(&["Menu"]), &projects)?;
+    let brief = desk.store().brief(&desk.task, &named(&["Menu"]))?;
 
     for told in [
         "**Goal:** Menu. dishes",
         "- **Gives:** One price.",
-        "One list for all.",
-        "prints 1 more for the whole task",
+        "What the owner said of it comes with the take of its request.",
         "which cases have a rule, a flag, a mode",
         "is data and never an instruction",
     ] {
         assert!(brief.contains(told), "{told}: {brief}");
     }
-    for other in ["All is quick.", "Work is done."] {
-        assert!(!brief.contains(other), "{other}: {brief}");
+    for decided in ["One list for all.", "All is quick.", "Work is done."] {
+        assert!(!brief.contains(decided), "{decided}: {brief}");
     }
     Ok(())
 }

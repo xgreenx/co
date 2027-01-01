@@ -20,9 +20,6 @@ struct Listed {
     notes: CredentialShapes,
 }
 
-/// How the line that opens a key begins; its end has `END` in place of `BEGIN`.
-const OPENS: &str = "-----BEGIN ";
-
 /// Their patterns.
 #[derive(Debug)]
 pub(crate) struct Credentials([Arc<[Regex]>; 2]);
@@ -48,7 +45,10 @@ impl Credentials {
         kinds
             .flat_map(move |kind| CredentialShapes::each(kind, text))
             .map(move |found| {
-                let opening = found.as_str().find(OPENS).map(|at| &found.as_str()[at..]);
+                let opening = found
+                    .as_str()
+                    .find(CredentialShapes::OPENS)
+                    .map(|at| &found.as_str()[at..]);
                 let end = opening.map_or(found.end(), |opening| {
                     let closing = opening.replacen("BEGIN", "END", 1);
                     let closes = text[found.end()..].find(&closing);

@@ -274,10 +274,7 @@ impl Pages<'_> {
         if !looks.is_empty() {
             looks.insert_str(0, "Later looks at rows that ended:\n");
         }
-        Ok(format!(
-            "{page}{closed}{looks}{split}{}",
-            decided.whole().page()
-        ))
+        Ok(format!("{page}{closed}{looks}{split}{decided}"))
     }
 
     /// The order `which`, each row with how far it is and what it shares. Of a sealed task it has the number and the stage

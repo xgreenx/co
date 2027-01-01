@@ -1,6 +1,7 @@
 //! The text that a reviewer reads of a change.
 
 use std::{
+    collections::BTreeSet,
     fs,
     num::NonZeroUsize,
     path::{
@@ -1151,6 +1152,7 @@ fn the_functions_that_have_room_stand_whole() -> Outcome {
         base: commit_id(&base),
         known: beside.known,
         parts: Vec::new(),
+        words: BTreeSet::new(),
     };
     let held = Held::at(&look, &clone, (&look.base, &commit), &plain_said)?;
     let beside = head.beside(patches, None, room(0), Some(&held))?;

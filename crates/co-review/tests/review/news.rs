@@ -107,6 +107,8 @@ impl Desk {
                 Ends::Task,
             )?),
             word: None,
+            message: None,
+            question: None,
             keeps: None,
             wanted: None,
         };

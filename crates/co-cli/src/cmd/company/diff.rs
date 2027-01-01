@@ -1,6 +1,7 @@
 //! `co pr diff`: a change as its reviewer reads it.
 
 use std::{
+    collections::BTreeSet,
     env,
     path::{
         Path,
@@ -47,6 +48,10 @@ use co_review::{
         Shown,
         Whole,
     },
+    handed::{
+        Handed,
+        HasWords,
+    },
     kept::{
         Held,
         Look,
@@ -72,6 +77,7 @@ use co_store::{
     },
 };
 
+use super::own_words::ToldOnce;
 use crate::{
     Checked,
     Command,
@@ -159,8 +165,8 @@ impl Command for DiffArgs {
                 let clone = Checkout::at(cwd.join(&self.clone));
                 let commits = [&change.base, &change.head];
                 let clone = place.holding(clone, &change.repo, &commits)?;
-                ctx.out
-                    .print(self.read(&co, &change, &clone, &runs)?.said())?;
+                let told = self.read(&co, (&change, &clone), &runs, HasWords::NOTHING)?;
+                ctx.out.print(told.said())?;
                 return Ok(ExitCode::SUCCESS);
             }
             Found::Request(pr) => pr,
@@ -212,6 +218,8 @@ struct Told {
     start: Sha,
     /// What it is for, or why that did not read; none for its author, and for who has no role in its task.
     handed: Option<String>,
+    /// The marks of the owner's messages that stand in that.
+    words: BTreeSet<String>,
     /// Its patches with each changed function whole, for a review.
     whole: Option<String>,
 }
@@ -263,6 +271,8 @@ impl Asked {
             copy: reader.copy,
         };
         let about = told.about();
+        let mut words = look.map(|look| look.words.clone()).unwrap_or_default();
+        words.extend(told.words.iter().cloned());
         let room = Room {
             taken: room.taken + why.len() + about.len(),
             ..room
@@ -288,6 +298,7 @@ impl Asked {
                 base,
                 known: beside.known,
                 parts: Vec::new(),
+                words,
             },
             rests: held.is_some(),
         })
@@ -370,7 +381,10 @@ impl DiffArgs {
             (&place.showing()?, pull),
             (&github, &source),
             (&cwd, &state, linted, &runs),
-            true,
+            Some(HasWords {
+                marks: look.map_or(&BTreeSet::new(), |look| &look.words),
+                room: ToldOnce::room(printed),
+            }),
         )?;
         asked.reading(said, followed, (printed, room, reader), look)
     }
@@ -409,17 +423,21 @@ impl DiffArgs {
     fn read(
         &self,
         co: &Company<'_, ReadStore>,
-        change: &Change,
-        clone: &Checkout,
+        (change, clone): (&Change, &Checkout),
         runs: &Runs,
+        to: HasWords<'_>,
     ) -> Result<Told, Refusal> {
         let whole = Whole::of(change, clone)?;
         let asked = self.ask(change, clone, &whole);
         let shown = co.diff(&asked)?;
         // The change is read all the same where what it is for does not read.
-        let handed = co.handed(&asked).unwrap_or_else(|why| {
-            Some(format!("what this change is for did not read: {why}\n"))
+        let handed = co.handed(&asked, to).unwrap_or_else(|why| {
+            Some(Handed {
+                text: format!("what this change is for did not read: {why}\n"),
+                words: BTreeSet::new(),
+            })
         });
+        let (handed, words) = handed.map(|handed| (handed.text, handed.words)).unzip();
         let checked = Files::made(clone.path(), &change.head, SystemClock.now())
             .map_err(Refusal::of)
             .and_then(|since| Ok(runs.checks_told(&change.repo, &change.head, since)?));
@@ -439,6 +457,7 @@ impl DiffArgs {
             shown,
             start: whole.start().map_err(Refusal::of)?,
             handed,
+            words: words.unwrap_or_default(),
             whole: None,
         })
     }
@@ -454,8 +473,8 @@ impl DiffArgs {
         }
     }
 
-    /// The change of `pull` with what stands beside it, as [`DiffArgs::diff`] takes the rest. `for_review` its patches with
-    /// each changed function whole come too.
+    /// The change of `pull` with what stands beside it, as [`DiffArgs::diff`] takes the rest. `for_review`, which says what
+    /// its reader has of the owner's words, its patches with each changed function whole come too.
     fn asked(
         &self,
         (co, pull): (&Company<'_, ReadStore>, PullRequest),
@@ -466,7 +485,7 @@ impl DiffArgs {
             impl FnOnce(&PullRequest) -> Result<Option<String>, Refusal>,
             &Runs,
         ),
-        for_review: bool,
+        for_review: Option<HasWords<'_>>,
     ) -> Result<Asked, Refusal> {
         let pr = pull.reference.clone();
         let commits: Vec<&Sha> =
@@ -492,9 +511,10 @@ impl DiffArgs {
             Err(why) => format!("the lints did not read this request: {why}\n"),
         };
         let change = Change::try_from(&pull)?;
-        let mut told = self.read(co, &change, clone.checkout(), runs)?;
+        let to = for_review.unwrap_or(HasWords::NOTHING);
+        let mut told = self.read(co, (&change, clone.checkout()), runs, to)?;
         told.shown.diff.push_str(&lints);
-        if for_review {
+        if for_review.is_some() {
             let by_function = clone.checkout().clone().by_function();
             let whole = Whole::of(&change, &by_function)?;
             let shown = co.diff(&self.ask(&change, &by_function, &whole))?;
@@ -525,7 +545,7 @@ impl DiffArgs {
             (co, pull),
             (github, source),
             (cwd, state, linted, runs),
-            false,
+            None,
         )?;
         let change = told.said();
         let followed = followed.map(|one| one.over(clone.checkout(), &pull));

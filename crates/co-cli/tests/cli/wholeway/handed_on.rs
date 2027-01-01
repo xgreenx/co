@@ -162,8 +162,8 @@ fn a_piece_handed_on_twice_brings_all_that_came_for_it_once() -> Outcome {
     let laid = chat.strip_prefix(&before).ok_or("its conversation")?;
     for waits in [
         "Is the page wide?",
-        "the page is blue",
-        "the page has a frame",
+        "⟪the page is blue⟫",
+        "⟪the page has a frame⟫",
         STANDS,
         "Branch: page of ",
         "asks for changes in words",

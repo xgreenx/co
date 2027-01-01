@@ -49,7 +49,6 @@ use co_review::{
         self,
         Took,
     },
-    decided::Decided,
     design::Behind,
     free::FreeRoute,
     state::{
@@ -89,7 +88,10 @@ use co_watch::alsochanged::{
     NamedFiles,
 };
 
-use super::Post;
+use super::{
+    Post,
+    own_words::ToldOnce,
+};
 use crate::{
     Checked,
     Command,
@@ -379,7 +381,7 @@ impl Command for TakeArgs {
             took: &took,
             now: &now,
         };
-        told.prints(&co, out)?;
+        told.prints(&co, out)?.is_told();
         // They come as a message.
         if let Err(why) =
             ask::<DecisionsRoute>(place.daemon()?, &DecisionsAsk::New, ANSWER)
@@ -439,7 +441,8 @@ impl TakeArgs {
             let roster = Roster::of(&**store)?;
             let rows = [&took.row].into_iter().chain(&took.joined).map(Row::id);
             let member = roster.by_session(&co.session.id);
-            place.given_rows(store, member, &of.task, rows);
+            place.given_rows(store, member, &of.task, rows.clone());
+            ToldOnce::of(place, co.own_words(&took.task, rows)).is_told();
         }
         Ok(())
     }
@@ -458,12 +461,12 @@ struct Told<'t> {
 }
 
 impl Told<'_> {
-    /// Prints it, and writes nothing down.
+    /// Prints it, and writes nothing down: what the owner said is noted once the conversation holds it.
     fn prints(
         &self,
         co: &company::Company<'_>,
         out: &mut dyn Output,
-    ) -> Result<(), Refusal> {
+    ) -> Result<ToldOnce, Refusal> {
         let Told {
             place,
             store,
@@ -491,7 +494,6 @@ impl Told<'_> {
                 ))?,
             }
         }
-        let decided = co.decided_for_task(task);
         out.print(BeforeCode {
             taker,
             task,
@@ -502,7 +504,6 @@ impl Told<'_> {
             asked: asked.as_ref(),
             changes: &changes,
             open: &open,
-            decided: decided.whole(),
         })?;
         for row in [row].into_iter().chain(&took.joined) {
             for before in row.rows_before(id) {
@@ -523,7 +524,6 @@ impl Told<'_> {
                     row.id()
                 ))?;
             }
-            let for_row = decided.for_row(row);
             let row = Subtask {
                 task: id.clone(),
                 row: row.id().to_owned(),
@@ -559,8 +559,10 @@ impl Told<'_> {
                 // The row is taken, whatever its steps are.
                 Err(why) => out.print(format_args!("{row}: its steps are not known: {why}\n"))?,
             }
-            out.print(for_row)?;
         }
+        let rows = [row].into_iter().chain(&took.joined).map(Row::id);
+        let own_words = ToldOnce::of(place, co.own_words(task, rows));
+        own_words.print(out)?;
         match Times::of(co.build) {
             Ok(times) => {
                 if let Some(times) = times {
@@ -593,7 +595,7 @@ impl Told<'_> {
                 ))?,
             }
         }
-        Ok(())
+        Ok(own_words)
     }
 }
 
@@ -658,8 +660,6 @@ struct BeforeCode<'a> {
     changes: &'a [&'a ChangeName],
     /// How far these are, as far as the daemon knows them.
     open: &'a [OpenRequest],
-    /// What the owner decided for the whole task.
-    decided: Decided<'a>,
 }
 
 impl BeforeCode<'_> {
@@ -806,7 +806,6 @@ impl fmt::Display for BeforeCode<'_> {
         for question in self.questions {
             writeln!(f, "Open question: {}", question.what)?;
         }
-        write!(f, "{}", self.decided)?;
         writeln!(
             f,
             "Ask whoever the row needs before code; {OWNER}'s questions go through the {}.",

@@ -1,4 +1,4 @@
-//! `wait.add`, `wait.edit`, `wait.done`, `wait.list` and `wait.blockers`: the daemon's answers on the
+//! `wait.add`, `wait.edit`, `wait.done`, `wait.list`, `wait.put` and `wait.blockers`: the daemon's answers on the
 //! owner's list. Who manages is the daemon's to know, from the caller's process and the staff, never the ask's to say.
 
 use std::{
@@ -43,6 +43,8 @@ use crate::{
         ListRoute,
         NotListed,
         OwnersBlocker,
+        Put,
+        PutRoute,
     },
     button::Act,
     messages::{
@@ -398,6 +400,20 @@ impl Answer<DoneRoute> for Sending {
 impl Answer<ListRoute> for Sending {
     fn answer(&self, _: &Asking, (): ()) -> Result<Vec<Item>, Refusal> {
         Ok(self.room.read(|mailroom| mailroom.items().collect()))
+    }
+}
+
+impl Answer<PutRoute> for Sending {
+    /// The item for a manager; refused for a number that the list does not hold, of an item that ended too where it was of no
+    /// task.
+    fn answer(&self, asking: &Asking, n: u32) -> Result<Put, Refusal> {
+        self.managers_alone(asking)?;
+        let put = self.room.read(|mailroom| mailroom.put(n));
+        put.ok_or_else(|| {
+            Refusal::new(format!(
+                "the owner's list holds no item {n}, nor does it keep one of no task that ended: say with --on what was asked"
+            ))
+        })
     }
 }
 
