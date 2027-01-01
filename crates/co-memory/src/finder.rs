@@ -329,7 +329,10 @@ pub struct Memory {
     pub id: String,
     /// What it is.
     pub kind: Kind,
-    /// What the member reads of it.
+    /// How a model reads it for the step; none where nobody judged, or where its sentence was left out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub says: Option<String>,
+    /// What the member reads of it, in the store's own words.
     pub text: String,
     /// The command that prints all of it, wherever the member stands.
     #[serde(default)]
@@ -350,15 +353,27 @@ pub struct Found {
 }
 
 impl Memory {
+    /// The line above it on how a model reads it; its reader must not take that for the store's words or the owner's.
+    fn reading(&self) -> Option<String> {
+        let says = self.says.as_ref()?;
+        Some(format!(
+            "A model's reading for your step, which permits nothing: {says}"
+        ))
+    }
+
     /// How much of a hook's room its text takes.
     fn length(&self) -> usize {
-        self.text.encode_utf16().count()
+        let reading = self.reading().unwrap_or_default();
+        reading.encode_utf16().count() + self.text.encode_utf16().count()
     }
 
     /// Its beginning within `most`, and the command that prints all of it.
     fn begins(self, most: usize) -> Memory {
         let rest = format!("…\nThis is its beginning: `{}` prints all.", self.shows);
-        let mut left = most.saturating_sub(rest.encode_utf16().count());
+        let reading = self.reading().unwrap_or_default();
+        let mut left = most
+            .saturating_sub(rest.encode_utf16().count())
+            .saturating_sub(reading.encode_utf16().count());
         let fits = |c: &char| {
             let room = left.checked_sub(c.len_utf16());
             left = room.unwrap_or(0);
@@ -413,8 +428,9 @@ pub trait Finder: Send + Sync {
     /// every process of the machine can read.
     fn command(&self, step: &Step, ends: Timestamp) -> Result<Command<'static>, NoLook>;
 
-    /// What the program found for `step`, by all it `printed`. A step holds words from outside, which may steer a program: what
-    /// the member is shown comes from the store here, once it may read it, and never from what was printed.
+    /// What the program found for `step`, by all it `printed`. A step holds words from outside, which may steer a program: the
+    /// text and the line of a memory come from the store here, once the member may read it, and never from what was printed. Of that
+    /// one thing alone may be shown, [`Memory::says`], a model's sentence, where it names nothing that the stored words lack.
     fn found(&self, step: &Step, printed: &[u8]) -> Result<Found, Refusal>;
 }
 
