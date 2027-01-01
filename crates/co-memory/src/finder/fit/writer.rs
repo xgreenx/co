@@ -42,6 +42,9 @@ struct Weigh {
     /// Whether what the worker was started with says the same already.
     #[serde(default)]
     told: bool,
+    /// The words of the state by which the work goes against it; empty where it keeps to it.
+    #[serde(default)]
+    against: String,
     /// From 0 to 3: how much the worker should have read it for its next hour.
     worth: u8,
     /// The words of the text that say so.
@@ -49,18 +52,25 @@ struct Weigh {
     say: String,
 }
 
+impl Weigh {
+    /// Whether the worker needs it no more: it was started with the same, and keeps to it.
+    fn is_kept_to(&self) -> bool {
+        self.told && self.against.trim().is_empty()
+    }
+}
+
 /// What the writer made of the texts that it read.
 #[derive(Default)]
 pub(crate) struct Kept {
     /// Those that bear on the work, the worthiest first.
     pub(crate) bears: Vec<Bears>,
-    /// The ids of those that the worker was started with.
+    /// The ids of those that the worker was started with and keeps to.
     pub(crate) told: Vec<String>,
 }
 
 impl Look {
     /// Those of its texts at `places` that bear on the work at the state `now` by the model `writer`, without those that the worker was
-    /// started with, and what the answer cost.
+    /// started with and keeps to, and what the answer cost.
     pub(crate) fn kept(
         &self,
         (helpers, writer): (&dyn Helpers, String),
@@ -105,13 +115,14 @@ impl Look {
         let of = |n: usize| memories.iter().find(|weigh| weigh.n == n);
         let told = (1..)
             .zip(&texts)
-            .filter(|(n, _)| of(*n).is_some_and(|weigh| weigh.told))
+            .filter(|(n, _)| of(*n).is_some_and(Weigh::is_kept_to))
             .map(|(_, text)| text.id.clone())
             .collect();
         let bears = (1..).zip(&texts).filter_map(|(n, text)| {
             let weigh = of(n)?;
-            let holds =
-                !weigh.told && weigh.worth >= ENOUGH && !weigh.say.trim().is_empty();
+            let holds = !weigh.is_kept_to()
+                && weigh.worth >= ENOUGH
+                && !weigh.say.trim().is_empty();
             (holds && text.words.line_of(&weigh.proof).is_some()).then(|| {
                 let (words, say) = (weigh.proof.clone(), weigh.say.clone());
                 let (id, key) = (text.id.clone(), text.key());

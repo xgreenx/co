@@ -11,13 +11,16 @@
   - What the reader has in view does not come up again, nor what was weighed for it within its last four calls at the same kind of
     step.
   - The judge also reads the passages nearest to these texts of what the conversation was started with: its system prompt, with the
-    card of a role, and its files of instructions. A text that says nothing beyond them is left out.
+    card of a role, and its files of instructions. A text that says nothing beyond them is left out, unless the step goes against it.
   - The member reads the store's own words: for whom they hold, what ends them, the line that bears on the step where a model
     judged, and the rest.
   - Above them, on a line of its own, stands the judge's sentence on what they mean for the step, called a model's reading that
-    permits nothing. It is left out where it has several lines or more than 600 characters, or where the stored words lack a link,
-    a path, a line of a file, a command in backticks, a `0x` address or the id of a decision or a note that it names.
-  - `memory-looks.jsonl` tells for each look what each way named, what the judge left out as said at the start, how it ended, its dollars and its milliseconds. A look for which
-    the day had no dollars left ends as `spent`. Of a part that failed it names the cause in one word, such as `sign-in` or `model`.
+    permits nothing. It is left out where it has several lines or more than 600 characters, where the line that proves it is
+    none of the words that decide, or where the stored words lack a piece that it has in backticks or a word of it that is no plain
+    prose, such as a link, a file, an option, an address or an id.
+  - `memory-looks.jsonl` tells for each look what each way named, what was left out as said at the start, how it ended, its
+    dollars and its milliseconds. A look for which the day had no dollars left ends as `spent`. Of a part that failed it names the
+    cause in one word, such as `sign-in` or `model`.
+    Of each judge's sentence it tells whether it was `said`, or by which bound it was left out, and none of its words.
   - `co usage` counts each question to a model among the jobs of the member whose step it was. One that was ended before it told its
     cost is not in that count; the log and the day's dollars take it for the most that it might have cost.

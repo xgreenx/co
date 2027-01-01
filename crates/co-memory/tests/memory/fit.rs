@@ -625,45 +625,46 @@ fn a_day_has_its_dollars() -> Outcomes {
 }
 
 /// The judge reads the passages of the worker's start that are nearest to the texts, and what it finds said there is left out and
-/// named in the report, however much it is worth. Breaks: hand that over; lose the other text with it; give the judge the whole
-/// start; or judge by an older start than the one in view.
+/// named in the report, however much it is worth, as long as the step keeps to it. Breaks: hand that over; leave out what the step
+/// goes against; lose the other text with it; give the judge the whole start, or a ban without the heading that makes it one; or read
+/// the start up to the step alone, behind which a conversation's first prompt has it.
 #[test]
 fn what_the_start_says_is_left_out() -> Outcomes {
     let folder = tempfile::tempdir()?;
     let path = folder.path().join("talk.jsonl");
-    let start = r#"{"type":"attachment","attachment":{"type":"prompt_snapshot","systemPrompt":["CARD\nNever turn an oven off before the morning.\nCount the money twice each evening."]}}"#;
+    let card = "CARD\\n## Ovens\\n**Ask first**\\nOpen the doors of the shop.\\n**Never**\\n- Turn an oven off before the morning.\\n\
+                ## Money\\nCount the money twice each evening.";
+    let start = format!(
+        r#"{{"type":"attachment","attachment":{{"type":"prompt_snapshot","systemPrompt":["{card}"]}}}}"#
+    );
     fs::write(&path, format!("{start}\n"))?;
-    let judged = |n: usize, told: bool| {
+    let judged = |n: usize, told: bool, against: &str| {
         format!(
-            r#"{{"n":{n},"told":{told},"touches":"","where":"","worth":3,"proof":"stays on all night","say":"a"}}"#
+            r#"{{"n":{n},"told":{told},"against":"{against}","touches":"","where":"","worth":3,"proof":"stays on all night","say":"a"}}"#
         )
     };
-    let answer = format!(
-        r#"{{"memories":[{},{}]}}"#,
-        judged(1, true),
-        judged(2, false)
-    );
+    let answer = [
+        judged(1, true, ""),
+        judged(2, false, ""),
+        judged(3, true, "oven off"),
+    ];
     let models = Arc::new(Models {
         reader: Some(
-            r#"{"found":[{"n":5,"words":"Oven 5 stays","do":""},{"n":1,"words":"Oven 1 stays","do":""}]}"#,
+            r#"{"found":[{"n":5,"words":"Oven 5 stays","do":""},{"n":1,"words":"Oven 1 stays","do":""},{"n":6,"words":"Oven 6 stays","do":""}]}"#,
         ),
-        writer: Some(answer.leak()),
+        writer: Some(format!(r#"{{"memories":[{}]}}"#, answer.join(",")).leak()),
         ..Models::default()
     });
     let mut asked = look(&[Way::Reader], SOON);
-    asked.state.length = fs::metadata(&path)?.len();
     asked.state.transcript = Some(path);
+    assert_eq!(asked.state.length, 0, "the start stands behind the step");
     let found = fitting(asked.clone(), &models);
     let ids: Vec<&str> = found.bears.iter().map(|one| one.id.as_str()).collect();
-    assert_eq!(ids, ["N-1"]);
+    assert_eq!(ids, ["N-1", "N-6"]);
     assert_eq!(found.report.told, ["N-5"]);
-    assert_eq!(
-        found.weighed,
-        ["N-5", "N-1"],
-        "it is not weighed at each step"
-    );
+    assert_eq!(found.weighed, ["N-5", "N-1", "N-6"]);
     let read = models.read().ok_or("the judge read nothing")?;
-    let passages = "PASSAGES OF WHAT THE WORKER WAS STARTED WITH:\n\nNever turn an oven off before the morning.\n\n";
+    let passages = "PASSAGES OF WHAT THE WORKER WAS STARTED WITH:\n\n## Ovens\n**Never**\n- Turn an oven off before the morning.\n\n";
     assert!(read.contains(passages), "{read}");
 
     asked.state.transcript = None;

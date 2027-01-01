@@ -1,5 +1,5 @@
 //! The finder of the company's daemon: for each step it starts `co memory fit` with the texts that the member may read, and of what
-//! that names it hands over the store's own words.
+//! that names it hands over the store's own words, and above them the judge's sentence where that keeps to them.
 
 use std::{
     borrow::Cow,
@@ -34,6 +34,7 @@ use co_memory::{
             Look,
             Quoted as _,
             Readable,
+            Sentence,
             Weighed,
         },
     },
@@ -90,6 +91,7 @@ impl<C> Fits<C> {
 trait Shown {
     fn line(&self, words: &str) -> Option<&str>;
     fn shows(&self) -> String;
+    fn sentence(&self, bears: &Bears) -> Option<Sentence>;
     fn memory(&self, bears: &Bears) -> Memory;
 }
 
@@ -120,9 +122,23 @@ impl Shown for Text {
         }
     }
 
+    /// What becomes of the judge's sentence. Of a decision it is held against what [`Shown::line`] looks through: the question that the
+    /// owner was asked decides nothing.
+    fn sentence(&self, bears: &Bears) -> Option<Sentence> {
+        let sentence = match &self.says {
+            Some(says) => bears.sentence(&[&says.words, &says.settles]),
+            None => bears.sentence(&[&self.words]),
+        }?;
+        Some(match self.line(&bears.words) {
+            Some(_) => sentence,
+            None => Sentence::Unproved,
+        })
+    }
+
     /// What the member reads of it: the judge's sentence, the line that bears on its step, for whom it holds and what ends it, and all
     /// of it.
     fn memory(&self, bears: &Bears) -> Memory {
+        let is_said = self.sentence(bears) == Some(Sentence::Said);
         let line = self.line(&bears.words);
         let line = line.map_or_else(String::new, |line| format!("> {line}\n"));
         Memory {
@@ -136,7 +152,7 @@ impl Shown for Text {
                 "{line}(holds for {}; {})\n{}",
                 self.reach, self.until, self.words
             ),
-            says: bears.says(&self.words).map(str::to_owned),
+            says: is_said.then(|| bears.say.trim().to_owned()),
             shows: self.shows(),
         }
     }
@@ -201,7 +217,7 @@ impl<C: Clock + Send + Sync> Finder for Fits<C> {
             bears,
             weighed,
             most,
-            report,
+            mut report,
         } = serde_json::from_slice(printed).map_err(Refusal::of)?;
         self.weighed.add(step, weighed);
         // What began before midnight was taken from the day before.
@@ -217,12 +233,17 @@ impl<C: Clock + Send + Sync> Finder for Fits<C> {
             false => self.texts(step.who.member.as_str(), now)?,
         };
         let mut memories = Vec::new();
+        report.sentences.clear();
         for one in &bears {
             let text = texts.iter().find(|text| text.id == one.id);
             // Another wording is another text, which nobody held against the step.
             let Some(text) = text.filter(|text| text.key() == one.key) else {
                 continue;
             };
+            let sentence = text.sentence(one);
+            report
+                .sentences
+                .extend(sentence.map(|sentence| (text.id.clone(), sentence)));
             memories.push(text.memory(one));
         }
         Ok(Found {

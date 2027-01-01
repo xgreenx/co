@@ -291,7 +291,7 @@ pub struct Memory {
     pub id: String,
     /// What it is.
     pub kind: Kind,
-    /// How a model reads it for the step; none where nobody judged, or its words kept to no bounds.
+    /// How a model reads it for the step; none where nobody judged, or where its sentence was left out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub says: Option<String>,
     /// What the member reads of it, in the store's own words.
@@ -390,8 +390,9 @@ pub trait Finder: Send + Sync {
     /// every process of the machine can read.
     fn command(&self, step: &Step, ends: Timestamp) -> Result<Command<'static>, NoLook>;
 
-    /// What the program found for `step`, by all it `printed`. A step holds words from outside, which may steer a program: what
-    /// the member is shown comes from the store here, once it may read it, and never from what was printed.
+    /// What the program found for `step`, by all it `printed`. A step holds words from outside, which may steer a program: the
+    /// text and the line of a memory come from the store here, once the member may read it, and never from what was printed. Of that
+    /// one thing alone may be shown, [`Memory::says`], a model's sentence, where it names nothing that the stored words lack.
     fn found(&self, step: &Step, printed: &[u8]) -> Result<Found, Refusal>;
 }
 
