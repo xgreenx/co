@@ -31,6 +31,7 @@ use serde::{
 };
 
 pub use purse::Purse;
+pub use say::Sentence;
 pub use state::WorkState;
 pub use weighed::Weighed;
 
@@ -137,6 +138,9 @@ pub struct Report {
     pub ways: Vec<(Way, Part)>,
     /// The writer; none where the settings name none, and where no way named anything.
     pub writer: Option<Part>,
+    /// What became of the judge's sentence on each memory that is shown, by its id. The daemon fills it in.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sentences: Vec<(String, Sentence)>,
 }
 
 impl Part {
@@ -186,7 +190,8 @@ pub struct Bears {
     pub key: Key,
     /// The words of it that say so, as the model copied them; empty where nobody judged. Nobody is shown these: see [`Quoted`].
     pub words: String,
-    /// What the judge says of it for this step; empty where nobody judged. Nobody is shown it but by [`Bears::says`].
+    /// What the judge says of it for this step; empty where nobody judged. Nobody is shown it but where [`Bears::sentence`] finds
+    /// it [`Sentence::Said`].
     #[serde(default)]
     pub say: String,
 }
@@ -395,7 +400,7 @@ impl Look {
         places.truncate(READ);
         let mut report = Report {
             ways: ways.into_iter().map(|(way, part, _)| (way, part)).collect(),
-            writer: None,
+            ..Report::default()
         };
         let writer = look.writer.clone().filter(|_| !places.is_empty());
         let Some(writer) = writer else {
