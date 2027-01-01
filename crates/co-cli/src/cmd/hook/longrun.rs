@@ -77,6 +77,8 @@ use crate::cmd::{
 const BEHIND: &str = "co/long-run";
 /// The tool whose command watches in the background.
 const MONITOR: &str = "Monitor";
+/// The tool that stops a command in the background. No message tells the conversation of that end.
+const TASK_STOP: &str = "TaskStop";
 /// The most characters of a command that a text names.
 const NAMED: usize = 100;
 /// The longest script that is read, in bytes.
@@ -292,6 +294,30 @@ impl KeepsChat {
 }
 
 impl Behind {
+    /// Those that `folder` holds, each with its file.
+    fn kept_in(folder: &Path) -> Result<Vec<(PathBuf, Behind)>, Refusal> {
+        let mut kept = Vec::new();
+        let entries = fs::read_dir(folder).if_there().map_err(Refusal::of)?;
+        for entry in entries.into_iter().flatten() {
+            let entry = entry.map_err(Refusal::of)?;
+            // One that a hook began to write and never put in its place.
+            if entry.file_name().as_encoded_bytes().starts_with(b".") {
+                continue;
+            }
+            let path = entry.path();
+            let unread = |why: &dyn fmt::Display| {
+                Refusal::new(format!("{} does not read: {why}", path.display()))
+            };
+            let text = fs::read(&path).if_there().map_err(|why| unread(&why))?;
+            let Some(text) = text else {
+                continue;
+            };
+            let behind = serde_json::from_slice(&text).map_err(|why| unread(&why))?;
+            kept.push((path, behind));
+        }
+        Ok(kept)
+    }
+
     /// How many seconds lie between its start and that of `process`, one right below the chat's; none where they lie too far
     /// apart for it to run there.
     fn apart(&self, process: &Proc) -> Option<u64> {
@@ -440,10 +466,11 @@ impl LongRuns {
         Ok(Some(behind))
     }
 
-    /// Those that run below a chat's process `claude`, by the records under `home` of each of its `conversations`: a `/clear` ends
-    /// none. The process alone tells the end of one: the transcript names none that a member stopped. A wait for messages is
-    /// none: the chat has nothing under way in it, and starts it anew. The process of the one that `wait` records, or the shell
-    /// above it, stands for no command that began beside it.
+    /// Those that run below a chat's process `claude`, by the records under `home` of each of its `conversations`: a `/clear`
+    /// ends none. The process alone tells the end of one that still has a record: [`LongRuns::stop`] takes away that of one
+    /// that was stopped, whose start another process of the chat may share. A wait for messages is none: the chat has nothing
+    /// under way in it, and starts it anew. The process of the one that `wait` records, or the shell above it, stands for no
+    /// command that began beside it.
     fn running(
         home: &Home,
         conversations: &HashSet<SessionId>,
@@ -453,25 +480,8 @@ impl LongRuns {
         let mut kept = Vec::new();
         for conversation in conversations {
             let folder = home.cache(BEHIND).join(conversation.to_string());
-            let entries = fs::read_dir(folder).if_there().map_err(Refusal::of)?;
-            for entry in entries.into_iter().flatten() {
-                let entry = entry.map_err(Refusal::of)?;
-                // One that a hook began to write and never put in its place.
-                if entry.file_name().as_encoded_bytes().starts_with(b".") {
-                    continue;
-                }
-                let path = entry.path();
-                let unread = |why: &dyn fmt::Display| {
-                    Refusal::new(format!("{} does not read: {why}", path.display()))
-                };
-                let text = fs::read(&path).if_there().map_err(|why| unread(&why))?;
-                let Some(text) = text else {
-                    continue;
-                };
-                let behind: Behind =
-                    serde_json::from_slice(&text).map_err(|why| unread(&why))?;
-                kept.push(behind);
-            }
+            let of_one = Behind::kept_in(&folder)?.into_iter();
+            kept.extend(of_one.map(|(_, behind)| behind));
         }
         let (waits, others): (Vec<_>, Vec<_>) =
             kept.into_iter().partition(Behind::is_message_wait);
@@ -533,6 +543,29 @@ impl LongRuns {
             kept.and_then(|text| Kept(&self.folder.join(&id.0)).replace(&text))
         {
             tracing::warn!(%error, "co hook: a command in the background was not kept");
+        }
+    }
+
+    /// Takes away the record of the command that `call` stopped, where it is a TaskStop that went through. A record that stays is
+    /// logged.
+    pub(crate) fn stop(&self, call: &ToolCall) {
+        let answer = call.tool_response.as_ref();
+        let Some(stopped) = answer
+            .and_then(|answer| answer.stopped_task.as_ref())
+            .filter(|_| call.tool_name == TASK_STOP)
+        else {
+            return;
+        };
+        let taken = || -> Result<(), Refusal> {
+            for (file, behind) in Behind::kept_in(&self.folder)? {
+                if behind.task.as_ref() == Some(stopped) {
+                    fs::remove_file(file).if_there().map_err(Refusal::of)?;
+                }
+            }
+            Ok(())
+        };
+        if let Err(error) = taken() {
+            tracing::warn!(%error, %stopped, "co hook: the record of a stopped command stays");
         }
     }
 

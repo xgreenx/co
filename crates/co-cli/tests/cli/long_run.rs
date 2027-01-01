@@ -49,15 +49,20 @@ impl Session {
         self.desk.hook(hook, &input)
     }
 
-    /// Starts `command` in the background, by a call that took `took` milliseconds.
-    fn starts(&self, command: &str, took: u64) -> Result<String, Box<dyn Error>> {
+    /// Starts `command` in the background as `task`, by a call that took `took` milliseconds.
+    fn starts(
+        &self,
+        command: &str,
+        task: &str,
+        took: u64,
+    ) -> Result<String, Box<dyn Error>> {
         self.calls.set(self.calls.get() + 1);
         let id = format!("toolu_{}", self.calls.get());
         let command = serde_json::to_string(command)?;
         self.hook(
             "post",
             &format!(
-                r#""hook_event_name":"PostToolUse","tool_name":"Bash","tool_use_id":"{id}","duration_ms":{took},"tool_input":{{"command":{command},"run_in_background":true}},"tool_response":{{"stdout":"","backgroundTaskId":"b1"}}"#
+                r#""hook_event_name":"PostToolUse","tool_name":"Bash","tool_use_id":"{id}","duration_ms":{took},"tool_input":{{"command":{command},"run_in_background":true}},"tool_response":{{"stdout":"","backgroundTaskId":"{task}"}}"#
             ),
         )?;
         Ok(id)
@@ -89,7 +94,7 @@ impl Session {
 
     /// What the next prompt gets after `command` ran for 52 minutes.
     fn ran(&self, command: &str) -> Result<String, Box<dyn Error>> {
-        let call = self.starts(command, 0)?;
+        let call = self.starts(command, "b1", 0)?;
         self.ends(&call, "completed", minutes(52))?;
         self.prompt()
     }
@@ -109,7 +114,7 @@ fn minutes(minutes: i64) -> Timestamp {
 #[test]
 fn a_long_run_is_asked_about_once_at_the_next_hook() -> Tested {
     let session = Session::open()?;
-    let call = session.starts("cd ~/site && make all", 0)?;
+    let call = session.starts("cd ~/site && make all", "b1", 0)?;
     assert_eq!(session.prompt()?, "", "it still runs");
     let start = Timestamp::now();
     session.ends(&call, "completed", minutes(52))?;
@@ -123,7 +128,7 @@ fn a_long_run_is_asked_about_once_at_the_next_hook() -> Tested {
     session.ends(&call, "completed", minutes(53))?;
     assert_eq!(session.prompt()?, "", "once");
 
-    let call = session.starts("make all", 0)?;
+    let call = session.starts("make all", "b1", 0)?;
     session.ends(&call, "failed", minutes(52))?;
     let failed = r#""hook_event_name":"PostToolUseFailure","tool_name":"Bash","tool_use_id":"toolu_f","tool_input":{"command":"ls"},"error":"Exit code 1""#;
     let asked = session.hook("failed", failed)?;
@@ -136,13 +141,13 @@ fn a_long_run_is_asked_about_once_at_the_next_hook() -> Tested {
 fn a_run_is_long_from_the_length_that_the_table_names() -> Tested {
     let session = Session::open()?;
     let end = minutes(20);
-    let call = session.starts("make all", 0)?;
+    let call = session.starts("make all", "b1", 0)?;
     session.ends(&call, "completed", end)?;
     assert_eq!(session.prompt()?, "", "a moment less than 20 minutes");
-    let call = session.starts("make all", 0)?;
+    let call = session.starts("make all", "b1", 0)?;
     session.ends(&call, "completed", minutes(20))?;
     assert!(session.prompt()?.contains("ran for 20 minutes"));
-    let call = session.starts("make all", 600_000)?;
+    let call = session.starts("make all", "b1", 600_000)?;
     session.ends(&call, "completed", minutes(11))?;
     assert!(
         session.prompt()?.contains("ran for 21 minutes"),
@@ -183,10 +188,36 @@ fn a_command_that_waits_is_not_asked_about() -> Tested {
 fn a_command_that_was_stopped_is_not_asked_about() -> Tested {
     let session = Session::open()?;
     for status in ["killed", "stopped"] {
-        let call = session.starts("make all", 0)?;
+        let call = session.starts("make all", "b1", 0)?;
         session.ends(&call, status, minutes(52))?;
         assert_eq!(session.prompt()?, "", "{status}");
     }
+    Ok(())
+}
+
+/// Breaks: keep a command that TaskStop ended, and its chat waits for it as long as another process that began beside it runs; or
+/// lose one that runs on, or one whose stop was refused.
+#[test]
+fn a_command_that_was_stopped_is_kept_no_more() -> Tested {
+    let session = Session::open()?;
+    let folder = session.desk.home.path().join(".cache/co/long-run/5f1c-a7");
+    let stopped = session.starts("make all", "b1", 0)?;
+    let other = session.starts("make docs", "b2", 0)?;
+    let stops = |answer: &str| {
+        session.hook(
+            "post",
+            &format!(
+                r#""hook_event_name":"PostToolUse","tool_name":"TaskStop","tool_use_id":"toolu_s","tool_input":{{"task_id":"b1"}},"tool_response":{answer}"#
+            ),
+        )
+    };
+    stops(r#"{"message":"No task"}"#)?;
+    assert!(folder.join(&stopped).exists(), "nothing was stopped");
+    stops(
+        r#"{"message":"Stopped","task_id":"b1","task_type":"local_bash","command":"make all"}"#,
+    )?;
+    assert!(!folder.join(&stopped).exists());
+    assert!(folder.join(&other).exists(), "it runs on");
     Ok(())
 }
 
@@ -229,7 +260,7 @@ fn a_monitor_is_kept_and_asked_about_nothing() -> Tested {
 #[test]
 fn what_does_not_read_asks_nothing_and_holds_no_prompt() -> Tested {
     let session = Session::open()?;
-    let call = session.starts("make all", 0)?;
+    let call = session.starts("make all", "b1", 0)?;
     let kept = session
         .desk
         .home
