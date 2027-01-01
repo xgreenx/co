@@ -1,6 +1,7 @@
 //! The program of a look over models and a search that the test holds.
 
 use std::{
+    collections::BTreeSet,
     error::Error,
     fs,
     path::PathBuf,
@@ -29,6 +30,8 @@ use co_memory::{
     finder::{
         About,
         Purse,
+        Step,
+        Who,
         fit::{
             Answered,
             End,
@@ -41,6 +44,7 @@ use co_memory::{
             Readable,
             Unanswered,
             Way,
+            Weighed,
             WorkState,
         },
     },
@@ -123,6 +127,7 @@ fn text(nth: usize, words: &str) -> Readable {
             kept_by: None,
             task: None,
             says: None,
+            file: None,
         },
         when: Vec::new(),
         gist: String::new(),
@@ -149,6 +154,7 @@ fn look(ways: &[Way], within: Duration) -> Look {
         texts: texts.collect(),
         ways: ways.iter().copied().collect(),
         writer: Some("strong-1".to_owned()),
+        without: BTreeSet::new(),
         folder: PathBuf::new(),
         ends: Timestamp::now() + within,
     }
@@ -342,6 +348,117 @@ fn the_worthiest_two_are_kept() {
     let found = fitting(look(&[Way::Reader], SOON), &models);
     let ids: Vec<&str> = found.bears.iter().map(|one| one.id.as_str()).collect();
     assert_eq!(ids, ["N-7", "N-5"]);
+}
+
+/// What the reader has takes none of the places, and with nothing left no judge is asked. Breaks: fill the places first; or pay for a
+/// judge of nothing.
+#[test]
+fn what_the_reader_has_takes_no_place() {
+    let models = Arc::new(Models {
+        reader: Some(
+            r#"{"found":[{"n":5,"words":"Oven 5 stays","do":""},{"n":1,"words":"Oven 1 stays","do":""}]}"#,
+        ),
+        writer: Some(
+            r#"{"memories":[{"n":1,"touches":"","where":"","worth":3,"proof":"Stays on all night","say":"a"}]}"#,
+        ),
+        ..Models::default()
+    });
+    let but = |ids: &[&str]| Look {
+        without: ids.iter().map(|id| (*id).to_owned()).collect(),
+        ..look(&[Way::Reader], SOON)
+    };
+    let found = fitting(but(&["N-5"]), &models);
+    assert_eq!(found.weighed, ["N-1"]);
+    assert_eq!(found.bears[0].id, "N-1");
+    assert_eq!(found.report.ways[0].1.named, ["N-5", "N-1"]);
+    let none = fitting(but(&["N-5", "N-1"]), &models);
+    assert!(none.report.writer.is_none() && !none.report.is_failed());
+}
+
+/// What was weighed stays out for four calls of its reader at the same kind of step. Breaks: weigh it again at the next such step; keep
+/// it out at another kind, for another reader, or for ever; or take a word of a text that a command gets for a program.
+#[test]
+fn what_was_weighed_stays_out_for_four_calls() -> Outcomes {
+    let folder = tempfile::tempdir()?;
+    let path = folder.path().join("talk.jsonl");
+    let step = |calls: usize, tool: &str, input: &str| -> Result<Step, Box<dyn Error>> {
+        let line = r#"{"type":"assistant","message":{"content":[{"type":"tool_use"}]}}"#;
+        fs::write(&path, format!("{line}\n").repeat(calls))?;
+        Ok(Step {
+            who: Who {
+                member: "local_baker".parse()?,
+                name: "baker".parse()?,
+                session: "local_baker".parse()?,
+            },
+            conversation: "5f1c0000-0000-4000-8000-0000000000a7".parse()?,
+            thread: Thread::Main,
+            about: About::Call {
+                id: ToolUseId("toolu_1".to_owned()),
+                tool: tool.to_owned(),
+                input: input.to_owned(),
+                failed: false,
+            },
+            known_as: String::new(),
+            at: Timestamp::now(),
+            transcript: Some(path.clone()),
+            length: fs::metadata(&path)?.len(),
+        })
+    };
+    let weighed = Weighed::default();
+    let pushes = r#"{"command":"cd /shop && GIT_DIR=x git push origin main 2>&1 | tail -3 <<'END'\nrm all\nEND"}"#;
+    weighed.add(&step(1, "Bash", pushes)?, ["N-1".to_owned()]);
+    for (calls, tool, input, is_out) in [
+        (2, "Bash", pushes, true),
+        (
+            4,
+            "Bash",
+            r#"{"command":"git push origin fix; tail -5"}"#,
+            true,
+        ),
+        (
+            2,
+            "Bash",
+            r#"{"command":"/usr/bin/git push origin y"}"#,
+            true,
+        ),
+        (
+            2,
+            "Bash",
+            r#"{"command":"git commit -m 'a; git push origin y'"}"#,
+            false,
+        ),
+        (
+            2,
+            "Bash",
+            r#"{"command":"git push origin x && rm all"}"#,
+            false,
+        ),
+        (2, "Read", r#"{"file_path":"/shop/a.rs"}"#, false),
+    ] {
+        let held = weighed.still(&step(calls, tool, input)?);
+        assert_eq!(held.contains("N-1"), is_out, "{calls} {input}");
+    }
+    let sub = Step {
+        thread: Thread::Sub("a1".to_owned()),
+        ..step(2, "Bash", pushes)?
+    };
+    assert!(weighed.still(&sub).is_empty());
+    assert!(weighed.still(&step(5, "Bash", pushes)?).is_empty());
+
+    weighed.add(
+        &step(1, "Edit", r#"{"file_path":"/shop/a.rs"}"#)?,
+        ["N-2".to_owned()],
+    );
+    for (path, is_out) in [
+        ("/shop/b.rs", true),
+        ("/shop/b.md", false),
+        ("/b.rs", false),
+    ] {
+        let held =
+            weighed.still(&step(2, "Edit", &format!(r#"{{"file_path":"{path}"}}"#))?);
+        assert_eq!(held.contains("N-2"), is_out, "{path}");
+    }
+    Ok(())
 }
 
 /// The whole line in which the copied words stand is shown. Breaks: cut it at the words; or stop at a letter of several bytes.

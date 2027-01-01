@@ -329,7 +329,7 @@ impl Context<'_> {
         let lacks = match has_finder {
             true => "",
             false => {
-                "This version of the daemon has no finder, so it looks for nothing yet.\n"
+                "No way to find one is on in `[looks]` of build/memory.toml, so nothing is looked for yet.\n"
             }
         };
         let out: &mut dyn Write = self.out;

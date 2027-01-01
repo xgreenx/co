@@ -161,6 +161,23 @@ impl Seen {
         Ok(self.still(looks.collect())?.into_iter().collect())
     }
 
+    /// What is noted of the memory `id` once the reader has it. The notes of a conversation are its subagents' too.
+    pub(crate) fn memory(&self, id: &str) -> String {
+        match &self.thread {
+            Thread::Main => format!("memory {id}"),
+            Thread::Sub(agent) => format!("memory {id} of {agent}"),
+        }
+    }
+
+    /// Those of the memories `ids` that the reader has in view still; none where that does not read.
+    pub(crate) fn memories(&self, ids: &[&str]) -> BTreeSet<String> {
+        let looks = ids
+            .iter()
+            .map(|id| (vec![BTreeSet::from([mark(&self.memory(id))])], *id));
+        let still = self.still(looks.collect()).unwrap_or_default();
+        still.into_iter().map(str::to_owned).collect()
+    }
+
     /// Whether the conversation has all of `look` still: each part stood whole in it, and nothing compacted it since the
     /// first of them.
     pub(crate) fn holds(&self, look: &Look) -> Result<(), Lost> {

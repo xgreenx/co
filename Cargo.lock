@@ -743,6 +743,7 @@ dependencies = [
  "candle-transformers",
  "co-core",
  "co-session",
+ "co-shlex",
  "co-sys",
  "indexmap",
  "jiff 0.2.46",

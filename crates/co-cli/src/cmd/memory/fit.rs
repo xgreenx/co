@@ -9,6 +9,7 @@ use std::{
         Write,
     },
     sync::Arc,
+    time::Duration,
 };
 
 use co_core::{
@@ -50,6 +51,9 @@ use crate::{
     },
 };
 
+/// How long a model has to end once its time is over: less than what its way has left to tell the rest.
+const GRACE: Duration = Duration::from_millis(500);
+
 /// The models and the search of one look.
 struct Beside {
     home: Home,
@@ -85,13 +89,18 @@ impl Helpers for Beside {
             None => job.at_once(),
         };
         // It stays in this program's process group, with which the daemon ends it.
-        let answer = job.answer(&System::default(), &self.home, &self.env);
+        let runner = System { grace: GRACE };
+        let answer = job.answer(&runner, &self.home, &self.env);
         let answer = answer.map_err(|error| Unanswered {
             end: match &error {
                 AgentError::Run(co_core::RunError::Timeout { .. }) => End::Late,
                 _ => End::Failed,
             },
-            dollars: f64::from(error.cents(most).0) / 100.0,
+            dollars: match &error {
+                // It never told, so it may have cost all.
+                AgentError::Unanswered { .. } => f64::from(most.0) / 100.0,
+                error => f64::from(error.cents(most).0) / 100.0,
+            },
         })?;
         Ok(Answered {
             dollars: answer.spent.tokens.usd,

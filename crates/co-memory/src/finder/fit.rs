@@ -5,6 +5,7 @@ mod purse;
 mod reader;
 mod situations;
 mod state;
+mod weighed;
 mod writer;
 
 use std::{
@@ -30,6 +31,7 @@ use serde::{
 
 pub use purse::Purse;
 pub use state::WorkState;
+pub use weighed::Weighed;
 
 use super::{
     About,
@@ -132,6 +134,8 @@ pub struct Bears {
 pub struct Fitting {
     /// What bears on the step, the best first.
     pub bears: Vec<Bears>,
+    /// The ids that the writer weighed; none where it gave no answer.
+    pub weighed: Vec<String>,
     /// The most dollars that the look might have cost.
     pub most: f64,
     /// What each part did.
@@ -162,6 +166,8 @@ pub struct Look {
     pub ways: BTreeSet<Way>,
     /// The model that judges what they find; none where nobody does.
     pub writer: Option<String>,
+    /// The ids of the texts that its reader has, or that were weighed for it just now: none of them comes up again.
+    pub without: BTreeSet<String>,
     /// The daemon's own folder of the store, which holds the vectors of the situations.
     pub folder: PathBuf,
     /// When the program is ended.
@@ -316,6 +322,10 @@ impl Look {
         let ways = look.each_way(&helpers, &now, finds);
         let mut places =
             Look::by_turns(ways.iter().map(|(_, _, places)| places.as_slice()));
+        places.retain(|place| {
+            let text = look.texts.get(*place);
+            text.is_some_and(|one| !look.without.contains(&one.text.id))
+        });
         // The report names the others too.
         places.truncate(READ);
         let mut report = Report {
@@ -328,6 +338,7 @@ impl Look {
             let texts = first.filter_map(|place| look.texts.get(*place));
             return Fitting {
                 bears: texts.map(|one| one.text.unjudged()).collect(),
+                weighed: Vec::new(),
                 most,
                 report,
             };
@@ -349,8 +360,13 @@ impl Look {
             milliseconds: asked.elapsed().as_millis() as u64,
             named: bears.iter().map(|one| one.id.clone()).collect(),
         });
+        let weighed = places.iter().filter_map(|place| look.texts.get(*place));
         Fitting {
             bears,
+            weighed: match end {
+                End::Answered => weighed.map(|one| one.text.id.clone()).collect(),
+                End::Late | End::Failed => Vec::new(),
+            },
             most,
             report,
         }

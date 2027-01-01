@@ -58,7 +58,7 @@ impl Purse {
         Ok(true)
     }
 
-    /// Gives back `dollars` of what was taken on `day`; nothing once another day began.
+    /// Gives back `dollars` of what was taken on `day`, or takes more where a look cost more; nothing once another day began.
     pub fn returns(&self, day: Date, dollars: f64) -> io::Result<()> {
         let turn = self.turn.lock().whole();
         let Some(paid) = self.read()?.filter(|paid| paid.day == day) else {

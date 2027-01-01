@@ -2,6 +2,8 @@
 //! that names it hands over the store's own words.
 
 use std::{
+    borrow::Cow,
+    collections::BTreeSet,
     path::PathBuf,
     sync::Arc,
     time::Duration,
@@ -32,6 +34,7 @@ use co_memory::{
             Look,
             Quoted as _,
             Readable,
+            Weighed,
         },
     },
 };
@@ -39,6 +42,7 @@ use co_store::stamp::UtcDay as _;
 use jiff::Timestamp;
 
 use super::described::Nearby;
+use crate::cmd::hook::seen::Seen;
 
 /// The finder behind `[looks]` of `memory.toml`.
 pub struct Fits<C> {
@@ -48,6 +52,8 @@ pub struct Fits<C> {
     pub program: PathBuf,
     /// What the looks of the day cost.
     pub purse: Purse,
+    /// What the judge weighed lately.
+    pub weighed: Weighed,
     /// The time.
     pub clock: C,
 }
@@ -63,11 +69,23 @@ impl<C> Fits<C> {
         texts.sort_by_key(|text| (text.task.is_some(), text.from.map(Timestamp::from)));
         Ok(texts)
     }
+
+    /// The ids of those of `texts` that the reader of `step` has in view, and of what was weighed for it just now.
+    fn without(&self, step: &Step, texts: &[Text]) -> BTreeSet<String> {
+        let mut without = self.weighed.still(step);
+        if let Ok(conversation) = step.conversation.to_string().parse() {
+            let seen = Seen::of_thread(&self.nearby.home, &conversation, &step.thread);
+            let ids: Vec<&str> = texts.iter().map(|text| text.id.as_str()).collect();
+            without.extend(seen.memories(&ids));
+        }
+        without
+    }
 }
 
 /// What is shown of a text.
 trait Shown {
     fn line(&self, words: &str) -> Option<&str>;
+    fn shows(&self) -> String;
     fn memory(&self, words: &str) -> Memory;
 }
 
@@ -76,6 +94,20 @@ impl Shown for Text {
     /// the question that he was asked is none of his. None where it stands elsewhere.
     fn line(&self, words: &str) -> Option<&str> {
         self.says.as_ref().unwrap_or(&self.words).line_of(words)
+    }
+
+    /// The command that prints all of it. A file stands there by its whole path: where the member works, another one may have its name.
+    fn shows(&self) -> String {
+        let id = &self.id;
+        match (&self.file, self.kind) {
+            (Some(file), _) => {
+                let file = file.display().to_string();
+                let quoted = shlex::try_quote(&file).map(Cow::into_owned);
+                format!("cat {}", quoted.unwrap_or(file))
+            }
+            (None, TextKind::Decision) => format!("co decision show {id}"),
+            (None, TextKind::Note | TextKind::Rule) => format!("co recall {id}"),
+        }
     }
 
     /// What the member reads of it: for whom it holds and what ends it, the line that bears on its step, and all of it.
@@ -93,11 +125,18 @@ impl Shown for Text {
                 "(holds for {}; {})\n{line}{}",
                 self.reach, self.until, self.words
             ),
+            shows: self.shows(),
         }
     }
 }
 
 impl<C: Clock + Send + Sync> Finder for Fits<C> {
+    /// A table that does not read counts as on, so that each look tells of it.
+    fn is_on(&self) -> bool {
+        let looks = LooksToml::of(&self.nearby.memories.build);
+        looks.map_or(true, |looks| !looks.ways().is_empty())
+    }
+
     fn command(&self, step: &Step, ends: Timestamp) -> Result<Command<'static>, NoLook> {
         let now = self.clock.now();
         let looks = LooksToml::of(&self.nearby.memories.build).map_err(Refusal::of)?;
@@ -107,7 +146,9 @@ impl<C: Clock + Send + Sync> Finder for Fits<C> {
         }
         let member = step.who.member.as_str();
         let described = self.nearby.descriptions()?;
-        let texts = self.texts(member, now)?.into_iter().map(|text| {
+        let texts = self.texts(member, now)?;
+        let without = self.without(step, &texts);
+        let texts = texts.into_iter().map(|text| {
             let known = described.of(&text).cloned();
             let (when, gist) = known.map(|known| (known.when, known.gist)).unzip();
             Readable {
@@ -124,6 +165,7 @@ impl<C: Clock + Send + Sync> Finder for Fits<C> {
             texts: texts.collect(),
             ways,
             writer: looks.writer().map(str::to_owned),
+            without,
             folder: self.nearby.state.clone(),
             ends,
         };
@@ -144,12 +186,14 @@ impl<C: Clock + Send + Sync> Finder for Fits<C> {
         let now = self.clock.now();
         let Fitting {
             bears,
+            weighed,
             most,
             report,
         } = serde_json::from_slice(printed).map_err(Refusal::of)?;
+        self.weighed.add(step, weighed);
         // What began before midnight was taken from the day before.
         if step.at.utc_day() == now.utc_day() {
-            let left = (most - report.dollars()).max(0.0);
+            let left = most - report.dollars();
             let returned = self.purse.returns(now.utc_day(), left);
             if let Err(error) = returned {
                 tracing::warn!(%error, "co memory: a look counts as more than it cost");

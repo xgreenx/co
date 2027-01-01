@@ -32,6 +32,7 @@ fn text(words: &str) -> Text {
         kept_by: None,
         task: None,
         says: None,
+        file: None,
     }
 }
 

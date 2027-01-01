@@ -1,13 +1,15 @@
 - **The daemon finds the memories that fit a member's step.** For whom `co memory on` names, a program reads beside the work what the
   member may read, and hands over what bears on the step. It is off until `[looks]` in
   `build/memory.toml` turns a way on and gives the day its dollars:
-  - `situations = true` has a small model say what the member is doing and takes the texts whose situations are nearest. It needs
-    `describes = true`.
+  - `situations = true` holds the words of the step against the situations of each text, and a small model sifts the nearest twenty.
+    It needs `describes = true`.
   - `reader = true` has three small models read the short form of every text.
   - `dollars_a_day` is the most that the looks of a UTC day may cost; without it none begins. A look that is cut off counts as all
     that it might have cost.
   - `writer = "<model>"` names the model that reads what the ways named, six texts at the most, and keeps what bears, or nothing.
     Without it nobody judges, and the best three are handed over.
+  - What the reader has in view does not come up again, nor what was weighed for it within its last four calls at the same kind of
+    step.
   - The member reads the store's own words alone: for whom they hold, what ends them, the line that bears on the step where a model
     judged, and the rest. No sentence of a model is shown.
   - `memory-looks.jsonl` tells for each look what each way named, how it ended, its dollars and its milliseconds. A look for which

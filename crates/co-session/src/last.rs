@@ -62,6 +62,12 @@ struct Line {
     kind: Kind,
     #[serde(default)]
     is_sidechain: bool,
+    /// Whether Claude Code wrote it, as what a hook says or a skill's text.
+    #[serde(default)]
+    is_meta: bool,
+    /// Whether it sums up what a compaction took away.
+    #[serde(default)]
+    is_compact_summary: bool,
     #[serde(default)]
     cwd: Option<String>,
     message: Message,
@@ -184,8 +190,10 @@ impl Transcript {
                 continue;
             }
             last.folder = last.folder.or(line.cwd.take());
+            let is_told = !line.is_meta && !line.is_compact_summary;
             for step in line.steps().into_iter().rev() {
                 if let Last::Told(words) = &step
+                    && is_told
                     && last.told.len() < told
                 {
                     last.told.push(words.clone());

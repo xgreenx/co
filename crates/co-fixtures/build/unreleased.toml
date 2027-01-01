@@ -280,7 +280,7 @@ switch = { file = "memory.toml", key = "describes" }
 
 [[feature]]
 name = "memories found by situations"
-does = "a small model names what a member is doing, and the texts whose situations are nearest come to a stronger one, which keeps what bears on the step"
+does = "the words of a member's step are held against the situations of each text, and a small model sifts the nearest twenty"
 why = "it costs money at each step of a member for whom the looks are on"
 needs = "a trial that shows that the work gets better by it"
 by = "manager"

@@ -88,6 +88,9 @@ pub struct Text {
     /// text.
     #[serde(skip)]
     pub says: Option<String>,
+    /// The file that it is a part of; none for one of the store.
+    #[serde(skip)]
+    pub file: Option<PathBuf>,
 }
 
 /// The digest of a text's words.

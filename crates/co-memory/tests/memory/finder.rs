@@ -75,6 +75,10 @@ const SOON: Duration = Duration::from_secs(20);
 struct Script(String);
 
 impl Finder for Script {
+    fn is_on(&self) -> bool {
+        true
+    }
+
     fn command(&self, step: &Step, _: Timestamp) -> Result<Command<'static>, NoLook> {
         let About::Call { id, .. } = &step.about else {
             panic!("the steps here are calls");
@@ -216,6 +220,7 @@ fn memory(id: &str) -> Memory {
         id: id.to_owned(),
         kind: Kind::Note,
         text: format!("what {id} says"),
+        shows: format!("co recall {id}"),
     }
 }
 
@@ -556,7 +561,9 @@ fn of_a_long_find_the_best_comes() -> Outcomes {
     desk.turn(None, true)?;
     let of = |id: &str, kind: &str, length: usize| {
         let text = "a".repeat(length);
-        format!(r#"{{"id":"{id}","kind":"{kind}","text":"{text}"}}"#)
+        format!(
+            r#"{{"id":"{id}","kind":"{kind}","text":"{text}","shows":"co decision show {id}"}}"#
+        )
     };
     let (long, short) = (of("P-1", "decision", 9_000), of("N-2", "note", 3_000));
     let mut reader = Reader::new();
@@ -753,6 +760,10 @@ fn a_long_step_keeps_its_name() {
 struct Panics;
 
 impl Finder for Panics {
+    fn is_on(&self) -> bool {
+        true
+    }
+
     fn command(&self, _: &Step, _: Timestamp) -> Result<Command<'static>, NoLook> {
         panic!("a finder that is wrong")
     }

@@ -61,6 +61,8 @@ pub use waiting::{
 
 /// The characters of a step's input or words that a look gets.
 const GIVEN: usize = 20_000;
+/// What a transcript's line holds for each tool call. A text that quotes it has its quotes escaped.
+const CALL: &str = r#""type":"tool_use""#;
 /// The characters of a step by which a member knows it again.
 const NAMED: usize = 60;
 
@@ -280,17 +282,6 @@ impl Kind {
             Kind::Rule => "A rule holds where no decision says otherwise.",
         }
     }
-
-    /// The command that prints the one with this `id` whole.
-    fn shows(self, id: &str) -> String {
-        match self {
-            Kind::Decision => format!("co decision show {id}"),
-            Kind::Note => format!("co recall {id}"),
-            Kind::Rule => {
-                format!("cat {}", id.rsplit_once(':').map_or(id, |(file, _)| file))
-            }
-        }
-    }
 }
 
 /// A memory that fits a step.
@@ -302,6 +293,9 @@ pub struct Memory {
     pub kind: Kind,
     /// What the member reads of it.
     pub text: String,
+    /// The command that prints all of it, wherever the member stands.
+    #[serde(default)]
+    pub shows: String,
 }
 
 /// What a look found.
@@ -325,10 +319,7 @@ impl Memory {
 
     /// Its beginning within `most`, and the command that prints all of it.
     fn begins(self, most: usize) -> Memory {
-        let rest = format!(
-            "…\nThis is its beginning: `{}` prints all.",
-            self.kind.shows(&self.id)
-        );
+        let rest = format!("…\nThis is its beginning: `{}` prints all.", self.shows);
         let mut left = most.saturating_sub(rest.encode_utf16().count());
         let fits = |c: &char| {
             let room = left.checked_sub(c.len_utf16());
@@ -377,6 +368,9 @@ pub enum NoLook {
 
 /// A way to find the memories that fit a step: a program, so that whatever it does ends with its process group.
 pub trait Finder: Send + Sync {
+    /// Whether it looks for anything now.
+    fn is_on(&self) -> bool;
+
     /// The program that looks for `step` and is ended at `ends`. Words of the conversation go to its standard input, never into its arguments, which
     /// every process of the machine can read.
     fn command(&self, step: &Step, ends: Timestamp) -> Result<Command<'static>, NoLook>;
@@ -493,7 +487,7 @@ pub struct Switched {
     pub all: bool,
     /// Each member for whom it is otherwise, by its name, and how it is.
     pub apart: BTreeMap<String, bool>,
-    /// Whether this version of the daemon has a finder: without one nothing is looked for.
+    /// Whether a way to find a memory is on: without one nothing is looked for.
     pub has_finder: bool,
 }
 

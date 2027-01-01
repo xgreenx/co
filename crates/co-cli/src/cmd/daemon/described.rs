@@ -148,10 +148,12 @@ impl Memories {
             .if_there()
             .map_err(|error| Refusal::new(format!("{}: {error}", rulings.display())))?;
         let rulings = Unit::of_decisions_md(&rulings.unwrap_or_default());
-        texts.extend(rulings.iter().map(Remembered::remembered));
+        let checkout = self.build.checkout();
+        let rulings = rulings.iter().map(|one| one.in_file(&checkout));
+        texts.extend(rulings);
         let guides = Guide::all(&self.build)?;
         let parts = guides.iter().flat_map(Unit::of_guide);
-        texts.extend(parts.map(|part| part.remembered()));
+        texts.extend(parts.map(|part| part.in_file(&checkout)));
         Ok(texts)
     }
 
@@ -200,6 +202,22 @@ trait Remembered {
     fn remembered(&self) -> Text;
 }
 
+/// A part of a file of the company's checkout.
+trait OfFile {
+    fn in_file(&self, checkout: &Path) -> Text;
+}
+
+impl OfFile for Unit {
+    /// It as the memory has it, with its file below `checkout`.
+    fn in_file(&self, checkout: &Path) -> Text {
+        let file = checkout.join(&self.file);
+        Text {
+            file: Some(file.canonicalize().unwrap_or(file)),
+            ..self.remembered()
+        }
+    }
+}
+
 /// A decision as those who read it may have it.
 struct Told<'d> {
     decision: &'d Decision,
@@ -240,6 +258,7 @@ impl Remembered for Told<'_> {
             kept_by: None,
             task: decision.reaches_only().map(str::to_owned),
             says: Some(format!("{}\n{}", self.words, decision.settles)),
+            file: None,
         }
     }
 }
@@ -269,6 +288,7 @@ impl Remembered for Standing {
             kept_by: None,
             task: None,
             says: None,
+            file: None,
         }
     }
 }
@@ -291,6 +311,7 @@ impl Remembered for Unit {
             kept_by: None,
             task: None,
             says: None,
+            file: None,
         }
     }
 }

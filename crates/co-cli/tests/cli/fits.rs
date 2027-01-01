@@ -53,6 +53,7 @@ use co_memory::{
             Part,
             Report,
             Way,
+            Weighed,
         },
     },
 };
@@ -147,6 +148,7 @@ impl Bakery {
             }),
             program: PathBuf::from("/opt/co"),
             purse: Purse::at(state.join(Purse::FILE)),
+            weighed: Weighed::default(),
             clock: Stands,
         }
     }
@@ -184,6 +186,7 @@ fn printed(bears: Vec<Bears>) -> Outcome<Vec<u8>> {
         named: Vec::new(),
     };
     Ok(serde_json::to_vec(&Fitting {
+        weighed: bears.iter().map(|one| one.id.clone()).collect(),
         bears,
         most: 0.5,
         report: Report {
@@ -258,8 +261,65 @@ fn what_is_shown_comes_from_the_store() -> Outcome {
             assert!(!memory.text.contains("NEVER"), "{}", memory.text);
             let is_rule = memory.kind == Kind::Rule;
             assert_eq!(is_rule, id.starts_with("guide"));
+            // The member may stand in a folder with a guide of its own.
+            let shows = match is_rule {
+                true => format!(
+                    "cat {}",
+                    bakery.0.path().canonicalize()?.join("guide.md").display()
+                ),
+                false => format!("co decision show {id}"),
+            };
+            assert_eq!(memory.shows, shows);
         }
     }
+    Ok(())
+}
+
+/// What was weighed for a reader, and what it has in view, is named to the next look. A way that is turned on holds at once. Breaks: take
+/// each look for the first; or read the switch as the daemon starts alone.
+#[test]
+fn a_look_knows_the_ones_before() -> Outcome {
+    let bakery = Bakery::open(10.0)?;
+    let fits = bakery.fits();
+    let conversation = "5f1c0000-0000-4000-8000-0000000000a7";
+    let project = bakery.0.path().join(".claude/projects/-shop");
+    fs::create_dir_all(&project)?;
+    let transcript = project.join(format!("{conversation}.jsonl"));
+    fs::write(&transcript, "{}\n")?;
+    let asked = Step {
+        transcript: Some(transcript),
+        ..step()?
+    };
+    let without = || -> Outcome<Vec<String>> {
+        let command = fits.command(&asked, Timestamp::now())?;
+        let echo = command.with_argv(["/bin/cat".to_owned()]).ends_within(SOON);
+        let told = System::default().run_noted(&echo, |_| {})?;
+        let look: Look = serde_json::from_slice(&told.stdout)?;
+        Ok(look.without.into_iter().collect())
+    };
+    assert_eq!(without()?, Vec::<String>::new());
+    let text = fits.nearby.memories.texts(NOW.parse()?)?;
+    let rule = text
+        .iter()
+        .find(|text| text.id == "guide.md:3")
+        .ok_or("no rule")?;
+    let bears = Bears {
+        id: rule.id.clone(),
+        key: rule.key(),
+        words: String::new(),
+    };
+    fits.found(&asked, &printed(vec![bears])?)?;
+    assert_eq!(without()?, ["guide.md:3"]);
+
+    bakery.write("build/memory.toml", "only_way = false\n")?;
+    assert!(!fits.is_on());
+    bakery.write(
+        "build/memory.toml",
+        "only_way = false\n[looks]\nreader = true\n",
+    )?;
+    assert!(fits.is_on());
+    bakery.write("build/memory.toml", "no = [toml")?;
+    assert!(fits.is_on(), "each look tells that it does not read");
     Ok(())
 }
 

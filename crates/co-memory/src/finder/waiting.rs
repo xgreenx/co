@@ -50,6 +50,7 @@ use serde::{
 };
 
 use super::{
+    CALL,
     Found,
     Kind,
     Logged,
@@ -70,8 +71,6 @@ const LOOKING: &str = "looking";
 const STAYS: Duration = Duration::from_secs(24 * 60 * 60);
 /// How often one is handed over at most: a transcript that never holds it must not bring it for ever.
 const TIMES: usize = 3;
-/// What a transcript's line holds for each tool call. A text that quotes it has its quotes escaped.
-const CALL: &str = r#""type":"tool_use""#;
 /// What the line holds that tells what a hook printed: it stands there also where the model got none of it.
 const PRINTED: &str = r#""type":"hook_success""#;
 
@@ -171,7 +170,7 @@ impl Kept {
             1 => ", one step ago".to_owned(),
             calls => format!(", {calls} steps ago"),
         };
-        let listed = memories.iter().map(|Memory { id, kind, text }| {
+        let listed = memories.iter().map(|Memory { id, kind, text, .. }| {
             let text = text.trim().replace('\n', "\n  ");
             format!("\n- {} {id}: {text}", kind.word())
         });
