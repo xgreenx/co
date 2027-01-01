@@ -38,6 +38,7 @@ use co_store::{
     },
     task::{
         NoCarry,
+        STOPPED,
         Step,
         Task,
         Tasks,
@@ -55,8 +56,6 @@ use crate::company::{
 pub(crate) const AUTO: &str = "auto:";
 /// What the closing note of a task begins with whose work merged before its steps caught up.
 const FINISHED: &str = "finished:";
-/// The closing note of a task stopped before its work was done: its close asks nobody what they learned.
-pub const STOPPED: &str = "stopped:";
 
 /// Whether the closing note `note` says more than how the task ends.
 pub(crate) fn says_why(note: &str) -> bool {

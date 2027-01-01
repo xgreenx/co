@@ -87,7 +87,9 @@ use co_store::{
 use co_watch::theirs::{
     OpensReviews,
     TheirRequests,
+    Unread,
 };
+use jiff::SignedDuration;
 use tempfile::TempDir;
 
 /// A request that no task links.
@@ -387,6 +389,47 @@ fn a_request_that_opened_again_is_read_again_at_a_new_commit() {
     reviews.closed(BASE_TIP);
     assert!(reviews.takes(&ready));
     assert_eq!(reviews.made().len(), 2);
+}
+
+/// Breaks: open the review that was called off again at the author's next push, or once they close and open the request; keep a
+/// lead from letting it in; or hold what was called off once against a review that ended since.
+#[test]
+fn a_review_that_was_called_off_comes_back_by_a_leads_hand_alone() {
+    let reviews = Reviews::new();
+    let ends = |note: &str| {
+        let made = reviews.made();
+        let open = made.iter().find(|task| task.open()).unwrap();
+        let lead = session("local_team-lead");
+        let settled = PrSettled {
+            url: new().into(),
+            state: PrState::Closed,
+        };
+        for body in [
+            PrCoworkers { url: new() }.into(),
+            settled.into(),
+            step(Step::Done, note),
+        ] {
+            reviews.folder.append(&open.id, &lead, body, None).unwrap();
+        }
+        reviews.folder.clock().pass(SignedDuration::from_hours(1));
+        open.id.clone()
+    };
+    assert!(reviews.takes(&head_by("bo", HEAD)));
+    let stopped = ends("stopped: its author asks when they want it");
+    let pushed = head_by("bo", BASE_TIP);
+    assert!(!reviews.takes(&pushed));
+    assert_eq!(reviews.made().len(), 1);
+
+    let why = Unread::CalledOff(stopped.parse().unwrap()).to_string();
+    assert!(why.ends_with(&stopped), "{why}");
+    let told = reviews
+        .theirs
+        .begins(&Reviews::shown(pushed.clone()), &new())
+        .unwrap();
+    assert!(told.contains("free reviewers are called"), "{told}");
+    assert_eq!(reviews.made().len(), 2);
+    ends("finished: its review is over");
+    assert!(reviews.takes(&pushed), "the last review was not called off");
 }
 
 /// Break: ask first whether a closed task read it, and a lead lets in what a stranger opened, what is over or what somebody holds.

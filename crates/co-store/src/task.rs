@@ -238,6 +238,9 @@ pub use turn::{
 };
 pub use voice::Voice;
 
+/// What the closing note of a task begins with that stopped before its work was done: its close asks nobody what they learned.
+pub const STOPPED: &str = "stopped:";
+
 /// A task's step in the company's flow (docs/flow.md).
 #[derive(
     Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
@@ -1399,6 +1402,12 @@ impl Task {
     /// Whether it is not done.
     pub fn open(&self) -> bool {
         self.step() != Step::Done
+    }
+
+    /// When it was closed before its work was done; none while it is open, and for one that ended with its work.
+    pub fn stopped(&self) -> Option<At> {
+        let last = self.steps.last()?;
+        (last.step == Step::Done && last.note.starts_with(STOPPED)).then_some(last.at)
     }
 
     /// Where it stands: where its last move placed it, and before any move on [`Orbit::Next`] for a task on the

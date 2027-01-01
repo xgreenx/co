@@ -47,6 +47,8 @@ pub enum Unread {
     Linked(TaskId),
     /// A task that is closed holds a verdict on its last commit.
     ReadBefore(TaskId),
+    /// Its review was called off: this task of it, the last one, was stopped.
+    CalledOff(TaskId),
     /// Its author has yet to mark it ready, it is over, or a bot or a person outside the repository opened it.
     NotTheirs,
     /// The company pushed its branch.
@@ -60,7 +62,10 @@ pub enum Unread {
 impl Unread {
     /// Whether a team lead may let it in all the same.
     fn may_begin(&self) -> bool {
-        matches!(self, Unread::Before(_) | Unread::ReadBefore(_))
+        matches!(
+            self,
+            Unread::Before(_) | Unread::ReadBefore(_) | Unread::CalledOff(_)
+        )
     }
 }
 
@@ -69,6 +74,7 @@ impl fmt::Display for Unread {
         match self {
             Unread::Linked(task) => write!(f, "{task} reviews it"),
             Unread::ReadBefore(task) => write!(f, "{task}, which is closed, reviewed it"),
+            Unread::CalledOff(task) => write!(f, "its review was called off with {task}"),
             Unread::NotTheirs => f.write_str(
                 "it is a draft or over, or no person of its repository opened it: a stranger's waits for the owner's yes",
             ),
@@ -81,6 +87,8 @@ impl fmt::Display for Unread {
 
 /// What closed tasks hold of a request.
 struct Before {
+    /// The last one that `co` opened for its review, where that was stopped.
+    called_off: Option<TaskId>,
     /// The one with a verdict on the request's last commit.
     read_by: Option<TaskId>,
     /// Whether one was over with it as a coworker's that merged or closed: its author opened it again.
@@ -100,7 +108,11 @@ impl Before {
             })
         };
         let read_by = closed().find(judged);
+        let reviews = closed().filter(|task| task.is_opened_for_review());
+        let last = reviews.max_by_key(|task| task.steps.last().map(|step| step.at));
+        let called_off = last.filter(|task| task.stopped().is_some());
         Before {
+            called_off: called_off.and_then(|task| task.id.parse().ok()),
             read_by: read_by.and_then(|task| task.id.parse().ok()),
             came_back: closed()
                 .any(|task| task.is_coworkers(pr) && task.settled.contains_key(pr)),
@@ -169,6 +181,9 @@ impl TheirRequests {
         }
         if self.room.read(|mailroom| !mailroom.pr_holds(pr).is_empty()) {
             return Ok(Some(Unread::Held));
+        }
+        if let Some(task) = before.called_off {
+            return Ok(Some(Unread::CalledOff(task)));
         }
         if let Some(task) = before.read_by {
             return Ok(Some(Unread::ReadBefore(task)));

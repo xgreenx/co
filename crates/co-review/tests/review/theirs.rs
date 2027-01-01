@@ -185,8 +185,7 @@ fn a_review_that_co_opened_is_ended_by_its_lead_or_a_manager_with_why() -> Outco
     Ok(())
 }
 
-/// Breaks: go by the coworker's request alone, and a lead ends any task that links one; or by who opened the task alone, and a
-/// lead ends the work that a chat gave.
+/// Break: go by the coworker's request alone, and a lead ends any task that links one.
 #[test]
 fn a_task_that_links_a_coworkers_request_is_no_review_that_co_opened() -> Outcome {
     let desk = Desk::open()?;
@@ -206,7 +205,13 @@ fn a_task_that_links_a_coworkers_request_is_no_review_that_co_opened() -> Outcom
             desk.task
         )
     );
+    Ok(())
+}
 
+/// Break: go by who opened the task and linked the request, and a lead ends the work that a chat gave.
+#[test]
+fn a_task_that_a_chat_gave_is_no_review_that_co_opened() -> Outcome {
+    let desk = Desk::open()?;
     let id = desk.of_theirs(false)?.id;
     assert!(desk.store().load(&id)?.is_opened_for_review());
     desk.write_to(&id, "manager", chatted("1766000003.000100")?)?;

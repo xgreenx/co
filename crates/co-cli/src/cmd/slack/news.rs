@@ -9,7 +9,6 @@ use co_core::{
     PullRequestRef,
     TaskId,
 };
-use co_review::step::STOPPED;
 use co_slack::{
     TaskNews,
     TaskNewsKind,
@@ -20,6 +19,7 @@ use co_store::{
         Of,
         RowEnd,
         RowEnds,
+        STOPPED,
         Step,
         Task,
         Telling,
