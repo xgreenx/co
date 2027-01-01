@@ -66,17 +66,11 @@ impl Vectors {
         self.known.get(&Self::sum(passage)).map(Vec::as_slice)
     }
 
-    /// Keeps the passages' vectors, laid end to end, and writes the file again whole: a reader sees the old file or
-    /// the new one, never part of one.
-    pub(crate) fn keep(
-        &mut self,
-        passages: &[&str],
-        vectors: &[f32],
-    ) -> Result<(), SearchError> {
+    /// Adds the passages' vectors, laid end to end.
+    pub(crate) fn add(&mut self, passages: &[&str], vectors: &[f32]) {
         for (passage, vector) in passages.iter().zip(vectors.chunks_exact(self.width)) {
             self.known.insert(Self::sum(passage), vector.to_vec());
         }
-        self.write()
     }
 
     /// Throws away the vector of each passage that is none of `passages`.
@@ -93,7 +87,8 @@ impl Vectors {
         }
     }
 
-    fn write(&self) -> Result<(), SearchError> {
+    /// Writes the file again whole: a reader sees the old file or the new one, never part of one.
+    pub(crate) fn write(&self) -> Result<(), SearchError> {
         let mut bytes = Vec::with_capacity(self.known.len() * (32 + 4 * self.width));
         for (sum, vector) in &self.known {
             bytes.extend_from_slice(sum);

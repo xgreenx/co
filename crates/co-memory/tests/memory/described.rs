@@ -25,6 +25,7 @@ fn text(words: &str) -> Text {
         kind: TextKind::Note,
         words: words.to_owned(),
         moments: Vec::new(),
+        from: None,
         reach: "every member".to_owned(),
         until: "somebody ends it".to_owned(),
         kept_by: None,

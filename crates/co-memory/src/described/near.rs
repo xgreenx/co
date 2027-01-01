@@ -128,6 +128,19 @@ impl Near {
         })
     }
 
+    /// The model over `passages` in a program beside the daemon, which alone writes the vectors: one that is not kept yet is made
+    /// for this program.
+    pub fn beside(
+        passages: Passages,
+        files: &SearchFiles,
+        backend: Backend,
+    ) -> Result<Near, SearchError> {
+        Ok(Near {
+            search: Search::beside(&passages.numbered(), files, backend)?,
+            over: passages,
+        })
+    }
+
     /// The `most` texts of those that `may_read` lets through whose best passage is nearest to `words`, the nearest first. One
     /// that it keeps back takes no place.
     pub fn to(

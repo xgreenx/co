@@ -139,7 +139,27 @@ impl Search {
         files: &SearchFiles,
         backend: Backend,
     ) -> Result<Search, SearchError> {
-        Search::of(passages, Encoder::load(files, backend)?, files, backend)
+        Search::of(
+            passages,
+            Encoder::load(files, backend)?,
+            (files, backend),
+            true,
+        )
+    }
+
+    /// [`Search::open`] for a program beside the one that keeps the vectors: it writes none, and encodes those that are missing for
+    /// itself.
+    pub fn beside(
+        passages: &[Passage],
+        files: &SearchFiles,
+        backend: Backend,
+    ) -> Result<Search, SearchError> {
+        Search::of(
+            passages,
+            Encoder::load(files, backend)?,
+            (files, backend),
+            false,
+        )
     }
 
     /// The same over `passages`, by the model that is loaded already.
@@ -149,14 +169,14 @@ impl Search {
         files: &SearchFiles,
         backend: Backend,
     ) -> Result<Search, SearchError> {
-        Search::of(passages, self.encoder, files, backend)
+        Search::of(passages, self.encoder, (files, backend), true)
     }
 
     fn of(
         passages: &[Passage],
         encoder: Encoder,
-        files: &SearchFiles,
-        backend: Backend,
+        (files, backend): (&SearchFiles, Backend),
+        writes: bool,
     ) -> Result<Search, SearchError> {
         let mut vectors = Vectors::read(files.vectors(backend), encoder.width())?;
         let missing = passages
@@ -166,7 +186,10 @@ impl Search {
             .collect::<Vec<_>>();
         if !missing.is_empty() {
             let found = encoder.encode(&missing)?;
-            vectors.keep(&missing, &found)?;
+            vectors.add(&missing, &found);
+            if writes {
+                vectors.write()?;
+            }
         }
         let mut dense = Vec::with_capacity(passages.len() * encoder.width());
         for passage in passages {

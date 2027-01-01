@@ -6,7 +6,6 @@ use co_core::{
     Clock,
     Home,
     Refusal,
-    TaskId,
     daemon::{
         Caller,
         Handler,
@@ -39,10 +38,7 @@ use co_messages::{
 };
 use co_session::session::SessionId;
 use co_store::{
-    roster::{
-        Directory,
-        Session,
-    },
+    roster::Directory,
     store::ReadStore,
 };
 use serde_json::value::RawValue;
@@ -53,7 +49,6 @@ use super::described::{
     Nearby,
     Nearest,
 };
-use crate::cmd::ledger::Staffed;
 
 /// Takes the members' steps and the switch, and finds the texts nearest to some words.
 pub struct MemorySteps<C> {
@@ -150,16 +145,8 @@ impl<C: Clock> MemorySteps<C> {
         if let Some(name) = &asked.member {
             readers.push(self.one(&self.staff.reach()?.directory, name)?);
         }
-        let readers = readers.into_iter().map(|id| Session { id, claude: None });
-        let readers: Vec<Session> = readers.collect();
-        let staffed = Staffed::of(&self.store, &self.nearby.memories.build)?;
-        let may_read = |text: &Text| {
-            let shows = |task: &TaskId| {
-                let mut readers = readers.iter();
-                readers.all(|reader| staffed.shows(task.as_str(), reader))
-            };
-            text.kept_by.as_ref().is_none_or(shows)
-        };
+        let rights = self.nearby.memories.rights(&readers)?;
+        let may_read = |text: &Text| rights.may_read(text);
         let now = self.clock.now();
         self.nearby.to(&asked.words, asked.most, now, may_read)
     }

@@ -15,6 +15,7 @@ use std::{
 };
 
 use co_core::{
+    At,
     IfThere as _,
     Replace as _,
     TaskId,
@@ -81,6 +82,8 @@ pub struct Text {
     pub words: String,
     /// When it matters by what its writer said, such as the question a note answers.
     pub moments: Vec<String>,
+    /// Since when it is there; none for a part of a file.
+    pub from: Option<At>,
     /// For whom it holds.
     pub reach: String,
     /// What ends it.

@@ -65,6 +65,7 @@ use co_staff::agent::{
 };
 use co_store::{
     log::LogRow as _,
+    roster::Session,
     stamp::UtcDay as _,
     store::ReadStore,
 };
@@ -77,6 +78,8 @@ use serde::{
     Deserialize,
     Serialize,
 };
+
+use crate::cmd::ledger::Staffed;
 
 /// The folder of the passages' vectors, in the home's cache: this search's alone.
 const VECTORS: &str = "co/described";
@@ -132,6 +135,57 @@ impl Memories {
         }
         Ok(texts)
     }
+
+    /// What the members with these ids may all read.
+    pub fn rights(&self, members: &[String]) -> Result<Rights, Refusal> {
+        let sessions = members.iter().map(|id| Session {
+            id: id.clone(),
+            claude: None,
+        });
+        Ok(Rights {
+            staffed: Staffed::of(&self.store, &self.build)?,
+            readers: sessions.collect(),
+        })
+    }
+
+    /// Those of [`Memories::texts`] that the member with the id `member` may read.
+    pub fn readable_by(
+        &self,
+        member: &str,
+        now: Timestamp,
+    ) -> Result<Vec<Text>, Refusal> {
+        let rights = self.rights(&[member.to_owned()])?;
+        let mut texts = self.texts(now)?;
+        texts.retain(|text| rights.may_read(text));
+        Ok(texts)
+    }
+
+    /// The one of them with the id `id`; none where it is over, or where `member` may not read it.
+    pub fn one(
+        &self,
+        id: &str,
+        member: &str,
+        now: Timestamp,
+    ) -> Result<Option<Text>, Refusal> {
+        let texts = self.readable_by(member, now)?;
+        Ok(texts.into_iter().find(|text| text.id == id))
+    }
+}
+
+/// What some members may all read.
+pub struct Rights {
+    staffed: Staffed,
+    readers: Vec<Session>,
+}
+
+impl Rights {
+    /// Whether each of them may read `text`.
+    pub fn may_read(&self, text: &Text) -> bool {
+        text.kept_by.as_ref().is_none_or(|task| {
+            let mut readers = self.readers.iter();
+            readers.all(|reader| self.staffed.shows(task.as_str(), reader))
+        })
+    }
 }
 
 /// What the memory holds as a [`Text`].
@@ -157,6 +211,7 @@ impl Remembered for Decision {
                 keeps.unwrap_or_default()
             ),
             moments: Vec::new(),
+            from: Some(self.at),
             reach: match (&self.reach, &self.task) {
                 (Some(reach), _) => reach.level().to_string(),
                 (None, Some(task)) => format!("not said, recorded in {task}"),
@@ -187,6 +242,7 @@ impl Remembered for Standing {
             kind: TextKind::Note,
             words: self.note.form.text.to_string(),
             moments: topic.into_iter().chain(event).collect(),
+            from: Some(self.note.at),
             reach: match roles.is_empty() {
                 true => "every member".to_owned(),
                 false => format!("the roles {}", roles.join(", ")),
@@ -209,6 +265,7 @@ impl Remembered for Unit {
             kind,
             words: self.text(),
             moments: Vec::new(),
+            from: None,
             reach: "every member".to_owned(),
             until: "its text changes".to_owned(),
             kept_by: None,
