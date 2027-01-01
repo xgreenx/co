@@ -279,7 +279,7 @@ pub struct Charge<'a> {
     pub agent: bool,
 }
 
-/// Tokens by task, by member and by kind, what no task can be named for, what each member's `co agent` jobs spent, and
+/// Tokens by task, by member and by kind, what no task can be named for, what each member's jobs of a model spent, and
 /// when each task was worked on. A standing member on a role in `briefed` counts on a task under its role's own kind.
 #[derive(Default)]
 pub struct Ledger {
@@ -378,7 +378,7 @@ impl Ledger {
         }
     }
 
-    /// Adds a `co agent` job `member` ran, apart from its own turns, and its USD to the UTC day it ended.
+    /// Adds a job of a model that ran for `member`, apart from its own turns, and its USD to the UTC day it ended.
     pub fn job(&mut self, member: &Member, job: &JobSpend) {
         *self.days.entry(job.at.utc_day()).or_default() += job.tokens.usd;
         self.jobs

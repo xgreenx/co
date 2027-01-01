@@ -39,6 +39,7 @@ use co_memory::{
     },
 };
 use co_store::stamp::UtcDay as _;
+use co_usage::Jobs;
 use jiff::Timestamp;
 
 use super::described::Nearby;
@@ -52,6 +53,8 @@ pub struct Fits<C> {
     pub program: PathBuf,
     /// What the looks of the day cost.
     pub purse: Purse,
+    /// What each member's jobs spent, the questions of its looks among them.
+    pub jobs: Jobs,
     /// What the judge weighed lately.
     pub weighed: Weighed,
     /// The time.
@@ -74,7 +77,8 @@ impl<C> Fits<C> {
     fn without(&self, step: &Step, texts: &[Text]) -> BTreeSet<String> {
         let mut without = self.weighed.still(step);
         if let Ok(conversation) = step.conversation.to_string().parse() {
-            let seen = Seen::of_thread(&self.nearby.home, &conversation, &step.thread);
+            let seen =
+                Seen::of_thread(&self.nearby.memories.home, &conversation, &step.thread);
             let ids: Vec<&str> = texts.iter().map(|text| text.id.as_str()).collect();
             without.extend(seen.memories(&ids));
         }
@@ -93,7 +97,13 @@ impl Shown for Text {
     /// The line of it in which the copied `words` stand. Of a decision it is one of the owner's own words or of what they settle:
     /// the question that he was asked is none of his. None where it stands elsewhere.
     fn line(&self, words: &str) -> Option<&str> {
-        self.says.as_ref().unwrap_or(&self.words).line_of(words)
+        match &self.says {
+            Some(says) => says
+                .words
+                .line_of(words)
+                .or_else(|| says.settles.line_of(words)),
+            None => self.words.line_of(words),
+        }
     }
 
     /// The command that prints all of it. A file stands there by its whole path: where the member works, another one may have its name.
@@ -167,6 +177,7 @@ impl<C: Clock + Send + Sync> Finder for Fits<C> {
             writer: looks.writer().map(str::to_owned),
             without,
             folder: self.nearby.state.clone(),
+            jobs: self.jobs.log(member),
             ends,
         };
         let most = look.most();

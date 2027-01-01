@@ -13,9 +13,8 @@ use clap::{
     Arg,
     Command,
 };
+use co_ledger::Guide;
 
-/// The text of a skill, in each skill's folder.
-const SKILL: &str = "SKILL.md";
 /// The words a command may stand behind at the start of a shell's command, besides none.
 const BEFORE: [&str; 11] = [
     "&&", "||", "|", ";", "(", "$(", "!", "then", "do", "exec", "time",
@@ -52,16 +51,8 @@ impl Texts {
 
     /// The text of each skill below `skills`, in order of their folders.
     pub(crate) fn skills(skills: &Path) -> Texts {
-        let mut files: Vec<PathBuf> = fs::read_dir(skills)
-            .into_iter()
-            .flatten()
-            .flatten()
-            .map(|entry| entry.path().join(SKILL))
-            .filter(|file| file.is_file())
-            .collect();
-        files.sort();
         Texts(
-            files
+            Guide::skill_files(skills)
                 .into_iter()
                 .map(|file| (file.display().to_string(), file))
                 .collect(),

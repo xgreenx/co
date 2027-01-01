@@ -114,8 +114,8 @@ enum Action {
         /// The member, by its name; all without it, those turned on by name too.
         member: Option<String>,
     },
-    /// Print the texts of the memory that are nearest to some words, by when each matters and by its own words: decisions, notes and
-    /// the company's own texts that you may read.
+    /// Print the texts of the memory that are nearest to some words, by when each matters and by its own words: decisions, notes, the
+    /// company's own texts and skills that you may read.
     Near {
         /// What somebody does or is about to do, in a sentence.
         words: String,
@@ -281,8 +281,8 @@ impl Context<'_> {
                 store: Arc::clone(store),
                 ledger: Arc::new(KeptLedger::of(Arc::clone(store))),
                 build: build.clone(),
+                home: company.home()?.clone(),
             },
-            home: company.home()?.clone(),
             state: company.state_dir()?,
         };
         let Nearest { texts, of, lacking } = nearby.to(asked, company.now(), &readers)?;

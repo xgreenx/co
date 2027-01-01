@@ -11,7 +11,6 @@ use std::{
 
 use super::{
     Answered,
-    End,
     Helpers,
     Look,
     Mind,
@@ -78,7 +77,7 @@ impl Look {
             return Ok(Named {
                 places,
                 dollars: 0.0,
-                end: End::Answered,
+                lost: None,
             });
         }
         let listed = places.iter().zip(1..).filter_map(|(place, nth)| {
@@ -96,12 +95,12 @@ impl Look {
             Ok(Answered { text, dollars }) => Named {
                 places: kept(&text, &places),
                 dollars,
-                end: End::Answered,
+                lost: None,
             },
-            Err(Unanswered { dollars, end }) => Named {
+            Err(Unanswered { dollars, lost }) => Named {
                 places,
                 dollars,
-                end,
+                lost: Some(lost),
             },
         })
     }

@@ -84,13 +84,20 @@ pub struct Text {
     pub kept_by: Option<TaskId>,
     /// The one task that it holds for; none for one that reaches further.
     pub task: Option<String>,
-    /// The owner's own words of a decision and what they settle, which its `words` hold beside what he was asked; none for another
-    /// text.
-    #[serde(skip)]
-    pub says: Option<String>,
+    /// What a decision says, which its `words` hold beside what the owner was asked; none for another text.
+    pub says: Option<Says>,
     /// The file that it is a part of; none for one of the store.
     #[serde(skip)]
     pub file: Option<PathBuf>,
+}
+
+/// What a decision of the owner's says.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Says {
+    /// The owner's own words.
+    pub words: String,
+    /// What they settle, in a sentence.
+    pub settles: String,
 }
 
 /// The digest of a text's words.
@@ -113,6 +120,11 @@ impl Text {
     /// The key of its description: another wording is another text.
     pub fn key(&self) -> Key {
         Key(digest(&self.words))
+    }
+
+    /// Its short form: what a decision settles, and all words of another text.
+    pub fn short(&self) -> &str {
+        self.says.as_ref().map_or(&self.words, |says| &says.settles)
     }
 }
 

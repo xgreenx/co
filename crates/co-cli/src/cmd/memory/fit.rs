@@ -8,14 +8,17 @@ use std::{
         Read as _,
         Write,
     },
+    path::PathBuf,
     sync::Arc,
     time::Duration,
 };
 
 use co_core::{
+    Clock as _,
     Env,
     Home,
     Refusal,
+    RunError,
     System,
     SystemClock,
 };
@@ -27,9 +30,10 @@ use co_memory::{
     },
     finder::fit::{
         Answered,
-        End,
+        Cause,
         Helpers,
         Look,
+        Lost,
         Mind,
         Question,
         Readable,
@@ -41,7 +45,9 @@ use co_staff::agent::{
     Cents,
     Job,
     Model,
+    Spent,
 };
+use co_usage::Fault;
 
 use crate::{
     Context,
@@ -59,13 +65,44 @@ struct Beside {
     home: Home,
     env: Env,
     vectors: Vectors,
+    /// The log of what the questions spent.
+    jobs: PathBuf,
 }
 
 impl Beside {
-    fn failed(dollars: f64) -> Unanswered {
+    /// What failed by `cause` and cost nothing.
+    fn failed(cause: Cause) -> Unanswered {
         Unanswered {
-            end: End::Failed,
-            dollars,
+            lost: Lost::Failed(cause),
+            dollars: 0.0,
+        }
+    }
+
+    /// How a question is lost by `error`, whose own words may quote the conversation.
+    fn lost(error: &AgentError) -> Lost {
+        Lost::Failed(match error {
+            AgentError::Run(RunError::Timeout { .. }) => return Lost::Late,
+            AgentError::Empty
+            | AgentError::Folder { .. }
+            | AgentError::Private(_)
+            | AgentError::Unwritten(_)
+            | AgentError::Run(RunError::Spawn { .. }) => Cause::Start,
+            AgentError::Run(_) | AgentError::Unanswered { .. } => Cause::Silent,
+            AgentError::Failed { fault, .. } => match fault {
+                Fault::SignIn => Cause::SignIn,
+                Fault::Model => Cause::Model,
+                Fault::Money => Cause::Money,
+                Fault::Limit => Cause::Limit,
+                Fault::Service => Cause::Service,
+                Fault::Other => Cause::Error,
+            },
+        })
+    }
+
+    /// Has `co usage` count what a question `spent`. It is paid for, so its answer goes on where this fails.
+    fn counts(&self, spent: &Spent) {
+        if let Err(error) = spent.job(SystemClock.now()).add_to(&self.jobs) {
+            tracing::warn!(%error, "co memory fit: `co usage` does not count a question");
         }
     }
 }
@@ -79,7 +116,7 @@ impl Helpers for Beside {
         };
         let most = Cents(question.mind.most());
         let job = Job::of_text(question.asks.clone(), model)
-            .map_err(|_| Beside::failed(0.0))?
+            .map_err(|_| Beside::failed(Cause::Start))?
             .unnamed_system(question.long.clone())
             .effort(effort)
             .within(question.within)
@@ -91,11 +128,15 @@ impl Helpers for Beside {
         // It stays in this program's process group, with which the daemon ends it.
         let runner = System { grace: GRACE };
         let answer = job.answer(&runner, &self.home, &self.env);
+        let spent = match &answer {
+            Ok(answer) => Some(&answer.spent),
+            Err(error) => error.spent(),
+        };
+        if let Some(spent) = spent {
+            self.counts(spent);
+        }
         let answer = answer.map_err(|error| Unanswered {
-            end: match &error {
-                AgentError::Run(co_core::RunError::Timeout { .. }) => End::Late,
-                _ => End::Failed,
-            },
+            lost: Beside::lost(&error),
             dollars: match &error {
                 // It never told, so it may have cost all.
                 AgentError::Unanswered { .. } => f64::from(most.0) / 100.0,
@@ -120,7 +161,7 @@ impl Helpers for Beside {
         .only(&[By::Situation, By::Moment]);
         let near = self.vectors.beside(passages).map_err(|error| {
             tracing::warn!(%error, "co memory fit: the search does not open");
-            Beside::failed(0.0)
+            Beside::failed(Cause::Search)
         })?;
         let places: HashMap<&str, usize> = texts
             .iter()
@@ -129,7 +170,7 @@ impl Helpers for Beside {
             .collect();
         let found = lines.iter().map(|(measure, line)| {
             let candidates = near.by(*measure, line, most, |_| true);
-            let candidates = candidates.map_err(|_| Beside::failed(0.0))?;
+            let candidates = candidates.map_err(|_| Beside::failed(Cause::Search))?;
             let places = candidates.iter().filter_map(|candidate| {
                 let place = places.get(candidate.text.id.as_str())?;
                 Some((*place, candidate.score))
@@ -152,6 +193,7 @@ impl Context<'_> {
         let home = self.company.home()?.clone();
         let helpers = Beside {
             vectors: Vectors::of(self.company.build(), &home, &look.folder)?,
+            jobs: look.jobs.clone(),
             env: self.company.env().clone(),
             home,
         };

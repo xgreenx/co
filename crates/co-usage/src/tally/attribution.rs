@@ -250,7 +250,7 @@ struct Answering<'a> {
 }
 
 impl<'a> Answering<'a> {
-    /// The `co agent` jobs `member` ran, in the logs `jobs` names by each id a session of its own can have.
+    /// The jobs of a model that ran for `member`, in the logs `jobs` names by each id a session of its own can have.
     fn jobs(&self, jobs: &Jobs, member: &Member) -> impl Iterator<Item = &'a JobSpend> {
         let logs = &self.inner.logs;
         let ids = member.keys.union(&member.claude);

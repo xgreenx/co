@@ -160,6 +160,14 @@ pub struct ToolResponse {
         skip_serializing_if = "Option::is_none"
     )]
     pub task_id: Option<String>,
+    /// The id of what TaskStop stopped. Other tools give another thing this name.
+    #[serde(
+        default,
+        rename = "task_id",
+        deserialize_with = "Lenient::option",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub stopped_task: Option<String>,
 }
 
 /// The text that Read answers with.

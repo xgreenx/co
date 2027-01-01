@@ -87,7 +87,7 @@ impl Ask {
     }
 }
 
-/// Tokens and time in progress per task, tokens tied to no task and `co agent` jobs' per member, USD per UTC day, each
+/// Tokens and time in progress per task, tokens tied to no task and those of jobs of a model per member, USD per UTC day, each
 /// member's live state, the keys merged into another, how many logs are left to read, how many places the last listing
 /// could not read, and when the totals were answered when they are the last full answer kept.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -98,7 +98,8 @@ pub struct Document {
     pub tasks: IndexMap<String, TaskSpend>,
     /// Each member's tokens no task can be named for.
     pub untied: IndexMap<String, Tokens>,
-    /// What each member's `co agent` jobs spent, which counts for no task and in no other of the member's figures.
+    /// What each member's jobs of a model spent, those of `co agent` and of the looks for memories, which counts for no task and in no
+    /// other of the member's figures.
     #[serde(default)]
     pub jobs: IndexMap<String, Tokens>,
     /// USD per UTC day, rounded to four places.

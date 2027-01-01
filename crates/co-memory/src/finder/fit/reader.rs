@@ -10,7 +10,6 @@ use serde::Deserialize;
 
 use super::{
     Answered,
-    End,
     Helpers,
     Look,
     Mind,
@@ -31,8 +30,6 @@ pub(crate) const PARTS: usize = 3;
 const PART: usize = 225_000;
 /// The characters of a short form: as many as [`PARTS`] parts hold, and never fewer than the last.
 const SHORT: [usize; 12] = [300, 280, 260, 240, 220, 200, 180, 160, 140, 120, 100, 80];
-/// What stands before the line that a decision settles.
-const SETTLES: &str = "Settles: ";
 /// How many letters of the words that a model repeats have to stand in the line that it names.
 const SAME: usize = 12;
 
@@ -58,10 +55,12 @@ fn plain(text: &str) -> String {
 impl Readable {
     /// It on one line: its place, for whom it holds, and its short form of at most `most` characters.
     fn line(&self, place: usize, most: usize) -> String {
-        let words = &self.text.words;
-        let settles = words.lines().find_map(|line| line.strip_prefix(SETTLES));
-        let short = settles.unwrap_or(words);
-        let short = short.split_whitespace().collect::<Vec<_>>().join(" ");
+        let short = self
+            .text
+            .short()
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
         let short = match short.char_indices().nth(most) {
             Some((end, _)) => format!("{}…", &short[..end]),
             None => short,
@@ -157,7 +156,7 @@ impl Look {
         Ok(Named {
             places: Look::by_turns(lists.iter().map(Vec::as_slice)),
             dollars,
-            end: End::Answered,
+            lost: None,
         })
     }
 }

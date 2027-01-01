@@ -114,6 +114,28 @@ impl SignedIn for Env {
     }
 }
 
+/// What kept claude from an answer, as far as its result tells.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Fault {
+    /// Nobody is signed in, or the sign-in is refused.
+    SignIn,
+    /// The model is not there, or not for this account.
+    Model,
+    /// The session spent all that it may.
+    Money,
+    /// The account's limit is reached.
+    Limit,
+    /// The vendor's service failed.
+    Service,
+    /// Something else.
+    Other,
+}
+
+/// How claude names the end of a session that spent all that `--max-budget-usd` gives it.
+const SPENT: &str = "error_max_budget_usd";
+/// How claude names that nobody is signed in: it asked nothing, so no status stands beside it.
+const SIGNED_OUT: &str = "no_credential";
+
 /// The result claude prints, whole with `--output-format json` and as the last line of `stream-json`. `A` is the answer
 /// in the session's `--json-schema`.
 #[derive(Debug, Deserialize)]
@@ -121,6 +143,15 @@ pub struct HeadlessEnd<A> {
     /// Whether the session failed; `result` says why.
     #[serde(default)]
     pub is_error: bool,
+    /// The kind of its end.
+    #[serde(default)]
+    subtype: Option<String>,
+    /// The HTTP status of the vendor's refusal; none where it refused nothing.
+    #[serde(default)]
+    api_error_status: Option<u16>,
+    /// Claude's own name of the fault.
+    #[serde(default)]
+    api_error: Option<String>,
     /// The answer's text.
     #[serde(default)]
     pub result: Option<String>,
@@ -150,6 +181,21 @@ struct ModelUsage {
 }
 
 impl<A> HeadlessEnd<A> {
+    /// What kept a session that failed from its answer.
+    pub fn fault(&self) -> Fault {
+        if self.subtype.as_deref() == Some(SPENT) {
+            return Fault::Money;
+        }
+        match self.api_error_status {
+            Some(401 | 403) => Fault::SignIn,
+            Some(404) => Fault::Model,
+            Some(429) => Fault::Limit,
+            Some(500..) => Fault::Service,
+            None if self.api_error.as_deref() == Some(SIGNED_OUT) => Fault::SignIn,
+            _ => Fault::Other,
+        }
+    }
+
     /// Every model's tokens, at the list price claude counted, its web searches' fee included.
     pub fn spent(&self) -> Tokens {
         let used = || self.models.values();

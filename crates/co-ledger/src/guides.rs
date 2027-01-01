@@ -13,11 +13,15 @@ use std::{
 use co_core::{
     Build,
     ConfigError,
+    IfThere as _,
 };
 use serde::Deserialize;
 
 /// The file's name in the build folder.
 const FILE: &str = "recall.toml";
+
+/// The file of a skill's folder that holds the skill.
+const SKILL: &str = "SKILL.md";
 
 /// `recall.toml`: files of the checkout, and folders whose Markdown files count.
 #[derive(Default, Deserialize)]
@@ -29,7 +33,7 @@ struct RecallFile {
 /// One of the company's own texts.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Guide {
-    /// Its path in the checkout, `docs/org.md`.
+    /// Its path in the checkout, `docs/org.md`; the whole path of a skill that lies elsewhere.
     pub file: String,
     /// What it says.
     pub text: String,
@@ -40,6 +44,37 @@ impl Guide {
     pub fn all(build: &Build) -> Result<Vec<Guide>, ConfigError> {
         let listed: RecallFile = build.read_if_there(FILE)?.unwrap_or_default();
         Ok(listed.read(&build.checkout()))
+    }
+
+    /// The file of the skill in each folder right in `folder`, by name; none where no folder is there.
+    pub fn skill_files(folder: &Path) -> Vec<PathBuf> {
+        let listed = fs::read_dir(folder).if_there();
+        let listed = listed.and_then(|entries| {
+            let paths = entries.into_iter().flatten();
+            let paths = paths.map(|entry| Ok(entry?.path().join(SKILL)));
+            paths.collect::<io::Result<Vec<PathBuf>>>()
+        });
+        let mut files = listed.unwrap_or_else(|error| {
+            tracing::warn!(folder = %folder.display(), %error, "the folder of the skills was not read");
+            Vec::new()
+        });
+        files.retain(|path| path.is_file());
+        files.sort();
+        files
+    }
+
+    /// The skills in `folder`, each named by its place below `root`. One that does not read is left out with a warning.
+    pub fn skills(root: &Path, folder: &Path) -> Vec<Guide> {
+        let files = Guide::skill_files(folder).into_iter();
+        let skills = files.filter_map(|path| {
+            let text = fs::read_to_string(&path).inspect_err(|error| {
+                tracing::warn!(path = %path.display(), %error, "a skill was not read");
+            });
+            let file = path.strip_prefix(root).unwrap_or(&path);
+            let file = file.display().to_string();
+            text.ok().map(|text| Guide { file, text })
+        });
+        skills.collect()
     }
 
     /// The places of `recall.toml` in `build` that hold no text.

@@ -76,11 +76,51 @@ pub enum End {
     Failed,
 }
 
+/// Why a part of a look failed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Cause {
+    /// The search of the situations did not open or did not answer.
+    Search,
+    /// The model's program did not start.
+    Start,
+    /// It ended without a result.
+    Silent,
+    /// Nobody is signed in, or the sign-in is refused.
+    SignIn,
+    /// No model has the name that the settings give.
+    Model,
+    /// The question cost all that it may.
+    Money,
+    /// The account's limit is reached.
+    Limit,
+    /// The vendor's service failed.
+    Service,
+    /// The model's program told another error.
+    Error,
+    /// The answer has another form than was asked for.
+    Unread,
+    /// The way's own code panicked.
+    Panic,
+}
+
+/// How a part of a look was lost.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Lost {
+    /// Its time was over.
+    Late,
+    /// It failed.
+    Failed(Cause),
+}
+
 /// What a part of a look did.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Part {
     /// How it ended.
     pub end: End,
+    /// Why it failed; none where it did not.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cause: Option<Cause>,
     /// What it cost, as far as it told.
     pub dollars: f64,
     /// How long it took.
@@ -96,6 +136,24 @@ pub struct Report {
     pub ways: Vec<(Way, Part)>,
     /// The writer; none where the settings name none, and where no way named anything.
     pub writer: Option<Part>,
+}
+
+impl Part {
+    /// One that was `lost`, or that answered, for `dollars` after the time `took`.
+    fn of(lost: Option<Lost>, dollars: f64, took: Duration, named: Vec<String>) -> Part {
+        let (end, cause) = match lost {
+            None => (End::Answered, None),
+            Some(Lost::Late) => (End::Late, None),
+            Some(Lost::Failed(cause)) => (End::Failed, Some(cause)),
+        };
+        Part {
+            end,
+            cause,
+            dollars,
+            milliseconds: took.as_millis() as u64,
+            named,
+        }
+    }
 }
 
 impl Report {
@@ -170,6 +228,8 @@ pub struct Look {
     pub without: BTreeSet<String>,
     /// The daemon's own folder of the store, which holds the vectors of the situations.
     pub folder: PathBuf,
+    /// The log that gets a line for what each of its questions to a model spent.
+    pub jobs: PathBuf,
     /// When the program is ended.
     pub ends: Timestamp,
 }
@@ -235,8 +295,8 @@ pub struct Answered {
 /// Why there is no answer.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Unanswered {
-    /// [`End::Late`] or [`End::Failed`].
-    pub end: End,
+    /// How it was lost.
+    pub lost: Lost,
     /// What it cost all the same, as far as it told.
     pub dollars: f64,
 }
@@ -261,15 +321,15 @@ pub(crate) struct Named {
     /// Places in the look's texts, the best first.
     places: Vec<usize>,
     dollars: f64,
-    /// How it ended: one whose model gave no answer may name what it found before.
-    end: End,
+    /// How its model's answer was lost: it names what it found before. None where the model answered.
+    lost: Option<Lost>,
 }
 
 impl Unanswered {
     /// An answer for `dollars` that nobody can read.
     fn unread(dollars: f64) -> Unanswered {
         Unanswered {
-            end: End::Failed,
+            lost: Lost::Failed(Cause::Unread),
             dollars,
         }
     }
@@ -350,22 +410,18 @@ impl Look {
             &now,
             whole.saturating_sub(began.elapsed()),
         );
-        let (bears, end, dollars) = match kept {
-            Ok((bears, dollars)) => (bears, End::Answered, dollars),
-            Err(Unanswered { end, dollars }) => (Vec::new(), end, dollars),
+        let (bears, lost, dollars) = match kept {
+            Ok((bears, dollars)) => (bears, None, dollars),
+            Err(Unanswered { lost, dollars }) => (Vec::new(), Some(lost), dollars),
         };
-        report.writer = Some(Part {
-            end,
-            dollars,
-            milliseconds: asked.elapsed().as_millis() as u64,
-            named: bears.iter().map(|one| one.id.clone()).collect(),
-        });
+        let named = bears.iter().map(|one| one.id.clone()).collect();
+        report.writer = Some(Part::of(lost, dollars, asked.elapsed(), named));
         let weighed = places.iter().filter_map(|place| look.texts.get(*place));
         Fitting {
             bears,
-            weighed: match end {
-                End::Answered => weighed.map(|one| one.text.id.clone()).collect(),
-                End::Late | End::Failed => Vec::new(),
+            weighed: match lost {
+                None => weighed.map(|one| one.text.id.clone()).collect(),
+                Some(_) => Vec::new(),
             },
             most,
             report,
@@ -401,29 +457,24 @@ impl Look {
         let heard = asked.into_iter().map(|(way, told)| {
             let heard = told.recv_timeout(within.saturating_sub(began.elapsed()));
             let (found, took) = heard.unwrap_or_else(|error| {
-                let end = match error {
-                    mpsc::RecvTimeoutError::Timeout => End::Late,
-                    // It panicked.
-                    mpsc::RecvTimeoutError::Disconnected => End::Failed,
+                let lost = match error {
+                    mpsc::RecvTimeoutError::Timeout => Lost::Late,
+                    mpsc::RecvTimeoutError::Disconnected => Lost::Failed(Cause::Panic),
                 };
                 let dollars = way.most();
-                (Err(Unanswered { end, dollars }), began.elapsed())
+                (Err(Unanswered { lost, dollars }), began.elapsed())
             });
-            let (places, end, dollars) = match found {
+            let (places, lost, dollars) = match found {
                 Ok(Named {
                     places,
                     dollars,
-                    end,
-                }) => (places, end, dollars),
-                Err(Unanswered { end, dollars }) => (Vec::new(), end, dollars),
+                    lost,
+                }) => (places, lost, dollars),
+                Err(Unanswered { lost, dollars }) => (Vec::new(), Some(lost), dollars),
             };
             let ids = places.iter().filter_map(|place| self.texts.get(*place));
-            let part = Part {
-                end,
-                dollars,
-                milliseconds: took.as_millis() as u64,
-                named: ids.map(|one| one.text.id.clone()).collect(),
-            };
+            let named = ids.map(|one| one.text.id.clone()).collect();
+            let part = Part::of(lost, dollars, took, named);
             (way, part, places)
         });
         heard.collect()
