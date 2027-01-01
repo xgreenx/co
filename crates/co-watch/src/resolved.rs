@@ -353,6 +353,14 @@ pub enum ResolvedError {
     Offers(#[from] Refusal),
 }
 
+/// What came of the rows that stand otherwise than before.
+struct Turned {
+    /// Who hears of them.
+    tells: Vec<Tell>,
+    /// The free ones, each by its task and its id, whose offer reached nobody, as each who could take it was at work.
+    unheard: Vec<(String, String)>,
+}
+
 /// The open tasks and their plans as one pass reads them.
 struct Look {
     tasks: Vec<Arc<Task>>,
@@ -827,24 +835,22 @@ impl Look {
         matches!(mark, Mark::Ready(_)) && row.free_for().is_some() && before != Some(mark)
     }
 
-    /// Who hears of the rows that stand otherwise than `before` says, the free ones offered by `offers`. `paused` are
-    /// the tasks the owner had paused then. A free row whose offer reached nobody `now` stays in `marks` as it was, so that the next
-    /// pass offers it, and in `unoffered`, until somebody hears of it.
+    /// Who hears of the rows that stand otherwise than `before` says, the free ones offered by `offers`; what `told` has is of the
+    /// pass before.
     fn turned(
         &self,
-        marks: &mut Marks,
+        marks: &Marks,
         before: &Marks,
-        paused: &BTreeSet<String>,
+        told: &ResolvedTold,
         offers: &impl Offering,
-        (unoffered, now): (&mut Since, Timestamp),
-    ) -> Result<Vec<Tell>, Refusal> {
-        let waited = mem::take(unoffered);
+    ) -> Result<Turned, Refusal> {
+        let mut unheard = Vec::new();
         let (mut tells, mut free) = (Vec::new(), Vec::new());
         let mut unpointed: BTreeMap<&str, Vec<String>> = BTreeMap::new();
         let mut stepless: BTreeMap<&str, Vec<String>> = BTreeMap::new();
         let mut featureless: BTreeMap<&str, Vec<String>> = BTreeMap::new();
         for task in self.open() {
-            let goes_on = task.paused.is_none() && paused.contains(&task.id);
+            let goes_on = task.paused.is_none() && told.paused.contains(&task.id);
             for row in self.rows(task) {
                 let id = row.id();
                 let Some(mark) = marks.get(&task.id).and_then(|rows| rows.get(id)) else {
@@ -859,7 +865,7 @@ impl Look {
                     Some(Mark::Taken(by)) => Some(by.as_str()),
                     _ => None,
                 };
-                let since = waited.get(&task.id).and_then(|rows| rows.get(id));
+                let since = told.unoffered.get(&task.id).and_then(|rows| rows.get(id));
                 match (was, mark) {
                     _ if Look::newly_free(row, mark, was)
                         && since.is_some_and(|since| {
@@ -955,7 +961,7 @@ impl Look {
             tells.push(Tell::act(lead, text, Wake::Now));
         }
         if free.is_empty() {
-            return Ok(tells);
+            return Ok(Turned { tells, unheard });
         }
         // The first offer is the one that a member at rest reads first.
         let places = self.places();
@@ -964,16 +970,7 @@ impl Look {
             let (task, id) = (one.task, one.row.id());
             match offer {
                 Offer::Told(heard) if heard.is_empty() => {
-                    let since = waited.get(&task.id).and_then(|rows| rows.get(id));
-                    let since = since.copied().unwrap_or_else(|| Look::opened_by(now));
-                    let rows = unoffered.entry(task.id.clone()).or_default();
-                    rows.insert(id.to_owned(), since);
-                    let was = before.get(&task.id).and_then(|rows| rows.get(id));
-                    let rows = marks.entry(task.id.clone()).or_default();
-                    match was {
-                        Some(was) => rows.insert(id.to_owned(), was.clone()),
-                        None => rows.remove(id),
-                    };
+                    unheard.push((task.id.clone(), id.to_owned()));
                 }
                 Offer::Told(heard) => tells.extend(heard),
                 Offer::Beside => {}
@@ -987,7 +984,7 @@ impl Look {
                 }
             }
         }
-        Ok(tells)
+        Ok(Turned { tells, unheard })
     }
 
     /// The question to a lead for each name of `never` that no row waited for in vain before.
@@ -1302,14 +1299,21 @@ impl<O: Offering> Duty for Resolved<O> {
         let mut tells = match before {
             None => look.first(),
             Some(before) => {
-                let mut tells = look.turned(
-                    &mut marks,
-                    &before,
-                    &told.paused,
-                    &self.offers,
-                    (&mut told.unoffered, now),
-                )?;
-                if !told.unoffered.is_empty() {
+                let Turned { mut tells, unheard } =
+                    look.turned(&marks, &before, told, &self.offers)?;
+                let waited = mem::take(&mut told.unoffered);
+                for (task, id) in unheard {
+                    // It stays as it was, so that the next pass offers it.
+                    let was = before.get(&task).and_then(|rows| rows.get(&id));
+                    let rows = marks.entry(task.clone()).or_default();
+                    match was {
+                        Some(was) => rows.insert(id.clone(), was.clone()),
+                        None => rows.remove(&id),
+                    };
+                    let since = waited.get(&task).and_then(|rows| rows.get(&id));
+                    let since = since.copied().unwrap_or_else(|| Look::opened_by(now));
+                    let rows = told.unoffered.entry(task).or_default();
+                    rows.insert(id, since);
                     self.again = Some(now + LOOK);
                 }
                 tells.extend(
