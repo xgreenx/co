@@ -13,7 +13,10 @@ use std::{
         Read,
         Write,
     },
-    net::Shutdown,
+    net::{
+        Shutdown,
+        SocketAddr,
+    },
     os::unix::{
         fs::{
             PermissionsExt as _,
@@ -269,11 +272,15 @@ struct Answering {
 }
 
 impl ServiceCheck for Answering {
-    fn ports(&self, _pid: Pid) -> io::Result<Vec<u16>> {
-        Ok(self.ports.clone())
+    fn ports(&self, _pid: Pid) -> io::Result<Vec<SocketAddr>> {
+        Ok(self
+            .ports
+            .iter()
+            .map(|&port| SocketAddr::from(([127, 0, 0, 1], port)))
+            .collect())
     }
 
-    fn probe(&self, _port: u16, _ask: &Ask<'_>) -> Answer {
+    fn probe(&self, _address: SocketAddr, _ask: &Ask<'_>) -> Answer {
         Answer::Open(self.status)
     }
 }

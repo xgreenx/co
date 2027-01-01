@@ -131,7 +131,12 @@ impl Program {
         let adapters = vars
             .iter()
             .map(|(name, value)| ((*name).into(), value.into()));
-        let home = [("HOME".into(), home.into())];
+        let home = [
+            ("HOME".into(), home.into()),
+            // Where zsh reads a command's startup files: the CLI's home, so a `.zshenv` laid there takes effect and
+            // an inherited `ZDOTDIR` of a person's terminal cannot send the shells to read elsewhere.
+            ("ZDOTDIR".into(), home.into()),
+        ];
         Ok(Start {
             argv: argv.collect(),
             vars: own.chain(home).chain(adapters).collect(),

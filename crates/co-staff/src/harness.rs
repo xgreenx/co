@@ -1,6 +1,7 @@
 //! The harness that runs members' sessions.
 
 use std::{
+    ffi::OsStr,
     io,
     path::PathBuf,
 };
@@ -14,9 +15,6 @@ use co_core::{
 };
 use co_sys::PlainFolder;
 use jiff::Timestamp;
-
-/// How the name of a file begins that is to take the place of one a start lays.
-const SPARE: &str = ".setup-";
 
 /// The launchers' folders, `~/.cache/co-harness/<member name>`, one per member in another harness.
 #[derive(Clone, Debug)]
@@ -47,6 +45,23 @@ impl Launchers {
     }
 }
 
+/// Writing a file whole into a folder, the one way every start does it.
+pub trait WritePlain {
+    /// Writes `bytes` as `name` in this folder, whole and with `mode`. A link in the file's place is refused, and
+    /// nothing is written through one, so a link cannot redirect the write. The temporary file the write renames into
+    /// place is named from `name`, so the same rules that close the final file close it too.
+    fn write_plain(&self, name: &OsStr, bytes: &[u8], mode: u32) -> io::Result<()>;
+}
+
+impl WritePlain for PlainFolder {
+    fn write_plain(&self, name: &OsStr, bytes: &[u8], mode: u32) -> io::Result<()> {
+        // Opened for the refusal of a link alone; a link gives `ELOOP`, not `if_there`'s `NotFound`.
+        self.open_plain(name).if_there()?;
+        let spare = format!("{}-", name.to_string_lossy());
+        self.replace_as(name, &spare, bytes, mode)
+    }
+}
+
 /// Laying a start's files under a CLI's home folder.
 pub trait Lay {
     /// Writes each of `files` into this folder, whole and for everybody to read. Each must have a plain name; a link
@@ -66,9 +81,7 @@ impl Lay for PlainFolder {
                     format!("{}: not a plain file name", file.path.display()),
                 ));
             }
-            // Opened for the refusal of a link alone; a link gives `ELOOP`, not `if_there`'s `NotFound`.
-            self.open_plain(name).if_there()?;
-            self.replace_as(name, SPARE, file.text.as_bytes(), 0o644)?;
+            self.write_plain(name, file.text.as_bytes(), 0o644)?;
         }
         Ok(())
     }

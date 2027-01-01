@@ -83,6 +83,16 @@ impl Vendor {
         }
     }
 
+    /// Whether this CLI serves on this machine, so its `[launcher.adapter.<vendor>.service]` settings must say how its
+    /// service is checked or it does not start. The one place that says which CLIs serve; each such adapter's install
+    /// requires the settings, and each other refuses them.
+    pub fn serves(self) -> bool {
+        match self {
+            Vendor::Antigravity => true,
+            Vendor::Codex | Vendor::Kimi => false,
+        }
+    }
+
     /// The words that each start of its program begins with, whatever it is for.
     fn standing(self) -> Vec<String> {
         match self {
@@ -196,6 +206,15 @@ impl Install {
                 vendor,
                 path: self.program.path().to_owned(),
             }),
+        }
+    }
+
+    /// Refuses an install of `vendor` that carries service settings, for a CLI whose adapter checks no on-machine
+    /// service: the table would otherwise be read and then ignored.
+    pub(crate) fn no_service(&self, vendor: Vendor) -> Result<(), AdapterError> {
+        match self.guard {
+            None => Ok(()),
+            Some(_) => Err(AdapterError::NoService { vendor }),
         }
     }
 }
@@ -373,6 +392,15 @@ pub enum AdapterError {
     /// be checked and does not start.
     #[error("{vendor}: its on-machine service is not configured in its settings")]
     Service {
+        /// The vendor.
+        vendor: Vendor,
+    },
+    /// The CLI's adapter checks no on-machine service, yet its settings configure one: the table would be read and
+    /// then ignored, so the install is refused.
+    #[error(
+        "{vendor}: its adapter checks no on-machine service, so its settings must configure none"
+    )]
+    NoService {
         /// The vendor.
         vendor: Vendor,
     },

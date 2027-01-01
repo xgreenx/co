@@ -192,4 +192,25 @@ impl HarnessToml {
     pub fn skills(&self) -> &[String] {
         &self.launcher.skills
     }
+
+    /// Each vendor that serves on this machine whose `service` table is missing or holds an empty value: the file
+    /// parses, but that CLI does not start, and the launcher's only word of it is in its log, so `co settings check`
+    /// names it here.
+    pub fn services_wanted(&self) -> Vec<Vendor> {
+        self.launcher
+            .adapter
+            .iter()
+            .filter(|(vendor, _)| vendor.serves())
+            .filter(|(_, row)| !row.service.as_ref().is_some_and(ServiceRow::stands))
+            .map(|(vendor, _)| *vendor)
+            .collect()
+    }
+}
+
+impl ServiceRow {
+    /// Whether every value the check needs stands; an empty one is as good as missing. Mirrors
+    /// [`Guarding::stands`](crate::Guarding::stands), which the install maps this into.
+    fn stands(&self) -> bool {
+        self.ports > 0 && !self.clear.is_empty() && !self.ask.is_empty()
+    }
 }

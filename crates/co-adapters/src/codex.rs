@@ -231,6 +231,7 @@ impl Codex {
     /// The install, refused when no executable code-mode host sits beside the executable: Codex starts without one,
     /// and runs no command the member asks for.
     fn of(install: Install) -> Result<Codex, AdapterError> {
+        install.no_service(Vendor::Codex)?;
         let unread = |source| AdapterError::Io {
             path: install.program.path().to_owned(),
             source,

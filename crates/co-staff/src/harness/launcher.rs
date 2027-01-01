@@ -71,7 +71,6 @@ use co_core::{
     CliTokens,
     CompanySession,
     CopyFiles as _,
-    IfThere as _,
     LauncherRecord,
     MemberName,
     Pid,
@@ -108,6 +107,7 @@ use thiserror::Error;
 use crate::{
     doorbell::Doorbell,
     harness::{
+        WritePlain as _,
         guard::{
             Ask,
             Guard,
@@ -124,12 +124,10 @@ const LOCK: &str = "lock";
 pub const SEAT: &str = "program";
 /// The CLI's home under the launcher's folder: its sign-in, its conversations and the files `setup` writes.
 pub const STATE: &str = "state";
-/// How the name of a file begins that is to take the place of one of the setup.
-const SPARE: &str = ".setup-";
 
-/// How long a turn's start waits for a serving CLI's ports to open before the check calls it blind. The service
-/// listens within a fraction of a second; a turn that opens its ports this long, while the process runs on, is a
-/// fault.
+/// How long a turn's start waits for a serving CLI's ports to open before the check faults. The service listens
+/// within a fraction of a second; a turn whose ports have not all opened within this, while the process runs on, is
+/// a fault.
 const GUARD_WINDOW: Duration = Duration::from_secs(15);
 
 /// How long the plan's limits the launcher read stay fresh: a turn that ends later reads them again. The launcher
@@ -503,10 +501,7 @@ impl<'m> Launch<'m> {
                 below.parent().zip(below.file_name()).ok_or_else(|| {
                     io::Error::new(io::ErrorKind::InvalidInput, "a file needs a name")
                 })?;
-            let folder = self.made(folder)?;
-            // Opened for the refusal of a link alone.
-            folder.open_plain(name).if_there()?;
-            folder.replace_as(name, SPARE, bytes, mode)
+            self.made(folder)?.write_plain(name, bytes, mode)
         };
         written()
             .map_err(PlainFolder::explained)
@@ -1209,12 +1204,15 @@ impl Launcher<'_> {
                 guard.ports,
                 GUARD_WINDOW,
                 || {
-                    let missing = held.borrow().is_none();
-                    if missing
-                        && let Some(start) =
-                            record.now().harness.filter(ProcessStart::runs)
-                    {
-                        *held.borrow_mut() = Some(start);
+                    if held.borrow().is_none() {
+                        let start = record.now().harness.filter(ProcessStart::runs);
+                        // Pin the read's process only while the read still runs, looked at after the record is read:
+                        // once it has ended the record may name a later turn's process, which is not this read's.
+                        if running.load(Ordering::Acquire)
+                            && let Some(start) = start
+                        {
+                            *held.borrow_mut() = Some(start);
+                        }
                     }
                     match held.borrow().as_ref() {
                         Some(start) => check.ports(Pid(start.pid.0)),

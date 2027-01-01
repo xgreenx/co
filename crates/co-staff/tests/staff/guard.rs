@@ -1,6 +1,7 @@
-//! The service check: that `Guard::of` asks every port the process opens, waits for the ones that open a moment late,
-//! treats a changed set of ports, a failed finder and an unreadable port as faults, and that `probe` reads a port's
-//! status over plain HTTP. The finder itself (`lsof`) is tested under `macos`, since only macOS runs it.
+//! The service check: that `Guard::of` asks every address the process opens, waits for the ones that open a moment
+//! late, faults a changed set, a failed finder, an unreadable port and one beyond loopback, and treats a process
+//! that closes its ports as it exits as `Gone`, not a fault; and that `probe` reads a port's status over plain HTTP.
+//! The finder itself (`lsof`) is tested under `macos`, since only macOS runs it.
 
 use std::{
     cell::{
@@ -12,7 +13,10 @@ use std::{
         Read as _,
         Write as _,
     },
-    net::TcpListener,
+    net::{
+        SocketAddr,
+        TcpListener,
+    },
     thread,
     time::Duration,
 };
@@ -34,14 +38,19 @@ const ASK: Ask<'static> = Ask {
 /// A window wide enough that no test waits on it; the closures decide each outcome.
 const WIDE: Duration = Duration::from_secs(1);
 
-/// Every port refusing a tokenless request is sound, and each port is asked exactly once.
+/// A loopback address on `port`, the shape the finder returns.
+fn addr(port: u16) -> SocketAddr {
+    SocketAddr::from(([127, 0, 0, 1], port))
+}
+
+/// Every address refusing a tokenless request is sound, and each is asked exactly once.
 #[test]
 fn every_port_that_refuses_its_token_is_sound() {
     let probed = Cell::new(0_usize);
     let guard = Guard::of(
         2,
         WIDE,
-        || Ok(vec![9001, 9002]),
+        || Ok(vec![addr(9001), addr(9002)]),
         || true,
         |_| {
             probed.set(probed.get() + 1);
@@ -65,23 +74,37 @@ fn a_port_that_opens_late_is_still_asked() {
             let n = looks.get();
             looks.set(n + 1);
             // The second port opens only on the second look.
-            Ok(if n == 0 { vec![9001] } else { vec![9001, 9002] })
+            Ok(if n == 0 {
+                vec![addr(9001)]
+            } else {
+                vec![addr(9001), addr(9002)]
+            })
         },
         || true,
-        |port| {
-            probed.borrow_mut().push(port);
+        |address| {
+            probed.borrow_mut().push(address);
             Answer::Refused
         },
     );
 
     assert_eq!(guard, Guard::Sound);
-    assert_eq!(*probed.borrow(), vec![9001, 9002], "both ports are asked");
+    assert_eq!(
+        *probed.borrow(),
+        vec![addr(9001), addr(9002)],
+        "both ports are asked"
+    );
 }
 
 /// A port that answers without a token is a fault.
 #[test]
 fn a_port_that_answers_without_a_token_is_open() {
-    let guard = Guard::of(1, WIDE, || Ok(vec![9001]), || true, |_| Answer::Open(200));
+    let guard = Guard::of(
+        1,
+        WIDE,
+        || Ok(vec![addr(9001)]),
+        || true,
+        |_| Answer::Open(200),
+    );
 
     assert!(
         matches!(guard, Guard::Open(ref why) if why.contains("no token")),
@@ -89,19 +112,119 @@ fn a_port_that_answers_without_a_token_is_open() {
     );
 }
 
-/// A port the check cannot read as HTTP is a fault, never a pass.
+/// A port the check cannot read as HTTP, while the process runs on, is a fault, never a pass.
 #[test]
 fn a_port_the_check_cannot_read_is_open() {
     let guard = Guard::of(
         1,
         WIDE,
-        || Ok(vec![9001]),
+        || Ok(vec![addr(9001)]),
         || true,
         |_| Answer::Blind("connection reset".to_owned()),
     );
 
     assert!(
         matches!(guard, Guard::Open(ref why) if why.contains("could not be checked")),
+        "{guard:?}"
+    );
+}
+
+/// A refused connect while the process is exiting is its end, not a fault: a short read closes its ports a moment
+/// before it exits, so a `Blind` probe once the process is gone is `Gone`.
+#[test]
+fn a_blind_probe_of_a_process_that_has_gone_is_gone() {
+    let guard = Guard::of(
+        1,
+        WIDE,
+        || Ok(vec![addr(9001)]),
+        || false,
+        |_| Answer::Blind("connection refused".to_owned()),
+    );
+
+    assert_eq!(guard, Guard::Gone);
+}
+
+/// A port that answered without a token stays a fault even as the process exits: an answer is not a normal close.
+#[test]
+fn an_answer_without_a_token_is_open_even_as_the_process_exits() {
+    let guard = Guard::of(
+        1,
+        WIDE,
+        || Ok(vec![addr(9001)]),
+        || false,
+        |_| Answer::Open(200),
+    );
+
+    assert!(
+        matches!(guard, Guard::Open(ref why) if why.contains("no token")),
+        "{guard:?}"
+    );
+}
+
+/// A last look that only lost ports while the process is gone is its exit, not a fault.
+#[test]
+fn ports_lost_as_the_process_exits_is_gone() {
+    let stage = Cell::new(0_usize);
+    let guard = Guard::of(
+        1,
+        WIDE,
+        || {
+            Ok(if stage.get() == 0 {
+                vec![addr(9001)]
+            } else {
+                Vec::new()
+            })
+        },
+        || false,
+        |_| {
+            stage.set(1);
+            Answer::Refused
+        },
+    );
+
+    assert_eq!(guard, Guard::Gone);
+}
+
+/// A last look that lost ports while the process still runs is a fault: the set changed with no exit to explain it.
+#[test]
+fn ports_lost_while_the_process_runs_is_open() {
+    let stage = Cell::new(0_usize);
+    let guard = Guard::of(
+        1,
+        WIDE,
+        || {
+            Ok(if stage.get() == 0 {
+                vec![addr(9001)]
+            } else {
+                Vec::new()
+            })
+        },
+        || true,
+        |_| {
+            stage.set(1);
+            Answer::Refused
+        },
+    );
+
+    assert!(
+        matches!(guard, Guard::Open(ref why) if why.contains("ports changed")),
+        "{guard:?}"
+    );
+}
+
+/// A port that listens beyond loopback is a fault: a command of another machine could reach it.
+#[test]
+fn a_port_beyond_loopback_is_open() {
+    let guard = Guard::of(
+        1,
+        WIDE,
+        || Ok(vec![SocketAddr::from(([0, 0, 0, 0], 9001))]),
+        || true,
+        |_| Answer::Refused,
+    );
+
+    assert!(
+        matches!(guard, Guard::Open(ref why) if why.contains("beyond loopback")),
         "{guard:?}"
     );
 }
@@ -117,7 +240,11 @@ fn a_port_that_opens_after_the_check_is_open() {
             let n = looks.get();
             looks.set(n + 1);
             // The extra port shows only on the re-check after the first was asked.
-            Ok(if n == 0 { vec![9001] } else { vec![9001, 9002] })
+            Ok(if n == 0 {
+                vec![addr(9001)]
+            } else {
+                vec![addr(9001), addr(9002)]
+            })
         },
         || true,
         |_| Answer::Refused,
@@ -141,7 +268,11 @@ fn a_port_replaced_by_another_is_open() {
             let n = looks.get();
             looks.set(n + 1);
             // One port when asked, a different one on the re-check.
-            Ok(if n == 0 { vec![9001] } else { vec![9002] })
+            Ok(if n == 0 {
+                vec![addr(9001)]
+            } else {
+                vec![addr(9002)]
+            })
         },
         || true,
         |_| Answer::Refused,
@@ -164,7 +295,7 @@ fn a_finder_that_fails_on_the_last_look_is_a_fault() {
             let n = looks.get();
             looks.set(n + 1);
             match n {
-                0 => Ok(vec![9001]),
+                0 => Ok(vec![addr(9001)]),
                 _ => Err(io::Error::other("the finder broke on the last look")),
             }
         },
@@ -209,7 +340,7 @@ fn too_few_ports_within_the_window_is_a_fault() {
     let guard = Guard::of(
         2,
         Duration::ZERO,
-        || Ok(vec![9001]),
+        || Ok(vec![addr(9001)]),
         || true,
         |_| Answer::Refused,
     );
@@ -225,7 +356,7 @@ fn too_few_ports_within_the_window_is_a_fault() {
 fn a_port_that_asks_for_a_token_is_refused() {
     let (port, server) = answering("401 Unauthorized");
 
-    let answer = guard::probe(port, &ASK);
+    let answer = guard::probe(addr(port), &ASK);
 
     assert_eq!(answer, Answer::Refused);
     server.join().expect("the server thread");
@@ -236,7 +367,7 @@ fn a_port_that_asks_for_a_token_is_refused() {
 fn a_port_that_answers_a_tokenless_request_is_open() {
     let (port, server) = answering("200 OK");
 
-    let answer = guard::probe(port, &ASK);
+    let answer = guard::probe(addr(port), &ASK);
 
     assert_eq!(answer, Answer::Open(200));
     server.join().expect("the server thread");

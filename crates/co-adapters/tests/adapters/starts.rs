@@ -141,6 +141,36 @@ fn card() -> Card {
     }
 }
 
+/// Break: read a non-serving CLI's service table and ignore it. A Codex or Kimi install that carries service
+/// settings is refused, since its adapter checks no on-machine service, so the table would be read and do nothing.
+#[test]
+fn a_non_serving_cli_refuses_a_service_table() {
+    for vendor in [Vendor::Codex, Vendor::Kimi] {
+        let installed = Installed::new();
+        let folder = installed.at("launchers/ruby-1");
+        let install = Install {
+            program: led(installed.at("cli"), &folder, Words::Lead(Vec::new())),
+            model: "one".to_owned(),
+            folder,
+            guard: Some(Guarding {
+                clear: "unset -m 'SAMPLE_*'".to_owned(),
+                ports: 2,
+                ask: "/probe/read".to_owned(),
+                body: "{}".to_owned(),
+                headers: Vec::new(),
+            }),
+        };
+
+        let refused = vendor
+            .adapter(install)
+            .expect_err("a service table is refused");
+        assert!(
+            matches!(refused, AdapterError::NoService { vendor: v } if v == vendor),
+            "{vendor}: {refused:?}"
+        );
+    }
+}
+
 /// Breaks, each in turn: leave the lock's words, or its variables, out of a turn, a status or a read of the usage; start one
 /// of them where co stands; or leave Codex's switches to each start.
 #[test]
