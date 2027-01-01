@@ -491,8 +491,8 @@ fn home_with(script: &str) -> Outcome<TempDir> {
     Ok(home)
 }
 
-/// The whole program: the models get the texts where no other process reads them, and it prints the ids of what bears. Breaks: put a
-/// text or the step on claude's command line; leave its file in a folder; or give it a tool.
+/// The whole program: the models get the texts where no other process reads them, and it prints the ids of what bears and the judge's
+/// sentence. Breaks: lose the sentence; put a text or the step on claude's command line; leave its file in a folder; or give it a tool.
 #[test]
 fn the_program_names_what_bears() -> Outcome {
     let bakery = Bakery::open(10.0)?;
@@ -516,6 +516,10 @@ printf '{"is_error":false,"result":"","total_cost_usd":0.01,"modelUsage":{"m":{"
     let argv = fs::read_to_string(home.path().join("argv"))?;
     let ids: Vec<&str> = bears.iter().map(|one| one.id.as_str()).collect();
     assert_eq!(ids, ["P-0001"], "{report:?} {argv}");
+    assert_eq!(
+        bears[0].say, "Wait.",
+        "the daemon gets the judge's sentence"
+    );
     assert!((report.dollars() - 0.02).abs() < 1e-9, "{report:?}");
     let counted = bakery.counted()?;
     assert_eq!(counted.len(), 2, "the reader's question and the judge's");
