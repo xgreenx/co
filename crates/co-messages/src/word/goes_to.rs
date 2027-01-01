@@ -54,6 +54,12 @@ impl NoPiece {
 }
 
 impl GoesTo {
+    /// To the managers, where it is not known who leads or works.
+    pub(crate) const MANAGERS: GoesTo = GoesTo::Member {
+        lead: None,
+        why: NoPiece::Epic,
+    };
+
     /// The session of the task's team lead; none without one.
     pub fn lead(&self) -> Option<&str> {
         match self {

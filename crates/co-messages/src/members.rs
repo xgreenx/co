@@ -689,6 +689,28 @@ impl KeptStaff {
         Ok(task.zip(planned))
     }
 
+    /// Whether `task` is open, and the session of the team lead at work on it by the settings `set`: none where a manager runs
+    /// it.
+    pub fn led(
+        &self,
+        task: &TaskId,
+        set: &SettingsSet,
+    ) -> Result<(bool, Option<String>), Refusal> {
+        let found = self.read(|index, roster| {
+            let gone = roster.gone(&set.limits);
+            let found = index.task(task)?;
+            let is_lead = |lead: &&str| {
+                found
+                    .members
+                    .get(*lead)
+                    .is_some_and(|role| role == TEAM_LEAD)
+            };
+            let lead = found.lead(&gone).filter(is_lead);
+            Some((found.open(), lead.map(str::to_owned)))
+        })?;
+        Ok(found.unwrap_or_default())
+    }
+
     /// Whom a comment of the owner's about `task`, or about its `row`, asks by the settings `set`: of a task with a single
     /// piece that one, though it names none.
     pub fn goes_to(
@@ -697,20 +719,7 @@ impl KeptStaff {
         row: Option<&RowName>,
         set: &SettingsSet,
     ) -> Result<GoesTo, Refusal> {
-        let found = self.read(|index, roster| {
-            let gone = roster.gone(&set.limits);
-            let found = index.task(task)?;
-            let lead = found.lead(&gone);
-            // Without a team lead, the managers run the task.
-            let lead = lead.filter(|lead| {
-                found
-                    .members
-                    .get(*lead)
-                    .is_some_and(|role| role == TEAM_LEAD)
-            });
-            Some((found.open(), lead.map(str::to_owned)))
-        })?;
-        let (is_open, lead) = found.unwrap_or_default();
+        let (is_open, lead) = self.led(task, set)?;
         if !is_open {
             let why = NoPiece::Closed;
             return Ok(GoesTo::Member { lead, why });

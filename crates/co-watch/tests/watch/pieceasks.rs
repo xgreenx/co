@@ -64,6 +64,29 @@ struct Stands {
     lead: Option<&'static str>,
 }
 
+impl Stands {
+    /// Every action is open, and a lead has its task.
+    fn led(desk: &Desk) -> Arc<Stands> {
+        Arc::new(Stands {
+            staff: desk.staff.clone(),
+            standing: Mutex::new(Standing::Open),
+            lead: Some("local_team-lead"),
+        })
+    }
+
+    /// The duty over the room of `desk`, by this staff.
+    fn duty(self: &Arc<Self>, desk: &Desk) -> PieceAsks<Rows> {
+        PieceAsks {
+            sends: desk.duties.sends.clone(),
+            staff: self.clone(),
+            tasks: desk.staff.clone(),
+            attendance: Rows::default(),
+            offers: Bell::hung().0,
+            next: None,
+        }
+    }
+}
+
 impl Staff for Stands {
     fn reach(&self) -> Result<Reach, Refusal> {
         self.staff.reach()
@@ -90,19 +113,8 @@ fn a_lead_hears_once_of_an_ask_that_waits_long_and_its_sender_of_the_end() {
     let sent: Sent = serde_json::from_str(&line).expect("an ask");
     desk.room.add(vec![Record::Sent(sent)]).expect("a send");
 
-    let staff = Arc::new(Stands {
-        staff: desk.staff.clone(),
-        standing: Mutex::new(Standing::Open),
-        lead: Some("local_team-lead"),
-    });
-    let mut duty = PieceAsks {
-        sends: desk.duties.sends.clone(),
-        staff: staff.clone(),
-        tasks: desk.staff.clone(),
-        attendance: Rows::default(),
-        offers: Bell::hung().0,
-        next: None,
-    };
+    let staff = Stands::led(&desk);
+    let mut duty = staff.duty(&desk);
     let mut turn = |at: &str| -> Vec<(String, String)> {
         desk.at(at);
         let Passed::Told(ids) = desk.duties.turn(&mut duty) else {
@@ -372,19 +384,8 @@ fn a_comment_of_the_owners_goes_on_to_the_lead_at_the_end_of_its_row() {
         end: 0,
     };
     desk.room.run(Runners::default(), Some(staff_log));
-    let staff = Arc::new(Stands {
-        staff: desk.staff.clone(),
-        standing: Mutex::new(Standing::Open),
-        lead: Some("local_team-lead"),
-    });
-    let mut duty = PieceAsks {
-        sends: desk.duties.sends.clone(),
-        staff: staff.clone(),
-        tasks: desk.staff.clone(),
-        attendance: Rows::default(),
-        offers: Bell::hung().0,
-        next: None,
-    };
+    let staff = Stands::led(&desk);
+    let mut duty = staff.duty(&desk);
     desk.at("2026-12-17T10:31:00Z");
     let Passed::Told(told) = desk.duties.turn(&mut duty) else {
         panic!("the turn did not run")

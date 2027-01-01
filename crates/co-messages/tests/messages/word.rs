@@ -58,8 +58,6 @@ use co_messages::{
         Company,
         Form,
         FormId,
-        GoesTo,
-        NoPiece,
         NotSaid,
         Said,
         Word,
@@ -107,13 +105,6 @@ impl Company for Studio {
     /// The second is closed.
     fn known(&self, task: &TaskId) -> Result<bool, Refusal> {
         Ok(["T-0001", "T-0002"].contains(&task.to_string().as_str()))
-    }
-
-    fn goes_to(&self, _: &TaskId, _: Option<&RowName>) -> Result<GoesTo, Refusal> {
-        Ok(GoesTo::Member {
-            lead: None,
-            why: NoPiece::Epic,
-        })
     }
 
     fn files(&self) -> Result<BTreeSet<Sum>, Refusal> {

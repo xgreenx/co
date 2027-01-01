@@ -45,7 +45,6 @@ use super::{
     FileRoomRoute,
     Form,
     GoesTo,
-    NoPiece,
     Said,
     ShowRoute,
     SpeakerRoute,
@@ -126,8 +125,10 @@ pub trait Company: Send + Sync {
     /// Whether there is such a task, open or closed.
     fn known(&self, task: &TaskId) -> Result<bool, Refusal>;
 
-    /// Whom a comment about the task asks, or about this row of its plan.
-    fn goes_to(&self, task: &TaskId, row: Option<&RowName>) -> Result<GoesTo, Refusal>;
+    /// Whom a comment about the task asks, or about this row of its plan. A company that reads no plan has its managers asked.
+    fn goes_to(&self, _task: &TaskId, _row: Option<&RowName>) -> Result<GoesTo, Refusal> {
+        Ok(GoesTo::MANAGERS)
+    }
 
     /// The files that go with the members' answers and notes and with what came from the chat, every one of them or none
     /// told.
@@ -327,10 +328,7 @@ impl Words {
     pub fn goes_to(&self, task: &TaskId, row: Option<&RowName>) -> GoesTo {
         self.company.goes_to(task, row).unwrap_or_else(|error| {
             tracing::warn!(%task, %error, "who works on it does not read: the managers are asked");
-            GoesTo::Member {
-                lead: None,
-                why: NoPiece::Epic,
-            }
+            GoesTo::MANAGERS
         })
     }
 

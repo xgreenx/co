@@ -119,8 +119,6 @@ use co_messages::{
     word::{
         Company,
         Form,
-        GoesTo,
-        NoPiece,
         Said,
         Word,
         WordMail,
@@ -235,13 +233,6 @@ impl Company for Listed {
 
     fn known(&self, _: &TaskId) -> Result<bool, Refusal> {
         Ok(true)
-    }
-
-    fn goes_to(&self, _: &TaskId, _: Option<&RowName>) -> Result<GoesTo, Refusal> {
-        Ok(GoesTo::Member {
-            lead: None,
-            why: NoPiece::Epic,
-        })
     }
 
     fn files(&self) -> Result<BTreeSet<Sum>, Refusal> {

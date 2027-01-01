@@ -45,6 +45,14 @@ pub struct Now {
     pub chat: Arc<HandedFile>,
 }
 
+impl Now {
+    /// The session of the team lead at work on the task; none without one, and none for a closed task.
+    pub fn lead(&self, task: &TaskId) -> Result<Option<String>, Refusal> {
+        let (is_open, lead) = self.staff.led(task, &self.settings.now())?;
+        Ok(lead.filter(|_| is_open))
+    }
+}
+
 impl Company for Now {
     fn item(&self, n: u32) -> Option<Item> {
         self.room

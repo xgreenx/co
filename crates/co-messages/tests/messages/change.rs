@@ -48,7 +48,6 @@ use co_fixtures::{
         step,
     },
 };
-use co_ledger::decisions::RowName;
 use co_messages::{
     awaited::Item,
     envelope::SentTo,
@@ -72,8 +71,6 @@ use co_messages::{
         Applied,
         Changes,
         Company,
-        GoesTo,
-        NoPiece,
         NotChanged,
         NotSaid,
         Said,
@@ -139,13 +136,6 @@ impl Company for Open {
 
     fn known(&self, _: &TaskId) -> Result<bool, Refusal> {
         Ok(true)
-    }
-
-    fn goes_to(&self, _: &TaskId, _: Option<&RowName>) -> Result<GoesTo, Refusal> {
-        Ok(GoesTo::Member {
-            lead: None,
-            why: NoPiece::Epic,
-        })
     }
 
     fn files(&self) -> Result<BTreeSet<Sum>, Refusal> {

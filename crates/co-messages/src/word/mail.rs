@@ -17,6 +17,8 @@ use co_core::{
     company::OWNER_WORD,
 };
 use co_store::{
+    action::Action,
+    roster::Directory,
     settings::Settings,
     store::Store,
 };
@@ -205,42 +207,9 @@ impl WordMail {
             let (to, text) = match ask.action() {
                 Some(action) => {
                     let goes = self.words.goes_to(task, row.as_ref());
-                    let has_it = |lead: &&str| {
-                        self.room
-                            .read(|mailroom| mailroom.worker_of(&action) == Some(*lead))
-                    };
-                    let lead = goes.lead().filter(|lead| !has_it(lead));
-                    let text = format!(
-                        "{} waits {} minutes for its answer at {action}: {}\nFind somebody for it, or speak with whoever has it.",
-                        said.id,
-                        ANSWERED_IN.as_mins(),
-                        said.sentence
-                    );
-                    (lead.map(str::to_owned), text)
+                    self.late_at(&action, goes.lead(), said)
                 }
-                None => {
-                    // A manager answers by the message that they have.
-                    let own = self.room.read(|mailroom| {
-                        let traffic = mailroom.traffic();
-                        let word = said.id.to_string();
-                        let mut sent = traffic.sent(&word);
-                        sent.find(|id| {
-                            managers.iter().any(|one| traffic.received(one, *id))
-                        })
-                    });
-                    let asked = ask.to.iter().find(|one| !managers.contains(one));
-                    let wake =
-                        asked.map(|lead| format!(", or wake {}", directory.label(lead)));
-                    let text = format!(
-                        "{} waits {} minutes for its answer: {}\nAnswer it with `co msg send owner --re {}`{}.",
-                        said.id,
-                        ANSWERED_IN.as_mins(),
-                        said.sentence,
-                        own.unwrap_or(ask.id),
-                        wake.unwrap_or_default()
-                    );
-                    (None, text)
-                }
+                None => (None, self.late_with(&ask, &managers, &directory, said)),
             };
             let lines = self.room.read(|mailroom| mailroom.watcher_lines(ask.at));
             if lines.heard().map_err(read)?.contains_key(&text) {
@@ -260,6 +229,55 @@ impl WordMail {
             notice.post(&self.room, &directory)?;
         }
         Ok(())
+    }
+
+    /// What is told of `said`, whose ask waits at `action` too long, and the session of the `lead` who hears it: none where that
+    /// one has the piece, so that the managers do.
+    fn late_at(
+        &self,
+        action: &Action,
+        lead: Option<&str>,
+        said: &Said,
+    ) -> (Option<String>, String) {
+        let read = |mailroom: &Mailroom| {
+            let worker = mailroom.worker_of(action);
+            lead.filter(|lead| worker != Some(*lead)).map(str::to_owned)
+        };
+        let text = format!(
+            "{} waits {} minutes for its answer at {action}: {}\nFind somebody for it, or speak with whoever has it.",
+            said.id,
+            ANSWERED_IN.as_mins(),
+            said.sentence
+        );
+        (self.room.read(read), text)
+    }
+
+    /// What the `managers` are told of `said`, whose `ask` waits with them or a team lead too long.
+    fn late_with(
+        &self,
+        ask: &Sent,
+        managers: &[String],
+        directory: &Directory,
+        said: &Said,
+    ) -> String {
+        // A manager answers by the message that they have.
+        let own = self.room.read(|mailroom| {
+            let traffic = mailroom.traffic();
+            let word = said.id.to_string();
+            let has =
+                |id: &MessageId| managers.iter().any(|one| traffic.received(one, *id));
+            traffic.sent(&word).find(has)
+        });
+        let lead = ask.to.iter().find(|one| !managers.contains(one));
+        let wake = lead.map(|lead| format!(", or wake {}", directory.label(lead)));
+        format!(
+            "{} waits {} minutes for its answer: {}\nAnswer it with `co msg send owner --re {}`{}.",
+            said.id,
+            ANSWERED_IN.as_mins(),
+            said.sentence,
+            own.unwrap_or(ask.id),
+            wake.unwrap_or_default()
+        )
     }
 
     /// Carries out each word that has no message, such as one written down as the daemon ended, and logs its messages.
