@@ -1204,15 +1204,16 @@ impl Launcher<'_> {
                 guard.ports,
                 GUARD_WINDOW,
                 || {
-                    if held.borrow().is_none() {
-                        let start = record.now().harness.filter(ProcessStart::runs);
-                        // Pin the read's process only while the read still runs, looked at after the record is read:
-                        // once it has ended the record may name a later turn's process, which is not this read's.
-                        if running.load(Ordering::Acquire)
-                            && let Some(start) = start
-                        {
-                            *held.borrow_mut() = Some(start);
-                        }
+                    // Pin the read's process only while the read still runs, `running` looked at after the record is
+                    // read: once it has ended the record may name a later turn's process, which is not this read's.
+                    let fresh = held
+                        .borrow()
+                        .is_none()
+                        .then(|| record.now().harness.filter(ProcessStart::runs))
+                        .flatten()
+                        .filter(|_| running.load(Ordering::Acquire));
+                    if let Some(start) = fresh {
+                        *held.borrow_mut() = Some(start);
                     }
                     match held.borrow().as_ref() {
                         Some(start) => check.ports(Pid(start.pid.0)),
