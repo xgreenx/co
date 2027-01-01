@@ -742,7 +742,10 @@ dependencies = [
  "candle-nn",
  "candle-transformers",
  "co-core",
+ "co-session",
+ "co-sys",
  "indexmap",
+ "jiff 0.2.46",
  "serde",
  "serde_json",
  "sha2",
@@ -750,6 +753,7 @@ dependencies = [
  "thiserror 2.0.21",
  "tokenizers",
  "toml",
+ "tracing",
 ]
 
 [[package]]

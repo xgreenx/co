@@ -22,7 +22,10 @@ use co_review::kept::{
     mark,
 };
 use co_session::{
-    session::SessionId,
+    session::{
+        SessionId,
+        Thread,
+    },
     transcript::Transcript,
 };
 use serde::{
@@ -91,14 +94,26 @@ pub(crate) struct Seen {
     /// The folder with the transcripts of all.
     projects: PathBuf,
     conversation: Conversation,
+    /// Who of it, whose transcript tells of a compaction.
+    thread: Thread,
 }
 
 impl Seen {
     pub(crate) fn of(home: &Home, conversation: &Conversation) -> Seen {
+        Seen::of_thread(home, conversation, &Thread::Main)
+    }
+
+    /// What `thread` of it has. All of a conversation stand in one file, so the texts of each have to differ.
+    pub(crate) fn of_thread(
+        home: &Home,
+        conversation: &Conversation,
+        thread: &Thread,
+    ) -> Seen {
         Seen {
             file: home.cache(SEEN).join(conversation.as_str()),
             projects: home.claude_projects(),
             conversation: conversation.clone(),
+            thread: thread.clone(),
         }
     }
 
@@ -113,6 +128,16 @@ impl Seen {
         texts: impl Iterator<Item = &'t str>,
     ) -> io::Result<()> {
         self.marked(texts.map(mark))
+    }
+
+    /// The same of `texts` that stood there when the transcript had this `length`.
+    pub(crate) fn told_at<'t>(
+        &self,
+        texts: impl Iterator<Item = &'t str>,
+        length: u64,
+    ) -> io::Result<()> {
+        let mut marks = texts.map(mark);
+        marks.try_for_each(|mark| self.add(&SeenPart { mark, length }))
     }
 
     /// The same of the texts that have these `marks`.
@@ -194,7 +219,8 @@ impl Seen {
             .as_str()
             .parse()
             .map_err(io::Error::other)?;
-        let transcript = Transcript::of_session(&self.projects, &id)?;
+        let transcript = Transcript::of_session(&self.projects, &id)?
+            .and_then(|transcript| transcript.of_thread(&self.thread));
         Ok(transcript.ok_or(io::ErrorKind::NotFound)?)
     }
 
