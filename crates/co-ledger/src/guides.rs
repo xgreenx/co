@@ -46,9 +46,8 @@ impl Guide {
         Ok(listed.read(&build.checkout()))
     }
 
-    /// The skill of each folder right in `folder`, by name, each named by its place below `root`. One that does not read is left out
-    /// with a warning.
-    pub fn skills(root: &Path, folder: &Path) -> Vec<Guide> {
+    /// The file of the skill in each folder right in `folder`, by name; none where no folder is there.
+    pub fn skill_files(folder: &Path) -> Vec<PathBuf> {
         let listed = fs::read_dir(folder).if_there();
         let listed = listed.and_then(|entries| {
             let paths = entries.into_iter().flatten();
@@ -61,7 +60,13 @@ impl Guide {
         });
         files.retain(|path| path.is_file());
         files.sort();
-        let skills = files.into_iter().filter_map(|path| {
+        files
+    }
+
+    /// The skills in `folder`, each named by its place below `root`. One that does not read is left out with a warning.
+    pub fn skills(root: &Path, folder: &Path) -> Vec<Guide> {
+        let files = Guide::skill_files(folder).into_iter();
+        let skills = files.filter_map(|path| {
             let text = fs::read_to_string(&path).inspect_err(|error| {
                 tracing::warn!(path = %path.display(), %error, "a skill was not read");
             });
