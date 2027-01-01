@@ -1475,7 +1475,6 @@ impl RunArgs {
             session,
             config,
             row,
-            work,
             record,
             adapter,
         } = Placed::of(company, &self.member, refused)?;
@@ -1500,7 +1499,6 @@ impl RunArgs {
             member: name,
             session,
             record,
-            work,
             doorbell: &doorbell,
             skills: config
                 .skills()

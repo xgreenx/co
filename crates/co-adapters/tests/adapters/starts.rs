@@ -58,7 +58,7 @@ impl Locks for Words {
     }
 }
 
-/// The program at `executable` of the launcher in `folder`, which no lock holds.
+/// The program at `executable` of the launcher in `folder`, where it starts too, and which no lock holds.
 pub(crate) fn free(executable: PathBuf, folder: &Path) -> Program {
     led(executable, folder, Words::Lead(Vec::new()))
 }
@@ -66,7 +66,12 @@ pub(crate) fn free(executable: PathBuf, folder: &Path) -> Program {
 /// The same, its starts led by `words`.
 pub(crate) fn led(executable: PathBuf, folder: &Path, words: Words) -> Program {
     let record = SharedRecord::at(folder.to_owned());
-    Program::new(executable, Arc::new(words), Arc::new(record))
+    Program::new(
+        executable,
+        folder.to_owned(),
+        Arc::new(words),
+        Arc::new(record),
+    )
 }
 
 /// Each vendor's CLI in one folder, a script that notes that it ran and answers nothing.
@@ -81,7 +86,7 @@ impl Installed {
         };
         fs::create_dir_all(installed.home().join(".kimi-code")).expect("the home");
         for (file, script) in [
-            ("cli", "#!/bin/sh\necho ran >> \"$0.ran\"\nexit 3\n"),
+            ("cli", "#!/bin/sh\npwd -P >> \"$0.ran\"\nexit 3\n"),
             (
                 "lead",
                 "#!/bin/sh\necho \"$OWN_LOCK $*\" >> \"$0.led\"\nexec \"$@\"\n",
@@ -125,7 +130,8 @@ fn card() -> Card {
     }
 }
 
-/// Breaks, each in turn: leave the lock's words, or its variables, out of a turn, a status or a read of the usage.
+/// Breaks, each in turn: leave the lock's words, or its variables, out of a turn, a status or a read of the usage; or start
+/// one of them where co stands.
 #[test]
 fn each_start_of_each_vendor_begins_with_the_lock() {
     for vendor in Vendor::ALL {
@@ -152,8 +158,19 @@ fn each_start_of_each_vendor_begins_with_the_lock() {
         assert_eq!(led.lines().count(), asked, "{vendor}: {led}");
         let locked = |line: &str| line.starts_with(&format!("holds {cli}"));
         assert!(led.lines().all(locked), "{vendor}: {led}");
-        let ran = installed.said("cli.ran").lines().count();
-        assert_eq!(ran, asked, "{vendor}: no start goes past the lock");
+        let ran = installed.said("cli.ran");
+        assert_eq!(
+            ran.lines().count(),
+            asked,
+            "{vendor}: no start goes past the lock"
+        );
+        let work = installed.at("launchers/ruby-1");
+        assert!(
+            ran.lines().all(|at| Path::new(at) == work),
+            "{vendor}: {ran}"
+        );
+        let turn = turn.command().expect("its command");
+        assert_eq!(turn.get_current_dir(), Some(work.as_path()), "{vendor}");
     }
 }
 

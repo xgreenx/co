@@ -574,12 +574,16 @@ impl Place {
         mailbox: &'m Mailbox,
     ) -> Launch<'m> {
         let record = Arc::new(SharedRecord::at(self.folder()));
-        let program = Program::new("/bin/sh".into(), Arc::new(lock), Arc::clone(&record));
+        let program = Program::new(
+            "/bin/sh".into(),
+            self.root.path().join("work"),
+            Arc::new(lock),
+            Arc::clone(&record),
+        );
         Launch {
             member: member_name("ruby-9"),
             session: session(),
             record,
-            work: self.root.path().join("work"),
             doorbell: &self.doorbell,
             card: Card {
                 role: "red-team".to_owned(),

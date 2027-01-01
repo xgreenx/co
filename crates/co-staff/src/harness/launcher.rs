@@ -190,8 +190,6 @@ pub struct Launch<'m> {
     pub session: CompanySession,
     /// What it keeps in its folder, `~/.cache/co-harness/<member>`; the adapter's program notes its starts there.
     pub record: Arc<SharedRecord>,
-    /// The member's work folder, where the CLI runs.
-    pub work: PathBuf,
     /// Where sessions listen for rings.
     pub doorbell: &'m Doorbell,
     /// What the member reads first.
@@ -930,7 +928,6 @@ impl Launcher<'_> {
         };
         let spawned = start.command().and_then(|mut command| {
             command
-                .current_dir(&self.launch.work)
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped())

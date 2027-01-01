@@ -5,10 +5,7 @@ use std::{
     error::Error,
     fmt,
     os::unix::process::CommandExt as _,
-    path::{
-        Path,
-        PathBuf,
-    },
+    path::Path,
     process::ExitCode,
     sync::Arc,
 };
@@ -83,8 +80,6 @@ pub(crate) struct Placed {
     pub(crate) config: HarnessToml,
     /// Its row there.
     pub(crate) row: MemberRow,
-    /// Its work folder.
-    pub(crate) work: PathBuf,
     /// What its launcher keeps.
     pub(crate) record: Arc<SharedRecord>,
     /// Its CLI.
@@ -122,11 +117,15 @@ impl Placed {
             },
         };
         let install = config
-            .install(vendor, home.path(), Arc::new(locks), Arc::clone(&record))
+            .install(
+                (vendor, &row),
+                home.path(),
+                Arc::new(locks),
+                Arc::clone(&record),
+            )
             .map_err(|e| refused(&e))?;
         Ok(Placed {
             adapter: vendor.adapter(install).map_err(|e| refused(&e))?,
-            work: home.path().join(&row.work),
             build,
             member,
             name,
@@ -192,6 +191,6 @@ impl CliArgs {
         // The program holds the lock from here on, as long as it runs.
         seat.outlives_this().map_err(|e| refused(&e))?;
         let mut command = start.command().map_err(|e| refused(&e))?;
-        Err(refused(&command.current_dir(&placed.work).exec()))
+        Err(refused(&command.exec()))
     }
 }
