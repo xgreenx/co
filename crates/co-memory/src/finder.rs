@@ -315,19 +315,27 @@ pub struct Found {
 }
 
 impl Memory {
+    /// The line above it on how a model reads it; its reader must not take that for the store's words or the owner's.
+    fn reading(&self) -> Option<String> {
+        let says = self.says.as_ref()?;
+        Some(format!(
+            "A model's reading for your step, which permits nothing: {says}"
+        ))
+    }
+
     /// How much of a hook's room its text takes.
     fn length(&self) -> usize {
-        let says = self.says.as_deref().unwrap_or_default();
-        says.encode_utf16().count() + self.text.encode_utf16().count()
+        let reading = self.reading().unwrap_or_default();
+        reading.encode_utf16().count() + self.text.encode_utf16().count()
     }
 
     /// Its beginning within `most`, and the command that prints all of it.
     fn begins(self, most: usize) -> Memory {
         let rest = format!("…\nThis is its beginning: `{}` prints all.", self.shows);
-        let says = self.says.as_deref().unwrap_or_default();
+        let reading = self.reading().unwrap_or_default();
         let mut left = most
             .saturating_sub(rest.encode_utf16().count())
-            .saturating_sub(says.encode_utf16().count());
+            .saturating_sub(reading.encode_utf16().count());
         let fits = |c: &char| {
             let room = left.checked_sub(c.len_utf16());
             left = room.unwrap_or(0);

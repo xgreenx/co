@@ -588,8 +588,8 @@ fn of_a_long_find_the_best_comes() -> Outcomes {
     Ok(())
 }
 
-/// The model's sentence stands above the stored words, and its reader knows whose it is. Breaks: show it below them or as a part of
-/// them; or tell of one where none is.
+/// The model's sentence stands above the stored words, and its reader knows whose it is. Breaks: show it without its label, or behind
+/// the id of the stored words; or tell of one where none is.
 #[test]
 fn a_models_sentence_is_told_as_one() -> Outcomes {
     let desk = Desk::open()?;
@@ -610,15 +610,12 @@ fn a_models_sentence_is_told_as_one() -> Outcomes {
         waiting.hand(&Thread::Main, Timestamp::now(), &mut reader)?;
         fs::remove_dir_all(desk.home().cache("co/found"))?;
     }
-    let head = "no order of the owner's: the stored words below it decide.";
-    for part in [
-        head,
-        "\n- note N-2: what N-2 says\n",
-        "\n- note N-1: Shut it before ten.\n  what N-1 says",
-    ] {
+    let label = "\nA model's reading for your step, which permits nothing: ";
+    let read = format!("{label}Shut it before ten.\n- note N-1: what N-1 says");
+    for part in ["\n- note N-2: what N-2 says\n", &read] {
         assert!(reader.got[0].contains(part), "no {part}: {:?}", reader.got);
     }
-    assert!(!reader.got[1].contains(head), "{:?}", reader.got);
+    assert!(!reader.got[1].contains(label), "{:?}", reader.got);
     Ok(())
 }
 

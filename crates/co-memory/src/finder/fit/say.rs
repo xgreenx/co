@@ -1,33 +1,28 @@
 //! The judge's own sentence on a memory: how it reads that for the worker's step. The judge has read words from outside, so the
 //! sentence keeps to bounds before anybody is shown it.
 
+use co_core::{
+    DecisionId,
+    NoteId,
+};
+
 use super::Bears;
 
 /// The most characters of one.
 const MOST: usize = 600;
-/// The signs of a command that starts more than one program.
-const JOINS: [&str; 4] = ["|", ";", "&", "$("];
-/// The same where no sign says that it is a command: a sentence may hold the others.
-const IN_PROSE: [&str; 3] = ["|", "&&", "$("];
+/// The signs of a command that starts more than one program, where no other sign says that it is a command.
+const JOINS: [&str; 3] = ["|", "&&", "$("];
 
-/// Words from outside, held against those of the store.
+/// Words of the judge, held against the stored ones.
 trait FromStore {
-    fn squashed(&self) -> String;
-    fn stands_in(&self, stored: &str) -> bool;
     fn is_hidden(&self) -> bool;
+    fn names(&self) -> impl Iterator<Item = &str>;
+    fn points(&self) -> bool;
+    fn runs(&self) -> Vec<&str>;
+    fn has_command(&self, command: &str) -> bool;
 }
 
 impl FromStore for str {
-    /// It in small letters, its words parted by one space each.
-    fn squashed(&self) -> String {
-        let plain = self.replace('`', "").to_lowercase();
-        plain.split_whitespace().collect::<Vec<_>>().join(" ")
-    }
-
-    fn stands_in(&self, stored: &str) -> bool {
-        stored.squashed().contains(&self.squashed())
-    }
-
     /// Whether it holds a sign that its reader does not see, or that ends its line.
     fn is_hidden(&self) -> bool {
         self.chars().any(|sign| {
@@ -35,30 +30,70 @@ impl FromStore for str {
                 || matches!(sign, '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}')
         })
     }
+
+    /// Its words without the signs around them.
+    fn names(&self) -> impl Iterator<Item = &str> {
+        self.split(|sign: char| sign.is_whitespace() || "`()<>[]\"'".contains(sign))
+            .map(|word| word.trim_matches(['.', ',', ';', ':']))
+    }
+
+    /// Whether the word leads its reader to something: a link, a path, a line of a file, an address, a decision or a note.
+    fn points(&self) -> bool {
+        let is_line = self.rsplit_once(':').is_some_and(|(file, line)| {
+            file.contains('.') && line.starts_with(|sign: char| sign.is_ascii_digit())
+        });
+        is_line
+            || self.contains(['/', '\\'])
+            || self.starts_with("www.")
+            || self.contains("0x")
+            || DecisionId::named_in(self).next().is_some()
+            || NoteId::named_in(self).next().is_some()
+    }
+
+    /// The words of it as a shell reads them, but for a sign that ends a sentence.
+    fn runs(&self) -> Vec<&str> {
+        let words = self.split(|sign: char| sign.is_whitespace() || sign == '`');
+        words
+            .map(|word| word.trim_end_matches(['.', ',', ':']))
+            .filter(|word| !word.is_empty())
+            .collect()
+    }
+
+    /// Whether `command` stands in it, letter by letter and whole words of it.
+    fn has_command(&self, command: &str) -> bool {
+        let command = command.runs();
+        command.len() < 2
+            || self
+                .runs()
+                .windows(command.len())
+                .any(|window| window == command)
+    }
 }
 
 impl Bears {
     /// The judge's sentence, where it may stand above the `stored` text; none where the judge gave none. It is one line of at most
-    /// [`MOST`] characters, and a link or a command that joins several stands in it only as the stored text has it.
+    /// [`MOST`] characters. A word that leads somewhere, and a command of several words between backticks, stand in it only as the
+    /// stored text has them.
     pub fn says(&self, stored: &str) -> Option<&str> {
         let say = self.say.trim();
-        if say.is_empty() || say.chars().count() > MOST || say.is_hidden() {
+        // Two backticks side by side would turn a command into prose below.
+        if say.is_empty()
+            || say.chars().count() > MOST
+            || say.is_hidden()
+            || say.contains("``")
+        {
             return None;
         }
-        let parted = |sign: char| sign.is_whitespace() || "`()<>[]\"'".contains(sign);
-        let mut links = say
-            .split(parted)
-            .filter(|word| word.contains("://") || word.starts_with("www."))
-            .map(|link| link.trim_end_matches(['.', ',', ';', ':']));
-        // Every second piece stands between two of these signs.
-        let mut pieces = say.split('`').enumerate();
-        let keeps = pieces.all(|(nth, piece)| match nth % 2 {
-            0 => !IN_PROSE.iter().any(|sign| piece.contains(sign)),
-            _ => {
-                let joins = JOINS.iter().any(|sign| piece.contains(sign));
-                !joins || piece.stands_in(stored)
-            }
-        });
-        (keeps && links.all(|link| link.stands_in(stored))).then_some(say)
+        // Every second piece stands between two backticks.
+        let keeps = say
+            .split('`')
+            .enumerate()
+            .all(|(nth, piece)| match nth % 2 {
+                0 => !JOINS.iter().any(|sign| piece.contains(sign)),
+                _ => stored.has_command(piece),
+            });
+        let mut pointing = say.names().filter(|word| word.points());
+        let leads = pointing.all(|word| stored.names().any(|held| held == word));
+        (keeps && leads).then_some(say)
     }
 }

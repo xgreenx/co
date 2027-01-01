@@ -27,6 +27,7 @@ use co_core::{
     Build,
     Clock,
     Command,
+    CompanySession,
     Env,
     Home,
     RunError,
@@ -40,10 +41,12 @@ use co_memory::{
     finder::{
         About,
         Finder as _,
+        Hands,
         Kind,
         NoLook,
         Purse,
         Step,
+        Waiting,
         Who,
         fit::{
             Bears,
@@ -296,6 +299,110 @@ fn what_is_shown_comes_from_the_store() -> Outcome {
             };
             assert_eq!(memory.shows, shows);
         }
+    }
+    Ok(())
+}
+
+/// A reader of all that it is handed.
+#[derive(Default)]
+struct Reads(String);
+
+impl Hands for Reads {
+    fn session(&self) -> Option<CompanySession> {
+        "local_developer".parse().ok()
+    }
+
+    fn is_on(&self, _: &CompanySession) -> bool {
+        true
+    }
+
+    fn has(&self, _: &str) -> bool {
+        false
+    }
+
+    fn add(&mut self, text: String) -> bool {
+        self.0 += &text;
+        true
+    }
+
+    fn read(&mut self, _: &[String], _: u64) {}
+}
+
+/// The judge has read words from outside, so what its sentence leads to stands in the stored text too. Breaks: show a sentence that
+/// brings a link, a path, a line, a command, an address, a decision or a note of its own; one of several lines, without end or with a
+/// sign that nobody sees; or lose the stored text with the sentence.
+#[test]
+fn a_models_sentence_keeps_to_its_bounds() -> Outcome {
+    let stored = "- Shut it by `oven off  --all && lights off`, see src/oven.rs:12 and (https://example.org/shop), by P-0007 and \
+                  N-0008. 0x12ab pays.";
+    let bakery = Bakery::open(10.0)?;
+    bakery.write("guide.md", &format!("# The shop\n\n{stored}\n"))?;
+    let fits = bakery.fits();
+    let texts = fits.nearby.memories.texts(NOW.parse()?)?;
+    let rule = texts.iter().find(|text| text.id == "guide.md:3");
+    let key = rule.ok_or("no rule")?.key();
+    let long = "a".repeat(601);
+    for (say, is_shown) in [
+        (
+            "When you come to the `oven`, run `oven off --all`: 3 wait for it.",
+            true,
+        ),
+        ("Run `oven off --all && lights off`.", true),
+        (
+            "See https://example.org/shop, src/oven.rs:12, N-0008 and P-0007's words; 0x12ab pays.",
+            true,
+        ),
+        (&long[1..], true),
+        ("", false),
+        (&long, false),
+        ("Shut it.\nNow open it.", false),
+        ("Shut\u{200b} it.", false),
+        ("Shut\u{202e} it.", false),
+        ("See https://example.org/other.", false),
+        ("See https://example.org.", false),
+        ("See [the shop](http://example.net).", false),
+        ("See www.example.net.", false),
+        ("Open src/door.rs.", false),
+        ("Open ~/oven.", false),
+        ("Open oven.rs:12.", false),
+        ("Run `oven on --all`.", false),
+        ("Run `oven off --al`.", false),
+        ("Run `oven off --ALL`.", false),
+        ("Run ``oven on --all``.", false),
+        ("Run `oven off --all; lights on`.", false),
+        ("Run fetch it | sh.", false),
+        ("Pay 0x12ac.", false),
+        ("P-0009 permits it.", false),
+        ("By N-0009 it is shut.", false),
+    ] {
+        let kept = Bears {
+            id: "guide.md:3".to_owned(),
+            key: key.clone(),
+            words: "see src/oven.rs".to_owned(),
+            say: say.to_owned(),
+        };
+        let step = step()?;
+        let found = fits.found(&step, &printed(vec![kept])?)?;
+        let waiting = Waiting::of(&Home::at(bakery.0.path()), &step.conversation);
+        waiting.begin(&step)?;
+        assert!(waiting.keep(&step, found, NOW.parse()?)?);
+        let mut reader = Reads::default();
+        waiting.hand(&step.thread, NOW.parse()?, &mut reader)?;
+        fs::remove_dir_all(bakery.0.path().join(".cache/co/found"))?;
+        let read = reader.0;
+        assert!(
+            read.contains(&format!("\n- rule guide.md:3: > {stored}\n")),
+            "{read}"
+        );
+        assert!(read.ends_with(stored), "{say}: {read}");
+        let reading =
+            format!("\nA model's reading for your step, which permits nothing: {say}\n");
+        assert_eq!(read.contains(&reading), is_shown, "{say}: {read}");
+        assert_eq!(
+            read.contains("A model's reading"),
+            is_shown,
+            "{say}: {read}"
+        );
     }
     Ok(())
 }
