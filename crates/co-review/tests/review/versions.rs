@@ -1,6 +1,7 @@
 //! A request that only moves the company to another version of `co`: on which facts it needs no review.
 
 use co_core::{
+    Body,
     PrLinked,
     Ruling,
     VersionMove,
@@ -19,7 +20,6 @@ use co_review::merge::{
 };
 use co_store::task::{
     Judge,
-    LoadError,
     NoReviews,
     Said,
     Tasks as _,
@@ -136,13 +136,15 @@ fn a_tried_version_merges_on_no_review_while_its_facts_hold() -> Outcome {
     };
     desk.write_as("developer", linked)?;
     let desk = desk.approved(MERGED)?;
-    let lines =
-        || Ok::<_, LoadError>(desk.store().load(desk.id().as_str())?.events.len());
-    let before = lines()?;
     for _ in 0..2 {
         assert_eq!(desk.refuses(&over_a_merge(), tried(false)?), None);
     }
-    assert_eq!(lines()?, before + 1);
+    let task = desk.store().load(desk.id().as_str())?;
+    let written = task
+        .events
+        .iter()
+        .filter(|event| matches!(event.body, Body::VersionTried(_)));
+    assert_eq!(written.count(), 1);
     assert_eq!(desk.unmerged(&over_a_merge())?, [""; 0]);
 
     let mut state_of = desk.co("manager");
