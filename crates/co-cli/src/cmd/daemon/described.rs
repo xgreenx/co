@@ -2,28 +2,27 @@
 //! some words.
 
 use std::{
+    env,
+    fmt,
+    hash::{
+        DefaultHasher,
+        Hash as _,
+        Hasher as _,
+    },
     path::PathBuf,
-    sync::{
-        Arc,
-        Mutex,
-    },
+    sync::Arc,
     thread,
-    time::{
-        Duration,
-        Instant,
-    },
+    time::Duration,
 };
 
 use co_core::{
     Build,
+    Command,
     CommandRunner,
     Env,
     Home,
-    OneLine as _,
     Refusal,
     ScopedAnswer as _,
-    Whole as _,
-    daemon::Route,
 };
 use co_ledger::{
     Guide,
@@ -46,9 +45,10 @@ use co_memory::{
     Backend,
     MemoryToml,
     Model as Encoding,
+    Search,
+    SearchError,
     SearchFiles,
     described::{
-        By,
         Candidate,
         Descriptions,
         Near,
@@ -74,10 +74,6 @@ use co_watch::duty::{
     Tell,
 };
 use jiff::Timestamp;
-use serde::{
-    Deserialize,
-    Serialize,
-};
 
 use crate::cmd::ledger::Staffed;
 
@@ -91,8 +87,8 @@ const WITHIN: Duration = Duration::from_secs(150);
 const ONE: Cents = Cents(10);
 /// The most dollars that the questions of a day may cost, above those for a whole store.
 const A_DAY: f64 = 5.0;
-/// How long the model of the search stays loaded after its last question.
-const IDLE: Duration = Duration::from_secs(15 * 60);
+/// How long the program has that makes the vectors: those of a whole store take minutes on a busy machine.
+const ENCODES: Duration = Duration::from_secs(20 * 60);
 
 /// The texts of the memory that stand, as `co recall` reads them.
 pub struct Memories {
@@ -250,148 +246,83 @@ impl Remembered for Unit {
     }
 }
 
-/// The search by what the texts are for, whose model is loaded at a question and goes once nobody asks for a while.
+/// The texts, their descriptions and the vectors of both, for who searches them. The search's model runs in the program that asks
+/// and in the one that makes the vectors, and never in the daemon, whose memory it would double.
 pub struct Nearby {
     /// The texts.
     pub memories: Memories,
-    /// The home, which holds the search's model.
+    /// The home, which holds the search's model and the vectors.
     pub home: Home,
     /// The daemon's own folder, with the descriptions.
     pub state: PathBuf,
-    /// The search, and when it was asked last.
-    pub warm: Mutex<Option<(Near, Instant)>>,
 }
 
 impl Nearby {
-    fn descriptions(&self) -> Result<Descriptions, Refusal> {
+    /// The descriptions as they are kept now.
+    pub(crate) fn descriptions(&self) -> Result<Descriptions, Refusal> {
         let path = self.state.join(Descriptions::FILE);
         Descriptions::open(path.clone())
             .map_err(|error| Refusal::new(format!("{}: {error}", path.display())))
     }
 
-    /// The `most` texts nearest to `words` at `now` of those that `may_read` lets through.
+    /// The `most` texts nearest to `words` at `now` of those that the members with these ids may all read.
     pub fn to(
         &self,
         words: &str,
         most: usize,
         now: Timestamp,
-        may_read: impl Fn(&Text) -> bool,
+        members: &[String],
     ) -> Result<Nearest, Refusal> {
-        let texts = self.memories.texts(now)?;
+        let rights = self.memories.rights(members)?;
+        let mut texts = self.memories.texts(now)?;
+        texts.retain(|text| rights.may_read(text));
         let described = self.descriptions()?;
-        let readable: Vec<Text> = texts
-            .iter()
-            .filter(|text| may_read(text))
-            .cloned()
-            .collect();
-        let (of, lacking) = (readable.len(), described.lacking(&readable));
-        let files = SearchFiles::of(
-            Encoding::of(&self.memories.build)?,
-            &self.home,
-            &self.home.cache(VECTORS),
-        );
-        let failed = |error| Refusal::new(format!("the search of the memory: {error}"));
-        let backend = match cfg!(target_os = "macos") {
-            true => Backend::Metal,
-            false => Backend::Cpu,
-        };
-        let mut warm = self.warm.lock().whole();
-        let before = warm.take().map(|(near, _)| near);
+        let (of, lacking) = (texts.len(), described.lacking(&texts));
+        let files = Vectors::of(&self.memories.build, &self.home)?;
         let passages = Passages::of(texts, &described);
-        let near = Near::over(before, passages, &files, backend).map_err(failed)?;
-        let found = near.to(words, most, may_read).map_err(failed);
-        *warm = Some((near, Instant::now()));
+        let near = Near::beside(passages, &files.0, Backend::HERE);
+        let found = near.and_then(|near| near.to(words, most, |_| true));
         Ok(Nearest {
-            texts: found?.into_iter().map(NearText::from).collect(),
+            texts: found.map_err(Vectors::failed)?,
             of,
             lacking,
         })
     }
+}
 
-    /// Lets go of the model where nobody asked for a while.
-    fn rest(&self) {
-        let mut warm = self.warm.lock().whole();
-        if warm
-            .as_ref()
-            .is_some_and(|(_, asked)| asked.elapsed() > IDLE)
-        {
-            *warm = None;
-        }
+/// The files of this search: its model, and the vectors in a folder that it has to itself.
+pub struct Vectors(SearchFiles);
+
+impl Vectors {
+    /// Those below `home`, by the model that `build` names.
+    pub fn of(build: &Build, home: &Home) -> Result<Vectors, Refusal> {
+        let folder = home.cache(VECTORS);
+        Ok(Vectors(SearchFiles::of(
+            Encoding::of(build)?,
+            home,
+            &folder,
+        )))
+    }
+
+    /// Makes the vectors that `passages` lack, and throws away those of no passage.
+    pub fn keep(&self, passages: &[String]) -> Result<(), Refusal> {
+        Search::keep(passages, &self.0, Backend::HERE).map_err(Vectors::failed)
+    }
+
+    fn failed(error: SearchError) -> Refusal {
+        Refusal::new(format!("the search of the memory: {error}"))
     }
 }
 
-/// `memory.near`: the texts of the memory nearest to some words, for the member who asks.
-pub struct NearRoute;
-
-/// A `memory.near` ask.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct NearAsk {
-    /// The words.
-    pub words: String,
-    /// The most texts.
-    pub most: usize,
-    /// Another member, by its name: only what it may read too is told.
-    pub member: Option<String>,
-}
-
 /// The nearest texts, and how much of the memory has a description.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Nearest {
     /// The texts, the nearest first.
-    pub texts: Vec<NearText>,
+    pub texts: Vec<Candidate>,
     /// How many the member may read.
     pub of: usize,
     /// How many of those no model described yet.
     pub lacking: usize,
-}
-
-/// One of them.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct NearText {
-    /// Its id, or its file and line.
-    pub id: String,
-    /// What it is.
-    pub kind: TextKind,
-    /// Its words, whole.
-    pub words: String,
-    /// For whom it holds.
-    pub reach: String,
-    /// What ends it.
-    pub until: String,
-    /// What of it is nearest.
-    pub by: By,
-    /// That passage.
-    pub passage: String,
-    /// Its cosine to the words.
-    pub score: f32,
-}
-
-impl From<Candidate> for NearText {
-    fn from(candidate: Candidate) -> NearText {
-        let Candidate {
-            text,
-            by,
-            passage,
-            score,
-        } = candidate;
-        NearText {
-            id: text.id,
-            kind: text.kind,
-            words: text.words,
-            reach: text.reach,
-            until: text.until,
-            by,
-            passage: passage.one_line(),
-            score,
-        }
-    }
-}
-
-impl Route for NearRoute {
-    const NAME: &'static str = "memory.near";
-    type Ask = NearAsk;
-    type Answer = Nearest;
-    const WRITES: bool = false;
 }
 
 /// The duty that has each new or changed text described. The text holds from the moment it is recorded, whether the model answers
@@ -403,50 +334,65 @@ pub struct Describes {
     pub runner: Arc<dyn CommandRunner + Send + Sync>,
     /// Whether questions are left for the next pass.
     pub left: bool,
+    /// The digest of the passages whose vectors were made last.
+    pub encoded: Option<u64>,
 }
 
-impl Duty for Describes {
-    const NAME: &'static str = "memory-described";
-    const EVERY: Duration = Duration::from_secs(10 * 60);
-    const REST: Duration = Duration::from_secs(10);
-    /// It tells nobody.
-    const WAITS: bool = false;
-    type Told = ();
-    type Error = Refusal;
-
-    fn next(&self, now: Timestamp) -> Option<Timestamp> {
-        self.left.then_some(now)
-    }
-
-    fn follows(&self) -> Vec<PathBuf> {
-        let root = self.nearby.memories.store.root();
-        [DecisionLine::path(), NoteLine::path()]
-            .map(|log| root.join(log))
-            .into()
-    }
-
-    fn pass(&mut self, (): &mut (), now: Timestamp) -> Result<Vec<Tell>, Refusal> {
-        self.left = false;
-        self.nearby.rest();
-        if !MemoryToml::describes(&self.nearby.memories.build)? {
-            return Ok(Vec::new());
+impl Describes {
+    /// Has the vectors of all passages made by a program that ends, so that nobody who searches waits for them.
+    fn encode(
+        &mut self,
+        texts: Vec<Text>,
+        described: &Descriptions,
+    ) -> Result<(), Refusal> {
+        let Nearby { memories, home, .. } = &*self.nearby;
+        if !Vectors::of(&memories.build, home)?.0.stands() {
+            return Ok(());
         }
+        let passages = Passages::of(texts, described).numbered();
+        let passages: Vec<String> =
+            passages.into_iter().map(|passage| passage.text).collect();
+        let mut digest = DefaultHasher::new();
+        passages.hash(&mut digest);
+        let digest = digest.finish();
+        if self.encoded == Some(digest) {
+            return Ok(());
+        }
+        let failed = |why: &dyn fmt::Display| {
+            Refusal::new(format!("the vectors of the memory are not made: {why}"))
+        };
+        let co = env::current_exe().map_err(|error| failed(&error))?;
+        let argv = [co.display().to_string(), "memory".into(), "encode".into()];
+        let input = serde_json::to_string(&passages).map_err(|error| failed(&error))?;
+        let command = Command::new(argv, ENCODES).env(Env::current()).input(input);
+        let done = self.runner.run(&command).map_err(|error| failed(&error))?;
+        if done.code != Some(0) {
+            return Err(failed(&done.said()));
+        }
+        self.encoded = Some(digest);
+        Ok(())
+    }
+
+    /// Asks the next questions about those of `texts` that have no description.
+    fn describe(
+        &mut self,
+        texts: &[Text],
+        described: &mut Descriptions,
+        now: Timestamp,
+    ) -> Result<(), Refusal> {
         let unsaved =
             |error| Refusal::new(format!("a description was not kept: {error}"));
-        let texts = self.nearby.memories.texts(now)?;
-        let mut described = self.nearby.descriptions()?;
-        described.forget_all_but(&texts).map_err(unsaved)?;
-        let questions = described.questions(&texts);
+        let questions = described.questions(texts);
         let day = now.utc_day();
         if questions.is_empty() {
-            return Ok(Vec::new());
+            return Ok(());
         }
         if described.paid(day) >= A_DAY {
             tracing::warn!(
                 left = questions.len(),
                 "co memory: the descriptions of today cost all that they may"
             );
-            return Ok(Vec::new());
+            return Ok(());
         }
         let asked = &questions[..questions.len().min(BESIDE)];
         let (runner, home) = (&*self.runner, &self.nearby.home);
@@ -494,9 +440,48 @@ impl Duty for Describes {
                 "the texts are not described: {error}"
             ))),
             None => {
-                self.left = !described.questions(&texts).is_empty();
-                Ok(Vec::new())
+                self.left = !described.questions(texts).is_empty();
+                Ok(())
             }
         }
+    }
+}
+
+impl Duty for Describes {
+    const NAME: &'static str = "memory-described";
+    const EVERY: Duration = Duration::from_secs(10 * 60);
+    const REST: Duration = Duration::from_secs(10);
+    /// It tells nobody.
+    const WAITS: bool = false;
+    type Told = ();
+    type Error = Refusal;
+
+    fn next(&self, now: Timestamp) -> Option<Timestamp> {
+        self.left.then_some(now)
+    }
+
+    fn follows(&self) -> Vec<PathBuf> {
+        let root = self.nearby.memories.store.root();
+        [DecisionLine::path(), NoteLine::path()]
+            .map(|log| root.join(log))
+            .into()
+    }
+
+    fn pass(&mut self, (): &mut (), now: Timestamp) -> Result<Vec<Tell>, Refusal> {
+        self.left = false;
+        if !MemoryToml::describes(&self.nearby.memories.build)? {
+            return Ok(Vec::new());
+        }
+        let texts = self.nearby.memories.texts(now)?;
+        let mut described = self.nearby.descriptions()?;
+        described.forget_all_but(&texts).map_err(|error| {
+            Refusal::new(format!("the descriptions are not kept: {error}"))
+        })?;
+        let said = self.describe(&texts, &mut described, now);
+        // A new store's vectors are made once, after its last question.
+        if !self.left {
+            self.encode(texts, &described)?;
+        }
+        said.map(|()| Vec::new())
     }
 }

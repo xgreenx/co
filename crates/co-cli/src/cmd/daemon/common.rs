@@ -469,7 +469,6 @@ impl<'d> Common<'d> {
             },
             home: daemon.home.clone(),
             state: daemon.home.state_dir(&daemon.id),
-            warm: Mutex::default(),
         };
         Ok(Common {
             runs_turn: Arc::default(),

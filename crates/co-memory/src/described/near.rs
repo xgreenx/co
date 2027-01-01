@@ -101,35 +101,14 @@ impl Passages {
     }
 }
 
-/// The model, loaded once, over the passages as they were last.
+/// The model over the passages.
 pub struct Near {
     search: Search,
     over: Passages,
 }
 
 impl Near {
-    /// The model over `passages`: `before`, where it is loaded already, encodes the new ones alone.
-    pub fn over(
-        before: Option<Near>,
-        passages: Passages,
-        files: &SearchFiles,
-        backend: Backend,
-    ) -> Result<Near, SearchError> {
-        let numbered = passages.numbered();
-        let search = match before {
-            Some(near) if near.over == passages => return Ok(near),
-            Some(near) => near.search.renewed(&numbered, files, backend)?,
-            None => Search::open(&numbered, files, backend)?,
-        };
-        search.forget_all_but(&numbered, files, backend)?;
-        Ok(Near {
-            search,
-            over: passages,
-        })
-    }
-
-    /// The model over `passages` in a program beside the daemon, which alone writes the vectors: one that is not kept yet is made
-    /// for this program.
+    /// The model over `passages` by the vectors that are kept, as [`Search::beside`] has it.
     pub fn beside(
         passages: Passages,
         files: &SearchFiles,

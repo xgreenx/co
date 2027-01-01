@@ -66,6 +66,20 @@ impl Vectors {
         self.known.get(&Self::sum(passage)).map(Vec::as_slice)
     }
 
+    /// Those of `passages` without a kept vector, each once.
+    pub(crate) fn missing<'p>(
+        &self,
+        passages: impl Iterator<Item = &'p str>,
+    ) -> Vec<&'p str> {
+        let mut seen = HashSet::new();
+        passages
+            .filter(|passage| {
+                let sum = Self::sum(passage);
+                !self.known.contains_key(&sum) && seen.insert(sum)
+            })
+            .collect()
+    }
+
     /// Adds the passages' vectors, laid end to end.
     pub(crate) fn add(&mut self, passages: &[&str], vectors: &[f32]) {
         for (passage, vector) in passages.iter().zip(vectors.chunks_exact(self.width)) {

@@ -47,6 +47,10 @@ use crate::{
 const FUSION: f64 = 60.0;
 /// The least depth of each half, however short the answer.
 const LEAST: usize = 100;
+/// How many passages without a vector a program beside the one that keeps them encodes.
+const BESIDE: usize = 64;
+/// How many vectors are made between two writes of their file.
+const PART: usize = 256;
 /// The one kind of model that the encoder runs.
 const BERT: &str = "bert";
 
@@ -139,58 +143,66 @@ impl Search {
         files: &SearchFiles,
         backend: Backend,
     ) -> Result<Search, SearchError> {
-        Search::of(
-            passages,
-            Encoder::load(files, backend)?,
-            (files, backend),
-            true,
-        )
+        let encoder = Encoder::load(files, backend)?;
+        let mut vectors = Vectors::read(files.vectors(backend), encoder.width())?;
+        let missing = vectors.missing(passages.iter().map(|one| one.text.as_str()));
+        if !missing.is_empty() {
+            vectors.add(&missing, &encoder.encode(&missing)?);
+            vectors.write()?;
+        }
+        Search::of(passages, encoder, &vectors)
     }
 
-    /// [`Search::open`] for a program beside the one that keeps the vectors: it writes none, and encodes those that are missing for
-    /// itself.
+    /// The same for a program beside the one that keeps the vectors, by [`Search::keep`]: it writes none. It encodes the first
+    /// [`BESIDE`] that are missing for itself and leaves out the passages of the others, so that a new store takes it no minutes.
     pub fn beside(
         passages: &[Passage],
         files: &SearchFiles,
         backend: Backend,
     ) -> Result<Search, SearchError> {
-        Search::of(
-            passages,
-            Encoder::load(files, backend)?,
-            (files, backend),
-            false,
-        )
+        let encoder = Encoder::load(files, backend)?;
+        let mut vectors = Vectors::read(files.vectors(backend), encoder.width())?;
+        let missing = vectors.missing(passages.iter().map(|one| one.text.as_str()));
+        let (first, left) = missing.split_at(missing.len().min(BESIDE));
+        if !first.is_empty() {
+            vectors.add(first, &encoder.encode(first)?);
+        }
+        if !left.is_empty() {
+            tracing::warn!(
+                left = left.len(),
+                "co memory: passages without a vector yet are not searched"
+            );
+        }
+        let there = passages.iter();
+        let there = there.filter(|one| vectors.get(&one.text).is_some());
+        let there: Vec<Passage> = there.cloned().collect();
+        Search::of(&there, encoder, &vectors)
     }
 
-    /// The same over `passages`, by the model that is loaded already.
-    pub fn renewed(
-        self,
-        passages: &[Passage],
+    /// Makes the vectors that `passages` lack in the folder of `files`, a part at a time so that a stop loses little, and throws away
+    /// those of no passage: the folder is this search's alone.
+    pub fn keep(
+        passages: &[String],
         files: &SearchFiles,
         backend: Backend,
-    ) -> Result<Search, SearchError> {
-        Search::of(passages, self.encoder, (files, backend), true)
+    ) -> Result<(), SearchError> {
+        let encoder = Encoder::load(files, backend)?;
+        let mut vectors = Vectors::read(files.vectors(backend), encoder.width())?;
+        for part in vectors
+            .missing(passages.iter().map(String::as_str))
+            .chunks(PART)
+        {
+            vectors.add(part, &encoder.encode(part)?);
+            vectors.write()?;
+        }
+        vectors.forget_all_but(passages.iter().map(String::as_str))
     }
 
     fn of(
         passages: &[Passage],
         encoder: Encoder,
-        (files, backend): (&SearchFiles, Backend),
-        writes: bool,
+        vectors: &Vectors,
     ) -> Result<Search, SearchError> {
-        let mut vectors = Vectors::read(files.vectors(backend), encoder.width())?;
-        let missing = passages
-            .iter()
-            .map(|passage| passage.text.as_str())
-            .filter(|text| vectors.get(text).is_none())
-            .collect::<Vec<_>>();
-        if !missing.is_empty() {
-            let found = encoder.encode(&missing)?;
-            vectors.add(&missing, &found);
-            if writes {
-                vectors.write()?;
-            }
-        }
         let mut dense = Vec::with_capacity(passages.len() * encoder.width());
         for passage in passages {
             dense.extend_from_slice(
@@ -203,18 +215,6 @@ impl Search {
             dense,
             encoder,
         })
-    }
-
-    /// Throws away each vector kept in `files` that is of none of `passages`: for a folder that one search has to itself, since
-    /// [`Search::open`] over some of a folder's passages leaves the others' there.
-    pub(crate) fn forget_all_but(
-        &self,
-        passages: &[Passage],
-        files: &SearchFiles,
-        backend: Backend,
-    ) -> Result<(), SearchError> {
-        let mut vectors = Vectors::read(files.vectors(backend), self.encoder.width())?;
-        vectors.forget_all_but(passages.iter().map(|passage| passage.text.as_str()))
     }
 
     /// The passages by cosine to `query`, best first, at most `depth`; a tie goes to the earlier passage.

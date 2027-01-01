@@ -16,6 +16,7 @@ impl Starting<'_> {
             nearby,
             runner: Arc::new(System::default()),
             left: false,
+            encoded: None,
         })
     }
 }

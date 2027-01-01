@@ -4,9 +4,12 @@ pub mod propose;
 mod reader;
 
 use std::{
-    io::Write,
+    io::{
+        self,
+        Write,
+    },
     process::ExitCode,
-    time::Duration,
+    sync::Arc,
 };
 
 use clap::{
@@ -16,12 +19,18 @@ use clap::{
 use co_core::{
     Learned,
     NoteId,
+    OneLine as _,
     Refusal,
     TaskId,
     daemon::ask,
 };
+use co_ledger::decisions::KeptLedger;
 use co_memory::{
-    described::By,
+    MemoryToml,
+    described::{
+        By,
+        Candidate,
+    },
     finder::{
         SwitchAsk,
         SwitchRoute,
@@ -29,6 +38,7 @@ use co_memory::{
     },
 };
 use co_messages::queue::QueueCheck;
+use co_store::roster::Directory;
 
 use crate::{
     Checked,
@@ -36,10 +46,10 @@ use crate::{
     Context,
     cmd::{
         daemon::described::{
-            NearAsk,
-            NearRoute,
-            NearText,
+            Memories,
+            Nearby,
             Nearest,
+            Vectors,
         },
         memory::{
             propose::Proposal,
@@ -56,8 +66,6 @@ use crate::{
     },
 };
 
-/// How long a search waits: past the load of its model and the vectors of texts that are new to it.
-const LOADS: Duration = Duration::from_secs(60);
 /// The folder of the memory commands' logs, in the work folder.
 const FOLDER: &str = "memory";
 
@@ -114,6 +122,9 @@ enum Action {
         #[arg(long, default_value_t = 10)]
         most: usize,
     },
+    /// Make the vectors of the passages on standard input, a JSON list, for `near`: the daemon starts it.
+    #[command(hide = true)]
+    Encode,
     /// Serve the note reader's look-ups on standard input and output, as its session's tool server.
     #[command(hide = true)]
     Look,
@@ -145,7 +156,8 @@ impl Command for MemoryArgs {
             Action::Look
             | Action::On { .. }
             | Action::Off { .. }
-            | Action::Near { .. } => QueueCheck::Read,
+            | Action::Near { .. }
+            | Action::Encode => QueueCheck::Read,
         }
     }
 
@@ -185,11 +197,14 @@ impl Command for MemoryArgs {
                 words,
                 member,
                 most,
-            } => ctx.near(&NearAsk {
-                words,
-                most,
-                member,
-            })?,
+            } => ctx.near(&words, member.as_deref(), most)?,
+            Action::Encode => {
+                let passages: Vec<String> = serde_json::from_reader(io::stdin().lock())
+                    .map_err(|error| {
+                    Refusal::new(format!("the passages: {error}"))
+                })?;
+                Vectors::of(ctx.company.build(), ctx.company.home()?)?.keep(&passages)?;
+            }
             Action::Look => NoteReader::of(&ctx.company)?.serve()?,
             Action::Read { note } => {
                 let store = ctx.company.store(&checked)?;
@@ -202,30 +217,67 @@ impl Command for MemoryArgs {
 }
 
 impl Context<'_> {
-    /// Prints the texts that the daemon finds for `asked`: of each what it is, what of it is near, and its words.
-    fn near(&mut self, asked: &NearAsk) -> Result<(), Refusal> {
+    /// Prints the `most` texts nearest to `words` that the caller may read, and `member` too where it names one: of each what it is,
+    /// what of it is near, and its words.
+    fn near(
+        &mut self,
+        words: &str,
+        member: Option<&str>,
+        most: usize,
+    ) -> Result<(), Refusal> {
+        let company = &self.company;
+        let build = company.build();
+        if !MemoryToml::describes(build)? {
+            return Err(Refusal::new(
+                "no text is described here: `describes` in build/memory.toml is off",
+            ));
+        }
+        let store = company.reader()?;
+        let directory = Directory::load(&**store)?;
+        let session = company.session()?;
+        let caller = directory.member(session).unwrap_or(&session.id);
+        let mut readers = vec![caller.to_owned()];
+        if let Some(name) = member {
+            match &directory.resolve(name)?[..] {
+                [one] => readers.push(one.clone()),
+                _ => {
+                    return Err(Refusal::new(format!(
+                        "{name} names several members: name one"
+                    )));
+                }
+            }
+        }
+        let nearby = Nearby {
+            memories: Memories {
+                store: Arc::clone(store),
+                ledger: Arc::new(KeptLedger::of(Arc::clone(store))),
+                build: build.clone(),
+            },
+            home: company.home()?.clone(),
+            state: company.state_dir()?,
+        };
         let Nearest { texts, of, lacking } =
-            ask::<NearRoute>(self.company.daemon()?, asked, LOADS)?;
+            nearby.to(words, most, company.now(), &readers)?;
         let out: &mut dyn Write = self.out;
-        for NearText {
-            id,
-            kind,
-            words,
-            reach,
-            until,
+        for Candidate {
+            text,
             by,
             passage,
             score,
         } in texts
         {
             let near = match by {
-                By::Situation => format!("when: {passage}"),
-                By::Moment => format!("its writer's moment: {passage}"),
+                By::Situation => format!("when: {}", passage.one_line()),
+                By::Moment => format!("its writer's moment: {}", passage.one_line()),
                 By::Words => "its own words".to_owned(),
             };
             out.print(format_args!(
-                "{score:.3} {id} ({kind}; for {reach}; until {until})\n  {near}\n  {}\n",
-                words.trim().replace('\n', "\n  ")
+                "{score:.3} {} ({}; for {}; until {})\n  {near}\n  {}\n",
+                text.id,
+                text.kind,
+                text.reach,
+                text.until,
+                text.words.trim().replace('\n', "\n  ")
             ))?;
         }
         out.print(format_args!("of {of} texts, {lacking} not described yet\n"))

@@ -25,10 +25,13 @@ use co_core::{
     Whole as _,
 };
 use co_ledger::decisions::KeptLedger;
-use co_memory::described::{
-    Descriptions,
-    Text,
-    TextKind,
+use co_memory::{
+    Model,
+    described::{
+        Descriptions,
+        Text,
+        TextKind,
+    },
 };
 use co_store::store::ReadStore;
 use co_watch::duty::Duty as _;
@@ -118,10 +121,10 @@ impl Bakery {
                 },
                 home: Home::at(self.path()),
                 state: self.path().join("state"),
-                warm: Mutex::default(),
             }),
             runner: Arc::clone(claude) as _,
             left: false,
+            encoded: None,
         }
     }
 
@@ -219,5 +222,38 @@ fn a_dead_model_delays_a_description_and_costs_no_more_than_a_day_may() -> Outco
     let awake = Arc::new(Claude::default());
     bakery.duty(&awake).pass(&mut (), tomorrow)?;
     assert_eq!(bakery.descriptions()?.lacking(&texts), 0);
+    Ok(())
+}
+
+/// The vectors are made before anybody searches, by a program that gets the texts on its standard input. Breaks: make them in the
+/// daemon; make them again at each pass; or start the program where the search's model is not there.
+#[test]
+fn another_program_makes_the_vectors_once() -> Outcome {
+    let bakery = Bakery::open(true)?;
+    let claude = Arc::new(Claude::default());
+    let mut duty = bakery.duty(&claude);
+    let encodes = |claude: &Claude| {
+        let started = claude.started.lock().whole();
+        let encodes = started
+            .iter()
+            .filter(|argv| argv.ends_with("memory encode"));
+        encodes.count()
+    };
+    duty.pass(&mut (), now()?)?;
+    assert_eq!(encodes(&claude), 0);
+
+    let model = bakery.path().join(".cache/co/memory/models");
+    let model = model.join(Model::default().to_string());
+    fs::create_dir_all(&model)?;
+    for file in ["config.json", "tokenizer.json", "model.safetensors"] {
+        fs::write(model.join(file), "{}")?;
+    }
+    for _ in 0..2 {
+        duty.pass(&mut (), now()?)?;
+    }
+    assert_eq!(encodes(&claude), 1);
+    fs::write(bakery.path().join("guide.md"), "- Lock the door.\n")?;
+    duty.pass(&mut (), now()?)?;
+    assert_eq!(encodes(&claude), 2);
     Ok(())
 }

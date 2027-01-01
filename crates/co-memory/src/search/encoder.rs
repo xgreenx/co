@@ -41,6 +41,14 @@ pub enum Backend {
     Cpu,
 }
 
+impl Backend {
+    /// The one of this machine.
+    pub const HERE: Backend = match cfg!(target_os = "macos") {
+        true => Backend::Metal,
+        false => Backend::Cpu,
+    };
+}
+
 impl fmt::Display for Backend {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {

@@ -13,21 +13,18 @@ use co_core::{
         Route as _,
     },
 };
-use co_memory::{
-    described::Text,
-    finder::{
-        Looks,
-        Step,
-        StepAsk,
-        StepRoute,
-        Switch,
-        SwitchAsk,
-        SwitchRoute,
-        Switched,
-        Switches,
-        Turned,
-        Who,
-    },
+use co_memory::finder::{
+    Looks,
+    Step,
+    StepAsk,
+    StepRoute,
+    Switch,
+    SwitchAsk,
+    SwitchRoute,
+    Switched,
+    Switches,
+    Turned,
+    Who,
 };
 use co_messages::{
     answer::{
@@ -43,14 +40,7 @@ use co_store::{
 };
 use serde_json::value::RawValue;
 
-use super::described::{
-    NearAsk,
-    NearRoute,
-    Nearby,
-    Nearest,
-};
-
-/// Takes the members' steps and the switch, and finds the texts nearest to some words.
+/// Takes the members' steps and the switch.
 pub struct MemorySteps<C> {
     /// The looks; none while the daemon has no finder.
     pub looks: Option<Looks>,
@@ -66,8 +56,6 @@ pub struct MemorySteps<C> {
     pub home: Home,
     /// The time.
     pub clock: C,
-    /// The texts of the memory.
-    pub nearby: Arc<Nearby>,
 }
 
 impl<C: Clock> MemorySteps<C> {
@@ -138,19 +126,6 @@ impl<C: Clock> MemorySteps<C> {
         })
     }
 
-    /// The texts nearest to the words of `asked` that the caller may read, and the member too that it names.
-    fn near(&self, caller: &Caller, asked: &NearAsk) -> Result<Nearest, Refusal> {
-        let asking = self.identify.asking(caller)?;
-        let mut readers = vec![asking.member.to_string()];
-        if let Some(name) = &asked.member {
-            readers.push(self.one(&self.staff.reach()?.directory, name)?);
-        }
-        let rights = self.nearby.memories.rights(&readers)?;
-        let may_read = |text: &Text| rights.may_read(text);
-        let now = self.clock.now();
-        self.nearby.to(&asked.words, asked.most, now, may_read)
-    }
-
     /// The one member that `name` names; refused for a role that several hold.
     fn one(&self, directory: &Directory, name: &str) -> Result<String, Refusal> {
         let mut named = directory.resolve(name)?;
@@ -165,7 +140,7 @@ impl<C: Clock> MemorySteps<C> {
 
 impl<C: Clock + Send + Sync> Handler for MemorySteps<C> {
     fn routes(&self) -> &'static [&'static str] {
-        &[StepRoute::NAME, SwitchRoute::NAME, NearRoute::NAME]
+        &[StepRoute::NAME, SwitchRoute::NAME]
     }
 
     fn handle(
@@ -176,7 +151,6 @@ impl<C: Clock + Send + Sync> Handler for MemorySteps<C> {
     ) -> Reply<Box<RawValue>> {
         match route {
             SwitchRoute::NAME => SwitchRoute::reply(ask, |ask| self.turn(caller, ask)),
-            NearRoute::NAME => NearRoute::reply(ask, |ask| self.near(caller, &ask)),
             _ => StepRoute::reply(ask, |ask| self.step(caller, ask)),
         }
     }

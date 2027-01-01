@@ -461,7 +461,7 @@ A `git push` of a member has its commit checked there first. It waits for the ch
 
 `co recall` finds the members' notes by their words. To find them by meaning too, run the command that `co settings` prints for the search by meaning: it brings the files of [bge-small-en-v1.5](https://huggingface.co/BAAI/bge-small-en-v1.5/tree/5c38ec7c405ec4b44b94cc5a9bb96e735b38267a), or of the model that `[model]` of [`memory.toml`](crates/co-fixtures/build/memory.toml) names.
 
-`co memory near "<what somebody is about to do>"` finds decisions, notes and the company's own texts by when each matters. It needs the same files. With `describes = true` in [`memory.toml`](crates/co-fixtures/build/memory.toml) a model names the situations of each text, which costs money; without it they are found by their own words.
+`co memory near "<what somebody is about to do>"` finds decisions, notes and the company's own texts by when each matters. It needs the same files. With `describes = true` in [`memory.toml`](crates/co-fixtures/build/memory.toml) a model names the situations of each text, which costs money; without it nothing is described or searched.
 
 ## Set up a project in Rust, TypeScript or Solidity
 

@@ -163,12 +163,7 @@ impl Known {
                 text: standing.searched(),
             })
             .collect();
-        let backend = if cfg!(target_os = "macos") {
-            Backend::Metal
-        } else {
-            Backend::Cpu
-        };
-        let search = Search::open(&passages, files, backend)?;
+        let search = Search::open(&passages, files, Backend::HERE)?;
         let found = search.search(&[question.to_owned()], seen.len())?;
         let places = found.iter().flat_map(|ranked| &ranked.0);
         Ok(places
