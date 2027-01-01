@@ -16,6 +16,15 @@ skills = []
 executable = ".local/opt/agy-1.0.0/antigravity"
 model = "sample-model"
 
+# agy serves on this machine, so its settings say how its local service is checked and the line that clears its own
+# variables from each command. Sample values: a real company's stand in its own settings.
+[launcher.adapter.antigravity.service]
+clear = "unset -m 'SAMPLE_*'"
+ports = 2
+ask = "/probe/read"
+body = "{}"
+headers = { "X-Sample" = "1" }
+
 [launcher.adapter.kimi]
 executable = ".local/opt/kimi-code-2.0.0/kimi"
 model = "sample-kimi"

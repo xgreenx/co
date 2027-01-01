@@ -18,6 +18,7 @@ use co_adapters::{
     Adapter,
     AdapterError,
     Card,
+    Guarding,
     Install,
     Vendor,
     codex::HOST,
@@ -116,10 +117,19 @@ impl Installed {
 
     fn adapter(&self, vendor: Vendor, words: Words) -> Box<dyn Adapter> {
         let folder = self.at("launchers/ruby-1");
+        // Only a vendor that serves on this machine reads these; the others ignore them.
+        let guard = matches!(vendor, Vendor::Antigravity).then(|| Guarding {
+            clear: "unset -m 'SAMPLE_*'".to_owned(),
+            ports: 2,
+            ask: "/probe/read".to_owned(),
+            body: "{}".to_owned(),
+            headers: Vec::new(),
+        });
         let install = Install {
             program: led(self.at("cli"), &folder, words),
             model: "one".to_owned(),
             folder,
+            guard,
         };
         vendor.adapter(install).expect("an adapter")
     }
@@ -134,6 +144,37 @@ fn card() -> Card {
         role: "red-team".to_owned(),
         name: member_name("ruby-1"),
         text: "the card".to_owned(),
+    }
+}
+
+/// Break: read a non-serving CLI's service table and ignore it. A Codex or Kimi install that carries service
+/// settings is refused, since its adapter checks no on-machine service, so the table would be read and do nothing.
+#[test]
+fn a_non_serving_cli_refuses_a_service_table() {
+    for vendor in [Vendor::Codex, Vendor::Kimi] {
+        let installed = Installed::new();
+        let folder = installed.at("launchers/ruby-1");
+        let install = Install {
+            program: led(installed.at("cli"), &folder, Words::Lead(Vec::new())),
+            model: "one".to_owned(),
+            folder,
+            guard: Some(Guarding {
+                clear: "unset -m 'SAMPLE_*'".to_owned(),
+                ports: 2,
+                ask: "/probe/read".to_owned(),
+                body: "{}".to_owned(),
+                headers: Vec::new(),
+            }),
+        };
+
+        let refused = vendor
+            .adapter(install)
+            .err()
+            .expect("a service table is refused");
+        assert!(
+            matches!(refused, AdapterError::NoService { vendor: v } if v == vendor),
+            "{vendor}: {refused:?}"
+        );
     }
 }
 

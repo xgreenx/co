@@ -295,6 +295,7 @@ impl Member {
             ),
             model: MODEL.to_owned(),
             folder: folder.clone(),
+            guard: None,
         })?;
         Ok(Member {
             folder,

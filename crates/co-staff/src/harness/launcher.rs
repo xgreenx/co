@@ -7,6 +7,7 @@
 //! program that notes a start of its own in it.
 
 use std::{
+    cell::RefCell,
     collections::{
         BTreeSet,
         VecDeque,
@@ -33,6 +34,10 @@ use std::{
     },
     sync::{
         Arc,
+        atomic::{
+            AtomicBool,
+            Ordering,
+        },
         mpsc::{
             self,
             Receiver,
@@ -53,6 +58,7 @@ use co_adapters::{
     Conversation,
     Counted,
     Ended,
+    Guarding,
     Heard,
     Output,
     Turn,
@@ -65,7 +71,6 @@ use co_core::{
     CliTokens,
     CompanySession,
     CopyFiles as _,
-    IfThere as _,
     LauncherRecord,
     MemberName,
     Pid,
@@ -101,7 +106,15 @@ use thiserror::Error;
 
 use crate::{
     doorbell::Doorbell,
-    harness::tokens::Tally as _,
+    harness::{
+        WritePlain as _,
+        guard::{
+            Ask,
+            Guard,
+            ServiceCheck,
+        },
+        tokens::Tally as _,
+    },
 };
 
 /// The lock a launcher holds in its folder while it runs.
@@ -111,8 +124,11 @@ const LOCK: &str = "lock";
 pub const SEAT: &str = "program";
 /// The CLI's home under the launcher's folder: its sign-in, its conversations and the files `setup` writes.
 pub const STATE: &str = "state";
-/// How the name of a file begins that is to take the place of one of the setup.
-const SPARE: &str = ".setup-";
+
+/// How long a turn's start waits for a serving CLI's ports to open before the check faults. The service listens
+/// within a fraction of a second; a turn whose ports have not all opened within this, while the process runs on, is
+/// a fault.
+const GUARD_WINDOW: Duration = Duration::from_secs(15);
 
 /// How long the plan's limits the launcher read stay fresh: a turn that ends later reads them again. The launcher
 /// reads them at its start and after each turn; between reads the board counts a window whose reset passed as reset.
@@ -203,6 +219,9 @@ pub struct Launch<'m> {
     pub build: Option<PathBuf>,
     /// The member's vendor CLI.
     pub adapter: Box<dyn Adapter>,
+    /// Finds and asks the CLI's service ports, for a CLI that serves on this machine; [`Lsof`](guard::Lsof) on this
+    /// machine, a stand-in in a test.
+    pub check: Arc<dyn ServiceCheck>,
     /// The daemon, asked as the member.
     pub mail: &'m dyn Mail,
     /// How long it waits.
@@ -261,6 +280,8 @@ enum Event {
     Stop(i32),
     /// The read of the plan's usage ended.
     Usage(Result<UsageRead, AdapterError>),
+    /// The check of the usage read's service ended, for a CLI that serves on this machine.
+    UsageGuard(Guard),
     /// Nobody else runs the member's CLI any more: the lock that says so, or why it did not open.
     Seat(io::Result<FileLock>),
 }
@@ -480,10 +501,7 @@ impl<'m> Launch<'m> {
                 below.parent().zip(below.file_name()).ok_or_else(|| {
                     io::Error::new(io::ErrorKind::InvalidInput, "a file needs a name")
                 })?;
-            let folder = self.made(folder)?;
-            // Opened for the refusal of a link alone.
-            folder.open_plain(name).if_there()?;
-            folder.replace_as(name, SPARE, bytes, mode)
+            self.made(folder)?.write_plain(name, bytes, mode)
         };
         written()
             .map_err(PlainFolder::explained)
@@ -661,6 +679,7 @@ impl Launcher<'_> {
             }
             Event::Line(..) | Event::Exited(..) => {}
             Event::Usage(read) => self.read(read),
+            Event::UsageGuard(guard) => self.usage_guarded(guard),
             Event::Seat(seat) => self.sit(seat),
         }
         None
@@ -951,7 +970,7 @@ impl Launcher<'_> {
         self.runs += 1;
         let run = self.runs;
         let pid = child.id().cast_signed();
-        thread::spawn(move || drop(input.write_all(&stdin)));
+        // The output is read first, so the CLI writes freely while the service check runs before the prompt goes in.
         let lines = Sink(self.sender.clone());
         let out = thread::spawn(move || lines.lines(run, Output::Stdout, output));
         let lines = Sink(self.sender.clone());
@@ -989,6 +1008,48 @@ impl Launcher<'_> {
             signed_out: false,
             stopped: false,
         });
+        // Before the prompt: where the CLI serves on this machine, every port it opened must refuse a call with no
+        // token. A port that answers, or a check that cannot complete, ends the member.
+        let feed = match self.launch.adapter.guard() {
+            Some(guard) => {
+                let seat = Pid(pid);
+                let check = &self.launch.check;
+                let ask = Ask {
+                    path: &guard.ask,
+                    body: &guard.body,
+                    headers: &guard.headers,
+                };
+                match Guard::of(
+                    guard.ports,
+                    GUARD_WINDOW,
+                    || check.ports(seat),
+                    || seat.read().is_some(),
+                    |port| check.probe(port, &ask),
+                ) {
+                    Guard::Sound => true,
+                    // The process ended before its ports showed: no command ran; its exit is handled as a turn's end.
+                    Guard::Gone => false,
+                    Guard::Open(why) => {
+                        tracing::warn!(
+                            member = %self.launch.member,
+                            pid,
+                            %why,
+                            "co_staff::harness::launcher::Launcher::start: the CLI's local service did not pass its check"
+                        );
+                        self.halt(&format!(
+                            "its program's local service did not pass its check: {why}"
+                        ));
+                        false
+                    }
+                }
+            }
+            None => true,
+        };
+        if feed {
+            thread::spawn(move || drop(input.write_all(&stdin)));
+        } else {
+            drop(input);
+        }
     }
 
     /// Writes the adapter's files and the skills under the CLI's home, each skill's file with its own permissions.
@@ -1113,7 +1174,88 @@ impl Launcher<'_> {
         let env = self.launch.adapter.env();
         let home = self.launch.folder().join(STATE);
         let sender = self.sender.clone();
-        thread::spawn(move || drop(sender.send(Event::Usage(usage.read(&home, &env)))));
+        // The usage read starts the CLI, which serves on this machine as a turn does; its ports get the same check
+        // while the read runs. `running` is held by the guard so a read that ends before its ports show is `Gone`.
+        let running = Arc::new(AtomicBool::new(true));
+        if let Some(guard) = self.launch.adapter.guard() {
+            self.guard_usage(&guard, Arc::clone(&running));
+        }
+        thread::spawn(move || {
+            let read = usage.read(&home, &env);
+            running.store(false, Ordering::Release);
+            drop(sender.send(Event::Usage(read)));
+        });
+    }
+
+    /// Checks the usage read's process the same as a turn's, on a thread of its own: it reads the pid from the record
+    /// the read's CLI notes itself in, waits for its ports, and asks each without a token. The outcome reaches the
+    /// loop as [`Event::UsageGuard`].
+    fn guard_usage(&self, guard: &Guarding, running: Arc<AtomicBool>) {
+        let guard = guard.clone();
+        let check = Arc::clone(&self.launch.check);
+        let record = Arc::clone(&self.launch.record);
+        let sender = self.sender.clone();
+        thread::spawn(move || {
+            // The check holds to the read's own process once it shows: before then the read is still starting, so the
+            // wait goes on; after, that one process decides the ports and whether it still runs, so a turn that starts
+            // later is never taken for it, and a read that finishes closes the check as `Gone`.
+            let held: RefCell<Option<ProcessStart>> = RefCell::new(None);
+            let outcome = Guard::of(
+                guard.ports,
+                GUARD_WINDOW,
+                || {
+                    // Pin the read's process only while the read still runs, `running` looked at after the record is
+                    // read: once it has ended the record may name a later turn's process, which is not this read's.
+                    let fresh = held
+                        .borrow()
+                        .is_none()
+                        .then(|| record.now().harness.filter(ProcessStart::runs))
+                        .flatten()
+                        .filter(|_| running.load(Ordering::Acquire));
+                    if let Some(start) = fresh {
+                        *held.borrow_mut() = Some(start);
+                    }
+                    match held.borrow().as_ref() {
+                        Some(start) => check.ports(Pid(start.pid.0)),
+                        None => Ok(Vec::new()),
+                    }
+                },
+                || match held.borrow().as_ref() {
+                    Some(start) => start.runs(),
+                    None => running.load(Ordering::Acquire),
+                },
+                |port| {
+                    check.probe(
+                        port,
+                        &Ask {
+                            path: &guard.ask,
+                            body: &guard.body,
+                            headers: &guard.headers,
+                        },
+                    )
+                },
+            );
+            drop(sender.send(Event::UsageGuard(outcome)));
+        });
+    }
+
+    /// A usage read whose service answered without a token ends that read's process at once and halts the member; a
+    /// read that passed, or ended before its ports showed, leaves it be.
+    fn usage_guarded(&mut self, guard: Guard) {
+        let Guard::Open(why) = guard else {
+            return;
+        };
+        if let Some(start) = self.launch.record.now().harness.filter(ProcessStart::runs) {
+            Group(start.pid.0).signal(Signal::KILL);
+        }
+        tracing::warn!(
+            member = %self.launch.member,
+            %why,
+            "co_staff::harness::launcher::Launcher::usage_guarded: the CLI's local service did not pass its check during a usage read"
+        );
+        self.halt(&format!(
+            "its program's local service did not pass its check: {why}"
+        ));
     }
 
     /// Keeps the limits a usage read found in the record.
@@ -1148,6 +1290,8 @@ impl Launcher<'_> {
         while self.reading {
             match self.next_event(Some(deadline)) {
                 Some(Event::Usage(read)) => self.read(read),
+                // A fault in the read still ends its process and halts, even as the launcher is ending.
+                Some(Event::UsageGuard(guard)) => self.usage_guarded(guard),
                 Some(_) => {}
                 None => return,
             }
@@ -1283,6 +1427,7 @@ impl Launcher<'_> {
                     Event::Line(..)
                     | Event::Exited(..)
                     | Event::Ring
+                    | Event::UsageGuard(_)
                     | Event::Seat(_) => {}
                 }
             }

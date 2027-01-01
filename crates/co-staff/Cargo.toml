@@ -30,6 +30,8 @@ jiff.workspace = true
 nix.workspace = true
 # rustix: a stopped wake's kill reaches the process group its claude leads.
 rustix.workspace = true
+# rustls: the check asks a vendor CLI's on-machine TLS port, with the cryptography of ring, for its token.
+rustls.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 # sha2: the digest of a long system prompt names the conversation whose cache holds it.

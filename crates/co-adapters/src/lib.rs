@@ -83,6 +83,16 @@ impl Vendor {
         }
     }
 
+    /// Whether this CLI serves on this machine, so its `[launcher.adapter.<vendor>.service]` settings must say how its
+    /// service is checked or it does not start. The one place that says which CLIs serve; each such adapter's install
+    /// requires the settings, and each other refuses them.
+    pub fn serves(self) -> bool {
+        match self {
+            Vendor::Antigravity => true,
+            Vendor::Codex | Vendor::Kimi => false,
+        }
+    }
+
     /// The words that each start of its program begins with, whatever it is for.
     fn standing(self) -> Vec<String> {
         match self {
@@ -159,6 +169,32 @@ pub struct Install {
     /// The launcher's folder, `~/.cache/co-harness/<member>`: what the launcher keeps for the CLI, such as a sign-in
     /// it refreshes.
     pub folder: PathBuf,
+    /// The settings for a CLI that serves on this machine, from its table; none for one that serves nowhere.
+    pub guard: Option<Guarding>,
+}
+
+/// What the launcher needs for a CLI that serves on this machine, from the CLI's settings. A command starts without
+/// the CLI's own variables, which a startup file clears, and at each turn the launcher checks that the CLI's local
+/// service refuses a call that carries no token. Every value comes from the settings, not from code.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Guarding {
+    /// The line written into the shell's startup file that clears the CLI's own variables from each command.
+    pub clear: String,
+    /// How many ports the CLI opens, each of which the check asks.
+    pub ports: usize,
+    /// The path a port is asked, without a token.
+    pub ask: String,
+    /// The body of that request.
+    pub body: String,
+    /// The extra headers the request carries, each a name and a value; empty where none are needed.
+    pub headers: Vec<(String, String)>,
+}
+
+impl Guarding {
+    /// Whether every value stands: an empty one is as good as missing, so the CLI does not start.
+    pub fn stands(&self) -> bool {
+        self.ports > 0 && !self.clear.is_empty() && !self.ask.is_empty()
+    }
 }
 
 impl Install {
@@ -170,6 +206,15 @@ impl Install {
                 vendor,
                 path: self.program.path().to_owned(),
             }),
+        }
+    }
+
+    /// Refuses an install of `vendor` that carries service settings, for a CLI whose adapter checks no on-machine
+    /// service: the table would otherwise be read and then ignored.
+    pub(crate) fn no_service(&self, vendor: Vendor) -> Result<(), AdapterError> {
+        match self.guard {
+            None => Ok(()),
+            Some(_) => Err(AdapterError::NoService { vendor }),
         }
     }
 }
@@ -345,6 +390,22 @@ pub enum AdapterError {
         /// Why.
         source: RunError,
     },
+    /// The CLI serves on this machine but its settings do not say how the service is asked for its token, so it cannot
+    /// be checked and does not start.
+    #[error("{vendor}: its on-machine service is not configured in its settings")]
+    Service {
+        /// The vendor.
+        vendor: Vendor,
+    },
+    /// The CLI's adapter checks no on-machine service, yet its settings configure one: the table would be read and
+    /// then ignored, so the install is refused.
+    #[error(
+        "{vendor}: its adapter checks no on-machine service, so its settings must configure none"
+    )]
+    NoService {
+        /// The vendor.
+        vendor: Vendor,
+    },
 }
 
 /// One vendor's CLI as the launcher runs it: one headless process per summon, run to its exit. Before each summon
@@ -382,6 +443,19 @@ pub trait Adapter: Send {
     /// sign-in writes too is rebuilt on what the sign-in left there. A missing sign-in and a command that gave no
     /// answer count as a failed summon; any other error halts the member.
     fn setup(&mut self, card: &Card, home: &Path) -> Result<Vec<Written>, AdapterError>;
+
+    /// Files that must stand under the CLI's `home` before every start — the launcher's summon and a person's
+    /// `co harness cli` alike — beyond those `setup` writes for a turn. The launcher writes them within `setup`; a
+    /// start whose write of one fails does not begin. A CLI that needs none returns an empty list.
+    fn before_start(&self) -> Vec<Written> {
+        Vec::new()
+    }
+
+    /// How a CLI that serves on this machine is checked before each turn's prompt: every port it opened is asked, by
+    /// these settings, and must refuse a call with no token. None for a CLI that serves nowhere.
+    fn guard(&self) -> Option<Guarding> {
+        None
+    }
 
     /// Whether the CLI's `home` holds a sign-in, by the CLI's own status: [`AdapterError::SignIn`] with the owner's step
     /// where it holds none, another error where the status gave no answer.

@@ -13,7 +13,10 @@ use std::{
         Read,
         Write,
     },
-    net::Shutdown,
+    net::{
+        Shutdown,
+        SocketAddr,
+    },
     os::unix::{
         fs::{
             PermissionsExt as _,
@@ -32,6 +35,7 @@ use std::{
         Condvar,
         Mutex,
         MutexGuard,
+        mpsc,
     },
     thread,
     time::{
@@ -47,6 +51,7 @@ use co_adapters::{
     Conversation,
     Counted,
     Ended,
+    Guarding,
     Heard,
     Output,
     Turn,
@@ -86,15 +91,23 @@ use co_staff::{
         Doorbell,
         RING_TIMEOUT,
     },
-    harness::launcher::{
-        Exit,
-        Launch,
-        LaunchError,
-        Mail,
-        SEAT,
-        Stopper,
-        Timing,
-        Unread,
+    harness::{
+        guard::{
+            Answer,
+            Ask,
+            ServiceCheck,
+        },
+        launcher::{
+            Exit,
+            Launch,
+            LaunchError,
+            Launcher,
+            Mail,
+            SEAT,
+            Stopper,
+            Timing,
+            Unread,
+        },
     },
 };
 use co_sys::{
@@ -206,6 +219,78 @@ struct Script {
     sh: &'static str,
     mailbox: Mailbox,
     program: Program,
+    /// The settings of a CLI that serves on this machine; none for the scripts that serve nowhere.
+    guard: Option<Guarding>,
+    /// The record the usage read's process is noted in, as the real program's is.
+    record: Arc<SharedRecord>,
+    /// The shell the usage read runs as its process, noted in the record so the check has a pid; none for a read that
+    /// starts none.
+    usage: Option<&'static str>,
+}
+
+/// How a serving CLI is set up in a test: its settings, the check of its ports, and the usage read's process.
+struct Serving {
+    guard: Guarding,
+    check: Arc<dyn ServiceCheck>,
+    usage: Option<&'static str>,
+}
+
+/// A usage read that starts the shell `sh` as its process and notes it in the record, as the real program does, so
+/// the launcher's service check has a pid to look at.
+struct ServingUsage {
+    record: Arc<SharedRecord>,
+    sh: &'static str,
+}
+
+impl ReadUsage for ServingUsage {
+    fn read(
+        &self,
+        _home: &Path,
+        _env: &[(&'static str, String)],
+    ) -> Result<UsageRead, AdapterError> {
+        let mut child = Command::new("/bin/sh")
+            .arg("-c")
+            .arg(self.sh)
+            .new_session()
+            .spawn()
+            .expect("the usage process");
+        self.record.started(Pid(child.id().cast_signed()));
+        drop(child.wait());
+        self.record.ended();
+        Ok(UsageRead {
+            limits: vec![Plan::limit()],
+            answer: "{}".to_owned(),
+        })
+    }
+}
+
+/// A stand-in for the launcher's service check: it reports `ports` and answers every probe `Answer::Open(status)`, so
+/// a test can make the check pass or fail without a real socket or `lsof`.
+struct Answering {
+    ports: Vec<u16>,
+    status: u16,
+}
+
+impl ServiceCheck for Answering {
+    fn ports(&self, _pid: Pid) -> io::Result<Vec<SocketAddr>> {
+        Ok(self
+            .ports
+            .iter()
+            .map(|&port| SocketAddr::from(([127, 0, 0, 1], port)))
+            .collect())
+    }
+
+    fn probe(&self, _address: SocketAddr, _ask: &Ask<'_>) -> Answer {
+        Answer::Open(self.status)
+    }
+}
+
+/// The check for a launcher whose CLI serves nowhere: its guard is none, so it is never asked.
+fn unused_check() -> Arc<dyn ServiceCheck> {
+    Arc::new(Answering {
+        ports: Vec::new(),
+        status: 0,
+    })
 }
 
 /// The member's lock: laid, or not.
@@ -247,6 +332,10 @@ impl Adapter for Script {
 
     fn program(&self) -> &Program {
         &self.program
+    }
+
+    fn guard(&self) -> Option<Guarding> {
+        self.guard.clone()
     }
 
     fn env(&self) -> Vec<(&'static str, String)> {
@@ -339,7 +428,13 @@ impl Adapter for Script {
     }
 
     fn usage(&self) -> Box<dyn ReadUsage> {
-        Box::new(Plan)
+        match self.usage {
+            Some(sh) => Box::new(ServingUsage {
+                record: Arc::clone(&self.record),
+                sh,
+            }),
+            None => Box::new(Plan),
+        }
     }
 }
 
@@ -563,15 +658,51 @@ impl Place {
     }
 
     fn launch<'m>(&'m self, sh: &'static str, mailbox: &'m Mailbox) -> Launch<'m> {
-        self.launch_under(Laid(true), sh, mailbox)
+        self.launch_under(Laid(true), sh, mailbox, None)
     }
 
-    /// A launcher whose CLI starts under `lock`.
+    /// A launcher whose CLI serves on this machine: a turn starts only once `check` finds every port refuses a
+    /// tokenless call.
+    fn launch_serving<'m>(
+        &'m self,
+        sh: &'static str,
+        mailbox: &'m Mailbox,
+        guard: Guarding,
+        check: Arc<dyn ServiceCheck>,
+    ) -> Launch<'m> {
+        let serving = Serving {
+            guard,
+            check,
+            usage: None,
+        };
+        self.launch_under(Laid(true), sh, mailbox, Some(serving))
+    }
+
+    /// A launcher whose CLI serves, and whose usage read starts the process `usage` that `check` then looks at; no
+    /// turn runs.
+    fn launch_reading<'m>(
+        &'m self,
+        mailbox: &'m Mailbox,
+        guard: Guarding,
+        check: Arc<dyn ServiceCheck>,
+        usage: &'static str,
+    ) -> Launch<'m> {
+        let serving = Serving {
+            guard,
+            check,
+            usage: Some(usage),
+        };
+        self.launch_under(Laid(true), DONE, mailbox, Some(serving))
+    }
+
+    /// A launcher whose CLI starts under `lock`; `serving` says whether it serves on this machine and how it is
+    /// checked.
     fn launch_under<'m>(
         &'m self,
         lock: Laid,
         sh: &'static str,
         mailbox: &'m Mailbox,
+        serving: Option<Serving>,
     ) -> Launch<'m> {
         let record = Arc::new(SharedRecord::at(self.folder()));
         let program = Program::new(
@@ -580,10 +711,14 @@ impl Place {
             Arc::new(lock),
             Arc::clone(&record),
         );
+        let (guard, check, usage) = match serving {
+            Some(serving) => (Some(serving.guard), serving.check, serving.usage),
+            None => (None, unused_check(), None),
+        };
         Launch {
             member: member_name("ruby-9"),
             session: session(),
-            record,
+            record: Arc::clone(&record),
             doorbell: &self.doorbell,
             card: Card {
                 role: "red-team".to_owned(),
@@ -597,7 +732,11 @@ impl Place {
                 sh,
                 mailbox: mailbox.clone(),
                 program,
+                guard,
+                record,
+                usage,
             }),
+            check,
             mail: mailbox,
             timing: FAST,
         }
@@ -612,7 +751,7 @@ impl Place {
     fn told_under(&self, lock: Laid) -> Vec<String> {
         let mailbox = Mailbox::holding(&[1]);
         let launcher = self
-            .launch_under(lock, DONE, &mailbox)
+            .launch_under(lock, DONE, &mailbox, None)
             .open()
             .expect("the launcher opens");
         let stop = StopOnDrop(launcher.stopper());
@@ -681,6 +820,27 @@ struct StopOnDrop(Stopper);
 impl Drop for StopOnDrop {
     fn drop(&mut self) {
         self.0.stop(15);
+    }
+}
+
+/// Running a launcher until the managers hear a notice.
+trait Halts {
+    /// Runs the launcher until the managers hear a notice, then stops it: the notices they heard.
+    fn halted(self, mailbox: &Mailbox) -> Vec<String>;
+}
+
+impl Halts for Launcher<'_> {
+    fn halted(self, mailbox: &Mailbox) -> Vec<String> {
+        let stop = StopOnDrop(self.stopper());
+        thread::scope(|scope| {
+            scope.spawn(|| {
+                let stop = stop;
+                mailbox.wait("the managers' notice", |steps| !steps.told.is_empty());
+                drop(stop);
+            });
+            self.run()
+        });
+        mailbox.told()
     }
 }
 
@@ -1585,4 +1745,122 @@ fn a_ring_the_launcher_has_no_descriptor_for_is_heard() {
         });
         launcher.run()
     });
+}
+
+/// A CLI that serves on this machine and whose service answers a tokenless call is halted before its prompt. Break:
+/// feed the prompt and summon on though the check failed.
+#[test]
+fn a_service_that_answers_without_a_token_halts_the_member_before_the_prompt() {
+    let place = Place::new();
+    let mailbox = Mailbox::holding(&[1]);
+    let guard = Guarding {
+        clear: "unset -m 'SAMPLE_*'".to_owned(),
+        ports: 1,
+        ask: "/probe/read".to_owned(),
+        body: "{}".to_owned(),
+        headers: Vec::new(),
+    };
+    // The one port answers 200 to a tokenless call, so the check fails.
+    let check = Arc::new(Answering {
+        ports: vec![9001],
+        status: 200,
+    });
+    let launcher = place
+        .launch_serving(DONE, &mailbox, guard, check)
+        .open()
+        .expect("the launcher opens");
+
+    let told = launcher.halted(&mailbox);
+
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert!(
+        told[0].contains("did not pass its check"),
+        "the halt names why: {told:?}"
+    );
+    // The CLI started, but its stdin was closed with no prompt, so it ran the turn on nothing.
+    assert_eq!(place.state("prompts"), "", "no prompt was fed");
+    assert_eq!(place.state("starts").lines().count(), 1, "summoned once");
+}
+
+/// The usage read starts the CLI, which serves on this machine too; a port of it that answers a tokenless call halts
+/// the member. Break: only log the failed read, and the next turn would start.
+#[test]
+fn a_usage_reads_service_that_answers_without_a_token_halts_the_member() {
+    let place = Place::new();
+    // A signed-in CLI home, so the launcher reads usage at its start, with no turn.
+    fs::create_dir_all(place.folder().join("state")).expect("the CLI's home");
+    let mailbox = Mailbox::holding(&[]);
+    // Its one port answers 200 to a tokenless call, so the check of the usage read fails.
+    let check = Arc::new(Answering {
+        ports: vec![9001],
+        status: 200,
+    });
+    let launcher = place
+        .launch_reading(&mailbox, serving_guard(), check, "sleep 1")
+        .open()
+        .expect("the launcher opens");
+
+    let told = launcher.halted(&mailbox);
+
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert!(told[0].contains("did not pass its check"), "{told:?}");
+}
+
+/// A usage read whose process opens no port before it ends is no fault: the member is not halted and the limits are
+/// read. Break: take a read that showed no port for a service that answered.
+#[test]
+fn a_usage_read_that_opens_no_port_does_not_halt_the_member() {
+    let place = Place::new();
+    fs::create_dir_all(place.folder().join("state")).expect("the CLI's home");
+    let mailbox = Mailbox::holding(&[]);
+    // No port ever shows, so the check ends as `Gone`.
+    let check = Arc::new(Answering {
+        ports: Vec::new(),
+        status: 200,
+    });
+    let launcher = place
+        .launch_reading(&mailbox, serving_guard(), check, "exit 0")
+        .open()
+        .expect("the launcher opens");
+    let stop = StopOnDrop(launcher.stopper());
+
+    thread::scope(|scope| {
+        scope.spawn(|| {
+            let stop = stop;
+            // The read ends and its limits are written; a halt would have killed it first and written none.
+            assert!(
+                waited(|| !place.record().limits.is_empty()),
+                "the usage read completed"
+            );
+            drop(stop);
+        });
+        launcher.run()
+    });
+
+    assert!(mailbox.told().is_empty(), "{:?}", mailbox.told());
+    assert_eq!(place.record().limits, [Plan::limit()]);
+}
+
+/// The settings of a serving CLI whose one port the check asks.
+fn serving_guard() -> Guarding {
+    Guarding {
+        clear: "unset -m 'SAMPLE_*'".to_owned(),
+        ports: 1,
+        ask: "/probe/read".to_owned(),
+        body: "{}".to_owned(),
+        headers: Vec::new(),
+    }
+}
+
+/// Waits up to [`PATIENCE`] for `cond`, polling on a channel's timeout rather than sleeping.
+fn waited(cond: impl Fn() -> bool) -> bool {
+    let (_waker, waiter) = mpsc::channel::<()>();
+    let deadline = Instant::now() + PATIENCE;
+    while Instant::now() < deadline {
+        if cond() {
+            return true;
+        }
+        let _ = waiter.recv_timeout(Duration::from_millis(20));
+    }
+    cond()
 }

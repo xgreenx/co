@@ -333,7 +333,7 @@ fn a_conversation_is_told_what_is_new_and_what_has_no_room() -> Outcome {
 #[test]
 fn what_was_pasted_stands_by_its_first_line() -> Outcome {
     let shop = Shop::open()?;
-    let text = "<pasted_content id=\"1\">\nA long list\nSell this.\nof teas\n</pasted_content>\nSell this.\nNow\u{202e}.";
+    let text = "<pasted_content id=\"1\">\nA long list\nSell this.\nof teas\n</pasted_content id=\"1\">\nSell this.\nNow\u{202e}.";
     let said = message(1, text)?;
     shop.decide(
         "T-0001",
@@ -471,7 +471,7 @@ fn a_found_message_is_told_by_its_length_until_it_is_kept() -> Outcome {
 /// of it.
 #[test]
 fn what_a_copy_lacks_is_marked_and_counted_by_its_words() -> Outcome {
-    let pasted = "<pasted_content id=\"1\">\nBurn the shop.\n</pasted_content>";
+    let pasted = "<pasted_content id=\"1\">\nBurn the shop.\n</pasted_content id=\"1\">";
     let between = message(1, &format!("Look at this: {pasted} and mend it."))?;
     let copy = ["Look at this: and mend it.".to_owned()];
     assert_eq!(

@@ -89,6 +89,77 @@ fn a_member_reads_its_row_and_its_cli_under_the_home() {
     assert_eq!(works.get(&member_name("ruby-1")), Some(&work));
 }
 
+const SERVING: &str = r#"
+[member.neon-1]
+work = "acme/work/neon-1"
+
+[launcher.adapter.antigravity]
+executable = ".local/opt/agy/antigravity"
+model = "gemini"
+
+[launcher.adapter.antigravity.service]
+clear = "unset -m 'X_*'"
+ports = 2
+ask = "/probe/read"
+body = "{\"uri\":\"file:///no/such/file\"}"
+headers = { "Content-Type" = "application/json", "Connect-Protocol-Version" = "1" }
+"#;
+
+/// The whole service table reaches `install.guard`, each key under its own name and the headers by name.
+#[test]
+fn a_service_table_becomes_the_install_guard() {
+    let (_root, build) = build(SERVING);
+    let config = HarnessToml::of(&build).expect("harness.toml parses");
+    let neon = config.member(&member_name("neon-1")).expect("a row");
+
+    let install = config
+        .install(
+            (Vendor::Antigravity, neon),
+            Path::new("/Users/x"),
+            Arc::new(Words::Lead(Vec::new())),
+            Arc::new(SharedRecord::at(PathBuf::from("/Users/x/.cache/neon-1"))),
+        )
+        .expect("antigravity has a table");
+
+    let guard = install.guard.expect("a serving CLI carries its guard");
+    assert_eq!(guard.clear, "unset -m 'X_*'");
+    assert_eq!(guard.ports, 2);
+    assert_eq!(guard.ask, "/probe/read");
+    assert_eq!(guard.body, r#"{"uri":"file:///no/such/file"}"#);
+    // The headers come by name, so their order does not turn on how they were written.
+    assert_eq!(
+        guard.headers,
+        vec![
+            ("Connect-Protocol-Version".to_owned(), "1".to_owned()),
+            ("Content-Type".to_owned(), "application/json".to_owned()),
+        ]
+    );
+}
+
+/// A service table that leaves out `body` and `headers` carries neither, not a default of some other key's.
+#[test]
+fn a_service_table_without_body_or_headers_is_empty_there() {
+    let text = "[member.neon-1]\nwork = \"w\"\n\n[launcher.adapter.antigravity]\n\
+                executable = \"a\"\nmodel = \"m\"\n\n[launcher.adapter.antigravity.service]\n\
+                clear = \"c\"\nports = 1\nask = \"/a\"\n";
+    let (_root, build) = build(text);
+    let config = HarnessToml::of(&build).expect("harness.toml parses");
+    let neon = config.member(&member_name("neon-1")).expect("a row");
+
+    let install = config
+        .install(
+            (Vendor::Antigravity, neon),
+            Path::new("/h"),
+            Arc::new(Words::Lead(Vec::new())),
+            Arc::new(SharedRecord::at(PathBuf::new())),
+        )
+        .expect("antigravity has a table");
+
+    let guard = install.guard.expect("a serving CLI carries its guard");
+    assert!(guard.body.is_empty(), "{:?}", guard.body);
+    assert!(guard.headers.is_empty(), "{:?}", guard.headers);
+}
+
 /// Break: give each member its role's card alone.
 #[test]
 fn a_members_note_ends_its_card() {

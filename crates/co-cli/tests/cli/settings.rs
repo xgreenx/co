@@ -2221,7 +2221,9 @@ fn a_start_by_hand_has_the_members_home_and_never_runs_beside_another() -> Outco
         build.join(approvals),
     )?;
     let harness = "[member.dry-developer]\nwork = \"work\"\n\
-                   [launcher.adapter.antigravity]\nexecutable = \"agy\"\nmodel = \"one\"\n";
+                   [launcher.adapter.antigravity]\nexecutable = \"agy\"\nmodel = \"one\"\n\
+                   [launcher.adapter.antigravity.service]\n\
+                   clear = \"unset -m 'SAMPLE_*'\"\nports = 2\nask = \"/probe/read\"\n";
     fs::write(build.join("harness.toml"), harness)?;
     let home = company.home.path().canonicalize()?;
     fs::create_dir(home.join("work"))?;
@@ -2241,6 +2243,9 @@ fn a_start_by_hand_has_the_members_home_and_never_runs_beside_another() -> Outco
         home.join("work").display()
     );
     assert_eq!((ran.code, ran.out), (Some(0), said), "{}", ran.err);
+    // The start lays the clearing file in the CLI's home, as the launcher does before each summon.
+    let zshenv = fs::read_to_string(state.join(".zshenv"))?;
+    assert_eq!(zshenv, "unset -m 'SAMPLE_*'\n", "the clearing line is laid");
     let lock = "on = true\nwho = { only = [] }\nplaces = []\n[own]\nwho = { only = [\"dry-developer\"] }\n";
     let lock: Lock = toml::from_str(lock)?;
     let parts = LockFolder::of(&Home::at(&home))?;
@@ -3435,6 +3440,34 @@ fn a_word_of_the_lock_is_a_role_or_a_member() -> Outcome {
         let unread = Found::at(root, &home, &env, &StaffRoll::Unread)?;
         assert_eq!(unread.wrong().iter().find(lock), None, "{list}");
     }
+    Ok(())
+}
+
+/// A CLI that serves on this machine whose `service` table is missing or empty is named, since it parses but does
+/// not start. Break: pass over a serving vendor whose table lacks the service, or name one that has it.
+#[test]
+fn a_serving_cli_without_its_service_table_is_told() -> Outcome {
+    let checkout = Checkout::open()?;
+    let root = checkout.0.path();
+    let (home, env) = (Home::at(checkout.1.path()), Env::current());
+    let harness = root.join("build/harness.toml");
+    let base = "[member.neon-1]\nwork = \"work/neon-1\"\n\n\
+                [launcher.adapter.antigravity]\nexecutable = \"agy\"\nmodel = \"one\"\n";
+    let service = |fault: &&String| fault.contains("antigravity.service");
+
+    fs::write(&harness, base)?;
+    let found = Found::at(root, &home, &env, &StaffRoll::Unread)?;
+    assert_eq!(
+        found.wrong().iter().filter(service).collect::<Vec<_>>(),
+        [
+            "build/harness.toml: [launcher.adapter.antigravity.service] is missing or empty, yet antigravity serves on this machine, so its CLI does not start"
+        ]
+    );
+
+    let with = "\n[launcher.adapter.antigravity.service]\nclear = \"c\"\nports = 2\nask = \"/a\"\n";
+    fs::write(&harness, format!("{base}{with}"))?;
+    let found = Found::at(root, &home, &env, &StaffRoll::Unread)?;
+    assert_eq!(found.wrong().iter().filter(service).count(), 0, "{found}");
     Ok(())
 }
 

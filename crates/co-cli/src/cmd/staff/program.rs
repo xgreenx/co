@@ -35,9 +35,12 @@ use co_core::{
     SharedRecord,
     StartLead,
 };
-use co_staff::harness::launcher::{
-    SEAT,
-    STATE,
+use co_staff::harness::{
+    Lay as _,
+    launcher::{
+        SEAT,
+        STATE,
+    },
 };
 use co_store::roster::{
     Member,
@@ -166,10 +169,10 @@ impl CliArgs {
         let folder = placed.record.folder();
         let launchers = ctx.company.home()?.launchers();
         let state = Path::new(placed.name.as_str()).join(STATE);
-        let made = launchers
+        let home = launchers
             .make_own()
-            .and_then(|()| PlainFolder::made_below(&launchers, &state));
-        made.map_err(|e| refused(&PlainFolder::explained(e)))?;
+            .and_then(|()| PlainFolder::made_below(&launchers, &state))
+            .map_err(|e| refused(&PlainFolder::explained(e)))?;
         let seat = FileLock::try_open(&folder.join(SEAT)).map_err(|e| refused(&e))?;
         let runs = LauncherRecord::read(folder)
             .map_err(|e| refused(&e))?
@@ -181,6 +184,10 @@ impl CliArgs {
         };
         let adapter = &placed.adapter;
         adapter.keep_home().map_err(|e| refused(&e))?;
+        // The same files the launcher lays before each summon: the one that clears the CLI's own variables from each
+        // command it runs. Through no link.
+        home.lay(&adapter.before_start())
+            .map_err(|e| refused(&PlainFolder::explained(e)))?;
         adapter
             .tried(&folder.join(STATE))
             .map_err(|e| refused(&e))?;

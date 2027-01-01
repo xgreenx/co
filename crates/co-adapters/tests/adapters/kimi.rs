@@ -94,6 +94,7 @@ impl Installed {
             program: starts::free(self.executable(), self.root.path()),
             model: MODEL.to_owned(),
             folder: self.root.path().to_owned(),
+            guard: None,
         }
     }
 
