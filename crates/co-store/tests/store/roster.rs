@@ -1753,7 +1753,7 @@ fn a_row_goes_on_only_by_words_typed_after_a_hold_that_lets_rows_go_on() {
         (
             "T-0001/Lamp",
             after,
-            "<pasted_content id=\"1\">go on</pasted_content> what is this?",
+            "<pasted_content id=\"1\">go on</pasted_content id=\"1\"> what is this?",
         ),
         ("T-0001/Lamp", after, "the cargo only"),
         ("T-0001/Row", after, "go on"),

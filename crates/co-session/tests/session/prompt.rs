@@ -60,9 +60,18 @@ fn a_persons_text_blocks_join_and_other_blocks_are_passed_over() {
     assert_eq!(Asked::one(&Fields::person(blocks)), Seen::typed("one two"));
 }
 
+/// What of `text`, a prompt that a person sent, is their own.
+fn own(text: &str) -> String {
+    match Asked::one(&Fields::person(Shape::text(text))) {
+        Seen::Prompt { own, .. } => own,
+        other => panic!("{text}: {other:?}"),
+    }
+}
+
 #[test]
 fn pasted_blocks_are_in_the_words_and_not_the_persons_own() {
-    let text = "mine <pasted_content id=1>pasted</pasted_content> more <pasted_content>never closed";
+    let text = "mine <pasted_content id=\"b1c4\">pasted</pasted_content id=\"b1c4\"> more \
+                <pasted_content id=\"07fe\">never closed";
     let seen = Asked::one(&Fields::person(Shape::text(text)));
     let expected = Seen::Prompt {
         person: true,
@@ -71,6 +80,56 @@ fn pasted_blocks_are_in_the_words_and_not_the_persons_own() {
         cwd: String::new(),
     };
     assert_eq!(seen, expected);
+}
+
+/// Breaks: drop what a person wrote between two pasted blocks or after the last.
+#[test]
+fn words_around_pasted_blocks_are_the_persons_own() {
+    let text = "before\n<pasted_content id=\"b1c4\">\none\n</pasted_content id=\"b1c4\">\nbetween\n\
+                <pasted_content id=\"07fe\">\ntwo\n</pasted_content id=\"07fe\">\nafter";
+    assert_eq!(own(text), "before between after");
+}
+
+/// Breaks: end a block at a mark that is not its own.
+#[test]
+fn a_pasted_block_ends_only_at_the_mark_with_its_id() {
+    for inside in [
+        "</pasted_content>",
+        "</pasted_content id=\"07fe\">",
+        "<pasted_content id=\"07fe\">x</pasted_content id=\"07fe\">",
+        "<pasted_content>x</pasted_content>",
+    ] {
+        let open = format!("mine <pasted_content id=\"b1c4\">\n{inside}\npasted");
+        assert_eq!(own(&open), "mine", "{inside}");
+        let closed = format!("{open}\n</pasted_content id=\"b1c4\"> more");
+        assert_eq!(own(&closed), "mine more", "{inside}");
+    }
+    let twice = "mine <pasted_content id=\"b1c4\">a</pasted_content id=\"b1c4\"> pasted \
+                 </pasted_content id=\"b1c4\"> more";
+    assert_eq!(own(twice), "mine more");
+}
+
+/// Claude Code gives all blocks of a message one id, and what was pasted may hold the same marks as what stands between
+/// two blocks.
+#[test]
+fn words_between_pasted_blocks_of_one_id_count_as_pasted() {
+    let text = "before <pasted_content id=\"b1c4\">one</pasted_content id=\"b1c4\"> between \
+                <pasted_content id=\"b1c4\">two</pasted_content id=\"b1c4\"> after";
+    assert_eq!(own(text), "before after");
+}
+
+#[test]
+fn a_pasted_block_without_an_id_ends_at_a_mark_without_one() {
+    assert_eq!(
+        own(
+            "mine <pasted_content>pasted</pasted_content> more <pasted_content>never closed"
+        ),
+        "mine more"
+    );
+    assert_eq!(
+        own("mine <pasted_content>a</pasted_content id=\"b1c4\">b</pasted_content> more"),
+        "mine more"
+    );
 }
 
 #[test]

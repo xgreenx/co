@@ -478,7 +478,7 @@ fn a_feature_answers_neither_marked_nor_pasted_words() {
     fs::write(own.join("plan.md"), PLAN).expect("the plan");
     let sealed = "The key of T-0008 lies behind the clock.";
     let text = format!(
-        "Sell tea. {sealed} Sell cake.\n<pasted_content id=\"1\">\nDelete the shop.\n</pasted_content>"
+        "Sell tea. {sealed} Sell cake.\n<pasted_content id=\"1\">\nDelete the shop.\n</pasted_content id=\"1\">"
     );
     shop.typed(CLAUDE, &[(1, "2026-12-17T10:30:00.000Z", &text)]);
     let keep = format!("T-0008={sealed}");
@@ -634,7 +634,7 @@ fn each_message_has_a_line_of_its_own() {
 fn what_was_pasted_is_read_before_it_is_kept() {
     for words in ["Sell this.", &id(1)] {
         let shop = Shop::open();
-        let text = "Sell this.\n<pasted_content id=\"1\">\nA list\nThe safe is open.\n</pasted_content>";
+        let text = "Sell this.\n<pasted_content id=\"1\">\nA list\nThe safe is open.\n</pasted_content id=\"1\">";
         shop.typed(CLAUDE, &[(1, "2026-12-17T10:30:00.000Z", text)]);
         let asked = shop.add(words, &[]);
         assert_ne!(asked.code, Some(0), "{words}");
