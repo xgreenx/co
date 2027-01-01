@@ -62,7 +62,7 @@ fn a_member_reads_its_row_and_its_cli_under_the_home() {
     let folder = PathBuf::from("/Users/x/.cache/co-harness/ruby-1");
     let install = config
         .install(
-            Vendor::Kimi,
+            (Vendor::Kimi, red),
             Path::new("/Users/x"),
             Arc::new(Words::Lead(Vec::new())),
             Arc::new(SharedRecord::at(folder.clone())),
@@ -77,6 +77,9 @@ fn a_member_reads_its_row_and_its_cli_under_the_home() {
         ("kimi-k2", folder)
     );
     let work = PathBuf::from("/Users/x/acme/work/ruby-1");
+    let start = install.program.start(Vendor::Kimi, &[], &work, &[]);
+    let command = start.expect("a start").command().expect("its command");
+    assert_eq!(command.get_current_dir(), Some(work.as_path()));
     let works = config.works(Path::new("/Users/x"));
     assert_eq!(works.get(&member_name("ruby-1")), Some(&work));
 }
@@ -103,6 +106,7 @@ fn a_member_or_cli_with_no_table_is_refused() {
     let (_root, build) = build(HARNESS);
     let config = HarnessToml::of(&build).expect("harness.toml parses");
 
+    let ruby = config.member(&member_name("ruby-1")).expect("a row");
     let member = config
         .member(&member_name("moss-1"))
         .expect_err("moss-1 has no row");
@@ -112,7 +116,7 @@ fn a_member_or_cli_with_no_table_is_refused() {
     );
     let cli = config
         .install(
-            Vendor::Codex,
+            (Vendor::Codex, ruby),
             Path::new("/Users/x"),
             Arc::new(Words::Unlaid),
             Arc::new(SharedRecord::at(PathBuf::new())),

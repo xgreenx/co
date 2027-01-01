@@ -122,10 +122,11 @@ impl HarnessToml {
             .collect()
     }
 
-    /// The vendor's CLI under `home`, each start of it led by `locks` and noted in the launcher's `record`.
+    /// The vendor's CLI under `home` for the member of `row`: each start of it stands in the member's work folder, is led by
+    /// `locks` and is noted in the launcher's `record`.
     pub fn install(
         &self,
-        vendor: Vendor,
+        (vendor, member): (Vendor, &MemberRow),
         home: &Path,
         locks: Arc<dyn Locks>,
         record: Arc<SharedRecord>,
@@ -138,7 +139,12 @@ impl HarnessToml {
         Ok(Install {
             model: row.model.clone(),
             folder: record.folder().to_owned(),
-            program: Program::new(home.join(&row.executable), locks, record),
+            program: Program::new(
+                home.join(&row.executable),
+                home.join(&member.work),
+                locks,
+                record,
+            ),
         })
     }
 

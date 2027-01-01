@@ -44,6 +44,7 @@ pub trait Locks: Send + Sync {
 #[derive(Clone)]
 pub struct Program {
     executable: PathBuf,
+    work: PathBuf,
     locks: Arc<dyn Locks>,
     record: Arc<SharedRecord>,
 }
@@ -54,11 +55,12 @@ impl fmt::Debug for Program {
     }
 }
 
-/// One start of a [`Program`]: its words and the variables that it starts with besides this process's own.
+/// One start of a [`Program`]: its words, the variables that it starts with besides this process's own, and its folder.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Start {
     argv: Vec<String>,
     vars: Vec<(OsString, OsString)>,
+    work: PathBuf,
 }
 
 impl Start {
@@ -76,20 +78,23 @@ impl Start {
         let mut command = Command::new(program);
         command
             .args(args)
-            .envs(self.vars.iter().map(|(name, value)| (name, value)));
+            .envs(self.vars.iter().map(|(name, value)| (name, value)))
+            .current_dir(&self.work);
         Ok(command)
     }
 }
 
 impl Program {
-    /// The CLI at `executable`, each start of it led by `locks` and noted in `record`.
+    /// The CLI at `executable`, each start of it in the folder `work`, led by `locks` and noted in `record`.
     pub fn new(
         executable: PathBuf,
+        work: PathBuf,
         locks: Arc<dyn Locks>,
         record: Arc<SharedRecord>,
     ) -> Program {
         Program {
             executable,
+            work,
             locks,
             record,
         }
@@ -133,6 +138,7 @@ impl Program {
         Ok(Start {
             argv: argv.collect(),
             vars: own.chain(home).chain(adapters).collect(),
+            work: self.work.clone(),
         })
     }
 
@@ -145,7 +151,10 @@ impl Program {
         let mut env = Env::current();
         env.0.extend(start.vars);
         // As a guest it leads a group of its own, which the next launcher can end whole.
-        let command = Asked::new(start.argv, within).env(env).guest(ANSWER);
+        let command = Asked::new(start.argv, within)
+            .env(env)
+            .cwd(start.work)
+            .guest(ANSWER);
         let done = System::default().run_noted(&command, |pid| self.started(pid));
         self.ended();
         done
