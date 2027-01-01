@@ -155,6 +155,7 @@ impl Installed {
             program: starts::free(self.opt().join("codex"), &self.launcher()),
             model: MODEL.to_owned(),
             folder: self.launcher(),
+            guard: None,
         }
     }
 

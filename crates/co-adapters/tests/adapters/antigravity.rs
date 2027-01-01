@@ -14,6 +14,7 @@ use co_adapters::{
     Conversation,
     Counted,
     Ended,
+    Guarding,
     Install,
     Output,
     Vendor,
@@ -48,6 +49,12 @@ use crate::{
 };
 
 const MODEL: &str = "gemini-4-neon-high";
+/// A stand-in for the service settings a real install reads from its table; the adapter carries them verbatim and
+/// holds no value of its own.
+const CLEAR: &str = "unset -m 'SAMPLE_*'";
+const ASK: &str = "/probe/read";
+const BODY: &str = "{}";
+const PORTS: usize = 2;
 const CARD: &str = "You are moss-1.\nYour loop: \"read\", then act.";
 const PROMPT: &str = "Summon: M-0001\nRead it with \"co msg inbox\".";
 const CONVERSATION: &str = "0b4cd6a8-1111-4000-8000-000000000000";
@@ -151,6 +158,7 @@ impl Installed {
             program: starts::free(self.executable(), self.root.path()),
             model: MODEL.to_owned(),
             folder: self.root.path().to_owned(),
+            guard: Some(guarding()),
         }
     }
 
@@ -158,6 +166,16 @@ impl Installed {
         Vendor::Antigravity
             .adapter(self.install())
             .expect("an adapter")
+    }
+}
+
+fn guarding() -> Guarding {
+    Guarding {
+        clear: CLEAR.to_owned(),
+        ports: PORTS,
+        ask: ASK.to_owned(),
+        body: BODY.to_owned(),
+        headers: vec![("X-Sample".to_owned(), "1".to_owned())],
     }
 }
 
@@ -232,6 +250,10 @@ fn the_setup_writes_the_main_agent_and_settings_with_no_credits() {
                 path: PathBuf::from(".gemini/antigravity-cli/settings.json"),
                 text: "{\n  \"enableTerminalSandbox\": false,\n  \"useG1Credits\": false\n}\n".to_owned(),
             },
+            Written {
+                path: PathBuf::from(".zshenv"),
+                text: format!("{CLEAR}\n"),
+            },
         ]
     );
     assert_eq!(adapter.skills(), PathBuf::from(".gemini/config/skills"));
@@ -241,6 +263,71 @@ fn the_setup_writes_the_main_agent_and_settings_with_no_credits() {
             ("AGY_CLI_DISABLE_AUTO_UPDATE", "true".to_owned()),
             ("SSH_TTY", "file".to_owned()),
         ]
+    );
+}
+
+/// The clearing line written before each start comes verbatim from the settings.
+#[test]
+fn before_start_writes_the_clearing_line_from_the_settings() {
+    let installed = Installed::new();
+    let adapter = installed.adapter();
+
+    assert_eq!(
+        adapter.before_start(),
+        [Written {
+            path: PathBuf::from(".zshenv"),
+            text: format!("{CLEAR}\n"),
+        }]
+    );
+}
+
+/// The start-time check takes the port count, the path, and the body from the settings, unchanged.
+#[test]
+fn the_guard_carries_the_settings_values() {
+    let installed = Installed::new();
+    let adapter = installed.adapter();
+
+    assert_eq!(adapter.guard(), Some(guarding()));
+}
+
+/// agy serves on this machine, so an install whose settings name no service does not start.
+#[test]
+fn an_install_without_service_settings_is_refused() {
+    let installed = Installed::new();
+    let install = Install {
+        guard: None,
+        ..installed.install()
+    };
+
+    let refused = Vendor::Antigravity
+        .adapter(install)
+        .err()
+        .expect("agy needs its service settings");
+    assert!(
+        matches!(refused, AdapterError::Service { vendor } if vendor == Vendor::Antigravity),
+        "{refused:?}"
+    );
+}
+
+/// An empty value in the service settings is as good as missing: agy does not start.
+#[test]
+fn an_install_with_an_empty_service_value_is_refused() {
+    let installed = Installed::new();
+    let install = Install {
+        guard: Some(Guarding {
+            ask: String::new(),
+            ..guarding()
+        }),
+        ..installed.install()
+    };
+
+    let refused = Vendor::Antigravity
+        .adapter(install)
+        .err()
+        .expect("an empty value is as good as missing");
+    assert!(
+        matches!(refused, AdapterError::Service { vendor } if vendor == Vendor::Antigravity),
+        "{refused:?}"
     );
 }
 

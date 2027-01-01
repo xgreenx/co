@@ -107,6 +107,7 @@ struct Kimi {
 impl Kimi {
     fn of(install: Install) -> Result<Kimi, AdapterError> {
         install.stands(Vendor::Kimi)?;
+        install.no_service(Vendor::Kimi)?;
         Ok(Kimi {
             program: install.program,
             model: install.model,

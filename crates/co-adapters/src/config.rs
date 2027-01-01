@@ -20,6 +20,7 @@ use serde::Deserialize;
 use thiserror::Error;
 
 use crate::{
+    Guarding,
     Install,
     Vendor,
     program::{
@@ -80,6 +81,28 @@ struct AdapterRow {
     executable: PathBuf,
     /// The model id it runs.
     model: String,
+    /// How a CLI that serves on this machine is checked; absent for one that serves nowhere. A serving CLI whose table
+    /// leaves it out does not start, by the adapter's own check.
+    #[serde(default)]
+    service: Option<ServiceRow>,
+}
+
+/// `[launcher.adapter.<vendor>.service]`: what the launcher asks the CLI's on-machine service, and the line that
+/// clears the CLI's own variables from a command.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+struct ServiceRow {
+    /// The line that clears the CLI's variables from each command's shell.
+    clear: String,
+    /// How many ports the service opens.
+    ports: usize,
+    /// The path a port is asked, without a token.
+    ask: String,
+    /// The body of that request.
+    #[serde(default)]
+    body: String,
+    /// The extra headers the request carries, by name; none where the table leaves it out.
+    #[serde(default)]
+    headers: BTreeMap<String, String>,
 }
 
 /// Why `build/harness.toml` gives a launcher no member or CLI.
@@ -145,6 +168,17 @@ impl HarnessToml {
         Ok(Install {
             model: row.model.clone(),
             folder: record.folder().to_owned(),
+            guard: row.service.as_ref().map(|service| Guarding {
+                clear: service.clear.clone(),
+                ports: service.ports,
+                ask: service.ask.clone(),
+                body: service.body.clone(),
+                headers: service
+                    .headers
+                    .iter()
+                    .map(|(name, value)| (name.clone(), value.clone()))
+                    .collect(),
+            }),
             program: Program::new(
                 home.join(&row.executable),
                 home.join(&member.work),
@@ -157,5 +191,26 @@ impl HarnessToml {
     /// The skills each member gets, by their folder name.
     pub fn skills(&self) -> &[String] {
         &self.launcher.skills
+    }
+
+    /// Each vendor that serves on this machine whose `service` table is missing or holds an empty value: the file
+    /// parses, but that CLI does not start, and the launcher's only word of it is in its log, so `co settings check`
+    /// names it here.
+    pub fn services_wanted(&self) -> Vec<Vendor> {
+        self.launcher
+            .adapter
+            .iter()
+            .filter(|(vendor, _)| vendor.serves())
+            .filter(|(_, row)| !row.service.as_ref().is_some_and(ServiceRow::stands))
+            .map(|(vendor, _)| *vendor)
+            .collect()
+    }
+}
+
+impl ServiceRow {
+    /// Whether every value the check needs stands; an empty one is as good as missing. Mirrors
+    /// [`Guarding::stands`](crate::Guarding::stands), which the install maps this into.
+    fn stands(&self) -> bool {
+        self.ports > 0 && !self.clear.is_empty() && !self.ask.is_empty()
     }
 }

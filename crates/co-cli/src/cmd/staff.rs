@@ -92,12 +92,15 @@ use co_staff::{
         Pinned,
     },
     doorbell::Doorbell,
-    harness::launcher::{
-        Exit,
-        Launch,
-        Mail,
-        Timing,
-        Unread,
+    harness::{
+        guard::Lsof,
+        launcher::{
+            Exit,
+            Launch,
+            Mail,
+            Timing,
+            Unread,
+        },
     },
     wake::{
         BESIDE,
@@ -1508,6 +1511,7 @@ impl RunArgs {
             co,
             build: Some(main.join("bin").join("co-current")),
             adapter,
+            check: Arc::new(Lsof),
             mail: &mail,
             timing: Timing::LAUNCHD,
         }

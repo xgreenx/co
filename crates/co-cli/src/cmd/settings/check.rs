@@ -194,6 +194,7 @@ impl Found {
             }
         };
         found.tables(&build, expected.as_ref())?;
+        found.harness(&build);
         found.unreleased(&build);
         found.members(&build, expected.as_ref(), staff);
         found.sizes(&build);
@@ -320,6 +321,22 @@ impl Found {
         checked
             .map_err(|e| self.wrong.push(format!("{what}: {e}")))
             .ok()
+    }
+
+    /// Each CLI that serves on this machine whose `service` settings are missing or empty: the file parses, so the
+    /// launcher starts, but that CLI's install is refused and the launcher only logs it, over and over. Named here so
+    /// the gap is seen before the version that reads it goes live.
+    fn harness(&mut self, build: &Build) {
+        // A file that does not read is told among the tables.
+        let Ok(harness) = HarnessToml::of(build) else {
+            return;
+        };
+        self.wrong.extend(harness.services_wanted().into_iter().map(|vendor| {
+            format!(
+                "build/{}: [launcher.adapter.{vendor}.service] is missing or empty, yet {vendor} serves on this machine, so its CLI does not start",
+                Setting::Harness
+            )
+        }));
     }
 
     /// Each table reads, and none is there that nobody reads.
