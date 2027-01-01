@@ -17,13 +17,19 @@ use co_core::{
     Clock as _,
     KeptBack,
     Needed,
+    PrLinked,
     QuestionId,
     Refusal,
     StaffLimits,
+    WATCHER,
 };
 use co_fixtures::{
     settings::settings,
-    tasks::session,
+    tasks::{
+        assigned,
+        pull,
+        session,
+    },
 };
 use co_messages::{
     messages::{
@@ -384,4 +390,34 @@ fn the_hours_of_a_stop_are_no_quiet_ones() {
     case.desk.roster(lift(450, "P-8"), "lift");
     assert_eq!((case.told(472), case.asked()), (vec![], vec![]));
     assert_eq!((case.told(473), case.asked().len()), (vec![], 1));
+}
+
+/// Break: send the lead of a review that `co` opened to a manager, whom such a task has not.
+#[test]
+fn a_lead_hears_how_they_end_a_review_that_co_opened() {
+    let mut case = Case::new();
+    let review = case.desk.tasks.create("Review: Keys", &session(WATCHER)).id;
+    let linked = PrLinked {
+        url: pull(co_fixtures::pr!(31)).into(),
+        author: "grace".to_owned(),
+    };
+    for body in [
+        assigned("team-lead", LEAD, "dry-team-lead").into(),
+        linked.into(),
+    ] {
+        let tasks = &case.desk.tasks;
+        tasks
+            .append(&review, &session(WATCHER), body, None)
+            .expect("it logs");
+    }
+    case.rests(&review);
+    let told = case.told(120);
+    let ends = |task: &str| {
+        let text = told.iter().map(|(_, text)| text);
+        let mut of_task = text.filter(|text| text.starts_with(&format!("Is {task} ")));
+        of_task.next().expect("an ask").clone()
+    };
+    let how = format!("It is not: `co step {review} done --note \"stopped: <why>\"`.");
+    assert!(ends(&review).contains(&how), "{}", ends(&review));
+    assert!(ends(TASK).contains("It is not: its manager closes it."));
 }

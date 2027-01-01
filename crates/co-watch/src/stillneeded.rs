@@ -66,6 +66,7 @@ use co_store::{
     task::{
         LoadError,
         NoCarry,
+        STOPPED,
         Task,
         TaskFile,
         Tasks as _,
@@ -479,10 +480,14 @@ impl<O: Owner> StillNeeded<O> {
     fn ask(task: &Task, gone: &Absent, last: Timestamp) -> (String, String) {
         let id = &task.id;
         let lead = task.lead(gone).unwrap_or(MANAGER).to_owned();
+        let ends = match task.is_opened_for_review() {
+            true => format!("`co step {id} done --note \"{STOPPED} <why>\"`"),
+            false => format!("its {MANAGER} closes it"),
+        };
         let text = format!(
             "Is {id} still needed? Nothing moved it since {}.\n- It is: `co task needed {id} --because \"<{OWNER}'s words, or \
              the open row that asks for it>\"`.\n- You can't say: `co task needed {id} --unsure`, and {OWNER} is asked.\n- It \
-             is not: its {MANAGER} closes it.\nWithout an answer in a day {OWNER} is asked.",
+             is not: {ends}.\nWithout an answer in a day {OWNER} is asked.",
             last.utc_day()
         );
         (lead, text)
