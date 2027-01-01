@@ -6,10 +6,24 @@ use std::{
     fs,
     os::unix::fs::PermissionsExt as _,
     path::PathBuf,
+    sync::Arc,
 };
 
+use co_cli::cmd::{
+    daemon::hearing::StoreHearing,
+    ledger::{
+        Office,
+        Pen,
+        decision::DecisionTie,
+    },
+};
 use co_core::{
+    Build,
+    Config,
+    Home,
+    Refusal,
     SessionRecord,
+    SystemClock,
     daemon::{
         Request,
         Route as _,
@@ -28,6 +42,7 @@ use co_messages::{
         Put,
         PutRoute,
     },
+    members::KeptStaff,
     messages::record::Sent,
     msg::asleep::HandsRoute,
     queue::{
@@ -43,7 +58,10 @@ use co_store::{
         FOLDER,
         InHand,
     },
-    store::StoreError,
+    store::{
+        Store,
+        StoreError,
+    },
 };
 use serde_json::value::RawValue;
 use tempfile::TempDir;
@@ -62,6 +80,7 @@ use crate::{
         Answer,
         StandIn,
     },
+    writes::Seat,
 };
 
 /// The manager's Claude conversation.
@@ -221,8 +240,8 @@ impl Shop {
         fs::read_to_string(self.parts().join("part-01.toml")).expect("a part")
     }
 
-    /// Reads `part`, the answers of its messages filled in, in their order.
-    fn answer(&self, part: &str, answers: &[&str]) -> Ran {
+    /// The file of `part`, the answers of its messages filled in, in their order.
+    fn answered(&self, part: &str, answers: &[&str]) -> PathBuf {
         let mut pieces = part.split("\nanswer = []\n");
         let mut text = pieces.next().expect("the head").to_owned();
         for (piece, answer) in pieces.by_ref().zip(answers) {
@@ -231,8 +250,36 @@ impl Shop {
         assert!(pieces.next().is_none(), "an answer for each: {part}");
         let file = self.home.path().join("answered.toml");
         fs::write(&file, text).expect("the answers");
-        let file = file.display().to_string();
+        file
+    }
+
+    /// Reads `part`, answered so.
+    fn answer(&self, part: &str, answers: &[&str]) -> Ran {
+        let file = self.answered(part, answers).display().to_string();
         self.co("manager", &["decision", "tie", "--read", &file])
+    }
+
+    /// What `tie` prints for the manager, whose writes the daemon takes or refuses.
+    fn by_daemon(&self, tie: DecisionTie) -> Result<String, Refusal> {
+        let root = self.folder.root();
+        let daemon = Seat(Some("local_manager")).applier(&self.folder);
+        let store = Store::folder(root).handing(daemon);
+        let (home, session) = (Home::at(self.home.path()), session("local_manager"));
+        let pen = Pen {
+            office: Office {
+                store: store.reading(),
+                session: &session,
+                home: &home,
+                build: self.folder.build(),
+                decisions_md: root.join("decisions.md"),
+                now: "2026-12-18T10:00:00+00:00".parse().expect("a moment"),
+            },
+            store: &store,
+            config: &Config::load(&Build::compiled()).expect("the build's tables"),
+        };
+        let staff = Arc::new(KeptStaff::of(Arc::clone(store.reading())));
+        let hearing = StoreHearing::of(&home, staff, Arc::new(SystemClock));
+        tie.run(&pen, || hearing.chat(&session.id))
     }
 
     fn ledger(&self) -> Ledger {
@@ -889,6 +936,25 @@ fn a_second_answer_marks_words_of_a_message_that_is_kept() {
     assert!(second.out.starts_with("1 messages"), "{}", second.out);
     let shown = shop.shown("developer", "P-0001");
     assert!(!shown.contains("clock"), "{shown}");
+}
+
+/// The line of a kept message names the conversation that the owner typed it in. Break: have the daemon take that for who
+/// hands the line in, and it refuses each message.
+#[test]
+fn the_daemon_takes_a_read_message_from_the_manager() {
+    let shop = Shop::open();
+    let text = "Sell tea in the shop. Always.";
+    shop.typed(CLAUDE, &[(1, "2026-12-17T10:00:00.000Z", text)]);
+    shop.copied("2026-12-17T10:00Z", "Sell tea in the shop.");
+    let part = shop.tie();
+    let read = DecisionTie {
+        to: None,
+        dry_run: false,
+        read: Some(shop.answered(&part, &["\"none\""])),
+    };
+    shop.by_daemon(read).expect("the daemon takes it");
+    let kept = (Proof::Found { longer: None }, Some(id(1)));
+    assert_eq!(shop.behind(), [kept]);
 }
 
 /// Breaks: show a kept message under a decision that was tied to it, and ask nobody; or untie the decisions alone that still hold.
