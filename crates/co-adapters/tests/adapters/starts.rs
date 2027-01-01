@@ -75,7 +75,10 @@ pub(crate) fn led(executable: PathBuf, folder: &Path, words: Words) -> Program {
     )
 }
 
-/// Each vendor's CLI in one folder, a script that notes that it ran and answers nothing.
+/// The lines of a script that answer `--version` as the Codex that its adapter was tried with.
+const RELEASE: &str = "case \"$*\" in *--version) echo codex-cli 0.177.4; exit ;; esac\n";
+
+/// Each vendor's CLI in one folder, a script that notes that it ran and answers nothing but its release.
 struct Installed {
     root: TempDir,
 }
@@ -87,7 +90,10 @@ impl Installed {
         };
         fs::create_dir_all(installed.home().join(".kimi-code")).expect("the home");
         for (file, script) in [
-            ("cli", "#!/bin/sh\npwd -P >> \"$0.ran\"\nexit 3\n"),
+            (
+                "cli",
+                format!("#!/bin/sh\npwd -P >> \"$0.ran\"\n{RELEASE}exit 3\n").as_str(),
+            ),
             (
                 "lead",
                 "#!/bin/sh\necho \"$OWN_LOCK $*\" >> \"$0.led\"\nexec \"$@\"\n",
@@ -131,7 +137,7 @@ fn card() -> Card {
     }
 }
 
-/// Breaks, each in turn: leave the lock's words, or its variables, out of a turn, a status or a read of the usage; start one
+/// Breaks, each in turn: leave the lock's words, or its variables, out of a turn, a status, a look at the release or a read of the usage; start one
 /// of them where co stands; or leave Codex's switches to each start.
 #[test]
 fn each_start_of_each_vendor_begins_with_the_lock() {
@@ -142,6 +148,7 @@ fn each_start_of_each_vendor_begins_with_the_lock() {
         let home = installed.home();
 
         adapter.signed_in(&card(), &home).expect_err("no answer");
+        adapter.tried(&home).expect("the release");
         adapter
             .usage()
             .read(&home, &adapter.env())
@@ -153,8 +160,13 @@ fn each_start_of_each_vendor_begins_with_the_lock() {
             .expect("a start");
         let cli = installed.at("cli").display().to_string();
         let led = installed.said("lead.led");
-        // Kimi's sign-in is read from its file, and no program is asked.
-        let asked = if vendor == Vendor::Kimi { 1 } else { 2 };
+        // Kimi's sign-in is read from its file, and no program is asked. Codex is asked for its release too, and again before
+        // its usage.
+        let asked = match vendor {
+            Vendor::Kimi => 1,
+            Vendor::Antigravity => 2,
+            Vendor::Codex => 4,
+        };
         assert_eq!(led.lines().count(), asked, "{vendor}: {led}");
         let locked = |line: &str| line.starts_with(&format!("holds {cli}"));
         assert!(led.lines().all(locked), "{vendor}: {led}");
@@ -204,6 +216,9 @@ fn nothing_starts_where_the_lock_is_not_laid() {
         if vendor != Vendor::Kimi {
             refused.push(adapter.signed_in(&card(), &home));
         }
+        if vendor == Vendor::Codex {
+            refused.push(adapter.tried(&home));
+        }
         for refused in refused {
             assert!(
                 matches!(refused, Err(AdapterError::Locked { .. })),
@@ -223,7 +238,7 @@ fn a_read_of_the_usage_stands_in_the_record_while_it_runs() {
     let folder = installed.at("launchers/ruby-1");
     let seen = installed.at("seen");
     let script = format!(
-        "#!/bin/sh\nread -r _\ncat '{}' > '{}'\necho $$ > '{}'\n",
+        "#!/bin/sh\n{RELEASE}read -r _\ncat '{}' > '{}'\necho $$ > '{}'\n",
         folder.join(LauncherRecord::FILE).display(),
         seen.display(),
         installed.at("pid").display()
@@ -253,7 +268,7 @@ fn a_read_of_the_usage_leaves_nothing_of_the_cli_behind() {
     let made = Command::new("mkfifo").arg(&pipe).status();
     assert!(made.expect("mkfifo runs").success());
     let script = format!(
-        "#!/bin/sh\nexec 3> '{}'\n(sleep 20; echo stayed >&3) > /dev/null &\nread -r _\n",
+        "#!/bin/sh\n{RELEASE}exec 3> '{}'\n(sleep 20; echo stayed >&3) > /dev/null &\nread -r _\n",
         pipe.display()
     );
     installed.at("cli").script(&script).expect("the CLI");

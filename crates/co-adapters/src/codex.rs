@@ -61,6 +61,21 @@ const LIMIT: &str = "You\u{2019}ve hit your usage limit";
 /// What Codex 0.177.4 prints on stderr when the thread a summon resumes is gone; recorded as [`LIMIT`] is.
 const NO_THREAD: &str = "no rollout found for thread id";
 
+/// What `codex --version` prints of the one release that starts. `examples/patch_tool.rs` has passed with it: another release
+/// passes first, and takes its place here.
+const RELEASE: &str = "codex-cli 0.177.4";
+
+/// What answers Codex's own patch tool in its place.
+const NO_PATCH: &str =
+    "echo 'The patch tool is off: change files by commands.' >&2; exit 2";
+
+/// Codex's name for the hook of [`SWITCHES`]: the first one of its event in the switches.
+const NO_PATCH_KEY: &str = "/<session-flags>/config.toml:pre_tool_use:0:0";
+
+/// Codex's hash of that hook. It changes with the hook's words; `hooks/list` of `codex app-server` names it as `currentHash`.
+const NO_PATCH_HASH: &str =
+    "sha256:257bdb767d08950bde45376c075a4280f4ee85392a18384fd692aff183ed775c";
+
 /// The variables no command Codex runs inherits: the names a credential would carry.
 const EXCLUDED: &[&str] = &[
     "*KEY*",
@@ -73,8 +88,8 @@ const EXCLUDED: &[&str] = &[
 
 /// Codex's settings at every start, each a `-c` switch: no sandbox or approval of its own, as the Claude members run; its
 /// sign-in in a file of its home, not the keychain, so it reads and refreshes it in one place; no instructions from the work
-/// folder's `AGENTS.md`, and no settings from a folder above; nothing reaching out but the model calls; and no credential
-/// variable passed to the member's commands.
+/// folder's `AGENTS.md`, and no settings from a folder above; no reports, update checks or apps; no web search, agents of its
+/// own, goals, image tools or patch tool; and no credential variable passed to the member's commands.
 const SWITCHES: &[(&str, Setting)] = &[
     ("sandbox_mode", Setting::Text("danger-full-access")),
     ("approval_policy", Setting::Text("never")),
@@ -90,6 +105,39 @@ const SWITCHES: &[(&str, Setting)] = &[
     ("features.apps", Setting::Flag(false)),
     ("features.plugins", Setting::Flag(false)),
     ("features.memories", Setting::Flag(false)),
+    ("features.view_image", Setting::Flag(false)),
+    ("features.image_generation", Setting::Flag(false)),
+    // A goal starts turns by itself; a summon is one.
+    ("features.goals", Setting::Flag(false)),
+    ("web_search", Setting::Text("disabled")),
+    // Wins over the model's own entry and over a resumed thread, which `features.multi_agent` does not.
+    ("agents.enabled", Setting::Flag(false)),
+    ("features.hooks", Setting::Flag(true)),
+    (
+        "hooks.PreToolUse",
+        Setting::List(&[Setting::Table(&[
+            ("matcher", Setting::Text("^apply_patch$")),
+            (
+                "hooks",
+                Setting::List(&[Setting::Table(&[
+                    ("type", Setting::Text("command")),
+                    ("command", Setting::Text(NO_PATCH)),
+                    // The tool stays off where the command can't run.
+                    ("onFailure", Setting::Text("block")),
+                ])]),
+            ),
+        ])]),
+    ),
+    (
+        "hooks.state",
+        Setting::Table(&[(
+            NO_PATCH_KEY,
+            Setting::Table(&[
+                ("enabled", Setting::Flag(true)),
+                ("trusted_hash", Setting::Text(NO_PATCH_HASH)),
+            ]),
+        )]),
+    ),
     ("shell_environment_policy.inherit", Setting::Text("all")),
     ("shell_environment_policy.exclude", Setting::Names(EXCLUDED)),
 ];
@@ -101,6 +149,8 @@ enum Setting {
     Flag(bool),
     Count(i64),
     Names(&'static [&'static str]),
+    List(&'static [Setting]),
+    Table(&'static [(&'static str, Setting)]),
 }
 
 impl Setting {
@@ -115,6 +165,14 @@ impl Setting {
                     .map(|name| toml::Value::String((*name).to_owned()))
                     .collect(),
             ),
+            Setting::List(items) => {
+                toml::Value::Array(items.iter().map(|item| item.value()).collect())
+            }
+            Setting::Table(rows) => {
+                let rows = rows.iter();
+                let rows = rows.map(|(key, item)| ((*key).to_owned(), item.value()));
+                toml::Value::Table(rows.collect())
+            }
         }
     }
 }
@@ -219,6 +277,34 @@ impl Event {
     }
 }
 
+impl Program {
+    /// Whether it is the [`RELEASE`], by `codex --version`, under the lock as each start is.
+    fn is_tried(
+        &self,
+        home: &Path,
+        env: &[(&'static str, String)],
+    ) -> Result<(), AdapterError> {
+        let asked = ["--version".to_owned()];
+        let done = self
+            .start(Vendor::Codex, &asked, home, env)?
+            .answers_unnoted(Vendor::STATUS_WITHIN)
+            .and_then(|done| done.checked())
+            .map_err(|source| AdapterError::Run {
+                vendor: Vendor::Codex,
+                source,
+            })?;
+        let found = String::from_utf8_lossy(&done.stdout).trim().to_owned();
+        match found == RELEASE {
+            true => Ok(()),
+            false => Err(AdapterError::Version {
+                vendor: Vendor::Codex,
+                found,
+                wanted: RELEASE,
+            }),
+        }
+    }
+}
+
 /// Codex at its install, its home in the launcher's folder.
 struct Codex {
     /// The program at its real path: Codex starts its code-mode host from the folder it runs from.
@@ -299,6 +385,10 @@ impl Adapter for Codex {
             })
     }
 
+    fn tried(&self, home: &Path) -> Result<(), AdapterError> {
+        self.program.is_tried(home, &self.env())
+    }
+
     /// `RUST_LOG` bounds what Codex prints to stderr, the launcher's log.
     fn env(&self) -> Vec<(&'static str, String)> {
         vec![
@@ -311,6 +401,7 @@ impl Adapter for Codex {
     /// Codex reads the card from each new thread's switches, and keeps it in the thread: setup writes no file.
     fn setup(&mut self, card: &Card, home: &Path) -> Result<Vec<Written>, AdapterError> {
         self.keep_home()?;
+        self.tried(home)?;
         self.signed_in(card, home)?;
         Ok(Vec::new())
     }

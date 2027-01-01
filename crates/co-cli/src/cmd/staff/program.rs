@@ -181,6 +181,9 @@ impl CliArgs {
         };
         let adapter = &placed.adapter;
         adapter.keep_home().map_err(|e| refused(&e))?;
+        adapter
+            .tried(&folder.join(STATE))
+            .map_err(|e| refused(&e))?;
         let start = adapter.program().start(
             adapter.vendor(),
             &self.words,
