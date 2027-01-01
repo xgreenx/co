@@ -14,6 +14,7 @@ use co_memory::{
         TextKind,
     },
 };
+use jiff::civil::Date;
 use tempfile::TempDir;
 
 type Outcome<T = ()> = Result<T, Box<dyn Error>>;
@@ -30,6 +31,11 @@ fn text(words: &str) -> Text {
         until: "somebody ends it".to_owned(),
         kept_by: None,
     }
+}
+
+/// The day on which the model is asked.
+fn day() -> Outcome<Date> {
+    Ok("2026-12-20".parse()?)
 }
 
 /// The model's line for the entry `n`, which matters while `when`.
@@ -62,7 +68,7 @@ fn texts_with_other_readers_go_into_another_question() -> Outcome {
     let texts = [text("oven"), kept, text("oven"), text("flour")];
     let described = folder.descriptions()?;
     let inputs: Vec<String> = described
-        .questions(&texts)
+        .questions(&texts, day()?)
         .iter()
         .map(|question| question.input())
         .collect();
@@ -84,7 +90,7 @@ fn a_description_stays_as_long_as_its_text() -> Outcome {
     let texts = [text("oven"), text("flour")];
     let mut described = folder.descriptions()?;
     let answer = [line(2, "Sifting flour"), line(1, "Heating an oven")].join("\n");
-    described.answered(&described.questions(&texts)[0], &answer)?;
+    described.answered(&described.questions(&texts, day()?)[0], &answer, day()?)?;
 
     let mut described = folder.descriptions()?;
     let when = |described: &Descriptions, text: &Text| {
@@ -98,7 +104,7 @@ fn a_description_stays_as_long_as_its_text() -> Outcome {
         when(&described, &texts[1]),
         Some(vec!["Sifting flour".to_owned()])
     );
-    assert_eq!(described.questions(&texts), []);
+    assert_eq!(described.questions(&texts, day()?), []);
 
     described.forget_all_but(&texts[1..])?;
     let described = folder.descriptions()?;
@@ -114,14 +120,38 @@ fn a_text_that_the_model_garbles_is_asked_about_three_times() -> Outcome {
     let texts = [text("oven"), text("flour")];
     let mut described = folder.descriptions()?;
     let first = line(1, "Heating an oven") + "\n{\"n\":2,\"holds\":\"maybe\"}";
-    described.answered(&described.questions(&texts)[0], &first)?;
+    described.answered(&described.questions(&texts, day()?)[0], &first, day()?)?;
     for _ in 0..2 {
-        let questions = described.questions(&texts);
+        let questions = described.questions(&texts, day()?);
         assert_eq!(questions.len(), 1);
         assert!(!questions[0].input().contains("oven"));
-        described.answered(&questions[0], "I can't say.")?;
+        described.answered(&questions[0], "I can't say.", day()?)?;
     }
-    assert_eq!(folder.descriptions()?.questions(&texts), []);
+    assert_eq!(folder.descriptions()?.questions(&texts, day()?), []);
+    Ok(())
+}
+
+/// Breaks: ask before the others, or all day long, about a text whose question ran out of time; or never again on another day.
+#[test]
+fn a_text_whose_question_ran_out_of_time_waits_for_the_next_day() -> Outcome {
+    let folder = tempfile::tempdir()?;
+    let (day, next) = (day()?, "2026-12-21".parse()?);
+    let slow = [text("oven")];
+    let texts = [text("oven"), text("flour")];
+    let mut described = folder.descriptions()?;
+    described.timed_out(&described.questions(&slow, day)[0], day)?;
+    let questions = described.questions(&texts, day);
+    let first = questions.first().ok_or("a question")?;
+    assert!(first.input().contains("flour"), "{}", first.input());
+    for _ in 0..2 {
+        described.timed_out(&described.questions(&slow, day)[0], day)?;
+    }
+    assert_eq!(described.questions(&slow, day), []);
+
+    for _ in 0..3 {
+        described.answered(&described.questions(&slow, next)[0], "Hm.", next)?;
+    }
+    assert_eq!(described.questions(&slow, next), [], "three tries a day");
     Ok(())
 }
 
@@ -131,7 +161,11 @@ fn a_description_by_an_earlier_prompt_serves_until_the_next() -> Outcome {
     let folder = tempfile::tempdir()?;
     let texts = [text("oven")];
     let mut described = folder.descriptions()?;
-    described.answered(&described.questions(&texts)[0], &line(1, "Heating"))?;
+    described.answered(
+        &described.questions(&texts, day()?)[0],
+        &line(1, "Heating"),
+        day()?,
+    )?;
     let path = folder.path().join(Descriptions::FILE);
     let kept = std::fs::read_to_string(&path)?;
     let (before, version) = kept.split_once(r#""version":""#).ok_or("no version")?;
@@ -140,9 +174,9 @@ fn a_description_by_an_earlier_prompt_serves_until_the_next() -> Outcome {
 
     let mut described = folder.descriptions()?;
     assert!(described.of(&texts[0]).is_some());
-    let questions = described.questions(&texts);
+    let questions = described.questions(&texts, day()?);
     assert_eq!(questions.len(), 1, "{PROMPT}");
-    described.answered(&questions[0], &line(1, "Baking bread"))?;
+    described.answered(&questions[0], &line(1, "Baking bread"), day()?)?;
     let known = described.of(&texts[0]).ok_or("a description")?;
     assert_eq!(known.when, ["Baking bread"]);
     Ok(())
@@ -160,8 +194,9 @@ fn each_text_comes_once_by_its_nearest_passage() -> Outcome {
     let texts = vec![noted, text("secret"), text("flour")];
     let mut described = folder.descriptions()?;
     described.answered(
-        &described.questions(&texts[..1])[0],
+        &described.questions(&texts[..1], day()?)[0],
         &line(1, "Heating an oven"),
+        day()?,
     )?;
     let passages = Passages::of(texts, &described);
     let said: Vec<String> = passages

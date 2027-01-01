@@ -228,7 +228,8 @@ impl Command for MemoryArgs {
                     .map_err(|error| {
                     Refusal::new(format!("the passages: {error}"))
                 })?;
-                Vectors::of(ctx.company.build(), ctx.company.home()?)?.keep(&passages)?;
+                let (build, home) = (ctx.company.build(), ctx.company.home()?);
+                Vectors::of(build, home, &ctx.company.state_dir()?)?.keep(&passages)?;
             }
             Action::Look => NoteReader::of(&ctx.company)?.serve()?,
             Action::Read { note } => {
@@ -291,7 +292,7 @@ impl Context<'_> {
                 By::Words => "its own words".to_owned(),
             };
             out.print(format_args!(
-                "{score:.3} {} ({}; for {}; until {})\n  {near}\n  {}\n",
+                "{score:.3} {} ({}; for {}; {})\n  {near}\n  {}\n",
                 text.id,
                 text.kind,
                 text.reach,

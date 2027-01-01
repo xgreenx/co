@@ -136,6 +136,17 @@ impl<'r> Reader<'r> {
         }
     }
 
+    /// What the owner was asked before `decision`, in the words of whoever asked; else the task with whose members it stays. None
+    /// where nobody kept a question.
+    pub fn question(&self, decision: &Decision) -> Option<Result<String, TaskId>> {
+        let question = decision.question.as_ref()?;
+        let of = question.task.iter().map(TaskId::as_str);
+        Some(match self.kept_from(of.chain(decision.task.as_deref())) {
+            Some(task) => Err(task),
+            None => self.reads(&question.text, &question.kept),
+        })
+    }
+
     /// Those of `kept` that this reader may not have.
     pub(crate) fn hidden<'k>(&self, kept: &'k [Kept]) -> impl Iterator<Item = &'k Kept> {
         kept.iter()
@@ -210,13 +221,7 @@ impl Ledger {
         tasks: &(impl Tasks + ?Sized),
         reader: &Reader<'_>,
     ) -> Texts {
-        let question = decision.question.as_ref().map(|question| {
-            let of = question.task.iter().map(TaskId::as_str);
-            match reader.kept_from(of.chain(decision.task.as_deref())) {
-                Some(task) => Err(task),
-                None => reader.reads(&question.text, &question.kept),
-            }
-        });
+        let question = reader.question(decision);
         let words = self.words(decision, reader);
         let (question, question_kept_by) = match question.transpose() {
             Ok(question) => (question, None),
@@ -236,7 +241,7 @@ impl Ledger {
     }
 
     /// The words of `decision` as `reader` may have them: a later decision may have marked a part of them.
-    pub(crate) fn words(&self, decision: &Decision, reader: &Reader<'_>) -> String {
+    pub fn words(&self, decision: &Decision, reader: &Reader<'_>) -> String {
         match self.message_of(decision) {
             Some(message) => message.words_for(&decision.words, reader),
             None => decision.words.clone(),
