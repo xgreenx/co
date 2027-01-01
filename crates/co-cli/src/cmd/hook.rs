@@ -457,13 +457,11 @@ impl StopHook {
     /// Tells the daemon of the words that end the turn: what a look finds for them waits for the next prompt and wakes nobody.
     fn told(&self, ctx: &Context<'_>, text: &str) {
         let input = serde_json::from_str::<StopInput>(text).ok();
-        let words = input.and_then(|input| input.last_assistant_message);
-        if let (Some(words), Ok(home)) = (words, Home::of_env()) {
-            let steps = Steps {
-                company: &ctx.company,
-                home: &home,
-            };
-            steps.tell(Thread::Main, About::Words(words));
+        let step =
+            input.and_then(|input| input.session_id.zip(input.last_assistant_message));
+        if let (Some((conversation, words)), Ok(home)) = (step, Home::of_env()) {
+            let steps = Steps::of(&ctx.company, &home);
+            steps.tell(&conversation, Thread::Main, About::Words(words));
         }
     }
 

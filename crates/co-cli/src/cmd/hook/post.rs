@@ -446,6 +446,11 @@ impl PostInput {
         Ok(Some(conversation))
     }
 
+    /// What the hook ran for.
+    pub(crate) fn event(&self) -> Event {
+        self.hook_event_name
+    }
+
     /// Who reads what the hook adds, and in which conversation; none for a mod's call.
     pub(crate) fn reader(&self) -> Option<(Conversation, Thread)> {
         if self.tool_use_id.as_ref().is_some_and(ToolUseId::is_mods) {
@@ -791,10 +796,7 @@ impl PostHook {
                 if let (Ok(input), Ok(home)) =
                     (serde_json::from_str::<PostInput>(text), Home::of_env())
                 {
-                    let steps = Steps {
-                        company: &ctx.company,
-                        home: &home,
-                    };
+                    let steps = Steps::of(&ctx.company, &home);
                     steps.tell_input(&input, text);
                     steps.add_found(&input, &mut added);
                 }
@@ -958,10 +960,7 @@ impl PostHook {
                     additions.add_beside(&look, (text, reads), &mut roomy, &mut added);
                 }
                 if !ends && !is_left {
-                    let steps = Steps {
-                        company: &ctx.company,
-                        home: &home,
-                    };
+                    let steps = Steps::of(&ctx.company, &home);
                     steps.tell_input(&input, text);
                     steps.add_found(&input, &mut added);
                 }

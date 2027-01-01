@@ -37,7 +37,9 @@ use co_memory::finder::{
     FOUND,
     Finder,
     Found,
+    Kind,
     Logged,
+    LookPrograms,
     Looks,
     LooksAt,
     Memory,
@@ -95,18 +97,24 @@ struct Repeats;
 impl Finder for Repeats {
     fn command(&self, step: &Step) -> Program<'static> {
         let given = match &step.about {
-            About::Call { tool, input, .. } => format!("{tool} {input}"),
+            About::Call {
+                tool,
+                input,
+                failed,
+                ..
+            } => format!("{tool} {input} {}", if *failed { "failed" } else { "went" }),
             About::Prompt(words) => format!("prompt {words}"),
             About::Words(words) => format!("words {words}"),
         };
         Program::new(["/bin/cat".to_owned()], Duration::MAX).input(given)
     }
 
-    fn found(&self, printed: &[u8]) -> Result<Found, Refusal> {
+    fn found(&self, _: &Step, printed: &[u8]) -> Result<Found, Refusal> {
         let text = String::from_utf8_lossy(printed).into_owned();
         Ok(Found {
             memories: vec![Memory {
                 id: format!("N-{}", text.len()),
+                kind: Kind::Note,
                 text,
             }],
             dollars: None,
@@ -118,6 +126,8 @@ impl Finder for Repeats {
 struct Desk {
     home: TempDir,
     folder: TaskFolder,
+    /// The session whose hooks run.
+    session: String,
 }
 
 impl Desk {
@@ -126,6 +136,7 @@ impl Desk {
         let desk = Desk {
             home: short_home(),
             folder: TaskFolder::open(),
+            session: format!("local_{who}"),
         };
         desk.folder.staffed();
         let home = Home::at(desk.home.path());
@@ -137,6 +148,7 @@ impl Desk {
                 home: home.clone(),
                 switch: Arc::clone(&switch),
                 within: SOON,
+                running: LookPrograms::below(desk.home.path()),
             })?),
             switch,
             store: Arc::clone(store),
@@ -168,7 +180,7 @@ impl Desk {
             .args(args)
             .env("HOME", self.home.path())
             .env("CO_STORE", self.folder.root())
-            .env("CLAUDE_CODE_HOST_SESSION_ID", "local_developer")
+            .env("CLAUDE_CODE_HOST_SESSION_ID", &self.session)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -183,8 +195,18 @@ impl Desk {
 
     /// What `hook` adds for an input with the fields `more`.
     fn hook(&self, hook: &str, event: &str, more: &str) -> Outcome<String> {
+        self.hook_in(CONVERSATION, (hook, event), more)
+    }
+
+    /// The same in `conversation`.
+    fn hook_in(
+        &self,
+        conversation: &str,
+        (hook, event): (&str, &str),
+        more: &str,
+    ) -> Outcome<String> {
         let input = format!(
-            r#"{{"session_id":"{CONVERSATION}","hook_event_name":"{event}",{more}}}"#
+            r#"{{"session_id":"{conversation}","hook_event_name":"{event}",{more}}}"#
         );
         let (went, said) = self.co(&["hook", hook], &input)?;
         assert!(went, "{said}");
@@ -283,6 +305,7 @@ fn what_a_look_found_comes_with_a_later_step() -> Outcome {
     desk.waits(6)?;
     let told = desk.call("toolu_5", "true", None)?;
     assert!(told.contains("to your Bash `make`"), "{told}");
+    assert!(told.contains("} failed"), "{told}");
     Ok(())
 }
 
@@ -334,5 +357,77 @@ fn a_dead_daemon_stops_no_step() -> Outcome {
     let told = desk.call("toolu_2", "ls", None)?;
     assert!(told.contains("to your Bash `git push`"), "{told}");
     assert!(began.elapsed() < SOON, "{:?}", began.elapsed());
+    Ok(())
+}
+
+/// A session that runs inside a call has the processes of the one around it. Breaks: take its steps for the outer one's.
+#[test]
+fn a_session_inside_another_has_no_step_looked_for() -> Outcome {
+    let desk = Desk::open("team-lead")?;
+    desk.co(&["memory", "on"], "")?;
+    let inner = CONVERSATION.replace("a7", "a8");
+    for (hook, event, more) in [
+        ("prompt", "UserPromptSubmit", r#""prompt":"inner""#),
+        ("stop", "Stop", r#""last_assistant_message":"inner""#),
+    ] {
+        desk.hook_in(&inner, (hook, event), more)?;
+    }
+    desk.call("toolu_1", "git push", None)?;
+    desk.waits(1)?;
+    let told = desk.call("toolu_2", "ls", None)?;
+    assert!(told.contains("to your Bash `git push`"), "{told}");
+    desk.waits(2)?;
+    let told = desk.call("toolu_3", "true", None)?;
+    assert!(!told.contains("inner"), "{told}");
+    assert_eq!(desk.log()?, "", "no step of the inner one was replaced");
+    Ok(())
+}
+
+/// Breaks: ask the daemon for each step of every member, once the looks are on for one.
+#[test]
+fn a_member_with_the_looks_off_asks_nobody() -> Outcome {
+    let mut desk = Desk::open("team-lead")?;
+    desk.co(&["memory", "on", "dry-team-lead"], "")?;
+    desk.session = "local_developer".to_owned();
+    desk.call("toolu_1", "git push", None)?;
+    desk.session = "local_team-lead".to_owned();
+    desk.call("toolu_2", "ls", None)?;
+    desk.waits(1)?;
+    let told = desk.call("toolu_3", "true", None)?;
+    assert!(told.contains("to your Bash `ls`"), "{told}");
+    assert!(!told.contains("git push"), "{told}");
+    Ok(())
+}
+
+/// What a subagent has read its own transcript tells. Breaks: bring it the same memory by each look of its run; or count it as read by
+/// the conversation.
+#[test]
+fn a_subagent_reads_a_memory_once() -> Outcome {
+    let desk = Desk::open("team-lead")?;
+    desk.co(&["memory", "on"], "")?;
+    let project = Home::at(desk.home.path()).claude_projects().join("-work");
+    let agents = project.join(CONVERSATION).join("subagents");
+    fs::create_dir_all(&agents)?;
+    fs::write(project.join(format!("{CONVERSATION}.jsonl")), "{}\n")?;
+    let own = agents.join("agent-a1.jsonl");
+    fs::write(&own, "{}\n")?;
+
+    desk.call("toolu_1", "aaaa", Some("a1"))?;
+    desk.waits(1)?;
+    let told = desk.call("toolu_2", "bbbb", Some("a1"))?;
+    assert!(told.contains("to your Bash `aaaa`"), "{told}");
+    desk.waits(2)?;
+    let line = serde_json::to_string(&told)?;
+    let line = format!(
+        "{{\"type\":\"attachment\",\"attachment\":{{\"type\":\"hook_additional_context\",\"content\":[{line}]}}}}\n"
+    );
+    fs::write(&own, format!("{{}}\n{line}"))?;
+    // The second look found a memory with the same id.
+    assert_eq!(desk.call("toolu_3", "cccc", Some("a1"))?, "");
+
+    desk.call("toolu_4", "dddd", None)?;
+    desk.waits(2)?;
+    let told = desk.call("toolu_5", "true", None)?;
+    assert!(told.contains("to your Bash `dddd`"), "{told}");
     Ok(())
 }

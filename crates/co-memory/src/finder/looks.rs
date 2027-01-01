@@ -2,6 +2,10 @@
 
 use std::{
     io,
+    panic::{
+        self,
+        AssertUnwindSafe,
+    },
     sync::{
         Arc,
         Condvar,
@@ -14,7 +18,6 @@ use std::{
 
 use co_core::{
     Clock as _,
-    CommandRunner as _,
     Home,
     RunError,
     System,
@@ -31,6 +34,7 @@ use super::{
     Finder,
     Found,
     Logged,
+    LookPrograms,
     Outcome,
     Step,
     Switch,
@@ -41,8 +45,8 @@ use super::{
 const AT_ONCE: usize = 3;
 /// The most that one prints, in bytes.
 const PRINTS: u64 = 64 * 1024;
-/// The most characters of all that it found: more than that would fill a hook's text.
-const MOST: usize = 4_000;
+/// The most characters of all that it hands over: the rest of a hook's text is for what else the hook says.
+const MOST: usize = 8_000;
 
 /// What the looks of one daemon work with.
 pub struct LooksAt {
@@ -54,24 +58,60 @@ pub struct LooksAt {
     pub switch: Arc<Switch>,
     /// How long one may run.
     pub within: Duration,
+    /// Where the programs that run are noted.
+    pub running: LookPrograms,
 }
 
 impl LooksAt {
     /// How long a look may run in the company's daemon.
     pub const WITHIN: Duration = Duration::from_secs(30);
 
-    /// Looks for `step`, and keeps what it finds until a hook hands it over.
-    pub fn look(&self, step: &Step) {
-        let is_on = || self.switch.is_on(step.member.as_str());
-        let ends = |outcome| {
-            Logged::of(step, SystemClock.now(), outcome).write(&self.home);
-        };
-        if !is_on() {
-            return ends(Outcome::Off);
+    /// What waits for the conversation of `step`.
+    fn waiting(&self, step: &Step) -> Waiting {
+        Waiting::of(&self.home, &step.conversation)
+    }
+
+    /// Holds a place for what the look for `step` will find. Whether there is one: without it nothing is looked for.
+    pub fn begin(&self, step: &Step) -> bool {
+        let begun = self.waiting(step).begin(step);
+        if let Err(error) = &begun {
+            tracing::warn!(%error, "co memory: what a look finds would have no place");
+            self.end(step, Outcome::Failed);
         }
-        let found = match self.found(step) {
-            Ok(found) => found,
-            Err(outcome) => return ends(outcome),
+        begun.is_ok()
+    }
+
+    /// Ends the look for `step` by `outcome` with nothing found.
+    fn end(&self, step: &Step, outcome: Outcome) {
+        self.ends(step, Logged::of(step, SystemClock.now(), outcome));
+    }
+
+    /// The same, as `logged` tells.
+    fn ends(&self, step: &Step, logged: Logged) {
+        if let Err(error) = self.waiting(step).give_up(step) {
+            tracing::warn!(%error, "co memory: the place of a look that ended stays");
+        }
+        logged.write(&self.home);
+    }
+
+    /// Looks for `step`, which [`LooksAt::begin`] made a place for, and keeps what it finds until a hook hands it over.
+    pub fn look(&self, step: &Step) {
+        let is_on = || self.switch.is_on(step.who.member.as_str());
+        if !is_on() {
+            return self.end(step, Outcome::Off);
+        }
+        let waiting = self.waiting(step);
+        if !waiting.is_begun(step) {
+            return self.end(step, Outcome::Moved);
+        }
+        let found = panic::catch_unwind(AssertUnwindSafe(|| self.found(step)));
+        let found = found.unwrap_or_else(|_| {
+            tracing::error!("co memory: a look panicked; the next one follows");
+            Err(Outcome::Failed)
+        });
+        let found = match found {
+            Ok(found) => found.within(MOST),
+            Err(outcome) => return self.end(step, outcome),
         };
         let end = SystemClock.now();
         let logged = Logged {
@@ -80,19 +120,22 @@ impl LooksAt {
             ..Logged::of(step, end, Outcome::Nothing)
         };
         if found.memories.is_empty() {
-            return logged.write(&self.home);
+            return self.ends(step, logged);
         }
         // It may have been turned off meanwhile.
         if !is_on() {
             let outcome = Outcome::Off;
-            return Logged { outcome, ..logged }.write(&self.home);
+            return self.ends(step, Logged { outcome, ..logged });
         }
-        let waiting = Waiting::of(&self.home, &step.conversation);
-        if let Err(error) = waiting.keep(step, found, end) {
-            tracing::warn!(%error, "co memory: what a look found is not kept");
-            let outcome = Outcome::Failed;
-            Logged { outcome, ..logged }.write(&self.home);
-        }
+        let outcome = match waiting.keep(step, found, end) {
+            Ok(true) => return,
+            Ok(false) => Outcome::Moved,
+            Err(error) => {
+                tracing::warn!(%error, "co memory: what a look found is not kept");
+                Outcome::Failed
+            }
+        };
+        self.ends(step, Logged { outcome, ..logged });
     }
 
     /// What the finder's program finds for `step`, or how else it ended. Why it failed goes to the daemon's log without what the
@@ -103,34 +146,30 @@ impl LooksAt {
             .command(step)
             .ends_within(self.within)
             .guest(PRINTS);
-        let done = System::default()
-            .run(&command)
-            .map_err(|error| match error {
-                RunError::Timeout { .. } => Outcome::Late,
-                RunError::Spawn { source, .. } => {
-                    tracing::warn!(error = %source, "co memory: a look did not start");
-                    Outcome::Failed
-                }
-                _ => Outcome::Failed,
-            })?;
+        let mut runs = None;
+        let done = System::default().run_noted(&command, |pid| {
+            runs = Some(pid);
+            self.running.began(pid);
+        });
+        if let Some(pid) = runs {
+            self.running.ended(pid);
+        }
+        let done = done.map_err(|error| match error {
+            RunError::Timeout { .. } => Outcome::Late,
+            RunError::Spawn { source, .. } => {
+                tracing::warn!(error = %source, "co memory: a look did not start");
+                Outcome::Failed
+            }
+            _ => Outcome::Failed,
+        })?;
         if !done.succeeded() {
             tracing::warn!(code = ?done.code, signal = ?done.signal, "co memory: a look failed");
             return Err(Outcome::Failed);
         }
-        let found = self.finder.found(&done.stdout).map_err(|_| {
+        self.finder.found(step, &done.stdout).map_err(|_| {
             tracing::warn!("co memory: what a look printed does not read");
             Outcome::Failed
-        })?;
-        let long = found
-            .memories
-            .iter()
-            .map(|one| one.text.encode_utf16().count());
-        let long: usize = long.sum();
-        if long > MOST {
-            tracing::warn!(long, "co memory: a look found more than a hook hands over");
-            return Err(Outcome::Failed);
-        }
-        Ok(found)
+        })
     }
 }
 
@@ -168,8 +207,9 @@ pub struct Looks {
 }
 
 impl Looks {
-    /// Starts the threads.
+    /// Starts the threads, once the programs that a daemon before this one left are ended.
     pub fn start(at: LooksAt) -> io::Result<Looks> {
+        at.running.end()?;
         let looks = Looks {
             at: Arc::new(at),
             steps: Arc::default(),
@@ -190,11 +230,14 @@ impl Looks {
     /// Has `step` looked for as soon as there is a place. It takes the place of an older one of its reader that waits still, never
     /// of one that runs.
     pub fn add(&self, step: Step) {
+        if !self.at.begin(&step) {
+            return;
+        }
         let reader = (step.conversation.clone(), step.thread.clone());
         let older = self.steps.lock().insert(reader, step);
         self.steps.rung.notify_one();
         if let Some(older) = older {
-            Logged::of(&older, SystemClock.now(), Outcome::Replaced).write(&self.at.home);
+            self.at.end(&older, Outcome::Replaced);
         }
     }
 }

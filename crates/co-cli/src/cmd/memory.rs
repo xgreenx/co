@@ -84,7 +84,8 @@ enum Action {
         /// The member, by its name; all without it.
         member: Option<String>,
     },
-    /// End that at once, for all or for one member. What was found and not handed over yet goes. Every member may.
+    /// End that at once, for all or for one member. What was found and not handed over yet goes
+    /// at the member's next step. Every member may.
     Off {
         /// The member, by its name; all without it, those turned on by name too.
         member: Option<String>,

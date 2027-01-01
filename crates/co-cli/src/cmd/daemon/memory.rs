@@ -24,11 +24,16 @@ use co_memory::finder::{
     Switched,
     Switches,
     Turned,
+    Who,
 };
 use co_messages::{
-    answer::Identify,
+    answer::{
+        Asking,
+        Identify,
+    },
     members::Staff,
 };
+use co_session::session::SessionId;
 use co_store::{
     roster::Directory,
     store::ReadStore,
@@ -55,7 +60,9 @@ pub struct MemorySteps<C> {
 
 impl<C: Clock> MemorySteps<C> {
     /// Has the step `asked` looked for, where the looks are on for its member. Whose it is, in which conversation and with which
-    /// transcript, the daemon finds by the caller's processes and never by what it says: nobody has another's conversation read.
+    /// transcript, the daemon finds by the caller's processes and never by what it says: nobody has another's conversation read. The
+    /// step of a session that runs inside another one is the outer one's by its processes, so none is looked for that names another
+    /// conversation.
     fn step(&self, caller: &Caller, asked: StepAsk) -> Result<(), Refusal> {
         let Some(looks) = &self.looks else {
             return Ok(());
@@ -66,17 +73,25 @@ impl<C: Clock> MemorySteps<C> {
         }
         let roster = self.store.roster().map_err(Refusal::of)?;
         let conversation = self.identify.conversation(caller, &roster);
-        let conversation = conversation
+        let conversation: SessionId = conversation
             .ok_or_else(|| Refusal::new("no conversation is known of the caller"))?
             .parse()
             .map_err(Refusal::of)?;
+        if conversation != asked.conversation {
+            return Ok(());
+        }
+        let Asking {
+            name,
+            member,
+            session,
+        } = asking;
+        let who = Who {
+            member,
+            name,
+            session,
+        };
         let projects = self.home.claude_projects();
-        looks.add(Step::of(
-            asked,
-            (asking.member, asking.name),
-            (conversation, &projects),
-            self.clock.now(),
-        ));
+        looks.add(Step::of(asked, who, &projects, self.clock.now()));
         Ok(())
     }
 

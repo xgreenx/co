@@ -2,6 +2,7 @@
 //! the member goes on, [`Waiting`] keeps what it found until a hook hands it over, and [`Switch`] says for whom it looks.
 
 mod looks;
+mod programs;
 mod switch;
 mod waiting;
 
@@ -41,6 +42,7 @@ pub use looks::{
     Looks,
     LooksAt,
 };
+pub use programs::LookPrograms;
 pub use switch::{
     Switch,
     Switches,
@@ -69,6 +71,8 @@ pub enum About {
         tool: String,
         /// What the tool was given, the JSON as Claude Code writes it, cut where it is very long.
         input: String,
+        /// Whether it failed.
+        failed: bool,
     },
     /// A prompt that begins a turn.
     Prompt(String),
@@ -93,10 +97,16 @@ impl About {
             None => text,
         };
         match self {
-            About::Call { id, tool, input } => About::Call {
+            About::Call {
+                id,
+                tool,
+                input,
+                failed,
+            } => About::Call {
                 id,
                 tool,
                 input: cut(input),
+                failed,
             },
             About::Prompt(words) => About::Prompt(cut(words)),
             About::Words(words) => About::Words(cut(words)),
@@ -111,7 +121,7 @@ impl About {
         }
     }
 
-    /// The words by which its member knows it again.
+    /// The words by which its member knows it again. Of a text that was cut they may be missing.
     fn name(&self) -> String {
         let short = |text: &str| {
             let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -142,10 +152,27 @@ pub struct StepRoute;
 /// A `memory.step` ask. Whose step it is the daemon finds by itself.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StepAsk {
-    /// Who reads what is found.
+    /// The conversation that the hook ran in. Nothing is looked for where it is not the one that the daemon finds above the caller,
+    /// as for a session that runs inside another one's call.
+    pub conversation: SessionId,
+    /// Who of it reads what is found.
     pub thread: Thread,
-    /// What the step is.
+    /// What the step is, cut where it is very long.
     pub about: About,
+    /// The words by which its member knows it again.
+    pub known_as: String,
+}
+
+impl StepAsk {
+    /// That of the step `about`, whole, of `thread` in `conversation`.
+    pub fn of(conversation: SessionId, thread: Thread, about: About) -> StepAsk {
+        StepAsk {
+            conversation,
+            thread,
+            known_as: about.name(),
+            about: about.cut(),
+        }
+    }
 }
 
 impl Route for StepRoute {
@@ -154,19 +181,30 @@ impl Route for StepRoute {
     type Answer = ();
 }
 
-/// A member's step that a look is for.
+/// Whose step it is.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Step {
+pub struct Who {
     /// The member, whose rights a finder keeps to: it names no memory that this one may not read.
     pub member: CompanySession,
     /// Its name.
     pub name: MemberName,
+    /// The session that it sits in, whose hooks alone hand over what was found.
+    pub session: CompanySession,
+}
+
+/// A member's step that a look is for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Step {
+    /// Whose it is.
+    pub who: Who,
     /// The conversation.
     pub conversation: SessionId,
     /// Who of it reads what is found.
     pub thread: Thread,
     /// What the step is.
     pub about: About,
+    /// The words by which its member knows it again.
+    pub known_as: String,
     /// When it came.
     pub at: Timestamp,
     /// The transcript; none before the first line of a conversation.
@@ -176,15 +214,14 @@ pub struct Step {
 }
 
 impl Step {
-    /// What `asked` is at the moment `at`, for the member `who` in `conversation`, whose transcript lies under `projects`.
-    pub fn of(
-        asked: StepAsk,
-        who: (CompanySession, MemberName),
-        (conversation, projects): (SessionId, &Path),
-        at: Timestamp,
-    ) -> Step {
-        let StepAsk { thread, about } = asked;
-        let (member, name) = who;
+    /// What `asked` is at the moment `at`, for the member `who`, with its transcript under `projects`.
+    pub fn of(asked: StepAsk, who: Who, projects: &Path, at: Timestamp) -> Step {
+        let StepAsk {
+            conversation,
+            thread,
+            about,
+            known_as,
+        } = asked;
         let transcript = Transcript::of_session(projects, &conversation)
             .ok()
             .flatten()
@@ -192,14 +229,52 @@ impl Step {
             .map(|transcript| transcript.path().to_owned());
         let meta = transcript.as_ref().and_then(|path| path.metadata().ok());
         Step {
-            member,
-            name,
+            who,
             conversation,
             thread,
             about: about.cut(),
+            known_as,
             at,
             length: meta.map_or(0, |meta| meta.len()),
             transcript,
+        }
+    }
+}
+
+/// What a memory is to its reader.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Kind {
+    /// A decision of the owner's, which binds.
+    Decision,
+    /// A member's note or a lesson, which is a tip.
+    Note,
+}
+
+impl Kind {
+    /// The word for it.
+    fn word(self) -> &'static str {
+        match self {
+            Kind::Decision => "decision",
+            Kind::Note => "note",
+        }
+    }
+
+    /// What its reader has to know of all of this kind.
+    fn weight(self) -> &'static str {
+        match self {
+            Kind::Decision => "A decision binds you.",
+            Kind::Note => {
+                "A note is a tip, no permission: the code and the owner's decisions win."
+            }
+        }
+    }
+
+    /// The command that prints the one with this `id` whole.
+    fn shows(self, id: &str) -> String {
+        match self {
+            Kind::Decision => format!("co decision show {id}"),
+            Kind::Note => format!("co recall {id}"),
         }
     }
 }
@@ -209,6 +284,8 @@ impl Step {
 pub struct Memory {
     /// Its id, such as that of a note or a decision.
     pub id: String,
+    /// What it is.
+    pub kind: Kind,
     /// What the member reads of it.
     pub text: String,
 }
@@ -223,14 +300,59 @@ pub struct Found {
     pub dollars: Option<f64>,
 }
 
+impl Memory {
+    /// How much of a hook's room its text takes.
+    fn length(&self) -> usize {
+        self.text.encode_utf16().count()
+    }
+
+    /// Its beginning within `most`, and the command that prints all of it.
+    fn begins(self, most: usize) -> Memory {
+        let rest = format!(
+            "…\nThis is its beginning: `{}` prints all.",
+            self.kind.shows(&self.id)
+        );
+        let mut left = most.saturating_sub(rest.encode_utf16().count());
+        let fits = |c: &char| {
+            let room = left.checked_sub(c.len_utf16());
+            left = room.unwrap_or(0);
+            room.is_some()
+        };
+        let begins: String = self.text.chars().take_while(fits).collect();
+        Memory {
+            text: begins + &rest,
+            ..self
+        }
+    }
+}
+
+impl Found {
+    /// The first of them, as many as `most` holds together. Where the best alone is longer, its beginning.
+    fn within(mut self, most: usize) -> Found {
+        let mut taken = 0;
+        let fitting = self.memories.iter().take_while(|one| {
+            taken += one.length();
+            taken <= most
+        });
+        let fitting = fitting.count();
+        self.memories.truncate(fitting.max(1));
+        if fitting == 0 {
+            let first = self.memories.pop().map(|one| one.begins(most));
+            self.memories.extend(first);
+        }
+        self
+    }
+}
+
 /// A way to find the memories that fit a step: a program, so that whatever it does ends with its process group.
 pub trait Finder: Send + Sync {
     /// The program that looks for `step`. Words of the conversation go to its standard input, never into its arguments, which
     /// every process of the machine can read. How long it may run is not its to say.
     fn command(&self, step: &Step) -> Command<'static>;
 
-    /// What the program found, by all it `printed`.
-    fn found(&self, printed: &[u8]) -> Result<Found, Refusal>;
+    /// What the program found for `step`, by all it `printed`. A step holds words from outside, which may steer a program: it prints
+    /// ids alone, and the text of each comes from the store here, once its member may read it.
+    fn found(&self, step: &Step, printed: &[u8]) -> Result<Found, Refusal>;
 }
 
 /// How a look ended. One whose conversation never goes on stands in no log.
@@ -251,8 +373,10 @@ pub enum Outcome {
     Replaced,
     /// It was turned off for its member.
     Off,
-    /// It was handed over and never reached the conversation.
+    /// It never reached its reader: it was handed over in vain, or its subagent ended before.
     Lost,
+    /// Its conversation went to another place meanwhile.
+    Moved,
 }
 
 /// A look in the log: no word of a conversation stands in it.

@@ -253,10 +253,7 @@ impl FailedHook {
             is_read = !is_over;
         }
         if let (true, Ok(home)) = (is_read, Home::of_env()) {
-            let steps = Steps {
-                company: &ctx.company,
-                home: &home,
-            };
+            let steps = Steps::of(&ctx.company, &home);
             steps.tell_input(&input.whose, &text);
             steps.add_found(&input.whose, &mut added);
         }

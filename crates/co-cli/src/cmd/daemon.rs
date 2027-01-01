@@ -149,6 +149,7 @@ use co_github::{
     TellsCompares,
     Work,
 };
+use co_memory::finder::LookPrograms;
 use co_messages::{
     answer::{
         Identify,
@@ -768,6 +769,11 @@ impl Started {
         }
         // The duties are told to stop before what tells them of news ends, which is a fault while they run.
         drop(duties);
+        if let Some(state) = reads.parent()
+            && let Err(error) = LookPrograms::below(state).end()
+        {
+            tracing::warn!(%error, "co daemon: a look for memories may run on until the next daemon starts");
+        }
         if served.is_ok()
             && let Some(state) = reads.parent()
             && let Err(error) = OrderlyEnd::below(state).mark()

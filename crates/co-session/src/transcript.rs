@@ -121,16 +121,13 @@ impl Transcript {
 
     /// That of `thread` in this session: a subagent's is a file of its own. None for a subagent whose id is no plain name.
     pub fn of_thread(self, thread: &Thread) -> Option<Self> {
-        let Thread::Sub(id) = thread else {
+        if *thread == Thread::Main {
             return Some(self);
-        };
-        let is_plain = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
-        (!id.is_empty() && id.chars().all(is_plain)).then(|| Self {
-            path: self
-                .path
-                .with_extension("")
-                .join("subagents")
-                .join(format!("agent-{id}.jsonl")),
+        }
+        let name = format!("{}.jsonl", thread.file_stem()?);
+        let folder = self.path.with_extension("").join("subagents");
+        Some(Self {
+            path: folder.join(name),
         })
     }
 
