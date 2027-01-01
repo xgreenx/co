@@ -334,7 +334,7 @@ fn a_change_of_one_row_sends_that_row_alone() {
         ]
     );
 
-    page.write(&[menu, "Oven | dev-1 | any | 8 | | | | open"]);
+    page.write(&[menu, "Oven | dev-1 | any | 5 | It bakes. | | | open"]);
     let next = page.since(Some(&first.held));
     assert_eq!(
         (next.whole, next.keys(), &next.gone[..]),
@@ -343,7 +343,19 @@ fn a_change_of_one_row_sends_that_row_alone() {
     let [Entry::Row(oven)] = &next.set[..] else {
         panic!("one row: {:?}", next.set)
     };
-    assert_eq!(oven.facts.points.map(u8::from), Some(8));
+    let plain = oven.facts.plain.as_ref().map(|plain| plain.what.as_str());
+    assert_eq!(plain, Some("It bakes."));
+
+    // Its epic's sums move with its points.
+    page.write(&[menu, "Oven | dev-1 | any | 8 | It bakes. | | | open"]);
+    let heavier = page.since(Some(&next.held));
+    assert_eq!(heavier.keys(), [epic("T-0001"), row("Oven")]);
+    let Entry::Epic(shop) = &heavier.set[0] else {
+        panic!("the epic: {:?}", heavier.set)
+    };
+    let points = shop.more.as_ref().map(|more| more.points.open);
+    assert_eq!(points, Some(11));
+    let next = heavier;
 
     let still = page
         .ask(Some(&next.held), Duration::ZERO)
@@ -1154,9 +1166,11 @@ type Change<T> = fn(&mut T);
 /// moves the time of its last one.
 #[test]
 fn each_fact_that_the_table_lacks_is_told_alone() {
-    let task_facts: [(&str, Change<TaskMore>); 3] = [
+    let task_facts: [(&str, Change<TaskMore>); 5] = [
         ("merges", |task| task.merges_without_owner ^= true),
         ("filled", |task| task.filled = None),
+        ("points", |task| task.points.done += 3),
+        ("chain", |task| task.chain = None),
         ("placed", |task| task.placed = Some(at(500))),
     ];
     let row_facts: [(&str, Change<RowMore>); 3] = [
