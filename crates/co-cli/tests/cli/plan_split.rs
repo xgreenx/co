@@ -88,18 +88,11 @@ fn a_new_row_without_an_answer_writes_nothing() {
 
 /// Break: ask at each write, and members learn to answer without a look.
 #[test]
-fn words_a_hold_and_a_drop_ask_nothing() {
+fn words_and_a_drop_ask_nothing() {
     let split = Split::new();
     for (was, now) in [
         ("Docs: its part", "Docs: its other part"),
-        (
-            "| `docs.md` | 1 | open |",
-            "| `docs.md` | 1 | held (until run 128) |",
-        ),
-        (
-            "| `docs.md` | 1 | held (until run 128) |",
-            "| `docs.md` | 1 | dropped |",
-        ),
+        ("| `docs.md` | 1 | open |", "| `docs.md` | 1 | dropped |"),
     ] {
         split.writes(&split.0.plan().replace(was, now), None);
     }
@@ -214,28 +207,6 @@ fn a_new_row_that_waits_for_an_open_one_is_asked_what_it_needs_from_it() {
             .expect("a saved plan")
             .contains("What does it need from it")
     );
-}
-
-/// Breaks: let a new row's text name an open row that it comes after and its `after` cell leave it out, unasked; or ask it of
-/// a row whose cell names it, or of a word that is no open row.
-#[test]
-fn a_new_row_that_says_it_comes_after_an_open_one_is_asked_for_its_after_cell() {
-    let split = Split::new();
-    let says = MENU.replace(
-        "its part",
-        "its part, once Core has merged and after Christmas",
-    );
-    let asks = "The text of `Menu` says that it comes after `Core`, which is open";
-    let more = plan(&[&ROWS[..], &[&says]].concat());
-    let why = split.plan(&more, None).expect("a refusal");
-    assert_eq!(why.matches("says that it comes after").count(), 1, "{why}");
-    assert!(why.contains(asks), "{why}");
-    let cell = more.replace(
-        "Christmas | free (developer) |  |",
-        "Christmas | free (developer) | Core |",
-    );
-    let why = split.plan(&cell, None).expect("a refusal");
-    assert!(!why.contains("says that it comes after"), "{why}");
 }
 
 /// An open row of another task, and a new one that asks for much the same.

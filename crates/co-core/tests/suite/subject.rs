@@ -1,6 +1,8 @@
 //! A repository's name parses only as `owner/name` and prints lowercase; a text links one pull request, or none that
 //! can be told; a subject is a PR, a release, a push or the route.
 
+use std::collections::HashSet;
+
 use co_core::{
     ChangeName,
     PullRequestRef,
@@ -17,6 +19,15 @@ fn a_repo_reads_lowercase() {
     assert_eq!(repo.to_string(), "acme/site");
     assert_eq!((repo.owner(), repo.name()), ("acme", "site"));
     assert_eq!(repo, "acme/site".parse().expect("a repo"));
+}
+
+/// Breaks: match an account by its case; take the beginning of one for it; or let the hash of a repository differ from
+/// that of its text, by which a map finds it.
+#[test]
+fn a_repo_is_found_by_its_text_and_by_its_account() {
+    let repo: Repo = "Acme/Infra".parse().expect("a repository");
+    assert!(repo.is_of("ACME") && !repo.is_of("ac") && !repo.is_of("infra"));
+    assert!(HashSet::from([repo]).contains("acme/infra"));
 }
 
 /// A sha names a file of the caches and a part of GitHub's routes: only 40 hex digits read, and print in lowercase.

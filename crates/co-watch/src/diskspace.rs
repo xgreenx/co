@@ -36,8 +36,8 @@ use crate::duty::{
     Tell,
 };
 
-/// How a message of this duty begins; how much is free follows.
-pub const ABOUT_THE_DISK: &str = "**The disk has ";
+/// The duty's name.
+pub const NAME: &str = "disk-space";
 /// How far above the first mark the disk has to be before what was told is forgotten, so a disk that hovers at a mark is
 /// told once.
 const ROOMY: u64 = 5 * Bytes::GB;
@@ -186,8 +186,10 @@ pub struct DiskSpaceTold {
 }
 
 impl<D: Disk> Duty for DiskSpace<D> {
-    const NAME: &'static str = "disk-space";
+    const NAME: &'static str = NAME;
     const EVERY: Duration = EVERY;
+    /// Its words go to leads and managers alone.
+    const WAITS: bool = false;
 
     type Told = DiskSpaceTold;
     type Error = io::Error;
@@ -207,17 +209,22 @@ impl<D: Disk> Duty for DiskSpace<D> {
         };
         told.mark = Some(mark);
         let mut text = format!(
-            "{ABOUT_THE_DISK}{} free, under {}.** Nothing is deleted.",
+            "**The disk has {} free, under {}.**",
             Bytes(free),
             Bytes(self.room.of(mark))
         );
         let written = Written::since(&self.work, now - LATELY)?;
-        if !written.0.is_empty() {
-            let work = self.work.display();
-            text += &format!(
-                " The folders of `{work}` that took the most in the last day, without what clones share:\n"
-            );
-        }
+        let work = self.work.display();
+        text += &match written.0.is_empty() {
+            true => format!(
+                " No folder of `{work}` took any in the last day, as far as this can tell:"
+            ),
+            false => {
+                format!(" The folders of `{work}` that took the most in the last day:")
+            }
+        };
+        text += " it looks at the files in folders that changed since then, so one written further in an unchanged \
+                 folder is not counted, nor is what clones share.\n";
         for (folder, bytes) in written.largest(NAMED) {
             text += &format!("\n- `{}`: {}", folder.display(), Bytes(bytes));
         }

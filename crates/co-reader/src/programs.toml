@@ -1,0 +1,44 @@
+# The programs whose help a reader of notes may read, and how each is asked. A company's own `[program.<name>]` in
+# `reader.toml` takes the whole place of the one of its name here, and a new name is added.
+#
+# `asks` is `help` for `<program> help <words>` and `short` for `<program> <words> -h`; `words` is the most that stand there.
+# A program that starts what stands behind its own words, such as `docker run alpine reboot --help`, is asked by its `help`
+# command, or for one command alone.
+
+[program.co]
+asks = "help"
+words = 4
+
+[program.gh]
+asks = "help"
+words = 3
+
+# `git help <command>` opens a manual page; `-h` prints the options, and exits 129.
+[program.git]
+asks = "short"
+words = 1
+
+# `cargo help <command>` opens a manual page too.
+[program.cargo]
+asks = "short"
+words = 1
+
+[program.kubectl]
+asks = "help"
+words = 3
+
+[program.docker]
+asks = "help"
+words = 2
+
+[program.forge]
+asks = "help"
+words = 2
+
+[program.cast]
+asks = "help"
+words = 2
+
+[program.anvil]
+asks = "help"
+words = 1

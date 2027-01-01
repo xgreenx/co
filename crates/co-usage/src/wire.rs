@@ -17,6 +17,7 @@ use crate::{
         Raw,
         object,
     },
+    prices::Prices,
     refs::refs,
     tokens::Tokens,
     turn::{
@@ -143,7 +144,7 @@ impl<'a> Line<'a> {
     /// The line as the reader takes it, and when it was written; none when a field it reads has another type (a
     /// hand-written line, or a Kimi Code release that changed the shape): that line counts nothing, and the lines
     /// around it still do.
-    fn record(&self) -> Option<(Option<Timestamp>, Record<'a>)> {
+    fn record(&self, prices: &Prices) -> Option<(Option<Timestamp>, Record<'a>)> {
         let kind = self.kind?.text()?;
         let at = self.at();
         let record = match kind.as_str() {
@@ -186,7 +187,7 @@ impl<'a> Line<'a> {
                     None => String::new(),
                     Some(model) => model.text()?,
                 };
-                Record::Billed(usage.tokens()?.priced(&model, 0))
+                Record::Billed(usage.tokens()?.priced(prices, &model, 0))
             }
             _ => match self.event.given() {
                 None => Record::Other,
@@ -250,8 +251,9 @@ impl WireRead {
     /// Adds one line: a `turn.prompt` starts a turn; each `usage.record` is one billed request, a step's or, at session
     /// scope, a compaction's (`step.end` repeats a step's usage and is skipped); a Bash call and its result name the
     /// tasks as in Claude Code. Requests before any prompt, as in a subagent's log, form a turn naming nothing.
-    pub fn take(&mut self, line: &[u8], closed: &mut Vec<ClosedTurn>) {
-        let Some((at, record)) = object::<Line<'_>>(line).and_then(|line| line.record())
+    pub fn take(&mut self, line: &[u8], prices: &Prices, closed: &mut Vec<ClosedTurn>) {
+        let Some((at, record)) =
+            object::<Line<'_>>(line).and_then(|line| line.record(prices))
         else {
             return;
         };

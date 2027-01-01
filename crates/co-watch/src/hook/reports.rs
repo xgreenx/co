@@ -16,6 +16,7 @@ use co_core::{
     Build,
     Clock,
     ConfigError,
+    Live,
     PullRequestRef,
     Refusal,
     Repo,
@@ -112,14 +113,23 @@ impl Addressed for WatcherSends {
 
 /// Which issues are told, and where the messages go.
 pub struct Reports {
-    /// The rows of `build/issues.toml`.
-    pub rows: Vec<IssueWatch>,
+    /// The issues, by the settings that stand.
+    pub watched: Live<Option<WatchedIssues>>,
     /// What sums an issue up.
     pub reader: ReportReader,
     /// Where each message goes.
     pub sends: Arc<dyn Addressed>,
     /// The time the hour's messages are counted by.
     pub clock: Arc<dyn Clock + Send + Sync>,
+}
+
+/// The issues somebody is told of.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WatchedIssues {
+    /// The rows of `build/issues.toml`.
+    pub rows: Vec<IssueWatch>,
+    /// The model that sums one up, by its id in a model call.
+    pub model: String,
 }
 
 /// The message to staff one issue.
@@ -196,7 +206,8 @@ struct Failed {
 pub(crate) struct Watch<G> {
     reports: Reports,
     github: Arc<G>,
-    started: bool,
+    /// The issues whose rows were all read; none before.
+    started: Option<Arc<Option<WatchedIssues>>>,
     hour: Hour,
     /// The readings of each issue, by its page, that did not come through.
     failed: HashMap<String, Failed>,
@@ -208,19 +219,24 @@ impl<G: GitHub> Watch<G> {
         Watch {
             reports,
             github,
-            started: false,
+            started: None,
             hour: Hour::default(),
             failed: HashMap::new(),
         }
     }
 
-    /// Tells through `log` the issues of every row, once a start and once an hour ended with issues left over; where a
-    /// read or a message failed it runs again at the next event.
+    /// Tells through `log` the issues of every row once: at a start, after a change of the rows, and as an hour ended with
+    /// issues left over. Where a read or a message failed it runs again at the next event.
     pub(crate) fn catch_up(&mut self, log: &mut Logged) {
         let left = self.hour.over;
         self.hour.turn(self.reports.clock.now());
-        if !self.started || (left && !self.hour.over) {
-            self.started = self.tell(log, None).is_ok();
+        let now = self.reports.watched.now();
+        let started = self
+            .started
+            .as_ref()
+            .is_some_and(|rows| Arc::ptr_eq(rows, &now));
+        if !started || (left && !self.hour.over) {
+            self.started = self.tell(log, None).is_ok().then_some(now);
         }
     }
 
@@ -261,11 +277,14 @@ impl<G: GitHub> Watch<G> {
     /// while an issue waits for its first comment or another reading.
     fn tell(&mut self, log: &mut Logged, repo: Option<&Repo>) -> Result<(), Untold> {
         let Reports {
-            rows,
+            watched,
             sends,
             reader,
             ..
         } = &self.reports;
+        let Some(WatchedIssues { rows, model }) = &*watched.now() else {
+            return Ok(());
+        };
         let mut waits = false;
         let send = |row: &IssueWatch, text: &str| {
             sends.tell(&row.to, text).map_err(|e| {
@@ -306,7 +325,7 @@ impl<G: GitHub> Watch<G> {
                     continue;
                 };
                 self.hour.told += 1;
-                let read = reader.read(&words, &row.fields).inspect_err(|e| {
+                let read = reader.read(&words, &row.fields, model).inspect_err(|e| {
                     tracing::warn!(issue = number, error = %e, "co watch.github: a report was not summed up");
                 });
                 if read.is_err() && count < READINGS {

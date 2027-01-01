@@ -5,6 +5,7 @@ use std::{
     collections::{
         BTreeMap,
         BTreeSet,
+        HashSet,
     },
     fmt,
     sync::Arc,
@@ -31,7 +32,6 @@ use co_ledger::{
         Stages,
     },
 };
-use co_messages::messages::room::Room;
 use co_review::{
     bonds::Bonds,
     company::Company,
@@ -46,10 +46,15 @@ use co_review::{
     },
 };
 use co_store::{
+    Judged,
+    Movers,
+    Stage,
+    board::TellsCarried,
     order::Subtask,
     page::{
         Page,
         RowStages,
+        Told,
     },
     roster::Directory,
     settings::{
@@ -60,6 +65,7 @@ use co_store::{
     task::{
         TaskFile,
         Tasks as _,
+        TellsTurns,
     },
 };
 use co_watch::stages::StageReads;
@@ -69,7 +75,13 @@ use serde::{
     Serialize,
 };
 
-use crate::cmd::daemon::pressing::ReadStages;
+use crate::cmd::daemon::{
+    moving::{
+        Moving,
+        RoomMoves,
+    },
+    pressing::ReadStages,
+};
 
 /// How long a command waits for the daemon before it works its answer out itself.
 const ANSWER: Duration = Duration::from_secs(2);
@@ -117,6 +129,15 @@ pub struct Ordered {
     pub untold: Option<String>,
 }
 
+/// An order with what is known of its rows.
+struct Placed {
+    order: Sequence,
+    /// What is not known of how far its rows are, or how old that is.
+    untold: Option<String>,
+    /// The keys of the rows that nobody began and that wait for nothing, as far as that is known.
+    unbegun: HashSet<String>,
+}
+
 /// The commands' answers over a store.
 pub struct Pages<'a> {
     /// The company that only looks.
@@ -125,6 +146,16 @@ pub struct Pages<'a> {
     pub stages: Box<dyn Fn(Ask) -> Result<Stages, Refusal> + 'a>,
     /// The tasks whose words an order leaves out.
     pub sealed: BTreeSet<TaskId>,
+    /// Whose move the open requests wait for; none outside the daemon, which alone judges them.
+    pub requests: Option<ToldRequests<'a>>,
+}
+
+/// What the daemon tells of the open requests.
+pub struct ToldRequests<'a> {
+    /// How each was judged.
+    pub movers: &'a dyn Movers,
+    /// Which verdicts of earlier commits count.
+    pub carried: Arc<dyn TellsTurns>,
 }
 
 impl Pages<'_> {
@@ -166,16 +197,26 @@ impl Pages<'_> {
                 .map(|(key, row)| (key.row.clone(), row.at(now).to_string()))
                 .collect(),
         });
+        let judged = self.requests.as_ref().map(|told| Judged {
+            movers: told.movers,
+            carried: &*told.carried,
+            now: store.now().into(),
+        });
         let page = Page::of(
             store,
             &index,
             task,
-            questions.as_ref().ok(),
-            stages.as_ref(),
+            Told {
+                questions: questions.as_ref().ok(),
+                stages: stages.as_ref(),
+                judged: judged.as_ref(),
+            },
         )
         .map_err(|e| refused(&e))?;
         let projects = Projects::of(build).map_err(|e| refused(&e))?;
-        let decided = store.whole_task(task, &projects).map_err(|e| refused(&e))?;
+        let decided = store
+            .decided_for_task(task, &projects)
+            .map_err(|e| refused(&e))?;
         let split = match task.last_split() {
             Some(last) => {
                 let plan = store
@@ -211,7 +252,7 @@ impl Pages<'_> {
             .map(|(row, look)| format!("  {row}: {look}\n"))
             .collect();
         if !closed.is_empty() {
-            closed.insert_str(0, "Last looks that closed a row:\n");
+            closed.insert_str(0, "What was seen of rows once they were merged:\n");
         }
         let reminders = Reminders::of(*store).map_err(|e| refused(&e))?;
         let mut looks = String::new();
@@ -233,12 +274,39 @@ impl Pages<'_> {
         if !looks.is_empty() {
             looks.insert_str(0, "Later looks at rows that ended:\n");
         }
-        Ok(format!("{page}{closed}{looks}{split}{}", decided.page()))
+        Ok(format!(
+            "{page}{closed}{looks}{split}{}",
+            decided.whole().page()
+        ))
     }
 
     /// The order `which`, each row with how far it is and what it shares. Of a sealed task it has the number and the stage
     /// of each row alone, and no title.
     pub fn order(&self, which: &Which) -> Result<Ordered, Refusal> {
+        let Placed { order, untold, .. } = self.placed(which)?;
+        Ok(Ordered {
+            text: order.to_string(),
+            untold,
+        })
+    }
+
+    /// A line for each open row of all tasks, in the order they are offered in: first those that somebody can take now, then
+    /// those that wait, that somebody works on, or that are for named members alone.
+    pub fn next_rows(&self) -> Result<Vec<String>, Refusal> {
+        let Placed { order, unbegun, .. } = self.placed(&Which::AllRows)?;
+        let free = self.company.free_keys()?;
+        let (first, rest): (Vec<_>, Vec<_>) = order
+            .lines
+            .into_iter()
+            .partition(|(key, ..)| unbegun.contains(key) && free.contains(key));
+        let lines = first.into_iter().chain(rest);
+        Ok(lines
+            .map(|(key, by, about)| format!("{key}{by}  {about}"))
+            .collect())
+    }
+
+    /// The order `which` as [`Pages::order`] prints it.
+    fn placed(&self, which: &Which) -> Result<Placed, Refusal> {
         let (order, task) = match which {
             Which::Tasks => {
                 let mut order = self.company.board_order()?;
@@ -247,9 +315,10 @@ impl Pages<'_> {
                         *title = "stays with its members".to_owned();
                     }
                 }
-                return Ok(Ordered {
-                    text: order.to_string(),
+                return Ok(Placed {
+                    order,
                     untold: None,
+                    unbegun: HashSet::new(),
                 });
             }
             // The error of a log that does not load quotes its line.
@@ -293,6 +362,13 @@ impl Pages<'_> {
                 )
                 .reduce(|one, other| format!("{one}; {other}")),
         };
+        let is_unbegun = |key: &&String| {
+            let row = key.parse::<Subtask>().ok();
+            let stands = row.and_then(|row| stages.as_ref().ok()?.shown(&row));
+            stands.is_none_or(|stands| stands.standing.stage == Stage::NotStarted)
+        };
+        let keys = order.lines.iter().map(|(key, ..)| key);
+        let unbegun = keys.filter(is_unbegun).cloned().collect();
         let mut numbers: BTreeMap<TaskId, usize> = BTreeMap::new();
         let with = |(key, by, about): (String, By, String)| {
             let row = key.parse::<Subtask>().ok();
@@ -318,9 +394,10 @@ impl Pages<'_> {
             (key, by, about)
         };
         let lines = order.lines.into_iter().map(with).collect();
-        Ok(Ordered {
-            text: Sequence { lines, ..order }.to_string(),
+        Ok(Placed {
+            order: Sequence { lines, ..order },
             untold,
+            unbegun,
         })
     }
 }
@@ -336,12 +413,23 @@ impl crate::Company<'_> {
                 None => self.pages(BTreeSet::new())?.page(task),
             };
         }
+        self.lets_read("co task show", task)?;
+        self.pages(BTreeSet::new())?.page(task)
+    }
+
+    /// Refuses `what`, a command that prints texts of `task`, where those stay with its members and the caller is none.
+    pub(crate) fn lets_read(&self, what: &str, task: &TaskId) -> Result<(), Refusal> {
+        let refused = |e: &dyn fmt::Display| Refusal::new(format!("{what}: {e}"));
+        let closed = self.build().closed_tasks().map_err(|e| refused(&e))?;
+        if closed.named(task.as_str()).is_none() {
+            return Ok(());
+        }
         let store = self.reader()?;
         let held = store.load(task.as_str()).map_err(|e| refused(&e))?;
         let roster = store.roster().map_err(|e| refused(&e))?;
         let staff = Directory::of(std::iter::empty(), &roster);
         match staff.shows(&held, self.session()?, &closed) {
-            true => self.pages(BTreeSet::new())?.page(task),
+            true => Ok(()),
             false => Err(refused(&format!("{task} stays with its members"))),
         }
     }
@@ -407,6 +495,7 @@ impl crate::Company<'_> {
             company: self.looking()?,
             stages: Box::new(|asked| self.stages(asked.task.as_ref())),
             sealed,
+            requests: None,
         })
     }
 }
@@ -419,10 +508,14 @@ pub struct KeptPages<G> {
     pub build: Build,
     /// The tasks.
     pub store: Arc<ReadStore>,
-    /// Holds the questions that keep a task from closing.
-    pub room: Arc<Room>,
     /// How far each open row is.
     pub stages: Arc<StageReads<G>>,
+    /// What moves the members' rows on.
+    pub moving: Moving,
+    /// Whose move each open request waits for.
+    pub movers: Arc<dyn Movers>,
+    /// Which verdicts of earlier commits count.
+    pub carried: Box<TellsCarried>,
 }
 
 impl<G: Send + Sync> KeptPages<G> {
@@ -430,12 +523,20 @@ impl<G: Send + Sync> KeptPages<G> {
         let closed = self.build.closed_tasks()?;
         Ok(Pages {
             company: Company {
-                questions: Box::new(&*self.room),
+                questions: Box::new(&*self.moving.room),
                 stages: Box::new(ReadStages(&self.stages)),
+                moves: Box::new(RoomMoves {
+                    store: &self.store,
+                    moving: &self.moving,
+                }),
                 ..Company::watcher(&set.config, &set.build, &*self.store)
             },
             stages: Box::new(|asked| self.stages.serve(asked)),
             sealed: closed.ids().cloned().collect(),
+            requests: Some(ToldRequests {
+                movers: &*self.movers,
+                carried: (self.carried)(),
+            }),
         })
     }
 }
@@ -460,6 +561,13 @@ impl<G: Send + Sync> Serves for TellsPages<G> {
 
 /// Answers [`OrderRoute`].
 pub struct TellsOrders<G>(pub Arc<KeptPages<G>>);
+
+impl<G: Send + Sync> TellsOrders<G> {
+    /// [`Pages::next_rows`].
+    pub fn next_rows(&self) -> Result<Vec<String>, Refusal> {
+        self.0.pages(&self.0.settings.now())?.next_rows()
+    }
+}
 
 impl<G: Send + Sync> Serves for TellsOrders<G> {
     type Route = OrderRoute;

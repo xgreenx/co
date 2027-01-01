@@ -47,6 +47,7 @@ use co_fixtures::{
     Program,
     github::Repo as _,
 };
+use co_github::Quota;
 
 const URL: &str = "https://github.com/ada/company/pull/9";
 
@@ -141,7 +142,7 @@ impl GhFolder {
             "#!/bin/sh\ncase \"$1 $2\" in\n'alias list') printf '%s\\n' 'pc: pr comment' 'v: pr view' 'p: pr' 'w: pr --web' \
              \"sh: '!gh pr merge 9'\" ;;\n'repo view') {view} ;;\nesac\n"
         );
-        gh.script(&script).expect("the fake gh");
+        gh.stand_in(&script).expect("the fake gh");
         GhFolder {
             dir,
             gh,
@@ -167,6 +168,23 @@ impl GhFolder {
         given: &[(&str, &str)],
         app: &impl Mint,
     ) -> Result<Env, ShimError> {
+        self.with_shim(acts, args, given, |shim, args| {
+            let gh = shim.gh(args, None, &mut self.input.as_bytes(), app)?;
+            let given = gh
+                .get_envs()
+                .filter_map(|(name, value)| Some((name.to_owned(), value?.to_owned())));
+            Ok(Env(given.collect()))
+        })
+    }
+
+    /// What `asks` gives of the shim over this folder and `args`.
+    fn with_shim<T>(
+        &self,
+        acts: &Result<Acts, ActsError>,
+        args: &[&str],
+        given: &[(&str, &str)],
+        asks: impl FnOnce(&Shim<'_>, &[String]) -> T,
+    ) -> T {
         let cwd = self.dir.path().display().to_string();
         let real = self.gh.display().to_string();
         let env = Env(given
@@ -181,12 +199,62 @@ impl GhFolder {
             public: None,
             acts,
         };
-        let gh = shim.gh(&args, None, &mut self.input.as_bytes(), app)?;
-        let given = gh
-            .get_envs()
-            .filter_map(|(name, value)| Some((name.to_owned(), value?.to_owned())));
-        Ok(Env(given.collect()))
+        asks(&shim, &args)
     }
+
+    /// What `gh args` asks of GitHub, as it is counted.
+    fn asked(&self, args: &[&str]) -> Option<(Quota, String)> {
+        let acts = Acts::read(Path::new("no folder"), true);
+        let asked = self.with_shim(&acts, args, &[], |shim, args| shim.asked(args))?;
+        Some((asked.quota, asked.route.to_string()))
+    }
+}
+
+/// Breaks: count a call at another limit, by a flag, or by an alias in place of what it runs; tell a value that it sends; or
+/// count a shell alias, whose own calls count.
+#[test]
+fn a_call_is_counted_by_its_route_and_its_limit() {
+    let folder = GhFolder::new(None);
+    let heads = "query=query Heads($n: Int!) { viewer { login } }";
+    let calls: [(&[&str], Quota, &str); 7] = [
+        (
+            &["api", "graphql", "-f", heads, "-F", "n=1"],
+            Quota::GraphQl,
+            "graphql Heads",
+        ),
+        (
+            &["api", "-F", "n=1", &format!("-f{heads}"), "graphql"],
+            Quota::GraphQl,
+            "graphql Heads",
+        ),
+        (
+            &["api", "--jq", ".title", "repos/ada/company/pulls/9?a=b"],
+            Quota::Rest,
+            "pulls/N",
+        ),
+        (
+            &[
+                "api",
+                "repos/ada/company/issues/9/comments",
+                "-f",
+                "body=hush",
+            ],
+            Quota::Rest,
+            "POST issues/N/comments",
+        ),
+        (&["v", "9"], Quota::GraphQl, "pr view"),
+        (
+            &["pr", "comment", "9", "-b", "hush"],
+            Quota::GraphQl,
+            "pr comment",
+        ),
+        (&["search", "prs", "hush"], Quota::Search, "search prs"),
+    ];
+    for (args, quota, route) in calls {
+        let asked = folder.asked(args);
+        assert_eq!(asked, Some((quota, route.to_owned())), "{args:?}");
+    }
+    assert_eq!(folder.asked(&["sh"]), None);
 }
 
 /// A gh call that writes, the member's own variables, and the repository whose App token it runs with.

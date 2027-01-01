@@ -24,6 +24,7 @@ use co_fixtures::{
         AT,
         REPO,
         TaskFolder,
+        repositories,
         session,
         step,
     },
@@ -546,7 +547,7 @@ fn a_task_lists_its_own_and_the_wider_ones_that_touch_it() -> Outcome {
         id: "T-9999".to_owned(),
         ..Task::default()
     };
-    office.task.repos = vec!["acme/site".to_owned()];
+    office.task.repos = repositories(&["acme/site"]);
 
     let ledger = office.ledger()?;
     let moment = Moment::at(office.folder.store(), TODAY.parse()?);

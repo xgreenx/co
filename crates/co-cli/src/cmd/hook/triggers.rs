@@ -20,19 +20,26 @@ use std::{
     },
     process::ExitCode,
     sync::LazyLock,
+    time::Duration,
 };
 
 use clap::Args;
 use co_core::{
     Build,
     ConfigError,
+    Positions,
     Refusal,
     Refuses,
+    Switches,
     pattern,
 };
 use jiff::SignedDuration;
 use regex::Regex;
-use serde::Deserialize;
+use serde::{
+    Deserialize,
+    Deserializer,
+    de::Error as _,
+};
 use thiserror::Error;
 
 use crate::{
@@ -83,6 +90,7 @@ mod number;
 mod pattern;
 mod rule;
 mod sleep;
+mod sought;
 mod told;
 mod transcript;
 mod trigger;
@@ -146,6 +154,14 @@ pub enum TableError {
         "{TABLE}: the rule {0} says a file, which only a call or a company message can bring"
     )]
     Unheard(String),
+    /// A rule holds an expression that cannot be built, such as one that is too large.
+    #[error("{TABLE}: the rule {rule} never fires by one of its expressions: {why}")]
+    Unbuilt {
+        /// The rule's name.
+        rule: String,
+        /// Why it is not built.
+        why: regex::Error,
+    },
 }
 
 impl Refuses for TableError {}
@@ -162,6 +178,41 @@ pub struct Table {
     /// The question after a long run; none is asked where it is missing.
     #[serde(default)]
     long_run: Option<LongRun>,
+    /// What belongs to the code that a plain command showed; nothing is told of it where this is missing.
+    #[serde(default)]
+    plain_code: Option<PlainCode>,
+}
+
+/// The look for what belongs to the code that a plain command showed.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PlainCode {
+    /// How long it may take, [`PlainCode::MOST`] at most: the command's answer waits for it.
+    #[serde(deserialize_with = "PlainCode::within")]
+    pub(crate) within: Duration,
+    /// Whether the places that use a name which a search looked for are told too.
+    #[serde(default)]
+    pub(crate) callers: bool,
+}
+
+impl PlainCode {
+    /// Claude Code ends the hook after 10 s, and what it was to tell by then reaches nobody.
+    const MOST: Duration = Duration::from_secs(5);
+    /// What a look and all before it in its hook take together at most: a second stays for what comes behind.
+    const HOOK: Duration = Duration::from_secs(9);
+
+    /// How long a look may take that has `within`, in a hook that ran for `spent`.
+    pub fn left(within: Duration, spent: Duration) -> Duration {
+        within.min(PlainCode::HOOK.saturating_sub(spent))
+    }
+
+    fn within<'de, D: Deserializer<'de>>(written: D) -> Result<Duration, D::Error> {
+        let written = SignedDuration::deserialize(written)?;
+        let within = Duration::try_from(written).ok();
+        within
+            .filter(|within| !within.is_zero() && *within <= PlainCode::MOST)
+            .ok_or_else(|| D::Error::custom("a time above 0 s, and 5 s at most"))
+    }
 }
 
 /// The question to a member whose own command ran long in the background.
@@ -174,17 +225,50 @@ pub struct LongRun {
     pub(crate) say: String,
 }
 
+impl Switches for Table {
+    fn switches(&self) -> Positions {
+        let Table {
+            long_run,
+            plain_code,
+            tried: _,
+            rule: _,
+        } = self;
+        vec![
+            ("long_run".to_owned(), long_run.is_some().into()),
+            ("plain_code".to_owned(), plain_code.is_some().into()),
+            (
+                "plain_code.callers".to_owned(),
+                plain_code.as_ref().is_some_and(|look| look.callers).into(),
+            ),
+        ]
+    }
+}
+
 impl Table {
     /// The table of the build folder.
     pub fn of(build: &Build) -> Result<Table, TableError> {
         let table: Table = build.read(TABLE)?;
         let unheard = |rule: &&Rule| {
-            rule.file().is_some() && !rule.when.iter().all(Trigger::brings_a_file)
+            rule.files().next().is_some() && !rule.when.iter().all(Trigger::brings_a_file)
         };
         match table.rule.iter().find(unheard) {
             Some(rule) => Err(TableError::Unheard(rule.name.as_str().to_owned())),
             None => Ok(table),
         }
+    }
+
+    /// Builds each expression of each rule. A hook builds one only for a text that can hold it, so a table's check asks
+    /// this beside [`Table::of`].
+    pub fn builds(&self) -> Result<(), TableError> {
+        for rule in &self.rule {
+            for pattern in rule.when.iter().filter_map(Trigger::pattern) {
+                pattern.builds().map_err(|why| TableError::Unbuilt {
+                    rule: rule.name.as_str().to_owned(),
+                    why,
+                })?;
+            }
+        }
+        Ok(())
     }
 
     /// Each rule's first fire in `lines` of the transcript, in the order their facts reach the conversation. A line
@@ -235,6 +319,11 @@ impl Table {
         self.long_run
     }
 
+    /// The look for what belongs to the code of a plain command; none where it is off.
+    pub(crate) fn plain_code(self) -> Option<PlainCode> {
+        self.plain_code
+    }
+
     /// The rules a member of `role` reads: those for every role and those that name it. An unknown role reads the
     /// first alone.
     pub fn for_role(mut self, role: Option<&str>) -> Table {
@@ -268,11 +357,11 @@ impl Table {
             .map(|(rule, line)| rule.said(line))
     }
 
-    /// What each live rule that says a file says.
+    /// What each live rule that says files says.
     pub fn said_files(&self) -> impl Iterator<Item = Said<'_>> {
         self.live()
             .map(|(rule, line)| rule.said(line))
-            .filter(|said| said.file.is_some())
+            .filter(|said| !said.files.is_empty())
     }
 
     /// The program and subcommand whose exit code `call` ended with, where its line runs nothing else but a step into a

@@ -3,8 +3,10 @@
 //! alias keeps the owner's login, as its own gh calls meet the shim. The text a call writes to a PR, an issue or a
 //! release is read first, and its writer told what in it a reader cannot follow. Beside it, the timeout shim.
 
+mod approving;
 mod body;
 mod env;
+mod flags;
 mod folder;
 mod gh;
 mod limit;
@@ -42,6 +44,7 @@ use crate::{
 };
 use co_shlex::LexError;
 
+pub use approving::Approving;
 pub use env::{
     NESTED,
     ShimEnv,

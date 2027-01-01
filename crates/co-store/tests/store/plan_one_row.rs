@@ -25,3 +25,19 @@ fn a_name_stands_for_its_one_open_row() {
     };
     assert_eq!(written, Err(twice));
 }
+
+/// Breaks: write the cell into another column of a row that is short of one, change another table, or add the column twice.
+#[test]
+fn a_table_gets_the_column_of_what_its_rows_share() {
+    let other = "\n| task | owner |\n|---|---|\n| Page | dev-2 |\n";
+    let text = format!(
+        "# Plan\n\n| task | Owner | state |\n|:---|---|---|\n| Menu: a \\| b | dev-2 | open |\n| Fee | dev-3 |\n{other}"
+    );
+    let wide = format!(
+        "# Plan\n\n| task | Owner | state | shares |\n|:---|---|---|---|\n| Menu: a \\| b | dev-2 | open |  |\n\
+         | Fee | dev-3 |  |  |\n{other}"
+    );
+    let written = Plan::from(text.as_str()).with_shares("Menu");
+    assert_eq!(written.as_ref(), Ok(&wide));
+    assert_eq!(Plan::from(wide.as_str()).with_shares("Fee"), Ok(wide));
+}

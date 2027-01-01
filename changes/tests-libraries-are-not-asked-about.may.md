@@ -1,1 +1,0 @@
-- **`no-caller` leaves libraries for tests alone:** it asks only about crates that a program calls, itself or through others. A library that tests alone use was asked about where it starts a thread or serves a route, or where another such library calls it. A function that serde's attribute names on a type inside a function has a caller now.

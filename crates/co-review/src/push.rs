@@ -35,12 +35,9 @@ use sha2::{
     Sha256,
 };
 
-use crate::{
-    company::{
-        Company,
-        CompanyError,
-    },
-    state::LastVerdict,
+use crate::company::{
+    Company,
+    CompanyError,
 };
 
 /// Where a push stands: who asked for it, what the owner's decision for it settles where one is named, and what it
@@ -168,7 +165,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         // Nobody who wrote it or pushes it vouches for a workflow that runs with the repository's secrets: neither who
         // asked for it, nor a present or past owner of a row its branch is for, nor the pusher.
         let rows = self.store.as_ref().plan(&task.id)?.open_rows();
-        let (rows, _) = task.author_rows(&rows, push.repo.as_str(), &push.branch);
+        let (rows, _) = task.author_rows(&rows, &push.repo, &push.branch);
         let wrote = |member: &str| {
             member == author || rows.iter().any(|row| task.has_held(row, member))
         };
@@ -212,8 +209,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                 if !yes.names && both {
                     // Whoever pushes it vouches for it no more than whoever wrote it.
                     let own = |member: &str| wrote(member) || member == pusher;
-                    let reviews = LastVerdict::all(task, &subject, own);
-                    let lacks = self.uncovered(&reviews, sha, id);
+                    let lacks = self.uncovered(task, &subject, (sha, id), own);
                     missing.extend(
                         lacks.map(|lacks| {
                             format!("{id} does not name the push, so {lacks}")

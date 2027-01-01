@@ -30,6 +30,12 @@ pub(crate) const ANSWER: &[u8] = br#""type":"assistant""#;
 /// The model Claude Code names on an answer line it wrote itself, such as an API error.
 const SYNTHETIC: &str = "<synthetic>";
 
+/// Whether Claude Code wrote an answer line itself rather than a model, by the line's mark of an API error and the
+/// model it names.
+pub(crate) fn is_synthetic(is_api_error_message: bool, model: Option<&str>) -> bool {
+    is_api_error_message || model == Some(SYNTHETIC)
+}
+
 /// An answer the safeguards refused: its message's id, when, and the model that wrote it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Refusal {
@@ -102,7 +108,7 @@ struct Said {
 impl Answer {
     /// Whether Claude Code wrote the line itself rather than a model.
     fn synthetic(&self, said: &Said) -> bool {
-        self.is_api_error_message || said.model.as_deref() == Some(SYNTHETIC)
+        is_synthetic(self.is_api_error_message, said.model.as_deref())
     }
 
     /// Whether the line ends its answer as refused.

@@ -17,6 +17,7 @@ use std::{
         self,
         BufRead as _,
         BufReader,
+        Read as _,
         Write as _,
     },
     os::unix::fs::{
@@ -29,6 +30,7 @@ use std::{
     },
     process::{
         Child,
+        ChildStdout,
         Command,
         Stdio,
     },
@@ -43,25 +45,46 @@ use std::{
 
 use co_cli::cmd::{
     daemon::{
+        closedplaces::Walk,
+        exchanging::ChatProcesses,
         gaps::LockGaps,
         hearing::StoreHearing,
         locked::LockedSessions,
         staffed::StoreStaffed,
     },
-    hook::closed::Closed,
-    msg::ANSWER,
+    hook::longrun::InBackground,
+    msg::{
+        ANSWER,
+        ring::Machine,
+    },
 };
-use co_command::lock::LockFolder;
+use co_command::lock::{
+    LockFolder,
+    LockedPath,
+};
 use co_core::{
+    At,
+    Build,
+    FormerName,
     Home,
+    Joined,
+    Own,
     Pid,
+    Proc,
+    Refusal,
     SessionRecord,
+    StaffLimits,
     SystemClock,
     TEAM_LEAD,
     company::OWNER,
+    daemon::StoreId,
 };
 use co_fixtures::{
     company_session,
+    settings::{
+        off,
+        settings,
+    },
     staff::{
         held,
         hired,
@@ -73,13 +96,18 @@ use co_fixtures::{
     transcript::StopMark,
 };
 use co_messages::{
+    envelope::Received,
     members::KeptStaff,
     messages::{
         HELD,
+        HoldWords as _,
         LIFTED,
         PANEL,
         WATCHER,
-        record::Sent,
+        record::{
+            MessageId,
+            Sent,
+        },
     },
     msg::{
         held::Present,
@@ -87,10 +115,34 @@ use co_messages::{
     },
 };
 use co_session::conversation::Reads;
-use co_store::store::Store;
+use co_store::{
+    action::Action,
+    assignments::Room,
+    exchanges::Exchanges,
+    log::LogRow as _,
+    roster::{
+        Began,
+        Change,
+        Except,
+        Roster,
+    },
+    store::Store,
+};
 use co_watch::{
-    duty::Duty as _,
+    cacheends::Idling as _,
+    conversations::exchange::{
+        Chats,
+        Exchange,
+        Kept,
+        Next,
+        Told,
+    },
+    duty::{
+        Duty as _,
+        news::Bell,
+    },
     ring::{
+        Processes as _,
         RingState,
         Waking,
     },
@@ -116,6 +168,8 @@ use nix::{
 };
 use tempfile::TempDir;
 
+use crate::wholeway::Unopened;
+
 const MANAGER: &str = "local_mgr";
 const DEV: &str = "local_dev";
 /// The Claude conversation the developer's session runs.
@@ -126,6 +180,14 @@ const MANAGER_CLAUDE: &str = "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d";
 const ASLEEP: &str = "hearing::a_claude_asleep";
 /// What [`a_claude_asleep`] prints once it runs.
 const RUNS: &str = "co-hearing-test: runs";
+/// The line that has it start a command.
+const STARTS: &str = "start";
+/// Before the line of a command that it starts by a shell, as Claude Code does; the command says [`RUNS`] itself.
+const EVALS: &str = "eval ";
+/// The test that runs as a wait for messages: [`a_wait_recorded`].
+const WAITING: &str = "hearing::a_wait_recorded";
+/// The variable that names the record of [`a_wait_recorded`].
+const RECORD: &str = "CO_HEARING_TEST_RECORD";
 /// A line of an ordinary turn, which holds no marker.
 const TURN: &str = r#"{"type":"user","uuid":"2b3c4d5e-6f7a-4b8c-9d0e-1f2a3b4c5d6e","timestamp":"2026-12-17T10:45:00.000Z","isSidechain":false,"message":{"content":[{"type":"text","text":"go on"}]}}"#;
 static HIRED: LazyLock<[String; 2]> = LazyLock::new(|| {
@@ -138,7 +200,7 @@ static HOLD: LazyLock<String> =
     LazyLock::new(|| held("2026-12-17T10:40:01.482113+00:00", "u-1", "stop all"));
 
 /// A company of a manager and a developer in a home of its own, and the hearing over it.
-struct Company {
+pub(crate) struct Company {
     home: TempDir,
 }
 
@@ -151,7 +213,7 @@ impl Company {
     }
 
     /// A message from `sender` to the developer, as the log holds it.
-    fn sent(sender: &str, text: &str) -> Sent {
+    pub(crate) fn sent(sender: &str, text: &str) -> Sent {
         Sent {
             id: "M-0001".parse().unwrap_or_else(|e| panic!("{e}")),
             at: "2026-12-17T10:50:00+00:00"
@@ -168,12 +230,22 @@ impl Company {
             answer: false,
             reply: None,
             asks_back: false,
+            acts: Vec::new(),
             files: Vec::new(),
             moved_from: None,
             follows: None,
             offer: false,
             wake: None,
+            about: None,
+            from: None,
+            teller: None,
         }
+    }
+
+    /// Whether `sent` reaches the developer now.
+    fn hears(hearing: &StoreHearing, sent: &Sent) -> bool {
+        let member = DEV.parse().expect("a session");
+        hearing.look().heard(&member, sent)
     }
 
     fn path(&self, under: &str) -> PathBuf {
@@ -210,6 +282,7 @@ impl Company {
         StoreStaffed::of(
             &Home::at(self.home.path()),
             Arc::new(KeptStaff::of(Arc::clone(store.reading()))),
+            settings(StaffLimits::default()),
             Arc::clone(store.reading()),
         )
     }
@@ -278,15 +351,9 @@ impl Company {
         let pid = child.id();
         let raw = i32::try_from(pid).unwrap_or_else(|e| panic!("{e}"));
         // Until it runs past exec, the process shows this one's arguments and environment.
-        let said = child
-            .stdout
-            .take()
-            .unwrap_or_else(|| panic!("the claude's output"));
-        let runs = BufReader::new(said)
-            .lines()
-            .map_while(Result::ok)
-            .any(|line| line.ends_with(RUNS));
-        assert!(runs, "the claude {pid} ended before it ran");
+        let said = child.stdout.take().map(BufReader::new);
+        let mut running = Running(child, said);
+        running.says_so();
         let shown = Pid(raw).read().filter(|shown| shown.env.is_some());
         let shown =
             shown.unwrap_or_else(|| panic!("the claude {pid} shows no environment"));
@@ -298,12 +365,42 @@ impl Company {
             ..SessionRecord::default()
         };
         self.record(pid, &record);
-        Running(child)
+        running
     }
 }
 
 /// A claude this test started, ended when dropped.
-struct Running(Child);
+struct Running(Child, Option<BufReader<ChildStdout>>);
+
+impl Running {
+    /// A process whose output nobody reads.
+    fn of(child: Child) -> Running {
+        Running(child, None)
+    }
+
+    /// Waits until it says that it runs, or did what it was told.
+    fn says_so(&mut self) {
+        let said = self.1.as_mut().unwrap_or_else(|| panic!("its output"));
+        let mut lines = said.by_ref().lines().map_while(Result::ok);
+        let says = lines.any(|line| line.ends_with(RUNS));
+        assert!(says, "the claude {} ended before it said so", self.0.id());
+    }
+
+    /// Closes its input and waits for the end of what it started: that lives until then, and has its output open.
+    fn ends(mut self) {
+        drop(self.0.stdin.take());
+        if let Some(said) = &mut self.1 {
+            io::copy(said, &mut io::sink()).unwrap_or_else(|e| panic!("{e}"));
+        }
+    }
+
+    /// Has it do what `line` says.
+    fn told(&mut self, line: &str) {
+        let input = self.0.stdin.as_mut().unwrap_or_else(|| panic!("its input"));
+        writeln!(input, "{line}").unwrap_or_else(|e| panic!("{e}"));
+        self.says_so();
+    }
+}
 
 impl Drop for Running {
     fn drop(&mut self) {
@@ -362,19 +459,44 @@ fn under_a_hold_only_the_owner_the_managers_and_the_watchers_word_of_it_are_hear
     let company = Company::new();
     company.roster(&[&HIRED[0], &HIRED[1], &HOLD]);
     let hearing = company.hearing();
-    assert!(
-        hearing
-            .look()
-            .heard(&Company::sent("W-0001", "is the oven off?"))
-    );
-    assert!(hearing.look().heard(&Company::sent(MANAGER, "merge it")));
-    assert!(hearing.look().heard(&Company::sent(WATCHER, &HELD)));
-    assert!(!hearing.look().heard(&Company::sent(WATCHER, "a PR moved")));
-    assert!(
-        !hearing
-            .look()
-            .heard(&Company::sent(DEV, "a review, please"))
-    );
+    assert!(Company::hears(
+        &hearing,
+        &Company::sent("W-0001", "is the oven off?")
+    ));
+    assert!(Company::hears(
+        &hearing,
+        &Company::sent(MANAGER, "merge it")
+    ));
+    assert!(Company::hears(&hearing, &Company::sent(WATCHER, &HELD)));
+    assert!(!Company::hears(
+        &hearing,
+        &Company::sent(WATCHER, "a PR moved")
+    ));
+    assert!(!Company::hears(
+        &hearing,
+        &Company::sent(DEV, "a review, please")
+    ));
+}
+
+/// Breaks: keep the owner's word, or the watcher's of a hold of either kind or of rows that go on under it, from a chat that holds
+/// a lent conversation; or let a message of its member's own through.
+#[test]
+fn a_lent_chat_hears_the_owner_and_nothing_of_its_member_s() {
+    let company = Company::new();
+    let lent = r#"{"v": 1, "kind": "lent", "at": "2026-12-17T10:00:00+00:00", "session": "local_dev", "folder": "/dev", "actions": ["developer/work/T-0001/Menu"]}"#;
+    company.roster(&[&HIRED[0], &HIRED[1], lent]);
+    let hearing = company.hearing();
+    let menu = Except::from(["T-0001/Menu".to_owned()]);
+    let heard = [
+        ("W-0001", "is the oven off?"),
+        (WATCHER, &*HELD),
+        (WATCHER, &menu.held_but()),
+        (WATCHER, &menu.let_go()),
+        (WATCHER, "a PR moved"),
+        (MANAGER, "merge it"),
+    ]
+    .map(|(sender, text)| Company::hears(&hearing, &Company::sent(sender, text)));
+    assert_eq!(heard, [true, true, true, true, false, false]);
 }
 
 /// The owner's hold reaches a hearing at its next look, with no earlier read of the roster left to age out. Break: the
@@ -383,17 +505,15 @@ fn under_a_hold_only_the_owner_the_managers_and_the_watchers_word_of_it_are_hear
 fn a_hold_appended_since_the_last_look_is_heard_at_once() {
     let company = Company::new();
     let hearing = company.hearing();
-    assert!(
-        hearing
-            .look()
-            .heard(&Company::sent(DEV, "a review, please"))
-    );
+    assert!(Company::hears(
+        &hearing,
+        &Company::sent(DEV, "a review, please")
+    ));
     company.roster(&[&HIRED[0], &HIRED[1], &HOLD]);
-    assert!(
-        !hearing
-            .look()
-            .heard(&Company::sent(DEV, "a review, please"))
-    );
+    assert!(!Company::hears(
+        &hearing,
+        &Company::sent(DEV, "a review, please")
+    ));
 }
 
 #[test]
@@ -582,7 +702,10 @@ fn a_store_that_does_not_read_hears_nothing_and_keeps_the_member() {
     let company = Company::new();
     company.roster(&["{\"v\": 1, \"kind\": \"hired\", \"at\": \"no time\"}"]);
     let hearing = company.hearing();
-    assert!(!hearing.look().heard(&Company::sent(MANAGER, "merge it")));
+    assert!(!Company::hears(
+        &hearing,
+        &Company::sent(MANAGER, "merge it")
+    ));
     assert!(hearing.look().kept(&company_session(DEV)));
     assert!(
         hearing.look().stopped(&company_session(DEV)),
@@ -664,12 +787,473 @@ fn present_names_the_live_members_and_the_running_wakes() {
     assert_eq!(waking, Some([MANAGER.to_owned()].into()));
 }
 
-/// The claude [`Company::claude`] starts: it says that it runs, then waits until the test ends it or is gone.
+/// Breaks: ask a chat in the middle of a turn, or one that stands at a question; ask one that a person stopped; or take a chat
+/// without a process for one at work.
+#[test]
+fn a_chat_idles_that_runs_no_turn_and_that_nobody_stopped() {
+    let company = Company::new();
+    let idles = || {
+        let idle = company.hearing().idle(&BTreeSet::from([DEV]));
+        idle.unwrap_or_else(|e| panic!("{e}")).contains(DEV)
+    };
+    company.conversation(&format!("{TURN}\n"));
+    assert!(idles());
+    let claude = company.claude(&[("CLAUDE_CODE_HOST_SESSION_ID", DEV)]);
+    let pid = claude.0.id();
+    let raw = i32::try_from(pid).unwrap_or_else(|e| panic!("{e}"));
+    let started = Pid(raw).read().map(|shown| shown.start().started);
+    for (status, idle) in [("busy", false), ("waiting", false), ("idle", true)] {
+        let record = SessionRecord {
+            pid: Some(raw),
+            proc_start: started.clone(),
+            session_id: Some(CLAUDE.to_owned()),
+            host_session_id: Some(DEV.to_owned()),
+            status: Some(status.to_owned()),
+            ..SessionRecord::default()
+        };
+        company.record(pid, &record);
+        assert_eq!(idles(), idle, "{status}");
+    }
+    drop(claude);
+    company.stop(Duration::from_secs(120));
+    assert!(!idles());
+}
+
+/// The claude [`Company::claude`] starts: it says that it runs, then starts a command
+/// below it at each line [`STARTS`], or the one that a line [`EVALS`] holds, and ends them all at any other, until the test ends it
+/// or is gone.
 #[test]
 #[ignore = "Company::claude runs it, with the environment its test names"]
 fn a_claude_asleep() {
     println!("{RUNS}");
+    let mut commands = Vec::new();
+    for line in io::stdin().lines() {
+        let line = line.unwrap_or_else(|e| panic!("{e}"));
+        if line == STARTS {
+            // It ends with this process at the latest, whose end closes its input.
+            let mut cat = Command::new("cat");
+            let begun = cat.stdin(Stdio::piped()).stdout(Stdio::null()).spawn();
+            commands.push(Running::of(begun.unwrap_or_else(|e| panic!("{e}"))));
+        } else if let Some(ran) = line.strip_prefix(EVALS) {
+            let ran = ran.replace('\'', r#"'"'"'"#);
+            let mut shell = Command::new("sh");
+            shell.args(["-c", &format!("eval '{ran}' && pwd")]);
+            let begun = shell.stdin(Stdio::piped()).stdout(Stdio::piped()).spawn();
+            let mut begun = begun.unwrap_or_else(|e| panic!("{e}"));
+            let said = begun.stdout.take().map(BufReader::new);
+            let mut shell = Running(begun, said);
+            shell.says_so();
+            commands.push(shell);
+        } else {
+            commands.drain(..).for_each(Running::ends);
+        }
+        println!("{RUNS}");
+    }
+}
+
+/// A wait for messages as `co msg wait` stands: it records itself at [`RECORD`] and runs until its input closes.
+#[test]
+#[ignore = "a_claude_asleep runs it, with the record its test names"]
+fn a_wait_recorded() {
+    let record = std::env::var(RECORD).unwrap_or_else(|e| panic!("{e}"));
+    let held = Own::new(record).hold().unwrap_or_else(|e| panic!("{e}"));
+    println!("{RUNS}");
     io::copy(&mut io::stdin(), &mut io::sink()).unwrap_or_else(|e| panic!("{e}"));
+    drop(held);
+}
+
+/// Breaks: end a chat in which a turn or a command of its own runs, or a person typed or stopped it a moment ago; keep one for
+/// good that nothing goes on in, that waits for its messages alone, or whose command a
+/// member stopped; or say that an ended one is gone while its process runs.
+#[test]
+fn a_chat_is_kept_by_what_goes_on_in_it_and_ends_otherwise() -> Result<(), Box<dyn Error>>
+{
+    let company = Company::new();
+    let transcript = company.conversation(&format!("{TURN}\n"));
+    let chat = ChatProcesses {
+        hearing: Arc::new(company.hearing()),
+        home: Home::at(company.home.path()),
+    };
+    assert!(!chat.runs(DEV)?);
+    let mut running = company.claude(&[]);
+    let pid = running.0.id();
+    let record = company.path(&format!(".claude/sessions/{pid}.json"));
+    let own: SessionRecord = serde_json::from_slice(&fs::read(&record)?)?;
+    let status = |status: &str| {
+        let status = Some(status.to_owned());
+        let record = SessionRecord {
+            status,
+            ..own.clone()
+        };
+        company.record(pid, &record);
+    };
+    let keeps = || {
+        chat.keeps(DEV)
+            .map(|why| why.map_or(String::new(), |why| why.to_string()))
+    };
+    status("busy");
+    assert_eq!(keeps()?, "a turn runs in it");
+    assert!(chat.end(DEV).is_err() && chat.runs(DEV)?);
+    status("idle");
+    assert_eq!(keeps()?, "");
+
+    let minutes = |ago: i64| Timestamp::now() - SignedDuration::from_mins(ago);
+    let typed = |ago: i64| {
+        let at = minutes(ago);
+        format!(
+            r#"{{"type":"user","uuid":"2b3c4d5e-6f7a-4b8c-9d0e-1f2a3b4c5d6f","timestamp":"{at:.3}","isSidechain":false,"origin":{{"kind":"human"}},"message":{{"role":"user","content":"which row is yours?"}}}}"#
+        ) + "\n"
+    };
+    fs::write(&transcript, typed(9))?;
+    assert_eq!(keeps()?, "a person typed in it a moment ago");
+    fs::write(&transcript, typed(11))?;
+    assert_eq!(keeps()?, "");
+    fs::write(
+        &transcript,
+        format!("{}\n", Company::marker(Duration::from_secs(1))),
+    )?;
+    assert_ne!(keeps()?, "", "a person's stop");
+    fs::write(&transcript, typed(11))?;
+
+    running.told(STARTS);
+    let began = Timestamp::now();
+    let started = |command: &str, at: Timestamp| {
+        let kept = company.path(&format!(".cache/co/long-run/{CLAUDE}/toolu_1"));
+        Company::write(
+            &kept,
+            &format!(r#"{{"command":"{command}","folder":"/w","start":"{at}"}}"#),
+        );
+    };
+    for wait in [
+        "/c/bin/co msg wait",
+        "cd /c && bin/co msg wait < /dev/null",
+        "cd /c; bin/co msg wait --stop; exec bin/co msg wait",
+    ] {
+        started(wait, began);
+        assert_eq!(keeps()?, "", "{wait}");
+    }
+    for more in [
+        "make all; co msg wait",
+        "co msg wait && make all",
+        "co msg wait --stop",
+        "co msg send dev-2 wait",
+        "sh co msg wait",
+        "make all",
+    ] {
+        started(more, began);
+        assert_eq!(keeps()?, "a command runs in its background", "{more}");
+    }
+    started("make all", began - SignedDuration::from_mins(1));
+    assert_eq!(keeps()?, "", "the process that runs is another command's");
+    started("make all", began);
+    running.told("end");
+    assert_eq!(
+        keeps()?,
+        "",
+        "it ended, and no line of the transcript says so"
+    );
+
+    chat.end(DEV)?;
+    assert!(!chat.runs(DEV)?);
+    Ok(())
+}
+
+/// Breaks: end a chat over a command from before a `/clear`; name a command that ended; or name one without the task that stops
+/// it, where that is kept.
+#[test]
+fn what_runs_in_the_background_of_a_chat_is_named_until_it_ends()
+-> Result<(), Box<dyn Error>> {
+    const BEFORE: &str = "3c4d5e6f-7a8b-4c9d-8e0f-1a2b3c4d5e6f";
+    let company = Company::new();
+    let chat = ChatProcesses {
+        hearing: Arc::new(company.hearing()),
+        home: Home::at(company.home.path()),
+    };
+    let mut running = company.claude(&[]);
+    let pid = running.0.id();
+    let record = company.path(&format!(".claude/sessions/{pid}.json"));
+    let own: SessionRecord = serde_json::from_slice(&fs::read(&record)?)?;
+    let cleared = SessionRecord {
+        former_names: vec![FormerName {
+            session_id: Some(BEFORE.to_owned()),
+        }],
+        ..own
+    };
+    company.record(pid, &cleared);
+    running.told(STARTS);
+    let began = Timestamp::now();
+    for (conversation, command, at, task) in [
+        (BEFORE, "make cleared", began, r#","task":"b1""#),
+        (
+            CLAUDE,
+            "make over",
+            began - SignedDuration::from_mins(1),
+            "",
+        ),
+    ] {
+        let kept = company.path(&format!(".cache/co/long-run/{conversation}/toolu_1"));
+        let text =
+            format!(r#"{{"command":"{command}","folder":"/w","start":"{at}"{task}}}"#);
+        Company::write(&kept, &text);
+    }
+    let named = || chat.behind(DEV).map(Option::unwrap_or_default);
+    let cleared = InBackground {
+        command: "make cleared".to_owned(),
+        start: began,
+        task: Some("b1".to_owned()),
+    };
+    assert_eq!(named()?, [cleared]);
+    running.told("end");
+    assert_eq!(named()?, []);
+    Ok(())
+}
+
+/// Breaks: take the process of a wait for messages for a command that began beside it and was stopped, also where the wait took
+/// its shell's place; or take that of the command for the wait's, and end the chat over it; or over a command that holds
+/// the wait and does more.
+#[test]
+fn a_wait_for_messages_stands_for_no_command_that_began_beside_it()
+-> Result<(), Box<dyn Error>> {
+    const MAKE: &str = "make all && echo 'co msg wait'";
+    const MORE: &str = "co msg wait && make all";
+    let company = Company::new();
+    let chat = ChatProcesses {
+        hearing: Arc::new(company.hearing()),
+        home: Home::at(company.home.path()),
+    };
+    let record = company.path(&format!(".cache/co-inbox/{DEV}.msg-wait.json"));
+    let mut running = company.claude(&[(RECORD, &record.to_string_lossy())]);
+    let named = || -> Result<Vec<String>, Refusal> {
+        let behind = chat.behind(DEV)?.unwrap_or_default();
+        Ok(behind.into_iter().map(|one| one.command).collect())
+    };
+    let program = std::env::current_exe()?;
+    let waits = format!(
+        "'{}' {WAITING} --exact --ignored --nocapture",
+        program.display()
+    );
+    let makes = format!("echo '{RUNS}'; read -r line");
+    for (wait, runs, keeps) in [
+        ("exec /c/bin/co msg wait", format!("exec {waits}"), None),
+        ("/c/bin/co msg wait", waits.clone(), None),
+        (
+            "cd '/' && c/bin/co msg wait",
+            format!("cd '/' && {waits}"),
+            None,
+        ),
+        ("exec /c/bin/co msg wait", makes, Some(MAKE)),
+        (MORE, waits, Some(MORE)),
+    ] {
+        running.told("end");
+        running.told(&format!("{EVALS}{runs}"));
+        let began = Timestamp::now();
+        // A command that holds the wait began alone.
+        let beside = if wait == MORE { MORE } else { MAKE };
+        for (call, command) in [("toolu_1", beside), ("toolu_2", wait)] {
+            let kept = company.path(&format!(".cache/co/long-run/{CLAUDE}/{call}"));
+            let text =
+                format!(r#"{{"command":"{command}","folder":"/w","start":"{began}"}}"#);
+            Company::write(&kept, &text);
+        }
+        let mut named = named()?;
+        named.dedup();
+        assert_eq!(named, Vec::from_iter(keeps), "{wait}: {runs} runs");
+    }
+    Ok(())
+}
+
+/// Breaks: name a command that was stopped for the process of another that began a moment beside it; or give the process of one that
+/// runs to a wait for messages that is over, and the chat is ended over it.
+#[test]
+fn a_process_stands_for_the_one_command_that_began_nearest_to_it()
+-> Result<(), Box<dyn Error>> {
+    let company = Company::new();
+    let chat = ChatProcesses {
+        hearing: Arc::new(company.hearing()),
+        home: Home::at(company.home.path()),
+    };
+    let mut running = company.claude(&[]);
+    running.told(STARTS);
+    let began = Timestamp::now();
+    let keeps = |call: &str, command: &str, before: i64| {
+        let start = began - SignedDuration::from_secs(before);
+        let kept = company.path(&format!(".cache/co/long-run/{CLAUDE}/{call}"));
+        let text =
+            format!(r#"{{"command":"{command}","folder":"/w","start":"{start}"}}"#);
+        Company::write(&kept, &text);
+    };
+    let named = || -> Result<Vec<String>, Refusal> {
+        let behind = chat.behind(DEV)?.unwrap_or_default();
+        Ok(behind.into_iter().map(|one| one.command).collect())
+    };
+    keeps("toolu_1", "make stopped", -2);
+    keeps("toolu_2", "make all", 0);
+    assert_eq!(named()?, ["make all"], "one process runs");
+    keeps("toolu_1", "co msg wait", 0);
+    keeps("toolu_2", "make all", -1);
+    assert_eq!(named()?, ["make all"], "the wait is over");
+    Ok(())
+}
+
+/// Break: give the first process to the second command, which began nearer to it, and the chat is ended over the first one.
+#[test]
+fn two_commands_that_run_are_both_named_though_one_process_is_near_to_both()
+-> Result<(), Box<dyn Error>> {
+    let company = Company::new();
+    let chat = ChatProcesses {
+        hearing: Arc::new(company.hearing()),
+        home: Home::at(company.home.path()),
+    };
+    let mut running = company.claude(&[]);
+    running.told(STARTS);
+    // The start of a process is told by the second alone, so the next one begins in another.
+    assert!(Command::new("sleep").arg("1.1").status()?.success());
+    running.told(STARTS);
+    let claude = Pid(i32::try_from(running.0.id())?);
+    let below = Proc::every().into_iter();
+    let below = below.filter(|process| process.ppid == claude);
+    let mut since: Vec<i64> = below.map(|process| process.since).collect();
+    since.sort_unstable();
+    assert_eq!(since.len(), 2, "{since:?}");
+    for (call, since) in since.iter().enumerate() {
+        let start = Timestamp::from_second(since - 1)?;
+        let kept = company.path(&format!(".cache/co/long-run/{CLAUDE}/toolu_{call}"));
+        let text =
+            format!(r#"{{"command":"make {call}","folder":"/w","start":"{start}"}}"#);
+        Company::write(&kept, &text);
+    }
+    let behind = chat.behind(DEV)?.unwrap_or_default();
+    let named: Vec<String> = behind.into_iter().map(|one| one.command).collect();
+    assert_eq!(named, ["make 0", "make 1"], "{since:?}");
+    Ok(())
+}
+
+/// Real processes of a chat, whose next piece is `next`.
+struct Exchanged {
+    chat: ChatProcesses,
+    next: Vec<Next>,
+}
+
+impl Chats for Exchanged {
+    fn next(
+        &self,
+        _: &BTreeMap<String, Action>,
+        _: &dyn Fn(&str) -> bool,
+    ) -> Result<Vec<Next>, Refusal> {
+        Ok(self.next.clone())
+    }
+
+    fn keeps(&self, session: &str) -> Result<Option<Kept>, Refusal> {
+        self.chat.keeps(session)
+    }
+
+    fn awaits(&self, _: &str) -> Result<(), Refusal> {
+        Ok(())
+    }
+
+    fn conversation(&self, session: &str) -> Result<Option<String>, Refusal> {
+        self.chat.conversation(session)
+    }
+
+    fn folder(&self, session: &str) -> Result<Option<String>, Refusal> {
+        self.chat.folder(session)
+    }
+
+    fn is_live(&self, conversation: &str) -> Result<bool, Refusal> {
+        self.chat.is_live(conversation)
+    }
+
+    fn free(&self, _: &Roster) -> Result<BTreeSet<String>, Refusal> {
+        Ok(BTreeSet::new())
+    }
+
+    fn read_since(&self, _: &str, _: At) -> Result<Vec<MessageId>, Refusal> {
+        Ok(Vec::new())
+    }
+
+    fn messages(&self, _: &[MessageId]) -> Result<Vec<Received>, Refusal> {
+        Ok(Vec::new())
+    }
+
+    fn runs(&self, session: &str) -> Result<bool, Refusal> {
+        self.chat.runs(session)
+    }
+
+    fn end(&self, session: &str) -> Result<(), Refusal> {
+        self.chat.end(session)
+    }
+}
+
+/// The ringer starts no chat whose conversation names no folder. Breaks: begin a new conversation without one; or with that of
+/// the conversation before it, which may be another member's.
+#[test]
+fn the_ringer_finds_the_folder_of_a_chat_that_was_exchanged() -> Result<(), Box<dyn Error>>
+{
+    let company = Company::new();
+    let (own, others) = (company.path("a \"chat\""), company.path("others"));
+    for folder in [&own, &others] {
+        fs::create_dir_all(folder)?;
+    }
+    let before = format!(r#"{{"type":"user","cwd":"{}"}}"#, others.display());
+    let transcript = company.conversation(&format!("{before}\n"));
+    let running = company.claude(&[]);
+    let pid = running.0.id();
+    let record = company.path(&format!(".claude/sessions/{pid}.json"));
+    let record = SessionRecord {
+        status: Some("idle".to_owned()),
+        cwd: Some(own.display().to_string()),
+        ..serde_json::from_slice(&fs::read(record)?)?
+    };
+    company.record(pid, &record);
+
+    let build = tempfile::tempdir()?;
+    let shipped = Build::compiled();
+    let begins = "exchange-begins.jsonl";
+    fs::copy(shipped.path().join(begins), build.path().join(begins))?;
+    let set = format!("for = [\"developer\"]\nbegins = \"{begins}\"\n");
+    fs::write(build.path().join(Exchanges::FILE), set)?;
+    let store = Arc::new(Store::folder(company.path("tasks")));
+    let began = Change::Began(Began {
+        at: "2026-12-17T10:34:00+00:00".parse()?,
+        session: DEV.to_owned(),
+        conversation: CLAUDE.to_owned(),
+        empty: true,
+    });
+    let began = [began.line()?];
+    store.write(|write| write.add_lines("staff", &began, "staff"))?;
+    let home = Home::at(company.home.path());
+    let mut duty = Exchange {
+        store: Arc::clone(&store),
+        home: home.clone(),
+        id: StoreId::of(store.root())?,
+        build: Build::at(build.path()),
+        chats: Exchanged {
+            chat: ChatProcesses {
+                hearing: Arc::new(company.hearing()),
+                home: home.clone(),
+            },
+            next: vec![Next {
+                session: DEV.to_owned(),
+                action: "developer/work/T-0001/Menu".parse()?,
+                room: Room::Any,
+                read: Vec::new(),
+            }],
+        },
+        opens: Box::new(Unopened),
+        noted: Vec::new(),
+        rung: Bell::hung().1,
+        waits: false,
+        looks_at: None,
+    };
+    let tells = duty.pass(&mut Told::default(), Timestamp::now())?;
+    assert_eq!(tells.len(), 1, "{tells:?}");
+    assert_eq!(tells[0].address, DEV, "{tells:?}");
+    assert_ne!(fs::read_to_string(transcript)?, format!("{before}\n"));
+
+    let kept = Arc::new(KeptStaff::of(Arc::clone(store.reading())));
+    let machine = Machine::of(home, kept, Arc::new(SystemClock));
+    assert_eq!(machine.folder(&CLAUDE.parse()?), Some(own));
+    Ok(())
 }
 
 /// The safeguard stops duty reads each member's current transcript under its name, the manager's too, and leaves out
@@ -697,7 +1281,8 @@ fn the_safeguards_duty_reads_each_member_s_current_transcript_by_name() {
 }
 
 /// A member's rows, for the safeguard stops duty, are its open rows in the open tasks' plans, each with the name of
-/// its task's team lead, a taken row included and a done row or another member's left out.
+/// its task's team lead, a taken row included and a done row or another member's left out. Break: take nobody for switched
+/// off, and a stop goes to a lead who reads nothing.
 #[test]
 fn a_member_s_open_rows_name_their_task_s_team_lead() {
     let folder = TaskFolder::open();
@@ -710,17 +1295,33 @@ fn a_member_s_open_rows_name_their_task_s_team_lead() {
     fs::write(folder.root().join(&task.id).join("plan.md"), plan)
         .unwrap_or_else(|e| panic!("{e}"));
     let store = Arc::clone(folder.shared());
-    let staffed = StoreStaffed::of(
-        &Home::at(folder.suite().root()),
-        Arc::new(KeptStaff::of(Arc::clone(store.reading()))),
-        Arc::clone(store.reading()),
+    let staff = folder.root().join("staff");
+    fs::create_dir_all(&staff).unwrap_or_else(|e| panic!("{e}"));
+    let lead = "local_team-lead";
+    let lead = hired(
+        "2026-12-17T10:33:00+00:00",
+        lead,
+        "dry-team-lead",
+        TEAM_LEAD,
     );
-    let row = |id: &str| Row {
+    fs::write(staff.join("events.jsonl"), lead + "\n").unwrap_or_else(|e| panic!("{e}"));
+    let rows = |limits: StaffLimits| {
+        let staffed = StoreStaffed::of(
+            &Home::at(folder.suite().root()),
+            Arc::new(KeptStaff::of(Arc::clone(store.reading()))),
+            settings(limits),
+            Arc::clone(store.reading()),
+        );
+        staffed.rows("dry-developer")
+    };
+    let row = |id: &str, lead: &str| Row {
         task: task.id.clone(),
         row: id.to_owned(),
-        lead: "dry-team-lead".to_owned(),
+        lead: lead.to_owned(),
     };
-    assert_eq!(staffed.rows("dry-developer"), [row("S1"), row("S2")]);
+    let of = |lead: &str| [row("S1", lead), row("S2", lead)];
+    assert_eq!(rows(StaffLimits::default()), of("dry-team-lead"));
+    assert_eq!(rows(off("dry-team-lead")), of("local_manager"));
 }
 
 /// Breaks: go through the places at each change of the lock's folder; wait a day after the lock was switched; tell a gap at
@@ -819,8 +1420,6 @@ fn the_look_through_the_lock_waits_for_the_walk() -> Result<(), Box<dyn Error>> 
     fs::hard_link(&secret, company.path("second"))?;
     let table = "[lock]\non = true\nwho = { only = [\"one\"] }\nplaces = [\"~/shut\", \"~/all/**/secret\"]\n";
     Company::write(&company.path("build/shell.toml"), table);
-    let rules = r#"{"permissions":{"deny":["Read(~/all/**/secret)"]}}"#;
-    Company::write(&company.path(".claude/settings.json"), rules);
     let home = company.home.path().canonicalize()?;
     let mut duty = LockGaps {
         build: company.path("build"),
@@ -835,9 +1434,8 @@ fn the_look_through_the_lock_waits_for_the_walk() -> Result<(), Box<dyn Error>> 
     assert!(!tells.is_empty() && tells.iter().all(|tell| tell.text == new));
     assert_eq!(duty.next(now), Some(soon));
 
-    Closed::of(&company.path(""), &home)?
-        .places(now)?
-        .save(&state)?;
+    let places: [LockedPath; 1] = ["~/all/**/secret".parse()?];
+    Walk::of(&places, &home, &state, now)?.save(&state)?;
     let tells = duty.pass(&mut told, soon)?;
     assert!(!tells.is_empty() && tells.iter().all(|tell| tell.text == new));
     assert_eq!(told.len(), 2);
@@ -954,6 +1552,80 @@ fn the_members_the_lock_leaves_out_are_readers_where_the_table_says_so()
         "a lock without readers leaves them outside"
     );
     assert!(held.is_disjoint(&dev), "{held:?}");
+    Ok(())
+}
+
+/// Whom the table leaves out of both locks is free by the app's session alone: each conversation, the present one too, is
+/// a reader's. The others stay readers, and one whom the whole lock holds is free by nothing. Breaks: free a
+/// conversation that a record names; take the readers' `who` for one who is held; or keep the list of the free
+/// once the table names nobody.
+#[test]
+fn a_free_member_is_free_by_its_app_s_session_alone() -> Result<(), Box<dyn Error>> {
+    const BEFORE: &str = "0f7d5c1e-6a0b-4a55-9d3e-2b1c4d5e6f70";
+    const JOINED: &str = "5b8e2f3a-1c4d-4e6f-8a9b-0c1d2e3f4a5b";
+    let folder = TaskFolder::open();
+    let home = folder.suite().root();
+    let staff = format!("{}\n{}\n", HIRED[0], HIRED[1]);
+    Company::write(&folder.root().join("staff/events.jsonl"), &staff);
+    let task = folder.create("The manager's", &session(MANAGER));
+    let joined = Joined {
+        claude_session: JOINED.to_owned(),
+    };
+    folder.append(&task.id, &session(MANAGER), joined.into(), None)?;
+    for (pid, claude, at) in [(1, BEFORE, 1), (2, MANAGER_CLAUDE, 2)] {
+        let record = SessionRecord {
+            host_session_id: Some(MANAGER.to_owned()),
+            session_id: Some(claude.to_owned()),
+            updated_at: Some(at),
+            ..SessionRecord::default()
+        };
+        let record = serde_json::to_string(&record)?;
+        Company::write(&home.join(format!(".claude/sessions/{pid}.json")), &record);
+    }
+    let mut duty = LockedSessions {
+        build: home.join("build"),
+        home: Home::at(home),
+        staff: Arc::new(KeptStaff::of(Arc::clone(folder.shared().reading()))),
+    };
+    let mut listed = |who: &str,
+                      readers: &str|
+     -> Result<[BTreeSet<String>; 3], Box<dyn Error>> {
+        let table = format!(
+            "[lock]\non = true\nwho = {{ {who} }}\nplaces = []\nreaders = {{ {readers}open = [] }}\n"
+        );
+        Company::write(&home.join("build/shell.toml"), &table);
+        duty.pass(&mut (), Timestamp::now())?;
+        let read = |name: &str| {
+            fs::read_to_string(home.join(".local/state/co/lock").join(name))
+                .map(|text| text.lines().map(str::to_owned).collect())
+        };
+        Ok([read("sessions")?, read("readers")?, read("free")?])
+    };
+    let ids = |ids: &[&str]| -> BTreeSet<String> {
+        ids.iter().map(|id| (*id).to_owned()).collect()
+    };
+    let none = BTreeSet::new();
+    let all = ids(&[MANAGER, MANAGER_CLAUDE, BEFORE, JOINED, DEV]);
+    let but_manager = "who = { all-but = [\"manager\"] }, ";
+
+    assert_eq!(
+        listed("only = []", but_manager)?,
+        [
+            none.clone(),
+            ids(&[MANAGER_CLAUDE, BEFORE, JOINED, DEV]),
+            ids(&[MANAGER])
+        ]
+    );
+    assert_eq!(
+        listed("only = [\"manager\"]", but_manager)?,
+        [
+            ids(&[MANAGER, MANAGER_CLAUDE, BEFORE, JOINED]),
+            all.clone(),
+            none.clone()
+        ]
+    );
+    listed("only = []", but_manager)?;
+    assert_eq!(listed("only = []", "")?, [none.clone(), all, none]);
     Ok(())
 }
 

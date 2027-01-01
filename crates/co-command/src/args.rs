@@ -6,6 +6,7 @@ use std::{
 };
 
 use co_core::pattern;
+use co_github::CountedCall;
 use percent_encoding::percent_decode_str;
 use regex::Regex;
 
@@ -129,6 +130,23 @@ impl ApiArgs<'_> {
     pub(crate) fn writes(self) -> bool {
         let method = self.method();
         self.route().is_some() && method.is_some_and(|method| method != "GET")
+    }
+
+    /// What it asks of GitHub, as it is counted; None where it names no route.
+    pub(crate) fn asked(self) -> Option<CountedCall> {
+        let route = self.route()?;
+        let query = self.words().find_map(|Flag { name, value }| {
+            let is_field =
+                matches!(name.as_str(), "-f" | "--raw-field" | "-F" | "--field");
+            value.filter(|value| is_field && value.starts_with("query="))
+        });
+        Some(match (route.as_str(), query, self.method()) {
+            ("graphql", Some(query), _) => CountedCall::by(&["api", "graphql", &query]),
+            (route, _, Some(method)) if route != "graphql" && method != "GET" => {
+                CountedCall::by(&["api", "-X", &method, route])
+            }
+            (route, ..) => CountedCall::by(&["api", route]),
+        })
     }
 
     /// The method the call names, in upper case, else POST where it sends fields or input; None where gh sends GET.

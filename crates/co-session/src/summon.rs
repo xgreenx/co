@@ -6,7 +6,11 @@ use std::{
 };
 
 use co_core::pattern;
+use jiff::SignedDuration;
 use regex::Regex;
+
+/// How long a wake's claude may run before it is stopped.
+pub const WAKE_LIMIT: SignedDuration = SignedDuration::from_hours(4);
 
 /// A company message's id, such as `M-1`.
 static MESSAGE: LazyLock<Regex> = pattern!(r"M-\d+");
@@ -21,23 +25,28 @@ pub struct Summon<'a> {
 }
 
 impl Summon<'_> {
-    /// Whether a text is a summons, whole: its ids are all that varies. A summons with the meeting clause co wrote
-    /// while it served meetings counts too, as transcripts still hold it.
+    /// The words that name the ask an answer is to.
+    const RE: &str = " --re <id>";
+
+    /// Whether a text is a summons, whole: its ids are all that varies. One without [`Summon::RE`] counts too, and one
+    /// with the meeting clause co wrote while it served meetings, as transcripts still hold them.
     pub fn is(text: &str, co: &str) -> bool {
         let ids = MESSAGE.find_iter(text).map(|id| id.as_str()).collect();
         let summon = Summon { ids, co };
         let meeting = format!(
             "; a meeting's message in its meeting, `{co} meet say <G-…> --body-file -`"
         );
-        summon.text("") == text || summon.text(&meeting) == text
+        [(Summon::RE, ""), ("", ""), ("", meeting.as_str())]
+            .into_iter()
+            .any(|(re, meeting)| summon.text(re, meeting) == text)
     }
 
-    /// The summons, `meeting` between its answer and its notice.
-    fn text(&self, meeting: &str) -> String {
+    /// The summons, `re` in the command of its answer and `meeting` between that and its notice.
+    fn text(&self, re: &str, meeting: &str) -> String {
         let Self { ids, co } = self;
         format!(
             "{} unread company messages ({}). Run `{co} msg inbox`, act on them, and answer with `{co} msg send \
-             <sender> --body-file -`{meeting}; a notice needs no answer.",
+             <sender>{re} --body-file -`{meeting}; a notice needs no answer.",
             ids.len(),
             ids.join(", "),
         )
@@ -46,6 +55,6 @@ impl Summon<'_> {
 
 impl fmt::Display for Summon<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.text(""))
+        f.write_str(&self.text(Summon::RE, ""))
     }
 }

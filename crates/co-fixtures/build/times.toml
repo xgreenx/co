@@ -13,3 +13,14 @@
 3 = "1h"
 5 = "1h30m"
 8 = "2h"
+
+# How long a call for a review waits. Each left out is what stands here.
+[waits]
+# Who took a review has it alone for this long, and once as long again where they ask.
+seat = "15m"
+# Those who heard of an open review have this long to take it before the next ones hear.
+next = "3m"
+# The last review that nobody takes is the team lead's to give out this long after its last call.
+alone = "20m"
+# The drafts of a design go out this long after its call, whoever's is missing.
+draft = "30m"

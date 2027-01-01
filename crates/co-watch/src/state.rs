@@ -3,7 +3,10 @@
 use std::{
     fs,
     io,
-    path::PathBuf,
+    path::{
+        Path,
+        PathBuf,
+    },
 };
 
 use co_core::{
@@ -16,6 +19,10 @@ use serde::{
     de::DeserializeOwned,
 };
 use thiserror::Error;
+
+/// The target of the event that names, as `path`, each state that did not read. The log for people leaves it out: whoever
+/// opened the state says there what it means.
+pub const UNREAD: &str = "co_watch::unread";
 
 /// Why the watcher's state did not read or save.
 #[derive(Debug, Error)]
@@ -49,10 +56,12 @@ pub enum StateError {
 impl Refuses for StateError {}
 
 impl StateError {
-    /// Whether `line` of a log tells of a state that did not read, as [`StateError::Read`] and [`StateError::Shape`] do.
-    pub fn unread(line: &str) -> bool {
-        line.split_once("the watcher's state ")
-            .is_some_and(|(_, state)| state.contains(" does not read: "))
+    /// The state that did not read by `line` of a log, as [`StateError::Read`] and [`StateError::Shape`] say it. It stands beside
+    /// their words, for a log of a version that wrote no [`UNREAD`].
+    pub fn unread(line: &str) -> Option<&Path> {
+        let (_, state) = line.split_once("the watcher's state ")?;
+        let (path, _) = state.split_once(" does not read: ")?;
+        Some(Path::new(path))
     }
 }
 
@@ -66,6 +75,15 @@ pub struct StateFile<T> {
 impl<T: DeserializeOwned + Default> StateFile<T> {
     /// The state saved at `path`; the default state where none was saved yet.
     pub fn open(path: PathBuf) -> Result<StateFile<T>, StateError> {
+        StateFile::read(path).inspect_err(|error| {
+            if let StateError::Read { path, .. } | StateError::Shape { path, .. } = error
+            {
+                tracing::debug!(target: UNREAD, path = %path.display());
+            }
+        })
+    }
+
+    fn read(path: PathBuf) -> Result<StateFile<T>, StateError> {
         let saved = match fs::read(&path).if_there() {
             Ok(Some(bytes)) => {
                 serde_json::from_slice(&bytes).map_err(|error| StateError::Shape {

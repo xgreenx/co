@@ -24,9 +24,9 @@ pub mod lines;
 mod live;
 pub mod log;
 mod mail;
+pub mod prices;
 pub mod refs;
 pub mod reviews;
-pub mod shell;
 mod spend;
 pub mod tally;
 pub mod tokens;
@@ -49,6 +49,7 @@ pub use job::{
     Jobs,
 };
 pub use kept::READS;
+pub use prices::Prices;
 pub use reviews::{
     Reviewed,
     Verdicts,

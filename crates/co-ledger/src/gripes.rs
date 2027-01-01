@@ -19,6 +19,7 @@ use co_core::{
     RowId,
 };
 use co_store::{
+    RowState,
     log::LogRow,
     order::Subtask,
     store::StoreError,
@@ -83,6 +84,12 @@ impl From<SignedDuration> for Minutes {
     }
 }
 
+impl From<Minutes> for SignedDuration {
+    fn from(Minutes(minutes): Minutes) -> SignedDuration {
+        SignedDuration::from_mins(minutes.into())
+    }
+}
+
 impl fmt::Display for Minutes {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match (self.0 / 60, self.0 % 60) {
@@ -91,6 +98,14 @@ impl fmt::Display for Minutes {
             (hours, minutes) => write!(f, "{hours} h {minutes} min"),
         }
     }
+}
+
+/// What `co` counts on a gripe of its own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Counts {
+    /// The time that runs waited in their queue.
+    Queue,
 }
 
 /// One time a member named a gripe.
@@ -108,6 +123,9 @@ pub struct Naming {
     /// The time it cost them, where they know it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub minutes: Option<Minutes>,
+    /// What `co` counts there; none where a member names it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub counts: Option<Counts>,
 }
 
 /// What a gripe ends by.
@@ -160,10 +178,11 @@ impl Mend {
     ) -> Result<Mend, StoreError> {
         let plan = tasks.plan(subtask.task.as_str())?;
         let row = plan.rows().into_iter().find(|row| row.id() == subtask.row);
-        Ok(match row {
-            Some(row) if row.done() => Mend::Done,
-            Some(row) if !row.closed() => Mend::Waits,
-            _ => Mend::Dropped,
+        let ended = row.as_ref().map(RowState::ended);
+        Ok(match ended {
+            Some(None) => Mend::Waits,
+            Some(Some(RowState::Done)) => Mend::Done,
+            Some(Some(_)) | None => Mend::Dropped,
         })
     }
 }

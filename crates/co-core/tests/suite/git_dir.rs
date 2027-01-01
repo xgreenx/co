@@ -16,6 +16,8 @@ use co_core::{
     CommandRunner,
     Done,
     GitDir,
+    NamedBy,
+    Origin,
     RunError,
 };
 use co_fixtures::{
@@ -125,6 +127,82 @@ fn a_ref_no_file_holds_as_a_commit_is_left_to_git() -> Outcome {
     let git = GitDir::of(&main).ok_or("git files that answer")?;
     assert_eq!(git.commit("refs/remotes/origin/HEAD"), None);
     assert_eq!(git.commit("refs/remotes/origin/gone"), None);
+    Ok(())
+}
+
+/// The default branch of origin is the one that the clone was told of, by its whole name, in a linked work tree too; a clone
+/// that was told of none names none. Break: take `main` for it, or the last part of its name.
+#[test]
+fn a_clone_names_the_default_branch_that_origin_told_it() -> Outcome {
+    let clone = Clone::open()?;
+    let git = GitDir::of(&clone.tree()).ok_or("git files that answer")?;
+    assert_eq!(git.origin_main(), None);
+    let line = "refs/remotes/origin/line/2";
+    clone.main().run(&["update-ref", line, "HEAD"]);
+    clone
+        .main()
+        .run(&["symbolic-ref", "refs/remotes/origin/HEAD", line]);
+    let told = git.origin_main().ok_or("a default branch")?;
+    assert_eq!((told.name.as_str(), told.by), ("line/2", NamedBy::Clone));
+    assert_eq!(told.in_clone(), line);
+    Ok(())
+}
+
+/// Breaks: know a clone by GitHub's address alone; follow one folder alone, or go round for ever; or tell two addresses apart
+/// by how they are reached.
+#[test]
+fn a_clone_is_of_the_repository_that_its_origin_leads_to() -> Outcome {
+    let suite = Clone::open()?;
+    let main = suite.main();
+    let [copy, second] = ["copy", "second"].map(|name| suite.suite.root().join(name));
+    main.run(&["clone", "-q", ".", &copy.display().to_string()]);
+    copy.run(&["clone", "-q", ".", &second.display().to_string()]);
+    let is_one = |clone: &PathBuf| -> Outcome<bool> {
+        let (own, its) = (GitDir::of(clone), GitDir::of(&suite.tree()));
+        let (own, its) = own.zip(its).ok_or("git files that answer")?;
+        assert_eq!(own.same_repository(&its), its.same_repository(&own));
+        Ok(own.same_repository(&its))
+    };
+    let folder = main.display().to_string();
+    for origin in [&folder, &format!("file://{folder}"), "../company"] {
+        copy.run(&["remote", "set-url", "origin", origin]);
+        assert!(is_one(&copy)?, "{origin}");
+        assert!(is_one(&second)?, "a clone of that clone");
+    }
+    let https = "https://gitlab.com/ada/shop.git";
+    copy.run(&["remote", "set-url", "origin", https]);
+    assert!(!is_one(&copy)?, "the checkout has no origin");
+    main.run(&["remote", "add", "origin", "git@gitlab.com:ada/shop.git"]);
+    for (origin, same) in [
+        (https, true),
+        ("https://ada@gitlab.com/ada/shop/", true),
+        ("ssh://git@gitlab.com/ada/shop", true),
+        ("https://gitlab.com/ada/lamp", false),
+        ("https://example.com/ada/shop", false),
+        ("../second", false),
+    ] {
+        copy.run(&["remote", "set-url", "origin", origin]);
+        assert_eq!(is_one(&copy)?, same, "{origin}");
+    }
+    main.run(&["remote", "set-url", "origin", "git@github.com:ada/shop.git"]);
+    copy.run(&["remote", "set-url", "origin", "https://github.com/ada/shop"]);
+    assert!(is_one(&copy)?);
+    Ok(())
+}
+
+/// Breaks: take a clone of another host for one without an origin; or one of GitHub for any other.
+#[test]
+fn a_clone_tells_whether_its_origin_is_on_github() -> Outcome {
+    let clone = Clone::open()?;
+    let main = clone.main();
+    let git = GitDir::of(&clone.tree()).ok_or("git files that answer")?;
+    assert_eq!(git.origin_at(), None);
+    main.run(&["remote", "add", "origin", "git@gitlab.com:ada/shop.git"]);
+    assert_eq!(git.origin_at(), Some(Origin::Elsewhere));
+    assert_eq!(git.github_origin(), None);
+    main.run(&["remote", "set-url", "origin", "git@github.com:ada/shop.git"]);
+    let shop = "ada/shop".parse()?;
+    assert_eq!(git.origin_at(), Some(Origin::GitHub(shop)));
     Ok(())
 }
 

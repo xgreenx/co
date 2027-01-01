@@ -80,7 +80,7 @@ impl Line {
     }
 
     /// The time every fixture line carries.
-    const AT: &'static str = "2026-11-02T00:45:29.519Z";
+    pub(crate) const AT: &'static str = "2026-11-02T00:45:29.519Z";
 
     fn entry(kind: &'static str, uuid: &str) -> Self {
         Self {
@@ -208,12 +208,12 @@ impl Transcripts {
     }
 
     /// A transcript opening on a person's prompt, then recorded lines as they were written.
-    pub(crate) fn recorded(&self, lines: &[&str]) -> Transcript {
+    pub(crate) fn recorded(&self, lines: &[impl AsRef<str>]) -> Transcript {
         let path = self.folder.path().join("recorded.jsonl");
         Self::write(&path, &[]);
         let mut text = fs::read_to_string(&path).expect("the opening prompt");
         for line in lines {
-            text.push_str(line);
+            text.push_str(line.as_ref());
             text.push('\n');
         }
         fs::write(&path, text).expect("a recorded transcript");

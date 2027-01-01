@@ -1,4 +1,5 @@
-//! Whether the owner's stop holds a push, asked by `co git` before git runs one. A push is refused
+//! Whether the owner's stop holds a push, asked by `co git` before git runs one, and by the run that
+//! checked a push before it sends the commit. A push is refused
 //! where the open pull request of a branch it sends is for rows the stop holds, or, where no linked request has that
 //! branch, where its pusher owns one open row and the stop holds that row. A commit, a fetch and every other command go
 //! on. A push it cannot place is told and goes. GitHub is asked only where the stop holds an open request of the
@@ -6,8 +7,7 @@
 //! own; one whose answer only takes too long goes.
 
 use std::{
-    env,
-    ffi::OsStr,
+    ffi::OsString,
     io::{
         self,
         Write as _,
@@ -18,7 +18,11 @@ use std::{
     },
 };
 
-use co_command::git::GitCall;
+use co_command::git::{
+    GitCall,
+    GitShim,
+    PushWords,
+};
 use co_core::{
     PullRequestRef,
     Refusal,
@@ -42,24 +46,33 @@ use crate::{
     cmd::run::stopped::Stopped,
 };
 
-/// The options of `git push` that take the next word as their value.
-const VALUED_PUSH: [&str; 4] = ["-o", "--push-option", "--receive-pack", "--exec"];
-
-/// The options of `git push` that send branches no word names.
-const EVERY_BRANCH: [&str; 3] = ["--all", "--branches", "--mirror"];
-
 /// A push as git's words say it: the folder it runs in, the remote it names, and the branches it sends, each by its
 /// name, or none for the folder's own branch.
 #[derive(Debug, PartialEq, Eq)]
-struct Push {
+pub(crate) struct Push {
     folder: PathBuf,
-    remote: Option<String>,
+    pub(crate) remote: Option<String>,
     branches: Vec<Option<String>>,
+    /// Why it sends more than these; none where it does not.
+    beside: Option<&'static str>,
 }
 
-/// What git's words are, for the stop.
+impl Push {
+    /// The names of the branches it sends; an empty one for a folder on no branch.
+    pub(crate) fn names(&self, company: &Company<'_>) -> Result<Vec<String>, Refusal> {
+        let own = match self.branches.contains(&None) {
+            true => company.git()?.current_branch(&self.folder)?,
+            false => String::new(),
+        };
+        let names = self.branches.iter();
+        let names = names.map(|branch| branch.clone().unwrap_or_else(|| own.clone()));
+        Ok(names.collect())
+    }
+}
+
+/// What git's words are, as a push.
 #[derive(Debug, PartialEq, Eq)]
-enum Words {
+pub(crate) enum Words {
     /// No push, or one that deletes or sends tags alone.
     Other,
     /// A push of named branches.
@@ -70,59 +83,42 @@ enum Words {
 
 impl Words {
     /// What `call` is, run in `cwd`.
-    fn of(call: &GitCall, cwd: &Path) -> Words {
-        if call.command() != Some(OsStr::new("push")) {
+    pub(crate) fn of(call: &GitCall, cwd: &Path) -> Words {
+        let Some(words) = PushWords::of(call) else {
+            return Words::Other;
+        };
+        if words.deletes() {
             return Words::Other;
         }
-        let folder = call.folder(cwd);
-        let words: Vec<String> = call
-            .rest()
-            .iter()
-            .map(|word| word.to_string_lossy().into_owned())
-            .collect();
-        let mut words = words.iter();
-        let (mut named, mut all_named) = (Vec::new(), false);
-        let mut remote = None;
-        while let Some(word) = words.next() {
-            match word.as_str() {
-                "--" => all_named = true,
-                "-d" | "--delete" if !all_named => return Words::Other,
-                every if !all_named && EVERY_BRANCH.contains(&every) => {
-                    return Words::Unplaced("it sends branches that no word names");
-                }
-                "--repo" if !all_named => remote = words.next().cloned(),
-                valued if !all_named && VALUED_PUSH.contains(&valued) => {
-                    words.next();
-                }
-                option if !all_named && option.starts_with('-') => {
-                    if let Some(given) = option.strip_prefix("--repo=") {
-                        remote = Some(given.to_owned());
-                    }
-                }
-                positional => named.push(positional.to_owned()),
-            }
+        if words.is_of_every_branch() {
+            return Words::Unplaced("it sends branches that no word names");
         }
-        let mut named = named.into_iter();
-        remote = named.next().or(remote);
-        let refspecs: Vec<String> = named.collect();
-        let branches = match refspecs.is_empty() {
+        let text = |word: &OsString| word.to_string_lossy().into_owned();
+        let refspecs: Vec<String> = words.refspecs.iter().map(text).collect();
+        let beside = refspecs
+            .iter()
+            .any(|refspec| [":", "+:"].contains(&refspec.as_str()))
+            .then_some("it sends each branch that both sides have");
+        let branches: Vec<_> = match refspecs.is_empty() {
             true => vec![None],
             false => refspecs
                 .iter()
                 .filter_map(|refspec| Words::branch(refspec))
                 .collect(),
         };
-        match branches.is_empty() {
-            true => Words::Other,
-            false => Words::Push(Push {
-                folder,
-                remote,
+        match (branches.is_empty(), beside) {
+            (true, None) => Words::Other,
+            (true, Some(why)) => Words::Unplaced(why),
+            (false, beside) => Words::Push(Push {
+                folder: call.folder(cwd),
+                remote: words.remote.as_ref().map(text),
                 branches,
+                beside,
             }),
         }
     }
 
-    /// The branch `refspec` sends to: the folder's own for `HEAD`; nothing for a tag or a deletion.
+    /// The branch `refspec` sends to: the folder's own for `HEAD` or `@`; nothing for a tag or a deletion.
     fn branch(refspec: &str) -> Option<Option<String>> {
         let refspec = refspec.trim_start_matches('+');
         let to = refspec.rsplit_once(':').map_or(refspec, |(from, to)| {
@@ -134,8 +130,40 @@ impl Words {
         if to.is_empty() || to.starts_with("refs/tags/") {
             return None;
         }
-        let to = to.strip_prefix("refs/heads/").unwrap_or(to);
-        Some((to != "HEAD").then(|| to.to_owned()))
+        let whole = to.strip_prefix("refs/heads/");
+        let to = whole.or_else(|| to.strip_prefix("heads/")).unwrap_or(to);
+        Some((!["HEAD", "@"].contains(&to)).then(|| to.to_owned()))
+    }
+}
+
+/// Who pushes.
+struct Pusher {
+    /// The member's name, or the session's id where it is no member.
+    name: String,
+    session: String,
+}
+
+impl Pusher {
+    /// `owner` of a run that pushes by itself, else the session that runs the command.
+    fn of(
+        company: &Company<'_>,
+        store: &ReadStore,
+        owner: Option<&str>,
+    ) -> Result<Pusher, Refusal> {
+        let Some(owner) = owner else {
+            return Ok(Pusher {
+                name: company.caller(store)?,
+                session: company.session()?.id.clone(),
+            });
+        };
+        let roster = store.roster()?;
+        let session = roster
+            .member(owner)
+            .map_or(owner, |member| member.session.as_str());
+        Ok(Pusher {
+            name: owner.to_owned(),
+            session: session.to_owned(),
+        })
     }
 }
 
@@ -213,21 +241,25 @@ impl From<Refusal> for Unasked {
 }
 
 impl Held {
-    /// Why `call` is refused; none where it is no push, or one the stop lets go. One it cannot place goes, and standard
-    /// error says so.
+    /// Why `call`, run in `cwd`, is refused; none where it is no push, or one the stop lets go. One it cannot place goes,
+    /// and standard error says so. It is a push of `owner`'s, whose run makes it, else of the session that runs the command.
     pub(crate) fn by_the_stop(
         company: &Company<'_>,
-        call: &GitCall,
+        git: GitShim<'_>,
+        (call, cwd): (&GitCall, &Path),
+        owner: Option<&str>,
     ) -> Result<Option<Refusal>, Refusal> {
-        let cwd = env::current_dir()
-            .map_err(|error| Refusal::new(format!("this process's folder: {error}")))?;
-        let held = match Words::of(call, &cwd) {
+        let held = match Words::of(call, cwd) {
             Words::Other => None,
             Words::Unplaced(why) => Some(Held::Unplaced(why.to_owned())),
-            Words::Push(push) => Held::of(company, &push).unwrap_or_else(|error| {
-                tracing::warn!(%error, "the stop is not asked, so the push goes");
-                None
-            }),
+            Words::Push(push) => {
+                let held = Held::of(company, git, (call, &push), owner);
+                let held = held.unwrap_or_else(|error| {
+                    tracing::warn!(%error, "the stop is not asked, so the push goes");
+                    None
+                });
+                held.or(push.beside.map(|why| Held::Unplaced(why.to_owned())))
+            }
         };
         Ok(match held {
             None => None,
@@ -251,24 +283,23 @@ impl Held {
     }
 
     /// How the stop stands to `push`: none where it goes on.
-    fn of(company: &Company<'_>, push: &Push) -> Result<Option<Held>, Refusal> {
+    fn of(
+        company: &Company<'_>,
+        git: GitShim<'_>,
+        (call, push): (&GitCall, &Push),
+        owner: Option<&str>,
+    ) -> Result<Option<Held>, Refusal> {
         let store = company.reader()?;
-        let Some(stopped) = Stopped::standing(store, &company.caller(store)?)? else {
+        let pusher = Pusher::of(company, store, owner)?;
+        let Some(stopped) = Stopped::standing(store, &pusher.name)? else {
             return Ok(None);
         };
-        let addresses = company
-            .git()?
-            .push_addresses(&push.folder, push.remote.as_deref())?;
-        let repos: Vec<Repo> = addresses
-            .iter()
-            .filter_map(|address| Repo::of_remote(address))
-            .collect();
-        let known = repos.len() == addresses.len();
+        let (repos, known) = git.push_repos(call, push.remote.as_deref())?;
         let unknown =
             || Held::Unplaced("its remote is no GitHub repository co knows".to_owned());
         let (mut told, mut failed) = ((!known).then(unknown), None);
         for repo in &repos {
-            match Held::to(company, store, &stopped, (repo, push)) {
+            match Held::to((company, store), &stopped, (repo, push), &pusher.session) {
                 Ok(Some(refused @ (Held::Refused(_) | Held::Unread(_)))) => {
                     return Ok(Some(refused))
                 }
@@ -279,15 +310,15 @@ impl Held {
         failed.map_or(Ok(told), Err)
     }
 
-    /// How `stopped` stands to `push` at `repo`, one of the repositories that it goes to: none where it goes on.
+    /// How `stopped` stands to `push` of the session `pusher` at `repo`, one of the repositories that it goes to: none
+    /// where it goes on.
     fn to(
-        company: &Company<'_>,
-        store: &ReadStore,
+        (company, store): (&Company<'_>, &ReadStore),
         stopped: &Stopped,
         (repo, push): (&Repo, &Push),
+        pusher: &str,
     ) -> Result<Option<Held>, Refusal> {
-        let Some(held) = InReach::of(store, stopped, (repo, &company.session()?.id))?
-        else {
+        let Some(held) = InReach::of(store, stopped, (repo, pusher))? else {
             return Ok(None);
         };
         match (
@@ -314,11 +345,7 @@ impl Held {
         let github = company.github()?;
         let listing = store.tasks().map_err(Refusal::from)?;
         let mut unplaced = None;
-        for branch in &push.branches {
-            let branch = match branch {
-                Some(branch) => branch.clone(),
-                None => company.git()?.current_branch(&push.folder)?,
-            };
+        for branch in push.names(company)? {
             if branch.is_empty() {
                 unplaced = Some(Held::Unplaced("the folder is on no branch".to_owned()));
                 continue;

@@ -9,6 +9,7 @@ use co_fixtures::tasks::{
     REPO,
     URL,
     pull,
+    repositories,
 };
 use co_store::task::{
     Step,
@@ -35,12 +36,12 @@ fn the_manager_adds_a_repo_and_takes_it_off_again() -> Outcome {
     let added = desk
         .co("manager")
         .add_repos(&desk.task, &repos(&["Acme/Infra"]))?;
-    assert_eq!(added.repos, [REPO, SECOND_REPO]);
+    assert_eq!(added.repos, repositories(&[REPO, SECOND_REPO]));
     let removed = desk
         .co("manager")
         .remove_repos(&desk.task, &repos(&[SECOND_REPO]))?;
-    assert_eq!(removed.repos, [REPO]);
-    assert_eq!(desk.store().load(&desk.task)?.repos, [REPO]);
+    assert_eq!(removed.repos, repositories(&[REPO]));
+    assert_eq!(desk.store().load(&desk.task)?.repos, repositories(&[REPO]));
     Ok(())
 }
 
@@ -57,7 +58,7 @@ fn a_member_who_is_not_the_manager_changes_no_repo() -> Outcome {
             desk.task
         )
     );
-    assert_eq!(desk.store().load(&desk.task)?.repos, [REPO]);
+    assert_eq!(desk.store().load(&desk.task)?.repos, repositories(&[REPO]));
     Ok(())
 }
 
@@ -78,7 +79,7 @@ fn a_name_that_is_not_owner_name_or_is_named_twice_is_refused() -> Outcome {
             .refused(),
         format!("{SECOND_REPO} is named twice")
     );
-    assert_eq!(desk.store().load(&desk.task)?.repos, [REPO]);
+    assert_eq!(desk.store().load(&desk.task)?.repos, repositories(&[REPO]));
     Ok(())
 }
 
@@ -151,7 +152,7 @@ fn a_repo_with_an_open_linked_pr_comes_off_once_it_settles() -> Outcome {
     let after = desk
         .co("manager")
         .remove_repos(&desk.task, &repos(&[REPO]))?;
-    assert_eq!(after.repos, [SECOND_REPO]);
+    assert_eq!(after.repos, repositories(&[SECOND_REPO]));
     Ok(())
 }
 

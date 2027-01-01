@@ -4,6 +4,8 @@ use std::{
     error::Error,
     ffi::OsString,
     fs,
+    io::ErrorKind,
+    os::unix::fs::symlink,
     path::{
         Path,
         PathBuf,
@@ -21,6 +23,7 @@ use co_core::{
     Build,
     Env,
     Home,
+    Repo,
     company::PROGRAM_REPOSITORY,
 };
 use tempfile::TempDir;
@@ -517,7 +520,7 @@ fn a_folder_is_searched_without_what_git_never_sends() -> Outcome {
     let names = company.names()?;
     assert_eq!(names.tree(&folder)?.to_string(), "");
     fs::write(folder.join("src/deep/a.md"), format!("In {home}."))?;
-    std::os::unix::fs::symlink(&home, folder.join("link"))?;
+    symlink(&home, folder.join("link"))?;
     let said = names.tree(&folder)?.to_string();
     let mut lines: Vec<&str> = said.lines().collect();
     lines.sort_unstable();
@@ -597,5 +600,372 @@ fn a_public_repository_s_own_name_is_no_name() -> Outcome {
         link(&format!("{}/other", login())),
         format!("text:1: {}\n", login())
     );
+    Ok(())
+}
+
+/// A request's own repository is no secret to who reads it. Breaks: refuse its name there, or let out that of another one of its owner's,
+/// an id or a credential beside it.
+#[test]
+fn a_request_may_name_its_own_repository_and_no_other_of_its_owner_s() -> Outcome {
+    let names = Company::new()?.names()?;
+    let own: Repo = format!("{}/shop", login()).parse()?;
+    let on = |text: &str| names.text_on(text, &own).to_string();
+    assert_eq!(
+        on(&format!("see https://github.com/{own}/pull/9 there")),
+        ""
+    );
+    assert_eq!(on(&format!("the job of {}", login())), "");
+    assert_eq!(on(&PROGRAM_REPOSITORY), "");
+    let other = format!("{}/vault", login()).to_lowercase();
+    assert_eq!(
+        on(&format!("as {other}/src does")),
+        format!("text:1: {other}\n")
+    );
+    let id = format!("P-{}", 1234);
+    assert_eq!(on(&format!("{own} by {id}")), format!("text:1: {id}\n"));
+    assert_eq!(
+        on(&format!("{own} has {}", token())),
+        "text:1: a credential\n"
+    );
+    Ok(())
+}
+
+/// The search of what goes to nobody but the company's own machine. Breaks: ask for a part of a word; let the pattern that
+/// finds a word speak for it; let out an id, a session, a skill or a home by the word beside it; ask another commit than the
+/// base.
+#[test]
+fn a_name_that_the_base_holds_is_no_news() -> Outcome {
+    let (id, session) = (format!("P-{}", 1234), format!("local_{}", "0a1b2c3d"));
+    let home = format!("/Users/{}", "somebody");
+    let strict = [
+        id.as_str(),
+        &session,
+        &home,
+        "tidy-prose",
+        &token(),
+        &format!("{OWNER}New"),
+        &format!("{OWNER}Pa"),
+    ]
+    .map(str::to_owned);
+    let company = Company::new()?;
+    // A line of the settings that matches an id and a skill makes no name of them.
+    company.setting(
+        "company.words",
+        &format!("{OWNER}\\w*\n(?i:{})\\w*\nP-\\d+\ntidy-prose\n", login()),
+    )?;
+    let held = format!(
+        "{OWNER} and {OWNER}Old\nsee \\n{}\n{}",
+        login(),
+        strict[..5].join("\n")
+    );
+    company.commit("held.md", &held, "co: a file")?;
+    company.commit(&format!("{OWNER}Path.md"), "x", "co: a file")?;
+    let base = company.git(&["rev-parse", "HEAD"])?;
+    company.git(&["push", "-q", "origin", "HEAD:refs/heads/main"])?;
+    let news = |path: &str, line: &str| -> Outcome<(String, String)> {
+        company.git(&["reset", "-q", "--hard", &base])?;
+        company.commit(path, line, "co: a change")?;
+        let all = company.finds("main")?;
+        let before = all.to_string();
+        let news = company.names()?.news(&company.clone(), &base, all)?;
+        Ok((before, news.to_string()))
+    };
+    for word in [
+        OWNER,
+        &format!("{OWNER}Old"),
+        login(),
+        &format!("{OWNER}Path"),
+    ] {
+        let (before, after) = news("new.md", &format!("a line with {word}"))?;
+        assert!(before.contains(&format!("new.md:1: {word}\n")), "{before}");
+        assert_eq!(after, "", "{word}");
+        for kept in &strict {
+            let told = match *kept == token() {
+                true => "a credential",
+                false => kept,
+            };
+            let (_, after) = news("new.md", &format!("a line with {word} {kept}"))?;
+            assert_eq!(after.lines().count(), 1, "{after}");
+            assert!(after.ends_with(&format!("new.md:1: {told}\n")), "{after}");
+        }
+    }
+    assert_eq!(news(&format!("{OWNER}/new.md"), "x")?.1, "");
+    let (_, after) = news(&format!("{OWNER}New.md"), "x")?;
+    assert_eq!(after, format!("{OWNER}New.md: {OWNER}New, in its name\n"));
+    company.git(&["reset", "-q", "--hard", &base])?;
+    let other = format!("Ada <ada@{}>", "example.com");
+    company.git(&[
+        "commit",
+        "-q",
+        "--allow-empty",
+        "--author",
+        &other,
+        "-m",
+        "x",
+    ])?;
+    let finds = company.finds("main")?;
+    let news = company.names()?.news(&company.clone(), &base, finds)?;
+    assert!(news.to_string().contains("a mail address"), "{news}");
+    // The clone's own commits speak for nothing.
+    company.commit("own.md", &format!("{OWNER}New"), "co: a file")?;
+    let finds = company.finds("main")?;
+    let news = company.names()?.news(&company.clone(), &base, finds)?;
+    assert!(
+        news.to_string().contains(&format!("own.md:1: {OWNER}New")),
+        "{news}"
+    );
+    Ok(())
+}
+
+/// Breaks: stop private code for a name, an id, a home or a mail address in it; or pass a key, one of its first commit too.
+#[test]
+fn private_code_is_searched_for_secrets_alone() -> Outcome {
+    let company = Company::new()?;
+    company.setting(
+        "approvals.toml",
+        "[threads]\nrefuse = ['ghp_[A-Za-z0-9]{36,}']\n[notes]\nrefuse = ['(?i)token=(?P<mixed>\\w{8,})']\n",
+    )?;
+    let tree = company.git(&["hash-object", "-w", "-t", "tree", "/dev/null"])?;
+    let nothing = company.git(&["commit-tree", "-m", "co: nothing", &tree])?;
+    let (id, home) = (format!("P-{}", 1234), format!("/Users/{}", "somebody"));
+    let mail = format!("ann{}example.org", '@');
+    let text = format!("{id}\n{home}\n{}\n{mail}\n", token());
+    company.commit("held.md", &text, &format!("co: {}", token()))?;
+    let commit = company.git(&["rev-parse", "HEAD"])?;
+    let finds = company
+        .names()?
+        .secrets(&company.clone(), &nothing, &commit)?
+        .to_string();
+    let held: Vec<&str> = finds
+        .lines()
+        .filter_map(|line| line.split_once("held.md:"))
+        .map(|(_, found)| found)
+        .collect();
+    assert_eq!(held, ["3: a credential"], "{finds}");
+    let told = finds.lines().filter(|line| line.ends_with("a credential"));
+    assert_eq!(
+        (told.count(), finds.lines().count()),
+        (2, 2),
+        "its message too: {finds}"
+    );
+    Ok(())
+}
+
+/// What goes to the company's own machine is searched beyond the files that strangers read. Breaks: take a line for public
+/// that stands in another file, or whose text differs; compare the first line of a find alone, so that a new value goes
+/// below a public name, or a new key below a public opening; take an old name and an old value from two places for one
+/// find; read a link, or what is no text, as public lines; look for a key's end anywhere but behind its opening; or let a
+/// find on public lines hide another on the same line.
+#[test]
+fn a_line_that_is_public_at_its_path_is_no_news() -> Outcome {
+    let company = Company::new()?;
+    let key = |edge: &str| format!("-----{edge} EC {} KEY-----", "PRIVATE");
+    company.setting(
+        "approvals.toml",
+        "[threads]\nrefuse = ['ghp_[A-Za-z0-9]{36,}', '-----BEGIN [A-Z ]*PRIVATE KEY-----']\n[notes]\nrefuse = \
+         ['(?i)token=(?P<mixed>\\w{8,})', '(?i)code:\\s*(?P<mixed>\\w{8,})', '(?i)code:\\s*\\w+ \\w{8,}']\n",
+    )?;
+    let (id, home) = (format!("P-{}", 1234), format!("/Users/{}", "somebody"));
+    let (opens, closes, token) = (key("BEGIN"), key("END"), token());
+    let block = format!("{opens}\nMIIBb0dy\n{closes}");
+    let held = format!(
+        "one {token}\ntwo {id}\nthree {home}\n{block}\ncode:\n  a1b2c3d4\nlast\n  z9y8x7w6"
+    );
+    company.commit("held.md", &held, "co: a file")?;
+    company.commit("open.md", &format!("{opens}\nMIIBb0dy"), "co: a file")?;
+    symlink(&token, company.clone().join("link.md"))?;
+    let bytes = [token.as_bytes(), b"\n\xff\n"].concat();
+    fs::write(company.clone().join("bytes.md"), bytes)?;
+    company.git(&["add", "link.md", "bytes.md"])?;
+    company.git(&["commit", "-q", "-m", "co: no texts"])?;
+    let base = company.git(&["rev-parse", "HEAD"])?;
+    let news = |path: &str, text: &str| -> Outcome<String> {
+        company.git(&["reset", "-q", "--hard", &base])?;
+        // A write to a link would go to what it names.
+        fs::remove_file(company.clone().join(path)).or_else(|error| {
+            match error.kind() {
+                ErrorKind::NotFound => Ok(()),
+                _ => Err(error),
+            }
+        })?;
+        company.commit(path, text, "co: a change")?;
+        let commit = company.git(&["rev-parse", "HEAD"])?;
+        let names = company.names()?;
+        let said = names.change(&company.clone(), &base, &commit)?.to_string();
+        // Each line opens with the start of the content's object.
+        let said = said
+            .lines()
+            .map(|line| line.split_once(' ').unwrap_or_default().1);
+        Ok(said.collect::<Vec<_>>().join("\n"))
+    };
+    let changed = |old: &str, new: &str| {
+        assert!(held.contains(old), "{old}");
+        news("held.md", &held.replacen(old, new, 1))
+    };
+
+    assert_eq!(
+        news("held.md", &format!("a new line\n{held}\nanother"))?,
+        ""
+    );
+    assert_eq!(changed("last", &format!("one {token}\nlast"))?, "");
+    assert_eq!(changed(&format!("one {token}\n"), "")?, "");
+
+    let first = "held.md:1: a credential";
+    assert_eq!(changed("one ghp_", "one  ghp_")?, first);
+    assert_eq!(changed(&token, &format!("{token}\r"))?, first);
+    assert_eq!(changed("two ", "2 ")?, format!("held.md:2: {id}"));
+    assert_eq!(changed("three ", "3 ")?, format!("held.md:3: {home}"));
+    let opening = "held.md:4: a credential";
+    assert_eq!(changed("MIIBb0dy", "MIIBn3w")?, opening);
+    assert_eq!(changed("MIIBb0dy\n", "MIIBb0dy\nMIIBn3w\n")?, opening);
+    assert_eq!(changed(&format!("\n{closes}"), "")?, opening);
+    assert_eq!(changed("a1b2c3d4", "a1b2c3d5")?, "held.md:7: a credential");
+    assert_eq!(
+        changed("code:\n  a1b2c3d4", "code:\n  z9y8x7w6")?,
+        "held.md:7: a credential"
+    );
+    // One find ends on the public line, the other goes on to a new one.
+    assert_eq!(
+        changed("code:\n  a1b2c3d4", "code:\n  a1b2c3d4 n3wn3wn3w")?,
+        "held.md:7: a credential"
+    );
+    assert_eq!(
+        news("open.md", &format!("{opens}\nMIIBb0dy\nMIIBn3w"))?,
+        "open.md:1: a credential"
+    );
+    assert_eq!(
+        news("open.md", &format!("{closes}\n{opens}\nMIIBn3w"))?,
+        "open.md:2: a credential"
+    );
+    for path in ["link.md", "bytes.md"] {
+        assert_eq!(news(path, &token)?, format!("{path}:1: a credential"));
+    }
+    assert_eq!(
+        news("new.md", &format!("one {token}\ntwo {id}"))?,
+        format!("new.md:2: {id}\nnew.md:1: a credential")
+    );
+    Ok(())
+}
+
+/// Breaks: have git fetch nothing for a push of the member's own, which is then refused; or fetch for a clone whose settings
+/// others may have written.
+#[test]
+fn a_clone_that_fetches_on_demand_is_searched_whole_but_where_others_wrote_it() -> Outcome
+{
+    let company = Company::new()?;
+    company.commit("held.md", OWNER, "co: a file")?;
+    let base = company.git(&["rev-parse", "HEAD"])?;
+    company.git(&["push", "-q", "origin", "HEAD:refs/heads/main"])?;
+    let remote = company.home.path().join("remote.git").display().to_string();
+    for key in ["uploadpack.allowFilter", "uploadpack.allowAnySHA1InWant"] {
+        company.git(&["-C", &remote, "config", key, "true"])?;
+    }
+    let partial = company.home.path().join("partial");
+    let (from, to) = (format!("file://{remote}"), partial.display().to_string());
+    let only = ["--no-checkout", "--filter=blob:none", "--branch=main"];
+    company.git(&[&["clone", "-q"], &only[..], &[&from, &to]].concat())?;
+
+    company.commit("new.md", OWNER, "co: a change")?;
+    let finds = company.finds("main")?;
+    assert!(!finds.is_empty());
+    // Some versions of git end with an error where they may not fetch, and others go on.
+    let _ = company.names()?.steady().news(&partial, &base, finds);
+    let held = company.git(&["rev-parse", &format!("{base}:held.md")])?;
+    let objects = ["rev-list", "--objects", "--missing=print", &base];
+    let objects = company.git(&[&["-C", &to], &objects[..]].concat())?;
+    assert!(objects.contains(&format!("?{held}")), "git fetched it");
+    let finds = company.finds("main")?;
+    let news = company.names()?.news(&partial, &base, finds)?;
+    assert_eq!(news.to_string(), "");
+    Ok(())
+}
+
+/// A mark is bound to whole lines. Breaks: pass a credential with one sign changed, a new key behind a marked opening, or a new
+/// one beside a marked one on its line; let a mark count in a push, a text, a folder or a commit's message; take the sum
+/// from anything but the file's own lines without their indent; or take a mark that no sum can equal, or that says not where
+/// it stands and who read it.
+#[test]
+fn a_marked_key_goes_to_the_company_s_own_machine_alone() -> Outcome {
+    let company = Company::new()?;
+    let key = |edge: &str| format!("-----{edge} EC {} KEY-----", "PRIVATE");
+    company.setting(
+        "approvals.toml",
+        "[threads]\nrefuse = ['ghp_[A-Za-z0-9]{36,}', '-----BEGIN [A-Z ]*PRIVATE KEY-----']\n[notes]\nrefuse = ['(?i)token=(?P<mixed>\\w{8,})']\n",
+    )?;
+    let token = token();
+    let one = format!("one {token}");
+    let block = |body: &str| format!("{}\n  {body}\n{}", key("BEGIN"), key("END"));
+    // `printf 'one <token>' | shasum -a 256`, and the same of the three lines of the block.
+    let [line_sum, block_sum] = [
+        "47f5083f0c40ae143f9b45d5d8d19fe99ead6c23869059479d50e6fbe03d203b",
+        "4c558a5bdeb639d8e0f5399d34c950c322bfb9e1d9e92e943d7395214f275381",
+    ];
+    let unread =
+        |sum: &str| format!("[[made_up]]\nlines = \"{sum}\"\nplace = \"a test\"\n");
+    let row = |sum: &str| format!("{}read_by = \"cleo\"\n", unread(sum));
+    company.commit("a.md", "nothing", "co: a start")?;
+    let base = company.git(&["rev-parse", "HEAD"])?;
+    let stops = |text: &str, message: &str| -> Outcome<[Option<String>; 2]> {
+        company.git(&["reset", "-q", "--hard", &base])?;
+        company.commit("tests/held.md", text, message)?;
+        let commit = company.git(&["rev-parse", "HEAD"])?;
+        let (names, clone) = (company.names()?, company.clone());
+        let of_run = names.change(&clone, &base, &commit)?.stops();
+        Ok([of_run, names.secrets(&clone, &base, &commit)?.stops()])
+    };
+    let finds = |text: &str, sum: Option<&str>| -> Outcome {
+        for told in stops(text, "co: a test")? {
+            let told = told.ok_or("nothing was found")?;
+            assert!(told.contains("tests/held.md:1: a credential"), "{told}");
+            assert!(told.contains("a row `[[made_up]]`"), "{told}");
+            if let Some(sum) = sum {
+                assert!(told.contains(&format!("lines = \"{sum}\"")), "{told}");
+            }
+        }
+        Ok(())
+    };
+    let made_up = block("MIIBb0dy");
+    finds(&format!("\t{one}"), Some(line_sum))?;
+    finds(&made_up, Some(block_sum))?;
+
+    company.setting(
+        "names.toml",
+        &format!("{}{}", row(line_sum), row(block_sum)),
+    )?;
+    for text in [&one, &format!("  {one}\r"), &made_up] {
+        assert_eq!(stops(text, "co: a test")?, [None, None], "{text}");
+    }
+    finds(&format!("{one}7"), None)?;
+    finds(&block("MIIBn3w"), None)?;
+    finds(&format!("{one} {}", token.replace("a1", "a2")), None)?;
+    finds(&format!("{made_up} {token}"), None)?;
+
+    let said = stops(&one, &format!("co: a test\n\n{one}"))?;
+    assert!(said.iter().all(Option::is_some), "a message: {said:?}");
+    company.refused("main", "tests/held.md:1: a credential")?;
+    let names = company.names()?;
+    assert!(!names.text(&one).is_empty());
+    let tree = names.tree(&company.clone())?.to_string();
+    assert!(tree.contains("tests/held.md:1: a credential"), "{tree}");
+
+    for odd in ["", "abc", &line_sum.to_uppercase()] {
+        company.setting("names.toml", &row(odd))?;
+        let refused = company.names().err().ok_or("it was taken")?.to_string();
+        assert!(refused.contains("64 small hex digits"), "{refused}");
+    }
+    let marked = row(line_sum);
+    for (odd, why) in [
+        (unread(line_sum), "missing field `read_by`"),
+        (marked.replace("cleo", " "), "`read_by` who read it"),
+        (marked.replace("a test", ""), "`place` says where"),
+        (
+            format!("{marked}reader = \"cleo\"\n"),
+            "unknown field `reader`",
+        ),
+    ] {
+        company.setting("names.toml", &odd)?;
+        let refused = company.names().err().ok_or("it was taken")?.to_string();
+        assert!(refused.contains(why), "{refused}");
+    }
     Ok(())
 }

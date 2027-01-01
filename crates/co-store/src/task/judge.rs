@@ -17,12 +17,14 @@ use co_core::{
     Group,
     HeldBy,
     MergeTable,
+    NamesChange,
     PullRequestRef,
     Repo,
     Ruling,
     Sha,
     Verdict,
     Whole as _,
+    company::OWNER_WORD,
 };
 use co_github::{
     Commit,
@@ -30,6 +32,7 @@ use co_github::{
     FileDiff,
     GitHub,
     GitHubError,
+    Proof,
 };
 use indexmap::IndexMap;
 use jiff::Timestamp;
@@ -44,59 +47,135 @@ use super::{
 /// What the tasks that link a pull request say of its merge.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Said {
-    /// Each check that an approve counted at its head says, by its reviewer's role.
-    checks: Vec<(String, String)>,
-    /// The task that asks the owner about each of its merges.
-    asking: Option<String>,
+    /// The checks that each approve counted at its head says, by its reviewer's role.
+    approves: BTreeMap<String, Vec<String>>,
+    /// Why a task asks the owner about it.
+    asking: Option<Critical>,
 }
 
 impl Said {
     /// Whether an approve of `role` says `check`.
     pub fn holds(&self, role: &str, check: &str) -> bool {
-        self.checks
-            .iter()
-            .any(|(by, said)| by == role && said == check)
+        let checks = self.approves.get(role);
+        checks.is_some_and(|checks| checks.iter().any(|said| said == check))
     }
 
-    /// Whose merge one is that the table leaves to the company: the owner's while a task asks them.
-    fn company(&self) -> Ruling {
+    /// Whether `role` approved its head.
+    pub fn has_approved(&self, role: &str) -> bool {
+        self.approves.contains_key(role)
+    }
+
+    /// Whether the owner said yes to its head.
+    pub fn is_by_the_owner(&self) -> bool {
+        self.approves.contains_key(OWNER_WORD)
+    }
+
+    /// Whose merge one is by the table's `ruling`: the owner's too while a task asks them.
+    pub fn over(&self, ruling: Ruling) -> Ruling {
+        match ruling {
+            Ruling::Owner(why) => Ruling::Owner(why),
+            others => self.unasked(others),
+        }
+    }
+
+    /// Whether the merge of a change of `files` in `repo` is the owner's by `table`, whatever the roles that did not approve
+    /// yet say.
+    pub fn is_owners(
+        &self,
+        table: &MergeTable,
+        repo: &Repo,
+        files: &[Changed<'_>],
+    ) -> bool {
+        self.at_best(table, repo, files).is_owners()
+    }
+
+    /// The roles that may still leave the merge of a change of `files` in `repo` to the company by `table`: it waits for a check
+    /// of theirs, and they did not approve its head yet. None where it is the owner's whatever they say.
+    pub fn awaited(
+        &self,
+        table: &MergeTable,
+        repo: &Repo,
+        files: &[Changed<'_>],
+    ) -> Vec<Group> {
+        if self.is_owners(table, repo, files) {
+            return Vec::new();
+        }
+        let roles = table.awaited(repo, files, |role, check| self.holds(role, check));
+        let silent = roles.into_iter().filter(|role| !self.has_approved(role));
+        silent.map(|role| vec![role]).collect()
+    }
+
+    /// Whose merge a change of `files` in `repo` is by `table`, where each role that did not approve yet says every check.
+    pub fn at_best(
+        &self,
+        table: &MergeTable,
+        repo: &Repo,
+        files: &[Changed<'_>],
+    ) -> Ruling {
+        self.over(table.ruling(repo, files, |role, check| {
+            !self.has_approved(role) || self.holds(role, check)
+        }))
+    }
+
+    /// Whose merge a change of `files` in `repo` is by `table` and by what the approves say; the owner's where the list may be
+    /// cut short. `pin` tells the facts of a pinned line's move, asked only where the table leaves the merge to the owner.
+    pub fn ruled(
+        &self,
+        table: &MergeTable,
+        repo: &Repo,
+        files: Option<&[FileDiff]>,
+        pin: impl FnOnce(&[FileDiff]) -> Result<Pin, GitHubError>,
+    ) -> Result<Ruling, GitHubError> {
+        let Some(files) = files else {
+            return Ok(Ruling::Owner(Critical::Unlisted));
+        };
+        let changed: Vec<Changed<'_>> = files.iter().map(Changed::from).collect();
+        let ruling = table.ruling(repo, &changed, |role, check| self.holds(role, check));
+        let asked = matches!(
+            ruling,
+            Ruling::Owner(Critical::Path {
+                why: HeldBy::Asked { .. },
+                ..
+            })
+        );
+        Ok(match ruling {
+            _ if asked && pin(files)?.groups().is_some() => self.unasked(Ruling::Company),
+            ruling => self.over(ruling),
+        })
+    }
+
+    /// Whose merge one is that the table does not leave to the owner, by its `ruling`: the owner's while a task asks them.
+    fn unasked(&self, ruling: Ruling) -> Ruling {
         match &self.asking {
-            Some(task) => Ruling::Owner(Critical::Task(task.clone())),
-            None => Ruling::Company,
+            Some(why) => Ruling::Owner(why.clone()),
+            None => ruling,
         }
     }
 }
 
-impl<C: Carries + ?Sized> Turns<'_, '_, C> {
-    /// What counts at `sha` of `pr`: the checks each role's last verdict there says, where it approves of what the request
-    /// changes there and of nothing less, and the
-    /// first of `tasks`, open or closed, that links it and asks the owner about its merges.
+impl<C: Carries + ?Sized, N> Turns<'_, '_, C, N> {
+    /// What counts at `sha` of `pr`: the checks that the last review of each role says there, where it approves of what the
+    /// request changes there and of nothing less, and the reason of the first of `tasks`, open or closed, that links it and
+    /// asks the owner about its merge.
     pub fn said<'a>(
         &mut self,
-        pr: &PullRequestRef,
+        pr: &impl NamesChange,
         sha: Option<&Sha>,
         tasks: impl IntoIterator<Item = &'a Task>,
     ) -> Result<Said, C::Error> {
-        let tally = self.tally(&pr.into(), sha, None)?;
-        let last: IndexMap<&str, &Verdict> = tally
-            .whole
-            .iter()
-            .map(|((_, role), verdict)| (*role, *verdict))
+        let tally = self.tally(&pr.subject(), sha, None)?;
+        let reviews = tally.whole.reviews();
+        let last: IndexMap<&str, &Verdict> = reviews
+            .map(|((_, role), verdict)| (role, verdict))
             .collect();
         let approves = last
             .into_iter()
             .filter(|(_, last)| last.decision == Decision::Approve);
-        let checks = approves.flat_map(|(role, last)| {
-            last.checks
-                .iter()
-                .map(move |check| (role.to_owned(), check.clone()))
-        });
         Ok(Said {
-            checks: checks.collect(),
-            asking: tasks
-                .into_iter()
-                .find(|task| task.asks_owner(pr))
-                .map(|task| task.id.clone()),
+            approves: approves
+                .map(|(role, last)| (role.to_owned(), last.checks.clone()))
+                .collect(),
+            asking: tasks.into_iter().find_map(|task| task.owner_asked_for(pr)),
         })
     }
 }
@@ -168,39 +247,22 @@ impl<G: GitHub + ?Sized> Judge<'_, G> {
         files: Option<&[FileDiff]>,
         approvals: &dyn Approvals,
     ) -> Result<Ruling, GitHubError> {
-        self.ruled(pr, said, files, |files| {
+        said.ruled(self.table, &pr.repo, files, |files| {
             self.pin(&pr.repo, files, approvals)
         })
     }
 
-    /// Whose merge a change of `files` is, as [`Judge::over`] has it, with the facts of a pinned line's move from `pin`,
-    /// asked only where the table leaves the merge to the owner.
-    pub fn ruled(
+    /// What [`Said::awaited`] tells of `pr`, which changes `files` and is the owner's so far; none where the list may be cut
+    /// short.
+    pub fn awaited(
         &self,
         pr: &PullRequestRef,
         said: &Said,
         files: Option<&[FileDiff]>,
-        pin: impl FnOnce(&[FileDiff]) -> Result<Pin, GitHubError>,
-    ) -> Result<Ruling, GitHubError> {
-        let Some(files) = files else {
-            return Ok(Ruling::Owner(Critical::Unlisted));
-        };
+    ) -> Vec<Group> {
+        let files = files.unwrap_or_default();
         let changed: Vec<Changed<'_>> = files.iter().map(Changed::from).collect();
-        let ruling = self
-            .table
-            .ruling(&pr.repo, &changed, |role, check| said.holds(role, check));
-        let asked = matches!(
-            ruling,
-            Ruling::Owner(Critical::Path {
-                why: HeldBy::Asked { .. },
-                ..
-            })
-        );
-        Ok(match ruling {
-            Ruling::Company => said.company(),
-            _ if asked && pin(files)?.groups().is_some() => said.company(),
-            ruling => ruling,
-        })
+        said.awaited(self.table, &pr.repo, &changed)
     }
 
     /// What [`Judge::pin`] finds of a request in `repo`, whose list of files is read only where the table names a line
@@ -242,7 +304,8 @@ impl<G: GitHub + ?Sized> Judge<'_, G> {
     }
 
     /// The four facts GitHub proves of a pinned line's move: it changes that one line and nothing else, its new commit is
-    /// on main of the line's repository, only ahead of the one it named, and every check passed there.
+    /// on main of the line's repository, only ahead of the one it named, and every check passed there, or passed on the
+    /// same files before the merge ([`Commit::prove_early`]).
     fn moved(&self, repo: &Repo, files: &[FileDiff]) -> Result<Pin, GitHubError> {
         let pinned = |file: &FileDiff| {
             self.table
@@ -273,16 +336,17 @@ impl<G: GitHub + ?Sized> Judge<'_, G> {
             repo: line.of.clone(),
             rev: to,
         };
-        match commit.prove(self.github) {
-            Ok(()) => {}
+        let proof = match commit.prove_early(self.github) {
+            Ok(proof) => proof,
             Err(CommitError::Unread { error, .. }) => return Err(*error),
             Err(why) => return Ok(Pin::Unproven(why.to_string())),
-        }
+        };
         Ok(Pin::Proven(Proven {
             path: line.path.clone(),
             key: line.key.clone(),
             from,
             commit,
+            proof,
             // `requires = []` asks for no review: an empty group would wait for an approve nobody can give.
             groups: Some(line.requires.clone())
                 .filter(|group| !group.is_empty())
@@ -299,7 +363,9 @@ impl<G: GitHub + ?Sized> Judge<'_, G> {
         from: &Sha,
         approvals: &dyn Approvals,
     ) -> Result<Option<String>, GitHubError> {
-        let landed = self.github.merged(&commit.repo, &commit.rev, Some(from))?;
+        let landed = self
+            .github
+            .merged(&commit.repo, commit.rev.as_str(), Some(from))?;
         if landed.len() >= MERGED_MOST {
             return Ok(Some(format!(
                 "{} holds {MERGED_MOST} commits or more after {from}, too many to read their reviews",
@@ -370,6 +436,8 @@ pub struct Proven {
     pub from: Sha,
     /// The commit it names now.
     pub commit: Commit,
+    /// On what that one is proven.
+    pub proof: Proof,
     /// The review groups the move needs in place of all others.
     pub groups: Vec<Group>,
 }
@@ -381,6 +449,7 @@ impl fmt::Display for Proven {
             key,
             from,
             commit,
+            proof,
             ..
         } = self;
         writeln!(
@@ -393,7 +462,7 @@ impl fmt::Display for Proven {
             f,
             "- it is only ahead of {from}, the commit the line named;"
         )?;
-        writeln!(f, "- every check passed there;")?;
+        writeln!(f, "- {proof};")?;
         write!(f, "- each merge since {from} had its reviews.")
     }
 }
@@ -411,6 +480,8 @@ pub struct FilesAt {
     head: Option<Sha>,
     at: Timestamp,
     files: Option<Vec<FileDiff>>,
+    /// The paths of `files`.
+    paths: Option<Vec<String>>,
 }
 
 impl FilesAt {
@@ -425,15 +496,8 @@ impl FilesAt {
     }
 
     /// The path of each, and the old path of each that was renamed; none where GitHub may have cut the list short.
-    pub fn paths(&self) -> Option<Vec<String>> {
-        let files = self.files.as_ref()?;
-        Some(
-            files
-                .iter()
-                .flat_map(FileDiff::paths)
-                .map(str::to_owned)
-                .collect(),
-        )
+    pub fn paths(&self) -> Option<&[String]> {
+        self.paths.as_deref()
     }
 }
 
@@ -451,8 +515,10 @@ impl KeptFiles {
         if let Some(listed) = kept.get(pr).filter(|listed| listed.head.as_ref() == head) {
             return Ok(Arc::clone(listed));
         }
+        let files = github.whole_files(pr)?;
         let listed = Arc::new(FilesAt {
-            files: github.whole_files(pr)?,
+            paths: files.as_deref().map(FileDiff::all_paths),
+            files,
             head: head.cloned(),
             at: now,
         });

@@ -7,6 +7,8 @@ use std::{
         BTreeSet,
     },
     convert::Infallible,
+    fs,
+    mem,
     slice,
     sync::{
         Arc,
@@ -15,6 +17,7 @@ use std::{
             AtomicUsize,
             Ordering,
         },
+        mpsc,
     },
     time::{
         Duration,
@@ -25,17 +28,28 @@ use std::{
 use co_core::{
     At,
     Body,
+    Build,
+    ChangeId,
+    ChangeOpened,
     Clock as _,
     Config,
     Decision,
     MergesWithoutOwner,
+    Message,
+    PointAnswered,
+    PrRow,
     PrSettled,
     PrState,
     PullRequestRef,
     Refusal,
+    Repo,
+    ReviewOwed,
     Ruling,
     Sha,
     StaffLimits,
+    Subject,
+    TakeSaid,
+    Taken as RowTake,
     TaskId,
     Verdict,
     company::OWNER,
@@ -43,17 +57,20 @@ use co_core::{
 };
 use co_fixtures::{
     github::{
-        ALL_METHODS,
         Asked,
         Batch,
         FakeGitHub,
+        TRUNK,
         app,
         ci_at,
+        open_state,
     },
     logs::Warnings,
     member_name,
+    movers::FoundLast,
     settings::{
         configured,
+        off,
         settings,
     },
     staff::{
@@ -67,30 +84,44 @@ use co_fixtures::{
         TaskFolder,
         URL,
         commit_id,
+        linked,
         pull,
         session,
+        takes,
         verdict_of,
     },
 };
 use co_github::{
     Act,
     Activity,
+    Answers,
+    Base,
+    ByPr,
     Carry,
+    CheckStands,
     Ci,
     Compare,
     GitHub,
+    GitHubError,
+    HeadCheck,
     KeptCarry,
     Known,
     MergeMethods,
     MergeState,
     MergeStatus,
+    OpenPull,
+    Outcome,
+    Reason,
     RollupState,
     Tips,
+    Unread as LeftOut,
     carry::FRESH,
 };
 use co_ledger::decisions::{
+    Because,
     KeptLedger,
     Ledger,
+    Mark,
 };
 use co_messages::{
     answer::{
@@ -123,12 +154,18 @@ use co_messages::{
     },
 };
 use co_store::{
+    action::Action,
     log::LogRow as _,
+    order::Subtask,
     raised::TaskQuestions,
     roster::{
         Change,
         Except,
         FOLDER,
+    },
+    settings::{
+        Settings,
+        SettingsSet,
     },
     task::{
         Carries,
@@ -143,6 +180,7 @@ use co_store::{
 use co_sys::Used;
 use co_watch::{
     callersindex::{
+        ReviewBase,
         Reviewed as _,
         UnderReview,
     },
@@ -151,7 +189,10 @@ use co_watch::{
         ConflictsTold,
         Request,
     },
-    duty::Records,
+    duty::{
+        Duty as _,
+        Records,
+    },
     event::{
         GitHubEvent,
         PrChange,
@@ -160,20 +201,25 @@ use co_watch::{
     next::{
         Behind,
         Halted,
+        Marked,
         Move,
         Next,
         NextError,
         NextRoute,
         Nexts,
         Reads,
+        Resting,
+        RowTaken,
         Unbuilt,
         Unconfirmed,
         Undecided,
         Unknown,
         Unread,
         Unsaid,
+        WaitingQuestions,
     },
-    prs::Hears as _,
+    openchanges::ReviewName,
+    prs::Hears,
     queues::{
         Queued,
         Queues,
@@ -184,12 +230,20 @@ use co_watch::{
         Outside,
         RequestSources,
         Told,
+        reads::RequestReads,
     },
+    tried::Tried,
 };
-use jiff::Timestamp;
+use jiff::{
+    SignedDuration,
+    Timestamp,
+};
 use tempfile::TempDir;
 
-use crate::moves::room;
+use crate::{
+    letgo::LetGo,
+    moves::room,
+};
 
 /// The head a merge of main made on top of [`HEAD`].
 const MERGED: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
@@ -201,6 +255,8 @@ struct Desk {
     folder: TaskFolder,
     task: String,
     config: Config,
+    /// What the members never take.
+    limits: StaffLimits,
     /// The duty's record; none where it does not read.
     conflicts: Option<ConflictsTold>,
     /// What the daemon answers of the holds.
@@ -209,6 +265,8 @@ struct Desk {
     now: Timestamp,
     /// The requests a look reads beside those of the open tasks.
     named: BTreeSet<PullRequestRef>,
+    /// Whether each change at GitHub comes here as an event.
+    follows: bool,
 }
 
 impl Desk {
@@ -220,10 +278,12 @@ impl Desk {
             folder,
             task,
             config,
+            limits: StaffLimits::default(),
             conflicts: Some(ConflictsTold::default()),
             holds: Ok(Vec::new()),
             now: Stopped.now(),
             named: BTreeSet::new(),
+            follows: false,
         }
     }
 
@@ -237,6 +297,21 @@ impl Desk {
                 None,
             )
             .expect("a write");
+    }
+
+    /// The staff log knows the developer by name.
+    fn hires_the_developer(&self) {
+        let hired = Change::Hired {
+            at: "2026-12-17T10:00:00+00:00".parse().expect("a moment"),
+            session: "local_developer".to_owned(),
+            name: "dry-developer".to_owned(),
+            role: "developer".to_owned(),
+            harness: "claude".to_owned(),
+        };
+        let store = self.folder.store();
+        store
+            .write(|write| write.add_rows(slice::from_ref(&hired), "staff"))
+            .expect("the staff log");
     }
 
     /// The developer's self-review at `sha`, requiring the auditor and the team lead.
@@ -287,10 +362,11 @@ impl Desk {
     ) -> Told {
         let outside = Outside {
             store: self.folder.store(),
-            merge: &self.config.approvals.merge,
+            config: &self.config,
             github,
             files: &KeptFiles::default(),
             checks: &|prs| github.checks(prs),
+            follows: &|_, _| self.follows,
             named: self.named.clone(),
             now: self.now,
         };
@@ -304,7 +380,9 @@ impl Desk {
             ledger: Some(&ledger),
             store: self.folder.store(),
             staff: None,
-            told,
+            limits: &self.limits,
+            told: told.map(|told| told.by(&self.config)),
+            movers: None,
             conflicts: self.conflicts.as_ref(),
             holds: &|_| self.holds.clone(),
             questions: &|_| Ok(TaskQuestions::default()),
@@ -321,7 +399,7 @@ impl Desk {
     fn on_pr(&self, why: &str) -> Move {
         Move {
             task: self.task.clone(),
-            pr: Some(pull(URL)),
+            pr: Some(pull(URL).into()),
             why: vec![why.to_owned()],
         }
     }
@@ -341,6 +419,16 @@ fn event(kind: Kind) -> GitHubEvent {
         branch: None,
         workflow: None,
         base: None,
+        draft: None,
+    }
+}
+
+/// `event` as GitHub delivers it.
+fn delivered(event: GitHubEvent) -> GitHubEvent {
+    let delivery = "72d3162e-cc78-11e3-81ab-4c9367dc0958";
+    GitHubEvent {
+        delivery: Some(delivery.parse().expect("a delivery")),
+        ..event
     }
 }
 
@@ -362,33 +450,20 @@ fn github_aside(status: MergeStatus) -> FakeGitHub {
         status,
         ..github.merge_state[URL].clone()
     };
-    let nothing = Activity {
-        pushed: None,
-        notes: Vec::new(),
-        opener: app(),
-    };
     github.merge_state.insert(ASIDE.to_owned(), state);
     github.ci.insert(ASIDE.to_owned(), ci);
-    github.activities.insert(ASIDE.to_owned(), nothing);
+    github.activities.insert(ASIDE.to_owned(), quiet());
     github
 }
 
 /// GitHub with PR 9 open and clean to merge, and its CI as `ci`.
 fn github(ci: Ci) -> FakeGitHub {
-    let state = MergeState {
-        status: MergeStatus::Clean,
-        decision: None,
-        rebaseable: true,
-        state: PrState::Open,
-        stacked_on: None,
-        into_default: true,
-        by_itself: false,
-        methods: ALL_METHODS,
-    };
+    let state = open_state(MergeStatus::Clean);
     FakeGitHub {
         merge_state: [(URL.to_owned(), state)].into(),
         files: [(URL.to_owned(), vec!["src/lib.rs".to_owned()])].into(),
         ci: [(URL.to_owned(), ci)].into(),
+        activities: [(URL.to_owned(), quiet())].into(),
         ..FakeGitHub::default()
     }
 }
@@ -480,6 +555,7 @@ fn item(id: &str, ask: bool) -> Item {
             from,
             at,
             review: None,
+            left: Vec::new(),
         }
     } else {
         Item::Unread {
@@ -523,13 +599,27 @@ fn hold(pr: &str) -> HeldPr {
     }
 }
 
+/// Line `line` of the intake of T-0071, said by ada to hold no decision.
+fn marked(line: usize, words: &str, because: &str, beside: Option<&str>) -> Marked {
+    Marked {
+        task: "T-0071".to_owned(),
+        source: format!(".tasks/T-0071/intake.md:{line}"),
+        words: words.to_owned(),
+        mark: Mark {
+            because: because.parse().expect("a reason"),
+            by: "ada".to_owned(),
+        },
+        beside: beside.map(str::to_owned),
+    }
+}
+
 fn every() -> Next {
     Next {
         questions: Vec::new(),
         moves: vec![
             Move {
                 task: "T-0071".to_owned(),
-                pr: Some(pull("https://github.com/o/r/pull/5")),
+                pr: Some(pull("https://github.com/o/r/pull/5").into()),
                 why: vec!["review it".to_owned(), "merge it; plain".to_owned()],
             },
             Move {
@@ -565,6 +655,10 @@ fn every() -> Next {
                 task: "T-0071".to_owned(),
                 source: ".tasks/T-0071/intake.md:4".to_owned(),
                 words: "Can the menu wait?".to_owned(),
+                mark: Some(Mark {
+                    because: Because::Question,
+                    by: "ada".to_owned(),
+                }),
             },
             Undecided {
                 task: "T-0071".to_owned(),
@@ -572,7 +666,12 @@ fn every() -> Next {
                 words: "The menu opens at once, the pictures load after it, and nobody waits for the list of files before \
                         the first page shows"
                     .to_owned(),
+                mark: None,
             },
+        ],
+        marked: vec![
+            marked(3, "Yes, in place.", "confirms P-0007", Some("Open them in place.")),
+            marked(5, "Do that.", "confirms P-0009", None),
         ],
         unread: vec![
             Unread {
@@ -591,6 +690,16 @@ fn every() -> Next {
             taken("M-0010", "dev-4"),
             taken("M-0011", "dev-9"),
         ],
+        own: vec!["T-0001/Menu".parse().expect("a row")],
+        resting: vec![Resting {
+            row: "T-0001/Roof".parse().expect("a row"),
+            wait: "is held until you ask".to_owned(),
+        }],
+        unanswered: vec![RESEARCH.parse().expect("a research")],
+        rows: vec![
+            row_taken("T-0001/Talk", "dev-9"),
+            row_taken("T-0001/Files", "dev-4"),
+        ],
         conflicts: Vec::new(),
         conflicts_unread: false,
         behind: Some(Behind::Minutes(7)),
@@ -604,6 +713,16 @@ fn taken(id: &str, by: &str) -> TakenBy {
         id: id.parse().expect("an id"),
         by: by.to_owned(),
         at: "2026-12-17T16:00:00+00:00".parse().expect("a moment"),
+        acts: Vec::new(),
+        missed: Vec::new(),
+    }
+}
+
+/// The take of `row` by `by`.
+fn row_taken(row: &str, by: &str) -> RowTaken {
+    RowTaken {
+        row: row.parse().expect("a row"),
+        by: by.to_owned(),
     }
 }
 
@@ -633,6 +752,9 @@ fn the_report_prints_a_line_each() {
          move: T-0001: answer the question; other\n\
          ask: M-0001 from dev-4, unanswered\n\
          ask: M-0002 from dev-4, unanswered\n\
+         yours: T-0001/Menu: `co take T-0001 Menu` goes on with it\n\
+         yours: T-0001/Roof is held until you ask\n\
+         a question waits: manager/research/T-0001/Menu: `co take manager/research/T-0001/Menu` takes it on\n\
          learned: T-0073: say what you learned (co memory learned T-0073 <N-… or nothing>)\n\
          what to build: T-0071: P-0007: Pictures open in place: co decision work P-0007 --feature <none or names>, \
          or --features <file>\n\
@@ -646,7 +768,13 @@ fn the_report_prints_a_line_each() {
          another's\n\
          unread: T-0071 https://github.com/o/r/pull/8: GitHub did not tell how CI stands at its head\n\
          taken: dev-9 M-0009, M-0011; dev-4 M-0010\n\
-         undecided: T-0071: .tasks/T-0071/intake.md:4: \"Can the menu wait?\"\n\
+         rows taken: T-0001/Talk by dev-9, T-0001/Files by dev-4\n\
+         confirm: T-0071: .tasks/T-0071/intake.md:3: \"Yes, in place.\": said by ada to hold no decision: confirms \
+         P-0007, \"Open them in place.\"; co decision confirm .tasks/T-0071/intake.md:3, or tell ada what it decides\n\
+         confirm: T-0071: .tasks/T-0071/intake.md:5: \"Do that.\": said by ada to hold no decision: confirms P-0009, \
+         co decision show P-0009; co decision confirm .tasks/T-0071/intake.md:5, or tell ada what it decides\n\
+         undecided: T-0071: .tasks/T-0071/intake.md:4: \"Can the menu wait?\": said by ada to hold no decision: \
+         question; it waits for a second person\n\
          undecided: T-0071: .tasks/T-0071/intake.md:9: \"The menu opens at once, the pictures load after it, and \
          nobody waits for the list of files before…\"\n\
          undecided, each: co decision add … --source <line>, or co decision none <line> --because <question, confirms \
@@ -694,9 +822,14 @@ fn a_late_question_stands_on_top_and_the_ask_that_carries_one_stands_there_once(
         unsaid: Vec::new(),
         unconfirmed: Vec::new(),
         undecided: Vec::new(),
+        marked: Vec::new(),
         red: Vec::new(),
         unread: Vec::new(),
         taken: Vec::new(),
+        own: Vec::new(),
+        resting: Vec::new(),
+        unanswered: Vec::new(),
+        rows: Vec::new(),
         behind: None,
         ..every()
     };
@@ -729,8 +862,81 @@ fn an_author_owes_a_fix_after_changes() {
     desk.self_review(HEAD);
     desk.verdict("team-lead", Decision::Changes);
     desk.verdict("security-auditor", Decision::Approve);
-    assert_eq!(desk.moves("developer"), [desk.on_pr("its author")]);
+    assert_eq!(
+        desk.moves("developer"),
+        [desk.on_pr("make the changes that are asked for")]
+    );
     assert_eq!(desk.moves("team-lead"), []);
+}
+
+/// Breaks: name a request to its author that went with its row to whoever is free, and two members mend it; or leave it out
+/// once its author took it again, and nobody does.
+#[test]
+fn an_author_owes_no_fix_of_a_request_that_was_handed_on() {
+    let desk = Desk::open();
+    let LetGo { taken, row, left } = LetGo::new();
+    desk.write("developer", taken.clone());
+    desk.write("developer", row);
+    desk.self_review(HEAD);
+    desk.verdict("team-lead", Decision::Changes);
+    desk.verdict("security-auditor", Decision::Approve);
+    assert_eq!(
+        desk.moves("developer"),
+        [desk.on_pr("make the changes that are asked for")]
+    );
+    desk.write("manager", left);
+    assert_eq!(desk.moves("developer"), []);
+    desk.write("developer", taken);
+    assert_eq!(
+        desk.moves("developer"),
+        [desk.on_pr("make the changes that are asked for")]
+    );
+}
+
+/// A branch that no request shows is named by its number: to who judges it, to its author after changes, and to the
+/// lead once it may merge. Breaks: name the requests alone; or ask GitHub who merges it, and nobody hears of it.
+#[test]
+fn a_change_without_a_request_waits_on_its_next_reader() {
+    let desk = Desk::open();
+    let change: ChangeId = "C-0001".parse().expect("a number");
+    let opened = ChangeOpened {
+        change,
+        repo: pull(URL).repo,
+        branch: "brakes".to_owned(),
+        base: commit_id("b"),
+        head: commit_id(HEAD),
+    };
+    desk.write("developer", opened);
+    let said = Message {
+        subject: Subject::Change(change).into(),
+        sha: commit_id(HEAD),
+        role: "developer".into(),
+        required: vec![vec!["security-auditor".to_owned()]].into(),
+        name: "dry-developer".to_owned(),
+    };
+    desk.write("developer", said);
+    let owes = |key: &str| -> Vec<String> {
+        let moves = desk.moves(key).into_iter();
+        let on = moves.filter(|one| one.pr == Some(change.into()));
+        on.flat_map(|one| one.why).collect()
+    };
+    assert_eq!(
+        owes("security-auditor"),
+        ["your verdict (security-auditor missing)"]
+    );
+    assert!(owes("team-lead").is_empty());
+    let judge = |role: &str, decision| {
+        let judged = Verdict {
+            subject: Subject::Change(change).into(),
+            ..verdict_of(role, decision)
+        };
+        desk.write(role, judged);
+    };
+    judge("security-auditor", Decision::Approve);
+    judge("team-lead", Decision::Changes);
+    assert_eq!(owes("developer"), ["make the changes that are asked for"]);
+    judge("team-lead", Decision::Approve);
+    assert_eq!(owes("team-lead"), ["your merge"]);
 }
 
 /// A seat bound to a required group owes its verdict while the review waits on it.
@@ -777,9 +983,9 @@ fn the_lead_sees_what_nobody_builds_and_what_nobody_said() {
     let own = desk.folder.root().join(&desk.task);
     let spec = "## Chat\n\n| name | feature | state |\n|---|---|---|\n| Talk | A task has a chat. |  |\n\
                 | Files | Pictures open in it. |  |\n";
-    std::fs::write(own.join("spec.md"), spec).expect("the features");
+    fs::write(own.join("spec.md"), spec).expect("the features");
     let plan = "| task | owner | feature | state |\n|---|---|---|---|\n| Room | dev-1 | Talk | open |\n";
-    std::fs::write(own.join("plan.md"), plan).expect("the plan");
+    fs::write(own.join("plan.md"), plan).expect("the plan");
     let decision = |id: &str, wanted: &str| {
         format!(
             "{{\"v\":1,\"kind\":\"added\",\"id\":\"{id}\",\"at\":\"{AT}\",\"said\":\"2026-12-17\",\"words\":\"Open them.\",\
@@ -788,9 +994,9 @@ fn the_lead_sees_what_nobody_builds_and_what_nobody_said() {
         )
     };
     let log = desk.folder.root().join("decisions");
-    std::fs::create_dir_all(&log).expect("the ledger's folder");
+    fs::create_dir_all(&log).expect("the ledger's folder");
     let lines = decision("P-0001", "unsaid") + &decision("P-0002", "nothing");
-    std::fs::write(log.join("events.jsonl"), lines).expect("the ledger");
+    fs::write(log.join("events.jsonl"), lines).expect("the ledger");
 
     let lead = desk
         .next("team-lead", None, &mut NoCarry)
@@ -820,6 +1026,122 @@ fn the_lead_sees_what_nobody_builds_and_what_nobody_said() {
     assert_eq!(other.unconfirmed, []);
 }
 
+/// Breaks: name a row that its member took to nobody, and it waits unseen once their chat goes on with another one; name it to
+/// another member, once a request is for it, or while it waits for another row or is held; or say that nothing waits.
+#[test]
+fn a_member_sees_the_rows_that_they_took_and_did_not_begin() {
+    let desk = Desk::open();
+    desk.hires_the_developer();
+    let owner = "dry-developer (took; was free (developer))";
+    let plan = format!(
+        "| row | owner | after | state |\n|---|---|---|---|\n| **Talk. one** | {owner} | | open |\n\
+         | **Files. two** | {owner} | | open |\n| **Roof. three** | {owner} | Files | open |\n\
+         | **Door. four** | {owner} | | held (until the wood is dry) |\n"
+    );
+    fs::write(desk.folder.root().join(&desk.task).join("plan.md"), plan)
+        .expect("the plan");
+    for row in ["Talk", "Files", "Roof", "Door"] {
+        desk.write("developer", takes(row));
+    }
+    let of = PrRow {
+        url: pull(URL).into(),
+        row: "Talk".to_owned(),
+        beside: Vec::new(),
+    };
+    desk.write("developer", of);
+    let next = |key: &str| desk.next(key, None, &mut NoCarry).expect("the moves");
+    let own = next("developer");
+    let line = format!(
+        "yours: {0}/Files: `co take {0} Files` goes on with it\n",
+        desk.task
+    );
+    assert!(own.to_string().contains(&line), "{own}");
+    assert!(!own.to_string().contains("nothing waits"), "{own}");
+    let files: Subtask = format!("{}/Files", desk.task).parse().expect("a row");
+    assert_eq!(own.own, [files]);
+    assert_eq!(next("team-lead").own, []);
+}
+
+/// Breaks: leave out a row that waits for its member's own question to the owner, also one with a request, or say that nothing
+/// waits; name it to another member; or name it so while it is held for something else too.
+#[test]
+fn a_member_sees_the_rows_whose_question_they_did_not_put() {
+    let desk = Desk::open();
+    desk.hires_the_developer();
+    let owner = "dry-developer (took; was free (developer))";
+    let plan = format!(
+        "| row | owner | after | state |\n|---|---|---|---|\n| **Files. one** | {owner} | | open |\n\
+         | **Door. two** | {owner} | | held (until the wood is dry) |\n"
+    );
+    fs::write(desk.folder.root().join(&desk.task).join("plan.md"), plan)
+        .expect("the plan");
+    for row in ["Files", "Door"] {
+        desk.write("developer", takes(row));
+        let said = PointAnswered {
+            row: row.to_owned(),
+            answered: "P-0001.1=changed: a count; why: a list is long"
+                .parse()
+                .expect("an answer"),
+            asked: None,
+        };
+        desk.write("developer", said);
+    }
+    let next = |key: &str| desk.next(key, None, &mut NoCarry).expect("the moves");
+    let own = next("developer");
+    desk.write(
+        "developer",
+        PrRow {
+            url: pull(URL).into(),
+            row: "Files".to_owned(),
+            beside: Vec::new(),
+        },
+    );
+    assert_eq!(next("developer").resting, own.resting);
+    let line = format!(
+        "yours: {0}/Files is held until the owner is asked about P-0001.1: `co point {0} Files \"P-0001.1=<answer>\"`\n",
+        desk.task
+    );
+    assert!(own.to_string().contains(&line), "{own}");
+    assert!(!own.to_string().contains("nothing waits"), "{own}");
+    assert_eq!((own.own.len(), own.resting.len()), (0, 1), "{own}");
+    assert_eq!(next("team-lead").resting, []);
+}
+
+/// Breaks: show a take to everybody on the task; show the lead its own, and the manager none; or show each take there ever
+/// was.
+#[test]
+fn a_lead_sees_the_rows_taken_in_the_last_hour() {
+    let desk = Desk::open();
+    let take = |key: &str, row: &str| {
+        let taken = RowTake {
+            role: key.to_owned(),
+            member: format!("local_{key}"),
+            name: format!("dry-{key}"),
+            row: row.to_owned(),
+            leaves: None,
+            repos: Vec::new(),
+            word: None,
+            said: TakeSaid::default(),
+        };
+        desk.write(key, taken);
+    };
+    take("developer", "Talk");
+    take("team-lead", "Files");
+    let rows = |key: &str| {
+        let next = desk.next(key, None, &mut NoCarry);
+        next.expect("the moves").rows
+    };
+    let row = |row: &str| format!("{}/{row}", desk.task);
+    assert_eq!(
+        rows("team-lead"),
+        [row_taken(&row("Talk"), "dry-developer")]
+    );
+    assert_eq!(rows("manager"), [row_taken(&row("Files"), "dry-team-lead")]);
+    assert_eq!(rows("developer"), []);
+    desk.folder.clock().pass(Duration::from_secs(60 * 60 + 1));
+    assert_eq!(rows("team-lead"), []);
+}
+
 /// The manager sees each of the owner's lines in the intake that no decision holds. Breaks: show them to the lead, or
 /// leave out a line because a decision of another task cites the same line number.
 #[test]
@@ -830,7 +1152,7 @@ fn the_manager_sees_the_owners_lines_no_decision_holds() {
         "- **{OWNER}, 2026-12-17T10:00Z, chat:** \"Open them.\"\n- **{OWNER}, 2026-12-17T10:05Z, chat:** \"Build \
          each branch.\"\n"
     );
-    std::fs::write(own.join("intake.md"), intake).expect("the intake");
+    fs::write(own.join("intake.md"), intake).expect("the intake");
     let decision = |id: &str, task: &str, words: &str| {
         format!(
             "{{\"v\":1,\"kind\":\"added\",\"id\":\"{id}\",\"at\":\"{AT}\",\"said\":\"2026-12-17T10:00Z\",\
@@ -839,10 +1161,10 @@ fn the_manager_sees_the_owners_lines_no_decision_holds() {
         )
     };
     let log = desk.folder.root().join("decisions");
-    std::fs::create_dir_all(&log).expect("the ledger's folder");
+    fs::create_dir_all(&log).expect("the ledger's folder");
     let lines = decision("P-0001", &desk.task, "Open them.")
         + &decision("P-0002", "T-0999", "Other words.");
-    std::fs::write(log.join("events.jsonl"), lines).expect("the ledger");
+    fs::write(log.join("events.jsonl"), lines).expect("the ledger");
 
     let manager = desk.next("manager", None, &mut NoCarry).expect("the moves");
     let lead = desk
@@ -853,9 +1175,107 @@ fn the_manager_sees_the_owners_lines_no_decision_holds() {
         task: desk.task.clone(),
         source: format!(".tasks/{}/intake.md:2", desk.task),
         words: "Build each branch.".to_owned(),
+        mark: None,
     };
     assert_eq!(manager.undecided, [undecided]);
     assert_eq!(lead.undecided, []);
+}
+
+/// A line said to hold no decision waits for the task's lead, with its words beside those of the decision it is said to
+/// confirm, and stays with the manager until the lead confirms it. Breaks: take it off the manager's list at the first
+/// word; show it to a developer; or leave out the words of the decision.
+#[test]
+fn a_line_said_to_hold_no_decision_waits_for_the_lead() {
+    let desk = Desk::open();
+    let intake = format!("- **{OWNER}, 2026-12-17T10:00Z, chat:** \"Yes, do it.\"\n");
+    let own = desk.folder.root().join(&desk.task);
+    fs::write(own.join("intake.md"), intake).expect("the intake");
+    let source = format!(".tasks/{}/intake.md:1", desk.task);
+    let rows = [
+        format!(
+            r#"{{"v":1,"kind":"added","id":"P-0001","at":"{AT}","said":"2026-12-16","words":"Open them in place.","settles":"Pictures open","task":"{}","source":"chat:1","supersedes":""}}"#,
+            desk.task
+        ),
+        format!(
+            r#"{{"v":1,"kind":"plain","source":"{source}","because":"confirms P-0001","by":"ada","at":"{AT}"}}"#
+        ),
+        format!(
+            r#"{{"v":1,"kind":"agreed","source":"{source}","by":"bea","at":"{AT}"}}"#
+        ),
+    ];
+    let log = desk.folder.root().join("decisions");
+    fs::create_dir_all(&log).expect("the ledger's folder");
+    let seen = |rows: &[String]| {
+        fs::write(log.join("events.jsonl"), rows.join("\n") + "\n").expect("the ledger");
+        ["team-lead", "manager", "developer"].map(|key| {
+            let next = desk.next(key, None, &mut NoCarry).expect("the moves");
+            (next.marked, next.undecided)
+        })
+    };
+
+    let mark = Mark {
+        because: "confirms P-0001".parse().expect("a reason"),
+        by: "ada".to_owned(),
+    };
+    let marked = Marked {
+        task: desk.task.clone(),
+        source: source.clone(),
+        words: "Yes, do it.".to_owned(),
+        mark: mark.clone(),
+        beside: Some("Open them in place.".to_owned()),
+    };
+    let waits = Undecided {
+        task: desk.task.clone(),
+        source,
+        words: "Yes, do it.".to_owned(),
+        mark: Some(mark),
+    };
+    let none = || (Vec::new(), Vec::new());
+    assert_eq!(
+        seen(&rows[..2]),
+        [
+            (vec![marked], Vec::new()),
+            (Vec::new(), vec![waits]),
+            none()
+        ]
+    );
+    assert_eq!(seen(&rows), [none(), none(), none()]);
+}
+
+/// A line that the manager of a task without a team lead said to hold no decision waits for each other manager, off
+/// the task too, who sees none of its lines that nobody spoke of. Breaks: show it to the task's own managers alone;
+/// or show a manager off the task every line that no decision holds.
+#[test]
+fn a_line_marked_in_a_task_without_a_lead_waits_for_a_manager_off_it() {
+    let desk = Desk::open();
+    let task = desk.folder.create("No lead", &session("local_manager")).id;
+    desk.folder.create("Another", &session("local_second"));
+    let intake = format!(
+        "- **{OWNER}, 2026-12-17T10:00Z, chat:** \"Can it wait?\"\n\
+         - **{OWNER}, 2026-12-17T10:05Z, chat:** \"Build it.\"\n"
+    );
+    fs::write(desk.folder.root().join(&task).join("intake.md"), intake)
+        .expect("the intake");
+    let source = format!(".tasks/{task}/intake.md:1");
+    let row = format!(
+        r#"{{"v":1,"kind":"plain","source":"{source}","because":"question","by":"local_manager","at":"{AT}"}}"#
+    );
+    let log = desk.folder.root().join("decisions");
+    fs::create_dir_all(&log).expect("the ledger's folder");
+    fs::write(log.join("events.jsonl"), row + "\n").expect("the ledger");
+
+    let next = desk.next("second", None, &mut NoCarry).expect("the moves");
+    let marked = Marked {
+        task,
+        source,
+        words: "Can it wait?".to_owned(),
+        mark: Mark {
+            because: Because::Question,
+            by: "local_manager".to_owned(),
+        },
+        beside: None,
+    };
+    assert_eq!((next.marked, next.undecided), (vec![marked], Vec::new()));
 }
 
 /// CI red at the head of a move's PR shows; passed at the head, and a red of jobs GitHub never started for the
@@ -881,6 +1301,14 @@ fn red_at_the_head_shows_and_a_billing_refusal_does_not() {
         .next("developer", Some(&refused), &mut NoCarry)
         .expect("the moves");
     assert_eq!(next.red, []);
+    let unstarted = github(Ci {
+        unstarted: vec!["Tests".into()],
+        ..ci(HEAD, RollupState::Failure, &["Tests"])
+    });
+    let next = desk
+        .next("developer", Some(&unstarted), &mut NoCarry)
+        .expect("the moves");
+    assert_eq!(next.red, [pull(URL)]);
 }
 
 /// A PR whose CI or merge state GitHub did not tell prints as unread, never as passed or as nobody's move. Break: fold
@@ -1019,6 +1447,7 @@ fn a_pr_whose_carry_github_did_not_tell_is_unread() {
     desk.self_review(MERGED);
     let github = FakeGitHub {
         parents_fail: true,
+        activities: Default::default(),
         ..github(ci(MERGED, RollupState::Success, &[]))
     };
     let cache = TempDir::new().expect("a folder");
@@ -1096,10 +1525,30 @@ impl Takers for Taken {
     }
 }
 
+const RESEARCH: &str = "manager/research/T-0001/Menu";
+
+/// A question waits at [`RESEARCH`].
+struct OneResearch;
+
+impl WaitingQuestions for OneResearch {
+    fn unanswered(&self, _: &str) -> Result<Vec<Action>, Refusal> {
+        Ok(vec![RESEARCH.parse().map_err(Refusal::of)?])
+    }
+}
+
+/// The questions that wait do not read.
+struct UnreadResearch;
+
+impl WaitingQuestions for UnreadResearch {
+    fn unanswered(&self, _: &str) -> Result<Vec<Action>, Refusal> {
+        Err(Refusal::new("a move does not read"))
+    }
+}
+
 /// The daemon answers `co next` from its last look, as a process with a carry of its own reads it, and asks GitHub
 /// nothing, however long ago the look was: neither a `co next` nor a `co queue` after it compares two commits again.
-/// Break: read the checks, a merge state or a carry at the ask, or leave out that nothing is
-/// read yet.
+/// Break: read the checks, a merge state or a carry at the ask, leave out that nothing is
+/// read yet, or refuse the whole answer where the questions of others do not read.
 #[test]
 fn an_ask_after_a_look_asks_github_nothing() {
     let desk = Desk::open();
@@ -1144,13 +1593,16 @@ fn an_ask_after_a_look_asks_github_nothing() {
     let nexts = Nexts {
         store: Arc::clone(desk.folder.shared().reading()),
         staff: Arc::new(KeptStaff::of(Arc::clone(desk.folder.shared().reading()))),
+        settings: settings(StaffLimits::default()),
         standings: standings.clone(),
+        movers: Arc::new(FoundLast::of(None)),
         holds: Arc::new(Items(Vec::new())),
         items: Arc::new(Items(vec![item("M-0008", true)])),
         questions: Arc::new(OneQuestion),
         raised: Arc::new(OneQuestion),
         ledger: KeptLedger::of(Arc::clone(desk.folder.shared().reading())),
         taken: Arc::new(Taken(vec![taken("M-0009", "dev-9")])),
+        unanswered: Arc::new(OneResearch),
         records: Records {
             folder: cache.path().join("none"),
         },
@@ -1212,6 +1664,10 @@ fn an_ask_after_a_look_asks_github_nothing() {
         (&first.taken, first.behind),
         (&vec![taken("M-0009", "dev-9")], None)
     );
+    assert!(
+        first.to_string().contains(&format!("`co take {RESEARCH}`")),
+        "{first}"
+    );
     assert_eq!(next(&nexts), first);
     assert!(github.asked.lock().expect("the reads").is_empty());
     assert!(github.batched.lock().expect("the reads").is_empty());
@@ -1222,6 +1678,15 @@ fn an_ask_after_a_look_asks_github_nothing() {
         "nothing waits, and nothing is untold or old"
     );
     assert!(github.asked.lock().expect("the reads").is_empty());
+    let unread = Nexts {
+        unanswered: Arc::new(UnreadResearch),
+        ..nexts
+    };
+    let without = Next {
+        unanswered: Vec::new(),
+        ..first
+    };
+    assert_eq!(next(&unread), without);
 }
 
 /// Before the first look one line says how many requests are untold. Each that GitHub does not tell of then has a line of
@@ -1387,14 +1852,8 @@ fn a_merged_pr_drops() {
         merge_state: [(
             URL.to_owned(),
             MergeState {
-                status: MergeStatus::Unknown,
-                decision: None,
-                rebaseable: true,
                 state: PrState::Merged,
-                stacked_on: None,
-                into_default: true,
-                by_itself: false,
-                methods: ALL_METHODS,
+                ..open_state(MergeStatus::Unknown)
             },
         )]
         .into(),
@@ -1459,7 +1918,9 @@ fn only_the_queues_asks_and_owed_answers_print() {
     let reads = Reads {
         store: desk.folder.store(),
         staff: None,
+        limits: &StaffLimits::default(),
         told: None,
+        movers: None,
         conflicts: Some(&ConflictsTold::default()),
         ledger: None,
         holds: &|_| Ok(Vec::new()),
@@ -1481,6 +1942,32 @@ fn only_the_queues_asks_and_owed_answers_print() {
     );
 }
 
+/// Break: count only who left as gone, and what the lead and the author owe waits on members who are off.
+#[test]
+fn what_a_member_who_is_off_owes_waits_on_who_runs_the_task() {
+    let mut desk = Desk::open();
+    desk.self_review(HEAD);
+    desk.verdict("team-lead", Decision::Changes);
+    desk.verdict("security-auditor", Decision::Approve);
+    let staff = [
+        hired(AT, "local_developer", "dry-developer", "developer"),
+        hired(AT, "local_team-lead", "dry-team-lead", "team-lead"),
+    ];
+    let store = desk.folder.store();
+    store
+        .write(|write| write.add_lines(FOLDER, &staff, "staff"))
+        .expect("a roster");
+    let owed = |desk: &Desk| {
+        ["developer", "team-lead", "manager"].map(|key| desk.moves(key).len())
+    };
+    assert_eq!(owed(&desk), [1, 0, 0]);
+
+    desk.limits = off("dry-developer");
+    assert_eq!(owed(&desk), [0, 1, 0]);
+    desk.limits.limits.extend(off("dry-team-lead").limits);
+    assert_eq!(owed(&desk), [0, 0, 1]);
+}
+
 /// Breaks: show them to the author alone, or to every member of the task; or take a record that does not read for one
 /// without a conflict; or list one its author has not heard of.
 #[test]
@@ -1496,6 +1983,7 @@ fn a_conflict_waits_on_the_author_and_on_the_team_lead() {
     let told = |untold| {
         let request = Request {
             base: "main".to_owned(),
+            branch: None,
             head: HEAD.parse().expect("a commit"),
             draft: false,
             clean: None,
@@ -1504,6 +1992,7 @@ fn a_conflict_waits_on_the_author_and_on_the_team_lead() {
                 untold,
                 ..conflict.clone()
             }),
+            meets: BTreeMap::new(),
         };
         Some(ConflictsTold(
             [(URL.parse().expect("a link"), request)].into(),
@@ -1531,6 +2020,13 @@ fn a_conflict_waits_on_the_author_and_on_the_team_lead() {
     );
     assert_eq!(shown(&desk, "team-lead"), shown(&desk, "developer"));
     assert_eq!(shown(&desk, "security-auditor"), []);
+    let LetGo { taken, row, left } = LetGo::new();
+    desk.write("developer", taken.clone());
+    desk.write("developer", row);
+    desk.write("developer", left);
+    assert_eq!(shown(&desk, "developer"), [], "it was let go");
+    desk.write("developer", taken);
+    assert_eq!(shown(&desk, "developer"), shown(&desk, "team-lead"));
     desk.conflicts = told(true);
     assert_eq!(
         (shown(&desk, "developer"), shown(&desk, "team-lead")),
@@ -1605,8 +2101,8 @@ fn a_failed_look_keeps_what_was_told_and_its_time() {
 }
 
 /// A merge state is asked again once an event may have moved it, its head moved or GitHub was working it out. Breaks,
-/// each in turn: ask at each look; ask at each event of the repository; pass over a push to its base, a check of its
-/// commit, or another request that merged; never ask again; keep the state of another head, of `Unknown`, or of a
+/// each in turn: ask at each look; ask at each event of the repository; pass over a push to its base, a review of it, or
+/// another request that merged; never ask again; keep the state of another head, of `Unknown`, or of a
 /// request that GitHub's answer leaves out.
 #[test]
 fn a_merge_state_is_asked_again_only_where_it_may_have_moved() {
@@ -1621,7 +2117,11 @@ fn a_merge_state_is_asked_again_only_where_it_may_have_moved() {
     let (times, told) = asked(&desk, &clean(), &Told::default(), &none);
     assert_eq!(times, 1);
     assert_eq!(asked(&desk, &clean(), &told, &none).0, 0, "nothing moved");
-    assert_eq!(asked(&desk, &clean(), &told, &here).0, 1, "an event came");
+    assert_eq!(
+        asked(&desk, &clean(), &told, &here).0,
+        0,
+        "it stands the same"
+    );
     let suite = |head: &str| GitHubEvent {
         number: None,
         head: Some(commit_id(head)),
@@ -1638,8 +2138,9 @@ fn a_merge_state_is_asked_again_only_where_it_may_have_moved() {
         ..event(Kind::Push)
     };
     for (event, times) in [
-        (suite(HEAD), 1),
+        (suite(HEAD), 0),
         (suite(MERGED), 0),
+        (event(Kind::PullRequestReview), 1),
         (other(PrChange::State), 1),
         (other(PrChange::Pushed), 0),
         (other(PrChange::Aside), 0),
@@ -1655,7 +2156,7 @@ fn a_merge_state_is_asked_again_only_where_it_may_have_moved() {
         merge_state: [].into(),
         ..clean()
     };
-    let left_out = asked(&desk, &hidden, &told, &here).1;
+    let left_out = asked(&desk, &hidden, &told, &moved(Kind::PullRequest)).1;
     assert!(
         left_out
             .of(&pull(URL))
@@ -1690,6 +2191,55 @@ fn a_merge_state_is_asked_again_only_where_it_may_have_moved() {
         desk.write(role, there);
     }
     assert_eq!(asked(&desk, &clean(), &told, &none).0, 1, "another head");
+}
+
+/// GitHub's word on a merge rests on the required checks, and on how all of them ended. Breaks: ask at the end of each
+/// check; wait for the checks that no rule asks for; or pass over a required one that ended or runs again.
+#[test]
+fn a_merge_state_is_asked_again_once_the_checks_it_rests_on_stand_otherwise() {
+    let desk = Desk::open();
+    desk.at_merge();
+    let names = |names: &[&str]| -> Vec<String> {
+        names.iter().map(|name| (*name).to_owned()).collect()
+    };
+    let stands = |state: RollupState, running: &[&str], passed: &[&str]| Ci {
+        required: names(&["ci"]),
+        running: names(running),
+        passed: names(passed),
+        ..ci(HEAD, state, &[])
+    };
+    let (runs, ends) = (RollupState::Pending, RollupState::Success);
+    let begun = stands(runs, &["ci", "docs", "macOS"], &[]);
+    let aside = stands(runs, &["ci", "macOS"], &["docs"]);
+    let tested = stands(runs, &["macOS"], &["ci", "docs"]);
+    let whole = stands(ends, &[], &["ci", "docs", "macOS"]);
+    let free = |ci: &Ci| Ci {
+        required: Vec::new(),
+        ..ci.clone()
+    };
+    let check = moved(Kind::CheckRun);
+    for (case, before, after, times) in [
+        ("a check that no rule asks for", &begun, &aside, 0),
+        ("the required one, while another runs", &aside, &tested, 1),
+        ("the last one", &tested, &whole, 1),
+        ("the required one runs again", &whole, &aside, 1),
+        (
+            "where no rule asks for any",
+            &free(&begun),
+            &free(&aside),
+            1,
+        ),
+    ] {
+        let last = desk.look(
+            &github(before.clone()),
+            &mut NoCarry,
+            &Told::default(),
+            &MovedRepos::default(),
+        );
+        let github = github(after.clone());
+        desk.look(&github, &mut NoCarry, &last, &check);
+        assert_eq!(github.batched(Batch::MergeStates).len(), times, "{case}");
+    }
 }
 
 /// Checks are asked again only once an event may have moved the request or its head, a verdict names another head, or
@@ -1763,16 +2313,9 @@ fn checks_are_asked_again_only_where_an_event_may_have_moved_them() {
 #[test]
 fn what_was_written_on_a_request_is_told_for_five_minutes() {
     let mut desk = Desk::open();
-    let spoken = || {
-        let quiet = Activity {
-            pushed: None,
-            notes: Vec::new(),
-            opener: app(),
-        };
-        FakeGitHub {
-            activities: [(URL.to_owned(), quiet)].into(),
-            ..github(ci(HEAD, RollupState::Success, &[]))
-        }
+    let spoken = || FakeGitHub {
+        activities: [(URL.to_owned(), quiet())].into(),
+        ..github(ci(HEAD, RollupState::Success, &[]))
     };
     let asked = |desk: &Desk, last: &Told, moved: &MovedRepos| {
         let github = spoken();
@@ -1806,15 +2349,650 @@ fn what_was_written_on_a_request_is_told_for_five_minutes() {
     assert_eq!(asked(&desk, &ran, &none).0, 1, "an event may be lost");
 }
 
-/// A carry that counts what it is asked.
-#[derive(Default)]
-struct Counted(usize);
+/// Nobody wrote on the request.
+fn quiet() -> Activity {
+    Activity {
+        pushed: None,
+        notes: Vec::new(),
+        opener: app(),
+    }
+}
 
-impl Carries for Counted {
+/// The looks of a daemon at one request, on a clock moved by hand.
+struct Round {
+    desk: Desk,
+    github: Arc<FakeGitHub>,
+    looks: RequestSources,
+    standings: Arc<OpenRequests>,
+    /// The time of the carry, which the store's clock goes along with.
+    elapsed: Arc<Mutex<Duration>>,
+    _known: TempDir,
+}
+
+impl Round {
+    /// Of a request with `ci` at its head.
+    fn of(ci: Ci) -> Round {
+        let desk = Desk::open();
+        let known = TempDir::new().expect("a folder");
+        let github = Arc::new(FakeGitHub {
+            activities: [(URL.to_owned(), quiet())].into(),
+            ..github(ci)
+        });
+        let elapsed = Arc::new(Mutex::new(Duration::ZERO));
+        let (time, reading) = (Arc::clone(&elapsed), Arc::clone(&github));
+        let looks = RequestSources {
+            store: Arc::clone(desk.folder.shared().reading()),
+            settings: configured(desk.config.clone(), StaffLimits::default()),
+            github: Arc::clone(&github) as _,
+            carry: Arc::new(KeptCarry::new(
+                Arc::clone(&github) as _,
+                Known::new(known.path()),
+                Box::new(move || *time.lock().expect("no panic")),
+            )),
+            checks: Box::new(move |prs| reading.checks(prs)),
+        };
+        Round {
+            standings: Arc::new(OpenRequests::of(room(known.path()))),
+            desk,
+            github,
+            looks,
+            elapsed,
+            _known: known,
+        }
+    }
+
+    /// GitHub delivers an event of this kind about another request of the repository.
+    fn hears_elsewhere(&self, kind: Kind) {
+        self.hears(GitHubEvent {
+            number: Some(12),
+            ..event(kind)
+        });
+    }
+
+    /// GitHub delivers `event`.
+    fn hears(&self, event: GitHubEvent) {
+        let event = delivered(event);
+        Hears::hear(&*self.looks.carry, &event);
+        self.standings.hear(&event);
+    }
+
+    /// How often a look at `minute` asks how the request merges alone, and that with what was written on it.
+    fn asks_at(&self, minute: u64) -> [usize; 2] {
+        self.asks(Duration::from_secs(minute * 60), ["merge_states", "looks"])
+    }
+
+    /// How often a look at the time `then` asks each of `reads`.
+    fn asks<const N: usize>(&self, then: Duration, reads: [&str; N]) -> [usize; N] {
+        let mut elapsed = self.elapsed.lock().expect("no panic");
+        let passed = then.checked_sub(*elapsed).expect("a later minute");
+        *elapsed = then;
+        drop(elapsed);
+        let passed = SignedDuration::try_from(passed).expect("a time");
+        self.desk.folder.clock().pass(passed);
+        self.standings
+            .look(&self.looks, &KeptFiles::default())
+            .expect("a look");
+        let calls = self.github.take_calls();
+        reads.map(|read| calls.get(read).map_or(0, |called| called.calls))
+    }
+
+    /// What came of the last look, as the duty tells it: nothing before one, then why it failed, where it did.
+    fn reads(&self) -> Vec<Option<String>> {
+        let mut duty = RequestReads {
+            requests: Arc::clone(&self.standings),
+            tried: Vec::new(),
+        };
+        let Ok(tells) = duty.pass(&mut (), self.looks.store.now());
+        assert_eq!(tells, Vec::new());
+        let tried = duty.tried().iter();
+        let failed = |one: &Tried| {
+            assert_eq!(one.key.to_string(), "requests");
+            one.failed.clone()
+        };
+        tried.map(failed).collect()
+    }
+
+    /// Whether the request is told as of now.
+    fn is_told_now(&self) -> bool {
+        let now = self.looks.store.now();
+        let told = self.standings.told();
+        told.fresh(&pull(URL), now)
+            .is_some_and(|(_, since)| since == now)
+    }
+}
+
+/// How a request merges and what was written on it are asked again after an hour where the repository's events come, and
+/// are told as of the last look until then; after five minutes else, and a merge state also while a check runs.
+/// Breaks: ask each five minutes though each change comes as an event; never ask again; take a repository for one whose
+/// events come before one did; or keep a merge state that a check under way may move.
+#[test]
+fn an_unmoved_request_is_asked_about_after_an_hour_where_events_come() {
+    let passed = ci(HEAD, RollupState::Success, &[]);
+    let runs = ci(HEAD, RollupState::Pending, &[]);
+    let (both, merges, none) = ([0, 1], [1, 0], [0, 0]);
+    for (what, ci, heard, asks) in [
+        ("events come", &passed, true, [both, none, none, none, both]),
+        ("no event", &passed, false, [both; 5]),
+        (
+            "one runs",
+            &runs,
+            true,
+            [both, merges, merges, merges, both],
+        ),
+    ] {
+        let round = Round::of(ci.clone());
+        if heard {
+            round.hears_elsewhere(Kind::IssueComment);
+        }
+        let asked = [0, 6, 12, 59, 66].map(|minute| {
+            let asked = round.asks_at(minute);
+            assert!(round.is_told_now(), "{what}, minute {minute}");
+            asked
+        });
+        assert_eq!(asked, asks, "{what}");
+    }
+}
+
+/// A request that a push moved is asked about once: whether it merges, what was written on it and where its two ends
+/// stand. Breaks: ask for one of them in a question of its own; or keep the ends that were read a moment before the push.
+#[test]
+fn a_push_has_github_asked_one_question_for_all_that_it_moved() {
+    let round = Round::of(ci(MERGED, RollupState::Success, &[]));
+    round.desk.at_merge();
+    let asks = |second: u64| {
+        let reads = ["looks", "merge_states", "activity", "tips"];
+        round.asks(Duration::from_secs(second), reads)
+    };
+    let once = [1, 0, 0, 0];
+    asks(0);
+    round.hears(event(Kind::PullRequest));
+    assert_eq!(asks(20), once);
+    round.hears(event(Kind::IssueComment));
+    assert_eq!(asks(40), once);
+    assert_eq!(asks(50), [0; 4]);
+}
+
+/// Break: take the moment of the answer for that of the question, and the base that a push moved in between stands.
+#[test]
+fn a_push_while_github_is_asked_has_the_two_ends_asked_for_again() {
+    let mut round = Round::of(ci(MERGED, RollupState::Success, &[]));
+    round.desk.at_merge();
+    let known = TempDir::new().expect("a folder");
+    let carry = Arc::new(KeptCarry::new(
+        Arc::clone(&round.github) as _,
+        Known::new(known.path()),
+        Carry::monotonic(),
+    ));
+    round.looks.carry = Arc::clone(&carry);
+    let reads = ["looks", "tips"];
+    round.asks(Duration::ZERO, reads);
+    round.hears(event(Kind::PullRequest));
+    let push = move || Hears::hear(&*carry, &delivered(event(Kind::PullRequest)));
+    *round.github.while_looking.lock().expect("no panic") = Some(Box::new(push));
+    assert_eq!(round.asks(Duration::from_secs(20), reads), [1, 1]);
+}
+
+/// Breaks: log the failed read alone; or take a look that asked nothing, a moment after a failed one, for one that was
+/// told all.
+#[test]
+fn merge_times_that_do_not_read_fail_the_duty_until_they_do() {
+    let round = Round::of(ci(HEAD, RollupState::Success, &[]));
+    assert_eq!(round.reads(), []);
+    let mut failing = round.github.failing_once.lock().expect("no panic");
+    failing.insert(Batch::MergeStates);
+    drop(failing);
+    let failed = "`gh api graphql (MergeStates)` failed: HTTP 502".to_owned();
+    round.asks_at(0);
+    assert_eq!(round.reads(), [Some(failed.clone())]);
+    assert_eq!(round.asks_at(0), [0, 0], "too soon");
+    assert_eq!(round.reads(), [Some(failed)]);
+    round.asks_at(1);
+    assert_eq!(round.reads(), [None]);
+}
+
+/// Breaks: log alone that a list does not read; take a used-up limit for a failure, or have it end one; have the first list
+/// that reads end the failure of another; or wake nobody when one fails.
+#[test]
+fn a_list_of_open_requests_that_does_not_read_fails_the_duty_until_it_does() {
+    let mut round = Round::of(ci(HEAD, RollupState::Success, &[]));
+    let build = TempDir::new().expect("a folder");
+    let projects = "yard = [\"acme-yard/*\"]\n";
+    fs::write(build.path().join("projects.toml"), projects).expect("written");
+    round.looks.settings = Settings::from(SettingsSet {
+        build: Build::at(build.path()),
+        config: round.desk.config.clone(),
+        limits: StaffLimits::default(),
+    });
+    let repo = pull(URL).repo;
+    round.standings.work_goes_on_in([repo.clone()].into());
+    // Whether the lists of the account and of the repository fail once GitHub answers so, and whether that wakes the duty.
+    let mut after = |hides: bool, owned: bool, paused: bool| {
+        let mut github = github(ci(HEAD, RollupState::Success, &[]));
+        github.hidden.extend(hides.then(|| repo.clone()));
+        let yard = owned.then(|| ("acme-yard".to_owned(), Vec::new()));
+        github.repositories_of.extend(yard);
+        if paused {
+            let owners = [repo.owner(), "acme-yard"].map(str::to_owned);
+            github.paused.extend(owners);
+        }
+        round.looks.github = Arc::new(github);
+        round.desk.folder.clock().pass(Duration::from_secs(5 * 60));
+        let looks = round.standings.looked();
+        round.standings.list_open(&round.looks);
+        let mut duty = RequestReads {
+            requests: Arc::clone(&round.standings),
+            tried: Vec::new(),
+        };
+        let Ok(_) = duty.pass(&mut (), round.looks.store.now());
+        let lists = duty.tried().iter().filter(|one| one.key.name == "list");
+        let failed: BTreeMap<String, bool> = lists
+            .filter_map(|one| Some((one.key.of.clone()?, one.failed.is_some())))
+            .collect();
+        assert_eq!(failed.len(), 2, "{failed:?}");
+        let fails = [failed["acme-yard"], failed[&repo.to_string()]];
+        (fails, round.standings.looked() > looks)
+    };
+    // An account whose list read once is not asked for it again.
+    assert_eq!(after(false, false, true), ([false; 2], true), "a limit");
+    assert_eq!(after(true, false, false), ([true; 2], true));
+    assert_eq!(after(false, false, true), ([true; 2], false), "a limit");
+    assert_eq!(after(true, true, false), ([false, true], true));
+    assert_eq!(after(false, true, false), ([false; 2], true));
+    assert_eq!(after(false, true, false), ([false; 2], false));
+}
+
+/// Breaks: say nothing more of a list that is asked for no longer, and its failure stands for good; or say it once alone,
+/// and a turn that does not save it loses it.
+#[test]
+fn a_list_that_is_asked_for_no_longer_fails_no_more() {
+    let mut round = Round::of(ci(HEAD, RollupState::Success, &[]));
+    let build = TempDir::new().expect("a folder");
+    let projects = build.path().join("projects.toml");
+    fs::write(&projects, "yard = [\"acme-yard/*\"]\n").expect("written");
+    let config = round.desk.config.clone();
+    let settings = || {
+        Settings::from(SettingsSet {
+            build: Build::at(build.path()),
+            config: config.clone(),
+            limits: StaffLimits::default(),
+        })
+    };
+    round.looks.settings = settings();
+    let repo = pull(URL).repo;
+    round.standings.work_goes_on_in([repo.clone()].into());
+    let mut github = github(ci(HEAD, RollupState::Success, &[]));
+    github.hidden.insert(repo.clone());
+    round.looks.github = Arc::new(github);
+    let mut duty = RequestReads {
+        requests: Arc::clone(&round.standings),
+        tried: Vec::new(),
+    };
+    let mut fails = |round: &Round| {
+        round.desk.folder.clock().pass(Duration::from_secs(5 * 60));
+        round.standings.list_open(&round.looks);
+        let Ok(_) = duty.pass(&mut (), round.looks.store.now());
+        let lists = duty.tried().iter().filter(|one| one.key.name == "list");
+        lists
+            .filter_map(|one| Some((one.key.of.clone()?, one.failed.is_some())))
+            .collect::<BTreeMap<String, bool>>()
+    };
+    let both =
+        |fail| BTreeMap::from([("acme-yard".to_owned(), fail), (repo.to_string(), fail)]);
+    assert_eq!(fails(&round), both(true));
+
+    fs::write(&projects, "").expect("written");
+    round.standings.work_goes_on_in(BTreeSet::new());
+    round.looks.settings = settings();
+    assert_eq!(fails(&round), both(false), "no list is asked for");
+    assert_eq!(fails(&round), both(false), "the next turn");
+
+    round.standings.work_goes_on_in([repo.clone()].into());
+    let again =
+        BTreeMap::from([("acme-yard".to_owned(), false), (repo.to_string(), true)]);
+    assert_eq!(fails(&round), again, "one is asked for again");
+}
+
+/// A read may tell of some requests and leave others out, each for its own reason. Breaks: pass over those left out; take
+/// a used-up limit, or a request that is asked about later, for a failure; or have one of these end a failure.
+#[test]
+fn a_request_left_out_for_its_answer_fails_the_duty_and_one_for_a_limit_does_not() {
+    let mut round = Round::of(ci(HEAD, RollupState::Success, &[]));
+    let left_out: Arc<Mutex<Option<GitHubError>>> = Arc::default();
+    let (leaves, github) = (Arc::clone(&left_out), Arc::clone(&round.github));
+    round.looks.checks =
+        Box::new(move |prs| match leaves.lock().expect("no panic").take() {
+            Some(error) => Ok(Answers::new(ByPr::new(), LeftOut::all(prs, error))),
+            None => github.checks(prs),
+        });
+    let mut minute = 0;
+    let mut after = |error: Option<GitHubError>| {
+        *left_out.lock().expect("no panic") = error;
+        minute += 6;
+        round.asks_at(minute);
+        assert!(left_out.lock().expect("no panic").is_none(), "it was asked");
+        round.reads()
+    };
+    let limit = || GitHubError::Paused {
+        left: Duration::from_secs(60),
+    };
+    let broken = GitHubError::Shape {
+        what: "a time".to_owned(),
+        answer: "soon".to_owned(),
+    };
+    let failed = [Some(broken.to_string())];
+    assert_eq!(after(Some(limit())), [None]);
+    assert_eq!(after(Some(GitHubError::Unasked)), [None]);
+    assert_eq!(after(Some(broken)), failed);
+    assert_eq!(after(Some(limit())), failed);
+    assert_eq!(after(Some(GitHubError::Unasked)), failed);
+    assert_eq!(after(None), [None]);
+}
+
+/// Break: let what was told stand on though an event may not have come.
+#[test]
+fn an_unmoved_request_is_asked_about_soon_once_an_event_was_missed() {
+    let round = Round::of(ci(HEAD, RollupState::Success, &[]));
+    round.hears_elsewhere(Kind::IssueComment);
+    assert_eq!([0, 6].map(|at| round.asks_at(at)), [[0, 1], [0, 0]]);
+    round.looks.carry.missed();
+    assert_eq!([12, 18].map(|at| round.asks_at(at)), [[0, 1]; 2]);
+    round.hears_elsewhere(Kind::IssueComment);
+    assert_eq!([24, 30].map(|at| round.asks_at(at)), [[0, 0]; 2]);
+}
+
+/// Breaks: give a time of what was read just now; or none of what is five minutes old, or of which no look has read all.
+#[test]
+fn an_old_part_of_what_was_told_has_the_time_of_its_read() {
+    let desk = Desk::open();
+    let github = FakeGitHub {
+        activities: [(URL.to_owned(), quiet())].into(),
+        ..github(ci(HEAD, RollupState::Success, &[]))
+    };
+    let none = MovedRepos::default();
+    let told = desk.look(&github, &mut NoCarry, &Told::default(), &none);
+    let after = |minutes| {
+        told.old_reads(&pull(URL), desk.now + SignedDuration::from_mins(minutes))
+    };
+    assert_eq!(after(4), (None, None));
+    assert_eq!(after(5), (Some(desk.now), Some(desk.now)));
+}
+
+/// Break: answer who acts on a request now by a commit status that was read a while ago; or leave a request without one
+/// unanswered.
+#[test]
+fn a_request_with_a_commit_status_is_left_to_whoever_asks() {
+    let desk = Desk::open();
+    let check = |started| HeadCheck {
+        name: "preview".to_owned(),
+        stands: CheckStands::Ended {
+            outcome: Some(Outcome::Passed),
+            started,
+            ended: Some(desk.now.into()),
+        },
+    };
+    let (run, status) = (check(Some(desk.now.into())), check(None));
+    for (checks, answers) in [(vec![run.clone()], true), (vec![run, status], false)] {
+        let ci = Ci {
+            checks,
+            ..ci(HEAD, RollupState::Success, &[])
+        };
+        let none = MovedRepos::default();
+        let told = desk.look(&github(ci), &mut NoCarry, &Told::default(), &none);
+        assert!(told.fresh(&pull(URL), desk.now).is_some());
+        assert_eq!(told.answers(&pull(URL), desk.now).is_some(), answers);
+    }
+}
+
+/// Breaks: ask about every request of an account each five minutes because a check of one runs; or leave out one of those
+/// that no event tells of; or keep for an hour an answer that was read again with another soon after its event.
+#[test]
+fn a_request_whose_check_runs_has_no_unmoved_one_asked_about() {
+    let other = "https://github.com/ada/company/pull/77";
+    let mut desk = Desk::open();
+    desk.follows = true;
+    desk.named.insert(pull(other));
+    let began = desk.now;
+    let mut both = github(ci(HEAD, RollupState::Success, &[]));
+    let state = both.merge_state[URL].clone();
+    both.merge_state.insert(other.to_owned(), state);
+    let runs = ci("cc", RollupState::Pending, &[]);
+    both.ci.insert(other.to_owned(), runs);
+    both.activities.insert(other.to_owned(), quiet());
+    let none = MovedRepos::default();
+    let mut told = desk.look(&both, &mut NoCarry, &Told::default(), &none);
+    let mut asks = |follows: bool, minute: u64, moved: &MovedRepos| {
+        desk.follows = follows;
+        desk.now = began + Duration::from_secs(minute * 60);
+        both.take_calls();
+        told = desk.look(&both, &mut NoCarry, &told, moved);
+        let calls = both.take_calls();
+        let asked = ["merge_states", "looks"].map(|read| calls.get(read));
+        asked
+            .into_iter()
+            .flatten()
+            .map(|called| called.items)
+            .sum::<usize>()
+    };
+    assert_eq!([6, 12, 18].map(|minute| asks(true, minute, &none)), [1; 3]);
+    assert_eq!(asks(false, 24, &none), 2);
+
+    // Read again with the other one four minutes after its event, its answer may still be the one before it.
+    assert_eq!(asks(true, 25, &moved(Kind::PullRequestReview)), 1);
+    assert_eq!(
+        [29, 34, 39].map(|minute| asks(true, minute, &none)),
+        [2, 2, 1]
+    );
+}
+
+/// Breaks: name no reason, or another one than what had the look ask; or keep the reason of a look for the next.
+#[test]
+fn a_look_says_why_it_asks() {
+    let mut desk = Desk::open();
+    desk.follows = true;
+    let began = desk.now;
+    let told_by = |ci: Ci, failing: BTreeSet<Batch>| FakeGitHub {
+        activities: [(URL.to_owned(), quiet())].into(),
+        failing,
+        ..github(ci)
+    };
+    let ended = ci(HEAD, RollupState::Success, &[]);
+    let base = ended.base.clone();
+    let runs = told_by(ci(HEAD, RollupState::Pending, &[]), BTreeSet::new());
+    let refuses = told_by(ended.clone(), [Batch::Activity].into());
+    let github = told_by(ended, BTreeSet::new());
+    let pushed = |branch: &str| {
+        let mut moved = MovedRepos::default();
+        moved.hear(&GitHubEvent {
+            number: None,
+            branch: Some(branch.to_owned()),
+            ..event(Kind::Push)
+        });
+        moved
+    };
+    let none = MovedRepos::default();
+    let mut told = Told::default();
+    let mut whys = |github: &FakeGitHub, minute: u64, moved: &MovedRepos| {
+        desk.now = began + Duration::from_secs(minute * 60);
+        github.take_calls();
+        told = desk.look(github, &mut NoCarry, &told, moved);
+        let mut calls = github.take_calls();
+        ["merge_states", "looks"].map(|read| {
+            let called = calls.remove(read).unwrap_or_default();
+            called.whys.into_iter().collect::<Vec<_>>().join("; ")
+        })
+    };
+    let unread = "not read yet";
+    assert_eq!(whys(&github, 0, &none), ["", unread]);
+    assert_eq!(whys(&github, 1, &none), ["", ""]);
+    assert_eq!(whys(&github, 2, &moved(Kind::CheckRun)), ["", ""]);
+    let words = "words on it";
+    assert_eq!(whys(&github, 3, &moved(Kind::IssueComment)), ["", words]);
+    let late = "an answer right after its event";
+    assert_eq!(whys(&github, 8, &none), ["", late]);
+    let base = pushed(&base);
+    assert_eq!(whys(&github, 9, &base), ["a push to its base", ""]);
+    let own = "its own event";
+    assert_eq!(whys(&github, 10, &moved(Kind::PullRequest)), ["", own]);
+    assert_eq!(whys(&github, 15, &none), ["", late]);
+    // A look that GitHub refuses leaves what it was asked for to the next.
+    assert_eq!(
+        whys(&refuses, 16, &moved(Kind::IssueComment)),
+        [words, words]
+    );
+    let owed = "a look that failed";
+    assert_eq!(whys(&github, 17, &none), ["", owed]);
+    assert_eq!(whys(&github, 22, &none), ["", late]);
+    assert_eq!(whys(&runs, 23, &moved(Kind::CheckRun)), ["a check", ""]);
+    assert_eq!(whys(&runs, 28, &none), [late, ""]);
+    assert_eq!(whys(&runs, 33, &none), ["no event tells", ""]);
+}
+
+/// Breaks: take another request's event, a push to the request's branch, a new head, reviews at another head, an old answer
+/// or a merge state that GitHub works out for one another, or for nothing.
+#[test]
+fn a_look_says_what_moved_at_github() {
+    let mut desk = Desk::open();
+    desk.at_merge();
+    let began = desk.now;
+    let at = |head: &str, status: MergeStatus| FakeGitHub {
+        merge_state: [(URL.to_owned(), open_state(status))].into(),
+        ..github(ci(head, RollupState::Success, &[]))
+    };
+    let clean = at(HEAD, MergeStatus::Clean);
+    let none = MovedRepos::default();
+    let whys = |desk: &Desk, github: &FakeGitHub, last: &Told, moved: &MovedRepos| {
+        github.take_calls();
+        desk.look(github, &mut NoCarry, last, moved);
+        let mut calls = github.take_calls();
+        [&["checks"][..], &["merge_states", "looks"]].map(|reads| {
+            let called = reads.iter().filter_map(|read| calls.remove(read));
+            let whys = called.flat_map(|called| called.whys);
+            whys.collect::<Vec<_>>().join("; ")
+        })
+    };
+    let told = desk.look(&clean, &mut NoCarry, &Told::default(), &none);
+    let mut another = MovedRepos::default();
+    another.hear(&GitHubEvent {
+        number: Some(12),
+        ..event(Kind::PullRequest)
+    });
+    let others = "another request";
+    assert_eq!(whys(&desk, &clean, &told, &another), [others, others]);
+    let mut pushed = MovedRepos::default();
+    pushed.hear(&GitHubEvent {
+        number: None,
+        branch: Some("t9".to_owned()),
+        ..event(Kind::Push)
+    });
+    let branch = "a push to its branch";
+    assert_eq!(whys(&desk, &clean, &told, &pushed), [branch, ""]);
+    let ahead = at(MERGED, MergeStatus::Clean);
+    assert_eq!(whys(&desk, &ahead, &told, &pushed), [branch, "a new head"]);
+
+    desk.now = began + Duration::from_secs(5 * 60);
+    let old = ["no event tells", "events may be lost"];
+    assert_eq!(whys(&desk, &clean, &told, &none), old);
+    desk.now = began;
+
+    let working = at(HEAD, MergeStatus::Unknown);
+    let unsure = desk.look(&working, &mut NoCarry, &Told::default(), &none);
+    desk.now = began + Duration::from_secs(20);
+    let works = "GitHub works it out";
+    assert_eq!(whys(&desk, &clean, &unsure, &none), ["", works]);
+
+    desk.self_review(MERGED);
+    for role in ["security-auditor", "team-lead"] {
+        let there = Verdict {
+            sha: Some(commit_id(MERGED)),
+            ..verdict_of(role, Decision::Approve)
+        };
+        desk.write(role, there);
+    }
+    let reviews = "reviews at another head";
+    assert_eq!(whys(&desk, &clean, &told, &none), [reviews, reviews]);
+}
+
+/// Break: keep for an hour what GitHub answered right after an event, which may be older than it.
+#[test]
+fn an_answer_right_after_its_event_is_asked_for_again_after_five_minutes() {
+    let mut desk = Desk::open();
+    desk.follows = true;
+    let began = desk.now;
+    let mut github = github(ci(HEAD, RollupState::Success, &[]));
+    github.activities.insert(URL.to_owned(), quiet());
+    let none = MovedRepos::default();
+    let mut told = desk.look(&github, &mut NoCarry, &Told::default(), &none);
+    let mut moved = moved(Kind::PullRequestReview);
+    moved.hear(&event(Kind::IssueComment));
+    let mut asks = |minute: u64, moved: &MovedRepos| {
+        desk.now = began + Duration::from_secs(minute * 60);
+        github.take_calls();
+        told = desk.look(&github, &mut NoCarry, &told, moved);
+        let calls = github.take_calls();
+        ["merge_states", "looks"]
+            .map(|read| calls.get(read).map_or(0, |called| called.calls))
+    };
+    assert_eq!(asks(1, &moved), [0, 1]);
+    assert_eq!(
+        [5, 7, 13, 55].map(|minute| asks(minute, &none)),
+        [[0, 0], [0, 1], [0, 0], [0, 0]]
+    );
+}
+
+/// Breaks: date what an event moved by a look that could not read it again; or have looks in quick succession put off the
+/// next ask for a merge state that GitHub is working out.
+#[test]
+fn what_an_event_moved_or_github_works_out_is_no_newer_for_a_look() {
+    let mut desk = Desk::open();
+    desk.follows = true;
+    let began = desk.now;
+    let spoken = |status: MergeStatus| {
+        let mut github = FakeGitHub {
+            activities: [(URL.to_owned(), quiet())].into(),
+            ..github(ci(HEAD, RollupState::Success, &[]))
+        };
+        if let Some(state) = github.merge_state.get_mut(URL) {
+            state.status = status;
+        }
+        github
+    };
+    let none = MovedRepos::default();
+    let first = desk.look(
+        &spoken(MergeStatus::Clean),
+        &mut NoCarry,
+        &Told::default(),
+        &none,
+    );
+    desk.now = began + Duration::from_secs(60);
+    let mut refusing = spoken(MergeStatus::Clean);
+    refusing.failing.insert(Batch::Activity);
+    let comment = moved(Kind::IssueComment);
+    let unread = desk.look(&refusing, &mut NoCarry, &first, &comment);
+    let read = unread.of(&pull(URL)).expect("the request").read();
+    assert_eq!(read, Some(began));
+
+    let working = spoken(MergeStatus::Unknown);
+    desk.now = began;
+    let mut told = desk.look(&working, &mut NoCarry, &Told::default(), &none);
+    let asks = [10, 20].map(|second| {
+        desk.now = began + Duration::from_secs(second);
+        working.take_calls();
+        told = desk.look(&working, &mut NoCarry, &told, &none);
+        working.take_calls().contains_key("merge_states")
+    });
+    assert_eq!(asks, [false, true]);
+}
+
+/// A carry that keeps why it was asked last; nothing where nobody asked it.
+#[derive(Default)]
+struct AskedFor(Option<String>);
+
+impl Carries for AskedFor {
     type Error = Infallible;
 
     fn heads(&mut self, _: &PullRequestRef, _: &Sha) -> Result<Vec<Sha>, Infallible> {
-        self.0 += 1;
+        self.0 =
+            Some(Reason::here().map_or("no reason".to_owned(), |why| why.to_string()));
         Ok(Vec::new())
     }
 
@@ -1848,33 +3026,34 @@ impl Carries for Counted {
 }
 
 /// A task is read anew once its log, its request, the branch of its merge or the head moved, or an event may be lost;
-/// what was read of it before stands else. Breaks, each in turn: read each task at each look; read none again; take a
+/// what was read of it before stands else, and each read says which of them it was. Breaks, each in turn: name another reason; read each task at each look; read none again; take a
 /// check's end for a commit; read all of a repository at a push or a request's event; never read again without an event.
 #[test]
 fn a_task_is_read_anew_only_once_it_moved() {
     let mut desk = Desk::open();
     desk.at_merge();
     let read = |desk: &Desk, head: &str, last: &Told, moved: &MovedRepos| {
-        let mut carry = Counted::default();
+        let mut carry = AskedFor::default();
         let told = desk.look(
             &github(ci(head, RollupState::Success, &[])),
             &mut carry,
             last,
             moved,
         );
-        (carry.0 > 0, told)
+        (carry.0, told)
     };
     let none = MovedRepos::default();
     let (first, told) = read(&desk, HEAD, &Told::default(), &none);
-    assert!(first);
+    assert_eq!(first.as_deref(), Some("not read yet"));
     let (again, same) = read(&desk, HEAD, &told, &none);
-    assert!(!again, "nothing moved");
+    assert_eq!(again, None, "nothing moved");
     assert_eq!(
         desk.answer("manager", Some(&same)).expect("the moves"),
         desk.answer("manager", Some(&told)).expect("the moves")
     );
-    assert!(
-        !read(&desk, HEAD, &told, &moved(Kind::CheckSuite)).0,
+    assert_eq!(
+        read(&desk, HEAD, &told, &moved(Kind::CheckSuite)).0,
+        None,
         "checks ended"
     );
     let push = |branch: &str| GitHubEvent {
@@ -1886,26 +3065,27 @@ fn a_task_is_read_anew_only_once_it_moved() {
         number: Some(12),
         ..event(Kind::PullRequest)
     };
-    for (event, anew) in [
-        (push("main"), true),
-        (push("a-topic"), false),
-        (event(Kind::PullRequest), true),
-        (another, false),
-        (event(Kind::IssueComment), false),
+    for (event, why) in [
+        (push("main"), Some("a push to its base")),
+        (push("a-topic"), None),
+        (event(Kind::PullRequest), Some("its own event")),
+        (another, None),
+        (event(Kind::IssueComment), None),
     ] {
         let mut moved = MovedRepos::default();
         moved.hear(&event);
-        assert_eq!(read(&desk, HEAD, &told, &moved).0, anew, "{event:?}");
+        let anew = read(&desk, HEAD, &told, &moved).0;
+        assert_eq!(anew.as_deref(), why, "{event:?}");
     }
-    assert!(
-        read(&desk, MERGED, &told, &moved(Kind::CheckSuite)).0,
-        "another head"
-    );
+    let pushed = read(&desk, MERGED, &told, &moved(Kind::CheckSuite)).0;
+    assert_eq!(pushed.as_deref(), Some("a new head"));
     desk.now += Duration::from_secs(5 * 60);
-    assert!(read(&desk, HEAD, &told, &none).0, "an event may be lost");
+    let old = read(&desk, HEAD, &told, &none).0;
+    assert_eq!(old.as_deref(), Some("no event tells"));
     desk.now = Stopped.now();
     desk.verdict("team-lead", Decision::Approve);
-    assert!(read(&desk, HEAD, &told, &none).0, "a verdict came");
+    let written = read(&desk, HEAD, &told, &none).0;
+    assert_eq!(written.as_deref(), Some("its task"), "a verdict came");
 }
 
 /// Breaks: say that it stands anew at each read, and a button is read for nothing; keep the first moment for ever, and
@@ -2015,21 +3195,21 @@ fn a_request_of_the_owners_list_is_read_until_its_item_is_gone_and_again_when_as
         ..event(Kind::PullRequest)
     };
     standings.hear(&merged);
-    assert!(look());
-    assert_eq!(
-        github.batched(Batch::MergeStates).len(),
-        2,
-        "the repository moved"
-    );
-    standings.ask(&pull(ASIDE));
-    for _ in 0..2 {
+    // How many requests each look asks about.
+    let asks = || {
+        github.take_calls();
         assert!(look());
-        assert_eq!(
-            github.batched(Batch::MergeStates),
-            [ASIDE],
-            "that one alone, once"
-        );
-    }
+        let calls = github.take_calls();
+        let asked = ["merge_states", "looks"].map(|read| calls.get(read));
+        asked
+            .into_iter()
+            .flatten()
+            .map(|called| called.items)
+            .sum::<usize>()
+    };
+    assert_eq!(asks(), 2, "the repository moved");
+    standings.ask(&pull(ASIDE));
+    assert_eq!([asks(), asks()], [1, 0], "that one alone, once");
 
     let gone = AwaitedDone {
         n: 1,
@@ -2047,6 +3227,200 @@ fn a_request_of_the_owners_list_is_read_until_its_item_is_gone_and_again_when_as
     };
     room.add(vec![Record::Awaited(asks)]).expect("the question");
     assert!(look(), "a request that the words of an item link");
+}
+
+/// Breaks: tell of the linked ones alone as if they were all; take one that no task links for ours; tell a linked one twice; ask for the requests of a
+/// repository that no project names; pass over one that a glob alone names, or that GitHub told of since; ask for an account's
+/// repositories at each look, or never again once it did not answer; let go of what was told while the projects do not read; ask at each look; hear of no change; let go what GitHub told once it does not
+/// answer; or ask at each look for what it does not show.
+#[test]
+fn an_open_request_that_no_task_links_is_told_as_not_known_to_be_ours() {
+    let site: Repo = "acme/site".parse().expect("a repository");
+    let unlinked = pull("https://github.com/acme/site/pull/7");
+    let here = pull(URL).repo;
+    let desk = Desk::open();
+    let build = TempDir::new().expect("a folder");
+    let projects = format!(
+        "site = [\"{site}\", \"{here}\"]\nlabs = [\"acme-labs/in*\", \"acme-labs/la*\"]\n"
+    );
+    fs::write(build.path().join("projects.toml"), projects).expect("the projects");
+    let labs = |name: &str| -> Repo {
+        format!("acme-labs/{name}").parse().expect("a repository")
+    };
+    let cache = TempDir::new().expect("a folder");
+    let standings = OpenRequests::of(room(cache.path()));
+    let open_at = |pr: &PullRequestRef, head: &str| OpenPull {
+        pr: pr.clone(),
+        title: String::new(),
+        body: String::new(),
+        draft: head == HEAD,
+        opened: Stopped.now().into(),
+        branch: "patch".to_owned(),
+        base: TRUNK.to_owned(),
+        fork: true,
+        ours: false,
+        lines: 1,
+        files: Vec::new(),
+        commits: vec![commit_id(MERGED), commit_id(head)],
+    };
+    // A look at GitHub, which shows the request at `head` or not the repository, and the `owned` ones of the account; how
+    // many lists of requests and of repositories it was asked for.
+    let whys = Mutex::new(Vec::new());
+    let with_a_request = Mutex::new(vec!["indexer", "other"]);
+    let asked = |head: Option<&str>, owned: Option<Vec<Repo>>| {
+        let mut github = github(ci(HEAD, RollupState::Success, &[]));
+        let here = [ASIDE, URL].map(|url| open_at(&pull(url), HEAD));
+        github
+            .open_in
+            .insert(pull(URL).repo.to_string(), here.into());
+        for name in with_a_request.lock().expect("no panic").iter() {
+            let one = pull(&format!("https://github.com/{}/pull/1", labs(name)));
+            let open = vec![open_at(&one, HEAD)];
+            github.open_in.insert(one.repo.to_string(), open);
+        }
+        github.repositories_of = owned
+            .map(|repos| ("acme-labs".to_owned(), repos))
+            .into_iter()
+            .collect();
+        match head {
+            Some(head) => {
+                let open = vec![open_at(&unlinked, head)];
+                github.open_in.insert(site.to_string(), open);
+            }
+            None => {
+                github.hidden.insert(site.clone());
+            }
+        }
+        let github = Arc::new(github);
+        let reading = github.clone();
+        let looks = RequestSources {
+            store: Arc::clone(desk.folder.shared().reading()),
+            settings: Settings::from(SettingsSet {
+                build: Build::at(build.path()),
+                config: desk.config.clone(),
+                limits: StaffLimits::default(),
+            }),
+            github: github.clone(),
+            carry: Arc::new(KeptCarry::new(
+                github.clone(),
+                Known::new(cache.path()),
+                Carry::monotonic(),
+            )),
+            checks: Box::new(move |prs| reading.checks(prs)),
+        };
+        let first = standings.repositories().is_empty();
+        standings
+            .look(&looks, &KeptFiles::default())
+            .expect("a look");
+        if first {
+            assert_eq!(standings.repositories(), BTreeSet::new());
+            assert_eq!(standings.under_review(&pull(URL).repo), None);
+        }
+        standings.list_open(&looks);
+        let calls = github.take_calls();
+        if let Some(lists) = calls.get("open_heads") {
+            assert_eq!(lists.calls, 1, "one question for all of them");
+            whys.lock().expect("no panic").push(lists.whys.clone());
+        }
+        ["open_heads", "repositories"]
+            .map(|name| calls.get(name).map_or(0, |called| called.items))
+    };
+    let is_told = |head: &str| {
+        let told = UnderReview {
+            name: unlinked.clone().into(),
+            head: commit_id(head),
+            base: ReviewBase::Branch(TRUNK.to_owned()),
+            ours: false,
+            branch: None,
+            below: None,
+            draft: head == HEAD,
+            pushed: None,
+        };
+        assert_eq!(standings.under_review(&site), Some(vec![told]));
+    };
+
+    assert_eq!(asked(Some(HEAD), None), [2, 1], "each named in full");
+    is_told(HEAD);
+    let told = standings.under_review(&here).expect("they are known");
+    let told: Vec<(&ReviewName, bool)> =
+        told.iter().map(|one| (&one.name, one.ours)).collect();
+    let (linked, beside) = (pull(URL).into(), pull(ASIDE).into());
+    assert_eq!(told, [(&linked, true), (&beside, false)], "each once");
+    assert_eq!(
+        standings.repositories(),
+        [site.clone(), here.clone()].into()
+    );
+
+    let owned = || Some(vec![labs("indexer"), labs("other")]);
+    assert_eq!(asked(Some(MERGED), owned()), [0, 0], "nothing moved");
+    is_told(HEAD);
+    let pushed = GitHubEvent {
+        repo: site.clone(),
+        number: Some(unlinked.number),
+        change: Some(PrChange::Pushed),
+        ..event(Kind::PullRequest)
+    };
+    standings.hear(&pushed);
+    assert_eq!(asked(None, None), [1, 0], "that repository alone");
+    is_told(HEAD);
+    assert_eq!(asked(Some(MERGED), None), [0, 0], "it just did not answer");
+    standings.hear(&pushed);
+    assert_eq!(asked(Some(MERGED), None), [1, 0]);
+    is_told(MERGED);
+    standings.hear(&GitHubEvent {
+        head: Some(commit_id(MERGED)),
+        change: Some(PrChange::Aside),
+        ..pushed.clone()
+    });
+    assert_eq!(asked(Some(MERGED), None), [0, 0], "it is listed so");
+
+    desk.folder.clock().pass(Duration::from_secs(5 * 60));
+    let [_, accounts] = asked(Some(MERGED), owned());
+    assert_eq!(accounts, 1, "it did not answer before");
+    let found = [labs("indexer"), site.clone(), here];
+    assert_eq!(
+        standings.repositories(),
+        found.into(),
+        "none that no glob holds"
+    );
+    let later = GitHubEvent {
+        repo: labs("later"),
+        number: Some(1),
+        change: Some(PrChange::State),
+        ..event(Kind::PullRequest)
+    };
+    for what in ["that one alone", "it is known to have none"] {
+        standings.hear(&later);
+        assert_eq!(asked(Some(MERGED), owned()), [1, 0], "{what}");
+    }
+    standings.hear(&pushed);
+    assert_eq!(asked(None, owned()), [1, 0]);
+    desk.folder.clock().pass(Duration::from_secs(5 * 60));
+    with_a_request.lock().expect("no panic").push("later");
+    let [lists, _] = asked(Some(MERGED), owned());
+    assert_eq!(lists, 4, "each is old");
+    let all = standings.repositories();
+    assert!(all.contains(&labs("later")), "{all:?}");
+    fs::write(build.path().join("projects.toml"), "site =").expect("a cut file");
+    assert_eq!(asked(Some(MERGED), owned()), [0, 0]);
+    assert_eq!(standings.repositories(), all, "what was told stays");
+    let whys = whys.into_inner().expect("no panic");
+    let whys: Vec<Vec<&str>> = whys
+        .iter()
+        .map(|whys| whys.iter().map(String::as_str).collect())
+        .collect();
+    let (unread, moved) = ("not read yet", "another request");
+    let asked_again = [
+        vec![unread],
+        vec![moved],
+        vec![moved],
+        vec!["not read yet and events may be lost"],
+        vec![unread],
+        vec![moved],
+        vec![moved],
+        vec!["a look that failed and events may be lost"],
+    ];
+    assert_eq!(whys, asked_again);
 }
 
 /// The files of a request are told after a look, at its head alone, and read once while they stand. Breaks, each in
@@ -2112,17 +3486,129 @@ fn a_requests_files_are_listed_after_a_look_and_told_at_their_head() {
     assert_eq!(files(), Some(vec!["b.rs".to_owned()]));
 }
 
+/// Something done beside a request, as a label or another text, moves nothing that is held of it as the event names it.
+/// Breaks: ask at each label; or pass over one that names another head, another base or a draft, as the event before it may
+/// be lost, or a changed title, base or merge by itself.
+#[test]
+fn what_is_done_beside_a_request_asks_nothing_of_it() {
+    let round = Round::of(ci(HEAD, RollupState::Success, &[]));
+    let mut second = 0;
+    let mut asks = || {
+        second += 1;
+        round.asks(Duration::from_secs(second), ["merge_states", "looks"])
+    };
+    assert_eq!(asks(), [0, 1], "the first look");
+    for (head, base, draft, change, asked) in [
+        (HEAD, "main", false, PrChange::Aside, [0, 0]),
+        (MERGED, "main", false, PrChange::Aside, [0, 1]),
+        (HEAD, "next", false, PrChange::Aside, [0, 1]),
+        (HEAD, "main", true, PrChange::Aside, [0, 1]),
+        (HEAD, "main", false, PrChange::Edited, [0, 1]),
+    ] {
+        round.hears(GitHubEvent {
+            head: Some(commit_id(head)),
+            change: Some(change),
+            base: Some(Base {
+                branch: base.to_owned(),
+                tip: commit_id(MERGED),
+            }),
+            draft: Some(draft),
+            ..event(Kind::PullRequest)
+        });
+        assert_eq!(asks(), asked, "{change:?} at {head}, {base}, {draft}");
+    }
+}
+
+/// The event of a push was lost, and the list of its repository, read for another request, shows the new head while the
+/// request itself is held at the old one. Break: take the request for known at a head that the list alone has.
+#[test]
+fn a_label_at_a_head_that_the_list_alone_has_mends_a_lost_push() {
+    let mut round = Round::of(ci(HEAD, RollupState::Success, &[]));
+    let pr = pull(URL);
+    let asks = |round: &Round, second| round.asks(Duration::from_secs(second), ["looks"]);
+    assert_eq!(asks(&round, 1), [1], "the first look");
+    let mut lists = github(ci(HEAD, RollupState::Success, &[]));
+    let pushed = OpenPull {
+        pr: pr.clone(),
+        title: String::new(),
+        body: String::new(),
+        draft: false,
+        opened: Stopped.now().into(),
+        branch: "t9".to_owned(),
+        base: "main".to_owned(),
+        fork: false,
+        ours: true,
+        lines: 1,
+        files: Vec::new(),
+        commits: vec![commit_id(MERGED)],
+    };
+    lists.open_in.insert(pr.repo.to_string(), vec![pushed]);
+    let own = mem::replace(&mut round.looks.github, Arc::new(lists));
+    round.standings.work_goes_on_in([pr.repo].into());
+    round.standings.list_open(&round.looks);
+    round.looks.github = own;
+
+    round.hears(GitHubEvent {
+        head: Some(commit_id(MERGED)),
+        change: Some(PrChange::Aside),
+        ..event(Kind::PullRequest)
+    });
+    assert_eq!(asks(&round, 2), [1]);
+}
+
+/// GitHub tells of one act by several events, and one look answers them all. Break: begin it at the first of them.
+#[test]
+fn the_events_of_one_act_are_answered_by_one_look() {
+    let Round {
+        standings,
+        github,
+        looks,
+        desk,
+        _known: known,
+        ..
+    } = Round::of(ci(HEAD, RollupState::Success, &[]));
+    let (looked, ended) = mpsc::channel();
+    let follows = Arc::clone(&standings).follow(looks, move || {
+        let _ = looked.send(());
+    });
+    follows.expect("a thread");
+    let long = Duration::from_secs(30);
+    ended.recv_timeout(long).expect("the first look");
+    github.take_calls();
+    for change in [PrChange::Pushed, PrChange::Edited, PrChange::Edited] {
+        standings.hear(&GitHubEvent {
+            head: Some(commit_id(HEAD)),
+            change: Some(change),
+            ..event(Kind::PullRequest)
+        });
+        let early = ended.recv_timeout(Duration::from_secs(1));
+        assert!(early.is_err(), "a look between two events");
+    }
+    ended.recv_timeout(long).expect("the look they call for");
+    assert_eq!(github.take_calls()["looks"].calls, 1);
+    drop((desk, known));
+}
+
 /// The requests under review are told once a look has read them, a draft's left out, and whether the company opened each.
 /// The heads of the linked ones are told with a draft's.
 /// Breaks: leave the draft out of the linked heads; tell none before the first look as if no request were open; take a stranger's for ours;
-/// leave out one from a fork; or take one from there for ours, since we opened it.
+/// leave out one from a fork; take one from there for ours, since we opened it; or leave out the head of one that merged and is reviewed on.
 #[test]
 fn the_requests_under_review_are_not_known_before_the_first_look() {
     let desk = Desk::open();
     let cache = TempDir::new().expect("a folder");
     let standings = OpenRequests::of(room(cache.path()));
+    let pushed: At = "2026-07-20T10:00:00+00:00".parse().expect("a moment");
     let look = |ci: Ci| {
-        let github = Arc::new(github(ci));
+        let activity = Activity {
+            pushed: Some(pushed),
+            notes: Vec::new(),
+            opener: ci.opener.clone(),
+        };
+        let github = Arc::new(FakeGitHub {
+            activities: [(URL.to_owned(), activity)].into(),
+            ..github(ci)
+        });
         let reading = github.clone();
         let looks = RequestSources {
             store: Arc::clone(desk.folder.shared().reading()),
@@ -2138,6 +3624,7 @@ fn the_requests_under_review_are_not_known_before_the_first_look() {
         standings
             .look(&looks, &KeptFiles::default())
             .expect("a look");
+        standings.list_open(&looks);
         standings.under_review(&pull(URL).repo)
     };
     assert_eq!(standings.under_review(&pull(URL).repo), None);
@@ -2147,11 +3634,14 @@ fn the_requests_under_review_are_not_known_before_the_first_look() {
         ..ready.clone()
     };
     let open = UnderReview {
-        pr: pull(URL),
+        name: pull(URL).into(),
         head: ready.head.clone(),
-        base: ready.base.clone(),
+        base: ReviewBase::Branch(ready.base.clone()),
+        below: None,
         ours: true,
+        branch: Some(ready.branch.clone()),
         draft: false,
+        pushed: Some(pushed.into()),
     };
     let begun = UnderReview {
         draft: true,
@@ -2175,11 +3665,29 @@ fn the_requests_under_review_are_not_known_before_the_first_look() {
     };
     let theirs = UnderReview {
         ours: false,
+        branch: None,
         ..open
     };
     assert_eq!(look(stranger), Some(vec![theirs.clone()]));
     standings.hear(&event(Kind::PullRequest));
+    let other = URL.replace("/pull/9", "/pull/31");
+    let owed = ReviewOwed {
+        url: pull(&other),
+        head: commit_id("e"),
+    };
+    let settled = PrSettled {
+        url: pull(&other).into(),
+        state: PrState::Merged,
+    };
+    for body in [linked(&other), owed.into(), settled.into()] {
+        let manager = session("local_manager");
+        desk.folder
+            .append("T-0001", &manager, body, None)
+            .expect("an event");
+    }
     assert_eq!(look(forked), Some(vec![theirs]));
+    let heads = standings.told().linked_heads();
+    assert_eq!(heads.get(&pull(&other)), Some(&commit_id("e")));
 }
 
 /// The merge table and the list of a request's files read GitHub once between them, also after a push the reviews are not
@@ -2189,6 +3697,8 @@ fn the_requests_under_review_are_not_known_before_the_first_look() {
 fn a_requests_files_are_read_once_whoever_asks() {
     let desk = Desk::open();
     desk.at_merge();
+    // Its files tell that a developer reviews it too.
+    desk.write("peer", verdict_of("developer", Decision::Approve));
     let kept = KeptFiles::default();
     let reads = |github: FakeGitHub| {
         let cache = TempDir::new().expect("a folder");
@@ -2304,6 +3814,7 @@ fn a_look_that_left_something_untold_is_followed_soon() {
     assert_eq!(rest(&told), Duration::from_secs(5 * 60));
     let failing = FakeGitHub {
         parents_fail: true,
+        activities: Default::default(),
         ..github(ci(MERGED, RollupState::Success, &[]))
     };
     assert_eq!(rest(&failing), Duration::from_secs(15));
@@ -2362,7 +3873,7 @@ fn one_paused(state: RollupState) -> FakeGitHub {
 }
 
 /// One account's used-up limit leaves the other's requests told. Breaks: fail the whole look, and the other's red checks
-/// stay unknown; take the request not read for one that is gone; or call it as fresh as the look.
+/// stay unknown; take the request not read for one that is gone; call it as fresh as the look; or give no time of its last read.
 #[test]
 fn a_used_up_limit_stops_the_requests_of_its_own_account_alone() {
     let mut desk = Desk::open();
@@ -2393,6 +3904,10 @@ fn a_used_up_limit_stops_the_requests_of_its_own_account_alone() {
     assert!(
         part.fresh(&pull(URL), desk.now).is_none(),
         "it was told five minutes ago"
+    );
+    assert_eq!(
+        part.old_reads(&pull(URL), desk.now),
+        (Some(start), Some(start))
     );
     assert_eq!(
         part.rest(),
@@ -2488,8 +4003,7 @@ fn developer_next_reads_no_plan_and_carries_the_hold() {
     let desk = Desk::open();
     let plan =
         "| task | owner | state |\n|---|---|---|\n| A | free (developer) | open |\n";
-    std::fs::write(desk.folder.root().join(&desk.task).join("plan.md"), plan)
-        .expect("a plan");
+    fs::write(desk.folder.root().join(&desk.task).join("plan.md"), plan).expect("a plan");
     let hold = Change::Held {
         at: AT.parse().expect("a moment"),
         entry: "W-0001".to_owned(),
@@ -2507,7 +4021,9 @@ fn developer_next_reads_no_plan_and_carries_the_hold() {
     let reads = Reads {
         store: desk.folder.store(),
         staff: Some(&staff),
+        limits: &StaffLimits::default(),
         told: None,
+        movers: None,
         conflicts: Some(&ConflictsTold::default()),
         ledger: None,
         holds: &|_| Ok(Vec::new()),

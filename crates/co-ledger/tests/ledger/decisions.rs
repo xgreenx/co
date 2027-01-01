@@ -30,7 +30,10 @@ use co_core::{
     DecisionId,
     company::OWNER,
 };
-use co_fixtures::Suite;
+use co_fixtures::{
+    Suite,
+    tasks::repositories,
+};
 use co_ledger::{
     LogError,
     Projects,
@@ -418,7 +421,7 @@ impl Records {
     ) -> Result<String, Box<dyn Error>> {
         let mine = Task {
             id: "T-0001".to_owned(),
-            repos: vec!["acme/site".to_owned()],
+            repos: repositories(&["acme/site"]),
             ..Task::default()
         };
         let projects = Projects::of(&Build::compiled())?;
@@ -527,46 +530,6 @@ fn an_answer_is_found_by_the_words_of_its_question() -> Outcome {
             "T-0132 Q4 Should the courier pay a new neighbour's door-bell? (questions.md) [5 of 5 words]\n    \
          :13 - **Answer ({OWNER}, 2026-11-26 ~10:05 UTC):** \"Yes, let's ask the porter to look at my new list\"."
         )
-    );
-    Ok(())
-}
-
-/// test_case_3_a_settles_line_in_the_re_asks_words_outranks_the_wrong_section
-///
-/// Red when a ledger row is matched on the owner's words alone, not its settles line: "New papper on Monday
-/// nihgt" shares no term with the re-ask, and T-0003's other section does.
-#[test]
-fn a_settles_line_in_the_re_asks_words_outranks_the_wrong_section() -> Outcome {
-    let mut records = Records::new();
-    records.task(
-        "T-0003",
-        "Move the desk upstairs",
-        &[(
-            "questions.md",
-            &format!(
-                "# questions\n\n\
-             ## Q1 Back room first\n\n- **Situation**: printer 2.4.0 in the back room.\n- **Answer**: {OWNER}, 2026-11-06: \
-             \"Ask bo\".\n\n\
-             ## Q3 Which evening\n\n- **Situation**: s\n- **Answer:** {OWNER}, 2026-11-07: \"New papper on Monday \
-             nihgt, the old rolls go to the school\".\n"
-            ),
-        )],
-    );
-    records.add(
-        row(
-            "2026-11-07",
-            ".tasks/T-0003/questions.md:11",
-            &format!("the old rolls leave printer 2.4.0 the evening before the next shop opening; {OWNER} has the van"),
-            "New papper on Monday nihgt, the old rolls go to the school",
-        )
-        .task("T-0003"),
-    )?;
-
-    let printed = records.recalled(&["printer 2.4.0", "before the next shop opening"])?;
-
-    assert!(
-        printed.starts_with("P-0001 2026-11-07 T-0003 \"New papper on Monday nihgt"),
-        "{printed}"
     );
     Ok(())
 }
@@ -1149,7 +1112,8 @@ fn a_page_decision_waits_until_somebody_says_what_it_asks() -> Outcome {
 /// A line of the owner's words is undecided until a decision cites it or holds its words, or the manager says why it
 /// holds none. A decision of another task with the same words, said the same day, holds none of its lines. Breaks: count
 /// only the cited lines, and a decision recorded from elsewhere leaves its line undecided; let the words of any task's
-/// decision hold a line; or let a line that a decision cites be called plain.
+/// decision hold a line; let a line that a decision cites be called plain; or take the word of
+/// one person, or a confirmation of another reason.
 #[test]
 fn a_line_of_the_owner_no_decision_holds_is_undecided() -> Outcome {
     let mut records = Records::new();
@@ -1203,13 +1167,41 @@ fn a_line_of_the_owner_no_decision_holds_is_undecided() -> Outcome {
     records.log.push_str(&format!("{}\n", line.line()?));
 
     let sayings = Saying::all(&intake);
+    let undecided = |ledger: &Ledger| -> Vec<usize> {
+        let undecided = ledger.undecided("T-0001", &sayings).into_iter();
+        undecided.map(|saying| saying.number).collect()
+    };
+    assert_eq!(undecided(&records.ledger()?), [3, 4], "one person said so");
+    let second = Signature {
+        by: "local_lead",
+        ..by
+    };
+    let agreed = records.ledger()?.agree(&source(3)?, second)?;
+    records.log.push_str(&format!("{}\n", agreed.line()?));
     let ledger = records.ledger()?;
-    let undecided: Vec<usize> = ledger
-        .undecided("T-0001", &sayings)
-        .into_iter()
-        .map(|saying| saying.number)
-        .collect();
-    assert_eq!(undecided, [4]);
+    assert_eq!(undecided(&ledger), [4]);
+    let twice = |line: usize| -> Result<Option<String>, Box<dyn Error>> {
+        Ok(ledger
+            .agree(&source(line)?, second)
+            .err()
+            .map(|e| e.to_string()))
+    };
+    for line in [3, 4] {
+        let refused = twice(line)?.ok_or("nothing waits")?;
+        assert!(refused.contains("waits for no confirmation"), "{refused}");
+    }
+    assert_eq!(
+        twice(1)?,
+        Some(format!("{} holds {}", source(1)?, cited.id))
+    );
+
+    let anew = ledger.plain(source(3)?, "rule D-12".parse()?, by)?;
+    let log = format!("{}{}\n", records.log, anew.line()?);
+    assert_eq!(
+        undecided(&log.parse()?),
+        [3, 4],
+        "another reason waits anew"
+    );
 
     let refused = |source: Source, because: Because| {
         ledger

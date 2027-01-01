@@ -8,12 +8,18 @@ use std::{
     io::Write as _,
     path::PathBuf,
     sync::Arc,
+    thread,
 };
 
 use co_core::{
     At,
     Build,
     Clock as _,
+    PrOutside,
+};
+use co_fixtures::tasks::{
+    pull,
+    session,
 };
 use co_messages::messages::{
     WatcherNotice,
@@ -24,6 +30,7 @@ use co_messages::messages::{
         Sent,
         Wake,
     },
+    room::Part,
 };
 use co_run::Runs;
 use co_store::{
@@ -33,10 +40,15 @@ use co_store::{
     roster::{
         Change,
         Except,
+        Rest,
+        RestEnd,
     },
 };
 use co_watch::{
-    duty::Passed,
+    duty::{
+        Duty as _,
+        Passed,
+    },
     overtime::Overtime,
     placeline::PlaceLine,
     rowruns::RowRuns,
@@ -46,6 +58,8 @@ use crate::duties::Desk;
 
 const TASK: &str = "T-0001";
 const COOK: &str = "local_cook";
+/// A team lead, who gets asks by name.
+const CHEF: &str = "local_chef";
 /// The request of the row.
 const URL: &str = "https://github.com/acme/shop/pull/12";
 
@@ -115,11 +129,37 @@ impl Desk {
         self.roster(lifted, "lifted");
     }
 
+    /// The member `name` is put to rest at `clock`.
+    fn rests_from(&self, clock: &str, name: &str) {
+        let rest = Rest {
+            at: Desk::moment(clock),
+            name: name.to_owned(),
+            by: CHEF.to_owned(),
+            why: "a test".to_owned(),
+            size: None,
+        };
+        self.roster(Change::Rest(rest), "rest");
+    }
+
+    fn ends_rest(&self, clock: &str, name: &str) {
+        let end = RestEnd {
+            at: Desk::moment(clock),
+            name: name.to_owned(),
+            by: CHEF.to_owned(),
+        };
+        self.roster(Change::RestEnd(end), "rest");
+    }
+
     /// What a pass at `clock` asked the cook, where one point has 15 minutes and three have 40.
     fn asks(&self, clock: &str) -> Vec<String> {
+        self.asks_of(COOK, clock)
+    }
+
+    /// The same of `member`, and of nobody else.
+    fn asks_of(&self, member: &str, clock: &str) -> Vec<String> {
         let sent = self.sends(clock).into_iter();
         sent.map(|(to, _, text)| {
-            assert_eq!(to, [COOK]);
+            assert_eq!(to, [member]);
             text
         })
         .collect()
@@ -142,6 +182,15 @@ impl Desk {
     /// What a pass at `clock` sent, each with its readers and whether it is a notice.
     fn sends(&self, clock: &str) -> Vec<(Vec<String>, bool, String)> {
         self.at(&format!("2026-12-17T{clock}:00Z"));
+        let Passed::Told(ids) = self.duties.turn(&mut self.overtime()) else {
+            panic!("the turn did not run")
+        };
+        let sent = ids.into_iter().map(|id| self.room.logged(id));
+        sent.map(|sent| (sent.to, sent.notice, sent.text)).collect()
+    }
+
+    /// The duty as a pass now finds it.
+    fn overtime(&self) -> Overtime {
         let [build, queue] = ["build", "queue"].map(|name| self.tasks.root().join(name));
         for folder in [&build, &queue] {
             fs::create_dir_all(folder).unwrap();
@@ -159,19 +208,14 @@ impl Desk {
         .unwrap();
         let runs = RowRuns::of(Some(Runs::at(queue).unwrap()));
         runs.renew(self.tasks.clock().now()).unwrap();
-        let mut duty = Overtime {
+        Overtime {
             store: Arc::clone(self.store.reading()),
             room: Arc::clone(&self.room),
             runs: Arc::new(runs),
             line: Arc::new(line),
             build: Build::at(build),
             sends: self.duties.sends.clone(),
-        };
-        let Passed::Told(ids) = self.duties.turn(&mut duty) else {
-            panic!("the turn did not run")
-        };
-        let sent = ids.into_iter().map(|id| self.room.logged(id));
-        sent.map(|sent| (sent.to, sent.notice, sent.text)).collect()
+        }
     }
 }
 
@@ -197,11 +241,11 @@ impl Desk {
         id
     }
 
-    /// The cook parks the ask `id` until run 128.
+    /// The chef parks the ask `id` until run 128.
     fn waits_for_a_run(&self, clock: &str, id: MessageId) {
         let parked = Parked {
             id,
-            by: COOK.to_owned(),
+            by: CHEF.to_owned(),
             at: Desk::moment(clock),
             until: "run 128".parse().unwrap(),
             reason: "It weighs the flour.".to_owned(),
@@ -214,16 +258,19 @@ impl Desk {
     }
 }
 
-/// Breaks: ask at each pass; count from when it was sent; ask of one that is parked, or of one whose member left; or count the time before the park's
+/// Breaks: ask at each pass; count from when it was sent; ask of one that is parked, that a
+/// worker has from before or whose member left; or count the time before the park's
 /// end.
 #[test]
 fn an_ask_has_the_time_of_one_point_from_its_read_or_the_end_of_its_park() {
     let desk = Desk::kitchen(&[]);
+    desk.hire(CHEF, "chef", "team-lead");
     let [first, second] = [("10:00", "M-200101"), ("10:04", "M-200102")]
-        .map(|(clock, id)| desk.hands(COOK, clock, id));
+        .map(|(clock, id)| desk.hands(CHEF, clock, id));
     desk.hands("local_gone", "10:00", "M-200103");
+    desk.hands(COOK, "10:00", "M-200104");
     desk.waits_for_a_run("10:05", second);
-    assert_eq!(desk.asks("10:14"), [""; 0]);
+    assert_eq!(desk.asks_of(CHEF, "10:14"), [""; 0]);
     let question = |ask: MessageId, used: &str| {
         format!(
             "The time of these asks is over, 15 min each. What holds them up?\n- {ask} from baker, {used} with you\nAnswer \
@@ -231,26 +278,26 @@ fn an_ask_has_the_time_of_one_point_from_its_read_or_the_end_of_its_park() {
              Work that is larger gets a row of a plan, and the ask an answer that names it."
         )
     };
-    assert_eq!(desk.asks("10:15"), [question(first, "15 min")]);
-    assert_eq!(desk.asks("10:40"), [""; 0]);
+    assert_eq!(desk.asks_of(CHEF, "10:15"), [question(first, "15 min")]);
+    assert_eq!(desk.asks_of(CHEF, "10:40"), [""; 0]);
 
     let over = Needed {
         need: Need::of("run 128"),
         stands: Stands::Done,
     };
     desk.room.meet(&[over], Desk::moment("11:00")).unwrap();
-    assert_eq!(desk.asks("11:14"), [""; 0]);
-    assert_eq!(desk.asks("11:16"), [question(second, "16 min")]);
+    assert_eq!(desk.asks_of(CHEF, "11:14"), [""; 0]);
+    assert_eq!(desk.asks_of(CHEF, "11:16"), [question(second, "16 min")]);
 }
 
 /// Break: ask at the first pass of asks that lay there before it.
 #[test]
 fn the_first_pass_asks_of_no_ask() {
     let desk = Desk::new();
-    desk.hire(COOK, "cook", "developer");
-    desk.hands(COOK, "10:00", "M-200101");
-    assert_eq!(desk.asks("12:00"), [""; 0]);
-    assert_eq!(desk.asks("12:05"), [""; 0]);
+    desk.hire(CHEF, "chef", "team-lead");
+    desk.hands(CHEF, "10:00", "M-200101");
+    assert_eq!(desk.asks_of(CHEF, "12:00"), [""; 0]);
+    assert_eq!(desk.asks_of(CHEF, "12:05"), [""; 0]);
 }
 
 const OVEN: &str =
@@ -336,6 +383,24 @@ fn the_lead_hears_of_a_question_at_the_end_that_nobody_answers() {
     answered.answers("10:45", "Oven", "reviews");
     assert_eq!(answered.sends("10:50"), []);
     assert_eq!(answered.open(COOK), 0);
+}
+
+/// Break: look at the duty's pace alone, and an answered question keeps its member for minutes.
+#[test]
+fn an_answer_in_the_talk_has_the_duty_look_at_once() {
+    let desk = Desk::kitchen(&[OVEN]);
+    desk.takes("10:00", "Oven");
+    let news = desk.overtime().news().expect("its news");
+    let mut news = news.expect("it hears of answers");
+    news.wait().expect("the first look");
+    thread::scope(|scope| {
+        let waits = scope.spawn(move || news.wait());
+        desk.requests("10:10", "Oven");
+        desk.room.moved(Part::Store);
+        desk.answers("10:45", "Oven", "reviews");
+        desk.room.moved(Part::Store);
+        waits.join().expect("the wait").expect("the answer");
+    });
 }
 
 /// A question at the end of a time is over once its row is no longer its member's: it is taken back, and the lead hears
@@ -435,6 +500,44 @@ fn nobody_is_asked_about_a_row_that_is_not_in_their_hands() {
     assert_eq!(desk.asks("11:14"), [""; 0], "it was asked before the hold");
 }
 
+/// Breaks: hold the review of a request from outside with the rest, or take the stop's time off its own; or go on with the
+/// review of one of ours.
+#[test]
+fn a_stop_that_excepts_a_row_asks_on_about_the_review_of_a_request_from_outside() {
+    let review = format!(
+        "| Oven. {URL} | cook (took; was free (developer)) | review {URL} | – | 1 | open |"
+    );
+    let ours = Desk::kitchen(&[&review]);
+    ours.takes("10:00", "Oven");
+    ours.holds("10:01");
+    assert_eq!(ours.asks("10:20"), [""; 0]);
+
+    let theirs = Desk::kitchen(&[&review]);
+    let outside = PrOutside {
+        url: pull(URL),
+        author: "grace".to_owned(),
+    };
+    theirs
+        .tasks
+        .append(TASK, &session(COOK), outside.into(), None)
+        .unwrap();
+    theirs.takes("10:00", "Oven");
+    theirs.holds("10:01");
+    assert_eq!(theirs.asks("10:20").len(), 1);
+}
+
+/// Break: go by the last take alone, and a member is asked about a row that the plan gave to another.
+#[test]
+fn nobody_is_asked_about_a_row_that_the_plan_gave_to_another() {
+    let desk = Desk::kitchen(&[OVEN]);
+    desk.takes("10:00", "Oven");
+    let plan = desk.task_file("plan.md");
+    let given = fs::read_to_string(&plan).expect("the plan");
+    let cell = OVEN.split('|').nth(2).expect("an owner");
+    fs::write(&plan, given.replace(cell, " baker ")).expect("the plan");
+    assert_eq!(desk.asks("11:00"), [""; 0]);
+}
+
 /// Break: ask at the first pass about the time that went before it.
 #[test]
 fn the_first_pass_asks_nobody() {
@@ -446,4 +549,84 @@ fn the_first_pass_asks_nobody() {
     desk.takes("10:00", "Oven");
     assert_eq!(desk.asks("12:00"), [""; 0]);
     assert_eq!(desk.asks("12:05"), [""; 0]);
+}
+
+/// Breaks: ask a member that works on something else, whom the question would only interrupt; or never ask it again.
+#[test]
+fn who_left_a_row_for_another_piece_is_asked_once_it_goes_on_there() {
+    let desk = Desk::kitchen(&[OVEN]);
+    desk.takes("10:00", "Oven");
+    let oven = "developer/work/T-0001/Oven";
+    desk.works(&[(oven, COOK)], &[]);
+    assert_eq!(desk.asks("10:20"), [""; 0]);
+    desk.works(&[(oven, COOK)], &[(oven, COOK)]);
+    let sent = desk.sends("10:21");
+    let to: Vec<_> = sent.into_iter().flat_map(|(to, ..)| to).collect();
+    assert_eq!(to, [oven], "it lies at the row");
+}
+
+/// Break: name both rows, and the question about a piece of two lies at neither.
+#[test]
+fn the_question_about_rows_taken_together_lies_at_the_first() {
+    let desk = Desk::kitchen(&[OVEN, DOOR]);
+    desk.takes("10:00", "Oven");
+    desk.takes("10:00", "Door");
+    let [oven, door] = ["developer/work/T-0001/Oven", "developer/work/T-0001/Door"];
+    let both = [(oven, COOK), (door, COOK)];
+    desk.works(&both, &both);
+    let sent = desk.sends("10:40").into_iter();
+    let to: Vec<_> = sent.flat_map(|(to, ..)| to).collect();
+    assert_eq!(to, [oven]);
+}
+
+/// Breaks: ask a member at rest about its row; leave the question from before the rest open, or tell the lead that nobody answered
+/// it; ask it no more once the rest ended; or count the rest as time used, also one that came and went between two passes.
+#[test]
+fn a_member_at_rest_is_asked_nothing_and_its_rest_is_no_time_used() {
+    let desk = Desk::kitchen(&[OVEN]);
+    desk.takes("10:00", "Oven");
+    desk.rests_from("10:05", "cook");
+    desk.ends_rest("10:15", "cook");
+    assert_eq!(desk.asks("10:29"), [""; 0]);
+    assert_eq!(
+        desk.asks("10:30").len(),
+        1,
+        "half of its time without the rest"
+    );
+    assert_eq!(desk.asks("10:50").len(), 1, "all of it");
+    assert_eq!(desk.open(COOK), 1);
+    desk.rests_from("10:55", "cook");
+    assert_eq!(desk.sends("11:05"), []);
+    assert_eq!(desk.open(COOK), 0, "the question is taken back");
+    assert_eq!(desk.sends("13:00"), []);
+    desk.ends_rest("13:00", "cook");
+    let again = desk.asks("13:05");
+    assert!(
+        matches!(&again[..], [one] if one.contains("50 min used of 40 min")),
+        "{again:?}"
+    );
+}
+
+/// Breaks: ask a lead at rest about the asks in its hands; count its rest for their time; or ask again of one that it was asked
+/// about before the rest.
+#[test]
+fn a_lead_at_rest_is_asked_of_no_ask() {
+    let desk = Desk::kitchen(&[]);
+    desk.hire(CHEF, "chef", "team-lead");
+    desk.hands(CHEF, "10:00", "M-200101");
+    assert_eq!(desk.asks_of(CHEF, "10:15").len(), 1);
+    let second = desk.hands(CHEF, "10:20", "M-200110");
+    desk.rests_from("10:30", "chef");
+    assert_eq!(desk.sends("11:30"), []);
+    desk.ends_rest("11:30", "chef");
+    assert_eq!(desk.sends("11:34"), []);
+    let asked = desk.asks_of(CHEF, "11:35");
+    let [asked] = &asked[..] else {
+        panic!("{asked:?}");
+    };
+    assert!(
+        asked.contains(&format!("- {second} from baker, 15 min with you")),
+        "{asked}"
+    );
+    assert!(!asked.contains("M-200101"), "{asked}");
 }

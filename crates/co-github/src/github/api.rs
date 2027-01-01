@@ -3,9 +3,11 @@
 use std::{
     collections::{
         BTreeMap,
-        HashSet,
+        BTreeSet,
+        HashMap,
     },
     mem,
+    sync::Arc,
     thread,
 };
 
@@ -13,11 +15,13 @@ use co_core::{
     PullRequestRef,
     Repo,
     ScopedAnswer,
+    Sha,
 };
 use serde::de::DeserializeOwned;
 
 use crate::github::{
     ByPr,
+    MOST_KNOWN,
     Result,
     answers::{
         Answers,
@@ -35,13 +39,17 @@ use crate::github::{
     },
     error::GitHubError,
     graphql::{
-        Annotated,
         Answer,
         Batch,
+        CarriersRaw,
         Failure,
         Fragment,
         InRepository,
+        NeverStarted,
         Nodes,
+        Oid,
+        OpenHeadsRaw,
+        Unstarted,
     },
     pause::{
         Pauses,
@@ -51,6 +59,10 @@ use crate::github::{
         Done,
         Run,
         Tool,
+    },
+    pull_request::{
+        Carrier,
+        OpenHead,
     },
     rate::Rate,
     reader::{
@@ -403,6 +415,99 @@ impl Api {
         Ok(found)
     }
 
+    /// The heads of the open pull requests of each of `repos`, or why they are not told. Who is asked goes as in
+    /// [`Api::pull_requests`].
+    pub(crate) fn open_heads(
+        &self,
+        repos: &[Repo],
+    ) -> BTreeMap<Repo, Result<Vec<OpenHead>>> {
+        let mut told = BTreeMap::new();
+        let mut left = Vec::new();
+        let mut accounts: BTreeMap<&str, Vec<&Repo>> = BTreeMap::new();
+        for repo in repos {
+            accounts.entry(repo.owner()).or_default().push(repo);
+        }
+        let failed = |batch: &[&Repo], error: GitHubError| {
+            let error = Arc::new(error);
+            let kept = |repo: &&Repo| {
+                let error = GitHubError::Kept(Arc::clone(&error));
+                (Repo::clone(repo), Err(error))
+            };
+            batch.iter().map(kept).collect::<Vec<_>>()
+        };
+        for (account, repos) in accounts {
+            let Some(app) = self.app(account) else {
+                left.extend(repos);
+                continue;
+            };
+            for batch in repos.chunks(OpenHeadsRaw::BATCH) {
+                let read = match self.open_heads_of(batch, Some(&app)) {
+                    Ok(read) => read,
+                    Err(error) if error.hidden() || (self.reserve && error.limited()) => {
+                        BTreeMap::new()
+                    }
+                    Err(error) => {
+                        told.extend(failed(batch, error));
+                        continue;
+                    }
+                };
+                left.extend(batch.iter().filter(|repo| !read.contains_key(**repo)));
+                told.extend(read.into_iter().map(|(repo, open)| (repo, Ok(open))));
+            }
+        }
+        for batch in left.chunks(OpenHeadsRaw::BATCH) {
+            match self.open_heads_of(batch, None) {
+                Ok(mut read) => told.extend(batch.iter().map(|&repo| {
+                    let open = read.remove(repo);
+                    let open = open
+                        .ok_or_else(|| GitHubError::Unreadable { repo: repo.clone() });
+                    (repo.clone(), open)
+                })),
+                Err(error) => told.extend(failed(batch, error)),
+            }
+        }
+        told
+    }
+
+    /// The same of `batch` by one query, one aliased `repository` each, asked as `app` or on the login `gh` holds. One that it
+    /// does not show, or refuses a part of, is left out.
+    fn open_heads_of(
+        &self,
+        batch: &[&Repo],
+        app: Option<&AppLogin>,
+    ) -> Result<BTreeMap<Repo, Vec<OpenHead>>> {
+        let alias = |at: usize| format!("r{at}");
+        let fields = batch.iter().enumerate().map(|(at, repo)| {
+            format!(
+                "{}: repository(owner: {}, name: {}) {{ ...{} }}",
+                alias(at),
+                literal(repo.owner()),
+                literal(repo.name()),
+                OpenHeadsRaw::NAME
+            )
+        });
+        let fields: Vec<String> = fields.collect();
+        let query = format!("{}query {{ {} }}", OpenHeadsRaw::TEXT, fields.join(" "));
+        let mut told: Told<BTreeMap<String, Option<OpenHeadsRaw>>> =
+            self.answer(&query, &[], app)?;
+        let mut open = BTreeMap::new();
+        for (at, &repo) in batch.iter().enumerate() {
+            let alias = alias(at);
+            let refused = told
+                .errors
+                .iter()
+                .find(|error| error.refuses_a_part_of(&alias));
+            if let Some(refused) = refused {
+                tracing::warn!(%repo, error = %refused.message, "GitHub refused a part of the list of open requests");
+                continue;
+            }
+            if let Some(raw) = told.data.remove(&alias).flatten() {
+                open.insert(repo.clone(), raw.of(repo));
+            }
+        }
+        Ok(open)
+    }
+
     /// `out`, which `what` printed, read as JSON.
     pub(crate) fn read<T: DeserializeOwned>(what: &str, out: &str) -> Result<T> {
         serde_json::from_str(out).map_err(|_| GitHubError::Shape {
@@ -474,27 +579,112 @@ impl Calls<'_> {
         self.ask(|app| Ok(self.api.answer(query, texts, app)?.data))
     }
 
-    /// Which of `runs`, check runs by id, GitHub never started for the account's billing: `Annotated::BATCH` of them per
+    /// What [`GitHub::known`](crate::GitHub::known) tells.
+    pub(crate) fn known(
+        &self,
+        repo: &Repo,
+        commits: &BTreeSet<Sha>,
+    ) -> Result<BTreeSet<Sha>> {
+        let known: BTreeMap<Sha, Oid> = self.objects(repo, commits, ("oid", ""))?;
+        Ok(known.into_keys().collect())
+    }
+
+    /// What [`GitHub::carriers`](crate::GitHub::carriers) tells.
+    pub(crate) fn carriers(
+        &self,
+        repo: &Repo,
+        commits: &BTreeSet<Sha>,
+    ) -> Result<BTreeMap<Sha, Vec<Carrier>>> {
+        let asked = (CarriersRaw::FIELDS, CarriersRaw::TEXT);
+        let told: BTreeMap<Sha, CarriersRaw> = self.objects(repo, commits, asked)?;
+        let told = told.into_iter();
+        Ok(told.map(|(commit, raw)| (commit, raw.of(repo))).collect())
+    }
+
+    /// The `fields` of each of `commits` that the repository knows, [`MOST_KNOWN`] of them per query, and no query for none.
+    /// `fragments` is the text of those that the fields name.
+    fn objects<T: DeserializeOwned>(
+        &self,
+        repo: &Repo,
+        commits: &BTreeSet<Sha>,
+        (fields, fragments): (&str, &str),
+    ) -> Result<BTreeMap<Sha, T>> {
+        let commits: Vec<&Sha> = commits.iter().collect();
+        let mut objects = BTreeMap::new();
+        for batch in commits.chunks(MOST_KNOWN) {
+            objects.extend(self.objects_of(repo, batch, (fields, fragments))?);
+        }
+        Ok(objects)
+    }
+
+    /// The same of `batch`, by one query. One that GitHub refuses a part of is an error, and so
+    /// is a commit that the answer does not name: it would read as one that is not there.
+    fn objects_of<T: DeserializeOwned>(
+        &self,
+        repo: &Repo,
+        batch: &[&Sha],
+        (fields, fragments): (&str, &str),
+    ) -> Result<BTreeMap<Sha, T>> {
+        let name = |commit: &Sha| format!("c{commit}");
+        let objects: String = batch
+            .iter()
+            .map(|commit| {
+                let oid = literal(commit.as_str());
+                format!(" {}: object(oid: {oid}) {{ {fields} }}", name(commit))
+            })
+            .collect();
+        let query = format!(
+            "{fragments}query Known($owner: String!, $name: String!) {{ repository(owner: $owner, name: $name) {{{objects} }} }}"
+        );
+        let texts = [("owner", repo.owner()), ("name", repo.name())];
+        let failed = |stderr: String| GitHubError::Failed {
+            command: "gh api graphql".into(),
+            stderr,
+        };
+        let mut told = self.ask(|app| {
+            let told: Told<InRepository<BTreeMap<String, Option<T>>>> =
+                self.api.answer(&query, &texts, app)?;
+            if let Some(refused) = told.errors.into_iter().next() {
+                return Err(failed(refused.message));
+            }
+            told.data
+                .repository
+                .ok_or_else(|| GitHubError::Unreadable { repo: repo.clone() })
+        })?;
+        let mut objects = BTreeMap::new();
+        for &commit in batch {
+            let held = told
+                .remove(&name(commit))
+                .ok_or_else(|| failed(format!("the answer does not tell of {commit}")))?;
+            objects.extend(held.map(|held| (commit.clone(), held)));
+        }
+        Ok(objects)
+    }
+
+    /// Which of `runs`, check runs by id, are jobs that GitHub never started, each with why: `Unstarted::BATCH` of them per
     /// query, and no query for none.
-    pub(crate) fn refused_runs(&self, runs: &[&str]) -> Result<HashSet<String>> {
-        let mut refused = HashSet::new();
-        for batch in runs.chunks(Annotated::BATCH) {
+    pub(crate) fn unstarted(
+        &self,
+        runs: &[&str],
+    ) -> Result<HashMap<String, NeverStarted>> {
+        let mut unstarted = HashMap::new();
+        for batch in runs.chunks(Unstarted::BATCH) {
             let ids: Vec<String> = batch.iter().map(|id| literal(id)).collect();
-            let (text, name) = (Annotated::TEXT, Annotated::NAME);
+            let (text, name) = (Unstarted::TEXT, Unstarted::NAME);
             let query = format!(
                 "{text}query {{ nodes(ids: [{}]) {{ ...{name} }} }}",
                 ids.join(", ")
             );
-            let answer: Nodes<Option<Annotated>> = self.graphql(&query, &[])?;
-            refused.extend(
+            let answer: Nodes<Option<Unstarted>> = self.graphql(&query, &[])?;
+            unstarted.extend(
                 answer
                     .nodes
                     .into_iter()
                     .flatten()
-                    .filter_map(Annotated::refused),
+                    .filter_map(Unstarted::why),
             );
         }
-        Ok(refused)
+        Ok(unstarted)
     }
 }
 

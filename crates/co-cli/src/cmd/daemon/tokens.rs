@@ -26,6 +26,7 @@ use co_core::{
         Route as _,
     },
 };
+use co_github::Counts;
 use serde_json::value::RawValue;
 
 use super::installed::Installed;
@@ -38,6 +39,8 @@ pub struct Tokens {
     pub build: Build,
     /// Which callers may have one.
     pub installed: Installed,
+    /// Where each call that a token is for is counted, beside the daemon's own.
+    pub counts: Counts,
 }
 
 impl Tokens {
@@ -46,15 +49,25 @@ impl Tokens {
         let asker = self.installed.asker(caller)?;
         // Who asked for what, never the token.
         tracing::info!(%asker, ?wanted, "co daemon: a token of the App is asked for");
-        Ok(match wanted {
-            Wanted::Repo { repo, scope } => {
+        let (account, call, handed) = match wanted {
+            Wanted::Repo { repo, scope, call } => {
                 if *scope == Scope::Push && !self.pushes(repo)? {
                     return Ok(Handed::None(format!("the App does not push to {repo}")));
                 }
-                self.mint.token(repo, *scope).into()
+                let account = repo.split('/').next().unwrap_or_default();
+                (account, call, self.mint.token(repo, *scope).into())
             }
-            Wanted::Account { account, age } => self.mint.reading(account, *age).into(),
-        })
+            Wanted::Account { account, age, call } => (
+                account.as_str(),
+                call,
+                self.mint.reading(account, *age).into(),
+            ),
+        };
+        if let (Handed::Token(_), Some(call)) = (&handed, call) {
+            let part = self.installed.part(caller);
+            self.counts.begins(account, part, call.clone());
+        }
+        Ok(handed)
     }
 
     /// Whether the App pushes to `repo`.

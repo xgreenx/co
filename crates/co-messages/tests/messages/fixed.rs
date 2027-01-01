@@ -139,7 +139,7 @@ fn publish() -> Act {
 /// Break: leave the sentence out of what is read.
 #[test]
 fn a_start_says_what_it_does() {
-    for network in ["testnet", "mainnet"] {
+    for network in ["staging", "production"] {
         let shown = Desk::open(&[commit(HEAD)]).shown(&start(network));
         assert_eq!(
             shown.says(),
@@ -175,7 +175,7 @@ fn started(answers: &[Answer], branch: Option<&str>) -> Result<Act, FixedError> 
         buttons: &desk.buttons,
     };
     let workflow = "https://github.com/acme/deployment/actions/workflows/roll.yml";
-    let inputs = BTreeMap::from([("network".to_owned(), "testnet".to_owned())]);
+    let inputs = BTreeMap::from([("network".to_owned(), "staging".to_owned())]);
     fixed.start_of(&workflow.parse().expect("a workflow"), branch, inputs)
 }
 
@@ -184,9 +184,9 @@ fn started(answers: &[Answer], branch: Option<&str>) -> Result<Act, FixedError> 
 fn a_start_is_read_from_the_workflow_on_its_branch() {
     let main = || Answer::ok(r#"{"default_branch": "main"}"#);
     let act = started(&[main(), commit(HEAD), file(Some(ROLL))], None);
-    assert_eq!(act.expect("an act"), start("testnet"));
+    assert_eq!(act.expect("an act"), start("staging"));
     let act = started(&[commit(HEAD), file(Some(ROLL))], Some("main"));
-    assert_eq!(act.expect("an act"), start("testnet"));
+    assert_eq!(act.expect("an act"), start("staging"));
 
     let none = Answer::failed("gh: No commit found for SHA: heads/next (HTTP 422)");
     let gone = started(&[none], Some("next"));
@@ -204,7 +204,7 @@ fn a_start_is_read_from_the_workflow_on_its_branch() {
 /// Break: show the start without a look at the branch.
 #[test]
 fn a_branch_that_moved_stops_the_start() {
-    let look = Desk::open(&[commit(LATER)]).look(&start("testnet"));
+    let look = Desk::open(&[commit(LATER)]).look(&start("staging"));
     assert!(
         matches!(&look, Look::Stopped(why) if why.len() == 1),
         "{look:?}"
@@ -231,12 +231,12 @@ fn a_run_is_offered_again_at_the_attempt_that_was_read() {
 #[test]
 fn an_approval_is_for_an_environment_the_run_waits_for() {
     let waiting = || run_at("acme/deployment", "workflow_dispatch", 1, "waiting");
-    let desk = Desk::open(&[waiting(), waits_for("testnet", true), commit(HEAD)]);
-    assert!(matches!(desk.look(&approve_run("testnet")), Look::Ready(_)));
-    for waits in [waits_for("mainnet", true), waits_for("testnet", false)] {
+    let desk = Desk::open(&[waiting(), waits_for("staging", true), commit(HEAD)]);
+    assert!(matches!(desk.look(&approve_run("staging")), Look::Ready(_)));
+    for waits in [waits_for("production", true), waits_for("staging", false)] {
         let desk = Desk::open(&[waiting(), waits, commit(HEAD)]);
         assert!(
-            matches!(desk.look(&approve_run("testnet")), Look::Stopped(why) if why.len() == 1)
+            matches!(desk.look(&approve_run("staging")), Look::Stopped(why) if why.len() == 1)
         );
     }
 }
@@ -252,9 +252,9 @@ fn a_run_older_than_its_branch_says_so() {
     let shown = |answers: [Answer; 2]| {
         let [last, compare] = answers;
         let run = run_at("acme/deployment", "push", 1, "waiting");
-        let desk = Desk::open(&[run, waits_for("testnet", true), last, compare]);
-        let shown = desk.shown(&approve_run("testnet"));
-        assert_eq!(shown.says(), "Testnet gets the image.");
+        let desk = Desk::open(&[run, waits_for("staging", true), last, compare]);
+        let shown = desk.shown(&approve_run("staging"));
+        assert_eq!(shown.says(), "Staging gets the image.");
         shown.notes
     };
     assert_eq!(shown([commit(HEAD), shared(HEAD)]), Vec::<String>::new());
@@ -272,8 +272,8 @@ fn a_run_of_a_tag_named_as_a_branch_is_unknown() {
     let no_branch = Answer::failed("gh: No commit found for SHA: heads/main (HTTP 422)");
     for [last, compare] in [[commit(LATER), shared(LATER)], [no_branch, shared(HEAD)]] {
         let run = run_at("acme/deployment", "push", 1, "waiting");
-        let desk = Desk::open(&[run, waits_for("testnet", true), last, compare]);
-        assert_eq!(desk.shown(&approve_run("testnet")).says(), UNKNOWN);
+        let desk = Desk::open(&[run, waits_for("staging", true), last, compare]);
+        assert_eq!(desk.shown(&approve_run("staging")).says(), UNKNOWN);
     }
 }
 
@@ -282,9 +282,9 @@ fn a_run_of_a_tag_named_as_a_branch_is_unknown() {
 fn a_run_started_by_hand_says_that_nobody_knows_its_inputs() {
     for event in ["workflow_dispatch", "repository_dispatch"] {
         let run = run_at("acme/deployment", event, 1, "waiting");
-        let desk = Desk::open(&[run, waits_for("testnet", true), commit(HEAD)]);
-        let shown = desk.shown(&approve_run("testnet"));
-        assert_eq!(shown.says(), "Testnet gets the image.", "{event}");
+        let desk = Desk::open(&[run, waits_for("staging", true), commit(HEAD)]);
+        let shown = desk.shown(&approve_run("staging"));
+        assert_eq!(shown.says(), "Staging gets the image.", "{event}");
         assert_eq!(
             shown.notes,
             ["GitHub doesn't tell what the run was started with."],
@@ -302,10 +302,10 @@ fn a_run_started_by_hand_says_that_nobody_knows_its_inputs() {
 fn a_run_from_a_fork_is_unknown() {
     let shown = |from| {
         let run = run_at(from, "pull_request", 1, "waiting");
-        Desk::open(&[run, waits_for("testnet", true), commit(HEAD)])
-            .shown(&approve_run("testnet"))
+        Desk::open(&[run, waits_for("staging", true), commit(HEAD)])
+            .shown(&approve_run("staging"))
     };
-    assert_eq!(shown("acme/deployment").says(), "Testnet gets the image.");
+    assert_eq!(shown("acme/deployment").says(), "Staging gets the image.");
     let fork = shown("passer-by/deployment");
     assert_eq!(fork.says(), UNKNOWN);
     assert!(

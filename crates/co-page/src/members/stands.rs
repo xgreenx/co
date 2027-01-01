@@ -18,12 +18,14 @@ use co_core::{
     TaskId,
     company::OWNER_WORD,
 };
+use co_github::AsTold;
 use co_messages::traffic::{
     self,
     OpenAsk,
 };
 use co_shown::Line;
 use co_store::{
+    Judged,
     OwnerCell,
     Plan,
     raised::{
@@ -31,9 +33,8 @@ use co_store::{
         TaskQuestions,
     },
     task::{
-        NoCarry,
+        Of,
         Task,
-        Who,
     },
 };
 use serde::{
@@ -49,6 +50,7 @@ use crate::{
         Reader,
     },
     runs::TestRuns,
+    tasks::Next,
 };
 
 /// Why a member stands still.
@@ -166,6 +168,16 @@ pub(crate) struct Reasons {
     others: HashMap<MemberName, Oldest>,
 }
 
+/// What is told of the open tasks beside their logs.
+pub(crate) struct Told<'t> {
+    /// Their questions.
+    pub(crate) questions: &'t TaskQuestions,
+    /// Which checks go on or wait.
+    pub(crate) tests: &'t TestRuns,
+    /// Whose move each open request waits for.
+    pub(crate) judged: Judged<'t>,
+}
+
 impl Reasons {
     /// Why the member `name`, which does not work now and could, does not; none for one that is free.
     pub(crate) fn of(&self, name: &MemberName) -> Option<Stands> {
@@ -187,7 +199,12 @@ impl Reasons {
             .filter(|run| run.ended.is_none())
         {
             let Some(owner) = &run.owner else { continue };
-            if run.what.as_ref().is_some_and(|what| what.holds) {
+            // Nobody waits for the end of a hold or of a hint.
+            if run
+                .what
+                .as_ref()
+                .is_some_and(|what| what.holds || what.hint)
+            {
                 continue;
             }
             let wait = run.what.as_ref().map(|what| Wait {
@@ -218,7 +235,7 @@ impl Reasons {
 
     /// Counts the rows that `plan`, an open task's, says are taken and have something left to do.
     pub(crate) fn rows(&mut self, plan: &Plan) {
-        let rows = plan.unfinished();
+        let rows = plan.open_rows();
         let taken = rows.iter().filter_map(|row| match row.cell() {
             Some(OwnerCell::Took { by, .. }) => by.parse().ok(),
             _ => None,
@@ -226,22 +243,20 @@ impl Reasons {
         self.busy.extend(taken);
     }
 
-    /// Counts the open requests of `task`, whose checks stand as `tests` has them, and its open blockers and
-    /// `questions`.
-    pub(crate) fn task(
-        &mut self,
-        task: &Task,
-        questions: &TaskQuestions,
-        tests: &TestRuns,
-        reader: &Reader,
-    ) {
-        let mut carry = NoCarry;
-        let mut turns = task.turns(&mut carry);
+    /// Counts the open requests of `task` and its open blockers and questions, as `told` has them.
+    pub(crate) fn task(&mut self, task: &Task, told: &Told<'_>, reader: &Reader) {
+        let Told {
+            questions,
+            tests,
+            judged,
+        } = *told;
+        let mut carry = AsTold(judged.carried.as_ref());
+        let mut turns = task.turns(&mut carry).by(judged.carried);
         for (pr, by) in task.unsettled_pr_links() {
             let Some(name) = reader.member(by) else {
                 continue
             };
-            let rows = task.rows_of(pr);
+            let rows = task.rows_of(pr, Of::Any);
             let shown = |what, since, whom| {
                 let link = pr.to_string();
                 let mut texts = vec![link.as_str()];
@@ -257,12 +272,16 @@ impl Reasons {
             }
             let Ok(turn) = turns.turn(pr);
             let Some(turn) = turn else { continue };
-            let wait = match turn.who {
-                Who::Reviewers => {
+            let mover = judged.movers.of(pr, &turn, judged.now);
+            let wait = match Next::of(mover.as_ref()) {
+                Next::Reviewers => {
                     // Where nobody is there to review, the turn names the author.
                     let whom = turn
                         .notify
                         .iter()
+                        .filter(|_| {
+                            turn.mover(judged.now).is_some_and(|one| one.reviews())
+                        })
                         .filter_map(|session| reader.member(session));
                     shown(
                         WaitsFor::Review,
@@ -270,8 +289,8 @@ impl Reasons {
                         whom.filter(|whom| *whom != name).collect(),
                     )
                 }
-                Who::Merge => shown(WaitsFor::Merge, turn.since, Vec::new()),
-                Who::Author | Who::Settled(_) => continue,
+                Next::Merge => shown(WaitsFor::Merge, turn.since, Vec::new()),
+                Next::Author => continue,
             };
             self.others.entry(name).or_default().take(wait);
         }

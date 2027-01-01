@@ -4,6 +4,15 @@
 
 # Who may ask and who may give tasks through the company's application in Slack: `none`, `read` or `write`, which gives
 # tasks too. Without this file the company has no application there.
+#
+# `sites = ["https://example.com"]`, above all tables, names our own sites. A text of the application may name them. The
+# list lets no page of theirs leave.
+#
+# `manager_reads = "askers"`, above all tables too, says whose messages of a thread the manager reads beside a question or
+# a task from it: `askers`, those of whoever may ask, which holds without the line; `members`, those of each full member
+# of a workspace below too; or `everybody`, those of guests and programs, linked pages, messages passed on and forwarded
+# e-mails with the files inside them too. The messages of the application and of whoever wrote the question or the task
+# come always. Of the rest the manager gets a count, and of a file inside an e-mail its number.
 [default]
 company = "read"
 outside = "none"
@@ -17,12 +26,14 @@ name = "leads"
 may = "write"
 people = [{ id = "T0EXAMPLE/U0ADA", name = "Ada" }]
 
-# What an answer may draw on, `.` for the whole repository; `work` is for the direct messages of those who give tasks.
+# What an answer may draw on: each repository once, with the paths that are open, `.` for all of it, and to whom; `work`
+# is for the direct messages of those who give tasks. In place of `main`, `at` can name the version that users have, by their
+# site, a script of which holds the whole id of the commit it was built from:
+# `at = { live = { site = "https://example.com" } }`. A private repository needs `private = true`.
 [[source]]
 repository = "acme/site"
-paths = ["docs"]
 at = "main"
-level = "company"
+open = [{ paths = ["docs"], level = "company" }]
 
 # What answering may cost.
 [limits]

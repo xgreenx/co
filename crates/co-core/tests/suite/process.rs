@@ -20,6 +20,7 @@ use std::{
     path::Path,
     process::Command as Spawn,
     sync::mpsc,
+    thread,
     time::{
         Duration,
         Instant,
@@ -37,6 +38,7 @@ use co_core::{
     ProcessStart,
     RunError,
     Say,
+    StartsAlone as _,
     System,
 };
 use co_fixtures::Helper;
@@ -163,6 +165,88 @@ fn of_a_guests_output_the_first_part_is_kept() {
         (Some(0), &b"a line\n"[..])
     );
     assert_eq!(done.stderr, b"end\n");
+}
+
+/// Breaks: hold all that a command tells and refuse nothing; or refuse what takes just as much as it may.
+#[test]
+fn a_command_that_tells_more_than_it_may_is_refused() {
+    let told = |most: u64| {
+        let argv = ["printf", "seven b"].map(String::from);
+        let command =
+            Command::new(argv, Duration::from_secs(60)).at_most("the words", most);
+        System::default().run(&command)
+    };
+    assert_eq!(told(7).expect("it ends").stdout, b"seven b");
+    let refused = told(6);
+    assert!(
+        matches!(refused, Err(RunError::TooMuch { most: 6, .. })),
+        "{refused:?}"
+    );
+}
+
+/// The command that lists what it has open.
+const OPEN: [&str; 2] = ["/bin/ls", "/dev/fd"];
+
+/// A program started by itself, as a server or a session is, holds no pipe of a command that starts beside it. Break: start
+/// it by `spawn` on macOS.
+#[test]
+fn a_program_that_is_started_by_itself_holds_nothing_of_a_command() {
+    let open = || {
+        let mut list = Spawn::new(OPEN[0]);
+        let done = list.arg(OPEN[1]).output_alone();
+        String::from_utf8(done.expect("it lists them").stdout).expect("numbers")
+    };
+    let alone = open();
+
+    let beside: Vec<_> = thread::scope(|scope| {
+        for _ in 0..8 {
+            scope.spawn(|| {
+                for _ in 0..40 {
+                    let command =
+                        Command::new(OPEN.map(str::to_owned), Duration::from_secs(20));
+                    System::default()
+                        .run(&command.input("a word"))
+                        .expect("it runs");
+                }
+            });
+        }
+        let threads: Vec<_> = (0..8)
+            .map(|_| scope.spawn(|| (0..40).map(|_| open()).collect::<Vec<_>>()))
+            .collect();
+        let each = threads
+            .into_iter()
+            .map(|thread| thread.join().expect("no panic"));
+        each.flatten().collect()
+    });
+
+    let more = beside.iter().filter(|open| **open != alone).count();
+    assert_eq!(more, 0, "of {} with more than {alone:?}", beside.len());
+}
+
+/// A command holds no pipe of one that starts beside it, whose input would else stay open. Break: let commands start side by
+/// side on macOS.
+#[test]
+fn commands_that_start_side_by_side_hold_nothing_of_each_other() {
+    let open = || {
+        let list = OPEN.map(str::to_owned);
+        let list = Command::new(list, Duration::from_secs(20)).input("a word");
+        let done = System::default().run(&list).expect("it lists them");
+        String::from_utf8(done.stdout).expect("numbers")
+    };
+    let alone = open();
+
+    let beside: Vec<_> = thread::scope(|scope| {
+        let threads: Vec<_> = (0..16)
+            .map(|_| scope.spawn(|| (0..40).map(|_| open()).collect::<Vec<_>>()))
+            .collect();
+        let each = threads
+            .into_iter()
+            .map(|thread| thread.join().expect("no panic"));
+        each.flatten().collect()
+    });
+
+    let more = beside.iter().filter(|open| **open != alone).count();
+    assert_eq!(more, 0, "of {} with more than {alone:?}", beside.len());
 }
 
 /// A command that ends within its deadline gives its output and exit code.
@@ -355,7 +439,7 @@ fn within<T: Send + 'static>(
     work: impl FnOnce() -> T + Send + 'static,
 ) -> Option<T> {
     let (send, answer) = mpsc::channel();
-    std::thread::spawn(move || {
+    thread::spawn(move || {
         // A receiver gone at its deadline wants no answer.
         send.send(work()).ok();
     });
@@ -383,7 +467,7 @@ fn a_command_run_beside_the_held_one_does_not_inherit_the_lock() {
         &fd,
     ]
     .map(String::from);
-    let held = std::thread::scope(|scope| {
+    let held = thread::scope(|scope| {
         let held = scope.spawn(|| {
             probe(Command::new(check.clone(), Duration::from_secs(10)).hold(lock.as_fd()))
         });

@@ -1,5 +1,5 @@
 # Where a person or a program comes into this code: `co callers` follows a change up to these. Of two rules that fit a
-# command, the one with the longer beginning holds.
+# command, the one with the longer beginning holds. `name` is the constant of a type that says what it is called.
 
 [[entry]]
 kind = "command"
@@ -17,14 +17,17 @@ command = "hook"
 [[entry]]
 kind = "duty"
 trait = "Duty"
+name = "NAME"
 
 [[entry]]
 kind = "route"
 trait = "Serves"
+name = "NAME"
 
 [[entry]]
 kind = "route"
 trait = "Handler"
+name = "NAME"
 
 [[entry]]
 kind = "file-form"

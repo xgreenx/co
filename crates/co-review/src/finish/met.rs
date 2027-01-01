@@ -96,6 +96,13 @@ impl FromStr for MetAnswer {
     }
 }
 
+impl MetAnswer {
+    /// Whether it speaks of the same thing as `other`.
+    pub(crate) fn is_of_same(&self, other: &MetAnswer) -> bool {
+        self.number == other.number
+    }
+}
+
 impl fmt::Display for MetAnswer {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}={}", self.number, self.saying)

@@ -165,7 +165,7 @@ pub enum NotPressed {
     /// GitHub does not say how the act stands.
     #[error("GitHub did not say what stands there: {0}")]
     Unread(Refusal),
-    /// GitHub shows something else than the act names, or did not say.
+    /// GitHub shows something else than the act names, or did not say; or the settings name no account that does it.
     #[error(transparent)]
     Unable(ActError),
     /// Whoever does the act is not set up for it.
@@ -187,7 +187,9 @@ pub enum NotPressed {
 impl From<ActError> for NotPressed {
     fn from(error: ActError) -> NotPressed {
         match error {
-            ActError::Stands(_) | ActError::GitHub(_) => NotPressed::Unable(error),
+            ActError::Stands(_) | ActError::GitHub(_) | ActError::NoOwnerLogin => {
+                NotPressed::Unable(error)
+            }
             ActError::SignIn(_) | ActError::NoStart | ActError::Program { .. } => {
                 tracing::error!(%error, "co_messages::msg::press: nothing is set up to start an act");
                 NotPressed::Unready(error)
@@ -682,9 +684,9 @@ impl Pressing {
                     item.what,
                     step.act.page()
                 );
-                Record::Sent(
-                    Self::to_the_adder(&listed.by, text, at).sent(mailroom.next_id()),
-                )
+                let notice = Self::to_the_adder(&listed.by, text, at);
+                let notice = mailroom.of_item(notice, listed);
+                Record::Sent(notice.sent(mailroom.next_id()))
             });
             let moved = moved
                 .map(|moved| moved.records(mailroom, at))
@@ -728,6 +730,13 @@ impl Pressing {
             let notices = mailroom.press(n).filter(|_| !quiet).and_then(|press| {
                 let by = press.by.as_deref()?;
                 let page = press.act().map(|act| act.page()).unwrap_or_default();
+                let to_the_adder = |text: String| {
+                    let notice = Self::to_the_adder(by, text, at);
+                    match mailroom.awaited_item(n) {
+                        Some(item) => mailroom.of_item(notice, item),
+                        None => mailroom.placed(notice, &BTreeSet::new(), None),
+                    }
+                };
                 Some(match &seen {
                     Seen::Done { link, .. } if !press.goes_on() => {
                         // One that is off the list already was told of as it left.
@@ -735,19 +744,20 @@ impl Pressing {
                         let link = link.as_ref().unwrap_or(&page);
                         let off = |by| {
                             let what = format!("Done by the owner's press: {link}");
-                            TakenOff { by, items: &[item] }.off(what, at, Wake::Now)
+                            let told = TakenOff { by, items: &[item] };
+                            mailroom.of_item(told.off(what, at, Wake::Now), item)
                         };
                         mailroom.hearers(item).map(off).collect::<Vec<_>>()
                     }
                     Seen::NotDone { why } => {
                         let why = press.failure(why);
                         let text = format!("The owner's press on item {n} failed: {why}\n{page}");
-                        vec![Self::to_the_adder(by, text, at)]
+                        vec![to_the_adder(text)]
                     }
                     Seen::Unknown { why, until: None } => {
                         let text =
                             format!("Nobody can tell what became of the owner's press on item {n}: {why}\n{page}");
-                        vec![Self::to_the_adder(by, text, at)]
+                        vec![to_the_adder(text)]
                     }
                     Seen::Done { .. }
                     | Seen::Runs { .. }
@@ -778,10 +788,10 @@ impl Pressing {
 
     /// The watcher's message with `text` to each manager of `by`.
     fn to_each(mailroom: &Mailroom, by: &[String], text: &str, at: At) -> Vec<Record> {
-        mailroom.numbered(
-            by.iter()
-                .map(|by| Self::to_the_adder(by, text.to_owned(), at)),
-        )
+        mailroom.numbered(by.iter().map(|by| {
+            let notice = Self::to_the_adder(by, text.to_owned(), at);
+            mailroom.placed(notice, &BTreeSet::new(), None)
+        }))
     }
 
     /// Why a press starts nothing, for the page.

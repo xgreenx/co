@@ -220,6 +220,7 @@ impl BaseFile {
             BodyFile::Path(path) => fs::read_to_string(path).map_err(|e| {
                 Refusal::new(format!("cannot read --base-file {}: {e}.", path.display()))
             }),
+            BodyFile::Text(text) => Ok(text.clone()),
         }
     }
 }

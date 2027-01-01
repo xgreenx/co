@@ -4,11 +4,16 @@
 use std::fmt;
 
 use co_core::{
+    Decision,
     GateName,
     InScope,
     PrState,
+    PullRequestRef,
     Refusal,
     RoleKey,
+    Sha,
+    TaskId,
+    VerdictAct,
 };
 use co_github::{
     FileDiff,
@@ -26,7 +31,9 @@ use super::{
     AskedAt,
     HeadTexts,
     ToRead,
-    by_trace::Put,
+    Unindexed,
+    by_bond::ToCompare,
+    by_trace::Traces,
     judge_of,
     pick::{
         Past,
@@ -49,7 +56,11 @@ use crate::{
         Company,
         CompanyError,
     },
-    design::Behind,
+    form::{
+        Asks,
+        OwnPut,
+        ToAnswer,
+    },
     outside::{
         ChangedFile,
         QuestionName,
@@ -115,7 +126,33 @@ pub(crate) struct Numbered {
     pub(crate) finding: Option<usize>,
 }
 
+/// What `co` asks of a reviewer before its verdict, in words and by what answers it.
+#[derive(Debug, Default)]
+pub struct ToReview {
+    /// What the reviewer reads.
+    pub said: String,
+    /// What it has yet to answer.
+    pub to_answer: ToAnswer,
+    /// Why a trace of the change may be missing there; empty where none is.
+    pub lacks: String,
+}
+
 impl Numbered {
+    /// Refused where the entry holds the words `asks` and what was put by its number has others: `now`.
+    pub(crate) fn still(
+        &self,
+        asks: Option<&str>,
+        now: &str,
+    ) -> Result<(), CompanyError> {
+        match asks {
+            Some(asks) if asks != now => Err(Refusal::new(format!(
+                "{self} is another one than the entry says, and the answer is not taken for it. It is now: {now}"
+            ))
+            .into()),
+            _ => Ok(()),
+        }
+    }
+
     /// The one of `put` it names; refused where there is none, or where the verdict `asked` has no such finding.
     pub(crate) fn among<'p, P>(
         &self,
@@ -156,19 +193,51 @@ pub(crate) struct Open {
 pub(crate) struct Asker {
     task: Task,
     pub(crate) role: RoleKey,
+    /// The act that its verdict names.
+    pub(crate) act: Option<VerdictAct>,
     /// The scopes the change is in.
     scopes: Vec<InScope>,
 }
 
 impl Company<'_, Store> {
+    /// `to_answer`, what this session is asked about `pr` at the head `now`, with the number that each trace and each other
+    /// side had at the head `earlier`, where it is the same there. `on_behalf` is as [`Company::reviewer`] takes it.
+    pub fn numbered_before(
+        &self,
+        mut to_answer: ToAnswer,
+        (task_id, pr): (&TaskId, &PullRequestRef),
+        (earlier, now): (&Sha, &Sha),
+        on_behalf: Option<&str>,
+    ) -> Result<ToAnswer, CompanyError> {
+        let log = AnswerLog::of(self.store, task_id.as_str(), pr)?;
+        let who = self.answerer(self.reviewer(pr, on_behalf)?.act);
+        if let (Some(then), Some(now)) = (log.traced(who, earlier), log.traced(who, now))
+        {
+            for put in &mut to_answer.traces {
+                put.before = now.before(put.number, then);
+            }
+        }
+        if let (Some(then), Some(now)) =
+            (log.sides_put(who, earlier), log.sides_put(who, now))
+        {
+            for put in &mut to_answer.bonds {
+                let side = put.number.checked_sub(1).and_then(|at| now.get(at));
+                let before = then.iter().position(|point| Some(point) == side);
+                put.before = before.map(|at| at + 1);
+            }
+        }
+        Ok(to_answer)
+    }
+
     /// The questions of its role put to this session before its verdict on the pull request at `at`, and recorded as
-    /// asked, after the calls it reads in place of an author outside the staff; none where the settings hold neither.
+    /// asked, after the calls it reads in place of an author outside the staff; none where the settings hold neither. The
+    /// author reads what `co pr link` asks it.
     pub fn ask_reviewer(
         &self,
         github: &impl GitHub,
         at: AskedAt<'_>,
         on_behalf: Option<&str>,
-    ) -> Result<Option<String>, CompanyError> {
+    ) -> Result<Option<ToReview>, CompanyError> {
         let (questions, unread) = Questions::of_approve(self.build)?;
         if let Some(why) = unread {
             return Err(why.into());
@@ -183,59 +252,90 @@ impl Company<'_, Store> {
         }
         let mut texts = HeadTexts::new(github, at);
         let Some(asker) = self.asker(&mut texts, &questions, on_behalf)? else {
-            return Err(Refusal::new(format!(
-                "you wrote {}: a reviewer is asked the questions of its role, its author by co pr link.",
-                at.pr
-            ))
-            .into());
+            let asked = self.ask_author(github, at, None, false)?.text;
+            let said = match asked.is_empty() {
+                true => format!("You wrote {}, and nothing is asked of you.\n", at.pr),
+                false => asked,
+            };
+            return Ok(Some(ToReview {
+                said,
+                ..ToReview::default()
+            }));
         };
         let calls = self.calls_to_read(&mut texts, &questions, &asker)?;
         let mut asked = self.put(at, &questions, &asker)?;
         let role = &asker.role;
         let fitting = !asked.is_empty();
-        self.keep_open(at, &mut asked)?;
+        self.keep_open(at, (&mut asked, asker.act))?;
         let put = self.traces_open(&mut texts, &questions, &asker);
-        let untold = put.as_ref().map(Put::untold).unwrap_or_default();
+        let untold = put.as_ref().map(Traces::untold).unwrap_or_default();
+        let lacks = match &put {
+            Some(put) => put.lacks(),
+            None => texts
+                .unindexed
+                .as_ref()
+                .map(Unindexed::to_reviewer)
+                .unwrap_or_default(),
+        };
         let sides = self.sides_open(&texts, &questions, &asker);
+        let own = asked.iter().map(|picked| OwnPut {
+            question: picked.question.name.clone(),
+            asks: Asks::words(picked.question.text, ""),
+            approve: picked.question.approve,
+            each_review: picked.question.each_review,
+        });
+        let to_answer = ToAnswer {
+            own: own.collect(),
+            traces: put.as_ref().map(Traces::puts).unwrap_or_default(),
+            bonds: sides.as_ref().map(ToCompare::puts).unwrap_or_default(),
+        };
+        let sides = sides.map(|sides| sides.to_string()).unwrap_or_default();
+        let asks = |said: String| {
+            Ok(Some(ToReview {
+                said,
+                to_answer,
+                lacks,
+            }))
+        };
         if let Some(traces) = put.filter(|put| !put.is_empty()) {
-            return Ok(Some(format!(
+            return asks(format!(
                 "{calls}{}{sides}{traces}\nNo verdict is recorded yet.\n",
                 questions.listed(&asked)
-            )));
+            ));
         }
         if !sides.is_empty() {
-            return Ok(Some(format!(
+            return asks(format!(
                 "{calls}{}{sides}{untold}No verdict is recorded yet.\n",
                 questions.listed(&asked)
-            )));
+            ));
         }
         if fitting && asked.is_empty() {
-            return Ok(Some(format!(
+            return asks(format!(
                 "{calls}{untold}you answered each question of the {} about {} at {}; no verdict is recorded.\n",
                 called(role.as_str()),
                 at.pr,
                 at.sha
-            )));
+            ));
         }
         if asked.is_empty() {
-            return Ok(Some(format!(
+            return asks(format!(
                 "{calls}{untold}no question of the {} fits {} at {}; no verdict is recorded.\n",
                 called(role.as_str()),
                 at.pr,
                 at.sha
-            )));
+            ));
         }
-        Ok(Some(format!(
+        asks(format!(
             "{calls}{}{untold}No verdict is recorded yet.\n",
             questions.listed(&asked)
-        )))
+        ))
     }
 
     /// The questions of its role that this session has yet to answer about `pr` at its head, for who reads the change,
     /// recorded as asked, and the traces of the change that `callers` tells: its verdict then answers them at the first
     /// try. Before them, who uses the names of the change outside the code, and the calls it reads in place of an author
     /// outside the staff. None where nothing is left of these, for its author, for who has no role in its task, and once
-    /// the request is merged or closed.
+    /// the request is merged or closed and its review does not go on.
     pub fn ask_reader(
         &self,
         github: &impl GitHub,
@@ -247,14 +347,14 @@ impl Company<'_, Store> {
         let Some(questions) = questions else {
             return Ok(None);
         };
-        if pr.state != PrState::Open {
-            return Ok(None);
-        }
         let task = match self.reviewer(&pr.reference, on_behalf) {
             Ok(reviewer) => reviewer.task,
             Err(CompanyError::Refused(_)) => return Ok(None),
             Err(other) => return Err(other),
         };
+        if pr.state != PrState::Open && task.goes_on(&pr.reference).is_none() {
+            return Ok(None);
+        }
         let reads_calls =
             questions.calls.is_some() && task.outside.contains_key(&pr.reference);
         if !questions.asks_reviewers() && questions.uses().is_none() && !reads_calls {
@@ -272,7 +372,7 @@ impl Company<'_, Store> {
             return Ok(None);
         };
         let mut asked = self.put(at, &questions, &asker)?;
-        self.keep_open(at, &mut asked)?;
+        self.keep_open(at, (&mut asked, asker.act))?;
         let traces =
             self.traces_open(&mut texts, &questions, &asker).map(|put| {
                 match put.is_empty() {
@@ -281,6 +381,7 @@ impl Company<'_, Store> {
                 }
             });
         let sides = self.sides_open(&texts, &questions, &asker);
+        let sides = sides.map(|sides| sides.to_string()).unwrap_or_default();
         let uses = texts.uses(&questions).map(|uses| uses.to_string());
         let calls = self.calls_to_read(&mut texts, &questions, &asker)?;
         let design = self.asks_code((&asker.task, at.pr), asker.role.as_str())?;
@@ -314,7 +415,8 @@ impl Company<'_, Store> {
                 .map(str::to_owned)
                 .collect();
             let required = self.config.required(&pr.repo, &files, GateName::Merge, &[]);
-            if asker.role.as_str() != judge_of(&required) {
+            let tagged = asker.task.tagged_groups(pr);
+            if asker.role.as_str() != judge_of(&required, &tagged, &self.config.roles) {
                 return Ok(String::new());
             }
         }
@@ -333,7 +435,7 @@ impl Company<'_, Store> {
         texts: &mut HeadTexts<'_, G>,
         questions: &'q Questions,
         asker: &Asker,
-    ) -> Option<Put<'q>> {
+    ) -> Option<Traces<'q>> {
         match self.put_traces(texts, questions, asker) {
             Ok(put) => put,
             Err(why) => {
@@ -343,14 +445,14 @@ impl Company<'_, Store> {
         }
     }
 
-    /// Leaves of `asked` what this session has not answered at `at`.
+    /// Leaves of `asked` what no answer of this session by `act` stands for at `at`.
     fn keep_open(
         &self,
         at: AskedAt<'_>,
-        asked: &mut Vec<Picked<'_>>,
+        (asked, act): (&mut Vec<Picked<'_>>, Option<VerdictAct>),
     ) -> Result<(), CompanyError> {
         let log = AnswerLog::of(self.store, at.task_id, at.pr)?;
-        let answered = log.own(&self.session.id);
+        let answered = log.own(self.answerer(act), at.sha, asked);
         asked.retain(|asked| !answered.contains_key(asked.question.name));
         Ok(())
     }
@@ -406,8 +508,8 @@ impl Company<'_, Store> {
         };
         let parts = [
             self.weighed_own(&mut texts, asked, questions, &asker)?,
-            self.weighed_sides(&mut texts, asked, questions, &asker.role)?,
-            self.weighed_traces(&mut texts, asked, questions, &asker.role)?,
+            self.weighed_sides(&mut texts, asked, questions, &asker)?,
+            self.weighed_traces(&mut texts, asked, questions, &asker)?,
         ];
         let (mut said, mut rows, mut open) = (String::new(), Vec::new(), Vec::new());
         for part in parts {
@@ -416,12 +518,7 @@ impl Company<'_, Store> {
             open.extend(part.open);
         }
         // Without a decision nothing is recorded, and the verdict says to name one.
-        let decided = asked
-            .typed
-            .map(|typed| typed.decision())
-            .or(asked.decision)
-            .is_some();
-        if open.is_empty() || !decided {
+        if open.is_empty() || asked.given_decision().is_none() {
             return Ok(Owned {
                 said,
                 rows,
@@ -460,7 +557,7 @@ impl Company<'_, Store> {
         let asked_here = self.put(at, questions, asker)?;
         let mut rows: Vec<AnswerRow> = Vec::new();
         let log = AnswerLog::of(self.store, at.task_id, at.pr)?;
-        let before = log.own(&self.session.id);
+        let before = log.own(self.answerer(asker.act), at.sha, &asked_here);
         let findings = asked.typed.map_or(0, |typed| typed.tags().len());
         let mut said = String::new();
         let mut answers: IndexMap<&QuestionName, OwnAnswered> = IndexMap::new();
@@ -472,10 +569,12 @@ impl Company<'_, Store> {
                 }
             }
         }
+        let is_approve = asked.given_decision() == Some(Decision::Approve);
         let open: Vec<Picked<'_>> = asked_here
             .into_iter()
             .filter(|Picked { question, .. }| {
-                !answers.contains_key(question.name)
+                (is_approve || !question.approve)
+                    && !answers.contains_key(question.name)
                     && !before.contains_key(question.name)
             })
             .collect();
@@ -485,13 +584,11 @@ impl Company<'_, Store> {
             .filter(|answer| before.get(&answer.question) != Some(&answer))
             .collect();
         if !answers.is_empty() {
-            rows.push(self.row(
-                at,
-                RowBody::ReviewAnswered {
-                    role: asker.role.clone(),
-                    answers,
-                },
-            ));
+            let answered = RowBody::ReviewAnswered {
+                role: asker.role.clone(),
+                answers,
+            };
+            rows.push(self.answer_row(at, asker, answered));
         }
         Ok(Part {
             said,
@@ -521,25 +618,22 @@ impl Company<'_, Store> {
             ))
             .into());
         }
-        if reviewer.task.prs.get(pr) == Some(&reviewer.member) {
+        if reviewer.is_author(pr) {
             return Ok(None);
         }
         self.ask(texts, questions, Sides::Unread)?;
         let log = AnswerLog::of(self.store, task_id, pr)?;
-        let mut scopes = match log.here(sha).and_then(|here| here.scopes.clone()) {
+        let scopes = match log.here(sha).and_then(|here| here.scopes.clone()) {
             Some(scopes) => scopes,
             None => texts
                 .asked(questions, &log, None)?
                 .scopes
                 .unwrap_or_default(),
         };
-        for design in reviewer.task.designs_behind(pr) {
-            let task = task_id;
-            scopes.push(Behind { task, design }.scope()?);
-        }
         Ok(Some(Asker {
             task: reviewer.task,
             role: reviewer.role,
+            act: reviewer.act,
             scopes,
         }))
     }
@@ -556,11 +650,10 @@ impl Company<'_, Store> {
             return Ok(Vec::new());
         };
         self.store.write(|write| {
-            let mut rows = AnswerLog::rows(
-                &*write,
-                at.task_id,
-                asker.task.linked_prs().chain([at.pr]),
-            )?;
+            // A task keeps its answers for good, and the write waits for this read.
+            let task = &asker.task;
+            let counted = task.linked_prs().filter(|pr| Past::counts(task, at.pr, pr));
+            let mut rows = AnswerLog::on(&*write, at.task_id, counted.chain([at.pr]))?;
             // They come pull request by pull request, and a line's place counts as its age.
             rows.sort_by_key(|row| row.at);
             let past = Past {
@@ -652,9 +745,13 @@ impl fmt::Display for Listed<'_> {
             let scopes = question.scopes.iter().map(ToString::to_string);
             let unfit = (!question.fits)
                 .then(|| "it does not fit the change: one word answers it".to_owned());
+            let at_approve = question
+                .approve
+                .then(|| "only an approve waits for its answer".to_owned());
             let why: Vec<String> = scopes
                 .chain(led.iter().map(ToString::to_string))
                 .chain(unfit)
+                .chain(at_approve)
                 .collect();
             write!(f, "- {}", question.name)?;
             if !why.is_empty() {

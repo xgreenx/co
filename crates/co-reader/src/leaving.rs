@@ -22,6 +22,12 @@ use regex::{
 use thiserror::Error;
 use unicode_normalization::UnicodeNormalization as _;
 
+use crate::{
+    files::FilesTold,
+    layout::Layout,
+    sites::OwnSites,
+};
+
 /// The most characters of a text that leaves.
 const MOST: usize = 3_000;
 
@@ -30,7 +36,7 @@ const MOST: usize = 3_000;
 /// four start wherever they stand: a `_` or a letter before them hides nothing.
 static NAMES: [LazyLock<Regex>; 6] = [
     pattern!(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+"),
-    pattern!(r"@\s?\w[\w.-]*"),
+    pattern!(r"@[\s(]*\w[\w.-]*"),
     pattern!(
         r"(?i)\d{1,3}(?:\.\d{1,3}){3}|(?:\b|_)[0-9a-f]{1,4}(?:(?::[0-9a-f]{1,4}){3,7}|(?::[0-9a-f]{1,4})*::[0-9a-f:]*)"
     ),
@@ -126,6 +132,11 @@ pub enum Stays {
     /// It holds a link of its own; links stand beside the text.
     #[error("the text holds a link")]
     Link,
+    /// It names a page of one of our own sites, shown or not.
+    #[error(
+        "the text names a page of our own site, of which the address alone may leave"
+    )]
+    Page,
     /// It names an address, a host, a handle, a key or a hash that no look-up showed.
     #[error(
         "the text names an address, a host, a handle, a key or a hash that no look-up showed"
@@ -136,18 +147,21 @@ pub enum Stays {
 /// A text that may leave. Only [`Leaving::of`] and the program's own words make one.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Leaving {
-    text: String,
+    layout: Layout,
     proofs: Vec<Proof>,
 }
 
 impl Leaving {
     /// `text` with the `proofs` of it, where nothing in it has to stay. What it names has to stand in `looked_up`, what
     /// the look-ups found: neither what somebody wrote in a chat nor a look-up that found nothing shows a name. The
-    /// text leaves without the characters that a reader does not see, which could part a word.
+    /// text leaves without the characters that a reader does not see, which could part a word, and its Markdown as the
+    /// look of the words: both the text as written and what its reader sees are judged, since a mark parts a word too. The
+    /// address of one of `sites` leaves in it, shown or not, and no page of one does.
     pub fn of<'s>(
         text: &str,
         proofs: Vec<Proof>,
         looked_up: impl IntoIterator<Item = &'s str>,
+        sites: &OwnSites,
         approvals: &Approvals,
     ) -> Result<Leaving, Stays> {
         let text = text.shown();
@@ -155,25 +169,37 @@ impl Leaving {
         if text.is_empty() || text.chars().count() > MOST {
             return Err(Stays::Length);
         }
-        let plain = folded(text);
-        if [text, &plain]
+        let layout = Layout::from(text);
+        let seen = layout.to_string();
+        if seen.is_empty() {
+            return Err(Stays::Length);
+        }
+        // Before the folding: a letter that only folds to one of theirs makes another address.
+        let rest = [text, &seen].map(|text| sites.taken_out(text));
+        let plain = [folded(&rest[0]), folded(&rest[1])];
+        if rest
             .iter()
+            .chain(&plain)
             .any(|text| approvals.note_secret(text).is_some())
         {
             return Err(Stays::Secret);
         }
-        if LINK.is_match(&plain) {
+        if Layout::holds_a_link(text) || plain.iter().any(|plain| LINK.is_match(plain)) {
             return Err(Stays::Link);
+        }
+        if [text, &seen]
+            .iter()
+            .any(|text| sites.have_a_page_in(&folded(text)))
+        {
+            return Err(Stays::Page);
         }
         let known: BTreeSet<String> = looked_up
             .into_iter()
             .flat_map(|found| Leaving::named(&folded(found)))
             .collect();
-        match Leaving::named(&plain).is_subset(&known) {
-            true => Ok(Leaving {
-                text: text.to_owned(),
-                proofs,
-            }),
+        let is_shown = |plain: &String| Leaving::named(plain).is_subset(&known);
+        match plain.iter().all(is_shown) {
+            true => Ok(Leaving { layout, proofs }),
             false => Err(Stays::Unshown),
         }
     }
@@ -220,9 +246,20 @@ impl Leaving {
         }
     }
 
-    /// The text.
-    pub fn text(&self) -> &str {
-        &self.text
+    /// It, with what is `told` of the files below it.
+    pub fn and(mut self, told: FilesTold<'_>) -> Leaving {
+        self.layout.push(told.to_string());
+        self
+    }
+
+    /// The text as its reader sees it.
+    pub fn text(&self) -> String {
+        self.layout.to_string()
+    }
+
+    /// Its paragraphs and lists.
+    pub fn layout(&self) -> &Layout {
+        &self.layout
     }
 
     /// The places that prove it, each to be shown as a link of its own.
@@ -235,7 +272,7 @@ impl From<&'static str> for Leaving {
     /// The program's own words.
     fn from(text: &'static str) -> Leaving {
         Leaving {
-            text: text.to_owned(),
+            layout: Layout::from(text),
             proofs: Vec::new(),
         }
     }

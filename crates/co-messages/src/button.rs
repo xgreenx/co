@@ -85,6 +85,7 @@ impl Told for Act {
         match self {
             Act::Merge { .. } => "Merge",
             Act::Approve { .. } => "Approve",
+            Act::Comment { .. } => "Write the comment",
             Act::StartWorkflow { .. } => "Start the workflow",
             Act::Rerun { .. } => "Run it again",
             Act::Cancel { .. } => "End the run",
@@ -116,6 +117,10 @@ impl Told for Act {
             Act::Approve { pr, head } => vec![
                 ShownPart::new("Pull request", pr),
                 ShownPart::new("Commit", head),
+            ],
+            Act::Comment { pr, text, .. } => vec![
+                ShownPart::new("Pull request", pr),
+                ShownPart::new("Text", text),
             ],
             Act::StartWorkflow {
                 repo,

@@ -171,6 +171,7 @@ impl CallKind {
             Kind::Handler => "handler",
             Kind::Export => "exported-function",
             Kind::Public => "public-function",
+            Kind::Deployment => "deployment",
         })
     }
 }

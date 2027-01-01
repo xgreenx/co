@@ -34,7 +34,7 @@ pub struct GitHubEvent {
     pub repo: Repo,
     /// The pull request or issue number, when the event has one.
     pub number: Option<u64>,
-    /// The head commit, when the event has one.
+    /// The head commit, when the event has one: a push that deleted its branch has none.
     pub head: Option<Sha>,
     /// The comment or review the event is of, when none of the repository's own people wrote it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -46,15 +46,19 @@ pub struct GitHubEvent {
     /// What a pull request's own event did to it; none from a co command, whose event has all of it read.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub change: Option<PrChange>,
-    /// The branch a push moved; none for a tag.
+    /// The branch a push moved, none for a tag; or the one that a workflow's run is on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub branch: Option<String>,
     /// The file of the workflow a run is of, such as `ci.yml`; none for any other event.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workflow: Option<String>,
-    /// What the pull request merges into, as its own event names it; none for any other event.
+    /// What the pull request merges into, as each event with the pull request in its body names it: its own, a review's
+    /// or an inline comment's; none for any other event.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub base: Option<Base>,
+    /// Whether the pull request is a draft, as the same events as for `base` name it; none for any other event.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub draft: Option<bool>,
 }
 
 /// What an event of a pull request did to it.
@@ -67,7 +71,9 @@ pub enum PrChange {
     Pushed,
     /// It is a draft no more.
     Ready,
-    /// Anything else, such as a title, a label or a review asked for: it stays open at the same head.
+    /// Its title or its base was changed, it is a draft again, or whether it merges by itself was.
+    Edited,
+    /// Anything else, such as its text, a label or a review asked for: it stays open at the same head.
     Aside,
 }
 
@@ -113,12 +119,15 @@ impl GitHubEvent {
         })
     }
 
-    /// Whether it is a push that deleted a branch: GitHub names forty zeros as the new commit.
-    pub fn deletes_branch(&self) -> bool {
-        let zeros = |head: &Sha| head.as_str().bytes().all(|digit| digit == b'0');
-        self.kind == Kind::Push
-            && self.branch.is_some()
-            && self.head.as_ref().is_some_and(zeros)
+    /// Whether it names its pull request at `head`, merging into the branch `base`. An event that names no base tells of none.
+    pub(crate) fn finds(&self, head: &Sha, base: &str) -> bool {
+        let named = self.base.as_ref();
+        self.head.as_ref() == Some(head) && named.is_none_or(|named| named.branch == base)
+    }
+
+    /// The same, and whether it is a `draft` there. An event that does not say so counts as one of no draft.
+    pub(crate) fn finds_as(&self, head: &Sha, base: &str, draft: bool) -> bool {
+        self.finds(head, base) && self.draft.unwrap_or_default() == draft
     }
 
     /// The news that `pr` merged at `head`, from the command that merged it.
@@ -135,6 +144,7 @@ impl GitHubEvent {
             branch: None,
             workflow: None,
             base: None,
+            draft: None,
         }
     }
 }

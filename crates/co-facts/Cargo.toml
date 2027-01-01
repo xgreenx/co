@@ -12,10 +12,14 @@ layer = 0
 
 [lib]
 test = false
+bench = false
 
 [dependencies]
 serde.workspace = true
 serde_json.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
 
 [lints]
 workspace = true

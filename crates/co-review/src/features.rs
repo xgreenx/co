@@ -15,6 +15,7 @@ use co_store::{
     Plan,
     spec::{
         Building,
+        SERVES_NONE,
         Spec,
     },
     store::Write,
@@ -29,18 +30,24 @@ use crate::{
         Company,
         CompanyError,
     },
-    plan::Rewrite,
+    plan::{
+        HandFile,
+        Rewrite,
+    },
 };
 
 impl Company<'_> {
-    /// Why a plan is not written over the one `write` holds: an open row it adds or changes names a feature that stands
-    /// in no `spec.md`.
+    /// Why a plan is not written over `held`: an open row it adds or changes names a feature that stands in no `spec.md`,
+    /// as `write` holds these.
     pub(crate) fn unknown_features(
         write: &Write<'_>,
         rewrite: &Rewrite<'_>,
+        held: &str,
     ) -> Result<Option<Refusal>, CompanyError> {
-        let held = write.text(rewrite.task_id.as_str(), TaskFile::Plan)?;
-        let before: BTreeSet<String> = Plan::from(held.as_str())
+        if rewrite.file != HandFile::Plan {
+            return Ok(None);
+        }
+        let before: BTreeSet<String> = Plan::from(held)
             .rows()
             .into_iter()
             .map(|row| row.line)
@@ -63,7 +70,7 @@ impl Company<'_> {
         Ok((!unknown.is_empty()).then(|| {
             Refusal::new(format!(
                 "a row serves a feature that no spec.md has: {}. Name one that stands, write a new one first \
-                 with `co plan {} spec.md`, or `–` for a row that serves none.",
+                 with `co plan {} spec.md`, or `{SERVES_NONE}` for a row that serves none.",
                 unknown.join(", "),
                 rewrite.task_id
             ))

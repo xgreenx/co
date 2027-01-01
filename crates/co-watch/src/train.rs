@@ -21,7 +21,9 @@ use co_core::{
     Repo,
     Sha,
     TEAM_LEAD,
+    company::MAIN,
 };
+use co_github::Commit;
 use co_messages::messages::record::Wake;
 use jiff::Timestamp;
 use serde::{
@@ -47,8 +49,6 @@ use crate::{
 
 /// How often the duty looks with no news, for an event that never came.
 const PACE: Duration = Duration::from_secs(60 * 60);
-/// The branch of the company's repository that names the version.
-const MAIN: &str = "main";
 
 /// A request that the program opened.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -63,6 +63,23 @@ pub struct Opened {
     /// The files that the version lays in the company's checkout and that this request brings beside the pin.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub laid: Vec<String>,
+}
+
+impl Opened {
+    /// Who merges it, and what has to have ended before.
+    pub fn merges(&self) -> String {
+        let Opened { pr, laid, .. } = self;
+        let once = "once every review is in and the checks of the version's own commit on main passed";
+        if laid.is_empty() {
+            return format!(
+                "It merges by itself {once}; `co pr hold {pr}` keeps it from that."
+            );
+        }
+        format!(
+            "A manager merges it {once}, for it changes more than the pin, the texts that this version lays: {}.",
+            laid.join(", ")
+        )
+    }
 }
 
 /// How far a call of the program came.
@@ -109,27 +126,35 @@ pub trait Drives: Send + 'static {
     /// Links `opened` in the watcher's name, opens it to its reviewers, and asks for its merge; done before, nothing
     /// changes.
     fn offer(&self, opened: &Opened) -> Result<(), Refusal>;
-    /// The look at the version that serves ended, well or not: the merge of the next one waited for it.
+    /// What the merge of the next version waits for may have ended: the look at the one that serves, well or not, or its
+    /// checks.
     fn looked(&self);
 }
 
-/// Hears what may let the program go on: the end of the workflow that releases `co`, and a push to the main branch of the
-/// company's repository, which may name another version.
+/// Hears what may let the program go on: the end of the workflow that releases `co`; the start of its tests on its main
+/// branch, with which a version may be built here, and their end, after which it may merge; and a push to the main
+/// branch of the company's repository, which may name another version.
 pub struct TrainNews {
     program: Repo,
     releases: String,
+    tests: String,
     company: Repo,
     bell: Bell,
 }
 
 impl TrainNews {
-    /// What hears of `program`, whose workflow file `releases` builds a version, and of `company`, and what the duty
-    /// waits on.
-    pub fn of(program: Repo, releases: &str, company: Repo) -> (TrainNews, BellNews) {
+    /// What hears of `program`, whose workflow file `releases` builds a version and whose `tests` prove a commit, and of
+    /// `company`, and what the duty waits on.
+    pub fn of(
+        program: Repo,
+        (releases, tests): (&str, &str),
+        company: Repo,
+    ) -> (TrainNews, BellNews) {
         let (bell, rung) = Bell::hung();
         let news = TrainNews {
             program,
             releases: releases.to_owned(),
+            tests: tests.to_owned(),
             company,
             bell,
         };
@@ -142,14 +167,16 @@ impl Hears for TrainNews {
         let ours = match event.kind {
             Kind::WorkflowRun => {
                 event.repo == self.program
-                    && !event.going
-                    && event
-                        .workflow
-                        .as_ref()
-                        .is_none_or(|file| *file == self.releases)
+                    && match &event.workflow {
+                        Some(file) if *file == self.tests => {
+                            event.branch.as_deref() == Some(Commit::MAIN)
+                        }
+                        Some(file) => *file == self.releases && !event.going,
+                        None => !event.going,
+                    }
             }
             Kind::Push => {
-                event.repo == self.company && event.branch.as_deref() == Some(MAIN)
+                event.repo == self.company && event.branch.as_deref() == Some(&*MAIN)
             }
             _ => false,
         };
@@ -193,6 +220,8 @@ pub struct Train<D> {
     drives: D,
     /// Where the program writes its end.
     last_call: PathBuf,
+    /// Where a build of a version writes that a call has something to go on with.
+    built: PathBuf,
     /// What rings when it may go on.
     rung: BellNews,
     /// Whether this daemon started it yet.
@@ -200,9 +229,13 @@ pub struct Train<D> {
 }
 
 impl<D: Drives> Train<D> {
-    /// The duty over the calls that write to `last_call`, which it lays where no call has ended yet: the duty hears of
-    /// a file alone that is there as it starts.
-    pub fn of(drives: D, last_call: PathBuf, rung: BellNews) -> io::Result<Train<D>> {
+    /// The duty over the calls that write to `last_call` and the builds that write to `built`. It lays both where nothing has
+    /// ended yet: the duty hears of a file alone that is there as it starts.
+    pub fn of(
+        drives: D,
+        (last_call, built): (PathBuf, PathBuf),
+        rung: BellNews,
+    ) -> io::Result<Train<D>> {
         if !last_call.try_exists()? {
             if let Some(folder) = last_call.parent() {
                 fs::create_dir_all(folder)?;
@@ -213,9 +246,13 @@ impl<D: Drives> Train<D> {
             };
             none.keep(&last_call)?;
         }
+        if !built.try_exists()? {
+            built.replace_with(b"")?;
+        }
         Ok(Train {
             drives,
             last_call,
+            built,
             rung,
             started: false,
         })
@@ -232,11 +269,13 @@ impl<D: Drives> Train<D> {
 impl<D: Drives> Duty for Train<D> {
     const NAME: &'static str = "train";
     const EVERY: Duration = PACE;
+    /// Its words go to leads and managers alone.
+    const WAITS: bool = false;
     type Told = TrainTold;
     type Error = TrainError;
 
     fn follows(&self) -> Vec<PathBuf> {
-        vec![self.last_call.clone()]
+        vec![self.last_call.clone(), self.built.clone()]
     }
 
     fn news(&self) -> io::Result<Option<Box<dyn News>>> {
@@ -269,7 +308,7 @@ impl<D: Drives> Duty for Train<D> {
                     End::Stopped(why) | End::Missed(why)
                         if told.told.as_ref() != Some(why) =>
                     {
-                        tells.push(Tell::ask(
+                        tells.push(Tell::act(
                             TEAM_LEAD,
                             format!("**`co version next` stopped.**\n{why}"),
                             Wake::Now,
@@ -279,7 +318,8 @@ impl<D: Drives> Duty for Train<D> {
                     End::Stopped(_) | End::Missed(_) | End::Waits => {}
                     End::Live | End::Newest | End::Answered => told.told = None,
                 }
-                if matches!(end, End::Live | End::Stopped(_)) {
+                // The end of the checks has the program called, which then finds its request still open.
+                if matches!(end, End::Live | End::Stopped(_) | End::Waits) {
                     self.drives.looked();
                 }
                 told.missed = matches!(end, End::Missed(_));

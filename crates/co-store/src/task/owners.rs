@@ -1,9 +1,8 @@
 //! Whose move an open task waits on, from its events, its plan rows and what the gate and GitHub say of its PRs.
 
-use std::collections::BTreeSet;
-
-use crate::Row;
 use co_core::{
+    At,
+    ChangeName,
     MANAGER,
     PrState,
     PullRequestRef,
@@ -15,8 +14,8 @@ use co_core::{
     },
 };
 use co_github::{
+    Blocked,
     MergeStatus,
-    ReviewDecision,
 };
 use indexmap::{
     IndexMap,
@@ -26,19 +25,22 @@ use indexmap::{
 use super::{
     Carries,
     MergeState,
+    Needs,
     Step,
     Turn,
     Turns,
-    Who,
 };
 use crate::{
+    Mover,
+    Row,
     called::called,
     raised::TaskQuestions,
+    roster::Absent,
 };
 
 /// Whose move an open task waits on: each member that owns it, with why. With none, `held` says why the task rests: its
 /// step, a blocker to the owner, or PRs that wait on the owner's merge or an outside author; empty while nobody owns a
-/// move the task still needs. `on` splits each owner's moves by the PR a move is on, none for a move on the task
+/// move the task still needs. `on` splits each owner's moves by the change a move is on, none for a move on the task
 /// as a whole, with its reasons.
 #[derive(Clone, Debug, Default)]
 pub struct Owners {
@@ -46,29 +48,25 @@ pub struct Owners {
     pub by: IndexMap<String, String>,
     /// Why the task rests, when nobody owns a move.
     pub held: String,
-    /// Each owner's reasons by the PR the move is on, none for the task as a whole.
-    pub on: IndexMap<String, IndexMap<Option<PullRequestRef>, IndexSet<String>>>,
+    /// Each owner's reasons by the change the move is on, none for the task as a whole.
+    pub on: IndexMap<String, IndexMap<Option<ChangeName>, IndexSet<String>>>,
     /// The PRs whose turn is not known, as GitHub did not tell which earlier verdicts count.
     pub unread: Vec<PullRequestRef>,
 }
 
-/// A move some members own: why, and the PR it is on, none for the task as a whole.
+/// A move some members own: why, and the change it is on, none for the task as a whole.
 struct Found {
     members: Vec<String>,
     why: String,
-    pr: Option<PullRequestRef>,
+    on: Option<ChangeName>,
 }
 
 impl Found {
-    fn new(
-        members: &[&str],
-        why: impl Into<String>,
-        pr: Option<&PullRequestRef>,
-    ) -> Found {
+    fn new(members: &[&str], why: impl Into<String>, on: Option<&ChangeName>) -> Found {
         Found {
             members: members.iter().map(|m| (*m).to_owned()).collect(),
             why: why.into(),
-            pr: pr.cloned(),
+            on: on.cloned(),
         }
     }
 }
@@ -84,9 +82,14 @@ impl Owners {
     /// Each move `found` names, by its members; a move whose members are all gone falls to `managers`, who staff it
     /// again.
     fn of(found: impl IntoIterator<Item = Found>, managers: &[&str]) -> Owners {
-        let mut on: IndexMap<String, IndexMap<Option<PullRequestRef>, IndexSet<String>>> =
+        let mut on: IndexMap<String, IndexMap<Option<ChangeName>, IndexSet<String>>> =
             IndexMap::new();
-        for Found { members, why, pr } in found {
+        for Found {
+            members,
+            why,
+            on: change,
+        } in found
+        {
             let members = if members.is_empty() {
                 managers.iter().map(|m| (*m).to_owned()).collect()
             } else {
@@ -95,18 +98,18 @@ impl Owners {
             for member in members {
                 on.entry(member)
                     .or_default()
-                    .entry(pr.clone())
+                    .entry(change.clone())
                     .or_default()
                     .insert(why.clone());
             }
         }
-        let told = |subjects: &IndexMap<Option<PullRequestRef>, IndexSet<String>>| {
+        let told = |subjects: &IndexMap<Option<ChangeName>, IndexSet<String>>| {
             let whys = subjects
                 .iter()
-                .flat_map(|(pr, whys)| whys.iter().map(move |why| (pr, why)));
+                .flat_map(|(on, whys)| whys.iter().map(move |why| (on, why)));
             let whys: IndexSet<String> = whys
-                .map(|(pr, why)| match pr {
-                    Some(pr) => format!("{pr}: {why}"),
+                .map(|(on, why)| match on {
+                    Some(change) => format!("{change}: {why}"),
                     None => why.clone(),
                 })
                 .collect();
@@ -142,27 +145,26 @@ pub trait Merges {
 
     /// GitHub's merge state of `pr`; none where GitHub did not answer.
     fn state(&self, pr: &PullRequestRef) -> Option<MergeState>;
-}
 
-/// The members a task's moves skip: the fired, who own nothing. [`Roster::staffing`](crate::roster::Roster::staffing)
-/// reads them from the roster.
-#[derive(Clone, Debug)]
-pub struct Staffing<'m> {
-    /// The fired members.
-    pub gone: &'m BTreeSet<String>,
+    /// Whose move `pr` waits for, where that was judged and nothing changed since: then nothing else tells it.
+    fn mover(&self, _pr: &PullRequestRef) -> Option<Mover> {
+        None
+    }
 }
 
 /// What a task's owners are read against besides its events.
 #[derive(Clone, Copy)]
 pub struct Moves<'m> {
-    /// Who is around.
-    pub staffing: &'m Staffing<'m>,
+    /// Who owns nothing.
+    pub gone: &'m Absent,
     /// The task's open plan rows, at execution.
     pub rows: &'m [Row],
     /// What the gate and GitHub say of its PRs.
     pub merges: &'m dyn Merges,
     /// The questions asked in it.
     pub questions: &'m TaskQuestions,
+    /// The time.
+    pub now: At,
 }
 
 /// What keeps GitHub's merge button from working on an approved PR.
@@ -173,7 +175,32 @@ enum Stop {
     Authors(String),
 }
 
-impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
+impl Stop {
+    /// Who moves on what `blocked` says of a PR that stands as `state`; none where that is judged elsewhere: a missing approval by the merge owner, asked
+    /// changes by [`MergeState::asks_changes`], and checks at the merge.
+    fn of(blocked: Blocked, state: &MergeState) -> Option<Stop> {
+        Some(match blocked {
+            Blocked::Draft => Stop::Authors(
+                "on hold or unfinished: read its last comment first".to_owned(),
+            ),
+            Blocked::After(first) => {
+                Stop::Rests(format!("waits on {first}, its base, to merge first"))
+            }
+            Blocked::OtherBase => {
+                Stop::Authors(format!("set its base to {}", state.default_branch))
+            }
+            Blocked::Conflicts | Blocked::Behind => {
+                Stop::Authors(format!("merge {}", state.base))
+            }
+            Blocked::NeedsApproval
+            | Blocked::ChangesRequested
+            | Blocked::CiRed
+            | Blocked::RequiredCheck => return None,
+        })
+    }
+}
+
+impl<'t, C: Carries + ?Sized> Turns<'t, '_, C, &dyn Needs> {
     /// Whose move the task waits on, from its events alone. An open blocker or blocking question to the owner holds it;
     /// another is its addressee's. Otherwise by step: intake and triage are the managers', or at triage the members whose route
     /// agreement is missing; discovery, planning and knowledge the team leads'; execution each open PR's turn, else
@@ -181,11 +208,11 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
     /// for its open PRs' turns, done rests, and so does a PR only the owner merges. A PR rests
     /// too while its base is another open PR's head, or, once
     /// reviewed or approved, on an outside author. A PR whose GitHub merge state conflicts, is behind or asks for
-    /// changes is its author's. Fired members own nothing: a move only they held falls to the managers, and a team
-    /// lead's move falls to the managers when the task has none.
+    /// changes is its author's. Members who were fired or are off own nothing: a move only they held falls to the
+    /// managers, and a team lead's move falls to the managers when the task has none.
     pub fn next_owners(&mut self, moves: &Moves<'_>) -> Owners {
         let task = self.task;
-        let gone = moves.staffing.gone;
+        let gone = moves.gone;
         if !task.open() {
             return Owners::held("done");
         }
@@ -265,7 +292,7 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
         }
     }
 
-    /// Each open PR's turn; `idle` when no PR is open.
+    /// Each open change's turn, a PR's by its link; `idle` when none is open.
     fn pr_owners(
         &mut self,
         managers: &[&'t str],
@@ -273,26 +300,28 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
         idle: Owners,
     ) -> Owners {
         let task = self.task;
-        let gone = moves.staffing.gone;
+        let gone = moves.gone;
         let (mut found, mut held, mut unread) = (Vec::new(), Vec::new(), Vec::new());
-        for pr in task.unsettled_prs() {
-            match self.pr_moves(pr, managers, moves) {
+        for change in task.unsettled() {
+            let shown = task.shown_by(change).cloned().map(ChangeName::from);
+            let change = shown.as_ref().unwrap_or(change);
+            match self.pr_moves(change, managers, moves) {
                 Ok((moved, rests)) => {
                     found.extend(moved);
                     held.extend(rests);
                 }
                 Err(error) => {
                     // Each ask for the moves comes by here: whoever asks tells of what is `unread`.
-                    tracing::debug!(%error, %pr, "co_store::task::Turns::pr_owners: whose move the PR is is not known");
+                    tracing::debug!(%error, %change, "co_store::task::Turns::pr_owners: whose move the change is is not known");
                     held.push(format!(
-                        "{pr}: GitHub did not tell which earlier verdicts count"
+                        "{change}: GitHub did not tell which earlier verdicts count"
                     ));
-                    unread.push(pr.clone());
+                    unread.extend(change.pull_request().cloned());
                 }
             }
         }
         for one in &mut found {
-            one.members.retain(|m| !m.is_empty() && !gone.contains(m));
+            one.members.retain(|m| !m.is_empty() && !gone.has(m));
         }
         let owners = match (found.is_empty(), held.is_empty()) {
             (true, false) => Owners::held(held.join("; ")),
@@ -302,10 +331,48 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
         Owners { unread, ..owners }
     }
 
-    /// The moves an open PR's turn gives, and why it rests where it gives none.
+    /// The move on `pr`, whose thread gave `turn`, that `mover` names, or why it rests.
+    fn judged_move(
+        &mut self,
+        pr: &ChangeName,
+        mover: &Mover,
+        turn: &Turn,
+        (developer, managers): (&[&str], &[&str]),
+    ) -> Result<Result<Found, String>, C::Error> {
+        let one = |members: &[&str], why: String| Ok(Found::new(members, why, Some(pr)));
+        Ok(match mover {
+            Mover::Author(_) if self.task.outside.contains_key(pr) => {
+                Err(format!("{pr} waits on its outside author"))
+            }
+            Mover::Author(does) => one(developer, does.to_string()),
+            Mover::Merger => {
+                let leads = self.led_by(pr, turn.sha.as_ref())?;
+                one(&leads, "your merge, by hand".to_owned())
+            }
+            Mover::Manager => one(managers, "your merge".to_owned()),
+            Mover::Owner => Err(format!("{pr} waits on {OWNER}'s merge")),
+            Mover::Holder => Err(format!("{pr} is held")),
+            Mover::Nobody(comes) => Err(format!("{pr} {comes}")),
+            Mover::Lead => {
+                let leads = self.led_by(pr, turn.sha.as_ref())?;
+                one(&leads, "decide the round of reviews".to_owned())
+            }
+            Mover::Reviewers(groups) => {
+                let why = match groups.is_empty() {
+                    true => "your verdict".to_owned(),
+                    false => {
+                        format!("your verdict ({} missing)", Turn::positions(groups))
+                    }
+                };
+                one(&self.task.reviewers(pr, groups), why)
+            }
+        })
+    }
+
+    /// The moves an open change's turn gives, and why it rests where it gives none.
     fn pr_moves(
         &mut self,
-        pr: &PullRequestRef,
+        pr: &ChangeName,
         managers: &[&'t str],
         moves: &Moves<'_>,
     ) -> Result<(Vec<Found>, Vec<String>), C::Error> {
@@ -314,29 +381,46 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
         let Some(turn) = self.turn(pr)? else {
             return Ok((found, held));
         };
+        let thread = turn.mover(moves.now);
         let sha = turn.sha.as_ref();
-        let developer: Vec<&str> = task
-            .developer(pr, moves.staffing.gone)
-            .into_iter()
-            .collect();
+        let developer: Vec<&str> = task.developer(pr, moves.gone).into_iter().collect();
         let notify: Vec<&str> = turn.notify.iter().map(String::as_str).collect();
         let outside = task.outside.contains_key(pr);
-        match turn.who {
-            Who::Author if outside && !task.thread(&pr.into()).is_empty() => {
+        let judged = pr.pull_request().and_then(|link| moves.merges.mover(link));
+        // Where both name a reviewer, the thread tells who of them is asked, and for what.
+        let both = |mover: &Mover| {
+            mover.reviews() && thread.as_ref().is_some_and(Mover::reviews)
+        };
+        if let Some(mover) = judged.filter(|mover| !both(mover)) {
+            match self.judged_move(pr, &mover, &turn, (&developer, managers))? {
+                Ok(one) => found.push(one),
+                Err(rests) => held.push(rests),
+            }
+            return Ok((found, held));
+        }
+        match thread {
+            Some(Mover::Author(_)) if outside => {
                 held.push(format!("{pr} waits on its outside author"));
             }
-            Who::Author => found.push(Found::new(&developer, "its author", Some(pr))),
-            Who::Merge if outside => {
+            Some(Mover::Author(does)) => {
+                found.push(Found::new(&developer, does.to_string(), Some(pr)))
+            }
+            None if outside => {
                 held.push(format!("{pr} waits on its outside author's merge"))
             }
-            Who::Merge => {
-                let state = moves.merges.state(pr);
+            None => {
+                let Some(link) = pr.pull_request() else {
+                    // GitHub knows nothing of it, so nobody but the lead merges its branch.
+                    found.push(Found::new(&notify, "your merge", Some(pr)));
+                    return Ok((found, held));
+                };
+                let state = moves.merges.state(link);
                 match Self::merge_stop(state.as_ref()) {
                     Some(Stop::Rests(rest)) => held.push(format!("{pr} {rest}")),
                     Some(Stop::Authors(fix)) => {
                         found.push(Found::new(&developer, fix, Some(pr)))
                     }
-                    None => match moves.merges.owner(pr, state.as_ref()) {
+                    None => match moves.merges.owner(link, state.as_ref()) {
                         None => {
                             held.push(format!("{pr}: whose merge it is is not read yet"))
                         }
@@ -359,9 +443,10 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
             _ if !turn.decide.is_empty() => {
                 // The turn wakes the team lead to decide and each objector it approved over, who answers it.
                 let objecting = self.objectors(pr, sha, None)?;
-                let (standing, deciding): (Vec<&str>, Vec<&str>) = notify
-                    .iter()
-                    .partition(|m| objecting.iter().any(|(member, _)| member == *m));
+                let (standing, deciding): (Vec<&str>, Vec<&str>) =
+                    notify.iter().partition(|m| {
+                        objecting.iter().any(|(voice, _)| voice.member == **m)
+                    });
                 let decided: Vec<String> = turn
                     .decide
                     .iter()
@@ -404,7 +489,7 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
     /// for the merge owner's move, or for [`Merges::owner`] to judge an approval GitHub still needs. A draft is its
     /// author's, whoever merges it. A PR whose base is another open PR's head waits on that PR: merged now, it would
     /// land in that PR's branch. GitHub reports BEHIND only where a branch rule requires an up-to-date branch, the one
-    /// case a PR merges main. A PR GitHub cannot rebase is its author's only in a repo that merges by rebase alone, and
+    /// case a PR merges its base. A PR GitHub cannot rebase is its author's only in a repo that merges by rebase alone, and
     /// once GitHub has computed the state: while it reads UNKNOWN, `canBeRebased` is false too.
     fn merge_stop(state: Option<&MergeState>) -> Option<Stop> {
         let state = state?;
@@ -416,21 +501,19 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
         Some(if let Some(settled) = settled {
             // GitHub settles it before co's next sync records it: without this a merged PR rings "your merge".
             Stop::Rests(format!("waits on co's sync: GitHub reports it {settled}"))
-        } else if state.status == MergeStatus::Draft {
-            Stop::Authors("on hold or unfinished: read its last comment first".to_owned())
-        } else if let Some(base) = &state.stacked_on {
-            Stop::Rests(format!("waits on {base}, its base, to merge first"))
-        } else if matches!(state.status, MergeStatus::Dirty | MergeStatus::Behind) {
-            Stop::Authors("merge main".to_owned())
+        } else if let Some(stop) =
+            state.blocks().find_map(|blocked| Stop::of(blocked, state))
+        {
+            stop
         } else if !state.rebaseable
             && state.methods.rebase_alone()
             && state.status != MergeStatus::Unknown
         {
-            Stop::Authors(
-                "open it again from main with its own commits: GitHub cannot rebase it"
-                    .to_owned(),
-            )
-        } else if state.decision == Some(ReviewDecision::ChangesRequested) {
+            Stop::Authors(format!(
+                "open it again from {} with its own commits: GitHub cannot rebase it",
+                state.base
+            ))
+        } else if state.asks_changes() {
             Stop::Authors("answer the changes requested on GitHub".to_owned())
         } else {
             return None;

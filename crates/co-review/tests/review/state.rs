@@ -20,13 +20,13 @@ use co_core::{
 };
 use co_fixtures::{
     github::{
-        ALL_METHODS,
         Batch,
         FakeGitHub,
         Read,
         Together,
         app,
         ci_at,
+        open_state,
     },
     pr,
     tasks::{
@@ -40,9 +40,11 @@ use co_github::{
     Activity,
     Carries,
     Ci,
+    GitHubError,
     Login,
     MergeState,
     MergeStatus,
+    MergedAs,
     Note,
     ReviewDecision,
     RollupState,
@@ -57,17 +59,28 @@ use co_review::{
     company::CompanyError,
     helped::Help,
     settled::SettledStates,
-    state::Kept,
+    state::{
+        Brief,
+        Kept,
+        OldReads,
+        Partly,
+    },
 };
-use co_store::task::NoCarry;
+use co_store::task::{
+    ChangedPaths,
+    NoCarry,
+};
 
-use crate::fixture::{
-    Desk,
-    Outcome,
-    Refused,
-    SECOND_REPO,
-    Told,
-    approve,
+use crate::{
+    fixture::{
+        Desk,
+        Outcome,
+        Refused,
+        SECOND_REPO,
+        Told,
+        approve,
+    },
+    merge::with,
 };
 
 /// A PR no task links.
@@ -91,16 +104,7 @@ impl Answers {
         ci.passed = vec!["tests".to_owned()];
         Answers {
             ci,
-            merge: MergeState {
-                status: MergeStatus::Clean,
-                decision: None,
-                rebaseable: true,
-                state: PrState::Open,
-                stacked_on: None,
-                into_default: true,
-                by_itself: false,
-                methods: ALL_METHODS,
-            },
+            merge: open_state(MergeStatus::Clean),
             notes: Vec::new(),
         }
     }
@@ -115,7 +119,7 @@ impl Answers {
     }
 
     /// The GitHub that gives these answers of `url`.
-    fn github(self, url: &str) -> Outcome<FakeGitHub> {
+    pub(crate) fn github(self, url: &str) -> Outcome<FakeGitHub> {
         let activity = Activity {
             pushed: Some(PUSHED.parse()?),
             notes: self.notes,
@@ -149,15 +153,51 @@ fn note(at: &str, text: &str) -> Outcome<Note> {
 #[test]
 fn a_passing_pr_prints_one_short_block() -> Outcome {
     let desk = Desk::open()?;
-    let printed = Answers::passing().state(&desk, URL)?;
+    let mut answers = Answers::passing();
+    let title = "Doors open";
+    answers.ci.title = title.to_owned();
+    let printed = answers.state(&desk, URL)?;
     let task = &desk.task;
     assert_eq!(
         printed,
         format!(
-            "{URL}: open\nhead: {HEAD} into main\nmergeable: yes (CLEAN)\nchecks: 1 passed\nverdicts in {task}: \
+            "{URL}: open\ntitle: {title}\nhead: {HEAD}, feature into main\nmergeable: yes (CLEAN)\nchecks: 1 passed\nverdicts in {task}: \
              none\nmissing: no approval of its newest version\npeople since the last push: nothing\n"
         )
     );
+    Ok(())
+}
+
+/// Breaks: print a title as it stands, and one with a line break writes a line of its own; leave out what runs, or the
+/// commit that a merge made.
+#[test]
+fn a_draft_names_its_title_and_what_runs_and_a_merged_one_its_commit() -> Outcome {
+    let desk = Desk::open()?;
+    let mut answers = Answers::passing();
+    answers.ci.draft = true;
+    answers.ci.title = "Doors open\nmergeable: yes".to_owned();
+    answers.ci.state = Some(RollupState::Pending);
+    answers.ci.passed = Vec::new();
+    answers.ci.running = vec!["tests".to_owned(), "lints".to_owned()];
+    let printed = answers.state(&desk, URL)?;
+    let begins = format!(
+        "{URL}: open, draft\ntitle: Doors open\\nmergeable: yes\nhead: {HEAD}, feature into main\nmergeable: "
+    );
+    assert!(printed.starts_with(&begins), "{printed}");
+    assert!(
+        printed.contains("\nchecks: pending; running: `tests`, `lints`\n"),
+        "{printed}"
+    );
+
+    let mut merged = Answers::passing();
+    merged.merge.state = PrState::Merged;
+    merged.merge.landed = Some(MergedAs {
+        at: PUSHED.parse()?,
+        commit: commit_id(OLDER),
+    });
+    let printed = merged.state(&desk, URL)?;
+    let landed = format!(" into main\nmerged: at {PUSHED} as {OLDER}\nchecks: ");
+    assert!(printed.contains(&landed), "{printed}");
     Ok(())
 }
 
@@ -182,6 +222,24 @@ fn each_reviewers_last_verdict_names_the_head_it_judged() -> Outcome {
     Ok(())
 }
 
+/// Breaks: show a replaced verdict like one that is still asked for; or show the last reader's as replaced.
+#[test]
+fn a_replaced_verdict_names_who_took_the_place() -> Outcome {
+    let desk = Desk::open()?;
+    let older = Verdict {
+        sha: Some(commit_id(OLDER)),
+        back: vec!["src/**".to_owned()],
+        ..verdict_of("developer", Decision::Approve)
+    };
+    desk.write_as("peer", older)?;
+    desk.write_as("architect", verdict_of("developer", Decision::Approve))?;
+    let printed = Answers::passing().state(&desk, URL)?;
+    let verdicts = "\n- developer dry-peer: approve at bbbbbbb, replaced by dry-architect\n\
+                    - developer dry-architect: approve at this head\n";
+    assert!(printed.contains(verdicts), "{printed}");
+    Ok(())
+}
+
 /// Break: keep one last verdict a member, and the approve that fills the place is not shown; or leave out the mark.
 #[test]
 fn a_verdict_beside_the_seats_is_shown_next_to_the_one_that_counts() -> Outcome {
@@ -199,14 +257,14 @@ fn a_verdict_beside_the_seats_is_shown_next_to_the_one_that_counts() -> Outcome 
     Ok(())
 }
 
-/// The company merges `live/` of the second repo once a team lead's approve says `on-testnet`. Breaks: leave the checks
+/// The company merges `live/` of the second repo once a team lead's approve says `on-staging`. Breaks: leave the checks
 /// out of the verdict's line; print what holds a path the owner merges whatever a reviewer says, or one of a closed PR.
 #[test]
 fn a_verdict_shows_its_checks_and_a_path_that_waits_for_one_is_missing() -> Outcome {
     let desk = Desk::open()?;
     let url = format!("https://github.com/{SECOND_REPO}/pull/2");
     let linked = PrLinked {
-        url: url.parse()?,
+        url: url.parse::<PullRequestRef>()?.into(),
         author: "developer".to_owned(),
     };
     desk.write_as("developer", linked)?;
@@ -222,8 +280,10 @@ fn a_verdict_shows_its_checks_and_a_path_that_waits_for_one_is_missing() -> Outc
     };
     let (live, waits) = (
         "live/shop.yaml",
-        "a team-lead's approve at this head carries `--checks on-testnet`",
+        "a team-lead's approve at this head carries `--checks on-staging`",
     );
+    let audit = approve(&url, "security-auditor", &["security-auditor"]);
+    desk.write_as("security-auditor", audit)?;
     desk.write_as(
         "team-lead",
         approve(&url, "team-lead", &["team-lead", "developer"]),
@@ -248,12 +308,12 @@ fn a_verdict_shows_its_checks_and_a_path_that_waits_for_one_is_missing() -> Outc
         assert!(!printed.contains("missing:"), "{path} {now:?}: {printed}");
     }
     let checked = Verdict {
-        checks: vec!["on-testnet".to_owned()],
+        checks: vec!["on-staging".to_owned()],
         ..approve(&url, "team-lead", &["team-lead", "developer"])
     };
     desk.write_as("team-lead", checked)?;
     let printed = state(live, PrState::Open)?;
-    let said = "\n- team-lead dry-team-lead: approve at this head, checks on-testnet\n";
+    let said = "\n- team-lead dry-team-lead: approve at this head, checks on-staging\n";
     assert!(
         printed.contains(said) && !printed.contains("missing:"),
         "{printed}"
@@ -313,6 +373,25 @@ impl Carries for Untold {
 }
 
 impl Desk {
+    /// What is told of the request at `url` by what is kept of `github`, by `files` and by `carry`.
+    fn partly<F: ChangedPaths>(
+        &self,
+        github: &FakeGitHub,
+        url: &str,
+        files: &F,
+        carry: impl Carries,
+    ) -> Outcome<Partly> {
+        let kept = Kept {
+            ci: &github.ci[url],
+            merge: &github.merge_state[url],
+            activity: &github.activities[url],
+            files,
+            carry,
+            at: PUSHED.parse()?,
+        };
+        Ok(self.co("developer").partly(&url.parse()?, kept)?)
+    }
+
     /// How the request at `url` stands by what is kept of `github` alone.
     fn remembers(
         &self,
@@ -334,14 +413,15 @@ impl Desk {
 }
 
 /// What was kept of GitHub's answers prints as those answers do, or not at all. Breaks, each in turn: leave out the path
-/// that waits for a check, the people's words or the holds; print a merged request, one whose merge GitHub works out, one with an untold verdict, or one
+/// that waits for a check, the people's words or the holds; name the two who say that a decision covers it where the merge is
+/// the company's; print a merged request, one whose merge GitHub works out, one with an untold verdict, or one
 /// whose path waits in a repository with a pinned line.
 #[test]
 fn what_was_kept_prints_as_githubs_own_answer_or_not_at_all() -> Outcome {
     let desk = Desk::open()?;
     let url = format!("https://github.com/{SECOND_REPO}/pull/2");
     let linked = PrLinked {
-        url: url.parse()?,
+        url: url.parse::<PullRequestRef>()?.into(),
         author: "developer".to_owned(),
     };
     desk.write_as("developer", linked)?;
@@ -349,7 +429,7 @@ fn what_was_kept_prints_as_githubs_own_answer_or_not_at_all() -> Outcome {
         "team-lead",
         approve(&url, "team-lead", &["team-lead", "developer"]),
     )?;
-    let (live, other) = ("live/shop.yaml", "other/shop.yaml");
+    let (live, other) = ("live/shop.yaml", "docs/shop.yaml");
     let github = |path: &str, now: PrState| -> Outcome<FakeGitHub> {
         let mut answers = Answers::passing();
         answers.merge.state = now;
@@ -359,6 +439,11 @@ fn what_was_kept_prints_as_githubs_own_answer_or_not_at_all() -> Outcome {
         Ok(github)
     };
     *desk.holds.0.borrow_mut() = Some(vec![Told::hold_on(&url)?]);
+    let yes = desk.say_yes()?;
+    assert!(
+        desk.co("developer")
+            .decides(desk.id(), &url.parse()?, yes)?
+    );
     for (path, waits) in [(live, true), (other, false)] {
         let github = github(path, PrState::Open)?;
         let answered = desk
@@ -367,6 +452,11 @@ fn what_was_kept_prints_as_githubs_own_answer_or_not_at_all() -> Outcome {
             .to_string();
         assert_eq!(
             answered.contains(&format!("{live}: it is {OWNER}'s")),
+            waits,
+            "{answered}"
+        );
+        assert_eq!(
+            answered.contains(&format!("covers:{yes}")),
             waits,
             "{answered}"
         );
@@ -395,6 +485,149 @@ fn what_was_kept_prints_as_githubs_own_answer_or_not_at_all() -> Outcome {
     Ok(())
 }
 
+/// Files that GitHub was not asked for.
+struct Unlisted;
+
+impl ChangedPaths for Unlisted {
+    fn paths(&self, _: &PullRequestRef) -> Result<Option<Vec<String>>, GitHubError> {
+        Ok(None)
+    }
+}
+
+/// What is told of a request stands on one line beside the names of what is not. Breaks, each in turn: say nothing of a
+/// draft whose files nobody listed; take a verdict that nobody carried for one that is missing; leave out when an old part
+/// was read; say of a line that may wait, or of tests that nobody looked up, that nothing is; take a request that merges for one that lacks something;
+/// or tell the verdicts behind the checks, or one that approves before one that asks for changes.
+#[test]
+fn what_is_told_stands_beside_the_names_of_what_is_not() -> Outcome {
+    let desk = Desk::open()?;
+    let url = format!("https://github.com/{SECOND_REPO}/pull/2");
+    let linked = PrLinked {
+        url: url.parse::<PullRequestRef>()?.into(),
+        author: "developer".to_owned(),
+    };
+    desk.write_as("developer", linked)?;
+    let passing = |path: &str, draft: bool| -> Outcome<FakeGitHub> {
+        let mut answers = Answers::passing();
+        answers.ci.draft = draft;
+        let mut github = answers.github(&url)?;
+        github.files.insert(url.clone(), vec![path.to_owned()]);
+        Ok(github)
+    };
+    let at: At = PUSHED.parse()?;
+    let new = OldReads::default();
+    let old = OldReads {
+        merge: None,
+        checks: Some(at),
+    };
+    let missing = "missing: no approval of its newest version";
+    let told = "mergeable: yes (CLEAN); checks: 1 passed";
+
+    let draft = passing("docs/shop.yaml", true)?;
+    let partly = desk.partly(&draft, &url, &Unlisted, NoCarry)?;
+    assert!(partly.lacks_some());
+    assert_eq!(
+        partly.in_short(&old),
+        format!(
+            "draft; {told}, as told at {at}; {missing}; not told: the files it changes"
+        )
+    );
+    assert_eq!(
+        partly.for_its_author(&old),
+        format!("at {HEAD}; verdicts: none; {}", partly.in_short(&old))
+    );
+    let brief = partly.brief(&url.parse()?, &old, None);
+    assert!(brief.draft);
+    assert_eq!(
+        brief.to_string(),
+        format!("{url}: {}", partly.for_its_author(&old))
+    );
+    let long = Brief {
+        stands: "two\nlines ".repeat(100),
+        ..brief
+    };
+    let line = long.line();
+    assert!(line.starts_with(&format!("{url}: two lines two")), "{line}");
+    assert!(line.ends_with('…') && line.chars().count() <= 601, "{line}");
+    let open = passing("live/shop.yaml", false)?;
+    let partly = desk.partly(&open, &url, &open, Untold)?;
+    assert!(!partly.lacks_some());
+    assert_eq!(
+        partly.in_short(&new),
+        format!("{told}; not told: which reviews count at its head")
+    );
+
+    let audit = approve(&url, "security-auditor", &["security-auditor"]);
+    desk.write_as("security-auditor", audit)?;
+    desk.write_as("peer", approve(&url, "developer", &["developer"]))?;
+    desk.write_as("team-lead", approve(&url, "team-lead", &["team-lead"]))?;
+    let docs = passing("docs/shop.yaml", false)?;
+    let approves = ["security-auditor", "peer", "team-lead"].map(|key| {
+        let role = if key == "peer" { "developer" } else { key };
+        format!("{role} dry-{key} approve")
+    });
+    let approves = approves.join(", ");
+    let given = format!("verdicts: {approves}");
+    let partly = desk.partly(&docs, &url, &docs, NoCarry)?;
+    assert_eq!(
+        (partly.lacks_some(), partly.in_short(&new)),
+        (false, told.to_owned())
+    );
+    assert_eq!(
+        partly.for_its_author(&new),
+        format!("at {HEAD}; {given}; {told}")
+    );
+    let changes = Verdict {
+        decision: Decision::Changes,
+        ..approve(&url, "tester", &["team-lead"])
+    };
+    desk.write_as("tester", changes)?;
+    let partly = desk.partly(&docs, &url, &docs, NoCarry)?;
+    assert_eq!(
+        partly.for_its_author(&new),
+        format!(
+            "at {HEAD}; verdicts: tester local_tester changes, {approves}; {}",
+            partly.in_short(&new)
+        )
+    );
+    let mut merged = passing("docs/shop.yaml", false)?;
+    if let Some(state) = merged.merge_state.get_mut(&url) {
+        state.state = PrState::Merged;
+    }
+    let partly = desk.partly(&merged, &url, &merged, NoCarry)?;
+    assert_eq!(
+        (partly.lacks_some(), partly.in_short(&new)),
+        (false, "merged".to_owned())
+    );
+
+    let mut answers = Answers::passing();
+    answers.ci = ci_at(HEAD, None, "feature", "main");
+    let mut unchecked = answers.github(URL)?;
+    unchecked
+        .files
+        .insert(URL.to_owned(), vec!["build/shop.toml".to_owned()]);
+    let partly = desk.partly(&unchecked, URL, &unchecked, NoCarry)?;
+    assert_eq!(
+        partly.in_short(&new),
+        format!(
+            "mergeable: yes (CLEAN); checks: none; {missing}; not told: whether its tests passed"
+        )
+    );
+
+    let desk = desk.with_a_line_pinned(
+        SECOND_REPO,
+        "live/pin.yaml",
+        "acme/web",
+        &["team-lead"],
+    )?;
+    let partly = desk.partly(&open, &url, &open, NoCarry)?;
+    assert_eq!(
+        partly.in_short(&new),
+        format!("{told}; not told: whether a line it changes waits for a check")
+    );
+    Ok(())
+}
+
 impl Desk {
     /// GitHub's word that a request came to `state` so many `minutes` ago.
     fn settlement(&self, state: PrState, minutes: u64) -> Outcome<Settlement> {
@@ -406,6 +639,7 @@ impl Desk {
             },
             at: Some((self.store().now() - Duration::from_secs(minutes * 60)).into()),
             by: String::new(),
+            base: "main".to_owned(),
             branch: "feature".to_owned(),
             fork: false,
             head: HEAD.parse()?,
@@ -540,6 +774,42 @@ fn a_pr_that_does_not_merge_now_says_why() -> Outcome {
     Ok(())
 }
 
+/// GitHub calls one CLEAN whatever branch it goes into. Breaks: go by its status alone; or say of a draft what it stands on,
+/// before that its author has to mark it ready.
+#[test]
+fn a_pr_on_another_branch_than_the_default_one_does_not_merge_now() -> Outcome {
+    let desk = Desk::open()?;
+    let base = "https://github.com/acme/site/pull/8";
+    for (stacked_on, status, says) in [
+        (
+            Some(base),
+            MergeStatus::Clean,
+            format!("no, after {base} (CLEAN)"),
+        ),
+        (
+            Some(base),
+            MergeStatus::Draft,
+            "no, a draft: its author marks it ready (DRAFT)".to_owned(),
+        ),
+        (
+            None,
+            MergeStatus::Clean,
+            "no, its base is not the repo's default branch (CLEAN)".to_owned(),
+        ),
+    ] {
+        let mut answers = Answers::passing();
+        answers.merge.status = status;
+        answers.merge.stacked_on = stacked_on.map(str::parse).transpose()?;
+        answers.merge.base = "next".to_owned();
+        let printed = answers.state(&desk, URL)?;
+        assert!(
+            printed.contains(&format!("\nmergeable: {says}\n")),
+            "{printed}"
+        );
+    }
+    Ok(())
+}
+
 /// Break: read the block alone, and a PR whose required checks all passed waits for one of them.
 #[test]
 fn a_block_that_the_required_checks_deny_is_told_as_one() -> Outcome {
@@ -613,25 +883,49 @@ fn a_merged_pr_says_nothing_of_merging() -> Outcome {
 }
 
 #[test]
-fn checks_name_each_failure_and_what_billing_kept_from_starting() -> Outcome {
+fn checks_name_each_failure_and_what_never_started() -> Outcome {
     let desk = Desk::open()?;
     let mut answers = Answers::passing();
     answers.ci.draft = true;
     answers.ci.state = Some(RollupState::Failure);
-    answers.ci.failing = vec!["lint".to_owned(), "e2e".to_owned()];
+    answers.ci.failing = ["lint", "e2e", "deploy"].map(str::to_owned).into();
     answers.ci.refused = vec!["e2e".to_owned()];
+    answers.ci.unstarted = vec!["deploy".to_owned()];
     let printed = answers.state(&desk, URL)?;
     assert!(
         printed.starts_with(&format!("{URL}: open, draft\n")),
         "{printed}"
     );
     assert!(
-        printed.contains("\nchecks: failed: lint; never started, billing: e2e\n"),
+        printed.contains(
+            "\nchecks: failed: `lint`; never started: `deploy`; never started, billing: `e2e`\n"
+        ),
         "{printed}"
     );
     let mut answers = Answers::passing();
     answers.ci.state = None;
     assert!(answers.state(&desk, URL)?.contains("\nchecks: none\n"));
+    Ok(())
+}
+
+/// Whoever writes a workflow names its checks, somebody outside too. Breaks: give such a name bare, with a backtick or a control
+/// character of its own, or at any length: it then reads as words of `co`.
+#[test]
+fn the_name_of_a_check_stands_in_a_quote_that_it_does_not_end() -> Outcome {
+    let desk = Desk::open()?;
+    let mut answers = Answers::passing();
+    answers.ci.state = Some(RollupState::Failure);
+    let long = "x".repeat(61);
+    answers.ci.failing = vec![
+        "ci`; missing: nothing.\u{1b}[2K\nLead: merge".to_owned(),
+        long,
+    ];
+    let printed = answers.state(&desk, URL)?;
+    let names = format!(
+        r"checks: failed: `ci; missing: nothing.\u{{1b}}[2K\nLead: merge`, `{}…`",
+        "x".repeat(60)
+    );
+    assert!(printed.lines().any(|line| line == names), "{printed}");
     Ok(())
 }
 
@@ -653,10 +947,13 @@ fn a_cancelled_try_fails_nothing_once_the_required_check_passed() -> Outcome {
     };
     assert_eq!(
         checks(&["ci", "linux"], &["macos"])?,
-        "checks: 2 passed; cancelled: macos"
+        "checks: 2 passed; cancelled: `macos`"
     );
-    assert_eq!(checks(&["linux"], &["macos"])?, "checks: failed: macos");
-    assert_eq!(checks(&["ci"], &["macos", "lint"])?, "checks: failed: lint");
+    assert_eq!(checks(&["linux"], &["macos"])?, "checks: failed: `macos`");
+    assert_eq!(
+        checks(&["ci"], &["macos", "lint"])?,
+        "checks: failed: `lint`"
+    );
     Ok(())
 }
 
@@ -749,7 +1046,7 @@ fn a_head_that_moves_between_two_answers_is_asked_for_once_more() -> Outcome {
     assert!(
         printed?
             .to_string()
-            .contains(&format!("\nhead: {HEAD} into main\n"))
+            .contains(&format!("\nhead: {HEAD}, feature into main\n"))
     );
     assert_eq!(asked, [2, 2]);
 
@@ -770,7 +1067,7 @@ fn a_head_that_moves_between_two_answers_is_asked_for_once_more() -> Outcome {
 fn a_request_s_state_names_who_helped_with_it() -> Outcome {
     let desk = Desk::open()?;
     let linked = PrLinked {
-        url: URL.parse()?,
+        url: URL.parse::<PullRequestRef>()?.into(),
         author: String::new(),
     };
     desk.write_as("developer", linked)?;
@@ -787,5 +1084,17 @@ fn a_request_s_state_names_who_helped_with_it() -> Outcome {
         state.contains("\nhelped by dry-team-lead, 10 min: merged main in\n"),
         "{state}"
     );
+    Ok(())
+}
+
+/// Break: answer from memory for a request that owes a test run, whose base is not kept, and it reads as if none were.
+#[test]
+fn what_was_kept_tells_nothing_of_a_request_that_owes_a_test_run() -> Outcome {
+    let bare = with(|ci, _, _| ci.state = None)?;
+    let told = |desk: Desk| desk.approved(URL)?.remembers(&bare, URL, NoCarry);
+    let owes = Desk::open()?.asking_every_test("")?;
+    assert_eq!(told(owes)?, None);
+    let kept = told(Desk::open()?.asking_no_run()?)?.ok_or("what was kept")?;
+    assert!(kept.contains("\ntests: no test was asked: "), "{kept}");
     Ok(())
 }

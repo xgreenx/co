@@ -41,6 +41,7 @@ use crate::{
         DiskRules,
     },
     run::ASIDE,
+    unpressed::Unpressed,
     users::{
         Users,
         UsersError,
@@ -60,6 +61,8 @@ pub struct Disk<'a> {
     pub home: &'a Path,
     /// What runs git.
     pub runner: &'a dyn CommandRunner,
+    /// What holds a thing back where no press asked for it; none for a press.
+    pub unpressed: Option<Unpressed<'a>>,
 }
 
 /// What a kind of things is.
@@ -74,6 +77,8 @@ pub enum KindName {
     Packages,
     /// Docker's images that their registry holds too.
     Images,
+    /// Members' folders of work that is done.
+    Folders,
 }
 
 /// What would go now, and what stays.
@@ -155,20 +160,28 @@ impl Disk<'_> {
     pub fn look(&self, now: At, users: &Result<Users, UsersError>) -> io::Result<Look> {
         let clones = Clones::of(self.runner);
         let mut builds = Kind::new(KindName::Builds);
-        for folder in self.build_folders() {
-            self.sort(&mut builds, &folder, users, &clones);
+        if self.takes(KindName::Builds) {
+            for folder in self.build_folders() {
+                self.sort(&mut builds, &folder, users, &clones);
+            }
         }
         let mut caches = Kind::new(KindName::Caches);
-        for cache in &self.rules.caches {
-            let folder = self.home.join(&cache.path);
-            self.sort(&mut caches, &folder, users, &clones);
+        if self.takes(KindName::Caches) {
+            for cache in &self.rules.caches {
+                let folder = self.home.join(&cache.path);
+                self.sort(&mut caches, &folder, users, &clones);
+            }
         }
         let mut packages = Kind::new(KindName::Packages);
-        for folder in self.package_folders(&mut packages, &clones) {
-            self.sort(&mut packages, &folder, users, &clones);
+        if self.takes(KindName::Packages) {
+            for folder in self.package_folders(&mut packages, &clones) {
+                self.sort(&mut packages, &folder, users, &clones);
+            }
         }
         let mut images = Kind::new(KindName::Images);
-        self.images().sort(&mut images, users);
+        if self.takes(KindName::Images) {
+            self.images().sort(&mut images, users);
+        }
         let mut kinds = vec![builds, caches, packages, images];
         for kind in &mut kinds {
             kind.goes
@@ -180,6 +193,13 @@ impl Disk<'_> {
             free: self.home.free_space()?,
             kinds,
         })
+    }
+
+    /// Whether things of `kind` go at all.
+    fn takes(&self, kind: KindName) -> bool {
+        self.unpressed
+            .as_ref()
+            .is_none_or(|unpressed| unpressed.takes(kind))
     }
 
     /// Docker's images under the rules.
@@ -302,7 +322,7 @@ impl Disk<'_> {
         }));
     }
 
-    fn name(&self, path: &Path) -> String {
+    pub(crate) fn name(&self, path: &Path) -> String {
         path.strip_prefix(self.home)
             .unwrap_or(path)
             .display()
@@ -330,16 +350,30 @@ impl Disk<'_> {
             KindName::Images => {
                 return Ok(Examined::Stays("an image is no folder".to_owned()))
             }
+            KindName::Folders => {
+                return Ok(Examined::Stays("it goes once its work is done".to_owned()))
+            }
         };
         // Who works in a clone reads its packages at any moment.
         let using = match kind {
-            KindName::Builds | KindName::Caches | KindName::Images => folder,
+            KindName::Builds
+            | KindName::Caches
+            | KindName::Images
+            | KindName::Folders => folder,
             KindName::Packages => self.clone_around(folder).unwrap_or(folder),
         };
-        Ok(match goods {
-            Examined::Goes(_) => used(using).map_or(goods, Examined::Stays),
-            stays => stays,
-        })
+        let Examined::Goes(goods) = goods else {
+            return Ok(goods);
+        };
+        let kept = match &self.unpressed {
+            Some(unpressed) => {
+                unpressed.keeps(&goods.paths, self.clone_around(folder))?
+            }
+            None => None,
+        };
+        // Asked last: no lock holds packages, and a program may start while each file's time is read.
+        let kept = kept.or_else(|| used(using));
+        Ok(kept.map_or(Examined::Goes(goods), Examined::Stays))
     }
 
     fn build(&self, folder: &Path, clones: &Clones<'_>) -> io::Result<Examined> {
@@ -354,6 +388,9 @@ impl Disk<'_> {
             .builds
             .iter()
             .any(|path| self.home.join(path) == folder);
+        if named && self.unpressed.is_some() {
+            return Ok(Examined::Stays("it goes at a press alone".to_owned()));
+        }
         if !named {
             let Some(top) = self
                 .clone_around(folder)
@@ -391,6 +428,9 @@ impl Disk<'_> {
                 "we don't know what it is, so it stays".to_owned(),
             ));
         };
+        if cache.by_press && self.unpressed.is_some() {
+            return Ok(Examined::Stays("it goes at a press alone".to_owned()));
+        }
         let Some(held) = Held::of(cache.locks.iter().map(|lock| self.home.join(lock)))?
         else {
             return Ok(Examined::Stays("a program fetches into it".to_owned()));
@@ -445,7 +485,7 @@ impl Disk<'_> {
     }
 
     /// Why nothing in `folder` may go, whatever it holds.
-    fn fenced(&self, folder: &Path) -> io::Result<Option<String>> {
+    pub(crate) fn fenced(&self, folder: &Path) -> io::Result<Option<String>> {
         let within = folder.strip_prefix(self.home).unwrap_or(Path::new(""));
         let plain = within
             .components()
@@ -473,14 +513,6 @@ impl Disk<'_> {
             .iter()
             .any(kept)
             .then(|| "it is marked to be kept".to_owned()))
-    }
-
-    /// A folder the settings keep that is not there: a word that holds nothing, such as a misspelt one.
-    pub(crate) fn lost_keep(&self) -> Option<&PathBuf> {
-        self.rules
-            .keep
-            .iter()
-            .find(|keep| !self.home.join(keep).exists())
     }
 
     /// Why the clone at `top` keeps `folder`; none for a clone of a named repository. What its owner changed there does

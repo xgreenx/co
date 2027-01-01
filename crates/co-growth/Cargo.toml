@@ -12,6 +12,7 @@ layer = 0
 
 [lib]
 test = false
+bench = false
 
 [dependencies]
 tracing = { workspace = true, optional = true }

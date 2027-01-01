@@ -31,16 +31,23 @@ use toml::{
     value::Datetime,
 };
 
-pub use self::session::NoVariable;
-use crate::{
-    IfThere as _,
-    sha::{
-        LOCAL_MAIN,
-        ORIGIN_MAIN,
+use self::place::Rows;
+pub use self::{
+    place::{
+        Either,
+        Place,
     },
+    session::NoVariable,
+};
+use crate::{
+    DefaultBranch,
+    IfThere as _,
+    NamedBy,
+    Repo,
     text::Hex as _,
 };
 
+mod place;
 mod session;
 
 /// The settings this program was built with.
@@ -61,6 +68,14 @@ pub(crate) fn running() -> io::Result<PathBuf> {
 /// The company's own repository, as `owner/name`: on GitHub where the settings name one there ([`remote`]), else
 /// `this.computer/` and the name of the main checkout's folder, which nobody can hold there.
 pub static REPOSITORY: Setting = Setting(|settings| &settings.repository);
+/// What a company's main branch is called where its settings name none: `co init` calls it so.
+pub const USUAL_MAIN: &str = "main";
+/// The main branch of that repository.
+pub static MAIN: Setting = Setting(|settings| &settings.main);
+/// The same in a checkout of it, and at origin itself, by its full name.
+pub static LOCAL_MAIN: Setting = Setting(|settings| &settings.local_main);
+/// The same of origin as last fetched, by its full name: git reads `origin/<its name>` as a tag or a local branch first.
+pub static ORIGIN_MAIN: Setting = Setting(|settings| &settings.origin_main);
 /// The repository that holds co's own code, as `owner/name`.
 pub static PROGRAM_REPOSITORY: Setting = Setting(|settings| &settings.program_repository);
 /// The repositories strangers read, as `owner/name`: that of co's own code, but for the company's own, and those the
@@ -73,14 +88,16 @@ pub static OWNER: Setting = Setting(|settings| &settings.owner);
 pub static OWNER_NAME_WORD: Setting = Setting(|settings| &settings.owner_name_word);
 /// The owner's members panel, as a message's sender.
 pub static PANEL: Setting = Setting(|settings| &settings.panel);
-/// The owner's GitHub login.
-pub static OWNER_LOGIN: Setting = Setting(|settings| &settings.owner_login);
+/// The owner's GitHub login; none in a company that names none: nothing on GitHub is the owner's word there.
+pub static OWNER_LOGIN: Part = Part(|settings| settings.owner_login.as_deref());
 /// The App's login as `gh pr view` gives it; none without an App.
 pub static APP_LOGIN: Part = Part(|settings| settings.app_login.as_deref());
 /// The App's login as the REST API gives it; none without an App.
 pub static BOT_LOGIN: Part = Part(|settings| settings.bot_login.as_deref());
 /// Since when agents post as the App and not under the owner's login; none without an App.
 pub static APP_SINCE: Part = Part(|settings| settings.app_since.as_deref());
+/// The company's other accounts on GitHub, a person's as `acme`, an app's as `acme[bot]`.
+pub static LOGINS: SettingList = SettingList(|settings| &settings.logins);
 /// The company's main checkout, under the home folder.
 pub static CHECKOUT: Setting = Setting(|settings| &settings.checkout);
 /// The members' work folders, under the home folder.
@@ -144,6 +161,14 @@ pub enum SettingsError {
         file: PathBuf,
         /// Why.
         source: NoVariable,
+    },
+    /// A `[[repository]]` has the name of the company's own repository.
+    #[error("{} does not read: `[[repository]]` names {repo}, the company's own repository", .file.display())]
+    Taken {
+        /// The file.
+        file: PathBuf,
+        /// The name.
+        repo: Repo,
     },
     /// The file beside it holds the sample's settings, whose owner is no word of a company's store.
     #[error("{} holds the sample's settings and no company's", .0.display())]
@@ -222,9 +247,31 @@ pub fn remote() -> bool {
 /// The company's main branch in the main checkout, by its full name: origin's as last fetched, else the checkout's own.
 pub fn main_ref() -> &'static str {
     match remote() {
-        true => ORIGIN_MAIN,
-        false => LOCAL_MAIN,
+        true => &ORIGIN_MAIN,
+        false => &LOCAL_MAIN,
     }
+}
+
+/// What a fetch of the company's main branch from its address is told to write.
+pub fn main_fetched() -> String {
+    format!("+{LOCAL_MAIN}:{ORIGIN_MAIN}")
+}
+
+impl Repo {
+    /// The name of the default branch as the settings have it: of the company's own repository, and of each that stands on
+    /// this computer; none for any other.
+    pub fn settled_branch(&self) -> Option<&'static str> {
+        let place = places().iter().find(|place| place.repo == *self);
+        place
+            .map(|place| place.main.as_str())
+            .or_else(|| (self.as_str() == REPOSITORY).then_some(&*MAIN))
+    }
+}
+
+/// The repositories whose reviewed changes co merges itself: the company's own where the settings name none on GitHub, and
+/// each `[[repository]]`.
+pub fn places() -> &'static [Place] {
+    &Here::get().settings.places
 }
 
 /// The folder of the company's tables.
@@ -248,18 +295,29 @@ pub struct Settings {
     sample: bool,
     /// Whether `repository` is one on GitHub.
     pub remote: bool,
-    /// The company's own repository, as `owner/name`.
+    /// The company's own repository, as `owner/name` in small letters.
     pub repository: String,
-    program_repository: String,
+    /// The main branch of `repository`.
+    pub main: String,
+    /// Whether a line names it; without one it is [`USUAL_MAIN`].
+    pub names_main: bool,
+    local_main: String,
+    origin_main: String,
+    /// The repositories that stand on this computer alone.
+    pub places: Vec<Place>,
+    /// The repository of co's own code, as `owner/name`.
+    pub program_repository: String,
     /// The repositories that strangers read.
     pub public_repositories: Vec<&'static str>,
     owner: String,
     owner_name_word: String,
     panel: String,
-    owner_login: String,
+    /// The owner's GitHub login; none where the settings name none.
+    pub owner_login: Option<String>,
     app_login: Option<String>,
     bot_login: Option<String>,
     app_since: Option<String>,
+    logins: Vec<&'static str>,
     /// The main checkout, below the home.
     pub checkout: String,
     /// The folder of the members' clones, below the home.
@@ -326,6 +384,18 @@ impl Settings {
                 source,
             })?;
         }
+        let own = &document.name();
+        if let Some(taken) = document
+            .repository
+            .0
+            .iter()
+            .find(|one| one.repo.as_str().eq_ignore_ascii_case(own))
+        {
+            return Err(SettingsError::Taken {
+                file: file.to_owned(),
+                repo: taken.repo.clone(),
+            });
+        }
         Ok(document.into())
     }
 }
@@ -334,10 +404,28 @@ impl From<Document> for Settings {
     fn from(file: Document) -> Settings {
         let word = file.owner.name.0.to_lowercase();
         let app = file.app.as_ref().map(|app| app.login.0.clone());
+        // GitHub takes a name in any letters, and a [`Repo`] holds it in small ones.
+        let repository = file.name().to_ascii_lowercase();
         let program = file.company.program;
         let mut public = file.company.public;
         let known = |repo: &Text| repo.0.eq_ignore_ascii_case(&program.0);
         let own = file.company.repository;
+        let names_main = file.company.main.is_some();
+        let main = file
+            .company
+            .main
+            .map_or_else(|| USUAL_MAIN.to_owned(), |main| main.0);
+        let full = |by| {
+            let name = main.clone();
+            DefaultBranch { name, by }.in_clone()
+        };
+        let (local_main, origin_main) = (full(NamedBy::Settings), full(NamedBy::GitHub));
+        let alone = own.is_none().then(|| repository.parse().ok()).flatten();
+        let alone = alone.map(|repo| Place {
+            repo,
+            checkout: file.folders.checkout.0.clone(),
+            main: main.clone(),
+        });
         if !own.as_ref().is_some_and(known) && !public.iter().any(known) {
             public.push(Text(program.0.clone()));
         }
@@ -347,16 +435,22 @@ impl From<Document> for Settings {
         Settings {
             sample: file.sample,
             remote: own.is_some(),
-            repository: own.map_or_else(|| file.folders.local(), |own| own.0),
-            program_repository: program.0,
+            repository,
+            main,
+            names_main,
+            local_main,
+            origin_main,
+            places: alone.into_iter().chain(file.repository.0).collect(),
+            program_repository: program.0.to_ascii_lowercase(),
             public_repositories: texts(public),
             owner: file.owner.name.0,
             panel: format!("{word}-panel"),
             owner_name_word: word,
-            owner_login: file.owner.login.0,
+            owner_login: file.owner.login.map(|login| login.0),
             app_login: app.as_ref().map(|app| format!("app/{app}")),
             bot_login: app.as_ref().map(|app| format!("{app}[bot]")),
             app_since: file.app.map(|app| app.since.0),
+            logins: texts(file.company.logins),
             checkout: file.folders.checkout.0,
             work: file.folders.work.0,
             email: file.owner.email.map(|email| email.0),
@@ -510,6 +604,9 @@ struct Document {
     #[serde(default)]
     sample: bool,
     company: Company,
+    /// The projects that stand on this computer alone.
+    #[serde(default)]
+    repository: Rows,
     owner: Owner,
     /// The GitHub App that agents post as; none where they post under the owner's login.
     app: Option<App>,
@@ -525,22 +622,38 @@ struct Document {
     usage: Usage,
 }
 
+impl Document {
+    /// The name of the company's own repository.
+    fn name(&self) -> String {
+        let named = self.company.repository.as_ref();
+        named.map_or_else(|| self.folders.local(), |own| own.0.clone())
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Company {
     /// None in a company without a repository on GitHub.
     #[serde(default)]
     repository: Option<Text>,
+    /// Its main branch, [`USUAL_MAIN`] where it is left out.
+    #[serde(default)]
+    main: Option<Text>,
     program: Text,
     #[serde(default)]
     public: Vec<Text>,
+    /// Whose requests are looked after as the company's own, beside the owner's and the App's.
+    #[serde(default)]
+    logins: Vec<Text>,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Owner {
     name: Text,
-    login: Text,
+    /// None in a company whose owner has no account at GitHub.
+    #[serde(default)]
+    login: Option<Text>,
     #[serde(default)]
     email: Option<Text>,
 }
@@ -565,12 +678,7 @@ impl Folders {
     /// comes from the settings alone, so that a folder moved on the disk renames nothing.
     fn local(&self) -> String {
         let last = self.checkout.0.rsplit('/').find(|part| !part.is_empty());
-        let name = last.unwrap_or_default().chars();
-        let name = name.map(|c| match c {
-            c if c.is_ascii_alphanumeric() || "._-".contains(c) => c,
-            _ => '-',
-        });
-        format!("this.computer/{}", name.collect::<String>())
+        Place::named(last.unwrap_or_default())
     }
 }
 

@@ -26,10 +26,14 @@ use sha2::{
 
 use super::{
     AnswerRow,
+    Answerer,
     Grounds,
     RowBody,
 };
-use crate::outside::CallKind;
+use crate::{
+    form::Asks,
+    outside::CallKind,
+};
 
 /// How many bytes the mark of a function's code has.
 const MARK: usize = 8;
@@ -100,6 +104,11 @@ impl Trace {
         text.trim()
             .replace("{entry}", entry)
             .replace("{changed}", changed)
+    }
+
+    /// It and the question `text` about it on one line, which tells it from another trace of its number.
+    pub(crate) fn words(&self, text: &str) -> String {
+        Asks::words(self, &self.asked(text))
     }
 }
 
@@ -258,6 +267,17 @@ impl Traced {
         self
     }
 
+    /// The number that the trace `number` had in `earlier`, where its way and the code of its changed function are the same
+    /// there. What stands at the lines of its callers is not known here.
+    pub(crate) fn before(&self, number: usize, earlier: &Traced) -> Option<usize> {
+        let one = self.traces.get(number.checked_sub(1)?)?;
+        let changed = &one.id.changed;
+        let mark = self.from.get(changed).filter(|mark| !mark.is_empty())?;
+        let is_same = earlier.from.get(changed) == Some(mark);
+        let at = earlier.traces.iter().position(|then| then == one)?;
+        is_same.then_some(at + 1)
+    }
+
     /// The traces alone, without the word on what is not shown.
     pub(crate) fn alone(&self) -> Traced {
         Traced {
@@ -266,13 +286,13 @@ impl Traced {
         }
     }
 
-    /// Leaves at most `most` for the reviewer `session`, by the lines `rows` of the pull request: those that no other
+    /// Leaves at most `most` for the reviewer `who`, by the lines `rows` of the pull request: those that no other
     /// reviewer has at this head come first. One that answered at an earlier head is asked again only what it left open,
     /// and what starts from a function whose code no head before had.
     pub(crate) fn pick(
         mut self,
         rows: &[AnswerRow],
-        session: &str,
+        who: Answerer<'_>,
         sha: &Sha,
         most: usize,
     ) -> Traced {
@@ -281,11 +301,11 @@ impl Traced {
             _ => None,
         });
         let (here, before): (Vec<_>, Vec<_>) = put.partition(|(row, _)| row.sha == *sha);
-        let answered = TraceAnswered::of(rows, session);
+        let answered = TraceAnswered::of(rows, who);
         if !answered.is_empty() {
             let known: HashSet<(&String, &String)> =
                 before.iter().flat_map(|(_, traced)| &traced.from).collect();
-            let mine = before.iter().filter(|(row, _)| row.session == session);
+            let mine = before.iter().filter(|(row, _)| who.wrote(row));
             let mine: HashSet<&TraceId> = mine
                 .flat_map(|(_, traced)| &traced.traces)
                 .map(|one| &one.id)
@@ -296,7 +316,7 @@ impl Traced {
                 open || mark.is_none_or(|mark| !known.contains(&mark))
             });
         }
-        let others = here.iter().filter(|(row, _)| row.session != session);
+        let others = here.iter().filter(|(row, _)| !who.wrote(row));
         let others: HashSet<&TraceId> = others
             .flat_map(|(_, traced)| &traced.traces)
             .map(|one| &one.id)
@@ -320,12 +340,12 @@ pub(crate) struct TraceAnswered {
 }
 
 impl TraceAnswered {
-    /// What `session` answered in `rows`, the newest answer about each trace.
+    /// What `who` answered in `rows`, the newest answer about each trace.
     pub(crate) fn of<'r>(
         rows: &'r [AnswerRow],
-        session: &str,
+        who: Answerer<'_>,
     ) -> HashMap<&'r TraceId, &'r TraceAnswered> {
-        let mine = rows.iter().filter(|row| row.session == session);
+        let mine = rows.iter().filter(|row| who.wrote(row));
         let answers = mine.filter_map(|row| match &row.body {
             RowBody::TracesAnswered { answers, .. } => Some(answers),
             _ => None,

@@ -142,7 +142,10 @@ fn company() -> Document {
         Line::assistant(
             "s10",
             4096,
-            vec![Tool::bash("b1", "PYTHONPATH=build python3 -m co msg inbox")],
+            vec![Tool::bash(
+                "b1",
+                "PYTHONPATH=build python3 -m co msg inbox; co recall --all board",
+            )],
             "12:31",
         ),
         Line::result(
@@ -165,7 +168,7 @@ fn company() -> Document {
             16384,
             vec![
                 Tool::inbox("b3"),
-                Tool::bash("b3a", "bin/co msg inbox --all"),
+                Tool::bash("b3a", "bin/co msg inbox --all 2>&1 | tail -5"),
             ],
             "12:41",
         ),

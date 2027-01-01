@@ -21,6 +21,7 @@ use co_store::{
         Standing,
     },
     task::{
+        Of,
         Task,
         Tasks as _,
     },
@@ -96,7 +97,10 @@ impl About {
         self.goes_on = self.lets_go(company)?;
         if !self.requests.is_empty() {
             for task in company.reader()?.tasks()?.tasks {
-                let rows = self.requests.iter().flat_map(|pr| task.rows_of(pr));
+                let rows = self
+                    .requests
+                    .iter()
+                    .flat_map(|pr| task.rows_of(pr, Of::Any));
                 self.rows.extend(rows.cloned());
             }
         }
@@ -143,7 +147,7 @@ impl About {
             let stops = |task: &Task| {
                 hold.stops_reviews(
                     &task.id,
-                    task.rows_of(pr),
+                    task.rows_of(pr, Of::Any),
                     task.outside.contains_key(pr),
                 )
             };

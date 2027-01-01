@@ -1,6 +1,7 @@
 //! Who does an act: `co` on an account, or a program of the company's own. Whatever a doer says, GitHub is read after it.
 
 use std::{
+    collections::BTreeSet,
     error::Error,
     fs,
     io,
@@ -49,6 +50,7 @@ use crate::{
         Seen,
         Stood,
         WaitsOn,
+        comment::OnConversation,
         program::{
             Programs,
             Runnable as _,
@@ -56,6 +58,7 @@ use crate::{
         pull_request::{
             Approvals as _,
             OnPull,
+            UNMERGED,
         },
         release::OnRelease,
         workflow::OnRun,
@@ -95,6 +98,8 @@ pub struct Doers<'a, S, C> {
     pub locks: PathBuf,
     /// How GitHub is asked again whether a pull request merges, or for a run it has just made.
     pub again: AskAgain,
+    /// How long a merge waits for the end of another act on its pull request.
+    pub waits: Duration,
     /// The time.
     pub clock: C,
 }
@@ -112,6 +117,9 @@ impl Act {
     /// It as GitHub takes it; none for an act of several steps.
     fn on_github(&self) -> Option<Box<dyn OnGitHub + '_>> {
         if let Some(on) = OnPull::of(self) {
+            return Some(Box::new(on));
+        }
+        if let Some(on) = OnConversation::of(self) {
             return Some(Box::new(on));
         }
         if let Some(on) = OnRun::of(self) {
@@ -137,6 +145,15 @@ impl<S: AppSignIn, C: Clock> Doers<'_, S, C> {
         self.locks.join(name)
     }
 
+    /// The lock of the page of `act`.
+    fn lock_of(&self, act: &Act) -> Result<FileLock, ActError> {
+        match self.lock(&act.page()) {
+            Ok(Some(lock)) => Ok(lock),
+            Ok(None) => Err(ActError::Stands("another act on it still runs".to_owned())),
+            Err(e) => Err(ActError::Stands(format!("its lock can't be had: {e}"))),
+        }
+    }
+
     /// The name of the lock that a run holds while it approves `pr` from the owner's account and merges it.
     fn approval(pr: &PullRequestRef) -> String {
         format!("approval {pr}")
@@ -152,17 +169,22 @@ impl<S: AppSignIn, C: Clock> Doers<'_, S, C> {
             })
     }
 
+    /// The App signed in for `repo`.
+    fn login(&self, repo: &Repo) -> Result<AppLogin, ActError> {
+        Ok(AppLogin {
+            account: repo.owner().to_owned(),
+            token: self.token(repo)?,
+        })
+    }
+
     /// Has the doer of `start` do its act, which is `on`, while `lock` is held.
     fn run(&self, start: Start<'_>, on: &dyn OnGitHub, lock: BorrowedFd<'_>) -> Ended {
         let Start { act, doer, before } = start;
         let app = match doer {
             Doer::Program { file, .. } => return self.programs.run(file, act, lock),
             Doer::Account(Account::Owner) => None,
-            Doer::Account(Account::App) => match self.token(act.repo()) {
-                Ok(token) => Some(AppLogin {
-                    account: act.repo().owner().to_owned(),
-                    token,
-                }),
+            Doer::Account(Account::App) => match self.login(act.repo()) {
+                Ok(login) => Some(login),
                 Err(why) => return Ended::Refused(why.to_string()),
             },
         };
@@ -256,7 +278,9 @@ impl<S: AppSignIn, C: Clock> Acting for Doers<'_, S, C> {
     fn before(&self, act: &Act, doer: &Doer, pressed: bool) -> Result<Before, ActError> {
         let on = act.on_github().ok_or(ActError::NoStart)?;
         let by = match doer {
-            Doer::Account(Account::Owner) => Some(OWNER_LOGIN.to_owned()),
+            Doer::Account(Account::Owner) => {
+                Some(OWNER_LOGIN.get().ok_or(ActError::NoOwnerLogin)?.to_owned())
+            }
             Doer::Account(Account::App) => {
                 self.token(act.repo())?;
                 APP_LOGIN.get().map(str::to_owned)
@@ -286,6 +310,9 @@ impl<S: AppSignIn, C: Clock> Acting for Doers<'_, S, C> {
         };
         let lock = match self.lock(&act.page()) {
             Ok(Some(lock)) => lock,
+            Ok(None) if matches!(act, Act::Merge { .. }) => {
+                return self.after_another(act, on.as_ref(), before);
+            }
             Ok(None) => {
                 return not_done(
                     "an earlier press on it is still running, so nothing was started"
@@ -320,18 +347,35 @@ impl<S: AppSignIn, C: Clock> Acting for Doers<'_, S, C> {
 
     fn withdraw(&self, act: &Act) -> Result<(), ActError> {
         let on = OnPull::of(act).ok_or(ActError::NoStart)?;
-        let lock = match self.lock(&act.page()) {
-            Ok(Some(lock)) => lock,
-            Ok(None) => {
-                return Err(ActError::Stands("another act on it still runs".to_owned()))
-            }
-            Err(e) => return Err(ActError::Stands(format!("its lock can't be had: {e}"))),
-        };
+        let lock = self.lock_of(act)?;
         let sign = Sign {
             app: None,
             lock: lock.file().as_fd(),
         };
         on.withdraw(self.github, sign)
+    }
+
+    fn approve(&self, pr: &PullRequestRef, head: &Sha) -> Result<(), ActError> {
+        self.as_app(pr, head, |act, on, sign| {
+            let before = self.before(act, &Doer::Account(Account::App), false)?;
+            let ready = Ready {
+                before: &before,
+                text: None,
+            };
+            on.send(self.github, self.again, sign, ready)?;
+            Ok(())
+        })
+    }
+
+    fn retract(
+        &self,
+        pr: &PullRequestRef,
+        head: &Sha,
+        approvals: &BTreeSet<u64>,
+    ) -> Result<bool, ActError> {
+        self.as_app(pr, head, |_, on, sign| {
+            on.retract(self.github, approvals, sign)
+        })
     }
 
     fn take_back_left(&self, pr: &PullRequestRef) -> Result<Vec<Sha>, ActError> {
@@ -358,7 +402,7 @@ impl<S: AppSignIn, C: Clock> Acting for Doers<'_, S, C> {
                 app: None,
                 lock: lock.file().as_fd(),
             };
-            pr.dismiss(self.github, *id, sign)?;
+            pr.dismiss(self.github, *id, UNMERGED, sign)?;
         }
         Ok(left.into_iter().map(|(_, head)| head).collect())
     }
@@ -378,12 +422,33 @@ impl<S: AppSignIn, C: Clock> Acting for Doers<'_, S, C> {
 }
 
 impl<S: AppSignIn, C: Clock> Doers<'_, S, C> {
+    /// Has the App do `does` about its approval of `head` of `pr`, while no other act on the page runs.
+    fn as_app<T>(
+        &self,
+        pr: &PullRequestRef,
+        head: &Sha,
+        does: impl FnOnce(&Act, OnPull<'_>, Sign<'_>) -> Result<T, ActError>,
+    ) -> Result<T, ActError> {
+        let act = Act::Approve {
+            pr: pr.clone(),
+            head: head.clone(),
+        };
+        let on = OnPull::of(&act).ok_or(ActError::NoStart)?;
+        let lock = self.lock_of(&act)?;
+        let app = self.login(&pr.repo)?;
+        let sign = Sign {
+            app: Some(&app),
+            lock: lock.file().as_fd(),
+        };
+        does(&act, on, sign)
+    }
+
     /// How `pr` stands before the rules of its branch; none where GitHub doesn't say.
     fn rules(&self, pr: &PullRequestRef) -> Option<Rules> {
         let one = slice::from_ref(pr);
         let checks = self
             .github
-            .checks(one)
+            .checks_now(one)
             .and_then(Answers::whole)
             .ok()?
             .get(pr)?
@@ -396,6 +461,41 @@ impl<S: AppSignIn, C: Clock> Doers<'_, S, C> {
             .get(pr)?
             .decision;
         Some(Rules { checks, decision })
+    }
+
+    /// What became of the merge `act`, which is `on`, once the act on its page ended that runs now. It starts nothing itself: what
+    /// was judged before that wait may be old, and whoever pressed it judges it anew.
+    fn after_another(&self, act: &Act, on: &dyn OnGitHub, before: &Before) -> Seen {
+        match FileLock::open_within(&self.lock_file(&act.page()), self.waits) {
+            Ok(Some(ended)) => drop(ended),
+            Ok(None) => {
+                return Seen::Unknown {
+                    why: "an earlier press on it is still running".to_owned(),
+                    until: Some(Self::late(self.clock.now().into())),
+                };
+            }
+            Err(e) => {
+                return Seen::NotDone {
+                    why: format!("the end of an earlier press on it is not known: {e}"),
+                };
+            }
+        }
+        let mut stood = on.stood(self.github, before, None);
+        // The other press lets go of the lock once GitHub took its merge, which may show a few seconds later.
+        if matches!(stood, Ok(Stood::Waits(_))) {
+            self.again.until(|| {
+                stood = on.stood(self.github, before, None);
+                !matches!(stood, Ok(Stood::Waits(_)))
+            });
+        }
+        match stood {
+            Ok(Stood::Waits(None)) => Seen::NotDone {
+                why: "an earlier press on it ended and did not merge it".to_owned(),
+            },
+            Ok(Stood::Waits(Some(why))) => self.held_back(on, before, why),
+            Ok(stood) => self.told(stood, before),
+            Err(e) => self.unread(&e),
+        }
     }
 
     /// How a start of `on` that did nothing ends, for `why`: it waits where what stopped it can pass.

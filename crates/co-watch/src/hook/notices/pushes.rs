@@ -25,7 +25,10 @@ use co_ledger::{
     ConsentError,
 };
 use co_messages::messages::record::Wake;
-use co_store::task::Task;
+use co_store::{
+    roster::Absent,
+    task::Task,
+};
 use jiff::SignedDuration;
 use std::{
     collections::BTreeSet,
@@ -47,6 +50,7 @@ impl<G: GitHub> Teller<G> {
         self.await_check(pr, &self.linking(pr), None)?;
         match linked {
             Some(linked) => {
+                self.tell_head(pr, linked)?;
                 self.committed(pr, linked)?;
                 self.unagreed(pr, linked)
             }
@@ -207,13 +211,17 @@ impl<G: GitHub> Teller<G> {
     fn behind<'p>(
         &mut self,
         pushed: &Pushed<'p>,
-        gone: &BTreeSet<String>,
+        gone: &Absent,
         text: &str,
     ) -> Result<BTreeSet<&'p str>, Untold> {
         let mut reviewers = BTreeSet::new();
         // Where the reviewers are called, a call tells them.
         let set = self.reads.settings.now();
-        if pushed.task.calls_reviewers(pushed.url, &set.config.routing) {
+        let now = self.reads.clock.now();
+        if pushed
+            .task
+            .calls_reviewers(pushed.url, &set.config.routing, now)
+        {
             return Ok(reviewers);
         }
         for member in pushed.reviewers(gone) {

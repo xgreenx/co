@@ -6,6 +6,10 @@ use std::{
         BTreeMap,
         BTreeSet,
     },
+    ffi::{
+        OsStr,
+        OsString,
+    },
     fmt,
     fs::{
         self,
@@ -15,6 +19,7 @@ use std::{
         self,
         Write,
     },
+    iter,
     os::unix::fs::symlink,
     path::{
         Path,
@@ -25,19 +30,23 @@ use std::{
 use co_core::{
     Build,
     Command,
-    CommandRunner as _,
+    CommandRunner,
+    Done,
+    Env,
     IfThere as _,
+    LaunchdJob,
+    Loaded,
     RunError,
     System,
     company::LAUNCHD_PREFIX,
 };
+use co_sys::Process;
 
 use super::{
     Found,
     Noted,
     Source,
 };
-use rustix::process::getuid;
 use serde::{
     Deserialize,
     Serialize,
@@ -61,6 +70,10 @@ use crate::cmd::settings::{
     Read,
     Setting,
 };
+
+/// The files that no [`Setting`] names and the daemon reads at each use, in the checkout.
+const AT_EACH_USE: [&str; 3] =
+    ["build/compiles.toml", "build/expected.toml", "docs/org.md"];
 
 /// What an update writes in `bin`: a binary, its settings, its acts, the link to its page, or the staging copy a killed
 /// update leaves.
@@ -98,8 +111,6 @@ impl Built {
 pub enum Job {
     /// `co webhook`, which hands GitHub's deliveries to the daemon.
     Webhook,
-    /// `co msg ring`, which rings members who are down.
-    Ring,
     /// `co page`, the server of the owner's page.
     Page,
     /// `co slack`, the company's application in Slack.
@@ -111,14 +122,12 @@ pub enum Job {
 impl Job {
     /// Every job, in restart order. The daemon answers only a client of its own tree, so it restarts last: the
     /// managers hear of another job's failed restart through the daemon the update started with.
-    pub(crate) const ALL: [Job; 5] =
-        [Job::Webhook, Job::Ring, Job::Page, Job::Slack, Job::Daemon];
+    pub(crate) const ALL: [Job; 4] = [Job::Webhook, Job::Page, Job::Slack, Job::Daemon];
 
     /// Its launchd label.
     fn label(self) -> String {
         let job = match self {
             Job::Webhook => "webhook",
-            Job::Ring => "ring",
             Job::Page => "page",
             Job::Slack => "slack",
             Job::Daemon => "daemon",
@@ -132,7 +141,6 @@ impl Job {
     pub(crate) fn marker(self) -> &'static str {
         match self {
             Job::Webhook => ".co-restart-webhook",
-            Job::Ring => ".co-restart-ring",
             Job::Page => ".co-restart-page",
             Job::Slack => ".co-restart-slack",
             Job::Daemon => ".co-restart-daemon",
@@ -143,7 +151,6 @@ impl Job {
     pub fn notes(self) -> &'static str {
         match self {
             Job::Webhook => ".co-settings-webhook",
-            Job::Ring => ".co-settings-ring",
             Job::Page => ".co-settings-page",
             Job::Slack => ".co-settings-slack",
             Job::Daemon => ".co-settings-daemon",
@@ -163,10 +170,13 @@ impl Job {
     fn read(self, path: &Path) -> Read {
         let its =
             |setting: &Setting| path.ends_with(Path::new("build").join(setting.file()));
-        let setting = Setting::ALL
-            .into_iter()
-            .find(its)
-            .filter(|_| self == Job::Daemon);
+        if self != Job::Daemon {
+            return Read::AtTheStart;
+        }
+        if AT_EACH_USE.iter().any(|file| path.ends_with(file)) {
+            return Read::AtEachUse;
+        }
+        let setting = Setting::ALL.into_iter().find(its);
         setting.map_or(Read::AtTheStart, Setting::when_read)
     }
 
@@ -209,14 +219,24 @@ impl Job {
             })
     }
 
-    /// This user's GUI domain, where launchd loads the job.
-    fn domain() -> String {
-        format!("gui/{}", getuid().as_raw())
+    /// Whether launchd has it loaded; never on a machine without launchd.
+    pub(crate) fn loaded(self, env: &Env) -> bool {
+        let label = self.label();
+        let loaded = LaunchdJob { label: &label }.loaded(&Launchctl { env });
+        loaded.is_ok_and(|loaded| loaded.is_some())
     }
+}
 
-    /// The job in this user's GUI domain, as `launchctl` names it.
-    fn target(self) -> String {
-        format!("{}/{}", Job::domain(), self.label())
+/// Runs each call of `launchctl` in `env`, with the program that its PATH names, for [`START`] at most.
+struct Launchctl<'e> {
+    env: &'e Env,
+}
+
+impl CommandRunner for Launchctl<'_> {
+    fn run(&self, command: &Command) -> Result<Done, RunError> {
+        let words = command.argv().iter().skip(1).cloned();
+        let argv = iter::once("launchctl".to_owned()).chain(words);
+        System::default().run(&Command::new(argv, START).env(self.env.clone()))
     }
 }
 
@@ -260,35 +280,6 @@ impl fmt::Display for Unsettled {
 impl fmt::Display for Job {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.label())
-    }
-}
-
-/// What `launchctl print` says of a loaded job that decides its restart.
-#[derive(Debug, PartialEq, Eq)]
-struct Printed {
-    /// launchd pinned a code requirement for the job's program that the binary now at its path no longer meets
-    /// (`needs LWCR update` among its properties).
-    stale: bool,
-    /// The plist launchd loaded the job from.
-    plist: Option<String>,
-}
-
-impl Printed {
-    /// The print's text read for the job's own properties and path, its first of each.
-    fn of(text: &str) -> Printed {
-        let field = |name: &str| {
-            text.lines()
-                .find_map(|line| line.trim().strip_prefix(name)?.strip_prefix(" = "))
-                .map(str::to_owned)
-        };
-        Printed {
-            stale: field("properties").is_some_and(|properties| {
-                properties
-                    .split(" | ")
-                    .any(|property| property == "needs LWCR update")
-            }),
-            plist: field("path"),
-        }
     }
 }
 
@@ -352,7 +343,8 @@ impl Update<'_> {
             if !marker.exists() {
                 continue;
             }
-            let target = job.target();
+            let label = job.label();
+            let target = LaunchdJob { label: &label }.target();
             match self.kick(job, &marker) {
                 Ok(restarted) => {
                     if let Err(e) = fs::remove_file(&marker) {
@@ -391,47 +383,51 @@ impl Update<'_> {
     /// unloaded, so the next update loads a job that this one left unloaded. Where it could not be loaded again, it is not
     /// unloaded.
     fn kick(&self, job: Job, marker: &Path) -> Result<bool, KickError> {
-        let launchctl = |args: &[&str]| {
-            let argv = ["launchctl"]
-                .iter()
-                .chain(args)
-                .map(|arg| (*arg).to_owned());
-            System::default().run(&Command::new(argv, START).env(self.env.clone()))
-        };
+        let launchctl = Launchctl { env: self.env };
+        let label = job.label();
+        let job = LaunchdJob { label: &label };
         let loads = || match Handover::sandbox()? {
             Sandbox::Within => Err(KickError::Within),
             Sandbox::Starts | Sandbox::Unknown => Ok(()),
         };
-        let target = job.target();
-        let printed = launchctl(&["print", &target])?;
-        if !printed.succeeded() {
+        let Some(loaded) = job.loaded(&launchctl)? else {
             let plist = fs::read_to_string(marker)?;
             if plist.is_empty() {
                 return Ok(false);
             }
             loads()?;
-            launchctl(&["bootstrap", &Job::domain(), &plist])?.checked()?;
+            LaunchdJob::load(&launchctl, &plist)?;
             return Ok(true);
-        }
-        match Printed::of(&String::from_utf8_lossy(&printed.stdout)) {
-            Printed {
+        };
+        match loaded {
+            Loaded {
                 stale: true,
                 plist: Some(plist),
+                ..
             } => {
                 loads()?;
                 fs::write(marker, &plist)?;
-                launchctl(&["bootout", &target])?.checked()?;
-                launchctl(&["bootstrap", &Job::domain(), &plist])?.checked()?;
+                job.unload(&launchctl)?;
+                LaunchdJob::load(&launchctl, &plist)?;
             }
-            Printed { .. } => {
-                launchctl(&["kickstart", "-k", &target])?.checked()?;
-            }
+            Loaded { .. } => job.restart(&launchctl)?,
         }
         Ok(true)
     }
 
+    /// The names of the programs in `bin` that run now.
+    fn running(bin: &Path) -> io::Result<BTreeSet<OsString>> {
+        let bin = bin.canonicalize()?;
+        let files = Process::of_user()?.into_iter().filter_map(Process::file);
+        Ok(files
+            .filter(|file| file.parent() == Some(&bin))
+            .filter_map(|file| file.file_name().map(OsStr::to_owned))
+            .collect())
+    }
+
     /// Removes each staging copy and, when the link moved from `previous`, each binary other than `tree`'s and
-    /// `previous`, with its settings, its acts and its link to a page; then each page that no link leads to.
+    /// `previous`, with its settings, its acts and its link to a page; then each page that no link leads to. One that still
+    /// runs stays until the next time: a build of an index starts its program again for each crate.
     pub(crate) fn prune(
         bin: &Path,
         tree: &Tree,
@@ -446,6 +442,14 @@ impl Update<'_> {
             }
         };
         let current = tree.binary();
+        let (moved, running) = match moved.map(|_| Update::running(bin)) {
+            None => (None, BTreeSet::new()),
+            Some(Ok(running)) => (moved, running),
+            Some(Err(e)) => {
+                writeln!(err, "co update: each old program stays: {e}").ok();
+                (None, BTreeSet::new())
+            }
+        };
         for entry in entries.flatten() {
             let name = entry.file_name();
             let Some(name) = name.to_str() else {
@@ -455,7 +459,9 @@ impl Update<'_> {
                 (Some(Built::Staged), _) => true,
                 (Some(Built::Binary), Some(previous)) => {
                     let binary = Built::binary(name);
-                    binary != current && previous != Some(Path::new(binary))
+                    binary != current
+                        && previous != Some(Path::new(binary))
+                        && !running.contains(OsStr::new(binary))
                 }
                 (Some(Built::Binary), None) | (None, _) => false,
             };

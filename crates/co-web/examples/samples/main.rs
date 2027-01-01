@@ -12,20 +12,26 @@ mod gripes;
 mod history;
 mod look;
 mod merges;
+mod review;
 mod roles;
 mod runs;
 mod stream;
 mod table;
 mod talk;
 mod traffic;
-mod versions;
 mod waits;
 mod wishes;
 
-use co_fixtures::tasks::{
-    commit_id,
-    pull,
-    subject,
+use co_fixtures::{
+    movers::{
+        FoundLast,
+        none_carried,
+    },
+    tasks::{
+        commit_id,
+        pull,
+        subject,
+    },
 };
 use std::{
     collections::{
@@ -141,6 +147,7 @@ use co_page::{
         Learned,
         LiveNotes,
     },
+    review::ReviewRoute,
     rows::{
         Rows,
         RowsRoute,
@@ -165,6 +172,10 @@ use co_shown::{
     Stored,
 };
 use co_store::{
+    action::{
+        ChatsRoute,
+        InChat,
+    },
     log::LogRow as _,
     roster::{
         Change,
@@ -175,7 +186,6 @@ use co_store::{
         Store,
     },
 };
-use co_watch::versions::VersionsRoute;
 use co_web::sample::samples;
 use jiff::Timestamp;
 use serde::Serialize;
@@ -229,9 +239,9 @@ fn main() -> Outcome<ExitCode> {
         (TalkRoute::NAME, json(&talk::sample()?)?),
         (DeploysRoute::NAME, json(&deploys::sample()?)?),
         (DiskRoute::NAME, json(&disk)?),
-        (VersionsRoute::NAME, json(&versions::sample()?)?),
         (DecisionsRoute::NAME, json(&decisions::sample()?)?),
         (LookRoute::NAME, json(&look::sample()?)?),
+        (ReviewRoute::NAME, json(&review::sample()?)?),
         (FollowRoute::NAME, json(&follow::sample()?)?),
         (StreamRoute::NAME, json(&changes)?),
         ("page.stream.by_topic", json(&changes)?),
@@ -664,6 +674,8 @@ impl Company {
                 name: "dev-1".into(),
                 row: row.split(' ').next().unwrap_or_default().into(),
                 repos: Vec::new(),
+                word: None,
+                leaves: None,
                 said: TakeSaid::default(),
             };
             self.log(
@@ -701,7 +713,7 @@ impl Company {
         };
         self.log(task, "2026-05-03T09:00:00+00:00", author, link.into())?;
         let verdict = |role: &str| Verdict {
-            subject: subject(url),
+            subject: subject(url).into(),
             sha: Some(commit_id(HEAD)),
             role: role.into(),
             decision: Decision::Approve,
@@ -718,8 +730,12 @@ impl Company {
             unled: false,
             beside: None,
             lifts: BTreeMap::new(),
+            judged: Vec::new(),
+            answered: Vec::new(),
             back: Vec::new(),
+            act: None,
             taken: None,
+            rounds: Vec::new(),
         };
         self.log(
             task,
@@ -931,13 +947,28 @@ impl Company {
 
     /// What `page.members` answers of it.
     fn crew(&self, room: &Arc<Room>) -> Outcome<Crew> {
+        let holds = |member: &str, action: &str, waits: Option<&str>| {
+            let chat = InChat {
+                action: action.parse()?,
+                task: Some("T-0001".parse()?),
+                waits: waits.map(str::to_owned),
+            };
+            Ok::<_, Box<dyn Error>>((format!("local_{member}"), chat))
+        };
+        let chats = [
+            holds("dev-1", "developer/work/T-0001/Calendar", None)?,
+            holds("dev-2", "developer/review/acme/site#12", Some("its merge"))?,
+        ];
         let route = Crews {
             staff: Present,
+            chats: Box::new(Told::<ChatsRoute>(chats.into())),
             screens: self.screens(),
             limits: Arc::new(Present),
             kept: self.staff(),
             store: Arc::clone(self.store().reading()),
             questions: room.clone(),
+            movers: Arc::new(FoundLast::of(None)),
+            carried: none_carried(),
             runs: Arc::new(Told::<RunsRoute>(runs::sample()?)),
             messages: Arc::new(Told::<TrafficRoute>(traffic::sample()?)),
             clock: Arc::new(Hand::at(NOW)?),
@@ -956,6 +987,8 @@ impl Company {
             store: Arc::clone(self.store().reading()),
             ledger: self.ledger(),
             sizes: Arc::new(Counted),
+            movers: Arc::new(FoundLast::of(None)),
+            carried: none_carried(),
         };
         Ok(route.serve(())?)
     }
@@ -1009,10 +1042,14 @@ impl Mail<'_> {
             reply: None,
             moved_from: None,
             asks_back: false,
+            acts: Vec::new(),
             files: Vec::new(),
             follows: None,
             offer: false,
             wake: None,
+            about: None,
+            from: None,
+            teller: None,
         })
     }
 }

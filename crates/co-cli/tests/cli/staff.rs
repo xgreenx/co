@@ -19,19 +19,22 @@ use co_cli::cmd::{
         Stands,
         Start,
         StartInput,
+        overview::{
+            Overview,
+            Part,
+        },
     },
 };
 use co_core::{
     At,
     Blocker,
     Config,
-    Every,
-    ForWhom,
     Home,
     HookRoom,
     Joined,
     MANAGER,
     Refusal,
+    TEAM_LEAD,
     TaskId,
     company::{
         OWNER,
@@ -39,6 +42,7 @@ use co_core::{
     },
 };
 use co_fixtures::{
+    company_session,
     member_name,
     tasks::{
         TaskFolder,
@@ -50,9 +54,10 @@ use co_messages::{
     messages::record::Wake,
     queue::Item,
 };
-use co_review::{
-    fresh::FreshStart,
-    new_features::Touches,
+use co_review::new_features::Touches;
+use co_staff::{
+    card::Pinned,
+    doorbell::Doorbell,
 };
 use co_store::{
     log::LogRow as _,
@@ -98,7 +103,11 @@ struct Said {
     items: Result<Vec<Item>, String>,
     decided: Result<Option<String>, String>,
     questions: Result<TaskQuestions, String>,
+    overview: Result<Overview, String>,
+    requests: Result<Part, String>,
     asked: Cell<u32>,
+    /// Whether the last look for decisions was of a conversation that goes on.
+    goes_on: Cell<bool>,
 }
 
 impl Stands for Said {
@@ -115,9 +124,24 @@ impl Stands for Said {
         self.questions.clone().map_err(Refusal::new)
     }
 
-    fn decided(&self, _: HookRoom) -> Result<Option<String>, Refusal> {
+    fn decided(&self, _: HookRoom, goes_on: bool) -> Result<Option<String>, Refusal> {
+        self.goes_on.set(goes_on);
         self.decided.clone().map_err(Refusal::new)
     }
+
+    fn overview(&self) -> Result<Overview, Refusal> {
+        self.overview.clone().map_err(Refusal::new)
+    }
+
+    fn requests(&self) -> Result<Part, Refusal> {
+        self.requests.clone().map_err(Refusal::new)
+    }
+}
+
+/// How a member's own requests stand.
+fn own_requests(lines: &[&str]) -> Part {
+    let lines = lines.iter().map(|line| (*line).to_owned()).collect();
+    Part::of("Your requests", Some("pr state <link>"), Ok(lines))
 }
 
 /// The staffed task folder, an empty home, which holds no live session and no transcript, and the daemon's word on a
@@ -139,7 +163,10 @@ impl Hall {
             items: Ok(Vec::new()),
             decided: Ok(None),
             questions: Ok(TaskQuestions::default()),
+            overview: Ok(Overview::default()),
+            requests: Ok(own_requests(&[])),
             asked: Cell::new(0),
+            goes_on: Cell::new(false),
         };
         Hall {
             folder,
@@ -158,7 +185,10 @@ impl Hall {
             items: Ok(Vec::new()),
             decided: Ok(None),
             questions: Ok(TaskQuestions::default()),
+            overview: Ok(Overview::default()),
+            requests: Ok(own_requests(&[])),
             asked: Cell::new(0),
+            goes_on: Cell::new(false),
         };
         Hall { daemon, ..self }
     }
@@ -197,17 +227,34 @@ impl Hall {
         hook: bool,
         start: Start,
     ) -> Result<CardText, Refusal> {
+        self.begun(session, hook, (start, false))
+    }
+
+    /// As [`Hall::started`], for a conversation that `began_empty` or not.
+    fn begun(
+        &self,
+        session: &Session,
+        hook: bool,
+        (start, began_empty): (Start, bool),
+    ) -> Result<CardText, Refusal> {
         let desk = Desk {
             store: self.folder.shared().reading(),
             session,
             build: self.folder.build(),
             home: &self.home,
             in_wake: false,
+            doorbell: &Doorbell::of(&self.home),
             stands: &self.daemon,
             start,
+            began_empty,
         };
         let card = CardArgs { hook, co: None };
-        card.text(&desk, CO, || Ok(PIN.to_owned()))
+        card.text(&desk, CO, |_| {
+            Ok(Pinned {
+                pin: PIN.to_owned(),
+                file: None,
+            })
+        })
     }
 
     /// A decision the owner took on `said`, recorded by the manager.
@@ -224,7 +271,7 @@ impl Hall {
                     .parse()
                     .expect("a place"),
             ),
-            settles: format!("{said} settles it"),
+            settles: Some(format!("{said} settles it")),
             task: self.task.parse().ok(),
             reach: ReachFlags {
                 whom: Some("company".parse().expect("a level")),
@@ -315,6 +362,7 @@ fn a_manager_reads_what_is_open_and_the_decisions_in_force() -> Outcome {
         from: from.clone(),
         at,
         review: None,
+        left: Vec::new(),
     };
     let unread = Item::Unread {
         id: "M-200009".parse()?,
@@ -327,7 +375,7 @@ fn a_manager_reads_what_is_open_and_the_decisions_in_force() -> Outcome {
     let hall = Hall::open().holding(Ok(vec![ask, unread]));
     hall.decide("2026-12-10", "keep the old list for two hours")?;
     hall.decide("2026-11-01", "an old word still in force")?;
-    hall.block("B1", OWNER_WORD, "the mainnet key")?;
+    hall.block("B1", OWNER_WORD, "the production key")?;
     hall.block("B2", MANAGER, "which release\ntakes it")?;
     hall.block("B3", "architect", "the shape of the index")?;
     let card = CardText {
@@ -445,7 +493,7 @@ fn a_manager_s_hook_card_fits_one_hook_s_output_and_counts_the_rest() -> Outcome
     }
     for n in 0..DECISIONS {
         hall.record(DecisionAdd {
-            settles: "settled ".repeat(30),
+            settles: Some("settled ".repeat(30)),
             ..hall.decision(&format!("2026-12-{:02}", n + 1), "said")
         })?;
     }
@@ -491,6 +539,27 @@ fn a_manager_s_hook_card_fits_one_hook_s_output_and_counts_the_rest() -> Outcome
         )
     );
     assert!(!whole.contains("Left out"), "{whole}");
+    Ok(())
+}
+
+/// A member's card asks for a wait until its mod listens on the socket under its home. Break: print it as if none did.
+#[test]
+fn a_member_s_card_leaves_the_wait_to_a_mod_that_listens() -> Outcome {
+    // The path of a socket has room for about 100 characters, and the folder for temporary files takes most of them.
+    let short = tempfile::Builder::new().prefix("co").tempdir_in("/tmp")?;
+    let hall = Hall {
+        home: Home::at(short.path()),
+        ..Hall::open()
+    };
+    hall.hire("2026-12-17T10:00:00+00:00".parse()?)?;
+    let wait = format!("`{CO} msg wait`");
+    let card = hall.card("developer", true)?.text;
+    assert!(card.contains(&wait), "{card}");
+    let listener =
+        Doorbell::of(&hall.home).listen(&company_session("local_developer"))?;
+    let card = hall.card("developer", true)?.text;
+    assert!(!card.contains(&wait), "{card}");
+    drop(listener);
     Ok(())
 }
 
@@ -636,61 +705,151 @@ fn a_member_whose_daemon_does_not_answer_reads_that_a_stop_cannot_be_told() -> O
     Ok(())
 }
 
-/// A member that keeps a list of its open work reads where it stands after its card, and one that keeps none, or
-/// an empty one, reads the card alone. Break: name the list without a look at the file.
+/// A team lead that goes on from an empty conversation reads what goes on, within one hook's output: a short part gives
+/// its room to the long ones, each of which counts what it leaves out, and the decisions keep theirs.
+/// Breaks, each in turn: send it to its old note; print the page at every start, or for each role; print a part whole; give each part the same
+/// room; leave out why the page did not read.
 #[test]
-fn a_member_reads_where_its_own_open_work_stands() -> Outcome {
-    let hall = Hall::open();
-    hall.hire("2026-12-17T10:00:00+00:00".parse()?)?;
-    let bare = hall.card("developer", true)?.text;
-    let list = hall.home.work().join("dev-1").join("open.md");
-    fs::create_dir_all(list.parent().ok_or("a folder")?)?;
-    fs::write(&list, "")?;
-    assert_eq!(hall.card("developer", true)?.text, bare, "an empty list");
-    fs::write(&list, "- a watch to start again\n")?;
-    let card = hall.card("developer", true)?.text;
-    let line = card.strip_prefix(&bare).ok_or("the card comes first")?;
-    assert!(line.contains(&format!("`{}`", list.display())), "{line}");
+fn a_lead_s_empty_conversation_begins_with_what_goes_on() -> Outcome {
+    let mut hall = Hall::open();
+    let hired: At = "2026-12-17T10:00:00+00:00".parse()?;
+    hall.hire(hired)?;
+    hall.hire_as("lead-1", TEAM_LEAD, hired)?;
+    let long = |what: &str| -> Vec<String> {
+        let words = "word ".repeat(20);
+        (0..200).map(|n| format!("{what} {n} {words}")).collect()
+    };
+    let one = vec!["dev-1 holds it".to_owned()];
+    hall.daemon.overview = Ok(Overview {
+        parts: vec![
+            Part::of("Rows", Some("order --all"), Ok(long("row"))),
+            Part::of("Held", None, Ok(one)),
+            Part::of("Promises", None, Ok(Vec::new())),
+            Part::of("Requests", None, Ok(long("request"))),
+            Part::of("Asks", Some("next"), Err(Refusal::new("no daemon"))),
+        ],
+    });
+    hall.daemon.decided = Ok(Some("the owner's decisions".to_owned()));
+    let begins = |role: &str, empty| {
+        hall.begun(
+            &session(&format!("local_{role}")),
+            true,
+            (Start::Same, empty),
+        )
+    };
+    let work = hall.home.work().join("lead-1");
+    fs::create_dir_all(&work)?;
+    fs::write(work.join("next.md"), "an old note\n")?;
+    let page = begins(TEAM_LEAD, true)?.text;
+    assert!(!page.contains("next.md"), "{page}");
+    let length = page.encode_utf16().count();
+    assert!(length <= HookRoom::KEPT, "{length} characters");
+    let shown = |what: &str| {
+        let lines = page.lines();
+        lines
+            .filter(|line| line.starts_with(&format!("  {what} ")))
+            .count()
+    };
+    let (rows, requests) = (shown("row"), shown("request"));
+    assert!(
+        rows > 5 && rows.abs_diff(requests) <= 1,
+        "{rows}, {requests}"
+    );
+    for once in [
+        "Held:\n  dev-1 holds it\n",
+        "Promises: none\n",
+        "Asks:\n  not read: no daemon\n",
+        &format!("  {} more: `{CO} order --all`\n", 200 - rows),
+        &format!("  {} more\n", 200 - requests),
+        "the owner's decisions\n",
+    ] {
+        assert_eq!(page.matches(once).count(), 1, "{once}: {page}");
+    }
+    for (role, empty) in [(TEAM_LEAD, false), ("developer", true)] {
+        let card = begins(role, empty)?.text;
+        assert!(!card.contains("Held:"), "{role}, {empty}: {card}");
+    }
+
+    hall.daemon.overview = Err("the daemon is down".to_owned());
+    let lead = session("local_team-lead");
+    let card = hall.begun(&lead, true, (Start::Same, true))?.text;
+    let why = format!("not read: the daemon is down. `{CO} staff overview` prints it.");
+    assert!(card.contains(&why), "{card}");
     Ok(())
 }
 
-/// A member whose conversation began empty reads its note from the last one, before its list of open work; and one whose
-/// new conversation the staff log does not hold hears it, or nobody would know why no row reaches it.
-/// Breaks: name the note at every start, or one written before the last conversation; leave the failed write out.
+/// Breaks: take a conversation in which nothing was said for one that goes on, and it begins without the decisions for its rows;
+/// or put them all in again where one goes on.
 #[test]
-fn a_card_names_the_note_of_the_last_conversation_and_a_start_that_was_not_written()
--> Outcome {
+fn a_start_puts_the_decisions_into_a_conversation_that_holds_none() -> Outcome {
     let hall = Hall::open();
     hall.hire("2026-12-17T10:00:00+00:00".parse()?)?;
     let member = session("local_developer");
-    let work = hall.home.work().join("dev-1");
-    fs::create_dir_all(&work)?;
-    fs::write(work.join("open.md"), "- a watch to start again\n")?;
-    let bare = hall.card("developer", true)?.text;
-    let since: At = "2026-12-17T11:00:00+00:00".parse()?;
-    let empty = |since| hall.started(&member, true, Start::Empty(since));
-    assert_eq!(empty(since)?.text, bare, "no note");
-
-    let note = work.join("next.md");
-    fs::write(&note, "the row ended; nothing is left\n")?;
-    let named = format!("read `{}` first", note.display());
-    let card = empty(since)?.text;
-    let (first, then) = (card.find(&named), card.find("open.md"));
-    assert!(first.is_some() && first < then, "{card}");
-    for start in [
-        Start::Same,
-        Start::Other,
-        Start::Empty("2999-01-01T00:00:00+00:00".parse()?),
+    for (hook, start, began_empty, goes_on) in [
+        (true, Start::Same, false, true),
+        (true, Start::Same, true, false),
+        (true, Start::Compacted, false, false),
+        (true, Start::Other, false, false),
+        (false, Start::Same, false, false),
     ] {
-        assert_eq!(
-            hall.started(&member, true, start.clone())?.text,
-            bare,
-            "{start:?}"
-        );
+        let case = format!("{hook}, {start:?}, {began_empty}");
+        hall.begun(&member, hook, (start, began_empty))?;
+        assert_eq!(hall.daemon.goes_on.get(), goes_on, "{case}");
     }
+    Ok(())
+}
 
+/// A member reads at each start how its own requests stand, so that it asks for none of them.
+/// Breaks, each in turn: print them in an empty conversation alone; print a head where it has none; take the room of the owner's
+/// decisions, or go past one hook's output; leave out why they did not read; or print them to a lead beside the page, which has
+/// them.
+#[test]
+fn a_member_reads_at_each_start_how_its_requests_stand() -> Outcome {
+    let mut hall = Hall::open();
+    let hired: At = "2026-12-17T10:00:00+00:00".parse()?;
+    hall.hire(hired)?;
+    hall.hire_as("lead-1", TEAM_LEAD, hired)?;
+    let (member, lead) = (session("local_developer"), session("local_team-lead"));
+    assert!(!hall.card("developer", true)?.text.contains("requests"));
+
+    hall.daemon.requests = Ok(own_requests(&["the oven: at 0123456; checks: passed"]));
+    let block = "\nYour requests:\n  the oven: at 0123456; checks: passed\n";
+    for start in [Start::Same, Start::Compacted, Start::Other, Start::Empty] {
+        let card = hall.started(&member, true, start.clone())?.text;
+        assert_eq!(card.matches(block).count(), 1, "{start:?}: {card}");
+    }
+    let goes_on = hall.started(&lead, true, Start::Same)?.text;
+    assert!(goes_on.contains(block), "{goes_on}");
+    let page = hall.begun(&lead, true, (Start::Empty, true))?.text;
+    assert!(!page.contains(block), "{page}");
+
+    let long = "word ".repeat(70);
+    hall.daemon.requests = Ok(own_requests(&[long.as_str(); 100]));
+    hall.daemon.decided = Ok(Some("the owner's decisions".to_owned()));
+    let card = hall.card("developer", true)?.text;
+    let length = card.encode_utf16().count();
+    assert!(length <= HookRoom::KEPT, "{length} characters");
+    assert!(
+        card.contains(&format!(" more: `{CO} pr state <link>`\n")),
+        "{card}"
+    );
+    assert!(card.contains("the owner's decisions"), "{card}");
+
+    hall.daemon.requests = Err("the daemon is down".to_owned());
+    let card = hall.card("developer", true)?.text;
+    let why = format!("not read: the daemon is down. `{CO} pr state <link>`");
+    assert!(card.contains(&why), "{card}");
+    Ok(())
+}
+
+/// One whose new conversation the staff log does not hold hears it. Break: leave the failed write out, and nobody knows why
+/// no row reaches the member.
+#[test]
+fn a_card_tells_of_a_start_that_was_not_written() -> Outcome {
+    let hall = Hall::open();
+    hall.hire("2026-12-17T10:00:00+00:00".parse()?)?;
     let failed = hall.started(
-        &member,
+        &session("local_developer"),
         true,
         Start::Unwritten("the disk is full".to_owned()),
     )?;
@@ -702,8 +861,37 @@ fn a_card_names_the_note_of_the_last_conversation_and_a_start_that_was_not_writt
     Ok(())
 }
 
-/// Breaks, each in turn: take a resumed conversation for an empty one, or a compaction for a new one; write it for a
-/// member the settings do not name, for one whose conversation is not known, or for the conversation that runs.
+/// A member hears in an empty conversation where its work stands, and of no file of its own.
+/// Breaks: name its note or its list; keep one for the manager; or say so at a start that is not empty.
+#[test]
+fn an_empty_conversation_is_told_of_no_file() -> Outcome {
+    let hall = Hall::open();
+    let hired: At = "2026-12-17T10:00:00+00:00".parse()?;
+    for (name, role) in [("dev-1", "developer"), ("boss", MANAGER)] {
+        hall.hire_as(name, role, hired)?;
+        let bare = hall.card(role, true)?.text;
+        let work = hall.home.work().join(name);
+        fs::create_dir_all(&work)?;
+        for file in ["open.md", "next.md"] {
+            fs::write(work.join(file), "of before\n")?;
+        }
+        assert_eq!(hall.card(role, true)?.text, bare);
+        let member = session(&format!("local_{role}"));
+        let card = hall.started(&member, true, Start::Empty)?.text;
+        assert!(card.contains(&format!("`{CO} next`")), "{card}");
+        assert!(
+            card.contains(&format!("`{CO} summary <task> <row>`")),
+            "{card}"
+        );
+        for file in ["open.md", "next.md"] {
+            assert!(!card.contains(file), "{card}");
+        }
+    }
+    Ok(())
+}
+
+/// Breaks, each in turn: take a resumed conversation for an empty one, or a compaction for a new one; leave out a team
+/// lead, whose next long one would never end; or write it for a member whose conversation is not known, or for the conversation that runs.
 #[test]
 fn a_session_s_start_tells_which_conversation_began() -> Outcome {
     let hall = Hall::open();
@@ -715,19 +903,13 @@ fn a_session_s_start_tells_which_conversation_began() -> Outcome {
         conversation: conversation.to_owned(),
         empty,
     };
-    let start = |json: &str, served: &ForWhom| -> Result<Option<Began>, Box<dyn Error>> {
+    let start = |json: &str| -> Result<Option<Began>, Box<dyn Error>> {
         let roster = Roster::of(&**hall.folder.shared().reading())?;
-        let fresh = FreshStart {
-            served,
-            roster: &roster,
-            reviews: None,
-        };
         let input: StartInput = serde_json::from_str(json)?;
-        Ok(input.began(&fresh, "local_developer", at))
+        Ok(input.began(&roster, "local_developer", at))
     };
-    let all = ForWhom::Every(Every::All);
     let clear = r#"{"session_id": "c-2", "source": "clear"}"#;
-    assert_eq!(start(clear, &all)?, None, "no conversation of it is known");
+    assert_eq!(start(clear)?, None, "no conversation of it is known");
 
     hall.staff(Change::Began(began("c-1", false)), "began")?;
     for (source, empty) in [
@@ -740,24 +922,28 @@ fn a_session_s_start_tells_which_conversation_began() -> Outcome {
     ] {
         let json = format!(r#"{{"session_id": "c-2", "source": "{source}"}}"#);
         assert_eq!(
-            start(&json, &all)?,
+            start(&json)?,
             empty.map(|empty| began("c-2", empty)),
             "{source}"
         );
     }
-    assert_eq!(start(r#"{"session_id": "c-2"}"#, &all)?, None, "no source");
+    assert_eq!(start(r#"{"session_id": "c-2"}"#)?, None, "no source");
     assert_eq!(
-        start(r#"{"session_id": "c-1", "source": "clear"}"#, &all)?,
+        start(r#"{"session_id": "c-1", "source": "clear"}"#)?,
         None,
         "the same one"
     );
-    let named = |entry: &str| ForWhom::Members(vec![entry.to_owned()]);
-    assert_eq!(start(clear, &named("dev-3"))?, None, "not named");
-    assert_eq!(
-        start(clear, &named("developer"))?,
-        Some(began("c-2", true)),
-        "its role is"
-    );
+    hall.staff(
+        Change::Hired {
+            at,
+            session: "local_developer".to_owned(),
+            name: "lead-1".to_owned(),
+            role: TEAM_LEAD.to_owned(),
+            harness: "claude".to_owned(),
+        },
+        "hired",
+    )?;
+    assert_eq!(start(clear)?, Some(began("c-2", true)), "a team lead's too");
     Ok(())
 }
 

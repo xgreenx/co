@@ -115,18 +115,24 @@ fn the_watchers_summons_is_no_prompt_unless_a_person_typed_it() {
     );
 }
 
-/// Transcripts hold summonses co wrote while it served meetings, with a clause naming `co meet say`.
+/// Transcripts hold summonses co wrote before an answer named its ask, and while it served meetings, with a clause naming
+/// `co meet say`.
 #[test]
-fn a_summons_with_the_meeting_clause_of_earlier_builds_is_no_prompt() {
-    let earlier = format!(
-        "2 unread company messages (M-1, M-22). Run `{CO} msg inbox`, act on them, and answer with `{CO} msg send \
-         <sender> --body-file -`; a meeting's message in its meeting, `{CO} meet say <G-…> --body-file -`; a notice \
-         needs no answer."
+fn a_summons_of_earlier_builds_is_no_prompt() {
+    let meeting = format!(
+        "; a meeting's message in its meeting, `{CO} meet say <G-…> --body-file -`"
     );
-    assert_eq!(
-        Asked::one(&Fields::user(Shape::text(&earlier))),
-        Seen::Nothing
-    );
+    for clause in ["", &meeting] {
+        let earlier = format!(
+            "2 unread company messages (M-1, M-22). Run `{CO} msg inbox`, act on them, and answer with `{CO} msg send \
+             <sender> --body-file -`{clause}; a notice needs no answer."
+        );
+        assert_eq!(
+            Asked::one(&Fields::user(Shape::text(&earlier))),
+            Seen::Nothing,
+            "{earlier}"
+        );
+    }
     assert!(
         !Summon {
             ids: vec!["M-1"],

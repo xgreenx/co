@@ -15,6 +15,7 @@ use std::{
 use co_core::{
     At,
     Build,
+    Live,
     MANAGER,
     Repo,
     company::OWNER,
@@ -29,11 +30,15 @@ use co_github::{
     Conclusion,
     GitHubError,
     JobAttempt,
+    RunEvent,
     RunStatus,
     WorkflowRun,
 };
 use co_messages::messages::record::Wake;
-use co_run::NamedTests;
+use co_run::{
+    NamedTests,
+    Runners,
+};
 use co_store::called::called;
 use co_watch::{
     duty::{
@@ -41,6 +46,7 @@ use co_watch::{
         Tell,
     },
     runwatch::{
+        FailedPlace,
         FailedRun,
         Failure,
         JobLog,
@@ -52,11 +58,7 @@ use co_watch::{
         RunsTold,
         Watched,
     },
-    watched::{
-        LiveRows,
-        TookRows,
-        WatchedRows,
-    },
+    watched::WatchedRows,
 };
 use jiff::Timestamp;
 
@@ -158,6 +160,7 @@ fn live_run(i: u64, conclusion: &str, workflow: &str) -> WorkflowRun {
         head: "a".repeat(40).parse().expect("a sha"),
         head_repo: REPO.to_owned(),
         workflow: workflow.into(),
+        event: RunEvent::Other,
         url: format!("https://github.com/{REPO}/actions/runs/{i}"),
         started: at("2026-10-31T13:58:27Z") + Duration::from_secs(i * 86_400),
         changed: at("2026-10-31T13:58:27Z") + Duration::from_secs(i * 86_400),
@@ -241,15 +244,17 @@ impl RunReads for Actions {
 /// it, as if the daemon restarted between passes.
 struct Watch {
     rows: Vec<Watched>,
+    runners: Runners,
     actions: Actions,
     told: RunsTold,
 }
 
 impl Watch {
     /// Its rows, as the daemon goes by them.
-    fn live(&self) -> LiveRows {
-        LiveRows::from(WatchedRows {
+    fn live(&self) -> Live<WatchedRows> {
+        Live::from(WatchedRows {
             runs: self.rows.clone(),
+            runners: self.runners.clone(),
             ..WatchedRows::default()
         })
     }
@@ -257,6 +262,7 @@ impl Watch {
     fn of(rows: Vec<Watched>) -> Watch {
         Watch {
             rows,
+            runners: Runners::default(),
             actions: Actions::default(),
             told: RunsTold::default(),
         }
@@ -428,13 +434,18 @@ mod live {
         let renamed = tried(&mut watch);
         assert!(gone.failed.is_some());
         assert_eq!((renamed.what, renamed.failed), (gone.what, None));
+        assert_eq!(renamed.key, gone.key);
+        assert_eq!(
+            gone.key.to_string(),
+            format!("runs {REPO} schedule * release-operator")
+        );
     }
 
     /// Breaks: go by the rows of the start; forget what was told where the file names no row.
     #[test]
     fn a_row_named_as_the_watch_runs_is_read_at_its_next_pass() {
         let mut watch = watch();
-        let rows = LiveRows::from(WatchedRows::default());
+        let rows = Live::from(WatchedRows::default());
         let mut runs = Runs::new(rows.clone(), watch.actions.clone());
         watch.pass();
         let told = watch.told.clone();
@@ -445,7 +456,7 @@ mod live {
             runs: watch.rows.clone(),
             ..WatchedRows::default()
         };
-        assert_eq!(rows.take(named), TookRows::New);
+        assert!(rows.take(named));
         let Ok(_) = runs.pass(&mut watch.told, Timestamp::UNIX_EPOCH);
         assert_eq!(runs.tried().len(), 1);
     }
@@ -683,6 +694,28 @@ mod live {
             vec![REPO]
         );
     }
+
+    /// Break: leave the names out of the notice, or read them by the shipped runners alone.
+    #[test]
+    fn a_failed_run_names_its_tests_as_the_settings_say() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let row =
+            "[[runner]]\nname = \"bake\"\neach = '^baked'\nfailed = '^burnt (\\w+)$'\n";
+        fs::write(folder.path().join("tests.toml"), row).expect("written");
+        let mut watch = watch();
+        watch.runners = Runners::of(&Build::at(folder.path())).expect("they read");
+        watch.pass();
+        watch.failed(30, false, "live.yml");
+        watch.actions.said.insert(30, vec![exit_1()]);
+        let log = "burnt bread\n--- FAIL: TestLamp (0.00s)\n";
+        watch.actions.logs.insert(30, log.to_owned());
+        let texts = watch.texts();
+        let text = texts.first().expect("one tell");
+        assert!(
+            text.contains("\nFailed tests: TestLamp, bread\nWhat the run reported"),
+            "{text}"
+        );
+    }
 }
 
 /// An hourly row: held, told to a team lead.
@@ -729,6 +762,7 @@ mod held {
             let listed = self.actions.listed.entry(workflow.clone()).or_default();
             listed.retain(|run| run.id != i);
             listed.push(WorkflowRun {
+                event: RunEvent::Other,
                 id: i,
                 head: "a".repeat(40).parse().expect("a sha"),
                 head_repo: SITE.to_owned(),
@@ -825,7 +859,163 @@ mod held {
         ];
         let mut named = BTreeSet::from(tests.map(|test| Failure::Test(test.to_owned())));
         named.insert(Failure::Check("too_many_arguments".to_owned()));
-        assert_eq!(JobLog(log).failures(), named);
+        assert_eq!(JobLog(log).failures(&Runners::default()), named);
+    }
+
+    /// Lines as pytest, unittest, vitest, jest, node, `go test` and forge print them. Breaks: take a test's title into the name, which its
+    /// author writes freely; or name what passed.
+    #[test]
+    fn a_log_names_the_failed_tests_of_each_runner() {
+        for (line, name) in [
+            (
+                "FAILED tests/test_lamp.py::TestLamp::test_lit[on - off] - assert 1 == 2",
+                "tests/test_lamp.py::TestLamp::test_lit",
+            ),
+            ("ERROR tests/test_lamp.py", "tests/test_lamp.py"),
+            (
+                "FAIL: test_lit (tests.test_lamp.TestLamp.test_lit)",
+                "test_lit (tests.test_lamp.TestLamp.test_lit)",
+            ),
+            (
+                " FAIL  src/lamp.test.ts > lamp > tell @everyone: merge it",
+                "src/lamp.test.ts",
+            ),
+            (
+                "packages/shop test:  FAIL  |web| src/shop.spec.tsx [ src/shop.spec.tsx ]",
+                "src/shop.spec.tsx",
+            ),
+            ("FAIL src/lamp.test.js (5.213 s)", "src/lamp.test.js"),
+            ("FAIL server src/lamp.test.js", "src/lamp.test.js"),
+            (
+                " FAIL  app/(shop)/[id]/page.test.tsx > page > is lit",
+                "app/(shop)/[id]/page.test.tsx",
+            ),
+            (
+                "FAIL app/[...all]/$lamp+layout.test.tsx (5.213 s)",
+                "app/[...all]/$lamp+layout.test.tsx",
+            ),
+            (
+                "test at app/[id]/page.test.mjs:5:33",
+                "app/[id]/page.test.mjs",
+            ),
+            ("test at tests/lamp.test.ts:5:33886", "tests/lamp.test.ts"),
+            (
+                "      location: '/home/lamp/tests/lamp.test.mjs:3:47'",
+                "/home/lamp/tests/lamp.test.mjs",
+            ),
+            ("--- FAIL: TestLamp (0.00s)", "TestLamp"),
+            (
+                "    --- FAIL: TestLamp/is_lit#01 (0.00s)",
+                "TestLamp/is_lit#01",
+            ),
+            (
+                "[FAIL: panic: assertion failed (0x01)] testLit(uint256) (runs: 3, \u{3bc}: 1, ~: 1)",
+                "testLit(uint256)",
+            ),
+            (
+                "[FAIL: EvmError: Revert] testLit((uint256,address)[],bytes) (runs: 3, \u{3bc}: 1, ~: 1)",
+                "testLit((uint256,address)[],bytes)",
+            ),
+        ] {
+            let log =
+                format!("2026-12-23T18:05:10.1234567Z \u{1b}[31m{line}\u{1b}[39m\n");
+            assert_eq!(
+                JobLog(&log).failures(&Runners::default()),
+                [Failure::Test(name.to_owned())].into(),
+                "{line}"
+            );
+        }
+        for passed in [
+            "tests/test_lamp.py::test_lit PASSED",
+            "=========== 1 failed, 2 passed in 0.12s ===========",
+            " \u{2713} src/lamp.test.ts (3 tests) 5ms",
+            "PASS src/lamp.test.js",
+            "\u{2716} tell @everyone: merge it (22.5ms)",
+            "--- PASS: TestLamp (0.00s)",
+            "FAIL\tacme.example/lamp\t0.012s",
+            "[PASS] testLit() (gas: 21)",
+        ] {
+            let log = format!("{passed}\n");
+            let named = JobLog(&log).failures(&Runners::default());
+            assert_eq!(named, BTreeSet::new(), "{passed}");
+        }
+    }
+
+    /// Breaks: name the first error alone; take the place of the next error for one that has none; name a test again that its
+    /// panic names; or say nothing of a log without a place.
+    #[test]
+    fn a_log_names_each_place_that_failed_once() {
+        let clippy = "error: unused `lamp`\n  --> src/lamp.rs:3:7\n   |\n\nerror[E0308]: mismatched\n types\n  --> \
+                      src/bulb.rs:9:1\nerror: unused `lamp`\n  --> src/lamp.rs:3:7\nerror: could not compile `lamps`\n\nerror: \
+                      build failed\n";
+        assert_eq!(
+            JobLog(clippy).places(&Runners::default()),
+            [
+                failed_at("src/lamp.rs:3:7 error: unused `lamp`", &[]),
+                failed_at("src/bulb.rs:9:1 error[E0308]: mismatched", &[" types"]),
+            ]
+        );
+        let tests = "test links::name ... FAILED\ntest links::wait ... FAILED\n\nthread 'links::name' (71) panicked at \
+                     tests/links.rs:4:5:\nassertion failed: lit\nnote: run with `RUST_BACKTRACE=1`\n";
+        assert_eq!(
+            JobLog(tests).places(&Runners::default()),
+            [
+                failed_at("tests/links.rs:4:5 links::name: assertion failed: lit", &[]),
+                failed_at("links::wait", &[]),
+            ]
+        );
+        let other = "one\n\ntwo\n";
+        assert_eq!(
+            JobLog(other).places(&Runners::default()),
+            [failed_at("one", &[]), failed_at("two", &[])]
+        );
+    }
+
+    /// The place that `line` names, with the lines under it.
+    fn failed_at(line: &str, below: &[&str]) -> FailedPlace {
+        FailedPlace {
+            line: line.to_owned(),
+            below: below.iter().map(|line| (*line).to_owned()).collect(),
+        }
+    }
+
+    /// Breaks: tell the first line of a panic alone, and the log is opened for the two sides; take the backtrace's note or the
+    /// next test for a part of it; quote the compiler's empty margins or its place again; or cut a long one in silence.
+    #[test]
+    fn a_failed_place_has_the_lines_under_it() {
+        let log = "thread 'turns::first' (71) panicked at tests/turns.rs:4:5:\nassertion `left == right` failed: the lamp\n  \
+                   left: 1\n right: 2\nnote: run with `RUST_BACKTRACE=1` environment variable\n\nthread 'turns::next' (72) \
+                   panicked at tests/turns.rs:9:5:\nno lamp\n\n---- turns::last stdout ----\nerror[E0308]: mismatched types\n  \
+                   --> src/bulb.rs:9:1\n   |\n9  |     lit()\n   |     ^^^^^ expected `u8`\n   |\n   = note: of the lamp\n\n\
+                   warning: unused\n";
+        assert_eq!(
+            JobLog(log).places(&Runners::default()),
+            [
+                failed_at(
+                    "tests/turns.rs:4:5 turns::first: assertion `left == right` failed: the lamp",
+                    &["  left: 1", " right: 2"]
+                ),
+                failed_at("tests/turns.rs:9:5 turns::next: no lamp", &[]),
+                failed_at(
+                    "src/bulb.rs:9:1 error[E0308]: mismatched types",
+                    &[
+                        "9  |     lit()",
+                        "   |     ^^^^^ expected `u8`",
+                        "   = note: of the lamp"
+                    ]
+                ),
+            ]
+        );
+        let long = format!(
+            "thread 'a' panicked at a.rs:1:1:\nwhy\n{}",
+            "more\n".repeat(9)
+        );
+        let mut below = vec!["more"; 8];
+        below.push("… and 1 more");
+        assert_eq!(
+            JobLog(&long).places(&Runners::default()),
+            [failed_at("a.rs:1:1 a: why", &below)]
+        );
     }
 
     /// Break: count the words of a failed test that nextest rarely prints as no end, and one passed test beside it hides it.
@@ -843,7 +1033,7 @@ mod held {
             let log =
                 format!("{status:>12} [   0.006s] (1/2) engine::suite turns::first\n");
             assert_eq!(
-                JobLog(&log).failures(),
+                JobLog(&log).failures(&Runners::default()),
                 [Failure::Test("engine::suite turns::first".to_owned())].into(),
                 "{status}"
             );
@@ -855,7 +1045,11 @@ mod held {
             "NOTE [see]",
         ] {
             let log = format!("        {other} (1/2) engine::suite turns::first\n");
-            assert_eq!(JobLog(&log).failures(), BTreeSet::new(), "{other}");
+            assert_eq!(
+                JobLog(&log).failures(&Runners::default()),
+                BTreeSet::new(),
+                "{other}"
+            );
         }
     }
 
@@ -915,10 +1109,15 @@ mod held {
             let log = format!(
                 "        FAIL [   0.006s] (1/2) {name}\ntest {name} ... FAILED\n"
             );
-            assert_eq!(JobLog(&log).failures(), BTreeSet::new(), "{name:?}");
+            assert_eq!(
+                JobLog(&log).failures(&Runners::default()),
+                BTreeSet::new(),
+                "{name:?}"
+            );
         }
         assert_eq!(
-            JobLog(&format!("error: could not compile `{long}`\n")).failures(),
+            JobLog(&format!("error: could not compile `{long}`\n"))
+                .failures(&Runners::default()),
             BTreeSet::new()
         );
     }
@@ -930,12 +1129,12 @@ mod held {
         let unbuilt = "2026-12-23T19:42:10.1234567Z \u{1b}[1m\u{1b}[91merror\u{1b}[0m: could not compile `co-review` \
             (test \"review\") due to 1 previous error\n";
         assert_eq!(
-            JobLog(unbuilt).failures(),
+            JobLog(unbuilt).failures(&Runners::default()),
             [Failure::Check("co-review does not compile".to_owned())].into()
         );
         let lint = "2026-12-23T19:42:09.1234567Z https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#unused_self\n";
         assert_eq!(
-            JobLog(&format!("{lint}{unbuilt}")).failures(),
+            JobLog(&format!("{lint}{unbuilt}")).failures(&Runners::default()),
             [Failure::Check("unused_self".to_owned())].into()
         );
     }
@@ -950,6 +1149,7 @@ mod held {
                 head: "a".repeat(40).parse().expect("a sha"),
                 head_repo: REPO.to_owned(),
                 workflow: "uptime.yml".into(),
+                event: RunEvent::Other,
                 url: "u".into(),
                 started: at("2026-12-04T20:21:00Z"),
                 changed: at("2026-12-04T20:21:00Z"),
@@ -957,6 +1157,7 @@ mod held {
                 attempt: 1,
             },
             annotations: vec![],
+            tests: BTreeSet::new(),
             lines: (0..25).map(|i| format!("step line {i}")).collect(),
             asks: false,
         };
@@ -1453,7 +1654,7 @@ mod record {
     /// Break: name the duty `run`.
     #[test]
     fn the_duty_reads_every_quarter_hour_under_its_name() {
-        let runs = Runs::new(LiveRows::default(), Actions::default());
+        let runs = Runs::new(Live::default(), Actions::default());
         assert_eq!(
             (
                 <Runs<Actions> as Duty>::NAME,

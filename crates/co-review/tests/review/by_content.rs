@@ -5,6 +5,7 @@ use std::sync::atomic::Ordering;
 use co_core::{
     PrSettled,
     PrState,
+    ReviewOwed,
 };
 use co_fixtures::tasks::{
     HEAD,
@@ -146,6 +147,26 @@ fn a_look_that_can_give_nothing_asks_github_nothing() -> Outcome {
     Ok(())
 }
 
+/// Break: look at no request that merged, and one whose review goes on is read without the roles that its change calls.
+#[test]
+fn a_merged_request_whose_review_goes_on_calls_the_role_of_its_content() -> Outcome {
+    let mut case = Case::scoped()?;
+    case.push(NEXT, &SHAPE);
+    let owed = ReviewOwed {
+        url: pull(URL),
+        head: commit_id(NEXT),
+    };
+    case.desk.write_as("local_lead", owed)?;
+    let settled = PrSettled {
+        url: pull(URL).into(),
+        state: PrState::Merged,
+    };
+    case.desk.write_as("local_lead", settled)?;
+    case.looked()?;
+    assert_eq!(case.tags()?, ["design"]);
+    Ok(())
+}
+
 /// Breaks: take it back without a reason; let its author do it, or a member of a role it did not call; or print the
 /// reason's own lines.
 #[test]
@@ -281,6 +302,8 @@ fn a_tag_that_its_author_alone_could_answer_is_told_and_not_set() -> Outcome {
     let mut case = Case::by_role()?;
     let role = "performance-engineer";
     case.desk.hire("developer", role, "claude")?;
+    // With one member on the staff the owner would answer it.
+    case.desk.hire("peer", "developer", "claude")?;
     case.desk = case
         .desk
         .reviewed_by(role, "speed")

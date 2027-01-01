@@ -12,6 +12,7 @@ layer = 6
 
 [lib]
 test = false
+bench = false
 
 [dependencies]
 co-core.workspace = true

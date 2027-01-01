@@ -14,9 +14,11 @@ use std::{
 use co_core::{
     Clock,
     IfThere as _,
+    MemberName,
 };
 use co_sys::{
     FreeSpace as _,
+    OwnFolder as _,
     Size,
 };
 
@@ -52,6 +54,8 @@ pub(crate) const ASIDE: &str = ".co-disk-goes";
 pub struct Run<'a> {
     /// The disk under the rules as they stand now.
     pub disk: &'a Disk<'a>,
+    /// The member who asked for it; none for a press and for a run by itself.
+    pub asked_by: Option<&'a MemberName>,
     /// Where each step is written down first.
     pub log: &'a RunLog,
     /// Who uses what at this moment.
@@ -66,18 +70,28 @@ impl Run<'_> {
     /// Deletes what `chosen` names and may still go, one thing after the other, until the owner stops all work, and has
     /// Docker give back what it no longer uses. What `chosen` doesn't name stays.
     pub fn free(&self, chosen: &[Kind]) -> io::Result<()> {
-        if let Some(keep) = self.disk.lost_keep() {
-            let why = format!(
-                "the settings keep {}, which is not there: nothing goes",
-                keep.display()
-            );
-            return Err(io::Error::other(why));
+        let lost = self
+            .disk
+            .rules
+            .lost(self.disk.home)
+            .map_err(io::Error::other)?;
+        let by_itself = self.disk.unpressed.is_some();
+        let idle = by_itself
+            && chosen.iter().all(|kind| kind.goes.is_empty())
+            && !self.log.is_unfinished()?;
+        if idle && lost.is_empty() {
+            return Ok(());
         }
         self.log.add(&Record::Began {
             at: self.clock.now().into(),
             free: self.disk.home.free_space()?,
+            by_itself,
+            asked_by: self.asked_by.cloned(),
+            lost: lost.into_iter().map(Path::to_owned).collect(),
         })?;
-        self.finish()?;
+        if !idle {
+            self.log.finish()?;
+        }
         let things = chosen
             .iter()
             .flat_map(|kind| kind.goes.iter().map(|thing| (kind.kind, &thing.name)));
@@ -86,9 +100,10 @@ impl Run<'_> {
                 break;
             }
             let taken = match kind {
-                KindName::Builds | KindName::Caches | KindName::Packages => {
-                    self.take(kind, name)
-                }
+                KindName::Builds
+                | KindName::Caches
+                | KindName::Packages
+                | KindName::Folders => self.take(kind, name),
                 KindName::Images => self.take_image(name),
             };
             if let Some(why) = taken.unwrap_or_else(|error| Some(error.to_string())) {
@@ -99,7 +114,7 @@ impl Run<'_> {
                 })?;
             }
         }
-        if !(self.stopped)() {
+        if !idle && !(self.stopped)() {
             let gave = Docker::of_account(self.disk.runner).give_back(UNHURRIED);
             self.log.add(&Record::Docker(gave.into()))?;
         }
@@ -107,31 +122,6 @@ impl Run<'_> {
             at: self.clock.now().into(),
             free: self.disk.home.free_space()?,
         })
-    }
-
-    /// Deletes what an earlier run moved aside and did not delete: only the very folder its log names.
-    fn finish(&self) -> io::Result<()> {
-        for take in self.log.unfinished()? {
-            let left = match fs::symlink_metadata(&take.aside).if_there() {
-                Ok(Some(held))
-                    if held.is_dir()
-                        && (held.dev(), held.ino()) == (take.dev, take.ino) =>
-                {
-                    self.delete(&take)
-                }
-                Ok(Some(_)) => Err(io::Error::other("another folder stands there")),
-                Ok(None) => self.log.add(&Record::Went {
-                    aside: take.aside.clone(),
-                    bytes: 0,
-                }),
-                Err(error) => Err(error),
-            };
-            // It stays, and the next run tries again.
-            if let Err(error) = left {
-                tracing::warn!(aside = %take.aside.display(), %error, "co disk: what an earlier run moved aside stays");
-            }
-        }
-        Ok(())
     }
 
     /// Takes the thing `name`, or says why it stays.
@@ -158,7 +148,7 @@ impl Run<'_> {
         }
         // What waits for the locks goes on in the folder while the rest is deleted beside it.
         drop(held);
-        self.delete(&take).map(|()| None)
+        self.log.delete(&take).map(|_| None)
     }
 
     /// Removes the image `name`, or says why it stays. Its registry confirms it first, and Docker itself refuses where a
@@ -214,18 +204,47 @@ impl Run<'_> {
             paths: paths.to_vec(),
         })
     }
+}
 
-    /// Deletes the folder `take` names with all in it. A link in it goes; what it leads to stays.
-    fn delete(&self, take: &Take) -> io::Result<()> {
+impl RunLog {
+    /// Deletes what an earlier run moved aside and did not delete: only the very folder its log names.
+    pub(crate) fn finish(&self) -> io::Result<()> {
+        for take in self.unfinished()? {
+            let left = match fs::symlink_metadata(&take.aside).if_there() {
+                Ok(Some(held))
+                    if held.is_dir()
+                        && (held.dev(), held.ino()) == (take.dev, take.ino) =>
+                {
+                    self.delete(&take).map(drop)
+                }
+                Ok(Some(_)) => Err(io::Error::other("another folder stands there")),
+                Ok(None) => self.add(&Record::Went {
+                    aside: take.aside.clone(),
+                    bytes: 0,
+                }),
+                Err(error) => Err(error),
+            };
+            // It stays, and the next run tries again.
+            if let Err(error) = left {
+                tracing::warn!(aside = %take.aside.display(), %error, "co disk: what an earlier run moved aside stays");
+            }
+        }
+        Ok(())
+    }
+
+    /// Deletes the folder `take` names with all in it, and gives the bytes that it held. A link in it goes; what it leads to
+    /// stays.
+    pub(crate) fn delete(&self, take: &Take) -> io::Result<u64> {
         let mut size = Size::default();
         // The folder itself is the run's own and freed nothing.
         for moved in fs::read_dir(&take.aside)? {
             size.add(&moved?.path())?;
         }
-        fs::remove_dir_all(&take.aside)?;
-        self.log.add(&Record::Went {
+        take.aside.remove_own()?;
+        self.add(&Record::Went {
             aside: take.aside.clone(),
             bytes: size.bytes,
-        })
+        })?;
+        Ok(size.bytes)
     }
 }

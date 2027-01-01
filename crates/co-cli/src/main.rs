@@ -8,7 +8,10 @@
     clippy::unwrap_used
 )]
 
-use co_cli::Cli;
+use co_cli::{
+    Cli,
+    happened,
+};
 use std::{
     io::{
         self,
@@ -19,7 +22,11 @@ use std::{
 };
 use tracing_subscriber::{
     EnvFilter,
+    Layer as _,
     filter::LevelFilter,
+    fmt,
+    layer::SubscriberExt as _,
+    util::SubscriberInitExt as _,
 };
 
 fn main() -> ExitCode {
@@ -38,10 +45,13 @@ fn main() -> ExitCode {
         Ok(filter) => (filter, None),
         Err(e) => (EnvFilter::new("warn"), Some(e)),
     };
-    tracing_subscriber::fmt()
-        .with_env_filter(filter)
+    let log = fmt::layer()
         .with_writer(io::stderr)
         .with_ansi(io::stderr().is_terminal())
+        .with_filter(filter);
+    tracing_subscriber::registry()
+        .with(log)
+        .with(happened::layer())
         .init();
     if let Some(e) = unread {
         tracing::warn!(error = %e, "RUST_LOG is no filter: logging warnings and errors");

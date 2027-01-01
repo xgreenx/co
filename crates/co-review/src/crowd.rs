@@ -2,7 +2,10 @@
 
 use std::sync::Arc;
 
-use co_core::PullRequestRef;
+use co_core::{
+    PullRequestRef,
+    Repo,
+};
 #[cfg(doc)]
 use co_store::roster::Roster;
 use co_store::{
@@ -20,12 +23,12 @@ use crate::company::{
 
 impl<S: AsRef<ReadStore>> Company<'_, S> {
     /// Whether the caller is on an open task that works in `repo`.
-    pub fn works_in(&self, repo: &str) -> Result<bool, CompanyError> {
+    pub fn works_in(&self, repo: &Repo) -> Result<bool, CompanyError> {
         let listing = self.store.as_ref().tasks()?;
-        let named =
-            |task: &Task| task.repos.iter().any(|one| one.eq_ignore_ascii_case(repo));
         let mine = |task: &Task| {
-            task.open() && task.member_of(&self.session).is_some() && named(task)
+            task.open()
+                && task.member_of(&self.session).is_some()
+                && task.repos.contains(repo)
         };
         Ok(listing.tasks.iter().any(|task| mine(task)))
     }

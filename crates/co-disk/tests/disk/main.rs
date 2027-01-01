@@ -1,7 +1,9 @@
 //! co-disk's suite: what a look lets go, and each reason for which a folder stays.
 
+mod finished;
 mod images;
 mod run;
+mod unpressed;
 
 use std::{
     fs::{
@@ -70,6 +72,8 @@ impl Home {
                 caches: Vec::new(),
                 images: Vec::new(),
                 keep: Vec::new(),
+                by_itself: None,
+                finished: None,
             },
         };
         let clone = home.path("work/ada/engine");
@@ -145,6 +149,7 @@ impl Home {
             rules: &self.rules,
             home: self.folder.path(),
             runner: &System::default(),
+            unpressed: None,
         };
         let now = "2026-12-23T00:00:00+00:00".parse().expect("a moment");
         disk.look(now, users).expect("a look")
@@ -297,6 +302,7 @@ fn a_cache_goes_only_where_the_settings_name_it_plainly() {
     let cache = |path: &str| Cache {
         path: path.into(),
         locks: Vec::new(),
+        by_press: false,
     };
     home.rules.caches = vec![
         cache("cache/crates"),
@@ -506,6 +512,7 @@ fn a_look_starts_one_program_more_for_each_folder_of_packages() {
             rules: &home.rules,
             home: home.folder.path(),
             runner: &counts,
+            unpressed: None,
         };
         let look = disk
             .look(SystemClock.now().into(), &Ok(Users::default()))

@@ -6,6 +6,7 @@ use std::{
         BTreeSet,
     },
     fmt,
+    path::Path,
     sync::LazyLock,
     time::Duration,
 };
@@ -13,11 +14,17 @@ use std::{
 use co_core::{
     AskedMethod,
     At,
+    Beginning as _,
     Changed,
+    Command,
+    CommandRunner,
+    Done,
+    EveryLine as _,
     PrState,
     PullRequestRef,
     Sha,
     company,
+    one_line,
 };
 use indexmap::IndexSet;
 use jiff::{
@@ -31,6 +38,13 @@ use serde::{
 };
 
 use crate::github::{
+    Result,
+    company_approval::CompanyApproval,
+    copied::{
+        AS_GITHUB_DIFFS,
+        DIFF,
+    },
+    error::GitHubError,
     graphql::Author,
     login::{
         BOT_LOGIN,
@@ -47,8 +61,8 @@ use crate::github::{
     },
 };
 
-/// Agents posted under the owner's login until the App took every GitHub write; from then an unsigned note from
-/// that login is the owner's own. None without an App: every such note is the owner's.
+/// Agents posted under the owner's login until the App took every GitHub write; from then a note from that login
+/// is the owner's own, the company's approval apart. None without an App: every unsigned note is the owner's.
 #[expect(
     clippy::expect_used,
     reason = "the build refuses settings with a time in another form"
@@ -131,6 +145,22 @@ pub enum PostId {
 }
 
 impl PostId {
+    /// What the page of each kind of post has behind its pull request's link.
+    pub(crate) const PAGES: [&str; 3] =
+        ["#issuecomment-", "#discussion_r", "#pullrequestreview-"];
+
+    /// The review whose page `url` is, however the link spells its repository.
+    pub(crate) fn review(url: &str) -> Option<u64> {
+        let (_, id) = url.split_once(Self::PAGES[2])?;
+        id.parse().ok()
+    }
+
+    /// The number of the comment on the conversation whose page `url` is.
+    pub(crate) fn comment(url: &str) -> Option<u64> {
+        let (_, id) = url.split_once(Self::PAGES[0])?;
+        id.parse().ok()
+    }
+
     /// Its link on `pr`.
     pub fn on(self, pr: &PullRequestRef) -> String {
         match self {
@@ -172,6 +202,21 @@ impl PrText {
     }
 }
 
+/// How many lines a change adds and removes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LineCounts {
+    /// Those it adds.
+    pub added: u64,
+    /// Those it removes.
+    pub removed: u64,
+}
+
+impl fmt::Display for LineCounts {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "+{} -{}", self.added, self.removed)
+    }
+}
+
 /// A pull request as the gate reads it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PullRequest {
@@ -187,6 +232,9 @@ pub struct PullRequest {
     pub bot: bool,
     /// How many files GitHub counts in the PR, read in the same answer as `head_sha`.
     pub changed_count: u64,
+    /// The lines that GitHub counts in it, by the same answer; none where that one does not tell them.
+    #[serde(default)]
+    pub lines: Option<LineCounts>,
     /// Open, merged or closed. Once merged, its head and file list are final; a merge commit puts the head on the
     /// base branch, a rebase or squash merge does not.
     pub state: PrState,
@@ -223,12 +271,43 @@ pub struct MergeState {
     pub state: PrState,
     /// Where its base is another open PR's head branch, that PR's link: merged now, it would land there.
     pub stacked_on: Option<PullRequestRef>,
-    /// Whether its base is the repo's default branch.
-    pub into_default: bool,
+    /// The branch it merges into.
+    pub base: String,
+    /// The repo's default branch.
+    pub default_branch: String,
     /// The merge methods its repo allows.
     pub methods: MergeMethods,
     /// Whether somebody set GitHub to merge it by itself, once nothing its base's rules ask is missing.
     pub by_itself: bool,
+    /// Its merge; none while it is not merged.
+    #[serde(default)]
+    pub landed: Option<MergedAs>,
+    /// The repository's people whose last opinion asks for changes ([`GitHubReview::vetoers`]), whether or not its rules
+    /// count them.
+    #[serde(default)]
+    pub vetoers: Vec<String>,
+}
+
+impl MergeState {
+    /// Whether its base is the repo's default branch.
+    pub fn into_default(&self) -> bool {
+        self.base == self.default_branch
+    }
+
+    /// Whether somebody asks for changes: one of the repository's people, or a reviewer its rules count.
+    pub fn asks_changes(&self) -> bool {
+        !self.vetoers.is_empty()
+            || self.decision == Some(ReviewDecision::ChangesRequested)
+    }
+}
+
+/// The merge of a pull request.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MergedAs {
+    /// When it merged.
+    pub at: At,
+    /// The commit it made on the base branch.
+    pub commit: Sha,
 }
 
 /// The merge methods a repo's settings allow.
@@ -326,6 +405,15 @@ impl FileDiff {
         std::iter::once(self.filename.as_str()).chain(self.previous_filename.as_deref())
     }
 
+    /// Every path of `files`, with the old one of each that was renamed.
+    pub fn all_paths(files: &[FileDiff]) -> Vec<String> {
+        files
+            .iter()
+            .flat_map(FileDiff::paths)
+            .map(str::to_owned)
+            .collect()
+    }
+
     /// Each line it adds or removes, without its sign; none where its patch does not hold all it changes.
     pub(crate) fn lines(&self) -> Option<Vec<&str>> {
         let patch = self.patch.as_deref()?;
@@ -371,9 +459,63 @@ pub struct Compare {
 }
 
 impl Compare {
+    /// How long git may take to name the files between two commits.
+    const LISTS: Duration = Duration::from_secs(60);
+
+    /// The files that differ between `start` and `head`, two commits of `clone`, without the lines of any.
+    pub fn listed(
+        clone: &Path,
+        (start, head): (&Sha, &Sha),
+        runner: &dyn CommandRunner,
+    ) -> Result<Compare> {
+        let what = format!("git diff-tree {start} {head}");
+        let ends = [start.as_str(), head.as_str()];
+        let words = [&DIFF[..], &AS_GITHUB_DIFFS, &ends].concat();
+        let done = runner
+            .run(&Command::git(&words, Compare::LISTS).cwd(clone))
+            .and_then(Done::checked);
+        let printed = match done {
+            Ok(done) => done.stdout,
+            Err(source) => {
+                return Err(GitHubError::Run {
+                    command: what,
+                    source,
+                });
+            }
+        };
+        Compare::printed(start, &printed, false).ok_or_else(|| GitHubError::Shape {
+            what,
+            answer: "git's diff does not read".to_owned(),
+        })
+    }
+
+    /// The same list of files, which holds none of their patches.
+    pub(crate) fn without_patches(&self) -> Compare {
+        let files = self.files.iter().map(|file| FileDiff {
+            filename: file.filename.clone(),
+            status: file.status.clone(),
+            previous_filename: file.previous_filename.clone(),
+            blob: file.blob.clone(),
+            patch: None,
+            changes: file.changes,
+        });
+        Compare {
+            files: files.collect(),
+            merge_base: self.merge_base.clone(),
+        }
+    }
+
     /// Each file's path, and its old path where it was renamed.
     pub fn paths(&self) -> BTreeSet<&str> {
         self.files.iter().flat_map(FileDiff::paths).collect()
+    }
+
+    /// Each file's path before the change and after it: the same, but for one that was renamed.
+    pub fn sides(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.files.iter().map(|file| {
+            let path = file.filename.as_str();
+            (file.previous_filename.as_deref().unwrap_or(path), path)
+        })
     }
 }
 
@@ -387,11 +529,6 @@ pub enum PinState {
     /// No commit of the clone.
     Unknown,
 }
-
-/// How the text of an approval by the company begins, ahead of the commit.
-const BY_COMPANY: &str = "Approved at ";
-/// How it ends.
-const COMPANY_SIGNS: &str = " by the company agent.";
 
 /// One GitHub review of a PR.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -429,28 +566,51 @@ impl GitHubReview {
             && self.commit.as_ref() == Some(head)
     }
 
-    /// The text of an approval that the company gives at `head` from the owner's account.
-    pub(crate) fn text_by_company(head: &Sha) -> String {
-        format!("{BY_COMPANY}{head}{COMPANY_SIGNS}")
+    /// It as an approval that the company gave from the owner's account, dismissed or not; none for any other review.
+    fn company_approval(&self) -> Option<CompanyApproval> {
+        CompanyApproval::of(&Login::from(self.author.as_str()), &self.body)
     }
 
     /// The commit that the company approved with it from the owner's account; none for any other review, and none once
     /// it is dismissed. An approval that the owner pressed has no text.
     pub(crate) fn by_company(&self) -> Option<Sha> {
-        if self.author != OWNER_LOGIN || self.state != ReviewState::Approved {
-            return None;
-        }
-        let named = self
-            .body
-            .strip_prefix(BY_COMPANY)?
-            .strip_suffix(COMPANY_SIGNS)?;
-        named.parse().ok()
+        let approval = self.company_approval()?;
+        (self.state == ReviewState::Approved).then_some(approval.0)
     }
 
-    /// A review the App posted, or one an agent posted under the owner's login, signed in its first line.
+    /// Whether it is an approval of the App's that stands, of whatever commit.
+    pub fn approved_by_app(&self) -> bool {
+        self.author == BOT_LOGIN && self.state == ReviewState::Approved
+    }
+
+    /// Whether the App gave it at `head`.
+    pub fn by_app_at(&self, head: &Sha) -> bool {
+        self.author == BOT_LOGIN && self.commit.as_ref() == Some(head)
+    }
+
+    /// It as a note on `pr`; none while it is pending.
+    pub(crate) fn note(self, pr: &PullRequestRef) -> Option<Note> {
+        let author = match self.author.is_empty() {
+            true => Login::ghost(),
+            false => Login::from(self.author.as_str()),
+        };
+        Some(Note {
+            at: self.at?,
+            edited: None,
+            url: PostId::Review(self.id).on(pr),
+            bot: self.bot,
+            says: true,
+            agent: self.from_agent() || FirstLine::of(&self.body).signs(&author),
+            member: self.association.inside(),
+            commit: false,
+            author,
+            text: self.body,
+        })
+    }
+
+    /// A review the App posted, or an approval that the company gave from the owner's account.
     pub fn from_agent(&self) -> bool {
-        self.author == BOT_LOGIN
-            || (self.author == OWNER_LOGIN && FirstLine::of(&self.body).signed_by_agent())
+        self.author == BOT_LOGIN || self.company_approval().is_some()
     }
 
     /// Whether one of the repo's own people wrote it, and no bot.
@@ -458,12 +618,15 @@ impl GitHubReview {
         !self.bot && self.association.inside()
     }
 
-    /// GitHub's changes-requested state, or a first line that starts "Changes requested", whoever wrote it, until
-    /// the review is dismissed.
+    /// GitHub's changes-requested state, or a comment whose first line starts "Changes requested", whoever wrote it.
     pub(crate) fn vetoes(&self) -> bool {
-        self.state != ReviewState::Dismissed
-            && (self.state == ReviewState::ChangesRequested
-                || FirstLine::of(&self.body).requests_changes())
+        match self.state {
+            ReviewState::ChangesRequested => true,
+            ReviewState::Commented => FirstLine::of(&self.body).requests_changes(),
+            ReviewState::Approved | ReviewState::Dismissed | ReviewState::Pending => {
+                false
+            }
+        }
     }
 
     /// Whether it states or withdraws its author's opinion: an approval, a veto or a dismissal. A thread reply is an
@@ -533,6 +696,85 @@ impl Note {
     pub fn asks(&self) -> bool {
         self.says && self.member && !self.bot && !self.ours()
     }
+
+    /// The same without its words where `is_secret` finds a credential in them: a log and a conversation outlast its page.
+    #[must_use]
+    pub fn cleaned(self, is_secret: impl Fn(&str) -> bool) -> Note {
+        let text = match is_secret(&self.text) {
+            true => {
+                "The words hold a credential, so they are left out: its page has them."
+                    .to_owned()
+            }
+            false => self.text,
+        };
+        Note { text, ..self }
+    }
+
+    /// The line that names it: who, when, its last edit and its page. One edited since has another.
+    pub fn heading(&self) -> String {
+        let edited = self.edited.map(|at| format!(", edited {at}"));
+        format!(
+            "- {} at {}{}, {}",
+            self.author,
+            self.at,
+            edited.unwrap_or_default(),
+            self.url
+        )
+    }
+
+    /// Each line of `text` that reads as the heading of what was written on a pull request. The words below one are quoted, so
+    /// none of theirs does.
+    pub fn headings(text: &str) -> impl Iterator<Item = &str> {
+        text.lines().filter(|line| {
+            line.starts_with("- ") && PostId::PAGES.iter().any(|page| line.contains(page))
+        })
+    }
+}
+
+/// A note with its words under its heading, each line of them quoted: they are what somebody wrote, and no line of theirs
+/// reads as another's.
+#[derive(Clone, Copy, Debug)]
+pub struct Words<'n>(pub &'n Note);
+
+impl Words<'_> {
+    /// The most characters of one note; its page has the rest.
+    const MOST: usize = 4000;
+}
+
+impl fmt::Display for Words<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Words(note) = self;
+        writeln!(f, "{}", note.heading())?;
+        let text = note.text.trim().beginning(Words::MOST);
+        text.every_line().into_iter().try_for_each(|line| {
+            let shown: String = line
+                .chars()
+                .filter(|sign| *sign == '\t' || !sign.is_control())
+                .collect();
+            writeln!(f, "{}", format!("  > {shown}").trim_end())
+        })
+    }
+}
+
+/// Where a comment on a line of a change stands.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AtLine {
+    /// The file.
+    pub path: String,
+    /// GitHub's number of the comment that began the thread there: its own, or the one it answers.
+    pub thread: u64,
+}
+
+/// What a person of the repository wrote on a pull request.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Spoken {
+    /// The review that it is of, by GitHub's id; none for a comment on the conversation.
+    pub review: Option<u64>,
+    /// Where in the change it stands; none for a comment on the conversation and for a review's own words.
+    #[serde(default)]
+    pub at_line: Option<AtLine>,
+    /// Their words.
+    pub note: Note,
 }
 
 /// When we last pushed a commit of our own to a PR, merges of main aside, its notes oldest first, and who opened it.
@@ -549,7 +791,7 @@ pub struct Activity {
 impl Activity {
     /// Whether the company opened it.
     pub fn ours(&self) -> bool {
-        self.opener.opened_by_us()
+        self.opener.looked_after()
     }
 
     /// When we last pushed or replied; none where we did neither.
@@ -558,12 +800,34 @@ impl Activity {
         replies.chain([self.pushed]).max().flatten()
     }
 
-    /// Each note that asks something and is newer than our last push or reply, oldest first.
+    /// Itself with `conversation` for its notes, each review with the edit that is named here: GitHub's list of reviews names
+    /// none, and its list of comments names theirs.
+    #[must_use]
+    pub fn in_conversation(self, conversation: Vec<Note>) -> Activity {
+        let edits: BTreeMap<u64, At> = self
+            .notes
+            .iter()
+            .filter_map(|note| Some((PostId::review(&note.url)?, note.edited?)))
+            .collect();
+        let edited = |note: Note| {
+            let edit = PostId::review(&note.url).and_then(|id| edits.get(&id));
+            Note {
+                edited: note.edited.max(edit.copied()),
+                ..note
+            }
+        };
+        Activity {
+            notes: conversation.into_iter().map(edited).collect(),
+            ..self
+        }
+    }
+
+    /// Each note that asks something and says it since our last push or reply, oldest first.
     pub fn waiting(&self) -> Vec<&Note> {
         let last = self.answered();
         self.notes
             .iter()
-            .filter(|n| last.is_none_or(|last| n.at > last) && n.asks())
+            .filter(|n| last.is_none_or(|last| n.since() > last) && n.asks())
             .collect()
     }
 
@@ -590,6 +854,36 @@ pub enum Outcome {
     Failed,
 }
 
+/// How the checks of a branch last ended.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BranchChecks {
+    /// Each that says something of one of its last commits.
+    pub last: Vec<LastCheck>,
+    /// Where the read ended before the branch did, if there: nothing older tells of any.
+    pub cut: Option<Cut>,
+}
+
+/// Why the checks of a branch were not all read.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Cut {
+    /// This commit has more checks than are read, and none of them is told.
+    Checks(Sha),
+    /// This is the last commit of the branch that was read: those of merged requests took the place of the ones before.
+    Commits(Sha),
+}
+
+/// How a check of a branch last ended.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LastCheck {
+    /// Its name.
+    pub name: String,
+    /// How.
+    pub outcome: Outcome,
+    /// The commit, the newest one that it says something of.
+    pub commit: Sha,
+}
+
 /// A PR's head commit, how much it changes, whether it is a draft, and how the head's checks stand.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Ci {
@@ -603,12 +897,17 @@ pub struct Ci {
     pub state: Option<RollupState>,
     /// The name of each check that failed.
     pub failing: Vec<String>,
-    /// The name of each failed check run GitHub never started, for the account's billing: some of `failing`.
+    /// The name of each failed check that is a job GitHub never started for the account's billing: some of `failing`. None that
+    /// another check of the same name failed otherwise.
     pub refused: Vec<String>,
-    /// When the first of the failing checks that ran ended: later once a rerun of them fails, the same while more fail
+    /// The name of each failed check that is a job GitHub never started for anything else, such as a deployment that a person
+    /// refused: some of `failing`. None that another check of the same name ran and failed.
+    #[serde(default)]
+    pub unstarted: Vec<String>,
+    /// When the first of the failing checks, the `refused` ones aside, ended: later once a rerun of them fails, the same while more fail
     /// beside it. None when none failed or GitHub gives no time.
     pub failed: Option<At>,
-    /// When the newest of the checks that failed or still run came to be so: a failed one that ran ended, one that runs
+    /// When the newest of the checks that failed, the `refused` ones aside, or still run came to be so: a failed one ended, one that runs
     /// started. None when there is none or GitHub gives no time.
     pub last_owed: Option<At>,
     /// The name of each check that was cancelled and never failed otherwise: some of `failing`.
@@ -616,7 +915,10 @@ pub struct Ci {
     /// The name of each check that has not ended, and what is still to list its own: a workflow, as `workflow CI`, or the
     /// head's first one.
     pub running: Vec<String>,
-    /// The name of each check the base branch's rules require, whether the head runs it or not.
+    /// Whether the head has no workflow yet and waits for its first one, which `running` names beside the checks.
+    pub awaits_first: bool,
+    /// The name of each check that the company's settings require for the base branch, or where they name none, its rules at
+    /// GitHub, whether the head runs it or not.
     pub required: Vec<String>,
     /// The name of each check that tests what goes into the base branch, by the company's settings, whether the head
     /// runs it or not.
@@ -629,6 +931,9 @@ pub struct Ci {
     pub branch: String,
     /// Its base branch.
     pub base: String,
+    /// Whether that is the default branch of its repository.
+    #[serde(default)]
+    pub into_default: bool,
     /// Whether the head branch lives in another repository than the base, as a fork's does.
     pub cross: bool,
     /// The name of each check that passed: a run that succeeded, was skipped or was neutral, a status that
@@ -719,12 +1024,19 @@ impl fmt::Display for RequiredChecks {
 }
 
 impl Ci {
-    /// The check a head must pass where its base branch's rules require none.
-    const USUAL: &'static str = "ci";
-    /// What a head without any workflow waits for while its checks are fresh.
+    /// How people read what a head without any workflow waits for while its checks are fresh.
     pub const FIRST_WORKFLOW: &'static str = "the first workflow";
     /// How long after its last check ended such a head may still get one.
     const FRESH: Duration = Duration::from_secs(60);
+    /// The most characters of a check's name that a line quotes.
+    const NAME: usize = 60;
+
+    /// The `name` of a check in backticks, cut at [`Self::NAME`]. Whoever wrote the workflow chose it, somebody outside too: none
+    /// of its characters ends the quote or the line.
+    pub fn quoted(name: &str) -> String {
+        let name = one_line(&name.replace('`', ""));
+        format!("`{}`", name.beginning(Self::NAME))
+    }
 
     /// When a head without any workflow, whose last check ended at `last`, waits for none any more.
     pub(crate) fn settled(last: At) -> At {
@@ -740,9 +1052,30 @@ impl Ci {
             )
     }
 
+    /// Whether the check `name` ran at the head and passed, in the newest run of each workflow that has it. GitHub counts a
+    /// skipped one as passed; here it is not.
+    pub fn has_passed(&self, name: &str) -> bool {
+        let mut named = self.checks.iter().filter(|check| check.name == name);
+        let passed = |check: &HeadCheck| {
+            let outcome = Some(Outcome::Passed);
+            matches!(check.stands, CheckStands::Ended { outcome: told, .. } if told == outcome)
+        };
+        named
+            .next()
+            .is_some_and(|first| passed(first) && named.all(passed))
+    }
+
+    /// Whether a commit status that is settled is among its checks: no event tells when it changes.
+    pub fn has_status(&self) -> bool {
+        let settled = |check: &HeadCheck| {
+            matches!(check.stands, CheckStands::Ended { started: None, .. })
+        };
+        self.checks.iter().any(settled)
+    }
+
     /// When this answer changes with no event at GitHub: the head's wait for its first workflow ends.
     pub fn settles(&self) -> Option<At> {
-        if !self.running.iter().any(|name| name == Self::FIRST_WORKFLOW) {
+        if !self.awaits_first {
             return None;
         }
         let ended = self.checks.iter().filter_map(|check| match check.stands {
@@ -798,19 +1131,16 @@ impl Ci {
         missing.cloned().collect()
     }
 
-    /// How the checks the head must pass stand: those the base branch's rules require, or where they require none,
-    /// `ci`, or every check of a head that runs no `ci`; and beside them those that test the change.
+    /// How the checks the head must pass stand: those that are required for the base branch, or where none is, each
+    /// that ran; and beside them those that test the change.
     pub fn required_checks(&self) -> RequiredChecks {
         let untested = self.untested();
         if self.state.is_none() && untested.is_empty() {
             return RequiredChecks::Absent(self.required.clone());
         }
-        let run = self.run();
-        let mut must: IndexSet<&String> = if self.required.is_empty() {
-            let usual = run.iter().copied().find(|name| *name == Self::USUAL);
-            usual.map_or(run, |usual| IndexSet::from([usual]))
-        } else {
-            self.required.iter().collect()
+        let mut must: IndexSet<&String> = match self.required.is_empty() {
+            true => self.run(),
+            false => self.required.iter().collect(),
         };
         must.extend(&self.tests);
         let failed = |name: &String| self.failing.contains(name);
@@ -830,15 +1160,15 @@ impl Ci {
         }
     }
 
-    /// Whether each check that the rules of the base branch require passed, however the others stand; no where they
-    /// require none.
+    /// Whether each check that is required for the base branch passed, however the others stand; no where
+    /// none is.
     pub fn passes_the_rules(&self) -> bool {
         !self.required.is_empty() && self.required_checks() == RequiredChecks::Passed
     }
 
     /// Whether the company opened the PR.
     pub fn ours(&self) -> bool {
-        self.opener.opened_by_us()
+        self.opener.looked_after()
     }
 
     /// Passed or failed; None while checks run, when there are none, or before one that tests the change has started.
@@ -850,8 +1180,7 @@ impl Ci {
         }
     }
 
-    /// Whether a check that ran failed: red, unless every failing check is a run GitHub never started, for the
-    /// account's billing.
+    /// Whether a check failed: red, unless every failing check is a job GitHub never started for the account's billing.
     pub fn red(&self) -> bool {
         let refused = !self.failing.is_empty()
             && self.failing.iter().all(|name| self.refused.contains(name));
@@ -875,6 +1204,10 @@ pub struct Size {
 pub struct Head {
     /// The head commit.
     pub sha: Sha,
+    /// Its title, in its author's words.
+    pub title: String,
+    /// When it was opened, or marked ready last where it was a draft.
+    pub ready_since: At,
     /// How much it changes.
     pub size: Size,
     /// Open, merged or closed.
@@ -889,6 +1222,8 @@ pub struct Head {
     pub member: bool,
     /// The branch it merges into.
     pub base: String,
+    /// Its own branch.
+    pub branch: String,
     /// The base GitHub last moved it off, as that branch was deleted.
     pub deleted_base: Option<String>,
     /// The users asked to review it who have not answered yet.
@@ -910,13 +1245,26 @@ impl Head {
         self.member || self.author.is_app()
     }
 
+    /// Whether a person outside the company opened it, who merges it.
+    pub fn outside(&self) -> bool {
+        self.author.opened_outside(self.author.is_bot())
+    }
+
+    /// Whether it waits for a review as the work of a team member: open and no draft, opened by one of the repo's own people or the
+    /// owner, by no bot and none of the accounts that the company looks after.
+    pub fn is_team_members(&self) -> bool {
+        let by = &self.author;
+        let is_theirs = by.is_owner() || (self.member && !by.looked_after());
+        self.state == PrState::Open && !self.draft && is_theirs && !by.is_bot()
+    }
+
     /// The request of the owner's review a colleague's PR waits on: one on a PR that is open and no draft, opened by
     /// one of the repo's own people, neither the App nor the owner.
     pub fn asks_owner(&self) -> Option<&Asked> {
         let waits = self.state == PrState::Open
             && !self.draft
             && self.member
-            && !self.author.opened_by_us();
+            && !self.author.looked_after();
         self.asked.iter().find(|asked| waits && asked.of.is_owner())
     }
 
@@ -956,6 +1304,9 @@ pub struct Look {
     pub merge: MergeState,
     /// Its newest commits, comments and reviews.
     pub activity: Activity,
+    /// Its description; none where the daemon that answers is of a version that leaves it out.
+    #[serde(default)]
+    pub text: Option<String>,
     /// Its head and base.
     pub tips: Tips,
 }
@@ -982,6 +1333,15 @@ pub struct Title {
     pub outside: bool,
 }
 
+/// A PR that a commit belongs to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Carrier {
+    /// The PR.
+    pub pr: PullRequestRef,
+    /// Whether it is no stranger's: its branch is of the repository, or it was opened by us.
+    pub ours: bool,
+}
+
 /// How a PR settled on GitHub.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Settlement {
@@ -993,6 +1353,8 @@ pub struct Settlement {
     pub at: Option<At>,
     /// The login that merged it; empty for a close.
     pub by: String,
+    /// The branch it merges into.
+    pub base: String,
     /// Its head branch.
     pub branch: String,
     /// Whether that branch is a fork's, not the PR's own repo's.
@@ -1034,9 +1396,9 @@ pub struct SearchHit {
 }
 
 impl SearchHit {
-    /// Whether one of the repository's own people, the App or the owner opened it.
+    /// Whether one of the repository's own people or the company opened it.
     pub fn opened_inside(&self) -> bool {
-        self.author_association.inside() || self.author.login.opened_by_us()
+        self.author_association.inside() || self.author.login.looked_after()
     }
 }
 
@@ -1099,14 +1461,28 @@ pub struct OpenPull {
     pub base: String,
     /// Whether its head branch is a fork's.
     pub fork: bool,
+    /// Whether the App or the owner opened it.
+    #[serde(default)]
+    pub ours: bool,
     /// How many lines it adds and removes.
     pub lines: u64,
     /// The paths it changes, the first hundred.
     pub files: Vec<String>,
     /// Its commits, the last hundred.
     pub commits: Vec<Sha>,
-    /// When its last commit was made, where every check of it passed.
-    pub passed: Option<At>,
+}
+
+/// The head of an open pull request, as the list of its repository tells it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OpenHead {
+    /// The pull request.
+    pub pr: PullRequestRef,
+    /// Its head commit.
+    pub head: Sha,
+    /// Its base branch.
+    pub base: String,
+    /// Whether it is a draft.
+    pub draft: bool,
 }
 
 /// An open or merged pull request in one line.
@@ -1127,9 +1503,9 @@ pub struct Headline {
 }
 
 impl Headline {
-    /// Whether one of the repository's own people, the App or the owner opened it.
+    /// Whether one of the repository's own people or the company opened it.
     pub fn opened_inside(&self) -> bool {
-        self.association.inside() || self.author.opened_by_us()
+        self.association.inside() || self.author.looked_after()
     }
 }
 

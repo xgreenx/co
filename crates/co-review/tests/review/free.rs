@@ -15,10 +15,16 @@ use co_fixtures::{
     pr,
     tasks::pull,
 };
-use co_review::company::Took;
-use co_store::roster::{
-    Change,
-    Roster,
+use co_review::{
+    at_rest::Moves,
+    company::Took,
+};
+use co_store::{
+    order::Subtask,
+    roster::{
+        Change,
+        Roster,
+    },
 };
 use jiff::Timestamp;
 
@@ -53,7 +59,7 @@ impl Desk {
         let roster = Roster::of(self.store())?;
         let co = self.co(key);
         let member = co.standing(&roster)?;
-        Ok(co.free_rows(member)?.to_string())
+        Ok(co.free_rows(member, &Moves::default())?.to_string())
     }
 }
 
@@ -80,8 +86,8 @@ fn the_rows_that_can_start_are_listed_for_their_role_alone() -> Outcome {
                 "any",
                 "open",
             ),
-            ("Later. bake more", "developer", "after Oven", "open"),
-            ("Held. bake less", "developer", "any", "parked (P-1)"),
+            ("Later. bake more", "developer", "Oven", "open"),
+            ("Held. bake less", "developer", "any", "held (P-1)"),
             ("Gone. bake none", "developer", "any", "done (live)"),
         ],
     )?;
@@ -92,6 +98,30 @@ fn the_rows_that_can_start_are_listed_for_their_role_alone() -> Outcome {
         )
     );
     assert_eq!(desk.free_to("arch-a")?, "No row is free for you now.");
+    Ok(())
+}
+
+/// Break: list it in its place, and whoever asked at a row that nobody has waits for all the others.
+#[test]
+fn a_row_that_an_ask_waits_at_is_listed_first() -> Outcome {
+    let desk = desk()?;
+    let task = &desk.task;
+    let rows = ["Oven", "Till", "Menu"].map(|row| (row, "developer", "any", "open"));
+    desk.frees(task, &rows)?;
+    let listed = |desk: &Desk| -> Outcome<Vec<usize>> {
+        let said = desk.free_to("dev-a")?;
+        let at = ["Oven", "Till", "Menu"].map(|row| said.find(&format!("{task} {row}`")));
+        Ok(at.into_iter().collect::<Option<_>>().ok_or("each row")?)
+    };
+    assert!(listed(&desk)?.is_sorted(), "as the plan has them");
+    let till = Subtask {
+        task: task.parse()?,
+        row: "Till".to_owned(),
+    };
+    desk.questions.0.replace(Some(Vec::new()));
+    desk.questions.3.borrow_mut().insert(till);
+    let at = listed(&desk)?;
+    assert!(at[1] < at[0] && at[0] < at[2], "{at:?}");
     Ok(())
 }
 
@@ -154,12 +184,12 @@ fn a_row_that_waits_is_neither_listed_nor_taken_until_its_need_has_come() -> Out
             &[
                 mill,
                 oven,
-                ("Later. bake more", "developer", "after Oven", "open"),
+                ("Later. bake more", "developer", "Oven", "open"),
             ],
         )
     };
     let refused = || desk.co("dev-a").take(desk.id(), "Mill").refused();
-    rows("parked (P-1)")?;
+    rows("held (P-1)")?;
     assert!(
         refused().ends_with(&format!("\nNo row of {task} is free for a developer.")),
         "{}",
@@ -315,8 +345,8 @@ fn a_stop_leaves_the_review_of_a_request_from_outside_to_be_taken() -> Outcome {
     };
     let link = |n: u8| format!("https://github.com/ada/engine/pull/{n}");
     let rows = [
-        row("Theirs", &link(1), "ada/engine: none, a review"),
-        row("Unknown", &link(2), "ada/engine: none, a review"),
+        row("Theirs", &link(1), &format!("review {}", link(1))),
+        row("Unknown", &link(2), &format!("review {}", link(2))),
         row("Builds", &link(1), "ada/engine: src/a.rs"),
     ];
     let held = |except: &[&str]| -> Outcome<Desk> {

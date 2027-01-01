@@ -1,6 +1,9 @@
 //! A file that the owner's words or a text for them carry: its sum, its name and what it is.
 
-use std::fmt;
+use std::{
+    fmt,
+    str,
+};
 
 use serde::{
     Deserialize,
@@ -95,6 +98,64 @@ pub enum FileKind {
     /// Anything else, and a kind that a later `co` wrote.
     #[serde(other)]
     Other,
+}
+
+impl FileKind {
+    /// The type that a browser or a model is told.
+    pub fn content_type(self) -> &'static str {
+        match self {
+            FileKind::Png => "image/png",
+            FileKind::Jpeg => "image/jpeg",
+            FileKind::Webp => "image/webp",
+            FileKind::Gif => "image/gif",
+            FileKind::Pdf => "application/pdf",
+            FileKind::Text => "text/plain; charset=utf-8",
+            FileKind::Other => "application/octet-stream",
+        }
+    }
+
+    /// The kind whose files begin as `head` does.
+    pub fn begun(head: &[u8]) -> Option<FileKind> {
+        match head {
+            [0x89, b'P', b'N', b'G', b'\r', b'\n', 0x1a, b'\n', ..] => {
+                Some(FileKind::Png)
+            }
+            [0xff, 0xd8, 0xff, ..] => Some(FileKind::Jpeg),
+            [
+                b'R',
+                b'I',
+                b'F',
+                b'F',
+                _,
+                _,
+                _,
+                _,
+                b'W',
+                b'E',
+                b'B',
+                b'P',
+                ..,
+            ] => Some(FileKind::Webp),
+            [b'G', b'I', b'F', b'8', b'7' | b'9', b'a', ..] => Some(FileKind::Gif),
+            [b'%', b'P', b'D', b'F', b'-', ..] => Some(FileKind::Pdf),
+            _ => None,
+        }
+    }
+
+    /// Whether `text` holds no mark but those that part its lines and its columns.
+    pub fn is_plain(text: &str) -> bool {
+        !text.contains(|c: char| c.is_control() && !matches!(c, '\n' | '\r' | '\t'))
+    }
+
+    /// What the file of `bytes` is.
+    pub fn of(bytes: &[u8]) -> FileKind {
+        FileKind::begun(bytes).unwrap_or_else(|| {
+            match str::from_utf8(bytes).is_ok_and(FileKind::is_plain) {
+                true => FileKind::Text,
+                false => FileKind::Other,
+            }
+        })
+    }
 }
 
 impl fmt::Display for FileKind {

@@ -1,31 +1,50 @@
 //! `co shape`: what a fresh architect is told of a row, who asks and how often, and what is counted.
 
-use std::fs;
+use std::{
+    fs,
+    sync::LazyLock,
+};
 
 use co_core::{
     ARCHITECT,
     PrLinked,
+    PrOutside,
     PrRow,
+    ReposAdded,
     RouteName,
     Routed,
+    Sha,
     ShapeAsked,
     ShapeSettled,
     TakeSaid,
     Taken,
 };
 use co_fixtures::{
+    assert_alike,
     pr,
-    tasks::pull,
+    tasks::{
+        REPO,
+        commit_id,
+        pull,
+        repositories,
+    },
 };
+use co_github::FileDiff;
 use co_ledger::decisions::{
     Ends,
     Level,
     Reach,
 };
-use co_review::shape::{
-    Looked,
-    ShapeToml,
-    Told,
+use co_review::{
+    company::Company,
+    shape::{
+        Asks,
+        Looked,
+        Reads,
+        ShapeToml,
+        Told,
+        ToldInCall,
+    },
 };
 use co_store::task::Tasks as _;
 
@@ -36,12 +55,16 @@ use crate::{
         HOLDS_TOKEN,
         Outcome,
         Refused as _,
+        SECOND_REPO,
         member,
         token,
     },
 };
 
 const ONE: &str = pr!(21);
+/// The commit whose code is read, and the one after a push.
+static AT: LazyLock<Sha> = LazyLock::new(|| commit_id(&"a".repeat(40)));
+static PUSHED: LazyLock<Sha> = LazyLock::new(|| commit_id(&"b".repeat(40)));
 const LATER: &str = pr!(22);
 const PLAN: &str = "| row | owner | files | what | why | gives | state | points |\n|---|---|---|---|---|---|---|---|\n\
     | Oven: rebuild the grate by hand | dev-9 (took; was free (developer)) | src/oven | Bread is baked at any hour. | \
@@ -49,6 +72,15 @@ const PLAN: &str = "| row | owner | files | what | why | gives | state | points 
     | Door: oil it | dev-9 (took; was free (developer)) | src/door | The door is quiet. | | | open | 3 |\n\
     | Roof: tiles | dev-9 (took; was free (developer)) | src/roof | | | | open | 8 |\n";
 const ANOTHER: &str = "I looked at the grate.\n\n`Another main object: the fire; falls away: the night rule; costs: a day`";
+
+/// The shape `shape`, for the repository of the requests.
+fn words(shape: &str) -> Looked<'_> {
+    static OWN: LazyLock<Reads> = LazyLock::new(|| Reads {
+        repos: repositories(&[REPO]),
+        told: true,
+    });
+    Looked::Words { shape, reads: &OWN }
+}
 
 /// dev-9 has all three rows.
 fn desk() -> Outcome<Desk> {
@@ -64,6 +96,8 @@ fn desk() -> Outcome<Desk> {
             name: "dev-9".into(),
             row: row.into(),
             repos: Vec::new(),
+            word: None,
+            leaves: None,
             said: TakeSaid::default(),
         };
         desk.write_as("dev-9", taken)?;
@@ -95,7 +129,9 @@ impl Desk {
         let asked = ShapeAsked {
             row: "Oven".into(),
             pr: url.map(|url| pull(url).into()),
+            head: url.map(|_| AT.clone()),
             answer: answer.map(str::to_owned),
+            failed: None,
             seconds: 90,
         };
         Ok(self.co("dev-9").note_shape(self.id(), asked)?)
@@ -152,9 +188,23 @@ fn an_architect_reads_what_the_row_gives_and_what_is_decided_of_it() -> Outcome 
         ],
     )?;
     desk.links_oven(ONE)?;
-    let (pr, files) = (pull(ONE), ["src/grate.rs".to_owned()]);
+    let file = |name: &str, patch: Option<String>| FileDiff {
+        filename: name.into(),
+        status: "modified".into(),
+        previous_filename: None,
+        blob: None,
+        patch,
+        changes: 1,
+    };
+    let files = [
+        file("src/long.rs", Some("+soot".repeat(50_000))),
+        file("src/grate.rs", Some("@@ -1 +1 @@\n-still\n+turns".into())),
+        file("grate.png", None),
+    ];
+    let pr = pull(ONE);
     let code = Looked::Code {
         pr: &pr,
+        head: &AT,
         files: &files,
     };
     let text = desk.posed("dev-9", "Oven", code)??;
@@ -163,7 +213,9 @@ fn an_architect_reads_what_the_row_gives_and_what_is_decided_of_it() -> Outcome 
         "- gives: Fresh bread.",
         "- the grate stays iron\n",
         "- no wood is painted\n",
-        "src/grate.rs",
+        "\nsrc/long.rs (modified): its lines are not shown here.\n",
+        "\nsrc/grate.rs (modified):\n@@ -1 +1 @@\n-still\n+turns\n",
+        "\ngrate.png (modified): its lines are not shown here.\n",
         "Read the code.",
     ] {
         assert!(text.contains(said), "{said} is missing in:\n{text}");
@@ -171,10 +223,10 @@ fn an_architect_reads_what_the_row_gives_and_what_is_decided_of_it() -> Outcome 
     for left in ["by hand", "blue", "May", "elsewhere", "Read the shape."] {
         assert!(!text.contains(left), "{left} stands in:\n{text}");
     }
-    let words = desk.posed("dev-9", "Oven", Looked::Words("A grate that turns."))??;
+    let words = desk.posed("dev-9", "Oven", words("A grate that turns."))??;
     for said in [
         "A grate that turns.",
-        "as it is today, without this shape.",
+        "as it is today. This shape is not in it.",
         "The shape is for: src/oven\n",
         "Read the shape.",
     ] {
@@ -184,11 +236,12 @@ fn an_architect_reads_what_the_row_gives_and_what_is_decided_of_it() -> Outcome 
 }
 
 /// Breaks: let anybody ask; keep the architects from it, who review the row; ask twice at one moment, or never on
-/// the code of a second request; or never again where no answer came in time.
+/// the code of a second request; or never again where no answer came in time; or let whoever wrote the code ask again after
+/// each push, or an architect at the same commit.
 #[test]
 fn the_owner_of_a_row_asks_once_at_each_moment() -> Outcome {
     let desk = desk()?;
-    let words = Looked::Words("A grate that turns.");
+    let words = words("A grate that turns.");
     let refused = |key, row, looked| -> Outcome<String> {
         Ok(desk.posed(key, row, looked)?.err().unwrap_or_default())
     };
@@ -208,6 +261,7 @@ fn the_owner_of_a_row_asks_once_at_each_moment() -> Outcome {
     let pr = pull(ONE);
     let code = Looked::Code {
         pr: &pr,
+        head: &AT,
         files: &[],
     };
     assert!(refused("dev-9", "Oven", code)?.contains("is not for row Oven"));
@@ -217,14 +271,181 @@ fn the_owner_of_a_row_asks_once_at_each_moment() -> Outcome {
         "the other moment"
     );
     desk.answered(Some(ONE), Some(ANOTHER))?;
-    assert!(refused("dev-9", "Oven", code)?.contains("it is asked once"));
+    for key in ["dev-9", "arch-5"] {
+        assert!(refused(key, "Oven", code)?.contains("it is asked once"));
+    }
+    let pushed = Looked::Code {
+        pr: &pr,
+        head: &PUSHED,
+        files: &[],
+    };
+    assert!(refused("dev-9", "Oven", pushed)?.contains("it is asked once"));
+    assert!(
+        desk.posed("arch-5", "Oven", pushed)?.is_ok(),
+        "an architect judges that the shape is another one"
+    );
     desk.links_oven(LATER)?;
     let later = pull(LATER);
     let code = Looked::Code {
         pr: &later,
+        head: &AT,
         files: &[],
     };
     assert!(desk.posed("dev-9", "Oven", code)?.is_ok(), "other code");
+    Ok(())
+}
+
+/// Breaks: say that nobody looked at a commit that has its answer; show the answer about another commit, or a try that
+/// brought none; or tell it to whoever has nothing to do with the row.
+#[test]
+fn the_answer_about_a_commit_is_there_for_whoever_may_ask() -> Outcome {
+    let desk = desk()?;
+    desk.links_oven(ONE)?;
+    let pr = pull(ONE);
+    let at = |key: &str, head: &Sha| -> Outcome<Result<Option<String>, String>> {
+        let told = desk.co(key).looked_at(desk.id(), "Oven", (&pr, head));
+        Ok(told
+            .map(|told| told.and_then(|told| told.asked.answer))
+            .map_err(|error| error.to_string()))
+    };
+    desk.answered(Some(ONE), None)?;
+    assert_eq!(at("dev-9", &AT)?, Ok(None), "no answer came");
+    desk.answered(Some(ONE), Some(ANOTHER))?;
+    desk.answered(Some(ONE), None)?;
+    for key in ["dev-9", "arch-5"] {
+        assert_eq!(at(key, &AT)?, Ok(Some(ANOTHER.to_owned())), "{key}");
+        assert_eq!(at(key, &PUSHED)?, Ok(None), "{key}");
+    }
+    let refused = at("dev-3", &AT)?.err().unwrap_or_default();
+    assert!(refused.contains("only who has row Oven"), "{refused}");
+    Ok(())
+}
+
+/// Breaks: read a shape against a repository that the row does not name; or refuse a row that names none, or keep silent
+/// about it.
+#[test]
+fn a_shape_is_read_against_the_repositories_that_the_row_names() -> Outcome {
+    let desk = desk()?;
+    let read = |row: &str| -> Outcome<Reads> {
+        Ok(desk.co("dev-9").repos_to_read(desk.id(), row)?)
+    };
+    let asked = |row: &str, reads: &Reads| {
+        let shape = "A quiet hinge.";
+        desk.posed("dev-9", row, Looked::Words { shape, reads })
+    };
+    let untold = "Nothing tells which of them the shape is for";
+    let more = ReposAdded {
+        repos: vec![SECOND_REPO.to_owned()],
+    };
+    desk.write_as("manager", more)?;
+    let both = repositories(&[REPO, SECOND_REPO]);
+    let all = read("Oven")?;
+    assert_eq!((&all.repos, all.told), (&both, false));
+    let text = asked("Oven", &all)??;
+    assert!(text.contains(untold), "{text}");
+    let named = PLAN
+        .replace("src/oven", &format!("{SECOND_REPO}: src/oven"))
+        .replace(
+            "src/door",
+            &format!("{REPO}: src/door; {SECOND_REPO}: src/bell"),
+        );
+    fs::write(desk.path("plan.md"), named)?;
+    let second = repositories(&[SECOND_REPO]);
+    assert_eq!(read("Oven")?.repos, second);
+    let named = read("Door")?;
+    assert_eq!((&named.repos, named.told), (&both, true));
+    let text = asked("Door", &named)??;
+    assert!(!text.contains(untold), "{text}");
+    let holds = format!("each in a folder of its full name: {REPO}, {SECOND_REPO}.");
+    assert!(text.contains(&holds), "{text}");
+    Ok(())
+}
+
+/// Breaks: have the daemon start an agent on the code of somebody outside the staff; leave a request to it that nobody can
+/// be asked about, and its architect is never called; name the first row though it says nothing in plain words; or refuse
+/// the daemon, which is no member.
+#[test]
+fn the_daemon_asks_about_the_code_of_the_staff_alone() -> Outcome {
+    let desk = desk()?;
+    let (one, later) = (pull(ONE), pull(LATER));
+    let asks = |url| -> Outcome<(Asks, Option<String>)> {
+        let store = desk.store();
+        let task = store.load(desk.id().as_str())?;
+        let shipped = desk.co("dev-9");
+        let daemon = Company::watcher(shipped.config, shipped.build, store);
+        Ok((
+            daemon.asks_about(&task, url)?,
+            daemon.row_to_ask(&task, url)?,
+        ))
+    };
+    let rows = |url: &str, row: &str, beside: &[&str]| -> Outcome {
+        desk.links_oven(url)?;
+        let named = PrRow {
+            url: pull(url).into(),
+            row: row.to_owned(),
+            beside: beside.iter().map(|&row| row.to_owned()).collect(),
+        };
+        desk.write_as("dev-9", named)
+    };
+    rows(ONE, "Roof", &[])?;
+    assert_eq!(asks(&one)?, (Asks::Nobody, None));
+    rows(ONE, "Roof", &["Oven"])?;
+    assert_eq!(asks(&one)?, (Asks::Daemon, Some("Oven".to_owned())));
+
+    let shipped = desk.co("dev-9");
+    let daemon = Company::watcher(shipped.config, shipped.build, desk.store());
+    let code = Looked::Code {
+        pr: &one,
+        head: &AT,
+        files: &[],
+    };
+    daemon.pose(&desk.shapes()?, desk.id(), "Oven", code)?;
+
+    rows(LATER, "Oven", &[])?;
+    let outside = PrOutside {
+        url: later.clone(),
+        author: "grace".to_owned(),
+    };
+    desk.write_as("dev-9", outside)?;
+    assert_eq!(asks(&later)?, (Asks::Member, Some("Oven".to_owned())));
+    Ok(())
+}
+
+/// Breaks: say nothing of a try that brought no answer; show it although an answer came before it; or pass over that the
+/// request stands at another commit now.
+#[test]
+fn an_architects_call_says_in_a_line_what_came_of_the_question() -> Outcome {
+    let desk = desk()?;
+    desk.links_oven(ONE)?;
+    let line = |head| -> Outcome<Option<String>> {
+        let task = desk.store().load(desk.id().as_str())?;
+        Ok(ToldInCall::of(&task, &pull(ONE), head).map(|told| told.to_string()))
+    };
+    assert_eq!(line(&AT)?, None, "nobody asked");
+    desk.answered(Some(ONE), None)?;
+    let asked =
+        "- **An architect with an empty memory was asked about its design at `aaaaaaa`";
+    assert_eq!(
+        line(&AT)?,
+        Some(format!("{asked}:** no answer came: no reason is known."))
+    );
+    desk.answered(Some(ONE), Some(ANOTHER))?;
+    desk.answered(Some(ONE), None)?;
+    let whole = "The questions of your role show the whole answer.";
+    let object = "the fire; falls away: the night rule; costs: a day";
+    assert_eq!(
+        line(&PUSHED)?,
+        Some(format!(
+            "{asked}, and the request has moved since:** it proposes another main object, {object}. You judge that. {whole}"
+        ))
+    );
+    desk.answered(Some(ONE), Some("Another main object: none"))?;
+    assert_eq!(
+        line(&AT)?,
+        Some(format!(
+            "{asked}:** it proposes no other main object. {whole}"
+        ))
+    );
     Ok(())
 }
 
@@ -236,7 +457,9 @@ fn an_answer_that_quotes_a_credential_is_kept_without_its_words() -> Outcome {
     let quotes = |answer: String| ShapeAsked {
         row: "Oven".into(),
         pr: None,
+        head: None,
         answer: Some(answer),
+        failed: None,
         seconds: 90,
     };
     let mut co = desk.co("dev-9");
@@ -246,7 +469,7 @@ fn an_answer_that_quotes_a_credential_is_kept_without_its_words() -> Outcome {
         HOLDS_TOKEN
     );
     let kept = co.without_credentials(asked);
-    assert_eq!(
+    assert_alike!(
         kept,
         quotes(
             "The answer held a credential, so its words are left out, and so is another main object if it named one."
@@ -254,7 +477,7 @@ fn an_answer_that_quotes_a_credential_is_kept_without_its_words() -> Outcome {
         )
     );
     co.note_shape(desk.id(), kept)?;
-    let again = desk.posed("dev-9", "Oven", Looked::Words("A grate that turns."))?;
+    let again = desk.posed("dev-9", "Oven", words("A grate that turns."))?;
     assert!(
         again
             .err()
@@ -281,7 +504,7 @@ fn a_proposal_that_is_not_taken_is_told_to_the_next_architect() -> Outcome {
         pr: None,
         refused: Some("the fire is rented".into()),
     };
-    assert_eq!(settled, refused);
+    assert_alike!(settled, refused);
     desk.co("dev-9")
         .settle_shape(desk.id(), "Oven", None)
         .refused();
@@ -292,6 +515,7 @@ fn a_proposal_that_is_not_taken_is_told_to_the_next_architect() -> Outcome {
         "Oven",
         Looked::Code {
             pr: &pr,
+            head: &AT,
             files: &[],
         },
     )??;
@@ -325,7 +549,7 @@ fn a_taker_reads_of_the_question_where_an_architect_agrees() -> Outcome {
         told.contains("`co shape ask T-0001 Door --body-file"),
         "{told}"
     );
-    assert!(hint("Oven")?.contains("--to <the architect>"));
+    assert!(hint("Oven")?.contains("--to architect`"));
     desk.answered(None, Some(ANOTHER))?;
     assert_eq!(hint("Oven")?, "");
     Ok(())
@@ -350,7 +574,7 @@ fn who_asks_an_architect_hears_of_its_row_without_a_request() -> Outcome {
     Ok(())
 }
 
-/// Break: read an answer that was cut, or one without the last line, as a shape that is good.
+/// Breaks: keep silent about why no answer came; or read an answer that was cut, or one without the last line, as a shape that is good.
 #[test]
 fn an_answer_says_what_its_none_is_worth() -> Outcome {
     let task = "T-0001".parse()?;
@@ -358,7 +582,9 @@ fn an_answer_says_what_its_none_is_worth() -> Outcome {
         let asked = ShapeAsked {
             row: "Oven".into(),
             pr: None,
+            head: None,
             answer: answer.map(str::to_owned),
+            failed: Some("claude: the limit of its money.".into()),
             seconds: 240,
         };
         Told {
@@ -368,7 +594,9 @@ fn an_answer_says_what_its_none_is_worth() -> Outcome {
         }
         .to_string()
     };
-    assert!(told(None).starts_with("No answer about T-0001/Oven came in 240 s."));
+    assert!(told(None).starts_with(
+        "No answer about T-0001/Oven came in 240 s: claude: the limit of its money. That"
+    ));
     let none = told(Some("Fine.\nAnother main object: none\n"));
     assert!(none.contains("is no proof that a shape is good"), "{none}");
     assert!(

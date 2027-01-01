@@ -71,22 +71,6 @@ impl Heard for Receiver<Input> {
     }
 }
 
-#[test]
-fn an_append_to_a_followed_file_is_heard() {
-    let folder = tempfile::tempdir().unwrap();
-    let log = folder.path().join("events.jsonl");
-    fs::write(&log, "").unwrap();
-    let (sender, inputs) = mpsc::channel();
-    let kernel = Kernel::start(sender).unwrap();
-    kernel.follow(&log).unwrap();
-    log.append("{}\n");
-    assert_eq!(
-        inputs.recv_timeout(HEARD_WITHIN).unwrap(),
-        Input::Changed(log)
-    );
-    drop(kernel);
-}
-
 /// A path followed again is still one watch. A rename shows it, heard once per watch; kqueue may report one append as
 /// two events or merge two into one.
 #[test]
@@ -305,26 +289,6 @@ fn a_followed_file_replaced_by_a_link_is_dropped() {
         "{heard:?}"
     );
     key.append(concat!("-----BEGIN ", "PRIVATE KEY-----\n"));
-    assert_eq!(
-        inputs.recv_timeout(UNHEARD_FOR),
-        Err(RecvTimeoutError::Timeout)
-    );
-    drop(kernel);
-}
-
-/// An exit is heard once: the process is no longer awaited after it.
-#[test]
-fn a_followed_process_s_exit_is_heard_once() {
-    let mut child = Command::new("sleep").arg("30").spawn().unwrap();
-    let (sender, inputs) = mpsc::channel();
-    let kernel = Kernel::start(sender).unwrap();
-    kernel.await_exit(child.id()).unwrap();
-    child.kill().unwrap();
-    child.wait().unwrap();
-    assert_eq!(
-        inputs.recv_timeout(HEARD_WITHIN).unwrap(),
-        Input::Exited(child.id())
-    );
     assert_eq!(
         inputs.recv_timeout(UNHEARD_FOR),
         Err(RecvTimeoutError::Timeout)

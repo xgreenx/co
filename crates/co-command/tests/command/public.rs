@@ -46,7 +46,7 @@ impl Folder {
             "#!/bin/sh\ncase \"$1 $2\" in\n'alias list') printf '%s\\n' 'pc: pr comment' ;;\n'repo view') echo {repo} \
              ;;\n*) cat ;;\nesac\n"
         );
-        dir.path().join("gh").script(&gh).expect("the fake gh");
+        dir.path().join("gh").stand_in(&gh).expect("the fake gh");
         let folder = Folder { dir };
         fs::create_dir(folder.dir.path().join("build")).expect("the settings' folder");
         folder.write("build/company.words", "hidden\n");

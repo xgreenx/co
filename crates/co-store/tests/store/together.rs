@@ -7,12 +7,17 @@ use std::{
     sync::{
         Arc,
         Mutex,
+        OnceLock,
+        Weak,
     },
 };
 
 use co_core::{
+    Build,
     Command,
     CommandRunner,
+    Config,
+    Created,
     Done,
     RunError,
     System,
@@ -23,16 +28,33 @@ use co_fixtures::{
         self,
         GitStore,
     },
+    tasks::{
+        REPO,
+        TaskFolder,
+        session,
+        step,
+    },
 };
-use co_store::store::{
-    Hand,
-    Handed,
-    MARK,
-    Store,
-    StoreError,
-    Way,
-    Write,
+use co_github::NoCarry;
+use co_store::{
+    store::{
+        Hand,
+        Handed,
+        MARK,
+        ReadStore,
+        Store,
+        StoreError,
+        Way,
+        Write,
+        Writer,
+    },
+    task::{
+        LoadError,
+        Step,
+        Task,
+    },
 };
+use co_sys::Used;
 use jiff::SignedDuration;
 
 use crate::handed::{
@@ -231,6 +253,65 @@ fn writes_that_fail_together_leave_none_of_their_lines() -> Outcome {
     Ok(())
 }
 
+/// Reads every task of a store while git commits a write of it, and fails that commit.
+#[derive(Clone, Default)]
+struct ReadsMeanwhile {
+    store: Arc<OnceLock<Weak<ReadStore>>>,
+    saw: Arc<Mutex<Vec<usize>>>,
+}
+
+impl CommandRunner for ReadsMeanwhile {
+    fn run(&self, command: &Command) -> Result<Done, RunError> {
+        let commits = command.argv().iter().any(|arg| arg == "fast-import");
+        let store = self.store.get().filter(|_| commits);
+        if let Some(store) = store.and_then(Weak::upgrade) {
+            let index = store.index().expect("the tasks");
+            let steps = index.tasks().map(|task| task.events.len());
+            self.saw.lock().expect("the list").extend(steps);
+            return Err(RunError::Timeout {
+                program: "git".to_owned(),
+                deadline: std::time::Duration::from_secs(60),
+            });
+        }
+        System::default().run(command)
+    }
+}
+
+/// Break: take a log that got shorter for one with no new line, and the index keeps the line of a write whose writer hears
+/// that it failed.
+#[test]
+fn the_index_holds_no_line_of_a_write_that_failed_after_it_was_laid() -> Outcome {
+    let git = GitStore::open();
+    let reads = ReadsMeanwhile::default();
+    let store = git.store_with(reads.clone()).applying();
+    let (build, by) = (Build::compiled(), session("manager"));
+    let routing = Config::load(&build)?.routing;
+    let mut writer = Writer {
+        session: &by,
+        routing: &routing,
+        carry: &mut NoCarry,
+    };
+    let created = Created {
+        title: "Ship it".to_owned(),
+        repos: vec![REPO.into()],
+        differs: None,
+    };
+    let task =
+        store.write(|write| write.create(created.clone(), "", writer.again(), &build))?;
+    let events = || -> Outcome<usize> {
+        let index = store.index()?;
+        Ok(index.task(&task.id.parse()?).ok_or("no task")?.events.len())
+    };
+    assert_eq!(events()?, 1);
+    let read = Arc::downgrade(store.reading());
+    reads.store.set(read).map_err(|_| "set before")?;
+    let taken = |_: &Task| Ok::<_, LoadError>(step(Step::Triage, "small"));
+    assert!(store.append(&task.id, taken, writer, None).is_err());
+    assert!(reads.saw.lock().expect("the list").contains(&2));
+    assert_eq!(events()?, 1);
+    Ok(())
+}
+
 /// Breaks: look at each write; or go by what is kept after another program wrote.
 #[test]
 fn the_one_who_applies_looks_again_only_once_another_wrote() -> Outcome {
@@ -307,6 +388,38 @@ fn an_edit_by_hand_is_committed_by_a_write_a_minute_after_the_last_look() -> Out
     assert!(gits.looked(), "a minute after the first");
     assert_eq!(git.committed("wishes.md"), "By hand.\n");
     assert_eq!(git.status(), "");
+    Ok(())
+}
+
+/// Breaks, each in turn: look at each log at each ask; go by what is kept after another program wrote; or never look for an
+/// edit by hand, or only at the next write.
+#[test]
+fn the_one_who_applies_looks_at_the_logs_again_once_another_wrote_or_a_minute_went()
+-> Outcome {
+    let desk = TaskFolder::open();
+    let by = session("manager");
+    let task = desk.create("Ship it", &by);
+    let id = task.id.parse()?;
+    let store = Store::folder(desk.root()).with_clock(desk.clock().clone());
+    let store = store.applying();
+    let events = || -> Outcome<usize> {
+        Ok(store.index()?.task(&id).ok_or("no task")?.events.len())
+    };
+    assert_eq!(events()?, 1);
+    let looks = Used::so_far().looks;
+    assert_eq!(events()?, 1);
+    assert_eq!(Used::so_far().looks, looks, "nobody wrote");
+
+    desk.append(&task.id, &by, step(Step::Triage, "small"), None)?;
+    assert_eq!(events()?, 2, "another program wrote");
+    let log = desk.root().join(&task.id).join("events.jsonl");
+    let held = fs::read_to_string(&log)?;
+    let last = held.lines().last().ok_or("no event")?;
+    fs::write(&log, format!("{held}{last}\n"))?;
+    desk.clock().pass(SignedDuration::from_secs(59));
+    assert_eq!(events()?, 2, "within a minute");
+    desk.clock().pass(SignedDuration::from_secs(1));
+    assert_eq!(events()?, 3, "a minute after the last look");
     Ok(())
 }
 

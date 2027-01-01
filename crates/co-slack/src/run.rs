@@ -273,7 +273,7 @@ impl<T: Team + 'static, M: Mind + 'static> Attendant<T, M> {
         loop {
             let told = self.team.news(after).map_err(Unsettled::from).and_then(|news| {
                 for news in news {
-                    match self.tell(&news) {
+                    match self.tell(&news, now()) {
                         Err(error) if error.is_over(tries) => {
                             tracing::warn!(news = %news.id, %error, "slack: a task's news stays untold");
                         }

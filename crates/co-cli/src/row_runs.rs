@@ -39,6 +39,7 @@ impl QueueRuns {
         own.retain(|entry| {
             let what = &entry.what;
             what.owner == of.owner
+                && what.is_awaited()
                 && what
                     .task
                     .as_ref()
@@ -51,12 +52,11 @@ impl QueueRuns {
         })
     }
 
-    /// `entry` as a red run; none where it passed, or picks tests by name: a member breaks its code on purpose to see such
-    /// a test red.
+    /// `entry` as a red run; none where it passed or picks tests by name.
     fn red_whole(entry: &Entry) -> Option<RedRun> {
         let command = &entry.what.command;
         let whole = NamedTests::of(command).is_none_or(|tests| tests.names.is_empty());
-        let red = matches!(entry.end, Some(End::Failed(_)));
+        let red = entry.end.as_ref().is_some_and(End::failed);
         let (started, ended) = (
             Timestamp::from(entry.started?),
             Timestamp::from(entry.ended?),

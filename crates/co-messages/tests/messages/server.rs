@@ -35,16 +35,12 @@ use co_core::daemon::{
     Stamped,
 };
 use co_github::Part;
-#[cfg(target_os = "macos")]
-use co_messages::server::Peer;
 use co_messages::server::{
     Limits,
     Server,
     ServerError,
 };
 use co_sys::Process;
-#[cfg(target_os = "macos")]
-use nix::sys::socket::audit_token_t;
 use serde::{
     Deserialize,
     Serialize,
@@ -53,6 +49,9 @@ use serde_json::value::{
     RawValue,
     to_raw_value,
 };
+
+#[cfg(target_os = "macos")]
+mod macos;
 
 const ECHO: &str = "test.echo";
 const HOLD: &str = "test.hold";
@@ -448,21 +447,6 @@ fn a_route_two_handlers_name_has_no_owner_and_refuses_the_server() {
     assert!(
         matches!(refused, Some(ServerError::Twice(ECHO))),
         "{refused:?}"
-    );
-}
-
-#[cfg(target_os = "macos")]
-#[test]
-fn a_pid_version_past_two_to_the_31_names_its_process_as_libbsm_does() {
-    let mut token = audit_token_t::default();
-    token.val[5] = 4242;
-    token.val[7] = 0x8000_0001;
-    assert_eq!(
-        Caller::of_token(&token),
-        Caller {
-            pid: 4242,
-            pid_version: i32::MIN + 1,
-        }
     );
 }
 

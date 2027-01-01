@@ -3,6 +3,7 @@
 use std::{
     collections::{
         BTreeMap,
+        BTreeSet,
         HashMap,
         HashSet,
     },
@@ -14,12 +15,12 @@ use std::{
 
 use co_core::{
     At,
-    ChatTaskId,
     Clock,
     CompanySession,
     MemberName,
     Refusal,
     Repo,
+    Sha,
     TaskId,
     Whole as _,
     WordId,
@@ -33,8 +34,8 @@ use co_store::roster::Directory;
 
 use crate::{
     envelope::{
-        Kind,
         MessageId,
+        Sort,
     },
     members::Staff,
     messages::{
@@ -59,6 +60,21 @@ use crate::{
 pub trait Works: Send + Sync {
     /// The repositories of each task of the store.
     fn repos(&self) -> Result<BTreeMap<TaskId, Vec<Repo>>, Refusal>;
+
+    /// The repositories of the open rows that members hold in open tasks.
+    fn held(&self) -> Result<BTreeSet<Repo>, Refusal>;
+
+    /// What was judged in each repository, by the number of the request or the change.
+    fn judged(&self) -> Result<BTreeMap<Repo, BTreeMap<u64, Judgements>>, Refusal>;
+}
+
+/// The verdicts on a request.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Judgements {
+    /// The commits that they were given at.
+    pub heads: BTreeSet<Sha>,
+    /// When the last one was given, or the request ended after it.
+    pub last: At,
 }
 
 /// The daemon's [`TrafficRoute`] answer.
@@ -172,16 +188,13 @@ impl Judge<'_> {
 
     /// `sent` as the page shows it; none for one that moves nobody.
     fn moved(&self, sent: &Sent) -> Option<Moved> {
-        if sent.notice
-            || sent.word().is_some()
-            || sent.sender.parse::<ChatTaskId>().is_ok()
-        {
+        if sent.notice || sent.word().is_some() || sent.is_from_chat() {
             return None;
         }
         let kind = match sent {
-            Sent { offer: true, .. } => Kind::Offer,
-            _ if sent.asks_answer() => Kind::Ask,
-            _ => Kind::Answer,
+            Sent { offer: true, .. } => Sort::Offer,
+            _ if sent.asks_answer() => Sort::Ask,
+            _ => Sort::Answer,
         };
         let to: Vec<MemberName> = sent
             .to

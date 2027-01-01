@@ -7,13 +7,19 @@ use std::{
     sync::Arc,
 };
 
-use crate::settings::Settings;
+use crate::{
+    Judged,
+    Mover,
+    Movers,
+    Unjudged,
+    settings::Settings,
+};
 use co_core::{
     At,
-    Body,
     ChangeName,
     Group,
     Orbit,
+    PrState,
     PullRequestRef,
     Refusal,
     Refuses,
@@ -26,7 +32,10 @@ use co_core::{
         Serves,
     },
 };
-use indexmap::IndexMap;
+use co_github::{
+    AsTold,
+    Carried,
+};
 use serde::{
     Deserialize,
     Serialize,
@@ -57,7 +66,6 @@ use crate::{
         StoreError,
     },
     task::{
-        NoCarry,
         Round,
         Seat,
         Seated,
@@ -65,12 +73,13 @@ use crate::{
         Stepped,
         Task,
         Tasks,
+        TellsTurns,
         Turn,
     },
 };
 
 /// The version of the board's document.
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
 
 /// `store.board`: `co task list` in either form; the company board reads it, so it names no caller.
 pub struct BoardRoute;
@@ -101,6 +110,9 @@ pub struct Printed(pub String);
 /// How many of the owner's decisions hold in each open task of a store that has one, which co-store cannot read itself.
 pub type DecisionCounts = dyn Fn(&ReadStore) -> BTreeMap<String, usize> + Send + Sync;
 
+/// Which verdicts of earlier commits count, as GitHub last told whoever keeps it, and which reviews the open requests need.
+pub type TellsCarried = dyn Fn() -> Arc<dyn TellsTurns> + Send + Sync;
+
 /// The daemon's answer to [`BoardRoute`], from its store as it stands at each ask.
 pub struct Boards {
     /// The store.
@@ -113,22 +125,34 @@ pub struct Boards {
     pub decisions: Box<DecisionCounts>,
     /// The questions asked in the tasks.
     pub questions: Arc<dyn TellsQuestions + Send + Sync>,
+    /// Which verdicts of earlier commits count.
+    pub carried: Box<TellsCarried>,
+    /// Whose move each open request waits for.
+    pub movers: Arc<dyn Movers>,
 }
 
 impl Boards {
     /// `co task list` in `form`.
     pub fn printed(&self, form: Form) -> Result<Printed, BoardError> {
         let decisions = (self.decisions)(&self.store);
+        let told = (self.carried)();
+        let judged = Judged {
+            movers: &*self.movers,
+            carried: &*told,
+            now: self.store.now().into(),
+        };
         Ok(Printed(match form {
             Form::Json => {
-                Board::asked(&self.store, &self.settings.now().limits, |tasks| {
+                let limits = &self.settings.now().limits;
+                Board::asked(&self.store, limits, &judged, |tasks| {
                     self.questions.of(tasks)
                 })?
                 .with_decisions(&decisions)
                 .to_json()?
             }
             Form::Table => {
-                Table::of(&self.store, &self.publish_logs, &decisions)?.to_string()
+                Table::of(&self.store, &self.publish_logs, &decisions, &judged)?
+                    .to_string()
             }
         }))
     }
@@ -168,8 +192,12 @@ pub struct Pr {
     pub author: String,
     /// When it was last linked.
     pub linked: At,
-    /// Whose move it waits on.
-    pub turn: Turn,
+    /// Whether it is open, merged or closed.
+    pub state: PrState,
+    /// Whose move it waits on; none once every review is in and nothing more is known, or once it is merged or closed.
+    pub mover: Option<Mover>,
+    /// What its thread waits for; none once it is merged or closed.
+    pub turn: Option<Turn>,
     /// Each review group it requires at its head.
     pub seats: Vec<ListedSeat>,
     /// Each head reviewers sent back.
@@ -243,15 +271,10 @@ pub struct Listed {
 }
 
 impl Listed {
-    /// `task` as the board shows it, its seats held by the standing members in `standing`.
-    pub fn of(task: &Task, standing: &Seating) -> Listed {
+    /// `task` as the board shows it, its seats held by the standing members in `standing`, and whose move its requests wait
+    /// on as `judged` tells.
+    pub fn of(task: &Task, standing: &Seating, judged: &Judged<'_>) -> Listed {
         let place = task.place();
-        let mut linked: IndexMap<&ChangeName, At> = IndexMap::new();
-        for event in &task.events {
-            if let Body::PrLinked(link) = &event.body {
-                linked.insert(&link.url, event.at);
-            }
-        }
         let member = |(session, role): (&String, &String)| Member {
             session: session.clone(),
             role: role.clone(),
@@ -264,19 +287,26 @@ impl Listed {
                 .map(|(claude, _)| claude.clone())
                 .collect(),
         };
-        let mut carry = NoCarry;
-        let mut turns = task.turns(&mut carry);
+        let mut carry = AsTold(judged.carried.as_ref());
+        let mut turns = task.turns(&mut carry).by(judged.carried);
         let prs = task
             .prs
             .iter()
             .filter_map(|(name, author)| {
-                let url = name.pull_request()?;
+                let url = task.shown_by(name)?;
                 let (Ok(turn), Ok(seats)) = (turns.turn(url), turns.seats(url, standing));
                 Some(Pr {
                     url: url.clone(),
                     author: author.clone(),
-                    linked: *linked.get(name)?,
-                    turn: turn?,
+                    linked: task.linked_at(name)?,
+                    state: task
+                        .settled
+                        .get(url)
+                        .map_or(PrState::Open, |settled| settled.body.state),
+                    mover: turn
+                        .as_ref()
+                        .and_then(|turn| judged.movers.of(url, turn, judged.now)),
+                    turn,
                     seats: seats.into_iter().map(ListedSeat::from).collect(),
                     rounds: task.rounds(url),
                 })
@@ -361,15 +391,21 @@ impl Lineup {
 
 impl Board {
     /// The board of `store`, read without its lock; `limits` keep a standing member from the seats it never takes. Its
-    /// open blockers are those of the tasks' own logs.
+    /// open blockers are those of the tasks' own logs, and a verdict counts at its own commit alone.
     pub fn of(store: &ReadStore, limits: &StaffLimits) -> Result<Board, BoardError> {
-        Board::asked(store, limits, |_| Ok(TaskQuestions::default()))
+        let judged = Judged {
+            movers: &Unjudged,
+            carried: &Carried::default(),
+            now: store.now().into(),
+        };
+        Board::asked(store, limits, &judged, |_| Ok(TaskQuestions::default()))
     }
 
     /// The board as [`Board::of`] reads it, with the `questions` that hold a task's moves among its blockers.
     fn asked(
         store: &ReadStore,
         limits: &StaffLimits,
+        judged: &Judged<'_>,
         questions: impl FnOnce(&[TaskId]) -> Result<TaskQuestions, Refusal>,
     ) -> Result<Board, BoardError> {
         let standing = store.roster()?.seating(limits);
@@ -382,7 +418,7 @@ impl Board {
         let questions = questions(&ids)?;
         let listed = lineup.tasks.iter().map(|task| Listed {
             blockers: OpenBlocker::all(task, &questions),
-            ..Listed::of(task, &standing)
+            ..Listed::of(task, &standing, judged)
         });
         Ok(Board {
             tasks: listed.collect(),
@@ -430,6 +466,7 @@ impl Table {
         store: &ReadStore,
         publish_logs: &Logs,
         decisions: &BTreeMap<String, usize>,
+        judged: &Judged<'_>,
     ) -> Result<Table, BoardError> {
         let lineup = Lineup::of(store)?;
         let mut table = String::new();
@@ -452,7 +489,7 @@ impl Table {
                     task.id
                 );
             }
-            table.extend(Table::prs(task));
+            table.extend(Table::prs(task, judged));
         }
         for (task, error) in &lineup.broken {
             table += &format!("{task}  unreadable     {error}\n");
@@ -470,19 +507,21 @@ impl Table {
     }
 
     /// A line for each PR of `task`: merged or closed, else whose move it waits on.
-    fn prs(task: &Task) -> Vec<String> {
-        let mut carry = NoCarry;
-        let mut turns = task.turns(&mut carry);
+    fn prs(task: &Task, judged: &Judged<'_>) -> Vec<String> {
+        let mut carry = AsTold(judged.carried.as_ref());
+        let mut turns = task.turns(&mut carry).by(judged.carried);
         let line = |name: &ChangeName| {
-            let pr = name.pull_request()?;
+            let pr = task.shown_by(name)?;
             if let Some(settled) = task.settled.get(pr) {
                 return Some(format!("  {pr}  {}\n", settled.body.state));
             }
             let Ok(turn) = turns.turn(pr);
             let turn = turn?;
+            let mover = judged.movers.of(pr, &turn, judged.now);
             Some(format!(
-                "  {pr}  waiting on {} since {}\n",
-                turn.who, turn.since
+                "  {pr}  waiting on {}, since {}\n",
+                Mover::told(mover.as_ref()),
+                turn.since
             ))
         };
         task.prs.keys().filter_map(line).collect()

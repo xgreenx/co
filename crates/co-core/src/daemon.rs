@@ -16,10 +16,12 @@ use serde_json::value::{
 };
 use std::{
     fmt,
+    sync::Arc,
     time::Duration,
 };
 
 mod build;
+mod held;
 mod restart;
 mod socket;
 mod store_id;
@@ -30,7 +32,14 @@ pub use build::{
     Stamped,
     build,
 };
-pub use restart::Restart;
+pub use held::{
+    AllWait,
+    HeldAsk,
+};
+pub use restart::{
+    Restart,
+    SILENT,
+};
 pub use socket::{
     NoSocket,
     SOCKET_PATH_MAX,
@@ -220,6 +229,18 @@ pub trait Serves: Send + Sync {
         &self,
         ask: <Self::Route as Route>::Ask,
     ) -> Result<<Self::Route as Route>::Answer, Self::Error>;
+}
+
+impl<S: Serves> Serves for Arc<S> {
+    type Route = S::Route;
+    type Error = S::Error;
+
+    fn serve(
+        &self,
+        ask: <Self::Route as Route>::Ask,
+    ) -> Result<<Self::Route as Route>::Answer, Self::Error> {
+        S::serve(self, ask)
+    }
 }
 
 impl<S: Serves> Handler for S {

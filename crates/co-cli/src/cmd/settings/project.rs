@@ -1,4 +1,4 @@
-//! `settings project`: what a Rust repository needs for co's checks, traces and questions.
+//! `settings project`: what a repository gets of co's lints, call paths and questions, and what it lacks.
 
 use std::{
     fmt,
@@ -11,7 +11,13 @@ use std::{
     time::Duration,
 };
 
-use co_callers::ORIGIN_HEAD;
+use co_callers::{
+    Compiler,
+    Files,
+    Language,
+    NoPart,
+    ScriptPrograms,
+};
 use co_command::ghapp::{
     AppConfig,
     AppError,
@@ -21,51 +27,68 @@ use co_core::{
     Command,
     CommandRunner,
     GitDir,
-    IfThere as _,
+    Home,
     Repo,
     RunError,
-    company::PROGRAM_REPOSITORY,
+    Sha,
+    company::places,
 };
 use co_review::sets::{
     Questions,
     QuestionsError,
 };
-use co_store::hooks::ReplaceAs as _;
+use co_run::{
+    KeptPrograms,
+    Pinned,
+};
 use thiserror::Error;
 
-/// The workflow that makes the index of who calls whom.
-const WORKFLOW: &str = ".github/workflows/callers.yml";
 /// How long git may take for an answer.
 const GIT: Duration = Duration::from_secs(60);
 
-/// A clone of a repository that holds Rust.
-pub(crate) struct RustProject {
-    clone: PathBuf,
+/// A repository with code that co reads.
+pub(crate) struct Project {
     repo: Repo,
-    /// The repository's main branch.
-    main: String,
+    languages: Vec<Read>,
+}
+
+/// A language of a repository.
+struct Read {
+    language: Language,
+    /// What this machine lacks to read it, a sentence each without its full stop.
+    lacks: Vec<String>,
 }
 
 /// Why a folder can't be set up.
 #[derive(Debug, Error)]
 pub(crate) enum ProjectError {
     /// It is in no clone.
-    #[error("{} is in no clone of a repository of GitHub", .0.display())]
+    #[error("{} is in no clone of a repository of GitHub, nor of a `[[repository]]` of company.toml", .0.display())]
     NoClone(PathBuf),
-    /// git knows no `Cargo.toml` in it.
-    #[error("git knows no Cargo.toml in {}, so there is no Rust to set up", .0.display())]
-    NoRust(PathBuf),
-    /// The clone does not say which branch is the main one.
+    /// Its newest commit holds none.
     #[error(
-        "the clone does not say which branch is the main one: run `git remote set-head origin --auto` in it"
+        "the newest commit in {} holds no Cargo.toml, no script below a package.json or a tsconfig.json and no contract, so there \
+         is nothing to set up",
+        .0.display()
     )]
-    NoMain,
+    NoCode(PathBuf),
+    /// Its code does not read.
+    #[error(transparent)]
+    Code(#[from] NoPart),
+    /// git named no commit.
+    #[error("git names no commit in {}", .0.display())]
+    NoCommit(PathBuf),
     /// git gave no answer.
     #[error(transparent)]
     Git(#[from] RunError),
-    /// The workflow was not read or written.
-    #[error("{WORKFLOW}: {0}")]
-    Workflow(#[from] io::Error),
+    /// The folder is not there.
+    #[error("{}: {source}", folder.display())]
+    Folder {
+        /// It.
+        folder: PathBuf,
+        /// Why.
+        source: io::Error,
+    },
     /// The App's settings do not read.
     #[error(transparent)]
     App(#[from] AppError),
@@ -74,21 +97,9 @@ pub(crate) enum ProjectError {
     Questions(#[from] QuestionsError),
 }
 
-/// How the workflow stands in the clone.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Workflow {
-    /// It was written now.
-    Laid,
-    /// It stood as co lays it.
-    Stood,
-    /// Another text stands there, and stays.
-    Other,
-}
-
 /// What a repository has once it is set up.
 pub(crate) struct SetUp {
-    project: RustProject,
-    workflow: Workflow,
+    project: Project,
     /// Whether the company's App reaches it; true for a company without one.
     reached: bool,
     /// Whether the company asks questions about a change.
@@ -97,100 +108,110 @@ pub(crate) struct SetUp {
     asks_ways: bool,
 }
 
-impl RustProject {
-    /// The clone that holds `folder`.
+impl Project {
+    /// The clone that holds `folder`, by its newest commit. Below `home` lie the places that co keeps itself, and below
+    /// `programs` those that read code.
     pub(crate) fn at(
         folder: &Path,
+        (home, programs): (&Home, &Home),
         git: &impl CommandRunner,
-    ) -> Result<RustProject, ProjectError> {
+    ) -> Result<Project, ProjectError> {
         let no_clone = || ProjectError::NoClone(folder.to_owned());
-        let folder = fs::canonicalize(folder)?;
+        let of_folder = |folder: &Path| {
+            let folder = folder.to_owned();
+            |source| ProjectError::Folder { folder, source }
+        };
+        let folder = fs::canonicalize(folder).map_err(of_folder(folder))?;
         let dir = GitDir::of(&folder).ok_or_else(no_clone)?;
-        let repo = dir.origin().ok_or_else(no_clone)?;
-        let clone = dir.checkout().to_owned();
-        let crates =
-            Command::git(["ls-files", "-z", "--", "Cargo.toml", "*/Cargo.toml"], GIT)
-                .cwd(&clone);
-        if git.run(&crates)?.checked()?.stdout.is_empty() {
-            return Err(ProjectError::NoRust(clone));
-        }
-        let named = git.run(
-            &Command::git(["symbolic-ref", "--quiet", ORIGIN_HEAD], GIT).cwd(&clone),
-        )?;
-        let main = String::from_utf8_lossy(&named.stdout)
+        let repo = dir.repository(places(), home).ok_or_else(no_clone)?;
+        let clone = dir.checkout();
+        let newest = ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"];
+        let newest = git.run(&Command::git(newest, GIT).cwd(clone))?;
+        let commit: Sha = String::from_utf8_lossy(&newest.stdout)
             .trim()
-            .strip_prefix("refs/remotes/origin/")
-            .ok_or(ProjectError::NoMain)?
-            .to_owned();
-        Ok(RustProject { clone, repo, main })
+            .parse()
+            .map_err(|_| ProjectError::NoCommit(clone.to_owned()))?;
+        let files = Files {
+            clone,
+            commit: &commit,
+            runner: git,
+        };
+        let mut languages = Vec::new();
+        for language in files.languages()? {
+            let lacks = match language {
+                Language::Rust => {
+                    let version = Compiler::SERVES.version();
+                    let toolchains = KeptPrograms::toolchains_of(programs);
+                    let lacking = Pinned::of(version).lacking(&toolchains);
+                    let lacking = lacking.map_err(of_folder(&toolchains))?;
+                    let lacking = lacking.map(|_| {
+                        format!(
+                            "Rust {version}, which reads each project, is not installed; `rustup toolchain install {version} \
+                             --profile minimal` installs it"
+                        )
+                    });
+                    lacking.into_iter().collect()
+                }
+                Language::Scripts => {
+                    let place = ScriptPrograms::place(programs.path());
+                    ScriptPrograms::lacks(&place)?.into_iter().collect()
+                }
+                Language::Solidity => {
+                    files.contracts_lack(programs.path())?.into_iter().collect()
+                }
+            };
+            languages.push(Read { language, lacks });
+        }
+        match languages.is_empty() {
+            true => Err(ProjectError::NoCode(clone.to_owned())),
+            false => Ok(Project { repo, languages }),
+        }
     }
 
-    /// Lays the workflow where none stands, and finds what the settings in `build` give the repository.
+    /// What the settings in `build` give the repository.
     pub(crate) fn set_up(self, build: &Build) -> Result<SetUp, ProjectError> {
         let reached = !AppConfig::named(build)
             || AppConfig::load(build)?
                 .installations
                 .keys()
-                .any(|account| account.eq_ignore_ascii_case(self.repo.owner()));
+                .any(|account| self.repo.is_of(account));
         let questions = Questions::of(build)?;
         Ok(SetUp {
-            workflow: self.lay()?,
             reached,
             asks: questions.is_some(),
             asks_ways: questions.is_some_and(|questions| questions.asks_ways()),
             project: self,
         })
     }
-
-    /// The workflow's text for this repository.
-    fn workflow(&self) -> String {
-        include_str!("callers.yml")
-            .replace("<main>", &format!("{:?}", self.main))
-            .replace("<program>", &PROGRAM_REPOSITORY.to_string())
-    }
-
-    fn lay(&self) -> io::Result<Workflow> {
-        let path = self.clone.join(WORKFLOW);
-        let text = self.workflow();
-        if let Some(stands) = fs::read(&path).if_there()? {
-            return Ok(match stands == text.as_bytes() {
-                true => Workflow::Stood,
-                false => Workflow::Other,
-            });
-        }
-        if let Some(folder) = path.parent() {
-            fs::create_dir_all(folder)?;
-        }
-        path.replace_as(text.as_bytes(), 0o644)?;
-        Ok(Workflow::Laid)
-    }
 }
 
 impl SetUp {
     /// Whether nothing is missing.
     pub(crate) fn whole(&self) -> bool {
-        self.workflow != Workflow::Other && self.reached && self.asks && self.asks_ways
+        let mut languages = self.project.languages.iter();
+        self.reached
+            && self.asks
+            && self.asks_ways
+            && languages.all(|read| read.lacks.is_empty())
     }
 }
 
 impl fmt::Display for SetUp {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let RustProject { repo, main, .. } = &self.project;
+        let Project { repo, languages } = &self.project;
         writeln!(f, "{repo}")?;
         writeln!(
             f,
-            "- checks: `co pr link` names each new free function that takes an object first; nothing to set up"
+            "- lints and call paths: the daemon reads the main branch and each pull request, and `co pr link` tells what it \
+             finds, in"
         )?;
-        match self.workflow {
-            Workflow::Laid => writeln!(
-                f,
-                "- traces: {WORKFLOW} is laid; once it is on `{main}`, each pull request that is ready has its traces"
-            )?,
-            Workflow::Stood => writeln!(f, "- traces: {WORKFLOW} stands")?,
-            Workflow::Other => writeln!(
-                f,
-                "- traces, missing: {WORKFLOW} has another text, which stays; move it away and run this again for co's"
-            )?,
+        for Read { language, lacks } in languages {
+            if lacks.is_empty() {
+                writeln!(f, "  - {language}: nothing to set up")?;
+            }
+            for lack in lacks {
+                writeln!(f, "  - {language}, missing: {lack}")?;
+            }
         }
         match (self.asks, self.asks_ways) {
             (true, true) => writeln!(

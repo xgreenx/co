@@ -11,7 +11,6 @@
 )]
 
 mod apart;
-mod branches;
 mod change;
 mod copies;
 mod find;
@@ -19,7 +18,6 @@ mod growth;
 mod lints;
 mod project;
 mod script;
-mod solidity;
 mod tree;
 mod untested;
 mod words;
@@ -39,10 +37,13 @@ pub use change::{
 pub use find::{
     Find,
     Found,
+    Gap,
     LintName,
     Linted,
+    Origin,
 };
 pub use lints::{
+    Bounds,
     Finds,
     Lint,
     LintMode,
@@ -52,13 +53,8 @@ pub use lints::{
 };
 pub use project::Project;
 pub use script::{
+    Holder,
     Script,
     Unparsed,
-};
-pub use solidity::{
-    InContracts,
-    Solidity,
-    Switched,
-    Texts,
 };
 pub use tree::Tree;

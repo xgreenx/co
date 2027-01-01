@@ -1,7 +1,10 @@
 //! `disk.look`: what could go from the machine's disk because it can be built or fetched again, as the last look
-//! found it, and what the last run deleted. A run begins at a press of the owner's alone.
+//! found it, and what the last run deleted. A run begins at a press of the owner's, at the manager's command, or by itself
+//! where the settings say so.
 
 use std::{
+    collections::BTreeMap,
+    fmt,
     io,
     panic::{
         self,
@@ -22,7 +25,9 @@ use co_core::{
     Clock,
     CommandRunner,
     Home,
+    MemberName,
     Refusal,
+    Replace as _,
     Whole as _,
     daemon::{
         Route,
@@ -30,25 +35,37 @@ use co_core::{
     },
 };
 use co_disk::{
+    CameTo,
+    Closes,
     Disk,
     DiskRules,
+    EndsFolders,
+    Finished,
+    FreesItself,
+    Gone,
     Kind,
     KindName,
     Look,
     Ran,
+    Round,
     Run,
     RunLog,
     Stay,
     Thing,
+    Unpressed,
     Users,
     UsersError,
+    Work,
 };
 use co_docker::{
     GaveBack,
     Machine,
     OwnersMachine,
 };
-use co_github::Part as Worker;
+use co_github::{
+    GitHub,
+    Part as Worker,
+};
 use co_messages::{
     button::Mark,
     messages::room::{
@@ -57,6 +74,7 @@ use co_messages::{
     },
     msg::press::routes::OwnersDisk,
 };
+use co_run::GITHUB;
 use co_shown::{
     Line,
     PageScreen,
@@ -70,6 +88,8 @@ use serde::{
 };
 
 use crate::machine::ShownMachine;
+
+pub mod asked;
 
 /// `disk.look`: the last look at the machine's disk.
 pub struct DiskRoute;
@@ -189,6 +209,7 @@ impl ShownKind {
             KindName::Caches => ("Downloaded packages", true, false),
             KindName::Packages => ("Installed packages", true, true),
             KindName::Images => ("Docker images", false, true),
+            KindName::Folders => ("Finished folders", false, false),
         };
         let names: Vec<&str> =
             kind.goes.iter().map(|thing| thing.name.as_str()).collect();
@@ -212,8 +233,28 @@ struct Looks {
     last: Option<Found>,
     looking: bool,
     failed: Option<String>,
-    freeing: Option<At>,
+    freeing: Option<Going>,
     run_failed: Option<String>,
+    /// Why the last run without a press failed, where it did.
+    unpressed_failed: Option<String>,
+}
+
+/// A run that goes on.
+#[derive(Clone, Copy)]
+struct Going {
+    began: At,
+    cause: Cause,
+}
+
+/// What began a run.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Cause {
+    /// The owner's press.
+    Press,
+    /// The manager's command.
+    Command,
+    /// The settings.
+    Itself,
 }
 
 impl Looks {
@@ -275,9 +316,11 @@ pub struct DiskLooker {
     pub screens: Arc<dyn Screens>,
     /// The machine that Docker runs in; none where no settings describe one.
     pub docker: Option<Arc<dyn OwnersMachine>>,
+    /// What no member may delete. A run by itself leaves it; the owner's press and the manager's command delete it.
+    pub closes: Arc<dyn Closes>,
 }
 
-/// The `disk.look` route's handler, and what deletes at a press.
+/// The `disk.look` route's handler, and what deletes at a press or by itself.
 #[derive(Clone)]
 pub struct DiskLooks(Arc<Kept>);
 
@@ -305,24 +348,52 @@ impl DiskLooks {
             Refusal::new(format!("the work on the disk didn't start: {error}"))
         })
     }
+
+    /// Does `run` on a thread of its own, as the one that is `going`, and tells the page.
+    fn runs(
+        &self,
+        mut looks: MutexGuard<'_, Looks>,
+        going: Going,
+        run: impl FnOnce(&DiskLooker) -> Result<(), Refusal> + Send + 'static,
+    ) -> Result<(), Refusal> {
+        self.apart(move |kept| kept.free(run))?;
+        looks.freeing = Some(going);
+        drop(looks);
+        self.0.looker.room.moved(Part::Disk);
+        Ok(())
+    }
 }
 
 impl OwnersDisk for DiskLooks {
     fn free(&self, marks: &[Mark]) -> Result<At, Refusal> {
         let looker = &self.0.looker;
-        let mut looks = self.0.looks();
-        if let Some(began) = looks.freeing {
-            return Ok(began);
+        let looks = self.0.looks();
+        match looks.freeing.map(|going| (going.cause, going.began)) {
+            Some((Cause::Press, began)) => return Ok(began),
+            Some((Cause::Command, _)) => {
+                return Err(Refusal::new(
+                    "the manager frees the disk right now. Choose again once it is done",
+                ));
+            }
+            Some((Cause::Itself, _)) => {
+                return Err(Refusal::new(
+                    "co frees the disk by itself right now. Choose again once it is done",
+                ));
+            }
+            None => {}
         }
         let chosen = looks.chosen(marks)?;
         let began = looker.clock.now().into();
-        if looker.stopped(began) {
+        if looker.stopped(Some(began)) {
             return Err(Refusal::new("you stopped all work, so nothing is deleted"));
         }
-        self.apart(move |kept| kept.free(&chosen, began))?;
-        looks.freeing = Some(began);
-        drop(looks);
-        looker.room.moved(Part::Disk);
+        let going = Going {
+            began,
+            cause: Cause::Press,
+        };
+        self.runs(looks, going, move |looker| {
+            looker.free(&chosen, Some(began), None)
+        })?;
         Ok(began)
     }
 
@@ -339,6 +410,109 @@ impl OwnersDisk for DiskLooks {
     }
 }
 
+impl FreesItself for DiskLooks {
+    fn below(&self) -> Result<Option<u64>, Refusal> {
+        let build = &self.0.looker.build;
+        let rules = build.read_if_there::<DiskRules>(DiskRules::FILE)?;
+        Ok(rules
+            .and_then(|rules| rules.by_itself)
+            .map(|by_itself| by_itself.below()))
+    }
+
+    fn begin(&self) -> Result<Option<At>, Refusal> {
+        let looker = &self.0.looker;
+        let looks = self.0.looks();
+        if looks.looking || looks.freeing.is_some() || looker.stopped(None) {
+            return Ok(None);
+        }
+        let began = looker.clock.now().into();
+        let going = Going {
+            began,
+            cause: Cause::Itself,
+        };
+        self.runs(looks, going, move |looker| looker.free_unpressed(began))?;
+        Ok(Some(began))
+    }
+
+    fn came_to(&self, began: At) -> Result<CameTo, Refusal> {
+        let looks = self.0.looks();
+        if looks.looking
+            || looks
+                .freeing
+                .is_some_and(|going| going.cause == Cause::Itself)
+        {
+            return Ok(CameTo::GoesOn);
+        }
+        if let Some(why) = &looks.unpressed_failed {
+            return Ok(CameTo::Failed(why.clone()));
+        }
+        drop(looks);
+        let runs = self.0.looker.log().runs().map_err(DiskLooker::unlogged)?;
+        let ran = runs
+            .into_iter()
+            .find(|ran| ran.by_itself && ran.began >= began);
+        Ok(ran
+            .filter(|ran| !ran.went.is_empty() || !ran.lost.is_empty())
+            .map_or(CameTo::Nothing, CameTo::Went))
+    }
+
+    fn by_press(&self) -> Option<Vec<Gone>> {
+        let looks = self.0.looks();
+        let last = looks.last.as_ref().filter(|_| looks.failed.is_none())?;
+        let kinds = last.kinds.iter().filter(|kind| kind.things > 0);
+        Some(
+            kinds
+                .map(|kind| Gone {
+                    kind: kind.kind,
+                    things: kind.things,
+                    bytes: kind.bytes,
+                })
+                .collect(),
+        )
+    }
+}
+
+impl EndsFolders for DiskLooks {
+    fn round(
+        &self,
+        work: &Work,
+        asked: &BTreeMap<String, u64>,
+        github: &dyn GitHub,
+    ) -> Result<Option<Round>, Refusal> {
+        let looker = &self.0.looker;
+        let rules = DiskRules::on_main(&looker.build, &*looker.runner)?;
+        let Some(finished) = &rules.finished else {
+            return Ok(None);
+        };
+        if looker.stopped(None) {
+            return Ok(None);
+        }
+        let closed = looker.closes.closed()?;
+        let round = Finished {
+            disk: &looker.disk(&rules, None),
+            rules: finished,
+            github,
+            address: GITHUB,
+            users: &|| looker.users(),
+            closed: &*closed,
+            stopped: &|| looker.stopped(None),
+            work,
+            now: looker.clock.now(),
+        };
+        let log = RunLog::at(looker.log.with_file_name(Round::LOG));
+        let round = round
+            .round(asked, (!finished.only_names).then_some(&log))
+            .map_err(DiskLooker::unread)?;
+        let unkept = |error: &dyn fmt::Display| {
+            Refusal::new(format!("what became of the folders is not kept: {error}"))
+        };
+        let text = serde_json::to_vec(&round).map_err(|error| unkept(&error))?;
+        let file = looker.log.with_file_name(Round::FILE);
+        file.replace_with(&text).map_err(|error| unkept(&error))?;
+        Ok(Some(round))
+    }
+}
+
 impl Serves for DiskLooks {
     type Route = DiskRoute;
     type Error = Refusal;
@@ -348,11 +522,7 @@ impl Serves for DiskLooks {
         let free = self.0.looker.home.free_space().map_err(|error| {
             Refusal::new(format!("the disk's free space is not read: {error}"))
         })?;
-        let run = RunLog::at(self.0.looker.log.clone())
-            .last()
-            .map_err(|error| {
-                Refusal::new(format!("the runs' log does not read: {error}"))
-            })?;
+        let run = self.0.looker.last_run()?;
         let screen = self.0.looker.screens.screen()?;
         let looks = self.0.looks();
         let last = looks.last.clone();
@@ -364,7 +534,7 @@ impl Serves for DiskLooks {
             docker_off: last.as_ref().is_some_and(|found| found.docker_off),
             by_settings: last.as_ref().is_some_and(|found| found.by_settings),
             users_unknown: last.as_ref().and_then(|found| found.users_unknown.clone()),
-            freeing: looks.freeing,
+            freeing: looks.freeing.map(|going| going.began),
             run,
             run_failed: looks.run_failed.clone(),
             docker: self
@@ -387,18 +557,20 @@ impl Kept {
         self.looks.lock().whole()
     }
 
-    /// Deletes `chosen` for the press of `pressed`, then takes a look at what is left.
-    fn free(&self, chosen: &[Kind], pressed: At) {
-        let ran =
-            panic::catch_unwind(AssertUnwindSafe(|| self.looker.free(chosen, pressed)))
-                .unwrap_or_else(|_| Err(Refusal::new("the run panicked")));
+    /// Does `run`, then takes a look at what is left.
+    fn free(&self, run: impl FnOnce(&DiskLooker) -> Result<(), Refusal>) {
+        let ran = panic::catch_unwind(AssertUnwindSafe(|| run(&self.looker)))
+            .unwrap_or_else(|_| Err(Refusal::new("the run panicked")));
         let mut looks = self.looks();
-        looks.freeing = None;
         looks.looking = true;
         looks.run_failed = ran.err().map(|error| {
             tracing::error!(%error, "co disk: a run came to nothing");
             error.to_string()
         });
+        let going = looks.freeing.take();
+        if going.is_some_and(|going| going.cause == Cause::Itself) {
+            looks.unpressed_failed = looks.run_failed.clone();
+        }
         drop(looks);
         self.looker.room.moved(Part::Disk);
         self.take();
@@ -424,32 +596,95 @@ impl Kept {
 }
 
 impl DiskLooker {
-    /// Whether the owner stopped all work since the press of `pressed`, his later word than any stop before it; so too
-    /// where nobody can tell.
-    fn stopped(&self, pressed: At) -> bool {
+    /// Whether the owner's stop of all work holds a run back: any for one that no press began, else one since the press at
+    /// `pressed`, his later word than any stop before it. So too where nobody can tell.
+    fn stopped(&self, pressed: Option<At>) -> bool {
         self.store
             .roster()
             .inspect_err(|error| tracing::warn!(%error, "co disk: the staff log did not read, so nothing goes"))
             .map_or(true, |roster| {
-                roster.hold.as_ref().is_some_and(|hold| hold.at >= pressed)
+                roster.hold.as_ref().is_some_and(|hold| {
+                    pressed.is_none_or(|pressed| hold.at >= pressed)
+                })
             })
     }
 
-    fn free(&self, chosen: &[Kind], pressed: At) -> Result<(), Refusal> {
+    /// What the last run did.
+    fn last_run(&self) -> Result<Option<Ran>, Refusal> {
+        self.log().last().map_err(DiskLooker::unlogged)
+    }
+
+    fn log(&self) -> RunLog {
+        RunLog::at(self.log.clone())
+    }
+
+    fn unlogged(error: io::Error) -> Refusal {
+        Refusal::new(format!("the runs' log does not read: {error}"))
+    }
+
+    /// Deletes `chosen` for the press at `pressed`, or for the member `asked_by`.
+    fn free(
+        &self,
+        chosen: &[Kind],
+        pressed: Option<At>,
+        asked_by: Option<&MemberName>,
+    ) -> Result<(), Refusal> {
         let rules = DiskRules::on_main(&self.build, &*self.runner)?;
+        self.run(&self.disk(&rules, None), chosen, pressed, asked_by)
+    }
+
+    /// Deletes what the settings let go without a press, as a look at `now` finds it, and what a run that was cut off moved
+    /// aside.
+    fn free_unpressed(&self, now: At) -> Result<(), Refusal> {
+        let rules = DiskRules::on_main(&self.build, &*self.runner)?;
+        let Some(by_itself) = &rules.by_itself else {
+            return Ok(());
+        };
+        let closed = self.closes.closed()?;
+        let unpressed = Unpressed {
+            rules: by_itself,
+            now: now.into(),
+            closed: &*closed,
+        };
+        let disk = self.disk(&rules, Some(unpressed));
+        let look = disk.look(now, &self.users()).map_err(DiskLooker::unread)?;
+        self.run(&disk, &look.kinds, None, None)
+    }
+
+    fn run(
+        &self,
+        disk: &Disk<'_>,
+        chosen: &[Kind],
+        pressed: Option<At>,
+        asked_by: Option<&MemberName>,
+    ) -> Result<(), Refusal> {
         let run = Run {
-            disk: &Disk {
-                rules: &rules,
-                home: &self.home,
-                runner: &*self.runner,
-            },
-            log: &RunLog::at(self.log.clone()),
+            disk,
+            asked_by,
+            log: &self.log(),
             users: &|| self.users(),
             stopped: &|| self.stopped(pressed),
             clock: &*self.clock,
         };
         run.free(chosen)
             .map_err(|error| Refusal::new(format!("the clean-up stopped: {error}")))
+    }
+
+    fn disk<'a>(
+        &'a self,
+        rules: &'a DiskRules,
+        unpressed: Option<Unpressed<'a>>,
+    ) -> Disk<'a> {
+        Disk {
+            rules,
+            home: &self.home,
+            runner: &*self.runner,
+            unpressed,
+        }
+    }
+
+    fn unread(error: io::Error) -> Refusal {
+        Refusal::new(format!("the disk is not read: {error}"))
     }
 
     /// Who uses what now; while Docker is off, what its containers can see once it is on.
@@ -468,11 +703,7 @@ impl DiskLooker {
 
     fn look(&self) -> Result<Found, Refusal> {
         let rules = DiskRules::on_main(&self.build, &*self.runner)?;
-        let disk = Disk {
-            rules: &rules,
-            home: &self.home,
-            runner: &*self.runner,
-        };
+        let disk = self.disk(&rules, None);
         let users = self.users();
         if let Err(error) = &users {
             tracing::warn!(%error, "co disk: nobody knows who uses what, so everything stays");
@@ -481,9 +712,7 @@ impl DiskLooker {
             looked_at, kinds, ..
         } = disk
             .look(self.clock.now().into(), &users)
-            .map_err(|error: io::Error| {
-                Refusal::new(format!("the disk is not read: {error}"))
-            })?;
+            .map_err(DiskLooker::unread)?;
         let kinds = kinds.into_iter().map(ShownKind::of);
         Ok(Found {
             looked_at,

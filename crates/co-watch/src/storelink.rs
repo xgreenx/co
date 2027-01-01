@@ -1,5 +1,7 @@
 //! The store link duty: tells the manager and a team lead when git no longer holds the task store's work tree, or the
-//! store's own repository is gone, once per loss. Every write fails from then on, so the members hear it from the daemon and not from their own refusals.
+//! store's own repository is gone, once per loss. Every write fails from then on, so the members hear it from the
+//! daemon and not from their own refusals. While the store stands, it keeps the checkout's note of the store's repository in a
+//! file of its own.
 
 use std::{
     path::PathBuf,
@@ -42,6 +44,8 @@ pub struct StoreLinkTold {
 impl Duty for StoreLink {
     const NAME: &'static str = "store-link";
     const EVERY: Duration = EVERY;
+    /// Its words go to leads and managers alone.
+    const WAITS: bool = false;
 
     type Told = StoreLinkTold;
     type Error = StoreError;
@@ -60,6 +64,7 @@ impl Duty for StoreLink {
     ) -> Result<Vec<Tell>, StoreError> {
         let Err(error) = self.store.linked() else {
             told.gone = false;
+            self.store.note_apart()?;
             return Ok(Vec::new());
         };
         if told.gone {

@@ -35,8 +35,10 @@ use serde::{
 use serde_json::value::RawValue;
 
 use crate::{
+    context::TalkBefore,
     settings::SlackSettings,
     team::{
+        Asked,
         Cancelled,
         ChatAsker,
         ChatTask,
@@ -44,6 +46,7 @@ use crate::{
         News,
         NewsId,
         Team,
+        TeamQuestion,
         TeamShut,
     },
 };
@@ -83,13 +86,55 @@ impl Route for ShelfRoute {
     const WRITES: bool = false;
 }
 
+/// Whether one of some messages is forgotten. Only an application of an earlier version asks it; this one asks
+/// [`WhichForgottenRoute`].
+pub struct ForgottenRoute;
+
+impl Route for ForgottenRoute {
+    const NAME: &'static str = "slack.forgotten";
+    type Ask = Vec<ChatMessage>;
+    type Answer = bool;
+    const WRITES: bool = false;
+}
+
+/// Which of some messages are forgotten.
+pub struct WhichForgottenRoute;
+
+impl Route for WhichForgottenRoute {
+    const NAME: &'static str = "slack.which_forgotten";
+    type Ask = Vec<ChatMessage>;
+    type Answer = Vec<ChatMessage>;
+    const WRITES: bool = false;
+}
+
+/// Whether a message of the talk before another is forgotten.
+pub struct ForgottenTalkRoute;
+
+impl Route for ForgottenTalkRoute {
+    const NAME: &'static str = "slack.forgotten_talk";
+    type Ask = TalkBefore;
+    type Answer = bool;
+    const WRITES: bool = false;
+}
+
 /// Somebody's words for the team. The same message has the same answer each time, so a call that was cut is made again.
+/// Once it is forgotten the answer is none.
 pub struct HandRoute;
 
 impl Route for HandRoute {
     const NAME: &'static str = "slack.hand";
     type Ask = ChatTask;
-    type Answer = Handover;
+    type Answer = Option<Handover>;
+    const WRITES: bool = false;
+}
+
+/// Somebody's question for the team. The same message has the same answer each time, as [`HandRoute`]'s words do.
+pub struct AskRoute;
+
+impl Route for AskRoute {
+    const NAME: &'static str = "slack.ask";
+    type Ask = TeamQuestion;
+    type Answer = Option<Asked>;
     const WRITES: bool = false;
 }
 
@@ -139,7 +184,7 @@ impl<D: Daemon> Door<D> {
         }
     }
 
-    fn ask<R: Route>(
+    fn call<R: Route>(
         &self,
         asked: &R::Ask,
         deadline: Duration,
@@ -157,7 +202,7 @@ impl From<Unanswered> for TeamShut {
 impl<D: Daemon + Send + Sync> Team for Door<D> {
     /// The settings as they are now. Where their text does not read here, the last that did stand.
     fn settings(&self) -> Result<Arc<SlackSettings>, TeamShut> {
-        let text = self.ask::<SettingsRoute>(&(), ANSWER)?;
+        let text = self.call::<SettingsRoute>(&(), ANSWER)?;
         let mut last = self.settings.lock().whole();
         if let Some((read, settings)) = &*last
             && *read == text
@@ -181,15 +226,19 @@ impl<D: Daemon + Send + Sync> Team for Door<D> {
     }
 
     fn shelf(&self) -> Result<Arc<Shelf>, TeamShut> {
-        self.ask::<ShelfRoute>(&(), ANSWER).map(Arc::new)
+        self.call::<ShelfRoute>(&(), ANSWER).map(Arc::new)
     }
 
     fn rules(&self) -> Result<Arc<str>, TeamShut> {
-        self.ask::<RulesRoute>(&(), ANSWER).map(Arc::from)
+        self.call::<RulesRoute>(&(), ANSWER).map(Arc::from)
     }
 
-    fn hand(&self, task: &ChatTask) -> Result<Handover, TeamShut> {
-        self.ask::<HandRoute>(task, ANSWER)
+    fn hand(&self, task: &ChatTask) -> Result<Option<Handover>, TeamShut> {
+        self.call::<HandRoute>(task, ANSWER)
+    }
+
+    fn ask(&self, question: &TeamQuestion) -> Result<Option<Asked>, TeamShut> {
+        self.call::<AskRoute>(question, ANSWER)
     }
 
     fn cancel(&self, task: &ChatMessage, by: &ChatAsker) -> Result<Cancelled, TeamShut> {
@@ -197,12 +246,20 @@ impl<D: Daemon + Send + Sync> Team for Door<D> {
             task: task.clone(),
             by: by.clone(),
         };
-        self.ask::<CancelRoute>(&cancels, ANSWER)
+        self.call::<CancelRoute>(&cancels, ANSWER)
+    }
+
+    fn forgotten(&self, messages: &[ChatMessage]) -> Result<Vec<ChatMessage>, TeamShut> {
+        self.call::<WhichForgottenRoute>(&messages.to_vec(), ANSWER)
+    }
+
+    fn forgot_talk(&self, talk: &TalkBefore) -> Result<bool, TeamShut> {
+        self.call::<ForgottenTalkRoute>(talk, ANSWER)
     }
 
     fn news(&self, after: Option<NewsId>) -> Result<Vec<News>, TeamShut> {
         loop {
-            let news = self.ask::<NewsRoute>(&after, NEWS_WAIT + ANSWER)?;
+            let news = self.call::<NewsRoute>(&after, NEWS_WAIT + ANSWER)?;
             if !news.is_empty() {
                 return Ok(news);
             }

@@ -303,7 +303,7 @@ fn each_clone_worktree_and_submodule_with_unsaved_work_is_named_and_nothing_goes
     b.with_submodule()?;
     b.cloned("a/ahead")?.commit("mine")?;
     fs::write(b.cloned("dirty")?.join("file"), "edited")?;
-    fs::write(b.cloned("new")?.join("notes"), "untracked")?;
+    fs::write(b.cloned("new")?.join("the notes"), "untracked")?;
     let stash = b.cloned("stashed")?;
     fs::write(stash.join("file"), "later")?;
     stash.run(&["stash", "-q"]);
@@ -337,7 +337,7 @@ fn each_clone_worktree_and_submodule_with_unsaved_work_is_named_and_nothing_goes
     let text = b.refused(&[
         "  a/ahead: 1 unpushed, the newest [0-9a-f]+ on refs/heads/main",
         "  dirty: 1 changed or untracked:  M file",
-        r"  new: 1 changed or untracked: \?\? notes",
+        r"  new: 1 changed or untracked: \?\? the notes",
         "  stashed: 1 stashed",
         "  deep/lib: 1 unpushed",
         "  (branch|detached): 2 unpushed",
@@ -676,6 +676,31 @@ fn a_worktree_inside_a_bare_clone_or_a_git_folder_is_checked() -> Outcome {
         fs::remove_file(tree.join("new"))?;
     }
     b.removed()
+}
+
+/// Git removes no locked worktree. Break: remove a worktree through its repository where the folder holds that too.
+#[test]
+fn a_locked_worktree_goes_with_its_clone_in_the_folder() -> Outcome {
+    let b = Bench::new()?;
+    let wt = b.mine().join("wt");
+    b.cloned("clone")?
+        .run(&["worktree", "add", "-q", "--detach", "--lock", &wt.arg()]);
+    b.removed()
+}
+
+/// Break: look at the submodules of every repository whose git folder is outside, a worktree or not.
+#[test]
+fn a_submodule_in_a_git_folder_outside_that_stays_is_not_checked() -> Outcome {
+    let b = Bench::new()?;
+    b.with_submodule()?;
+    let kept = b.tmp().join("kept.git");
+    let separate = format!("--separate-git-dir={}", kept.arg());
+    let clone = b.clone("clone", &["--recurse-submodules", &separate], None)?;
+    clone.join("lib").commit("in the submodule")?;
+    clone.run(&["submodule", "deinit", "-q", "-f", "lib"]);
+    b.removed()?;
+    assert!(kept.join("modules/lib").exists());
+    Ok(())
 }
 
 #[test]

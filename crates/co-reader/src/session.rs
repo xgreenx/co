@@ -21,6 +21,7 @@ use co_core::{
     Env,
     Replace as _,
     RunError,
+    attached::FileKind,
     company::OWNER,
 };
 use co_usage::{
@@ -41,6 +42,7 @@ use thiserror::Error;
 
 use crate::{
     config::ReaderToml,
+    files::FileBytes,
     reading::{
         Answer,
         Judged,
@@ -65,16 +67,13 @@ const KEPT: [&str; 4] = ["PATH", "HOME", "USER", "LANG"];
 
 /// The surroundings of a claude without a window.
 pub(crate) trait Bare {
-    /// The environment a session runs with: [`KEPT`] of these, and the five-minute cache, whose writes cost 1.25 times the
-    /// input and not twice: a reading's turns follow one another at once.
+    /// The environment a session runs with: [`KEPT`] of these.
     fn bare(&self) -> Env;
 }
 
 impl Bare for Env {
     fn bare(&self) -> Env {
-        let mut env = Headless::env(self, &KEPT);
-        env.0.insert("FORCE_PROMPT_CACHING_5M".into(), "1".into());
-        env
+        Headless::env(self, &KEPT)
     }
 }
 
@@ -82,27 +81,30 @@ impl Bare for Env {
 pub(crate) struct Bounds<'b> {
     /// The answer's schema.
     pub(crate) schema: &'b str,
-    /// The most it may cost, in dollars at list price.
-    pub(crate) dollars: &'b str,
+    /// The most it may cost, in dollars at list price; none where its model costs nothing.
+    pub(crate) dollars: Option<&'b str>,
     /// The look-ups it is served, as [`served`] writes them; none for a session without a tool.
     pub(crate) looks: Option<&'b str>,
+    /// Whether it is given [`Block`]s, as [`Block::line`] writes them, and no plain text.
+    pub(crate) blocks: bool,
 }
 
 impl<'b> Bounds<'b> {
-    /// Its flags. With look-ups it prints each step, as [`Heard`] reads them, else its [`HeadlessEnd`] alone.
+    /// Its flags. With look-ups or blocks it prints each step, as [`Heard`] reads them, else its [`HeadlessEnd`] alone.
     pub(crate) fn flags(&self) -> Vec<&'b str> {
-        let mut flags = vec![
-            "--max-budget-usd",
-            self.dollars,
-            "--json-schema",
-            self.schema.trim_end(),
-        ];
-        match self.looks {
-            Some(servers) => {
-                flags.extend(["--allowedTools", TOOLS, "--mcp-config", servers]);
-                flags.extend(["--output-format", "stream-json", "--verbose"]);
-            }
-            None => flags.extend(["--output-format", "json"]),
+        let mut flags = vec!["--json-schema", self.schema.trim_end()];
+        if let Some(dollars) = self.dollars {
+            flags.extend(["--max-budget-usd", dollars]);
+        }
+        if let Some(servers) = self.looks {
+            flags.extend(["--allowedTools", TOOLS, "--mcp-config", servers]);
+        }
+        if self.blocks {
+            flags.extend(["--input-format", "stream-json"]);
+        }
+        match self.looks.is_some() || self.blocks {
+            true => flags.extend(["--output-format", "stream-json", "--verbose"]),
+            false => flags.extend(["--output-format", "json"]),
         }
         flags
     }
@@ -151,23 +153,136 @@ impl ApiKey {
         folder.join(API_KEY).replace_with(self.0.as_bytes())
     }
 
-    /// The environment of a session this key pays for: [`bare`] of `caller`, at home in `home`, a folder without a
-    /// sign-in, so that a refused key ends the session. It writes nowhere else.
-    pub(crate) fn session(&self, caller: &Env, home: &Path) -> Env {
+    /// The header that a call of the API carries it in.
+    pub(crate) fn header(&self) -> String {
+        format!("x-api-key: {}", self.0)
+    }
+
+    /// The environment of a session this key pays for: [`Bare::bare`] of `caller`, at home in `home`, a folder without a
+    /// sign-in, so that a refused key ends the session. It writes nowhere else, and claude leaves out the
+    /// calls that no answer needs: telemetry, error reports and the look for a newer version. [`Headless`] leaves these on
+    /// for the sessions of the company's own.
+    fn session(&self, caller: &Env, home: &Path) -> Env {
         let mut env = caller.bare();
         env.0.remove(&OsString::from("USER"));
         for name in ["HOME", "CLAUDE_CONFIG_DIR", "TMPDIR", "CLAUDE_CODE_TMPDIR"] {
             env.0.insert(name.into(), home.into());
         }
+        env.0.insert(
+            "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC".into(),
+            "1".into(),
+        );
         env.0
             .insert("ANTHROPIC_API_KEY".into(), self.0.clone().into());
         env
     }
 }
 
+/// Who pays for a session, and by that where it is at home.
+#[derive(Clone, Debug)]
+pub enum Payer {
+    /// An API account.
+    Key {
+        /// Its key.
+        key: ApiKey,
+        /// The sessions' home, which holds no sign-in.
+        home: PathBuf,
+        /// The curl that asks the API for what no session is needed for.
+        curl: PathBuf,
+    },
+    /// Whoever calls, by their own sign-in to Claude.
+    Caller,
+}
+
+impl Payer {
+    /// The flags of claude that go with it: `--bare` takes no sign-in but the key.
+    pub(crate) fn flags(&self) -> &'static [&'static str] {
+        match self {
+            Payer::Key { .. } => &["--bare"],
+            Payer::Caller => &[],
+        }
+    }
+
+    /// The environment of a session it pays for, out of `caller`'s.
+    pub(crate) fn session(&self, caller: &Env) -> Env {
+        match self {
+            Payer::Key { key, home, .. } => key.session(caller, home),
+            Payer::Caller => caller.bare().signed_in(),
+        }
+    }
+}
+
 /// `document` as the JSON a session is given, each `@` escaped.
 pub(crate) fn input(document: &impl Serialize) -> Result<String, serde_json::Error> {
     Ok(serde_json::to_string_pretty(document)?.replace('@', "\\u0040"))
+}
+
+/// A part of what a session is given at once.
+#[derive(Serialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub(crate) enum Block<'b> {
+    Image { source: Source<'b> },
+    Document { source: Source<'b> },
+    Text { text: String },
+}
+
+/// A message to a model.
+#[derive(Serialize)]
+pub(crate) struct Said<'b> {
+    role: &'static str,
+    content: &'b [Block<'b>],
+}
+
+impl<'b> Said<'b> {
+    /// That of a user, who gives `blocks`.
+    pub(crate) fn by_user(blocks: &'b [Block<'b>]) -> Said<'b> {
+        Said {
+            role: "user",
+            content: blocks,
+        }
+    }
+}
+
+/// The bytes of a [`Block`].
+#[derive(Serialize)]
+pub(crate) struct Source<'b> {
+    r#type: &'static str,
+    media_type: &'static str,
+    data: &'b FileBytes,
+}
+
+impl<'b> Block<'b> {
+    /// The file `data` of `kind`, a picture or a PDF.
+    pub(crate) fn of(kind: FileKind, data: &'b FileBytes) -> Block<'b> {
+        let source = Source {
+            r#type: "base64",
+            media_type: kind.content_type(),
+            data,
+        };
+        match kind {
+            FileKind::Pdf => Block::Document { source },
+            _ => Block::Image { source },
+        }
+    }
+
+    /// `text`, which [`input`] wrote.
+    pub(crate) fn text(text: String) -> Block<'b> {
+        Block::Text { text }
+    }
+
+    /// `blocks` as the one line that a session with `--input-format stream-json` reads.
+    pub(crate) fn line(blocks: &[Block<'_>]) -> Result<String, serde_json::Error> {
+        #[derive(Serialize)]
+        struct Line<'l> {
+            r#type: &'static str,
+            message: Said<'l>,
+        }
+        let line = Line {
+            r#type: "user",
+            message: Said::by_user(blocks),
+        };
+        Ok(serde_json::to_string(&line)? + "\n")
+    }
 }
 
 /// What the reader is given of one note.
@@ -336,13 +451,13 @@ struct Message {
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum Content {
-    Blocks(Vec<Block>),
+    Blocks(Vec<Printed>),
     Other(IgnoredAny),
 }
 
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
-enum Block {
+enum Printed {
     ToolResult {
         #[serde(default)]
         is_error: bool,
@@ -416,7 +531,7 @@ impl<A: DeserializeOwned> Heard<A> {
                         },
                 } => heard
                     .answered
-                    .extend(blocks.iter().filter_map(Block::answered)),
+                    .extend(blocks.iter().filter_map(Printed::answered)),
                 Line::System { tools } => {
                     heard.served |= tools.iter().any(|tool| tool.starts_with(TOOLS))
                 }
@@ -428,10 +543,10 @@ impl<A: DeserializeOwned> Heard<A> {
     }
 }
 
-impl Block {
+impl Printed {
     /// A look-up's number, with which its answer starts, and the answer, when it was answered.
     fn answered(&self) -> Option<(u32, String)> {
-        let Block::ToolResult {
+        let Printed::ToolResult {
             is_error: false,
             content,
         } = self
@@ -511,8 +626,9 @@ impl Reader<'_> {
         let prompt = PROMPT.replace("{owner}", &OWNER);
         let bounds = Bounds {
             schema: SCHEMA,
-            dollars: &dollars,
+            dollars: Some(&dollars),
             looks: Some(&servers),
+            blocks: false,
         };
         let session = Headless {
             program: &self.program,
@@ -520,7 +636,7 @@ impl Reader<'_> {
             prompt: &prompt,
             tools: "",
         };
-        Ok(session.argv(&[&["--effort", "high"], &bounds.flags()[..]].concat()))
+        Ok(session.argv(&[&["--effort", "medium"], &bounds.flags()[..]].concat()))
     }
 
     fn session(&self) -> Env {

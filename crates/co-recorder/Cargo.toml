@@ -1,0 +1,31 @@
+[package]
+name = "co-recorder"
+description = "Records which functions of the workspace each test runs, in the programs that it starts too."
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[package.metadata.co]
+layer = 2
+
+[lib]
+test = false
+bench = false
+
+# It records on Linux alone.
+[target.'cfg(target_os = "linux")'.dependencies]
+co-callers.workspace = true
+co-core.workspace = true
+flate2.workspace = true
+md-5.workspace = true
+object.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tempfile.workspace = true
+thiserror.workspace = true
+toml.workspace = true
+
+[lints]
+workspace = true

@@ -13,13 +13,17 @@ use co_core::{
     ARCHITECT,
     Build,
     ConfigError,
-    NamesChange,
     PullRequestRef,
     Refusal,
+    Repo,
+    Sha,
     ShapeAsked,
     ShapeSettled,
+    ShortSha as _,
     TaskId,
+    WATCHER,
 };
+use co_github::FileDiff;
 use co_ledger::{
     Projects,
     decisions::{
@@ -36,6 +40,8 @@ use co_store::{
     stamp::UtcDay as _,
     store::ReadStore,
     task::{
+        Of,
+        ShapeTold,
         Take,
         Task,
         Tasks as _,
@@ -56,6 +62,9 @@ const TAKES: &str = "It takes some minutes, longer than a session waits for a co
 /// What an answer without another object proves, below each.
 const NO_PROOF: &str = "\"none\" is no proof that a shape is good: the question found the better one in about half of the cases \
                         that it was tried on.";
+
+/// The most bytes of patches that the architect is given. Of the files past it, it gets the names, and reads them itself.
+const SHOWN: usize = 200_000;
 
 /// What is kept of an answer that holds a credential.
 const WITHHELD: &str = "The answer held a credential, so its words are left out, and so is another main object if it named one.";
@@ -104,23 +113,75 @@ impl ShapeToml {
 #[derive(Clone, Copy, Debug)]
 pub enum Looked<'a> {
     /// A shape in words, before the code.
-    Words(&'a str),
+    Words {
+        /// The words.
+        shape: &'a str,
+        /// What the folder holds.
+        reads: &'a Reads,
+    },
     /// The code of a request, whose files these are.
     Code {
         /// The request.
         pr: &'a PullRequestRef,
-        /// The files it changes.
-        files: &'a [String],
+        /// Its commit.
+        head: &'a Sha,
+        /// The files it changes, with their patches.
+        files: &'a [FileDiff],
     },
+}
+
+/// The repositories whose code a shape in words is read against.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Reads {
+    /// They; empty for a task that has none, whose shape is read against the folder that the question is typed in.
+    pub repos: Vec<Repo>,
+    /// Whether the row tells that the shape is for them; else they are all that its task has.
+    pub told: bool,
+}
+
+impl fmt::Display for Reads {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match &self.repos[..] {
+            [] => write!(f, "what its asker works on")?,
+            [repo] => write!(f, "the whole repository {repo} as it is today")?,
+            [first, others @ ..] => {
+                write!(
+                    f,
+                    "these repositories as they are today, each in a folder of its full name: {first}"
+                )?;
+                for repo in others {
+                    write!(f, ", {repo}")?;
+                }
+            }
+        }
+        match self.told {
+            true => Ok(()),
+            false => write!(
+                f,
+                ". Nothing tells which of them the shape is for: find it by the shape's own words"
+            ),
+        }
+    }
 }
 
 impl<'a> Looked<'a> {
     fn pr(self) -> Option<&'a PullRequestRef> {
         match self {
-            Looked::Words(_) => None,
+            Looked::Words { .. } => None,
             Looked::Code { pr, .. } => Some(pr),
         }
     }
+}
+
+/// Who puts the question about the code of a request.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Asks {
+    /// The daemon, once, before it calls the request's architect.
+    Daemon,
+    /// A member that wants to: the daemon starts no agent on the code of somebody outside the staff.
+    Member,
+    /// Nobody: no settings say what is asked, it is a design, or none of its rows says in plain words what it gives.
+    Nobody,
 }
 
 /// A question that may go out.
@@ -148,14 +209,16 @@ impl fmt::Display for Told<'_> {
         let ShapeAsked {
             row,
             answer,
+            failed,
             seconds,
             ..
         } = asked;
         let Some(answer) = answer else {
-            return writeln!(
-                f,
-                "No answer about {task}/{row} came in {seconds} s. That says nothing about the shape: ask again."
-            );
+            write!(f, "No answer about {task}/{row} came in {seconds} s")?;
+            if let Some(why) = failed {
+                write!(f, ": {}", why.trim().trim_end_matches('.'))?;
+            }
+            return writeln!(f, ". That says nothing about the shape: ask again.");
         };
         let answer = answer.trim();
         match asked.proposes() {
@@ -181,9 +244,62 @@ impl fmt::Display for Told<'_> {
     }
 }
 
+/// What an architect's call says of the question about the design of a request.
+pub struct ToldInCall<'a> {
+    /// What came of the question.
+    pub asked: &'a ShapeAsked,
+    /// The request's newest commit.
+    pub head: &'a Sha,
+}
+
+impl<'a> ToldInCall<'a> {
+    /// The newest answer about the code of `pr`, else the newest try that brought none; none where nobody was asked.
+    pub fn of(task: &'a Task, pr: &PullRequestRef, head: &'a Sha) -> Option<Self> {
+        let told = task
+            .shape_in_code(pr)
+            .or_else(|| task.tries_in_code(pr).next_back())?;
+        Some(ToldInCall {
+            asked: &told.asked,
+            head,
+        })
+    }
+}
+
+impl fmt::Display for ToldInCall<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let ToldInCall { asked, head } = self;
+        write!(
+            f,
+            "- **An architect with an empty memory was asked about its design"
+        )?;
+        if let Some(at) = &asked.head {
+            write!(f, " at `{}`", at.short_sha())?;
+            if at != *head {
+                write!(f, ", and the request has moved since")?;
+            }
+        }
+        write!(f, ":** ")?;
+        if asked.answer.is_none() {
+            let why = asked.failed.as_deref().unwrap_or_default();
+            let why = why.trim().lines().next().unwrap_or("no reason is known");
+            return write!(f, "no answer came: {}.", why.trim_end_matches('.'));
+        }
+        match asked.proposes() {
+            Some(object) => write!(
+                f,
+                "it proposes another main object, {}. You judge that.",
+                object.trim_end_matches('.')
+            )?,
+            None => write!(f, "it proposes no other main object.")?,
+        }
+        write!(f, " The questions of your role show the whole answer.")
+    }
+}
+
 impl<S: AsRef<ReadStore>> Company<'_, S> {
     /// The question about the design of the row that `named` gives, as the architect gets it. Refused for anybody but the
-    /// row's owner and the architects, for a row that nobody wrote in plain words, and a second time at one moment.
+    /// row's owner, the architects and the watcher, for a row that nobody wrote in plain words, and a second time at one moment:
+    /// an architect alone asks again about the code of a request, at another commit.
     pub fn pose(
         &self,
         settings: &ShapeToml,
@@ -195,16 +311,23 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let task = store.load(task_id.as_str())?;
         let row = self.own_row(&task, task_id, named)?;
         if let Some(pr) = looked.pr()
-            && !task.rows_of(pr).iter().any(|one| one == row.id())
+            && !task.rows_of(pr, Of::Any).iter().any(|one| one == row.id())
         {
             return Err(Refusal::new(format!("{pr} is not for row {}.", row.id())).into());
         }
         let (told, asked) = match looked {
-            Looked::Words(_) => (
+            Looked::Words { .. } => (
                 task.shape_in_words(row.id()),
                 format!("row {} of {task_id}", row.id()),
             ),
-            Looked::Code { pr, .. } => (task.shape_in_code(pr), pr.to_string()),
+            Looked::Code { pr, head, .. } => {
+                let told = task.shape_in_code(pr);
+                let moved = |at: &Sha| at != head;
+                let again = told
+                    .is_some_and(|told| told.asked.head.as_ref().is_some_and(moved))
+                    && self.is_architect()?;
+                (told.filter(|_| !again), pr.to_string())
+            }
         };
         if let Some(told) = told {
             return Err(Refusal::new(format!(
@@ -226,7 +349,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         // A request may be for more rows than the one it is asked about.
         let beside = match looked.pr() {
             Some(pr) => {
-                let named = task.rows_of(pr);
+                let named = task.rows_of(pr, Of::Any);
                 let other = |one: &Row| {
                     one.id() != row.id() && named.iter().any(|name| name == one.id())
                 };
@@ -258,11 +381,10 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             }
         }
         let asking = match looked {
-            Looked::Words(shape) => {
+            Looked::Words { shape, reads } => {
                 let _ = write!(
                     text,
-                    "\nThe shape, which nobody has built yet:\n\n{}\n\nThe folder holds the whole repository as it is today, \
-                     without this shape.\n",
+                    "\nThe shape, which nobody has built yet:\n\n{}\n\nThe folder holds {reads}. This shape is not in it.\n",
                     shape.trim()
                 );
                 if !row.files.is_empty() {
@@ -271,11 +393,20 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                 &settings.words
             }
             Looked::Code { files, .. } => {
-                let _ = write!(
-                    text,
-                    "\nThe folder holds the whole repository. These files are under review:\n{}\n",
-                    files.join("\n")
+                text.push_str(
+                    "\nThe folder holds the whole repository with the change under review, which is this:\n",
                 );
+                let mut left = SHOWN;
+                for file in files {
+                    let patch = file.patch.as_deref();
+                    let patch = patch.filter(|patch| patch.len() <= left);
+                    left -= patch.map_or(0, str::len);
+                    let _ = write!(text, "\n{} ({})", file.filename, file.status);
+                    let _ = match patch {
+                        Some(patch) => writeln!(text, ":\n{patch}"),
+                        None => writeln!(text, ": its lines are not shown here."),
+                    };
+                }
                 &settings.code
             }
         };
@@ -291,6 +422,41 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         })
     }
 
+    /// The repositories whose code a shape of the row that `named` gives is read against: those that its files cell names,
+    /// else all that it may work in. Refused for whoever [`Company::pose`] refuses.
+    pub fn repos_to_read(
+        &self,
+        task_id: &TaskId,
+        named: &str,
+    ) -> Result<Reads, CompanyError> {
+        let task = self.store.as_ref().load(task_id.as_str())?;
+        let row = self.own_row(&task, task_id, named)?;
+        let named = !row.names_none_of(&task.repos);
+        let repos = match named {
+            true => row.repos_in(&task.repos),
+            false => Some(task.works_in(&row))
+                .filter(|works| !works.is_empty())
+                .unwrap_or_else(|| task.repos.clone()),
+        };
+        Ok(Reads {
+            told: named || repos.len() < 2,
+            repos,
+        })
+    }
+
+    /// The answer about the code of `pr` at `head`, whoever asked; none where nobody did, or no answer came. Refused for
+    /// whoever [`Company::pose`] refuses.
+    pub fn looked_at(
+        &self,
+        task_id: &TaskId,
+        named: &str,
+        (pr, head): (&PullRequestRef, &Sha),
+    ) -> Result<Option<ShapeTold>, CompanyError> {
+        let task = self.store.as_ref().load(task_id.as_str())?;
+        self.own_row(&task, task_id, named)?;
+        Ok(task.shape_at(pr, head).cloned())
+    }
+
     /// The row of `task` that `named` gives, for the member that has it and for each architect.
     fn own_row(
         &self,
@@ -304,10 +470,8 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let staff = self.staff()?;
         let own = self.member_of(task, &staff).unwrap_or(&self.session.id);
         let name = task.name_of(own, &staff);
-        let architect = staff
-            .by_session(&self.session.id)
-            .is_some_and(|member| member.role == ARCHITECT);
-        match architect || row.owned_by(name) {
+        let watcher = self.session.id == WATCHER;
+        match watcher || self.is_architect()? || row.owned_by(name) {
             true => Ok(row),
             false => Err(Refusal::new(format!(
                 "only who has row {} of {task_id}, or an architect, asks about its shape.",
@@ -315,6 +479,49 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             ))
             .into()),
         }
+    }
+
+    /// Whether this session is an architect of the staff.
+    fn is_architect(&self) -> Result<bool, CompanyError> {
+        let staff = self.staff()?;
+        let own = staff.by_session(&self.session.id);
+        Ok(own.is_some_and(|member| member.role == ARCHITECT))
+    }
+
+    /// Who puts the question about the code of `pr`, of `task`.
+    pub fn asks_about(
+        &self,
+        task: &Task,
+        pr: &PullRequestRef,
+    ) -> Result<Asks, CompanyError> {
+        if ShapeToml::of(self.build)?.is_none()
+            || task.is_design(pr)
+            || self.row_to_ask(task, pr)?.is_none()
+        {
+            return Ok(Asks::Nobody);
+        }
+        Ok(match task.outside.contains_key(pr) {
+            true => Asks::Member,
+            false => Asks::Daemon,
+        })
+    }
+
+    /// The first row of `pr` that says in plain words what it gives: the question is asked about it.
+    pub fn row_to_ask(
+        &self,
+        task: &Task,
+        pr: &PullRequestRef,
+    ) -> Result<Option<String>, CompanyError> {
+        let named = task.rows_of(pr, Of::Any);
+        if named.is_empty() {
+            return Ok(None);
+        }
+        let rows = self.store.as_ref().plan(&task.id)?.rows();
+        let told = |id: &&String| {
+            rows.iter()
+                .any(|row| row.id() == id.as_str() && row.plain.is_some())
+        };
+        Ok(named.iter().find(told).cloned())
     }
 
     /// What is decided of `row` already: the owner's decisions that name the row or a repository it changes, and each
@@ -332,16 +539,16 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let holding = ledger.holding(task, &projects, &moment);
         let own: Option<RowName> = row.id().parse().ok();
         let take = task.take_of(row);
-        let changes = |repo: &str| match looked.pr() {
-            Some(pr) => pr.repo.as_str() == repo,
-            None => take.is_some_and(|take| take.repos.iter().any(|one| one == repo)),
+        let changes = |repo: &Repo| match looked.pr() {
+            Some(pr) => pr.repo == *repo,
+            None => take.is_some_and(|take| take.repos.contains(repo)),
         };
         let near = holding.own.iter().chain(&holding.wider).filter(|held| {
             match held.reach.level() {
                 Level::Task { rows, .. } => {
                     own.as_ref().is_some_and(|own| rows.contains(own))
                 }
-                Level::Repository(repo) => changes(repo.as_str()),
+                Level::Repository(repo) => changes(repo),
                 Level::Project(_) | Level::Company => false,
             }
         });
@@ -370,8 +577,8 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             return Ok(String::new());
         }
         Ok(format!(
-            "Before its code its shape goes to an architect: `co shape ask {} {} --body-file <the shape in words> --to <the \
-             architect>` asks one question about it and sends both. {TAKES}\n",
+            "Before its code its shape goes to an architect: `co shape ask {} {} --body-file <the shape in words> --to architect` \
+             asks one question about it and sends both. {TAKES}\n",
             task.id,
             row.id()
         ))
@@ -392,7 +599,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let mut open = Vec::new();
         for task in listing.iter() {
             let own = task.row_takes.iter().filter(|(row, take)| {
-                let linked = task.pr_rows.values().flatten().any(|one| one == *row);
+                let linked = task.requests_of(row, Of::Work).next().is_some();
                 take.name == member.name && !linked && task.shape_in_words(row).is_none()
             });
             let own: Vec<(&String, &Take)> = own.collect();
@@ -402,7 +609,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             let plan = store.plan(&task.id)?;
             let left = own
                 .into_iter()
-                .filter(|(row, _)| plan.unfinished_row(row).is_some());
+                .filter(|(row, _)| plan.open_row(row).is_some());
             open.extend(left.map(|(row, take)| (take.at, &task.id, row)));
         }
         let newest = open.into_iter().max();
@@ -425,13 +632,19 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             return Ok(String::new());
         }
         let task_id: TaskId = task.id.parse().map_err(Refusal::of)?;
-        let rows = task.rows_of(pr);
+        let rows = task.rows_of(pr, Of::Any);
         let words = rows.iter().filter_map(|row| task.shape_in_words(row));
         let elsewhere = rows.iter().filter_map(|row| task.shape_elsewhere(row, pr));
         let here = task.shape_in_code(pr);
         let mut text = String::new();
         for told in words.chain(elsewhere).chain(here) {
-            if let Some(other) = told.asked.pr.as_ref().filter(|other| !pr.is(other)) {
+            if let Some(other) = told
+                .asked
+                .pr
+                .as_ref()
+                .map(|other| other.of(task).first())
+                .filter(|other| !task.is_one(pr, other.as_ref()))
+            {
                 let _ = writeln!(
                     text,
                     "The code of another request, {other}, had this answer:"
@@ -444,12 +657,33 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             };
             let _ = writeln!(text, "{told}");
         }
-        if let Some(row) = rows.first().filter(|_| here.is_none()) {
-            let _ = writeln!(
-                text,
-                "Ask one question about it first, in a clone at its head: `co shape ask {task_id} {row} --code {pr}`. An \
-                 architect with an empty memory answers it, and you judge the answer. {TAKES}\n"
-            );
+        let asks = match here {
+            Some(_) => Asks::Nobody,
+            None => self.asks_about(task, pr)?,
+        };
+        match (asks, self.row_to_ask(task, pr)?) {
+            (Asks::Member, Some(row)) => {
+                let _ = writeln!(
+                    text,
+                    "Ask one question about it first, in a clone at its head: `co shape ask {task_id} {row} --code {pr}`. An \
+                     architect with an empty memory answers it, and you judge the answer. {TAKES}\n"
+                );
+            }
+            (Asks::Daemon, _) => match task.tries_in_code(pr).next_back() {
+                Some(told) => {
+                    let told = Told {
+                        task: &task_id,
+                        asked: &told.asked,
+                        open: false,
+                    };
+                    let _ = writeln!(text, "{told}");
+                }
+                None => text.push_str(
+                    "An architect with an empty memory is asked one question about it: this command shows the answer once it is \
+                     there, some minutes after the request is ready.\n",
+                ),
+            },
+            _ => {}
         }
         Ok(text)
     }
@@ -463,7 +697,12 @@ impl Company<'_> {
             Ok(()) => answer,
             Err(_) => WITHHELD.to_owned(),
         });
-        ShapeAsked { answer, ..asked }
+        let failed = asked.failed.filter(|why| self.clean(why).is_ok());
+        ShapeAsked {
+            answer,
+            failed,
+            ..asked
+        }
     }
 
     /// Notes what came of the question about a row of `task_id`.
@@ -472,8 +711,8 @@ impl Company<'_> {
         task_id: &TaskId,
         asked: ShapeAsked,
     ) -> Result<(), CompanyError> {
-        if let Some(answer) = &asked.answer {
-            self.clean(answer)?;
+        for words in asked.answer.iter().chain(&asked.failed) {
+            self.clean(words)?;
         }
         let store = self.store;
         store.write(|write| {

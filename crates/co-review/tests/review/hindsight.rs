@@ -66,7 +66,7 @@ fn red(command: &str, times: usize, minutes: i64) -> Vec<RedRun> {
 fn told(events: &[Event], red: &[RedRun]) -> Vec<String> {
     // Eve's second conversation joined under her session.
     let task = Task {
-        events: events.to_vec(),
+        events: events.iter().cloned().map(Into::into).collect(),
         aliases: [("local_eve-again".to_owned(), "local_eve".to_owned())].into(),
         ..Task::default()
     };
@@ -172,6 +172,39 @@ fn a_yes_taken_back_is_told_however_short_it_was() {
     assert_eq!(
         told(&events, &[]),
         [format!("ada took a yes on {ONE} back: 5 min")]
+    );
+}
+
+/// Breaks: count the no as a yes taken back; or lose it, and a long round is not told.
+#[test]
+fn a_yes_replaced_within_two_minutes_was_not_taken_back() {
+    let replaced = |until| {
+        let events = [
+            says("ada", ONE, Decision::Approve, 10),
+            says("ada", ONE, Decision::Changes, 12),
+            says("ada", ONE, Decision::Approve, until),
+        ];
+        told(&events, &[])
+    };
+    assert!(replaced(20).is_empty());
+    assert_eq!(
+        replaced(42),
+        [format!("ada asked for changes on {ONE}: 30 min")]
+    );
+}
+
+/// Break: count from the last yes, and one said twice at a commit is taken back unseen.
+#[test]
+fn a_yes_said_twice_stands_since_the_first() {
+    let events = [
+        says("ada", ONE, Decision::Approve, 10),
+        says("ada", ONE, Decision::Approve, 70),
+        says("ada", ONE, Decision::Changes, 71),
+        says("ada", ONE, Decision::Approve, 75),
+    ];
+    assert_eq!(
+        told(&events, &[]),
+        [format!("ada took a yes on {ONE} back: 4 min")]
     );
 }
 

@@ -3,6 +3,7 @@
 //! answer, and a question that ended or went on takes no second word.
 
 use std::{
+    collections::BTreeSet,
     fs,
     slice,
     sync::Arc,
@@ -18,7 +19,10 @@ use co_core::{
 };
 use co_fixtures::{
     settings::settings,
-    staff::hired,
+    staff::{
+        hired,
+        rest,
+    },
     tasks::{
         AT,
         TaskFolder,
@@ -32,6 +36,7 @@ use co_messages::{
     messages::{
         mailroom::Mailroom,
         record::{
+            Record,
             Sent,
             Wake,
         },
@@ -55,6 +60,8 @@ use co_messages::{
         Whom,
     },
     queue::{
+        Gate,
+        Item,
         Resolve,
         ResolveRoute,
     },
@@ -62,10 +69,15 @@ use co_messages::{
 };
 use co_store::{
     called::called,
+    log::LogRow as _,
     raised::{
         RaisedId,
         Stands,
         TaskQuestions,
+    },
+    roster::{
+        Change,
+        RestEnd,
     },
     store::CURRENT,
     task::Tasks as _,
@@ -81,7 +93,10 @@ use crate::{
         beside,
         questioning,
     },
-    resolve::Desk,
+    resolve::{
+        BOSS,
+        Desk,
+    },
 };
 
 pub(crate) const DEVELOPER: &str = "local_developer";
@@ -139,7 +154,7 @@ impl Kitchen {
         self.plan_of(&self.task);
     }
 
-    fn plan_of(&self, task: &TaskId) {
+    pub(crate) fn plan_of(&self, task: &TaskId) {
         let rows = [("Menu", "open"), ("Till", "open"), ("Oven", "done")]
             .map(|(row, state)| format!("| {row}: its part | dev-1 | {state} |\n"));
         let plan = format!("| task | owner | state |\n|---|---|---|\n{}", rows.concat());
@@ -233,6 +248,14 @@ impl Kitchen {
             .collect()
     }
 
+    /// The unread notices that wake `member` once they are overdue.
+    pub(crate) fn wakes_late(&self, member: &str) -> Vec<MessageId> {
+        self.desk.room.read(|mailroom| {
+            let inbox = mailroom.inbox(member);
+            inbox.notices().map(|sent| sent.id).collect()
+        })
+    }
+
     /// The asks in `member`'s queue.
     pub(crate) fn queued(&self, member: &str) -> Vec<MessageId> {
         self.desk
@@ -262,6 +285,42 @@ pub(crate) fn whom(names: &[&str]) -> Vec<Whom> {
         .iter()
         .map(|name| name.parse().expect("somebody"))
         .collect()
+}
+
+/// Break: go by whether its sender asked for words, and a verdict on the request that a question links ends its ask, with
+/// the question open and nobody holding it.
+#[test]
+fn a_question_that_links_one_request_waits_for_words_and_no_verdict() {
+    let kitchen = Kitchen::new();
+    kitchen
+        .desk
+        .gate(BOSS, Gate::On)
+        .expect("the manager's gate");
+    let question = Asking {
+        why: "https://github.com/ada/company/pull/12 waits for it.".to_owned(),
+        ..kitchen.question()
+    };
+    kitchen.ask(DEVELOPER, &question).expect("a question");
+
+    let open = kitchen.desk.open(LEAD);
+    assert!(
+        matches!(open.as_slice(), [Item::Ask { review: None, .. }]),
+        "{open:?}"
+    );
+}
+
+/// Break: tell the ask that carries a question as one that names no row: the question names its own.
+#[test]
+fn the_ask_that_carries_a_question_is_none_that_its_asker_waits_for_beside_it() {
+    let kitchen = Kitchen::new();
+    kitchen
+        .ask(DEVELOPER, &kitchen.question())
+        .expect("a question");
+    let waits = kitchen
+        .desk
+        .room
+        .read(|mailroom| mailroom.awaits(DEVELOPER));
+    assert_eq!(waits, BTreeSet::new());
 }
 
 /// Break: wake the asker alone; ride the answer to who needs it; leave the ask in the lead's queue.
@@ -331,6 +390,108 @@ fn an_answer_for_a_role_passes_over_a_standing_member_of_another_role() {
         .expect("an answer");
     assert_eq!(kitchen.unread(reviewer).len(), 1);
     assert_eq!(kitchen.unread(operator), []);
+}
+
+/// Breaks: ask the task's own lead though it rests; refuse the question where each lead rests; take the answer to a question
+/// from a lead that got it, once it rests, marked, answered or handed on its ask, or the task's own lead is back; or show a lead of the staff what it was not asked.
+#[test]
+fn a_question_goes_to_somebody_at_work_and_whoever_got_it_ends_it() {
+    let other = "local_other-lead";
+    let kitchen = Kitchen::new();
+    let staff = kitchen.folder.root().join("staff");
+    fs::create_dir_all(&staff).expect("the staff's folder");
+    let log = staff.join("events.jsonl");
+    let rests = |name: &str| Some(Change::Rest(rest(name, AT)));
+    let works = |name: &str| {
+        Some(Change::RestEnd(RestEnd {
+            at: AT.parse().expect("a moment"),
+            name: name.to_owned(),
+            by: MANAGER.to_owned(),
+        }))
+    };
+    let mut lines = vec![
+        hired(AT, LEAD, "lead-1", "team-lead"),
+        hired(AT, other, "lead-2", "team-lead"),
+        hired(AT, ARCHITECT, "arch-1", "architect"),
+    ];
+    let mut asked = |change: Option<Change>| {
+        lines.extend(change.map(|change| change.line().expect("a line")));
+        fs::write(&log, lines.join("\n") + "\n").expect("the staff");
+        let placed = kitchen.ask(DEVELOPER, &kitchen.question());
+        let to = [LEAD, other, MANAGER].map(|member| kitchen.unread(member).len());
+        (placed.expect("a question").id, to)
+    };
+    let shown = |member: &str| -> Vec<QuestionId> {
+        let waiting = kitchen.questioning.waiting(member);
+        waiting.iter().map(|question| question.id).collect()
+    };
+    let (first, to) = asked(None);
+    assert_eq!(to, [1, 0, 0]);
+    assert_eq!(shown(other), []);
+    let (second, to) = asked(rests("lead-1"));
+    assert_eq!(to, [1, 1, 0]);
+    let (third, to) = asked(works("lead-1"));
+    assert_eq!(to, [2, 1, 0]);
+    assert_eq!(shown(other), [second]);
+    kitchen
+        .act(other, second, answer("no"))
+        .expect("what it got while the task's lead rested");
+    let (fourth, _) = asked(rests("lead-1"));
+    assert_eq!(asked(rests("lead-2")).1[2], 1);
+    kitchen
+        .act(other, fourth, answer("no"))
+        .expect("what it got before its rest");
+    for own in [first, third] {
+        kitchen
+            .act(LEAD, own, answer("no"))
+            .expect("its own question");
+    }
+
+    let mut got = |change| {
+        let (id, _) = asked(change);
+        let ask = kitchen.queued(other).last().copied();
+        (id, ask.expect("its ask"))
+    };
+    let (marked, ask) = got(works("lead-2"));
+    Desk::ask::<TakenRoute, _>(kitchen.questioning.sending.clone(), other, &ask)
+        .expect("a mark");
+    let resolve = |act: Resolve| {
+        let resolving = Resolving {
+            sending: kitchen.questioning.sending.clone(),
+            ..kitchen.desk.resolving()
+        };
+        Desk::ask::<ResolveRoute, _>(resolving, other, &act).expect("a move")
+    };
+    let (told, item) = got(None);
+    resolve(Resolve::Re {
+        item,
+        to: "dry-developer".to_owned(),
+        text: "Soon.".to_owned(),
+        notice: false,
+        ask: None,
+        files: Vec::new(),
+        about: None,
+    });
+    let hand = |item| Resolve::Hand {
+        item,
+        to: "arch-1".parse().expect("a member"),
+        text: "You know the printer.".to_owned(),
+    };
+    let (handed, item) = got(None);
+    resolve(hand(item));
+    let (kept, item) = got(None);
+    resolve(hand(item));
+    asked(works("lead-1"));
+    assert_eq!(shown(other), [marked, told, handed, kept]);
+    assert_eq!(shown(ARCHITECT), [handed, kept]);
+    for (who, id) in [
+        (other, marked),
+        (other, told),
+        (ARCHITECT, handed),
+        (other, kept),
+    ] {
+        kitchen.act(who, id, answer("no")).expect("what it got");
+    }
 }
 
 /// Break: let the limits that keep a message from its member keep the answer from its asker too.
@@ -459,8 +620,9 @@ fn an_answer_by_message_and_a_mark_both_say_that_the_question_stays_open() {
             to: "dry-developer".to_owned(),
             text: "Yes.".to_owned(),
             notice: false,
-            ask: false,
+            ask: None,
             files: Vec::new(),
+            about: None,
         };
         let resolving = Resolving {
             sending: sending(),
@@ -591,16 +753,6 @@ fn a_question_that_nobody_could_answer_is_refused_and_leaves_no_line() {
                 ..whole.clone()
             },
             "--because",
-        ),
-        (
-            DEVELOPER,
-            Asking {
-                choices: ["yes: The menu goes live.", "no: Does it wait?"]
-                    .map(|choice| choice.parse().expect("a choice"))
-                    .to_vec(),
-                ..whole.clone()
-            },
-            "what follows \"no\"",
         ),
         (
             DEVELOPER,
@@ -801,6 +953,20 @@ fn a_closed_tasks_question_tells_its_texts_to_the_tasks_members_alone() {
         ("its text stays with the members of T-0008".to_owned(), true)
     );
 
+    let room = &kitchen.desk.room;
+    let id = room.read(|mailroom| mailroom.next_id());
+    let line = format!(
+        r#"{{"id":"{id}","at":"2026-12-17T10:00:00+00:00","sender":"{PEER}","name":"peer","to":["developer/work/{closed}/Menu"],"address":"developer/work/{closed}/Menu","text":"Which?","asks_back":true}}"#
+    );
+    let sent: Sent = serde_json::from_str(&line).expect("an ask");
+    room.add(vec![Record::Sent(sent)]).expect("a send");
+    let waits = [MANAGER, PEER].map(|who| {
+        let none: Vec<TaskId> = Vec::new();
+        let told = Desk::ask::<RaisedRoute, _>(kitchen.questioning.clone(), who, &none);
+        told.expect("the questions").asks_wait().len()
+    });
+    assert_eq!(waits, [1, 0], "whoever is no member hears of no row either");
+
     kitchen.plan_of(&closed);
     let named = [MANAGER, PEER].map(|who| {
         let refused = kitchen.ask(who, &question).expect_err("a whole task");
@@ -808,4 +974,41 @@ fn a_closed_tasks_question_tells_its_texts_to_the_tasks_members_alone() {
         refused.contains("Menu")
     });
     assert_eq!(named, [true, false]);
+}
+
+/// Break: let whoever was handed a manager's question do what only a manager may.
+#[test]
+fn a_member_handed_the_managers_question_puts_nothing_on_the_owners_list() {
+    let kitchen = Kitchen::new();
+    let staff = kitchen.folder.root().join("staff");
+    fs::create_dir_all(&staff).expect("the staff's folder");
+    let hire = hired(AT, ARCHITECT, "arch-1", "architect");
+    fs::write(staff.join("events.jsonl"), hire + "\n").expect("the staff");
+    let id = kitchen.asked();
+    kitchen.act(LEAD, id, up("Wait.")).expect("it goes up");
+    let item = kitchen.queued(MANAGER)[0];
+    let resolving = Resolving {
+        sending: kitchen.questioning.sending.clone(),
+        ..kitchen.desk.resolving()
+    };
+    let hand = Resolve::Hand {
+        item,
+        to: "arch-1".parse().expect("a member"),
+        text: "You know the printer.".to_owned(),
+    };
+    Desk::ask::<ResolveRoute, _>(resolving, MANAGER, &hand).expect("a hand");
+    let put = kitchen.act(
+        ARCHITECT,
+        id,
+        Reply::Up {
+            advice: "The printer comes tomorrow.".to_owned(),
+            details: Box::new(beside()),
+            recommend: None,
+            unlike: Vec::new(),
+        },
+    );
+    assert!(
+        put.is_err(),
+        "no manager put it on the owner's list: {put:?}"
+    );
 }

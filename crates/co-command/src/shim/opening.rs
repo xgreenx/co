@@ -10,13 +10,21 @@ use super::{
     GhCall,
     Shim,
     ShimError,
+    flags::Flags,
 };
 use crate::args::GhArgs;
 
-/// What GraphQL calls opening a pull request, and ending its draft.
-const OPENINGS: [&str; 2] = ["createPullRequest", "markPullRequestReadyForReview"];
+/// What GraphQL calls opening a pull request, ending its draft, making it one, opening it again and opening one that takes
+/// its changes back.
+const OPENINGS: [&str; 5] = [
+    "createPullRequest",
+    "markPullRequestReadyForReview",
+    "convertPullRequestToDraft",
+    "reopenPullRequest",
+    "revertPullRequest",
+];
 
-/// The flags of `gh pr create` that take a value, and their short forms.
+/// The flags of `gh pr create` that take a value, and their short forms; those of `gh pr revert` are among them.
 const VALUED: [&str; 12] = [
     "--assignee",
     "--base",
@@ -32,6 +40,10 @@ const VALUED: [&str; 12] = [
     "--title",
 ];
 const VALUED_SHORT: &str = "aBbFHlmprtT";
+
+/// The flag of `gh pr reopen` that takes a value, and its short form.
+const REOPEN_VALUED: [&str; 1] = ["--comment"];
+const REOPEN_VALUED_SHORT: &str = "c";
 
 /// A gh call that opens a pull request or puts one before its reviewers.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -51,86 +63,81 @@ pub enum OpeningKind {
     Drafted,
     /// `gh pr ready` of the pull request that a link, a number or a branch names; none for that of the folder's branch.
     Ready(Option<String>),
-    /// A `gh api` call that does either.
+    /// `gh pr ready --undo` of such a one, which makes it a draft: one more is open then.
+    BackToDraft(Option<String>),
+    /// `gh pr reopen` of the pull request that a link, a number or a branch names.
+    Reopened(String),
+    /// `gh pr revert`, which opens one that takes the changes of another back.
+    Reverted {
+        /// Whether it is opened as a draft.
+        draft: bool,
+    },
+    /// A `gh api` call that does any of these.
     Api,
+}
+
+impl OpeningKind {
+    /// Whether one more draft may be open after the call: one that is opened again may have been closed as a draft.
+    pub fn may_draft(&self) -> bool {
+        match self {
+            OpeningKind::Drafted
+            | OpeningKind::BackToDraft(_)
+            | OpeningKind::Reopened(_) => true,
+            OpeningKind::Reverted { draft } => *draft,
+            OpeningKind::Created | OpeningKind::Ready(_) | OpeningKind::Api => false,
+        }
+    }
 }
 
 impl GhCall<'_> {
     /// How the call opens a pull request; none for any other and for one that prints alone.
     fn opens(self) -> Option<OpeningKind> {
-        let args = GhArgs::of(self.args()).rest;
-        let words = args.get(2..).unwrap_or_default();
-        let has =
-            |flags: &[&str]| words.iter().any(|word| flags.contains(&word.as_str()));
-        if has(&["--help"]) {
-            return None;
-        }
         if self.posts_pull() {
             return Some(OpeningKind::Api);
         }
         if self.command() != Some("pr") {
             return None;
         }
-        match self.verb()? {
+        let verb = self.verb()?;
+        let args = GhArgs::of(self.args()).rest;
+        let (valued, valued_short) = match verb {
+            "reopen" => (&REOPEN_VALUED[..], REOPEN_VALUED_SHORT),
+            _ => (&VALUED[..], VALUED_SHORT),
+        };
+        let flags = Flags {
+            words: args.get(2..).unwrap_or_default(),
+            valued,
+            valued_short,
+        };
+        if flags.has("--help", None) {
+            return None;
+        }
+        let named = || flags.first_word().map(str::to_owned);
+        let draft = || flags.has("--draft", Some('d'));
+        match verb {
             "create" | "new" => {
-                let flags = Flags(words);
                 let prints =
                     flags.has("--dry-run", None) || flags.has("--web", Some('w'));
-                let kind = match flags.has("--draft", Some('d')) {
+                let kind = match draft() {
                     true => OpeningKind::Drafted,
                     false => OpeningKind::Created,
                 };
                 (!prints).then_some(kind)
             }
-            "ready" if !has(&["--undo", "--undo=true"]) => {
-                let named = words.iter().find(|word| !word.starts_with('-'));
-                Some(OpeningKind::Ready(named.cloned()))
-            }
+            "ready" => Some(match flags.has("--undo", None) {
+                true => OpeningKind::BackToDraft(named()),
+                false => OpeningKind::Ready(named()),
+            }),
+            "reopen" => named().map(OpeningKind::Reopened),
+            "revert" => Some(OpeningKind::Reverted { draft: draft() }),
             _ => None,
         }
     }
 }
 
-/// The arguments of `gh pr create` after the verb.
-struct Flags<'a>(&'a [String]);
-
-impl Flags<'_> {
-    /// Whether the flag without a value `long`, or `short` alone or in a run such as `-df`, is on.
-    fn has(&self, long: &str, short: Option<char>) -> bool {
-        let mut words = self.0.iter();
-        while let Some(word) = words.next() {
-            if word == "--" {
-                return false;
-            }
-            if word.starts_with("--") {
-                if VALUED.contains(&word.as_str()) {
-                    words.next();
-                }
-                let on = word
-                    .strip_prefix(long)
-                    .map(|rest| rest.is_empty() || rest == "=true");
-                if on == Some(true) {
-                    return true;
-                }
-            } else if let Some(run) = word.strip_prefix('-') {
-                let valued = run.find(|flag| VALUED_SHORT.contains(flag));
-                let bare = &run[..valued.unwrap_or(run.len())];
-                if short.is_some_and(|short| bare.contains(short)) {
-                    return true;
-                }
-                // A run that ends with the flag takes its value from the next word.
-                if valued.is_some_and(|at| at + 1 == run.len()) {
-                    words.next();
-                }
-            }
-        }
-        false
-    }
-}
-
 impl Shim<'_> {
     /// What `args` open, an alias read as what it runs; none for every other call. Beside it stands the
-    /// standard input for gh, which a GraphQL call is read from unless `input` holds it.
+    /// standard input for gh, which a GraphQL call and an edit of a pull request are read from unless `input` holds it.
     pub fn opening(
         &self,
         args: &[String],
@@ -148,7 +155,14 @@ impl Shim<'_> {
             let kind = OpeningKind::Api;
             return Ok((opens.then_some(Opening { repo: None, kind }), input));
         }
-        let Some(kind) = call.opens() else {
+        let (kind, input) = match call.edits_pull() {
+            true => {
+                let (opens, input) = self.opens_again(call, input, stdin)?;
+                (opens.then_some(OpeningKind::Api), input)
+            }
+            false => (call.opens(), input),
+        };
+        let Some(kind) = kind else {
             return Ok((None, input));
         };
         let repo = match call.repo(self.env) {

@@ -16,15 +16,20 @@ pub mod cmd {
     pub mod awaited;
     pub mod aws;
     pub mod callers;
+    pub(crate) mod changed;
     pub mod claude;
+    pub mod code;
     pub mod company;
+    pub mod compiles;
     mod counted;
     pub mod daemon;
     pub mod disk;
     pub mod docker;
     mod doers;
     pub mod env_file;
+    pub mod findings;
     pub mod hook;
+    pub mod init;
     pub mod knowledge;
     pub mod ledger;
     pub mod limits;
@@ -47,17 +52,22 @@ pub mod cmd {
     pub mod roles;
     pub mod run;
     pub mod self_merge;
+    pub mod server;
     pub mod settings;
     pub mod shims;
     pub mod slack;
     pub mod staff;
+    pub mod start;
     pub mod task;
     pub mod tell;
     pub mod timeout;
+    pub mod toolchain;
+    pub mod unreleased;
     pub mod update;
     pub mod usage;
     pub mod watch;
     pub mod word;
+    pub mod yes;
 }
 
 // The crates a company's own tests of its tables use, so its package depends on this one alone.
@@ -75,8 +85,10 @@ mod caller;
 mod gate;
 mod git_in;
 mod handing;
+pub mod happened;
 mod landing;
 pub mod main_head;
+mod own_chat;
 pub mod piped;
 pub mod provenance;
 mod row_runs;
@@ -85,7 +97,11 @@ pub mod unwound;
 pub mod wake;
 
 use std::{
-    cell::OnceCell,
+    cell::{
+        Cell,
+        OnceCell,
+    },
+    collections::BTreeSet,
     env,
     ffi::{
         OsStr,
@@ -108,7 +124,9 @@ use std::{
 
 use about::About;
 use clap::{
+    Args as _,
     CommandFactory as _,
+    Error as ClapError,
     FromArgMatches as _,
     Parser,
     Subcommand,
@@ -119,15 +137,22 @@ use cmd::{
     aws::AwsArgs,
     callers::CallersArgs,
     claude::ClaudeArgs,
-    company::CompanyArgs,
+    code::CodeArgs,
+    company::{
+        CompanyArgs,
+        PrArgs,
+    },
     daemon::{
         DaemonArgs,
         calls::Calls,
+        compiler::Carried,
         hearing::StoreHearing,
     },
     disk::DiskArgs,
     docker::DockerArgs,
+    findings::FindingsArgs,
     hook::HookArgs,
+    init::InitArgs,
     knowledge::KnowledgeArgs,
     ledger::LedgerArgs,
     limits::LimitsArgs,
@@ -135,9 +160,9 @@ use cmd::{
     lock::LockArgs,
     memory::MemoryArgs,
     msg::{
+        Desk,
         Msg,
         MsgArgs,
-        MsgCommand,
         outbox::Outbox,
     },
     names::NamesArgs,
@@ -151,16 +176,22 @@ use cmd::{
     roles::RolesArgs,
     run::{
         RunCommand,
-        start::StartCommand,
+        start::{
+            StartArgs as ProgramArgs,
+            StartCommand,
+        },
     },
     self_merge::SelfMergeCommand,
+    server::ServerCommand,
     settings::SettingsArgs,
     shims::ShimsArgs,
     slack::SlackArgs,
     staff::StaffArgs,
+    start::StartArgs,
     task::TaskArgs,
     tell::TellArgs,
     timeout::TimeoutArgs,
+    unreleased::UnreleasedArgs,
     update::{
         CommandsArgs,
         UpdateArgs,
@@ -169,6 +200,7 @@ use cmd::{
     usage::UsageArgs,
     watch::WatchArgs,
     word::WordCommand,
+    yes::YesArgs,
 };
 use co_core::{
     Build,
@@ -199,11 +231,14 @@ use co_messages::{
         Handing,
     },
     members::KeptStaff,
+    msg::acted::LeftOf,
     queue::{
         Item,
         QueueCheck,
     },
 };
+use co_review::own_piece::ActOn;
+use co_run::Lanes;
 use co_staff::profile::Profile;
 use co_store::{
     publish::{
@@ -236,9 +271,6 @@ use std::{
 /// The exit code of a command whose answer is no, or that nothing came to. 0 is yes or done, 1 says `co` refused or
 /// failed, and 2 that the call was wrong.
 pub const NO: u8 = 3;
-
-/// The exit code of a command that something kept from its answer which passes, as `sysexits.h` numbers it.
-pub const NOT_NOW: u8 = 75;
 
 /// The variable naming a plain folder of tasks to run against, for tests and dry runs.
 const CO_STORE: &str = "CO_STORE";
@@ -274,6 +306,12 @@ pub trait Command: Sized {
         None
     }
 
+    /// What this command does for a piece of its caller's work, which it does from the chat of that piece alone; none for one
+    /// that any chat may run.
+    fn acts_on(&self) -> Option<ActOn> {
+        None
+    }
+
     /// Runs the command, to the exit code it ends with. `checked` is [`Context::run`]'s proof that the caller's queue
     /// allows this command at the level it declares.
     fn run(
@@ -294,6 +332,10 @@ impl<C: Command> Command for Box<C> {
 
     fn about(&self) -> Option<About> {
         (**self).about()
+    }
+
+    fn acts_on(&self) -> Option<ActOn> {
+        (**self).acts_on()
     }
 
     fn run(
@@ -335,7 +377,9 @@ pub use gate::{
 struct Held {
     /// The messages the refusal printed, read by now.
     shown: Vec<Item>,
-    /// The items still open.
+    /// The unread messages that a hook of the caller's brings.
+    coming: Vec<Item>,
+    /// The other items still open.
     open: Vec<Item>,
 }
 
@@ -357,7 +401,23 @@ impl fmt::Display for Held {
                 }
             }
         }
-        if !self.shown.is_empty() && !self.open.is_empty() {
+        if !self.coming.is_empty() {
+            write!(
+                f,
+                "you have {} unread message(s), and this step waits for them. Their text comes with the result of this call or \
+                 of your next one: act on them, then run this again",
+                self.coming.len()
+            )?;
+            for item in &self.coming {
+                if let Item::Unread { id, from, at, .. } = item {
+                    write!(
+                        f,
+                        "\n- {id} from {from} at {at}: where it does not come, co msg show {id} prints it"
+                    )?;
+                }
+            }
+        }
+        if !(self.shown.is_empty() && self.coming.is_empty() || self.open.is_empty()) {
             writeln!(f)?;
         }
         if !self.open.is_empty() {
@@ -379,12 +439,14 @@ impl fmt::Display for Open<'_> {
         )?;
         for item in self.0 {
             match item {
-                Item::Ask { id, from, at, .. } => write!(
+                Item::Ask {
+                    id, from, at, left, ..
+                } => write!(
                     f,
-                    "\n- ask {id} from {from} at {at}: answer it (co msg send {from} --re {id}), say only that you \
-                     have it (co msg taken {id}), hand it on (co msg hand {id} <member>) or park it (co msg park \
-                     {id} --until \
-                     <event> --reason <why>)",
+                    "\n- ask {id} from {from} at {at}{}: answer it (co msg send {from} --re {id}); where it came to you \
+                     by name, you may also say only that you have it (co msg taken {id}), hand it on (co msg hand {id} \
+                     <lead or manager>) or park it (co msg park {id} --until <event> --reason <why>)",
+                    LeftOf(left),
                 )?,
                 Item::Unread { id, from, at, .. } => write!(
                     f,
@@ -410,8 +472,13 @@ pub struct Company<'a> {
     main: OnceCell<PathBuf>,
     stores: gate::Stores,
     session: OnceCell<Session>,
+    /// The folder of the chat that the daemon runs the command for, in the place of the member of `session`; none for a command
+    /// that somebody typed.
+    chat: Option<PathBuf>,
     config: OnceCell<Config>,
     daemon: OnceCell<Socket>,
+    /// Whether the command printed something that asks its caller for more, so that it is not the turn's last act.
+    leaves_more: Cell<bool>,
 }
 
 impl<'a> Company<'a> {
@@ -429,9 +496,25 @@ impl<'a> Company<'a> {
             main: OnceCell::new(),
             stores: gate::Stores::default(),
             session: OnceCell::new(),
+            chat: None,
             config: OnceCell::new(),
             daemon: OnceCell::new(),
+            leaves_more: Cell::new(false),
         }
+    }
+
+    /// The same for what the daemon runs in the place of the member of `session`, whose chat is in `folder`.
+    pub(crate) fn in_chat(self, session: Session, folder: PathBuf) -> Company<'a> {
+        Company {
+            session: OnceCell::from(session),
+            chat: Some(folder),
+            ..self
+        }
+    }
+
+    /// The folder that the command works in.
+    pub(crate) fn folder(&self) -> &Path {
+        self.chat.as_deref().unwrap_or(Path::new("."))
     }
 
     /// The environment the command started with.
@@ -577,6 +660,11 @@ static VERSION: LazyLock<String> = LazyLock::new(|| Provenance::here().to_string
 pub struct Cli {
     #[command(subcommand)]
     command: Area,
+    /// End your turn with this call once it went through: write nothing after it, and call nothing beside it. The turn goes on
+    /// where something still waits for you, and behind `co msg inbox` and `co pr link`, whose answers are for you to act on.
+    /// What you wrote before the call is not looked through for questions to the owner.
+    #[arg(long, global = true)]
+    last: bool,
 }
 
 /// A command that runs, for the record of how long each takes.
@@ -584,20 +672,27 @@ pub struct Timed {
     /// Its name, without what it was given: `pr state`; none for one that waits.
     name: Option<String>,
     began: Instant,
+    /// Tells whose command it is; none without settings that read.
+    build: Option<Build>,
 }
 
 impl Timed {
+    /// The record of the company that the command ran in.
+    fn record(build: &Build) -> Result<Ran, Refusal> {
+        let id = StoreId::of(&Desk::tasks(&Env::current(), build)?)?;
+        Ok(Ran::of(&Home::of_env().map_err(Refusal::of)?, &id))
+    }
+
     /// Adds how long it ran to the record, and whether it ended with `code` for a success. That it can't stops no command.
     pub fn note(self, code: ExitCode) {
-        let Some(name) = self.name else { return };
-        let noted = Home::of_env().and_then(|home| {
+        let (Some(name), Some(build)) = (self.name, self.build) else {
+            return;
+        };
+        let time = self.began.elapsed();
+        let noted = Timed::record(&build).and_then(|ran| {
             let version = Provenance::here().to_string();
-            Ran::of(&home).note(
-                &version,
-                &name,
-                self.began.elapsed(),
-                code == ExitCode::SUCCESS,
-            )
+            ran.note(&version, &name, time, code == ExitCode::SUCCESS)
+                .map_err(Refusal::of)
         });
         if let Err(error) = noted {
             tracing::debug!(%error, "how long the command ran was not written down");
@@ -609,21 +704,124 @@ impl Cli {
     /// The command line of this process, or its exit as clap says what is wrong with it.
     pub fn timed() -> (Cli, Timed) {
         let began = Instant::now();
-        let matches = Cli::command().get_matches();
-        let cli = Cli::from_arg_matches(&matches)
-            .unwrap_or_else(|error| error.format(&mut Cli::command()).exit());
-        let mut name = Vec::new();
+        let args = env::args_os().collect();
+        // Without settings that read there is no company whose table could name a program.
+        let build = Settings::check().is_ok().then(Build::compiled);
+        let (cli, words) = Cli::of(args, build.as_ref()).unwrap_or_else(|error| {
+            // Help and a version are no failure.
+            if let Some(build) = build.clone().filter(|_| error.use_stderr()) {
+                Company::new(&Env::current(), build, SystemClock).note_goes_on();
+            }
+            error.exit()
+        });
+        let name = (!cli.waits()).then(|| words.join(" "));
+        (cli, Timed { name, began, build })
+    }
+
+    /// The command line `args`, this program's name first, and the words that name its command. `lanes.toml` of `build` is
+    /// read only where the command is neither co's own nor a program that co ships a row of; without `build` co knows those
+    /// two alone.
+    pub fn of(
+        args: Vec<OsString>,
+        build: Option<&Build>,
+    ) -> Result<(Cli, Vec<String>), ClapError> {
+        let mut programs = Cli::shipped();
+        let mut command = Cli::with(&programs);
+        let first = args.get(1).and_then(|word| word.to_str());
+        let is_unknown = |word: &str| {
+            !word.starts_with('-') && !Cli::has(word) && !programs.contains(word)
+        };
+        if let Some(build) = build
+            && first.is_some_and(is_unknown)
+        {
+            programs = Cli::programs(build);
+            command = Cli::with(&programs);
+        }
+        let matches = command.try_get_matches_from_mut(args)?;
+        let cli = match matches.subcommand() {
+            Some((name, words)) if programs.contains(name) => {
+                ProgramArgs::from_arg_matches(words).map(|args| Cli {
+                    command: Area::Start(StartCommand {
+                        name: name.to_owned(),
+                        args,
+                    }),
+                    last: matches.get_flag("last"),
+                })
+            }
+            _ => Cli::from_arg_matches(&matches),
+        }
+        .map_err(|error| error.format(&mut command))?;
+        let mut words = Vec::new();
         let mut at = &matches;
         while let Some((word, below)) = at.subcommand() {
-            name.push(word);
+            words.push(word.to_owned());
             at = below;
         }
-        let name = (!cli.waits()).then(|| name.join(" "));
-        (cli, Timed { name, began })
+        Ok((cli, words))
+    }
+
+    /// Whether `name` is a command of co, which goes before a program of that name.
+    pub fn has(name: &str) -> bool {
+        name == "help" || Cli::command().find_subcommand(name).is_some()
+    }
+
+    /// The command line with each program that `co` starts for the company of `build`.
+    pub fn of_company(build: &Build) -> clap::Command {
+        Cli::with(&Cli::programs(build))
+    }
+
+    fn shipped() -> BTreeSet<String> {
+        Lanes::shipped_programs().map(str::to_owned).collect()
+    }
+
+    /// The names of the programs that co starts by its own rows and by `lanes.toml` of `build`.
+    fn programs(build: &Build) -> BTreeSet<String> {
+        let mut programs = Cli::shipped();
+        match Lanes::if_there(build) {
+            Ok(lanes) => {
+                let own = lanes.iter().flat_map(Lanes::own_programs);
+                let own = own.map(|(name, _)| name.to_string());
+                programs.extend(own.filter(|name| !Cli::has(name)));
+            }
+            Err(error) => {
+                tracing::warn!(%error, "the programs that lanes.toml names are not known");
+            }
+        }
+        programs
+    }
+
+    /// The command line with a command for each of `programs`, whose words behind the name are its own.
+    fn with(programs: &BTreeSet<String>) -> clap::Command {
+        let started = programs.iter().map(|name| {
+            let program = clap::Command::new(name.clone())
+                .about(format!(
+                    "{name} with its own words, read by no shell: what the queue starts goes into it, a light command starts \
+                     at once, and the rest is refused"
+                ))
+                .disable_help_flag(true)
+                .disable_version_flag(true);
+            ProgramArgs::augment_args(program)
+        });
+        Cli::command().subcommands(started)
+    }
+
+    /// Whether what the command prints is for its caller to act on, so that no turn ends with it: messages that it marks read,
+    /// and the questions on a request.
+    pub fn is_read_on(&self) -> bool {
+        match &self.command {
+            Area::Msg(MsgArgs::Msg(msg)) => {
+                matches!(**msg, Msg::Inbox(_))
+            }
+            Area::Company(CompanyArgs::Pr(pr)) => matches!(pr, PrArgs::Link(_)),
+            _ => false,
+        }
     }
 
     /// Whether the command lasts as long as what it waits for, starts or serves, so that its time tells nothing of co.
     pub fn waits(&self) -> bool {
+        if let Area::Msg(MsgArgs::Msg(msg)) = &self.command {
+            return matches!(**msg, Msg::Wait(_));
+        }
         matches!(
             self.command,
             Area::Timeout(_)
@@ -635,24 +833,54 @@ impl Cli {
                 | Area::Version(_)
                 | Area::Run(
                     RunCommand::Turn(_)
-                        | RunCommand::Call
+                        | RunCommand::Call(_)
                         | RunCommand::Again(_)
                         | RunCommand::Stop(_)
                 )
                 | Area::Callers(CallersArgs::Make(_))
+                | Area::Server(ServerCommand::Run(_) | ServerCommand::Prepare(_))
                 | Area::Start(_)
                 | Area::Agent(_)
                 | Area::Research(ResearchCommand::Run { .. })
                 | Area::Watch(WatchArgs::Webhook)
-                | Area::Msg(MsgArgs::Msg(
-                    MsgCommand::Ring(_) | MsgCommand::Mail(Msg::Wait(_))
-                ))
         )
     }
 
     /// Runs the command: the exit code it ended with ([`NO`] where the answer is no), or 1 with `co: <why>` on
     /// standard error when co refused it.
     pub fn run(self) -> ExitCode {
+        // It writes the settings: none are read before.
+        if let Area::Init(args) = &self.command {
+            return args.run();
+        }
+        // The fence around it keeps the settings closed.
+        if let Area::FreeFunctions(args) = &self.command {
+            let code = args.alone();
+            Cli::tell_used();
+            return code;
+        }
+        if let Area::CarriedClippy = &self.command {
+            let code = Carried::OURS.tell();
+            Cli::tell_used();
+            return code;
+        }
+        // It reads code by its own words alone, on a machine without a company too.
+        if let Area::Callers(CallersArgs::Make(args)) = &self.command {
+            let code = args.run();
+            Cli::tell_used();
+            return code;
+        }
+        // The machine that builds for others has no company.
+        if let Area::Server(ServerCommand::Run(args)) = &self.command {
+            let code = args.alone();
+            Cli::tell_used();
+            return code;
+        }
+        if let Area::Server(ServerCommand::Picked(args)) = &self.command {
+            let code = args.alone();
+            Cli::tell_used();
+            return code;
+        }
         if let Err(e) = Settings::check() {
             let said = match (e, &self.command) {
                 (SettingsError::Missing(file), Area::Update(_)) => {
@@ -673,6 +901,7 @@ impl Cli {
         .serve();
         System::tell_ended(Used::ended);
         let env = Env::current();
+        let (is_last, is_read_on) = (self.last, self.is_read_on());
         let mut out = Piped::new(io::stdout());
         let mut ctx = Context {
             company: Company::new(&env, Build::compiled(), SystemClock),
@@ -683,6 +912,17 @@ impl Cli {
             writeln!(io::stderr(), "co: {refusal}").ok();
             ExitCode::FAILURE
         });
+        if code != ExitCode::SUCCESS || is_read_on || ctx.company.leaves_more.get() {
+            ctx.company.note_goes_on();
+        } else if is_last {
+            ctx.company.note_last_act();
+        }
+        Cli::tell_used();
+        code
+    }
+
+    /// Logs what this process asked of the system.
+    fn tell_used() {
         let used = Used::by_the_process();
         tracing::debug!(
             programs = used.programs,
@@ -692,7 +932,6 @@ impl Cli {
             tallies = used.tallies,
             "what the command asked of the system"
         );
-        code
     }
 }
 
@@ -717,6 +956,13 @@ pub enum Area {
     /// Runs a command and stops it, with every process of its group, once it ran too long: exit 124 then, the
     /// command's own code otherwise. `bin/shims/timeout` hands its arguments over.
     Timeout(TimeoutArgs),
+    /// Starts a program in this terminal as a member. What it and the programs below it run of `co`, they run as that
+    /// member; the same name can be started again once it ended.
+    #[command(name = "start")]
+    Member(StartArgs),
+    /// Approve a change where one member is the whole staff, as you, the owner: in a terminal of your own, for the one
+    /// commit you name. With several members they review each other's changes.
+    Yes(YesArgs),
     /// Starts Claude Code with the arguments given, signed in as every claude that co starts, by `[claude]` in
     /// `company.toml`. In the company's checkout or a worktree of it, it reads the user's settings and the main checkout's,
     /// as a member that co wakes does: not the folder's own settings, `CLAUDE.md`, skills and agents. Give `--settings` or
@@ -754,10 +1000,18 @@ pub enum Area {
     Daemon(DaemonArgs),
     /// The server of the owner's page, which its proxy hands each request to on a Unix socket.
     Page(PageArgs),
+    /// Makes a company of an empty folder below the home folder: its git repository, the sample's tables, its settings
+    /// and a copy of this program.
+    Init(InitArgs),
     /// Installs the co that main names as bin/co-current.
     Update(UpdateArgs),
     /// Bring a version of co live, or go back to the one before, as far as the approvals allow; run it again to go on.
     Version(VersionArgs),
+    /// What is built and does not serve yet: switched off, on trial, or merged and waiting for a version; each with why and who
+    /// turns it on.
+    Unreleased(UnreleasedArgs),
+    /// What the reviews of merged requests left: known issues, and what waits for a row.
+    Findings(FindingsArgs),
     /// Switch the lock of macOS that members' commands start under on or off.
     Lock(LockArgs),
     /// Every command this binary serves, one a line, which `co update` asks a new binary for.
@@ -767,6 +1021,10 @@ pub enum Area {
     /// starts it, since a text that nests deep enough ends whoever parses it.
     #[command(hide = true)]
     FreeFunctions(FreeFunctionsArgs),
+    /// The SHA-256 of the packed clippy that this program carries, by the bytes in it: a release compares it with the one that
+    /// it built.
+    #[command(hide = true)]
+    CarriedClippy,
     /// The settings the services read at their start, each read as they read it, which
     /// `co update` asks before a restart.
     #[command(hide = true)]
@@ -792,8 +1050,10 @@ pub enum Area {
     /// Who calls what a change changes, up to the commands, hooks, duties, routes and files that reach it.
     #[command(subcommand)]
     Callers(CallersArgs),
+    /// Code by its name: a function, a type or a constant whole, with who calls it, its types and its tests.
+    Code(CodeArgs),
     /// What could go from this machine's disk because it can be built or fetched again: old build folders and caches.
-    /// It deletes nothing.
+    /// It deletes nothing without `--free`.
     Disk(DiskArgs),
     /// The virtual machine Docker runs in: whether it is on, and who holds it until when. It runs only while held.
     Docker(DockerArgs),
@@ -802,8 +1062,11 @@ pub enum Area {
     /// The machine's one queue of builds and tests.
     #[command(subcommand)]
     Run(RunCommand),
-    /// `cargo` and `forge`: each with its own words, queued where they compile.
-    #[command(flatten)]
+    /// The rented machine for builds and tests: set one up, or see what it lacks.
+    #[command(subcommand)]
+    Server(ServerCommand),
+    /// A program with its own words, as [`Cli::of`] reads its name from the table of started programs.
+    #[command(skip)]
     Start(StartCommand),
     /// One narrow job, read on standard input, handed to a small agent with only the tools it needs; prints only
     /// the agent's answer.
@@ -826,6 +1089,8 @@ impl Command for Area {
             Area::Shims(args) => args.queue(),
             Area::Names(args) => args.queue(),
             Area::Timeout(args) => args.queue(),
+            Area::Member(args) => args.queue(),
+            Area::Yes(args) => args.queue(),
             Area::Claude(args) => args.queue(),
             Area::Hook(args) => args.queue(),
             Area::Msg(args) => args.queue(),
@@ -839,12 +1104,17 @@ impl Command for Area {
             Area::Company(args) => args.queue(),
             Area::Daemon(args) => args.queue(),
             Area::Page(args) => args.queue(),
+            // Both run before any settings, store or queue are read.
+            Area::Init(_) | Area::FreeFunctions(_) | Area::CarriedClippy => {
+                QueueCheck::Read
+            }
             Area::Update(args) => args.queue(),
             Area::Version(args) => args.queue(),
+            Area::Unreleased(args) => args.queue(),
+            Area::Findings(args) => args.queue(),
             Area::Lock(args) => args.queue(),
             Area::Aws(args) => args.queue(),
             Area::Commands(args) => args.queue(),
-            Area::FreeFunctions(args) => args.queue(),
             Area::Settings(args) => args.queue(),
             Area::Staff(args) => args.queue(),
             Area::Roles(args) => args.queue(),
@@ -853,8 +1123,10 @@ impl Command for Area {
             Area::Prs(args) => args.queue(),
             Area::SelfMerge(args) => args.queue(),
             Area::Callers(args) => args.queue(),
+            Area::Code(args) => args.queue(),
             Area::Disk(args) => args.queue(),
             Area::Docker(args) => args.queue(),
+            Area::Server(args) => args.queue(),
             Area::Run(args) => args.queue(),
             Area::Start(args) => args.queue(),
             Area::Agent(args) => args.queue(),
@@ -878,6 +1150,13 @@ impl Command for Area {
         }
     }
 
+    fn acts_on(&self) -> Option<ActOn> {
+        match self {
+            Area::Company(args) => args.acts_on(),
+            _ => None,
+        }
+    }
+
     fn run(
         self,
         ctx: &mut Context<'_>,
@@ -890,6 +1169,8 @@ impl Command for Area {
             Area::Shims(args) => checked.hand(ctx, args),
             Area::Names(args) => checked.hand(ctx, args),
             Area::Timeout(args) => checked.hand(ctx, args),
+            Area::Member(args) => checked.hand(ctx, args),
+            Area::Yes(args) => checked.hand(ctx, args),
             Area::Claude(args) => checked.hand(ctx, args),
             Area::Hook(args) => checked.hand(ctx, args),
             Area::Msg(args) => checked.hand(ctx, args),
@@ -903,12 +1184,18 @@ impl Command for Area {
             Area::Company(args) => checked.hand(ctx, args),
             Area::Daemon(args) => checked.hand(ctx, args),
             Area::Page(args) => checked.hand(ctx, args),
+            // `Cli::run` makes the company before anything is read.
+            Area::Init(args) => Ok(args.run()),
+            // `Cli::run` answers it before the settings are read.
+            Area::FreeFunctions(args) => Ok(args.alone()),
+            Area::CarriedClippy => Ok(Carried::OURS.tell()),
             Area::Update(args) => checked.hand(ctx, args),
             Area::Version(args) => checked.hand(ctx, args),
+            Area::Unreleased(args) => checked.hand(ctx, args),
+            Area::Findings(args) => checked.hand(ctx, args),
             Area::Lock(args) => checked.hand(ctx, args),
             Area::Aws(args) => checked.hand(ctx, args),
             Area::Commands(args) => checked.hand(ctx, args),
-            Area::FreeFunctions(args) => checked.hand(ctx, args),
             Area::Settings(args) => checked.hand(ctx, args),
             Area::Staff(args) => checked.hand(ctx, args),
             Area::Roles(args) => checked.hand(ctx, args),
@@ -917,8 +1204,10 @@ impl Command for Area {
             Area::Prs(args) => checked.hand(ctx, args),
             Area::SelfMerge(args) => checked.hand(ctx, args),
             Area::Callers(args) => checked.hand(ctx, args),
+            Area::Code(args) => checked.hand(ctx, args),
             Area::Disk(args) => checked.hand(ctx, args),
             Area::Docker(args) => checked.hand(ctx, args),
+            Area::Server(args) => checked.hand(ctx, args),
             Area::Run(args) => checked.hand(ctx, args),
             Area::Start(args) => checked.hand(ctx, args),
             Area::Agent(args) => checked.hand(ctx, args),

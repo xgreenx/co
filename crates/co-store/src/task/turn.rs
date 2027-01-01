@@ -1,42 +1,47 @@
 //! A PR's thread on its task, the ballots that count at a head, and whose turn it is.
 
 use std::{
-    borrow::Cow,
     collections::{
         BTreeSet,
         HashMap,
     },
-    fmt,
     iter,
     ptr,
     rc::Rc,
-    str::FromStr,
+    time::Duration,
 };
 
 use co_core::{
     At,
     Body,
+    ChangeName,
+    ChangeOpened,
     DEVELOPER,
     Decision,
     Designs,
     Event,
     Group,
     Groups as _,
+    Leftover,
     MANAGER,
+    Mend,
     Message,
     NamesChange,
-    PrState,
-    PrStateError,
     PullRequestRef,
+    PushRef,
+    Raised,
     Refusal,
     RoleKey,
     Scope,
+    Severity,
     Sha,
     ShortSha,
+    Stored,
     Subject,
     TEAM_LEAD,
     Tags,
     Verdict,
+    VerdictAct,
 };
 use co_github::Step;
 use co_sys::Used;
@@ -44,6 +49,7 @@ use indexmap::{
     IndexMap,
     IndexSet,
 };
+use jiff::Timestamp;
 use serde::{
     Deserialize,
     Serialize,
@@ -51,19 +57,26 @@ use serde::{
 
 use super::{
     Carries,
+    Needed,
+    Needs,
     NoCarry,
     Task,
+    Voice,
 };
 use crate::{
     called::called,
+    plan::{
+        Does,
+        Mover,
+    },
     roster::Seating,
 };
 
 /// How many since-reads in a row from a reviewer's last read of the whole change it may give before it reads the whole
 /// change again.
-const SINCE_LINKS: usize = 3;
+pub const SINCE_LINKS: usize = 3;
 /// The share of a PR's whole patch that run of since-reads may reach before the reviewer reads the whole change again.
-const SINCE_SHARE: f64 = 0.3;
+pub const SINCE_SHARE: f64 = 0.3;
 
 /// An entry of a PR's thread: a message or a verdict on it, with the event that wrote it.
 #[derive(Clone, Copy, Debug)]
@@ -73,6 +86,16 @@ pub struct Entry<'t> {
     said: Said<'t>,
     /// Whether the PR's recorded author of the time wrote it; false outside [`Task::thread`], which alone knows.
     own: bool,
+    /// The act that speaks in it. A line that names none is the word on the work where its writer wrote the PR or a part of
+    /// it; a review outside [`Task::thread`].
+    act: VerdictAct,
+    /// Whether its writer wrote a part of the PR; false outside [`Task::thread`].
+    part: bool,
+    /// Whether its change went from another commit then, so its writer was shown another difference; false outside
+    /// [`Task::thread`].
+    rebased: bool,
+    /// Where in the thread the review stands that took this one's place; none outside [`Task::thread`].
+    successor: Option<usize>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -92,17 +115,20 @@ impl<'t> Entry<'t> {
             event,
             said,
             own: false,
+            act: VerdictAct::Review,
+            part: false,
+            rebased: false,
+            successor: None,
         })
     }
 
     /// The subject whose thread `event` stands in, a PR's link among its messages and verdicts.
-    pub(crate) fn threaded(event: &'t Event) -> Option<Cow<'t, Subject>> {
+    pub(crate) fn threaded(event: &'t Event, task: &Task) -> Option<Subject> {
         match &event.body {
-            Body::ChangeOpened(opened) => {
-                Some(Cow::Owned(Subject::Change(opened.change)))
-            }
-            Body::PrLinked(linked) => Some(Cow::Owned((&linked.url).into())),
-            _ => Entry::of(event).map(|entry| Cow::Borrowed(entry.subject())),
+            Body::ChangeOpened(opened) => Some(Subject::Change(opened.change)),
+            Body::PrLinked(linked) => Some(linked.url.of(task).first().subject()),
+            _ => Entry::of(event)
+                .map(|entry| entry.subject().of(task).first().into_owned()),
         }
     }
 
@@ -112,7 +138,7 @@ impl<'t> Entry<'t> {
     }
 
     /// The PR or other subject it is on.
-    pub fn subject(&self) -> &'t Subject {
+    pub fn subject(&self) -> &'t Stored<Subject> {
         match self.said {
             Said::Message(message) => &message.subject,
             Said::Verdict(verdict) => &verdict.subject,
@@ -151,6 +177,12 @@ impl<'t> Entry<'t> {
         }
     }
 
+    /// Whether the author that the PR had when it was written wrote it, but for a review apart from the work; false outside
+    /// [`Task::thread`].
+    pub fn is_own(&self) -> bool {
+        self.own
+    }
+
     /// The verdict it is, if it is one.
     pub fn verdict(&self) -> Option<&'t Verdict> {
         match self.said {
@@ -159,9 +191,27 @@ impl<'t> Entry<'t> {
         }
     }
 
-    /// The verdict it is, where that counts: one given beside the seats fills no place and holds no merge.
+    /// The verdict it is, where that counts: one given beside the seats, or by a member who wrote a part of the change,
+    /// fills no place and holds no merge.
     pub fn counted(&self) -> Option<&'t Verdict> {
-        self.verdict().filter(|verdict| verdict.beside.is_none())
+        self.verdict()
+            .filter(|verdict| verdict.beside.is_none() && !self.part)
+    }
+
+    /// The review it is: a verdict that counts, given by another than the change's author of the time.
+    pub fn review(&self) -> Option<&'t Verdict> {
+        self.counted().filter(|_| !self.own)
+    }
+
+    /// Where in the thread the first review stands that another member of its role gave after it: that one speaks for the
+    /// role since. None for the role's last reader, for the author's own verdict and for a manager's.
+    pub fn successor(&self) -> Option<usize> {
+        self.successor
+    }
+
+    /// Whether no other member of its role took its place among the thread's first `until` entries.
+    pub(crate) fn stands(&self, until: usize) -> bool {
+        self.successor.is_none_or(|at| at >= until)
     }
 }
 
@@ -173,7 +223,7 @@ impl<'v> Cast<'v> {
     /// The groups no verdict approves with every one of `checks` among its checks.
     pub fn unmet(&self, groups: &[Group], checks: &[String]) -> Vec<Group> {
         let counts = |v: &Verdict, group: &Group| {
-            v.role.is_in(group)
+            v.role.meets(group)
                 && v.decision == Decision::Approve
                 && checks.iter().all(|c| v.checks.contains(c))
         };
@@ -189,58 +239,19 @@ impl<'v> Cast<'v> {
         required
             .iter()
             .filter(|g| !g.iter().any(|r| r == TEAM_LEAD || r == MANAGER))
-            .filter(|g| !self.0.iter().any(|v| v.role.is_in(g)))
+            .filter(|g| !self.0.iter().any(|v| v.role.meets(g)))
             .cloned()
             .collect()
     }
 }
 
-/// Who must act next on a PR.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(try_from = "String", into = "String")]
-pub enum Who {
-    /// Its author.
-    Author,
-    /// Its reviewers, or the team lead deciding a round.
-    Reviewers,
-    /// Whoever merges it.
-    Merge,
-    /// No one: GitHub reported it merged or closed.
-    Settled(PrState),
-}
-
-impl fmt::Display for Who {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Who::Author => f.write_str("author"),
-            Who::Reviewers => f.write_str("reviewers"),
-            Who::Merge => f.write_str("merge"),
-            Who::Settled(state) => state.fmt(f),
-        }
-    }
-}
-
-impl FromStr for Who {
-    type Err = PrStateError;
-
-    /// The mover `text` names: any text but a mover's name is the state GitHub reported.
-    fn from_str(text: &str) -> Result<Who, PrStateError> {
-        [Who::Author, Who::Reviewers, Who::Merge]
-            .into_iter()
-            .find(|who| who.to_string() == text)
-            .map_or_else(|| text.parse().map(Who::Settled), Ok)
-    }
-}
-
-co_core::as_text!(Who);
-
 /// A reviewer's read of a PR since the head of its own last typed verdict, as co measured it.
 #[derive(Clone, Copy, Debug)]
 pub struct SinceSize<'r> {
     /// The PR.
-    pub pr: &'r PullRequestRef,
-    /// The member reading it.
-    pub member: &'r str,
+    pub pr: &'r ChangeName,
+    /// Who reads it.
+    pub voice: Voice<'r>,
     /// The role it reads in.
     pub role: &'r RoleKey,
     /// The size of the tree diff it reads.
@@ -249,12 +260,82 @@ pub struct SinceSize<'r> {
     pub patch_bytes: u64,
 }
 
-/// Who must act next on a PR, since when, at which commit, whom to wake, and the review groups still missing an
-/// approval at that commit.
+/// How long the first `changes` at a commit wait for the seats that are still open.
+pub const ROUND: Duration = Duration::from_secs(15 * 60);
+
+/// How long the newest `changes` at a commit rest before the author hears of them: their reviewer reads the thread once they
+/// are recorded, and may take a finding back.
+pub const TAKE_BACK: Duration = Duration::from_secs(2 * 60);
+
+/// What whoever goes on with a request that its reviewers sent back begins with.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Handover {
+    /// What is still to do.
+    pub left: String,
+    /// Where its author's work stands: the commit, the clone and what is not committed there; empty where none was found.
+    pub done: String,
+    /// The branch of origin with that commit.
+    pub branch: Option<PushRef>,
+}
+
+/// What came of a request that its reviewers sent back.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HandedOver {
+    /// Its author mends it.
+    Stays,
+    /// Its rows are free now, and whoever takes one goes on with it.
+    Now,
+    /// They were let go before, and nobody took them yet.
+    Before,
+}
+
+/// What the review of a PR waits for at its head.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Asks {
+    /// The approve of these groups, and nothing beside it.
+    Missing(Vec<Group>),
+    /// Its author's own review.
+    Own,
+    /// The team lead's word on `changes` given after its approve.
+    Lead,
+    /// The verdict of these positions, whose `changes` the team lead approved over or its author answered without a push.
+    Again(Vec<Group>),
+    /// Its author's answer to `changes`.
+    Changes {
+        /// When the first were given.
+        first: At,
+        /// The seats without a verdict, which may ask for more.
+        silent: Vec<Group>,
+    },
+}
+
+impl Asks {
+    /// Whose move that is at `now`. `changes` are the author's once the round is over, so that one push answers them all.
+    pub fn mover(&self, now: At) -> Mover {
+        match self {
+            Asks::Missing(groups) | Asks::Again(groups) => {
+                Mover::Reviewers(groups.clone())
+            }
+            Asks::Own => Mover::Author(Does::Review),
+            Asks::Lead => Mover::Lead,
+            Asks::Changes { first, silent } => {
+                let over = Timestamp::from(*first) + ROUND <= Timestamp::from(now);
+                match over || silent.is_empty() {
+                    true => Mover::Author(Does::Answer),
+                    false => Mover::Reviewers(silent.clone()),
+                }
+            }
+        }
+    }
+}
+
+/// What the thread of an open PR waits for, since when, at which commit, whom to wake, and the review groups still missing
+/// an approval at that commit.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Turn {
-    /// Who.
-    pub who: Who,
+    /// What its review waits for; none once every review it needs is in.
+    pub asks: Option<Asks>,
     /// When the turn began: the thread's last entry, else the link.
     pub since: At,
     /// The PR's head in its thread.
@@ -269,9 +350,9 @@ pub struct Turn {
 }
 
 impl Turn {
-    fn new(who: Who, since: At, sha: Option<&Sha>, notify: &[&str]) -> Turn {
+    fn new(asks: Option<Asks>, since: At, sha: Option<&Sha>, notify: &[&str]) -> Turn {
         Turn {
-            who,
+            asks,
             since,
             sha: sha.cloned(),
             notify: notify.iter().map(|m| (*m).to_owned()).collect(),
@@ -285,6 +366,17 @@ impl Turn {
             missing: missing.to_vec(),
             ..self
         }
+    }
+
+    /// Whether every review it needs is in, so that nothing but its merge is left to do.
+    pub fn is_complete(&self) -> bool {
+        self.asks.is_none()
+    }
+
+    /// Whose move the thread tells at `now`; none once every review is in, since who merges it, or whether it merges by
+    /// itself, stands in no thread.
+    pub fn mover(&self, now: At) -> Option<Mover> {
+        self.asks.as_ref().map(|asks| asks.mover(now))
     }
 
     /// Review groups as people read them, by what the company calls each role: `a/b, c`.
@@ -330,6 +422,64 @@ pub struct Seat {
     pub since: At,
 }
 
+/// A verdict that still holds an open finding.
+#[derive(Clone, Debug)]
+pub struct Earlier<'t> {
+    /// When it was given.
+    pub at: At,
+    /// The verdict.
+    pub verdict: &'t Verdict,
+    /// The numbers of its findings that are open.
+    pub open: Vec<usize>,
+}
+
+impl Earlier<'_> {
+    /// Which findings of the verdict that `member` gave at the time are among `open`; all of one whose findings say no
+    /// severity, where it `stands`.
+    fn numbers(
+        open: &[OpenFinding<'_>],
+        member: &str,
+        (at, verdict): (At, &Verdict),
+        stands: bool,
+    ) -> Vec<usize> {
+        let is_open = |number: usize| {
+            open.iter().any(|one| {
+                let Raised {
+                    by,
+                    at: given,
+                    finding,
+                } = &one.raised;
+                by == member && *given == at && *finding == number
+            })
+        };
+        let numbered = (1..).zip(&verdict.findings);
+        numbered
+            .filter(|(number, tags)| match tags.severity {
+                Some(_) => is_open(*number),
+                None => stands,
+            })
+            .map(|(number, _)| number)
+            .collect()
+    }
+}
+
+/// A finding that is still open on a PR.
+#[derive(Clone, Debug)]
+pub struct OpenFinding<'t> {
+    /// Which one it is.
+    pub raised: Raised,
+    /// How severe its reviewer calls it.
+    pub severity: Severity,
+    /// What becomes of it: [`Mend::Now`] or [`Mend::Later`].
+    pub mend: Mend,
+    /// The verdict that raised it.
+    pub verdict: &'t Verdict,
+    /// The act that speaks in that verdict.
+    pub act: VerdictAct,
+    /// Where it is and what is wrong there.
+    pub tags: &'t Tags,
+}
+
 /// A reviewer's `changes` that stands on a PR.
 #[derive(Clone, Copy, Debug)]
 pub struct Asking<'t> {
@@ -354,30 +504,116 @@ pub struct Round {
 
 impl Task {
     /// The messages and verdicts on a PR, in the order written. The verdicts of the push it was opened from stand among
-    /// them where they count ([`Task::pushed`]), but for those of a member who wrote a part of the PR.
+    /// them where they count ([`Task::pushed`]), but for those of a member who wrote a part of the PR,
+    /// by a row of any task that was read with this one.
     pub fn thread(&self, on: &Subject) -> Vec<Entry<'_>> {
         let named = self.first_name(on);
         let on = named.as_ref();
+        let change = on.change();
+        // Its author's own verdict is the self-review, which counts as that.
+        let by = change
+            .as_ref()
+            .and_then(|change| self.self_reviewer(change));
+        let part = |member: &str| {
+            by != Some(member)
+                && change
+                    .as_ref()
+                    .is_some_and(|change| self.knows_writer(change, member))
+        };
         let mut author = None;
-        let mut thread = Vec::new();
+        let mut base = None;
+        let mut thread: Vec<Entry<'_>> = Vec::new();
         let on_it = self.threads.get(on).into_iter().flatten();
         for event in on_it.filter_map(|&index| self.events.get(index)) {
             let member = self.member_id(&event.session);
+            if let Body::ChangeOpened(opened) = &event.body
+                && base.replace(&opened.base) != Some(&opened.base)
+            {
+                thread.iter_mut().for_each(|entry| entry.rebased = true);
+            }
             match Entry::of(event) {
-                Some(entry) if entry.subject() == on => thread.push(Entry {
-                    own: author == Some(member),
-                    ..entry
-                }),
+                Some(entry) if *entry.subject().of(self).first() == *on => {
+                    let named = entry.verdict().and_then(|verdict| verdict.act);
+                    let reviews = named == Some(VerdictAct::Review);
+                    let own = !reviews && author == Some(member);
+                    let part = !reviews && part(member);
+                    let act = named.unwrap_or(match part || by == Some(member) {
+                        true => VerdictAct::Work,
+                        false => VerdictAct::Review,
+                    });
+                    thread.push(Entry {
+                        own,
+                        act,
+                        part,
+                        ..entry
+                    })
+                }
                 Some(entry) => {
-                    let wrote = |pr| self.has_written(pr, member);
-                    if !on.pull_request().is_some_and(wrote) {
+                    let wrote = |change: &ChangeName| self.knows_writer(change, member);
+                    if !change.as_ref().is_some_and(wrote) {
                         thread.push(entry);
                     }
                 }
                 None => author = Some(member),
             }
         }
+        if let Some(change) = &change {
+            self.succeed(change, &mut thread);
+        }
         thread
+    }
+
+    /// Tells each review of `change` in `thread` which one took its place: one member of a role reads a change at a time,
+    /// and the last one speaks for the role.
+    fn succeed(&self, change: &ChangeName, thread: &mut [Entry<'_>]) {
+        let author = self.self_reviewer(change);
+        // By role, the member whose reviews in a row were seen last from the end, where these begin, and what follows them.
+        let mut rows: HashMap<&str, (&str, usize, Option<usize>)> = HashMap::new();
+        for (at, entry) in thread.iter_mut().enumerate().rev() {
+            let Some((member, role)) = self.reads(author, entry) else {
+                continue;
+            };
+            let next = match rows.get(role) {
+                Some(&(same, _, next)) if same == member => next,
+                Some(&(_, first, _)) => Some(first),
+                None => None,
+            };
+            entry.successor = next;
+            rows.insert(role, (member, at, next));
+        }
+    }
+
+    /// The member and role whose review of a change by `author` the entry is; none for the author's own verdict, one given
+    /// beside the seats, and a manager's, which holds the merge until its giver ends it.
+    fn reads<'t>(
+        &'t self,
+        author: Option<&str>,
+        entry: &Entry<'t>,
+    ) -> Option<(&'t str, &'t str)> {
+        let verdict = entry.counted()?;
+        let voice = self.voice(entry);
+        let own = author.is_some() && (entry.own || voice.is_authors(author));
+        let reads = !own && verdict.role != *MANAGER;
+        reads.then_some((voice.member, verdict.role.as_str()))
+    }
+
+    /// The member that speaks for `role` on `change`, with its last verdict there: at `sha`, or at any commit where none is
+    /// given.
+    pub fn reader_at(
+        &self,
+        change: &impl NamesChange,
+        role: &RoleKey,
+        sha: Option<&Sha>,
+    ) -> Option<(&str, &Verdict)> {
+        let author = self.self_reviewer(change);
+        let mut thread = self.thread(&change.subject()).into_iter().rev();
+        thread.find_map(|entry| {
+            let (member, as_role) = self.reads(author, &entry)?;
+            let verdict = entry.verdict()?;
+            let there = as_role == role.as_str()
+                && sha.is_none_or(|sha| verdict.sha.as_ref() == Some(sha));
+            (there && entry.successor.is_none()).then_some((member, verdict))
+        })
     }
 
     /// Whether `entry` was written by its PR's recorded author, whom another member has replaced since.
@@ -386,9 +622,13 @@ impl Task {
         entry.own
             && entry
                 .subject()
-                .pull_request()
-                .and_then(|pr| self.self_reviewer(pr))
-                .is_some_and(|author| author != writer)
+                .of(self)
+                .first()
+                .change()
+                .is_some_and(|change| {
+                    self.self_reviewer(&change)
+                        .is_some_and(|author| author != writer)
+                })
     }
 
     /// Whether `member` reviews a PR: its author's peer, or the member of a verdict there given while another was the
@@ -401,26 +641,57 @@ impl Task {
         peer || self.thread(&pr.subject()).iter().any(|entry| {
             entry.verdict().is_some()
                 && !entry.own
+                && !entry.part
                 && self.member_id(&entry.event.session) == member
         })
     }
 
-    /// Whether a PR's recorded author gave its self-review: a verdict there with no typed fields, which a seat's
-    /// review has.
+    /// Whether a PR's recorded author gave its self-review: a verdict there of its own. Typed fields in a position whose
+    /// review the PR needs are a seat's review, by a member who linked a PR that is not its own. A developer's are not: each
+    /// PR asks one of its author's peers.
     pub fn self_reviewed(&self, pr: &impl NamesChange) -> bool {
-        let own = |entry: &Entry<'_>| entry.own && !self.replaced(entry);
-        self.thread(&pr.subject()).iter().any(|entry| {
-            own(entry)
-                && entry
-                    .verdict()
-                    .is_some_and(|verdict| verdict.read.is_none())
+        let thread = self.thread(&pr.subject());
+        let is_seat = |role: &RoleKey| {
+            let mut needed = thread.iter().flat_map(Entry::required).flatten();
+            role != DEVELOPER && needed.any(|held| role == held.as_str())
+        };
+        thread.iter().any(|entry| {
+            let own = entry
+                .verdict()
+                .is_some_and(|verdict| verdict.read.is_none() || !is_seat(&verdict.role));
+            own && entry.own && !self.replaced(entry)
         })
     }
 
-    /// The member and position that gave `entry`'s verdict; none for a message.
-    fn seat<'t>(&'t self, entry: &Entry<'t>) -> Option<(&'t str, &'t str)> {
+    /// Whose word `entry` of [`Task::thread`] is.
+    pub fn voice<'t>(&'t self, entry: &Entry<'t>) -> Voice<'t> {
+        Voice {
+            member: self.member_id(&entry.event.session),
+            act: entry.act,
+        }
+    }
+
+    /// Who gave the verdicts in `thread`, which is that of `change`, for its seat of `group`, the newest first, each with when: none
+    /// of its author's as that.
+    pub fn gave<'t>(
+        &'t self,
+        (change, group): (&'t impl NamesChange, &'t Group),
+        thread: &'t [Entry<'t>],
+    ) -> impl Iterator<Item = (&'t str, At)> {
+        let author = self.self_reviewer(change);
+        let given = thread.iter().rev().filter(move |entry| {
+            let voice = self.voice(entry);
+            let own = voice.act == VerdictAct::Work && author == Some(voice.member);
+            let counted = entry.counted();
+            counted.is_some_and(|verdict| verdict.role.is_in(group)) && !own
+        });
+        given.map(|entry| (self.member_id(&entry.event.session), entry.event.at))
+    }
+
+    /// Who speaks in `entry`'s verdict, and its position; none for a message.
+    fn seat<'t>(&'t self, entry: &Entry<'t>) -> Option<(Voice<'t>, &'t str)> {
         let verdict = entry.verdict()?;
-        Some((self.member_id(&entry.event.session), verdict.role.as_str()))
+        Some((self.voice(entry), verdict.role.as_str()))
     }
 
     /// The commit that entered the thread last as the PR's head. An entry names the groups only when its commit is
@@ -439,6 +710,30 @@ impl Task {
         named.last().copied().flatten()
     }
 
+    /// The head of `on`, whose thread is `thread`: that of a change is the commit its author opened it at last, until a
+    /// pull request shows it.
+    pub fn head_of<'t>(&'t self, on: &Subject, thread: &[Entry<'t>]) -> Option<&'t Sha> {
+        self.unshown(on)
+            .map(|opened| &opened.head)
+            .or_else(|| Task::head(thread))
+    }
+
+    /// The change that `on` names, as its author opened it last; none once a pull request shows it, and for any other
+    /// subject.
+    pub fn unshown(&self, on: &Subject) -> Option<&ChangeOpened> {
+        let Subject::Change(number) = on else {
+            return None;
+        };
+        let shown = self.shown.values().any(|one| one == number);
+        self.changes.get(number).filter(|_| !shown)
+    }
+
+    /// Whether `pr` waits for its author's own verdict before its reviewers: not one of an outside author, nor a change
+    /// that no pull request shows, which its author opens once it is ready.
+    fn starts_with_its_author(&self, pr: &impl NamesChange) -> bool {
+        !self.outside.contains_key(pr) && self.unshown(&pr.subject()).is_none()
+    }
+
     /// The review groups of the tags standing on a PR.
     pub fn tagged_groups(&self, pr: &impl NamesChange) -> Vec<&Group> {
         let tagged = self.tagged.get(pr).into_iter();
@@ -453,7 +748,8 @@ impl Task {
         }
         let mut called = self.events.iter().filter(|event| match &event.body {
             Body::PrTagged(tagged) => {
-                pr.is(&tagged.url) && Designs::is_seat(&tagged.importance)
+                self.is_one(pr, tagged.url.of(self).first().as_ref())
+                    && Designs::is_seat(&tagged.importance)
             }
             _ => false,
         });
@@ -483,14 +779,14 @@ impl Task {
         else {
             return Vec::new();
         };
-        let pr = on.pull_request();
-        let tagged = pr.into_iter().flat_map(|pr| self.tagged_groups(pr));
+        let change = self.first_name(on).change();
+        let tagged = change.iter().flat_map(|name| self.tagged_groups(name));
         let groups: Vec<Group> =
             recorded.required().iter().chain(tagged).cloned().collect();
         groups
             .narrowest()
             .into_iter()
-            .filter(|group| !(pr.is_some() && *group == [MANAGER]))
+            .filter(|group| !(change.is_some() && *group == [MANAGER]))
             .collect()
     }
 
@@ -509,10 +805,26 @@ impl Task {
         }
     }
 
-    /// Its managers.
-    fn managers(&self) -> Vec<&str> {
-        let managers = self.members.iter().filter(|(_, role)| *role == MANAGER);
-        managers.map(|(member, _)| member.as_str()).collect()
+    /// What `file`, the thread of `on` in the task's folder, holds of each entry, from its heading on. One is found by its time and
+    /// its position: whoever wrote it may have another name since.
+    pub fn thread_texts<'t, 'f>(
+        &'t self,
+        on: &Subject,
+        file: &'f str,
+    ) -> Vec<(Entry<'t>, &'f str)> {
+        let mut found: Vec<(Entry<'t>, usize)> = Vec::new();
+        for entry in self.thread(on) {
+            let from = found.last().map_or(0, |(_, at)| at + 1);
+            let heading = format!("\n## {} · {} (", entry.event.at, entry.role());
+            let at = file.get(from..).and_then(|rest| rest.find(&heading));
+            found.extend(at.map(|at| (entry, from + at + 1)));
+        }
+        let ends = found.iter().skip(1).map(|(_, at)| *at).chain([file.len()]);
+        let ends: Vec<usize> = ends.collect();
+        let texts = found.into_iter().zip(ends);
+        texts
+            .map(|((entry, at), end)| (entry, file[at..end].trim_end()))
+            .collect()
     }
 
     /// The line an entry of a PR's thread starts with: when, who, at which commit, and a verdict's decision.
@@ -599,95 +911,255 @@ impl Task {
         Some(self.member_id(&first.event.session))
     }
 
-    /// `member`'s own verdicts in `role` on a PR, oldest first.
+    /// The verdicts of `voice` in `role` on a PR, oldest first.
     pub fn verdicts_of(
         &self,
         pr: &impl NamesChange,
-        member: &str,
+        voice: Voice<'_>,
         role: &RoleKey,
     ) -> Vec<&Verdict> {
-        self.given(pr, member, role)
+        self.given(pr, voice, role)
             .map(|(_, verdict)| verdict)
             .collect()
     }
 
-    /// When `member` gave each verdict in `role` on a PR, in the order they were recorded.
+    /// When `voice` gave each verdict in `role` on a PR, in the order they were recorded.
     pub fn verdict_times(
         &self,
         pr: &impl NamesChange,
-        member: &str,
+        voice: Voice<'_>,
         role: &RoleKey,
     ) -> Vec<At> {
-        self.given(pr, member, role).map(|(at, _)| at).collect()
+        self.given(pr, voice, role).map(|(at, _)| at).collect()
     }
 
-    /// Each verdict `member` gave in `role` on a PR, with when, oldest first.
+    /// Each verdict `voice` gave in `role` on a PR, with when, oldest first.
     fn given(
         &self,
         pr: &impl NamesChange,
-        member: &str,
+        voice: Voice<'_>,
         role: &RoleKey,
     ) -> impl Iterator<Item = (At, &Verdict)> {
         let own = self.thread(&pr.subject()).into_iter();
-        own.filter(move |entry| self.member_id(&entry.event.session) == member)
+        own.filter(move |entry| self.voice(entry) == voice)
             .filter_map(|entry| Some((entry.event.at, entry.verdict()?)))
             .filter(move |(_, verdict)| verdict.role == *role)
     }
 
-    /// The typed findings of `member`'s own last verdict in `role` on a PR when it was a `changes` that nobody lifted,
-    /// which its next typed verdict judges; none otherwise.
-    pub fn prior(&self, pr: &impl NamesChange, member: &str, role: &RoleKey) -> &[Tags] {
-        let Some((at, last)) = self.given(pr, member, role).last() else {
-            return &[];
-        };
+    /// The verdicts of `voice` in `role` on a PR that still hold an open finding, oldest first: its next typed verdict judges
+    /// each. The findings of a `changes` from before a finding said how severe it is are open while that is its last word.
+    pub fn prior(
+        &self,
+        pr: &impl NamesChange,
+        voice: Voice<'_>,
+        role: &RoleKey,
+    ) -> Vec<Earlier<'_>> {
+        let open = self.open_findings(pr);
+        let given: Vec<(At, &Verdict)> = self.given(pr, voice, role).collect();
         let thread = self.thread(&pr.subject());
-        let mut lifts = thread
-            .iter()
-            .filter_map(Entry::verdict)
-            .filter(|v| v.role == *role);
-        if last.decision != Decision::Changes
-            || lifts.any(|v| v.lifts.get(member) == Some(&at))
-        {
-            return &[];
-        }
-        &last.findings
+        let lifted = |at: At| {
+            let mut verdicts = thread.iter().filter_map(Entry::verdict);
+            verdicts.any(|v| v.role == *role && v.lifts.get(voice.member) == Some(&at))
+        };
+        let newest = given.len();
+        let earlier = (1..).zip(given).map(|(nth, (at, verdict))| {
+            let stands =
+                nth == newest && verdict.decision == Decision::Changes && !lifted(at);
+            Earlier {
+                at,
+                verdict,
+                open: Earlier::numbers(&open, voice.member, (at, verdict), stands),
+            }
+        });
+        earlier.filter(|one| !one.open.is_empty()).collect()
     }
 
-    /// Each `changes` in `role` that stands on a PR: the last verdict there of a member other than its author, which no
-    /// other review lifted.
-    pub fn asking(&self, pr: &impl NamesChange, role: &RoleKey) -> Vec<Asking<'_>> {
-        let author = self.self_reviewer(pr);
-        let mut last: IndexMap<&str, Asking<'_>> = IndexMap::new();
+    /// What `one`, another member's verdict on a PR, still leaves open.
+    pub fn left_by<'t>(&self, pr: &impl NamesChange, one: &Asking<'t>) -> Earlier<'t> {
+        let Asking {
+            member,
+            at,
+            verdict,
+        } = *one;
+        let stands = verdict.decision == Decision::Changes;
+        let open = self.open_findings(pr);
+        Earlier {
+            at,
+            verdict,
+            open: Earlier::numbers(&open, member, (at, verdict), stands),
+        }
+    }
+
+    /// The findings on a PR that say how severe they are and that no later verdict judged and no row of a plan holds, without
+    /// those that their reviewer leaves as they are.
+    pub fn open_findings(&self, pr: &impl NamesChange) -> Vec<OpenFinding<'_>> {
+        let mut open: Vec<OpenFinding<'_>> = Vec::new();
         for entry in self.thread(&pr.subject()) {
-            let Some(verdict) = entry.counted().filter(|verdict| verdict.role == *role)
-            else {
+            let Some(verdict) = entry.verdict() else {
                 continue;
             };
-            for lifted in verdict.lifts.keys() {
-                last.shift_remove(lifted.as_str());
+            // What it judges was raised before it: a member's next verdict may come in the same second.
+            open.retain(|one| {
+                verdict
+                    .judged
+                    .iter()
+                    .all(|judged| judged.raised != one.raised)
+            });
+            for (number, tags) in (1..).zip(&verdict.findings) {
+                if let (Some(severity), Some(mend)) = (tags.severity, tags.mends())
+                    && mend != Mend::Leave
+                {
+                    let raised = Raised {
+                        by: self.member_id(&entry.event.session).to_owned(),
+                        at: entry.event.at,
+                        finding: number,
+                    };
+                    open.push(OpenFinding {
+                        raised,
+                        severity,
+                        mend,
+                        verdict,
+                        act: entry.act,
+                        tags,
+                    });
+                }
             }
+        }
+        if let Some(held) = self.left_over.get(pr) {
+            open.retain(|one| !held.contains(&one.raised));
+        }
+        open
+    }
+
+    /// [`Task::open_findings`] of `pr`, and those of each change that went onto its branch: its merge is theirs.
+    pub fn kept_findings(&self, pr: &impl NamesChange) -> Vec<OpenFinding<'_>> {
+        let pr = pr.name();
+        let mut one = vec![pr.clone()];
+        let mut open = Vec::new();
+        let mut at = 0;
+        while let Some(change) = one.get(at).cloned() {
+            open.extend(self.open_findings(&change));
+            let went = self.went_into.iter();
+            let went = went.filter(|(_, into)| self.is_one(*into, &change));
+            let new: Vec<ChangeName> = went
+                .map(|(own, _)| own.clone())
+                .filter(|own| one.iter().all(|had| !self.is_one(own, had)))
+                .collect();
+            one.extend(new);
+            at += 1;
+        }
+        if let Some(held) = self.left_over.get(&pr) {
+            open.retain(|one| !held.contains(&one.raised));
+        }
+        open
+    }
+
+    /// The change whose merge brings `change`: the one it went into, and so on, else itself.
+    pub(crate) fn merges_with(&self, change: ChangeName) -> ChangeName {
+        let mut passed = vec![change];
+        while let Some(into) = passed.last().and_then(|last| self.went_into.get(last)) {
+            if passed.iter().any(|had| self.is_one(had, into)) {
+                break;
+            }
+            passed.push(into.clone());
+        }
+        passed.swap_remove(passed.len() - 1)
+    }
+
+    /// The lines that say which findings a row of a plan holds, in order: a row that took more later has several.
+    pub fn held_in_rows(&self) -> impl Iterator<Item = &Leftover> {
+        let events = self.held.iter().filter_map(|&at| self.events.get(at));
+        events.filter_map(|event| match &event.body {
+            Body::Leftover(held) => Some(&**held),
+            _ => None,
+        })
+    }
+
+    /// The verdicts in `role` on a PR of other members than its author that leave a finding open and are no standing
+    /// `changes`: whoever reads in that role may judge them.
+    pub fn leaving(&self, pr: &impl NamesChange, role: &RoleKey) -> Vec<Asking<'_>> {
+        let author = self.self_reviewer(pr);
+        let asking = self.asking(pr, role);
+        let open = self.open_findings(pr);
+        let mut leaving: Vec<Asking<'_>> = Vec::new();
+        for entry in self.thread(&pr.subject()) {
+            let Some(verdict) = entry.verdict().filter(|one| one.role == *role) else {
+                continue;
+            };
             let member = self.member_id(&entry.event.session);
             let at = entry.event.at;
-            last.insert(
-                member,
-                Asking {
+            let is_open = open
+                .iter()
+                .any(|one| one.raised.by == member && one.raised.at == at);
+            let asks = asking
+                .iter()
+                .any(|one| one.member == member && one.at == at);
+            if is_open && !asks && !self.voice(&entry).is_authors(author) {
+                leaving.push(Asking {
                     member,
+                    at,
+                    verdict,
+                });
+            }
+        }
+        leaving
+    }
+
+    /// Each `changes` in `role` that stands on a PR: the last verdict there of the member that speaks for the role, or of
+    /// each manager; never of its author.
+    pub fn asking(&self, pr: &impl NamesChange, role: &RoleKey) -> Vec<Asking<'_>> {
+        let author = self.self_reviewer(pr);
+        let mut last: IndexMap<Voice<'_>, Asking<'_>> = IndexMap::new();
+        for entry in self.thread(&pr.subject()) {
+            let given = entry.counted().filter(|_| entry.successor.is_none());
+            let Some(verdict) = given.filter(|verdict| verdict.role == *role) else {
+                continue;
+            };
+            let voice = self.voice(&entry);
+            let at = entry.event.at;
+            last.insert(
+                voice,
+                Asking {
+                    member: voice.member,
                     at,
                     verdict,
                 },
             );
         }
-        let mut asking: Vec<Asking<'_>> = last.into_values().collect();
-        asking.retain(|one| {
-            one.verdict.decision == Decision::Changes && Some(one.member) != author
+        last.retain(|voice, one| {
+            one.verdict.decision == Decision::Changes && !voice.is_authors(author)
         });
-        asking
+        last.into_values().collect()
     }
 
-    /// Whether `member`'s own last verdict in `role` on a PR approves what its one before asked to change.
-    pub fn corrected(&self, pr: &impl NamesChange, member: &str, role: &RoleKey) -> bool {
+    /// Each `changes` that stands on a PR, in any role, and says of no finding how severe it is: its words alone tell what it
+    /// asks for.
+    pub fn asking_in_words(&self, pr: &impl NamesChange) -> Vec<Asking<'_>> {
+        let thread = self.thread(&pr.subject());
+        let roles: BTreeSet<&RoleKey> = thread
+            .iter()
+            .filter_map(|entry| Some(&entry.verdict()?.role))
+            .collect();
+        let asking = roles.into_iter().flat_map(|role| self.asking(pr, role));
+        asking
+            .filter(|one| {
+                one.verdict
+                    .findings
+                    .iter()
+                    .all(|tags| tags.severity.is_none())
+            })
+            .collect()
+    }
+
+    /// Whether the last verdict of `voice` in `role` on a PR approves what its one before asked to change.
+    pub fn corrected(
+        &self,
+        pr: &impl NamesChange,
+        voice: Voice<'_>,
+        role: &RoleKey,
+    ) -> bool {
         matches!(
-            self.verdicts_of(pr, member, role).as_slice(),
+            self.verdicts_of(pr, voice, role).as_slice(),
             [.., before, last] if before.decision == Decision::Changes && last.decision == Decision::Approve
         )
     }
@@ -700,13 +1172,13 @@ impl Task {
     pub fn since_refusal(&self, read: &SinceSize<'_>) -> Option<Refusal> {
         let SinceSize {
             pr,
-            member,
+            voice,
             role,
             diff_bytes,
             patch_bytes,
         } = *read;
         let links: Vec<&Verdict> = self
-            .verdicts_of(pr, member, role)
+            .verdicts_of(pr, voice, role)
             .into_iter()
             .rev()
             .filter(|v| v.read.is_some())
@@ -743,14 +1215,17 @@ impl Task {
             .collect();
         let mut carry = NoCarry;
         let Ok(ballots) = self.turns(&mut carry).ballots(&Subject::Route, None, None);
-        Cast(ballots.into_values().collect()).unmet(&agree, &[])
+        let votes = ballots.reviews().map(|(_, verdict)| verdict);
+        Cast(votes.collect()).unmet(&agree, &[])
     }
 
-    /// Reads the task's PRs with the carries that decide which earlier verdicts count at a commit.
+    /// Reads the task's PRs with the carries that decide which earlier verdicts count at a commit. Whose turn one is takes
+    /// [`Turns::by`] too.
     pub fn turns<'c, C: Carries + ?Sized>(&self, carry: &'c mut C) -> Turns<'_, 'c, C> {
         Turns {
             task: self,
             carry,
+            needs: (),
             tallies: HashMap::new(),
         }
     }
@@ -759,9 +1234,11 @@ impl Task {
 /// A task read with the carries that decide which earlier verdicts count at a PR's commit: the ballots on its
 /// PRs, each PR's turn, and whose move the task waits on. Each read fails with the carry's error, so no answer rests on
 /// verdicts it could not tell.
-pub struct Turns<'t, 'c, C: Carries + ?Sized> {
+pub struct Turns<'t, 'c, C: Carries + ?Sized, N = ()> {
     pub(crate) task: &'t Task,
     carry: &'c mut C,
+    /// What tells which reviews its PRs need now; nothing for who asks of verdicts alone.
+    needs: N,
     /// What was counted already: neither the task nor what the carry read changes meanwhile.
     tallies: HashMap<Asked, Rc<Tally<'t>>>,
 }
@@ -769,8 +1246,41 @@ pub struct Turns<'t, 'c, C: Carries + ?Sized> {
 /// What a tally is of: a subject at a commit, with its thread up to an entry.
 type Asked = (Subject, Option<Sha>, Option<usize>);
 
-/// The verdicts that count, each by its member and position.
-type Ballots<'t> = IndexMap<(&'t str, &'t str), &'t Verdict>;
+/// A verdict that counts, by its member and position.
+type Ballot<'t> = ((Voice<'t>, &'t str), &'t Verdict);
+
+/// The verdicts that count on a subject at a commit, the last one given last. The author's word on its own change is no
+/// review, so whoever reads them names whose it takes.
+#[derive(Clone, Debug, Default)]
+pub struct Ballots<'t> {
+    cast: IndexMap<(Voice<'t>, &'t str), &'t Verdict>,
+    /// Whose word on the subject is its author's.
+    author: Option<&'t str>,
+}
+
+impl<'t> Ballots<'t> {
+    /// The reviews alone.
+    pub fn reviews(&self) -> impl DoubleEndedIterator<Item = Ballot<'t>> {
+        self.everyones()
+            .filter(|((voice, _), _)| !voice.is_authors(self.author))
+    }
+
+    /// The author's word alone.
+    pub fn authors(&self) -> impl DoubleEndedIterator<Item = Ballot<'t>> {
+        self.everyones()
+            .filter(|((voice, _), _)| voice.is_authors(self.author))
+    }
+
+    /// The reviews and the author's word.
+    pub fn everyones(&self) -> impl DoubleEndedIterator<Item = Ballot<'t>> {
+        self.cast.iter().map(|(seat, verdict)| (*seat, *verdict))
+    }
+
+    /// The verdict of one voice in one position.
+    pub fn of(&self, seat: &(Voice<'_>, &str)) -> Option<&'t Verdict> {
+        self.cast.get(seat).copied()
+    }
+}
 
 /// What a request's verdicts come to at a commit.
 #[derive(Default)]
@@ -778,16 +1288,34 @@ pub(crate) struct Tally<'t> {
     /// Those that count there by what was read.
     pub(crate) whole: Ballots<'t>,
     /// The approves given at another commit, each with what the request changes otherwise since.
-    pub(crate) stepped: IndexMap<(&'t str, &'t str), (&'t Verdict, Step)>,
+    pub(crate) stepped: IndexMap<(Voice<'t>, &'t str), (&'t Verdict, Step)>,
 }
 
 /// Members' seats, each a member in a position.
-type Seats<'t> = IndexSet<(&'t str, &'t str)>;
+type Seats<'t> = IndexSet<(Voice<'t>, &'t str)>;
 
 /// The members a contested PR waits on, and the positions whose `changes` the team lead decides.
 type Contest<'t> = (Vec<&'t str>, Vec<String>);
 
-impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
+impl<'t, 'c, C: Carries + ?Sized> Turns<'t, 'c, C> {
+    /// The same for who asks whose turn a PR is: the reviews that it needs are those that `needs` tells of now.
+    pub fn by(self, needs: &dyn Needs) -> Turns<'t, 'c, C, &dyn Needs> {
+        let Turns {
+            task,
+            carry,
+            needs: (),
+            tallies,
+        } = self;
+        Turns {
+            task,
+            carry,
+            needs,
+            tallies,
+        }
+    }
+}
+
+impl<'t, C: Carries + ?Sized, N> Turns<'t, '_, C, N> {
     /// The latest verdict on one subject that counts at one commit, per member and position, so the manager's verdicts
     /// for two subagents' positions both count; the last one given comes last. `until`: only the thread's entries
     /// before that index, the ballots as they stood then.
@@ -797,9 +1325,11 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
     /// counts too at each commit the thread held when it was given, so one at an older commit takes back its member's
     /// approve. A since-read counts only while its `since_base` is the head of the member's typed verdict
     /// in that position just before it, and as an approve only where each step from the whole read on stayed on the base
-    /// ([`Carries::reads_on`]). One that another member's review lifted counts nowhere, nor does what its giver said
-    /// before it. One given as the PR's author by a member another has replaced counts nowhere:
+    /// ([`Carries::reads_on`]). One counts nowhere once another member reviewed in that position after it: whoever read the
+    /// PR last speaks for the role. One given as the PR's author by a member another has replaced counts nowhere:
     /// it was no review then, and is no self-review now.
+    ///
+    /// An approve of a change that no pull request shows counts while the change goes from the commit that it went from then.
     ///
     /// An approve whose reviewer need not read what changed since counts too ([`Turns::looks`]).
     pub fn ballots(
@@ -815,11 +1345,13 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
         let looks = self.recalls(&tally, (subject, sha), until).looks();
         let stand = looks.into_iter().filter(|look| look.recall.is_none());
         let stand: Vec<_> = stand
-            .map(|look| ((look.member, look.verdict.role.as_str()), look.verdict))
+            .map(|look| ((look.voice, look.verdict.role.as_str()), look.verdict))
             .collect();
         // Given before those at the head.
-        let whole = tally.whole.iter().map(|(seat, verdict)| (*seat, *verdict));
-        Ok(stand.into_iter().chain(whole).collect())
+        Ok(Ballots {
+            cast: stand.into_iter().chain(tally.whole.everyones()).collect(),
+            author: tally.whole.author,
+        })
     }
 
     /// The verdicts that count by what was read, and the approves of members whose last verdict was given at another
@@ -847,9 +1379,11 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
     ) -> Result<Tally<'t>, C::Error> {
         Used::tally();
         let task = self.task;
-        let linked = subject
-            .pull_request()
-            .filter(|pr| task.prs.contains_key(*pr));
+        let first = task.first_name(subject);
+        let subject = first.as_ref();
+        let is_change = task.is_held_change(subject);
+        let shown_by = task.link_of(subject);
+        let linked = shown_by.as_ref();
         let named = linked.zip(sha);
         let carried = self.carried(subject, sha)?;
         let at: BTreeSet<Option<&Sha>> =
@@ -868,19 +1402,15 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
         let mut latest = IndexMap::new();
         let mut stepped = IndexMap::new();
         let mut held = BTreeSet::new();
-        let mut last: HashMap<(&str, &str), &Verdict> = HashMap::new();
-        let mut steps: HashMap<(&str, &str), Vec<(&Verdict, &Verdict)>> = HashMap::new();
+        let mut last: HashMap<(Voice<'_>, &str), &Verdict> = HashMap::new();
+        let mut steps: HashMap<(Voice<'_>, &str), Vec<(&Verdict, &Verdict)>> =
+            HashMap::new();
         for entry in thread {
             held.insert(entry.sha());
             let Some(verdict) = entry.verdict() else {
                 continue;
             };
-            for lifted in verdict.lifts.keys() {
-                let seat = (lifted.as_str(), verdict.role.as_str());
-                latest.shift_remove(&seat);
-                stepped.shift_remove(&seat);
-            }
-            let key = (task.member_id(&entry.event.session), verdict.role.as_str());
+            let key = (task.voice(entry), verdict.role.as_str());
             let steps = steps.entry(key).or_default();
             match verdict.read {
                 Some(Scope::Since) => {
@@ -899,16 +1429,22 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
                 }
                 None => {}
             }
-            if entry.counted().is_none() || task.replaced(entry) {
+            let gone = !entry.stands(thread.len()) || task.replaced(entry);
+            if gone || entry.counted().is_none() {
+                continue;
+            }
+            // On GitHub `on_base` below tells it.
+            if linked.is_none() && entry.rebased && verdict.decision == Decision::Approve
+            {
                 continue;
             }
             let late = verdict.decision == Decision::Changes
-                && linked.is_some()
+                && is_change
                 && !held.is_disjoint(&at);
             let asks = linked.filter(|_| verdict.decision == Decision::Approve);
             // One given on a push counts at its commit alone, on the base that its change was shown from.
             let pushed = linked
-                .filter(|_| entry.subject() != subject)
+                .filter(|_| *entry.subject().of(task).first() != *subject)
                 .and_then(|pr| task.pushed.get(pr));
             let shown = pushed.map(|pushed| Verdict {
                 base_sha: Some(pushed.base.clone()),
@@ -928,7 +1464,11 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
                     None => true,
                 };
             let step = measured.iter().find(|(given, _)| ptr::eq(*given, verdict));
-            if !(stands || late || kept.contains(&verdict) || step.is_some()) {
+            if !(stands
+                || late
+                || kept.iter().any(|one| ptr::eq(*one, verdict))
+                || step.is_some())
+            {
                 continue;
             }
             let mut whole = true;
@@ -946,8 +1486,12 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
                 }
             }
         }
+        let change = subject.change();
         Ok(Tally {
-            whole: latest,
+            whole: Ballots {
+                cast: latest,
+                author: change.and_then(|change| task.self_reviewer(&change)),
+            },
             stepped,
         })
     }
@@ -963,19 +1507,18 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
     ) -> Result<Vec<(&'t Verdict, Step)>, C::Error> {
         let task = self.task;
         let author = task.self_reviewer(pr);
-        let mut last: IndexMap<(&str, &str), &'t Verdict> = IndexMap::new();
-        for entry in thread {
+        let mut last: IndexMap<(Voice<'_>, &str), &'t Verdict> = IndexMap::new();
+        for entry in thread.iter().filter(|entry| entry.stands(thread.len())) {
             if let Some(verdict) = entry.counted() {
-                last.insert(
-                    (task.member_id(&entry.event.session), verdict.role.as_str()),
-                    verdict,
-                );
+                last.insert((task.voice(entry), verdict.role.as_str()), verdict);
             }
         }
         let mut steps = Vec::new();
-        for ((member, _), verdict) in last {
-            let counts = at.contains(&verdict.sha.as_ref()) || kept.contains(&verdict);
-            if verdict.decision != Decision::Approve || counts || Some(member) == author {
+        for ((voice, _), verdict) in last {
+            let counts = at.contains(&verdict.sha.as_ref())
+                || kept.iter().any(|one| ptr::eq(*one, verdict));
+            if verdict.decision != Decision::Approve || counts || voice.is_authors(author)
+            {
                 continue;
             }
             if let Some(step) = self.carry.step(pr, sha, verdict)? {
@@ -991,11 +1534,8 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
         subject: &Subject,
         sha: Option<&Sha>,
     ) -> Result<Vec<Sha>, C::Error> {
-        let linked = subject
-            .pull_request()
-            .filter(|pr| self.task.prs.contains_key(*pr));
-        match linked.zip(sha) {
-            Some((pr, sha)) => self.carry.heads(pr, sha),
+        match self.task.link_of(subject).zip(sha) {
+            Some((pr, sha)) => self.carry.heads(&pr, sha),
             None => Ok(Vec::new()),
         }
     }
@@ -1009,13 +1549,10 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
         at: &BTreeSet<Option<&Sha>>,
     ) -> Result<Vec<&'t Verdict>, C::Error> {
         let task = self.task;
-        let mut last: IndexMap<(&str, &str), &'t Verdict> = IndexMap::new();
+        let mut last: IndexMap<(Voice<'_>, &str), &'t Verdict> = IndexMap::new();
         for entry in task.thread(&pr.into()) {
             if let Some(verdict) = entry.counted() {
-                last.insert(
-                    (task.member_id(&entry.event.session), verdict.role.as_str()),
-                    verdict,
-                );
+                last.insert((task.voice(&entry), verdict.role.as_str()), verdict);
             }
         }
         let mut kept = Vec::new();
@@ -1030,36 +1567,30 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
     /// Each position's latest review verdict on a PR at one commit; the author's self-review is not a review.
     pub fn reviews(
         &mut self,
-        pr: &PullRequestRef,
+        pr: &impl NamesChange,
         sha: Option<&Sha>,
     ) -> Result<IndexMap<&'t str, &'t Verdict>, C::Error> {
-        let author = self.task.self_reviewer(pr);
-        let mut reviews = IndexMap::new();
-        for ((member, role), verdict) in self.ballots(&pr.into(), sha, None)? {
-            if Some(member) != author {
-                reviews.insert(role, verdict);
-            }
-        }
-        Ok(reviews)
+        let ballots = self.ballots(&pr.subject(), sha, None)?;
+        let reviews = ballots.reviews();
+        Ok(reviews
+            .map(|((_, role), verdict)| (role, verdict))
+            .collect())
     }
 
     /// Each reviewing member and position whose latest verdict at one commit asks for changes: a member in two
-    /// positions objects in each on its own. Another member's approval of the same position alone does not lift it: that
-    /// member's review names it in its `lifts`. `until` as in [`Turns::ballots`].
+    /// positions objects in each on its own. A later review by another member of the position ends it. `until` as in
+    /// [`Turns::ballots`].
     pub fn objectors(
         &mut self,
-        pr: &PullRequestRef,
+        pr: &impl NamesChange,
         sha: Option<&Sha>,
         until: Option<usize>,
     ) -> Result<Seats<'t>, C::Error> {
-        let author = self.task.self_reviewer(pr);
-        let mut objectors = IndexSet::new();
-        for ((member, role), verdict) in self.ballots(&pr.into(), sha, until)? {
-            if Some(member) != author && verdict.decision == Decision::Changes {
-                objectors.insert((member, role));
-            }
-        }
-        Ok(objectors)
+        let ballots = self.ballots(&pr.subject(), sha, until)?;
+        let objecting = ballots
+            .reviews()
+            .filter(|(_, verdict)| verdict.decision == Decision::Changes);
+        Ok(objecting.map(|(seat, _)| seat).collect())
     }
 
     /// The objectors at one commit, each a member in a position, whose `changes` the team lead, by its review `lead`
@@ -1068,7 +1599,7 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
     /// stands is an escalation.
     pub fn fresh(
         &mut self,
-        pr: &PullRequestRef,
+        pr: &impl NamesChange,
         sha: Option<&Sha>,
         lead: &Verdict,
         objectors: &Seats<'t>,
@@ -1078,7 +1609,7 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
             return Ok(objectors.clone());
         }
         let task = self.task;
-        let thread = task.thread(&pr.into());
+        let thread = task.thread(&pr.subject());
         let Some(at) = thread.iter().rposition(|entry| entry.records(lead)) else {
             // A review from another thread decided none of these.
             return Ok(objectors.clone());
@@ -1088,24 +1619,24 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
                 .counted()
                 .is_some_and(|v| v.decision == Decision::Approve)
         };
-        let dropped: BTreeSet<(&str, &str)> = thread[at..]
+        let dropped: BTreeSet<(Voice<'_>, &str)> = thread[at..]
             .iter()
             .filter(approved)
             .filter_map(|entry| task.seat(entry))
             .collect();
-        // A seat handed back to re-review this commit (`overruled`) brings the lead a new call with its answer here.
-        let recast: BTreeSet<(&str, &str)> = thread[at + 1..]
+        // A seat handed back to re-review this commit brings the lead a new call with its answer here.
+        let recast: BTreeSet<(Voice<'_>, &str)> = thread[at + 1..]
             .iter()
             .filter(|entry| entry.counted().is_some_and(|v| v.sha.as_ref() == sha))
             .filter_map(|entry| task.seat(entry))
             .collect();
-        let older: BTreeSet<(&str, &str)> = self
-            .ballots(&pr.into(), sha, Some(at))?
-            .into_iter()
+        let older: BTreeSet<(Voice<'_>, &str)> = self
+            .ballots(&pr.subject(), sha, Some(at))?
+            .reviews()
             .filter(|(_, v)| v.decision == Decision::Changes && v.sha.as_ref() != sha)
             .map(|(seat, _)| seat)
             .collect();
-        let stood: BTreeSet<(&str, &str)> = self
+        let stood: BTreeSet<(Voice<'_>, &str)> = self
             .objectors(pr, sha, Some(at))?
             .into_iter()
             .filter(|seat| {
@@ -1120,152 +1651,12 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
             .collect())
     }
 
-    /// `member`'s `changes` in `role` given at one commit, standing there when the team lead approved, and standing
-    /// still: the lead dropped or filed its findings, and the member's approve agrees with that decision. A
-    /// `changes` from an older commit judged other code, so its seat reviews this one instead.
-    pub fn overruled(
-        &mut self,
-        pr: &PullRequestRef,
-        sha: &Sha,
-        member: &str,
-        role: &RoleKey,
-    ) -> Result<Option<&'t Verdict>, C::Error> {
-        let task = self.task;
-        let Some(lead) = self.reviews(pr, Some(sha))?.get(task.judge(pr)).copied() else {
-            return Ok(None);
-        };
-        if lead.decision != Decision::Approve
-            || lead.read_since()
-            || Some(member) == task.self_reviewer(pr)
-        {
-            return Ok(None);
-        }
-        let Some(at) = task
-            .thread(&pr.into())
-            .iter()
-            .rposition(|entry| entry.records(lead))
-        else {
-            return Ok(None);
-        };
-        let changes = |v: Option<&&Verdict>| {
-            v.is_some_and(|v| {
-                v.decision == Decision::Changes && v.sha.as_ref() == Some(sha)
-            })
-        };
-        let stood = self.ballots(&pr.into(), Some(sha), Some(at))?;
-        let now = self.ballots(&pr.into(), Some(sha), None)?;
-        let now = now.get(&(member, role.as_str()));
-        let overruled = changes(stood.get(&(member, role.as_str()))) && changes(now);
-        Ok(now.copied().filter(|_| overruled))
-    }
-
-    /// Who must act next on a PR at its latest head in the thread; none for a PR the task does not link.
-    ///
-    /// The author, until its self-review is recorded there; a PR someone outside the company opened has none, so its
-    /// turn starts with the reviewers, and the member that linked it acts as its author. Then the members bound to each
-    /// required group that has no verdict yet; once every position has one, the team lead. On the team lead's changes, the author
-    /// again, once no seat at the head is left to answer ([`Turns::unanswered`]). Once every group approves
-    /// and no member objects, the team lead to merge, with no manager verdict. While one objects: the team
-    /// lead, to decide the round, for a `changes` given after its approve; that member, for one the lead approved
-    /// over. The team lead is the one the task lists, else the standing member whose team-lead verdict stands at the
-    /// head. The manager is woken only where the PR has neither. A PR GitHub reported merged or closed is no one's
-    /// turn, whoever merged it.
-    /// In a company without a team lead ([`Task::judge`]) the manager decides a round where it gave a verdict; where it
-    /// gave none, a standing `changes` is the author's once every position has a verdict, and else the manager merges.
-    pub fn turn(&mut self, pr: &PullRequestRef) -> Result<Option<Turn>, C::Error> {
-        let task = self.task;
-        if let Some(settled) = task.settled.get(pr) {
-            return Ok(Some(Turn::new(
-                Who::Settled(settled.body.state),
-                settled.at,
-                None,
-                &[],
-            )));
-        }
-        let Some(author) = task.prs.get(pr).map(String::as_str) else {
-            return Ok(None);
-        };
-        let entries = task.thread(&pr.into());
-        let Some(last) = entries.last() else {
-            let linked = task.events.iter().find(
-                |e| matches!(&e.body, Body::PrLinked(linked) if pr.is(&linked.url)),
-            );
-            return Ok(
-                linked.map(|linked| Turn::new(Who::Author, linked.at, None, &[author]))
-            );
-        };
-        let (at, sha) = (last.event.at, Task::head(&entries));
-        if !task.outside.contains_key(pr) && self.own(pr, sha)?.is_none() {
-            return Ok(Some(Turn::new(Who::Author, at, sha, &[author])));
-        }
-        let ballots = self.reviews(pr, sha)?;
-        let cast = Cast(ballots.values().copied().collect());
-        let required = task.required_at(&pr.into(), &entries, sha);
-        let missing = cast.unmet(&required, &[]);
-        let silent = cast.silent(&required);
-        let judge = task.judge(pr);
-        let lead = match ballots.get(judge).copied() {
-            Some(lead) if silent.is_empty() => lead,
-            None if silent.is_empty() && judge == MANAGER => {
-                if !self.objectors(pr, sha, None)?.is_empty() {
-                    return Ok(Some(
-                        Turn::new(Who::Author, at, sha, &[author]).missing(&missing),
-                    ));
-                }
-                let who = if missing.is_empty() {
-                    Who::Merge
-                } else {
-                    Who::Reviewers
-                };
-                return Ok(Some(
-                    Turn::new(who, at, sha, &task.managers()).missing(&missing),
-                ));
-            }
-            _ => {
-                let team_lead = [vec![TEAM_LEAD.to_owned()]];
-                let asked: &[Group] = if silent.is_empty() {
-                    &team_lead
-                } else {
-                    &silent
-                };
-                // The author asks standing members by role; it is named only when no task member holds a group asked,
-                // so its own entries never keep a member who sent the PR back asleep.
-                let notify = task.reviewers(pr, asked);
-                let notify = if notify.is_empty() {
-                    vec![author]
-                } else {
-                    notify
-                };
-                return Ok(Some(
-                    Turn::new(Who::Reviewers, at, sha, &notify).missing(&missing),
-                ));
-            }
-        };
-        if lead.decision == Decision::Changes {
-            return Ok(Some(
-                Turn::new(Who::Author, at, sha, &[author]).missing(&missing),
-            ));
-        }
-        if let Some((notify, decide)) = self.contested(pr, sha, lead)? {
-            let turn = Turn::new(Who::Reviewers, at, sha, &notify).missing(&missing);
-            return Ok(Some(Turn { decide, ..turn }));
-        }
-        let leads = self.led_by(pr, sha)?;
-        // Without a team lead a PR may need no review but its author's.
-        if (!required.is_empty() || judge == MANAGER) && missing.is_empty() {
-            return Ok(Some(Turn::new(Who::Merge, at, sha, &leads)));
-        }
-        Ok(Some(
-            Turn::new(Who::Reviewers, at, sha, &leads).missing(&missing),
-        ))
-    }
-
     /// Whom a PR waits on while a member objects at its head, where `lead` is the team lead's approve, and the
     /// positions whose `changes` the lead decides; none while nobody objects. The lead is asked for each `changes`
     /// given after its approve, and each member it approved over for its own.
     fn contested(
         &mut self,
-        pr: &PullRequestRef,
+        pr: &impl NamesChange,
         sha: Option<&Sha>,
         lead: &Verdict,
     ) -> Result<Option<Contest<'t>>, C::Error> {
@@ -1282,7 +1673,7 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
         let stood = objectors
             .iter()
             .filter(|seat| !fresh.contains(*seat))
-            .map(|(member, _)| *member);
+            .map(|(voice, _)| voice.member);
         let notify: IndexSet<&str> = leads.into_iter().chain(stood).collect();
         let decide: IndexSet<&str> = fresh.iter().map(|(_, role)| *role).collect();
         Ok(Some((
@@ -1293,14 +1684,14 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
 
     /// The team leads of a PR: those the task lists, else the standing members whose team-lead verdict counts at `sha`;
     /// the task's managers in a company without a team lead.
-    fn led_by(
+    pub(crate) fn led_by(
         &mut self,
-        pr: &PullRequestRef,
+        pr: &impl NamesChange,
         sha: Option<&Sha>,
     ) -> Result<Vec<&'t str>, C::Error> {
         let task = self.task;
         if task.judge(pr) == MANAGER {
-            return Ok(task.managers());
+            return Ok(task.managers().collect());
         }
         let listed = task.reviewers(pr, &[vec![TEAM_LEAD.to_owned()]]);
         if listed.is_empty() {
@@ -1310,31 +1701,256 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
         }
     }
 
-    /// The members whose team-lead verdict on a PR counts at `sha`.
+    /// The members whose team-lead review of a PR counts at `sha`.
     fn judged_by(
         &mut self,
-        pr: &PullRequestRef,
+        pr: &impl NamesChange,
         sha: Option<&Sha>,
     ) -> Result<Vec<&'t str>, C::Error> {
-        let ballots = self.ballots(&pr.into(), sha, None)?;
+        let ballots = self.ballots(&pr.subject(), sha, None)?;
         Ok(ballots
-            .into_keys()
-            .filter(|(_, role)| *role == TEAM_LEAD)
-            .map(|(member, _)| member)
+            .reviews()
+            .filter(|((_, role), _)| *role == TEAM_LEAD)
+            .map(|((voice, _), _)| voice.member)
             .collect())
+    }
+
+    /// The PR author's latest verdict at one commit: its self-review.
+    pub fn own(
+        &mut self,
+        pr: &impl NamesChange,
+        sha: Option<&Sha>,
+    ) -> Result<Option<&'t Verdict>, C::Error> {
+        let ballots = self.ballots(&pr.subject(), sha, None)?;
+        // What its author said before it was theirs is a peer's review.
+        let thread = self.task.thread(&pr.subject());
+        let own: Vec<&Verdict> = thread
+            .iter()
+            .filter(|entry| entry.own)
+            .filter_map(Entry::verdict)
+            .collect();
+        let is_own = |given: &Verdict| own.iter().any(|one| ptr::eq(*one, given));
+        let mut given = ballots.authors().rev().map(|(_, given)| given);
+        Ok(given.find(|given| is_own(given)))
+    }
+}
+
+impl<'t, C: Carries + ?Sized> Turns<'t, '_, C, &dyn Needs> {
+    /// What a PR waits for at its latest head in the thread; none for a PR the task does not link, or that is merged or
+    /// closed and whose review does not go on.
+    ///
+    /// The author, until its self-review is recorded there; a PR someone outside the company opened has none, so its
+    /// turn starts with the reviewers, and the member that linked it acts as its author. Then the members bound to each
+    /// required group that has no verdict yet; once every position has one, the team lead. On `changes`, the author again, once no
+    /// seat at the head is left to answer ([`Turns::unanswered`]) or their round is over ([`Asks::mover`]). Once every group approves
+    /// and no member objects, the team lead to merge, with no manager verdict. While one objects: the team
+    /// lead, to decide the round, for a `changes` given after its approve; that member, for one the lead approved
+    /// over. The team lead is the one the task lists, else the standing member whose team-lead verdict stands at the
+    /// head; none is waited for where what is known of now asks for no review of one. The manager is woken only where the
+    /// PR has neither. A PR GitHub reported merged or closed has no turn, whoever merged it.
+    /// In a company without a team lead ([`Task::judge`]) the manager decides a round where it gave a verdict; where it
+    /// gave none, a standing `changes` is the author's once every position has a verdict, and else the manager merges.
+    pub fn turn(&mut self, pr: &impl NamesChange) -> Result<Option<Turn>, C::Error> {
+        let task = self.task;
+        if !task.is_reviewed_on(pr) {
+            return Ok(None);
+        }
+        let Some(author) = task.prs.get(pr).map(String::as_str) else {
+            return Ok(None);
+        };
+        let entries = task.thread(&pr.subject());
+        let Some(last) = entries.last() else {
+            let linked = task.events.iter().find(|e| task.brings(&e.body, pr));
+            let asks = match task.starts_with_its_author(pr) {
+                true => Asks::Own,
+                false => Asks::Missing(Vec::new()),
+            };
+            return Ok(
+                linked.map(|linked| Turn::new(Some(asks), linked.at, None, &[author]))
+            );
+        };
+        let (at, sha) = (last.event.at, task.head_of(&pr.subject(), &entries));
+        let needed = task.needed_now(pr, self.needs);
+        if self.is_authors(pr, sha, &needed)? {
+            return Ok(Some(Turn::new(Some(Asks::Own), at, sha, &[author])));
+        }
+        let ballots = self.reviews(pr, sha)?;
+        let cast = Cast(ballots.values().copied().collect());
+        let required = needed.of_others();
+        let missing = cast.unmet(&required, &[]);
+        let silent = cast.silent(&required);
+        let judge = task.judge(pr);
+        let lead = match ballots.get(judge).copied() {
+            Some(lead) if silent.is_empty() => lead,
+            None if silent.is_empty() && judge == MANAGER => {
+                let notify: Vec<&str> = match self.objectors(pr, sha, None)?.is_empty() {
+                    true => task.managers().collect(),
+                    false => vec![author],
+                };
+                let asks = self.asks(pr, sha, Some(&missing))?;
+                return Ok(Some(Turn::new(asks, at, sha, &notify).missing(&missing)));
+            }
+            // No review that it needs is the lead's.
+            None if missing.is_empty() && needed.is_decided() => {
+                let notify = match self.objectors(pr, sha, None)?.is_empty() {
+                    true => self.led_by(pr, sha)?,
+                    false => vec![author],
+                };
+                let asks = self.asks(pr, sha, Some(&missing))?;
+                return Ok(Some(Turn::new(asks, at, sha, &notify)));
+            }
+            _ => {
+                let team_lead = [vec![TEAM_LEAD.to_owned()]];
+                let asked: &[Group] = if silent.is_empty() {
+                    &team_lead
+                } else {
+                    &silent
+                };
+                let asks = self.asks(pr, sha, Some(asked))?;
+                let answers = matches!(&asks, Some(Asks::Changes { silent, .. }) if silent.is_empty());
+                // The author asks standing members by role; it is named only when no task member holds a group asked,
+                // so its own entries never keep a member who sent the PR back asleep, or when every seat spoke and one
+                // asked for changes.
+                let notify = if answers {
+                    Vec::new()
+                } else {
+                    task.reviewers(pr, asked)
+                };
+                let notify = if notify.is_empty() {
+                    vec![author]
+                } else {
+                    notify
+                };
+                return Ok(Some(Turn::new(asks, at, sha, &notify).missing(&missing)));
+            }
+        };
+        // Without a team lead a PR may need no review but its author's.
+        let is_named = needed.is_known() || judge == MANAGER;
+        let asks = self.asks(pr, sha, is_named.then_some(&missing))?;
+        if lead.decision == Decision::Changes {
+            let notify = if matches!(asks, Some(Asks::Again(_))) {
+                self.led_by(pr, sha)?
+            } else {
+                vec![author]
+            };
+            return Ok(Some(Turn::new(asks, at, sha, &notify).missing(&missing)));
+        }
+        if let Some((notify, decide)) = self.contested(pr, sha, lead)? {
+            let turn = Turn::new(asks, at, sha, &notify).missing(&missing);
+            return Ok(Some(Turn { decide, ..turn }));
+        }
+        let leads = self.led_by(pr, sha)?;
+        Ok(Some(Turn::new(asks, at, sha, &leads).missing(&missing)))
+    }
+
+    /// What the review of a PR waits for at `sha`; none once every review it needs is in, as in [`Turn::asks`]. The groups
+    /// `missing` have not approved it there; where nobody named the groups that it needs, there are none, and any reviewer is
+    /// due.
+    pub fn asks(
+        &mut self,
+        pr: &impl NamesChange,
+        sha: Option<&Sha>,
+        missing: Option<&[Group]>,
+    ) -> Result<Option<Asks>, C::Error> {
+        let task = self.task;
+        let objectors = self.objectors(pr, sha, None)?;
+        if objectors.is_empty() {
+            let needed = task.needed_now(pr, self.needs);
+            if self.is_authors(pr, sha, &needed)? {
+                return Ok(Some(Asks::Own));
+            }
+            let is_complete = missing.is_some_and(<[Group]>::is_empty);
+            let missing = missing.unwrap_or_default();
+            return Ok((!is_complete).then(|| Asks::Missing(missing.to_vec())));
+        }
+        let again = |seats: &Seats<'_>| {
+            let roles: IndexSet<&str> = seats.iter().map(|(_, role)| *role).collect();
+            Asks::Again(
+                roles
+                    .into_iter()
+                    .map(|role| vec![role.to_owned()])
+                    .collect(),
+            )
+        };
+        let lead = self.reviews(pr, sha)?.get(task.judge(pr)).copied();
+        if let Some(lead) = lead.filter(|lead| lead.decision == Decision::Approve) {
+            let fresh = self.fresh(pr, sha, lead, &objectors)?;
+            return Ok(Some(match fresh.is_empty() {
+                true => again(&objectors),
+                false => Asks::Lead,
+            }));
+        }
+        let ballots = self.ballots(&pr.subject(), sha, None)?;
+        let answered = |seat: &(Voice<'_>, &str)| {
+            let given = ballots.of(seat);
+            given.is_some_and(|given| task.answered_here(pr, given))
+        };
+        if objectors.iter().all(answered) {
+            return Ok(Some(again(&objectors)));
+        }
+        let entries = task.thread(&pr.subject());
+        let asked = |entry: &&Entry<'_>| {
+            entry
+                .review()
+                .is_some_and(|given| given.decision == Decision::Changes)
+        };
+        // `changes` that were carried here were given at an earlier commit.
+        let first = entries
+            .iter()
+            .filter(asked)
+            .find(|entry| entry.sha() == sha)
+            .or_else(|| entries.iter().rfind(asked))
+            .or(entries.last());
+        let Some(first) = first.map(|entry| entry.event.at) else {
+            return Ok(Some(again(&objectors)));
+        };
+        let silent = self.unanswered(pr)?;
+        Ok(Some(Asks::Changes { first, silent }))
+    }
+
+    /// Whether a PR that is `needed` so waits for its author's own word at `sha`: none is there, or it does not approve where
+    /// it may stand for reviews, which are then never a reviewer's to give.
+    fn is_authors(
+        &mut self,
+        pr: &impl NamesChange,
+        sha: Option<&Sha>,
+        needed: &Needed,
+    ) -> Result<bool, C::Error> {
+        let own = self.own(pr, sha)?;
+        let approves = own.is_some_and(|own| own.decision == Decision::Approve);
+        Ok(self.task.starts_with_its_author(pr) && own.is_none()
+            || needed.is_authors_too() && !approves)
+    }
+
+    /// Whether each review that `pr` needs at `sha` is in, the team lead's too. Not so while nobody knows which it needs.
+    pub fn is_reviewed(
+        &mut self,
+        pr: &impl NamesChange,
+        sha: &Sha,
+    ) -> Result<bool, C::Error> {
+        let (task, subject) = (self.task, pr.subject());
+        let recorded = task.required_at(&subject, &task.thread(&subject), Some(sha));
+        let facts = self.needs.facts(task, &pr.name(), sha);
+        let needed = task.needed(pr, recorded, facts);
+        if !needed.is_known() {
+            return Ok(false);
+        }
+        let ballots = self.reviews(pr, Some(sha))?;
+        let is_in = |group: &Group| ballots.values().any(|one| one.role.meets(group));
+        Ok(needed.of_others().iter().all(is_in))
     }
 
     /// The seats a PR's author waits on at its latest head before it pushes again: the silent ones, and the
     /// team lead's while it has no verdict there, since its call on the others' findings is part of the round.
-    pub fn unanswered(&mut self, pr: &PullRequestRef) -> Result<Vec<Group>, C::Error> {
+    pub fn unanswered(&mut self, pr: &impl NamesChange) -> Result<Vec<Group>, C::Error> {
         let task = self.task;
-        let entries = task.thread(&pr.into());
+        let entries = task.thread(&pr.subject());
         if entries.is_empty() {
             return Ok(Vec::new());
         }
-        let sha = Task::head(&entries);
+        let sha = task.head_of(&pr.subject(), &entries);
         let ballots = self.reviews(pr, sha)?;
-        let required = task.required_at(&pr.into(), &entries, sha);
+        let required = task.needed_now(pr, self.needs).of_others();
         let deciding = !ballots.contains_key(task.judge(pr));
         let mut groups = Cast(ballots.values().copied().collect()).silent(&required);
         if deciding {
@@ -1351,13 +1967,13 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
     /// head is the team lead's to fill, or a `changes` given after the lead's approve awaits the lead's call. None
     /// before the author's own approve there, since the author hasn't called it ready, nor while a reviewer asks for
     /// changes there: those are the author's to answer first.
-    pub fn judges(&mut self, pr: &PullRequestRef) -> Result<Option<Turn>, C::Error> {
-        let Some(turn) = self.turn(pr)?.filter(|turn| turn.who == Who::Reviewers) else {
+    pub fn judges(&mut self, pr: &impl NamesChange) -> Result<Option<Turn>, C::Error> {
+        let Some(turn) = self.turn(pr)?.filter(|turn| !turn.is_complete()) else {
             return Ok(None);
         };
         let sha = turn.sha.as_ref();
         let own = self.own(pr, sha)?;
-        if !self.task.outside.contains_key(pr)
+        if self.task.starts_with_its_author(pr)
             && own.is_none_or(|own| own.decision != Decision::Approve)
         {
             return Ok(None);
@@ -1375,51 +1991,34 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
 
     /// Whether the PR's turn is its merge: not while a position is missing or objects, while no write recorded the
     /// required groups, or once the PR is merged or closed.
-    pub fn complete(&mut self, pr: &PullRequestRef) -> Result<bool, C::Error> {
-        Ok(self.turn(pr)?.is_some_and(|turn| turn.who == Who::Merge))
-    }
-
-    /// The PR author's latest verdict at one commit: its self-review.
-    pub fn own(
-        &mut self,
-        pr: &PullRequestRef,
-        sha: Option<&Sha>,
-    ) -> Result<Option<&'t Verdict>, C::Error> {
-        let Some(author) = self.task.self_reviewer(pr) else {
-            return Ok(None);
-        };
-        let ballots = self.ballots(&pr.into(), sha, None)?;
-        Ok(ballots
-            .into_iter()
-            .rev()
-            .find(|((m, _), _)| *m == author)
-            .map(|(_, v)| v))
+    pub fn complete(&mut self, pr: &impl NamesChange) -> Result<bool, C::Error> {
+        Ok(self.turn(pr)?.is_some_and(|turn| turn.is_complete()))
     }
 
     /// Who takes a complete PR on: the team lead that judged its latest commit; the task's managers in a company without
     /// a team lead.
-    pub fn leads(&mut self, pr: &PullRequestRef) -> Result<Vec<&'t str>, C::Error> {
+    pub fn leads(&mut self, pr: &impl NamesChange) -> Result<Vec<&'t str>, C::Error> {
         if self.task.judge(pr) == MANAGER {
-            return Ok(self.task.managers());
+            return Ok(self.task.managers().collect());
         }
         let sha = self.turn(pr)?.and_then(|turn| turn.sha);
         self.judged_by(pr, sha.as_ref())
     }
 
-    /// Each review group a PR requires at its latest head in the thread. A group is sent back while a member's latest
+    /// Each review group a PR needs at its latest head in the thread, by [`Task::needed`]. A group is sent back while a member's latest
     /// verdict there asks for changes, approved once one approves, else waiting on the task's members it falls to, or
     /// on the `standing` members whose position is in it and that take the seat. Its author holds none, so a
     /// group no other member is in has no holder. Each waits since the first entry at the head or at an earlier head
     /// it carries.
     pub fn seats(
         &mut self,
-        pr: &PullRequestRef,
+        pr: &impl NamesChange,
         standing: &Seating,
     ) -> Result<Vec<Seat>, C::Error> {
         let task = self.task;
-        let entries = task.thread(&pr.into());
-        let sha = Task::head(&entries);
-        let carried = self.carried(&pr.into(), sha)?;
+        let entries = task.thread(&pr.subject());
+        let sha = task.head_of(&pr.subject(), &entries);
+        let carried = self.carried(&pr.subject(), sha)?;
         let at_head = |entry: &&Entry<'_>| {
             entry.sha() == sha
                 || entry
@@ -1430,18 +2029,19 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
             return Ok(Vec::new());
         };
         let author = task.self_reviewer(pr);
-        let ballots: Vec<(&str, &Verdict)> = self
-            .ballots(&pr.into(), sha, None)?
-            .into_iter()
-            .filter(|((m, _), _)| Some(*m) != author)
-            .map(|((m, _), v)| (m, v))
+        let repo = task.repo_of(pr);
+        let ballots: Vec<(Voice<'_>, &Verdict)> = self
+            .ballots(&pr.subject(), sha, None)?
+            .reviews()
+            .map(|((voice, _), v)| (voice, v))
             .collect();
         let mut seats = Vec::new();
-        for group in task.required_at(&pr.into(), &entries, sha) {
-            let mut cast: IndexMap<&str, Decision> = IndexMap::new();
+        let required = task.needed_now(pr, self.needs).of_others();
+        for group in required {
+            let mut cast: IndexMap<Voice<'_>, Decision> = IndexMap::new();
             for (member, verdict) in &ballots {
-                if verdict.role.is_in(&group) {
-                    cast.insert(member, verdict.decision);
+                if verdict.role.meets(&group) {
+                    cast.insert(*member, verdict.decision);
                 }
             }
             let state = match (
@@ -1452,13 +2052,14 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
                 (false, false) => Seated::Approved,
                 (false, true) => Seated::Waiting,
             };
-            let mut holders: Vec<&str> = cast.keys().copied().collect();
+            let mut holders: Vec<&str> = cast.keys().map(|voice| voice.member).collect();
             if holders.is_empty() {
                 holders = task.reviewers(pr, std::slice::from_ref(&group));
             }
             if holders.is_empty() {
-                holders = standing
-                    .takers(pr, &group)
+                holders = repo
+                    .iter()
+                    .flat_map(|repo| standing.takers(repo, &group))
                     .filter(|session| Some(*session) != author)
                     .collect();
             }

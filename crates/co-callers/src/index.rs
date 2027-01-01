@@ -1,12 +1,18 @@
 //! The index: each piece of code that runs, and who names it.
 
 use crate::{
-    Kind,
-    Place,
-    Source,
+    NoPart,
     lints::Lints,
+    missing::Missing,
+    reader::Taken as _,
+    remarks::Remarks,
+    testcode::TestFiles,
+    tests::Tests,
 };
-use co_core::Sha;
+use co_core::{
+    Sha,
+    ShortSha as _,
+};
 use co_facts::{
     Given,
     Shape,
@@ -21,21 +27,30 @@ use std::{
         BTreeMap,
         BTreeSet,
     },
+    fmt,
+    io::Read,
     mem,
     ops::Not,
+    path::PathBuf,
 };
 
-/// What makes an index: this crate, the form of the facts and the clippies, by a digest of their code.
-pub(crate) const MAKER: &str = env!("CO_CALLERS_CODE");
+/// What makes an index, by a digest of its code: this crate without `apart`, the form of the facts and the clippies. It does not
+/// cover the packages of other people, nor `co-core` and `co-sys` but for what tells deployed contracts from others: whoever has
+/// an index made otherwise by a change there raises [`FORM`].
+pub const MAKER: &str = env!("CO_CALLERS_CODE");
 
-/// Who calls whom at one commit.
+/// The number of the form in which a file holds an [`Index`]. An older version's file is read as long as its number is this.
+pub(crate) const FORM: u32 = 10;
+
+/// Who calls whom at one commit. Whoever renames, removes or adds a field here or in a type that it holds, or gives one
+/// another sense, raises [`FORM`]: else an older file reads as if it held nothing there.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Index {
     /// The commit.
     pub(crate) commit: Sha,
     /// Each function, constant and type, by its file and line.
     pub(crate) items: Vec<Item>,
-    /// The files whose code the compiler read; none where nothing was compiled.
+    /// The files whose code was read, by the compiler where it is Rust; none where the indexer did not tell.
     #[serde(default)]
     pub(crate) files: Option<BTreeSet<String>>,
     /// What is missing from it wherever a change stands, a sentence each.
@@ -44,19 +59,163 @@ pub struct Index {
     /// What the commit itself keeps the compiler from reading, a clause each, with why.
     #[serde(default)]
     pub(crate) unread: BTreeMap<String, String>,
+    /// The same of what needs a folder that the commit's own `.gitignore` keeps out of it.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(crate) ignored: BTreeMap<String, String>,
+    /// Where a program would stand that reads some of what is missing: nothing stands there.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub(crate) absent: BTreeSet<PathBuf>,
+    /// Whether another try may give some of what is missing.
+    #[serde(default, skip_serializing_if = "Not::not")]
+    pub(crate) later: bool,
     /// The packages in the repository that are no members of its workspace, by their folders: none of their code was read.
     /// None where nothing was compiled.
     #[serde(default)]
     pub(crate) outside: Option<BTreeMap<String, String>>,
-    /// What the lints find in its Rust code; none where nothing was compiled.
+    /// Which files are tests by their place.
+    #[serde(default)]
+    pub(crate) test_files: TestFiles,
+    /// What the lints find in its code; none where no compiler read any.
     #[serde(default)]
     pub(crate) lints: Option<Lints>,
     /// The types whose names clap or serde reads; none where nothing was compiled.
     #[serde(default)]
     pub(crate) shapes: Option<Vec<Shape>>,
+    /// Its tests, until a shelf keeps them apart from it; none where nothing was compiled.
+    #[serde(default, skip_serializing)]
+    pub(crate) tests: Option<Tests>,
+    /// What clippy says of the commit, until a shelf keeps it apart from it; none where no compiler looked at all of it.
+    #[serde(default, skip_serializing)]
+    pub(crate) remarks: Option<Remarks>,
     /// Who made it, by the place where it was kept.
     #[serde(skip)]
     pub(crate) source: Source,
+}
+
+/// Who made an index.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Source {
+    /// The daemon, from the main branch.
+    #[default]
+    Run,
+    /// A member, by hand.
+    Member,
+}
+
+impl Source {
+    pub(crate) fn is_run(&self) -> bool {
+        *self == Source::Run
+    }
+}
+
+/// The kinds of entry points.
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize,
+)]
+#[serde(rename_all = "kebab-case")]
+pub enum Kind {
+    /// A command that is typed.
+    Command,
+    /// A hook that another program starts.
+    Hook,
+    /// Work that is done at its hour.
+    Duty,
+    /// A question that a daemon or a server answers.
+    Route,
+    /// A button of a page.
+    Button,
+    /// A file whose form is read.
+    FileForm,
+    /// Work that goes on beside the rest, on a thread or a task of its own.
+    Task,
+    /// What a library calls by its trait, such as with a message, an event or a request.
+    Handler,
+    /// A function that a program in another language calls.
+    Export,
+    /// A public function of a library, whose callers are elsewhere.
+    Public,
+    /// What a contract does once, as it is deployed.
+    Deployment,
+}
+
+/// As a sentence names it, before the entry point's name.
+impl fmt::Display for Kind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Kind::Command => "command",
+            Kind::Hook => "hook",
+            Kind::Duty => "duty",
+            Kind::Route => "route",
+            Kind::Button => "button",
+            Kind::FileForm => "file read by",
+            Kind::Task => "task",
+            Kind::Handler => "handler",
+            Kind::Export => "exported function",
+            Kind::Public => "public function",
+            Kind::Deployment => "deployment by",
+        })
+    }
+}
+
+/// A line of a file.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct Place {
+    /// The file's path in the repository.
+    pub file: String,
+    /// The line, counted from 1.
+    pub line: u32,
+}
+
+impl fmt::Display for Place {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        // A path may hold a line break: it stays on the line of its place.
+        write!(f, "{}:{}", self.file.escape_debug(), self.line)
+    }
+}
+
+/// An index with all that was found with it.
+#[derive(Serialize)]
+pub(crate) struct Whole<'i> {
+    #[serde(flatten)]
+    index: &'i Index,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tests: Option<&'i Tests>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    remarks: Option<&'i Remarks>,
+}
+
+impl<'i> Whole<'i> {
+    /// That of `index`.
+    pub(crate) fn of(index: &'i Index) -> Whole<'i> {
+        Whole {
+            index,
+            tests: index.tests.as_ref(),
+            remarks: index.remarks.as_ref(),
+        }
+    }
+}
+
+/// What an item is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum What {
+    /// A function or a method.
+    Function,
+    /// A type or a trait: whoever names it may meet a change of it.
+    Type,
+    /// A constant or a variable, which is read and not called.
+    Value,
+}
+
+impl fmt::Display for What {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            What::Function => "function",
+            What::Type => "type",
+            What::Value => "value",
+        })
+    }
 }
 
 /// A function, a constant or a type.
@@ -70,8 +229,8 @@ pub(crate) struct Item {
     pub(crate) first: u32,
     /// Its last line.
     pub(crate) last: u32,
-    /// Whether it is a type or a trait, so that whoever names it may meet the change.
-    pub(crate) is_type: bool,
+    /// What it is.
+    pub(crate) what: What,
     /// Whether it is a test, or serves tests alone.
     pub(crate) test: bool,
     /// What a person or a program knows it as.
@@ -97,7 +256,7 @@ pub(crate) struct Call {
 }
 
 /// How a caller names an item.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub(crate) enum How {
     /// By itself.
     Named,
@@ -105,50 +264,79 @@ pub(crate) enum How {
     Trait,
     /// By a type: that is what changed, or its trait is another repository's, whose code calls the function.
     Type,
+    /// By a call of a contract whose code is chosen as that is deployed or called.
+    Picked,
 }
 
 impl How {
     /// How far the caller stands from the item.
     pub(crate) fn steps(self) -> u32 {
         match self {
-            How::Named | How::Trait => 1,
+            How::Named | How::Trait | How::Picked => 1,
             How::Type => 3,
         }
     }
 
     /// Its place among several calls of one caller: the surest first.
     pub(crate) fn rank(self) -> (u32, bool) {
-        (self.steps(), self.unsure())
+        (self.steps(), self != How::Named)
     }
 
-    /// Whether another code may be meant.
-    pub(crate) fn unsure(self) -> bool {
-        self != How::Named
+    /// Whether a trait or a closure stands between, so that another code than the item, which is `what`, may be meant. Who names
+    /// a changed type means it; who names the type of a function may run that by another repository's trait.
+    pub(crate) fn unsure(self, what: What) -> bool {
+        match self {
+            How::Named => false,
+            How::Trait | How::Picked => true,
+            How::Type => what != What::Type,
+        }
     }
 }
+
+/// The most places that are kept for programs which are not installed: contracts may name as many compilers as they like.
+const MOST_ABSENT: usize = 60;
 
 /// The most letters of a name that others wrote.
 const LONGEST: usize = 240;
+/// The most of what is said of a place of theirs.
+const SAYS: usize = 1000;
 
 /// A text that others wrote.
-pub(crate) trait Cut {
+pub trait Cut {
     /// Its letters and the signs that stand in a name, a type, a route or a path, as many as a name may have.
-    fn cut(&mut self) {
-        self.cut_to(LONGEST);
-    }
+    fn cut(&mut self);
 
-    /// The same of a text that may have `most` of them.
-    fn cut_to(&mut self, most: usize);
+    /// The same of a sentence on one line, which may have more of them and quotes code, backslashes too.
+    fn cut_says(&mut self);
 }
 
 impl Cut for String {
-    fn cut_to(&mut self, most: usize) {
-        let stays = |letter: &char| {
-            letter.is_alphanumeric() || (' '..='~').contains(letter) && *letter != '\\'
-        };
-        if self.chars().count() > most || !self.chars().all(|letter| stays(&letter)) {
-            *self = self.chars().filter(stays).take(most).collect();
+    fn cut(&mut self) {
+        let stays = |letter: &char| letter.is_seen() && *letter != '\\';
+        if self.chars().count() > LONGEST || !self.chars().all(|letter| stays(&letter)) {
+            *self = self.chars().filter(stays).take(LONGEST).collect();
         }
+    }
+
+    fn cut_says(&mut self) {
+        // What stood on two lines stays two words.
+        let on_one = self.chars().map(|letter| match letter {
+            '\n' | '\r' | '\t' => ' ',
+            letter => letter,
+        });
+        *self = on_one.filter(Seen::is_seen).take(SAYS).collect();
+    }
+}
+
+/// A sign as a reader sees it.
+trait Seen {
+    /// Whether it is a letter, a digit or a sign of ASCII: any other may look like one of these, or like none.
+    fn is_seen(&self) -> bool;
+}
+
+impl Seen for char {
+    fn is_seen(&self) -> bool {
+        self.is_alphanumeric() || (' '..='~').contains(self)
     }
 }
 
@@ -215,10 +403,12 @@ impl Index {
             }
         }
         self.gaps.iter_mut().for_each(Cut::cut);
-        self.unread = mem::take(&mut self.unread)
-            .into_iter()
-            .map(|(part, why)| (cut(part), cut(why)))
-            .collect();
+        for parts in [&mut self.unread, &mut self.ignored] {
+            *parts = mem::take(parts)
+                .into_iter()
+                .map(|(part, why)| (cut(part), cut(why)))
+                .collect();
+        }
         self.files = self.files.map(|files| files.into_iter().map(cut).collect());
         self.outside = self.outside.map(|outside| {
             let outside = outside.into_iter();
@@ -226,7 +416,101 @@ impl Index {
                 .map(|(folder, package)| (cut(folder), cut(package)))
                 .collect()
         });
+        self.tests = self.tests.map(Tests::cut);
         self
+    }
+
+    /// The index without the list of its tests, by which nobody is to pick any.
+    pub fn without_tests(self) -> Index {
+        Index {
+            tests: None,
+            ..self
+        }
+    }
+
+    /// Tells that a part of the commit is missing: `what`, a sentence without its full stop, and `why`.
+    pub(crate) fn leave_out(&mut self, what: String, why: NoPart) {
+        self.gaps.push(format!("{what}: {why}."));
+        self.miss(what, why);
+    }
+
+    /// Which of `files` something in its commit keeps from the compiler, each with why; none while another try may read more.
+    pub(crate) fn keeps<'f>(
+        &self,
+        files: impl Iterator<Item = &'f String>,
+    ) -> BTreeMap<String, String> {
+        let keeps = |file: &String| {
+            let mut unread = self.unread.iter();
+            let (_, why) = unread.find(|(part, _)| {
+                Missing::of(part).is_some_and(|part| part.covers(file))
+            })?;
+            let commit = self.commit.short_sha();
+            let why = format!(
+                "the compiler can't read it in {commit}, the commit before the change, by a fault of that commit: {why}"
+            );
+            Some((file.clone(), why))
+        };
+        match self.later {
+            true => BTreeMap::new(),
+            false => files.filter_map(keeps).collect(),
+        }
+    }
+
+    /// The same without the line that tells it.
+    pub(crate) fn miss(&mut self, what: String, why: NoPart) {
+        match why {
+            NoPart::InCommit(why) => {
+                self.unread.insert(what, why);
+            }
+            NoPart::Ignored(why) => {
+                self.ignored.insert(what, why);
+            }
+            NoPart::NotInstalled { absent, .. } => self.lack(absent),
+            NoPart::NoNetwork(_) | NoPart::ForNow(_) => self.later = true,
+        }
+    }
+
+    /// Notes that a program is not installed, which one of the paths `absent` would hold.
+    fn lack(&mut self, absent: impl IntoIterator<Item = PathBuf>) {
+        let room = MOST_ABSENT.saturating_sub(self.absent.len());
+        self.absent.extend(absent.into_iter().take(room));
+    }
+
+    /// The same where it stays, since a later try gave less: it waits for the next one, and no more for a program that stands
+    /// where it was looked for.
+    pub(crate) fn waits_on(mut self) -> Index {
+        self.later = true;
+        self.absent.retain(|place| !place.is_taken());
+        self
+    }
+
+    /// Whether another try may give some of what is missing from it.
+    pub fn may_grow(&self) -> bool {
+        self.later
+    }
+
+    /// Whether it is made again: at a later try, or once a program is installed.
+    pub(crate) fn is_part(&self) -> bool {
+        self.later || !self.absent.is_empty()
+    }
+
+    /// What is missing from it, a sentence each, where it is made again.
+    pub(crate) fn lacks_now(&self) -> Vec<String> {
+        match self.is_part() {
+            true => self.gaps.clone(),
+            false => Vec::new(),
+        }
+    }
+
+    /// Whether it read a file that `other` did not.
+    pub(crate) fn reads_beyond(&self, other: &Index) -> bool {
+        let read = self.files.iter().flatten();
+        read.into_iter().any(|file| {
+            !other
+                .files
+                .as_ref()
+                .is_some_and(|files| files.contains(file))
+        })
     }
 
     /// The commit it tells of.
@@ -234,13 +518,43 @@ impl Index {
         &self.commit
     }
 
-    /// The index as a file holds it.
-    pub fn written(&self) -> serde_json::Result<Vec<u8>> {
-        serde_json::to_vec(self)
+    /// Takes in `part`, what the reader of another language found in the same commit.
+    pub(crate) fn join(&mut self, mut part: Index) {
+        let before = u32::try_from(self.items.len()).unwrap_or(u32::MAX);
+        self.items.extend(part.items.into_iter().map(|mut item| {
+            for call in &mut item.callers {
+                call.by = call.by.saturating_add(before);
+            }
+            item
+        }));
+        if let Some(files) = part.files {
+            self.files.get_or_insert_default().extend(files);
+        }
+        if let Some(outside) = part.outside {
+            self.outside.get_or_insert_default().extend(outside);
+        }
+        // Each reader tells of the settings that do not read.
+        part.gaps.retain(|gap| !self.gaps.contains(gap));
+        self.gaps.extend(part.gaps);
+        self.unread.extend(part.unread);
+        self.ignored.extend(part.ignored);
+        self.lack(part.absent);
+        self.later |= part.later;
+        match (&mut self.lints, part.lints) {
+            (Some(lints), Some(more)) => lints.join(more),
+            (lints, more) => *lints = lints.take().or(more),
+        }
+        self.shapes = self.shapes.take().or(part.shapes);
+        self.remarks = self.remarks.take().or(part.remarks);
     }
 
-    /// The index that `bytes` hold.
-    pub fn read(bytes: &[u8]) -> serde_json::Result<Index> {
-        serde_json::from_slice(bytes)
+    /// The index as one file, with what a shelf keeps apart from it.
+    pub fn written(&self) -> serde_json::Result<Vec<u8>> {
+        serde_json::to_vec(&Whole::of(self))
+    }
+
+    /// The index that `file` holds. Its text is larger than the index itself, so it is parsed as it is read.
+    pub fn read(file: impl Read) -> serde_json::Result<Index> {
+        serde_json::from_reader(file)
     }
 }

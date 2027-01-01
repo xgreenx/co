@@ -13,7 +13,10 @@ use co_github::{
     Tips,
 };
 
-use super::Carries;
+use super::{
+    Carries,
+    Task,
+};
 
 /// The carry a write's `status.md` renders with: the writer's for the PR its event judges and none for every other PR,
 /// so a write to a task with many open PRs asks GitHub about one of them at most.
@@ -23,10 +26,10 @@ pub(crate) struct Judged<'c, C: Carries + ?Sized> {
 }
 
 impl<'c, C: Carries + ?Sized> Judged<'c, C> {
-    /// `carry` for the PR `body` judges, a verdict's subject; for any other event, for no PR.
-    pub(crate) fn of(body: &'c Body, carry: &'c mut C) -> Judged<'c, C> {
+    /// `carry` for the PR `body` of `task` judges, a verdict's subject; for any other event, for no PR.
+    pub(crate) fn of(task: &'c Task, body: &'c Body, carry: &'c mut C) -> Judged<'c, C> {
         let pr = match body {
-            Body::Verdict(verdict) => verdict.subject.pull_request(),
+            Body::Verdict(verdict) => verdict.subject.of(task).link(),
             _ => None,
         };
         Judged { pr, carry }

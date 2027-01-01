@@ -3,7 +3,10 @@
 //! read from GitHub, whatever the doer said.
 
 use std::{
-    collections::BTreeMap,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
     error::Error,
     path::PathBuf,
 };
@@ -17,7 +20,10 @@ use co_core::{
     Repo,
     RunRef,
     Sha,
-    company::OWNER_LOGIN,
+    company::{
+        APP_LOGIN,
+        OWNER_LOGIN,
+    },
 };
 use co_sys::FileLock;
 use serde::{
@@ -38,7 +44,10 @@ use crate::{
     github::gh::Sign,
 };
 
+pub(crate) mod action_file;
+mod comment;
 pub(crate) mod doers;
+pub(crate) mod folder;
 pub(crate) mod form;
 pub(crate) mod program;
 mod pull_request;
@@ -68,6 +77,15 @@ pub enum Act {
         pr: PullRequestRef,
         /// The commit it ends at.
         head: Sha,
+    },
+    /// Writes a comment on a pull request.
+    Comment {
+        /// The pull request.
+        pr: PullRequestRef,
+        /// The commit that it speaks of.
+        head: Sha,
+        /// What it says.
+        text: String,
     },
     /// Starts a workflow on a branch. GitHub starts it on whatever the branch ends at by then.
     StartWorkflow {
@@ -179,13 +197,17 @@ impl Act {
                 Kind::Apply
             }
             Act::PublishRelease { .. } => Kind::Release,
+            // The App writes it, whoever does the other acts of the kind.
+            Act::Comment { .. } => Kind::Approve,
         }
     }
 
     /// The repository it is done in.
     pub fn repo(&self) -> &Repo {
         match self {
-            Act::Merge { pr, .. } | Act::Approve { pr, .. } => &pr.repo,
+            Act::Merge { pr, .. } | Act::Approve { pr, .. } | Act::Comment { pr, .. } => {
+                &pr.repo
+            }
             Act::StartWorkflow { repo, .. } | Act::PublishRelease { repo, .. } => repo,
             Act::Rerun { run, .. }
             | Act::Cancel { run, .. }
@@ -196,7 +218,9 @@ impl Act {
     /// The pull request it is about; none for a run's, a workflow's or a release's.
     pub fn pr(&self) -> Option<&PullRequestRef> {
         match self {
-            Act::Merge { pr, .. } | Act::Approve { pr, .. } => Some(pr),
+            Act::Merge { pr, .. } | Act::Approve { pr, .. } | Act::Comment { pr, .. } => {
+                Some(pr)
+            }
             Act::StartWorkflow { .. }
             | Act::Rerun { .. }
             | Act::Cancel { .. }
@@ -210,6 +234,7 @@ impl Act {
         match self {
             Act::Merge { head, .. }
             | Act::Approve { head, .. }
+            | Act::Comment { head, .. }
             | Act::StartWorkflow { head, .. }
             | Act::Rerun { head, .. }
             | Act::Cancel { head, .. }
@@ -224,6 +249,7 @@ impl Act {
         match &mut act {
             Act::Merge { head: at, .. }
             | Act::Approve { head: at, .. }
+            | Act::Comment { head: at, .. }
             | Act::StartWorkflow { head: at, .. }
             | Act::Rerun { head: at, .. }
             | Act::Cancel { head: at, .. }
@@ -237,7 +263,9 @@ impl Act {
     /// workflow's runs, the repository's releases.
     pub fn page(&self) -> String {
         match self {
-            Act::Merge { pr, .. } | Act::Approve { pr, .. } => pr.to_string(),
+            Act::Merge { pr, .. } | Act::Approve { pr, .. } | Act::Comment { pr, .. } => {
+                pr.to_string()
+            }
             Act::Rerun { run, .. }
             | Act::Cancel { run, .. }
             | Act::ApproveRun { run, .. } => run.to_string(),
@@ -291,7 +319,7 @@ pub struct Before {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub program: bool,
     /// GitHub's number of the newest one there of what the act makes: a run of the workflow, a review of the pull
-    /// request.
+    /// request, a comment on it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub newest: Option<u64>,
     /// The approvals the run has that waits for one more.
@@ -310,15 +338,34 @@ pub struct Before {
 }
 
 impl Before {
+    /// What stood on a pull request at `at`, whose newest comment was `newest`, before the App wrote another one.
+    pub fn comment(at: At, newest: Option<u64>) -> Before {
+        Before {
+            at,
+            by: APP_LOGIN.get().map(str::to_owned),
+            program: false,
+            newest,
+            approvals: Vec::new(),
+            base: None,
+            draft: false,
+            pressed: false,
+        }
+    }
+
+    /// Whether the owner's account does it; never where the company names none.
+    fn by_owner(&self) -> bool {
+        self.by.as_deref().is_some_and(|by| by == OWNER_LOGIN)
+    }
+
     /// Whether it is done from the owner's account, and they pressed nothing for it.
     fn by_agent(&self) -> bool {
-        !self.pressed && self.by.as_deref() == Some(&*OWNER_LOGIN)
+        !self.pressed && self.by_owner()
     }
 
     /// Whether a rule of the branch is GitHub's to judge: the owner decided the merge, and it runs on their account.
     /// Any other merge stops at the rule here, since GitHub's call lets an account pass that the rule doesn't bind.
     fn passes_rules(&self) -> bool {
-        self.pressed && !self.program && self.by.as_deref() == Some(&*OWNER_LOGIN)
+        self.pressed && !self.program && self.by_owner()
     }
 
     /// Whether `login` is the doer's, as far as the company names it.
@@ -326,6 +373,12 @@ impl Before {
         self.by
             .as_deref()
             .is_none_or(|by| Login::from(by) == Login::from(login))
+    }
+
+    /// Whether `login` is the doer's or another one that the company acts by: a member, the daemon and the owner may press one
+    /// merge in the same seconds.
+    fn is_ours(&self, login: &str) -> bool {
+        self.names(login) || Login::from(login).opened_by_us()
     }
 }
 
@@ -565,6 +618,12 @@ pub enum ActError {
     /// The account that does it can't sign in.
     #[error("no sign-in for it: {0}")]
     SignIn(#[source] Box<dyn Error + Send + Sync>),
+    /// It is done from the owner's account, and the settings name none.
+    #[error(
+        "it is done from the owner's GitHub account, and the settings name none: write `login = \"<it>\"` under `[owner]` in \
+         build/company.toml"
+    )]
+    NoOwnerLogin,
     /// GitHub did not answer as the account signed in.
     #[error("GitHub did not answer the sign-in: {0}")]
     Unanswered(#[source] Box<dyn Error + Send + Sync>),
@@ -582,6 +641,35 @@ pub enum ActError {
     /// GitHub did not say what stands there.
     #[error(transparent)]
     GitHub(#[from] GitHubError),
+}
+
+impl ActError {
+    /// Whether GitHub said no to the call itself, so that the same call gets the same answer.
+    pub fn refused(&self) -> bool {
+        let ActError::GitHub(error) = self else {
+            return false;
+        };
+        !error.limited() && error.refused(|status| (400..500).contains(&status))
+    }
+}
+
+/// What the company's approval of a pull request comes to at its head, by its review round.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Approval {
+    /// Every review that the change needs approves it.
+    Due {
+        /// The head.
+        head: Sha,
+        /// When the newest of the reviews was given.
+        since: At,
+    },
+    /// Somebody asks for changes there or holds it, so none may stand.
+    Undue {
+        /// The head.
+        head: Sha,
+    },
+    /// Something is still to come: none is given, and one that stands stays.
+    Open,
 }
 
 /// The taking back of a merged pull request by the owner's recorded word.
@@ -633,6 +721,27 @@ pub trait Acting {
         Err(ActError::Stands(format!(
             "no approval of {} can be taken back here",
             act.page()
+        )))
+    }
+
+    /// Has the App approve `head` of the open `pr`. GitHub's own no is an [`ActError::refused`]; any other error may pass,
+    /// and after one that is no answer the approval may stand all the same.
+    fn approve(&self, pr: &PullRequestRef, _head: &Sha) -> Result<(), ActError> {
+        Err(ActError::Stands(format!(
+            "the App can't approve {pr} from here"
+        )))
+    }
+
+    /// Takes back those of the App's `approvals`, by GitHub's numbers, that still stand on the open `pr`, whatever commit
+    /// each was given for, while `head` is its newest commit; whether it is. One that anybody else gave stays.
+    fn retract(
+        &self,
+        pr: &PullRequestRef,
+        _head: &Sha,
+        _approvals: &BTreeSet<u64>,
+    ) -> Result<bool, ActError> {
+        Err(ActError::Stands(format!(
+            "no approval of {pr} can be taken back here"
         )))
     }
 

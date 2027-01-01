@@ -13,6 +13,7 @@ use co_core::daemon::{
     Unanswered,
     ask,
 };
+use co_github::CountedCall;
 use serde::{
     Deserialize,
     Serialize,
@@ -61,6 +62,9 @@ pub enum Wanted {
         repo: String,
         /// What it may do there.
         scope: Scope,
+        /// What the call asks with it, where it is one of gh.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        call: Option<CountedCall>,
     },
     /// One that reads every repository of `account` and writes nothing.
     Account {
@@ -68,6 +72,9 @@ pub enum Wanted {
         account: String,
         /// Which of them.
         age: Age,
+        /// What the call asks with it, where it is one of gh.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        call: Option<CountedCall>,
     },
 }
 
@@ -149,6 +156,9 @@ pub struct ByDaemon<D, M> {
     pub daemon: Option<D>,
     /// What mints beside the key.
     pub own: M,
+    /// What the one call of gh asks that the tokens are for, which the daemon counts for its member; none for any other
+    /// use of them.
+    pub call: Option<CountedCall>,
 }
 
 impl<D: Daemon, M: Mint> ByDaemon<D, M> {
@@ -181,6 +191,7 @@ impl<D: Daemon, M: Mint> Mint for ByDaemon<D, M> {
         let wanted = Wanted::Repo {
             repo: repo.to_owned(),
             scope,
+            call: self.call.clone(),
         };
         self.or_own::<TokenRoute, _>(&wanted, Result::from, |own| own.token(repo, scope))
     }
@@ -189,6 +200,7 @@ impl<D: Daemon, M: Mint> Mint for ByDaemon<D, M> {
         let wanted = Wanted::Account {
             account: account.to_owned(),
             age,
+            call: self.call.clone(),
         };
         self.or_own::<TokenRoute, _>(&wanted, Result::from, |own| {
             own.reading(account, age)

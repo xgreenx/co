@@ -37,7 +37,6 @@ use co_messages::{
     queue::QueueCheck,
 };
 use co_review::fresh::{
-    Due,
     FreshAsk,
     FreshRoute,
 };
@@ -97,7 +96,7 @@ impl Inbox {
                 .into_iter()
                 .map(|m| m.message.envelope.id)
                 .collect();
-            ask::<ReadRoute>(daemon, &ids, ANSWER)?;
+            mail.note_read(&ask::<ReadRoute>(daemon, &ids, ANSWER)?);
         }
         Ok(ExitCode::SUCCESS)
     }
@@ -155,7 +154,7 @@ pub struct Prompt {
 }
 
 impl Prompt {
-    /// What the member's empty conversation reads first, where nothing needs `conversation` any more and its note stands;
+    /// What the empty conversation of a team lead reads first, where nothing needs `conversation` any more;
     /// none while the owner's hold or a person's stop does.
     fn begins(
         conversation: String,
@@ -169,7 +168,7 @@ impl Prompt {
             clears: true,
         };
         let due = ask::<FreshRoute>(daemon, &asked, ANSWER)?;
-        Ok(due.filter(Due::noted).map(|due| due.begins()))
+        Ok(due.map(|due| due.begins()))
     }
 
     /// How it meets the caller's queue.
@@ -235,12 +234,13 @@ impl Show {
 
     /// Runs it, to the exit code it ends with.
     pub fn run(self, mail: &mut Mail<'_>) -> Result<ExitCode, Refusal> {
-        self.print(mail.daemon, mail.home, &mut *mail.out)?;
+        let marked = self.print(mail.daemon, mail.home, &mut *mail.out)?;
+        mail.note_read(&marked.unwrap_or_default());
         Ok(ExitCode::SUCCESS)
     }
 
     /// Prints the message to `out` and leaves it unread.
-    pub(crate) fn tell(
+    fn tell(
         &self,
         daemon: &dyn Daemon,
         home: &Home,
@@ -254,20 +254,20 @@ impl Show {
         })
     }
 
-    /// Prints the message to `out`, then marks it read: whether it did, since one whose reader left stays unread.
+    /// Prints the message to `out`, then marks it read: what that marked; none where its reader left, since it
+    /// stays unread.
     pub(crate) fn print(
         &self,
         daemon: &dyn Daemon,
         home: &Home,
         out: &mut dyn Output,
-    ) -> Result<bool, Refusal> {
+    ) -> Result<Option<Vec<MessageId>>, Refusal> {
         self.tell(daemon, home, out)?;
         if out.left() {
-            return Ok(false);
+            return Ok(None);
         }
         // One the caller sent, or read before, is none of its unread messages, so nothing is marked.
-        ask::<ReadRoute>(daemon, &vec![self.id], ANSWER)?;
-        Ok(true)
+        Ok(Some(ask::<ReadRoute>(daemon, &vec![self.id], ANSWER)?))
     }
 }
 
@@ -288,7 +288,7 @@ impl fmt::Display for Shown<'_> {
         if envelope.meeting.is_some() {
             writeln!(
                 f,
-                "reply to its sender: {} msg send {} --body-file -",
+                "reply to its sender: {} msg send {} --notice --body-file -",
                 self.co.display(),
                 envelope.name
             )?;

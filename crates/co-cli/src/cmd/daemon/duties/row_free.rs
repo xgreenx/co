@@ -39,6 +39,7 @@ impl Starting<'_> {
             gives: daemon.looks(room, &daemon.github(), Arc::clone(staff) as _),
             runs: self.queue()?,
             work: daemon.home.work(),
+            home: daemon.home.clone(),
             runner: Arc::new(System::default()),
             co: daemon.home.co(),
         };

@@ -30,6 +30,7 @@ pub mod place;
 pub mod plans;
 mod reader;
 pub use reader::HiddenTasks;
+pub mod review;
 pub mod roles;
 pub mod rows;
 pub mod runs;

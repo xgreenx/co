@@ -340,6 +340,7 @@ fn a_signed_delivery_reaches_the_daemon_as_its_kind_repo_number_and_head() {
         (base.branch.as_str(), base.tip.as_str()),
         ("main", "5bd3dd7ef4d3042d9befce18ff7bb417f0f84dd4")
     );
+    assert_eq!(event.draft, Some(true));
     assert_eq!(
         event.head.as_ref().map(ToString::to_string).as_deref(),
         Some("fc6977918744db647f795427d83340b4bfc294fa")
@@ -444,10 +445,60 @@ fn a_push_names_the_branch_it_moved() {
     }
 }
 
-/// Break: read a push as any other change, and the daemon asks GitHub for the state of the pull request at each.
+/// Break: hand on the forty zeros that GitHub names for a deleted branch as its new commit, or drop the push.
+#[test]
+fn a_push_that_deletes_its_branch_brings_no_head() {
+    let kept = "a".repeat(40);
+    for (after, head) in [(&"0".repeat(40), None), (&kept, Some(kept.as_str()))] {
+        let body = format!(
+            r#"{{"ref": "refs/heads/oven", "after": "{after}", "repository": {{"full_name": "ada/company"}}}}"#
+        );
+        let hook = Hook::start();
+        assert_eq!(hook.deliver("push", &body), Status::Accepted.answer());
+        let taken = hook.taken();
+        let [event] = taken.as_slice() else {
+            panic!("one event: {taken:?}");
+        };
+        assert_eq!(event.branch.as_deref(), Some("oven"));
+        assert_eq!(event.head.as_ref().map(|head| head.as_str()), head);
+    }
+}
+
+/// Break: name no branch for a run, or one for a check.
+#[test]
+fn a_workflow_s_run_names_its_branch() {
+    for (kind, named) in [("workflow_run", Some("main")), ("check_suite", None)] {
+        let head = "a".repeat(40);
+        let body = format!(
+            r#"{{"action": "completed", "{kind}": {{"head_sha": "{head}", "head_branch": "main"}}, "repository": {{"full_name": "ada/company"}}}}"#
+        );
+        let hook = Hook::start();
+        assert_eq!(hook.deliver(kind, &body), Status::Accepted.answer());
+        let taken: Vec<_> = hook.taken().into_iter().map(|event| event.branch).collect();
+        assert_eq!(taken, [named.map(str::to_owned)], "{kind}");
+    }
+}
+
+/// Breaks: read a push as any other change, and the daemon asks GitHub for the state of the pull request at each; read another
+/// title or base, or a draft made again, as a change aside, and what is kept of it stays wrong; or read each edit so.
 #[test]
 fn a_pull_request_s_event_says_what_it_did() {
     for (action, change) in [
+        ("converted_to_draft", PrChange::Edited),
+        (
+            r#"edited", "changes": {"title": {"from": "a"}}, "a": ""#,
+            PrChange::Edited,
+        ),
+        (
+            r#"edited", "changes": {"base": {"ref": {"from": "a"}}}, "a": ""#,
+            PrChange::Edited,
+        ),
+        (
+            r#"edited", "changes": {"body": {"from": "a"}}, "a": ""#,
+            PrChange::Aside,
+        ),
+        ("auto_merge_enabled", PrChange::Edited),
+        ("auto_merge_disabled", PrChange::Edited),
         ("closed", PrChange::State),
         ("reopened", PrChange::State),
         ("synchronize", PrChange::Pushed),
@@ -1018,6 +1069,7 @@ fn events_are_announced_as_one_until_heard_and_each_still_reaches_its_route() {
         branch: None,
         workflow: None,
         base: None,
+        draft: None,
     };
     hand(to_raw_value(&event).expect("an event's JSON"));
     for one in [prs, buttons] {

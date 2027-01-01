@@ -17,7 +17,10 @@ use crate::github::{
         Limit,
         Payer,
     },
-    error::GitHubError,
+    error::{
+        GitHubError,
+        RATE_LIMIT,
+    },
     pause::Quota,
 };
 
@@ -92,7 +95,7 @@ impl Rate {
         status: u16,
         message: String,
     ) -> GitHubError {
-        let waits = self.until.is_some() || message.contains("rate limit");
+        let waits = self.until.is_some() || RATE_LIMIT.is_in(&message);
         if status == 429 || (status == 403 && waits) {
             return self.limits(what, status, message);
         }

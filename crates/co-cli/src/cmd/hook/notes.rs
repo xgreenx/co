@@ -15,6 +15,7 @@ use co_core::{
     Repo,
     SystemClock,
     ToolUseId,
+    company::places,
 };
 use co_ledger::notes::{
     Line,
@@ -105,7 +106,7 @@ impl<'c> Brought<'c> {
         match self.call.and_then(|call| Workplace::of_call(call, home)) {
             Some(workplace) => is(&workplace.repository),
             None => {
-                let stands = || GitDir::of(self.cwd?)?.origin();
+                let stands = || GitDir::of(self.cwd?)?.repository(places(), home);
                 repositories.iter().any(|repository| self.names(repository))
                     || stands().is_some_and(|repo| is(&repo))
             }

@@ -75,16 +75,17 @@ impl Past {
                 let arm = plan.arms.iter().find(|arm| arm.name == run.arm);
                 let dollars = f64::from(run.cents) / 100.0;
                 past.dollars += dollars;
-                if run.ended == Ended::Answered {
-                    if let Some(arm) = arm {
-                        past.steps.0 += arm.asks.steps();
-                        past.steps.1 += dollars;
-                    }
-                    let case = plan.cases.iter().find(|case| case.name == run.case);
-                    let now = |(arm, case)| today.asks(arm, case, &run.asked);
-                    if arm.zip(case).is_none_or(now) {
-                        past.asked.insert((run.arm, run.case));
-                    }
+                if run.ended != Ended::Answered {
+                    continue;
+                }
+                if let Some(arm) = arm {
+                    past.steps.0 += arm.asks.steps();
+                    past.steps.1 += dollars;
+                }
+                let case = plan.cases.iter().find(|case| case.name == run.case);
+                let now = |(arm, case)| today.asks(arm, case, &run.asked);
+                if arm.zip(case).is_none_or(now) {
+                    past.asked.insert((run.arm, run.case));
                 }
             }
         }

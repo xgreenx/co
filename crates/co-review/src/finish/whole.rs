@@ -31,7 +31,7 @@ const DONE: &str = "done";
 /// What a member says of some of a row's sentences: `1,3-5=done`, or `2=Menu` for the row that has it now.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Part {
-    numbers: BTreeSet<usize>,
+    numbers: Numbers,
     /// The row that has them now, one of another task as `T-0001/Menu`; none where they are done.
     row: Option<String>,
 }
@@ -51,23 +51,13 @@ impl FromStr for Part {
     fn from_str(text: &str) -> Result<Part, PartError> {
         let refused = || PartError(text.to_owned());
         let (numbers, stands) = text.split_once('=').ok_or_else(refused)?;
-        let mut told = BTreeSet::new();
-        for range in numbers.split(',') {
-            let (first, last) = range.split_once('-').unwrap_or((range, range));
-            let [first, last] = [first, last].map(|number| number.trim().parse::<u8>());
-            let (first, last) =
-                (first.map_err(|_| refused())?, last.map_err(|_| refused())?);
-            if first == 0 || first > last {
-                return Err(refused());
-            }
-            told.extend((first..=last).map(usize::from));
-        }
+        let numbers = numbers.parse().map_err(|NoNumbers| refused())?;
         let stands = stands.trim();
         if stands.is_empty() || stands.contains(char::is_whitespace) {
             return Err(refused());
         }
         Ok(Part {
-            numbers: told,
+            numbers,
             row: (stands != DONE).then(|| stands.to_owned()),
         })
     }
@@ -78,19 +68,43 @@ impl fmt::Display for Part {
         write!(
             f,
             "{}={}",
-            Numbers(&self.numbers),
+            self.numbers,
             self.row.as_deref().unwrap_or(DONE)
         )
     }
 }
 
 /// Numbers as a member types them: `1,3-5`.
-struct Numbers<'n>(&'n BTreeSet<usize>);
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Numbers(pub(crate) BTreeSet<usize>);
 
-impl fmt::Display for Numbers<'_> {
+/// A text that names no numbers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct NoNumbers;
+
+impl FromStr for Numbers {
+    type Err = NoNumbers;
+
+    fn from_str(text: &str) -> Result<Numbers, NoNumbers> {
+        let mut told = BTreeSet::new();
+        for range in text.split(',') {
+            let (first, last) = range.split_once('-').unwrap_or((range, range));
+            let [first, last] = [first, last]
+                .map(|number| number.trim().parse::<u8>().map_err(|_| NoNumbers));
+            let (first, last) = (first?, last?);
+            if first == 0 || first > last {
+                return Err(NoNumbers);
+            }
+            told.extend((first..=last).map(usize::from));
+        }
+        Ok(Numbers(told))
+    }
+}
+
+impl fmt::Display for Numbers {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let mut runs: Vec<(usize, usize)> = Vec::new();
-        for &number in self.0 {
+        for &number in &self.0 {
             match runs.last_mut() {
                 Some((_, last)) if *last + 1 == number => *last = number,
                 _ => runs.push((number, number)),
@@ -120,7 +134,7 @@ impl Whole {
     pub(crate) fn lacks(&self) -> String {
         format!(
             " --part \"{}=<{DONE}, or the row that has it now>\"",
-            Numbers(&self.open)
+            Numbers(self.open.clone())
         )
     }
 }
@@ -154,7 +168,7 @@ impl Ending<'_> {
             if let Some(row) = &part.row {
                 self.has_it_now(row)?;
             }
-            for &number in &part.numbers {
+            for &number in &part.numbers.0 {
                 if number > sentences.len() {
                     return Err(Refusal::new(format!(
                         "row {id} of {task} has no sentence {number}: there are {}.",
@@ -215,7 +229,7 @@ impl Ending<'_> {
                 .plans
                 .rows(task)
                 .iter()
-                .any(|one| one.id() == row && one.unfinished());
+                .any(|one| one.id() == row && one.open());
         if open && !own {
             return Ok(());
         }

@@ -13,6 +13,7 @@ use co_github::{
     Answers,
     GitHub,
     GitHubError,
+    OpenHead,
     ReadTokens,
 };
 
@@ -48,7 +49,7 @@ fn settled(title: &str, association: &str) -> String {
     format!(
         r#"{{"pullRequest": {{"state": "OPEN", "title": "{title}", "author": {{"login": "bo", "__typename": "User"}},
             "authorAssociation": "{association}", "mergedAt": null, "mergedBy": null, "closedAt": null,
-            "headRefName": "b", "isCrossRepository": false, "headRefOid": "cccccccccccccccccccccccccccccccccccccccc",
+            "baseRefName": "main", "headRefName": "b", "isCrossRepository": false, "headRefOid": "cccccccccccccccccccccccccccccccccccccccc",
             "changedFiles": 3, "additions": 10, "deletions": 2, "mergeCommit": null}}}}"#
     )
 }
@@ -78,8 +79,9 @@ fn activity([opener, commenter, reviewer]: [&str; 3]) -> String {
 /// An open PR of `head.graphql` by a person GitHub ties to the repository by `association`.
 fn head(association: &str) -> String {
     format!(
-        r#"{{"pullRequest": {{"headRefOid": "cccccccccccccccccccccccccccccccccccccccc", "additions": 1, "deletions": 0,
-            "changedFiles": 1, "state": "OPEN", "isDraft": false, "isCrossRepository": false, "author": {{"login": "bo", "__typename": "User"}},
+        r#"{{"pullRequest": {{"headRefOid": "cccccccccccccccccccccccccccccccccccccccc", "title": "Keys",
+            "createdAt": "2026-12-17T08:00:00Z", "readied": {{"nodes": []}}, "additions": 1, "deletions": 0,
+            "changedFiles": 1, "state": "OPEN", "isDraft": false, "headRefName": "b", "isCrossRepository": false, "author": {{"login": "bo", "__typename": "User"}},
             "authorAssociation": "{association}", "baseRefName": "main", "timelineItems": {{"nodes": []}},
             "reviewRequests": {{"nodes": []}}, "requests": {{"nodes": []}}}}}}"#
     )
@@ -396,4 +398,33 @@ fn checks_without_a_failed_run_are_told_though_the_limit_is_used_up_after_them()
     assert_eq!(script.calls().len(), 2);
     assert_eq!(read.into_keys().collect::<Vec<_>>(), both[..1]);
     assert_eq!(unread.prs().collect::<Vec<_>>(), [&both[1]]);
+}
+
+/// The repositories of an account are one question. Those that the App does not see are asked for on the other login, and one
+/// that this does not see either is told as such. Breaks: ask for each by itself; take one that is not shown for one without
+/// a request; or let it take the others' answers along.
+#[test]
+fn the_open_heads_of_many_repositories_are_one_question() {
+    let head = "a".repeat(40);
+    let by_app = format!(
+        r#"{{"data": {{"r0": {{"pullRequests": {{"nodes": [{{"number": 7, "headRefOid": "{head}", "baseRefName": "main", "isDraft": true}}]}}}}, "r1": {{"pullRequests": {{"nodes": []}}}}, "r2": null}}}}"#
+    );
+    let by_login = r#"{"data": {"r0": null, "r1": {"pullRequests": {"nodes": []}}}}"#;
+    let script = ScriptedGh::new(&[Answer::ok(&by_app), Answer::ok(by_login)]);
+    let gh = script.gh().reading_with(Installed);
+    let repos = ["acme/a", "acme/b", "acme/hidden", "else/r"].map(repo);
+    let told = gh.open_heads(&repos);
+    let told: Vec<Option<Vec<OpenHead>>> = repos
+        .iter()
+        .map(|repo| told[repo].as_ref().ok().cloned())
+        .collect();
+    let open = OpenHead {
+        pr: "https://github.com/acme/a/pull/7".parse().expect("a link"),
+        head: head.parse().expect("a commit"),
+        base: "main".to_owned(),
+        draft: true,
+    };
+    let none = Some(Vec::new());
+    assert_eq!(told, [Some(vec![open]), none.clone(), None, none]);
+    assert_eq!(script.tokens(), [APP, HOLDER]);
 }

@@ -41,6 +41,7 @@ impl Desk {
             row: row.map(|row| row.parse().unwrap()),
             text: text.to_owned(),
             minutes: Some(Minutes(minutes)),
+            counts: None,
         };
         self.store
             .write(|write| {

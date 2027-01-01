@@ -4,14 +4,11 @@
 use std::time::Duration;
 use std::{
     collections::{
+        BTreeMap,
+        BTreeSet,
         HashMap,
         HashSet,
     },
-    fs::{
-        self,
-        DirEntry,
-    },
-    io,
     os::fd::BorrowedFd,
     path::{
         Path,
@@ -43,7 +40,6 @@ use serde::{
     Serialize,
     de::IgnoredAny,
 };
-use tempfile::TempDir;
 
 use crate::{
     carry::TellsCompares,
@@ -69,10 +65,7 @@ use crate::{
             Api,
         },
         beside::Beside as _,
-        commit::{
-            Commit,
-            MAIN,
-        },
+        commit::Commit,
         connection::Connections,
         counts::{
             Counts,
@@ -81,10 +74,13 @@ use crate::{
         error::GitHubError,
         graphql::{
             ActivityRaw,
+            BRANCH_CHECKS,
+            BranchChecksRaw,
             ChecksRaw,
             FilesAt,
             HeadRaw,
             HistoryAt,
+            InRepository,
             LookRaw,
             MERGED,
             MergeStateRaw,
@@ -93,11 +89,14 @@ use crate::{
             NewestRaw,
             OPEN,
             OpenRaw,
+            OwnerRaw,
             RELEASE,
+            REPOSITORIES,
             ReleaseAt,
             SQUASH,
             SettledRaw,
             SquashAt,
+            Squashed,
             StateRaw,
             TipsRaw,
         },
@@ -114,6 +113,8 @@ use crate::{
         },
         pull_request::{
             Activity,
+            BranchChecks,
+            Carrier,
             Ci,
             Compare,
             FileDiff,
@@ -124,6 +125,7 @@ use crate::{
             MergeState,
             Merged,
             Note,
+            OpenHead,
             OpenPull,
             Opened,
             PostId,
@@ -132,6 +134,7 @@ use crate::{
             SearchHit,
             SearchKind,
             Settlement,
+            Spoken,
             Tips,
             WrittenBy,
         },
@@ -147,6 +150,7 @@ use crate::{
             Branch,
             BranchRule,
             Comment,
+            Inline,
             Listed,
             ListedIssue,
             MergeBase,
@@ -157,6 +161,7 @@ use crate::{
             Runs,
             Side,
             Standing,
+            Visibility,
             Written,
         },
         touched::{
@@ -185,8 +190,16 @@ pub struct Gh {
     files: Mutex<HashMap<String, KeptFiles>>,
     /// The copies of the repositories; none where GitHub alone is asked.
     pub(crate) copies: Option<Arc<dyn TellsCompares>>,
+    /// Who keeps how the checks of each head stand; none where GitHub is asked each time.
+    checked: Option<Arc<dyn TellsChecks>>,
     /// What tests each main branch, asked at each look.
     mains: Box<dyn Fn() -> Vec<MainRow> + Send + Sync>,
+}
+
+/// Who tells how the checks at the heads of pull requests stand in place of GitHub.
+pub trait TellsChecks: Send + Sync {
+    /// How those of each of `prs` stand; none where it can't tell yet, and GitHub is asked.
+    fn checks(&self, prs: &[PullRequestRef]) -> Option<Result<Answers<Ci>>>;
 }
 
 /// An open PR's paths, with the base and head they were read at.
@@ -217,6 +230,7 @@ impl Gh {
             },
             files: Mutex::new(HashMap::new()),
             copies: None,
+            checked: None,
             mains: Box::new(Vec::new),
         }
     }
@@ -286,6 +300,14 @@ impl Gh {
         }
     }
 
+    /// The same, asking `checked` how the checks of a head stand; a write asks GitHub all the same.
+    pub fn checked_by(self, checked: Arc<dyn TellsChecks>) -> Self {
+        Self {
+            checked: Some(checked),
+            ..self
+        }
+    }
+
     /// The same, counting its calls in `counts`.
     pub fn counted_in(self, counts: Counts) -> Self {
         Self {
@@ -294,7 +316,8 @@ impl Gh {
         }
     }
 
-    /// The same, a head counting as tested only once each job that `mains` names then for its base branch has run there.
+    /// The same, a head counting as tested only once each job that `mains` names then for its base branch has run there, and
+    /// passing by the checks that they require for it.
     pub fn testing_by(
         self,
         mains: impl Fn() -> Vec<MainRow> + Send + Sync + 'static,
@@ -303,6 +326,40 @@ impl Gh {
             mains: Box::new(mains),
             ..self
         }
+    }
+
+    /// How the checks at the heads of `prs` stand at GitHub now, whatever is kept of them: for a write that rests on them.
+    pub(crate) fn checks_now(&self, prs: &[PullRequestRef]) -> Result<Answers<Ci>> {
+        let (mut read, mut unread) = self.api.pull_requests::<ChecksRaw>(prs)?.apart();
+        let untold = read.extract_if(.., |_, raw| !raw.tells_all());
+        let untold: Vec<PullRequestRef> = untold.map(|(pr, _)| pr).collect();
+        unread.extend(Unread::all(&untold, GitHubError::Unasked));
+        let failed: Vec<&str> = read.values().flat_map(ChecksRaw::failed_runs).collect();
+        let unstarted = match self.api.holder().unstarted(&failed) {
+            Ok(unstarted) => unstarted,
+            // A read of its own, on the login `gh` holds: a request without a failed run needs none of it.
+            Err(error) => {
+                let told = read.extract_if(.., |_, raw| {
+                    ChecksRaw::failed_runs(raw).next().is_some()
+                });
+                let red: Vec<PullRequestRef> = told.map(|(pr, _)| pr).collect();
+                if read.is_empty() {
+                    return Err(error);
+                }
+                unread.extend(Unread::all(&red, error));
+                HashMap::new()
+            }
+        };
+        let now = SystemClock.now().into();
+        Ok(Answers::new(read, unread).map(|pr, raw| {
+            let settled = raw.based_on_default();
+            let ci = Ci::of(raw, &unstarted, now)?;
+            Some(if settled {
+                self.as_set(&pr.repo, ci)
+            } else {
+                ci
+            })
+        }))
     }
 
     /// The same, reading on the login `gh` holds once the App's limit is used up: for a verdict and a merge, which
@@ -328,11 +385,20 @@ impl Gh {
         }
     }
 
-    /// The jobs that test what goes into `branch` of `repo`.
-    fn tests(&self, repo: &Repo, branch: &str) -> Vec<String> {
-        let rows = (self.mains)().into_iter();
-        let rows = rows.filter(|row| row.repo == *repo && row.branch == branch);
-        rows.flat_map(|row| row.workflows.into_values()).collect()
+    /// `ci` of a request into the default branch of `repo` with what the settings name for it: the jobs that test it, and the
+    /// checks that it must pass, where they name some.
+    fn as_set(&self, repo: &Repo, mut ci: Ci) -> Ci {
+        let mut required = Vec::new();
+        for row in (self.mains)() {
+            if row.repo == *repo {
+                ci.tests.extend(row.workflows.into_values());
+                required.extend(row.required);
+            }
+        }
+        if !required.is_empty() {
+            ci.required = required;
+        }
+        ci
     }
 
     /// How the PR stands now, in one read.
@@ -342,13 +408,13 @@ impl Gh {
             .rest(&format!("repos/{}/pulls/{}", pr.repo, pr.number))
     }
 
-    /// What GitHub would write below the title of the squash of `pull`.
-    pub(crate) fn squash_text(&self, pull: &Pulled) -> Result<String> {
+    /// The squash that GitHub would make of `pull`.
+    pub(crate) fn squash(&self, pull: &Pulled) -> Result<Squashed> {
         let found: SquashAt = self
             .api
             .holder()
             .graphql(SQUASH, &[("id", &pull.node_id)])?;
-        Ok(found.node.body)
+        Ok(found.node)
     }
 
     /// What GitHub answers to `method` at `route` with `body`, a write on the account of `sign`.
@@ -417,9 +483,6 @@ impl Gh {
     }
 }
 
-/// What GitHub answers for the rulesets of a private repository whose plan has none.
-const NO_RULESETS: &str = "Upgrade to GitHub Pro or make this repository public";
-
 impl GitHub for Gh {
     fn pull_request(
         &self,
@@ -432,7 +495,7 @@ impl GitHub for Gh {
         if let Some(repo) = repo {
             args.extend(["--repo", repo.as_str()]);
         }
-        let fields = "url,headRefOid,baseRefName,baseRefOid,author,changedFiles,state,headRefName,isDraft";
+        let fields = "url,headRefOid,baseRefName,baseRefOid,author,changedFiles,additions,deletions,state,headRefName,isDraft";
         args.extend(["--json", fields]);
         let out = self.api.unpaused(None, &args, || {
             self.api
@@ -499,32 +562,8 @@ impl GitHub for Gh {
     }
 
     fn checks(&self, prs: &[PullRequestRef]) -> Result<Answers<Ci>> {
-        let (mut read, mut unread) = self.api.pull_requests::<ChecksRaw>(prs)?.apart();
-        let untold = read.extract_if(.., |_, raw| !raw.tells_all());
-        let untold: Vec<PullRequestRef> = untold.map(|(pr, _)| pr).collect();
-        unread.extend(Unread::all(&untold, GitHubError::Unasked));
-        let failed: Vec<&str> = read.values().flat_map(ChecksRaw::failed_runs).collect();
-        let refused = match self.api.holder().refused_runs(&failed) {
-            Ok(refused) => refused,
-            // A read of its own, on the login `gh` holds: a request without a failed run needs none of it.
-            Err(error) => {
-                let told = read.extract_if(.., |_, raw| {
-                    ChecksRaw::failed_runs(raw).next().is_some()
-                });
-                let red: Vec<PullRequestRef> = told.map(|(pr, _)| pr).collect();
-                if read.is_empty() {
-                    return Err(error);
-                }
-                unread.extend(Unread::all(&red, error));
-                HashSet::new()
-            }
-        };
-        let now = SystemClock.now().into();
-        Ok(Answers::new(read, unread).map(|pr, raw| {
-            let mut ci = Ci::of(raw, &refused, now)?;
-            ci.tests = self.tests(&pr.repo, &ci.base);
-            Some(ci)
-        }))
+        let kept = self.checked.as_ref().and_then(|kept| kept.checks(prs));
+        kept.unwrap_or_else(|| self.checks_now(prs))
     }
 
     fn merge_states(&self, prs: &[PullRequestRef]) -> Result<Answers<MergeState>> {
@@ -653,6 +692,18 @@ impl GitHub for Gh {
         )
     }
 
+    fn known(&self, repo: &Repo, commits: &BTreeSet<Sha>) -> Result<BTreeSet<Sha>> {
+        self.api.of(repo).known(repo, commits)
+    }
+
+    fn carriers(
+        &self,
+        repo: &Repo,
+        commits: &BTreeSet<Sha>,
+    ) -> Result<BTreeMap<Sha, Vec<Carrier>>> {
+        self.api.of(repo).carriers(repo, commits)
+    }
+
     fn contains(&self, repo: &Repo, ancestor: &Sha, head: &str) -> Result<bool> {
         self.held_between(
             repo,
@@ -724,6 +775,14 @@ impl GitHub for Gh {
         Ok(comments.into_iter().map(Note::from).collect())
     }
 
+    fn inline(&self, pr: &PullRequestRef) -> Result<Vec<Spoken>> {
+        let inline: Vec<Inline> = self.api.holder().list(&format!(
+            "repos/{}/pulls/{}/comments?per_page=100",
+            pr.repo, pr.number
+        ))?;
+        Ok(inline.into_iter().map(Spoken::from).collect())
+    }
+
     fn by_insider(&self, pr: &PullRequestRef, posted: PostId) -> Result<bool> {
         Ok(self
             .api
@@ -772,24 +831,26 @@ impl GitHub for Gh {
     fn guarded(&self, repo: &Repo, branch: &str) -> Result<bool> {
         let api = self.api.of(repo);
         let named = UrlWord(branch);
-        // A private repository of a plan without rulesets answers 403 with GitHub's offer of a paid plan: it has none.
-        let rules = match api
-            .rest::<Vec<BranchRule>>(&format!("repos/{repo}/rules/branches/{named}"))
-        {
-            Err(error)
-                if error.refused(|status| status == 403)
-                    && error.to_string().contains(NO_RULESETS) =>
-            {
-                Vec::new()
-            }
-            rules => rules?,
+        let rules =
+            api.rest::<Vec<BranchRule>>(&format!("repos/{repo}/rules/branches/{named}"));
+        // GitHub answers 403 where the plan of a private repository has no rulesets, and to a login that may not read them.
+        let untold = match rules {
+            Ok(rules) if !rules.is_empty() => return Ok(true),
+            Ok(_) => None,
+            Err(error) if error.refused(|status| status == 403) => Some(error),
+            Err(error) => return Err(error),
         };
-        if !rules.is_empty() {
-            return Ok(true);
-        }
         match api.rest::<Branch>(&format!("repos/{repo}/branches/{named}")) {
+            // Its rulesets count here too.
             Ok(branch) => Ok(branch.protected),
-            Err(error) if error.refused(|status| status == 404) => Ok(false),
+            Err(error) if error.refused(|status| status == 404) => {
+                let Some(untold) = untold else {
+                    return Ok(false);
+                };
+                // A public repository has its rulesets on every plan, so this login may not read them.
+                let seen: Visibility = api.rest(&format!("repos/{repo}"))?;
+                if seen.private { Ok(false) } else { Err(untold) }
+            }
             Err(error) => Err(error),
         }
     }
@@ -889,6 +950,31 @@ impl GitHub for Gh {
             .collect())
     }
 
+    fn queued_runs(
+        &self,
+        repo: &Repo,
+        workflow: &str,
+        branch: &str,
+    ) -> Result<Vec<WorkflowRun>> {
+        // GitHub names the branch of a group `gh-readonly-queue/main/pr-7-<the commit below it>`, and filters by whole
+        // names alone: a page holds the groups of all branches.
+        let route = format!(
+            "repos/{repo}/actions/workflows/{}/runs?event=merge_group&per_page=100",
+            UrlWord(workflow)
+        );
+        let groups = format!("gh-readonly-queue/{branch}/pr-");
+        let page: Runs = self.api.of(repo).rest(&route)?;
+        Ok(page
+            .workflow_runs
+            .into_iter()
+            .filter(|run| {
+                let from = run.head_branch.as_deref();
+                from.is_some_and(|from| from.starts_with(&groups))
+            })
+            .map(|run| run.of(workflow))
+            .collect())
+    }
+
     fn workflow_run(&self, run: &RunRef, workflow: &str) -> Result<WorkflowRun> {
         let route = format!("repos/{}/actions/runs/{}", run.repo, run.id);
         Ok(self
@@ -914,9 +1000,43 @@ impl GitHub for Gh {
         self.api.of(repo).json(&[&words[..], &asked].concat())
     }
 
+    fn repositories(&self, owner: &str) -> Result<Vec<Repo>> {
+        let found: OwnerRaw = self
+            .api
+            .holder()
+            .graphql(REPOSITORIES, &[("owner", owner)])?;
+        found.repos().ok_or_else(|| GitHubError::Shape {
+            what: format!("the repositories of {owner}"),
+            answer: "no such account".to_owned(),
+        })
+    }
+
     fn open_pulls(&self, repo: &Repo) -> Result<Vec<OpenPull>> {
         let found: OpenRaw = self.api.repository(repo, OPEN, &[])?;
         Ok(found.of(repo))
+    }
+
+    fn open_heads(&self, repos: &[Repo]) -> BTreeMap<Repo, Result<Vec<OpenHead>>> {
+        self.api.open_heads(repos)
+    }
+
+    // The App's token may not read a commit's statuses, which stand among its checks.
+    fn branch_checks(&self, repo: &Repo, branch: &str) -> Result<BranchChecks> {
+        let named = format!("refs/heads/{branch}");
+        let texts = [
+            ("owner", repo.owner()),
+            ("name", repo.name()),
+            ("branch", &named),
+        ];
+        let found: InRepository<BranchChecksRaw> =
+            self.api.holder().graphql(BRANCH_CHECKS, &texts)?;
+        let found = found.repository.ok_or_else(|| GitHubError::Unreadable {
+            repo: repo.to_owned(),
+        })?;
+        found.last().ok_or_else(|| GitHubError::NoRef {
+            repo: repo.to_owned(),
+            refs: branch.to_owned(),
+        })
     }
 
     fn newest(&self, repo: &Repo) -> Result<Vec<Headline>> {
@@ -927,14 +1047,13 @@ impl GitHub for Gh {
     fn merged(
         &self,
         repo: &Repo,
-        head: &Sha,
+        head: &str,
         after: Option<&Sha>,
     ) -> Result<Vec<Landed>> {
-        let head = head.to_string();
-        let found: HistoryAt = self.api.repository(repo, MERGED, &[("head", &head)])?;
+        let found: HistoryAt = self.api.repository(repo, MERGED, &[("head", head)])?;
         let commits = found.object.ok_or_else(|| GitHubError::NoRef {
             repo: repo.to_owned(),
-            refs: head.clone(),
+            refs: head.to_owned(),
         })?;
         let merged = commits
             .history
@@ -950,35 +1069,10 @@ impl GitHub for Gh {
                     }
                 }),
                 commit: commit.oid,
+                tree: commit.tree.oid,
+                parent: commit.parents.nodes.into_iter().next().map(|one| one.oid),
             })
             .collect())
-    }
-
-    /// `gh` unpacks the artifact into a folder of its own, removed again.
-    fn run_file(&self, run: &RunRef, name: &str, most: u64) -> Result<String> {
-        let what = format!("artifact {name} of run {} in {}", run.id, run.repo);
-        let kept = |source| GitHubError::Unpacked {
-            what: what.clone(),
-            source,
-        };
-        let folder = TempDir::new().map_err(kept)?;
-        let (id, repo) = (run.id.to_string(), run.repo.to_string());
-        let into = folder.path().to_string_lossy();
-        self.api.of(&run.repo).run(&[
-            "run", "download", &id, "--repo", &repo, "--name", name, "--dir", &into,
-        ])?;
-        let files: io::Result<Vec<DirEntry>> =
-            fs::read_dir(folder.path()).map_err(kept)?.collect();
-        let files = files.map_err(kept)?;
-        let [file] = files.as_slice() else {
-            let answer = format!("{} files", files.len());
-            return Err(GitHubError::Shape { what, answer });
-        };
-        let bytes = file.metadata().map_err(kept)?.len();
-        if bytes > most {
-            return Err(GitHubError::TooLarge { what, bytes, most });
-        }
-        fs::read_to_string(file.path()).map_err(kept)
     }
 
     /// A job's id is its check run's.
@@ -1029,7 +1123,7 @@ impl GitHub for Gh {
 
     /// The signer is named whole: `--signer-workflow` also takes a file whose name begins as `workflow` does.
     fn built(&self, file: &Path, commit: &Commit, workflow: &str) -> Result<()> {
-        let branch = format!("refs/heads/{MAIN}");
+        let branch = format!("refs/heads/{}", Commit::MAIN);
         let signer = format!("{}/{workflow}@{branch}", commit.url());
         let file = file.to_string_lossy();
         self.api.of(&commit.repo).run(&[

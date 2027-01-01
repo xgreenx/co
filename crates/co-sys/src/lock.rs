@@ -6,7 +6,11 @@ use std::{
         TryLockError,
     },
     io,
+    os::unix::fs::OpenOptionsExt as _,
     path::Path,
+    sync::mpsc,
+    thread,
+    time::Duration,
 };
 
 /// The lock of a file, held until this is dropped or the process ends.
@@ -26,12 +30,26 @@ impl FileLock {
         FileLock::made(path).and_then(FileLock::try_of)
     }
 
-    /// The file at `path`, made when missing.
+    /// [`FileLock::open`], for no longer than `most`; none where another holder has it for all of that. Whoever gives up leaves
+    /// a thread that lets the lock go as it gets it.
+    pub fn open_within(path: &Path, most: Duration) -> io::Result<Option<FileLock>> {
+        if let Some(lock) = FileLock::try_open(path)? {
+            return Ok(Some(lock));
+        }
+        let (gives, comes) = mpsc::channel();
+        let path = path.to_owned();
+        let named = thread::Builder::new().name("co lock's wait".to_owned());
+        named.spawn(move || gives.send(FileLock::open(&path)).ok())?;
+        comes.recv_timeout(most).ok().transpose()
+    }
+
+    /// The file at `path`, made when missing; an error where a link stands there, which could name any other file.
     fn made(path: &Path) -> io::Result<File> {
         File::options()
             .create(true)
             .truncate(false)
             .write(true)
+            .custom_flags(libc::O_NOFOLLOW)
             .open(path)
     }
 

@@ -1,4 +1,5 @@
-//! `times.toml`: how long a row of a plan may take, by its points, and what tells whoever takes it.
+//! `times.toml`: how long a row of a plan may take, by its points, what tells whoever takes it, and how long a call for a
+//! review waits.
 
 use std::{
     collections::BTreeMap,
@@ -13,7 +14,11 @@ use co_store::{
     Points,
     Row,
 };
-use serde::Deserialize;
+use serde::{
+    Deserialize,
+    Deserializer,
+    de::Error as _,
+};
 use thiserror::Error;
 
 use crate::gripes::Minutes;
@@ -21,21 +26,68 @@ use crate::gripes::Minutes;
 /// The settings' name in the build folder.
 const TIMES: &str = "times.toml";
 
-/// `times.toml`: the time of each number of points.
+/// `[points]` of `times.toml`: the time of each number of points.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
-#[serde(try_from = "Written")]
+#[serde(try_from = "BTreeMap<String, String>")]
 pub struct Times(BTreeMap<Points, Minutes>);
 
 /// The file as it is written.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Written {
-    points: BTreeMap<String, String>,
+    /// None in a company that times no row.
+    points: Option<Times>,
+    #[serde(default)]
+    waits: Waits,
+}
+
+/// How long a call for a review waits for its readers, by `[waits]`; a time that the file leaves out is that of
+/// [`Waits::default`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Waits {
+    /// Who took a seat has it alone for this long, and once as long again where they ask: without a verdict it is the whole
+    /// role's again.
+    #[serde(deserialize_with = "Waits::time")]
+    pub seat: Minutes,
+    /// Those who heard of an open seat have this long to take it before the next ones hear.
+    #[serde(deserialize_with = "Waits::time")]
+    pub next: Minutes,
+    /// A seat stands open for this long after its last call before the lead hears of it.
+    #[serde(deserialize_with = "Waits::time")]
+    pub alone: Minutes,
+    /// This long after the call the drafts of a design go out, whoever's is missing.
+    #[serde(deserialize_with = "Waits::time")]
+    pub draft: Minutes,
+}
+
+impl Default for Waits {
+    fn default() -> Waits {
+        Waits {
+            seat: Minutes(15),
+            next: Minutes(3),
+            alone: Minutes(20),
+            draft: Minutes(30),
+        }
+    }
+}
+
+impl Waits {
+    /// Those of the company's settings.
+    pub fn of(build: &Build) -> Result<Waits, ConfigError> {
+        let written: Option<Written> = build.read_if_there(TIMES)?;
+        Ok(written.map(|written| written.waits).unwrap_or_default())
+    }
+
+    /// A time as the file writes it, such as `15m`.
+    fn time<'de, D: Deserializer<'de>>(text: D) -> Result<Minutes, D::Error> {
+        String::deserialize(text)?.parse().map_err(D::Error::custom)
+    }
 }
 
 /// A line of the file that gives no points a time.
 #[derive(Clone, Debug, PartialEq, Eq, Error)]
-enum NoTime {
+pub enum NoTime {
     /// A number that no row's work is given in.
     #[error("points: {0}")]
     Points(#[from] co_store::OffScale),
@@ -44,10 +96,10 @@ enum NoTime {
     Span(Points, String),
 }
 
-impl TryFrom<Written> for Times {
+impl TryFrom<BTreeMap<String, String>> for Times {
     type Error = NoTime;
 
-    fn try_from(written: Written) -> Result<Times, NoTime> {
+    fn try_from(written: BTreeMap<String, String>) -> Result<Times, NoTime> {
         let time = |(points, time): (String, String)| {
             let points: Points = points.parse()?;
             match time.parse() {
@@ -56,19 +108,16 @@ impl TryFrom<Written> for Times {
             }
         };
         Ok(Times(
-            written
-                .points
-                .into_iter()
-                .map(time)
-                .collect::<Result<_, _>>()?,
+            written.into_iter().map(time).collect::<Result<_, _>>()?,
         ))
     }
 }
 
 impl Times {
-    /// The times of the company's settings; none where they hold no such file.
+    /// The times of the company's settings; none where they time no row.
     pub fn of(build: &Build) -> Result<Option<Times>, ConfigError> {
-        build.read_if_there(TIMES)
+        let written: Option<Written> = build.read_if_there(TIMES)?;
+        Ok(written.and_then(|written| written.points))
     }
 
     /// The time of a row of `points`.

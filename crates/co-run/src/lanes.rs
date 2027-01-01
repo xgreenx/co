@@ -13,8 +13,11 @@ use std::{
 use co_core::{
     Build,
     ConfigError,
+    Positions,
     Refusal,
     Repo,
+    Switches,
+    TestCommand,
 };
 use jiff::SignedDuration;
 use serde::{
@@ -29,6 +32,8 @@ use crate::{
         Copies,
     },
     entry::What,
+    picked::GOES_ON,
+    push::OfPush,
     quiet::{
         Quiet,
         Quietly,
@@ -37,17 +42,35 @@ use crate::{
     silent::Silent,
 };
 
+mod starts;
+mod whole;
+
+pub use starts::{
+    Asked,
+    ProgramName,
+    Source,
+    Start,
+    Started,
+};
+pub use whole::WholeRun;
+
+/// The words of a run of Clippy whose answer an index holds.
+const OF_INDEX: [&str; 3] = ["--workspace", "--all-targets", "--locked"];
 /// The file's name in the build folder.
 const FILE: &str = "lanes.toml";
+/// The program that records what each test runs, with the commit as its one word.
+pub const RECORDER: &str = "co-recorder";
 
 /// What the queue may start, which reasons go ahead of the others, and how each repository's runs start.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Lanes {
+    /// What the queue starts beside each [`TestCommand`].
+    #[serde(default)]
     programs: Vec<Program>,
-    /// What a member may start past the queue all the same: programs of `programs`, and scripts by their file's name.
-    /// Without the list each may be.
-    by_hand: Option<Vec<Program>>,
+    /// What a member may start past the queue all the same: programs of the queue, and scripts by their file's name.
+    #[serde(default)]
+    by_hand: Vec<Program>,
     /// How many runs of the main lane go at once.
     #[serde(default = "Lanes::one")]
     main: NonZeroUsize,
@@ -71,8 +94,66 @@ pub struct Lanes {
     quiet: Quietly,
     /// When a run without output is ended; never without it.
     silent: Option<Silent>,
+    /// How long the other machine may take none of a push's checks before the commit goes without them.
+    push_waits: Option<SignedDuration>,
+    /// How old what each test ran may get before it is recorded anew.
+    record: Option<Renewal>,
     #[serde(default)]
     repo: BTreeMap<Repo, RepoRun>,
+    /// The programs that `co <name>` starts, each in place of the shipped row of its name.
+    #[serde(default)]
+    start: BTreeMap<ProgramName, Start>,
+    /// What those programs may not do, beside what co ships.
+    #[serde(default)]
+    guard: BTreeMap<String, starts::Guard>,
+}
+
+impl Switches for Lanes {
+    fn switches(&self) -> Positions {
+        let Lanes {
+            programs_need_gb,
+            silent,
+            programs: _,
+            by_hand: _,
+            main: _,
+            away: _,
+            leaves: _,
+            front: _,
+            mac: _,
+            copies: _,
+            quiet: _,
+            push_waits: _,
+            record: _,
+            repo: _,
+            start: _,
+            guard: _,
+        } = self;
+        [
+            ("programs_need_gb", programs_need_gb.is_some()),
+            ("silent", silent.is_some()),
+        ]
+        .map(|(key, is_on)| (key.to_owned(), is_on.into()))
+        .into()
+    }
+}
+
+/// How old the record of what each test ran may get. It is made anew once either is passed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Renewal {
+    /// How many commits of the main branch may come after it.
+    pub commits: usize,
+    /// How long it stands. After that a recording goes to its end, whoever waits.
+    pub after: SignedDuration,
+}
+
+impl Default for Renewal {
+    fn default() -> Renewal {
+        Renewal {
+            commits: 20,
+            after: SignedDuration::from_hours(24),
+        }
+    }
 }
 
 /// Why a run may stay here though GitHub's jobs would answer it.
@@ -119,6 +200,7 @@ impl Places {
             Lane::Short => NonZeroUsize::MIN,
             Lane::Main => self.main,
             Lane::Away => self.away,
+            Lane::Clippy => NonZeroUsize::MAX,
         }
     }
 }
@@ -166,18 +248,54 @@ struct RepoRun {
     ci: Option<Ci>,
     /// The toolchain of rustup that formats its code, such as `nightly-2026-08-10`; without it the one that builds it.
     format: Option<String>,
-    /// The runs that are added beside others, on the same files.
+    /// What checks a commit before it is pushed: the runs of one step go side by side, and the next step starts once each of
+    /// them is over, passed or not. Without it, what the manifest at the top of the clone asks for.
+    push: Option<Vec<Vec<Program>>>,
+    /// What a member starts by hand of the runs that a push makes by itself; all of them but Clippy without it.
+    by_hand: Option<ByHand>,
+    /// Which machine says what Clippy finds in a commit that is about to be pushed; the one of the other checks without it.
+    clippy: Option<ClippyAt>,
+    /// The variables of the environment that its tests need, such as the address of a database.
     #[serde(default)]
-    beside: Vec<Beside>,
+    needs: Vec<String>,
 }
 
-/// A run that is added beside each one that begins with the words of `with`: a quick test that a member would find red only
-/// after the push.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Beside {
-    with: Program,
-    run: Program,
+/// The machine that says what Clippy finds in a commit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum ClippyAt {
+    /// This one, by the build that gives the commit's index. That build reads the commit as our own code.
+    Here,
+}
+
+/// What a member may start of the runs that a push makes by itself.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum ByHand {
+    /// The tests that they name.
+    Named,
+}
+
+/// What checks a commit before it is pushed where the settings say nothing, by the manifest at the top of the clone.
+const PUSH: [(&str, &[&str]); 2] = [
+    (
+        "Cargo.toml",
+        &[
+            "cargo clippy --workspace --all-targets",
+            "cargo test --workspace --no-fail-fast",
+        ],
+    ),
+    ("foundry.toml", &["forge test"]),
+];
+
+/// The commands of [`PUSH`] for the manifests at the top of `clone`.
+fn asked_by_manifest(clone: &Path) -> impl Iterator<Item = Vec<String>> {
+    let there = |(manifest, _): &&(&str, _)| clone.join(manifest).is_file();
+    let commands = PUSH
+        .iter()
+        .filter(there)
+        .flat_map(|(_, commands)| *commands);
+    commands.map(|command| Program::from((*command).to_owned()).0)
 }
 
 /// The jobs on GitHub that answer a repository's runs, and the programs whose runs they answer.
@@ -209,6 +327,16 @@ pub enum Lane {
     Main,
     /// A run on another machine, which takes nothing from those here. One that it does not take goes back to its lane.
     Away,
+    /// What Clippy finds in a commit, by the build of its index: the run starts nothing itself and waits for no place. One
+    /// that this machine does not answer goes to [`Lane::Away`].
+    Clippy,
+}
+
+impl Lane {
+    /// Whether its runs start their commands on this machine.
+    pub fn is_here(self) -> bool {
+        matches!(self, Lane::Short | Lane::Main)
+    }
 }
 
 co_core::named!(Lane);
@@ -248,7 +376,7 @@ const VALUED: &[&str] = &[
 const QUIET: &[&str] = &[
     "--locked",
     "--offline",
-    "--no-fail-fast",
+    GOES_ON,
     "--nocapture",
     "-q",
     "--quiet",
@@ -295,7 +423,7 @@ struct Cargo<'c> {
 }
 
 /// A program's command line, read as cargo or forge reads it.
-pub trait CommandLine {
+pub(crate) trait CommandLine {
     /// Where the program's own command stands: the first word after its name that is neither an option nor the value of
     /// one of cargo's options or of `valued`.
     fn verb_at(&self, valued: &[&str]) -> Option<usize>;
@@ -484,6 +612,82 @@ impl NamedTests {
         })
     }
 
+    /// Every test, or every one of the crates and the test files that `command` names, where it asks for nothing else.
+    pub fn by_files(command: &[String]) -> Option<NamedTests> {
+        if let Some(every) = NamedTests::every(command) {
+            return Some(every);
+        }
+        let cargo = Cargo::of(command)?;
+        let picks = match cargo.verb {
+            "test" => !cargo.names.is_empty(),
+            "nextest" => cargo.names != ["run"],
+            _ => true,
+        };
+        let is_plain = !picks && cargo.plain_beside(&[]);
+        let named = is_plain.then(|| NamedTests::of(command)).flatten()?;
+        // Cargo reads these in a name as a pattern.
+        let is_exact = |name: &String| !name.contains(['*', '?', '[']);
+        named
+            .packages
+            .iter()
+            .chain(&named.suites)
+            .all(is_exact)
+            .then_some(named)
+    }
+
+    /// The first crate or test file that it names and that none of `programs` is, as nextest names them.
+    pub fn lacking<'p>(
+        &self,
+        programs: impl Iterator<Item = &'p str> + Clone,
+    ) -> Option<&str> {
+        let is = |program: &str, package: Option<&String>, suite: Option<&String>| {
+            let (own, file) = program.split_once("::").unwrap_or((program, ""));
+            package.is_none_or(|package| own == package)
+                && suite.is_none_or(|suite| file == suite)
+        };
+        let has = |package: Option<&String>, suite: Option<&String>| {
+            programs.clone().any(|program| is(program, package, suite))
+        };
+        let among = |suite: &String| match self.packages.is_empty() {
+            true => has(None, Some(suite)),
+            false => self
+                .packages
+                .iter()
+                .any(|package| has(Some(package), Some(suite))),
+        };
+        let packages = self
+            .packages
+            .iter()
+            .find(|package| !has(Some(package), None));
+        let lacking = packages.or_else(|| self.suites.iter().find(|suite| !among(suite)));
+        lacking.map(String::as_str)
+    }
+
+    /// Whether the test `name` of `program`, as nextest names the two, is among those it picks.
+    pub fn picks(&self, program: &str, name: &str) -> bool {
+        let (package, suite) = match program.split_once("::") {
+            Some((package, suite)) => (package, Some(suite)),
+            None => (program, None),
+        };
+        let among = |named: &[String], one: Option<&str>| {
+            named.is_empty() || named.iter().any(|own| Some(own.as_str()) == one)
+        };
+        among(&self.packages, Some(package))
+            && among(&self.suites, suite)
+            && (self.names.is_empty()
+                || self.names.iter().any(|part| name.contains(part.as_str())))
+    }
+
+    /// The arguments of `co run add` that run the whole of the command `words`: one for every test, or for those of
+    /// some files, keeps to those that a change can affect unless it is told `why`.
+    pub fn whole_run(words: &str, why: &str) -> String {
+        let command: Vec<String> = words.split_whitespace().map(str::to_owned).collect();
+        match NamedTests::by_files(&command) {
+            Some(_) => format!("--all \"{why}\" -- {words}"),
+            None => format!("-- {words}"),
+        }
+    }
+
     /// Whether it picks every test of its crates.
     pub fn whole_crates(&self) -> bool {
         self.suites.is_empty() && self.names.is_empty()
@@ -518,6 +722,26 @@ impl Lanes {
         self.silent.as_ref()?.of(command)
     }
 
+    /// How long the other machine may take none of a push's checks; 15 minutes where the settings say nothing.
+    pub fn push_waits(&self) -> SignedDuration {
+        self.push_waits.unwrap_or(SignedDuration::from_mins(15))
+    }
+
+    /// How old what each test ran may get.
+    pub fn renewal(&self) -> Renewal {
+        self.record.unwrap_or_default()
+    }
+
+    /// Whether `programs` lacks [`RECORDER`] though `[record]` asks for recordings: each would end before its turn.
+    pub fn lacks_recorder(&self) -> bool {
+        self.record.is_some() && !self.starts(&[RECORDER.to_owned()])
+    }
+
+    /// Whether what each test of `repo` runs is recorded: on the other machine alone.
+    pub fn records(&self, repo: &Repo) -> bool {
+        self.sends(repo).is_some() && self.starts(&[RECORDER.to_owned()])
+    }
+
     /// The GB that stay free on the disk before any program that a run built.
     pub fn programs_need_gb(&self) -> Option<u64> {
         self.programs_need_gb
@@ -533,22 +757,34 @@ impl Lanes {
         self.leaves.as_ref()?.machine.as_deref()
     }
 
-    /// The folder of the machine that takes the runs of `repo`, below the home folder, with what may leave; none where a
-    /// script sends them, or nothing does. A repository that the settings name nowhere goes to the machine too, where
-    /// there is one.
+    /// The folder of the machine that takes the runs of `repo`, below the home folder, with what may leave: each goes that the
+    /// settings do not keep here. None where a script sends them, or no other machine is named.
     pub fn sends(&self, repo: &Repo) -> Option<(&Leaves, Option<&Path>)> {
         let leaves = self.leaves.as_ref()?;
         let machine = leaves.machine.as_deref();
-        let goes =
-            leaves.repositories.contains(repo) || machine.is_some() && !self.names(repo);
+        let goes = !leaves.stays(repo)
+            && self.script(repo, Lane::Away).is_none()
+            && (machine.is_some() || leaves.whole(repo).is_some());
         goes.then_some((leaves, machine))
     }
 
     /// Whether the settings say anything of `repo`.
     fn names(&self, repo: &Repo) -> bool {
+        self.repo.contains_key(repo) || self.keeps_here(repo)
+    }
+
+    /// Whether the list `here` keeps the runs of `repo` on this machine.
+    pub fn keeps_here(&self, repo: &Repo) -> bool {
         let leaves = self.leaves.as_ref();
-        self.repo.contains_key(repo)
-            || leaves.is_some_and(|leaves| leaves.repositories.contains(repo))
+        leaves.is_some_and(|leaves| leaves.stays(repo))
+    }
+
+    /// The folder of the machine that reads the commits of `repo` for the lints, below the home folder, with what may leave;
+    /// none where this one reads them. A script of the repository's own sends its runs alone.
+    pub fn reads(&self, repo: &Repo) -> Option<(&Leaves, &Path)> {
+        let leaves = self.leaves.as_ref()?;
+        let machine = leaves.machine.as_deref()?;
+        (!leaves.stays(repo)).then_some((leaves, machine))
     }
 
     /// Whether `what` asks another machine first: its repository's runs go to one, and nothing binds it to this machine. A
@@ -571,10 +807,11 @@ impl Lanes {
             && what.server.is_none()
             && what.in_turn.is_none()
             && self.leaves(what)
+            && what.picked.is_none()
             && NamedTests::every(&what.command).is_some()
     }
 
-    /// Refuses a command the settings do not list, by its program and first word.
+    /// Refuses a command that the queue does not start, by its program and first word.
     pub fn admits(&self, command: &[String]) -> Result<(), Refusal> {
         if self.starts(command) {
             return Ok(());
@@ -586,7 +823,12 @@ impl Lanes {
                 run.start()
             )));
         }
-        let known: Vec<String> = self.programs.iter().map(Program::to_string).collect();
+        let own = self.programs.iter().map(Program::to_string);
+        let mut known: Vec<String> =
+            TestCommand::ALL.map(|one| one.words().to_owned()).into();
+        known.extend(
+            own.filter(|own| !TestCommand::ALL.iter().any(|one| one.words() == own)),
+        );
         let asked = command
             .iter()
             .take(2)
@@ -600,33 +842,23 @@ impl Lanes {
         )))
     }
 
-    /// Whether the settings list `command`.
+    /// Whether the queue starts `command`: it runs tests, or the settings list it.
     fn starts(&self, command: &[String]) -> bool {
-        self.programs.iter().any(|program| program.starts(command))
-    }
-
-    /// Whether a member starts `command` through the queue alone, where the settings name what is started by hand: as
-    /// [`Lanes::queues`] says.
-    pub fn queued_only(&self, command: &[String]) -> bool {
-        self.by_hand.is_some() && self.queues(command)
+        TestCommand::ALL.iter().any(|one| one.starts(command))
+            || self.programs.iter().any(|program| program.starts(command))
     }
 
     /// Whether `command` goes into the queue: the queue starts it, or the build in it, and the settings don't leave it to
     /// be started by hand. One that asks for its help, its version or a list of its tests is free.
     pub fn queues(&self, command: &[String]) -> bool {
-        let asks = |word: &String| {
-            ["--help", "-h", "--version", "-V", "--list"].contains(&word.as_str())
-        };
-        let own = command.iter().take_while(|word| *word != "--");
         let builds = |run: ProgramRun| self.starts(&run.build);
         let queued = self.starts(command) || ProgramRun::of(command).is_some_and(builds);
-        queued && !self.free(command) && !own.into_iter().any(asks)
+        queued && !self.free(command) && !self.asks(command)
     }
 
     /// Whether the settings leave `command`, a program or a script by its name, to be started by hand.
     pub fn free(&self, command: &[String]) -> bool {
-        let free = self.by_hand.iter().flatten();
-        free.into_iter().any(|program| program.starts(command))
+        self.by_hand.iter().any(|program| program.starts(command))
     }
 
     /// How a run with this reason goes ahead of the others.
@@ -657,10 +889,10 @@ impl Lanes {
     }
 
     /// Refuses `what`, which GitHub's jobs would answer and have not yet: `why` says what they lack. A run in front, a
-    /// run on another machine and one of tests that it names, the step between two changes, start all the same.
+    /// run on another machine and one that keeps to some tests, the step between two changes, start all the same.
     pub fn leaves_to_ci(&self, what: &What, why: &str) -> Result<(), Refusal> {
-        let named =
-            NamedTests::of(&what.command).is_some_and(|tests| !tests.whole_crates());
+        let named = what.picked.is_some()
+            || NamedTests::of(&what.command).is_some_and(|tests| !tests.whole_crates());
         if named || what.front.is_some() || what.lane == Lane::Away {
             return Ok(());
         }
@@ -679,12 +911,13 @@ impl Lanes {
         match lane {
             Lane::Short | Lane::Main => scripts.run.as_ref().filter(|_| !scripts.copy),
             Lane::Away => scripts.away.as_ref(),
+            Lane::Clippy => None,
         }
     }
 
     /// The copies that the runs of `repo` go over in `lane`, beside the queue `runs`; none where they go elsewhere.
     pub fn copies(&self, repo: &Repo, lane: Lane, runs: &Runs) -> Option<Copies> {
-        let copied = lane != Lane::Away && self.repo.get(repo)?.copy;
+        let copied = lane.is_here() && self.repo.get(repo)?.copy;
         copied.then(|| Copies::of(runs, repo, self.copies.clone()))
     }
 
@@ -698,12 +931,85 @@ impl Lanes {
         self.repo.get(repo)?.format.as_deref()
     }
 
-    /// The commands that run beside `command` of `repo`, on the same files.
-    pub fn beside(&self, repo: &Repo, command: &[String]) -> Vec<Vec<String>> {
-        let rows = self.repo.get(repo).into_iter().flat_map(|row| &row.beside);
-        rows.filter(|row| row.with.starts(command))
-            .map(|row| row.run.0.clone())
+    /// The commands that check a commit of the clone at `clone` before it is pushed, step by step; none where nothing does.
+    pub fn push(&self, clone: &Path, repo: Option<&Repo>) -> Vec<Vec<Vec<String>>> {
+        let own = repo.and_then(|repo| self.repo.get(repo)?.push.as_ref());
+        if let Some(steps) = own {
+            let words = |step: &Vec<Program>| -> Vec<Vec<String>> {
+                step.iter().map(|run| run.0.clone()).collect()
+            };
+            return steps.iter().map(words).collect();
+        }
+        asked_by_manifest(clone)
+            .filter(|command| self.starts(command))
+            .map(|command| vec![command])
             .collect()
+    }
+
+    /// The commands that the manifest of the clone at `clone` asks for before a push and that `programs` does not name.
+    pub fn push_leaves(&self, clone: &Path, repo: Option<&Repo>) -> Vec<String> {
+        if repo
+            .is_some_and(|repo| self.repo.get(repo).is_some_and(|row| row.push.is_some()))
+        {
+            return Vec::new();
+        }
+        asked_by_manifest(clone)
+            .filter(|command| !self.starts(command))
+            .map(|command| command.join(" "))
+            .collect()
+    }
+
+    /// Whether a member of `repo` starts by hand, of what a push runs by itself, the tests that they name alone.
+    pub fn names_by_hand(&self, repo: &Repo) -> bool {
+        let row = self.repo.get(repo);
+        row.is_some_and(|row| row.by_hand == Some(ByHand::Named))
+    }
+
+    /// What the tests that `what` runs need and this machine lacks, by what it `has` in the environment; none for a run that
+    /// no other machine takes, or that is no test.
+    pub fn lacks(&self, what: &What, has: impl Fn(&str) -> bool) -> Option<&str> {
+        let row = self.repo.get(what.repo.as_ref()?)?;
+        let tests = TestCommand::ALL.iter().any(|one| one.starts(&what.command));
+        let mut lacks = row.needs.iter().filter(|need| !has(need));
+        lacks
+            .next()
+            .filter(|_| tests && self.leaves(what))
+            .map(String::as_str)
+    }
+
+    /// Whether the daemon says of `what`, a check of a push that goes to another machine otherwise, what Clippy finds.
+    pub fn says_here(&self, what: &What) -> bool {
+        let is_clippy = what
+            .command
+            .starts_with(&["cargo", "clippy"].map(str::to_owned));
+        is_clippy
+            && what.lane == Lane::Away
+            && matches!(what.push, Some(OfPush::Checks(_)))
+            && what.repo.as_ref().is_some_and(|repo| {
+                self.asks_clippy_here(repo)
+                    || self.reads(repo).is_some() && Lanes::is_of_index(&what.command)
+            })
+    }
+
+    /// Whether the index of a commit answers `command`, a run of Clippy: it is built of the whole workspace with the features
+    /// that the settings turn on, and a warning refuses the push. Any other word asks for something else.
+    fn is_of_index(command: &[String]) -> bool {
+        let words: Vec<&str> = command.iter().skip(2).map(String::as_str).collect();
+        words
+            .strip_suffix(&["--", "-D", "warnings"])
+            .is_some_and(|words| words.iter().all(|word| OF_INDEX.contains(word)))
+    }
+
+    /// Whether the daemon says what Clippy finds in a commit of `repo` that is about to be pushed: as it does of each
+    /// that another machine reads, and else where the row of `repo` asks for it.
+    pub fn has_clippy_here(&self, repo: &Repo) -> bool {
+        self.reads(repo).is_some() || self.asks_clippy_here(repo)
+    }
+
+    /// Whether the row of `repo` asks this machine what Clippy finds, whatever the words of the command.
+    pub fn asks_clippy_here(&self, repo: &Repo) -> bool {
+        let row = self.repo.get(repo);
+        row.is_some_and(|row| row.clippy == Some(ClippyAt::Here))
     }
 
     /// The jobs on GitHub that answer `command` for `repo`; none where only a run does.

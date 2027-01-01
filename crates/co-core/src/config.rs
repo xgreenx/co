@@ -8,11 +8,13 @@ use std::{
     },
     fs,
     io,
+    num::NonZeroU32,
     path::{
         Path,
         PathBuf,
     },
     slice,
+    str::FromStr,
     time::Duration,
 };
 use toml::de::Error as TomlError;
@@ -24,17 +26,20 @@ use serde::{
 };
 
 use crate::{
+    at::At,
     company::{
         self,
         OWNER_WORD,
         main_ref,
     },
     git_dir::GitDir,
+    globs::Globs,
     heard::{
         Seen,
         heard,
     },
     home::Home,
+    ids::TaskId,
     process::{
         Command,
         CommandRunner,
@@ -52,6 +57,7 @@ use crate::{
         MANAGER,
         RoleNames,
     },
+    row_id::DecisionId,
     subject::Repo,
 };
 
@@ -63,6 +69,7 @@ mod newer;
 mod notes;
 mod roles;
 mod routing;
+mod switches;
 
 pub use acts::{
     Acts,
@@ -72,6 +79,8 @@ pub use acts::{
     NoDoer,
     NoProgramFile,
     ProgramFile,
+    ProgramSetup,
+    SearchFolder,
 };
 use approvals::ApprovalsFile;
 pub use approvals::{
@@ -97,9 +106,11 @@ pub use merge::{
     Changed,
     Critical,
     HeldBy,
+    LeftToManager,
     MergeTable,
     PinnedLine,
     Ruling,
+    TestedRun,
     UnknownWord,
 };
 pub use newer::{
@@ -129,6 +140,12 @@ pub use routing::{
     Route,
     Routing,
     ScopeRule,
+    TextsRule,
+};
+pub use switches::{
+    Positions,
+    SwitchPosition,
+    Switches,
 };
 
 /// One group of roles: an approval from any of them satisfies it.
@@ -207,6 +224,15 @@ pub enum ConfigError {
         /// The positions, any one of which would do.
         group: Group,
     },
+    /// Texts whose change alone would be read by nobody.
+    #[error(
+        "review.texts of routing.toml, for {texts}: gate.merge of approvals.toml asks for no review there, so nobody would \
+         read such a change"
+    )]
+    Unread {
+        /// Which texts, and of which repository.
+        texts: String,
+    },
     /// Roles without the one every company has.
     #[error(
         "roles.toml has no role.manager: every company needs one, who has each duty no other role has"
@@ -217,6 +243,16 @@ pub enum ConfigError {
     Empty {
         /// The file and the setting.
         place: String,
+    },
+    /// One thing named by two entries of which one alone can count.
+    #[error("{place} names {named} twice: {why}")]
+    Twice {
+        /// The file and the setting.
+        place: String,
+        /// What they name.
+        named: String,
+        /// Why one alone counts.
+        why: &'static str,
     },
     /// A regular expression that does not compile.
     #[error("{place}: {source}")]
@@ -448,6 +484,50 @@ impl Build {
         Ok((!task.is_empty()).then_some(task))
     }
 
+    /// The standing task whose plan takes the rows of the findings that reviews left for later, as `reviews.toml` names it;
+    /// none where each goes into the task of its request.
+    pub fn later_task(&self) -> Result<Option<TaskId>, ConfigError> {
+        let reviews = self.read_if_there::<Reviews>(REVIEWS)?;
+        Ok(reviews.unwrap_or_default().later)
+    }
+
+    /// The questions that a reviewer in `role` answers one after the other once its review is handed in, each a round of its
+    /// own, as `reviews.toml` lists them: those that name the role, else those that name none. Empty without any.
+    pub fn review_rounds(&self, role: &str) -> Result<Vec<AskedRound>, ConfigError> {
+        let reviews = self.read_if_there::<Reviews>(REVIEWS)?;
+        let rounds = reviews.unwrap_or_default().round;
+        let has_own = rounds.iter().any(|round| round.is_of(role));
+        let asked = rounds.into_iter().filter(|round| match has_own {
+            true => round.is_of(role),
+            false => round.roles.is_empty(),
+        });
+        Ok(asked.collect())
+    }
+
+    /// What stays with us of the reviews of coworkers' requests by a decision of the owner, as `reviews.toml` lists it.
+    pub fn kept_back(&self) -> Result<Vec<ClosedPaths>, ConfigError> {
+        let reviews = self.read_if_there::<Reviews>(REVIEWS)?;
+        Ok(reviews.unwrap_or_default().kept_back)
+    }
+
+    /// Whose requests make a review task by themselves, as `reviews.toml` says; none where nobody's do.
+    pub fn theirs(&self) -> Result<Option<Theirs>, ConfigError> {
+        let reviews = self.read_if_there::<Reviews>(REVIEWS)?;
+        Ok(reviews.unwrap_or_default().theirs)
+    }
+
+    /// The importances of `routing.toml` whose paths need none of those questions, as `reviews.toml` lists them.
+    pub fn skipped_rounds(&self) -> Result<Vec<String>, ConfigError> {
+        let reviews = self.read_if_there::<Reviews>(REVIEWS)?;
+        Ok(reviews.unwrap_or_default().skip_rounds)
+    }
+
+    /// How long the printed text of a review is, as `reviews.toml` sets it.
+    pub fn review_length(&self) -> Result<ReviewLength, ConfigError> {
+        let reviews = self.read_if_there::<Reviews>(REVIEWS)?;
+        Ok(reviews.unwrap_or_default().printed)
+    }
+
     /// The task whose plan takes a row for each note a program could take the place of, as `notes.toml` names it; none
     /// when empty.
     pub fn notes_task(&self) -> Result<Option<String>, ConfigError> {
@@ -486,8 +566,13 @@ impl Build {
 
     /// What the members never take, as `limits.toml` lists it, and whether a large row waits for its design.
     pub fn limits(&self) -> Result<StaffLimits, ConfigError> {
+        self.limits_by(&Routing::load(self)?)
+    }
+
+    /// The same, by a `routing` that was read already.
+    pub fn limits_by(&self, routing: &Routing) -> Result<StaffLimits, ConfigError> {
         Ok(StaffLimits {
-            designs_first: Routing::load(self)?.designs().is_some(),
+            designs_first: routing.designs().is_some(),
             ..self.read(LIMITS)?
         })
     }
@@ -693,7 +778,8 @@ impl Config {
         let gate = gate.map_or(&[][..], |gate| gate.requires_for(repo.as_str()));
         let paths = self.routing.path_groups(repo.as_str(), files);
         let asked: Vec<&Group> = paths.chain(tags.iter().copied()).collect();
-        let every = self.routing.always.iter().chain(gate);
+        let always = self.routing.always_for(repo.as_str(), files);
+        let every = always.iter().chain(gate);
         every
             .filter(|group| {
                 let meets = |by: &&Group| group.iter().all(|role| by.contains(role));
@@ -797,6 +883,14 @@ impl Config {
             ruled,
             routing.importance.keys(),
         )?;
+        let gate = self.approvals.gate(GateName::Merge);
+        let is_read =
+            |rule: &&TextsRule| gate.is_some_and(|gate| gate.asks_wherever(&rule.repo));
+        if let Some(rule) = routing.texts.iter().find(|rule| !is_read(rule)) {
+            return Err(ConfigError::Unread {
+                texts: rule.to_string(),
+            });
+        }
         ConfigError::unless_known(
             "importance of a scope rule",
             routing.scopes.iter().map(|rule| &rule.importance),
@@ -805,7 +899,7 @@ impl Config {
     }
 }
 
-/// `reviews.toml`: the roles that review and the standing review task.
+/// `reviews.toml`: the roles that review, and the standing tasks of the reviews and of what they left for later.
 #[derive(Deserialize, Default)]
 #[serde(deny_unknown_fields)]
 struct Reviews {
@@ -813,4 +907,205 @@ struct Reviews {
     roles: Vec<String>,
     #[serde(default)]
     task: String,
+    /// The task whose plan takes the rows of what reviews left for later; the one of the request where none is named.
+    #[serde(default)]
+    later: Option<TaskId>,
+    #[serde(default)]
+    printed: ReviewLength,
+    #[serde(default)]
+    round: Vec<AskedRound>,
+    /// The importances of `routing.toml` whose paths need none of these rounds.
+    #[serde(default)]
+    skip_rounds: Vec<String>,
+    #[serde(default)]
+    kept_back: Vec<ClosedPaths>,
+    #[serde(default)]
+    theirs: Option<Theirs>,
+}
+
+/// The requests of people that make a review task by themselves, as `reviews.toml` says under `[theirs]`.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Theirs {
+    /// The accounts on GitHub in whose repositories they do.
+    pub organisations: Vec<String>,
+    /// From when on: one that was ready for review before makes none by itself.
+    pub since: At,
+}
+
+impl Theirs {
+    /// Whether a request of `repo` may make one.
+    pub fn covers(&self, repo: &Repo) -> bool {
+        self.organisations.iter().any(|account| repo.is_of(account))
+    }
+}
+
+/// What no coworker reads on a request before the owner says so, as `reviews.toml` lists it under `[[kept_back]]`.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ClosedPaths {
+    /// The repository.
+    pub repo: Repo,
+    /// The files whose findings stay with us.
+    pub paths: Globs,
+    /// The owner's decision that closes them.
+    pub decision: DecisionId,
+}
+
+/// One more round of a review, as `reviews.toml` lists it under `[[round]]`.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AskedRound {
+    /// What its reviewer is asked.
+    pub text: String,
+    /// What the review has to hold for it, and it comes after the rounds that need nothing; none for one of these.
+    #[serde(default)]
+    pub needs: Option<RoundNeeds>,
+    /// The roles that it is for; empty for each one without a round of its own.
+    #[serde(default)]
+    roles: Vec<String>,
+}
+
+/// What a round of a review is about.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum RoundNeeds {
+    /// The findings: without one there is nothing to ask.
+    Findings,
+}
+
+impl AskedRound {
+    fn is_of(&self, role: &str) -> bool {
+        self.roles.iter().any(|one| one == role)
+    }
+}
+
+/// How long the text of a review is that one member reads, as `reviews.toml` sets it under `[printed]`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ReviewLength {
+    /// The most tokens that it takes.
+    tokens: u32,
+    /// How many tokens 1,000 characters of code take, by which the others are counted.
+    tokens_per_1000_characters: NonZeroU32,
+    /// Up to which step up the call stack callers stand whole.
+    callers_whole: WholeSteps,
+    /// Whether the head of each changed file stands beside the change, with a line for each item that it leaves as it is.
+    outline: bool,
+}
+
+/// Up to which step up the call stack the callers of a change stand whole, with the types that they name; those above are told
+/// by their places. In the settings it is a number, 0 for none and 1 for the direct callers, or `"all"`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(from = "WrittenSteps")]
+pub enum WholeSteps {
+    /// Up to this one.
+    UpTo(usize),
+    /// Each of them.
+    All,
+}
+
+impl WholeSteps {
+    /// Whether the callers `step` steps up, the direct ones at 1, stand whole.
+    pub fn takes(self, step: usize) -> bool {
+        match self {
+            WholeSteps::UpTo(last) => step <= last,
+            WholeSteps::All => true,
+        }
+    }
+}
+
+/// A text that names no steps.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+#[error(
+    "{0:?} is no level of callers: it is 0 for their places alone, 1 for the direct callers whole, 2 and so on, or all"
+)]
+pub struct WholeStepsError(String);
+
+impl FromStr for WholeSteps {
+    type Err = WholeStepsError;
+
+    fn from_str(text: &str) -> Result<WholeSteps, WholeStepsError> {
+        match text {
+            "all" => Ok(WholeSteps::All),
+            _ => {
+                let last = text.parse().map_err(|_| WholeStepsError(text.to_owned()))?;
+                Ok(WholeSteps::UpTo(last))
+            }
+        }
+    }
+}
+
+/// [`WholeSteps`] as the settings write them.
+#[derive(Deserialize)]
+#[serde(untagged, expecting = "a number of steps, 0 for none, or \"all\"")]
+enum WrittenSteps {
+    UpTo(usize),
+    Word(AllSteps),
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum AllSteps {
+    All,
+}
+
+impl From<WrittenSteps> for WholeSteps {
+    fn from(written: WrittenSteps) -> WholeSteps {
+        match written {
+            WrittenSteps::UpTo(last) => WholeSteps::UpTo(last),
+            WrittenSteps::Word(AllSteps::All) => WholeSteps::All,
+        }
+    }
+}
+
+impl Default for ReviewLength {
+    fn default() -> ReviewLength {
+        ReviewLength {
+            tokens: 150_000,
+            tokens_per_1000_characters: const { NonZeroU32::new(400).unwrap() },
+            callers_whole: WholeSteps::UpTo(1),
+            outline: false,
+        }
+    }
+}
+
+impl Switches for ReviewLength {
+    fn switches(&self) -> Positions {
+        let ReviewLength {
+            tokens: _,
+            tokens_per_1000_characters: _,
+            callers_whole: _,
+            outline,
+        } = *self;
+        vec![("printed.outline".to_owned(), outline.into())]
+    }
+}
+
+impl ReviewLength {
+    /// Up to which step up the call stack callers stand whole.
+    pub fn callers_whole(self) -> WholeSteps {
+        self.callers_whole
+    }
+
+    /// Whether the outline of each changed file stands beside the change.
+    pub fn outline(self) -> bool {
+        self.outline
+    }
+
+    /// The most bytes of a review.
+    pub fn bytes(self) -> usize {
+        let bytes = u64::from(self.tokens) * 1000
+            / u64::from(self.tokens_per_1000_characters.get());
+        usize::try_from(bytes).unwrap_or(usize::MAX)
+    }
+
+    /// About how many tokens a text of `bytes` takes.
+    pub fn tokens_in(self, bytes: usize) -> u64 {
+        let rate = u64::from(self.tokens_per_1000_characters.get());
+        u64::try_from(bytes)
+            .unwrap_or(u64::MAX)
+            .saturating_mul(rate)
+            / 1000
+    }
 }

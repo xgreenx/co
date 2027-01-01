@@ -8,6 +8,7 @@ use std::{
         Cell,
         RefCell,
     },
+    collections::VecDeque,
     ffi::OsString,
     fmt,
     fs::{
@@ -22,6 +23,7 @@ use std::{
         Write,
     },
     net::TcpListener,
+    num::NonZeroU16,
     os::unix::{
         fs::{
             DirBuilderExt,
@@ -80,6 +82,7 @@ use co_command::{
         Scoped,
         Signals,
         TokenAsk,
+        TokenCache,
         Waits,
     },
     git::GitSettings,
@@ -609,6 +612,36 @@ fn this_checkout_s_app_toml_loads() {
     assert!(!config.installations.is_empty());
 }
 
+/// Break: drop a misspelt key in silence, so that a line of the file does nothing.
+#[test]
+fn a_key_of_the_app_s_settings_that_nobody_knows_is_named() {
+    let build = tempfile::tempdir().expect("a build folder");
+    let app = "id = 7\nkey = \"/none/app.pem\"\nprot = 1\n[installations]\nada = 11\n";
+    fs::write(build.path().join("app.toml"), app).expect("the App's settings");
+    let refused = AppConfig::load(&Build::at(build.path())).expect_err("a typo");
+    let why = refused.to_string();
+    assert!(why.contains("unknown field `prot`"), "{why}");
+}
+
+/// Breaks: take the port of today for the one the file says; ask an `app.toml` of a company without an App; or let the system
+/// choose the port, which no tunnel would find.
+#[test]
+fn the_webhook_s_port_is_the_one_of_the_settings() {
+    let build = tempfile::tempdir().expect("a build folder");
+    let port = || AppConfig::port(&Build::at(build.path()));
+    assert_eq!(port().expect("no file").get(), 18795);
+    let app = "id = 7\nkey = \"/none/app.pem\"\n";
+    for (line, says) in [
+        ("", Some(18795)),
+        ("port = 18801\n", Some(18801)),
+        ("port = 0\n", None),
+    ] {
+        let text = format!("{app}{line}[installations]\n");
+        fs::write(build.path().join("app.toml"), text).expect("the App's settings");
+        assert_eq!(port().ok().map(NonZeroU16::get), says, "{line}");
+    }
+}
+
 /// TestToken.test_a_repository_is_owner_slash_name_of_an_account_the_app_is_installed_on
 #[test]
 fn a_repository_is_owner_slash_name_of_an_account_the_app_is_installed_on() {
@@ -843,6 +876,33 @@ fn a_kept_token_is_read_and_dropped_without_a_program() {
     app.cache.forget(REPO, &minted);
     assert_eq!(app.cache.get(REPO), None);
     assert_eq!(ENDED.get(), programs);
+}
+
+/// The stand-in answers a question for a token and closes on one that drops it, each once its empty line came. Break: end a
+/// question by the connection's end alone, which macOS does not always tell a reader of, and the kept token is minted anew.
+#[test]
+fn a_question_to_the_cache_ends_with_an_empty_line() {
+    let folder = tempfile::tempdir().expect("a folder");
+    let socket = folder.path().join("socket");
+    let listener = UnixListener::bind(&socket).expect("a socket");
+    let (ends, ended) = mpsc::channel();
+    // Nobody waits for it, so a question that never comes holds up no failure.
+    thread::spawn(move || {
+        for action in ["get", "get", "erase"] {
+            let (mut asked, _) = listener.accept().expect("a question");
+            let mut lines = BufReader::new(&asked).lines().map_while(Result::ok);
+            assert_eq!(lines.next(), Some(format!("action={action}")));
+            let by_itself = lines.any(|line| line.is_empty());
+            if by_itself && action == "get" {
+                asked.write_all(b"password=kept\n").expect("an answer");
+            }
+            ends.send(by_itself).expect("the test");
+        }
+    });
+    let cache = TokenCache::at(socket);
+    assert_eq!(cache.get(REPO).as_deref(), Some("kept"));
+    cache.forget(REPO, "kept");
+    assert_eq!(ended.try_iter().collect::<Vec<_>>(), [true; 3]);
 }
 
 /// TestKept.test_a_token_github_refused_is_kept_no_longer_and_a_newer_one_stays
@@ -1318,8 +1378,10 @@ struct Deliveries {
     asked: RefCell<Vec<u64>>,
     /// When each ask read the first page.
     asks: RefCell<Vec<Instant>>,
-    /// Told that events were missed at each of the first so many asks.
-    missing: RefCell<(usize, Option<SyncSender<()>>)>,
+    /// What each ask tells once it read the first page, the first ask first; after the last, nobody can tell of any.
+    tells: RefCell<VecDeque<Vec<SyncSender<()>>>>,
+    /// How long GitHub takes to answer each ask, the first ask first; after the last, no time.
+    takes: RefCell<VecDeque<Duration>>,
 }
 
 const DELIVERIES: &str = "https://api.github.com/app/hook/deliveries";
@@ -1342,7 +1404,8 @@ impl Deliveries {
             pages: RefCell::default(),
             asked: RefCell::default(),
             asks: RefCell::default(),
-            missing: RefCell::default(),
+            tells: RefCell::default(),
+            takes: RefCell::default(),
         }
     }
 
@@ -1412,14 +1475,12 @@ impl Http for &Deliveries {
             .map_or(0, |(_, cursor)| cursor.parse().expect("a cursor"));
         if start == 0 {
             self.asks.borrow_mut().push(Instant::now());
-            let (left, missing) = &mut *self.missing.borrow_mut();
-            match left.checked_sub(1) {
-                Some(rest) => {
-                    *left = rest;
-                    let _ = missing.as_ref().expect("whom to tell").try_send(());
-                }
-                None => *missing = None,
+            for told in self.tells.borrow_mut().pop_front().unwrap_or_default() {
+                let _ = told.try_send(());
             }
+            let takes = self.takes.borrow_mut().pop_front();
+            #[expect(clippy::disallowed_methods, reason = "GitHub takes long to answer")]
+            thread::sleep(takes.unwrap_or_default());
         }
         let end = self.listed.len().min(start + 2);
         Ok(Answer {
@@ -1487,32 +1548,49 @@ fn a_refused_attempt_holds_up_no_newer_one_and_the_next_ask_covers_it() {
     );
 }
 
+/// Waits of a test without a steady ask: a silence begins after `quiet`, and an ask waits `first`, then up to `longest`, in
+/// milliseconds.
+fn waits(quiet: u64, first: u64, longest: u64) -> Waits {
+    let [quiet, first, longest] = [quiet, first, longest].map(Duration::from_millis);
+    Waits {
+        quiet,
+        first,
+        longest,
+        steady: Duration::from_millis(NEVER),
+    }
+}
+
+/// No silence begins, and no steady ask runs, in a test that waits this long for one.
+const NEVER: u64 = 600_000;
+
+/// Breaks: ask no more after an ask that failed; ask at each event while they fail, without a wait; or once more at the
+/// event after one that ended.
 #[test]
-fn an_ask_that_reached_no_github_runs_again_at_each_event_until_one_ends() {
+fn an_ask_that_reached_no_github_runs_again_after_a_wait_until_one_ends() {
     let key = Key::new();
     let github = Deliveries::of(&[(1, "missed", 2, 503)]);
     let (app, asked) = github.app(&key, 10);
     *github.down.borrow_mut() = 2;
-    let (arriving, arrived) = mpsc::channel();
-    for _ in 0..3 {
-        arriving.send(()).expect("an event");
-    }
-    app.bring(&asked, &arrived);
-    assert_eq!(*github.asked.borrow(), [1]);
-    assert_eq!(
-        arrived.try_iter().count(),
-        1,
-        "the event after the ask that ended asks nothing"
-    );
+    let (arriving, arrived) = mpsc::sync_channel(1);
+    let (_missing, missed) = mpsc::sync_channel(1);
+    let (_open, never) = mpsc::channel::<()>();
+    // Events come all the time, for ten waits.
+    let events = thread::spawn(move || {
+        for _ in 0..200 {
+            let _ = arriving.try_send(());
+            let _ = never.recv_timeout(Duration::from_millis(2));
+        }
+    });
+    let start = Instant::now();
 
-    *github.down.borrow_mut() = 1;
-    drop(arriving);
-    app.bring(&asked, &arrived);
-    assert_eq!(
-        *github.down.borrow(),
-        0,
-        "it asked once, and no event can come"
-    );
+    app.follow(&asked, &Signals { arrived, missed }, waits(NEVER, 20, 40));
+
+    events.join().expect("the events end");
+    assert_eq!(*github.asked.borrow(), [1]);
+    assert_eq!(*github.down.borrow(), 0);
+    let asks = github.asks.borrow();
+    assert_eq!(asks.len(), 1, "no event after the ask that ended asks");
+    assert!(asks[0] - start >= Duration::from_millis(60), "{asks:?}");
 }
 
 /// Break: ask at each word of missed events, and a hundred of them are a hundred asks; ask once for good, and the event
@@ -1523,46 +1601,149 @@ fn a_hundred_words_of_missed_events_are_one_ask_after_the_wait() {
     let github = Deliveries::of(&[(1, "missed", 2, 503)]);
     let (app, asked) = github.app(&key, 1);
     let (missing, missed) = mpsc::sync_channel(1);
-    let (_arriving, arrived) = mpsc::channel();
+    let (arriving, arrived) = mpsc::sync_channel(1);
     for _ in 0..100 {
         let _ = missing.try_send(());
+        let _ = arriving.try_send(());
     }
-    drop(missing);
-    let waits = Waits {
-        first: Duration::from_millis(20),
-        longest: Duration::from_millis(20),
-    };
+    let waits = waits(NEVER, 20, 20);
+    let (telling, second) = mpsc::sync_channel(1);
+    *github.tells.borrow_mut() = [vec![], vec![telling]].into();
+    let (_open, never) = mpsc::channel::<()>();
+    let end = thread::spawn(move || {
+        let _ = second.recv_timeout(Duration::from_millis(NEVER));
+        // Nothing announces that no further ask comes: the senders stay for five waits more.
+        let _ = never.recv_timeout(waits.first * 5);
+        drop((missing, arriving));
+    });
 
     app.follow(&asked, &Signals { arrived, missed }, waits);
 
+    end.join().expect("the senders go");
     let asks = github.asks.borrow();
     assert_eq!(asks.len(), 2, "the start's and one more");
     assert!(asks[1] - asks[0] >= waits.first);
 }
 
+/// Runs an App at waits.
+trait Tried {
+    /// How long after the first ask each further one ran, for an App whose asks tell what `tells` makes of the senders
+    /// of an arrived and of a missed delivery. It ends once the last of them told.
+    fn asked_after(
+        self,
+        tells: impl FnOnce(SyncSender<()>, SyncSender<()>) -> Vec<Vec<SyncSender<()>>>,
+    ) -> Vec<Duration>;
+}
+
+impl Tried for Waits {
+    fn asked_after(
+        self,
+        tells: impl FnOnce(SyncSender<()>, SyncSender<()>) -> Vec<Vec<SyncSender<()>>>,
+    ) -> Vec<Duration> {
+        let key = Key::new();
+        let github = Deliveries::of(&[]);
+        let (app, asked) = github.app(&key, 1);
+        let (missing, missed) = mpsc::sync_channel(1);
+        let (arriving, arrived) = mpsc::sync_channel(1);
+        *github.tells.borrow_mut() = tells(arriving, missing).into();
+        app.follow(&asked, &Signals { arrived, missed }, self);
+        let asks = github.asks.borrow();
+        asks[1..].iter().map(|ask| *ask - asks[0]).collect()
+    }
+}
+
+/// Whether there are as many asks as `least`, each at least as many milliseconds after the first ask of all.
+fn no_sooner(asks: &[Duration], least: &[u64]) -> bool {
+    asks.len() == least.len()
+        && asks
+            .iter()
+            .zip(least)
+            .all(|(ask, least)| *ask >= Duration::from_millis(*least))
+}
+
 /// Break: wait the first wait each time, and an ask runs at each word.
 #[test]
 fn the_wait_doubles_up_to_the_longest_while_events_go_on_being_missed() {
+    let asks = waits(NEVER, 10, 40).asked_after(|arriving, missing| {
+        let mut tells = vec![vec![missing, arriving.clone()]; 4];
+        tells.push(vec![arriving]);
+        tells
+    });
+    assert!(no_sooner(&asks, &[10, 30, 70, 110]), "{asks:?}");
+}
+
+/// Break: ask by the first wait, or each time after the quiet that begins a silence.
+#[test]
+fn a_silence_is_asked_about_again_after_as_long_as_it_lasted_up_to_the_longest_wait() {
+    let asks = waits(20, NEVER, 40).asked_after(|arriving, _missing| {
+        vec![vec![], vec![], vec![], vec![], vec![arriving]]
+    });
+    assert!(no_sooner(&asks, &[20, 40, 80, 120]), "{asks:?}");
+}
+
+/// Break: count a silence by its waits and not by the time that passed, and each wait that ended during a long ask makes
+/// one more ask at once.
+#[test]
+fn an_ask_that_outlasts_several_waits_of_a_silence_is_followed_by_one_after_a_wait() {
+    let key = Key::new();
+    let github = Deliveries::of(&[]);
+    let (app, asked) = github.app(&key, 1);
+    let (_missing, missed) = mpsc::sync_channel(1);
+    let (arriving, arrived) = mpsc::sync_channel(1);
+    *github.tells.borrow_mut() = [vec![], vec![], vec![arriving]].into();
+    *github.takes.borrow_mut() = [Duration::ZERO, Duration::from_millis(200)].into();
+
+    app.follow(&asked, &Signals { arrived, missed }, waits(20, NEVER, 40));
+
+    let asks = github.asks.borrow();
+    let asks: Vec<Duration> = asks[1..].iter().map(|ask| *ask - asks[0]).collect();
+    assert!(no_sooner(&asks, &[20, 260]), "{asks:?}");
+}
+
+/// Break: ask about a silence that ended during a long ask for missed events before what came meanwhile is read, and two asks
+/// stand in a row.
+#[test]
+fn an_ask_for_missed_events_that_outlasts_the_quiet_is_followed_by_none() {
     let key = Key::new();
     let github = Deliveries::of(&[]);
     let (app, asked) = github.app(&key, 1);
     let (missing, missed) = mpsc::sync_channel(1);
-    let (_arriving, arrived) = mpsc::channel();
-    *github.missing.borrow_mut() = (4, Some(missing));
-    let waits = Waits {
-        first: Duration::from_millis(10),
-        longest: Duration::from_millis(40),
+    let (arriving, arrived) = mpsc::sync_channel(1);
+    *github.tells.borrow_mut() = [vec![missing], vec![arriving]].into();
+    *github.takes.borrow_mut() = [Duration::ZERO, Duration::from_millis(600)].into();
+
+    app.follow(&asked, &Signals { arrived, missed }, waits(400, 10, 400));
+
+    assert_eq!(
+        github.asks.borrow().len(),
+        2,
+        "the start's and the missed events'"
+    );
+}
+
+/// Break: ask only in a silence or at a word of missed events, and one lost among others that come never comes again.
+#[test]
+fn github_is_asked_at_a_steady_pace_though_no_silence_begins() {
+    let steady = Waits {
+        steady: Duration::from_millis(20),
+        ..waits(NEVER, 5, 40)
     };
+    let asks =
+        steady.asked_after(|arriving, _missing| vec![vec![], vec![], vec![arriving]]);
+    assert!(no_sooner(&asks, &[20, 40]), "{asks:?}");
+}
 
-    app.follow(&asked, &Signals { arrived, missed }, waits);
-
-    let asks = github.asks.borrow();
-    let waited = asks.windows(2).map(|pair| pair[1] - pair[0]);
-    let least = [10, 20, 40, 40].map(Duration::from_millis);
-    assert_eq!(asks.len(), least.len() + 1);
+/// Break: leave the last attempts of a silence, which GitHub lists only once it gave up on them, to the next silence.
+#[test]
+fn the_first_delivery_after_a_silence_makes_one_more_ask() {
+    let quiet = 400;
+    let asks = waits(quiet, 10, 400).asked_after(|arriving, _missing| {
+        vec![vec![], vec![arriving.clone()], vec![arriving]]
+    });
+    assert!(no_sooner(&asks, &[quiet, quiet + 10]), "{asks:?}");
     assert!(
-        waited.zip(least).all(|(wait, least)| wait >= least),
-        "{asks:?}"
+        asks[1] - asks[0] < Duration::from_millis(quiet),
+        "before another silence: {asks:?}"
     );
 }
 

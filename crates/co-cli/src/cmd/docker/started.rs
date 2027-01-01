@@ -169,7 +169,7 @@ impl Taker<'_> {
             let rows = store
                 .plan(&task.id)
                 .map_err(|error| unread(&error))?
-                .unfinished();
+                .open_rows();
             let taken = rows.iter().filter_map(|row| row.taken_in(&task.row_takes));
             let at = taken
                 .filter(|take| take.name == self.0)

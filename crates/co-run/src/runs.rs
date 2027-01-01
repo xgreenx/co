@@ -1,7 +1,7 @@
 //! The queue's folder. Each run has `<id>.json`, which says what it is; `<id>.lock`, which its process holds while it
-//! lives; `<id>.build`, which what it started holds; `<id>.log`, the output; `<id>.programs`,
-//! what it built; `<id>.waits` while its repository's script waits for a lock of its own; and `<id>.out` once somebody
-//! took it out.
+//! lives; `<id>.build`, which what it started holds; `<id>.log`, the output; `<id>.tests`, the names of the tests that it
+//! keeps to; `<id>.programs`, what it built; `<id>.waits` while its repository's script waits for a lock of its own; and
+//! `<id>.out` once somebody took it out.
 
 use std::{
     cmp::Reverse,
@@ -41,13 +41,16 @@ use std::{
     time::Duration,
 };
 
+use crate::lanes::NamedTests;
 use co_core::{
     At,
     Home,
     IfThere as _,
+    LastTest,
     Refuses,
     Replace as _,
     Sha,
+    StartsAlone as _,
     TaskId,
 };
 use co_sys::{
@@ -77,6 +80,7 @@ use crate::{
     entry::{
         End,
         Entry,
+        OURS,
         Out,
         Shut,
         State,
@@ -84,21 +88,40 @@ use crate::{
         What,
     },
     lanes::Lane,
+    mends,
     parts::Parts,
+    picked::{
+        PickedTests,
+        TestNames,
+    },
     programs::KIND,
+    reader,
+    room::RoomError,
+    turn::{
+        Turn,
+        TurnError,
+    },
 };
 
 /// Held for the moment in which a run gets its number or its turn, so two never decide at once. It holds the last
 /// number given.
 const ORDER: &str = "order";
+/// How many numbers are looked for one by one: past that, reading the folder is quicker, and a garbled last number has no end.
+const ONE_BY_ONE: u64 = 10_000;
 /// Holds the number below which each run is over and says nothing more of the order, so that no look opens its files.
 const SETTLED: &str = "settled";
 /// How long a run told to end has before it is killed.
 pub const GRACE: Duration = Duration::from_secs(10);
 /// How long the files of a run that is over stay.
 const KEPT: SignedDuration = SignedDuration::from_hours(7 * 24);
+/// The kind of the file that has the names of the tests which a run keeps to: they can be megabytes, and each look at the
+/// queue opens the run's own file.
+const NAMES: &str = "tests";
 /// The kind of [`Runs::github`].
 const GITHUB: &str = "github";
+/// The kind of [`Runs::job_log`], and how long one stays: a commit is asked about while its author works on it.
+const JOB_LOG: &str = "job-log";
+const JOB_LOG_KEPT: SignedDuration = SignedDuration::from_hours(24);
 /// The most of a run's output that is read, from its end, in bytes.
 const OUTPUT: u64 = 4 << 20;
 /// How many ends say how long a command usually takes, and with how few nothing says it.
@@ -139,6 +162,15 @@ pub enum RunsError {
         /// Where it stands.
         state: State,
     },
+    /// The file with the names of the tests that a run keeps to is not there, or has others than the run's own file tells of.
+    #[error("{} has not the names of the tests that the run keeps to", .0.display())]
+    Names(PathBuf),
+    /// A run builds where something is to go.
+    #[error("a run goes on in the copy `{0}`: once it is over, say it again")]
+    Building(String),
+    /// The disk of the copies does not tell its room.
+    #[error(transparent)]
+    Room(#[from] RoomError),
 }
 
 impl RunsError {
@@ -188,7 +220,7 @@ pub(crate) struct Listed {
 }
 
 /// The queue: a folder of runs.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Runs {
     folder: PathBuf,
 }
@@ -202,6 +234,21 @@ pub struct Seen {
     pub state: State,
     /// Whether its process, or what a dead one started, still holds a lock.
     alive: bool,
+}
+
+impl Seen {
+    /// Whether it lives and had no turn yet.
+    pub(crate) fn waits(&self) -> bool {
+        self.alive && self.entry.started.is_none()
+    }
+
+    /// Since when it is over; none while it takes a place or anything of it lives. One that died has no end, so it is over
+    /// since its start, or since it was added.
+    pub(crate) fn over_since(&self) -> Option<Timestamp> {
+        let entry = &self.entry;
+        let since = entry.ended.or(entry.started).unwrap_or(entry.added);
+        (!self.state.open() && !self.alive).then(|| since.into())
+    }
 }
 
 /// A run's place in the queue: its file, and the lock that keeps it.
@@ -244,24 +291,48 @@ impl Standing {
             there.filter(|entry| entry.what.takes_place_there() && entry.shut.is_none());
         let (going, mut waiting): (Vec<_>, Vec<_>) =
             there.partition(|entry| entry.started.is_some());
+        // With one of these taken out `mine` may go before the others.
+        let long = waiting
+            .iter()
+            .filter(|run| run.is_long() && run.id < mine.id);
+        let long: Vec<_> = long.filter(|_| mine.passes.is_some()).copied().collect();
         waiting.push(mine);
-        let free = places.get().saturating_sub(going.len());
-        let turns = parts.fair(going.iter().copied(), waiting);
-        let next = turns.iter().take(free);
+        let next = parts.next(&going, waiting, places);
         let taken: BTreeSet<_> =
             going.iter().map(|entry| entry.place.unwrap_or(1)).collect();
         if unread.is_empty()
-            && next.clone().any(|entry| entry.id == mine.id)
+            && next.iter().any(|entry| entry.id == mine.id)
             && let Some(place) = (1..=places.get()).find(|place| !taken.contains(place))
         {
             return Standing::First(place);
         }
         // Those that go too: with one of them gone a member has fewer, so the order may be another.
-        let before = going.iter().chain(next).filter(|entry| entry.id != mine.id);
+        let before = going
+            .iter()
+            .chain(&next)
+            .filter(|entry| entry.id != mine.id);
         let mut behind = unread;
         behind.extend(before.map(|entry| (entry.id, entry.what.lane)));
+        for run in long {
+            if !behind.iter().any(|(id, _)| *id == run.id) {
+                behind.push((run.id, run.what.lane));
+            }
+        }
         Standing::Behind(behind)
     }
+}
+
+/// What runs are for: a task each, with the row that a run names.
+pub type Queued = BTreeSet<(TaskId, Option<String>)>;
+
+/// What a look at some runs found.
+#[derive(Debug, Default)]
+pub struct Looked {
+    /// Those that read, by number.
+    pub seen: Vec<Seen>,
+    /// The numbers of those whose files did not open or read this time, as with too many open files: the next look may
+    /// read them. One whose file is gone, or holds no run, is not among them.
+    pub unread: BTreeSet<u64>,
 }
 
 /// The runs somebody found over, which never come back: it reads none of them again. One that went alone is kept, for
@@ -296,7 +367,7 @@ impl Order {
         let mut last = Vec::new();
         self.0.read_to_end(&mut last)?;
         let last = String::from_utf8_lossy(&last).trim().parse().unwrap_or(0);
-        let next = highest.max(last) + 1;
+        let next = highest.max(last).checked_add(1).unwrap_or(highest + 1);
         self.0.set_len(0)?;
         self.0.rewind()?;
         self.0.write_all(format!("{next}\n").as_bytes())?;
@@ -320,6 +391,11 @@ impl Runs {
     /// The folder, where each change of a run's stand but its death changes a file.
     pub fn folder(&self) -> &Path {
         &self.folder
+    }
+
+    /// The folder that keeps which commits may go to another machine.
+    pub fn searched(&self) -> PathBuf {
+        self.folder.join("searched")
     }
 
     pub(crate) fn file(&self, id: u64, kind: &str) -> PathBuf {
@@ -346,18 +422,40 @@ impl Runs {
         Ok(laid.and_then(|laid| laid.lines().next()?.parse().ok()))
     }
 
-    /// Removes each such file that nothing was written to for [`KEPT`] before `now`: the process of its run died.
+    fn job_log_file(&self, job: u64) -> PathBuf {
+        self.folder.join(format!("{job}.{JOB_LOG}"))
+    }
+
+    /// The log kept of `job`, a job of GitHub, whose numbers no two repositories share; none where none is kept.
+    pub fn job_log(&self, job: u64) -> Result<Option<String>, RunsError> {
+        let file = self.job_log_file(job);
+        let kept = fs::read_to_string(&file).if_there();
+        kept.map_err(RunsError::io(&file))
+    }
+
+    /// Keeps `log`, that of the ended `job`, which never changes.
+    pub fn keep_job_log(&self, job: u64, log: &str) -> Result<(), RunsError> {
+        let file = self.job_log_file(job);
+        file.replace_with(log.as_bytes())
+            .map_err(RunsError::io(&file))
+    }
+
+    /// Removes each [`Runs::github`] that nothing was written to for [`KEPT`] before `now`, as the process of its run died,
+    /// and each log of a job kept for [`JOB_LOG_KEPT`].
     pub fn drop_unheard(&self, now: At) -> Result<(), RunsError> {
         let unread = |error| RunsError::io(&self.folder)(error);
         for file in fs::read_dir(&self.folder).map_err(unread)? {
             let path = file.map_err(unread)?.path();
-            if path.extension().is_none_or(|kind| kind != GITHUB) {
-                continue;
-            }
+            let stays = match path.extension().and_then(OsStr::to_str) {
+                Some(GITHUB) => KEPT,
+                Some(JOB_LOG) => JOB_LOG_KEPT,
+                _ => continue,
+            };
             let written = path.metadata().and_then(|file| file.modified());
             let written = written.if_there().map_err(RunsError::io(&path))?;
             let written = written.and_then(|at| Timestamp::try_from(at).ok());
-            if written.is_some_and(|at| Timestamp::from(now).duration_since(at) >= KEPT) {
+            if written.is_some_and(|at| Timestamp::from(now).duration_since(at) >= stays)
+            {
                 fs::remove_file(&path)
                     .if_there()
                     .map_err(RunsError::io(&path))?;
@@ -366,10 +464,10 @@ impl Runs {
         Ok(())
     }
 
-    /// Each open run that has not heard yet how GitHub's machines ended it, by the commit that it pushed.
-    pub fn on_github(&self) -> Result<Vec<(Sha, What)>, RunsError> {
+    /// The number of each run whose [`Runs::github`] stands, by the commit that it pushed.
+    fn all_pushed(&self) -> Result<Vec<(Sha, u64)>, RunsError> {
         let unread = |error| RunsError::io(&self.folder)(error);
-        let mut waiting = Vec::new();
+        let mut pushed = Vec::new();
         for file in fs::read_dir(&self.folder).map_err(unread)? {
             let path = file.map_err(unread)?.path();
             let kind = path.extension().and_then(OsStr::to_str);
@@ -378,10 +476,24 @@ impl Runs {
             let Some(commit) = commit.filter(|_| kind == Some(GITHUB)) else {
                 continue;
             };
-            let Some(id) = self.pushed(&commit)? else {
-                continue;
-            };
-            if HostedEnd::told(&path)?.is_some() {
+            if let Some(id) = self.pushed(&commit)? {
+                pushed.push((commit, id));
+            }
+        }
+        Ok(pushed)
+    }
+
+    /// The commit that run `id` pushed for GitHub's machines; none where it pushed none.
+    pub fn commit_on_github(&self, id: u64) -> Result<Option<Sha>, RunsError> {
+        let mut pushed = self.all_pushed()?.into_iter();
+        Ok(pushed.find_map(|(commit, run)| (run == id).then_some(commit)))
+    }
+
+    /// Each open run that has not heard yet how GitHub's machines ended it, by the commit that it pushed.
+    pub fn on_github(&self) -> Result<Vec<(Sha, What)>, RunsError> {
+        let mut waiting = Vec::new();
+        for (commit, id) in self.all_pushed()? {
+            if HostedEnd::told(&self.github(&commit))?.is_some() {
                 continue;
             }
             match self.one(id) {
@@ -429,7 +541,7 @@ impl Runs {
         Ok(String::from_utf8_lossy(&bytes).into_owned())
     }
 
-    fn own(path: &Path) -> Result<File, RunsError> {
+    pub(crate) fn own(path: &Path) -> Result<File, RunsError> {
         File::options()
             .create(true)
             .truncate(false)
@@ -489,6 +601,9 @@ impl Runs {
         let id = order
             .next(highest)
             .map_err(RunsError::io(&self.folder.join(ORDER)))?;
+        let is_short = what.lane == Lane::Away && what.is_short();
+        let seen = is_short.then(|| self.unsettled()).transpose()?;
+        let passes = seen.map(|seen| Parts::passes(&seen));
         let lock = Runs::locked(&self.file(id, "lock"))?;
         let log = Runs::own(&self.log(id))?;
         let entry = Entry {
@@ -496,14 +611,23 @@ impl Runs {
             id,
             what,
             added,
+            passes,
             process: None,
             started: None,
             place: None,
             quiet: false,
             slow_server: None,
+            compiled_anew: BTreeSet::new(),
             shut: None,
+            losses: 0,
+            unsigned: 0,
+            cleared: None,
+            unsent: None,
             ended: None,
             end: None,
+            tested: None,
+            tells: None,
+            finds: None,
         };
         self.write(&entry)?;
         Ok(Place { entry, lock, log })
@@ -560,25 +684,29 @@ impl Runs {
     /// Removes the files of run `id` where it is over for long enough. False where it was added too lately for that, as
     /// each after it was.
     fn forget(&self, id: u64, now: At) -> Result<bool, RunsError> {
-        let Seen {
-            entry,
-            state,
-            alive,
-        } = self.one(id)?;
-        let young =
-            |at: At| Timestamp::from(now).duration_since(Timestamp::from(at)) < KEPT;
-        if young(entry.added) {
+        let seen = self.one(id)?;
+        let young = |at: Timestamp| Timestamp::from(now).duration_since(at) < KEPT;
+        if young(seen.entry.added.into()) {
             return Ok(false);
         }
-        if state.open()
-            || alive
-            || young(entry.ended.or(entry.started).unwrap_or(entry.added))
-        {
+        if seen.over_since().is_none_or(young) {
             return Ok(true);
         }
         self.drop_programs(id)?;
         // Its own file goes last: it is what the folder lists a run by.
-        for kind in ["log", "waits", "build", "out", "next", "lock", "json"] {
+        for kind in [
+            "log",
+            mends::KIND,
+            "waits",
+            reader::READS,
+            reader::PRINTED,
+            "build",
+            "out",
+            "next",
+            NAMES,
+            "lock",
+            "json",
+        ] {
             let path = self.file(id, kind);
             fs::remove_file(&path)
                 .if_there()
@@ -588,7 +716,34 @@ impl Runs {
     }
 
     pub(crate) fn write(&self, entry: &Entry) -> Result<(), RunsError> {
-        Runs::json(&self.file(entry.id, "json"), entry)
+        let own = self.file(entry.id, "json");
+        let picked = entry.what.picked.as_ref();
+        let Some(names) = picked.and_then(PickedTests::beside) else {
+            return Runs::json(&own, entry);
+        };
+        // They go first: a file that tells of names finds them there. They never change.
+        let path = self.file(entry.id, NAMES);
+        if !path.exists() {
+            let bytes = serde_json::to_vec(&names).map_err(RunsError::json(&path))?;
+            path.replace_with(&bytes).map_err(RunsError::io(&path))?;
+        }
+        let entry = Entry {
+            what: entry.what.apart(),
+            ..entry.clone()
+        };
+        Runs::json(&own, &entry)
+    }
+
+    /// `entry` with the names of its tests, from the file beside its own where they lie there.
+    pub(crate) fn named(&self, mut entry: Entry) -> Result<Entry, RunsError> {
+        let Some(picked) = entry.what.picked.take_if(|picked| picked.is_apart()) else {
+            return Ok(entry);
+        };
+        let path = self.file(entry.id, NAMES);
+        let names = Runs::read::<TestNames>(&path)?;
+        let picked = names.and_then(|names| picked.read(&names));
+        entry.what.picked = Some(picked.ok_or(RunsError::Names(path))?);
+        Ok(entry)
     }
 
     fn json(path: &Path, document: &impl Serialize) -> Result<(), RunsError> {
@@ -698,6 +853,17 @@ impl Runs {
         })
     }
 
+    /// The numbers of the runs whose process, or what a dead one started, still lives.
+    pub(crate) fn live(&self) -> Result<Vec<u64>, RunsError> {
+        let mut live = Vec::new();
+        for id in self.ids_from(self.settled())? {
+            if self.lives(id)? || Runs::held(&self.file(id, "build"))? {
+                live.push(id);
+            }
+        }
+        Ok(live)
+    }
+
     /// The numbers of the folder's runs, in their order.
     fn ids(&self) -> Result<Vec<u64>, RunsError> {
         Ok(self.listed()?.ids)
@@ -724,19 +890,26 @@ impl Runs {
     }
 
     /// The numbers of the folder's runs from `from` on, in their order. It looks for each number up to the last one given,
-    /// not through the whole folder, which holds the files of every run of a week.
+    /// not through the whole folder, which holds the files of every run of a week, unless they are more than [`ONE_BY_ONE`].
     fn ids_from(&self, from: u64) -> Result<Vec<u64>, RunsError> {
-        let path = self.folder.join(ORDER);
-        let last = fs::read_to_string(&path)
-            .if_there()
-            .map_err(RunsError::io(&path))?;
-        // Whoever gives a number empties the file before they write the next.
-        let Some(last) = last.and_then(|last| last.trim().parse::<u64>().ok()) else {
+        let last = self.last_given()?;
+        let Some(last) = last.filter(|last| last.saturating_sub(from) <= ONE_BY_ONE)
+        else {
             return Ok(self.ids()?.into_iter().filter(|id| *id >= from).collect());
         };
         Ok((from.max(1)..=last)
             .filter(|id| self.file(*id, "json").exists())
             .collect())
+    }
+
+    /// The last number given; none where the file does not say it, as whoever gives a number empties the file before they
+    /// write the next.
+    fn last_given(&self) -> Result<Option<u64>, RunsError> {
+        let path = self.folder.join(ORDER);
+        let last = fs::read_to_string(&path)
+            .if_there()
+            .map_err(RunsError::io(&path))?;
+        Ok(last.and_then(|last| last.trim().parse().ok()))
     }
 
     /// Every run the folder has, by number. A file that does not read is left out with a warning.
@@ -753,7 +926,7 @@ impl Runs {
     /// was added before `since`. It reads the files of those added since alone.
     pub fn begins(&self, since: At) -> Result<u64, RunsError> {
         let settled = self.settled();
-        let added = self.newest()?.take_while(|entry| entry.added >= since);
+        let added = self.added_since(since)?;
         Ok(added
             .last()
             .map_or(settled, |oldest| oldest.id.min(settled)))
@@ -761,30 +934,113 @@ impl Runs {
 
     /// The runs added at `since` or later, the newest first, by their files alone. One that does not read is left out with
     /// a warning.
+    ///
+    /// It goes back from the last number given, and looks through the folder, which holds the files of every run of a week,
+    /// only where a number has no file.
     pub fn added_since(&self, since: At) -> Result<Vec<Entry>, RunsError> {
-        Ok(self
-            .newest()?
-            .take_while(|entry| entry.added >= since)
-            .collect())
+        let mut added = Vec::new();
+        let mut next = self.last_given()?;
+        while let Some(id) = next {
+            match self.entry(id) {
+                Ok(Some(entry)) if entry.added >= since => added.push(entry),
+                Ok(Some(_)) => return Ok(added),
+                Ok(None) => break,
+                Err(_) => {}
+            }
+            next = id.checked_sub(1);
+        }
+        let mut older = self.ids()?;
+        older.retain(|id| next.is_none_or(|next| *id < next));
+        let older = older.into_iter().rev();
+        let older = older.filter_map(|id| self.entry(id).ok().flatten());
+        added.extend(older.take_while(|entry| entry.added >= since));
+        Ok(added)
+    }
+
+    /// Run `id` by its file alone; none where it has none. That one does not read is logged.
+    fn entry(&self, id: u64) -> Result<Option<Entry>, RunsError> {
+        Runs::read(&self.file(id, "json")).inspect_err(|error| {
+            tracing::warn!(id, %error, "co_run::runs::Runs::entry: a run is left out");
+        })
     }
 
     /// Every run, the newest first, by its file alone, which is read once it is asked for. One that does not read is left
     /// out with a warning.
     pub fn newest(&self) -> Result<impl Iterator<Item = Entry> + use<>, RunsError> {
         let runs = self.clone();
-        let read = move |id| {
-            Runs::read(&runs.file(id, "json"))
-                .inspect_err(|error| tracing::warn!(id, %error, "co_run::runs::Runs::newest: a run is left out"))
-                .ok()
-                .flatten()
-        };
+        let read = move |id| runs.entry(id).ok().flatten();
         Ok(self.ids()?.into_iter().rev().filter_map(read))
+    }
+
+    /// The newest run in `folder` over exactly the files of `tree` whose command is `words`, among those that passed or
+    /// failed. Where `words` run every test of a workspace of cargo, another command that does so counts too. One in another
+    /// folder does not count, nor one that keeps to some of its tests. None older than `since` is read. A newer record that
+    /// does not read or is gone may be of such a run, so the end is unknown until a run after it passes or fails.
+    pub fn last_of(
+        &self,
+        tree: &str,
+        folder: &Path,
+        words: &str,
+        since: At,
+    ) -> Result<Option<LastTest>, RunsError> {
+        let asked: Vec<String> = words.split_whitespace().map(str::to_owned).collect();
+        let is_every = NamedTests::every(&asked).is_some();
+        let fits = |what: &What| {
+            what.tree.as_ref().is_some_and(|own| own.as_str() == tree)
+                && what.folder == folder
+                && what.picked.is_none()
+                && (what.command == asked
+                    || is_every && NamedTests::every(&what.command).is_some())
+        };
+        // Read before the folder is: a run added in between is above this number, and not missing below it.
+        let last = self.last_given()?;
+        let mut above = last.map_or(0, |last| last.saturating_add(1));
+        let mut unknown = None;
+        for id in self.ids()?.into_iter().rev() {
+            // One that is being added has its lock before its record.
+            while unknown.is_none() && above > id + 1 {
+                above -= 1;
+                unknown = (!self.lives(above)?).then_some(above);
+            }
+            above = id;
+            let read = Runs::read::<Entry>(&self.file(id, "json")).unwrap_or_else(|error| {
+                tracing::warn!(id, %error, "co_run::runs::Runs::last_of: how a run ended is not known");
+                None
+            });
+            let Some(run) = read else {
+                unknown = unknown.or(Some(id));
+                continue;
+            };
+            if run.added < since {
+                break;
+            }
+            let ended = match run.end {
+                Some(End::Passed) => LastTest::Passed(id),
+                Some(End::Failed(_)) => LastTest::Failed(id),
+                Some(
+                    End::Moved
+                    | End::Unstarted(_)
+                    | End::Refused
+                    | End::Answered(_)
+                    | End::Released
+                    | End::Over(_)
+                    | End::Silent(_)
+                    | End::Cut(_),
+                )
+                | None => continue,
+            };
+            if fits(&run.what) {
+                return Ok(Some(unknown.map_or(ended, LastTest::Unknown)));
+            }
+        }
+        Ok(None)
     }
 
     /// How long a run of `what` usually takes here from its turn on: the middle one of the last [`USUAL_OF`] of the same
     /// repository, lane and words that came to an end of their own, quiet ones aside. None with fewer than
     /// [`USUAL_FROM`] of them within the last [`USUAL_BACK`] numbers.
     pub fn usual(&self, what: &What) -> Result<Option<SignedDuration>, RunsError> {
+        let what = &what.apart();
         let mut took = Vec::new();
         let ids = self.ids()?;
         let newest = ids.last().copied().unwrap_or_default();
@@ -810,13 +1066,9 @@ impl Runs {
             .filter(|_| took.len() >= USUAL_FROM))
     }
 
-    /// The tasks for which a run of the member named `owner` waits or goes on; none among them for a run that names no
-    /// task. `over` is what the caller found over before.
-    pub fn queued(
-        &self,
-        owner: &str,
-        over: &mut Over,
-    ) -> Result<BTreeSet<Option<TaskId>>, RunsError> {
+    /// What the runs that wait or go on, and that their owner goes on after, are for, by the owner's name: a task, with the
+    /// row that each names. A run that names no task is left out. `over` is what the caller found over before.
+    pub fn queued(&self, over: &mut Over) -> Result<BTreeMap<String, Queued>, RunsError> {
         let seen = self.only(self.settled(), |id| !over.0.contains_key(&id))?;
         seen.iter().for_each(|run| over.keep(run));
         let stands = |state: &State| {
@@ -825,8 +1077,17 @@ impl Runs {
         let of = seen.into_iter().filter(|run| stands(&run.state));
         let of = of
             .map(|run| run.entry.what)
-            .filter(|what| what.owner == owner);
-        Ok(of.map(|what| what.task).collect())
+            .filter(|what| what.is_awaited());
+        let mut queued: BTreeMap<String, Queued> = BTreeMap::new();
+        for what in of {
+            if let Some(task) = what.task {
+                queued
+                    .entry(what.owner)
+                    .or_default()
+                    .insert((task, what.row));
+            }
+        }
+        Ok(queued)
     }
 
     /// The runs from number `from` on that `asked` names, as [`Runs::all`] reads them; no other run's file is opened.
@@ -835,17 +1096,38 @@ impl Runs {
         from: u64,
         asked: impl Fn(u64) -> bool,
     ) -> Result<Vec<Seen>, RunsError> {
-        Ok(self.read_each(self.ids_from(from)?.into_iter().filter(|id| asked(*id))))
+        Ok(self.look(from, asked)?.seen)
+    }
+
+    /// The same, with the numbers of those that the next look may read.
+    pub fn look(
+        &self,
+        from: u64,
+        asked: impl Fn(u64) -> bool,
+    ) -> Result<Looked, RunsError> {
+        Ok(self.look_at(self.ids_from(from)?.into_iter().filter(|id| asked(*id))))
     }
 
     /// The runs of `ids`; one that does not read is left out with a warning.
     fn read_each(&self, ids: impl IntoIterator<Item = u64>) -> Vec<Seen> {
-        let read = ids.into_iter().filter_map(|id| {
-            self.one(id)
-                .inspect_err(|error| tracing::warn!(id, %error, "co_run::runs::Runs::read_each: a run is left out"))
-                .ok()
-        });
-        read.collect()
+        self.look_at(ids).seen
+    }
+
+    /// The runs of `ids`, as [`Runs::look`] tells of them.
+    fn look_at(&self, ids: impl IntoIterator<Item = u64>) -> Looked {
+        let mut looked = Looked::default();
+        for id in ids {
+            match self.one(id) {
+                Ok(seen) => looked.seen.push(seen),
+                Err(error) => {
+                    tracing::warn!(id, %error, "co_run::runs::Runs::look_at: a run is left out");
+                    if matches!(error, RunsError::Io { .. }) {
+                        looked.unread.insert(id);
+                    }
+                }
+            }
+        }
+        looked
     }
 
     /// Where `mine` stands in a lane of `places`. Two runs of one clone never go at once on this machine, so each clone
@@ -858,6 +1140,9 @@ impl Runs {
         places: NonZeroUsize,
         over: &mut Over,
     ) -> Result<Standing, RunsError> {
+        if mine.what.lane == Lane::Clippy {
+            return Ok(Standing::Aside);
+        }
         let (mut ahead, mut unread) = (Vec::new(), Vec::new());
         let mut taken = BTreeSet::new();
         let mut others = Vec::new();
@@ -885,10 +1170,10 @@ impl Runs {
         for Seen { entry, alive, .. } in others {
             let same_lane = entry.what.lane == mine.what.lane;
             let alone =
-                (entry.what.alone || mine.what.alone) && entry.what.lane != Lane::Away;
+                (entry.what.alone || mine.what.alone) && entry.what.lane.is_here();
             // Those that wait are no bar: one decides at a time, and the next then sees who started.
             let alone = alone
-                || mine.quiet && entry.started.is_some() && entry.what.lane != Lane::Away;
+                || mine.quiet && entry.started.is_some() && entry.what.lane.is_here();
             if !alive
                 || entry.shut.is_some()
                 || !(same_lane || alone)
@@ -1023,10 +1308,68 @@ impl Runs {
                 state: seen.state,
             });
         }
-        self.put_out(id, out)?;
+        // One process does the whole job, so none of its runs goes on without the others.
+        let whole: Vec<u64> = [id].into_iter().chain(self.beside(&seen.entry)?).collect();
+        for id in &whole {
+            self.put_out(*id, out)?;
+        }
         drop(order);
+        let gone = self.end_group(&seen, grace)?;
+        for id in whole {
+            let left = self.one(id)?;
+            // One that lives on writes its end itself, at its turn.
+            if gone && !left.alive {
+                self.write_out(left.entry, out)?;
+            }
+        }
+        Ok(gone)
+    }
+
+    /// The runs of `command` that `co` itself added and that wait or go on.
+    pub fn added_by_co(&self, command: &[&str]) -> Result<Vec<Seen>, RunsError> {
+        let mut own = self.unsettled()?;
+        own.retain(|Seen { entry, state, .. }| {
+            state.open() && entry.what.owner == OURS && entry.what.command == command
+        });
+        Ok(own)
+    }
+
+    /// The runs that the job of `entry` does too, in the order in which it carries them.
+    pub fn carried(&self, entry: &Entry) -> Result<Vec<Seen>, RunsError> {
+        if entry.what.carries.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut carried = self.only(entry.id, |id| id != entry.id)?;
+        carried.retain(|seen| seen.entry.what.carried_by == Some(entry.id));
+        Ok(carried)
+    }
+
+    /// The other runs that the job of `entry` does and that are not over.
+    fn beside(&self, entry: &Entry) -> Result<Vec<u64>, RunsError> {
+        if entry.what.carries.is_empty() && entry.what.carried_by.is_none() {
+            return Ok(Vec::new());
+        }
+        let first = entry.what.carried_by.unwrap_or(entry.id);
+        let mut others = self.only(first, |id| id != entry.id)?;
+        others.retain(|seen| {
+            let is_of_it =
+                seen.entry.id == first || seen.entry.what.carried_by == Some(first);
+            seen.state.open() && is_of_it
+        });
+        Ok(others.into_iter().map(|seen| seen.entry.id).collect())
+    }
+
+    /// Writes into the file of the run of `entry`, which goes no further, that it ended when `out` was said.
+    pub(crate) fn write_out(&self, mut entry: Entry, out: &Out) -> Result<(), RunsError> {
+        entry.ended.get_or_insert(out.at);
+        self.write(&entry)
+    }
+
+    /// Ends the process of the run `seen` with its group, by force once they had `grace`. False when something of it goes on.
+    fn end_group(&self, seen: &Seen, grace: Duration) -> Result<bool, RunsError> {
+        let id = seen.entry.id;
         // A process that has not written its number yet finds the file at its turn.
-        let Some(process) = seen.entry.process else {
+        let Some(process) = &seen.entry.process else {
             return Ok(true);
         };
         let Some(group) = Pid::from_raw(process.pid.0) else {
@@ -1037,7 +1380,11 @@ impl Runs {
                 return Ok(true);
             }
             // What left the group may hold the lock after the group is gone, and its number go to another process.
-            if process.pid.read().is_some_and(|now| now.start() != process) {
+            if process
+                .pid
+                .read()
+                .is_some_and(|now| now.start() != *process)
+            {
                 return Ok(false);
             }
             match kill_process_group(group, signal) {
@@ -1072,6 +1419,11 @@ impl Place {
         &self.entry
     }
 
+    /// Takes the place for this process, which does the work itself and writes the run's output, the file beside the turn.
+    pub fn taken(self, runs: &Runs) -> Result<(Turn, File), TurnError> {
+        Ok((Turn::take(runs.clone(), self.entry, &self.lock)?, self.log))
+    }
+
     /// Hands the place to a process of its own that outlives this one, in a session of its own: `command` with the
     /// place's lock as its standard input and the run's log as its output. A caller that lives on collects it once dead:
     /// until then its group still takes a signal.
@@ -1081,6 +1433,6 @@ impl Place {
             .stdout(Stdio::from(self.log.try_clone()?))
             .stderr(Stdio::from(self.log))
             .new_session()
-            .spawn()
+            .start_alone()
     }
 }

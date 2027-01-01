@@ -20,12 +20,18 @@ use co_core::{
         OWNER,
         REPOSITORY,
     },
-    daemon::ask,
+    daemon::{
+        StoreId,
+        ask,
+    },
 };
 use co_github::{
+    ActsFolder,
     AskAgain,
     Gh,
     Lent,
+    Mirrors,
+    Source,
 };
 use co_messages::{
     envelope::MessageId,
@@ -35,7 +41,6 @@ use co_messages::{
     },
     queue::{
         Item,
-        LastMergeLinesRoute,
         MergeLinesRoute,
         QueueCheck,
     },
@@ -65,6 +70,7 @@ use co_watch::{
         GitHubRoute,
     },
     leftapprovals::LeftApprovals,
+    turns::Head,
 };
 use thiserror::Error;
 
@@ -75,7 +81,14 @@ use crate::{
     Context,
     about::About,
     cmd::{
-        doers::CompanyDoers,
+        daemon::copies::{
+            CopyUse,
+            StateCopies,
+        },
+        doers::{
+            CompanyDoers,
+            FetchesAs as _,
+        },
         msg::{
             ANSWER,
             Print,
@@ -84,21 +97,30 @@ use crate::{
             head::HeadCheck,
             staff::OfPlace,
         },
+        update::{
+            BUILDS,
+            notes::MergeNotes,
+        },
     },
 };
 
 /// Merge PRs of a task (an owner of the merge gate): those the merge lines you name ask for, each on its own, or
 /// one at the head you name. Each merges by its repo's method in build/approvals.toml as origin/main has it now, a
-/// joint request by a merge commit, and its merge answers its line. It stops on what the repo's people wrote since
-/// the last approval, a reviewer's changes and a failed or running check, until --read names the moment it printed:
-/// what came since stops it again. It stops always at a moved head, a conflict, a person's changes request, a base
-/// that is not the default branch, while that file or build/routing.toml does not read there, or for a change it
-/// leaves to the owner unless --decision names the owner's recorded yes, while a member holds it or a request that
-/// its description links and its head joins, and for every PR while the owner's stop of all work stands. It names
-/// the reviews the change needs and lacks, and each test run build/approvals.toml asks for its files whose words no
-/// merge line given holds, and merges. An unread message holds it that names one of them or its row, or no request and
-/// no row at all, or whose sender is a manager, a team lead or a security auditor; another is shown first. `co self-merge
-/// hand` lists the lines that a person merges, with one call for all those that only the merge is missing for.
+/// joint request by a merge commit where its repo allows one: one whose head holds rows of several members, or
+/// another request that its description links. So does one whose branch is the base of another open request, where
+/// runs.toml has members hear which branch to begin on. Its merge answers its line. It stops on what the repo's people wrote
+/// since the last approval, a reviewer's changes and a failed or running check, until --read names the moment it
+/// printed: what came since stops it again. It stops at a note `changes/*.do.md` that the change brings into co's
+/// repository or alters there, until --done says what was prepared for it or who does what: a version stops at each note
+/// that nobody answered. It stops always at a moved head, a conflict, a person's changes request,
+/// a base that is not the default branch, while that file or build/routing.toml does not read there, or for a change
+/// it leaves to the owner unless --decision names the owner's recorded yes, while a member holds it or a request
+/// that its description links and its head joins, and for every PR while the owner's stop of all work stands. It
+/// names the reviews the change needs and lacks, and each test run build/approvals.toml asks for its files whose
+/// words no merge line given holds, and merges. An unread message holds it that names one of them or its row, or no
+/// request and no row at all, or whose sender is a manager, a team lead or a security auditor; another is shown
+/// first. `co self-merge hand` lists the lines that a person merges, with one call for all those that only the merge
+/// is missing for.
 #[derive(Debug, Args)]
 pub struct MergeArgs {
     /// https://github.com/<owner>/<repo>/pull/<n>, for a PR without a merge line.
@@ -107,9 +129,6 @@ pub struct MergeArgs {
     /// With a link: the head to merge, in full.
     #[arg(long, required_unless_present = "re")]
     at: Option<Sha>,
-    /// With a link: it is a joint request, which merges by a merge commit. A merge line at that head says so itself.
-    #[arg(long)]
-    joint: bool,
     /// The merge lines, `M-…`, whose PRs merge at the heads they name.
     #[arg(long, num_args = 1.., value_parser = MergeArgs::line)]
     re: Vec<MessageId>,
@@ -129,6 +148,10 @@ pub struct MergeArgs {
     /// the newest run that tells is red, where the branch's row in build/runs.toml says `stops_merges`.
     #[arg(long, value_name = "WHAT IS RED")]
     mends: Option<String>,
+    /// What you prepared for the note `changes/*.do.md` that this PR brings into co's repository or alters there, or who does what
+    /// once the version serves, for one PR a call. Without it the merge stops and prints the note.
+    #[arg(long, value_name = "WHAT YOU DID")]
+    done: Option<String>,
 }
 
 /// A word that names no merge line.
@@ -200,18 +223,17 @@ impl MergeArgs {
             })
     }
 
-    /// The merges asked, each once, `lines` holding the merge lines of the ids named, or those of the PR that the link names;
-    /// and why an id gives none. A link merges as the line at its head says.
+    /// The merges asked, each once, `lines` holding the merge lines of the ids named; and why an id gives none.
     pub fn requests(&self, lines: &[MergeLine]) -> (Vec<MergeRequest>, Vec<Refusal>) {
         let MergeArgs {
             url,
             at,
-            joint,
             re,
             read,
             decision,
             reverts,
             mends: _,
+            done: _,
         } = self;
         if !re.is_empty() && (url.is_some() || at.is_some()) {
             return (
@@ -219,19 +241,7 @@ impl MergeArgs {
                 vec![Refusal::new(format!("{}.", MergeArgs::EITHER))],
             );
         }
-        if *joint && !re.is_empty() {
-            let refusal = Refusal::new(
-                "--joint goes with a PR link: a merge line carries the mark itself, sent as `co msg send <manager> \
-                 --merge <PR link> --sha <head> --joint`. For a line sent without it: `co pr merge <PR link> --at <head> \
-                 --joint`.",
-            );
-            return (Vec::new(), vec![refusal]);
-        }
         let named = url.clone().zip(at.clone()).map(|(pr, sha)| MergeRequest {
-            joint: *joint
-                || lines
-                    .iter()
-                    .any(|line| line.joint && line.pr == pr && line.sha == sha.as_str()),
             pr,
             sha,
             unnamed: None,
@@ -258,7 +268,6 @@ impl MergeArgs {
             let request = MergeRequest {
                 pr: line.pr.clone(),
                 sha,
-                joint: line.joint,
                 unnamed: line.unnamed.clone(),
                 read: *read,
                 decision: *decision,
@@ -295,33 +304,32 @@ impl MergeArgs {
                 "--mends is what one PR mends: name its merge line alone.",
             ));
         }
+        if self.done.is_some() && self.re.len() > 1 {
+            return Err(Refusal::new(
+                "--done answers what one PR asks: name its merge line alone.",
+            ));
+        }
         let lines = match self.re.is_empty() {
-            true => match (&self.url, self.joint) {
-                (Some(pr), false) => {
-                    let daemon = post.place.daemon();
-                    let lines = daemon.and_then(|daemon| {
-                        Ok(ask::<LastMergeLinesRoute>(daemon, pr, ANSWER)?)
-                    });
-                    lines.or_else(|why| {
-                        post.out.print(format_args!(
-                            "whether its merge line says --joint is not known: {why}\n"
-                        ))?;
-                        Ok::<_, Refusal>(Vec::new())
-                    })?
-                }
-                (Some(_) | None, _) => Vec::new(),
-            },
+            true => Vec::new(),
             false => ask::<MergeLinesRoute>(post.place.daemon()?, &self.re, ANSWER)?,
         };
         let (requests, mut refused) = self.requests(&lines);
         let Post { place, out } = post;
         let settings = Settings::of(co.build)?;
+        let home = place.records_home()?;
+        let store = StoreId::of(place.reader()?.root())?;
+        let copies = Mirrors {
+            folder: StateCopies::of(ActsFolder::of(&home, &store).path().to_owned())
+                .at(CopyUse::Reverts),
+            source: Source::github(co.build.fetches_as()),
+            forks: Arc::default(),
+        };
         let doers = CompanyDoers::installed(
             github,
             co.build,
             &settings,
-            &place.records_home()?,
-            &place.state_dir()?,
+            (&home, &store),
+            copies,
         )?
         .signed_by(place.app());
         let mains = place.mains().or_else(|why| {
@@ -338,6 +346,9 @@ impl MergeArgs {
             env: place.env(),
             staff: &OfPlace(place),
         };
+        let builds = place.home()?.work().join(BUILDS);
+        let notes =
+            MergeNotes::of((&checkout, place.env(), &builds), self.done.as_deref());
         let by = Merging {
             github: &**github,
             acting: &doers,
@@ -348,6 +359,7 @@ impl MergeArgs {
                 mends: self.mends.as_deref(),
             },
             files: Some(&head),
+            asks: Some(&notes),
         };
         // Ahead of every look: a merge may not go by an approval that an earlier run left.
         let left = LeftApprovals {
@@ -392,6 +404,7 @@ impl MergeArgs {
             request,
             state,
             merged,
+            unread,
         } in co.merge(by, &requests, before)
         {
             let mut out = out.borrow_mut();
@@ -403,13 +416,13 @@ impl MergeArgs {
                 Ok(Merged {
                     method,
                     by,
-                    unnamed,
+                    told,
                     yes,
                     approved,
                     trunk,
                     files,
                 }) => {
-                    for line in unnamed.into_iter().chain(files).chain(trunk) {
+                    for line in told.into_iter().chain(files).chain(trunk) {
                         out.print(format_args!("{line}\n"))?;
                     }
                     let login =
@@ -426,6 +439,13 @@ impl MergeArgs {
                 }
                 Err(why) => {
                     refused.push(why);
+                    if unread {
+                        let head = Head {
+                            name: pr.clone().into(),
+                            sha: sha.clone(),
+                        };
+                        out.print(format_args!("{pr}: {}\n", place.merge_turn(&head)))?;
+                    }
                     continue;
                 }
             }

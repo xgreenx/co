@@ -203,6 +203,8 @@ pub enum ChoiceError {
     Replaces(String),
 }
 
+impl Refuses for ChoiceError {}
+
 impl FromStr for Choice {
     type Err = ChoiceError;
 

@@ -129,16 +129,19 @@ impl<'p> Edits<'p> {
 /// What a pull request changes otherwise at a later head than where a verdict was given.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Step {
-    /// The files it changes otherwise, or no more, or now beside those it changed.
+    /// The files it touched before, and changes otherwise now or no more.
     pub changed: BTreeSet<String>,
-    /// The files it did not bring before.
+    /// The files it touches for the first time, whether the base holds them or not.
     pub new: BTreeSet<String>,
-    /// The first of them that every reviewer reads.
+    /// The first of them that its reviewer reads whatever its approve names.
     pub all_read: Option<String>,
+    /// Those, changed or new, that only reviewers in other positions read; in neither of the two above.
+    #[serde(default)]
+    pub others: BTreeSet<String>,
 }
 
 impl Step {
-    /// Every file of it.
+    /// Every file of it that its reviewer reads.
     pub fn files(&self) -> impl Iterator<Item = &str> {
         self.changed.iter().chain(&self.new).map(String::as_str)
     }
@@ -199,7 +202,7 @@ impl Compare {
     }
 
     /// The files that `later` changes otherwise than this compare does, as [`Compare::makes_the_edits_of`] tells two
-    /// alike; every one of a rename's paths.
+    /// alike; every one of a rename's paths. New is each path that this compare has not, whether the base holds it or not.
     pub(crate) fn step_to(&self, later: &Compare, between: Option<&Compare>) -> Step {
         let between = Between::of(between);
         let now: HashMap<&str, &FileDiff> = later
@@ -207,35 +210,16 @@ impl Compare {
             .iter()
             .map(|file| (file.filename.as_str(), file))
             .collect();
-        let before: BTreeSet<&str> = self
-            .files
-            .iter()
-            .map(|file| file.filename.as_str())
-            .collect();
-        let mut step = Step::default();
-        for file in &self.files {
+        let otherwise = self.files.iter().filter(|file| {
             let later = now.get(file.filename.as_str());
-            if later.is_some_and(|now| between.alike(file, now)) {
-                continue;
-            }
-            let paths = file
-                .paths()
-                .chain(later.into_iter().flat_map(|now| now.paths()));
-            step.changed.extend(paths.map(str::to_owned));
+            !later.is_some_and(|now| between.alike(file, now))
+        });
+        let named =
+            |paths: BTreeSet<&str>| paths.into_iter().map(str::to_owned).collect();
+        Step {
+            changed: named(otherwise.flat_map(FileDiff::paths).collect()),
+            new: named(&later.paths() - &self.paths()),
+            ..Step::default()
         }
-        for file in later
-            .files
-            .iter()
-            .filter(|file| !before.contains(file.filename.as_str()))
-        {
-            let files = match file.status.as_str() {
-                "modified" | "removed" => &mut step.changed,
-                status if status.starts_with("changed") => &mut step.changed,
-                _ => &mut step.new,
-            };
-            files.insert(file.filename.clone());
-            step.changed.extend(file.previous_filename.clone());
-        }
-        step
     }
 }

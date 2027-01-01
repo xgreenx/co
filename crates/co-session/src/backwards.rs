@@ -125,21 +125,24 @@ impl<'a, T> Backwards<'a, T> {
     }
 }
 
+impl<T: DeserializeOwned> Backwards<'_, T> {
+    /// The next line back that holds one of the kinds: its entry, or why it is none.
+    pub(crate) fn line(&mut self) -> io::Result<Option<serde_json::Result<T>>> {
+        let Some((start, end)) = self.span()? else {
+            return Ok(None);
+        };
+        Ok(Some(JsonLine(&self.read(start, end)?).parse()))
+    }
+}
+
 impl<T: DeserializeOwned> Iterator for Backwards<'_, T> {
     type Item = io::Result<T>;
 
     fn next(&mut self) -> Option<Self::Item> {
         loop {
-            let (start, end) = match self.span() {
-                Ok(span) => span?,
-                Err(error) => return Some(Err(error)),
-            };
-            match self.read(start, end) {
-                Ok(line) => {
-                    if let Ok(entry) = JsonLine(&line).parse() {
-                        return Some(Ok(entry));
-                    }
-                }
+            match self.line().transpose()? {
+                Ok(Ok(entry)) => return Some(Ok(entry)),
+                Ok(Err(_)) => {}
                 Err(error) => return Some(Err(error)),
             }
         }

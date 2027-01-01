@@ -1,6 +1,10 @@
 //! The team behind its one door, as the application sees it: words go in as a task, and news of that task comes back.
 
 use crate::{
+    context::{
+        ChatContext,
+        TalkBefore,
+    },
     place::SlackPlace,
     settings::{
         SlackGrant,
@@ -21,7 +25,10 @@ use co_core::{
     PullRequestRef,
     TaskId,
 };
-use co_reader::Shelf;
+use co_reader::{
+    GivenFile,
+    Shelf,
+};
 use serde::{
     Deserialize,
     Serialize,
@@ -40,19 +47,23 @@ pub struct ChatAsker {
 }
 
 impl ChatAsker {
+    /// What they may do where they wrote; none where they may not ask there.
+    pub fn grant(&self, settings: &SlackSettings) -> Option<SlackGrant> {
+        let ChatPerson::Slack { person } = &self.person;
+        match settings.grant(person, self.standing, &self.place) {
+            SlackRight::May(grant) => Some(grant),
+            SlackRight::Nothing | SlackRight::InChannel => None,
+        }
+    }
+
     /// Whether they may give tasks where they wrote.
     pub fn gives_tasks(&self, settings: &SlackSettings) -> bool {
-        let ChatPerson::Slack { person } = &self.person;
-        matches!(
-            settings.grant(person, self.standing, &self.place),
-            SlackRight::May(SlackGrant { tasks: true, .. })
-        )
+        self.grant(settings).is_some_and(|grant| grant.tasks)
     }
 }
 
 /// Somebody's words for the team.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct ChatTask {
     /// The message, which names the task: handed in twice, it is one.
     pub message: ChatMessage,
@@ -62,6 +73,50 @@ pub struct ChatTask {
     pub by: ChatAsker,
     /// The words.
     pub words: ChatWords,
+    /// What was said before them.
+    #[serde(flatten)]
+    pub context: ChatContext,
+    /// The files beside them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<GivenFile>,
+}
+
+/// Somebody's question that no source answers for sure, for whoever answers in the team's place.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TeamQuestion {
+    /// The message, which names the question: asked twice, it is one.
+    pub message: ChatMessage,
+    /// The first message of its thread.
+    pub thread: ChatMessage,
+    /// Who asks.
+    pub by: ChatAsker,
+    /// The question.
+    pub words: ChatWords,
+    /// What was said before it.
+    #[serde(flatten)]
+    pub context: ChatContext,
+    /// The asker's files: those beside the question, and those of the thread before it, which go with its context.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<GivenFile>,
+}
+
+/// What the team did with a question.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum Asked {
+    /// Somebody answers it, and the answer comes as news.
+    Taken,
+    /// Whoever wrote it may not ask there.
+    NoRight,
+    /// It holds a credential, so none of it is kept.
+    Credential,
+    /// It is too long.
+    TooLong {
+        /// The most characters of one.
+        most: usize,
+    },
+    /// The team takes no more questions within this hour.
+    TooMany,
 }
 
 /// What the team did with somebody's words.
@@ -131,11 +186,42 @@ pub struct News {
 pub enum NewsKind {
     /// Something became of a task: it is said.
     Task(TaskNews),
+    /// A question has its answer, or gets none.
+    Question(QuestionNews),
     /// A message is to be forgotten: its answer goes out of the chat, and its record is deleted.
     Forget {
         /// The message.
         message: ChatMessage,
     },
+}
+
+/// What became of a question from a chat.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct QuestionNews {
+    /// The message that asked.
+    pub question: ChatMessage,
+    /// The first message of its thread.
+    pub thread: ChatMessage,
+    /// Who asked.
+    pub from: ChatPerson,
+    /// What became of it.
+    pub kind: QuestionNewsKind,
+}
+
+/// What became of a question.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum QuestionNewsKind {
+    /// It has an answer.
+    Answered {
+        /// The answer, which the application checks once more.
+        words: String,
+        /// The pull requests that show it.
+        requests: Vec<PullRequestRef>,
+    },
+    /// The team can't answer it.
+    Declined,
 }
 
 /// Something that became of a task from a chat.
@@ -208,8 +294,14 @@ pub trait Team: Send + Sync {
     fn shelf(&self) -> Result<Arc<Shelf>, TeamShut>;
     /// What an answer keeps to now, in the team's words.
     fn rules(&self) -> Result<Arc<str>, TeamShut>;
-    /// Hands somebody's words in.
-    fn hand(&self, task: &ChatTask) -> Result<Handover, TeamShut>;
+    /// Those of `messages` that are forgotten, though the news of it may still be on its way.
+    fn forgotten(&self, messages: &[ChatMessage]) -> Result<Vec<ChatMessage>, TeamShut>;
+    /// Whether a message of `talk` is forgotten, also one that the chat shows no more.
+    fn forgot_talk(&self, talk: &TalkBefore) -> Result<bool, TeamShut>;
+    /// Hands somebody's words in; none where their message was forgotten, and nothing of them is kept.
+    fn hand(&self, task: &ChatTask) -> Result<Option<Handover>, TeamShut>;
+    /// Asks the team what no source answers; none where the message was forgotten, and nothing of it is kept.
+    fn ask(&self, question: &TeamQuestion) -> Result<Option<Asked>, TeamShut>;
     /// Cancels the task that `task` gave, as `by` wants.
     fn cancel(&self, task: &ChatMessage, by: &ChatAsker) -> Result<Cancelled, TeamShut>;
     /// The news after `after`, all that is kept without one, the oldest first. It returns once there is any.

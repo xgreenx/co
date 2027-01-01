@@ -12,6 +12,7 @@ use co_core::{
     Refusal,
     Repo,
     Sha,
+    company::MAIN,
 };
 use co_github::{
     Answers,
@@ -21,10 +22,7 @@ use co_github::{
     Settlement,
 };
 
-use crate::followmain::{
-    Comes,
-    MAIN,
-};
+use crate::followmain::Comes;
 
 /// Who knows which reviews a pull request has.
 pub trait Reviewed: Send + 'static {
@@ -70,7 +68,7 @@ impl<G: GitHub, R: Reviewed> OwnMerges<G, R> {
     fn told(&self, newest: &Sha, commits: &[Sha]) -> Result<Told, Refusal> {
         let landed = self
             .github
-            .merged(&self.repo, newest, None)
+            .merged(&self.repo, newest.as_str(), None)
             .map_err(Refusal::of)?;
         let of_these = landed
             .into_iter()

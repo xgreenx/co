@@ -22,6 +22,9 @@ use co_fixtures::{
     github::Repo,
 };
 
+#[cfg(target_os = "macos")]
+mod sandbox;
+
 type Outcome<T = ()> = Result<T, Box<dyn Error>>;
 
 /// A clone with one changed file, and a program that leaves a mark where it starts.
@@ -108,35 +111,19 @@ fn no_monitor_hook_or_filter_of_the_clone_starts() -> Outcome {
     Ok(())
 }
 
-/// Breaks: run git without its sandbox; or take a git that failed for one that found nothing.
-#[cfg(target_os = "macos")]
-#[test]
-fn a_filter_of_the_clone_s_own_attributes_is_refused_and_a_required_one_ends_git()
--> Outcome {
-    let bench = Bench::open()?;
-    bench.sets("filter.mark.clean");
-    let info = bench.clone().join(".git/info");
-    fs::create_dir_all(&info)?;
-    fs::write(info.join("attributes"), "* filter=mark\n")?;
-    assert_eq!(bench.changed()?, " M engine\n");
-    bench
-        .clone()
-        .run(&["config", "filter.mark.required", "true"]);
-    assert!(bench.changed().is_err());
-    assert!(!bench.mark().exists());
-    Ok(())
-}
-
 /// A caller that itself runs in a sandbox; on Linux, one on a system without any.
 struct Boxed;
+
+/// Its sandbox. Inside a profile that forbids nothing, macOS starts a second one.
+const HOLDS: &str =
+    r#"(version 1)(allow default)(deny file-write* (literal "/co-test"))"#;
 
 impl CommandRunner for Boxed {
     fn run(&self, command: &Command) -> Result<Done, RunError> {
         if cfg!(not(target_os = "macos")) {
             return System::default().run(command);
         }
-        let around = ["/usr/bin/sandbox-exec", "-p", "(version 1)(allow default)"]
-            .map(str::to_owned);
+        let around = ["/usr/bin/sandbox-exec", "-p", HOLDS].map(str::to_owned);
         let argv = around.into_iter().chain(command.argv().iter().cloned());
         System::default().run(&command.clone().with_argv(argv))
     }

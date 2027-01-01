@@ -2,6 +2,7 @@
 //! the daemon included, and the line of the message log that keeps it.
 
 use std::{
+    cell::Cell,
     error::Error,
     fs,
     path::PathBuf,
@@ -16,10 +17,12 @@ use co_core::{
     Config,
     HookRoom,
     ReposAdded,
+    StaffLimits,
     company::OWNER,
 };
 use co_fixtures::{
     clock::StoppedAt,
+    staff::hired,
     tasks::{
         AT,
         TaskFolder,
@@ -41,6 +44,7 @@ use co_messages::{
         mailroom::{
             History,
             Mailroom,
+            Runners,
         },
         record::{
             Record,
@@ -51,11 +55,24 @@ use co_messages::{
     },
     msg::decisions::{
         Decisions as _,
+        LogEnd,
         StoreDecisions,
     },
 };
 use co_store::{
-    roster::Change,
+    action::Action,
+    exchanges::Exchanges,
+    log::LogRow as _,
+    roster::{
+        Began,
+        Change,
+        Holds,
+        Laid,
+    },
+    settings::{
+        Settings,
+        SettingsSet,
+    },
     store::{
         CURRENT,
         StoreError,
@@ -64,6 +81,10 @@ use co_store::{
         TaskFile,
         Tasks as _,
     },
+};
+use jiff::{
+    SignedDuration,
+    Timestamp,
 };
 use tempfile::TempDir;
 
@@ -78,6 +99,10 @@ struct Company {
     folder: TaskFolder,
     task: String,
     log: TempDir,
+    /// The folder of its settings.
+    build: TempDir,
+    /// How many times a chat went on in another conversation, each a minute after the one before.
+    moves: Cell<i64>,
 }
 
 impl Company {
@@ -88,6 +113,8 @@ impl Company {
             folder,
             task,
             log: tempfile::tempdir()?,
+            build: tempfile::tempdir()?,
+            moves: Cell::default(),
         };
         company.plan(PLAN)?;
         Ok(company)
@@ -105,6 +132,76 @@ impl Company {
             Ok::<_, StoreError>(())
         })?;
         Ok(())
+    }
+
+    /// Hires `local_<key>` in `role`, and its chat begins a conversation that the staff log names.
+    fn begins(&self, key: &str, role: &str) -> Outcome {
+        let session = format!("local_{key}");
+        let began = Change::Began(Began {
+            at: AT.parse()?,
+            session: session.clone(),
+            conversation: "0a1b2c3d-0000-4000-8000-000000000001".to_owned(),
+            empty: true,
+        });
+        let lines = [
+            hired(AT, &session, &format!("dry-{key}"), role),
+            began.line()?,
+        ];
+        let store = self.folder.store();
+        store.write(|write| write.add_lines("staff", &lines, "staff"))?;
+        Ok(())
+    }
+
+    /// The chat of `local_<key>` goes on in `conversation`, which knows the rows `given` from now on, or what it knew.
+    fn goes_on(&self, key: &str, conversation: &str, given: &[&str]) -> Outcome {
+        let at = self.moves()?;
+        let session = format!("local_{key}");
+        let mut lines = vec![Change::Began(Began {
+            at,
+            session: session.clone(),
+            conversation: conversation.to_owned(),
+            empty: false,
+        })];
+        if !given.is_empty() {
+            let actions = given.iter().map(|row| self.work_on(row).parse());
+            lines.push(Change::Holds(Holds {
+                at,
+                session,
+                conversation: conversation.to_owned(),
+                actions: actions.collect::<Result<_, _>>()?,
+                begun: false,
+                given: Vec::new(),
+            }));
+        }
+        let store = self.folder.store();
+        store.write(|write| write.add_rows(&lines, "staff"))?;
+        Ok(())
+    }
+
+    /// The daemon lays an empty conversation in the chat of `local_<key>`, under the name of the one before.
+    fn begins_anew(&self, key: &str) -> Outcome {
+        let laid = Change::Laid(Laid {
+            at: self.moves()?,
+            session: format!("local_{key}"),
+            folder: None,
+            anew: true,
+            began: None,
+        });
+        let store = self.folder.store();
+        store.write(|write| write.add_rows(slice::from_ref(&laid), "staff"))?;
+        Ok(())
+    }
+
+    /// When the next move of a chat is.
+    fn moves(&self) -> Result<At, Box<dyn Error>> {
+        self.moves.set(self.moves.get() + 1);
+        let first = Timestamp::from(AT.parse::<At>()?);
+        Ok((first + SignedDuration::from_mins(self.moves.get())).into())
+    }
+
+    /// The work on `row` of the task.
+    fn work_on(&self, row: &str) -> String {
+        format!("developer/work/{}/{row}", self.task)
     }
 
     /// Writes the task's plan as an editor does, past the store.
@@ -178,6 +275,24 @@ impl Company {
         self.log.path().join("messages")
     }
 
+    /// The settings by which every chat goes from piece to piece.
+    fn settings(&self) -> Result<Settings, Box<dyn Error>> {
+        let compiled = Build::compiled();
+        let build = Build::at(self.build.path());
+        let projects = "projects.toml";
+        fs::copy(compiled.path().join(projects), build.path().join(projects))?;
+        fs::write(
+            build.path().join(Exchanges::FILE),
+            "for = \"all\"\nbegins = \"begins.jsonl\"\n",
+        )?;
+        let config = Config::load(&compiled)?;
+        Ok(Settings::from(SettingsSet {
+            build,
+            config,
+            limits: StaffLimits::default(),
+        }))
+    }
+
     /// The daemon's decisions, its message log read from the file.
     fn daemon(&self) -> Result<Daemon, Box<dyn Error>> {
         let at: At = AT.parse()?;
@@ -197,7 +312,7 @@ impl Company {
         let decisions = StoreDecisions::of(
             Arc::clone(store.reading()),
             staff,
-            Build::compiled(),
+            self.settings()?,
             Arc::clone(&room),
             clock,
         );
@@ -232,6 +347,17 @@ impl Daemon {
             .told(key)?
             .map(|sent| settled(&sent.text))
             .unwrap_or_default())
+    }
+
+    /// The chat of `member` runs `actions` from now on, and nothing else.
+    fn works(&self, member: &str, actions: &[&str]) -> Outcome {
+        let mut runners = Runners::default();
+        for action in actions {
+            runners.runs(action.parse::<Action>()?, member);
+        }
+        let file = PathBuf::from("staff/events.jsonl");
+        self.room.run(runners, Some(LogEnd { file, end: 0 }));
+        Ok(())
     }
 
     /// The decisions in force for the developer.
@@ -296,7 +422,7 @@ fn a_decision_wider_than_a_task_reaches_each_member_it_holds_for_once() -> Outco
     let daemon = company.daemon()?;
     assert_eq!(daemon.new_for("developer")?, ["the page is blue"]);
     assert_eq!(daemon.new_for("architect")?, [""; 0]);
-    let repo = company.folder.shared().load(&company.task)?.repos[0].parse()?;
+    let repo = company.folder.shared().load(&company.task)?.repos[0].clone();
     company.decide_for(
         "all is plain",
         standing(Level::Company)?,
@@ -334,6 +460,322 @@ fn a_decision_wider_than_a_task_reaches_each_member_it_holds_for_once() -> Outco
     let daemon = company.daemon()?;
     for key in ["developer", "architect"] {
         assert_eq!(daemon.new_for(key)?, [""; 0], "once, after a restart too");
+    }
+    Ok(())
+}
+
+/// A new decision goes into the conversation of the piece that its reader works on, and waits while there is none. Breaks:
+/// address it to the member, and it belongs to no piece; or count it as shown between two pieces, and nobody reads it.
+#[test]
+fn a_new_decision_lies_at_the_piece_that_its_reader_works_on() -> Outcome {
+    let company = Company::open()?;
+    company.decide("the page is blue", &["A"])?;
+    company.begins("developer", "developer")?;
+    let daemon = company.daemon()?;
+    daemon.works("local_developer", &[])?;
+    assert_eq!(daemon.told("developer")?, None, "its chat runs no piece");
+    let row = format!("developer/work/{}/A", company.task);
+    daemon.works("local_developer", &[&row])?;
+    let told = daemon.told("developer")?.ok_or("nothing was told")?;
+    assert_eq!((told.to, told.address), (vec![row.clone()], row));
+    assert_eq!(settled(&told.text), ["the page is blue"]);
+    assert_eq!(daemon.new_for("developer")?, [""; 0], "it is told once");
+    Ok(())
+}
+
+/// Whose chat goes from piece to piece is told by the settings. Break: take the roles with rows from a list, and a performance
+/// engineer reads a new decision in the conversation of the piece that they left.
+#[test]
+fn a_new_decision_waits_for_the_next_piece_of_every_chat_that_is_exchanged() -> Outcome {
+    let company = Company::open()?;
+    company.plan(&PLAN.replace("dry-architect", "dry-peer"))?;
+    company.decide("the log is short", &["B"])?;
+    company.begins("peer", "performance-engineer")?;
+    let daemon = company.daemon()?;
+    daemon.works("local_peer", &[])?;
+    assert_eq!(daemon.told("peer")?, None, "its chat runs no piece");
+    let row = format!("performance-engineer/work/{}/B", company.task);
+    daemon.works("local_peer", &[&row])?;
+    assert_eq!(daemon.new_for("peer")?, ["the log is short"]);
+    Ok(())
+}
+
+/// Each conversation hears once of what holds wider than for one task. Breaks: count it for the member alone, and the
+/// conversation of the row that they come back to never has it; keep no mark of a conversation that was told nothing; look at
+/// the store's journal alone, which stands as the chat goes on; lose the marks with a restart; or tell a chat that keeps one
+/// conversation for all its rows at each of them.
+#[test]
+fn a_decision_for_the_company_is_told_in_each_conversation_of_its_reader() -> Outcome {
+    let company = Company::open()?;
+    company.plan(&PLAN.replace("dry-architect", "dry-developer"))?;
+    company.begins("developer", "developer")?;
+    let [a, b] = ["A", "B"].map(|row| format!("developer/work/{}/{row}", company.task));
+    let daemon = company.daemon()?;
+    let works = |daemon: &Daemon, row: &str| -> Outcome {
+        let name = row.rsplit('/').next().unwrap_or(row);
+        company.goes_on("developer", &format!("of-{name}"), &[name])?;
+        daemon.works("local_developer", &[row])
+    };
+    for row in [&a, &b] {
+        works(&daemon, row)?;
+        assert_eq!(daemon.new_for("developer")?, [""; 0]);
+    }
+    let standing = Reach::of(Level::Company, Ends::Replaced)?;
+    company.decide_for("all is plain", standing, None)?;
+    let daemon = company.daemon()?;
+    works(&daemon, &b)?;
+    assert_eq!(daemon.new_for("developer")?, ["all is plain"]);
+    works(&daemon, &a)?;
+    let told = daemon
+        .told("developer")?
+        .ok_or("nothing at the other row")?;
+    assert_eq!(
+        (settled(&told.text), told.address),
+        (vec!["all is plain".to_owned()], a.clone())
+    );
+    let daemon = company.daemon()?;
+    for row in [&a, &b] {
+        works(&daemon, row)?;
+        assert_eq!(daemon.new_for("developer")?, [""; 0], "once in {row}");
+    }
+
+    daemon.works("local_architect", &[&a])?;
+    assert_eq!(daemon.new_for("architect")?, [""; 0]);
+    let standing = Reach::of(Level::Company, Ends::Replaced)?;
+    company.decide_for("all is short", standing, None)?;
+    assert_eq!(daemon.new_for("architect")?, ["all is short"]);
+    daemon.works("local_architect", &[&b])?;
+    assert_eq!(daemon.new_for("architect")?, [""; 0], "one conversation");
+    Ok(())
+}
+
+/// A conversation that holds two rows heard for both. Break: mark the rows that run, and one that goes on by itself tells it again.
+#[test]
+fn a_decision_told_beside_two_rows_is_told_at_neither_again() -> Outcome {
+    let company = Company::open()?;
+    company.plan(&PLAN.replace("dry-architect", "dry-developer"))?;
+    company.begins("developer", "developer")?;
+    company.goes_on("developer", "of-both", &["A", "B"])?;
+    let [a, b] = ["A", "B"].map(|row| format!("developer/work/{}/{row}", company.task));
+    let (a, b) = (a.as_str(), b.as_str());
+    for (settles, first, other) in [("all is plain", b, a), ("all is short", a, b)] {
+        let daemon = company.daemon()?;
+        for runs in [&[first][..], &[a, b]] {
+            daemon.works("local_developer", runs)?;
+            assert_eq!(daemon.new_for("developer")?, [""; 0]);
+        }
+        let standing = Reach::of(Level::Company, Ends::Replaced)?;
+        company.decide_for(settles, standing, None)?;
+        assert_eq!(daemon.new_for("developer")?, [settles]);
+        let daemon = company.daemon()?;
+        for alone in [first, other] {
+            daemon.works("local_developer", &[alone])?;
+            assert_eq!(daemon.new_for("developer")?, [""; 0], "{settles}: {alone}");
+        }
+    }
+    Ok(())
+}
+
+/// Breaks: look up the marks of the rows that go on alone, and what a conversation was told at one that ended counts for nothing;
+/// or go by the newest mark, and one that was told at a row elsewhere hides what this conversation never had.
+#[test]
+fn a_conversation_of_several_rows_is_told_all_that_it_lacks() -> Outcome {
+    let company = Company::open()?;
+    company.begins("developer", "developer")?;
+    let daemon = company.daemon()?;
+    let runs = |rows: &[&str]| -> Outcome {
+        let rows: Vec<String> = rows.iter().map(|row| company.work_on(row)).collect();
+        let rows: Vec<&str> = rows.iter().map(String::as_str).collect();
+        daemon.works("local_developer", &rows)
+    };
+    let decides = |settles: &str| -> Outcome {
+        company.decide_for(settles, Reach::of(Level::Company, Ends::Replaced)?, None)
+    };
+    company.goes_on("developer", "of-two", &["A", "B"])?;
+    runs(&["A"])?;
+    assert_eq!(daemon.new_for("developer")?, [""; 0]);
+
+    company.goes_on("developer", "of-one", &["C"])?;
+    runs(&["C"])?;
+    decides("all is plain")?;
+    assert_eq!(daemon.new_for("developer")?, ["all is plain"]);
+
+    company.goes_on("developer", "of-two", &[])?;
+    runs(&["B"])?;
+    assert_eq!(daemon.new_for("developer")?, ["all is plain"], "A ended");
+
+    company.goes_on("developer", "of-one", &[])?;
+    runs(&["C"])?;
+    decides("all is short")?;
+    assert_eq!(daemon.new_for("developer")?, ["all is short"]);
+    company.goes_on("developer", "of-two", &["A", "B", "C"])?;
+    runs(&["B", "C"])?;
+    assert_eq!(daemon.new_for("developer")?, ["all is short"], "C came");
+    assert_eq!(daemon.new_for("developer")?, [""; 0], "once");
+    Ok(())
+}
+
+/// Break: go by what the member heard elsewhere, and a conversation that no line tells of never has it.
+#[test]
+fn a_conversation_without_a_mark_is_told_what_its_member_heard_elsewhere() -> Outcome {
+    let company = Company::open()?;
+    company.begins("developer", "developer")?;
+    let standing = Reach::of(Level::Company, Ends::Replaced)?;
+    company.decide_for("all is plain", standing, None)?;
+    let daemon = company.daemon()?;
+    for row in ["A", "B"] {
+        company.goes_on("developer", &format!("of-{row}"), &[row])?;
+        daemon.works("local_developer", &[&company.work_on(row)])?;
+        assert_eq!(daemon.new_for("developer")?, ["all is plain"], "{row}");
+        assert_eq!(daemon.new_for("developer")?, [""; 0], "once in {row}");
+    }
+    Ok(())
+}
+
+/// Breaks: find the mark by what keeps a conversation alone, and one that begins empty for the same row never has what the one
+/// before it was told; or keep that beginning out of the line, and it is told again at each look.
+#[test]
+fn a_conversation_begun_anew_for_the_same_row_is_told_all_again() -> Outcome {
+    let company = Company::open()?;
+    company.begins("developer", "developer")?;
+    let daemon = company.daemon()?;
+    company.goes_on("developer", "of-a", &["A"])?;
+    daemon.works("local_developer", &[&company.work_on("A")])?;
+    let standing = Reach::of(Level::Company, Ends::Replaced)?;
+    company.decide_for("all is plain", standing, None)?;
+    assert_eq!(daemon.new_for("developer")?, ["all is plain"]);
+    company.goes_on("developer", "of-a", &["A"])?;
+    assert_eq!(daemon.new_for("developer")?, [""; 0], "it goes on");
+
+    company.goes_on("developer", "of-a-anew", &["A"])?;
+    assert_eq!(
+        daemon.new_for("developer")?,
+        ["all is plain"],
+        "another name"
+    );
+    assert_eq!(daemon.new_for("developer")?, [""; 0], "once");
+    company.begins_anew("developer")?;
+    let daemon = company.daemon()?;
+    daemon.works("local_developer", &[&company.work_on("A")])?;
+    assert_eq!(
+        daemon.new_for("developer")?,
+        ["all is plain"],
+        "the same name"
+    );
+    assert_eq!(daemon.new_for("developer")?, [""; 0], "once");
+    Ok(())
+}
+
+/// Break: go by the mark of a row wherever it was told, and the row's own conversation never has what was told beside another one.
+#[test]
+fn a_row_that_goes_back_to_its_own_conversation_is_told_what_that_lacks() -> Outcome {
+    let company = Company::open()?;
+    company.begins("developer", "developer")?;
+    let daemon = company.daemon()?;
+    let [a, b] = ["A", "B"].map(|row| company.work_on(row));
+    company.goes_on("developer", "of-b", &["B"])?;
+    daemon.works("local_developer", &[&b])?;
+    assert_eq!(daemon.new_for("developer")?, [""; 0]);
+
+    company.goes_on("developer", "of-a", &["A", "B"])?;
+    daemon.works("local_developer", &[&a, &b])?;
+    let standing = Reach::of(Level::Company, Ends::Replaced)?;
+    company.decide_for("all is plain", standing, None)?;
+    assert_eq!(daemon.new_for("developer")?, ["all is plain"]);
+
+    company.goes_on("developer", "of-b", &[])?;
+    let daemon = company.daemon()?;
+    daemon.works("local_developer", &[&b])?;
+    assert_eq!(daemon.new_for("developer")?, ["all is plain"]);
+    assert_eq!(daemon.new_for("developer")?, [""; 0], "once");
+    Ok(())
+}
+
+/// Break: go by the beginning of what the row that is left keeps by itself, and what that one was told counts for this one.
+#[test]
+fn a_conversation_that_lost_its_first_row_is_told_what_it_lacks() -> Outcome {
+    let company = Company::open()?;
+    company.begins("developer", "developer")?;
+    let daemon = company.daemon()?;
+    let b = company.work_on("B");
+    for (conversation, rows) in [("of-b", &["B"][..]), ("of-a", &["A", "B"])] {
+        company.goes_on("developer", conversation, rows)?;
+        daemon.works("local_developer", &[&b])?;
+        assert_eq!(daemon.new_for("developer")?, [""; 0]);
+    }
+    company.goes_on("developer", "of-b", &[])?;
+    let standing = Reach::of(Level::Company, Ends::Replaced)?;
+    company.decide_for("all is plain", standing, None)?;
+    assert_eq!(daemon.new_for("developer")?, ["all is plain"]);
+
+    // Another member took the other row.
+    company.goes_on("developer", "of-a", &["B"])?;
+    let daemon = company.daemon()?;
+    daemon.works("local_developer", &[&b])?;
+    assert_eq!(daemon.new_for("developer")?, ["all is plain"]);
+    assert_eq!(daemon.new_for("developer")?, [""; 0], "once");
+    Ok(())
+}
+
+/// Break: take the least mark of all rows, and a row that comes from a conversation which heard less brings back what this one had.
+#[test]
+fn a_row_that_joins_a_conversation_brings_nothing_back() -> Outcome {
+    let company = Company::open()?;
+    company.begins("developer", "developer")?;
+    let daemon = company.daemon()?;
+    let [a, b] = ["A", "B"].map(|row| company.work_on(row));
+    for (conversation, row, action) in [("of-b", "B", &b), ("of-a", "A", &a)] {
+        company.goes_on("developer", conversation, &[row])?;
+        daemon.works("local_developer", &[action])?;
+        assert_eq!(daemon.new_for("developer")?, [""; 0]);
+    }
+    let standing = Reach::of(Level::Company, Ends::Replaced)?;
+    company.decide_for("all is plain", standing, None)?;
+    assert_eq!(daemon.new_for("developer")?, ["all is plain"]);
+
+    company.goes_on("developer", "of-a", &["A", "B"])?;
+    daemon.works("local_developer", &[&a, &b])?;
+    assert_eq!(daemon.new_for("developer")?, [""; 0]);
+    Ok(())
+}
+
+/// Breaks: go by what the member heard last, and a conversation that it takes over from another never has what came since that
+/// one's last look; or take another member's mark of a row as it is, and one that begins the row anew never has what the other
+/// heard in theirs.
+#[test]
+fn a_member_who_takes_a_row_over_is_told_all_that_its_conversation_lacks() -> Outcome {
+    // Who hears it first, the conversation in which the peer goes on with the developer's row, and whether that one's chat has
+    // gone on to another row.
+    for (key, row, conversation, given, leaves) in [
+        ("peer", "B", "of-developer", &[][..], false),
+        ("developer", "A", "of-peer-anew", &["A"], false),
+        ("developer", "A", "of-peer-anew", &["A"], true),
+    ] {
+        let company = Company::open()?;
+        for key in ["developer", "peer"] {
+            company.begins(key, "developer")?;
+        }
+        let daemon = company.daemon()?;
+        let works = |key: &str, row: &str| {
+            daemon.works(&format!("local_{key}"), &[&company.work_on(row)])
+        };
+        for (key, row) in [("developer", "A"), ("peer", "B")] {
+            company.goes_on(key, &format!("of-{key}"), &[row])?;
+            works(key, row)?;
+            assert_eq!(daemon.new_for(key)?, [""; 0]);
+        }
+        let standing = Reach::of(Level::Company, Ends::Replaced)?;
+        company.decide_for("all is plain", standing, None)?;
+        works(key, row)?;
+        assert_eq!(daemon.new_for(key)?, ["all is plain"], "{key}");
+        if leaves {
+            company.goes_on("developer", "of-developer", &["C"])?;
+        }
+        company.goes_on("peer", conversation, given)?;
+        works("peer", "A")?;
+        let told = daemon.new_for("peer")?;
+        assert_eq!(told, ["all is plain"], "{conversation}, {leaves}");
+        assert_eq!(daemon.new_for("peer")?, [""; 0], "once");
     }
     Ok(())
 }
@@ -402,7 +844,7 @@ fn a_member_whose_every_row_is_stopped_reads_their_names() -> Outcome {
     Ok(())
 }
 
-/// What does not fit is counted, with the command that prints it. Where not even that fits, nothing is shown and nothing
+/// What does not fit is counted, and comes as a message. Where not even that fits, nothing is shown and nothing
 /// counts as shown. Break: record what found no room, and the member never reads it.
 #[test]
 fn decisions_too_long_for_the_room_are_counted_or_wait() -> Outcome {
@@ -418,31 +860,127 @@ fn decisions_too_long_for_the_room_are_counted_or_wait() -> Outcome {
     };
     assert_eq!(daemon.in_force(left(10))?, None);
     let counted = format!(
-        "3 of {OWNER}'s decisions that hold for your open rows: `co decision list {}`.",
-        company.task
+        "3 of {OWNER}'s decisions that hold for your open rows. They follow whole with your next calls, in one message."
     );
-    assert_eq!(daemon.new_for("developer")?.len(), 3, "none was shown yet");
     assert_eq!(daemon.in_force(left(300))?, Some(counted));
+    let sent = daemon.told("developer")?;
+    assert!(sent.is_none(), "the start sent them: {sent:?}");
+    let unread = daemon
+        .room
+        .read(|mailroom| mailroom.inbox("local_developer").unread().count());
+    assert_eq!(unread, 1);
     Ok(())
 }
 
-/// The member's rows come first: where not all fit, theirs stand whole and the whole task's are counted.
+/// Breaks: have a start of a chat that goes on count a decision made meanwhile as shown, which nobody reads then; or tell again
+/// what the chat holds.
 #[test]
-fn a_whole_task_s_decisions_are_counted_before_the_rows_own() -> Outcome {
+fn a_chat_that_goes_on_reads_what_was_decided_meanwhile() -> Outcome {
     let company = Company::open()?;
+    company.decide("the page is blue", &["A"])?;
     let daemon = company.daemon()?;
+    let member: CompanySession = "local_developer".parse()?;
+    assert_eq!(daemon.new_for("developer")?, ["the page is blue"]);
+    company.decide("the page is round", &["A"])?;
+    for _ in 0..2 {
+        assert_eq!(daemon.decisions.stopped(&member, HookRoom::hook())?, None);
+    }
+    assert_eq!(daemon.new_for("developer")?, ["the page is round"]);
+    company.hold(&["T-0999".to_owned()])?;
+    let text = daemon.decisions.stopped(&member, HookRoom::hook())?;
+    let named = format!("Stopped, so do no work on them: {}/A.", company.task);
+    assert!(text.is_some_and(|text| text.ends_with(&named)));
+    Ok(())
+}
+
+/// The chat works on one row, goes on with another in a conversation of its own, and comes back. Breaks: go by what the member was
+/// told anywhere, and the row's conversation never has what was decided while the other one ran; tell it again what it holds, or
+/// all that the other row's conversation was told; or take a row that joins it later for one that it heard of.
+#[test]
+fn a_conversation_that_comes_back_is_told_what_was_decided_for_its_row() -> Outcome {
+    let company = Company::open()?;
+    company.plan(&PLAN.replace("dry-architect", "dry-developer"))?;
+    company.begins("developer", "developer")?;
+    company.decide("the page is blue", &["A"])?;
+    company.decide("the log is short", &["B"])?;
+    let works = |daemon: &Daemon, row: &str| -> Outcome {
+        company.goes_on("developer", &format!("of-{row}"), &[row])?;
+        daemon.works("local_developer", &[&company.work_on(row)])
+    };
+    let daemon = company.daemon()?;
+    works(&daemon, "A")?;
+    let both = ["the page is blue", "the log is short"];
+    assert_eq!(daemon.new_for("developer")?, both);
+    works(&daemon, "B")?;
+    assert_eq!(daemon.new_for("developer")?, ["the log is short"]);
+    company.decide("the page is round", &["A"])?;
+    company.decide("the log is plain", &["B"])?;
+    let news = ["the page is round", "the log is plain"];
+    assert_eq!(daemon.new_for("developer")?, news);
+
+    let daemon = company.daemon()?;
+    works(&daemon, "A")?;
+    let member: CompanySession = "local_developer".parse()?;
+    assert_eq!(daemon.decisions.stopped(&member, HookRoom::hook())?, None);
+    assert_eq!(daemon.new_for("developer")?, ["the page is round"]);
+    assert_eq!(daemon.new_for("developer")?, [""; 0], "once");
+    works(&daemon, "B")?;
+    assert_eq!(daemon.new_for("developer")?, [""; 0], "it holds them");
+
+    company.goes_on("developer", "of-A", &["A", "B"])?;
+    let rows = ["A", "B"].map(|row| company.work_on(row));
+    daemon.works("local_developer", &[&rows[0], &rows[1]])?;
+    assert_eq!(
+        daemon.new_for("developer")?,
+        ["the log is short", "the log is plain"],
+        "the row that joined"
+    );
+    Ok(())
+}
+
+/// Breaks: count what one message cannot hold, or cut a line of it; send the whole task's before the rows' own; send a text that
+/// no hook can bring; or send it again.
+#[test]
+fn a_long_list_comes_whole_in_several_messages() -> Outcome {
+    let company = Company::open()?;
     let long = "all is tested ".repeat(80);
+    let long = long.trim();
     for _ in 0..20 {
-        company.decide(long.trim(), &[])?;
+        company.decide(long, &[])?;
     }
     company.decide("the page is blue", &["A"])?;
-    let text = daemon.told("developer")?.ok_or("nothing is told")?.text;
-    assert_eq!(settled(&text), ["the page is blue"]);
-    let counted = format!(
-        "\n20 more for whole tasks: `co decision list {}`.",
-        company.task
-    );
-    assert!(text.ends_with(&counted), "{text}");
+    for follows in [false, true] {
+        let daemon = company.daemon()?;
+        let member: CompanySession = "local_developer".parse()?;
+        let sent = || -> Vec<String> {
+            daemon.room.read(|mailroom| {
+                let unread = mailroom.inbox(member.as_str()).unread();
+                unread.map(|sent| sent.text.clone()).collect()
+            })
+        };
+        let before = sent().len();
+        if follows {
+            let text = daemon.decisions.in_force(&member, HookRoom::hook())?;
+            let text = text.ok_or("nothing is told")?;
+            assert!(text.ends_with(&format!("in {before} messages.")), "{text}");
+        } else {
+            daemon.decisions.tell(&member)?;
+        }
+        let parts = sent().split_off(before);
+        assert!(parts.len() > 1, "{}", parts.len());
+        for part in &parts {
+            assert!(
+                part.encode_utf16().count() < HookRoom::KEPT,
+                "{}",
+                part.len()
+            );
+        }
+        let all: Vec<String> = parts.iter().flat_map(|part| settled(part)).collect();
+        assert_eq!(all.first().map(String::as_str), Some("the page is blue"));
+        assert_eq!(all.iter().filter(|settles| *settles == long).count(), 20);
+        daemon.decisions.tell(&member)?;
+        assert_eq!(sent().len(), before + parts.len(), "once");
+    }
     Ok(())
 }
 

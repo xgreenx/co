@@ -2,7 +2,10 @@
 
 use serde::Deserialize;
 
-use crate::github::graphql::Fragment;
+use crate::github::graphql::{
+    Fragment,
+    Page,
+};
 
 /// One PR of `paths.graphql`.
 #[derive(Debug, Deserialize)]
@@ -16,12 +19,6 @@ pub(crate) struct PathsRaw {
 struct Files {
     nodes: Vec<File>,
     page_info: Page,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Page {
-    has_next_page: bool,
 }
 
 #[derive(Debug, Deserialize)]

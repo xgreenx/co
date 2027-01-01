@@ -6,16 +6,22 @@ use std::{
 };
 
 use co_core::{
-    ARCHITECT,
     At,
+    ChangeName,
+    Changed,
+    Critical,
     DecisionId,
+    HeldBy,
+    OneLine as _,
     PullRequestRef,
     PushRef,
     Refusal,
     Repo,
-    SECURITY_AUDITOR,
+    Ruling,
     Sha,
     ShortSha as _,
+    Subject,
+    TaskId,
     Verdict,
     company::OWNER,
 };
@@ -37,7 +43,7 @@ use co_ledger::{
     },
 };
 use co_store::{
-    called::called,
+    Row,
     log::LogRow as _,
     stamp::UtcDay as _,
     store::{
@@ -45,17 +51,18 @@ use co_store::{
         Write,
     },
     task::{
+        LinkedRequest,
+        Of,
         Task,
         Tasks,
+        Uncovered,
+        WordAsked,
     },
 };
 
-use crate::{
-    company::{
-        Company,
-        CompanyError,
-    },
-    state::LastVerdict,
+use crate::company::{
+    Company,
+    CompanyError,
 };
 
 /// The owner's recorded yes to a merge that is theirs.
@@ -102,28 +109,54 @@ pub(crate) struct PushYes {
     pub(crate) names: bool,
 }
 
+/// What the owner's decision that a merge goes by says of it at a commit.
+pub(crate) enum Word {
+    /// It carries the merge: it links the request, or an architect and a security auditor say that its words cover the
+    /// change.
+    Covers(Yes),
+    /// These have yet to say whether it covers the change.
+    Unsaid(Vec<Uncovered>),
+    /// One of these says that it does not cover the change.
+    Denied(Vec<Uncovered>),
+    /// It holds no longer, or for something else.
+    Void(Refusal),
+}
+
 /// What a decision of the owner is asked to let through.
 enum Act<'a> {
-    /// The merge of a request.
-    Merge(&'a PullRequestRef),
+    /// The merge of a request, with the task that is about to link it.
+    Merge {
+        pr: &'a PullRequestRef,
+        linking: Option<&'a str>,
+    },
     /// A push of a task.
     Push { push: &'a PushRef, task: &'a str },
+    /// A change with a finding that is left as it is.
+    Leave {
+        change: &'a ChangeName,
+        repo: Repo,
+        task: &'a Task,
+    },
 }
 
 impl Act<'_> {
     /// The repository it is done in.
     fn repo(&self) -> &Repo {
         match self {
-            Act::Merge(pr) => &pr.repo,
+            Act::Merge { pr, .. } => &pr.repo,
             Act::Push { push, .. } => &push.repo,
+            Act::Leave { repo, .. } => repo,
         }
     }
 
     /// That `id` does not let it through, and `why`.
     fn refused(&self, id: DecisionId, why: impl fmt::Display) -> Refusal {
         Refusal::new(match self {
-            Act::Merge(pr) => format!("{pr} is not merged by {id}: {why}."),
+            Act::Merge { pr, .. } => format!("{pr} is not merged by {id}: {why}."),
             Act::Push { push, .. } => format!("{push} is not pushed by {id}: {why}."),
+            Act::Leave { change, .. } => {
+                format!("{id} leaves no finding on {change} as it is: {why}.")
+            }
         })
     }
 
@@ -147,12 +180,12 @@ pub trait Holdings {
         projects: &Projects,
     ) -> Result<BTreeMap<String, usize>, CompanyError>;
 
-    /// What holds for the whole of `task`.
-    fn whole_task(
+    /// What holds for `task`: for the whole of it and for its rows by their names.
+    fn decided_for_task(
         &self,
         task: &Task,
         projects: &Projects,
-    ) -> Result<WholeTask, CompanyError>;
+    ) -> Result<DecidedIn, CompanyError>;
 
     /// What holds for `rows` of `task` and for the whole of it, a line each, and the command that prints them with what
     /// holds more widely.
@@ -182,18 +215,19 @@ impl Holdings for ReadStore {
         Ok(counts)
     }
 
-    fn whole_task(
+    fn decided_for_task(
         &self,
         task: &Task,
         projects: &Projects,
-    ) -> Result<WholeTask, CompanyError> {
+    ) -> Result<DecidedIn, CompanyError> {
         let ledger = Ledger::of(self)?;
         let moment = Moment::at(self, self.now().utc_day())
             .knowing([(task.id.clone(), task.open())]);
-        Ok(WholeTask::of(
-            task,
-            &ledger.holding(task, projects, &moment),
-        ))
+        let holding = ledger.holding(task, projects, &moment);
+        Ok(DecidedIn {
+            task: task.id.clone(),
+            own: holding.own.iter().map(Settled::from).collect(),
+        })
     }
 
     fn decided_for(
@@ -272,9 +306,9 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         Ok(Wider(&holding).to_string())
     }
 
-    /// The owner's decisions that hold for `rows` of `task` in `repo`, a line each: the rows' own, the whole task's, and
-    /// those of the repository and its projects. Where more than [`WIDER_LISTED`] hold for one of these, and for the
-    /// company, they are counted, with the command that prints them. None where their log does not read.
+    /// The owner's decisions that hold for `rows` of `task` in `repo`: a line with his words for each that names one of the
+    /// rows, and one that counts those of the whole task, of the repository, its projects and the company, with the commands that print
+    /// them. None where their log does not read.
     pub(crate) fn decided_in(
         &self,
         task: &Task,
@@ -289,42 +323,44 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let holding =
             ledger.holding(task, &projects, &Moment::at(store, store.now().utc_day()));
         let line = |held: &Held<'_>| {
-            format!("- {}: {}\n", held.decision.id, held.decision.settles)
+            let Decision {
+                id, words, settles, ..
+            } = held.decision;
+            format!("- {id}: \"{}\" It settles: {settles}\n", words.one_line())
         };
-        let mut lines: String = holding.for_rows(rows).map(line).collect();
-        for (level, count) in holding.wider_counts() {
-            let here = match level {
-                Level::Repository(of) => of == repo,
-                Level::Project(name) => projects.of_repo(repo).any(|of| of == name),
-                Level::Company => true,
-                Level::Task { .. } => false,
-            };
-            match here {
-                false => {}
-                true if count > WIDER_LISTED || *level == Level::Company => {
-                    lines += &format!("- {}\n", Counted { level, count });
-                }
-                true => {
-                    let own = holding
-                        .wider
-                        .iter()
-                        .filter(|held| held.reach.level() == level);
-                    lines.extend(own.map(line));
-                }
-            }
+        let (whole, own): (Vec<&Held<'_>>, Vec<&Held<'_>>) =
+            holding.for_rows(rows).partition(
+                |held| matches!(held.reach.level(), Level::Task { rows, .. } if rows.is_empty()),
+            );
+        let mut lines: String = own.into_iter().map(line).collect();
+        let mut beside = Vec::new();
+        if !whole.is_empty() {
+            let (count, id) = (whole.len(), &task.id);
+            beside.push(format!("{count} for all of {id} (`co decision list {id}`)"));
+        }
+        let wider = holding.wider_counts().into_iter();
+        let here = wider.filter(|(level, _)| match level {
+            Level::Repository(of) => of == repo,
+            Level::Project(name) => projects.of_repo(repo).any(|of| of == name),
+            Level::Company => true,
+            Level::Task { .. } => false,
+        });
+        beside.extend(here.map(|(level, count)| Counted { level, count }.to_string()));
+        if !beside.is_empty() {
+            lines += &format!("- not only for this: {}\n", beside.join(", "));
         }
         Ok(Some(lines))
     }
 
-    /// What the owner decided for the whole of `task`, as a member that begins one of its subtasks reads it; none, with a
-    /// warning, where that does not read: the work goes on.
-    pub fn decided_for_all(&self, task: &Task) -> WholeTask {
-        let whole = Projects::of(self.build)
+    /// What the owner decided for `task`, as a member that begins one of its subtasks reads it; none, with a warning, where that
+    /// does not read: the work goes on.
+    pub fn decided_for_task(&self, task: &Task) -> DecidedIn {
+        let decided = Projects::of(self.build)
             .map_err(CompanyError::from)
-            .and_then(|projects| self.store.as_ref().whole_task(task, &projects));
-        whole.unwrap_or_else(|error| {
+            .and_then(|projects| self.store.as_ref().decided_for_task(task, &projects));
+        decided.unwrap_or_else(|error| {
             tracing::warn!(task = task.id, %error, "co-review: what the owner decided for the task was not read");
-            WholeTask::default()
+            DecidedIn::default()
         })
     }
 
@@ -338,17 +374,21 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         pr: &PullRequestRef,
         undone: Option<&PullRequestRef>,
     ) -> Result<Yes, CompanyError> {
-        let act = Act::Merge(pr);
+        self.yes_linking(id, (pr, None), undone)
+    }
+
+    /// The same, where the task `linking` counts as one that links `pr`.
+    fn yes_linking(
+        &self,
+        id: DecisionId,
+        (pr, linking): (&PullRequestRef, Option<&str>),
+        undone: Option<&PullRequestRef>,
+    ) -> Result<Yes, CompanyError> {
+        let act = Act::Merge { pr, linking };
         let ledger = Ledger::of(self.store.as_ref())?;
         let decision = act.recorded(&ledger, id)?;
-        let texts = [&decision.words, &decision.settles];
-        let about = |pr: &PullRequestRef| {
-            texts
-                .iter()
-                .any(|text| PullRequestRef::linked(text).any(|linked| linked == *pr))
-        };
-        let links = about(pr);
-        let reverts = undone.is_some_and(about);
+        let links = decision.links(pr);
+        let reverts = undone.is_some_and(|undone| decision.links(undone));
         if let Some(undone) = undone.filter(|_| !links && !reverts) {
             let why = format!("it links neither this request nor {undone}");
             return Err(act.refused(id, why).into());
@@ -370,6 +410,164 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         })
     }
 
+    /// Refused unless the owner's decision `id` holds now and speaks of `change` of `task`, so that a finding on it may stay
+    /// as it is: it links the request, for a single act too, or it is for the task or a row of the request. One for a whole
+    /// repository, a project or the company says nothing of a finding.
+    pub(crate) fn leaves(
+        &self,
+        task: &Task,
+        change: &ChangeName,
+        id: DecisionId,
+    ) -> Result<(), CompanyError> {
+        let repo = task.repo_of(change).ok_or_else(|| {
+            Refusal::new(format!("{change} has no repository in {}.", task.id))
+        })?;
+        let act = Act::Leave { change, repo, task };
+        let ledger = Ledger::of(self.store.as_ref())?;
+        let decision = act.recorded(&ledger, id)?;
+        let links = task.shown_by(change).is_some_and(|pr| decision.links(pr));
+        let level = decision.reach.as_ref().map(Reach::level);
+        if !links && !matches!(level, Some(Level::Task { .. })) {
+            let why = "it links no such request and is not for its task";
+            return Err(act.refused(id, why).into());
+        }
+        let used = match links {
+            true => Ok(()),
+            false => Err("it is for one act and does not link this request".to_owned()),
+        };
+        self.lets(&act, &ledger, decision, used)
+    }
+
+    /// What `member`, the author of `pr` of `task`, has to say before anybody is called for a merge that is the owner's
+    /// whatever the reviewers of its `files` say: the decision that it goes by. None once it is named, and where the merge
+    /// hangs on the lines it changes, unless the task asks the owner about each of its merges.
+    pub fn decision_to_name(
+        &self,
+        task: &Task,
+        (pr, member): (&PullRequestRef, &str),
+        files: &[String],
+    ) -> Option<String> {
+        let named = task.request(pr).and_then(LinkedRequest::decision);
+        if named.is_some()
+            || task.outside.contains_key(pr)
+            || task.self_reviewer(pr) != Some(member)
+        {
+            return None;
+        }
+        let changed: Vec<Changed<'_>> =
+            files.iter().map(|path| Changed::at(path)).collect();
+        let merge = &self.config.approvals.merge;
+        let ruling = match task.owner_asked_for(pr) {
+            Some(why) => Ruling::Owner(why),
+            None => merge.ruling(&pr.repo, &changed, |_, _| true),
+        };
+        match ruling {
+            Ruling::Company
+            | Ruling::Manager(_)
+            | Ruling::Owner(
+                Critical::Unlisted
+                | Critical::Path {
+                    why: HeldBy::Lines | HeldBy::Marked,
+                    ..
+                },
+            ) => None,
+            Ruling::Owner(why) => Some(format!(
+                "{OWNER} merges {pr}: {why}. Name the decision that it goes by, and an architect and a security auditor are \
+                 called by themselves: `co pr link {} {pr} --decision P-…`. Where none says it, the merge line puts it onto {OWNER}'s \
+                 list once the reviews are in.",
+                task.id
+            )),
+        }
+    }
+
+    /// What `role` is asked of the decision that `pr` of `task` names; none where it names none, or nobody is asked.
+    pub fn word_asked(
+        &self,
+        task: &Task,
+        pr: &PullRequestRef,
+        role: &str,
+    ) -> Result<Option<WordAsked>, CompanyError> {
+        let named = task.request(pr).and_then(LinkedRequest::decision);
+        match named.filter(|_| WordAsked::of(role)) {
+            Some(id) => Ok(self.asks_covers(pr, id)?.then_some(WordAsked(id))),
+            None => Ok(None),
+        }
+    }
+
+    /// What `verdict`, given on `pr` of `task`, leaves out of what its role is asked of the decision that `pr` names; none
+    /// where it says that the decision covers the change, or that it does not, and where nobody waits for the word: whoever
+    /// opened a request from outside merges it, and a change of `files` may be the company's to merge by what the approves at
+    /// the verdict's commit say, or by its lines.
+    pub fn word_unsaid(
+        &mut self,
+        task: &Task,
+        (pr, files): (&PullRequestRef, &[String]),
+        verdict: &Verdict,
+    ) -> Result<Option<WordAsked>, CompanyError> {
+        let checks = &verdict.checks;
+        if task.outside.contains_key(pr) {
+            return Ok(None);
+        }
+        let word = self.word_asked(task, pr, verdict.role.as_str())?;
+        let Some(WordAsked(id)) = word.filter(|WordAsked(id)| {
+            !Verdict::covers(checks, *id) && !Verdict::denies(checks, *id)
+        }) else {
+            return Ok(None);
+        };
+        let said =
+            task.turns(self.carry.as_mut())
+                .said(pr, verdict.sha.as_ref(), [task])?;
+        let changed: Vec<Changed<'_>> =
+            files.iter().map(|path| Changed::at(path)).collect();
+        // The paths alone do not tell it where it hangs on the lines: the calls read those, and whoever is asked hears it
+        // from them.
+        Ok(
+            match said.at_best(&self.config.approvals.merge, &pr.repo, &changed) {
+                Ruling::Company
+                | Ruling::Manager(_)
+                | Ruling::Owner(Critical::Path {
+                    why: HeldBy::Lines | HeldBy::Marked,
+                    ..
+                }) => None,
+                Ruling::Owner(_) => Some(WordAsked(id)),
+            },
+        )
+    }
+
+    /// Refused where `pr` cannot merge by the owner's decision `id` once `task` links it, whoever names it.
+    pub fn may_decide(
+        &self,
+        task: &TaskId,
+        pr: &PullRequestRef,
+        id: DecisionId,
+    ) -> Result<(), CompanyError> {
+        self.yes_linking(id, (pr, Some(task.as_str())), None)
+            .map(drop)
+    }
+
+    /// Whether the merge of `pr` by the owner's decision `id` waits for those who say that its words cover the change:
+    /// where it holds for `pr` and does not link it.
+    pub fn asks_covers(
+        &self,
+        pr: &PullRequestRef,
+        id: DecisionId,
+    ) -> Result<bool, CompanyError> {
+        Ok(self.asks_word(pr, id)?.unwrap_or_default())
+    }
+
+    /// The same as [`Company::asks_covers`]; none where `id` does not let `pr` merge, whoever says what of it.
+    pub fn asks_word(
+        &self,
+        pr: &PullRequestRef,
+        id: DecisionId,
+    ) -> Result<Option<bool>, CompanyError> {
+        match self.yes_to(id, pr, None) {
+            Ok(yes) => Ok(Some(!yes.links)),
+            Err(CompanyError::Refused(_)) => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
     /// Refused unless `decision` of `ledger` holds now and reaches `act`: for a task that links the request or is the
     /// push's own, the repository, a project that has it, or the company. `used` is what one that was used
     /// says to it.
@@ -389,11 +587,25 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         }
         .map_err(|why| act.refused(decision.id, why))?;
         let reached = match (decision.reach.as_ref().map(Reach::level), act) {
-            (Some(Level::Task { task, .. }), Act::Merge(pr)) => {
-                store.load(task.as_str())?.prs.contains_key(*pr)
+            (Some(Level::Task { task, .. }), Act::Merge { pr, linking }) => {
+                *linking == Some(task.as_str())
+                    || store.load(task.as_str())?.prs.contains_key(*pr)
             }
             (Some(Level::Task { task: of, .. }), Act::Push { task, .. }) => {
                 of.as_str() == *task
+            }
+            (
+                Some(Level::Task { task, rows }),
+                Act::Leave {
+                    change, task: of, ..
+                },
+            ) => {
+                let own = of.rows_of(*change, Of::Any);
+                task.as_str() == of.id
+                    && (rows.is_empty()
+                        || rows
+                            .iter()
+                            .any(|row| own.iter().any(|id| row.to_string() == *id)))
             }
             (Some(Level::Repository(repo)), _) => repo == act.repo(),
             (Some(Level::Project(name)), _) => Projects::of(self.build)?
@@ -410,40 +622,69 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         }
     }
 
-    /// What `reviews`, the last verdicts on a change, lack before the owner's decision `id`, which does not name the
-    /// change, lets `sha` of it through: an approve by an architect and one by a security auditor, neither its author, each
-    /// there and naming `id`. Both say that its words cover what the change does. A company without one of the two roles
-    /// asks the other alone. None where nothing is lacking.
+    /// What `on` of `task` lacks before the owner's decision `id`, which does not name it, lets `sha` of it through, as
+    /// [`Task::uncovered`] counts it, in words; none where nothing is lacking.
     pub(crate) fn uncovered(
         &self,
-        reviews: &[LastVerdict],
-        sha: &Sha,
-        id: DecisionId,
+        task: &Task,
+        on: &Subject,
+        (sha, id): (&Sha, DecisionId),
+        own: impl Fn(&str) -> bool,
     ) -> Option<String> {
-        let unnamed = |role: &str| {
-            let given = reviews
-                .iter()
-                .filter(|given| !given.beside && given.role == role);
-            let lacks: Option<Vec<String>> =
-                given.map(|given| given.lacks_name(sha, id)).collect();
-            let says = match lacks?.join(", ") {
-                nobody if nobody.is_empty() => "nobody reviewed it".to_owned(),
-                says => says,
-            };
-            Some(format!("{}: {says}", called(role)))
+        let lacks = task.uncovered(on, (sha, id), &self.config.roles, own);
+        (!lacks.is_empty()).then(|| Self::lacking((sha, id), &lacks))
+    }
+
+    /// That `lacks` say of `sha` that the owner's decision `id` covers it, in words.
+    pub(crate) fn lacking((sha, id): (&Sha, DecisionId), lacks: &[Uncovered]) -> String {
+        let lacks: Vec<String> = lacks.iter().map(Uncovered::to_string).collect();
+        format!(
+            "each of these approves {} with `--checks {}{id}`: {}",
+            sha.short_sha(),
+            Verdict::COVERS,
+            lacks.join("; ")
+        )
+    }
+
+    /// What the owner's decision `id` says of the merge of `part` as `on` of `task` merges at `sha`: `on` itself or one it
+    /// joins, or a revert of `undone`. Where it does not link the request, an architect and a security auditor, neither its
+    /// author, each say at `sha` that its words cover what the change does.
+    pub(crate) fn word(
+        &self,
+        task: &Task,
+        (on, sha): (&PullRequestRef, &Sha),
+        (id, part): (DecisionId, &PullRequestRef),
+        undone: Option<&PullRequestRef>,
+    ) -> Result<Word, CompanyError> {
+        let yes = match self.yes_to(id, part, undone) {
+            Ok(yes) => yes,
+            Err(CompanyError::Refused(why)) => return Ok(Word::Void(why)),
+            Err(error) => return Err(error),
         };
-        let asked = [ARCHITECT, SECURITY_AUDITOR]
-            .into_iter()
-            .filter(|role| self.config.roles.has(role));
-        let unnamed: Vec<String> = asked.filter_map(unnamed).collect();
-        (!unnamed.is_empty()).then(|| {
-            format!(
-                "each of these approves {} with `--checks {}{id}`: {}",
-                sha.short_sha(),
-                Verdict::COVERS,
-                unnamed.join("; ")
-            )
+        // A yes to a revert links the request or the one it takes back: `yes_to` refuses any other.
+        if yes.links || undone.is_some() {
+            return Ok(Word::Covers(yes));
+        }
+        let own = |member: &str| task.self_reviewer(on) == Some(member);
+        let lacks = task.uncovered(&on.into(), (sha, id), &self.config.roles, own);
+        Ok(match lacks.iter().any(Uncovered::is_denied) {
+            true => Word::Denied(lacks),
+            false if lacks.is_empty() => Word::Covers(yes),
+            false => Word::Unsaid(lacks),
         })
+    }
+
+    /// The decision that `pr` of `task` names and [`Company::word`] of it at `sha`; none where it names none.
+    pub(crate) fn named_word(
+        &self,
+        task: &Task,
+        pr: &PullRequestRef,
+        sha: &Sha,
+    ) -> Result<Option<(DecisionId, Word)>, CompanyError> {
+        let named = task.request(pr).and_then(LinkedRequest::decision);
+        named
+            .map(|id| Ok((id, self.word(task, (pr, sha), (id, pr), None)?)))
+            .transpose()
     }
 
     /// Refused unless the owner's decision `id` is recorded, holds now and reaches `push` of `task`: that task, its
@@ -490,27 +731,72 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
     }
 }
 
-/// What the owner decided for the whole of a task: it holds for each of its subtasks, so whoever takes one reads it.
+/// What the owner decided for one task, read once: whoever takes a subtask reads what holds for the whole of it and what holds
+/// for that one by its name.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct WholeTask {
+pub struct DecidedIn {
     task: String,
-    /// Each decision's id with what it settles, the oldest first.
-    decided: Vec<(DecisionId, String)>,
+    /// The oldest first.
+    own: Vec<Settled>,
 }
 
-impl WholeTask {
-    /// How many decisions a text that gives somebody work lists; more are counted, with the command that prints them.
-    const LISTED: usize = 8;
+/// What one decision for a task settles.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Settled {
+    id: DecisionId,
+    settles: String,
+    /// The subtasks that it is for; none for the whole task.
+    rows: Vec<RowName>,
+}
 
-    fn of(task: &Task, holding: &Holding<'_>) -> WholeTask {
-        let whole = holding.for_rows(&[]).map(|held| held.decision);
-        WholeTask {
-            task: task.id.clone(),
-            decided: whole
-                .map(|decision| (decision.id, decision.settles.clone()))
-                .collect(),
+impl From<&Held<'_>> for Settled {
+    fn from(held: &Held<'_>) -> Settled {
+        let rows = match held.reach.level() {
+            Level::Task { rows, .. } => rows.clone(),
+            Level::Repository(_) | Level::Project(_) | Level::Company => Vec::new(),
+        };
+        Settled {
+            id: held.decision.id,
+            settles: held.decision.settles.clone(),
+            rows,
         }
     }
+}
+
+impl DecidedIn {
+    /// What holds for the whole task.
+    pub fn whole(&self) -> Decided<'_> {
+        let whole = self.own.iter().filter(|one| one.rows.is_empty());
+        Decided {
+            task: &self.task,
+            row: None,
+            decided: whole.collect(),
+        }
+    }
+
+    /// What holds for the subtask `row` by its name.
+    pub fn for_row<'d>(&'d self, row: &'d Row) -> Decided<'d> {
+        let named = |one: &&Settled| one.rows.iter().any(|name| name.names(row));
+        Decided {
+            task: &self.task,
+            row: Some(row.id()),
+            decided: self.own.iter().filter(named).collect(),
+        }
+    }
+}
+
+/// The decisions for the whole of a task, or for one of its subtasks by its name.
+#[derive(Clone, Debug)]
+pub struct Decided<'d> {
+    task: &'d str,
+    /// The subtask; none for the whole task.
+    row: Option<&'d str>,
+    decided: Vec<&'d Settled>,
+}
+
+impl Decided<'_> {
+    /// How many decisions a text that gives somebody work lists; more are counted, with the command that prints them.
+    const LISTED: usize = 8;
 
     /// Every one of them, for the task's page; empty where there is none.
     pub fn page(&self) -> String {
@@ -524,30 +810,31 @@ impl WholeTask {
         let lines = self
             .decided
             .iter()
-            .map(|(id, settles)| format!("  {id}: {settles}\n"));
+            .map(|Settled { id, settles, .. }| format!("  {id}: {settles}\n"));
         lines.collect()
     }
 }
 
 /// What a member that begins one of the subtasks reads; empty where there is none.
-impl fmt::Display for WholeTask {
+impl fmt::Display for Decided<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let WholeTask { task, decided } = self;
+        let Decided { task, row, decided } = self;
+        let (whom, list) = match row {
+            Some(row) => (format!("{task}/{row}"), format!("{task} --row {row}")),
+            None => (format!("all of {task}"), (*task).to_owned()),
+        };
         match decided.len() {
             0 => Ok(()),
-            1..=WholeTask::LISTED => {
-                write!(f, "{OWNER} decided for all of {task}:\n{}", self.lines())
+            1..=Decided::LISTED => {
+                write!(f, "{OWNER} decided for {whom}:\n{}", self.lines())
             }
             many => writeln!(
                 f,
-                "{OWNER} decided {many} things for all of {task}: `co decision list {task}` prints them."
+                "{OWNER} decided {many} things for {whom}: `co decision list {list}` prints them."
             ),
         }
     }
 }
-
-/// How many decisions of a level wider than a task a reviewer's text lists.
-const WIDER_LISTED: usize = 20;
 
 /// How many decisions hold for a level, with the command that prints them.
 struct Counted<'l> {

@@ -52,51 +52,51 @@ fn start(branch: &str, inputs: &[(&str, &str)]) -> Option<Meaning> {
     })
 }
 
-/// Break: take the first entry alone, and mainnet's sentence is lost behind testnet's.
+/// Break: take the first entry alone, and production's sentence is lost behind staging's.
 #[test]
 fn a_merge_says_what_each_of_its_paths_does() {
-    let testnet = "Testnet runs this a few minutes later.";
-    let mainnet = "Mainnet runs this a few minutes later.";
+    let staging = "Staging runs this a few minutes later.";
+    let production = "Production runs this a few minutes later.";
     assert_eq!(
-        merge(&["testnet/shop.yaml"])
+        merge(&["staging/shop.yaml"])
             .map(|meaning| meaning.says)
             .as_deref(),
-        Some(testnet)
+        Some(staging)
     );
     assert_eq!(
-        merge(&["mainnet/shop.yaml"])
+        merge(&["production/shop.yaml"])
             .map(|meaning| meaning.says)
             .as_deref(),
-        Some(mainnet)
+        Some(production)
     );
-    let both = merge(&["testnet/shop.yaml", "mainnet/shop.yaml"]);
+    let both = merge(&["staging/shop.yaml", "production/shop.yaml"]);
     assert_eq!(
         both.map(|meaning| meaning.says),
-        Some(format!("{testnet} {mainnet}"))
+        Some(format!("{staging} {production}"))
     );
 }
 
-/// Breaks: take the word of the first entry alone, and a merge that reaches mainnet through its second path asks for nothing;
-/// or take an entry that says nothing of the passkey for one that leaves it to a click.
+/// Breaks: take the word of the first entry alone, and a merge that reaches production through its second path asks
+/// for nothing; or take an entry that says nothing of the passkey for one that leaves it to a click.
 #[test]
 fn a_merge_takes_the_passkey_as_soon_as_one_of_its_paths_does() {
     let takes = |paths: &[&str]| merge(paths).expect("an entry").passkey;
-    assert!(!takes(&["testnet/shop.yaml"]));
-    assert!(takes(&["mainnet/shop.yaml"]));
-    assert!(takes(&["testnet/shop.yaml", "mainnet/shop.yaml"]));
+    assert!(!takes(&["staging/shop.yaml"]));
+    assert!(takes(&["production/shop.yaml"]));
+    assert!(takes(&["staging/shop.yaml", "production/shop.yaml"]));
 }
 
-/// Break: ask for one covered path, and a key's change passes behind testnet's.
+/// Break: ask for one covered path, and a key's change passes behind staging's.
 #[test]
 fn a_merge_with_a_path_nobody_wrote_down_is_unknown() {
-    assert_eq!(merge(&["testnet/shop.yaml", "keys/ci.yaml"]), None);
+    assert_eq!(merge(&["staging/shop.yaml", "keys/ci.yaml"]), None);
     assert_eq!(merge(&[]), None);
 }
 
 /// Another branch may be released at each push. Break: compare the repository and the paths alone.
 #[test]
 fn a_merge_is_known_for_the_branch_of_its_entry() {
-    assert_eq!(merged("release", &["testnet/shop.yaml"]), None);
+    assert_eq!(merged("release", &["staging/shop.yaml"]), None);
 }
 
 /// An input left out takes a value nobody read. Break: compare the given inputs alone, or leave the branch out.
@@ -105,17 +105,17 @@ fn a_start_is_known_with_the_very_inputs_and_branch_of_its_entry() {
     let image = ("image", "shop");
     let known = "The network named above gets the image named above.";
     assert_eq!(
-        start("main", &[("network", "testnet"), image])
+        start("main", &[("network", "staging"), image])
             .map(|meaning| meaning.says)
             .as_deref(),
         Some(known)
     );
     assert_eq!(start("main", &[image]), None);
     assert_eq!(
-        start("main", &[("network", "testnet"), image, ("force", "yes")]),
+        start("main", &[("network", "staging"), image, ("force", "yes")]),
         None
     );
-    assert_eq!(start("fix", &[("network", "testnet"), image]), None);
+    assert_eq!(start("fix", &[("network", "staging"), image]), None);
 }
 
 /// Break: compare the repository and the workflow alone.
@@ -130,10 +130,10 @@ fn an_approval_is_known_for_its_environment() {
         })
     };
     assert_eq!(
-        into("testnet").map(|meaning| meaning.says).as_deref(),
-        Some("Testnet gets the image.")
+        into("staging").map(|meaning| meaning.says).as_deref(),
+        Some("Staging gets the image.")
     );
-    assert_eq!(into("mainnet"), None);
+    assert_eq!(into("production"), None);
 }
 
 /// Break: read a missing file as an error, or an empty sentence as one.

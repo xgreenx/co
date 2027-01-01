@@ -5,9 +5,14 @@ to = "team-lead"
 daily = "07:00"
 
 [[cluster]]
-context = "acme-testnet"
-deployment = "testnet"
+context = "acme-staging"
+deployment = "staging"
 
 [[cluster]]
-context = "acme-mainnet"
-deployment = "mainnet"
+context = "acme-production"
+deployment = "production"
+# Where its monitoring runs, and its Services with their ports. Each left out is what stands here, as the chart
+# kube-prometheus-stack names them.
+namespace = "monitoring"
+alertmanager = "kube-prometheus-stack-alertmanager:9093"
+prometheus = "kube-prometheus-stack-prometheus:9090"

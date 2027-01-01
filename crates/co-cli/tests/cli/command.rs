@@ -75,13 +75,13 @@ use co_fixtures::{
 use co_messages::{
     envelope::{
         Envelope,
-        Kind,
         Message,
         MessageId,
         ReadRoute,
         Received,
         Sender,
         ShowRoute,
+        Sort,
     },
     messages::{
         HoldWords as _,
@@ -96,6 +96,14 @@ use co_messages::{
         QueueCheck,
         Stop,
     },
+};
+use co_review::own_piece::{
+    ActOn,
+    Does,
+    GoesOn,
+    Piece,
+    Strange,
+    StrangeRoute,
 };
 use co_store::{
     log::LogRow as _,
@@ -141,6 +149,69 @@ impl Command for Step {
     ) -> Result<ExitCode, Refusal> {
         writeln!(ctx.out, "ran").map_err(|e| Refusal::new(e.to_string()))?;
         Ok(ExitCode::from(3))
+    }
+}
+
+/// A command that acts on a row, and only says it ran.
+struct Acts(QueueCheck);
+
+impl Command for Acts {
+    fn queue(&self) -> QueueCheck {
+        self.0
+    }
+
+    fn acts_on(&self) -> Option<ActOn> {
+        let task = "T-0001".parse().expect("a task");
+        Some(ActOn::work().rows(&task, [&"Menu".to_owned()]))
+    }
+
+    fn run(
+        self,
+        ctx: &mut Context<'_>,
+        checked: Checked<Self>,
+    ) -> Result<ExitCode, Refusal> {
+        let step = Step(self.queue());
+        checked.hand(ctx, step)
+    }
+}
+
+/// Breaks: ask of forward steps alone, and a verdict that stops goes through from any chat; refuse an act whose chat can't come to
+/// its row, or one that the daemon does not know a piece of.
+#[test]
+fn an_act_of_another_piece_does_not_run() {
+    let strange = |stays: Option<&str>| Strange {
+        to: Piece::Row("T-0001/Menu".parse().expect("a row")),
+        does: Does::Work,
+        stays: stays.map(str::to_owned),
+    };
+    for level in [QueueCheck::Forward, QueueCheck::Stop(Stop::Changes)] {
+        for (told, runs) in [
+            (Some(GoesOn::Here), true),
+            (Some(GoesOn::Unknown), true),
+            (Some(GoesOn::Elsewhere(strange(None))), false),
+            (Some(GoesOn::Elsewhere(strange(Some("it is stuck")))), true),
+            (None, true),
+        ] {
+            let case = Case::new("local_developer");
+            let stand_in = StandIn {
+                home: case.home.path(),
+                tasks: case.folder.root(),
+            };
+            let answer = told.clone();
+            stand_in.serve(move |asked: Request<IgnoredAny>| {
+                match (asked.route.as_str(), &answer) {
+                    (OpenRoute::NAME, _) => Answer::of(&Vec::<Item>::new()),
+                    (StrangeRoute::NAME, Some(answer)) => Answer::of(answer),
+                    (route, _) => Answer::refused(route),
+                }
+            });
+            let ran = case.run(Acts(level));
+            assert_eq!(ran.is_ok(), runs, "{level:?}, {told:?}: {ran:?}");
+            if let Err(refused) = ran {
+                let refused = refused.to_string();
+                assert!(refused.contains("`co take T-0001 Menu`"), "{refused}");
+            }
+        }
     }
 }
 
@@ -351,7 +422,8 @@ fn message(id: MessageId, text: &str) -> Message {
             name: member_name("dev-2"),
             to: vec!["local_developer".parse().expect("a session")],
             address: "dev-1".to_owned(),
-            kind: Kind::Ask,
+            kind: Sort::Ask,
+            acts: Vec::new(),
             no_deadline: false,
             re: None,
             answer: false,
@@ -596,7 +668,7 @@ fn a_row_that_the_owners_stop_lets_go_on_goes_on_over_its_word() {
     let theirs = "https://github.com/ada/engine/pull/7";
     let plan = format!(
         "| task | owner | files | state |\n|---|---|---|---|\n| Oven: its part | ada | a.rs | open |\n\
-         | Theirs: the review of {theirs} | ada | none, a review | open |\n\
+         | Theirs: the review of {theirs} | ada | review {theirs} | open |\n\
          | Mends: what {theirs} lacks | ada | b.rs | open |\n"
     );
     let peer = Sender::Member("local_peer".parse().expect("a session"));
@@ -738,6 +810,7 @@ fn read_ask() -> Item {
         from: member_name("dev-2"),
         at: "2026-12-17T18:00:00+00:00".parse::<At>().expect("a moment"),
         review: None,
+        left: Vec::new(),
     }
 }
 
@@ -830,6 +903,9 @@ fn a_command_says_which_request_and_row_it_is_about() {
         Some(one.clone())
     );
     assert_eq!(about("verdict T-0001 route approve"), None);
+    let pass = |change: &str| about(&format!("pr pass {change} --file a.rs --because b"));
+    assert_eq!(pass(URL), Some(one.clone()));
+    assert_eq!(pass("C-0001"), None);
     let leads = [MANAGER, TEAM_LEAD, SECURITY_AUDITOR];
     let merge = one.clone().heeding(leads);
     assert_eq!(about(&format!("pr merge {URL} --at {sha}")), Some(merge));
@@ -1186,10 +1262,12 @@ impl Paths for clap::Command {
 /// Each command meets the queue as its own `queue` says. Whatever answers or hands on an ask resolves it; what reads, a
 /// hook, and a server launchd starts never wait on one; a write to the store or the ledger is a forward step. Break:
 /// answer `Forward` for `msg send`, `memory learned`, the daemon or `staff card`, or `Read` for `decision add` or
-/// `task move`; or take a row away, and its command is named as having none.
+/// `task move`; or take a row away, and its command is named as having none. Whoever adds one that names a row or a request says
+/// here whether any chat may run it.
 #[test]
 fn each_command_meets_the_queue_as_it_says() {
     let mut met = BTreeSet::new();
+    let (mut acts, mut any_chat) = (BTreeSet::new(), BTreeSet::new());
     let table = [
         (
             QueueCheck::Upkeep,
@@ -1204,8 +1282,8 @@ fn each_command_meets_the_queue_as_it_says() {
                 "msg hand M-0001 dev-2 --body-file -",
                 "msg park M-0001 --until M-0002 --reason later",
                 "msg taken M-0001",
-                "msg move M-0001",
                 "slack say S-0007 --body-file -",
+                "slack done S-0007",
                 "slack drop S-0007",
                 "slack forget https://acme.slack.com/archives/C0TEAM/p1766000001000100",
                 "resolve T-0001 B-1 done",
@@ -1214,10 +1292,19 @@ fn each_command_meets_the_queue_as_it_says() {
                 "memory read N-0001",
                 "memory propose --body-file -",
                 "pr diff https://github.com/ada/company/pull/9",
+                "pr reply https://github.com/ada/company/pull/9",
+                "pr theirs",
+                "pr theirs https://github.com/ada/company/pull/9",
+                "pr words https://github.com/ada/company/pull/9",
                 "pr first oven --because w",
                 "pr apart oven --because w",
+                "pr says https://github.com/ada/company/pull/9 --waits w",
+                "change take",
+                "change take C-0001",
                 "pr take",
                 "pr take https://github.com/ada/company/pull/9",
+                "pr leave https://github.com/ada/company/pull/9",
+                "change leave C-0001",
                 "pr propose https://github.com/ada/company/pull/9 --none busy",
                 "wait add ask --recommend yes",
                 "wait edit 1 --why because",
@@ -1240,29 +1327,39 @@ fn each_command_meets_the_queue_as_it_says() {
                 "msg prompt",
                 "msg read M-0001",
                 "msg wait",
-                "msg ring",
                 "wait list",
                 "wait show 1",
                 "word show W-0001",
+                "callers lints",
                 "callers of",
+                "callers tests",
                 "callers traces",
+                "callers unsorted acme/station starts.toml --importance gate",
                 "callers uses",
                 "callers keep /tmp/index.scip 0123456789abcdef0123456789abcdef01234567",
                 "callers make /tmp/kept 0123456789abcdef0123456789abcdef01234567 /tmp/index.json",
+                "code start",
                 "disk",
                 "disk --stays",
                 "disk --give-back",
+                "disk --finished",
+                "disk --free",
+                "disk --free .cargo/registry/src",
                 "docker",
                 "docker hold T-0001 --because tests --for 20m",
                 "docker extend T-0001",
                 "docker done T-0001",
                 "docker run --rm postgres:18",
+                "action",
+                "action T-0001/Row",
+                "action --all",
                 "next",
                 "github",
                 "github --day",
                 "webhook",
                 "hook stop",
                 "hook post",
+                "hook beside --room 9000",
                 "hook failed",
                 "hook prompt",
                 "hook write",
@@ -1273,13 +1370,20 @@ fn each_command_meets_the_queue_as_it_says() {
                 "gh-app git-credential get",
                 "gh-app gh pr comment 1 --body b",
                 "git -- -C clone push origin main",
+                "git-ssh -- git@host git-upload-pack",
                 "timeout 30 gh pr merge 1",
+                "server check",
+                "server picked AAAA cargo",
+                "server prepare ubuntu@192.0.2.7",
+                "server run --memory 40",
                 "claude -p hi",
                 "shims",
                 "names push origin",
                 "names text",
                 "names tree .",
                 "cut",
+                "init",
+                "start developer --name dev-1 -- /usr/bin/true",
                 "daemon",
                 "page",
                 "page list",
@@ -1291,8 +1395,10 @@ fn each_command_meets_the_queue_as_it_says() {
                 "update fetch 0.2.0 0123456789abcdef0123456789abcdef01234567 co",
                 "update duties co",
                 "update try co",
+                "update samples folder",
                 "commands",
                 "free-functions",
+                "carried-clippy",
                 "settings",
                 "settings acts folder",
                 "settings check folder",
@@ -1306,6 +1412,7 @@ fn each_command_meets_the_queue_as_it_says() {
                 "aws session test",
                 "staff card",
                 "staff list --json",
+                "staff overview",
                 "harness run dev-2",
                 "harness usage",
                 "task list",
@@ -1319,6 +1426,9 @@ fn each_command_meets_the_queue_as_it_says() {
                 "queue",
                 "recall release",
                 "needs",
+                "unreleased",
+                "findings known",
+                "findings known ada/company --since 2026-12-31 --weeks",
                 "decision list T-0001",
                 "gripes",
                 "gripes --all",
@@ -1342,30 +1452,33 @@ fn each_command_meets_the_queue_as_it_says() {
                 "usage --json",
                 "prs --json",
                 "run add -- cargo test",
-                "cargo +nightly fmt --check",
-                "cargo --task T-0001 --row Docs test --workspace",
-                "forge test",
-                "playwright test",
                 "run hand ./vendor.sh",
                 "run list",
+                "run show 1",
                 "run out 1 --because answered",
+                "run mend 1",
                 "run hold --front measurement --because quiet",
-                "run turn {}",
+                "run anew ada/engine --request 7",
+                "run turn 1",
                 "run again https://github.com/ada/company/actions/runs/7",
                 "run stop --re M-0002",
-                "run call",
+                "run call --program 0123456789abcdef0123456789abcdef01234567",
                 "agent",
                 "research new wallet",
                 "research run wallet --arms today,new-way --cases better-known",
                 "research show wallet",
                 "memory look",
                 "slack look --git git shelf.json",
+                "slack ask --file questions.toml",
+                "slack thread S-0007",
+                "yes https://github.com/ada/company/pull/9 --sha 0123456789abcdef0123456789abcdef01234567",
             ][..],
         ),
         (
             QueueCheck::Forward,
             &[
                 "page live",
+                "pr pass https://github.com/ada/company/pull/9 --file a/b.rs --because r",
                 "version 0.3.0",
                 "tell T-0001 --body-file -",
                 "task move T-0001 now",
@@ -1377,17 +1490,19 @@ fn each_command_meets_the_queue_as_it_says() {
                 "task merges T-0001 off",
                 "task new Postcards --repo a/b",
                 "task new Postcards --repo a/b --slack S-0007",
+                "task new Postcards --repo a/b --slack S-0007 --into T-0001 --row Menu",
+                "task thread T-0001/Menu",
                 "assign T-0001 team-lead local_x --name x",
                 "take T-0001 Core",
+                "point T-0001 Core 'P-0001.1=as asked'",
                 "finish T-0001 Core",
-                "look take T-0001 Core",
-                "look works T-0001 Core w",
                 "look fails T-0001 Core w",
-                "look waits T-0001 Core w",
                 "look later T-0001 Core w",
+                "look built T-0001 Core T-0001/Menu",
                 "shape ask T-0001 Core --body-file s.md",
                 "shape taken T-0001 Core",
                 "shape not T-0001 Core w",
+                "summary T-0001 Core --body-file s.md",
                 "leave T-0001/Core w --why r --done d --left l --tried t --known k --changes c --no-clone",
                 "unassign T-0001 local_x",
                 "handover local_x local_y",
@@ -1404,12 +1519,14 @@ fn each_command_meets_the_queue_as_it_says() {
                 "decision end P-0001 --why w",
                 "decision work P-0001 --feature none",
                 "decision confirm P-0001",
+                "decision confirm .tasks/T-0001/intake.md:1",
                 "decision none .tasks/T-0001/intake.md:1 --because question",
                 "remind add 2026-12-19 ask",
                 "remind move R-0001 2026-12-20",
                 "remind done R-0001",
                 "note recheck N-0001 --because w",
                 "note end N-0001 --why wrong --because w",
+                "findings known --row",
                 "note moment N-0001 --body-file - --save",
                 "gripe slow --lost 40m --row T-0001/Menu --same G-0001",
                 "gripes end G-0001 --no w",
@@ -1419,8 +1536,12 @@ fn each_command_meets_the_queue_as_it_says() {
                 "research agree wallet --dollars 1",
                 "staff quiet on",
                 "staff rest dev-1 --because w",
+                "staff size small",
                 "pr design T-0001/Menu --role security-auditor",
+                "change open T-0001 --body-file -",
+                "change merge C-0001",
                 "pr link T-0001 https://github.com/ada/company/pull/9",
+                "pr hand https://github.com/ada/company/pull/9",
                 "pr join https://github.com/ada/company/pull/9",
                 "pr merge https://github.com/ada/company/pull/9 --at 0123456789abcdef0123456789abcdef01234567",
                 "pr merge --re M-0001 M-0002",
@@ -1428,6 +1549,7 @@ fn each_command_meets_the_queue_as_it_says() {
                 "pr tag https://github.com/ada/company/pull/9 security",
                 "pr tag https://github.com/ada/company/pull/9 security --off",
                 "pr helped https://github.com/ada/company/pull/9 mended --took 10m",
+                "pr hand-up https://github.com/ada/company/pull/9 why",
                 "pr unhold https://github.com/ada/company/pull/9",
                 "pr unhold https://github.com/ada/company/pull/9 --yes M-0012",
                 "self-merge on",
@@ -1451,6 +1573,7 @@ fn each_command_meets_the_queue_as_it_says() {
                 "staff let T-0001/Row --decision P-0001",
                 "staff lift --body-file -",
                 "pr hold https://github.com/ada/company/pull/9 --reason r",
+                "pr hold https://github.com/ada/company/pull/9 --reason r --finding",
                 "pr hold https://github.com/ada/company/pull/9 --reason r --for M-0012",
                 "self-merge off",
                 "task keep-back T-0001",
@@ -1459,10 +1582,19 @@ fn each_command_meets_the_queue_as_it_says() {
     ];
     for (check, lines) in table {
         for line in lines {
-            let words: Vec<&str> = ["co"].into_iter().chain(line.split(' ')).collect();
+            let typed = shlex::split(line).expect("its quotes are closed");
+            let words: Vec<&str> = ["co"]
+                .into_iter()
+                .chain(typed.iter().map(String::as_str))
+                .collect();
             let parsed =
                 Words::try_parse_from(&words).unwrap_or_else(|e| panic!("{line}: {e}"));
             assert_eq!(parsed.area.queue(), check, "{line}");
+            if parsed.area.acts_on().is_some() {
+                acts.insert(Words::command().path(&words));
+            } else if parsed.area.about().is_some() {
+                any_chat.insert(Words::command().path(&words));
+            }
             met.insert(Words::command().path(&words));
         }
     }
@@ -1475,6 +1607,59 @@ fn each_command_meets_the_queue_as_it_says() {
         unmet,
         Vec::<String>::new(),
         "commands the table has no row of"
+    );
+    let named = |names: &[&str]| -> BTreeSet<String> {
+        names.iter().map(|name| (*name).to_owned()).collect()
+    };
+    let held = ["change open", "finish", "pr hand", "pr link", "verdict"];
+    assert_eq!(acts, named(&held), "what the chat of its piece alone does");
+    let free = [
+        "decision add",
+        "decision confirm",
+        "decision end",
+        "decision fix",
+        "decision list",
+        "decision none",
+        "decision show",
+        "decision sort",
+        "decision work",
+        "gripe",
+        "gripes",
+        "gripes end",
+        "look built",
+        "look fails",
+        "look later",
+        "needs",
+        "note end",
+        "note moment",
+        "note recheck",
+        "plan row",
+        "plan split",
+        "plan steps",
+        "point",
+        "pr design",
+        "pr hand-up",
+        "pr helped",
+        "pr join",
+        "pr merge",
+        "pr pass",
+        "pr says",
+        "pr tag",
+        "pr unhold",
+        "recall",
+        "remind add",
+        "remind done",
+        "remind move",
+        "shape ask",
+        "shape not",
+        "shape taken",
+        "summary",
+        "take",
+    ];
+    assert_eq!(
+        any_chat,
+        named(&free),
+        "what any chat does for a row or a request"
     );
 }
 
@@ -1489,7 +1674,10 @@ fn a_session_starts_no_daemon_of_the_company() {
         .expect("co runs");
     let said = String::from_utf8_lossy(&ran.stderr);
     assert!(
-        !ran.status.success() && said.contains("launchd starts the company's daemon"),
+        !ran.status.success()
+            && said.contains(
+                "launchd or a terminal of your own starts the company's daemon"
+            ),
         "{said}"
     );
 }
@@ -1499,7 +1687,9 @@ fn a_session_starts_no_daemon_of_the_company() {
 fn a_command_that_waits_is_not_timed() {
     let waits = |line: &str| {
         let words = ["co"].into_iter().chain(line.split(' '));
-        Cli::try_parse_from(words).expect("a command").waits()
+        let words = words.map(OsString::from).collect();
+        let (cli, _) = Cli::of(words, Some(&Build::at("/nowhere"))).expect("a command");
+        cli.waits()
     };
     for line in [
         "timeout 30 gh pr merge 1",
@@ -1509,12 +1699,11 @@ fn a_command_that_waits_is_not_timed() {
         "update",
         "version 0.3.0",
         "cargo +nightly fmt --check",
-        "run turn {}",
-        "run call",
+        "run turn 1",
+        "run call --program 0123456789abcdef0123456789abcdef01234567",
         "agent",
         "webhook",
         "msg wait",
-        "msg ring",
         "slack --door slack.sock",
     ] {
         assert!(waits(line), "{line}");
@@ -1544,7 +1733,6 @@ fn the_merges_a_person_is_handed_are_commands_that_parse()
             pr: format!("https://github.com/ada/company/pull/{n}").parse()?,
             sha: "0123456789abcdef0123456789abcdef01234567".to_owned(),
             tested_on: None,
-            joint: false,
             unnamed: None,
             by_itself: None,
             what: None,
@@ -1556,6 +1744,7 @@ fn the_merges_a_person_is_handed_are_commands_that_parse()
             (line("M-0002", 2)?, "w".to_owned()),
         ],
         read: vec![(line("M-0003", 3)?, "w".to_owned())],
+        decided: vec![(line("M-0005", 5)?, "w".to_owned(), "P-0007".parse()?)],
         missing: vec![(line("M-0004", 4)?, "w".to_owned())],
     };
     let printed = hands.to_string();
@@ -1572,7 +1761,9 @@ fn the_merges_a_person_is_handed_are_commands_that_parse()
                 .map(str::to_owned),
         );
     }
-    assert_eq!(named, ["M-0001", "M-0002", "M-0003"], "{printed}");
+    assert_eq!(named, ["M-0001", "M-0002", "M-0003", "M-0005"], "{printed}");
+    let decided = "co pr merge --re M-0005 --decision P-0007";
+    assert!(printed.lines().any(|line| line == decided), "{printed}");
     Ok(())
 }
 

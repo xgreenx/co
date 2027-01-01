@@ -83,24 +83,9 @@ fn a_line_is_as_old_as_its_first_commit() -> Outcome {
     Ok(())
 }
 
-/// A line no commit holds yet is as old as the file's last change.
-#[test]
-fn a_line_no_commit_holds_is_as_old_as_the_files_last_change() -> Outcome {
-    let store = GitStore::open();
-    store.ask(&format!("{ASKED}\n"), "2026-12-01T10:00:00+00:00")?;
-    fs::write(store.root().join(FILE), format!("{ASKED}\n{LATER}\n"))?;
-    touch(&store.root().join(FILE), "2026-12-09T12:00:00Z")?;
-    assert_eq!(
-        store
-            .store()
-            .line_added("T-0001", TaskFile::Questions, LATER)?,
-        "2026-12-09T12:00:00Z".parse()?
-    );
-    Ok(())
-}
-
-/// git is asked once for a line that a commit holds. Breaks: ask it each time, which fails here once its history is gone;
-/// or keep the time of a line that no commit holds yet.
+/// git is asked once for a line that a commit holds; one that no commit holds yet is as old as the file's last change.
+/// Breaks: ask it each time, which fails here once its history is gone; or keep the time of a line that no commit holds
+/// yet.
 #[test]
 fn the_first_commit_of_a_line_is_asked_for_once() -> Outcome {
     let store = GitStore::open();

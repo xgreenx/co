@@ -36,6 +36,8 @@ use co_github::{
 use co_store::{
     Need,
     Stands,
+    action::Action,
+    order::Subtask,
 };
 use jiff::{
     Timestamp,
@@ -62,6 +64,7 @@ use crate::{
         shown::DecisionsShown,
         taken::Taken,
     },
+    msg::acted::AskedAct,
 };
 
 /// The format version each line carries as `v`.
@@ -143,7 +146,8 @@ impl MessageId {
 pub enum Wake {
     /// Prompts a live session at once and resumes a down one.
     Now,
-    /// Waits for the session's next wake, and shows as one line with its next `co` command.
+    /// Waits for the session's next wake, and shows as one line with its next `co` command. One of a member or a person that
+    /// lies unread for 30 minutes wakes a session that is down.
     Ride,
 }
 
@@ -170,13 +174,14 @@ pub struct Sent {
     pub sender: String,
     /// The sender's name as recipients read it.
     pub name: String,
-    /// The members it reached, by id; for an answer to the owner, the word it answers.
+    /// The members it reached, by id; the action it waits at, by its text; for an answer to the owner, the word it
+    /// answers.
     pub to: Vec<String>,
-    /// What its sender addressed: a member, a name, a role or `manager`.
+    /// What its sender addressed: a member, a name, a role, `manager` or an action.
     pub address: String,
     /// Its words.
     pub text: String,
-    /// The files that go with an answer to the owner.
+    /// The files that go with an answer to the owner, or that came from a chat.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub files: Vec<Attached>,
     /// The meeting it belongs to: such a message is answered in the meeting, never by a private reply.
@@ -185,7 +190,7 @@ pub struct Sent {
     /// A notice asks no answer, so it never keeps its recipient busy.
     #[serde(default, skip_serializing_if = "Not::not")]
     pub notice: bool,
-    /// A review for a busy reviewer that may go to a free performance engineer.
+    /// A review for a busy reviewer that might go to a free performance engineer, as versions before this one let it.
     #[serde(default, skip_serializing_if = "Not::not")]
     pub no_deadline: bool,
     /// An answer to the recipient's own ask: unless it asks one back, it summons no harness turn.
@@ -203,6 +208,11 @@ pub struct Sent {
     /// any ask.
     #[serde(default, skip_serializing_if = "Not::not")]
     pub asks_back: bool,
+    /// The acts that end it, once each is done or can't come any more. An ask with none waits for words where it asks
+    /// back, for its merge where it is a merge line, for its duty where the watcher sent it, and else, from before an ask
+    /// said its acts, for any act on each thing its text names.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub acts: Vec<AskedAct>,
     /// The recipient's own message it answers, which was no open ask of the sender's, or a merge line that a notice
     /// leaves open: it asks nothing back.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -213,6 +223,54 @@ pub struct Sent {
     /// When it reaches its recipient, as logged; an older line has none ([`Sent::wakes`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wake: Option<Wake>,
+    /// The row of its sender's that waits for the answer to it; none where its sender named none and it tells none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub about: Option<Subtask>,
+    /// The action its sender worked on as it was sent and that it names, where the answer goes; none where it names none of
+    /// its sender's.
+    #[serde(
+        default,
+        deserialize_with = "Lenient::option",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub from: Option<Action>,
+    /// The duty of the watcher's that tells it; none for any other message.
+    #[serde(
+        default,
+        deserialize_with = "Lenient::option",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub teller: Option<Teller>,
+}
+
+/// The duty that lays the conversations into the chats, and that asks a lent one for its summary.
+pub const EXCHANGE: &str = "exchange";
+
+/// The duty that calls the readers of a change to its seats.
+pub const CALLS: &str = "calls";
+
+/// The duty that a message of the watcher's comes from, and the one thing that it is of.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Teller {
+    /// The duty's name.
+    pub duty: String,
+    /// The thing; none where the duty names none, or one of a kind that a later `co` knows.
+    #[serde(
+        default,
+        deserialize_with = "Lenient::option",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub of: Option<Matter>,
+}
+
+/// One thing that a duty tells of.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Matter {
+    /// A row of a task's plan.
+    Row(Subtask),
+    /// A message.
+    Message(MessageId),
 }
 
 /// A member's mark that it read a message in full.
@@ -434,9 +492,6 @@ pub struct MergeLine {
     /// The main commit that head was tested on; none in a line written before co named one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tested_on: Option<String>,
-    /// Whether it is a joint request, which merges by a merge commit whatever the repository's method.
-    #[serde(default, skip_serializing_if = "Not::not")]
-    pub joint: bool,
     /// The test runs `build/approvals.toml` asks for the files it changes that its author's words leave out; none where
     /// the table asks none of the repository, or GitHub did not list the files, or in a line that does not say.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -581,7 +636,8 @@ pub struct PrHold {
     pub at: At,
     /// Why it must not merge.
     pub reason: String,
-    /// The session of the member whose finding it stands for, by whose word alone it ends; none for the holder's own.
+    /// The session of the member whose finding it stands for, by whose word alone it ends; none where it stops the merge
+    /// alone.
     #[serde(rename = "for", default, skip_serializing_if = "Option::is_none")]
     pub finder: Option<String>,
 }

@@ -14,11 +14,16 @@ use std::{
 
 use co_core::{
     CommandRunner,
+    GitDir,
+    Home,
     OthersClone,
     PushRef,
     Refusal,
     Repo,
+    Sha,
+    company::places,
 };
+use co_github::NotFound;
 use jiff::Timestamp;
 
 /// How long git has for each question about a clone.
@@ -29,6 +34,8 @@ const DEEP: usize = 2;
 /// The clones in one member's work folder.
 pub(crate) struct Clones<'r> {
     folder: PathBuf,
+    /// The home that the checkouts of local projects stand below.
+    home: &'r Home,
     runner: &'r dyn CommandRunner,
 }
 
@@ -50,8 +57,8 @@ pub(crate) struct Place {
     head: String,
     /// Its branch; none where it stands on a commit alone.
     branch: Option<String>,
-    /// That branch where origin has it at the same commit.
-    pub(crate) pushed: Option<PushRef>,
+    /// The branch of origin that holds the same commit; not told where the clone does not know origin's default branch.
+    pub(crate) pushed: Result<Option<PushRef>, NotFound>,
 }
 
 impl fmt::Display for Place {
@@ -60,8 +67,10 @@ impl fmt::Display for Place {
             Some(branch) => write!(f, "branch `{branch}` at {}", self.head)?,
             None => write!(f, "commit {}", self.head)?,
         }
-        if self.pushed.is_none() {
-            f.write_str(", which origin does not have")?;
+        match &self.pushed {
+            Ok(Some(_)) => {}
+            Ok(None) => f.write_str(", which origin does not have")?,
+            Err(why) => write!(f, " ({why})")?,
         }
         if self.changed > 0 {
             write!(f, ", with {} changed and not committed", self.changed)?;
@@ -102,10 +111,12 @@ impl<'r> Clones<'r> {
     pub(crate) fn of(
         work: &Path,
         name: &str,
+        home: &'r Home,
         runner: &'r dyn CommandRunner,
     ) -> Clones<'r> {
         Clones {
             folder: work.join(name),
+            home,
             runner,
         }
     }
@@ -156,14 +167,16 @@ impl<'r> Clones<'r> {
     }
 
     /// Those of `repos`, or every one where `repos` names none.
-    pub(crate) fn worked(&self, repos: &[String]) -> Result<Vec<Worked>, Refusal> {
+    pub(crate) fn worked(&self, repos: &[Repo]) -> Result<Vec<Worked>, Refusal> {
         let mut found = Vec::new();
         for path in self.paths()?.clones {
-            let origin = self.git(&path, &["remote", "get-url", "origin"])?;
-            let Some(repo) = origin.and_then(|url| Repo::of_remote(&url)) else {
+            let clone = GitDir::of(&path);
+            let Some(repo) =
+                clone.and_then(|clone| clone.repository(places(), self.home))
+            else {
                 continue;
             };
-            if repos.is_empty() || repos.iter().any(|named| named == repo.as_str()) {
+            if repos.is_empty() || repos.contains(&repo) {
                 found.push(self.read(path, repo)?);
             }
         }
@@ -210,26 +223,52 @@ impl<'r> Clones<'r> {
         })
     }
 
+    /// Where the clone of `repo` stands that holds the work with the commit `head`: one that stands at it, else one whose
+    /// commits go on from it, and of several the one that changed last. None where no clone holds it.
+    pub(crate) fn standing(
+        &self,
+        repo: &Repo,
+        head: &Sha,
+    ) -> Result<Option<Place>, Refusal> {
+        let clones = self.paths()?.clones.into_iter().filter_map(|path| {
+            let git = GitDir::of(&path)?;
+            let its = git.repository(places(), self.home)?;
+            (its == *repo).then_some((path, git))
+        });
+        let (at, others): (Vec<_>, Vec<_>) =
+            clones.partition(|(_, git)| git.head().as_ref() == Some(head));
+        let mut holding: Vec<PathBuf> = at.into_iter().map(|(path, _)| path).collect();
+        if holding.is_empty() {
+            let within = ["merge-base", "--is-ancestor", head.as_str(), "HEAD"];
+            for (path, _) in others {
+                // Each is a repository of its own, which no one call of git asks.
+                if self.git(&path, &within)?.is_some() {
+                    holding.push(path);
+                }
+            }
+        }
+        let worked = holding
+            .into_iter()
+            .map(|path| self.read(path, repo.clone()));
+        let worked: Vec<Worked> = worked.collect::<Result<_, _>>()?;
+        let newest = worked.iter().max_by_key(|clone| clone.last);
+        newest.map(|clone| self.place(clone)).transpose()
+    }
+
     /// Where `clone` stands.
     pub(crate) fn place(&self, clone: &Worked) -> Result<Place, Refusal> {
         let path = &clone.path;
         let branch = self.git(path, &["symbolic-ref", "--short", "-q", "HEAD"])?;
-        let pushed = match &branch {
-            Some(branch) => {
-                let there = format!("refs/remotes/origin/{branch}");
-                let there = self.git(path, &["rev-parse", "-q", "--verify", &there])?;
-                there.is_some() && there == self.git(path, &["rev-parse", "HEAD"])?
-            }
-            None => false,
+        let repo = clone.repo.clone();
+        let pushed = match GitDir::of(path).and_then(|clone| clone.origin_main()) {
+            Some(main) => Ok(PushRef::pushed(repo, &main, |args| self.git(path, args))?),
+            None => Err(NotFound::NoMain(repo)),
         };
         Ok(Place {
             path: path.clone(),
             changed: clone.changed,
             head: self.told(path, &["rev-parse", "--short", "HEAD"])?,
-            pushed: branch.clone().filter(|_| pushed).map(|branch| PushRef {
-                repo: clone.repo.clone(),
-                branch,
-            }),
+            pushed,
             branch,
         })
     }

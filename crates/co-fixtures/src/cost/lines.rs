@@ -32,6 +32,11 @@ const TALLY: Grows = Grows {
 /// What each measured piece may ask for.
 const LINES: &[Line] = &[
     Line {
+        of: "acted",
+        first: &[],
+        again: &[],
+    },
+    Line {
         of: "start",
         first: &[
             Grows {
@@ -41,8 +46,8 @@ const LINES: &[Line] = &[
             },
             Grows {
                 what: What::Looks,
-                each: 10,
-                why: "ten duties ask for the time of each task's log once each",
+                each: 1,
+                why: "the duties share one look at the time of each task's log",
             },
         ],
         again: &[],
@@ -61,7 +66,53 @@ const LINES: &[Line] = &[
         }],
     },
     Line {
+        of: "app-approvals",
+        first: &[
+            LOG,
+            STAMP,
+            Grows {
+                what: What::Asked,
+                each: 1,
+                why: "who opened each request, all in one call",
+            },
+        ],
+        again: &[],
+    },
+    Line {
+        of: "coworkers",
+        first: &[
+            LOG,
+            STAMP,
+            Grows {
+                what: What::Asked,
+                each: 5,
+                why: "the head of each coworker's request in one call, then what people wrote on it and whose verdicts a push carries",
+            },
+            Grows {
+                what: What::Calls,
+                each: 4,
+                why: "what people wrote on a request, and which verdicts a push carries, is read for it alone",
+            },
+            TALLY,
+        ],
+        again: &[],
+    },
+    Line {
         of: "lead-last",
+        first: &[
+            LOG,
+            STAMP,
+            Grows {
+                what: What::Asked,
+                each: 1,
+                why: "the ends of each request, all in one call",
+            },
+            TALLY,
+        ],
+        again: &[],
+    },
+    Line {
+        of: "rounds",
         first: &[
             LOG,
             STAMP,
@@ -106,6 +157,11 @@ const LINES: &[Line] = &[
         again: &[],
     },
     Line {
+        of: "look-tells",
+        first: &[LOG, STAMP],
+        again: &[],
+    },
+    Line {
         of: "reminders",
         first: &[],
         again: &[],
@@ -117,8 +173,8 @@ const LINES: &[Line] = &[
             STAMP,
             Grows {
                 what: What::Asked,
-                each: 3,
-                why: "the checks, the merge state and the activity of each open request, each kind in one call",
+                each: 2,
+                why: "the checks of each open request in one call, its merge state and activity together in another",
             },
             Grows {
                 what: What::Tallies,
@@ -131,12 +187,12 @@ const LINES: &[Line] = &[
             Grows {
                 what: What::Calls,
                 each: 0,
-                why: "one call for the checks, one for the merge state at the event's commit",
+                why: "one call for the checks at the event's commit, and one for the merge state where they move it",
             },
             Grows {
                 what: What::Asked,
                 each: 0,
-                why: "only the checks and merge state of the event's request",
+                why: "the event's request alone",
             },
         ],
     },
@@ -147,8 +203,8 @@ const LINES: &[Line] = &[
             STAMP,
             Grows {
                 what: What::Asked,
-                each: 2,
-                why: "the head and the ends of each approved request, each kind in one call",
+                each: 3,
+                why: "the head, the files and the ends of each approved request, each kind in one call",
             },
             TALLY,
         ],
@@ -156,12 +212,12 @@ const LINES: &[Line] = &[
             Grows {
                 what: What::Calls,
                 each: 0,
-                why: "one call for the heads and one for the bases, which can move",
+                why: "one call for the heads, one for the files and one for the bases, which can move",
             },
             Grows {
                 what: What::Asked,
-                each: 2,
-                why: "the head and the base of each approved request",
+                each: 3,
+                why: "the head, the files and the base of each approved request",
             },
             TALLY,
         ],
@@ -191,10 +247,20 @@ const LINES: &[Line] = &[
         again: &[],
     },
     Line {
+        of: "left-findings",
+        first: &[LOG, STAMP],
+        again: &[],
+    },
+    Line {
         of: "calls",
         first: &[
             LOG,
-            STAMP,
+            Grows {
+                what: What::Looks,
+                each: 2,
+                why: "the staff's copy of the store and the look at who has which seat each ask for the time of each log, where the \
+                      program does not write the store alone",
+            },
             Grows {
                 what: What::Asked,
                 each: 3,
@@ -206,7 +272,11 @@ const LINES: &[Line] = &[
                 why: "the verdicts at each head, and what each reviewer has still to read",
             },
         ],
-        again: &[],
+        again: &[Grows {
+            what: What::Looks,
+            each: 1,
+            why: "who has which seat is read from the logs in each pass",
+        }],
     },
     Line {
         of: "overtime",
@@ -303,12 +373,18 @@ const LINES: &[Line] = &[
         again: &[],
     },
     Line {
+        of: "unseated",
+        first: &[LOG, STAMP, TALLY],
+        // One that was judged is not gone through.
+        again: &[TALLY],
+    },
+    Line {
         of: "store-link",
         first: &[],
         again: &[],
     },
     Line {
-        of: "unbegun",
+        of: "piece-asks",
         first: &[LOG, STAMP],
         again: &[],
     },
@@ -435,10 +511,32 @@ const UNMEASURED: &[(&str, &str)] = &[
     ("conflicts", "git tries each merge in a clone"),
     ("costs", "it reads the hours that a version served"),
     ("daily", "it reads the numbers of a cluster"),
+    ("cache-ends", "it reads transcripts"),
     ("dayreader", "it reads transcripts"),
     (
         "deploys",
         "it asks for the runs of a workflow, which the tests' company has none of",
+    ),
+    (
+        "design-asks",
+        "it starts a claude for each request that waits for an answer",
+    ),
+    (
+        "disk-clean",
+        "it reads the disk's folders, whatever tasks there are",
+    ),
+    (
+        "exchange",
+        "it looks at the chats whose next piece begins, and at the few exchanges under way",
+    ),
+    ("fence-tests", "it reads one file and starts a program"),
+    (
+        "finished-folders",
+        "it reads the disk's folders, whatever tasks there are; GitHub is asked once for all of a repository",
+    ),
+    (
+        "first-looks",
+        "its judge stands in `co-cli`, out of reach of the tests that count; it judges each request once",
     ),
     (
         "follow-main",
@@ -449,17 +547,34 @@ const UNMEASURED: &[(&str, &str)] = &[
         "it stands in `co-cli`, out of reach of the tests that count; a head it read is not asked for again",
     ),
     (
+        "draft-reviews",
+        "it stands in `co-cli`, out of reach of the tests that count; it reads the forms of the members",
+    ),
+    (
         "hosted-ends",
         "it asks GitHub for the runs that wait for its Mac, whatever tasks there are",
+    ),
+    (
+        "guard-runs",
+        "it stands in `co-cli`, out of reach of the tests that count; git reads each request once",
     ),
     (
         "idle-lints",
         "it stands in `co-cli`, out of reach of the tests that count",
     ),
+    (
+        "launchers",
+        "it asks launchd for each member of another harness, whatever tasks there are",
+    ),
+    ("lint-gaps", "it reads what the lints said, in memory"),
     ("lints", "git reads each change in a copy"),
     (
         "left-branches",
         "it asks git for the branches that runs pushed, whatever tasks there are",
+    ),
+    (
+        "left-copies",
+        "it lists the folder of the copies that runs start over, whatever tasks there are",
     ),
     (
         "left-free",
@@ -474,12 +589,21 @@ const UNMEASURED: &[(&str, &str)] = &[
         "note-sources",
         "it grows with the notes, which the tests' company has none of",
     ),
+    ("off-role", "it reads transcripts"),
     ("old-rehearsals", "it lists the folder of the rehearsals"),
     (
         "old-settings",
         "it reads one file, and what the hooks told the daemon",
     ),
     ("power", "it asks the machine for its battery"),
+    (
+        "recordings",
+        "it reads the queue and two folders for each repository in work, and asks git where one of these or main moved, whatever tasks there are",
+    ),
+    (
+        "request-reads",
+        "it reads what the last look at GitHub left in memory",
+    ),
     ("safeguards", "it reads transcripts"),
     (
         "slow-builds",
@@ -491,11 +615,13 @@ const UNMEASURED: &[(&str, &str)] = &[
     ),
     ("toolless", "it reads transcripts"),
     ("train", "it reads one file and starts a program"),
+    ("trials", "it reads the settings, whatever tasks there are"),
     (
         "unbuilt",
         "it reads one small file for each open request, whatever tasks there are",
     ),
     ("unmerged", "it reads nothing and turns one switch off"),
+    ("watches", "it starts the programs that the settings name"),
     (
         "weekly-pace",
         "it reads what the accounts used, out of transcripts",

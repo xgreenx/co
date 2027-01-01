@@ -14,7 +14,7 @@ on:
   push:
   workflow_dispatch:
     inputs:
-      network: {type: choice, required: true, options: [testnet, mainnet]}
+      network: {type: choice, required: true, options: [staging, production]}
       dry: {type: boolean, default: true}
       batch: {type: number, default: 20}
       note: {required: false}
@@ -36,7 +36,7 @@ fn filled(inputs: &[(&str, &str)]) -> Result<BTreeMap<String, String>, FormError
 /// Break: leave a default out, and nobody reads that the run is a dry one.
 #[test]
 fn an_input_left_out_has_its_default() {
-    let given = [("network", "testnet"), ("reason", "the new splitter")];
+    let given = [("network", "staging"), ("reason", "the new splitter")];
     let whole = [("batch", "20"), ("dry", "true")];
     assert_eq!(filled(&given), Ok(values(&[given, whole].concat())));
     let wet = filled(&[given.as_slice(), &[("dry", "false")]].concat()).expect("inputs");
@@ -67,19 +67,19 @@ fn a_choice_without_a_default_is_named_though_the_workflow_does_not_require_it()
 /// Break: take the inputs as they are typed, and GitHub refuses the start after the owner's press.
 #[test]
 fn inputs_github_would_refuse_are_refused_first() {
-    let unknown = filled(&[("net", "testnet")]);
+    let unknown = filled(&[("net", "staging")]);
     assert!(
         matches!(&unknown, Err(FormError::Unknown { name, has }) if name == "net" && has == "batch, dry, network, note, reason"),
         "{unknown:?}"
     );
     let missing = |name: &str| Err(FormError::Missing(name.to_owned()));
-    assert_eq!(filled(&[("network", "testnet")]), missing("reason"));
+    assert_eq!(filled(&[("network", "staging")]), missing("reason"));
     assert_eq!(
-        filled(&[("network", "testnet"), ("reason", "")]),
+        filled(&[("network", "staging"), ("reason", "")]),
         missing("reason")
     );
     for (name, value) in [("network", "devnet"), ("dry", "yes")] {
-        let mut given = values(&[("network", "testnet"), ("reason", "new")]);
+        let mut given = values(&[("network", "staging"), ("reason", "new")]);
         given.insert(name.to_owned(), value.to_owned());
         let other = StartForm::read(APPLY).expect("a form").filled(given);
         assert!(

@@ -1,12 +1,14 @@
-//! A run that GitHub's machines test. Its files go to a branch of the run's own, which ends with the run. On macOS those are
-//! the tests that start a sandbox: macOS starts none inside another, so they fail in a locked session. On Linux it is a run
-//! of every test, which several machines share.
+//! A run of every test that GitHub's Linux machines share. Its files go to a branch of the run's own, which ends with the
+//! run. Beside it, how the tests that start a sandbox are known: macOS starts none inside another, so they fail in a locked
+//! session.
 
 use std::{
     collections::BTreeSet,
     fmt,
-    io::Write,
-    path::Path,
+    io::{
+        self,
+        Write,
+    },
     process,
     sync::Arc,
     thread::{
@@ -21,6 +23,7 @@ use co_core::{
 };
 use serde::{
     Deserialize,
+    Deserializer,
     Serialize,
 };
 use signal_hook::{
@@ -47,23 +50,18 @@ use crate::{
     },
 };
 
-/// The file of a pushed commit that lists the tests to run, a line each: `suite <name>` or `name <part of a name>`.
-const LIST: &str = "macos-tests.txt";
 /// How many digits of its commit name the branch of a run.
 const DIGITS: usize = 12;
 /// The folder that says what GitHub's machines do.
 const WORKFLOWS: &str = ".github/";
 
-/// `[leaves.hosted."<owner>/<repository>"]` of `lanes.toml`: the tests of a repository that start a sandbox.
+/// `[leaves.hosted."<owner>/<repository>"]` of `lanes.toml`: the tests of a repository that start a sandbox. Any other key is
+/// passed over: a table written for an earlier version has `branch` and `jobs` too.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Hosted {
-    /// The words by which a file shows that its tests start a sandbox. Only its tests for macOS alone count.
+    /// The words by which a file shows that its tests start a sandbox, where it lies in no module [`co_core::SANDBOX_TESTS`]. Only its
+    /// tests for macOS alone count.
     starts: BTreeSet<String>,
-    /// Where its runs go.
-    pub(crate) branch: RunBranch,
-    /// The jobs whose log lists each test, in the order in which one stands in for another.
-    pub jobs: Vec<String>,
 }
 
 /// `[leaves.whole."<owner>/<repository>"]` of `lanes.toml`: how GitHub's Linux machines run every test of a repository.
@@ -93,20 +91,35 @@ impl RunBranch {
     }
 }
 
-/// Which of GitHub's machines run a job.
+/// Which of GitHub's machines run a job, as the file of a waiting run names them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Host {
-    /// Those of macOS, for a test that starts a sandbox.
-    Mac,
     /// Those of Linux, for every test there is.
     Linux,
+}
+
+impl Host {
+    /// The machines that a run's file names; none where it names those of macOS, which take no run.
+    pub(crate) fn named<'de, D: Deserializer<'de>>(
+        file: D,
+    ) -> Result<Option<Host>, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "lowercase")]
+        enum Named {
+            Linux,
+            Mac,
+        }
+        Ok(match Option::<Named>::deserialize(file)? {
+            Some(Named::Linux) => Some(Host::Linux),
+            Some(Named::Mac) | None => None,
+        })
+    }
 }
 
 impl fmt::Display for Host {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
-            Host::Mac => "GitHub's Mac",
             Host::Linux => "GitHub's Linux machines",
         })
     }
@@ -145,7 +158,8 @@ impl Hosted {
         let texts = git.held(own.iter().map(|(_, id)| id.as_str()))?;
         let picks = own.iter().zip(texts).any(|((file, _), text)| {
             let text = String::from_utf8_lossy(&text);
-            self.holds(&text) && code.runs_in(file, &text, &tests)
+            (MacCode::is_of_sandbox(file) || self.holds(&text))
+                && code.runs_in(file, &text, &tests)
         });
         Ok(picks.then_some(tests))
     }
@@ -154,7 +168,9 @@ impl Hosted {
     fn holds(&self, text: &str) -> bool {
         self.starts.iter().any(|word| text.contains(word))
     }
+}
 
+impl Whole {
     /// Refuses the run's files `on` where what they have GitHub's machines do is not what `main` has: a change of that has
     /// reviews of its own, and an older copy may lack a mend.
     pub(crate) fn acts_as_main(git: &Git<'_>, main: &Sha, on: &Sha) -> Result<(), Stays> {
@@ -170,30 +186,6 @@ impl Hosted {
             )));
         }
         Ok(())
-    }
-
-    /// The commit of the run's files `on`, with the list of `tests` beside them.
-    pub(crate) fn commit(
-        git: &Git<'_>,
-        on: &Sha,
-        tests: &NamedTests,
-    ) -> Result<Sha, Stays> {
-        let suites = tests.suites.iter().map(|suite| format!("suite {suite}\n"));
-        let names = tests.names.iter().map(|name| format!("name {name}\n"));
-        let list: String = suites.chain(names).collect();
-        let tree = git.with(&git.tree_of(on)?, &[(LIST.to_owned(), list)].into())?;
-        git.commit(on, &tree)
-    }
-
-    /// Why a run of `why` waits for GitHub alone.
-    pub(crate) fn held(why: &Stays) -> Stays {
-        match why {
-            Stays::Here(why) => Stays::Amiss(format!(
-                "a test of it starts a sandbox, which GitHub's Mac runs from a public branch, and {why}. Where it may not \
-                 be public yet, ask a team lead, who runs it with `--mac unpublished`"
-            )),
-            other => other.clone(),
-        }
     }
 }
 
@@ -217,10 +209,7 @@ impl Branch {
         let clone = what.clone.clone();
         let lease = format!("--force-with-lease={name}:{commit}");
         let delete = Arc::new(move || {
-            let git = Git {
-                clone: &clone,
-                runner: &*runner,
-            };
+            let git = Git::of(&clone, &*runner);
             // One that was never pushed, or holds something else, stays as it is.
             let gone = git.read(&["push", &lease, &address, &format!(":{name}")]);
             if let Err(why) = gone {
@@ -259,45 +248,58 @@ pub struct Branches<'a> {
     pub leaves: &'a Leaves,
     /// Where the repositories are: [`GITHUB`](super::GITHUB).
     pub github: &'a str,
-    /// Any repository of git: a push needs one to start in.
-    pub clone: &'a Path,
     /// What runs git.
     pub runner: &'a dyn CommandRunner,
 }
 
+impl Git<'_> {
+    /// Deletes those of the repository at `address` that are named as `branch` names them and whose run in `runs` is over.
+    fn clear(&self, address: &str, branch: &RunBranch, runs: &Runs) -> Result<(), Stays> {
+        let told =
+            self.read(&["ls-remote", address, &format!("{}*", branch.begins())])?;
+        let mut stays = Ok(());
+        for line in told.lines() {
+            let Some((commit, name)) = line.split_once('\t') else {
+                continue;
+            };
+            // Somebody's own branch may begin alike.
+            let Some(commit) =
+                Some(Git::id(commit)?).filter(|commit| branch.of(commit) == name)
+            else {
+                continue;
+            };
+            let shut = |error: RunsError| Stays::Shut(error.to_string());
+            if let Some(id) = runs.pushed(&commit).map_err(shut)? {
+                match runs.one(id) {
+                    Ok(seen) if seen.state.open() => continue,
+                    Ok(_) | Err(RunsError::Unknown(_)) => {}
+                    Err(error) => return Err(shut(error)),
+                }
+            }
+            let lease = format!("--force-with-lease={name}:{commit}");
+            let gone = self.read(&["push", &lease, address, &format!(":{name}")]);
+            stays = stays.and(gone.map(drop));
+        }
+        stays
+    }
+}
+
 impl Branches<'_> {
-    /// Deletes each one whose run is over, or that no run of `runs` has: a run whose process died leaves its own.
+    /// Deletes each one whose run is over, or that no run of `runs` has: a run whose process died leaves its own. One that
+    /// can't be deleted keeps no other one, and a repository that gives no answer keeps those of no other; the first such error
+    /// is given at the end.
     pub fn clear(&self, runs: &Runs) -> Result<(), Stays> {
-        let git = Git {
-            clone: self.clone,
-            runner: self.runner,
-        };
+        let unmade =
+            |error: io::Error| Stays::Shut(format!("no folder for a push: {error}"));
+        let folder = tempfile::tempdir().map_err(unmade)?;
+        // A push needs a repository to start in, and the hooks of a clone may refuse it.
+        let git = Git::of(folder.path(), self.runner);
+        git.read(&["init", "--quiet", "--bare", "--template=", "."])?;
+        let mut stays = Ok(());
         for (repo, branch) in self.leaves.branches() {
             let address = format!("{}/{repo}", self.github);
-            let told =
-                git.read(&["ls-remote", &address, &format!("{}*", branch.begins())])?;
-            for line in told.lines() {
-                let Some((commit, name)) = line.split_once('\t') else {
-                    continue;
-                };
-                // Somebody's own branch may begin alike.
-                let Some(commit) =
-                    Some(Git::id(commit)?).filter(|commit| branch.of(commit) == name)
-                else {
-                    continue;
-                };
-                let shut = |error: RunsError| Stays::Shut(error.to_string());
-                if let Some(id) = runs.pushed(&commit).map_err(shut)? {
-                    match runs.one(id) {
-                        Ok(seen) if seen.state.open() => continue,
-                        Ok(_) | Err(RunsError::Unknown(_)) => {}
-                        Err(error) => return Err(shut(error)),
-                    }
-                }
-                let lease = format!("--force-with-lease={name}:{commit}");
-                git.read(&["push", &lease, &address, &format!(":{name}")])?;
-            }
+            stays = stays.and(git.clear(&address, branch, runs));
         }
-        Ok(())
+        stays
     }
 }

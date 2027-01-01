@@ -18,6 +18,10 @@ use co_core::{
     StaffLimits,
 };
 use co_fixtures::{
+    movers::{
+        FoundLast,
+        none_carried,
+    },
     settings::settings,
     tasks::{
         URL,
@@ -60,6 +64,8 @@ impl Office {
             written: Arc::default(),
             ledger: Arc::new(KeptLedger::of(Arc::clone(self.company.shared().reading()))),
             sizes: Arc::new(Untold),
+            movers: Arc::new(FoundLast::of(None)),
+            carried: none_carried(),
         }))
     }
 }
@@ -91,7 +97,7 @@ fn a_task_is_told_of_while_it_is_released() -> Outcome {
     office.writes(
         &id.to_string(),
         PrLinked {
-            url: URL.parse()?,
+            url: URL.parse::<PullRequestRef>()?.into(),
             author: String::new(),
         },
     )?;

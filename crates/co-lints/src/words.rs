@@ -1,14 +1,5 @@
 //! The words of a source file: names, numbers, texts and signs, without its comments.
 
-/// What a comment near the top of a generated file says, in small letters.
-const GENERATED: [&str; 3] = ["@generated", "do not edit", "code generated"];
-/// How many lines from its top that stands in.
-const TOP: usize = 10;
-/// How a line of a comment begins.
-const COMMENT: [&str; 3] = ["//", "/*", "*"];
-/// The longest text in bytes that a person writes; a longer one is a program's.
-pub(crate) const LONGEST: usize = 1024 * 1024;
-
 /// A language whose files are cut into words.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Tongue {
@@ -44,18 +35,6 @@ impl Tongue {
             ".sol" => Tongue::Solidity,
             _ => Tongue::Script,
         })
-    }
-
-    /// Whether a program made `text`, by what it says of itself or by its length.
-    pub(crate) fn is_made(text: &str) -> bool {
-        let comments = text
-            .lines()
-            .take(TOP)
-            .map(str::trim_start)
-            .filter(|line| COMMENT.iter().any(|sign| line.starts_with(sign)));
-        let mut said = comments.map(str::to_lowercase);
-        text.len() > LONGEST
-            || said.any(|line| GENERATED.iter().any(|mark| line.contains(mark)))
     }
 
     /// The words of `text`. One that the language would not take is cut all the same, and the same way each time.

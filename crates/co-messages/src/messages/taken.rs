@@ -12,6 +12,10 @@ use serde::{
 };
 
 use super::record::MessageId;
+use crate::msg::acted::{
+    Act,
+    Missed,
+};
 
 /// A member's mark that it has a message. It ends the ask the message is in its queue, and marks any other. One by the
 /// watcher takes its own ask back from whoever holds it.
@@ -25,6 +29,12 @@ pub struct Taken {
     pub to: String,
     /// When.
     pub at: At,
+    /// The writes that ended it, on each thing it waited for; none for a mark the member gave itself.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub acts: Vec<Act>,
+    /// What it waited for that can't come any more.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub missed: Vec<Missed>,
 }
 
 /// The marks of the last while in the order logged, which the senders are shown.

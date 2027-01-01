@@ -17,15 +17,17 @@ use co_core::{
     Command,
     CommandRunner,
     DecisionId,
+    DefaultBranch,
     Env,
-    ORIGIN_MAIN,
+    GitDir,
+    NamedBy,
     OneLine as _,
     PullRequestRef,
     RunError,
     company::{
+        self,
         OWNER,
         REPOSITORY,
-        main_ref,
     },
 };
 use co_github::{
@@ -47,9 +49,16 @@ use co_store::store::ReadStore;
 use serde::Deserialize;
 use thiserror::Error;
 
-use crate::server::Looks;
+use crate::{
+    programs::{
+        Asks,
+        Programs,
+    },
+    server::Looks,
+};
 
-/// Each look-up's name, description and arguments, as a tool list holds them, the owner's name written `{owner}`.
+/// Each look-up's name, description and arguments, as a tool list holds them, the owner's name written `{owner}` and the
+/// programs whose help is read `{programs}`.
 const LOOKS: &str = include_str!("looks.json");
 /// How long one git command or one command's help may take.
 const DEADLINE: Duration = Duration::from_secs(60);
@@ -61,43 +70,6 @@ const LINE: usize = 300;
 const DECISIONS: usize = 25;
 const COMMITS: &str = "-30";
 pub(crate) const LINES: usize = 400;
-/// The programs whose help is read. A program that starts what stands behind its own words, such as
-/// `docker run alpine reboot --help`, is asked by its `help` command, or for one command alone.
-const PROGRAMS: [Program; 9] = [
-    Program::new("co", Asks::Help, 4),
-    Program::new("gh", Asks::Help, 3),
-    // `git help <command>` opens a manual page; `-h` prints the options, and exits 129.
-    Program::new("git", Asks::Short, 1),
-    // `cargo help <command>` opens a manual page too.
-    Program::new("cargo", Asks::Short, 1),
-    Program::new("kubectl", Asks::Help, 3),
-    Program::new("docker", Asks::Help, 2),
-    Program::new("forge", Asks::Help, 2),
-    Program::new("cast", Asks::Help, 2),
-    Program::new("anvil", Asks::Help, 1),
-];
-
-/// A program whose help is read.
-struct Program {
-    name: &'static str,
-    asks: Asks,
-    /// The most words its command has.
-    words: usize,
-}
-
-impl Program {
-    const fn new(name: &'static str, asks: Asks, words: usize) -> Program {
-        Program { name, asks, words }
-    }
-}
-
-/// How a program is asked about a command.
-enum Asks {
-    /// `help` before the command.
-    Help,
-    /// `-h` behind it.
-    Short,
-}
 
 /// One look-up, as a tool call names it.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
@@ -273,17 +245,23 @@ pub struct World<'w> {
     pub approvals: &'w Approvals,
     /// The tasks whose decisions stay with their members.
     pub closed: ClosedTasks,
+    /// The repositories of this computer, whose default branches the settings name.
+    pub places: &'w [company::Place],
     /// What runs git and the commands.
     pub runner: &'w dyn CommandRunner,
     /// The co whose help is read.
     pub co: PathBuf,
+    /// The programs whose help is read, co among them.
+    pub programs: Programs,
     /// The caller's environment, in which git and the commands run past the company's shims.
     pub env: Env,
 }
 
 impl Looks for World<'_> {
     fn list(&self) -> String {
-        LOOKS.replace("{owner}", &OWNER)
+        LOOKS
+            .replace("{owner}", &OWNER)
+            .replace("{programs}", &self.programs.to_string())
     }
 
     fn called(&self, params: &str) -> Result<String, LookError> {
@@ -297,16 +275,6 @@ impl Looks for World<'_> {
 struct Place<'p> {
     name: &'p str,
     clone: &'p PathBuf,
-}
-
-impl Place<'_> {
-    /// Its main branch, by its full name: origin's, but for a company without a remote.
-    fn main(&self) -> &'static str {
-        match self.name == REPOSITORY {
-            true => main_ref(),
-            false => ORIGIN_MAIN,
-        }
-    }
 }
 
 /// The lines of an answer, cut where it is full.
@@ -338,18 +306,40 @@ impl<I: Iterator<Item = S>, S: AsRef<str>> Lines<I> {
 }
 
 impl World<'_> {
-    /// Brings each clone's `origin/main` up to date, and names those it could not reach.
+    /// The default branch of `place`: of a repository of this computer as the settings have it, of any other as the clone
+    /// was told.
+    fn main(&self, place: &Place<'_>) -> Result<DefaultBranch, LookError> {
+        let held = self
+            .places
+            .iter()
+            .find(|held| place.name == held.repo.as_str());
+        let main = match held {
+            Some(held) => Some(held.default_branch()),
+            None => GitDir::of(place.clone).and_then(|clone| clone.origin_main()),
+        };
+        main.ok_or_else(|| {
+            LookError::refused(format!(
+                "the clone of {} does not know the default branch of its origin",
+                place.name
+            ))
+        })
+    }
+
+    /// Brings the default branch of origin up to date in each clone, and names those it could not reach. A repository of
+    /// this computer has no origin that is ahead of it.
     pub fn fetch(&self) -> Vec<String> {
         self.clones
             .iter()
             .filter(|(name, clone)| {
                 let place = Place { name, clone };
-                self.git(
-                    &place,
-                    &["fetch", "--quiet", "--no-tags", "origin", "main"],
-                    &[0],
-                )
-                .is_err()
+                let fetched = self.main(&place).and_then(|main| {
+                    if main.by == NamedBy::Settings {
+                        return Ok(String::new());
+                    }
+                    let words = ["fetch", "--quiet", "--no-tags", "origin", &main.name];
+                    self.git(&place, &words, &[0])
+                });
+                fetched.is_err()
             })
             .map(|(name, _)| name.clone())
             .collect()
@@ -412,6 +402,7 @@ impl World<'_> {
         args: &[&str],
         fine: &[i32],
     ) -> Result<String, LookError> {
+        let args = [&["-c", "core.quotePath=false"], args].concat();
         self.run(Command::git(args, DEADLINE).cwd(place.clone), fine)
     }
 
@@ -456,12 +447,13 @@ impl World<'_> {
             if search.any_case {
                 args.push("-i");
             }
-            args.extend(["-e", &search.text, place.main(), "--"]);
+            let main = self.main(&place)?.in_clone();
+            args.extend(["-e", &search.text, &main, "--"]);
             args.extend(path.as_deref());
             let hits = self.git(&place, &args, &[0, 1])?;
             found.extend(hits.lines().map(|line| {
                 let line = line
-                    .strip_prefix(place.main())
+                    .strip_prefix(main.as_str())
                     .map_or(line, |rest| rest.trim_start_matches(':'));
                 format!("{}:{}", place.name, search.around(line))
             }));
@@ -472,13 +464,13 @@ impl World<'_> {
     fn read(&self, read: &Read) -> Result<String, LookError> {
         let place = self.place(&read.repository)?;
         let path = Self::inside(Some(&read.path))?.unwrap_or_default();
-        let object = format!("{}:{path}", place.main());
+        let object = format!("{}:{path}", self.main(&place)?.in_clone());
         let known = self.git(&place, &["cat-file", "-t", &object], &[0, 128])?;
         match known.trim() {
             "tree" => {
                 let entries =
-                    self.git(&place, &["ls-tree", "--name-only", &object], &[0])?;
-                Ok(Lines(entries.lines()).cut("entries", ANSWER))
+                    self.git(&place, &["ls-tree", "-z", "--name-only", &object], &[0])?;
+                Ok(Lines(entries.split_terminator('\0')).cut("entries", ANSWER))
             }
             "blob" => {
                 let text = self.git(&place, &["show", "--no-textconv", &object], &[0])?;
@@ -496,7 +488,10 @@ impl World<'_> {
                     place.name
                 ))
             }
-            _ => Ok(format!("none: {} has no {path} on main", place.name)),
+            _ => Ok(format!(
+                "none: {} has no {path} on its default branch",
+                place.name
+            )),
         }
     }
 
@@ -518,7 +513,8 @@ impl World<'_> {
         ];
         args.extend(changed.as_deref());
         args.extend(message.as_deref());
-        args.extend([place.main(), "--"]);
+        let main = self.main(&place)?.in_clone();
+        args.extend([&main, "--"]);
         args.extend(path.as_deref());
         Ok(Lines(self.git(&place, &args, &[0])?.lines()).cut("commits", ANSWER))
     }
@@ -598,7 +594,7 @@ impl World<'_> {
         let Some((program, rest)) = words.split_first() else {
             return Err(LookError::refused("give a command, such as: co pr link"));
         };
-        let Some(known) = PROGRAMS.iter().find(|known| known.name == *program) else {
+        let Some(known) = self.programs.named(program) else {
             return Err(LookError::refused(format!("no help is read of {program}")));
         };
         if !rest.iter().all(plain) || rest.len() > known.words {
@@ -611,7 +607,7 @@ impl World<'_> {
             Asks::Help => (&["help"], &[]),
             Asks::Short => (&[], &["-h"]),
         };
-        let program = match known.name {
+        let program = match *program {
             "co" => self.co.display().to_string(),
             name => name.to_owned(),
         };

@@ -12,13 +12,27 @@
 
 mod builds;
 mod clone;
+mod finished;
 mod images;
+mod lent;
 mod log;
 mod look;
 mod rules;
 mod run;
+mod unpressed;
 mod users;
 
+pub use finished::{
+    Asks,
+    Ends,
+    EndsFolders,
+    Finished,
+    FinishedRules,
+    GIVEN_UP,
+    REASON,
+    Round,
+    Work,
+};
 pub use log::{
     Gone,
     Kept,
@@ -36,8 +50,17 @@ pub use look::{
 pub use rules::{
     Cache,
     DiskRules,
+    KeepError,
 };
 pub use run::Run;
+pub use unpressed::{
+    ByItself,
+    CameTo,
+    Closes,
+    FreesItself,
+    IsClosed,
+    Unpressed,
+};
 pub use users::{
     Container,
     Open,

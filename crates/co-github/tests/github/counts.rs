@@ -15,6 +15,7 @@ use co_github::{
     Payer,
     Quota,
     ReadTokens,
+    Reason,
 };
 
 use crate::{
@@ -187,7 +188,8 @@ fn the_limits_are_read_while_a_pause_holds_every_other_call() {
     assert_eq!(counts.taken_lines(), Vec::<String>::new());
 }
 
-/// Break: start the threads that ask beside each other without their part, or keep the part once its work is done.
+/// Breaks: start the threads that ask beside each other without their part or its reason; or keep the part once its work is
+/// done.
 #[test]
 fn calls_on_helper_threads_count_for_the_part_that_starts_them() {
     let script = ScriptedGh::new(&[Answer::ok(r#"{"data": {}}"#)]);
@@ -197,14 +199,17 @@ fn calls_on_helper_threads_count_for_the_part_that_starts_them() {
     let prs: Vec<PullRequestRef> =
         links.map(|link| link.parse().expect("a PR link")).collect();
     let part = Part::route("next");
-    part.clone().does(|| gh.heads(&prs)).expect("an answer");
-    let asked: Vec<(Part, u64)> = counts
+    let why = Reason::of("a check");
+    part.clone()
+        .does(|| why.clone().does(|| gh.heads(&prs)))
+        .expect("an answer");
+    let asked: Vec<(Part, Option<Reason>, u64)> = counts
         .take()
         .into_iter()
-        .map(|(asked, times)| (asked.part, times.calls))
+        .map(|(asked, times)| (asked.part, asked.why, times.calls))
         .collect();
     assert!(
-        matches!(asked.as_slice(), [(one, 2..)] if *one == part),
+        matches!(asked.as_slice(), [(one, Some(of), 2..)] if (one, of) == (&part, &why)),
         "{asked:?}"
     );
 
@@ -212,4 +217,18 @@ fn calls_on_helper_threads_count_for_the_part_that_starts_them() {
         .and_then(Answers::whole)
         .expect("an answer");
     assert!(counts.take().keys().all(|asked| asked.part != part));
+}
+
+/// Breaks: take a reason for that of another part that works inside; or keep it once its work is done.
+#[test]
+fn a_reason_is_that_of_its_own_part_for_its_own_work() {
+    let here = || Reason::here().map(|why| why.to_string());
+    let (before, inside, after) = Reason::of("a check").does(|| {
+        let before = here();
+        let inside = Part::route("next").does(here);
+        (before, inside, here())
+    });
+    let check = Some("a check".to_owned());
+    assert_eq!((before, inside, after), (check.clone(), None, check));
+    assert_eq!(here(), None);
 }

@@ -35,8 +35,8 @@ impl<G: GitHub> Teller<G> {
         untold
     }
 
-    /// Wakes the release operator who approved a release of `repo` at `sha` once every run its tag started ended,
-    /// passed or failed: the rollout, or the repair, is its next step. GitHub is read once, and not at all when no open
+    /// Wakes the team lead of the task in which a release operator approved a release of `repo` at `sha`, once every run its
+    /// tag started ended, passed or failed: the rollout, or the repair, is due then. GitHub is read once, and not at all when no open
     /// task holds such an approve.
     pub(crate) fn released(&mut self, repo: &Repo, sha: &Sha) -> Result<(), Untold> {
         let set = self.reads.settings.now();

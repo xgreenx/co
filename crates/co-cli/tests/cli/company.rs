@@ -5,12 +5,16 @@ mod block;
 mod changes;
 mod costs;
 mod design;
+mod findings;
 mod finish;
+mod hand;
 mod leave;
 mod offers;
 mod plan;
+mod reply;
 mod shape;
 mod take;
+mod theirs;
 mod turn_end;
 mod verdict;
 
@@ -53,11 +57,19 @@ use co_cli::{
     cmd::{
         company::{
             CompanyArgs,
+            Forms,
+            Leaves,
             VerdictReads,
         },
         daemon::{
             Daemon,
+            questions::TakeResearchRoute,
             untaken::LeftFree,
+        },
+        hook::longrun::{
+            BehindRoute,
+            InBackground,
+            KeepsChat,
         },
         offer::LiveOffers,
     },
@@ -71,9 +83,13 @@ use co_core::{
     Blocker,
     Body,
     Build,
+    ChatMessage,
+    ChatPerson,
+    Chatted,
     Designs,
     Env,
     Home,
+    Left,
     Pid,
     PieceNamed,
     PrLinked,
@@ -116,19 +132,28 @@ use co_fixtures::{
         linked,
         pull,
         session,
+        takes,
     },
     transcript::StopMark,
 };
 use co_github::{
     Carry,
     FetchLogin,
+    GitHub as _,
     Known,
     Source,
 };
+use co_lints::{
+    Gap,
+    Linted,
+};
 use co_messages::{
     envelope::{
+        AnsweredBy,
+        EndedRoute,
         Envelope,
         Kind,
+        LentRoute,
         Message,
         MessageId,
         Outgoing,
@@ -139,6 +164,7 @@ use co_messages::{
         Sender,
         SentTo,
         ShowRoute,
+        Sort,
         StandsRoute,
     },
     files::{
@@ -149,6 +175,7 @@ use co_messages::{
     },
     members::KeptStaff,
     messages::{
+        left_open::Owed,
         mailroom::{
             History,
             Mailroom,
@@ -158,10 +185,13 @@ use co_messages::{
     },
     msg::{
         answer_files::NoteFilesRoute,
+        asleep::HandsRoute,
         decisions::{
             DecisionsAsk,
             DecisionsRoute,
         },
+        notices::About,
+        runs::OwedAtRoute,
         taken::{
             Marked,
             TakenRoute,
@@ -187,13 +217,19 @@ use co_messages::{
 use co_review::{
     at_rest::{
         GivenRest,
+        Moves,
+        MovesRoute,
         RestRoute,
     },
     at_work::SENT_BACK,
-    early::{
-        EarlyAsk,
-        EarlyRoute,
-        EarlyWords,
+    form::{
+        Form as _,
+        ReviewForm,
+    },
+    fresh::{
+        Due,
+        FreshAsk,
+        FreshRoute,
     },
     merge::FilesRoute,
     news::{
@@ -205,14 +241,24 @@ use co_review::{
         PieceAsk,
         PieceRoute,
     },
+    state::{
+        OpenRequest,
+        OpenRequestsRoute,
+    },
 };
 use co_store::{
+    action::{
+        Action,
+        NamedAction,
+    },
     log::LogRow as _,
     raised::TaskQuestions,
     roster::{
         Change,
         FOLDER,
+        InHand,
         Rest,
+        Roster,
     },
     store::{
         Store,
@@ -231,15 +277,29 @@ use co_watch::{
         NamedFiles,
     },
     calls::{
+        CallsRoute,
         HearRoute,
         ReadingRoute,
+    },
+    conversations::{
+        ActionRoute,
+        HeldAction,
+        Which,
     },
     duty::{
         Duty,
         Tell,
     },
     event::ApprovedRoute,
-    lastmerge::Looks as _,
+    lints::{
+        LintAsk,
+        LintRoute,
+    },
+    pointed::{
+        PointAsk,
+        PointRoute,
+        Pointing,
+    },
     resolved::{
         Resolved as OpenRows,
         ResolvedTold,
@@ -249,7 +309,11 @@ use jiff::{
     SignedDuration,
     Timestamp,
 };
-use serde::Deserialize;
+use serde::{
+    Deserialize,
+    Serialize,
+};
+use serde_json::value::RawValue;
 use tempfile::TempDir;
 
 use crate::{
@@ -270,14 +334,6 @@ const PLAN: &str = concat!(
 | A. the docs | free (developer) | ",
     name!(),
     ": docs/flow.md | 2 | open |\n"
-);
-
-/// A plan with one row free for a team lead.
-const PLAN_FOR_LEAD: &str = concat!(
-    "| row | owner | files | state |\n|---|---|---|---|\n\
-| B. the lead's part | free (team-lead) | ",
-    name!(),
-    ": docs/flow.md | open |\n"
 );
 
 /// A questions.md with one question waiting on the owner and one answered.
@@ -302,6 +358,10 @@ struct Post(Arc<Mutex<Vec<Outgoing>>>, Arc<Mutex<Queue>>);
 struct Queue {
     /// Its open items.
     open: Vec<Item>,
+    /// Whether its chat holds a lent conversation.
+    lent: bool,
+    /// How many of its turns were told to have ended.
+    ended: usize,
     /// Each resolution the daemon took.
     resolved: Vec<Resolve>,
     /// Each message marked taken.
@@ -320,9 +380,30 @@ struct Queue {
     news: Option<GivenNews>,
     /// The open review that the caller hears of.
     review: Option<String>,
+    /// Who has the security auditor's seat of each request; none while the caller has it.
+    reads: Option<String>,
     /// The files that a take asked about, and who changes their functions.
     begun: Option<NamedFiles>,
     also: AlsoChanged,
+    /// How far each open request is.
+    requests: Vec<OpenRequest>,
+    /// The asks that were read at the action which the caller runs, and not answered.
+    owed: Vec<Owed>,
+    /// What leaves the caller's conversation to nobody.
+    due: Option<Due>,
+    /// What runs in the background of the caller's chat.
+    behind: KeepsChat,
+    /// What each member has in hand.
+    hands: BTreeMap<String, InHand>,
+}
+
+/// A command that runs in the background of a chat.
+fn in_background() -> InBackground {
+    InBackground {
+        command: "make all".to_owned(),
+        start: Timestamp::UNIX_EPOCH,
+        task: Some("b1".to_owned()),
+    }
 }
 
 /// The line of a next piece.
@@ -345,10 +426,12 @@ fn piece() -> GivenPiece {
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum Written {
-    Early(EarlyAsk),
+    /// Of which actions the conversations are asked for.
+    Held(Which),
     Decisions(DecisionsAsk),
     Message(Outgoing),
     Approved(PullRequestRef),
+    Requests(Vec<PullRequestRef>),
     Resolution(Resolve),
     Shown(MessageId),
     Read(Vec<MessageId>),
@@ -358,6 +441,10 @@ enum Written {
     Laid(LaidName),
     Question(Box<Asking>),
     Begun(NamedFiles),
+    Lints(LintAsk),
+    Point(PointAsk),
+    Action(NamedAction),
+    Fresh(FreshAsk),
 }
 
 impl Post {
@@ -370,22 +457,25 @@ impl Post {
             address: to.clone(),
             text: text.clone(),
             kind: Kind::Notice,
-            no_deadline: false,
-            merge: None,
+            about: None,
         });
         self.1.lock().expect("the queue").resolved.push(resolve);
         Resolved::Sent(sent)
     }
 
     /// Takes `outgoing`, numbered from `M-0001`, as sent to the member its address names, `dry-` and its key; a bare name is
-    /// its own key.
+    /// its own key. One to an action waits there, where nobody works on it.
     fn take(&self, mut outgoing: Outgoing) -> SentTo {
+        let action = outgoing.address.parse().ok().map(|typed| match typed {
+            NamedAction::Key(action) => action,
+            NamedAction::Row(row) => Action::work("developer", row),
+        });
         if !outgoing.address.starts_with("local_") {
             outgoing.address.insert_str(0, "local_");
         }
         let mut taken = self.0.lock().expect("the notices");
         taken.push(outgoing.clone());
-        let recipient = Recipient {
+        let recipient = || Recipient {
             name: member_name(&outgoing.address.replace("local_", "dry-")),
             session: outgoing.address.parse().expect("a session"),
             rang: true,
@@ -393,12 +483,14 @@ impl Post {
             deaf: None,
         };
         SentTo {
+            to: action.is_none().then(recipient).into_iter().collect(),
+            action,
             id: format!("M-{:04}", taken.len())
                 .parse::<MessageId>()
                 .expect("an id"),
-            to: vec![recipient],
             unopened: Vec::new(),
             passed_over: Vec::new(),
+            comes: Vec::new(),
             draft: None,
             question: None,
             line: None,
@@ -447,12 +539,6 @@ impl Offers {
         Offers::by_key(tells)
     }
 
-    /// The names of the members at rest, whom a look may go to.
-    fn at_rest(&self) -> Vec<String> {
-        let members = self.duty.offers.at_rest().expect("who is at rest");
-        members.into_iter().map(|one| one.name).collect()
-    }
-
     /// What the rows that nobody took tell at `now`, each with its member's key or its address.
     fn left(&mut self, now: Timestamp) -> Vec<(String, String)> {
         Offers::by_key(self.left_free.pass(&mut self.left, now).expect("a pass"))
@@ -460,6 +546,13 @@ impl Offers {
 
     /// `tells`, each with its member's key or its address.
     fn by_key(tells: Vec<Tell>) -> Vec<(String, String)> {
+        for tell in &tells {
+            assert!(
+                !tell.text.contains("Not for you: `")
+                    || matches!(tell.on, About::Call(_)),
+                "an offer names its row, not its reader: {tell:?}"
+            );
+        }
         let key = |address: String| {
             address
                 .strip_prefix("local_")
@@ -484,7 +577,8 @@ fn word(id: MessageId, sender: &str) -> Received {
                 name: member_name("lead-1"),
                 to: vec!["local_peer".parse().expect("a session")],
                 address: "local_peer".to_owned(),
-                kind: Kind::Notice,
+                kind: Sort::Notice,
+                acts: Vec::new(),
                 no_deadline: false,
                 re: None,
                 answer: false,
@@ -512,6 +606,14 @@ impl Drop for Session {
         let _ = self.0.kill();
         let _ = self.0.wait();
     }
+}
+
+/// A seat of a request as the daemon tells of it.
+#[derive(Serialize)]
+struct Seat {
+    group: [&'static str; 1],
+    name: Option<String>,
+    since: &'static str,
 }
 
 /// Since when each caller has a review, as the daemon tells it.
@@ -557,12 +659,17 @@ impl Case {
         let tasks = self.folder.root().to_owned();
         let members = Home::at(self.home.path())
             .members_dir(&StoreId::of(&tasks).expect("the store"));
-        let words = EarlyWords::of(&self.home.path().join("words"));
         // A notice's ask is the message, a resolution's the resolution and a shown message's its id, a read mark's the
         // ids, the questions' the tasks; every other route asks nothing.
         stand_in.serve(
             move |asked: Request<Option<Written>>| match (asked.route.as_str(), asked.ask, &refusal) {
                 (StandsRoute::NAME, _, _) => Answer::of(&stands),
+                (EndedRoute::NAME, _, _) => {
+                    taken.1.lock().expect("the queue").ended += 1;
+                    Answer::of(&())
+                }
+                (LentRoute::NAME, _, _) => Answer::of(&taken.1.lock().expect("the queue").lent),
+                (HandsRoute::NAME, _, _) => Answer::of(&taken.1.lock().expect("the queue").hands),
                 (SendRoute::NAME, Some(_), Some(refusal)) => Answer::refused(refusal),
                 (SendRoute::NAME, Some(Written::Message(outgoing)), None) => Answer::of(&taken.take(outgoing)),
                 (ResolveRoute::NAME, Some(Written::Resolution(resolve)), None) => Answer::of(&taken.resolve(resolve)),
@@ -580,10 +687,42 @@ impl Case {
                     queue.begun = Some(begun);
                     Answer::of(&queue.also)
                 }
-                (ReadingRoute::NAME, ..) => Answer::of(&READ_SINCE),
+                (LintRoute::NAME, Some(Written::Lints(change)), _) => {
+                    let mut linted = Linted::default();
+                    let lint = "free-function".parse().expect("a lint's name");
+                    let why = format!("the disk is full at {}", change.head);
+                    linted.miss(lint, "a/b.rs", Gap::Tool(why));
+                    Answer::of(&linted)
+                }
+                (ReadingRoute::NAME, ..) => {
+                    let queue = taken.1.lock().expect("the queue");
+                    Answer::of(&queue.reads.is_none().then_some(READ_SINCE))
+                }
+                (CallsRoute::NAME, ..) => {
+                    let name = taken.1.lock().expect("the queue").reads.clone();
+                    Answer::of(&[Seat {
+                        group: ["security-auditor"],
+                        name,
+                        since: READ_SINCE,
+                    }])
+                }
                 (HearRoute::NAME, ..) => Answer::of(&taken.1.lock().expect("the queue").review),
                 (PieceRoute::NAME, Some(Written::Piece(PieceAsk::Ended)), _) => Answer::of(&Some(piece())),
                 (PieceRoute::NAME, Some(Written::Piece(PieceAsk::KeptGoing)), _) => Answer::of(&None::<GivenPiece>),
+                (OwedAtRoute::NAME, Some(Written::Action(NamedAction::Row(_))), _) => {
+                    Answer::of(&taken.1.lock().expect("the queue").owed)
+                }
+                (MovesRoute::NAME, _, _) => Answer::of(&Moves::default()),
+                (FreshRoute::NAME, Some(Written::Fresh(asked)), _) if !asked.clears => Answer::of(&taken.1.lock().expect("the queue").due),
+                (BehindRoute::NAME, _, _) => Answer::of(&taken.1.lock().expect("the queue").behind),
+                (ActionRoute::NAME, Some(Written::Held(Which::Own(conversation))), _) => {
+                    let about = format!("developer/ask/{conversation}");
+                    Answer::of(&[HeldAction {
+                        action: about.parse().expect("an action"),
+                        over: false,
+                        known_by: Vec::new(),
+                    }])
+                }
                 (RestRoute::NAME, _, _) => Answer::of(&taken.1.lock().expect("the queue").rest),
                 (NewsRoute::NAME, _, _) => Answer::of(&taken.1.lock().expect("the queue").news),
                 (AskRoute::NAME, Some(Written::Question(question)), _) if question.what == "Which docs?" => {
@@ -600,9 +739,6 @@ impl Case {
                         false => Answer::of(&()),
                     }
                 }
-                (EarlyRoute::NAME, Some(Written::Early(ask)), _) => {
-                    Answer::of(&words.does("local_peer", &ask).expect("the words of a draft"))
-                }
                 (TakeFileRoute::NAME, Some(Written::Laid(name)), _) => {
                     let picture = Stored {
                         sum: "a".repeat(64).parse().expect("a sum"),
@@ -612,6 +748,14 @@ impl Case {
                             .len(),
                     };
                     Answer::of(&taken.1.lock().expect("the queue").roomy.then_some(picture))
+                }
+                (PointRoute::NAME, Some(Written::Point(point)), _) => {
+                    Answer::of(&if point.waits { Pointing::Soon } else { Pointing::UnderWay })
+                }
+                (OpenRequestsRoute::NAME, Some(Written::Requests(asked)), _) => {
+                    let mut open = taken.1.lock().expect("the queue").requests.clone();
+                    open.retain(|one| asked.contains(&one.request));
+                    Answer::of(&open)
                 }
                 (FilesRoute::NAME, ..) => Answer::of(&taken.1.lock().expect("the queue").settings),
                 (ShowRoute::NAME, Some(Written::Shown(id)), _) => Answer::of(&word(id, "local_team-lead")),
@@ -779,8 +923,8 @@ impl Case {
     fn brief(&self, role: &str, rows: &str) -> String {
         let folder = self.folder.root().join(&self.task);
         format!(
-            "{} Gate dry run: you are its {role}. Intake: {}.\nYour rows of {}:\n{rows}Answer in a line once you have \
-             started, or say what blocks it.",
+            "{} Gate dry run: you are its {role}. Intake: {}.\nYour rows of {}:\n{rows}`co` tells you once one of \
+             them can start, and its take says that you have begun. Say only what blocks it.",
             self.task,
             folder.join("intake.md").display(),
             folder.join("plan.md").display()
@@ -843,7 +987,7 @@ impl Case {
             false => String::new(),
         };
         format!(
-            "You are free: you have nothing open.\n{task} row {id} is free for a developer: run `{co} take {task} {id}`.\n\
+            "{task} row {id} is free for a developer: run `{co} take {task} {id}`.\n\
              {line}{all}\nNot for you: `{co} take {task} {id} --not \"<why>\"`. {SENT_BACK}",
             co = co.display(),
             task = self.task
@@ -885,6 +1029,20 @@ fn a_note_s_file_comes_from_the_member_s_folder_and_needs_room() {
     case.plan("| task | owner | state |\n|---|---|---|\n| A. the oven | free (developer) | open |\n");
     let took = case.co("dev-9", &["take", &case.task, "A"], "");
     assert_eq!(took.code, Some(0), "{}", took.err);
+    let roster = Roster::of(case.folder.store()).expect("the staff");
+    let row = format!("developer/work/{}/A", case.task);
+    let row = row.parse().expect("an action");
+    let holding = roster.holding(&row);
+    let told: Vec<&str> = holding.iter().map(|one| one.conversation).collect();
+    assert_eq!(told, ["claude-dev-9"]);
+    let action = case.co("dev-9", &["action"], "");
+    let own = "developer/ask/claude-dev-9: no conversation knows it\n";
+    assert_eq!(
+        (action.code, action.out.as_str()),
+        (Some(0), own),
+        "{}",
+        action.err
+    );
     let own = Home::at(case.home.path()).work().join("dev-9");
     fs::create_dir_all(&own).expect("its folder");
     let picture = own.join("oven.png");
@@ -975,6 +1133,55 @@ fn a_command_that_shows_starts_neither_git_nor_gh() {
     }
 }
 
+/// Breaks: take the name of a research for a task; ask the daemon for another one; leave out what waits there; or drop, unsaid, the row
+/// that stands beside a research, or that a task lacks.
+#[test]
+fn a_question_is_taken_on_by_the_name_of_its_research() {
+    let case = Case::new();
+    case.hire("dev-9", "developer");
+    let asked: Arc<Mutex<Vec<String>>> = Arc::default();
+    let heard = Arc::clone(&asked);
+    let stand_in = StandIn {
+        home: case.home.path(),
+        tasks: case.folder.root(),
+    };
+    stand_in.serve(
+        move |one: Request<Box<RawValue>>| match one.route.as_str() {
+            TakeResearchRoute::NAME => {
+                let research = one.ask.get().to_owned();
+                heard.lock().expect("the asks").push(research);
+                Answer::of(&())
+            }
+            OwedAtRoute::NAME => Answer::of(&[Owed {
+                id: "M-0014".parse().expect("an id"),
+                from: "lead-1".to_owned(),
+                text: "Which oven?".to_owned(),
+            }]),
+            _ => Answer::of(&Vec::<Item>::new()),
+        },
+    );
+
+    let research = format!("developer/research/{}/Oven", case.task);
+    let took = case.co("dev-9", &["take", &research], "");
+    assert_eq!(took.code, Some(0), "{}", took.err);
+    let said = format!("{research} is yours, in this conversation");
+    assert!(
+        took.out.contains(&said) && took.out.contains("Which oven?"),
+        "{}",
+        took.out
+    );
+    for (args, why) in [
+        (["take", &research, "A"].as_slice(), "leave out `A`"),
+        (&["take", &case.task], "name the row"),
+    ] {
+        let refused = case.co("dev-9", args, "");
+        assert_eq!(refused.code, Some(2), "{args:?}: {}", refused.out);
+        assert!(refused.err.contains(why), "{args:?}: {}", refused.err);
+    }
+    let asked = asked.lock().expect("the asks");
+    assert_eq!(*asked, [format!("\"{research}\"")]);
+}
+
 /// Break: let a forward step through when no daemon answers, and the row is taken with the taker's queue unread.
 #[test]
 fn a_forward_step_whose_queue_no_daemon_names_is_refused_unwritten() {
@@ -1017,6 +1224,22 @@ fn a_closed_task_takes_what_a_member_learned() {
 const OWNED: &str = "| task | owner | files it owns | state |\n|---|---|---|---|\n\
 | A. `next_owners` | dry-developer | `build/co/task.py` | open |\n";
 
+/// A message of a chat that a task took, for `row`.
+fn chatted(row: Option<&str>) -> Chatted {
+    let message = |time: &str| ChatMessage::Slack {
+        conversation: "T0EXAMPLE/C0TEAM".parse().expect("a conversation"),
+        time: time.parse().expect("a time"),
+    };
+    Chatted {
+        message: message("1766000002.000100"),
+        thread: message("1766000001.000100"),
+        from: ChatPerson::Slack {
+            person: "T0EXAMPLE/U0ADA".parse().expect("a person"),
+        },
+        row: row.map(str::to_owned),
+    }
+}
+
 /// As [`OWNED`], with the points of each row.
 const POINTED: &str = "| task | owner | files it owns | points | state |\n|---|---|---|---|---|\n\
 | A. `next_owners` | dry-developer | `build/co/task.py` | 5 | open |\n";
@@ -1025,7 +1248,8 @@ const POINTED: &str = "| task | owner | files it owns | points | state |\n|---|-
 const ROW_A: &str = "| A. `next_owners` | dry-developer | `build/co/task.py` | open |";
 
 /// Breaks: tell a row whole, and a column added to the plan sends each member every word of its rows again; tell of
-/// closed rows too, and it sends all it ever closed; tell of open rows alone, and nobody hears that its row was dropped.
+/// closed rows too, and it sends all it ever closed; tell of open rows alone, and nobody hears that its row was dropped;
+/// tell of its points too.
 #[test]
 fn a_changed_row_tells_its_owner_the_changed_cells_and_nothing_once_closed() {
     let case = Case::new();
@@ -1033,23 +1257,26 @@ fn a_changed_row_tells_its_owner_the_changed_cells_and_nothing_once_closed() {
     let plan = case.folder.root().join(&case.task).join("plan.md");
     let told = |cell: &str| {
         let text = format!(
-            "{}: your rows of {} changed:\n{cell}\n",
+            "{}: your row of {} changed:\n{cell}\n",
             case.task,
             plan.display()
         );
         [(Kind::Notice, text)]
     };
     case.plan(OWNED);
-    post.mail("developer");
+    post.mail(&format!("{}/A", case.task));
     case.plan(&POINTED.replace("| 5 |", "|  |"));
     assert_eq!(post.waiting(), 0, "an empty column says nothing");
     case.plan(POINTED);
-    assert_eq!(post.mail("developer"), told("A, points: 5"));
-    case.plan(&POINTED.replace("| 5 | open |", "|  | dropped |"));
     assert_eq!(
-        post.mail("developer"),
-        told("A, points: (empty)\nA, state: dropped")
+        post.waiting(),
+        0,
+        "how much work it is says nothing of what to build"
     );
+    let out = case.plan(&POINTED.replace("| 5 | open |", "|  | dropped |"));
+    assert_eq!(post.mail("team-lead"), told("A, state: dropped"));
+    let untold = format!("dry-developer was not told that {}/A is over", case.task);
+    assert!(out.contains(&untold), "{out}");
     case.plan(&POINTED.replace("open", "dropped"));
     assert_eq!(
         post.waiting(),
@@ -1066,10 +1293,15 @@ struct Line {
 }
 
 /// `co <args>` as its command line reads it.
-fn action(args: &[&str]) -> CompanyArgs {
+pub(crate) fn action(args: &[&str]) -> CompanyArgs {
     Line::try_parse_from(["co"].iter().chain(args))
         .expect("a task action")
         .action
+}
+
+/// Whether the command line reads `co <args>` as a task action.
+pub(crate) fn is_action(args: &[&str]) -> bool {
+    Line::try_parse_from(["co"].iter().chain(args)).is_ok()
 }
 
 /// co-fixtures' staffed task with PR 9 at [`HEAD`] changing `build/approvals.toml`, a gate path, on a fake GitHub, so
@@ -1082,6 +1314,8 @@ pub(crate) struct Desk {
     github: FakeGitHub,
     /// Each notice the daemon took.
     sent: Post,
+    /// The Claude conversation that its members type in; none outside of one.
+    conversation: Option<String>,
 }
 
 impl Desk {
@@ -1092,6 +1326,11 @@ impl Desk {
     /// The staffed task.
     pub(crate) fn task(&self) -> &str {
         &self.case.task
+    }
+
+    /// `key` hired as a developer.
+    pub(crate) fn hired(&self, key: &str) {
+        self.case.hire(key, "developer");
     }
 
     /// The path of a file `name` that holds `text`.
@@ -1107,6 +1346,17 @@ impl Desk {
             .store()
             .text(&self.case.task, TaskFile::Plan);
         plan.expect("the plan")
+    }
+
+    /// The rows that its log says are open again, each as often as it says so.
+    pub(crate) fn opened_rows(&self) -> Vec<String> {
+        let task = self.case.folder.store().load(&self.case.task);
+        let events = &task.expect("the task").events;
+        let opened = events.iter().filter_map(|event| match &event.body {
+            Body::RowOpened(opened) => Some(opened.row.clone()),
+            _ => None,
+        });
+        opened.collect()
     }
 
     /// What `co task show` prints of it.
@@ -1128,6 +1378,11 @@ impl Desk {
         let folder = &self.case.folder;
         folder.create_up_to(id, "Another", &session("local_manager"));
         fs::write(folder.root().join(id).join("plan.md"), text).expect("a plan");
+    }
+
+    /// Records that the developer took `row`, at that clock.
+    pub(crate) fn takes(&self, row: &str) {
+        self.records([takes(row)]);
     }
 
     /// Records the request `url` as one of `row` that merged, at the folder's clock, days before any command here.
@@ -1238,13 +1493,14 @@ impl Desk {
             build,
             github,
             sent,
+            conversation: None,
         }
     }
 
-    /// The environment of the member `local_<key>` on this desk's store, with no Claude session of its own, as the
+    /// The environment of the member `local_<key>` on this desk's store, in the desk's conversation where it has one, as the
     /// staffed task holds it.
     fn env(&self, key: &str) -> Env {
-        Env(BTreeMap::from([
+        let mut env = BTreeMap::from([
             (
                 OsString::from("CO_STORE"),
                 self.case.folder.root().as_os_str().to_owned(),
@@ -1257,7 +1513,10 @@ impl Desk {
                 OsString::from("CLAUDE_CODE_HOST_SESSION_ID"),
                 OsString::from(format!("local_{key}")),
             ),
-        ]))
+        ]);
+        let conversation = self.conversation.as_ref().map(OsString::from);
+        env.extend(conversation.map(|id| (OsString::from("CLAUDE_CODE_SESSION_ID"), id)));
+        Env(env)
     }
 
     /// `co verdict <task> <args>` by the member `local_<key>`, GitHub answering from the fake: what it printed.
@@ -1273,15 +1532,35 @@ impl Desk {
         out: &mut dyn Write,
         key: &str,
         args: &[&str],
-    ) -> Result<(), Refusal> {
+    ) -> Result<Leaves, Refusal> {
         let line = [&["verdict", self.case.task.as_str()], args].concat();
-        let CompanyArgs::Verdict(verdict) = action(&line) else {
+        self.verdict_by(out, key, &line)
+    }
+
+    /// `co <line>`, a verdict of the member `local_<key>`.
+    fn verdict_by(
+        &self,
+        out: &mut dyn Write,
+        key: &str,
+        line: &[&str],
+    ) -> Result<Leaves, Refusal> {
+        // The store `co verdict` writes through: the folder `CO_STORE` names, on the system clock.
+        self.verdict_through(&Store::folder(self.case.folder.root()), out, key, line)
+    }
+
+    /// The same, recorded through `store`.
+    fn verdict_through(
+        &self,
+        store: &Store,
+        out: &mut dyn Write,
+        key: &str,
+        line: &[&str],
+    ) -> Result<Leaves, Refusal> {
+        let CompanyArgs::Verdict(verdict) = action(line) else {
             panic!("{line:?} is no verdict");
         };
         let env = self.env(key);
         let company = co_cli::Company::new(&env, Build::at(&self.build), SystemClock);
-        // The store `co verdict` writes through: the folder `CO_STORE` names, on the system clock.
-        let store = Store::folder(self.case.folder.root());
         let reads = VerdictReads {
             github: &self.github,
             carry: Box::new(Carry::new(
@@ -1289,16 +1568,49 @@ impl Desk {
                 Known::new(self.case.home.path().join("known")),
                 Carry::monotonic(),
             )),
-            source: Source {
-                address: format!(
-                    "file://{}/",
-                    self.case.home.path().join("github").display()
-                ),
-                protocol: "file",
-                login: FetchLogin::Nobody,
-            },
+            source: self.source(),
         };
-        verdict.record(&company, &store, reads, out)
+        verdict
+            .judged(&company, store)?
+            .record(&company, store, reads, out)
+    }
+
+    /// The path of the form that `key` gets of its review of PR 9 as its head stands.
+    fn form(&self, key: &str) -> Result<PathBuf, Refusal> {
+        let env = self.env(key);
+        let company = co_cli::Company::new(&env, Build::at(&self.build), SystemClock);
+        let store = Store::folder(self.case.folder.root());
+        let source = self.source();
+        let forms = Forms::of(&company, &store, None)?;
+        let read = self.github.pull_request(Some(URL), None, &self.build)?;
+        let written = forms.written(&read, (&self.github, &source))?;
+        Ok(written.path)
+    }
+
+    /// Where the form lies that `key` gets of its review of `pr`.
+    fn form_path(&self, key: &str, pr: &PullRequestRef) -> PathBuf {
+        let mut env = self.env(key);
+        env.0.insert(
+            OsString::from("CLAUDE_CODE_SESSION_ID"),
+            OsString::from(format!("claude-{key}")),
+        );
+        let company = co_cli::Company::new(&env, Build::at(&self.build), SystemClock);
+        let store = Store::folder(self.case.folder.root());
+        let forms = Forms::of(&company, &store, None).expect("its forms");
+        forms.path(pr)
+    }
+
+    /// The folder that the commits come from in place of GitHub.
+    fn source(&self) -> Source {
+        Source {
+            address: format!(
+                "file://{}/",
+                self.case.home.path().join("github").display()
+            ),
+            protocol: "file",
+            login: FetchLogin::Nobody,
+            checkouts: Default::default(),
+        }
     }
 
     /// `key`'s verdict on PR 9 at [`HEAD`] with `args`, which must record.
@@ -1325,36 +1637,11 @@ impl Desk {
         self.sent.inbox(key)
     }
 
-    /// `key`, staffed as `local_<key>`, fired.
-    fn fire(&self, key: &str) {
-        self.case.hire(key, "developer");
-        let fired = Change::Fired {
-            at: "2026-12-17T11:00:00+00:00".parse::<At>().expect("a moment"),
-            name: key.to_owned(),
-        };
-        let line = fired.line().expect("a roster line");
-        self.case
-            .folder
-            .store()
-            .log(FOLDER, "staff", |_| Ok::<_, StoreError>(vec![line.clone()]))
-            .expect("fired");
-    }
-
     /// PR 9's thread in the task's folder.
     fn thread(&self) -> PathBuf {
         self.case
             .path("threads")
             .join(format!("{}-9.md", REPO.replace('/', "-")))
-    }
-
-    /// The message the PR's developer gets once every seat answered the head, naming `by` as asking for changes.
-    fn fold(&self, by: &str) -> String {
-        format!(
-            "{}: {by} asked for changes on {URL} at {HEAD}; every seat has answered it, so fold them into one push.\n\
-             Findings: {}",
-            self.case.task,
-            self.thread().display()
-        )
     }
 }
 
@@ -1380,7 +1667,7 @@ fn a_misspelt_task_or_link_is_no_command() {
         ),
         (&["take", "T-0001/..", "Core"], "not a task id"),
         (&["pr", "link", "T-1", URL], "not a task id"),
-        (&["pr", "diff", "9"], "not a PR link"),
+        (&["pr", "diff", "9"], "not a change: \"9\"; use its number"),
         (
             &["pr", "link", "T-0001", URL, "--branch", "b"],
             "--head <HEAD>",
@@ -1407,6 +1694,7 @@ fn review_ask(id: &str, key: &str, pr: &str) -> Item {
             pr: pr.parse().expect("a pull request"),
             sender: format!("local_{key}"),
         }),
+        left: Vec::new(),
     }
 }
 
@@ -1420,6 +1708,7 @@ fn watcher_ask(id: &str) -> Item {
             pr: URL.parse().expect("a pull request"),
             sender: WATCHER.to_owned(),
         }),
+        left: Vec::new(),
     }
 }
 

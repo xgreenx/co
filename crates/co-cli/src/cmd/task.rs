@@ -2,10 +2,7 @@
 
 use std::{
     fmt,
-    io::{
-        self,
-        Write as _,
-    },
+    io,
     path::{
         Path,
         PathBuf,
@@ -23,10 +20,13 @@ use clap::{
 };
 use co_core::{
     ChatTaskId,
+    Chatted,
     DecisionId,
     Home,
     MANAGER,
     Refusal,
+    Repo,
+    StaffLimits,
     System,
     TaskId,
     company::OWNER,
@@ -57,6 +57,7 @@ use co_store::{
         Form,
     },
     goal::Goal,
+    order::Subtask,
     origin::Origin,
     publish::{
         AppLogin,
@@ -74,6 +75,7 @@ use co_store::{
         Writers,
     },
     task::{
+        ByThread,
         NoCarry,
         Task,
         Tasks as _,
@@ -159,6 +161,9 @@ pub enum TaskCommand {
     Release(TellArgs),
     /// tell of a task in no chat any more (its manager or team lead, or a security auditor)
     KeepBack(TellArgs),
+    /// name the row that does the work of the message from Slack that its task took: the message's thread hears of that
+    /// row's pull requests and end alone (manager)
+    Thread(ThreadArgs),
     /// whether the owner is asked before each merge of a task: off by any member, on by the manager's decision
     Merges(MergesArgs),
     /// add repos to a running task, or take them off (manager)
@@ -212,6 +217,7 @@ impl RepositoryArgs {
             ));
         }
         let store = copy.as_ref().unwrap_or(store);
+        store.writes_itself()?;
         let (moved, place) = match self.whose {
             Whose::Own => (store.own_repository()?, "a repository of its own"),
             Whose::Shared => {
@@ -264,7 +270,7 @@ pub struct CopyArgs {
 }
 
 /// `co task new <title> --repo <owner/name>… --goal <what it is for> [--differs <…>] [--into <task>] [--pin <commit>]
-/// [--slack <S-…>]`.
+/// [--slack <S-…>] [--row <row>]`.
 #[derive(Debug, Args)]
 pub struct NewArgs {
     /// the task's title
@@ -292,16 +298,22 @@ pub struct NewArgs {
         requires = "slack"
     )]
     pub into: Option<String>,
+    /// the open row of that task that does the message's work: the message's thread hears of its pull requests and its
+    /// end alone
+    #[arg(long, value_name = "row", requires = "into")]
+    pub row: Option<String>,
 }
 
 impl NewArgs {
     /// Opens the task through `store` as the caller's, pinned to the commit named or to main's head fetched now, and
     /// returns it with its pin.
     fn write(self, company: &Company<'_>, store: &Store) -> Result<(Task, Pin), Refusal> {
-        // A program from before the goal opens its tasks without one; its title stands for the goal there.
-        let missing = self.goal.is_none();
-        let said = self.goal.as_deref().unwrap_or(&self.title);
-        let Some(goal) = Goal::said(said) else {
+        // An open task that takes a message keeps its own goal.
+        let said = self
+            .goal
+            .as_deref()
+            .or_else(|| self.into.is_some().then_some(self.title.as_str()));
+        let Some(goal) = said.and_then(Goal::said) else {
             return Err(Refusal::new(format!(
                 "a new task says what it is for, in the owner's words: {}",
                 self.again("--goal")
@@ -314,9 +326,13 @@ impl NewArgs {
             Some(pin) => pin,
             None => company.head_pin(&head)?,
         };
-        let mut co = company.acting(store)?;
+        let mut co = company.opening(store)?;
         let handed = |id| HandedFile::of(&company.state_dir()?).read()?.chatted(id);
         let chatted = self.slack.map(handed).transpose()?;
+        let chatted = chatted.map(|chatted| Chatted {
+            row: self.row.clone(),
+            ..chatted
+        });
         let new = NewTask {
             title: &self.title,
             repos: &self.repos,
@@ -328,15 +344,6 @@ impl NewArgs {
             again: &again,
         };
         let task = co.new_task(&new, head.git(), &main)?;
-        if missing {
-            let id = &task.id;
-            writeln!(
-                io::stderr(),
-                "co task new: {id} has no goal, so its title stands for it. Write what it is for, in the owner's \
-                 words, on its Goal line: `co plan {id} intake.md --body-file <the intake with it>`"
-            )
-            .ok();
-        }
         Ok((task, pin))
     }
 
@@ -358,6 +365,8 @@ impl NewArgs {
                 self.pin.as_ref().map(|pin| pin.commit().to_string()),
             ),
             ("--slack", self.slack.as_ref().map(ToString::to_string)),
+            ("--into", self.into.clone()),
+            ("--row", self.row.clone()),
         ];
         for (name, value) in given {
             if let Some(value) = value.filter(|_| name != flag) {
@@ -414,11 +423,7 @@ pub enum ReposAction {
 impl ReposArgs {
     /// Writes the change through `store` as the caller's, refused unless it manages the task, and returns the task's
     /// repos after it.
-    fn write(
-        &self,
-        company: &Company<'_>,
-        store: &Store,
-    ) -> Result<Vec<String>, Refusal> {
+    fn write(&self, company: &Company<'_>, store: &Store) -> Result<Vec<Repo>, Refusal> {
         let mut co = company.acting(store)?;
         let task = match self.action {
             ReposAction::Add => co.add_repos(self.id.as_str(), &self.repos),
@@ -455,10 +460,15 @@ struct QuietTask {
 
 impl Quieted {
     /// Every open task of `store`, at its clock's now.
-    fn read(store: &ReadStore, listed: &[Item]) -> Result<Quieted, Refusal> {
+    fn read(
+        store: &ReadStore,
+        limits: &StaffLimits,
+        listed: &[Item],
+    ) -> Result<Quieted, Refusal> {
         let refused = |e: &dyn fmt::Display| Refusal::new(format!("co task quiet: {e}"));
         let index = store.index().map_err(|e| refused(&e))?;
         let roster = Roster::of(store).map_err(|e| refused(&e))?;
+        let gone = roster.gone(limits);
         let (now, stops) = (store.now(), Stops::from(&roster));
         let mut tasks = Vec::new();
         for task in index.open() {
@@ -479,7 +489,7 @@ impl Quieted {
             };
             tasks.push(QuietTask {
                 id: task.id.clone(),
-                lead: task.standing_lead(&roster).unwrap_or(MANAGER).to_owned(),
+                lead: task.lead(&gone).unwrap_or(MANAGER).to_owned(),
                 asking: kept.asking(&stops, now),
             });
         }
@@ -538,9 +548,13 @@ impl QueueArgs {
                     .build()
                     .limits()
                     .map_err(|e| Refusal::new(format!("co queue: {e}")))?;
-                let queue =
-                    Queue::read(company.reader()?, &limits, &mut NoCarry, &|_| false)
-                        .map_err(|e| Refusal::new(format!("co queue: {e}")))?;
+                let queue = Queue::read(
+                    company.reader()?,
+                    &limits,
+                    (&mut NoCarry, &ByThread),
+                    &|_| false,
+                )
+                .map_err(|e| Refusal::new(format!("co queue: {e}")))?;
                 Ok(Queued {
                     queue,
                     behind: None,
@@ -582,6 +596,37 @@ impl TellArgs {
         ctx.out
             .write_all(format!("{} is {telling}\n", self.id).as_bytes())
             .map_err(|e| Refusal::new(format!("co task: {e}")))?;
+        Ok(ExitCode::SUCCESS)
+    }
+}
+
+/// `co task thread <task>/<row> [--slack <S-…>]`.
+#[derive(Debug, Args)]
+pub struct ThreadArgs {
+    /// the row, such as T-0001/Menu
+    pub row: Subtask,
+    /// the message, by its number, where the task took several
+    #[arg(long, value_name = "S-…")]
+    pub slack: Option<ChatTaskId>,
+}
+
+impl ThreadArgs {
+    /// Writes the row through `ctx`'s store as the caller's.
+    fn run(
+        &self,
+        ctx: &mut Context<'_>,
+        checked: &Checked<TaskArgs>,
+    ) -> Result<ExitCode, Refusal> {
+        let company = &ctx.company;
+        let mut co = company.acting(company.store(checked)?)?;
+        let handed = |id| HandedFile::of(&company.state_dir()?).read()?.chatted(id);
+        let message = self.slack.map(handed).transpose()?.map(|of| of.message);
+        co.name_thread_row(&self.row, message.as_ref())?;
+        ctx.out
+            .write_all(
+                format!("the message's thread hears of {} alone\n", self.row).as_bytes(),
+            )
+            .map_err(|e| Refusal::new(format!("co task thread: {e}")))?;
         Ok(ExitCode::SUCCESS)
     }
 }
@@ -717,6 +762,7 @@ impl Command for TaskArgs {
             TaskArgs::Task(TaskCommand::Repos(_)) => QueueCheck::Forward,
             TaskArgs::Task(TaskCommand::KeepBack(_)) => QueueCheck::Stop(Stop::Hold),
             TaskArgs::Task(TaskCommand::Release(_)) => QueueCheck::Forward,
+            TaskArgs::Task(TaskCommand::Thread(_)) => QueueCheck::Forward,
             TaskArgs::Task(TaskCommand::Merges(_)) => QueueCheck::Forward,
             TaskArgs::Task(TaskCommand::New(_)) => QueueCheck::Forward,
             TaskArgs::Task(TaskCommand::Copy(_)) => QueueCheck::Read,
@@ -752,7 +798,8 @@ impl Command for TaskArgs {
                 let printed = {
                     let listed =
                         daemon::ask::<ListRoute>(ctx.company.daemon()?, &(), LIST)?;
-                    Quieted::read(ctx.company.reader()?, &listed)?
+                    let limits = ctx.company.build().limits().map_err(Refusal::of)?;
+                    Quieted::read(ctx.company.reader()?, &limits, &listed)?
                 };
                 ctx.out
                     .write_all(printed.to_string().as_bytes())
@@ -790,6 +837,7 @@ impl Command for TaskArgs {
             TaskArgs::Task(TaskCommand::KeepBack(told)) => {
                 told.run(ctx, &checked, Telling::KeptBack)
             }
+            TaskArgs::Task(TaskCommand::Thread(thread)) => thread.run(ctx, &checked),
             TaskArgs::Task(TaskCommand::Merges(merges)) => {
                 let now = merges.write(&ctx.company, ctx.company.store(&checked)?)?;
                 ctx.out
@@ -799,14 +847,20 @@ impl Command for TaskArgs {
             }
             TaskArgs::Task(TaskCommand::New(new)) => {
                 let store = ctx.company.store(&checked)?;
-                let into = new.into.is_some();
+                let (into, row) = (new.into.is_some(), new.row.clone());
                 let (task, pin) = new.write(&ctx.company, store)?;
                 let folder = store.root().join(&task.id);
-                let said = match into {
-                    true => {
-                        format!("{}  takes the message; no task was opened\n", task.id)
-                    }
-                    false => format!(
+                let said = match (into, row) {
+                    (true, Some(row)) => format!(
+                        "{0}  takes the message; no task was opened. Its thread hears of {0}/{row} alone\n",
+                        task.id
+                    ),
+                    (true, None) => format!(
+                        "{0}  takes the message; no task was opened. No row is named, so its thread hears nothing until \
+                         {0} is over: `co task thread {0}/<row>` names the one that does its work\n",
+                        task.id
+                    ),
+                    (false, _) => format!(
                         "{}  {}  pinned at {}\n",
                         task.id,
                         folder.display(),

@@ -7,6 +7,7 @@
                 "additions": 10,
                 "deletions": 2,
                 "baseRefName": "main",
+                "baseRepository": { "defaultBranchRef": { "name": "main" } },
                 "baseRef": {
                     "rules": {
                         "nodes": [

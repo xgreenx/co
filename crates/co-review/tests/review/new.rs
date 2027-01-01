@@ -1,7 +1,11 @@
 //! `co task new`: the manager of an open task opens another, pinned to a commit on origin's main, and an empty store
 //! takes its first task from any session; each refusal writes nothing.
 
-use std::path::Path;
+use std::{
+    fs,
+    path::Path,
+    slice,
+};
 
 use co_core::{
     Assigned,
@@ -10,9 +14,18 @@ use co_core::{
     ChatPerson,
     Chatted,
     MANAGER,
+    RowCancelled,
+    RowsDesigned,
     Sha,
+    WordId,
 };
-use co_fixtures::github::FakeGitHub;
+use co_fixtures::{
+    github::FakeGitHub,
+    tasks::{
+        repositories,
+        step,
+    },
+};
 use co_review::{
     company::{
         CompanyError,
@@ -26,8 +39,12 @@ use co_review::{
     split::SplitAnswer,
 };
 use co_store::{
+    Plan,
     goal::Goal,
+    order::Subtask,
+    roster::Session,
     task::{
+        Step,
         Task,
         TaskFile,
         Tasks,
@@ -135,7 +152,7 @@ fn the_manager_of_an_open_task_opens_one_pinned_and_managing_it() -> Outcome {
     let desk = Desk::open()?;
     let task = desk.opens("manager", PIN)?;
     assert_ne!(task.id, desk.task);
-    assert_eq!(task.repos, [SECOND_REPO]);
+    assert_eq!(task.repos, repositories(&[SECOND_REPO]));
     assert_eq!(task.pin.as_ref().map(Sha::as_str), Some(PIN));
     assert_eq!(task.role_of(&member("manager")), Some(MANAGER));
     assert!(
@@ -170,6 +187,80 @@ fn an_empty_store_takes_its_first_task_from_any_session() -> Outcome {
     let task = desk.opens("developer", PIN)?;
     assert_eq!(task.id, "T-0001");
     assert_eq!(task.role_of(&member("developer")), Some(MANAGER));
+    Ok(())
+}
+
+/// A first task opened outside every session has no manager; the first session that opens another one manages both, and
+/// from then on only it opens tasks. The first task has a row to take, and one that a session opened has none. Breaks:
+/// open the first task without a row; make the daemon its manager; leave the first task without one; or let each
+/// session that comes manage the store.
+#[test]
+fn the_first_session_manages_a_first_task_that_no_session_opened() -> Outcome {
+    let desk = Desk::empty()?;
+    let mut nobody = desk.co("developer");
+    nobody.session = Session::watcher();
+    let title = "The first change";
+    let new = NewTask {
+        title,
+        repos: &repos(&["Acme/Infra"]),
+        pin: &PIN.parse::<Pin>()?,
+        chatted: None,
+        goal: &Goal::said("A change is on the main branch.").expect("a goal"),
+        differs: None,
+        into: None,
+        again: AGAIN,
+    };
+    let first = nobody.new_task(&new, &github(), Path::new("main"))?;
+    assert!(first.members.is_empty(), "{:?}", first.members);
+    assert!(
+        nobody
+            .new_task(&new, &github(), Path::new("main"))
+            .refused()
+            .starts_with("only the manager opens a task"),
+    );
+
+    let second = desk.opens("developer", PIN)?;
+
+    let plan = desk.store().text(&first.id, TaskFile::Plan)?;
+    let rows = Plan::from(plan.as_str()).open_rows();
+    let free: Vec<_> = rows.iter().map(|row| (row.id(), row.free_for())).collect();
+    assert_eq!(free, [("First", Some("developer"))], "{plan}");
+    let second_plan = desk.store().text(&second.id, TaskFile::Plan)?;
+    assert!(Plan::from(second_plan.as_str()).open_rows().is_empty());
+    for task in [&first.id, &second.id] {
+        let task = desk.store().load(task)?;
+        assert_eq!(task.role_of(&member("developer")), Some(MANAGER));
+    }
+    assert_eq!(
+        desk.opens("reviewer", PIN).refused(),
+        "only the manager opens a task: this session manages no open task."
+    );
+    Ok(())
+}
+
+/// Break: ask only the tasks whether somebody manages them.
+#[test]
+fn a_second_task_waits_for_the_manager_of_the_staff() -> Outcome {
+    let desk = Desk::empty()?;
+    let mut nobody = desk.co("developer");
+    nobody.session = Session::watcher();
+    let new = NewTask {
+        title: "The first change",
+        repos: &repos(&["Acme/Infra"]),
+        pin: &PIN.parse::<Pin>()?,
+        chatted: None,
+        goal: &Goal::said("A change is on the main branch.").expect("a goal"),
+        differs: None,
+        into: None,
+        again: AGAIN,
+    };
+    nobody.new_task(&new, &github(), Path::new("main"))?;
+    desk.hire("lead", MANAGER, "claude")?;
+    assert_eq!(
+        desk.opens("developer", PIN).refused(),
+        "only the manager opens a task: this session manages no open task."
+    );
+    desk.opens("lead", PIN)?;
     Ok(())
 }
 
@@ -257,7 +348,7 @@ fn a_message_of_a_chat_opens_one_task() -> Outcome {
         .co("manager")
         .new_task(&new, &github(), Path::new("main"))?;
     let read = desk.store().load(&opened.id)?;
-    assert_eq!(read.chatted.as_ref(), Some(&chatted));
+    assert_eq!(read.chatted, slice::from_ref(&chatted));
     let bodies: Vec<&Body> = read.events.iter().map(|event| &event.body).collect();
     assert!(
         matches!(
@@ -295,6 +386,7 @@ fn chatted(time: &str) -> Outcome<Chatted> {
         from: ChatPerson::Slack {
             person: "T0EXAMPLE/U0ADA".parse()?,
         },
+        row: None,
     })
 }
 
@@ -383,7 +475,7 @@ fn a_message_goes_into_an_open_task_in_place_of_a_new_one() -> Outcome {
 
     let into = desk.opened(ASKED, None, Some(&first.id), Some(&message))?;
     assert_eq!(into.id, first.id);
-    assert_eq!(into.chatted.as_ref(), Some(&message));
+    assert_eq!(into.chatted, [message]);
     assert_eq!(desk.count()?, count);
     let refused = desk.opened(ASKED, None, Some(&first.id), None).refused();
     assert!(
@@ -393,24 +485,123 @@ fn a_message_goes_into_an_open_task_in_place_of_a_new_one() -> Outcome {
     Ok(())
 }
 
-/// A task that one message of the chat gave takes no second, whose thread would hear nothing of it and take the news
-/// from the first. Break: let `--into` pass for it.
+/// Breaks: take a second message without a row, whose thread would hear nothing; give two messages one row, and a cancel of
+/// one ends both, also by a row that a design split off; let the second take the first one's place; or guess which one's thread a row is named for.
 #[test]
-fn a_task_one_message_gave_takes_no_second_message() -> Outcome {
+fn a_task_takes_several_messages_each_with_a_row_of_its_own() -> Outcome {
     let desk = Desk::open()?;
     let first = chatted("1766000003.000100")?;
     let task = desk.opened(QUESTIONS, None, None, Some(&first))?;
-    let second = chatted("1766000004.000100")?;
-    let refused = desk
-        .opened(ASKED, None, Some(&task.id), Some(&second))
-        .refused();
+    let plan = "| task | owner | state |\n|---|---|---|\n| Door | free (developer) | open |\n\
+                | Wall | free (developer) | open |\n| Roof | free (developer) | open |\n";
+    fs::write(desk.store().root().join(&task.id).join("plan.md"), plan)?;
+    let of = |time: &str, row: &str| -> Outcome<Chatted> {
+        Ok(Chatted {
+            row: Some(row.to_owned()),
+            ..chatted(time)?
+        })
+    };
+    let into =
+        |message: &Chatted| desk.opened(ASKED, None, Some(&task.id), Some(message));
+    let refused = into(&chatted("1766000004.000100")?).refused();
+    assert!(refused.contains("with --row"), "{refused}");
+    let door = of("1766000004.000100", "Door")?;
+    assert_eq!(into(&door)?.chatted, [first, door.clone()]);
+    let refused = into(&of("1766000005.000100", "Door")?).refused();
+    assert!(refused.contains("another message"), "{refused}");
+
+    let row = |row: &str| Subtask {
+        task: task.id.parse().expect("a task"),
+        row: row.to_owned(),
+    };
+    let mut manager = desk.co("manager");
+    let refused = manager.name_thread_row(&row("Door"), None).refused();
+    assert!(refused.contains("another message"), "{refused}");
+    let wall = of("1766000003.000100", "Wall")?;
+    let named = manager.name_thread_row(&row("Wall"), None)?;
+    assert_eq!(named.chatted, [wall.clone(), door.clone()]);
+    let refused = manager.name_thread_row(&row("Roof"), None).refused();
+    assert!(refused.contains("--slack"), "{refused}");
+    let named = manager.name_thread_row(&row("Roof"), Some(&door.message))?;
+    assert_eq!(named.chatted, [wall, of("1766000004.000100", "Roof")?]);
+
+    let split = RowsDesigned {
+        rows: vec!["Door".to_owned()],
+        of: "Roof".to_owned(),
+        url: "https://github.com/acme/shop/pull/7".parse()?,
+        commit: PIN.parse()?,
+    };
+    desk.write_to(&task.id, "manager", split)?;
+    let refused = into(&of("1766000005.000100", "Door")?).refused();
+    assert!(refused.contains("another message"), "{refused}");
+    Ok(())
+}
+
+/// Breaks: refuse a row that was cancelled since the message; or name one for a thread that heard the task's end.
+#[test]
+fn a_thread_s_row_may_be_cancelled_and_its_task_not_closed() -> Outcome {
+    let desk = Desk::open()?;
+    let of = Subtask {
+        task: desk.task.parse().expect("a task"),
+        row: "Wall".to_owned(),
+    };
+    let plan = "| task | owner | state |\n|---|---|---|\n| Wall | free (developer) | dropped |\n";
+    fs::write(desk.path("plan.md"), plan)?;
+    let message = chatted("1766000003.000100")?;
+    desk.opened(ASKED, None, Some(&desk.task), Some(&message))?;
+    let cancelled = RowCancelled {
+        row: "Wall".to_owned(),
+        state: Some("open".to_owned()),
+        word: WordId::after(0),
+    };
+    desk.write_as("manager", cancelled)?;
+    let named = desk.co("manager").name_thread_row(&of, None)?;
+    assert_eq!(named.chatted[0].row.as_deref(), Some("Wall"));
+    desk.write_as("manager", step(Step::Done, "painted"))?;
+    let refused = desk.co("manager").name_thread_row(&of, None).refused();
+    assert!(refused.contains("is closed"), "{refused}");
+    Ok(())
+}
+
+/// Breaks: take a row that the plan does not hold; let a member who does not manage the task name one; or forget the
+/// message.
+#[test]
+fn a_thread_s_row_is_an_open_one_that_the_manager_names() -> Outcome {
+    let desk = Desk::open()?;
+    let of = |row: &str| Subtask {
+        task: desk.task.parse().expect("a task"),
+        row: row.to_owned(),
+    };
+    let mut manager = desk.co("manager");
+    let plan = "| task | owner | state |\n|---|---|---|\n| Door | free (developer) | open |\n\
+                | Wall | free (developer) | done |\n";
+    fs::write(desk.path("plan.md"), plan)?;
+    let refused = manager.name_thread_row(&of("Door"), None).refused();
+    assert!(refused.contains("took no message"), "{refused}");
+    let message = |row: &str| -> Outcome<Chatted> {
+        Ok(Chatted {
+            row: Some(row.to_owned()),
+            ..chatted("1766000003.000100")?
+        })
+    };
+    let into = Some(desk.task.as_str());
+    for row in ["Wall", "Roof"] {
+        let refused = desk
+            .opened(ASKED, None, into, Some(&message(row)?))
+            .refused();
+        assert!(refused.contains("has no open row"), "{refused}");
+    }
+    desk.opened(ASKED, None, into, Some(&chatted("1766000003.000100")?))?;
+    for row in ["Wall", "Roof"] {
+        let refused = manager.name_thread_row(&of(row), None).refused();
+        assert!(refused.contains("would hear nothing"), "{refused}");
+    }
     assert!(
-        refused.starts_with(&format!(
-            "{} came from another message of the chat",
-            task.id
-        )),
-        "{refused}"
+        desk.co("team-lead")
+            .name_thread_row(&of("Door"), None)
+            .is_err()
     );
-    assert_eq!(desk.store().load(&task.id)?.chatted, Some(first));
+    let named = manager.name_thread_row(&of("Door"), None)?;
+    assert_eq!(named.chatted, [message("Door")?]);
     Ok(())
 }

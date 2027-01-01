@@ -5,6 +5,7 @@ use std::{
     fmt,
 };
 
+use crate::Mover;
 use co_core::{
     At,
     Cell as _,
@@ -19,6 +20,7 @@ use co_core::{
 use indexmap::IndexSet;
 
 use super::{
+    ByThread,
     Carries,
     Task,
 };
@@ -54,9 +56,13 @@ impl Task {
     }
 
     /// A help in its PR's thread: when, who, how long and what; the file's title first in a new file.
-    pub(crate) fn help_entry(at: At, help: &PrHelped, new: bool) -> String {
-        let start = Task::thread_title(&help.url, new);
-        format!("{start}\n## {at} · helped by {help}\n")
+    pub(crate) fn help_entry(
+        at: At,
+        (change, help): (&ChangeName, &PrHelped),
+        new: bool,
+    ) -> String {
+        let start = Task::thread_title(change, new);
+        format!("{start}\n## {at} · helped by {}\n", help.help)
     }
 
     /// The first line of the thread of `pr`, where its file is `new`.
@@ -74,7 +80,7 @@ impl Task {
         text: &str,
         new: bool,
     ) -> String {
-        let start = Task::thread_title(entry.subject(), new);
+        let start = Task::thread_title(entry.subject().of(self).first().as_ref(), new);
         let header = self.heading(entry);
         // White space, and the four separators U+001C to U+001F, which Unicode does not count as white space.
         match text.trim_matches(|c: char| {
@@ -181,7 +187,9 @@ impl Page<'_> {
 
     fn verdicts<C: Carries + ?Sized>(&mut self, carry: &mut C) {
         let task = self.task;
-        let judged = task.verdicts().map(|v| v.body.subject.clone());
+        let judged = task
+            .verdicts()
+            .map(|v| v.body.subject.of(task).first().into_owned());
         let subjects: IndexSet<Subject> =
             task.prs.keys().map(Subject::from).chain(judged).collect();
         if subjects.is_empty() {
@@ -193,10 +201,13 @@ impl Page<'_> {
             "",
             "Reviews, self-reviews, route agreements and release verdicts; a PR's discussion is its thread.",
         ]);
-        let mut turns = task.turns(carry);
+        // The file changes with an event alone, so the time is that of the newest one.
+        let newest = task.events.last().map(|event| event.at);
+        // The file is as its newest event left it, and so is what each change needs.
+        let mut turns = task.turns(carry).by(&ByThread);
         for subject in subjects {
-            let pr = subject.pull_request();
-            let author = match pr.and_then(|pr| task.prs.get(pr)) {
+            let change = subject.change();
+            let author = match change.as_ref().and_then(|change| task.prs.get(change)) {
                 Some(author) => {
                     format!(" (author {})", task.names.get(author).unwrap_or(author))
                 }
@@ -207,16 +218,25 @@ impl Page<'_> {
                 format!("### {subject}{author}"),
                 String::new(),
             ]);
-            if let Some(pr) = pr {
-                let waiting = turns.turn(pr).map_or_else(
+            let shown = change.filter(|_| task.request_of(&subject).is_some());
+            if let Some(change) = &shown {
+                let waiting = turns.turn(change).map_or_else(
                     |error| {
                         tracing::warn!(%error, "co_store::task::Page::verdicts: whom the PR waits on is not known");
                         Some("not known, as GitHub did not tell which earlier verdicts count".to_owned())
                     },
-                    |turn| turn.map(|turn| format!("{} since {}", turn.who, turn.since)),
+                    |turn| match task.settled.get(change) {
+                        Some(settled) => {
+                            Some(format!("nobody: {} since {}", settled.body.state, settled.at))
+                        }
+                        None => turn.map(|turn| {
+                            let mover = turn.mover(newest.unwrap_or(turn.since));
+                            format!("{}, since {}", Mover::told(mover.as_ref()), turn.since)
+                        }),
+                    },
                 );
                 if let Some(waiting) = waiting {
-                    let path = Task::thread_path(pr);
+                    let path = Task::thread_path(change);
                     self.lines.extend([
                         format!("- **Thread**: [{path}]({path})"),
                         format!("- **Waiting on**: {waiting}"),
@@ -228,7 +248,10 @@ impl Page<'_> {
                 "| at | commit | role | verdict | checks | note |",
                 "|---|---|---|---|---|---|",
             ]);
-            for recorded in task.verdicts().filter(|v| v.body.subject == subject) {
+            for recorded in task
+                .verdicts()
+                .filter(|v| *v.body.subject.of(task).first() == subject)
+            {
                 let verdict = recorded.body;
                 let sha = verdict.sha.as_ref().map_or("", ShortSha::short_sha);
                 self.lines.push(format!(

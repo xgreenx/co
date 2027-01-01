@@ -161,10 +161,10 @@ impl WordMail {
     /// [`WordMail::deliver`] and [`WordMail::remind`], with what fails in the log.
     pub fn tend(&self) {
         if let Err(error) = self.deliver() {
-            tracing::error!(%error, "a word of the owner's waits: it did not go out as a message");
+            tracing::error!(%error, words = "unsent", "a word of the owner's waits: it did not go out as a message");
         }
         if let Err(error) = self.remind() {
-            tracing::error!(%error, "no manager hears that a comment of the owner's waits for its answer");
+            tracing::error!(%error, reminder = "unsent", "no manager hears that a comment of the owner's waits for its answer");
         }
     }
 

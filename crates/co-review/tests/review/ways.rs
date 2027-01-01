@@ -67,13 +67,23 @@ text = "`{entry}` now meets the rule of `{changed}`: is what it hands down still
 card = "cards/developer.md:4"
 "#;
 /// The head after a push.
-const LATER: &str = "cccccccccccccccccccccccccccccccccccccccc";
+pub(crate) const LATER: &str = "cccccccccccccccccccccccccccccccccccccccc";
 /// The lines of the changed file.
-const FILE: &[&str] = &["fn go() {}", "fn test_of_go() {}"];
+pub(crate) const FILE: &[&str] = &["fn go() {}", "fn test_of_go() {}"];
 
 /// An index that gives one answer for every change.
 #[derive(Debug)]
 pub(crate) struct Index(Answer);
+
+impl Index {
+    /// One that is not built yet.
+    pub(crate) fn awaited() -> Index {
+        Index(Answer::NoIndex {
+            head: commit_id(HEAD),
+            why: None,
+        })
+    }
+}
 
 /// At most two names are told that are used outside the code.
 const USES: &str = r#"
@@ -164,6 +174,12 @@ pub(crate) fn index(ways: Vec<Way>) -> Index {
     Index(Answer::Reaches(Reaches {
         index: commit_id(HEAD),
         source: Source::Run,
+        named: Vec::new(),
+        steps: Vec::new(),
+        users: Vec::new(),
+        by_type: Vec::new(),
+        heads: Vec::new(),
+        outline: Vec::new(),
         gaps: Vec::new(),
         changed: vec![Changed {
             name: "net::go".to_owned(),
@@ -198,7 +214,9 @@ impl Case {
             linted: None,
         };
         let co = self.desk.co("developer");
-        Ok(co.ask_author(&self.github, at, given.as_ref(), false)?)
+        Ok(co
+            .ask_author(&self.github, at, self.desk.answering(given.as_ref()), false)?
+            .text)
     }
 }
 
@@ -269,7 +287,7 @@ fn an_answered_way_stays_answered_while_the_code_on_it_moves() -> Outcome {
     Ok(())
 }
 
-/// Breaks: say nothing where the code has no index; say it of a repository that holds none of the code there are indexes of; or keep the head as asked, and the ways are never asked about.
+/// Breaks: say nothing where the code has no index; say it of a repository that holds none of the code there are indexes of, or of a change that touches none; or keep the head as asked, and the ways are never asked about.
 #[test]
 fn a_change_without_an_index_is_followed_once_there_is_one() -> Outcome {
     let case = Case::of_ways()?;
@@ -282,11 +300,13 @@ fn a_change_without_an_index_is_followed_once_there_is_one() -> Outcome {
     };
     let said = case.follow(&none(None), None)?;
     assert!(said.contains(&format!("no index at {head} yet")), "{said}");
-    let said = case.follow(&none(Some(Why::NoCode)), None)?;
-    assert!(
-        !said.contains("index") && !said.contains("call paths"),
-        "{said}"
-    );
+    for nothing in [Why::NoCode, Why::Untouched] {
+        let said = case.follow(&none(Some(nothing)), None)?;
+        assert!(
+            !said.contains("index") && !said.contains("call paths"),
+            "{said}"
+        );
+    }
     let broken = Why::Hindered("the code does not compile".to_owned());
     let said = case.follow(&none(Some(broken)), None)?;
     assert!(
@@ -298,6 +318,35 @@ fn a_change_without_an_index_is_followed_once_there_is_one() -> Outcome {
         places(&said),
         ["1. `net::go` → command `co near` at src/cmd.rs:10: tested"]
     );
+    Ok(())
+}
+
+/// Breaks: let a draft go whose author was not asked about its ways, since it had no index at the link; or hold one that has
+/// none yet.
+#[test]
+fn a_draft_is_asked_about_its_ways_once_it_has_an_index() -> Outcome {
+    let case = Case::of_ways()?;
+    let pr = case.github.prs.get(URL).ok_or("the request")?;
+    let stays = |index: &dyn Callers| {
+        let co = case.desk.co("developer");
+        co.stays_draft(&case.github, pr, index, None)
+    };
+    let none = Index::awaited();
+    let said = case.follow(&none, None)?;
+    assert!(
+        said.contains("`gh pr ready` asks it once it has one"),
+        "{said}"
+    );
+    assert_eq!(stays(&none)?, None);
+    let near = index(vec![way("co near", 10, &[])]);
+    let why = stays(&near)?.ok_or("nobody asked about the way")?;
+    assert_eq!(
+        places(&why),
+        ["1. `net::go` → command `co near` at src/cmd.rs:10: tested"]
+    );
+    let answer = r#"{"answers": [{"set": "ways", "place": 1, "question": "tested", "shown": "src/net.rs:2"}]}"#;
+    case.follow(&near, Some(answer))?;
+    assert_eq!(stays(&near)?, None);
     Ok(())
 }
 
@@ -391,7 +440,7 @@ fn a_reviewer_is_told_who_uses_a_name_outside_the_code() -> Outcome {
 }
 
 /// What a change of the functions `changed` reaches, each by its ways.
-fn reaches(changed: &[(&str, &[Way])]) -> Index {
+pub(crate) fn reaches(changed: &[(&str, &[Way])]) -> Index {
     let changed = changed.iter().map(|(name, ways)| Changed {
         name: (*name).to_owned(),
         new: false,
@@ -408,6 +457,12 @@ fn reaches(changed: &[(&str, &[Way])]) -> Index {
     Index(Answer::Reaches(Reaches {
         index: commit_id(HEAD),
         source: Source::Run,
+        named: Vec::new(),
+        steps: Vec::new(),
+        users: Vec::new(),
+        by_type: Vec::new(),
+        heads: Vec::new(),
+        outline: Vec::new(),
         gaps: Vec::new(),
         changed: changed.collect(),
     }))
@@ -415,7 +470,7 @@ fn reaches(changed: &[(&str, &[Way])]) -> Index {
 
 impl Case {
     /// PR 9 where a reviewer is asked about traces.
-    fn of_traces() -> Outcome<Case> {
+    pub(crate) fn of_traces() -> Outcome<Case> {
         let mut case = Case::by_role()?;
         case.set("questions.toml", TRACES)?;
         case.push(HEAD, FILE);
@@ -667,5 +722,58 @@ fn a_trace_left_open_is_asked_about_after_a_push() -> Outcome {
     case.push(LATER, FILE);
     let left = case.before_by("peer", &index)?.ok_or("asked nothing")?;
     assert_eq!(places(&left), ["1. command `co two` at src/cmd.rs:20"]);
+    Ok(())
+}
+
+/// Break: know who answered a trace by the session alone, and the review apart of one who wrote a part goes through with those
+/// open that their work answered.
+#[test]
+fn a_trace_answered_from_the_work_is_open_in_the_review_apart() -> Outcome {
+    let case = Case::of_traces()?;
+    let pr = pull(URL);
+    let index = reaches(&[("rule::typed", &[way("co one", 10, &[])])]);
+    let answer = || TraceEntry {
+        trace: Number::One(1),
+        cannot: "it hands down nothing",
+    };
+    case.desk.writes_a_part("peer", &pr)?;
+    case.before_by("peer", &index)?;
+    let work = case.traces_weighed("peer", &[], &[], &[answer()])?;
+    assert!(work.refused.is_none(), "{work:?}");
+
+    case.desk.begins_review("peer", "developer", &pr)?;
+    case.before_by("peer", &index)?;
+    let open = case.traces_weighed("peer", &[], &[], &[])?.refused;
+    let open = open.ok_or("went through")?.to_string();
+    assert_eq!(places(&open), ["1. command `co one` at src/cmd.rs:10"]);
+    let review = case.traces_weighed("peer", &[], &[], &[answer()])?;
+    assert!(review.refused.is_none(), "{review:?}");
+    Ok(())
+}
+
+/// Break: put the traces to a session whatever act it reads by, and the review apart at a later head finds the list that
+/// what the work answered made shorter.
+#[test]
+fn a_trace_answered_from_the_work_before_a_push_is_put_to_the_review_apart() -> Outcome {
+    let mut case = Case::of_traces()?;
+    let pr = pull(URL);
+    let index = reaches(&[("rule::typed", &[way("co one", 10, &[])])]);
+    let answer = TraceEntry {
+        trace: Number::One(1),
+        cannot: "it hands down nothing",
+    };
+    case.desk.writes_a_part("peer", &pr)?;
+    case.before_by("peer", &index)?;
+    let work = case.traces_weighed("peer", &[], &[], &[answer])?;
+    assert!(work.refused.is_none(), "{work:?}");
+    case.push(LATER, FILE);
+    let left = case.before_by("peer", &index)?.unwrap_or_default();
+    assert_eq!(places(&left), [""; 0], "the work answered it");
+
+    case.desk.begins_review("peer", "developer", &pr)?;
+    let put = case.before_by("peer", &index)?.ok_or("asked nothing")?;
+    assert_eq!(places(&put), ["1. command `co one` at src/cmd.rs:10"]);
+    let open = case.traces_weighed("peer", &[], &[], &[])?.refused;
+    assert!(open.is_some(), "it went through with no trace answered");
     Ok(())
 }

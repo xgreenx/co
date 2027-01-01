@@ -331,7 +331,7 @@ impl NewFeatures {
             let (name, plan) = (&feature.name, Plan::from(text.as_str()));
             text = match &feature.row {
                 BuiltBy::Standing(word) => {
-                    let row = plan.unfinished_row(Row::id_of(word)).ok_or_else(|| {
+                    let row = plan.open_row(Row::id_of(word)).ok_or_else(|| {
                         Refusal::new(format!(
                             "`{name}`: the plan has no open row `{word}` to build it."
                         ))
@@ -352,7 +352,7 @@ impl NewFeatures {
                 }
                 BuiltBy::New(row) => {
                     let id = Row::id_of(&row.word);
-                    if plan.unfinished_row(id).is_some() {
+                    if plan.open_row(id).is_some() {
                         return Err(Refusal::new(format!(
                             "`{name}`: the plan has an open row `{id}`. Say `row = \"{id}\"` where it builds this too, \
                              or take another word."

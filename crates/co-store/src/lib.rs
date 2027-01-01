@@ -13,9 +13,13 @@
     clippy::unwrap_used
 )]
 
+pub mod action;
+pub mod assignments;
 pub mod board;
 pub mod by_id;
 pub mod called;
+pub mod exchanges;
+pub mod fresh_reviews;
 pub mod goal;
 pub mod hooks;
 pub mod index;
@@ -36,18 +40,28 @@ pub mod steps;
 pub mod store;
 pub mod task;
 mod template;
+pub mod worked_on;
 
 pub use plan::{
+    Comes,
     DROPPED,
+    Does,
+    Edited,
+    Joint,
+    Judged,
     Label,
-    Lacks,
+    Lack,
+    LastMover,
     LastPlanned,
+    Mover,
+    Movers,
     Need,
     Needed,
     NewCell,
     NewCellError,
     Next,
     NoOwner,
+    NoState,
     OffScale,
     Outside,
     OwnerCell,
@@ -61,18 +75,22 @@ pub use plan::{
     RowError,
     RowRequest,
     RowState,
+    SHARES,
     Served,
     Share,
     ShareError,
     Stage,
     Stands,
+    StateCell,
     Stood,
     TableLine,
     Typed,
+    Unjudged,
     Untyped,
     Wait,
     Waits,
     What,
+    holds_name,
     unmarked,
 };
 pub use template::{

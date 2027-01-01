@@ -1,4 +1,4 @@
-//! limits.toml: what a member never takes, beside its role, and which asks are their reader's alone.
+//! limits.toml: what a member never takes, beside its role.
 
 use std::fmt;
 
@@ -17,16 +17,29 @@ use crate::{
 
 /// What the members never take, as limits.toml lists it.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(from = "LimitsFile")]
 pub struct StaffLimits {
-    /// The words of an ask that nobody but its reader is offered; none where the file leaves them to the program.
-    pub alone: Option<Vec<String>>,
     /// The limits, in the file's order.
-    #[serde(default, rename = "limit")]
     pub limits: Vec<Limit>,
     /// Whether nobody takes a large row before its design: `routing.toml` says so, by naming where designs lie.
-    #[serde(skip)]
     pub designs_first: bool,
+}
+
+/// The file as it is written.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LimitsFile {
+    #[serde(default, rename = "limit")]
+    limits: Vec<Limit>,
+}
+
+impl From<LimitsFile> for StaffLimits {
+    fn from(file: LimitsFile) -> StaffLimits {
+        StaffLimits {
+            limits: file.limits,
+            designs_first: false,
+        }
+    }
 }
 
 /// One thing one member never takes.
@@ -58,10 +71,10 @@ pub enum Never {
 pub enum Work<'a> {
     /// A message to the role. One that links a pull request counts as a review of it.
     Message(&'a str),
-    /// A review seat on a pull request.
-    Seat(&'a PullRequestRef),
+    /// A review seat on a change of this repository.
+    Seat(&'a Repo),
     /// A plan row that works in these repositories, as its task names them.
-    Row(&'a [String]),
+    Row(&'a [Repo]),
 }
 
 /// A member its limit kept from a piece of work, and the limit in words.
@@ -109,12 +122,10 @@ impl Never {
             (Never::Repos(repos), Work::Message(text)) => {
                 repos.iter().any(|repo| repo.named_in(text))
             }
-            (Never::Repos(repos), Work::Seat(pr)) => repos.contains(&pr.repo),
-            (Never::Repos(repos), Work::Row(works)) => repos.iter().any(|repo| {
-                works
-                    .iter()
-                    .any(|work| work.eq_ignore_ascii_case(repo.as_str()))
-            }),
+            (Never::Repos(repos), Work::Seat(repo)) => repos.contains(repo),
+            (Never::Repos(repos), Work::Row(works)) => {
+                repos.iter().any(|repo| works.contains(repo))
+            }
         }
     }
 }

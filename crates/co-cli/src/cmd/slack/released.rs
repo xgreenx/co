@@ -10,6 +10,7 @@ use co_core::{
     TaskId,
     daemon::Serves as _,
 };
+use co_messages::members::KeptStaff;
 use co_page::tasks::{
     OpenTask,
     OpenTasks,
@@ -26,18 +27,25 @@ use super::shelf::Pages;
 /// Writes a page for each open task that is released, of what the owner's page shows of it.
 pub struct ReleasedTasks(pub OpenTasks);
 
+impl ReleasedTasks {
+    /// Each task that `staff`'s store has as released.
+    pub fn ids(staff: &KeptStaff) -> Result<BTreeSet<TaskId>, Refusal> {
+        staff.read(|index, _| {
+            let released = index
+                .tasks()
+                .filter(|task| task.telling == Some(Telling::Released));
+            released.filter_map(|task| task.id.parse().ok()).collect()
+        })
+    }
+}
+
 impl Pages for ReleasedTasks {
     /// A task whose title the owner's page holds back has none, nor one whose title names a task that is not released. A
     /// goal that names such a task stays out of its page.
     fn pages(&self) -> Result<Vec<Page>, Refusal> {
         let standing = self.0.serve(())?;
         // Read after the rest, so that a task kept back meanwhile is gone.
-        let released: BTreeSet<TaskId> = self.0.staff.read(|index, _| {
-            let released = index
-                .tasks()
-                .filter(|task| task.telling == Some(Telling::Released));
-            released.filter_map(|task| task.id.parse().ok()).collect()
-        })?;
+        let released = ReleasedTasks::ids(&self.0.staff)?;
         // Whoever reads `t-0007` knows which task is meant.
         let tells = |text: &&Line| {
             TaskId::named_in(&text.as_str().to_ascii_uppercase())

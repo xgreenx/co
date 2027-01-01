@@ -21,6 +21,11 @@ impl Refusal {
         Refusal(reason.to_string())
     }
 
+    /// It and `also`, a second reason for the same refusal, on a line of its own.
+    pub fn and(self, also: Refusal) -> Refusal {
+        Refusal::new(format!("{self}\n{also}"))
+    }
+
     /// What the member reads.
     pub fn reason(&self) -> &str {
         &self.0

@@ -31,7 +31,10 @@ use std::{
     },
 };
 
-use co_core::PlanLimit;
+use co_core::{
+    PlanLimit,
+    StartsAlone as _,
+};
 use thiserror::Error;
 
 use crate::{
@@ -140,7 +143,7 @@ impl Asked {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
-            .spawn()
+            .start_alone()
             .map_err(|source| {
                 failed(NoUsage::NotStarted {
                     program: program.to_string_lossy().into_owned(),

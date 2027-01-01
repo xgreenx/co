@@ -2,25 +2,42 @@
 //! session as the hearing finds it, and the open rows each owns in the open tasks' plans.
 
 use std::{
-    collections::BTreeSet,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
     path::PathBuf,
     sync::Arc,
 };
 
 use co_core::{
     Build,
+    ConfigError,
     Home,
     MANAGER,
+    RoleSettings,
     SessionRecords,
 };
-use co_messages::members::KeptStaff;
-use co_session::transcript::Transcript;
+use co_messages::members::{
+    KeptStaff,
+    Members,
+};
+use co_session::{
+    course::Assigned,
+    transcript::Transcript,
+};
 use co_staff::servers::WakeServers;
 use co_store::{
     Plan,
+    roster::{
+        Member,
+        Roster,
+    },
+    settings::Settings,
     store::ReadStore,
 };
 use co_watch::{
+    astray::Assigns,
     ring::RingState,
     safeguards::{
         Row,
@@ -34,6 +51,8 @@ use crate::cmd::counted::Counted;
 /// The company's members over its store, Claude Code's session records and transcripts, and the ringer's state.
 pub struct StoreStaffed {
     staff: Arc<KeptStaff>,
+    /// The settings, which say who is off.
+    settings: Settings,
     store: Arc<ReadStore>,
     records: SessionRecords,
     /// Claude Code's projects folder, which holds every session's transcript.
@@ -44,9 +63,15 @@ pub struct StoreStaffed {
 
 impl StoreStaffed {
     /// The members of the company `staff` keeps over `store`, for the user whose home is `home`.
-    pub fn of(home: &Home, staff: Arc<KeptStaff>, store: Arc<ReadStore>) -> StoreStaffed {
+    pub fn of(
+        home: &Home,
+        staff: Arc<KeptStaff>,
+        settings: Settings,
+        store: Arc<ReadStore>,
+    ) -> StoreStaffed {
         StoreStaffed {
             staff,
+            settings,
             store,
             projects: home.claude_projects(),
             records: SessionRecords(home.claude_sessions()),
@@ -107,13 +132,15 @@ impl Staffed for StoreStaffed {
     /// Each row's lead by its member name. None, with a warning, while the store does not read; a plan that does not
     /// read is passed over.
     fn rows(&self, member: &str) -> Vec<Row> {
+        let set = self.settings.now();
         let open = self.staff.read(|index, roster| {
+            let gone = roster.gone(&set.limits);
             index
                 .tasks()
                 .filter(|task| task.open())
                 .map(|task| {
                     let lead = task
-                        .lead(&roster.fired)
+                        .lead(&gone)
                         .map(|lead| task.names.get(lead).map_or(lead, String::as_str));
                     (task.id.clone(), lead.unwrap_or(MANAGER).to_owned())
                 })
@@ -168,5 +195,72 @@ impl Given for WakeGiven {
             WakeServers::default()
         });
         servers.names().map(str::to_owned).collect()
+    }
+}
+
+/// The settings of each role, by which its members' chats are to run.
+pub struct ByRole(BTreeMap<String, RoleSettings>);
+
+impl ByRole {
+    /// Those of `build`.
+    pub fn of(build: &Build) -> Result<ByRole, ConfigError> {
+        Ok(ByRole(build.role_settings()?))
+    }
+
+    /// What the chat of `session`, which has `role`, is to run on; none for a member that `roster` has in another
+    /// vendor's program, and for a role without settings.
+    pub fn assigned(
+        &self,
+        roster: &Roster,
+        session: &str,
+        role: &str,
+    ) -> Option<Assigned> {
+        if roster.by_session(session).is_some_and(Member::is_launched) {
+            return None;
+        }
+        self.0.get(role).map(Assigned::of)
+    }
+}
+
+/// What `roles.toml` in this build folder gives each member that Claude Code runs.
+pub struct RoleAssigns {
+    /// The build folder.
+    pub build: Build,
+    /// The members.
+    pub staff: Arc<KeptStaff>,
+}
+
+impl Assigns for RoleAssigns {
+    fn assigned(&self) -> BTreeMap<String, Assigned> {
+        let settings = match ByRole::of(&self.build) {
+            Ok(settings) => settings,
+            Err(error) => {
+                tracing::warn!(%error, "co daemon: what each chat is to run on does not read");
+                return BTreeMap::new();
+            }
+        };
+        let members = match self.staff.members() {
+            Ok(members) => members,
+            Err(why) => {
+                tracing::warn!(
+                    "co daemon: what each chat is to run on does not read: {why}"
+                );
+                return BTreeMap::new();
+            }
+        };
+        let Members { directory, roster } = &members;
+        let standing = directory
+            .staff
+            .iter()
+            .map(|(session, role)| (session.as_str(), role.as_str()));
+        // The manager may hold the role in the tasks alone.
+        let manager = directory.manager().map(|session| (session, MANAGER));
+        standing
+            .chain(manager)
+            .filter_map(|(session, role)| {
+                let assigned = settings.assigned(roster, session, role)?;
+                Some((directory.label(session).to_owned(), assigned))
+            })
+            .collect()
     }
 }

@@ -28,12 +28,16 @@ use crate::{
     },
 };
 
+/// Who a test's commits are by: the name, and the address below.
+const NAME: &str = "t";
+const EMAIL: &str = "t@t";
+
 /// The identity of each commit a test makes itself.
 const IDENTITY: [(&str, &str); 4] = [
-    ("GIT_AUTHOR_NAME", "t"),
-    ("GIT_AUTHOR_EMAIL", "t@t"),
-    ("GIT_COMMITTER_NAME", "t"),
-    ("GIT_COMMITTER_EMAIL", "t@t"),
+    ("GIT_AUTHOR_NAME", NAME),
+    ("GIT_AUTHOR_EMAIL", EMAIL),
+    ("GIT_COMMITTER_NAME", NAME),
+    ("GIT_COMMITTER_EMAIL", EMAIL),
 ];
 
 /// What a person's configuration may ask of git and a test may not have: a signature, which can prompt for a key, and
@@ -65,11 +69,19 @@ pub fn git(cwd: &Path, args: &[&str]) -> String {
         .unwrap_or_else(|e| panic!("in {}: {e}", cwd.display()))
 }
 
+/// Names in the settings of the repository `at` who commits there: a store that writes to it from the test's own process
+/// asks the user's settings first, and the home a test runs with may hold none.
+fn name_committer(at: &Path) {
+    git(at, &["config", "user.name", NAME]);
+    git(at, &["config", "user.email", EMAIL]);
+}
+
 /// Makes `at` a repository on the branch `tasks`, whose one commit holds only `.gitignore`: a copy of one prepared
 /// repository. Answers the commit.
 pub fn repository(at: &Path) -> String {
     static TASKS: Prepared = Prepared::new("tasks", |root| {
         git(root, &["init", "-q", "-b", "tasks"]);
+        name_committer(root);
         std::fs::write(root.join(".gitignore"), ".lock\n")?;
         git(root, &["add", "-A"]);
         git(root, &["commit", "-q", "-m", "s"]);
@@ -187,6 +199,7 @@ impl Clones {
         std::fs::remove_dir_all(&clone)?;
         git(dir, &["clone", "-q", "origin.git", "clone"]);
         git(&clone, &["remote", "set-url", "origin", ORIGIN]);
+        name_committer(&clone);
         Ok(())
     });
 

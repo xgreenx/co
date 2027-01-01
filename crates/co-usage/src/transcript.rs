@@ -20,6 +20,7 @@ use crate::{
         object,
     },
     mail::MessageNumber,
+    prices::Prices,
     refs::{
         COMMAND,
         Carried,
@@ -59,6 +60,8 @@ struct Record<'a> {
     compact: Option<bool>,
     #[serde(default, rename = "isMeta")]
     meta: Option<bool>,
+    #[serde(default, rename = "sessionId", borrow)]
+    session: Option<Cow<'a, str>>,
     #[serde(default, rename = "requestId", borrow)]
     request: Option<Cow<'a, str>>,
     #[serde(default, borrow)]
@@ -208,12 +211,13 @@ impl Record<'_> {
     }
 
     /// Adds an assistant record to `turn`: its request's tokens under the request's id, and its tool calls.
-    fn add_to(&self, turn: &mut Turn, content: &Content<'_>) {
+    fn add_to(&self, turn: &mut Turn, content: &Content<'_>, prices: &Prices) {
         let Some(message) = &self.message else {
             return;
         };
         if let Some(usage) = &message.usage {
-            let tokens = usage.tokens(message.model.as_deref().unwrap_or_default());
+            let tokens =
+                usage.tokens(prices, message.model.as_deref().unwrap_or_default());
             match self.request.as_deref().or(message.id.as_deref()) {
                 Some(id) => turn.request(id.to_owned(), tokens),
                 None => turn.bill(tokens),
@@ -239,6 +243,9 @@ pub struct SessionRead {
     /// The sends awaiting their output.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub sending: BTreeSet<String>,
+    /// The session that wrote the last line which names one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session: Option<String>,
 }
 
 /// What a read of a session transcript added: the turns a later prompt closed, the messages its sends reported and
@@ -256,16 +263,21 @@ pub struct SessionGrowth {
 impl SessionRead {
     /// Adds one line of the transcript: a prompt starts a turn, the rest extend the last; a line that is no record
     /// counts nothing.
-    pub fn take(&mut self, line: &[u8], grown: &mut SessionGrowth) {
+    pub fn take(&mut self, line: &[u8], prices: &Prices, grown: &mut SessionGrowth) {
         let Some(record) = object::<Record<'_>>(line) else {
             return;
         };
+        if let Some(session) = &record.session
+            && self.session.as_deref() != Some(session)
+        {
+            self.session = Some(session.clone().into_owned());
+        }
         let content = record.content();
         self.tie(&content, grown);
         if record.sidechain == Some(true) {
             return;
         }
-        self.extend(&record, &content, grown);
+        self.extend(&record, &content, prices, grown);
         // A prompt starts its turn before the messages it carries are that turn's.
         let brought = record.brought(&content);
         for message in Carried::all(&brought) {
@@ -281,6 +293,7 @@ impl SessionRead {
         &mut self,
         record: &Record<'_>,
         content: &Content<'_>,
+        prices: &Prices,
         grown: &mut SessionGrowth,
     ) {
         let at = record.at();
@@ -309,7 +322,7 @@ impl SessionRead {
         // The turn runs until the last record before the next prompt: requests, tool results, commands.
         turn.reach(at);
         if record.is("assistant") {
-            record.add_to(turn, content);
+            record.add_to(turn, content, prices);
         } else if record.is("user") {
             for block in content
                 .blocks()
@@ -431,7 +444,7 @@ pub struct AgentRead {
 
 impl AgentRead {
     /// Adds one line of the transcript; a line that is no record counts nothing.
-    pub fn take(&mut self, line: &[u8]) {
+    pub fn take(&mut self, line: &[u8], prices: &Prices) {
         let Some(record) = object::<Record<'_>>(line) else {
             return;
         };
@@ -451,7 +464,7 @@ impl AgentRead {
                 }
             }
         } else if record.is("assistant") {
-            record.add_to(&mut self.turn, &content);
+            record.add_to(&mut self.turn, &content, prices);
         }
     }
 

@@ -14,8 +14,8 @@ use serde::{
 };
 
 use crate::envelope::{
-    Kind,
     MessageId,
+    Sort,
 };
 
 /// `msg.traffic`: the open asks and the messages of the last two days.
@@ -79,7 +79,7 @@ pub struct Moved {
     /// Whom it reached.
     pub to: Vec<MemberName>,
     /// What it is.
-    pub kind: Kind,
+    pub kind: Sort,
     /// The message it answers or hands on, else the one it follows.
     pub re: Option<MessageId>,
     /// The first task its text names.

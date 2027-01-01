@@ -15,7 +15,7 @@ use super::{
 use crate::order::Subtask;
 
 /// The column of the rows with which a row does one thing in another repository, and of what they share.
-pub(crate) const SHARES: &str = "shares";
+pub const SHARES: &str = "shares";
 /// What stands between two of them.
 const BETWEEN: char = ';';
 

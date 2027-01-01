@@ -1,1 +1,1 @@
-1. Re-read your role card: run `$co roles card`, then read the file it names $how and follow it.
+1. Read your role card, $card, $how and follow it.

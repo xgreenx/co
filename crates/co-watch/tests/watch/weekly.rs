@@ -13,7 +13,14 @@ use std::{
 use co_core::Build;
 use co_messages::members::KeptStaff;
 use co_run::Runs;
-use co_store::called::called;
+use co_store::{
+    called::called,
+    roster::{
+        Change,
+        Rest,
+        RestEnd,
+    },
+};
 use co_watch::{
     duty::{
         Duty,
@@ -48,12 +55,14 @@ impl Desk {
             "[role.{ROLE}]\nbrief = \"x\"\nevery = \"{every}\"\n\n[role.developer]\n"
         );
         fs::write(build.join("roles.toml"), roles).unwrap();
-        WeeklyRuns::of(
-            &Build::at(build),
+        let build = Build::at(build);
+        Ok(WeeklyRuns::of(
+            WeeklyRuns::schedules(&build)?,
+            build,
             Arc::new(KeptStaff::of(Arc::clone(self.store.reading()))),
             Arc::clone(self.store.reading()),
             Runs::at(queue).unwrap(),
-        )
+        ))
     }
 
     /// Whom a turn at `now` told of a run by `every`, and the time each is told to cover.
@@ -68,8 +77,10 @@ impl Desk {
                 assert!(sent.notice, "a run's notice asks no answer");
                 let covers = sent
                     .text
-                    .strip_prefix("Weekly run due: cover ")
-                    .expect("a run");
+                    .strip_prefix("Weekly run of ")
+                    .and_then(|run| run.split_once(" due: cover "))
+                    .expect("a run")
+                    .1;
                 let covers = covers
                     .strip_suffix(&format!(" UTC; report to the {}.", called("manager")))
                     .expect("a run");
@@ -152,7 +163,8 @@ fn a_run_counts_the_takes_of_its_week_and_quotes_their_answers() {
     );
 }
 
-/// Breaks: count a row that ended before the week; leave out the time behind the merge, or whether the row kept its time.
+/// Breaks: count a row that ended before the week; leave out the time behind the merge, or whether the row kept its time; or count
+/// the hour that its member rested.
 #[test]
 fn a_run_counts_the_times_of_the_rows_that_ended_in_its_week() {
     let desk = Desk::new();
@@ -197,6 +209,22 @@ fn a_run_counts_the_times_of_the_rows_that_ended_in_its_week() {
             .unwrap();
         }
     }
+    let [rests, back] =
+        ["10:30", "11:30"].map(|at| format!("2026-12-09T{at}:00+00:00").parse().unwrap());
+    let rest = Rest {
+        at: rests,
+        name: "dev".to_owned(),
+        by: FIRST.to_owned(),
+        why: "a test".to_owned(),
+        size: None,
+    };
+    desk.roster(Change::Rest(rest), "rest");
+    let end = RestEnd {
+        at: back,
+        name: "dev".to_owned(),
+        by: FIRST.to_owned(),
+    };
+    desk.roster(Change::RestEnd(end), "rest");
     desk.at(NEXT);
     let Passed::Told(ids) = desk.duties.turn(&mut desk.weekly("tuesday 06:45").unwrap())
     else {
@@ -208,7 +236,7 @@ fn a_run_counts_the_times_of_the_rows_that_ended_in_its_week() {
         .expect("the times");
     assert_eq!(
         times,
-        ", by points. Each time is the middle one of its rows:\n- 5 points, given 1 h: 1 of 3 in time; used 2 h, of it 2 h \
+        ", by points. Each time is the middle one of its rows:\n- 5 points, given 1 h: 2 of 3 in time; used 1 h, of it 1 h \
          of work, 0 min for reviews, 0 min in a queue; 30 min from the merge to the end"
     );
 }

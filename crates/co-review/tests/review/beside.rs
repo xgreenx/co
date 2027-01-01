@@ -88,6 +88,17 @@ fn a_folder_that_holds_a_file_of_a_further_reviewer_stays_in() -> Outcome {
     Ok(())
 }
 
+/// Break: ask for as many reviewers as usual, not for no further one.
+#[test]
+fn a_row_of_texts_alone_goes_beside_one_of_code() -> Outcome {
+    let rows = beside(&[
+        ["A", "free (developer)", "a.rs", "", "1"],
+        ["B", "free (developer)", "texts/menu.md", "", "1"],
+    ])?;
+    assert_eq!(rows, ["B"]);
+    Ok(())
+}
+
 /// Break: bound the number of rows beside their points.
 #[test]
 fn rows_of_no_points_all_go_together() -> Outcome {

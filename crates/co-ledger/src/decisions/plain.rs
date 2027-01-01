@@ -58,3 +58,22 @@ impl fmt::Display for Because {
 }
 
 co_core::as_text!(Because);
+
+/// The word of one person that a line of the owner's words holds no decision.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Mark {
+    /// Why it holds none.
+    pub because: Because,
+    /// Who said so.
+    pub by: String,
+}
+
+impl fmt::Display for Mark {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "said by {} to hold no decision: {}",
+            self.by, self.because
+        )
+    }
+}

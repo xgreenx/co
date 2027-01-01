@@ -1,6 +1,7 @@
 //! The file Claude Code sources before each Bash command of a session, and the lines that the daemon writes into it.
 
 use co_core::{
+    Build,
     Env,
     Home,
     IfThere as _,
@@ -31,7 +32,13 @@ use std::{
     time::Duration,
 };
 
-use crate::cmd::shims::Checkout;
+use crate::cmd::{
+    hook::shelltoml::ShellToml,
+    shims::{
+        Checkout,
+        Tools,
+    },
+};
 
 /// How long a session's start waits for a restarting daemon, and then for its answer: together less than Claude Code
 /// gives the hook.
@@ -93,7 +100,7 @@ pub enum StartLine {
     Nonomatch,
 }
 
-/// Why the daemon wrote no line.
+/// Why the daemon wrote no line, or one whose links are missing.
 #[derive(Debug, thiserror::Error)]
 pub enum NoLine {
     /// The path is not one that Claude Code gives a hook.
@@ -107,6 +114,14 @@ pub enum NoLine {
     /// The main checkout has no programs of its own.
     #[error("no folder {}", .0.display())]
     NoShims(PathBuf),
+    /// The folder of links was not laid; the line is in the file all the same.
+    #[error("the links of {}: {source}", folder.display())]
+    Unlaid {
+        /// The folder.
+        folder: PathBuf,
+        /// What the system said.
+        source: io::Error,
+    },
     /// The file does not open or takes no line.
     #[error("{}: {source}", file.display())]
     Unwritten {
@@ -123,6 +138,10 @@ pub struct StartLines {
     pub home: Home,
     /// The main checkout, whose programs come first on PATH.
     pub checkout: Checkout,
+    /// The daemon's folder, in which the links that come after them are laid at each start.
+    pub state: PathBuf,
+    /// The settings, which name the folders of the linked programs.
+    pub build: Build,
 }
 
 impl StartLines {
@@ -171,18 +190,28 @@ impl Serves for StartLines {
         let Some((conversation, name)) = StartLines::named(&sessions, &file) else {
             return Err(NoLine::NoStart { file, sessions });
         };
-        let line = match line {
+        // The guards of bin/shims and bin/builds come on PATH where the links fail too, and the failure is told after.
+        let (line, laid) = match line {
             StartLine::Path if !self.checkout.shims().is_dir() => {
                 return Err(NoLine::NoShims(self.checkout.shims()));
             }
-            StartLine::Path => self.checkout.export(),
-            StartLine::Nonomatch => b"setopt nonomatch\n".to_vec(),
+            StartLine::Path => {
+                let folders = ShellToml::folders(&self.build);
+                let tools = Tools::of(&self.home, &self.state, &folders);
+                let laid = tools.lay().map_err(|source| NoLine::Unlaid {
+                    folder: tools.folder.clone(),
+                    source,
+                });
+                (self.checkout.export(&tools), laid)
+            }
+            StartLine::Nonomatch => (b"setopt nonomatch\n".to_vec(), Ok(())),
         };
         PlainFolder::below(&sessions, conversation)
             .and_then(|folder| StartLines::add(&folder, name, &line))
             .map_err(|source| NoLine::Unwritten {
                 file: file.clone(),
                 source,
-            })
+            })?;
+        laid
     }
 }

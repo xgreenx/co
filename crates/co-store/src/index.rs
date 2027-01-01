@@ -2,17 +2,25 @@
 
 use std::{
     collections::BTreeMap,
+    hash::{
+        DefaultHasher,
+        Hasher as _,
+    },
     sync::Arc,
 };
 
 use co_core::{
+    ChangeName,
     FileStamp,
+    NamesChange as _,
+    PullRequestRef,
     Subject,
     TaskId,
 };
 use thiserror::Error;
 
 use crate::{
+    raised::TaskQuestions,
     store::{
         ReadStore,
         StoreError,
@@ -34,17 +42,72 @@ pub struct Shared {
     pub tasks: Vec<String>,
 }
 
-/// The closed parts of a task's log, which never change.
+/// A change that neither merged nor closed, by the task it belongs to.
+#[derive(Clone, Copy, Debug)]
+pub struct Unsettled<'i> {
+    /// The name by which its task links it.
+    pub change: &'i ChangeName,
+    /// The task, shared with the index.
+    pub task: &'i Arc<Task>,
+    /// The member who linked it.
+    pub author: &'i str,
+}
+
+impl<'i> Unsettled<'i> {
+    /// The pull request that it is or that shows it.
+    pub fn pr(&self) -> Option<&'i PullRequestRef> {
+        self.task.shown_by(self.change)
+    }
+
+    /// Whether an open blocker or blocking question of its task links it.
+    pub fn is_blocked(&self, questions: &TaskQuestions) -> bool {
+        self.pr().is_some_and(|pr| questions.blocks(self.task, pr))
+    }
+}
+
+/// The closed parts of a task's log, which never change, and what of the open one the task holds.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Closed {
     /// Their names, oldest first, but for one that a cut under way has written.
     pub(crate) parts: Vec<String>,
     /// How many of the task's events they hold: its first ones.
     pub(crate) events: usize,
+    /// The open part as it was read; none where its last line had no end.
+    pub(crate) open: Option<Lines>,
+}
+
+/// Whole lines at the start of a log's open part.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Lines {
+    bytes: usize,
+    digest: u64,
+}
+
+impl Lines {
+    /// Those of `data`; none where its last line has no end.
+    pub(crate) fn of(data: &[u8]) -> Option<Lines> {
+        let whole = data.last().is_none_or(|byte| *byte == b'\n');
+        whole.then(|| Lines {
+            bytes: data.len(),
+            digest: Self::digest(data),
+        })
+    }
+
+    /// What `data` holds after these lines; none where it does not begin with them.
+    pub(crate) fn rest<'d>(&self, data: &'d [u8]) -> Option<&'d [u8]> {
+        let (read, rest) = data.split_at_checked(self.bytes)?;
+        (Self::digest(read) == self.digest).then_some(rest)
+    }
+
+    fn digest(data: &[u8]) -> u64 {
+        let mut hasher = DefaultHasher::new();
+        hasher.write(data);
+        hasher.finish()
+    }
 }
 
 /// Every task that loads, by id, and why each one that does not load does not.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default)]
 pub struct Index {
     tasks: BTreeMap<String, Arc<Task>>,
     broken: BTreeMap<String, String>,
@@ -77,6 +140,7 @@ impl Index {
                 index.renew(id, stamp, store)?;
             }
         }
+        Task::tell_writers(index.tasks.values_mut());
         Ok(())
     }
 
@@ -91,9 +155,22 @@ impl Index {
             return Ok(None);
         };
         if index.stamps.get(id) != Some(&stamp) {
-            Arc::make_mut(index).renew(id.to_owned(), stamp, store)?;
+            let index = Arc::make_mut(index);
+            index.renew(id.to_owned(), stamp, store)?;
+            Task::tell_writers(index.tasks.values_mut());
         }
         Ok(index.tasks.get(id).map(Arc::clone))
+    }
+
+    /// Whether it read the log of the task `id` before.
+    pub(crate) fn follows(&self, id: &str) -> bool {
+        self.stamps.contains_key(id)
+    }
+
+    /// The task `id`; none where its log does not load, or ends in a line without its end.
+    pub(crate) fn whole(&self, id: &str) -> Option<Arc<Task>> {
+        self.closed.get(id)?.open?;
+        self.tasks.get(id).map(Arc::clone)
     }
 
     /// Reads the task `id`, whose log stood as `stamp` says just before.
@@ -103,17 +180,10 @@ impl Index {
         stamp: FileStamp,
         store: &ReadStore,
     ) -> Result<(), StoreError> {
-        let before = self
-            .tasks
-            .get(&id)
-            .map(|task| &**task)
-            .zip(self.closed.get(&id));
-        let read = store.kept(&id, before);
-        self.tasks.remove(&id);
         self.broken.remove(&id);
         self.stamps.remove(&id);
-        self.closed.remove(&id);
-        match read {
+        let before = self.tasks.remove(&id).zip(self.closed.remove(&id));
+        match store.kept(&id, before) {
             Ok((task, closed)) => {
                 self.tasks.insert(id.clone(), Arc::new(task));
                 self.closed.insert(id.clone(), closed);
@@ -170,6 +240,38 @@ impl Index {
     /// The open tasks, in id order.
     pub fn open(&self) -> impl Iterator<Item = &Task> {
         self.tasks().filter(|task| task.open())
+    }
+
+    /// Each change that neither merged nor closed, once, by the task it belongs to; none that two open tasks hold.
+    pub fn unsettled(&self) -> impl Iterator<Item = Unsettled<'_>> {
+        self.linked(|task, change| !task.settled.contains_key(change))
+    }
+
+    /// The same, and each coworker's that did while its review goes on: those that reviewers are called to.
+    pub fn to_review(&self) -> impl Iterator<Item = Unsettled<'_>> {
+        self.linked(|task, change| task.is_reviewed_on(change))
+    }
+
+    /// Each change that `takes` takes of the task it belongs to, once; none that two open tasks hold.
+    fn linked(
+        &self,
+        takes: impl Fn(&Task, &ChangeName) -> bool + Copy,
+    ) -> impl Iterator<Item = Unsettled<'_>> {
+        let linked = self.tasks.values().flat_map(move |task| {
+            let links = task
+                .prs
+                .iter()
+                .filter(move |(change, _)| takes(task, change));
+            links.map(move |(change, by)| Unsettled {
+                change,
+                task,
+                author: task.member_id(by),
+            })
+        });
+        linked.filter(|one| {
+            let owner = self.task_of(&one.change.subject()).ok().flatten();
+            owner.is_some_and(|owner| owner.id == one.task.id)
+        })
     }
 
     /// The task that links a PR or holds verdicts on `subject`: the open one, else a closed one, since a PR only

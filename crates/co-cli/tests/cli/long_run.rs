@@ -164,6 +164,10 @@ fn a_command_that_waits_is_not_asked_about() -> Tested {
         "tail -n 0 -F $LOG | grep -m 1 done",
         "python3 -c 'import select; select.kqueue().control([], 1)'",
         "docker wait tests",
+        "git push",
+        "co pr join https://github.com/ada/engine/pull/9 --row Bread",
+        "co pr design T-0001 Bread",
+        "git -C work/engine push -u origin HEAD 2>&1",
         "npx serve site",
         "cat > poll.sh <<'E'\nmake\nE\nsh poll.sh",
     ] {
@@ -202,6 +206,22 @@ fn a_script_is_read_for_what_it_does() -> Tested {
     ] {
         assert_eq!(!session.ran(command)?.is_empty(), asked, "{command}");
     }
+    Ok(())
+}
+
+/// Breaks: keep nothing of a Monitor, and its chat is ended over it; lose the task that stops it; or ask what took one so long.
+#[test]
+fn a_monitor_is_kept_and_asked_about_nothing() -> Tested {
+    let session = Session::open()?;
+    session.hook(
+        "post",
+        r#""hook_event_name":"PostToolUse","tool_name":"Monitor","tool_use_id":"toolu_m","tool_input":{"command":"make all"},"tool_response":{"taskId":"b1","timeoutMs":60000,"persistent":false}"#,
+    )?;
+    let folder = session.desk.home.path().join(".cache/co/long-run/5f1c-a7");
+    let kept = fs::read_to_string(folder.join("toolu_m"))?;
+    assert!(kept.contains(r#""task":"b1""#), "{kept}");
+    session.ends("toolu_m", "completed", minutes(52))?;
+    assert_eq!(session.prompt()?, "");
     Ok(())
 }
 

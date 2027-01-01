@@ -33,6 +33,10 @@ fn the_owner_reads_each_reason_without_a_key_of_the_settings() {
             "T-0001 asks you about every pull request.",
         ),
         (
+            Critical::Handed("it decides how names work".into()),
+            "The manager asks you about it: it decides how names work",
+        ),
+        (
             path(HeldBy::Never, None),
             "It changes src/pay.rs. That always needs your yes.",
         ),

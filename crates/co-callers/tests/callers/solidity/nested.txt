@@ -1,0 +1,20 @@
+// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.20;
+
+/// 40 calls in each other: each is read for its value and for the storage it points to, so that every one more doubles
+/// the way.
+contract Nested {
+    struct Box {
+        uint256 held;
+    }
+
+    Box internal box;
+
+    function enter() external {
+        _same(_same(_same(_same(_same(_same(_same(_same(_same(_same(_same(_same(_same(_same(_same(_same(_same(_same(_same(_same(_same(_same(_same(_same(_same(_same(_same(_same(_same(_same(_same(_same(_same(_same(_same(_same(_same(_same(_same(_same(box)))))))))))))))))))))))))))))))))))))))).held = 1;
+    }
+
+    function _same(Box storage one) private pure returns (Box storage) {
+        return one;
+    }
+}

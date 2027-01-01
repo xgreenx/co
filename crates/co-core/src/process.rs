@@ -5,8 +5,10 @@
 //! started it. So the session running a command is read from the Claude Code process above it, and the programs co
 //! runs itself are found on a PATH without the shims.
 
+mod alone;
 #[cfg(target_os = "macos")]
 mod darwin;
+mod git_version;
 mod launcher;
 #[cfg(target_os = "linux")]
 mod linux;
@@ -16,6 +18,7 @@ mod run;
 mod said;
 mod sessions;
 mod start;
+mod steady;
 
 use std::{
     collections::{
@@ -53,6 +56,11 @@ use crate::{
     pattern,
 };
 
+pub use alone::StartsAlone;
+pub use git_version::{
+    GitVersion,
+    NoGitVersion,
+};
 pub use launcher::{
     CliTokens,
     LauncherRecord,
@@ -87,6 +95,7 @@ pub use sessions::{
     Wakes,
 };
 pub use start::ProcessStart;
+pub use steady::SteadyGit;
 
 use jiff::tz::TimeZone;
 
@@ -245,6 +254,10 @@ pub struct SessionRecord {
     pub session_id: Option<String>,
     /// The app's id of the member it runs for.
     pub host_session_id: Option<String>,
+    /// The folder that it was started in. None where claude writes it in a shape co does not read, so a change of it hides
+    /// no session.
+    #[serde(default, deserialize_with = "Lenient::option")]
+    pub cwd: Option<String>,
     /// When claude last wrote it, in milliseconds since 1970.
     pub updated_at: Option<i64>,
     /// `busy` while its claude runs a turn, `waiting` while a question in its window holds the turn up.
@@ -390,8 +403,12 @@ impl Env {
 
     /// The environment for the gh and git co runs itself: [`Env::real_with`] the developer tools this machine uses.
     pub fn real(self) -> Env {
-        let developer = fs::read_link(SELECTED).unwrap_or_else(|_| PathBuf::from(XCODE));
-        self.real_with(&developer.join("usr/bin"))
+        self.real_with(&Env::developer_folder().join("usr/bin"))
+    }
+
+    /// The folder of Apple's developer tools that this machine uses, there or not.
+    pub fn developer_folder() -> PathBuf {
+        fs::read_link(SELECTED).unwrap_or_else(|_| PathBuf::from(XCODE))
     }
 
     /// PATH without the folders that hold a company shim, which would judge co's own calls again; and `tools`,
@@ -443,6 +460,12 @@ impl Env {
         ];
         self.0
             .extend(set.map(|(name, value)| (name.into(), value.into())));
+        self
+    }
+
+    /// The same, whose programs make their temporary files in `folder`.
+    pub fn with_folder_of_temporary_files(mut self, folder: &Path) -> Env {
+        self.0.insert("TMPDIR".into(), folder.into());
         self
     }
 

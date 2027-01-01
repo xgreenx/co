@@ -2,7 +2,10 @@
 
 use std::{
     cell::OnceCell,
-    collections::BTreeMap,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
     io,
     path::PathBuf,
     slice,
@@ -22,50 +25,61 @@ use std::{
 use co_core::{
     Acts,
     ActsError,
+    At,
     Build,
+    ChangeName,
     Config,
     Env,
     Home,
+    Live,
+    PrState,
     PullRequestRef,
     Refusal,
     Sha,
     SystemClock,
     TEAM_LEAD,
+    UnreadFiles,
     WATCHER,
     company::REPOSITORY,
-    daemon::{
-        Handler,
-        Serves as _,
-    },
+    daemon::Handler,
 };
 use co_github::{
     Act,
+    Acting,
+    Approval,
     AskAgain,
     Carry,
+    Copies,
     FileDiff,
     Gh,
+    GitHub as _,
     Known,
     MainRow,
     Mirrors,
     Part,
     SecondLook,
 };
-use co_ledger::stages::{
-    Ask,
-    Stages,
-};
+use co_ledger::stages::Stages;
+use co_lints::Gap;
 use co_messages::{
     button::{
         Buttons,
         fixed::Look,
     },
+    envelope::Received,
     members::{
         KeptStaff,
         Staff,
     },
     messages::{
-        mailroom::Mailroom,
-        record::MergeLine,
+        mailroom::{
+            AskedResearch,
+            Mailroom,
+        },
+        record::{
+            MergeLine,
+            MessageId,
+        },
         room::Room,
     },
     msg::{
@@ -104,14 +118,23 @@ use co_review::{
     },
     company::Company,
     holds::{
+        HeadLints,
         Holds,
         TellsStages,
+        Untold,
     },
     state::Kept,
 };
 use co_store::{
+    Joint,
+    action::Action,
+    assignments::Assignments,
     called::called,
-    roster::Session,
+    exchanges::Exchanges,
+    roster::{
+        Roster,
+        Session,
+    },
     settings::{
         Settings,
         SettingsSet,
@@ -120,9 +143,18 @@ use co_store::{
     task::Tasks as _,
 };
 use co_watch::{
+    appapprovals::{
+        AppApprovals,
+        ApprovalNews,
+        Looked as Approved,
+        Rounds,
+    },
+    coworkers::Replying,
     event::GitHubEvent,
     leftapprovals::LeftApprovalsDuty,
+    lints::HeadLooks,
     mergelooks::{
+        Awaits,
         LooksAtMerges,
         MergeLooks,
     },
@@ -139,11 +171,18 @@ use co_watch::{
     },
     stages::StageReads,
     standings::OpenRequests,
+    state::StateError,
+    turns::TurnServed,
 };
 
 use super::{
     Daemon,
     copies::CopyUse,
+    headtests::HeadRuns,
+    moving::{
+        Moving,
+        RoomMoves,
+    },
     serves::Serves,
 };
 use crate::{
@@ -166,12 +205,17 @@ pub struct LiveLooks {
     build: Build,
     store: Arc<Store>,
     known: Known,
-    second_look: SecondLook,
+    second_look: Live<SecondLook>,
     room: Arc<Room>,
     staff: Arc<dyn Staff>,
     stages: LiveStages,
+    /// What moves the members' rows on.
+    moving: Moving,
+    pub(crate) lints: HeadLooks,
     /// The copies in which git says what a new commit brings, apart from those that another duty fetches anew.
     mirrors: Mirrors,
+    /// The copies in which the head of a request is read.
+    copies: Arc<Copies>,
     /// The main checkout.
     main: PathBuf,
     /// The home whose skills the check of the company's settings knows.
@@ -200,9 +244,23 @@ pub(crate) struct ReadStages<'r, G>(pub(crate) &'r StageReads<G>);
 
 impl<G: Send + Sync> TellsStages for ReadStages<'_, G> {
     fn stages(&self) -> Option<Stages> {
-        let told = self.0.serve(Ask { task: None });
+        let told = self.0.untimed();
         told.inspect_err(|error| tracing::debug!(%error, "co daemon: the tasks' logs alone say who is at work"))
             .ok()
+    }
+}
+
+/// What the daemon's own lints said.
+struct Looked<'l>(&'l HeadLooks);
+
+impl HeadLints for Looked<'_> {
+    fn stops(
+        &self,
+        change: &ChangeName,
+        head: &Sha,
+        passed: &UnreadFiles,
+    ) -> Result<Option<Gap>, Refusal> {
+        Ok(self.0.stops(change, head, passed))
     }
 }
 
@@ -226,6 +284,54 @@ impl LiveLooks {
         self.settings.now()
     }
 
+    /// Who of `roster` has which row and which seat, and where its chat goes on with that.
+    pub fn assignments(&self, roster: &Roster) -> Result<Assignments, Refusal> {
+        let chats = Exchanges::chats(&self.settings(), roster).map_err(Refusal::of)?;
+        Assignments::of(self.store.reading(), (roster, &chats)).map_err(Refusal::of)
+    }
+
+    /// The messages that the member of `session` read since `at`.
+    pub fn read_since(&self, session: &str, at: At) -> Vec<MessageId> {
+        self.room
+            .read(|mailroom| mailroom.inbox(session).read_since(at))
+    }
+
+    /// The same, but for what the watcher's `duty` told it.
+    pub fn read_beside(
+        &self,
+        duty: &str,
+        session: &str,
+        at: At,
+    ) -> Result<Vec<MessageId>, Refusal> {
+        self.room.read_beside(duty, session, at)
+    }
+
+    /// The messages `ids` as a session receives them.
+    pub fn received(&self, ids: &[MessageId]) -> Result<Vec<Received>, Refusal> {
+        self.room.received(ids, &self.staff.reach()?.directory)
+    }
+
+    /// Whether the member of `session` may answer at `one`, by the settings of whose chats change their conversation.
+    pub fn may_answer(
+        &self,
+        one: &AskedResearch,
+        session: &str,
+        roster: &Roster,
+    ) -> Result<bool, Refusal> {
+        let chats = Exchanges::chats(&self.settings(), roster).map_err(Refusal::of)?;
+        Ok(one.may_answer(session, roster, |other| chats.contains(other)))
+    }
+
+    /// Each research that something waits at and nobody works on, the one that waits longest first.
+    pub fn unrun_research(&self) -> Vec<AskedResearch> {
+        self.room.read(Mailroom::unrun_research)
+    }
+
+    /// Each action that something waits at, whoever works on it.
+    pub fn waited_at(&self) -> BTreeSet<Action> {
+        self.room.read(Mailroom::waited_at)
+    }
+
     /// The company over the daemon's own mailroom, by the settings `set`.
     pub fn company<'a>(&'a self, set: &'a SettingsSet) -> Company<'a> {
         Company {
@@ -235,8 +341,20 @@ impl LiveLooks {
             session: Session::watcher(),
             carry: Box::new(Some(self.carry())),
             holds: Box::new(RoomHolds(self)),
+            lints: Box::new(Looked(&self.lints)),
+            tests: Box::new(HeadRuns {
+                set,
+                main: &self.main,
+                home: &self.home,
+                copies: &self.copies,
+            }),
             questions: Box::new(&*self.room),
             stages: Box::new(&self.stages),
+            moves: Box::new(RoomMoves {
+                store: self.store.reading(),
+                moving: &self.moving,
+            }),
+            conversation: Box::new(Untold),
         }
     }
 
@@ -248,13 +366,13 @@ impl LiveLooks {
     /// Which approves count at a head.
     fn carry(&self) -> Carry<'_> {
         Carry::new(&*self.github, self.known.clone(), Carry::monotonic())
-            .looking(self.second_look.clone())
+            .looking(SecondLook::clone(&self.second_look.now()))
     }
 
     /// What the buttons do. A sentence that can't be read is left out; the act stays what it is.
     fn buttons(&self) -> Buttons {
         Buttons::of(&self.build).unwrap_or_else(|error| {
-            tracing::error!(%error, "co daemon: the page's buttons say nothing of what they do");
+            tracing::error!(%error, sentences = "unread", "co daemon: the page's buttons say nothing of what they do");
             Buttons::default()
         })
     }
@@ -270,10 +388,21 @@ impl Judges for LiveLooks {
             env: &env,
             staff: &*self.store,
         };
+        let acts = Acts::installed(&self.build).map_err(Refusal::of)?;
         let set = self.settings.now();
-        Ok(self
-            .company(&set)
-            .whose(&*self.github, &self.buttons(), &files, line)?)
+        Ok(self.company(&set).whose(
+            &*self.github,
+            (&self.buttons(), acts.approves_as_owner()),
+            &files,
+            line,
+        )?)
+    }
+}
+
+impl Rounds for LiveLooks {
+    fn approval(&self, pr: &PullRequestRef) -> Result<Approval, Refusal> {
+        let set = self.settings.now();
+        Ok(self.company(&set).approval(&*self.github, pr)?)
     }
 }
 
@@ -293,11 +422,33 @@ pub struct LiveLines {
 }
 
 impl LooksAtMerges for LiveLines {
-    fn look(&self, pr: &PullRequestRef) -> Result<String, Refusal> {
-        self.judging(pr, &LinesAhead::default(), |company, by| {
+    type Ahead = LinesAhead;
+
+    fn ahead(&self, prs: &[PullRequestRef]) -> LinesAhead {
+        LineJudges::ahead(self, prs)
+    }
+
+    fn look(&self, pr: &PullRequestRef, ahead: &LinesAhead) -> Result<Awaits, Refusal> {
+        self.judging(pr, ahead, |company, by| {
             let found = &company.tried(&*self.looks.github, by, pr)?;
-            Ok(Tried { url: pr, found }.to_string())
+            Ok(Tried { url: pr, found }.awaits())
         })
+    }
+
+    fn joint(&self, pr: &PullRequestRef) -> Result<Option<Joint>, Refusal> {
+        Ok(self.looks.company(&self.looks.settings()).joint(pr)?)
+    }
+
+    fn ended(&self, prs: &[PullRequestRef]) -> Result<BTreeSet<PullRequestRef>, Refusal> {
+        let states = self.looks.github.pr_states(prs).map_err(Refusal::of)?;
+        let (states, unread) = states.apart();
+        if !unread.is_empty() {
+            tracing::warn!(%unread, "co daemon: whether these ended is not known");
+        }
+        let ended = states
+            .into_iter()
+            .filter(|(_, state)| *state != PrState::Open);
+        Ok(ended.map(|(pr, _)| pr).collect())
     }
 }
 
@@ -435,12 +586,12 @@ impl LineJudges for LiveLines {
             }
             let mut found = || {
                 let found = company.by_itself(&*self.looks.github, by, pr)?;
-                let words = Tried {
+                let awaits = Tried {
                     url: pr,
                     found: &found,
                 }
-                .to_string();
-                Ok((found, words))
+                .awaits();
+                Ok((found, awaits))
             };
             let found = match &self.kept {
                 Some(kept) => kept.keeps(pr, found)?,
@@ -455,22 +606,24 @@ impl LineJudges for LiveLines {
             }
             let env = Env::current();
             let proofs = self.proofs(&env);
-            // The end of the look has it judged again.
-            Ok(match proofs.unwatched(complete.act.head())? {
-                None => standing,
-                Some(before) => Standing::Left {
-                    why: match proofs.stopped()? {
-                        true => vec![format!(
-                            "{before}, which serves, has not passed its look (a {}: \
-                             `co version back`, or `co version next --seen \"<why>\"`)",
-                            called(TEAM_LEAD)
-                        )],
-                        false => Vec::new(),
-                    },
-                    base: true,
-                    bond: false,
-                    readers: BTreeMap::new(),
-                },
+            let head = complete.act.head();
+            let why = match proofs.unwatched(head)? {
+                // Where they failed the way closes the request.
+                None if proofs.unchecked(head)? => Vec::new(),
+                None => return Ok(standing),
+                Some(before) if proofs.stopped()? => vec![format!(
+                    "{before}, which serves, has not passed its look (a {}: \
+                     `co version back`, or `co version next --seen \"<why>\"`)",
+                    called(TEAM_LEAD)
+                )],
+                Some(_) => Vec::new(),
+            };
+            // The end of the look, or of the checks, has it judged again.
+            Ok(Standing::Left {
+                why,
+                base: true,
+                bond: false,
+                readers: BTreeMap::new(),
             })
         })
     }
@@ -500,6 +653,7 @@ impl Looks for LiveLooks {
                 mended.map_err(Refusal::of)
             }
             Act::Approve { .. }
+            | Act::Comment { .. }
             | Act::StartWorkflow { .. }
             | Act::Rerun { .. }
             | Act::Cancel { .. }
@@ -589,8 +743,16 @@ impl Daemon {
             return None;
         }
         self.pressing((room, standings), github, &staff)
-            .inspect_err(|error| tracing::error!(%error, "co daemon: the page's buttons take no press"))
+            .inspect_err(|error| tracing::error!(%error, presses = "refused", "co daemon: the page's buttons take no press"))
             .ok()
+    }
+
+    /// What moves the members' rows on, by the asks and the questions of `room` and by their runs.
+    pub(crate) fn moving(&self, room: &Arc<Room>) -> Moving {
+        Moving {
+            room: Arc::clone(room),
+            runs: Arc::clone(&self.own_runs),
+        }
     }
 
     /// What reads an act or a merge line over `room` and from `github`.
@@ -606,11 +768,14 @@ impl Daemon {
             build: self.build.clone(),
             store: Arc::clone(&self.store),
             known: self.known.clone().for_merges(),
-            second_look: self.carry.second_look().clone(),
+            second_look: self.parts.second_look.clone(),
             room: Arc::clone(room),
             staff,
             stages: self.stages.clone(),
+            moving: self.moving(room),
+            lints: self.head_looks.clone(),
             mirrors: self.mirrors(CopyUse::Presses),
+            copies: Arc::clone(&self.linter.copies),
             main: self.main.clone(),
             home: self.home.clone(),
         }
@@ -621,29 +786,31 @@ impl Daemon {
         &self,
         room: &Arc<Room>,
         staff: &Arc<KeptStaff>,
-    ) -> MergeLooks<LiveLines> {
+        requests: &Arc<OpenRequests>,
+    ) -> Result<MergeLooks<LiveLines>, StateError> {
         let judge = LiveLines {
             looks: self.looks(room, &self.github(), Arc::clone(staff) as _),
             kept: None,
         };
         MergeLooks::of(
+            self.home.state_dir(&self.id).join("merge-looks.json"),
             judge,
             Arc::clone(room),
-            Arc::clone(staff),
+            (Arc::clone(staff), requests.turns(&self.settings)),
             Arc::new(SystemClock),
         )
     }
 
-    /// What merges complete merge lines by themselves, with what the routes `news` hear.
+    /// What merges complete merge lines by themselves, with what the routes `news` hear. One that waits for its index alone
+    /// has that built first by `turns`.
     pub fn self_merging(
         &self,
         room: &Arc<Room>,
         staff: &Arc<KeptStaff>,
         sending: Sending,
-        (news, kept): (OfferNews, MergeLooks<LiveLines>),
+        (news, kept, turns): (OfferNews, MergeLooks<LiveLines>, Arc<TurnServed>),
     ) -> Result<SelfMerging<Gh, LiveLines, CompanyDoers>, ActsError> {
         let github = self.github();
-        let folder = self.home.state_dir(&self.id);
         Ok(SelfMerging {
             staff: Arc::clone(staff),
             sending,
@@ -655,15 +822,76 @@ impl Daemon {
                 &github,
                 &self.build,
                 &self.settings,
-                &self.home,
-                &folder,
+                (&self.home, &self.id),
+                self.mirrors(CopyUse::Reverts),
             )?,
             acts: Acts::installed(&self.build)?,
             again: AskAgain::default(),
             github,
+            turns,
             news,
             judged: Judged::default(),
         })
+    }
+
+    /// What gives the App's approvals and takes them back; none where the company has no App.
+    pub fn app_approvals(
+        &self,
+        room: &Arc<Room>,
+        staff: &Arc<KeptStaff>,
+        news: ApprovalNews,
+    ) -> Result<Option<AppApprovals<Gh, CompanyDoers, LiveLooks>>, ActsError> {
+        if !Acts::app_named(&self.build)? {
+            return Ok(None);
+        }
+        let github = self.github();
+        Ok(Some(AppApprovals {
+            staff: Arc::clone(staff),
+            settings: self.settings.clone(),
+            acting: CompanyDoers::installed(
+                &github,
+                &self.build,
+                &self.settings,
+                (&self.home, &self.id),
+                self.mirrors(CopyUse::Reverts),
+            )?,
+            rounds: self.looks(room, &github, Arc::clone(staff) as _),
+            github,
+            news,
+            looked: Approved::default(),
+        }))
+    }
+
+    /// What writes down what coworkers are owed, and posts it from the App's account where the company has one; none for a daemon
+    /// over a copy of the store, which writes nothing on GitHub.
+    pub fn replying(&self) -> Option<Replying> {
+        if self.serves != Serves::Company {
+            return None;
+        }
+        let acting = self.replies_by_app().unwrap_or_else(|error| {
+            tracing::error!(%error, replies = "unsent", "co daemon: nobody posts what coworkers are owed");
+            None
+        });
+        Some(Replying {
+            store: Arc::clone(&self.store),
+            acting,
+            settings: self.settings.clone(),
+        })
+    }
+
+    /// What posts from the App's account; none where the company has no App.
+    fn replies_by_app(&self) -> Result<Option<Arc<dyn Acting + Send + Sync>>, ActsError> {
+        if !Acts::app_named(&self.build)? {
+            return Ok(None);
+        }
+        let doers = CompanyDoers::installed(
+            &self.github(),
+            &self.build,
+            &self.settings,
+            (&self.home, &self.id),
+            self.mirrors(CopyUse::Reverts),
+        )?;
+        Ok(Some(Arc::new(doers)))
     }
 
     /// What takes back an approval that a dead run left; none where the company approves in no repository.
@@ -674,13 +902,12 @@ impl Daemon {
         if repos.is_empty() {
             return Ok(None);
         }
-        let folder = self.home.state_dir(&self.id);
         let acting = CompanyDoers::installed(
             &self.github(),
             &self.build,
             &self.settings,
-            &self.home,
-            &folder,
+            (&self.home, &self.id),
+            self.mirrors(CopyUse::Reverts),
         )?;
         Ok(Some(LeftApprovalsDuty {
             acting,
@@ -696,13 +923,12 @@ impl Daemon {
         github: &Arc<Gh>,
         staff: &Arc<dyn Staff>,
     ) -> Result<Pressing, ActsError> {
-        let folder = self.home.state_dir(&self.id);
         let doers = CompanyDoers::installed(
             github,
             &self.build,
             &self.settings,
-            &self.home,
-            &folder,
+            (&self.home, &self.id),
+            self.mirrors(CopyUse::Reverts),
         )?;
         Ok(Pressing {
             room: Arc::clone(room),
@@ -719,7 +945,7 @@ impl Daemon {
             acting: Arc::new(doers),
             secrets: Arc::new(self.settings.clone()),
             busy: Busy::default(),
-            waiting: Waiting::open(folder.join(Waiting::FILE)),
+            waiting: Waiting::open(self.home.state_dir(&self.id).join(Waiting::FILE)),
         })
     }
 }

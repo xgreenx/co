@@ -77,17 +77,22 @@ use crate::{
             Requests,
             Reviews,
         },
-        trunk::Trunk,
+        trunk::{
+            Trunk,
+            Watched,
+        },
     },
     mergelooks::HearsComplete,
     prs::Hears,
-    watched::LiveRows,
+    unsaid::KnowsYes,
+    watched::WatchedRows,
 };
 use co_core::{
     At,
     Build,
     Clock,
     Home,
+    Live,
     PrState,
     PullRequestRef,
     Refusal,
@@ -100,12 +105,30 @@ use co_github::{
     GitHub,
     GitHubError,
     KeptCarry,
+    Note,
     Part,
     Settlement,
 };
-use co_messages::members::KeptStaff;
+use co_messages::{
+    answer::{
+        Answer,
+        Asking,
+    },
+    members::KeptStaff,
+    messages::record::Wake,
+    queue::{
+        HeldPr,
+        UnholdPr,
+        UnholdRoute,
+    },
+    send::{
+        Secrets as _,
+        Sending,
+    },
+};
 use co_store::{
     index::Index,
+    roster::Absent,
     settings::Settings,
     store::ReadStore,
     task::Task,
@@ -156,9 +179,30 @@ impl Serves for Approves {
     }
 }
 
+/// Ends holds as [`Sending`] does, and has the worker of [`Notices`] look at the request: one of a person that was held as it opened
+/// makes its task then, since no event of GitHub tells of the end.
+pub struct Unholds {
+    sending: Sending,
+    waiting: Arc<Waiting>,
+}
+
+impl Answer<UnholdRoute> for Unholds {
+    fn answer(&self, asking: &Asking, ask: UnholdPr) -> Result<Vec<HeldPr>, Refusal> {
+        let pr = ask.pr.clone();
+        let ended = Answer::<UnholdRoute>::answer(&self.sending, asking, ask)?;
+        // The hold has ended all the same.
+        if let Err(error) = self.waiting.add(Item::Pr(pr.clone(), News::Aside)) {
+            tracing::warn!(%pr, %error, "co watch.github: a request that is held no more is looked at only at its next event");
+        }
+        Ok(ended)
+    }
+}
+
 /// The `watch.github` route's handler: it queues each event's news for the worker and answers at once.
 pub struct Notices {
     waiting: Arc<Waiting>,
+    /// The main branches at whose pushes their checks are read.
+    watched: Watched,
     /// The checks an event moves, before its news is queued.
     checks: Arc<dyn Hears>,
 }
@@ -191,6 +235,8 @@ pub struct WorkerReads<G> {
     pub reach: Arc<dyn Reach>,
     /// Which earlier verdicts count at a head, kept by the events that come.
     pub carry: Arc<KeptCarry>,
+    /// What the owner's decisions say of the requests that name them.
+    pub yes: Arc<dyn KnowsYes>,
     /// The time the links from outside a repository are told by.
     pub clock: Arc<dyn Clock + Send + Sync>,
 }
@@ -235,7 +281,7 @@ pub struct Unlinked {
     /// The issues somebody is to be told of.
     pub reports: Option<Reports>,
     /// The main branches whose checks are watched.
-    pub mains: LiveRows,
+    pub mains: Live<WatchedRows>,
 }
 
 impl Notices {
@@ -270,6 +316,7 @@ impl Notices {
             reads.settings.clone(),
             Arc::clone(&reads.reach),
         );
+        let watched = trunk.watched();
         let requests = unlinked.reviews.map(|reviews| {
             Requests::of(
                 reviews,
@@ -321,8 +368,17 @@ impl Notices {
             })?;
         Ok(Notices {
             waiting,
+            watched,
             checks: heard,
         })
+    }
+
+    /// What ends holds by `sending` and hands the same worker each request that was let go.
+    pub fn unholds(&self, sending: Sending) -> Unholds {
+        Unholds {
+            sending,
+            waiting: Arc::clone(&self.waiting),
+        }
     }
 
     /// What hands the same worker each approve of a member's.
@@ -343,7 +399,13 @@ impl Notices {
         if event.going {
             return Ok(());
         }
-        if event.kind == Kind::WorkflowRun && event.number.is_none() {
+        // The run of a merge queue ends before its commit comes to the branch, and none may follow.
+        let landed = event.kind == Kind::Push
+            && event
+                .branch
+                .as_ref()
+                .is_some_and(|branch| self.watched.holds(&event.repo, branch));
+        if landed || event.kind == Kind::WorkflowRun && event.number.is_none() {
             self.queue(event, Item::Main(event.repo.clone()))?;
         }
         let repo = event.repo.clone();
@@ -354,7 +416,9 @@ impl Notices {
                     (Some(outside), _) => Item::Outside(pr, news, outside),
                     (None, Some(PrChange::Pushed)) => Item::Pr(pr, News::Pushed),
                     (None, Some(PrChange::Ready)) => Item::Pr(pr, News::Ready),
-                    (None, Some(PrChange::Aside)) => Item::Pr(pr, News::Aside),
+                    (None, Some(PrChange::Edited | PrChange::Aside)) => {
+                        Item::Pr(pr, News::Aside)
+                    }
                     (None, Some(PrChange::State) | None) => Item::Pr(pr, news),
                 }
             }
@@ -608,10 +672,21 @@ impl<G: GitHub> Teller<G> {
             }
         };
         let mut untold = Ok(());
+        // The duty `coworkers` asks the lead for an answer to a coworker's words, and for nothing else that people write there.
+        let is_coworkers = self.linking(pr).iter().any(|task| task.is_coworkers(pr));
         for told in &told {
-            untold = self.say(&linked, &url, told).and(untold);
+            let left = match is_coworkers {
+                true => told.beside_words(),
+                false => Some(told.clone()),
+            };
+            let Some(told) = left else {
+                continue;
+            };
+            let lead = is_coworkers.then(|| self.lead_of(pr)).flatten();
+            let hears = lead.as_ref().unwrap_or(&linked);
+            untold = self.say(hears, &url, &told).and(untold);
         }
-        untold
+        self.tell_reviewers(pr, &told).and(untold)
     }
 
     /// Tells that `pr`, which no open task links, asks the owner's review, where somebody is told of such requests.
@@ -623,7 +698,7 @@ impl<G: GitHub> Teller<G> {
     }
 
     /// The members who were fired or are off.
-    fn gone(&self) -> Result<BTreeSet<String>, Untold> {
+    fn gone(&self) -> Result<Absent, Untold> {
         self.reads
             .staff
             .read(|_, roster| roster.gone(&self.reads.settings.now().limits))
@@ -635,12 +710,38 @@ impl<G: GitHub> Teller<G> {
 
     /// Logs what `told` tells of `url` to the member `linked` names, unless it was told.
     fn say(&mut self, linked: &Linked, url: &str, told: &Told) -> Result<(), Untold> {
+        self.say_as(linked, url, told, told.wake())
+    }
+
+    /// The same, reaching its reader as `wake` says. Of comments those alone that were not told, in one notice where it holds
+    /// them.
+    fn say_as(
+        &mut self,
+        linked: &Linked,
+        url: &str,
+        told: &Told,
+        wake: Wake,
+    ) -> Result<(), Untold> {
+        let on = told.on(url);
+        let new;
+        let told = match told {
+            Told::Commented(notes) => {
+                let lacks = self.log.lacks(&linked.to, &on, notes)?;
+                if lacks.is_empty() {
+                    return Ok(());
+                }
+                new = Told::Commented(lacks);
+                &new
+            }
+            told => told,
+        };
         let key = told.key(linked, url);
         if self.told.contains(&key) {
             return Ok(());
         }
-        self.log
-            .once(&linked.to, &told.text(linked, url), told.wake())?;
+        for text in told.texts(linked, url) {
+            self.log.once_on(&linked.to, &on, &text, wake)?;
+        }
         tracing::info!(%url, told = ?key.what, "co watch.github: told");
         self.told.put(key, ());
         Ok(())
@@ -739,6 +840,23 @@ impl<G: GitHub> Teller<G> {
                 tracing::warn!(url = %pr, error = %e, "co watch.github: the tasks holding it were not read");
                 Vec::new()
             })
+    }
+
+    /// `note` without its words where they hold a credential.
+    fn cleaned(&self, note: Note) -> Note {
+        note.cleaned(|text| self.reads.settings.secret(text).is_some())
+    }
+
+    /// The open task linking `pr` and its lead; none where they do not read.
+    fn lead_of(&self, pr: &PullRequestRef) -> Option<Linked> {
+        let lead = self.reads.present(|index, present| {
+            let (task, _) = Linked::find(index.open(), pr)?;
+            Linked::lead(task, present)
+        });
+        lead.unwrap_or_else(|error| {
+            tracing::warn!(%pr, %error, "co watch.github: the lead of its task was not read");
+            None
+        })
     }
 
     /// The open task linking `pr` and who hears of it.

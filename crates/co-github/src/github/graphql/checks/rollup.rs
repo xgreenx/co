@@ -14,7 +14,7 @@ use serde::{
 
 use crate::github::{
     actions::RunStatus,
-    graphql::Nodes,
+    graphql::Page,
     pull_request::{
         CheckStands,
         Outcome,
@@ -26,7 +26,15 @@ use crate::github::{
 #[derive(Debug, Deserialize)]
 pub(crate) struct Rollup {
     state: Option<RollupState>,
-    contexts: Option<Nodes<Context>>,
+    contexts: Option<Contexts>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Contexts {
+    nodes: Vec<Context>,
+    /// None where the query does not ask for it.
+    page_info: Option<Page>,
 }
 
 /// A check's conclusion in GraphQL's spelling, uppercase; none for a check that runs.
@@ -78,6 +86,15 @@ impl Rollup {
             }
         }
         newest
+    }
+
+    /// Whether the commit has more checks than were read.
+    pub(crate) fn is_cut(&self) -> bool {
+        let page = self
+            .contexts
+            .as_ref()
+            .and_then(|all| all.page_info.as_ref());
+        page.is_some_and(|page| page.has_next_page)
     }
 
     /// How the checks stand together, by the newest run of each. GitHub's own word counts the runs before it, so it
@@ -203,7 +220,7 @@ impl Context {
     }
 
     /// How it ended; none where it said nothing of the commit, as a skipped one.
-    fn outcome(&self) -> Option<Outcome> {
+    pub(crate) fn outcome(&self) -> Option<Outcome> {
         match self {
             _ if self.failed() => Some(Outcome::Failed),
             Self::CheckRun { conclusion, .. } => {

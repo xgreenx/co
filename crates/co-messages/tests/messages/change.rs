@@ -4,6 +4,7 @@ use std::{
     collections::BTreeSet,
     fs,
     num::NonZeroUsize,
+    path::PathBuf,
     sync::{
         Arc,
         Mutex,
@@ -14,7 +15,6 @@ use std::{
 use co_core::{
     At,
     Body,
-    Event,
     MemberName,
     Moved,
     Orbit,
@@ -29,6 +29,7 @@ use co_core::{
     RowCancelled,
     RowMoved,
     StaffLimits,
+    System,
     TakeSaid,
     Taken,
     TaskId,
@@ -36,7 +37,9 @@ use co_core::{
     company::OWNER,
 };
 use co_fixtures::{
+    assert_alike,
     settings::settings,
+    store::git,
     tasks::{
         AT,
         Stopped,
@@ -53,6 +56,7 @@ use co_messages::{
         mailroom::{
             History,
             Mailroom,
+            Runners,
         },
         record::{
             Awaited,
@@ -62,6 +66,7 @@ use co_messages::{
         },
         room::Room,
     },
+    msg::decisions::LogEnd,
     word::{
         Applied,
         Changes,
@@ -86,11 +91,16 @@ use co_store::{
         Subtask,
     },
     roster::{
+        CLAUDE,
         Change,
         FOLDER,
         Roster,
     },
-    store::StoreError,
+    store::{
+        Store,
+        StoreError,
+        Writers,
+    },
     task::{
         Step,
         Task,
@@ -113,7 +123,7 @@ impl Company for Open {
     }
 
     fn member(&self, _: &MemberName) -> Result<bool, Refusal> {
-        Ok(false)
+        Ok(true)
     }
 
     fn role(&self, _: &MemberName) -> Result<bool, Refusal> {
@@ -219,8 +229,12 @@ impl Desk {
     }
 
     fn applied(&self, said: &Said) -> Result<Applied, NotChanged> {
+        self.applied_in(self.tasks.store(), said)
+    }
+
+    fn applied_in(&self, store: &Store, said: &Said) -> Result<Applied, NotChanged> {
         let changes = Changes {
-            store: self.tasks.store(),
+            store,
             settings: settings(StaffLimits::default()).now(),
             room: &self.room,
             words: &self.words,
@@ -228,7 +242,22 @@ impl Desk {
         changes.apply(said)
     }
 
-    /// Tells those at work what `said` did: the notice's text and who got it, none for no notice.
+    /// Has the chats of `runs` run the rows beside them, and no other one run any: each a row and its member's key. All
+    /// but the lead are workers.
+    fn runs(&self, runs: &[(&str, &str)]) {
+        let mut runners = Runners::default();
+        for key in ["developer", "peer"] {
+            runners.is_worker(format!("local_{key}"));
+        }
+        for (row, key) in runs {
+            let work = format!("developer/work/{}/{row}", self.task);
+            runners.runs(work.parse().expect("an action"), format!("local_{key}"));
+        }
+        let file = PathBuf::from("staff/events.jsonl");
+        self.room.run(runners, Some(LogEnd { file, end: 0 }));
+    }
+
+    /// Tells those at work what `said` did: the text, and each row that it lies at and member that got it; none for no notice.
     fn tell(&self, said: &Said) -> Option<(String, Vec<String>)> {
         let notices = WorkNotices {
             room: Arc::clone(&self.room),
@@ -246,9 +275,13 @@ impl Desk {
                 .expect("a line");
             line.message().expect("a message").text
         };
-        let to =
-            |sent: &SentTo| sent.to.iter().map(|to| to.session.to_string()).collect();
-        sent.map(|sent| (logged(&sent), to(&sent)))
+        let to = sent.iter().flat_map(|sent| {
+            let members = sent.to.iter().map(|to| to.session.to_string());
+            sent.action.iter().map(ToString::to_string).chain(members)
+        });
+        let text = logged(sent.first()?);
+        assert!(sent.iter().all(|sent| logged(sent) == text), "{sent:?}");
+        Some((text, to.collect()))
     }
 
     /// A lead of the task moves it, by a command.
@@ -280,6 +313,48 @@ impl Desk {
         Word::RowOrbit { task, row, to }
     }
 
+    fn assign(&self, member: &str, row: &str) -> Word {
+        Word::Assign {
+            member: member.parse().expect("a member's name"),
+            task: self.task.clone(),
+            row: Some(row.parse().expect("a row's name")),
+        }
+    }
+
+    /// Hires `dry-<key>` as `role`.
+    fn hire(&self, key: &str, role: &str) {
+        let hired = Change::Hired {
+            at: AT.parse().expect("a moment"),
+            session: format!("local_{key}"),
+            name: format!("dry-{key}"),
+            role: role.to_owned(),
+            harness: CLAUDE.to_owned(),
+        };
+        let written = self
+            .tasks
+            .store()
+            .write(|write| write.add_rows(std::slice::from_ref(&hired), "hired"));
+        written.expect("a line of the staff log");
+    }
+
+    /// Does what `said`, a word that puts a member on a row, says.
+    fn put(&self, said: &Said) -> Result<Task, NotChanged> {
+        match self.applied(said)? {
+            Applied::Put(task) => Ok(*task),
+            other => panic!("a word about a row's member: {other:?}"),
+        }
+    }
+
+    /// The plan as its file reads.
+    fn plan(&self) -> String {
+        let path = self
+            .tasks
+            .root()
+            .join(self.task.to_string())
+            .join("plan.md");
+        fs::read_to_string(path).expect("a plan")
+    }
+
     /// Writes the plan's rows, each a label, an owner and a state.
     fn plans(&self, rows: &[&str]) {
         let rows: String = rows.iter().map(|row| format!("| {row} |\n")).collect();
@@ -301,6 +376,21 @@ impl Desk {
         let task = self.task.clone();
         Word::Free { task, on }
     }
+}
+
+/// The take of `row` by the developer `dry-<key>` itself.
+fn takes(key: &str, row: &str) -> Body {
+    Taken {
+        role: "developer".into(),
+        member: format!("local_{key}"),
+        name: format!("dry-{key}"),
+        row: row.into(),
+        repos: Vec::new(),
+        word: None,
+        leaves: None,
+        said: TakeSaid::default(),
+    }
+    .into()
 }
 
 fn undo(word: &str) -> Word {
@@ -326,8 +416,8 @@ impl LeftBy for Task {
     }
 
     fn last_event(&self) -> (&str, &Body) {
-        let Event { session, body, .. } = self.events.last().expect("an event");
-        (session, body)
+        let event = self.events.last().expect("an event");
+        (&event.session, &event.body)
     }
 }
 
@@ -339,10 +429,10 @@ fn each_word_changes_its_task_under_its_number() {
     let task = desk.press(1, desk.orbit(Orbit::Later)).expect("the move");
     let word = Some(id("W-0001"));
     let to = Orbit::Later;
-    assert_eq!(task.last_event(), ("owner", &Moved { to, word }.into()));
+    assert_alike!(task.last_event(), ("owner", &Moved { to, word }.into()));
 
     let task = desk.press(2, desk.pause(true)).expect("the pause");
-    assert_eq!(
+    assert_alike!(
         task.last_event(),
         ("owner", &Paused { word: id("W-0002") }.into())
     );
@@ -351,7 +441,7 @@ fn each_word_changes_its_task_under_its_number() {
     let task = desk
         .press(3, desk.pause(false))
         .expect("the end of the pause");
-    assert_eq!(
+    assert_alike!(
         task.last_event(),
         ("owner", &Resumed { word: id("W-0003") }.into())
     );
@@ -466,7 +556,7 @@ fn a_press_puts_a_task_and_a_row_at_a_place() {
             .press("this Mac, Safari", form, word)
             .expect("a word");
         for _ in 0..2 {
-            assert_eq!(desk.applied(&said).expect("the order"), Applied::Order);
+            assert_alike!(desk.applied(&said).expect("the order"), Applied::Order);
         }
     }
     let placed = || {
@@ -540,11 +630,11 @@ fn a_press_from_an_older_list_and_one_for_a_closed_row_put_nothing() {
         desk.applied(&said).map_err(|why| why.to_string())
     };
     let closed = format!("{}/D is no open row", desk.task);
-    assert_eq!(place(1, "D"), Err(closed));
-    assert_eq!(place(2, "B"), Ok(Applied::Order));
+    assert_alike!(place(1, "D"), Err(closed));
+    assert_alike!(place(2, "B"), Ok(Applied::Order));
     let old =
         "the order changed since you read it; the list shows it as it is now".to_owned();
-    assert_eq!(place(3, "A"), Err(old));
+    assert_alike!(place(3, "A"), Err(old));
     let unset = Word::UnsetRow {
         task: desk.task.clone(),
         row: "B".parse().expect("a row"),
@@ -555,7 +645,7 @@ fn a_press_from_an_older_list_and_one_for_a_closed_row_put_nothing() {
         .press("this Mac, Safari", 4, unset)
         .expect("a word");
     let refused = desk.applied(&said).map_err(|why| why.to_string());
-    assert_eq!(
+    assert_alike!(
         refused,
         Err(format!("{}/B has no place of its own", desk.task))
     );
@@ -745,41 +835,42 @@ fn a_closed_task_changes_no_more() {
     assert_eq!(log(&desk).expect("the log"), before);
 }
 
-/// Break: ask the log for nobody, and each try tells everybody again.
+const MENU: &str = "developer/work/T-0001/Menu";
+const LEAD: &str = "local_team-lead";
+
+/// Breaks: ask the log for nobody, and each try tells everybody again; tell the members by name; or lay it at a row whose
+/// chat works on something else.
 #[test]
-fn a_pause_and_its_end_are_told_once() {
+fn a_pause_and_its_end_are_told_once_at_each_row_that_a_chat_runs() {
     let desk = Desk::open();
-    let members = [
-        "local_architect",
-        "local_developer",
-        "local_manager",
-        "local_peer",
-        "local_security-auditor",
-        "local_team-lead",
-    ]
-    .map(String::from);
+    desk.runs(&[("Menu", "developer"), ("Till", "peer")]);
+    let till = "developer/work/T-0001/Till";
     let say = |form, word| {
-        desk.words
-            .press("this Mac, Safari", form, word)
-            .expect("a word")
+        let said = desk.words.press("this Mac, Safari", form, word);
+        let said = said.expect("a word");
+        desk.apply(&said).expect("the change");
+        said
     };
 
     let paused = say(1, desk.pause(true));
-    desk.apply(&paused).expect("the pause");
     let (text, to) = desk.tell(&paused).expect("a notice");
     assert!(text.contains("T-0001 (W-0001)"), "{text}");
-    assert_eq!(to, members);
+    assert_eq!(to, [MENU, till, LEAD]);
     assert_eq!(desk.tell(&paused), None);
 
+    desk.runs(&[("Menu", "developer")]);
     let ended = say(2, desk.pause(false));
-    desk.apply(&ended).expect("the end of the pause");
     let (text, to) = desk.tell(&ended).expect("a notice");
     assert!(text.contains("go on (W-0002)"), "{text}");
-    assert_eq!(to, members);
+    assert_eq!(to, [MENU, LEAD]);
     assert_eq!(desk.tell(&ended), None);
 
-    let moved = say(3, desk.orbit(Orbit::Next));
-    desk.apply(&moved).expect("the move");
+    desk.runs(&[]);
+    let again = say(3, desk.pause(true));
+    let (_, to) = desk.tell(&again).expect("a notice");
+    assert_eq!(to, [LEAD], "no chat has to know");
+
+    let moved = say(4, desk.orbit(Orbit::Next));
     assert_eq!(desk.tell(&moved), None);
 }
 
@@ -803,7 +894,7 @@ fn a_word_on_the_builds_is_written_once_and_taken_back() {
         .press("this Mac, Safari", 2, quiet(true))
         .expect("a word");
     for _ in 0..2 {
-        assert_eq!(
+        assert_alike!(
             desk.applied(&said).expect("slowly"),
             Applied::Builds { slow: true }
         );
@@ -935,7 +1026,7 @@ fn a_go_on_lifts_the_stop_before_it_once() {
             .expect("a word")
     };
     let work = |said: &Said, held| {
-        assert_eq!(
+        assert_alike!(
             desk.applied(said).expect("a change"),
             Applied::Work { held }
         )
@@ -1042,7 +1133,7 @@ fn a_word_moves_a_row_and_its_undo_sets_it_back() {
         to: Some(Orbit::Later),
         word: Some(id("W-0001")),
     };
-    assert_eq!(task.last_event(), ("owner", &moved.into()));
+    assert_alike!(task.last_event(), ("owner", &moved.into()));
     desk.press(2, desk.row_orbit("Menu", Orbit::Next))
         .expect("the second move");
     let task = desk
@@ -1078,21 +1169,185 @@ fn a_row_that_is_not_open_is_not_moved() {
     assert!(desk.stands().row_places.is_empty());
 }
 
-/// Breaks: tell of a row that nobody has begun; tell the holder alone; or tell again with the word's second try.
+/// Breaks: refuse a row that is another's, or one whose cell names nobody; keep one take inside the next; write under
+/// the member's own name; or write again with the word's second try.
 #[test]
-fn the_move_of_a_begun_row_is_told_to_its_member_and_the_lead_once() {
+fn a_member_is_put_on_a_row_whatever_its_owner_cell_says() {
+    for (cell, was) in [
+        ("free (tester)", "free (tester)"),
+        ("only dry-peer", "only dry-peer"),
+        (
+            "whoever has a phone, first the later one",
+            "whoever has a phone, first the later one",
+        ),
+        ("dry-peer (took; was free (developer))", "free (developer)"),
+    ] {
+        let desk = Desk::open();
+        desk.hire("developer", "developer");
+        desk.plans(&[&format!(
+            "Oven: heat, bake, and serve | {cell} | held (a part is late)"
+        )]);
+        let said =
+            desk.words
+                .press("this Mac, Safari", 1, desk.assign("dry-developer", "Oven"));
+        let said = said.expect("a word");
+
+        let task = desk.put(&said).expect("the member on the row");
+
+        let owner =
+            format!("| dry-developer (took; was {was}) | held (a part is late) |");
+        assert!(desk.plan().contains(&owner), "{}", desk.plan());
+        let (session, body) = task.last_event();
+        let Body::Taken(taken) = body else {
+            panic!("{body:?}")
+        };
+        assert_eq!((session, taken.word), ("owner", Some(said.id)));
+        assert_eq!((&*taken.member, &*taken.row), ("local_developer", "Oven"));
+        let again = desk.put(&said).expect("the same word again");
+        assert_eq!(again.events.len(), task.events.len());
+    }
+}
+
+/// Breaks: take the role a member holds in the task from it; or put one on a row that is closed.
+#[test]
+fn a_member_put_on_a_row_keeps_its_role_in_the_task() {
+    let desk = Desk::open();
+    desk.hire("team-lead", "developer");
+    desk.plans(&[
+        "Oven. heat | free (developer) | open",
+        "Menu. draw | dev-1 | done",
+    ]);
+    let press = |form, row| {
+        let word = desk.assign("dry-team-lead", row);
+        desk.put(
+            &desk
+                .words
+                .press("this Mac, Safari", form, word)
+                .expect("a word"),
+        )
+    };
+
+    let task = press(1, "Oven").expect("the lead on the row");
+
+    let role = task.members.get("local_team-lead").map(String::as_str);
+    assert_eq!(role, Some("team-lead"));
+    let refused = press(2, "Menu").expect_err("a refusal");
+    assert_eq!(
+        refused.to_string(),
+        format!("{} has no open row Menu", desk.task)
+    );
+}
+
+/// Breaks: put the member there over a take that came after the word; or without a place on the staff.
+#[test]
+fn a_member_is_not_put_on_a_row_over_a_later_take() {
+    let desk = Desk::open();
+    desk.hire("developer", "developer");
+    desk.plans(&["Menu. draw | dry-peer (took; was free (developer)) | open"]);
+    let say = |form, member| {
+        let said =
+            desk.words
+                .press("this Mac, Safari", form, desk.assign(member, "Menu"));
+        said.expect("a word")
+    };
+    let mut late = say(1, "dry-developer");
+    late.at = "2026-12-17T09:00:00+00:00"
+        .parse()
+        .expect("a moment before the take");
+    desk.write("local_peer", takes("peer", "Menu"));
+
+    let refused = desk.put(&late).expect_err("a refusal").to_string();
+    assert!(
+        refused.starts_with("dry-peer changed it after W-0001"),
+        "{refused}"
+    );
+    let refused = desk.put(&say(2, "dry-gone")).expect_err("a refusal");
+    assert_eq!(refused.to_string(), "dry-gone is not on the staff");
+    assert!(desk.plan().contains("| dry-peer (took;"), "{}", desk.plan());
+}
+
+/// Break: write over a plan that was edited by hand, and the edit counts as planned.
+#[test]
+fn a_plan_edited_by_hand_takes_the_member_once_the_edit_is_gone() {
+    let desk = Desk::open();
+    desk.hire("developer", "developer");
+    desk.plans(&["Menu. draw | free (developer) | open"]);
+    let root = desk.tasks.root();
+    for args in [
+        &["init", "-q", "-b", "tasks"][..],
+        &["add", "."],
+        &["commit", "-q", "-m", "T-0001: plan.md"],
+        &["update-ref", "refs/remotes/origin/tasks", "HEAD"],
+        &["update-ref", "refs/co/tasks-moved", "HEAD"],
+    ] {
+        git(root, args);
+    }
+    // The checkout, whose git folder holds the note of the store's move, shares the store's.
+    let shared = format!("gitdir: {}\n", root.join(".git").display());
+    fs::write(root.with_file_name(".git"), shared).expect("the checkout");
+    let store = Store::branch(root, Writers::Any, System::default());
+    let word = desk.assign("dry-developer", "Menu");
+    let said = desk
+        .words
+        .press("this Mac, Safari", 1, word)
+        .expect("a word");
+    let planned = desk.plan();
+    desk.plans(&["Menu. draw | free (tester) | open"]);
+
+    let refused = desk.applied_in(&store, &said).expect_err("a refusal");
+
+    assert_eq!(refused.to_string(), "the plan of T-0001 is being edited");
+    assert!(desk.plan().contains("free (tester)"), "{}", desk.plan());
+    fs::write(root.join("T-0001/plan.md"), planned).expect("the plan as it was");
+    desk.applied_in(&store, &said)
+        .expect("the member on the row");
+    assert!(
+        desk.plan()
+            .contains("| dry-developer (took; was free (developer)) |")
+    );
+}
+
+/// Breaks: lay it at the row alone, where the chat that is still on it reads it and the new member never does; write to who had
+/// the row though their chat runs something else; or tell again with the word's second try.
+#[test]
+fn who_is_put_on_a_row_and_who_had_it_read_of_it_at_the_row_once() {
+    put_on_menu(&[("Menu", "peer")], &["local_peer", MENU, LEAD]);
+    put_on_menu(&[("Till", "peer")], &[MENU, LEAD]);
+}
+
+/// Puts the developer on the row `Menu`, which the peer took, while the chats run `runs`: the word reaches `reads`, once.
+fn put_on_menu(runs: &[(&str, &str)], reads: &[&str]) {
+    let desk = Desk::open();
+    desk.hire("developer", "developer");
+    desk.plans(&["Menu. draw | dry-peer (took; was free (developer)) | open"]);
+    desk.write("local_peer", takes("peer", "Menu"));
+    desk.runs(runs);
+    let word = desk.assign("dry-developer", "Menu");
+    let said = desk
+        .words
+        .press("this Mac, Safari", 1, word)
+        .expect("a word");
+    desk.put(&said).expect("the member on the row");
+
+    let (text, to) = desk.tell(&said).expect("a notice");
+
+    assert!(
+        text.contains("put dry-developer on row Menu of T-0001 (W-0001)"),
+        "{text}"
+    );
+    assert!(text.contains("dry-peer had it"), "{text}");
+    assert_eq!(to, reads);
+    assert_eq!(desk.tell(&said), None);
+}
+
+/// Breaks: tell of a row that nobody has begun; tell the holder by name; tell nothing while its chat runs something else; or tell again with the word's second try.
+#[test]
+fn the_move_of_a_begun_row_is_told_at_the_row_and_to_the_lead_once() {
     let desk = Desk::open();
     let took = "Menu. draw | dry-developer (took; was free (developer)) | open";
     desk.plans(&[took, "Till. count | free (developer) | open"]);
-    let taken = Taken {
-        role: "developer".into(),
-        member: "local_developer".into(),
-        name: "dry-developer".into(),
-        row: "Menu".into(),
-        repos: Vec::new(),
-        said: TakeSaid::default(),
-    };
-    desk.write("local_developer", taken.into());
+    desk.write("local_developer", takes("developer", "Menu"));
+    desk.runs(&[("Menu", "developer")]);
     let say = |form, word| {
         desk.words
             .press("this Mac, Safari", form, word)
@@ -1111,13 +1366,15 @@ fn the_move_of_a_begun_row_is_told_to_its_member_and_the_lead_once() {
         "{text}"
     );
     assert!(text.contains("It stays with dry-developer"), "{text}");
-    assert_eq!(to, ["local_developer", "local_team-lead"]);
+    assert_eq!(to, [MENU, LEAD]);
     assert_eq!(desk.tell(&begun), None);
 
     let back = say(3, undo("W-0002"));
     desk.apply(&back).expect("the undo");
-    let (text, _) = desk.tell(&back).expect("a notice");
+    desk.runs(&[]);
+    let (text, to) = desk.tell(&back).expect("a notice");
     assert!(text.contains("took back the move of row Menu"), "{text}");
+    assert_eq!(to, [MENU, LEAD], "whoever goes on with it reads it there");
 }
 
 impl Desk {
@@ -1159,7 +1416,7 @@ fn a_cancel_drops_its_row_and_the_undo_gives_it_its_state_back() {
             state: Some("held (the bank)".into()),
             word: id("W-0001"),
         };
-        assert_eq!(task.last_event(), ("owner", &cancelled.into()));
+        assert_alike!(task.last_event(), ("owner", &cancelled.into()));
         assert_eq!(task.cancelled.keys().collect::<Vec<_>>(), ["Till"]);
         assert_eq!(desk.states(), ["open", "dropped"]);
     }
@@ -1228,10 +1485,18 @@ fn a_cancel_that_the_plan_or_an_open_request_forbids_writes_nothing() {
     assert_eq!(states(), ["done", "done", "open"]);
 }
 
-/// Breaks: tell the member that took the row nothing, so it works on; or leave out a row that waits for it.
+/// Breaks: tell the chat on the row nothing, so it works on; write to its member by name; lay it at a row where nobody reads
+/// any more; or leave out a row that waits for it.
 #[test]
-fn a_cancel_is_told_to_the_rows_member_and_the_lead_once() {
+fn a_cancel_is_told_to_the_lead_and_at_the_row_while_a_chat_runs_it() {
+    cancels_menu(&[("Menu", "developer")], &[MENU, LEAD]);
+    cancels_menu(&[("Till", "developer")], &[LEAD]);
+}
+
+/// Cancels the row `Menu`, which the developer took, while the chats run `runs`: the word reaches `reads`, once.
+fn cancels_menu(runs: &[(&str, &str)], reads: &[&str]) {
     let desk = Desk::open();
+    desk.runs(runs);
     let rows = "| Menu. draw | dry-developer (took; was free (developer)) |  | open |\n| Till. count | free (developer) | Menu | open |\n\
                 | Lamp. hang | free (developer) | any | open |\n";
     let plan = desk
@@ -1244,15 +1509,7 @@ fn a_cancel_is_told_to_the_rows_member_and_the_lead_once() {
         format!("| task | owner | after | state |\n|---|---|---|---|\n{rows}"),
     )
     .expect("a plan");
-    let taken = Taken {
-        role: "developer".into(),
-        member: "local_developer".into(),
-        name: "dry-developer".into(),
-        row: "Menu".into(),
-        repos: Vec::new(),
-        said: TakeSaid::default(),
-    };
-    desk.write("local_developer", taken.into());
+    desk.write("local_developer", takes("developer", "Menu"));
     let said = desk
         .words
         .press("this Mac, Safari", 1, desk.cancel("Menu"))
@@ -1264,6 +1521,6 @@ fn a_cancel_is_told_to_the_rows_member_and_the_lead_once() {
         "{text}"
     );
     assert!(text.ends_with("names it no more: T-0001/Till."), "{text}");
-    assert_eq!(to, ["local_developer", "local_team-lead"]);
+    assert_eq!(to, reads);
     assert_eq!(desk.tell(&said), None);
 }

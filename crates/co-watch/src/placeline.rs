@@ -4,6 +4,7 @@
 
 use std::{
     collections::BTreeSet,
+    mem,
     ops::Range,
     path::PathBuf,
     sync::{
@@ -23,18 +24,27 @@ use co_core::{
 };
 use co_github::{
     OpenPull,
-    crowd::Change,
-};
-use co_messages::messages::{
-    record::Wake,
-    room::{
-        Part,
-        Room,
+    crowd::{
+        Change,
+        JoinLimits,
     },
+};
+use co_messages::{
+    messages::{
+        record::Wake,
+        room::{
+            Part,
+            Room,
+        },
+    },
+    msg::acted::Named,
 };
 use co_store::{
     order::Subtask,
-    task::Task,
+    task::{
+        Of,
+        Task,
+    },
 };
 use jiff::{
     SignedDuration,
@@ -42,6 +52,7 @@ use jiff::{
 };
 use serde::{
     Deserialize,
+    Deserializer,
     Serialize,
 };
 use thiserror::Error;
@@ -50,6 +61,7 @@ use crate::{
     duty::{
         News,
         Tell,
+        To,
         news::{
             Bell,
             BellNews,
@@ -65,17 +77,18 @@ use crate::{
         StateError,
         StateFile,
     },
+    together::{
+        Counted,
+        Piece,
+    },
 };
 
 mod group;
 
+pub(crate) use group::Plans;
 pub use group::{
     Apart,
     Together,
-};
-pub(crate) use group::{
-    Plans,
-    Size,
 };
 
 /// How long a free place is kept for whoever heard of it, and after each move of its draft.
@@ -86,6 +99,9 @@ const MOST_KEPT: SignedDuration = SignedDuration::from_hours(2);
 
 /// How long before the end of a place its author hears that it runs out.
 const WARNED: SignedDuration = SignedDuration::from_mins(5);
+
+/// How long after a draft in line did not read it is read again: nothing announces that it would.
+const UNREAD: SignedDuration = SignedDuration::from_mins(1);
 
 /// How long after a push a team lead's word waits for the author to ask again.
 const WORD: SignedDuration = SignedDuration::from_hours(24);
@@ -106,8 +122,6 @@ pub struct First {
     pub by: String,
     /// Their reason.
     pub because: String,
-    /// Whether the authors it went past heard of it.
-    pub told: bool,
 }
 
 /// Why no change was put first.
@@ -143,8 +157,10 @@ pub struct Finished {
     pub repo: Repo,
     /// Its draft, where it has one.
     pub own: Option<PullRequestRef>,
-    /// Its row of a plan; none where its author has several that it may be.
-    pub row: Option<Subtask>,
+    /// Its rows of a plan, each with the points that it had first; none where its author has several that it may be. An older
+    /// co kept one, without points.
+    #[serde(default, alias = "row", deserialize_with = "Kept::rows")]
+    pub rows: Vec<Counted>,
     /// Its branch as it was finished.
     pub tip: Tip,
     /// Since when it waits.
@@ -164,6 +180,9 @@ pub struct Finished {
     /// the next time that they ask. None once they heard of a place.
     #[serde(default)]
     pub works: Option<At>,
+    /// The commit of its draft that it waited with before a push of which nobody knows yet whether it only took the base in.
+    #[serde(default)]
+    pub before: Option<Sha>,
     /// When its branch last moved since its author heard of a place: a push, which a join is too, or a run at its commit.
     #[serde(default)]
     pub moved: Option<At>,
@@ -179,9 +198,12 @@ pub struct Finished {
     /// How many lines it changes; none where that is not known.
     #[serde(default)]
     pub lines: Option<u64>,
-    /// Whether its text says that it stands alone.
+    /// Whether nothing goes in with it: it brings a version, or mends a red run.
     #[serde(default)]
     pub alone: bool,
+    /// Whether it brings a version, which goes in by itself.
+    #[serde(default)]
+    pub version: bool,
     /// How many others its request took in, as that says.
     #[serde(default)]
     pub took: usize,
@@ -191,6 +213,45 @@ pub struct Finished {
     /// By whose word it goes in by itself; none where others may go with it.
     #[serde(default)]
     pub apart: Option<Apart>,
+    /// Whether its author asked to have its draft ready, which is then marked so for them once it has a place.
+    #[serde(default)]
+    pub asked: bool,
+    /// Whether its last commit waits for the build that the lints read, or a push to its branch is still checked: it wants
+    /// no place until then.
+    #[serde(default)]
+    pub unbuilt: bool,
+    /// Whether its author heard that how it stands could not be read.
+    #[serde(default)]
+    pub unread: bool,
+}
+
+/// The rows of a change in line, as a file of the line holds them.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Kept {
+    Rows(Vec<Counted>),
+    Row(Option<Subtask>),
+}
+
+impl Kept {
+    fn rows<'de, D: Deserializer<'de>>(from: D) -> Result<Vec<Counted>, D::Error> {
+        Ok(match Kept::deserialize(from)? {
+            Kept::Rows(rows) => rows,
+            Kept::Row(row) => {
+                let row = row.into_iter();
+                row.map(Counted::from).collect()
+            }
+        })
+    }
+}
+
+/// What a look at the free places brings.
+#[derive(Debug, Default)]
+pub(crate) struct Called {
+    /// What the authors and the team leads hear.
+    pub(crate) tells: Vec<Tell>,
+    /// The drafts that have a place and whose authors asked to have them ready.
+    pub(crate) ready: Vec<Finished>,
 }
 
 /// How long a finished change waited until its author heard of a place, or another request took it in.
@@ -198,7 +259,7 @@ pub struct Finished {
 pub struct Waited {
     /// The repository it goes into.
     pub repo: Repo,
-    /// Its row of a plan, as [`Finished::row`] has it.
+    /// Its row of a plan, where it is for one alone.
     #[serde(default)]
     pub row: Option<Subtask>,
     /// Its draft, where it had one.
@@ -238,8 +299,9 @@ impl PlaceWaits {
         let own = self.0.iter().filter(|one| {
             let named =
                 |named: &Subtask| named.task.as_str() == task.id && named.row == row;
-            let linked =
-                |pr: &PullRequestRef| task.rows_of(pr).iter().any(|one| one == row);
+            let linked = |pr: &PullRequestRef| {
+                task.rows_of(pr, Of::Any).iter().any(|one| one == row)
+            };
             one.row.as_ref().is_some_and(named) || one.own.as_ref().is_some_and(linked)
         });
         own.map(|one| one.since.into()..one.until.into()).collect()
@@ -261,7 +323,7 @@ impl Finished {
             name: name.to_owned(),
             repo: repo.clone(),
             own: None,
-            row: None,
+            rows: Vec::new(),
             tip,
             since,
             told: None,
@@ -269,15 +331,20 @@ impl Finished {
             room: false,
             first: None,
             works: None,
+            before: None,
             moved: None,
             warned: false,
             ran_out: false,
             files: change.files.to_vec(),
             lines,
-            alone: change.alone(),
+            alone: change.closed(),
+            version: change.brings_version(),
             took: change.joined(),
             together: None,
             apart: None,
+            asked: false,
+            unbuilt: false,
+            unread: false,
         }
     }
 
@@ -285,7 +352,10 @@ impl Finished {
     fn waited(&self, until: At) -> Waited {
         Waited {
             repo: self.repo.clone(),
-            row: self.row.clone(),
+            row: match self.rows.as_slice() {
+                [one] => Some(one.row.clone()),
+                _ => None,
+            },
             own: self.own.clone(),
             since: self.since,
             until,
@@ -308,6 +378,12 @@ impl Finished {
         self.told.is_none() && self.works.is_none()
     }
 
+    /// Whether it takes a place of its own before those behind it: one that waits for its author, for its build or for the
+    /// request of another takes none.
+    fn wants_place(&self) -> bool {
+        self.works.is_none() && !self.unbuilt && !self.follows()
+    }
+
     /// Whether its place in line, which waits for its author to ask again, has run out.
     fn is_over(&self, now: Timestamp) -> bool {
         let waited = |since: At| now.duration_since(since.into()) >= WORD;
@@ -322,6 +398,7 @@ impl Finished {
             self.warned = false;
         }
         self.works = None;
+        self.before = None;
         self.ran_out = false;
     }
 
@@ -351,9 +428,7 @@ impl Finished {
                 continue;
             }
             let mut one = line.remove(at);
-            one.told = None;
-            one.works = Some(now.into());
-            one.ran_out = true;
+            one.asks_again(now.into());
             let ahead = line
                 .iter()
                 .take(at)
@@ -374,22 +449,53 @@ impl Finished {
             one.warned = true;
             let (what, how) = one.goes_in_by();
             let text = format!(
-                "**Your place in {repo} for {what} runs out within {} minutes:** {how} until then. A push to its draft, a \
+                "**The place in {repo} for {what} runs out within {} minutes:** {how} until then. A push to its draft, a \
                  join or a run at its last commit keeps it for {} minutes more, up to {} hours in all. After that the next \
-                 in line hears of it, and yours stands first again once you ask with `gh pr ready`.",
+                 in line hears of it, and this one stands first again once its author asks with `gh pr ready`.",
                 WARNED.as_mins(),
                 KEPT.as_mins(),
                 MOST_KEPT.as_hours()
             );
-            Tell::notice(one.member.clone(), text, Wake::Now)
+            // The place is lost without them.
+            Tell::notice(one.its_reader(), text, Wake::Now)
         });
         warned.collect()
     }
 
-    /// A push at `now` made it work again, but for one whose author has a place.
-    fn pushed(&mut self, now: At) {
+    /// It keeps its place in line, and waits from `now` on for its author to ask again.
+    fn asks_again(&mut self, now: At) {
+        self.told = None;
+        self.works = Some(now);
+        self.ran_out = true;
+        self.asked = false;
+        self.unbuilt = false;
+    }
+
+    /// A push of `head` at `now` made it work again, but for one whose author has a place.
+    fn pushed(&mut self, head: &Sha, now: At) {
+        let before = mem::replace(&mut self.tip.head, head.clone());
+        if self.waits() && self.own.is_some() {
+            self.before = Some(before);
+        }
+        self.unbuilt = false;
         self.works = self.told.is_none().then_some(now);
         self.moves(now);
+    }
+
+    /// The push since `before` only took the base in: it waits as it did, once its last commit is built.
+    fn waits_on(&mut self) {
+        self.before = None;
+        self.works = None;
+        self.unbuilt = true;
+    }
+
+    /// Whether it keeps its place in line for when its author asks again, after a push that brought more than the base.
+    fn stays(&self) -> bool {
+        self.told.is_some()
+            || self.first.is_some()
+            || self.apart.is_some()
+            || self.ran_out
+            || self.leads() && self.own.is_some()
     }
 
     fn rank(&self) -> Rank {
@@ -406,36 +512,13 @@ impl Finished {
             .position(|other| other.repo == self.repo && other.rank() > self.rank())
     }
 
-    /// What the authors hear, once, whom the changes that a team lead put first went past in the line of `repo`.
-    fn passed(line: &mut [Finished], repo: &Repo) -> Vec<Tell> {
-        let mut tells = Vec::new();
-        for at in 0..line.len() {
-            let (to, behind) = line.split_at_mut(at + 1);
-            let Some(one) = to
-                .last_mut()
-                .filter(|one| one.repo == *repo && one.works.is_none())
-            else {
-                continue;
-            };
-            let Some(first) = one.first.as_mut().filter(|first| !first.told) else {
-                continue;
-            };
-            first.told = true;
-            let text = format!(
-                "**The branch `{}`, {}'s, goes before yours to the next free place of {repo}:** {} put it first. {}",
-                one.tip.branch, one.name, first.by, first.because
-            );
-            let others = Finished::waiting(behind)
-                .filter(|other| other.repo == *repo && other.member != one.member);
-            let others: BTreeSet<&str> =
-                others.map(|other| other.member.as_str()).collect();
-            tells.extend(
-                others
-                    .into_iter()
-                    .map(|to| Tell::notice(to, text.clone(), Wake::Ride)),
-            );
-        }
-        tells
+    /// That it goes before the others by a team lead's word, for whoever waits behind it; none where nobody said so.
+    pub(crate) fn goes_first(&self) -> Option<String> {
+        let First { by, because } = self.first.as_ref()?;
+        Some(format!(
+            " (`{}` goes first, by {by}: {because})",
+            self.tip.branch
+        ))
     }
 
     /// The place in `line` of the one that waits on `branch`, of `repo` where that is named.
@@ -473,7 +556,8 @@ impl Finished {
         self.own.get_or_insert_with(|| draft.pr.clone());
         self.files = change.files.to_vec();
         self.lines = Some(draft.lines);
-        self.alone = change.alone();
+        self.alone = change.closed();
+        self.version = change.brings_version();
         self.took = change.joined();
     }
 
@@ -514,7 +598,7 @@ impl Finished {
              when a place is free.\n- {} hears of the place by itself.",
             self.repo, self.name, self.name
         );
-        Some(Tell::ask(TEAM_LEAD, text, Wake::Now))
+        Some(Tell::act(TEAM_LEAD, text, Wake::Now))
     }
 
     /// What goes in, and how its author does it.
@@ -522,14 +606,59 @@ impl Finished {
         match &self.own {
             Some(own) => (own.to_string(), format!("`gh pr ready {own}`")),
             None => (
-                format!("your branch `{}`", self.tip.branch),
+                format!("the branch `{}` of {}", self.tip.branch, self.name),
                 "open its request, from the folder of the branch,".to_owned(),
             ),
         }
     }
 
+    /// What names its piece of work: its request, else the first of its rows, which it goes under.
+    fn named(&self) -> Option<Named> {
+        let request = self.own.clone().map(Named::from);
+        request.or_else(|| self.rows.first().map(|row| row.row.clone().into()))
+    }
+
+    /// Whoever goes on with its work.
+    fn its_worker(&self) -> To {
+        To::piece(self.member.clone(), self.named())
+    }
+
+    /// Whoever goes on with its work, or its lead while nobody does: what it hears ends by itself soon.
+    fn its_reader(&self) -> To {
+        To::soon(self.member.clone(), self.named())
+    }
+
+    /// What its author hears once its draft was marked ready for them.
+    pub(crate) fn is_ready(&self) -> Tell {
+        let (what, _) = self.goes_in_by();
+        let text = format!(
+            "**{what} is ready for its reviewers:** its last commit is built and a place was free, so `co` marked it. You \
+             have nothing to do."
+        );
+        Tell::notice(self.its_worker(), text, Wake::Ride)
+    }
+
+    /// What its author hears once something besides a place keeps its request a draft: `why`.
+    pub(crate) fn is_held(&self, why: &str) -> Tell {
+        let (what, how) = self.goes_in_by();
+        let text = format!(
+            "**{what} stays a draft:** {why}\n\nIt keeps its place in line. Mend that, then ask once more: {how}."
+        );
+        Tell::act(self.its_worker(), text, Wake::Now)
+    }
+
+    /// What its author hears where `why` kept the daemon from reading how it stands.
+    pub(crate) fn is_unread(&self, why: &str) -> Tell {
+        let (what, how) = self.goes_in_by();
+        let text = format!(
+            "**{what} waits still:** whether it may be ready could not be read: {why}\n\nIt keeps its place in line and is \
+             looked at again each minute. Where that goes on, ask once more: {how}."
+        );
+        Tell::notice(self.its_worker(), text, Wake::Ride)
+    }
+
     /// What its author hears once one of the `most` places of its repository is free.
-    fn call(&self, most: usize) -> Tell {
+    pub(crate) fn call(&self, most: usize) -> Tell {
         let (what, how) = self.goes_in_by();
         let text = format!(
             "**One of the {most} places of {} is free for {what}:** {how} within {} minutes. A push to its draft, a join or a \
@@ -538,7 +667,8 @@ impl Finished {
             KEPT.as_mins(),
             KEPT.as_mins()
         );
-        Tell::ask(self.member.clone(), text, Wake::Now)
+        // The place goes to the next in line without them.
+        Tell::act(self.its_reader(), text, Wake::Now)
     }
 }
 
@@ -547,9 +677,9 @@ pub(crate) struct Places<'p> {
     pub(crate) repo: &'p Repo,
     /// How many requests may be ready.
     pub(crate) most: usize,
-    /// How many points the rows of one request have together, where several changes go into it.
-    pub(crate) most_points: u32,
-    /// Those that are ready, or finished drafts.
+    /// What one request may hold.
+    pub(crate) limits: JoinLimits,
+    /// Those that are ready.
     pub(crate) done: &'p [&'p OpenPull],
     pub(crate) now: Timestamp,
 }
@@ -571,9 +701,10 @@ impl Taken {
 }
 
 impl Places<'_> {
-    /// What takes them before the change `own` on `branch`: a draft in `line` has none, but whoever heard of one keeps it
-    /// for a while, whoever joins the line before it, and among the others whoever waits longer goes first. One that goes
-    /// into the request of another in line takes none. What mends the red main branch waits for the ready ones alone.
+    /// What takes them before the change `own` on `branch`: a draft has none, but whoever in `line` heard of one keeps
+    /// it for a while, whoever joins the line before it, and among the others whoever waits longer goes first. One that goes
+    /// into the request of another in line takes none, and one that is ready already counts as that alone: it stays in line
+    /// until an event tells of it.
     fn taken(
         &self,
         line: &[Finished],
@@ -581,11 +712,9 @@ impl Places<'_> {
         branch: Option<&str>,
     ) -> Taken {
         let is_own = |one: &Finished| Some(one.tip.branch.as_str()) == branch;
-        let all = line;
         let line = line.iter().filter(|one| {
             one.repo == *self.repo
-                && (!one.follows() || is_own(one))
-                && (one.works.is_none() || is_own(one))
+                && (one.wants_place() || is_own(one))
                 && !one.missed(self.now)
         });
         let line: Vec<&Finished> = line.collect();
@@ -594,17 +723,18 @@ impl Places<'_> {
             .position(|one| is_own(one))
             .unwrap_or(line.len());
         let called = line.get(at).is_some_and(|one| one.told.is_some());
-        let first = |(place, one): &(usize, &&Finished)| {
-            !is_own(one) && (one.told.is_some() || !called && *place < at)
+        let is_done = |one: &Finished| {
+            self.done
+                .iter()
+                .any(|done| Some(&done.pr) == one.own.as_ref())
         };
-        let waits =
-            |pr: &PullRequestRef| all.iter().any(|one| one.own.as_ref() == Some(pr));
-        let mends = line.get(at).is_some_and(|one| one.mends.is_some());
-        let takes = |one: &&&OpenPull| {
-            Some(&one.pr) != own && !waits(&one.pr) && !(mends && one.draft)
+        let first = |(place, one): &(usize, &&Finished)| {
+            !is_own(one)
+                && !is_done(one)
+                && (one.told.is_some() || !called && *place < at)
         };
         Taken {
-            done: self.done.iter().filter(takes).count(),
+            done: self.done.iter().filter(|one| Some(&one.pr) != own).count(),
             ahead: line.iter().enumerate().filter(first).count(),
         }
     }
@@ -651,6 +781,11 @@ impl PlaceLine {
             bell,
             rung,
         })
+    }
+
+    /// Has the line looked at.
+    pub fn bell(&self) -> Bell {
+        self.bell.clone()
     }
 
     /// Changes the line; one that did not save stands until the daemon ends.
@@ -707,19 +842,27 @@ impl PlaceLine {
                 .position(|one| one.is(&finished.repo, &finished.tip.branch));
             if let Some(stands) = at.map(|at| line.remove(at)) {
                 finished.since = stands.since;
-                finished.row = stands.row.or(finished.row.take());
+                let asked = mem::take(&mut finished.rows);
+                // A request names its rows itself; a branch keeps the ones that it came for.
+                let rows = match finished.own.is_some() && !asked.is_empty()
+                    || stands.rows.is_empty()
+                {
+                    true => asked,
+                    false => stands.rows.clone(),
+                };
+                finished.rows = Counted::kept(&stands.rows, rows);
                 finished.room = stands.room;
                 finished.first = stands.first;
                 finished.together = stands.together;
                 finished.apart = stands.apart;
                 finished.ran_out = stands.ran_out;
+                finished.asked |= stands.asked && stands.tip == finished.tip;
             }
             at = finished.before(line).into_iter().chain(at).min();
             let at = at.unwrap_or(line.len());
             let before = line.iter().enumerate().filter(|(place, one)| {
                 one.repo == finished.repo
-                    && one.works.is_none()
-                    && !one.follows()
+                    && one.wants_place()
                     && (*place < at || one.told.is_some())
             });
             let before = before.count();
@@ -728,7 +871,8 @@ impl PlaceLine {
         });
         let waiting = self.waiting();
         let mends = |one: &Finished| one.mends.is_some() && !one.room;
-        if waiting.len() > 1 || waiting.iter().any(mends) {
+        let unbuilt = |one: &Finished| one.unbuilt;
+        if waiting.len() > 1 || waiting.iter().any(|one| mends(one) || unbuilt(one)) {
             self.bell.ring();
         }
         before
@@ -816,24 +960,27 @@ impl PlaceLine {
                     one.own = change.own;
                     one.told = told;
                     one.works = None;
+                    one.before = None;
+                    one.unbuilt = false;
                 }
                 None => line.push(Finished { told, ..change }),
             }
         });
     }
 
-    /// Takes out what needs no place any more: what another of the `open` requests of `repo` brings, and what was for a row
-    /// that `is_cancelled`.
+    /// Takes out what needs no place any more: what another of the `open` requests of `repo` brings, and what was for rows
+    /// each of which `is_cancelled`.
     pub(crate) fn let_go(
         &self,
         repo: &Repo,
         open: &[OpenPull],
         is_cancelled: impl Fn(&Subtask) -> bool,
     ) {
-        let over = |one: &Finished| {
-            one.repo == *repo
-                && (one.is_brought(open) || one.row.as_ref().is_some_and(&is_cancelled))
+        let for_none = |one: &Finished| {
+            !one.rows.is_empty() && one.rows.iter().all(|one| is_cancelled(&one.row))
         };
+        let over =
+            |one: &Finished| one.repo == *repo && (one.is_brought(open) || for_none(one));
         let line = self.line.lock().whole().state().clone();
         if !line.iter().any(over) {
             return;
@@ -861,10 +1008,10 @@ impl PlaceLine {
             let mut one = line.remove(at);
             one.first = Some(first);
             let at = one.before(line).unwrap_or(at);
-            let before = line.iter().take(at).filter(|other| {
-                other.repo == one.repo && other.works.is_none() && !other.follows()
-            });
-            let before = before.count();
+            let ahead = line.iter().take(at);
+            let before = ahead
+                .filter(|other| other.repo == one.repo && other.wants_place())
+                .count();
             line.insert(at, one);
             Ok(before)
         })?;
@@ -900,6 +1047,28 @@ impl PlaceLine {
             .cloned()
     }
 
+    /// The change on `branch` of `repo` as a part of one request; none where it waits in no line.
+    pub(crate) fn piece(&self, repo: &Repo, branch: &str) -> Option<Piece> {
+        let line = self.line.lock().whole();
+        let one = line.state().iter().find(|one| one.is(repo, branch))?;
+        Some(one.piece())
+    }
+
+    /// Those in the line of `repo` that go into the request of another, by the branch of that, but for the one on `branch`.
+    pub(crate) fn followers(
+        &self,
+        repo: &Repo,
+        branch: Option<&str>,
+    ) -> Vec<(String, Piece)> {
+        let line = self.line.lock().whole();
+        let followers = line.state().iter().filter(|one| {
+            one.repo == *repo && one.follows() && Some(one.tip.branch.as_str()) != branch
+        });
+        let into =
+            |one: &Finished| Some((one.together.as_ref()?.into.clone(), one.piece()));
+        followers.filter_map(into).collect()
+    }
+
     /// Whether the change on `branch` of `repo` takes others of the line into its request.
     pub(crate) fn takes_others_in(&self, repo: &Repo, branch: &str) -> bool {
         let line = self.line.lock().whole();
@@ -916,6 +1085,26 @@ impl PlaceLine {
         waiting.find(|one| one.first.is_some()).cloned()
     }
 
+    /// Where `pr` waits: how many are before it, and whose word put one of them there. None where it waits in no line.
+    pub(crate) fn place_of(&self, pr: &PullRequestRef) -> Option<String> {
+        let line = self.line.lock().whole();
+        let mut before = Vec::new();
+        for one in Finished::waiting(line.state()).filter(|one| one.repo == pr.repo) {
+            if one.own.as_ref() == Some(pr) {
+                let first = before.iter().find_map(|one: &&Finished| one.goes_first());
+                return Some(format!(
+                    "it waits in line for a place, {} before it{}",
+                    before.len(),
+                    first.unwrap_or_default()
+                ));
+            }
+            if one.wants_place() {
+                before.push(one);
+            }
+        }
+        None
+    }
+
     /// Whether the change on `branch` of `repo` is in it.
     pub(crate) fn holds(&self, repo: &Repo, branch: &str) -> bool {
         let line = self.line.lock().whole();
@@ -926,6 +1115,95 @@ impl PlaceLine {
     pub fn waiting(&self) -> Vec<Finished> {
         let line = self.line.lock().whole();
         Finished::waiting(line.state()).cloned().collect()
+    }
+
+    /// Those of `repo` that wait for their build.
+    pub(crate) fn unbuilt(&self, repo: &Repo) -> Vec<Finished> {
+        let line = self.line.lock().whole();
+        let unbuilt = line
+            .state()
+            .iter()
+            .filter(|one| one.repo == *repo && one.unbuilt);
+        unbuilt.cloned().collect()
+    }
+
+    /// Those of `repo` that were pushed to, each with the commit that it waited with before.
+    pub(crate) fn pushed(&self, repo: &Repo) -> Vec<(Finished, Sha)> {
+        let line = self.line.lock().whole();
+        let own = line.state().iter().filter(|one| one.repo == *repo);
+        own.filter_map(|one| Some((one.clone(), one.before.clone()?)))
+            .collect()
+    }
+
+    /// The push to `change` `only_took` the base in, and it waits on where it stands; or it brought more.
+    pub(crate) fn settle(&self, change: &Finished, only_took: bool) {
+        self.change(|line| {
+            line.retain_mut(|one| {
+                if one.repo != change.repo || one.tip != change.tip {
+                    return true;
+                }
+                if only_took {
+                    one.waits_on();
+                    return true;
+                }
+                one.before = None;
+                one.stays()
+            });
+        });
+    }
+
+    /// The last commit of `change` is built, so it waits for a place alone.
+    pub(crate) fn built(&self, change: &Finished) {
+        self.of_same_head(change, |one| one.unbuilt = false);
+    }
+
+    /// The last commit of `change` is not built, or a push to its branch is still checked: it waits for that in line, and
+    /// whoever is next gets its place. Where that push brings more than the base, it stands first once its author asks again.
+    /// Answers whether its author is to hear of the place instead: one whose branch moved on meanwhile keeps it. One that left
+    /// the line has none.
+    pub(crate) fn waits_for_build(&self, change: &Finished) -> bool {
+        let keeps_place = self.change(|line| {
+            let mut line = line.iter_mut();
+            let Some(one) = line.find(|one| one.is(&change.repo, &change.tip.branch))
+            else {
+                return false;
+            };
+            if one.tip != change.tip {
+                return true;
+            }
+            one.told = None;
+            one.ran_out = true;
+            one.unbuilt = true;
+            false
+        });
+        self.bell.ring();
+        keeps_place
+    }
+
+    /// How `change` stands could not be read. Answers whether its author is to hear of it: once for each time that they ask.
+    pub(crate) fn unread(&self, change: &Finished) -> bool {
+        let mut is_first = false;
+        self.of_same_head(change, |one| {
+            is_first = !mem::replace(&mut one.unread, true);
+        });
+        is_first
+    }
+
+    /// Something besides a place keeps `change` a draft from `now` on: whoever is next in line gets its place.
+    pub(crate) fn holds_back(&self, change: &Finished, now: Timestamp) {
+        self.of_same_head(change, |one| one.asks_again(now.into()));
+        self.bell.ring();
+    }
+
+    /// Does `what` to the one in line that is `change`; nothing where a push came meanwhile.
+    fn of_same_head(&self, change: &Finished, what: impl FnOnce(&mut Finished)) {
+        self.change(|line| {
+            let same =
+                |one: &&mut Finished| one.repo == change.repo && one.tip == change.tip;
+            if let Some(one) = line.iter_mut().find(same) {
+                what(one);
+            }
+        });
     }
 
     /// The repositories that somebody waits in.
@@ -978,23 +1256,25 @@ impl PlaceLine {
         });
     }
 
-    /// The next moment after `now` when a place runs out, or its author hears that it does.
+    /// The next moment after `now` when a place runs out, its author hears that it does, or one that did not read is read again.
     pub(crate) fn next(&self, now: Timestamp) -> Option<Timestamp> {
         let line = self.line.lock().whole();
         let ends = line.state().iter().filter_map(Finished::place_ends);
+        let unread = line.state().iter().any(|one| one.unbuilt && one.unread);
         ends.flat_map(|ends| [ends - WARNED, ends])
             .filter(|at| *at > now)
+            .chain(unread.then(|| now + UNREAD))
             .min()
     }
 
-    /// Who hears that one of the `places` is free, or with whom theirs goes into one request, where `open` are all the
-    /// requests of the repository and `plans` tells of the rows of the changes.
+    /// Who hears that one of the `places` is free, or with whom theirs goes into one request, and which drafts are to be
+    /// marked ready, where `open` are all the requests of the repository and `plans` tells of the rows of the changes.
     pub(crate) fn call(
         &self,
         places: &Places<'_>,
         open: &[OpenPull],
         plans: &impl Plans,
-    ) -> Vec<Tell> {
+    ) -> Called {
         self.change(|line| {
             for one in line.iter_mut().filter(|one| one.repo == *places.repo) {
                 let draft = open.iter().find(|pull| {
@@ -1003,18 +1283,19 @@ impl PlaceLine {
                 if let Some(draft) = draft {
                     one.learn_from(draft);
                 }
+                one.rows = Counted::kept(&one.rows, plans.rows(one));
             }
             Finished::run_out(line, places.repo, places.now);
             line.retain(|one| {
                 one.repo != *places.repo
                     || one.is_left_out(open) && !one.is_over(places.now)
             });
-            let mut tells = Finished::passed(line, places.repo);
-            tells.extend(Finished::warn(line, places.repo, places.now));
+            let mut ready = Vec::new();
+            let mut tells = Finished::warn(line, places.repo, places.now);
             let parted = Finished::part(line, places.repo);
             for at in 0..line.len() {
                 let Some(one) = line.get(at).filter(|one| {
-                    one.repo == *places.repo && one.waits() && !one.follows()
+                    one.repo == *places.repo && one.waits() && one.wants_place()
                 }) else {
                     continue;
                 };
@@ -1024,7 +1305,10 @@ impl PlaceLine {
                 };
                 if taken.leave_one(places.most) {
                     one.gets_place(places.now.into());
-                    tells.push(one.call(places.most));
+                    match one.asked && one.own.is_some() {
+                        true => ready.push(one.clone()),
+                        false => tells.push(one.call(places.most)),
+                    }
                 } else if !one.room
                     && let Some(asks) = one.asks_room(places.most)
                 {
@@ -1033,9 +1317,9 @@ impl PlaceLine {
                 }
             }
             // Whoever has a place needs no other to go with.
-            let into = (places.repo, places.most_points);
+            let into = (places.repo, places.limits);
             tells.extend(Finished::group(line, into, parted, plans));
-            tells
+            Called { tells, ready }
         })
     }
 
@@ -1046,39 +1330,35 @@ impl PlaceLine {
 }
 
 impl Hears for PlaceLine {
-    /// A push to a branch makes it work again. One whose author heard of a place keeps that, one that a team lead put first
-    /// or says goes in by itself, whose place ran out, or whose request others go into, keeps its place in line for when its
-    /// author asks again, and one that is deleted leaves the line. A request that is ready or
-    /// closed has left the line, and one that merged, closed or went back to a draft frees a place. The end of a run on a
-    /// branch may be that of the red main one.
+    /// A push to a branch makes it work again, but for a draft whose push only took the base in, as the next look finds. One
+    /// whose author heard of a place keeps that, one that a team lead put first or says goes in by itself, whose place ran
+    /// out, or whose request others go into, keeps its place in line for when its author asks again, and one that is deleted
+    /// leaves the line. A request that is ready or closed has left the line, and one that merged, closed or went back to a
+    /// draft frees a place. The end of a run on a branch may be that of the red main one.
     fn hear(&self, event: &GitHubEvent) {
         let mut gone = false;
-        if let (Kind::Push, Some(branch), Some(head)) =
-            (event.kind, &event.branch, &event.head)
-        {
-            let moved =
-                |one: &Finished| one.is(&event.repo, branch) && one.tip.head != *head;
+        let mut asks = false;
+        if let (Kind::Push, Some(branch)) = (event.kind, &event.branch) {
+            let moved = |one: &Finished| {
+                one.is(&event.repo, branch) && Some(&one.tip.head) != event.head.as_ref()
+            };
             if self.line.lock().whole().state().iter().any(moved) {
                 let now = self.clock.now().into();
-                let deleted = event.deletes_branch();
-                gone = deleted;
+                gone = event.head.is_none();
                 self.change(|line| {
                     line.retain_mut(|one| {
                         if !moved(one) {
                             return true;
                         }
-                        if deleted {
+                        // The branch was deleted.
+                        let Some(head) = &event.head else {
                             return false;
-                        }
-                        one.tip.head = head.clone();
-                        one.pushed(now);
+                        };
+                        one.pushed(head, now);
+                        asks |= one.before.is_some();
                         // Those that were to go into it wait for places of their own again.
                         gone |= one.leads() && one.own.is_none();
-                        one.told.is_some()
-                            || one.first.is_some()
-                            || one.apart.is_some()
-                            || one.ran_out
-                            || one.leads() && one.own.is_some()
+                        one.before.is_some() || one.stays()
                     });
                 });
             }
@@ -1094,11 +1374,15 @@ impl Hears for PlaceLine {
                 self.change(|line| line.retain(|one| !left(one)));
             }
         }
-        let frees = matches!(event.change, Some(PrChange::State | PrChange::Aside));
+        let frees = matches!(
+            event.change,
+            Some(PrChange::State | PrChange::Edited | PrChange::Aside)
+        );
         let ends =
             event.kind == Kind::WorkflowRun && !event.going && event.number.is_none();
-        if (frees || gone || ends && self.mends(&event.repo))
-            && self.waiting().iter().any(|one| one.repo == event.repo)
+        if asks
+            || (frees || gone || ends && self.mends(&event.repo))
+                && self.waiting().iter().any(|one| one.repo == event.repo)
         {
             self.bell.ring();
         }

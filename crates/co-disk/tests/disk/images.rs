@@ -101,6 +101,7 @@ fn an_image_goes_only_where_its_registry_holds_it_and_no_container_was_made_from
         rules: &home.rules,
         home: home.folder.path(),
         runner: &docker,
+        unpressed: None,
     };
     let users = Users::now(&docker, None);
     let look = disk.look(SystemClock.now().into(), &users).expect("a look");
@@ -159,6 +160,7 @@ fn an_image_goes_only_where_its_registry_holds_it_and_no_container_was_made_from
     let log = RunLog::at(home.path("runs.jsonl"));
     let run = Run {
         disk: &disk,
+        asked_by: None,
         log: &log,
         users: &|| Users::now(&docker, None),
         stopped: &|| false,

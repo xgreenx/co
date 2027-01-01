@@ -92,7 +92,11 @@ impl Model {
         match (ending.is_error, ending.result) {
             (false, Some(text)) => Ok(Answer { text, spent }),
             (_, result) => Err(AgentError::Failed {
-                said: result.unwrap_or_else(|| "an error with no result".to_owned()),
+                said: match (result, ending.errors.is_empty()) {
+                    (Some(result), _) => result,
+                    (None, false) => ending.errors.join("; "),
+                    (None, true) => "an error with no result".to_owned(),
+                },
                 spent,
             }),
         }

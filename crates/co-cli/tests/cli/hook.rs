@@ -2,13 +2,11 @@
 //! `co hook failed`'s line beside a cut output. The settings `co hook settings` prints.
 
 use std::{
-    collections::{
-        BTreeMap,
-        BTreeSet,
-    },
+    collections::BTreeMap,
     error::Error,
     fs,
     io::Write as _,
+    path::Path,
     process::{
         Command,
         Output,
@@ -38,6 +36,7 @@ use co_core::{
     Home,
     company::CHECKOUT,
 };
+use co_review::reading::Printed;
 use serde::Deserialize;
 
 /// `.claude/settings.json` as Claude Code reads it.
@@ -177,6 +176,7 @@ fn input(session: Option<&str>) -> StopInput {
         stop_hook_active: false,
         transcript_path: None,
         last_assistant_message: None,
+        background_tasks: None,
     }
 }
 
@@ -237,62 +237,6 @@ fn shell(command: &str, stdout: &str) -> ToolCall {
         }),
         ..call("Bash", input)
     }
-}
-
-/// Break: take a message's text for work on the request it names, or a number of any command for a request's.
-#[test]
-fn a_command_names_the_requests_it_works_on() {
-    let cases: [(&str, &[u64]); 9] = [
-        ("gh pr view 202 -R acme/site", &[202]),
-        (
-            "co pr diff https://github.com/acme/site/pull/202 --since",
-            &[202],
-        ),
-        (
-            "git fetch origin pull/202/head && git diff FETCH_HEAD~3",
-            &[202],
-        ),
-        (
-            "co verdict T-0001 https://github.com/acme/site/pull/7 approve --sha abc",
-            &[7],
-        ),
-        ("for n in 7 8; do gh pr checks $n; done", &[7, 8]),
-        (
-            "co msg send dev-1 --body-file - <<'E'\nRead https://github.com/acme/site/pull/202\nE",
-            &[],
-        ),
-        (
-            "cat > note.md <<'E'\nhttps://github.com/acme/site/pull/202\nE",
-            &[],
-        ),
-        ("sleep 30; tail -5 run.log", &[]),
-        ("co msg show 202", &[]),
-    ];
-    for (command, requests) in cases {
-        assert_eq!(
-            shell(command, "").requests(),
-            requests.iter().copied().collect(),
-            "{command}"
-        );
-    }
-}
-
-/// Break: take a link that any command prints for a run it started.
-#[test]
-fn a_command_that_starts_a_workflow_names_its_run_by_the_link_it_printed() {
-    let link = "https://github.com/acme/site/actions/runs/7";
-    let started = BTreeSet::from([link.parse().expect("a run's link")]);
-    let start = "gh workflow run deploy.yml -R acme/site -f stage=test";
-    assert_eq!(shell(start, &format!("{link}\n")).started(), started);
-    let after = format!("cd site && {start}; echo done");
-    assert_eq!(
-        shell(&after, &format!("Started: {link}\ndone\n")).started(),
-        started
-    );
-    for command in ["gh run list -R acme/site", "gh workflow view deploy.yml"] {
-        assert_eq!(shell(command, link).started(), BTreeSet::new(), "{command}");
-    }
-    assert_eq!(shell(start, "").started(), BTreeSet::new());
 }
 
 /// Each way a call touches Rust counts, and none of the others does. Break: leave Bash's output unread, and
@@ -358,10 +302,34 @@ fn failed(input: &str, limit: Option<&str>) -> Result<Output, Box<dyn Error>> {
 
 /// `co hook <name>` on `input`, in a session that keeps `limit` characters of a command's output, or sets no limit.
 fn hook(name: &str, input: &str, limit: Option<&str>) -> Result<Output, Box<dyn Error>> {
+    hook_at(name, input, limit, None)
+}
+
+/// What `co hook <name>` answers `input` in the home `home`; in the test's own where it is none.
+fn hook_at(
+    name: &str,
+    input: &str,
+    limit: Option<&str>,
+    home: Option<&Path>,
+) -> Result<Output, Box<dyn Error>> {
+    let limit = limit.map(|limit| (LIMIT, limit));
+    hook_in(name, input, limit.as_slice(), home)
+}
+
+/// What `co hook <name>` answers `input` in a session with the variables `env` that say what is kept of an output, in the home
+/// `home`; in the test's own where it is none.
+fn hook_in(
+    name: &str,
+    input: &str,
+    env: &[(&str, &str)],
+    home: Option<&Path>,
+) -> Result<Output, Box<dyn Error>> {
     let mut command = Command::new(env!("CARGO_BIN_EXE_co"));
-    command.args(["hook", name]).env_remove(LIMIT);
-    if let Some(limit) = limit {
-        command.env(LIMIT, limit);
+    command.args(["hook", name]);
+    command.env_remove(LIMIT).env_remove(Printed::VARIABLE);
+    command.envs(env.iter().copied());
+    if let Some(home) = home {
+        command.env("HOME", home);
     }
     let mut child = command
         .stdin(Stdio::piped())
@@ -376,11 +344,11 @@ fn hook(name: &str, input: &str, limit: Option<&str>) -> Result<Output, Box<dyn 
     Ok(child.wait_with_output()?)
 }
 
-/// A failed command's output that fills the limit lost its end, and the member reads so beside it; a shorter one, and
-/// one in a session with no limit, adds nothing. Claude Code trims the newline the cut left, so an output one short of
-/// the limit was cut too. A failure that names no exit code is all output.
-/// Break: compare without the trimmed characters; the output of 9,999 adds nothing. Or drop the first line whatever it
-/// says; the one without an exit code adds nothing.
+/// A failed command's output that fills the limit may have lost its end, and the member reads so beside it; a shorter one
+/// adds nothing. Claude Code trims the newline the cut left, so an output one short of the limit was cut too. A failure
+/// that names no exit code is all output.
+/// Break: compare without what an output can seem shorter; the output of 9,999 adds nothing. Or drop the first line
+/// whatever it says; the one without an exit code adds nothing.
 #[test]
 fn a_failed_command_s_cut_output_is_named() -> Result<(), Box<dyn Error>> {
     let input = |opens: &str, length: usize| {
@@ -389,7 +357,7 @@ fn a_failed_command_s_cut_output_is_named() -> Result<(), Box<dyn Error>> {
             r#"{{"hook_event_name":"PostToolUseFailure","tool_name":"Bash","error":"{opens}{output}"}}"#
         )
     };
-    let said = r#"{"hookSpecificOutput":{"hookEventName":"PostToolUseFailure","additionalContext":"The end of this command's output is missing: only its first 10000 characters are here. If it changes nothing, run it again into a file, `<command> > <file> 2>&1`, and read the file's last lines."}}"#;
+    let said = r#"{"hookSpecificOutput":{"hookEventName":"PostToolUseFailure","additionalContext":"The end of this command's output may be missing: Claude Code keeps only its first 10000 bytes. If it changes nothing, run it again into a file, `<command> > <file> 2>&1`, and read the file's last lines."}}"#;
     let exited = r"Exit code 3\n";
     for (opens, length, limit, answer) in [
         (exited, 10_000, Some("10000"), format!("{said}\n")),
@@ -409,10 +377,73 @@ fn a_failed_command_s_cut_output_is_named() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-/// `co msg inbox` marks what it prints read, so a cut output names its messages: by id in the file the output went to,
-/// or, for a failed command, in the inbox's whole list. An output that holds no message, a short one, and a cut one
-/// that marked nothing name nothing.
-/// Break: read the file's name as `persisted_output_path`; the long output adds nothing.
+/// What Claude Code hands the hook of a command that failed, once it took `left_out` characters out of the middle.
+fn without_middle(left_out: usize) -> String {
+    let (before, after) = ("x".repeat(4_988), "x".repeat(5_000));
+    format!(
+        r"Exit code 1\n{before}\n\n... [{left_out} characters truncated] ...\n\n{after}"
+    )
+}
+
+/// What Claude Code hands the hook of a command that printed `lines` numbered lines in Cyrillic and failed: of its first
+/// 30,000 bytes the two ends, of 5,000 characters each.
+fn cyrillic(lines: usize) -> String {
+    let mut printed = String::from("Exit code 1");
+    let opens = printed.len() + 1;
+    for line in 1..=lines {
+        printed.push_str(&format!("\nстрока номер {line}"));
+    }
+    let kept = printed.floor_char_boundary(opens + 30_000);
+    let kept: Vec<char> = printed[..kept].chars().collect();
+    let left_out = kept.len() - 10_000;
+    let before: String = kept[..5_000].iter().collect();
+    let after: String = kept[5_000 + left_out..].iter().collect();
+    format!("{before}\n\n... [{left_out} characters truncated] ...\n\n{after}")
+        .replace('\n', r"\n")
+}
+
+/// Claude Code leaves 10,000 characters of any failed command's output, so what it took out of the middle counts towards the
+/// limit: that of `CO_OUTPUT_SHOWN`, which stands beside `bashOutputMaxChars`, else of `BASH_MAX_OUTPUT_LENGTH`, else 30,000.
+/// The numbers of 19,804, 99,357 and 117,804 are those of `seq 1 20000; false` and `seq 1 30000; false` in Claude Code 2.1.354.
+/// Break: count only the text that came; no lost end is told. Or let the variable win over the setting; the output of
+/// 109,357 that is there to its end is told as cut. Or believe the line wherever it stands; the command's own is counted.
+/// Or add the characters of the middle to the bytes that came; the lost end of the 1,600 lines in Cyrillic is not told.
+#[test]
+fn the_middle_that_is_missing_counts_towards_the_limit() -> Result<(), Box<dyn Error>> {
+    let own = r"Exit code 1\na log\n\n... [99357 characters truncated] ...\n\nits end";
+    let (variable, setting) = ((LIMIT, "30000"), (Printed::VARIABLE, "128000"));
+    for (error, env, limit) in [
+        (without_middle(19_804), &[variable][..], Some(30_000)),
+        (without_middle(19_804), &[], Some(30_000)),
+        (without_middle(9_804), &[(LIMIT, "20000")], Some(20_000)),
+        (without_middle(1_855), &[variable], None),
+        (without_middle(99_357), &[variable, setting], None),
+        (without_middle(117_804), &[variable, setting], Some(128_000)),
+        (own.to_owned(), &[variable], None),
+        (cyrillic(1_600), &[variable], Some(30_000)),
+        (cyrillic(900), &[variable], None),
+    ] {
+        let input = format!(
+            r#"{{"hook_event_name":"PostToolUseFailure","tool_name":"Bash","error":"{error}"}}"#
+        );
+        let out = hook_in("failed", &input, env, None)?;
+        let said = String::from_utf8(out.stdout)?;
+        let told = limit.map(|limit| {
+            format!("may be missing: Claude Code keeps only its first {limit} bytes")
+        });
+        match told {
+            Some(told) => assert!(said.contains(&told), "{env:?}: {said}"),
+            None => assert_eq!(said, "", "{env:?}"),
+        }
+    }
+    Ok(())
+}
+
+/// A call that marked messages read, by whatever command line, whose output was cut names them: by id where the file the
+/// output went to holds them, or, for a failed command, in the inbox's whole list. A short output, one whose file holds
+/// none of them, and a call that marked nothing name nothing, whatever words stand in its command line.
+/// Break: read the file's name as `persisted_output_path`; the long output adds nothing. Name all that the call marked;
+/// the message the file does not hold is named. Judge by the command line; the script's messages are not named.
 #[test]
 fn a_cut_output_that_read_messages_says_where_they_are() -> Result<(), Box<dyn Error>> {
     let folder = tempfile::tempdir()?;
@@ -425,40 +456,93 @@ fn a_cut_output_that_read_messages_says_where_they_are() -> Result<(), Box<dyn E
     };
     let (file, messages) = answer(
         "messages.txt",
-        "a log\nM-200012 from lead-2 to dev-2 (dev-2) at 04:50\nM-200009 from lead-2 waits\n\nM-200013 from manager to dev-2 (dev-2) at 04:51\nGo.\n",
+        "a log\nM-200012 from lead-2 to dev-2 (dev-2) at 04:50\n\nM-200013 from manager to dev-2 (dev-2) at 04:51\nGo.\n",
     )?;
     let (_, log) = answer("log.txt", "a line from a log\n")?;
-    let short = r#""tool_response":{"stdout":"no unread messages"}"#;
-    let cut = format!(r#""error":"Exit code 1\n{}""#, "x".repeat(10_000));
+    let short = r#""tool_response":{"stdout":"M-200012 from lead-2"}"#;
+    let cut = format!(r#""error":"{}""#, without_middle(19_804));
+    let middle = format!(r#""error":"{}""#, without_middle(1_855));
     let in_file = format!(
         "The file {file} holds messages M-200012, M-200013, which count as read now"
     );
     let in_list = "run `co msg inbox --all > <file>`";
-    let inbox = "date; bin/co msg inbox < /dev/null";
-    for (name, command, answer, says) in [
-        ("post", inbox, messages.as_str(), Some(in_file.as_str())),
-        ("post", "seq 1 5000", &messages, None),
-        ("post", inbox, &log, None),
-        ("post", inbox, short, None),
-        ("failed", inbox, &cut, Some(in_list)),
+    let read = ["M-200012", "M-200013", "M-200014"];
+    let (script, inbox) = ("./morning.sh", "date; bin/co msg inbox < /dev/null");
+    for (name, command, read, answer, says) in [
+        (
+            "post",
+            script,
+            &read[..],
+            messages.as_str(),
+            Some(in_file.as_str()),
+        ),
+        ("post", inbox, &[], &messages, None),
+        ("post", script, &read, &log, None),
+        ("post", script, &read, short, None),
+        ("failed", script, &read, &cut, Some(in_list)),
+        ("failed", script, &read, &middle, Some(in_list)),
+        ("failed", inbox, &[], &cut, None),
     ] {
+        let home = tempfile::tempdir()?;
+        let ids = read
+            .iter()
+            .map(|id| id.parse())
+            .collect::<Result<Vec<_>, _>>()?;
+        Lines::of(&Home::at(home.path())).note_read(&"c-1".parse()?, &ids)?;
         let input = format!(
-            r#"{{"tool_name":"Bash","tool_input":{{"command":"{command}"}},{answer}}}"#
+            r#"{{"session_id":"c-1","tool_name":"Bash","tool_input":{{"command":"{command}"}},{answer}}}"#
         );
-        let said = String::from_utf8(hook(name, &input, Some("10000"))?.stdout)?;
+        let out = hook_at(name, &input, Some("30000"), Some(home.path()))?;
+        let said = String::from_utf8(out.stdout)?;
+        let named = [in_file.as_str(), in_list, "count as read"]
+            .into_iter()
+            .filter(|line| said.contains(line))
+            .count();
         match says {
             Some(line) => assert!(said.contains(line), "{name} {command}: {said}"),
-            None => assert_eq!(said, "", "{name} {command}"),
+            None => assert_eq!(named, 0, "{name} {command}: {said}"),
         }
     }
-    let input = format!(
-        r#"{{"tool_name":"Bash","tool_input":{{"command":"seq 1 5000"}},{cut}}}"#
-    );
-    let said = String::from_utf8(hook("failed", &input, Some("10000"))?.stdout)?;
-    assert!(
-        !said.contains(in_list),
-        "a command that marked nothing: {said}"
-    );
+    Ok(())
+}
+
+/// Of two calls that ran at once, a helper's for one, the one that ends first leaves the messages that the other marked read,
+/// whether it ended well or failed.
+/// Break: take the whole note with the first call; the second one's messages are not named.
+#[test]
+fn a_call_leaves_the_messages_that_the_one_beside_it_read() -> Result<(), Box<dyn Error>>
+{
+    let folder = tempfile::tempdir()?;
+    let file = folder.path().join("messages.txt");
+    fs::write(&file, "M-200013 from manager to dev-2 (dev-2) at 04:51\n")?;
+    let file = file.display();
+    let long =
+        format!(r#""tool_response":{{"stdout":"","persistedOutputPath":"{file}"}}"#);
+    let told = format!("The file {file} holds messages M-200013, which count as read");
+    for (name, first) in [
+        (
+            "post",
+            r#""tool_response":{"stdout":"M-200012 from lead-2"}"#,
+        ),
+        ("failed", r#""error":"Exit code 1\nM-200012 from lead-2""#),
+    ] {
+        let home = tempfile::tempdir()?;
+        let ids = ["M-200012".parse()?, "M-200013".parse()?];
+        Lines::of(&Home::at(home.path())).note_read(&"c-1".parse()?, &ids)?;
+        let ends = |name: &str, answer: &str| -> Result<String, Box<dyn Error>> {
+            let input = format!(
+                r#"{{"session_id":"c-1","tool_name":"Bash","tool_input":{{"command":"./morning.sh"}},{answer}}}"#
+            );
+            let out = hook_at(name, &input, Some("10000"), Some(home.path()))?;
+            Ok(String::from_utf8(out.stdout)?)
+        };
+        let said = ends(name, first)?;
+        assert!(!said.contains("as read"), "{name}: {said}");
+        let said = ends("post", &long)?;
+        assert!(said.contains(&told), "after {name}: {said}");
+        let said = ends("post", &long)?;
+        assert!(!said.contains("as read"), "told twice: {said}");
+    }
     Ok(())
 }
 

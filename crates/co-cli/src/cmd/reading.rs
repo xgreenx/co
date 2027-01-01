@@ -11,7 +11,10 @@ use co_command::ghapp::{
     Elsewhere,
     Mint,
 };
-use co_core::Build;
+use co_core::{
+    Build,
+    Live,
+};
 use co_github::{
     Gh,
     MainRow,
@@ -19,7 +22,7 @@ use co_github::{
 };
 use co_watch::{
     ownlogin::Refused,
-    watched::LiveRows,
+    watched::WatchedRows,
 };
 
 /// The tokens of the App `app.toml` of this build names, read at each ask; none in a company without an App.
@@ -45,7 +48,7 @@ impl AppReads {
     }
 
     /// The same for a daemon, whose heads count as tested by the jobs that `watched` names at each look.
-    pub fn github_as_it_runs(self, gh: PathBuf, watched: LiveRows) -> Gh {
+    pub fn github_as_it_runs(self, gh: PathBuf, watched: Live<WatchedRows>) -> Gh {
         Gh::new(gh)
             .testing_by(move || watched.now().mains.clone())
             .reading_with(self)

@@ -12,14 +12,18 @@ layer = 2
 
 [lib]
 test = false
+bench = false
 
 [dependencies]
 co-core.workspace = true
 co-docker.workspace = true
+# co-github: which pull requests a commit belongs to, and how each stands.
+co-github.workspace = true
 # co-run: an empty repository that borrows a clone's objects.
 co-run.workspace = true
 # co-sys: a disk's free space, and a build's lock.
 co-sys.workspace = true
+jiff = { workspace = true, features = ["serde"] }
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
@@ -29,6 +33,7 @@ tracing.workspace = true
 co-fixtures = { workspace = true, features = ["test-helpers"] }
 rustix.workspace = true
 tempfile.workspace = true
+toml.workspace = true
 
 [lints]
 workspace = true

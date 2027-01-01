@@ -21,6 +21,7 @@ pub mod needs;
 pub mod notes;
 mod projects;
 pub mod reminders;
+pub mod reviews;
 mod signature;
 pub mod stages;
 mod terms;

@@ -1,5 +1,7 @@
 //! `msg.taken` through its served route: a mark ends the ask its member has open and reaches the sender in no message.
 
+use std::collections::BTreeSet;
+
 use co_core::{
     Never,
     PullRequestRef,
@@ -9,6 +11,7 @@ use co_core::{
 use co_fixtures::member_name;
 use co_messages::{
     envelope::{
+        AnsweredBy,
         Kind,
         MergeAsk,
         MessageId,
@@ -84,6 +87,8 @@ fn a_mark_ends_the_ask_with_no_message_and_its_sender_is_shown_it_for_an_hour() 
         id: ask,
         by: "me".to_owned(),
         at: desk.at(),
+        acts: Vec::new(),
+        missed: Vec::new(),
     };
     assert_eq!(desk.reading.taken(LEAD), Ok(vec![mark]));
     assert_eq!(desk.reading.taken(ME), Ok(vec![]));
@@ -102,8 +107,9 @@ fn an_answer_is_marked_and_another_member_s_message_is_not() {
         to: "me".to_owned(),
         text: "main".to_owned(),
         notice: false,
-        ask: false,
+        ask: None,
         files: Vec::new(),
+        about: None,
     };
     let answer = desk.resolved(LEAD, answer).id;
     assert_eq!(
@@ -118,6 +124,32 @@ fn an_answer_is_marked_and_another_member_s_message_is_not() {
         shown.iter().map(|mark| mark.id).collect::<Vec<_>>(),
         [answer]
     );
+}
+
+/// Break: look for the number from the chat as the last sender alone.
+#[test]
+fn an_ask_from_a_chat_that_was_handed_on_ends_with_what_brought_it() {
+    let desk = Desk::new();
+    let ask: MessageId = format!("M-{}", 900_001).parse().expect("an id");
+    let sent = Sent {
+        id: ask,
+        sender: "S-0001".to_owned(),
+        ..desk.room.logged(desk.send(LEAD, "me", "why is it red?"))
+    };
+    desk.room.add(vec![Record::Sent(sent)]).expect("an append");
+    let hand = Resolve::Hand {
+        item: ask,
+        to: member_name("other"),
+        text: "yours: you painted it".to_owned(),
+    };
+    desk.resolved(ME, hand);
+    let chat = "S-0001".parse().expect("a number");
+    assert!(desk.room.read(|mailroom| mailroom.owes_chat(chat)));
+    let marks = desk
+        .room
+        .read(|mailroom| mailroom.marks_chats(&BTreeSet::from([chat]), desk.at()));
+    desk.room.add(marks).expect("an append");
+    assert_eq!(desk.room.read(Mailroom::chats_owed), BTreeSet::new());
 }
 
 /// Break: mark the owner's word, and it ends with no answer the owner reads.
@@ -149,16 +181,14 @@ fn a_merge_line_stands_until_its_merge_and_takes_no_mark() {
     let line = Outgoing {
         address: "me".to_owned(),
         text: format!("Merge {pr}."),
-        kind: Kind::Ask,
-        no_deadline: false,
-        merge: Some(MergeAsk {
+        kind: Kind::Ask(AnsweredBy::Merge(MergeAsk {
             pr: pr.clone(),
             sha: "1".repeat(40),
             tested_on: "2".repeat(40),
-            joint: false,
             unnamed: None,
             by_itself: None,
-        }),
+        })),
+        about: None,
     };
     let line = Desk::ask::<SendRoute, _>(desk.sending.clone(), LEAD, &line)
         .expect("a merge line")
@@ -204,10 +234,12 @@ fn a_mark_alone_ends_the_ask_of_a_chat() {
         to: to.to_owned(),
         text: "Which door?".to_owned(),
         notice: false,
-        ask: false,
+        ask: None,
         files: Vec::new(),
+        about: None,
     };
-    let whole = "S-0007 is a task from a chat, and nobody there reads a message: `co msg taken <id>` ends its ask.";
+    let whole = "S-0007 came from a chat, and nobody there reads a message: `co slack say S-0007 --body-file -` says \
+                 something in its thread, and `co msg taken <id>` ends the ask of a task.";
     for to in ["S-0007", "chat"] {
         assert_eq!(desk.resolve(ME, answer(to)), Err(whole.to_owned()));
     }
@@ -239,8 +271,9 @@ fn a_mark_alone_ends_the_ask_of_the_watcher() {
         to: WATCHER.to_owned(),
         text: "Tomorrow.".to_owned(),
         notice: false,
-        ask: false,
+        ask: None,
         files: Vec::new(),
+        about: None,
     };
     let refused = desk.resolve(ME, answer).expect_err("nobody reads it");
     assert!(refused.contains("`co msg taken <id>`"), "{refused}");
@@ -260,16 +293,14 @@ fn the_last_merge_line_of_a_member_takes_the_place_of_those_before_it() {
         let line = Outgoing {
             address: "me".to_owned(),
             text: format!("Merge {pr}."),
-            kind: Kind::Ask,
-            no_deadline: false,
-            merge: Some(MergeAsk {
+            kind: Kind::Ask(AnsweredBy::Merge(MergeAsk {
                 pr: pr.clone(),
                 sha: "1".repeat(40),
                 tested_on: "2".repeat(40),
-                joint: false,
                 unnamed: None,
                 by_itself,
-            }),
+            })),
+            about: None,
         };
         let sent = Desk::ask::<SendRoute, _>(desk.sending.clone(), LEAD, &line);
         sent.expect("a merge line").id
@@ -289,8 +320,9 @@ fn the_last_merge_line_of_a_member_takes_the_place_of_those_before_it() {
         to: "lead-1".to_owned(),
         text: "not today".to_owned(),
         notice: true,
-        ask: false,
+        ask: None,
         files: Vec::new(),
+        about: None,
     };
     desk.resolved(ME, answer);
     assert_eq!(last(), []);
@@ -308,16 +340,14 @@ fn a_notice_leaves_a_merge_line_open_and_an_answer_ends_it() {
     let line = Outgoing {
         address: "me".to_owned(),
         text: format!("Merge {pr}."),
-        kind: Kind::Ask,
-        no_deadline: false,
-        merge: Some(MergeAsk {
+        kind: Kind::Ask(AnsweredBy::Merge(MergeAsk {
             pr: pr.clone(),
             sha: "1".repeat(40),
             tested_on: "2".repeat(40),
-            joint: false,
             unnamed: None,
             by_itself: None,
-        }),
+        })),
+        about: None,
     };
     let line = Desk::ask::<SendRoute, _>(desk.sending.clone(), LEAD, &line)
         .expect("a merge line")
@@ -328,8 +358,9 @@ fn a_notice_leaves_a_merge_line_open_and_an_answer_ends_it() {
             to: "lead-1".to_owned(),
             text: text.to_owned(),
             notice,
-            ask: false,
+            ask: None,
             files: Vec::new(),
+            about: None,
         };
         desk.resolved(ME, answer).line
     };
@@ -357,16 +388,14 @@ fn a_line_a_notice_answered_stays_a_person_s_to_merge_before_and_after_a_hand() 
         let line = Outgoing {
             address: "me".to_owned(),
             text: format!("Merge {pr}."),
-            kind: Kind::Ask,
-            no_deadline: false,
-            merge: Some(MergeAsk {
+            kind: Kind::Ask(AnsweredBy::Merge(MergeAsk {
                 pr: pr.clone(),
                 sha: "1".repeat(40),
                 tested_on: "2".repeat(40),
-                joint: false,
                 unnamed: None,
                 by_itself: Some(ByItself { after: Vec::new() }),
-            }),
+            })),
+            about: None,
         };
         let line = Desk::ask::<SendRoute, _>(desk.sending.clone(), LEAD, &line)
             .expect("a merge line")
@@ -377,8 +406,9 @@ fn a_line_a_notice_answered_stays_a_person_s_to_merge_before_and_after_a_hand() 
                 to: to.to_owned(),
                 text: "Wait, I look at it.".to_owned(),
                 notice: true,
-                ask: false,
+                ask: None,
                 files: Vec::new(),
+                about: None,
             };
             desk.resolved(who, note);
         };

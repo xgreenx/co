@@ -18,16 +18,15 @@ impl Starting<'_> {
         let Common { daemon, staff, .. } = self.common;
         let build = Build::at(daemon.main.join(BUILD));
         let queue = self.queue()?;
-        let weekly = WeeklyRuns::of(
-            &build,
-            Arc::clone(staff),
-            Arc::clone(daemon.store.reading()),
-            queue,
-        )
-        .map(Some);
-        if let Some(weekly) = self.starts.part("the weekly runs are not told", weekly) {
-            self.start(weekly)?;
-        }
-        Ok(())
+        let (staff, store) = (Arc::clone(staff), Arc::clone(daemon.store.reading()));
+        self.start_live(&daemon.parts.weekly, move |schedules| {
+            Some(WeeklyRuns::of(
+                schedules.clone(),
+                build.clone(),
+                Arc::clone(&staff),
+                Arc::clone(&store),
+                queue.clone(),
+            ))
+        })
     }
 }

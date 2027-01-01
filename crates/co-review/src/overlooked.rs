@@ -4,6 +4,7 @@
 use std::{
     collections::BTreeSet,
     fmt,
+    ptr,
     sync::Arc,
 };
 
@@ -15,11 +16,14 @@ use co_core::{
     Tags,
     TaskId,
     Trigger,
+    Verdict,
 };
 use co_store::{
     roster::Directory,
     task::{
         Given,
+        Listing,
+        TAKE_BACK,
         Task,
         Tasks as _,
     },
@@ -114,29 +118,38 @@ impl Missed for Task {
         let mut found = Vec::new();
         for (place, no) in given.iter().enumerate() {
             let at = Timestamp::from(no.at);
-            let Some(pr) = no.body.subject.pull_request() else {
+            let Some(pr) = no.body.subject.of(self).link() else {
                 continue;
             };
-            if at < since
-                || at > until
-                || no.body.decision != Decision::Changes
-                || self.self_reviewer(pr) == Some(own)
-            {
+            if at < since || at > until || no.body.decision != Decision::Changes {
                 continue;
             }
-            let before = given[..place].iter().rev().find(|mine| {
+            // An author's word on its own work is no review; what it said before the change was its own is one.
+            let thread = self.thread(&pr.into());
+            let is_own = |mine: &Verdict| {
+                let mut own = thread.iter().filter(|entry| entry.is_own());
+                own.any(|entry| entry.verdict().is_some_and(|given| ptr::eq(given, mine)))
+            };
+            let before = given[..place].iter().rev().filter(|mine| {
                 self.member_id(mine.session) == own
-                    && mine.body.subject == no.body.subject
+                    && mine.body.subject.of(self).link() == Some(pr)
                     && mine.body.role == no.body.role
+                    && !is_own(mine.body)
             });
-            if before.is_none_or(|mine| {
-                mine.body.decision != Decision::Approve || mine.body.sha != no.body.sha
-            }) {
+            let standing = before.take_while(|mine| {
+                mine.body.decision == Decision::Approve && mine.body.sha == no.body.sha
+            });
+            // The first yes of those in a row: the same one said again stands no shorter.
+            let Some(first) = standing.last() else {
                 continue;
-            }
+            };
             let pr = pr.clone();
             let by = self.member_id(no.session);
             let what = if by == own {
+                // The reviewer read the thread once its yes was recorded, and mends that.
+                if at <= Timestamp::from(first.at) + TAKE_BACK {
+                    continue;
+                }
                 What::OwnBack { pr }
             } else {
                 let mut findings = no.body.findings.iter();
@@ -154,6 +167,14 @@ impl Missed for Task {
         }
         found
     }
+}
+
+/// What [`Company::judge_reviews`] read and did.
+pub struct ReviewsRead {
+    /// The tasks, as they were before it.
+    pub tasks: Listing,
+    /// Whether it recorded answers: what is still open has other numbers then.
+    pub is_recorded: bool,
 }
 
 impl Company<'_> {
@@ -197,6 +218,25 @@ impl Company<'_> {
         Ok(Overlooked(Asked::of(owed, &[])?))
     }
 
+    /// How often what the reviews of this session's member missed was numbered anew, on whichever task: with each verdict that it
+    /// gave, and with each answer that [`Company::judge_reviews`] recorded, also before a verdict that was then refused.
+    pub fn misses_numbered(&self) -> Result<usize, CompanyError> {
+        let directory = Directory::load(self.store)?;
+        let own = directory.member(&self.session).unwrap_or(&self.session.id);
+        let tasks = self.store.tasks()?.tasks;
+        let numbered = tasks.iter().map(|task| {
+            let given = task
+                .verdicts()
+                .filter(|given| task.member_id(given.session) == own);
+            let answered = task.events.iter().filter(|event| {
+                matches!(event.body, Body::ReviewsJudged(_))
+                    && task.member_id(&event.session) == own
+            });
+            given.count() + answered.count()
+        });
+        Ok(numbered.sum())
+    }
+
     /// Records in `task_id` what this session's member says of what its reviews had missed by its last verdict, before
     /// its next one. Refused while it has not said it of each. Where it owes nothing, the answers are those of a command
     /// sent again, and nothing is written.
@@ -204,13 +244,14 @@ impl Company<'_> {
         &mut self,
         task_id: &TaskId,
         answers: &[MetAnswer],
-    ) -> Result<(), CompanyError> {
+    ) -> Result<ReviewsRead, CompanyError> {
         let directory = Directory::load(self.store)?;
         let own = directory
             .member(&self.session)
             .unwrap_or(&self.session.id)
             .to_owned();
-        let tasks = self.store.tasks()?.tasks;
+        let listing = self.store.tasks()?;
+        let tasks = &listing.tasks;
         let last = tasks.iter().filter_map(|task| {
             let mut given = task.verdicts().rev();
             given
@@ -218,11 +259,17 @@ impl Company<'_> {
                 .map(|given| given.at)
         });
         let Some(last) = last.max() else {
-            return Ok(())
+            return Ok(ReviewsRead {
+                tasks: listing,
+                is_recorded: false,
+            });
         };
-        let owed = self.owed(&tasks, &own, last.into())?;
+        let owed = self.owed(tasks, &own, last.into())?;
         if owed.is_empty() {
-            return Ok(());
+            return Ok(ReviewsRead {
+                tasks: listing,
+                is_recorded: false,
+            });
         }
         let asked = Asked::of(owed, answers)?;
         if !asked.answered() {
@@ -238,12 +285,16 @@ impl Company<'_> {
             let speaker = Speaker {
                 by: directory.label(&own),
                 row: None,
-                tasks: &tasks,
+                tasks,
                 waits: "no verdict is recorded yet.",
             };
             let met = self.said(write, &speaker, asked.clone())?;
             self.append(write, task_id.as_str(), ReviewsJudged { met }.into(), None)?;
-            Ok(())
+            Ok::<_, CompanyError>(())
+        })?;
+        Ok(ReviewsRead {
+            tasks: listing,
+            is_recorded: true,
         })
     }
 }

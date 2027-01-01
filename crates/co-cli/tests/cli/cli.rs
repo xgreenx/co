@@ -12,6 +12,11 @@ use co_core::{
     SECURITY_AUDITOR,
     TEAM_LEAD,
 };
+use co_messages::files::{
+    LARGEST,
+    MOST,
+};
+use co_sys::Bytes;
 use std::{
     error::Error,
     io,
@@ -148,4 +153,22 @@ fn the_help_of_each_command_names_a_role_by_words() {
         open.extend(command.get_subcommands().cloned());
     }
     assert_eq!(found, Vec::<String>::new());
+}
+
+/// Break: write a file's size or the number of files by hand in the help of `co msg send`.
+#[test]
+fn the_help_of_a_sent_file_names_the_bounds_that_hold() {
+    let mut command = Cli::command();
+    let send = command
+        .find_subcommand_mut("msg")
+        .and_then(|msg| msg.find_subcommand_mut("send"))
+        .expect("`co msg send` is a command");
+    let file = send
+        .get_arguments()
+        .find(|argument| argument.get_id() == "file")
+        .and_then(|argument| argument.get_help())
+        .expect("`--file` has a help")
+        .to_string();
+    let bounds = format!("{} at most, up to {MOST} of them", Bytes(LARGEST));
+    assert!(file.contains(&bounds), "{file}");
 }

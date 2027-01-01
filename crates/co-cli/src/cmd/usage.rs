@@ -18,8 +18,8 @@ use co_core::{
 use co_messages::queue::QueueCheck;
 use co_usage::{
     Ask,
+    Prices,
     UsageRoute,
-    tokens::PriceList,
 };
 use jiff::civil::Date;
 
@@ -36,7 +36,7 @@ const ANSWER: Duration = Duration::from_secs(50);
 
 /// `co usage --json`: reads the tasks and staff the board hands it on standard input, `co task list --json`'s object
 /// with `co staff list --json`'s list as `staff`, and prints the version-3 document. `co usage --prices` prints each
-/// model's list price and reads nothing.
+/// model's list price and reads no log.
 #[derive(Debug, Args)]
 #[group(skip)]
 #[command(group(ArgGroup::new("form").required(true).args(["json", "prices"])))]
@@ -64,7 +64,8 @@ impl CliCommand for UsageArgs {
         _checked: Checked<Self>,
     ) -> Result<ExitCode, Refusal> {
         if self.prices {
-            ctx.out.print(PriceList)?;
+            ctx.out
+                .print(Prices::of(ctx.company.build()).map_err(Refusal::of)?)?;
             return Ok(ExitCode::SUCCESS);
         }
         let mut ask: Ask = serde_json::from_reader(io::stdin().lock()).map_err(|e| {

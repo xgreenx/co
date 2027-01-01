@@ -1,0 +1,7 @@
+# The PRs that a commit belongs to, of which GitHub names no closed one, with whether each comes from another repository
+# and who opened it. `co run` asks it of the commits of a clone that no branch holds.
+fragment Carriers on Commit {
+  associatedPullRequests(first: 20) {
+    nodes { url isCrossRepository author { login __typename } }
+  }
+}

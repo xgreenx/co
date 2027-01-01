@@ -6,6 +6,7 @@ use crate::{
         GitHubEvent,
         MissedRoute,
     },
+    headchecks::HeadChecks,
     hook::notices::Notices,
     prs::Hears,
 };
@@ -58,22 +59,28 @@ impl<H: Handler> Handler for Arrivals<H> {
 }
 
 /// The `watch.missed` route, on a channel of one place, so what the listener tells while nobody waits for it is heard
-/// as one; what a carry kept by the events that came stands no more.
-pub struct Misses {
+/// as one; what was kept by the events that came stands no more.
+pub struct Misses<G> {
     /// Where each is announced.
     pub missing: SyncSender<()>,
+    /// Where it is announced as each event is, after `missing`: a missed delivery reached the listener too.
+    pub arrived: SyncSender<()>,
     /// What keeps answers by the events that come.
     pub carry: Arc<KeptCarry>,
+    /// The checks that stand longer where events come.
+    pub checks: Arc<HeadChecks<G>>,
 }
 
-impl Serves for Misses {
+impl<G: Send + Sync> Serves for Misses<G> {
     type Route = MissedRoute;
     type Error = Infallible;
 
     fn serve(&self, (): ()) -> Result<(), Infallible> {
         self.carry.missed();
+        self.checks.missed();
         // A full channel already says so; a closed one has nobody waiting.
         let _ = self.missing.try_send(());
+        let _ = self.arrived.try_send(());
         Ok(())
     }
 }

@@ -22,8 +22,6 @@ pub struct Traffic {
     sent: HashMap<String, Vec<(Timestamp, MessageId)>>,
     /// The messages sent to each member.
     received: HashMap<String, ById<MessageId, ()>>,
-    /// When a message first named each member, as its sender or a recipient.
-    first: HashMap<String, Timestamp>,
 }
 
 impl Traffic {
@@ -36,7 +34,6 @@ impl Traffic {
                 self.sent.insert(sent.sender.clone(), vec![(at, sent.id)]);
             }
         }
-        self.named(&sent.sender, at);
         for to in &sent.to {
             match self.received.get_mut(to) {
                 Some(ids) => ids.put(sent.id, ()),
@@ -46,7 +43,14 @@ impl Traffic {
                     .or_default()
                     .put(sent.id, ()),
             }
-            self.named(to, at);
+        }
+    }
+
+    /// Notes that `id`, sent to an action, reached `member`.
+    pub(crate) fn reached_by(&mut self, member: &str, id: MessageId) {
+        let ids = self.received.entry(member.to_owned()).or_default();
+        if !ids.holds(id) {
+            ids.put(id, ());
         }
     }
 
@@ -92,23 +96,5 @@ impl Traffic {
     /// Whether `id` is a message sent to `member`.
     pub fn received(&self, member: &str, id: MessageId) -> bool {
         self.received.get(member).is_some_and(|ids| ids.holds(id))
-    }
-
-    /// Whether a message named `member`, as its sender or a recipient, at `at` or before.
-    pub fn known_by(&self, member: &str, at: At) -> bool {
-        self.first
-            .get(member)
-            .is_some_and(|first| *first <= Timestamp::from(at))
-    }
-
-    /// Keeps `at` as `member`'s first moment if no message named it earlier. A member already named costs no
-    /// allocation, here or in [`Traffic::add`].
-    fn named(&mut self, member: &str, at: Timestamp) {
-        match self.first.get_mut(member) {
-            Some(first) => *first = (*first).min(at),
-            None => {
-                self.first.insert(member.to_owned(), at);
-            }
-        }
     }
 }

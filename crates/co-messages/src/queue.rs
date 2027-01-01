@@ -18,7 +18,9 @@ use co_core::{
     daemon::Route,
 };
 use co_store::{
+    Mover,
     called::called,
+    order::Subtask,
     roster::Directory,
     stamp::UtcDay as _,
 };
@@ -34,6 +36,7 @@ use serde::{
 
 use crate::{
     envelope::{
+        AnsweredBy,
         MessageId,
         SentTo,
     },
@@ -46,6 +49,11 @@ use crate::{
             Wake,
         },
         self_merges::StartedMerge,
+    },
+    msg::acted::{
+        Acts,
+        Named,
+        OwedAct,
     },
 };
 
@@ -63,6 +71,9 @@ pub enum Item {
         at: At,
         /// The review that answers it, when one pull request's does.
         review: Option<ReviewAsk>,
+        /// What it names that the member has not written on yet, once it wrote on another part of it.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        left: Vec<Named>,
     },
     /// A message to the member that it has not read: reading it clears the item.
     Unread {
@@ -123,11 +134,14 @@ pub struct ReviewAsk {
     pub sender: String,
 }
 
-/// Where the daemon reads which closed tasks a member owes its answer on what it learned.
+/// Where the daemon reads what the tasks say of the asks and the answers a member owes.
 pub trait Owing: Send + Sync {
     /// The closed tasks whose close left the member with session `member` owing its
     /// answer on what it learned, not given since.
     fn learned(&self, member: &str) -> Result<Vec<TaskId>, Refusal>;
+
+    /// What came of what `owed` wait for.
+    fn acts(&self, owed: &[OwedAct]) -> Result<Acts, Refusal>;
 }
 
 /// How the caller resolves one ask of its own queue. The daemon refuses to hand on or park an ask that is not the
@@ -146,12 +160,15 @@ pub enum Resolve {
         /// An acknowledgement: it closes the ask and rides with the asker's next wake instead of prompting it.
         #[serde(default)]
         notice: bool,
-        /// The answer asks one back, so it waits in the asker's queue; any other closes as it is read.
-        #[serde(default)]
-        ask: bool,
+        /// What answers what it asks back, so it waits in the asker's queue; any other closes as it is read.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        ask: Option<AnsweredBy>,
         /// The files that go with it, stored before; only an answer to the owner carries any.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         files: Vec<Picked>,
+        /// With `ask`: the row of the caller's that waits for what it asks back.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        about: Option<Subtask>,
     },
     /// Hand the ask on to another member of the staff, as a new ask in that member's queue.
     Hand {
@@ -281,6 +298,8 @@ impl Route for MergeLookRoute {
 pub struct MergeLook {
     /// What keeps it from merging by itself, in words.
     pub text: String,
+    /// Whose move it waits for; none where a daemon of an earlier version judged it, which did not tell.
+    pub mover: Option<Mover>,
     /// When it was judged.
     pub at: At,
     /// Whether something of it changed since, or that was long ago: it is judged anew by now.
@@ -369,15 +388,17 @@ pub struct HoldPr {
     pub pr: PullRequestRef,
     /// Why it must not merge.
     pub reason: String,
-    /// Whose finding it stands for; none for the caller's own.
+    /// The finding it stands for; none where it stops the merge alone, such as for a landing order.
     #[serde(rename = "for", default, skip_serializing_if = "Option::is_none")]
     pub finding: Option<Finding>,
 }
 
-/// Another member's finding, as a hold names it.
+/// The finding of a member, as a hold names it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Finding {
+    /// The caller's own.
+    Own,
     /// By the member's address.
     Of(String),
     /// By the message that tells it.
@@ -435,7 +456,7 @@ pub struct HeldPr {
     pub at: At,
     /// Why.
     pub reason: String,
-    /// Whose finding it stands for, where that is another member's.
+    /// Whose finding it stands for; none where it stops the merge alone.
     #[serde(rename = "for", default, skip_serializing_if = "Option::is_none")]
     pub finder: Option<String>,
 }
@@ -477,8 +498,10 @@ impl fmt::Display for HeldPr {
             finder,
         } = self;
         write!(f, "{} holds {pr} since {at}", called(by))?;
-        if let Some(finder) = finder {
-            write!(f, ", for a finding of {}", called(finder))?;
+        match finder {
+            Some(finder) if finder == by => f.write_str(", for a finding of its own")?,
+            Some(finder) => write!(f, ", for a finding of {}", called(finder))?,
+            None => {}
         }
         write!(f, ": {reason}")
     }

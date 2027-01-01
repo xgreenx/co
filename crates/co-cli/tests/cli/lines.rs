@@ -31,8 +31,10 @@ use co_cli::cmd::hook::{
         ToolResponse,
     },
     lines::{
+        Line,
         Lines,
         LinesError,
+        Rooms,
     },
     post::Conversation,
     triggers::Table,
@@ -102,16 +104,29 @@ impl Desk {
         &self,
         conversation: &Conversation,
         call: &ToolCall,
-        mut room: HookRoom,
+        room: HookRoom,
     ) -> Vec<String> {
+        let line = self.placed(conversation, call, [room, HookRoom::none()]);
+        let line = line.map(|line| match line {
+            Line::Beside(line) | Line::Behind(line) => line,
+        });
+        line.into_iter().collect()
+    }
+
+    /// The same in what is left beside the call and behind its output, by where it stands.
+    fn placed(
+        &self,
+        conversation: &Conversation,
+        call: &ToolCall,
+        [beside, behind]: [HookRoom; 2],
+    ) -> Option<Line> {
         let lines = self.lines();
         lines.read(&self.table, conversation, call);
-        let line = lines.take(
+        lines.take(
             conversation,
             self.table.said_on(call, self.home.path()),
-            &mut room,
-        );
-        line.into_iter().collect()
+            &mut Rooms { beside, behind },
+        )
     }
 
     /// The line `reply` owes the conversation, as its next hook takes it.
@@ -169,7 +184,7 @@ impl Fires for ToolCall {
         let table = Table::of(&Build::compiled()).expect("the build's table");
         table
             .said_on(self, Path::new("/no/such/disk"))
-            .filter(|said| said.file.is_none())
+            .filter(|said| said.files.is_empty())
             .map(|said| said.rule.to_owned())
             .collect()
     }
@@ -388,6 +403,48 @@ fn a_file_no_hook_can_hold_is_named() {
     );
 }
 
+/// Breaks: leave a long file out where the output has room behind it; say it again; or let the call that could only name it be
+/// the last that tells it.
+#[test]
+fn a_file_no_hook_can_hold_stands_behind_an_output() {
+    let text = "x".repeat(HookRoom::KEPT);
+    let conversation: Conversation = CONVERSATION.parse().expect("a conversation");
+    let cargo = shell("cargo check", "");
+    let rooms = [HookRoom::hook(), HookRoom::of(20_000)];
+    for is_named_first in [false, true] {
+        let desk = with_file(&text);
+        if is_named_first {
+            assert_eq!(desk.take(CONVERSATION, &cargo).len(), 1);
+            assert_eq!(desk.take(CONVERSATION, &cargo), Vec::<String>::new());
+        }
+        let whole = Line::Behind(format!("The rules:\n\n{text}"));
+        assert_eq!(desk.placed(&conversation, &cargo, rooms), Some(whole));
+        assert_eq!(desk.placed(&conversation, &cargo, rooms), None);
+    }
+}
+
+/// Breaks: say the missing file alone, and the conversation never hears of the other one; or leave the missing one out where
+/// the other is named for its length.
+#[test]
+fn a_missing_file_leaves_the_others_said() -> Result<(), Box<dyn Error>> {
+    let rule = "[[rule]]\nname = \"how\"\nwhen = [{ call = 'cargo' }]\n\
+                say = { live = true, line = \"How:\", file = [\"~/gone.md\", \"~/how.md\"] }\n";
+    let long = "x".repeat(HookRoom::KEPT);
+    for (text, said) in [
+        ("First.\n", "How:\n\nFirst.\n"),
+        (long.as_str(), "How: Read it whole: {home}/how.md"),
+    ] {
+        let desk = Desk::open(read(rule)?);
+        let home = desk.home.path();
+        fs::write(home.join("how.md"), text)?;
+        let said = said.replace("{home}", &home.display().to_string());
+        let gone = format!("The file {} did not read.", home.join("gone.md").display());
+        let heard = desk.take(CONVERSATION, &shell("cargo check", ""));
+        assert_eq!(heard, [format!("{said}\n{gone}")]);
+    }
+    Ok(())
+}
+
 /// Break: leave the rule unmarked where its file is missing; each call says so.
 #[test]
 fn a_missing_file_is_told_once() {
@@ -430,7 +487,15 @@ fn a_conversation_that_read_the_file_itself_gets_no_second_copy() {
         },
         ..ToolCall::default()
     };
-    for (conversation, itself) in [("b", &cat), ("c", &read), ("d", &skill)] {
+    let quiet = shell("cat ~/skills/rust/SKILL.md 2>/dev/null", "");
+    let beside = shell("cat ~/skills/rust/SKILL.md; ls | head", "");
+    for (conversation, itself) in [
+        ("b", &cat),
+        ("c", &read),
+        ("d", &skill),
+        ("e", &quiet),
+        ("f", &beside),
+    ] {
         assert!(desk.take(conversation, itself).is_empty(), "{itself:?}");
         assert!(
             desk.take(conversation, &cargo).is_empty(),
@@ -450,6 +515,8 @@ fn a_command_that_names_the_file_without_showing_it_is_no_read() {
         "ls -l ~/skills/rust/SKILL.md",
         "cat ~/skills/rust/SKILL.md | head -3",
         "cat ~/skills/rust/SKILL.md > copy.md",
+        "cat ~/skills/rust/SKILL.md 2>&1 | head -3",
+        "cat ~/skills/other/SKILL.md; wc ~/skills/rust/SKILL.md",
     ]
     .into_iter()
     .enumerate()
@@ -1314,4 +1381,41 @@ fn a_mods_call_takes_no_line() -> Result<(), Box<dyn Error>> {
 #[derive(Serialize)]
 struct Kept {
     told: PowerTold,
+}
+
+/// A rule that says two files at the take of a review, as the table writes a list.
+const TWO: &str = "[[rule]]\nname = \"review\"\nwhen = [{ call = 'pr take' }]\n\
+                   say = { live = true, line = \"How:\", file = [\"~/how/a.md\", \"~/how/b.md\"] }\n";
+
+/// Breaks: say the first file alone; or count the rule as told once one of them is read.
+#[test]
+fn a_rule_says_each_of_its_files() -> Result<(), Box<dyn Error>> {
+    let desk = Desk::open(read(TWO)?);
+    let folder = desk.home.path().join("how");
+    fs::create_dir_all(&folder)?;
+    fs::write(folder.join("a.md"), "First.\n")?;
+    fs::write(folder.join("b.md"), "Second.\n")?;
+    let take = shell("co pr take 7", "");
+    assert_eq!(desk.take("a", &take), ["How:\n\nFirst.\n\nSecond.\n"]);
+    assert!(desk.take("b", &shell("cat ~/how/a.md", "")).is_empty());
+    assert_eq!(desk.take("b", &take).len(), 1);
+    assert!(
+        desk.take("c", &shell("cat ~/how/a.md ~/how/b.md", ""))
+            .is_empty()
+    );
+    assert!(desk.take("c", &take).is_empty());
+    Ok(())
+}
+
+/// Break: clear the marks as at an opening, and what the conversation holds is said to it again; or keep its old role.
+#[test]
+fn a_conversation_that_goes_on_keeps_what_it_was_told() -> Result<(), Box<dyn Error>> {
+    let desk = with_file("- No `unwrap`.\n");
+    let cargo = shell("cargo check", "");
+    assert_eq!(desk.take(CONVERSATION, &cargo).len(), 1);
+    desk.lines().resume(CONVERSATION, Some("developer"))?;
+    desk.lines().resume(CONVERSATION, Some("reviewer"))?;
+    assert_eq!(fs::read_to_string(desk.mark("member.role"))?, "reviewer");
+    assert!(desk.take(CONVERSATION, &cargo).is_empty());
+    Ok(())
 }

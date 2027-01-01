@@ -12,8 +12,13 @@ layer = 4
 
 [lib]
 test = false
+bench = false
 
 [dependencies]
+# base64: the bytes of a file that a session is given, and that go from one program of ours to the other.
+base64.workspace = true
+# co-command: a call of curl, which counts the tokens of a file at the API.
+co-command.workspace = true
 co-core.workspace = true
 co-github.workspace = true
 # co-ledger: the owner's decisions, which a note is held against.
@@ -21,8 +26,14 @@ co-ledger.workspace = true
 co-store.workspace = true
 # co-usage: a reading's tokens and dollars, as `co usage` counts a session's jobs.
 co-usage.workspace = true
+# flate2: the packed objects of a PDF, among which its pages stand.
+flate2.workspace = true
+# indexmap: the programs are named in the order of their file.
+indexmap.workspace = true
 # jiff: the day a list is of.
 jiff = { workspace = true, features = ["serde"] }
+# pulldown-cmark: the lists and the bold words of a text that leaves.
+pulldown-cmark.workspace = true
 # regex: the handles and addresses a visitor's report names, which its summary may not repeat; the words that announce
 # a secret.
 regex.workspace = true
@@ -32,6 +43,8 @@ serde_json = { workspace = true, features = ["raw_value"] }
 # tempfile: what one question may draw on, a file its session's look-ups read.
 tempfile.workspace = true
 thiserror.workspace = true
+# toml: the programs whose help everybody may read, a file of this crate.
+toml.workspace = true
 tracing.workspace = true
 # unicode-normalization: a wide or ornate letter as the plain one, before a leaving text is judged.
 unicode-normalization.workspace = true
@@ -39,7 +52,6 @@ unicode-normalization.workspace = true
 [dev-dependencies]
 co-fixtures = { workspace = true, features = ["test-helpers"] }
 tempfile.workspace = true
-toml.workspace = true
 
 [lints]
 workspace = true

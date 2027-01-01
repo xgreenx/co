@@ -15,7 +15,6 @@ use co_ledger::{
         Ledger,
         Level,
         Reach,
-        Settles as _,
         Sorting,
     },
 };
@@ -186,9 +185,6 @@ impl DecisionSort {
             let reach = self.reach.reach(None)?.ok_or_else(|| {
                 Refusal::new("say --for and --ends, and for a task --rows N1,N2 or all")
             })?;
-            if let Some(settles) = &self.settles {
-                settles.as_str().decided()?;
-            }
             let settles = self.settles;
             return Ok(vec![Sorted {
                 id,
@@ -272,12 +268,6 @@ impl TryFrom<FileLine> for Sorted {
         let reach: Option<Reach> = flags
             .reach(None)
             .map_err(|error| named(error.to_string()))?;
-        if let Some(settles) = &line.settles {
-            settles
-                .as_str()
-                .decided()
-                .map_err(|error| named(error.to_string()))?;
-        }
         Ok(Sorted {
             id: line.id,
             sorting: Sorting {

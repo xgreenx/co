@@ -12,6 +12,7 @@ layer = 6
 
 [lib]
 test = false
+bench = false
 
 [dependencies]
 # base64: what a browser keeps on its way to a provider and back, as a cookie holds it.
@@ -36,6 +37,7 @@ thiserror.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
+co-disk.workspace = true
 co-fixtures = { workspace = true, features = ["test-helpers"] }
 co-github.workspace = true
 co-ledger.workspace = true

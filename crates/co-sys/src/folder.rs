@@ -7,6 +7,7 @@ use std::{
         OsString,
     },
     fs::{
+        self,
         DirBuilder,
         File,
         Permissions,
@@ -17,6 +18,7 @@ use std::{
     },
     io::{
         self,
+        ErrorKind,
         Write as _,
     },
     os::{
@@ -61,11 +63,82 @@ use rustix::{
 pub trait OwnFolder {
     /// Makes the folder, and each missing one above it, for this user alone. One that stands keeps its permissions.
     fn make_own(&self) -> io::Result<()>;
+
+    /// Removes the folder with all in it, also where a program that wrote there closed a folder of it. None there is no error.
+    fn remove_own(&self) -> io::Result<()>;
+
+    /// Removes all in the folder but what `stays` names, as [`OwnFolder::remove_own`] does. One that is not there holds nothing;
+    /// a link or a file in its place goes.
+    fn keep_only(&self, stays: &[&str]) -> io::Result<()>;
+
+    /// Lets this user into the folder itself, as far as the system does, and leaves those in it as they are. It follows no link.
+    fn open_own(&self);
+}
+
+/// A folder that a program may have closed.
+trait Closed {
+    /// Lets this user into each folder of it, as far as the system does. It follows no link.
+    fn open_up(&self);
 }
 
 impl OwnFolder for Path {
     fn make_own(&self) -> io::Result<()> {
         DirBuilder::new().recursive(true).mode(0o700).create(self)
+    }
+
+    fn remove_own(&self) -> io::Result<()> {
+        let removed = fs::remove_dir_all(self).or_else(|error| match error.kind() {
+            ErrorKind::PermissionDenied => {
+                self.open_up();
+                fs::remove_dir_all(self)
+            }
+            _ => Err(error),
+        });
+        match removed {
+            Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
+            removed => removed,
+        }
+    }
+
+    fn keep_only(&self, stays: &[&str]) -> io::Result<()> {
+        let is = match fs::symlink_metadata(self) {
+            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(()),
+            is => is?,
+        };
+        if !is.is_dir() {
+            return fs::remove_file(self);
+        }
+        self.open_own();
+        for one in fs::read_dir(self)? {
+            let one = one?;
+            if stays.iter().any(|name| one.file_name() == *name) {
+                continue;
+            }
+            match one.file_type()?.is_dir() {
+                true => one.path().remove_own()?,
+                false => fs::remove_file(one.path())?,
+            }
+        }
+        Ok(())
+    }
+
+    fn open_own(&self) {
+        if self.symlink_metadata().is_ok_and(|found| found.is_dir()) {
+            // Whatever stays closed is told by what is done with it next.
+            fs::set_permissions(self, Permissions::from_mode(0o700)).ok();
+        }
+    }
+}
+
+impl Closed for Path {
+    fn open_up(&self) {
+        if !self.symlink_metadata().is_ok_and(|found| found.is_dir()) {
+            return;
+        }
+        self.open_own();
+        for entry in fs::read_dir(self).into_iter().flatten().flatten() {
+            entry.path().open_up();
+        }
     }
 }
 
@@ -102,7 +175,7 @@ impl PlainFolder {
         for part in below.components() {
             let Component::Normal(name) = part else {
                 return Err(io::Error::new(
-                    io::ErrorKind::InvalidInput,
+                    ErrorKind::InvalidInput,
                     "a part of the path is no name",
                 ));
             };
@@ -147,8 +220,10 @@ impl PlainFolder {
     pub fn written(&self, name: &OsStr) -> io::Result<Option<SystemTime>> {
         let found = statat(&self.0, name, AtFlags::SYMLINK_NOFOLLOW)?;
         // A time before 1970 counts as the start of it.
-        let since =
-            Duration::from_secs(u64::try_from(found.st_mtime).unwrap_or_default());
+        let since = Duration::new(
+            u64::try_from(found.st_mtime).unwrap_or_default(),
+            u32::try_from(found.st_mtime_nsec).unwrap_or_default(),
+        );
         Ok(
             (FileType::from_raw_mode(found.st_mode) != FileType::Directory)
                 .then_some(SystemTime::UNIX_EPOCH + since),
@@ -190,6 +265,12 @@ impl PlainFolder {
         written
     }
 
+    /// Gives its file `name` the name `new` in it, in the place of a file that has it. A link itself is renamed, not what it
+    /// leads to.
+    pub fn rename(&self, name: &OsStr, new: &OsStr) -> io::Result<()> {
+        Ok(renameat(&self.0, name, &self.0, new)?)
+    }
+
     /// Cuts its file `name` to `length` bytes. A link is an error, and a second name of a file as well.
     pub fn cut(&self, name: &OsStr, length: u64) -> io::Result<()> {
         let file = openat(&self.0, name, PlainFolder::WRITTEN, Mode::empty())?;
@@ -202,7 +283,7 @@ impl PlainFolder {
         match file.metadata()?.nlink() {
             0 | 1 => Ok(file),
             _ => Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
+                ErrorKind::InvalidInput,
                 "the file has another name too",
             )),
         }

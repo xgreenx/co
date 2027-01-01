@@ -3,6 +3,7 @@
 use std::fs;
 
 use co_core::{
+    PrDecided,
     PrLook,
     PrRow,
     ReposAdded,
@@ -23,12 +24,16 @@ use co_ledger::decisions::{
 use co_review::{
     change::Checkout,
     diff::{
+        Change,
         DiffAsk,
         Whole,
     },
     handed::Others,
 };
-use co_store::task::Task;
+use co_store::task::{
+    Task,
+    Voice,
+};
 
 use super::{
     Clone,
@@ -58,12 +63,12 @@ const INTAKE: &str = "- **Goal**: Nobody enters the shop at night.\n- **Repos**:
 impl Clone {
     /// What `key` is handed beside the change.
     fn handed(&self, key: &str) -> Outcome<Option<String>> {
-        let pr = self.pr();
+        let change = Change::try_from(&self.pr())?;
         let clone = Checkout::at(&self.path);
         Ok(self.bench.co(key).handed(&DiffAsk {
-            pr: &pr,
+            change: &change,
             clone: &clone,
-            whole: &Whole::of(&pr, &clone)?,
+            whole: &Whole::of(&change, &clone)?,
             since: false,
             on_behalf: None,
         })?)
@@ -159,7 +164,7 @@ fn the_files_that_the_row_does_not_own_are_named() -> Outcome {
     Ok(())
 }
 
-/// Breaks: leave out the row, how to see it live, the aim or the decisions of one level; print a decision for another row or another repository of the
+/// Breaks: leave out the row, how to see it live, the aim, or the decisions of the row with the owner's words; leave those of a wider level uncounted, or list them, and they drown the rest; print a decision for another row or another repository of the
 /// task; or count the header
 /// of a file among its lines.
 #[test]
@@ -171,9 +176,9 @@ fn a_reviewer_is_handed_what_the_change_is_for_and_what_was_decided() -> Outcome
         "Nobody enters the shop at night.",
         "row Lock: the lock holds one key. Two keys never fit Files: company: a.txt, b1.txt, shop/door, shop/*.md.",
         "how to see Lock live, in its builder's words: `shop lock --show`, which has to show: one key\n",
-        "the lock is brass",
-        "no key leaves the shop",
-        "a tag before each release",
+        "- P-0001: \"words of P-0001\" It settles: the lock is brass\n",
+        "1 for all of T-0001 (`co decision list T-0001`)",
+        &format!("1 for {REPO} (`co decision list --for {REPO}`)"),
         "1 for the company (`co decision list --for company`)",
         "co decision show <id>",
     ] {
@@ -181,6 +186,8 @@ fn a_reviewer_is_handed_what_the_change_is_for_and_what_was_decided() -> Outcome
     }
     for other in [
         "the door is",
+        "no key leaves the shop",
+        "a tag before each release",
         "nobody works on Sunday",
         "the infra is rented",
     ] {
@@ -189,24 +196,53 @@ fn a_reviewer_is_handed_what_the_change_is_for_and_what_was_decided() -> Outcome
     Ok(())
 }
 
-/// Break: list every decision of a level, and those of a repository with a long history drown the rest.
+/// Breaks: name a commit of the change itself, which tells what its author says of it; or a file that the base lacks.
 #[test]
-fn a_level_with_many_decisions_is_counted() -> Outcome {
+fn the_last_commits_of_a_file_are_those_before_the_change() -> Outcome {
     let clone = Clone::open(100)?;
-    let folder = &clone.bench.folder;
-    for (many, counted) in [(20, false), (21, true)] {
-        let ids: Vec<String> = (1..=many).map(|n| format!("P-{n:04}")).collect();
-        let reach = Reach::of(Level::Repository(REPO.parse()?), Ends::Replaced)?;
-        let decisions: Vec<_> = ids
-            .iter()
-            .map(|id| (id.as_str(), "a tag first", Some(reach.clone())))
-            .collect();
-        folder.root().decide(&clone.bench.task, &decisions)?;
-        let handed = clone.handed("peer")?.ok_or("nothing handed")?;
-        let count = format!("- {many} for {REPO} (`co decision list --for {REPO}`)\n");
-        assert_eq!(handed.contains(&count), counted, "{handed}");
-        assert_eq!(handed.contains("P-0001: a tag first"), !counted, "{handed}");
-    }
+    let change = Change::try_from(&clone.pr())?;
+    let checkout = Checkout::at(&clone.path);
+
+    let told = Whole::of(&change, &checkout)?.history(&checkout);
+
+    let (first, lines) = told.split_once('\n').ok_or("no line")?;
+    assert_eq!(first, "the last commits of its files before it:");
+    let lines: Vec<&str> = lines.lines().collect();
+    let [line] = lines[..] else {
+        return Err(told.into());
+    };
+    assert!(
+        line.starts_with("- a.txt: ") && line.ends_with(" base"),
+        "{told}"
+    );
+    Ok(())
+}
+
+/// Breaks: keep silent of the files behind the first ones, which a reader then takes for files without a commit; or count one
+/// that the change adds.
+#[test]
+fn files_whose_last_commits_are_not_told_are_counted() -> Outcome {
+    let clone = Clone::open(100)?;
+    let put = |text: &str| -> Outcome {
+        (0..45).try_for_each(|nth| clone.path.put(&format!("f{nth:02}.txt"), text))?;
+        Ok(())
+    };
+    put("one\n")?;
+    let base = clone.path.commit_all("many files");
+    put("two\n")?;
+    clone.path.put("new.txt", "new\n")?;
+    let head = clone.path.commit_all("all of them");
+    let mut change = Change::try_from(&clone.pr())?;
+    change.base = base.parse()?;
+    change.head = head.parse()?;
+    let checkout = Checkout::at(&clone.path);
+
+    let told = Whole::of(&change, &checkout)?.history(&checkout);
+
+    assert!(told.contains("- f39.txt: "), "{told}");
+    assert!(!told.contains("- f40.txt: "), "{told}");
+    let end = "files that stood there before it and are not told of here: 5\n";
+    assert!(told.ends_with(end), "{told}");
     Ok(())
 }
 
@@ -232,13 +268,18 @@ fn whoever_gave_a_verdict_reads_what_others_still_ask_to_change() -> Outcome {
     let task =
         clone.typed("peer", &clone.heads[4], changes("drops the row", &[FIXED]))?;
     let read_by = |task: &Task, key: &str, role: &str| {
-        Others::on(task, &pr(), &format!("local_{key}"), &role.into()).to_string()
+        let member = format!("local_{key}");
+        let voice = match key {
+            "developer" => Voice::work(&member),
+            _ => Voice::review(&member),
+        };
+        Others::on(task, &pr(), voice, &role.into()).to_string()
     };
     assert_eq!(read_by(&task, "peer", "developer"), "");
     assert_eq!(read_by(&task, "developer", "developer"), "");
     let read = read_by(&task, "team-lead", "team-lead");
     let asks = format!(
-        "developer at {}:\n1. a.txt:3: drops the row\n",
+        "developer at {}:\n1. medium, now, a.txt:3: drops the row\n",
         &clone.heads[4][..7]
     );
     assert!(
@@ -251,5 +292,34 @@ fn whoever_gave_a_verdict_reads_what_others_still_ask_to_change() -> Outcome {
     };
     let task = clone.typed("peer", &clone.heads[5], fixed)?;
     assert_eq!(read_by(&task, "team-lead", "team-lead"), "");
+    Ok(())
+}
+
+/// Breaks, each in turn: leave out what a merge by the owner's decision asks of an architect; ask it of a developer; or
+/// ask it of a decision that holds no more.
+#[test]
+fn an_architect_is_handed_the_decision_that_a_request_is_to_merge_by() -> Outcome {
+    let clone = Clone::open(100)?.for_a_row()?;
+    let by = |id: &str| -> Outcome {
+        let decided = PrDecided {
+            url: pr().into(),
+            decision: id.parse()?,
+        };
+        let developer = session("local_developer");
+        let Clone { bench, .. } = &clone;
+        bench
+            .folder
+            .append(&bench.task, &developer, decided.into(), None)?;
+        Ok(())
+    };
+    let asks = "approve with `--checks covers:";
+    let handed = |key| -> Outcome<String> { Ok(clone.handed(key)?.unwrap_or_default()) };
+    assert!(!handed("architect")?.contains(asks));
+    by("P-0005")?;
+    let told = handed("architect")?;
+    assert!(told.contains(&format!("{asks}P-0005`")), "{told}");
+    assert!(!handed("peer")?.contains(asks));
+    by("P-0099")?;
+    assert!(!handed("architect")?.contains(asks));
     Ok(())
 }

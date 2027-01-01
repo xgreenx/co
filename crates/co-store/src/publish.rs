@@ -30,19 +30,18 @@ use std::{
 };
 
 use co_core::{
+    Ancestry,
     Done,
     Env,
+    Holds,
     Home,
     IfThere as _,
     OneLine as _,
     Routing,
     RunError,
+    StartsAlone as _,
     company::OWNER,
     daemon::StoreId,
-};
-use co_github::{
-    Ancestry,
-    Holds,
 };
 use co_sys::{
     FileLock,
@@ -882,7 +881,7 @@ impl Spawn {
             .stdout(log.try_clone()?)
             .stderr(log)
             .new_session()
-            .spawn()
+            .start_alone()
     }
 
     fn reap(mut child: Child) {

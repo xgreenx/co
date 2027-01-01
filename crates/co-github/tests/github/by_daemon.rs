@@ -35,10 +35,12 @@ use co_fixtures::github::{
 use co_github::{
     Activity,
     Association,
+    BranchChecks,
     Cause,
     CheckStands,
     Committed,
     Compare,
+    Cut,
     DaemonReads,
     FileDiff,
     Gh,
@@ -49,6 +51,7 @@ use co_github::{
     Head,
     HeadCheck,
     IssueText,
+    LastCheck,
     Login,
     MergeMethods,
     MergeState,
@@ -67,6 +70,7 @@ use co_github::{
     RollupState,
     Settlement,
     Size,
+    Spoken,
     Title,
     Told,
     Touched,
@@ -242,13 +246,16 @@ fn full() -> FakeGitHub {
             rebaseable: true,
             state: PrState::Open,
             stacked_on: Some("https://github.com/acme/r/pull/6".parse().expect("a link")),
-            into_default: true,
+            base: "main".to_owned(),
+            default_branch: "main".to_owned(),
             methods: MergeMethods {
                 rebase: false,
                 merge: true,
                 squash: true,
             },
             by_itself: false,
+            landed: None,
+            vetoers: Vec::new(),
         },
     );
     github.activities.insert(
@@ -263,6 +270,8 @@ fn full() -> FakeGitHub {
         url(),
         Head {
             sha: sha(HEAD),
+            title: "Keys that turn".to_owned(),
+            ready_since: "2026-12-17T08:00:00+00:00".parse().unwrap(),
             size: Size {
                 files: 1,
                 added: 3,
@@ -274,6 +283,7 @@ fn full() -> FakeGitHub {
             author: bo(),
             member: true,
             base: "main".to_owned(),
+            branch: "feature".to_owned(),
             deleted_base: Some("gone".to_owned()),
             asked: vec![co_github::Asked {
                 of: bo(),
@@ -292,6 +302,7 @@ fn full() -> FakeGitHub {
             },
             at: Some(at()),
             by: "bo".to_owned(),
+            base: "main".to_owned(),
             branch: "b/c".to_owned(),
             fork: false,
             head: sha(HEAD),
@@ -343,8 +354,25 @@ fn full() -> FakeGitHub {
         .lock()
         .expect("no panic")
         .insert(url(), vec![note()]);
+    let spoken = Spoken {
+        review: Some(9),
+        at_line: None,
+        note: note(),
+    };
+    github.inline.insert(url(), vec![spoken]);
     github.by_insiders.insert(PostId::Review(9), true);
     github.guarded.insert("b/c".to_owned());
+    github.branch_checks.insert(
+        ["acme/r", "b/c"].map(str::to_owned),
+        BranchChecks {
+            last: vec![LastCheck {
+                name: "tests".to_owned(),
+                outcome: Outcome::Failed,
+                commit: HEAD.parse().expect("a commit"),
+            }],
+            cut: Some(Cut::Commits(HEAD.parse().expect("a commit"))),
+        },
+    );
     github.files.insert(url(), vec!["src/a.rs".to_owned()]);
     github.compare_any = Some(Compare {
         files: vec![FileDiff {
@@ -368,10 +396,10 @@ fn full() -> FakeGitHub {
             branch: "b/c".to_owned(),
             base: "main".to_owned(),
             fork: false,
+            ours: true,
             lines: 5,
             files: vec!["src/a.rs".to_owned()],
             commits: Vec::new(),
-            passed: Some(at()),
         }],
     );
     let place = ("acme/r".to_owned(), "a.md".to_owned(), HEAD.to_owned());
@@ -417,6 +445,7 @@ fn each_read_comes_back_whole_and_starts_no_gh() {
     both.same(|github| github.touched(&pr));
     both.same(|github| github.checks(prs));
     both.same(|github| github.merge_states(prs));
+    both.same(|github| github.activity(prs));
     both.same(|github| github.heads(prs));
     both.same(|github| github.pr_states(prs));
     both.same(|github| github.looks(prs));
@@ -432,10 +461,13 @@ fn each_read_comes_back_whole_and_starts_no_gh() {
     both.same(|github| github.merged_below(&pr));
     both.same(|github| github.reviews(&pr));
     both.same(|github| github.conversation(&pr));
+    both.same(|github| github.inline(&pr));
+    both.same(|github| github.spoken(&pr));
     both.same(|github| github.by_insider(&pr, PostId::Review(9)));
     both.same(|github| github.pr_text(&pr));
     both.same(|github| github.repo_default_branch(&r));
     both.same(|github| github.guarded(&r, "b/c"));
+    both.same(|github| github.branch_checks(&r, "b/c"));
     both.same(|github| github.open_pr(&r, "b/c"));
     both.same(|github| github.open_pulls(&r));
     both.same(|github| github.annotations(&r, 3));
@@ -764,7 +796,7 @@ fn a_ref_is_a_name_that_git_takes() {
         "1.2.3",
         "a+b",
     ] {
-        assert!(RefName::try_from(name).is_ok(), "{name}");
+        assert!(name.parse::<RefName>().is_ok(), "{name}");
     }
     let strange = [
         "",
@@ -792,7 +824,7 @@ fn a_ref_is_a_name_that_git_takes() {
         "b repo:other/x OR",
     ];
     for name in strange {
-        assert!(RefName::try_from(name).is_err(), "{name}");
+        assert!(name.parse::<RefName>().is_err(), "{name}");
     }
     let ask = r#"{"open_pr": {"repo": "acme/r", "branch": "b repo:other/x OR"}}"#;
     assert!(serde_json::from_str::<Read>(ask).is_err());

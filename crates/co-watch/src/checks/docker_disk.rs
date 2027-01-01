@@ -1,21 +1,19 @@
-//! Whether what Docker keeps passes a share of its disk.
+//! Whether Docker's disk is taken over a bar.
 
 use std::fmt;
 
 use co_core::company::OWNER;
 use co_docker::{
     Kept,
-    Size,
+    Space,
 };
 use serde::Deserialize;
 
-/// The disk Docker keeps its data on, and how much of it may be taken.
+/// How much of Docker's disk may be taken.
 #[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
 #[serde(try_from = "Figures")]
 pub struct DockerDisk {
-    /// What its data can take: the disk less what the filesystem keeps for itself.
-    disk: Size,
-    /// The share that may be taken, in percent.
+    /// In percent.
     percent: u8,
 }
 
@@ -23,72 +21,63 @@ pub struct DockerDisk {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Figures {
-    /// In GB of 10^9 bytes, as Docker counts.
-    gb: f64,
+    /// The size of the disk, which an earlier version was told. The disk itself tells it.
+    #[serde(rename = "gb")]
+    _gb: Option<f64>,
     percent: u8,
 }
 
-/// Figures no disk has.
+/// A bar that no disk has.
 #[derive(Debug, thiserror::Error)]
-#[error(
-    "a disk of {gb} GB with a bar at {percent} %: the disk has to be over 0 GB and the bar from 1 to 100 %"
-)]
-pub struct NoDisk {
-    gb: f64,
+#[error("a bar at {percent} %: it has to be from 1 to 100 %")]
+pub struct NoBar {
     percent: u8,
 }
 
 impl TryFrom<Figures> for DockerDisk {
-    type Error = NoDisk;
+    type Error = NoBar;
 
-    fn try_from(Figures { gb, percent }: Figures) -> Result<DockerDisk, NoDisk> {
-        match gb.is_finite() && gb > 0.0 && (1..=100).contains(&percent) {
-            true => Ok(DockerDisk {
-                disk: Size(gb),
-                percent,
-            }),
-            false => Err(NoDisk { gb, percent }),
+    fn try_from(Figures { percent, .. }: Figures) -> Result<DockerDisk, NoBar> {
+        match (1..=100).contains(&percent) {
+            true => Ok(DockerDisk { percent }),
+            false => Err(NoBar { percent }),
         }
     }
 }
 
-/// What Docker keeps, over the bar of its disk.
-pub(crate) struct Passed<'k> {
-    bar: DockerDisk,
-    kept: &'k [Kept],
-    used: Size,
-}
-
 impl DockerDisk {
-    /// What is over the bar; none where `kept` is at it or under.
-    pub(crate) fn passed(self, kept: &[Kept]) -> Option<Passed<'_>> {
-        let used: f64 = kept.iter().map(|kept| kept.size.0).sum();
-        (used * 100.0 > f64::from(self.percent) * self.disk.0).then_some(Passed {
-            bar: self,
-            kept,
-            used: Size(used),
-        })
+    /// Whether more of the disk is taken; not where `space` is just at the bar.
+    pub(crate) fn is_passed(self, space: Space) -> bool {
+        let taken = space.disk.0 - space.free.0;
+        taken * 100.0 > f64::from(self.percent) * space.disk.0
     }
 }
 
-impl fmt::Display for Passed<'_> {
+/// A disk over its bar.
+pub(crate) struct Passed {
+    pub(crate) bar: DockerDisk,
+    pub(crate) space: Space,
+    /// What Docker counts there.
+    pub(crate) kept: Vec<Kept>,
+}
+
+impl fmt::Display for Passed {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let Passed {
-            bar: DockerDisk { disk, percent },
+            bar: DockerDisk { percent },
+            space: Space { disk, free },
             kept,
-            used,
         } = self;
-        let left = Size((disk.0 - used.0).max(0.0));
         let kept: Vec<String> = kept
             .iter()
             .map(|kept| format!("{} {}", kept.kind.to_lowercase(), kept.size))
             .collect();
         write!(
             f,
-            "What Docker keeps adds up to {used} GB, over {percent} % of its {disk} GB disk: {}. By this count {left} GB are \
-             left; it is Docker's own, not a look at the disk. Full, the disk stops a database in the middle of a write, \
-             and every image build. Remove a container you made yourself by its name, once its results are copied out. A \
-             volume, or somebody else's container, goes only with {OWNER}'s yes.",
+            "Docker's disk has {free} GB free of {disk} GB: over {percent} % is taken. Docker counts, in GB, {}; what images \
+             share counts for each of them. Full, the disk stops a database in the middle of a write, and every image \
+             build. Remove a container you made yourself by its name, once its results are copied out. A volume, or \
+             somebody else's container, goes only with {OWNER}'s yes.",
             kept.join(", ")
         )
     }

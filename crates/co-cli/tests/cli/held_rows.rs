@@ -33,11 +33,15 @@ use co_messages::{
             History,
             Mailroom,
         },
+        record::Matter,
         room::Room,
     },
 };
 use co_watch::{
-    duty::Duty as _,
+    duty::{
+        Duty as _,
+        Tell,
+    },
     resolved::{
         Resolved,
         ResolvedTold,
@@ -45,11 +49,28 @@ use co_watch::{
 };
 use jiff::Timestamp;
 
-use crate::held_but::Case;
+use crate::{
+    held_but::Case,
+    ten_rows::link_sample,
+};
+
+/// Asks whoever takes a row about the points of the owner that it builds.
+const ASKS_BEFORE_CODE: &str = r#"
+author = "Answer each."
+asked_at_once = { small = 5, large = 5, lines = 10 }
+[points]
+before = "Do you build it as the owner asked?"
+[points.question]
+name = "as-asked"
+text = "Is it built as the owner asked?"
+card = "cards/developer.md:4"
+"#;
 
 /// The duty that offers the rows of `case`.
 struct Offers {
     case: Case,
+    /// The company's settings.
+    build: Build,
     room: Arc<Room>,
     duty: Resolved<LiveOffers>,
     told: ResolvedTold,
@@ -58,7 +79,11 @@ struct Offers {
 impl Offers {
     /// One that has offered what stood before any row was free.
     fn new() -> Offers {
-        let case = Case::new();
+        Offers::of(Case::new(), Build::compiled())
+    }
+
+    /// The same for a company with the settings `build`.
+    fn of(case: Case, build: Build) -> Offers {
         git(case.folder.suite().root(), &["init", "-q", "-b", "tasks"]);
         fs::write(case.folder.root().join(".git"), "gitdir: ../.git\n")
             .expect("the store's link to its repository");
@@ -72,65 +97,71 @@ impl Offers {
                 .expect("a mailroom");
         let room = Arc::new(Room::of(mailroom));
         let mut offers = Offers {
-            duty: Offers::duty(&case, &room),
+            duty: Offers::duty(&case, &build, &room),
             told: ResolvedTold::default(),
             room,
             case,
+            build,
         };
         offers.next();
         offers
     }
 
-    fn duty(case: &Case, room: &Arc<Room>) -> Resolved<LiveOffers> {
-        let build = Build::compiled();
+    fn duty(case: &Case, build: &Build, room: &Arc<Room>) -> Resolved<LiveOffers> {
         let store = Some(case.folder.root().to_owned());
         let daemon =
-            Daemon::at(&build, Home::at(case.home.path()), store).expect("a daemon");
+            Daemon::at(build, Home::at(case.home.path()), store).expect("a daemon");
         let kept = Arc::new(KeptStaff::of(Arc::clone(case.folder.shared().reading())));
         daemon.resolved(room, &kept)
     }
 
     /// The daemon ends and another one starts.
     fn starts_anew(&mut self) {
-        self.duty = Offers::duty(&self.case, &self.room);
+        self.duty = Offers::duty(&self.case, &self.build, &self.room);
     }
 
     /// The rows that the next pass offers to anybody.
     fn next(&mut self) -> BTreeSet<String> {
-        let told = self.told();
-        let rows = told.iter().filter_map(|text| {
-            let before = text.split_once(" is free for a ")?.0;
-            Some(before.rsplit(' ').next()?.to_owned())
+        let tells = self.tells().into_iter();
+        let rows = tells.filter_map(|tell| match tell.of {
+            Some(Matter::Row(subtask)) => Some(subtask.row),
+            _ => None,
         });
         rows.collect()
     }
 
     /// What the next pass tells anybody.
     fn told(&mut self) -> Vec<String> {
+        let tells = self.tells().into_iter();
+        tells.map(|tell| tell.text).collect()
+    }
+
+    /// The messages of the next pass.
+    fn tells(&mut self) -> Vec<Tell> {
         let root = self.case.folder.root();
         git(root, &["add", "-A"]);
         let message = format!("{}: plan.md", self.case.task);
         git(root, &["commit", "-q", "--allow-empty", "-m", &message]);
-        let tells = self
-            .duty
+        self.duty
             .pass(&mut self.told, Timestamp::now())
-            .expect("a pass");
-        tells.into_iter().map(|tell| tell.text).collect()
+            .expect("a pass")
     }
 }
 
-/// Break: offer a row that a look opened again like one that nobody built.
+/// Break: offer a row that does not work like one that nobody built.
 #[test]
-fn a_row_that_a_look_opened_again_is_offered_with_what_was_found() {
+fn a_row_that_does_not_work_is_offered_with_what_was_found() {
     let mut offers = Offers::new();
     offers.case.plans();
     let opened = LookOpened {
         row: "Page".into(),
-        requests: BTreeSet::from([pull(pr!(21)).into()]),
+        requests: BTreeSet::from([pull(pr!(21)).into()]).into(),
     };
     let ended = LookEnded {
         row: "Page".into(),
         found: Found::Fails("the list is empty\nand its head too".into()),
+        shown: Vec::new(),
+        unsaid: Vec::new(),
     };
     for body in [Body::from(opened), Body::from(ended)] {
         let by = session("local_manager");
@@ -148,7 +179,7 @@ fn a_row_that_a_look_opened_again_is_offered_with_what_was_found() {
     };
     assert!(
         of("Page")
-            .contains("\nIt is built; the last look found: the list is empty\n| Page: "),
+            .contains("\nIt is built, and does not work: the list is empty\n| Page: "),
         "{}",
         of("Page")
     );
@@ -199,4 +230,37 @@ fn a_hold_keeps_offers_back_and_its_end_brings_each_once() {
     offers.case.lifts();
     assert_eq!(offers.next(), ["Docs".to_owned(), "Page".to_owned()].into());
     assert_eq!(offers.next(), BTreeSet::new());
+}
+
+/// Break: offer a row that leaves its feature open where its take asks about the owner's points, and so is refused.
+#[test]
+fn a_row_is_offered_once_it_says_what_it_builds() {
+    let case = Case::new();
+    let settings = case.folder.suite().root().join("build");
+    link_sample(&settings);
+    let questions = settings.join("questions.toml");
+    fs::remove_file(&questions).expect("the link to the sample's");
+    fs::write(&questions, ASKS_BEFORE_CODE).expect("the questions");
+    let mut offers = Offers::of(case, Build::at(&settings));
+    offers.case.plans();
+    let told = offers.told();
+    let [asked] = told.as_slice() else {
+        panic!("one message to the lead, not {told:?}")
+    };
+    assert!(
+        asked.starts_with("These free rows do not say which feature they serve"),
+        "{asked}"
+    );
+    let plan = offers
+        .case
+        .folder
+        .root()
+        .join(&offers.case.task)
+        .join("plan.md");
+    let silent = fs::read_to_string(&plan).expect("the plan");
+    let said = silent.replace("| 1 |  | open |", "| 1 | none | open |");
+    assert_ne!(said, silent);
+    fs::write(&plan, said).expect("the plan");
+    let rows = ["Docs", "Fee", "Page"].map(str::to_owned);
+    assert_eq!(offers.next(), rows.into());
 }

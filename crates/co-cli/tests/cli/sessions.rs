@@ -2,17 +2,16 @@
 
 use std::{
     fs,
-    process::{
-        self,
-        Command as Spawn,
-        Stdio,
-    },
+    process,
     sync::Arc,
 };
 
 use co_cli::cmd::daemon::{
     installed::Installed,
-    sessions::AwsSessions,
+    sessions::{
+        AwsSessions,
+        LastRead,
+    },
 };
 use co_command::aws::{
     Session,
@@ -37,6 +36,7 @@ use co_core::{
     },
 };
 use co_fixtures::{
+    Program as _,
     clock::StoppedAt,
     github::Repo as _,
 };
@@ -48,6 +48,8 @@ use co_store::origin::NAMED;
 use co_sys::Process;
 use serde_json::value::to_raw_value;
 use tempfile::TempDir;
+
+use crate::other_program::OtherProgram;
 
 /// The table below the main checkout.
 const TABLE: &str = "build/aws.toml";
@@ -125,6 +127,7 @@ impl Desk {
                 installed: Installed {
                     identify: Arc::new(callers),
                 },
+                read: LastRead::default(),
             },
             root,
         }
@@ -166,13 +169,8 @@ fn a_member_gets_a_session_of_a_profile_in_the_table() {
 /// Break: answer without a look at the caller's program.
 #[test]
 fn another_program_gets_no_session() {
-    let mut other = Spawn::new("/bin/cat")
-        .stdin(Stdio::piped())
-        .spawn()
-        .expect("another program");
+    let other = OtherProgram::runs();
     let refused = Desk::new(Roster::Member).ask(other.id(), "test");
-    drop(other.stdin.take());
-    other.wait().expect("it ends");
     let why = refused.expect_err("a refusal");
     assert!(why.contains("the installed co alone"), "{why}");
 }
@@ -226,4 +224,33 @@ fn a_table_counts_once_main_holds_it() {
         .ask(process::id(), "test")
         .expect_err("main has it no more");
     assert!(why.contains("no profile \"test\""), "{why}");
+}
+
+/// What a commit holds never changes. Break: read the table at each ask.
+#[test]
+fn a_table_that_was_read_is_not_read_again() {
+    let mut desk = Desk::new(Roster::Member);
+    let bin = tempfile::tempdir().expect("a folder");
+    let git = Env::current().real_tool("git", bin.path());
+    let calls = bin.path().join("calls");
+    let noting = format!(
+        "#!/bin/sh\necho \"$*\" >> '{}'\nexec '{}' \"$@\"\n",
+        calls.display(),
+        git.display()
+    );
+    bin.path()
+        .join("git")
+        .script(&noting)
+        .expect("a git that notes");
+    let path = format!("{}:/usr/bin:/bin", bin.path().display());
+    desk.sessions.env.0.insert("PATH".into(), path.into());
+    let reads = || {
+        let calls = fs::read_to_string(&calls).unwrap_or_default();
+        calls.matches(TABLE).count()
+    };
+
+    desk.ask(process::id(), "test").expect("a session");
+    assert_eq!(reads(), 2, "whether it is there, and what it holds");
+    desk.ask(process::id(), "test").expect("a session");
+    assert_eq!(reads(), 2);
 }

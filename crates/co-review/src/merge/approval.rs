@@ -73,6 +73,22 @@ struct Given<'r> {
 }
 
 impl MergeRequest {
+    /// The refusal of [`Stop::refusal`], with the command that goes on where its merger only has to read.
+    fn asks_to_read(&self, stops: &[Stop], looked: Reading) -> Option<Refusal> {
+        let refusal = Stop::refusal(stops, &self.pr, looked)?;
+        if stops.iter().any(|stop| stop.kind.stands()) {
+            return Some(refusal);
+        }
+        let decision = self.decision.map(|id| format!(" --decision {id}"));
+        Some(Refusal::new(format!(
+            "{}\nThe whole command: `co pr merge {} --at {}{} --read {looked}`",
+            refusal.reason(),
+            self.pr,
+            self.sha,
+            decision.unwrap_or_default()
+        )))
+    }
+
     fn unapproved(&self, why: impl fmt::Display) -> Refusal {
         Refusal::new(format!(
             "{} is not approved from {OWNER}'s account: {why}.",
@@ -117,8 +133,10 @@ impl Company<'_, Store> {
                 "one stands at {sha}, and GitHub still asks for another"
             )));
         }
-        // Checked ahead of the approval, so faulty files are never approved; `land` looks again, as main may move.
+        // Checked ahead of the approval, so faulty files are never approved, nor what waits for an answer; `land` looks
+        // again, as main may move.
         self.files_pass(by, request)?;
+        by.asked(request)?;
         let act = Act::Approve {
             pr: pr.clone(),
             head: sha.clone(),
@@ -175,7 +193,7 @@ impl Company<'_, Store> {
         let late = |merge: &MergeState| {
             merge.status == MergeStatus::Unknown
                 || matches!(
-                    Blocked::of(Some(merge)),
+                    merge.button(),
                     Some(Blocked::NeedsApproval | Blocked::RequiredCheck)
                 )
         };
@@ -221,10 +239,13 @@ impl Company<'_, Store> {
         let github = by.github;
         let MergeRequest { pr, sha, .. } = request;
         let no = |why: String| CompanyError::from(request.unapproved(why));
-        if request.joint || request.reverts.is_some() {
-            return Err(no("it joins others or takes one back".to_owned()));
+        if request.reverts.is_some() {
+            return Err(no("it takes another one back".to_owned()));
         }
         let state = self.state(github, pr)?;
+        if state.is_joint(github)? {
+            return Err(no("it is a joint request".to_owned()));
+        }
         let listing = self.store.as_ref().tasks()?;
         let task = self.linking(&listing, pr)?;
         self.member(task, &[MANAGER])?;
@@ -232,7 +253,7 @@ impl Company<'_, Store> {
         state.holds.as_ref().map_err(Refusal::clone)?;
         let mut stops = self.stops(github, request, &state)?;
         stops.retain(|stop| stop.kind != StopKind::Approval);
-        if let Some(refusal) = Stop::refusal(&stops, pr, Reading::from(state.at)) {
+        if let Some(refusal) = request.asks_to_read(&stops, state.at.into()) {
             return Err(refusal.into());
         }
         if let Some(stop) = stops.into_iter().next() {
@@ -245,8 +266,8 @@ impl Company<'_, Store> {
             callers: &NoCallers,
             linted: None,
         };
-        if let Some(why) = self.unjudged(github, asked)? {
-            return Err(no(why));
+        if let Some(waits) = self.unjudged(github, asked)? {
+            return Err(no(waits.why));
         }
         if let Some(unfitting) = self.unfitting(github, asked)?.into_iter().next() {
             return Err(no(unfitting.why));
@@ -255,18 +276,25 @@ impl Company<'_, Store> {
             return Err(no(why));
         }
         if let Some(checks) = state.owed_checks() {
-            return Err(no(checks));
+            return Err(no(checks.to_string()));
         }
         // GitHub lets nobody approve their own request, and an outside author's stays with a person.
         if !state.standing.ci.opener.is_app() {
             return Err(no(format!("{} opened it", state.standing.ci.opener)));
         }
-        let yes = match self.owner_merges(github, request, &state)? {
-            None => None,
-            Some(why) => Some(self.yes_over(request, pr, &why)?),
-        };
-        if let Some(yes) = yes.as_ref().filter(|yes| !yes.links) {
-            return Err(no(format!("{} does not link it", yes.decision)));
+        let yes = self.yes_by_table(github, request, &state)?;
+        if let Some((why, decision)) = yes
+            .as_ref()
+            .and_then(|yes| Some((yes.to_read(request.read_decision())?, yes.decision)))
+        {
+            let looked = Reading {
+                at: state.at,
+                decision: Some(decision),
+            };
+            let to_read = [Stop::new(StopKind::ToRead, why)];
+            if let Some(refusal) = request.asks_to_read(&to_read, looked) {
+                return Err(refusal.into());
+            }
         }
         let named = by.acts.passed_checks(&pr.repo);
         let record = github.head_record(pr)?;
@@ -344,8 +372,8 @@ impl Company<'_, Store> {
 
 impl State {
     /// Whether an approval is what GitHub says it lacks.
-    fn asks_approval(&self) -> bool {
-        Blocked::of(Some(&self.standing.merge)) == Some(Blocked::NeedsApproval)
+    pub(crate) fn asks_approval(&self) -> bool {
+        self.standing.merge.button() == Some(Blocked::NeedsApproval)
     }
 
     /// The reviewers whose last word is no approve of `head` itself, one carried to it from an older commit among them;

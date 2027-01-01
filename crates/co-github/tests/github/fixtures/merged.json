@@ -1,5 +1,5 @@
 {"data": {"repository": {"object": {"history": {"nodes": [
-  {"oid": "dddddddddddddddddddddddddddddddddddddddd", "associatedPullRequests": {"nodes": [{"number": 12}]}},
-  {"oid": "cccccccccccccccccccccccccccccccccccccccc", "associatedPullRequests": {"nodes": []}},
-  {"oid": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "associatedPullRequests": {"nodes": [{"number": 10}]}}
+  {"oid": "dddddddddddddddddddddddddddddddddddddddd", "tree": {"oid": "4444444444444444444444444444444444444444"}, "parents": {"nodes": [{"oid": "cccccccccccccccccccccccccccccccccccccccc"}]}, "associatedPullRequests": {"nodes": [{"number": 12}]}},
+  {"oid": "cccccccccccccccccccccccccccccccccccccccc", "tree": {"oid": "3333333333333333333333333333333333333333"}, "parents": {"nodes": [{"oid": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}]}, "associatedPullRequests": {"nodes": []}},
+  {"oid": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "tree": {"oid": "2222222222222222222222222222222222222222"}, "parents": {"nodes": []}, "associatedPullRequests": {"nodes": [{"number": 10}]}}
 ]}}}}}

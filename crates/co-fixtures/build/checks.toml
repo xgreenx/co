@@ -8,8 +8,8 @@
 # nothing. One that fails or takes over two minutes is written to the daemon's log and tried again after five.
 #
 # In place of `run` a row may hold one check of co's own, with every figure it asks for:
-# - `docker_disk = { gb = 59.8, percent = 80 }` tells once that what Docker keeps is over `percent` of a disk that takes
-#   `gb` GB of 10^9 bytes, and again only after it was under it. While Docker is off it tells nothing.
+# - `docker_disk = { percent = 80 }` tells once that over `percent` of Docker's disk is taken, by the free space that the
+#   disk itself tells, and again only after it was under it. While Docker is off it tells nothing.
 # - `docker_tests = { closed_for = "24h", removes = true }` removes each stopped container whose label names a task that is
 #   closed for that long, and tells which. The labels stand in `[container]` of `shell.toml`; one with `keep` stays, as
 #   does every volume. With `removes = false` it only says what it would remove. It runs once Docker has answered a
@@ -44,7 +44,7 @@
 #
 # [[check]]
 # name = "docker-disk"
-# docker_disk = { gb = 59.8, percent = 80 }
+# docker_disk = { percent = 80 }
 # every = "10m"
 # to = "manager"
 

@@ -1,6 +1,7 @@
 //! What a daemon serves, and what it may reach from there.
 
 use std::{
+    collections::BTreeMap,
     fs,
     io,
     path::{
@@ -20,7 +21,9 @@ use co_core::{
     Build,
     Env,
     Home,
+    Live,
     Refusal,
+    company::places,
 };
 use co_github::{
     Connections,
@@ -34,7 +37,7 @@ use co_github::{
 };
 use co_watch::{
     ownlogin::Refused,
-    watched::LiveRows,
+    watched::WatchedRows,
 };
 
 use super::BUILD;
@@ -48,7 +51,7 @@ const NO_REPOSITORY: &str = "file:///dev/null/";
 /// What a daemon's reads of GitHub tell and ask on their way.
 pub struct GitHubParts<'a> {
     /// The jobs a head is tested by.
-    pub watched: &'a LiveRows,
+    pub watched: &'a Live<WatchedRows>,
     /// Hears of each account the App gives no token for.
     pub refused: &'a Refused,
     /// Hears of each call.
@@ -69,6 +72,24 @@ pub enum Serves {
 }
 
 impl Serves {
+    /// The copy `tasks`, the company's own store without one. Refused where this binary may not open that.
+    pub fn of(tasks: Option<PathBuf>) -> Result<Serves, Refusal> {
+        match tasks {
+            Some(tasks) => Ok(Serves::Copy(tasks)),
+            None => crate::Company::serves_one().map(|()| Serves::Company),
+        }
+    }
+
+    /// The copy `tasks` with the watcher's duties, under `home`. Refused where [`Rehearsal::of`] refuses it.
+    pub fn rehearsal(
+        build: &Build,
+        home: &Home,
+        tasks: PathBuf,
+    ) -> Result<Serves, Refusal> {
+        let main = crate::Company::main_checkout_of(build)?;
+        Rehearsal::of(tasks, home, &main).map(Serves::Rehearsal)
+    }
+
     /// The copy; none for the company's own store.
     pub fn copy(&self) -> Option<&Path> {
         match self {
@@ -129,15 +150,20 @@ impl Serves {
         }
     }
 
-    /// Where git fetches from, signed in as `login`; for a rehearsal nowhere, and nobody signs in.
-    pub fn source(&self, login: FetchLogin) -> Source {
+    /// Where git fetches from: a repository of this computer from its checkout below `home`, any other from GitHub, signed
+    /// in as `login`. A rehearsal has the first alone, below its own home, and nobody signs in.
+    pub fn source(&self, login: FetchLogin, home: &Home) -> Source {
         match self {
-            Serves::Company | Serves::Copy(_) => Source::github(login),
+            Serves::Company | Serves::Copy(_) => {
+                Source::github(login).with_places(places(), home)
+            }
             Serves::Rehearsal(_) => Source {
                 address: NO_REPOSITORY.to_owned(),
                 protocol: "file",
                 login: FetchLogin::Nobody,
-            },
+                checkouts: BTreeMap::new(),
+            }
+            .with_places(places(), home),
         }
     }
 }

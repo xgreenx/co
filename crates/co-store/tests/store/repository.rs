@@ -2,8 +2,12 @@
 //! write is lost, and work on the checkout's other branches no longer meets the store's.
 
 use std::{
-    fs,
+    fs::{
+        self,
+        Permissions,
+    },
     io,
+    os::unix::fs::PermissionsExt as _,
     path::{
         Path,
         PathBuf,
@@ -18,7 +22,10 @@ use std::{
         },
     },
     thread,
-    time::Duration,
+    time::{
+        Duration,
+        SystemTime,
+    },
 };
 
 use co_core::{
@@ -30,6 +37,7 @@ use co_core::{
 };
 use co_fixtures::{
     clock::StoppedAt,
+    logs::Warnings,
     store::{
         Clones,
         git,
@@ -467,6 +475,31 @@ fn a_store_whose_note_is_gone_reads_nothing_until_it_is_back() {
     assert_eq!(Office::commits(&office.root()), before);
 }
 
+/// Without an `origin` the checkout still knows its store by the first commit of it. Breaks: ask for an origin, and the
+/// note never comes back; or take any store for the checkout's, and a copy is noted in somebody else's repository.
+#[test]
+fn a_note_comes_back_in_a_checkout_without_origin() {
+    let office = Office::open();
+    let other = office.clones.clone("other");
+    for checkout in [&office.main, &other] {
+        checkout.git_run(&["remote", "remove", "origin"]);
+    }
+    office.store.own_repository().expect("the move");
+    office
+        .main
+        .git_run(&["update-ref", "-d", "refs/co/tasks-moved"]);
+    let copy = other.join("copy");
+    office.store.copy(&copy).expect("a copy");
+
+    office.store.own_repository().expect("the note again");
+    Store::branch(&copy, Writers::Any, System::default())
+        .own_repository()
+        .expect("nothing to move");
+
+    assert_eq!(office.shared(), ["refs/co/tasks-moved"]);
+    assert_eq!(other.git_run(&["for-each-ref", "refs/co"]), "");
+}
+
 /// A way the store's repository moves.
 type Move = fn(&Store) -> Result<Moved, StoreError>;
 
@@ -567,6 +600,41 @@ fn a_branch_deleted_in_the_checkout_leaves_the_store_alone() {
     assert_eq!(Office::commits(&office.root()), before);
 }
 
+/// git packs every ref of a checkout into one file. Breaks: leave the note there; lay it while git holds the ref; warn of git's own
+/// lock, or say nothing of one that a dead program left; or lay one for a store that has no repository of its own.
+#[test]
+fn the_note_of_the_move_has_a_file_of_its_own_after_git_packs_the_refs() {
+    let office = Office::open();
+    let note = office.main.join(".git/refs/co/tasks-moved");
+    office.store.note_apart().expect("no note to lay");
+    assert!(!note.exists());
+    office.store.own_repository().expect("the move");
+    let said = fs::read_to_string(&note).expect("the note");
+    office.main.git_run(&["pack-refs", "--all"]);
+    assert!(!note.exists(), "git packed it");
+    let lock = note.with_extension("lock");
+    fs::create_dir_all(note.parent().expect("a folder")).expect("its folder");
+    let held = fs::File::create(&lock).expect("git's lock");
+
+    let warned = || {
+        let (laid, warned) = Warnings::during(|| office.store.note_apart());
+        laid.expect("git holds the ref");
+        assert!(!note.exists() && lock.exists());
+        warned
+    };
+    assert_eq!(warned(), "");
+    held.set_modified(SystemTime::now() - Duration::from_secs(600))
+        .expect("an old lock");
+    assert!(warned().contains(&lock.display().to_string()));
+    fs::remove_file(&lock).expect("git is done");
+    office.store.note_apart().expect("the note");
+
+    assert_eq!(fs::read_to_string(&note).expect("the note"), said);
+    assert!(!lock.exists());
+    assert_eq!(office.shared(), ["refs/co/tasks-moved"]);
+    office.write("four");
+}
+
 /// A copy of the store lies in some other repository, which has a branch of the same name. Breaks: take the repository
 /// around the copy for its checkout; or clean up after a move that never was, and that branch is deleted.
 #[test]
@@ -636,4 +704,17 @@ fn only_the_stores_own_writer_moves_it() {
         "{plain:?}"
     );
     assert!(office.root().join(".git").is_file());
+}
+
+/// Break: go on where the repository is kept from this program, and a repair stops halfway.
+#[test]
+fn a_store_kept_from_this_program_says_who_writes_it() {
+    let office = Office::open();
+    office.store.own_repository().expect("a move");
+    office.store.writes_itself().expect("an open store");
+    let head = office.root().join(".git/HEAD");
+    fs::set_permissions(&head, Permissions::from_mode(0o400)).expect("a kept file");
+    let refused = office.store.writes_itself().expect_err("it is kept");
+    assert!(matches!(&refused, StoreError::Kept { path } if *path == head));
+    assert!(refused.to_string().contains("co lock off"), "{refused}");
 }

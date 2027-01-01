@@ -43,7 +43,10 @@ use std::{
         TcpListener,
         TcpStream,
     },
-    num::NonZeroUsize,
+    num::{
+        NonZeroU16,
+        NonZeroUsize,
+    },
     sync::{
         Condvar,
         Mutex,
@@ -62,8 +65,6 @@ use std::{
 
 use co_core::Whole as _;
 
-/// The port on 127.0.0.1 the tunnel forwards `/github` to.
-pub const PORT: u16 = 18795;
 /// The one path the listener answers.
 const PATH: &str = "/github";
 /// The largest head read: the request line and every header.
@@ -133,11 +134,11 @@ impl<D: Daemon + Sync> Listener<D> {
         }
     }
 
-    /// Binds [`PORT`] on 127.0.0.1, the one address it listens on, and serves it until binding or accepting fails.
-    pub fn listen(&self) -> io::Error {
-        match TcpListener::bind((Ipv4Addr::LOCALHOST, PORT)) {
+    /// Binds `port` on 127.0.0.1, the one address it listens on, and serves it until binding or accepting fails.
+    pub fn listen(&self, port: NonZeroU16) -> io::Error {
+        match TcpListener::bind((Ipv4Addr::LOCALHOST, port.get())) {
             Ok(listener) => {
-                tracing::info!(port = PORT, "co webhook: listening");
+                tracing::info!(port, "co webhook: listening");
                 self.serve(&listener)
             }
             Err(e) => e,

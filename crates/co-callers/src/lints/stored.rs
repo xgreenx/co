@@ -1,108 +1,116 @@
-//! What a change does to the form that serde stores a type in.
+//! Which of the types that a program saves a change alters or takes away.
 
 use co_facts::{
     Find,
-    Stored,
-    StoredField,
+    Given,
+    Shape,
+    ShapeField,
+    ShapeVariant,
 };
 use std::collections::{
-    BTreeMap,
+    BTreeSet,
     HashMap,
+    HashSet,
 };
 
-/// The lint's name.
-const LINT: &str = "stored-form";
+/// The lint that asks about a saved type.
+pub const STORED: &str = "stored-form";
 
-/// Compares the stored types of two commits.
-pub(crate) trait Changes: Sized {
-    /// Where the form of a type changes so that the version before and the one after may not read each other: a field that
-    /// has to be there, any field where the version before refuses one it does not know, or a kind.
+/// A type that serde writes and reads again.
+pub(crate) trait Saved: Sized {
+    /// The saved types of `before` that stand otherwise in `after`, or no more. One that only moved is none.
     fn changed(before: &[Self], after: &[Self]) -> Vec<Find>;
 
-    /// What it has and `stood`, the same type before, had not: one find at the first of it.
-    fn since(&self, stood: &Self) -> Option<Find>;
+    /// Whether serde writes it and reads it.
+    fn is_saved(&self) -> bool;
+
+    /// What of it is saved, wherever it stands.
+    fn form(&self) -> Self;
+
+    /// The find that says that it `went` that way.
+    fn find(&self, went: &str) -> Find;
 }
 
-impl Changes for Stored {
-    fn changed(before: &[Stored], after: &[Stored]) -> Vec<Find> {
-        let stood: HashMap<&str, &Stored> =
-            before.iter().map(|one| (one.path.as_str(), one)).collect();
-        let both = after
-            .iter()
-            .filter_map(|one| Some((one, stood.get(one.path.as_str())?)));
-        both.filter_map(|(one, stood)| one.since(stood)).collect()
-    }
-
-    fn since(&self, stood: &Stored) -> Option<Find> {
-        let had_kind = |kind: &str| stood.kinds.iter().any(|(had, _)| had == kind);
-        let new = self.fields.iter().filter(|field| {
-            let had =
-                |one: &StoredField| (&one.name, &one.kind) == (&field.name, &field.kind);
-            // All that a new kind has is new with it.
-            !stood.fields.iter().any(had) && field.kind.as_deref().is_none_or(had_kind)
-        });
-        let mut got = New::default();
-        for field in new {
-            let name = match &field.kind {
-                Some(kind) => format!("{kind}.{}", field.name),
-                None => field.name.clone(),
-            };
-            if field.required {
-                got.required.insert(field.line, name);
-            } else if stood.strict {
-                got.refused.insert(field.line, name);
-            }
-        }
-        if !stood.takes_any_kind {
-            let kinds = self.kinds.iter().filter(|(kind, _)| !had_kind(kind));
-            got.kinds
-                .extend(kinds.map(|(kind, line)| (*line, kind.clone())));
-        }
-        got.find(self)
-    }
-}
-
-/// What a type got, each by its line.
-#[derive(Default)]
-struct New {
-    /// The fields that have to be there.
-    required: BTreeMap<u32, String>,
-    /// Those that the version before refuses.
-    refused: BTreeMap<u32, String>,
-    kinds: BTreeMap<u32, String>,
-}
-
-impl New {
-    /// The find that names them all, for the type `of`; none where it got nothing.
-    fn find(&self, of: &Stored) -> Option<Find> {
-        let parts = [
-            ("the required field", &self.required, ""),
-            (
-                "the field",
-                &self.refused,
-                ", which the version before refuses",
-            ),
-            ("the kind", &self.kinds, ""),
-        ];
-        let got = parts.iter().filter(|(_, new, _)| !new.is_empty());
-        let says: Vec<String> = got
-            .map(|(what, new, then)| {
-                let names: Vec<String> =
-                    new.values().map(|name| format!("`{name}`")).collect();
-                let many = if names.len() > 1 { "s" } else { "" };
-                format!("{what}{many} {}{then}", names.join(", "))
-            })
+impl Saved for Shape {
+    fn changed(before: &[Shape], after: &[Shape]) -> Vec<Find> {
+        let saved = || after.iter().filter(|shape| shape.is_saved());
+        let stands: HashMap<&str, &Shape> =
+            saved().map(|shape| (shape.path.as_str(), shape)).collect();
+        let stood: HashSet<&str> =
+            before.iter().map(|shape| shape.path.as_str()).collect();
+        let came: BTreeSet<Shape> = saved()
+            .filter(|shape| !stood.contains(shape.path.as_str()))
+            .map(Shape::form)
             .collect();
-        let all = || parts.iter().flat_map(|(_, new, _)| new.iter());
-        let line = all().map(|(line, _)| *line).min()?;
-        let names: Vec<&str> = all().map(|(_, name)| name.as_str()).collect();
-        let name = of.path.rsplit("::").next().unwrap_or(&of.path);
-        Some(Find {
-            file: of.file.clone(),
-            line,
-            lint: LINT.to_owned(),
-            key: format!("{name}::{}", names.join(",")),
-            says: format!("`{name}` got {}", says.join(", and ")),
-        })
+        let finds = before.iter().filter(|shape| shape.is_saved());
+        let finds = finds.filter_map(|was| match stands.get(was.path.as_str()) {
+            Some(now) => (now.form() != was.form()).then(|| now.find("changed")),
+            None => (!came.contains(&was.form())).then(|| was.find("is gone")),
+        });
+        finds.collect()
+    }
+
+    fn is_saved(&self) -> bool {
+        ["Deserialize", "Serialize"]
+            .iter()
+            .all(|wanted| self.derives.iter().any(|one| one == wanted))
+    }
+
+    fn form(&self) -> Shape {
+        let of_serde = |given: &[Given]| -> Vec<Given> {
+            let given = given.iter().filter(|one| one.word == "serde");
+            given.cloned().collect()
+        };
+        let fields = |fields: &[ShapeField]| -> Vec<ShapeField> {
+            let form = |field: &ShapeField| ShapeField {
+                name: field.name.clone(),
+                line: 0,
+                of: field.of.clone(),
+                holds: Vec::new(),
+                given: of_serde(&field.given),
+            };
+            let forms = fields.iter().map(form);
+            forms.filter(|field| !field.given.skip()).collect()
+        };
+        let variants = self.variants.iter().map(|variant| ShapeVariant {
+            name: variant.name.clone(),
+            line: 0,
+            given: of_serde(&variant.given),
+            fields: fields(&variant.fields),
+        });
+        Shape {
+            file: String::new(),
+            line: 0,
+            name: self.name.clone(),
+            path: String::new(),
+            derives: Vec::new(),
+            is_enum: self.is_enum,
+            given: of_serde(&self.given),
+            fields: fields(&self.fields),
+            variants: variants.filter(|variant| !variant.given.skip()).collect(),
+        }
+    }
+
+    fn find(&self, went: &str) -> Find {
+        Find {
+            file: self.file.clone(),
+            line: self.line,
+            lint: STORED.to_owned(),
+            key: self.name.clone(),
+            says: format!("the saved type `{}` {went}", self.name),
+        }
+    }
+}
+
+/// The attributes of a field or a variant.
+trait Skips {
+    /// Whether serde neither writes nor reads what has them.
+    fn skip(&self) -> bool;
+}
+
+impl Skips for [Given] {
+    fn skip(&self) -> bool {
+        let mut words = self.iter().flat_map(|given| &given.within);
+        words.any(|given| given.word == "skip")
     }
 }

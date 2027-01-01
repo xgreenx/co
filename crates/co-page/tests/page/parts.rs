@@ -6,6 +6,7 @@ use std::{
         Permissions,
     },
     os::unix::fs::PermissionsExt as _,
+    sync::Arc,
 };
 
 use co_core::{
@@ -16,14 +17,19 @@ use co_core::{
     Decision,
     PrRow,
     PrState,
+    PullRequestRef,
     TaskId,
     Verdict,
     daemon::Serves as _,
 };
-use co_fixtures::tasks::{
-    assigned,
-    commit_id,
-    linked,
+use co_fixtures::{
+    carry::MainMerge,
+    tasks::{
+        assigned,
+        commit_id,
+        linked,
+        pull,
+    },
 };
 use co_ledger::decisions::{
     Draft,
@@ -36,9 +42,14 @@ use co_ledger::decisions::{
 use co_page::tasks::{
     Next,
     OpenTask,
+    OpenTasks,
     Standing,
 };
 use co_store::{
+    Comes,
+    Does,
+    LastMover,
+    Mover,
     log::LogRow as _,
     raised::{
         Raised,
@@ -65,9 +76,17 @@ use crate::{
 /// The commit each verdict is on.
 const HEAD: &str = "0123456789abcdef0123456789abcdef01234567";
 
+/// The commit before it.
+const OLD: &str = "fedcba9876543210fedcba9876543210fedcba98";
+
 pub(crate) fn approve(role: &str) -> Body {
+    approve_at(HEAD, role)
+}
+
+/// The approve of `role` at `sha`.
+fn approve_at(sha: &str, role: &str) -> Body {
     Verdict {
-        sha: Some(commit_id(HEAD)),
+        sha: Some(commit_id(sha)),
         role: role.into(),
         decision: Decision::Approve,
         required: vec![vec!["reviewer".to_owned()]].into(),
@@ -170,7 +189,7 @@ fn an_open_pull_request_says_whose_move_it_is() {
     assert_eq!(pr.rows, Vec::<String>::new());
 
     let named = PrRow {
-        url: OPEN.parse().expect("a link"),
+        url: OPEN.parse::<PullRequestRef>().expect("a link").into(),
         row: "Cart".into(),
         beside: vec!["Shelf".into()],
     };
@@ -185,6 +204,66 @@ fn an_open_pull_request_says_whose_move_it_is() {
     assert_eq!((pr.next, pr.since), (Next::Reviewers, None));
 
     assert_eq!(prs(vec![settled(OPEN, PrState::Merged)]), []);
+}
+
+/// A merge of the base keeps the approves, on the page as on the board. Break: count an approve at its own commit alone.
+#[test]
+fn an_approve_that_a_merge_of_the_base_carries_is_not_asked_again() {
+    let page = Page::open();
+    page.log("T-0001", 1, "local_dev", linked(OPEN));
+    for (second, by, role) in [
+        (2, "local_dev", "developer"),
+        (3, "local_rev", "reviewer"),
+        (4, "local_lead", "team-lead"),
+    ] {
+        page.log("T-0001", second, by, approve_at(OLD, role));
+    }
+    page.log("T-0001", 5, "local_dev", approve("developer"));
+    let next = |tasks: OpenTasks| {
+        let standing = tasks.serve(()).expect("an answer");
+        standing.tasks[0].lists.prs[0].next
+    };
+    assert_eq!(next(page.tasks()), Next::Reviewers);
+    let carried = OpenTasks {
+        carried: Box::new(|| {
+            let merge = MainMerge {
+                pr: pull(OPEN),
+                merged: commit_id(HEAD),
+                reviewed: commit_id(OLD),
+            };
+            Arc::new(merge.recorded())
+        }),
+        ..page.tasks()
+    };
+    assert_eq!(next(carried), Next::Merge);
+}
+
+/// Breaks: keep a judgement that something changed since; or show whose move the log alone tells, and the page names the reviewers where the board names the author.
+#[test]
+fn a_judged_request_shows_the_move_it_was_judged_to_wait_for() {
+    let page = Page::open();
+    page.log("T-0001", 1, "local_dev", linked(OPEN));
+    page.log("T-0001", 2, "local_dev", approve("developer"));
+    let shown = |mover| {
+        page.movers.finds(Some(mover));
+        page.first().lists.prs.remove(0).next
+    };
+    for (mover, next) in [
+        (Mover::Author(Does::Solve), Next::Author),
+        (Mover::Reviewers(Vec::new()), Next::Reviewers),
+        (Mover::Lead, Next::Reviewers),
+        (Mover::Owner, Next::Merge),
+        (Mover::Nobody(Comes::Checks), Next::Merge),
+    ] {
+        assert_eq!(shown(mover.clone()), next, "{mover:?}");
+    }
+    let changed = LastMover {
+        mover: Mover::Author(Does::Solve),
+        old: true,
+    };
+    page.movers.finds_last(Some(changed));
+    let next = page.first().lists.prs.remove(0).next;
+    assert_eq!(next, Next::Reviewers, "the log tells it");
 }
 
 /// A pull request on the list is missing. Break: judge the task alone.

@@ -11,6 +11,7 @@ use co_core::{
     Refusal,
     daemon::Caller,
 };
+use co_github::Part;
 use co_messages::answer::Identify;
 use co_sys::Process;
 
@@ -46,5 +47,13 @@ impl Installed {
                 )
             }
         })
+    }
+
+    /// Whom the calls of `caller` to GitHub are counted for.
+    pub fn part(&self, caller: &Caller) -> Part {
+        match self.identify.asking(caller) {
+            Ok(asking) => Part::member(&asking.name.to_string()),
+            Err(_) => Part::member("without a session"),
+        }
     }
 }

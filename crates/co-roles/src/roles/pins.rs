@@ -344,6 +344,7 @@ impl TaskPin {
                 "--first-parent",
                 "-m",
                 "--name-only",
+                "-z",
                 LOG,
                 self.commit.as_str(),
                 "--",
@@ -364,7 +365,8 @@ impl TaskPin {
             let change = Change::from(&commit);
             let folder = commit
                 .files
-                .lines()
+                .split('\0')
+                .map(|file| file.strip_prefix('\n').unwrap_or(file))
                 .filter_map(|file| file.strip_prefix(AGENTS)?.strip_prefix('/'));
             for file in folder {
                 changes

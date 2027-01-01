@@ -17,12 +17,17 @@ use std::{
 
 use co_core::{
     OneLine as _,
+    Positions,
     Repo,
     SlackPerson,
     SlackWorkspace,
+    SwitchPosition,
+    Switches,
 };
 use co_reader::{
+    OwnSites,
     SlackLevel,
+    SlackRevision,
     SlackSource,
 };
 use jiff::fmt::serde::unsigned_duration;
@@ -47,6 +52,20 @@ enum Right {
     Read,
     /// Give tasks too.
     Write,
+}
+
+/// Whose messages in a thread the manager reads beside a question or a task from it. The bot's and those of whoever wrote that
+/// come always, and the rest is counted.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ManagerReads {
+    /// Those of whoever may ask.
+    #[default]
+    Askers,
+    /// Those of every full member of a workspace that is listed, too.
+    Members,
+    /// Everybody's: those of guests and programs, linked pages, messages passed on and e-mails with the files inside them, too.
+    Everybody,
 }
 
 /// What somebody may do where they write.
@@ -108,10 +127,32 @@ pub struct SlackSettings {
     channels: BTreeMap<SlackChannel, Right>,
     /// What an answer may draw on.
     pub sources: Vec<SlackSource>,
+    /// Our own sites, whose addresses a text may name.
+    pub sites: OwnSites,
+    /// Whose messages in a thread the manager reads.
+    pub manager_reads: ManagerReads,
     /// What answering may cost.
     pub limits: SlackLimits,
     /// Who answers.
     pub answers: SlackAnswers,
+}
+
+impl Switches for SlackSettings {
+    /// Whoever has the file lets somebody ask.
+    fn switches(&self) -> Positions {
+        let SlackSettings {
+            default: _,
+            workspaces: _,
+            people: _,
+            channels: _,
+            sources: _,
+            sites: _,
+            manager_reads: _,
+            limits: _,
+            answers: _,
+        } = self;
+        vec![("default".to_owned(), SwitchPosition::On)]
+    }
 }
 
 /// What a line says of a person.
@@ -145,6 +186,14 @@ pub struct SlackLimits {
     pub tasks_a_day: NonZeroU32,
     /// The most characters of a task.
     pub task_characters: NonZeroUsize,
+    /// The most questions in an hour that go on to the team; none with zero.
+    #[serde(default = "SlackLimits::team_an_hour")]
+    pub team_an_hour: u32,
+    /// The most of them from one person.
+    #[serde(default = "SlackLimits::team_person_an_hour")]
+    pub team_person_an_hour: u32,
+    /// How many of them only those who give tasks may ask, where the file says.
+    team_kept_for_writers: Option<u32>,
     /// How many are answered at once.
     pub at_once: NonZeroUsize,
     /// The most one answer may cost, in dollars at list price.
@@ -152,6 +201,24 @@ pub struct SlackLimits {
     /// How long one answer may take.
     #[serde(deserialize_with = "unsigned_duration::required::deserialize")]
     pub answer_within: Duration,
+}
+
+/// The bounds of what goes on to the team, where the file names none.
+impl SlackLimits {
+    fn team_an_hour() -> u32 {
+        10
+    }
+
+    fn team_person_an_hour() -> u32 {
+        3
+    }
+
+    /// How many of an hour's questions to the team only those who give tasks may ask: without a line three, or all of
+    /// a smaller hour.
+    pub fn team_reserve(&self) -> u32 {
+        self.team_kept_for_writers
+            .unwrap_or_else(|| self.team_an_hour.min(3))
+    }
 }
 
 /// Who answers.
@@ -176,6 +243,10 @@ struct SlackFile {
     channel: Vec<Channel>,
     #[serde(default)]
     source: Vec<SlackSource>,
+    #[serde(default)]
+    sites: OwnSites,
+    #[serde(default)]
+    manager_reads: ManagerReads,
     limits: SlackLimits,
     answers: SlackAnswers,
 }
@@ -234,8 +305,16 @@ enum Unusable {
     Closed(Repo),
     #[error("{path:?} of the source {repository} is no path in it")]
     Path { repository: Repo, path: PathBuf },
+    #[error(
+        "the source {0} is read as it is live, so it can't tell of its pull requests: a merged one may not be live"
+    )]
+    Requests(Repo),
+    #[error("the source {0} has two lines that differ in `at` or `private`")]
+    Versions(Repo),
     #[error("limits: kept_for_writers is more than day")]
     Kept,
+    #[error("limits: team_kept_for_writers is more than team_an_hour")]
+    KeptForTeam,
     #[error("limits: dollars_an_answer is no price")]
     Price,
     #[error("limits: answer_within is no time")]
@@ -303,20 +382,42 @@ impl TryFrom<SlackFile> for SlackSettings {
                 return Err(Unusable::Twice(id.to_string()));
             }
         }
-        for source in &file.source {
-            if source.paths.is_empty() {
-                return Err(Unusable::Closed(source.repository.clone()));
+        let mut sources: Vec<SlackSource> = Vec::new();
+        for source in file.source {
+            let repository = &source.repository;
+            if source.open.is_empty() {
+                return Err(Unusable::Closed(repository.clone()));
             }
-            if let Some(path) = source.stray() {
-                return Err(Unusable::Path {
-                    repository: source.repository.clone(),
-                    path: path.to_owned(),
-                });
+            // Without a site the whole source stays out, its pull requests too.
+            let told = matches!(source.at, SlackRevision::Live { site: Some(_) });
+            for open in &source.open {
+                if open.requests && told {
+                    return Err(Unusable::Requests(repository.clone()));
+                }
+                if open.paths.is_empty() {
+                    return Err(Unusable::Closed(repository.clone()));
+                }
+                if let Some(path) = open.stray() {
+                    return Err(Unusable::Path {
+                        repository: repository.clone(),
+                        path: path.to_owned(),
+                    });
+                }
+            }
+            match sources.iter_mut().find(|one| one.repository == *repository) {
+                Some(one) if one.at == source.at && one.private == source.private => {
+                    one.open.extend(source.open);
+                }
+                Some(_) => return Err(Unusable::Versions(repository.clone())),
+                None => sources.push(source),
             }
         }
         let limits = file.limits;
         if limits.kept_for_writers > limits.day.get() {
             return Err(Unusable::Kept);
+        }
+        if limits.team_reserve() > limits.team_an_hour {
+            return Err(Unusable::KeptForTeam);
         }
         if !(limits.dollars_an_answer.is_finite() && limits.dollars_an_answer > 0.0) {
             return Err(Unusable::Price);
@@ -332,7 +433,9 @@ impl TryFrom<SlackFile> for SlackSettings {
             workspaces,
             people,
             channels,
-            sources: file.source,
+            sources,
+            sites: file.sites,
+            manager_reads: file.manager_reads,
             limits,
             answers: file.answers,
         })
@@ -362,8 +465,7 @@ impl SlackSettings {
         standing: SlackStanding,
         place: &SlackPlace,
     ) -> SlackRight {
-        let member = standing == SlackStanding::Member
-            && self.workspaces.contains(person.workspace());
+        let member = self.is_member(person, standing);
         let default = Right::from(match member {
             true => self.default.company,
             false => self.default.outside,
@@ -397,6 +499,21 @@ impl SlackSettings {
                 level,
                 tasks: right == Right::Write,
             }),
+        }
+    }
+
+    fn is_member(&self, person: &SlackPerson, standing: SlackStanding) -> bool {
+        standing == SlackStanding::Member && self.workspaces.contains(person.workspace())
+    }
+
+    /// Whether the manager reads what `person` said in a thread. A channel that lowers their right changes nothing here.
+    pub fn shows(&self, person: &SlackPerson, standing: SlackStanding) -> bool {
+        let may_ask =
+            self.grant(person, standing, &SlackPlace::Direct) != SlackRight::Nothing;
+        match self.manager_reads {
+            ManagerReads::Askers => may_ask,
+            ManagerReads::Members => may_ask || self.is_member(person, standing),
+            ManagerReads::Everybody => true,
         }
     }
 

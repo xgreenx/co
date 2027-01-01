@@ -62,8 +62,13 @@ use co_ledger::{
         Ledger,
         Moment,
         Recall,
+        Relay,
         Unit,
     },
+};
+use co_memory::{
+    Model,
+    SearchFiles,
 };
 use co_messages::{
     answer::Identify,
@@ -71,6 +76,7 @@ use co_messages::{
     envelope::{
         InboxAsk,
         InboxRoute,
+        Outgoing,
         Received,
     },
     messages::room::Room,
@@ -82,10 +88,12 @@ use co_store::{
     called::called,
     order::Subtask,
     roster::{
+        Absent,
         Directory,
         Roster,
         Session,
     },
+    settings::Settings,
     stamp::UtcDay as _,
     store::{
         ReadStore,
@@ -114,7 +122,9 @@ use std::{
         BTreeSet,
         HashSet,
     },
+    fmt,
     fs,
+    io,
     ops::Deref,
     path::PathBuf,
     process::ExitCode,
@@ -247,6 +257,9 @@ const RECORDS: usize = 5;
 /// What ends every answer to a question: how well the records match does not tell whether one of them answers.
 const NONE_FITS: &str = "\nNone of these fits? Then recall has no answer: look in the code and the verdicts, or ask \
 your team lead.\n";
+/// The same where a place was not searched.
+const NOT_ALL_SEARCHED: &str = "\nNone of these fits? The answer may stand in what was not searched, above. Else look in the \
+                                code and the verdicts, or ask your team lead.\n";
 
 /// What a `recall --all` that matched nothing adds: the daemon holds the mail and shows a member only its
 /// own, so a quote relayed to others is not searched.
@@ -303,6 +316,16 @@ impl Command for LedgerArgs {
                 }
                 Ok(printed)
             };
+        // Sends each notice, none from a copy of the store, and says how each went.
+        let told = |notices: Vec<Outgoing>| -> String {
+            let notices = notices.iter().filter(|_| company.copy_folder().is_none());
+            notices
+                .map(|notice| match company.deliver(notice) {
+                    Ok(sent) => format!("told: {sent}\n"),
+                    Err(error) => format!("not told: {}: {error}\n", notice.address),
+                })
+                .collect()
+        };
         let printed = match self {
             LedgerArgs::Decision(DecisionCommand::Add(add)) => {
                 let recorded =
@@ -315,16 +338,7 @@ impl Command for LedgerArgs {
                     };
                 let mut printed = recorded.to_string();
                 printed.push_str(&built(recorded.planned.as_ref())?);
-                let notices = match company.copy_folder() {
-                    Some(_) => Vec::new(),
-                    None => recorded.notices(),
-                };
-                for notice in notices {
-                    printed.push_str(&match company.deliver(&notice) {
-                        Ok(sent) => format!("told: {sent}\n"),
-                        Err(error) => format!("not told: {}: {error}\n", notice.address),
-                    });
-                }
+                printed.push_str(&told(recorded.notices()));
                 printed
             }
             LedgerArgs::Decision(DecisionCommand::Work(work)) => {
@@ -334,7 +348,10 @@ impl Command for LedgerArgs {
             LedgerArgs::Decision(DecisionCommand::Confirm(confirm)) => {
                 confirm.run(&writes()?)?
             }
-            LedgerArgs::Decision(DecisionCommand::None(none)) => none.run(&writes()?)?,
+            LedgerArgs::Decision(DecisionCommand::None(none)) => {
+                let called = none.run(&writes()?)?;
+                format!("{called}{}", told(called.notices()))
+            }
             LedgerArgs::Decision(DecisionCommand::Fix(fix)) => fix.run(&writes()?)?,
             LedgerArgs::Decision(DecisionCommand::Sort(sort)) => sort.run(&writes()?)?,
             LedgerArgs::Decision(DecisionCommand::End(end)) => end.run(&writes()?)?,
@@ -366,17 +383,8 @@ impl Command for LedgerArgs {
                 ..
             }) => {
                 let answered = end.run(&writes()?)?;
-                let mut printed = answered.to_string();
-                for member in answered
-                    .untold()
-                    .filter(|_| company.copy_folder().is_none())
-                {
-                    printed.push_str(&match answered.tell(member, company) {
-                        Ok(sent) => format!("told: {sent}\n"),
-                        Err(error) => format!("not told: {member}: {error}\n"),
-                    });
-                }
-                printed
+                let said = answered.to_string();
+                said + &told(answered.told)
             }
             LedgerArgs::Note(note) => {
                 let pen = writes()?;
@@ -418,6 +426,34 @@ pub struct Office<'o> {
     pub decisions_md: PathBuf,
     /// Now.
     pub now: At,
+}
+
+impl Office<'_> {
+    /// Who of the staff runs no task and gets no notice, as the build's limits have it.
+    fn gone(&self) -> Result<Absent, Refusal> {
+        let limits = self.build.limits().map_err(Refusal::of)?;
+        Ok(Roster::of(self.store)?.gone(&limits))
+    }
+
+    /// Where `member`, a session, reads a word about `row`: by name where they lead work, else at the row, or with the lead
+    /// who has it by now. Once the row is over, the lead of its task reads it, else the managers.
+    fn reads_of(
+        &self,
+        directory: &Directory,
+        member: &str,
+        row: &Subtask,
+    ) -> Result<String, Refusal> {
+        if directory.leads_work(member) {
+            return Ok(member.to_owned());
+        }
+        let task = self.store.load(row.task.as_str())?;
+        let plan = self.store.plan(&task.id)?;
+        if let Some(open) = plan.open_row(&row.row).filter(|_| task.open()) {
+            let roster = Roster::of(self.store)?;
+            return Ok(task.reader_of(&open, &row.to_string(), &roster));
+        }
+        Ok(task.lead(&self.gone()?).unwrap_or(MANAGER).to_owned())
+    }
 }
 
 /// The company's tasks and members, read once for a whole search, and the tasks that stay with their members.
@@ -522,8 +558,7 @@ impl Office<'_> {
     /// record.
     fn older(&self, staffed: &Staffed) -> Result<String, Refusal> {
         let repos = self.mine(staffed).flat_map(|task| &task.repos);
-        let older =
-            Projects::of(self.build)?.older(repos.map(String::as_str), self.build)?;
+        let older = Projects::of(self.build)?.older(repos, self.build)?;
         Ok(older.iter().map(|one| format!("{one}\n")).collect())
     }
 
@@ -571,12 +606,13 @@ impl Office<'_> {
 
     /// The units recall searches, in the order ties keep: `docs/decisions.md`, each task's files, each task's
     /// meetings, the company's own texts, then with `mail` the messages, the store's own and then each of `mail` it does
-    /// not hold, and each task's review threads. A task whose texts stay with its members gives none to any other caller.
+    /// not hold, and each task's review threads. A place that does not read is named in place of its records. A task whose
+    /// texts stay with its members gives none to any other caller.
     fn units(
         &self,
         staffed: &Staffed,
         mail: Option<&[Received]>,
-    ) -> Result<Vec<Unit>, Refusal> {
+    ) -> Result<Searched, Refusal> {
         let folders = self.store.folders()?.into_iter();
         let tasks: Vec<TaskId> = folders
             .filter_map(|folder| folder.parse().ok())
@@ -588,67 +624,83 @@ impl Office<'_> {
             .iter()
             .map(|task| (task.id.as_str(), task.title.as_str()))
             .collect();
-        let mut units = match self.decisions_md.is_file() {
-            true => {
-                Unit::of_decisions_md(&fs::read_to_string(&self.decisions_md).map_err(
-                    |e| Refusal::new(format!("{}: {e}", self.decisions_md.display())),
-                )?)
-            }
-            false => Vec::new(),
-        };
+        let mut searched = Searched::default();
+        if self.decisions_md.is_file() {
+            let text = fs::read_to_string(&self.decisions_md);
+            searched.takes(self.decisions_md.display(), text, |text| {
+                Unit::of_decisions_md(&text)
+            });
+        }
         for (names, task) in [&TASK_FILES[..], &[TaskFile::Meetings]]
             .into_iter()
             .flat_map(|names| tasks.iter().map(move |task| (names, task)))
         {
             for &file in names {
-                units.extend(Unit::of_file(
-                    task,
-                    titles.get(task.as_str()).copied().unwrap_or_default(),
-                    file,
-                    &self.store.text(task.as_str(), file)?,
-                ));
+                let title = titles.get(task.as_str()).copied().unwrap_or_default();
+                let text = self.store.text(task.as_str(), file);
+                searched.takes(format!("{task}/{file}"), text, |text| {
+                    Unit::of_file(task, title, file, &text)
+                });
             }
         }
-        units.extend(Guide::all(self.build)?.iter().flat_map(Unit::of_guide));
+        searched.takes(
+            "the company's own texts",
+            Guide::all(self.build),
+            |guides| guides.iter().flat_map(Unit::of_guide).collect(),
+        );
         if let Some(mail) = mail {
-            let logged = Unit::of_messages(&self.store.read_log(MESSAGES)?)?;
-            let held: HashSet<String> =
-                logged.iter().map(|unit| unit.file.clone()).collect();
-            units.extend(logged);
-            units.extend(
+            let before = searched.units.len();
+            let log = self.store.read_log(MESSAGES).map_err(Refusal::from);
+            let logged =
+                log.and_then(|log| Unit::of_messages(&log).map_err(Refusal::from));
+            searched.takes(MESSAGES, logged, |logged| logged);
+            let held: HashSet<String> = searched.units[before..]
+                .iter()
+                .map(|unit| unit.file.clone())
+                .collect();
+            searched.units.extend(
                 mail.iter()
                     .flat_map(|received| {
                         let envelope = &received.message.envelope;
-                        let heading =
-                            format!("{} to {}", envelope.name, envelope.address);
-                        Unit::of_message(
-                            &envelope.id.to_string(),
-                            &heading,
-                            &received.message.text,
-                        )
+                        Unit::of_message(Relay {
+                            id: &envelope.id.to_string(),
+                            sender: &envelope.sender.to_string(),
+                            name: &envelope.name.to_string(),
+                            address: &envelope.address,
+                            text: &received.message.text,
+                        })
                     })
                     .filter(|unit| !held.contains(&unit.file)),
             );
             for task in &tasks {
-                let folder = self.store.root().join(task.as_str()).join("threads");
-                let entries = fs::read_dir(&folder)
-                    .if_there()
-                    .map_err(|e| Refusal::new(format!("{}: {e}", folder.display())))?;
-                let mut threads: Vec<String> = entries
-                    .into_iter()
-                    .flatten()
-                    .filter_map(Result::ok)
-                    .map(|entry| entry.file_name().to_string_lossy().into_owned())
-                    .filter(|name| name.ends_with(".md"))
-                    .collect();
-                threads.sort();
-                for name in threads {
-                    let text = self.store.text_at(&format!("{task}/threads/{name}"))?;
-                    units.extend(Unit::of_thread(task, &name, &text));
-                }
+                self.threads(task, &mut searched);
             }
         }
-        Ok(units)
+        Ok(searched)
+    }
+
+    /// Adds the review threads of `task` to `searched`, in the order of their names.
+    fn threads(&self, task: &TaskId, searched: &mut Searched) {
+        let place = format!("{task}/threads");
+        let entries = fs::read_dir(self.store.root().join(&place)).if_there();
+        let names = entries.and_then(|entries| {
+            let names = entries
+                .into_iter()
+                .flatten()
+                .map(|entry| Ok(entry?.file_name().to_string_lossy().into_owned()));
+            names.collect::<io::Result<Vec<String>>>()
+        });
+        let mut names = match names {
+            Ok(names) => names,
+            Err(error) => return searched.misses(place, error),
+        };
+        names.retain(|name| name.ends_with(".md"));
+        names.sort();
+        for name in names {
+            let at = format!("{place}/{name}");
+            let text = self.store.text_at(&at);
+            searched.takes(at, text, |text| Unit::of_thread(task, &name, &text));
+        }
     }
 
     /// The `limit` best of the records the caller may read, with `mail` its messages among them, and where older answers
@@ -658,9 +710,9 @@ impl Office<'_> {
         recall: &Recall,
         mail: Option<&[Received]>,
         limit: usize,
-    ) -> Result<(Hits, String), Refusal> {
+    ) -> Result<Recalled, Refusal> {
         let staffed = Staffed::of(self.store, self.build)?;
-        let units = self.units(&staffed, mail)?;
+        let Searched { units, unread } = self.units(&staffed, mail)?;
         let ledger =
             Ledger::of(self.store)?.shown(|task| staffed.shows(task, self.session));
         let hits = recall.search(&ledger, &units, &self.asker(&staffed)?, limit);
@@ -668,8 +720,48 @@ impl Office<'_> {
             true => self.older(&staffed)?,
             false => String::new(),
         };
-        Ok((hits, older))
+        Ok(Recalled {
+            hits,
+            unread,
+            older,
+        })
     }
+}
+
+/// What recall searches.
+#[derive(Default)]
+struct Searched {
+    units: Vec<Unit>,
+    /// A line for each place that does not read, with why.
+    unread: Vec<String>,
+}
+
+impl Searched {
+    /// Adds the units `of` what was `read` at `place`; where it does not read, the place and why.
+    fn takes<T>(
+        &mut self,
+        place: impl fmt::Display,
+        read: Result<T, impl fmt::Display>,
+        of: impl FnOnce(T) -> Vec<Unit>,
+    ) {
+        match read {
+            Ok(read) => self.units.extend(of(read)),
+            Err(error) => self.misses(place, error),
+        }
+    }
+
+    fn misses(&mut self, place: impl fmt::Display, why: impl fmt::Display) {
+        self.unread.push(format!("not searched: {place}: {why}\n"));
+    }
+}
+
+/// What a search found.
+struct Recalled {
+    hits: Hits,
+    /// A line for each place that did not read.
+    unread: Vec<String>,
+    /// Where older answers stand.
+    older: String,
 }
 
 impl RecallArgs {
@@ -681,7 +773,10 @@ impl RecallArgs {
         office: &Office<'_>,
         daemon: &dyn Daemon,
     ) -> Result<String, Refusal> {
-        let known = Known::of(office.store, office.session, office.home)?;
+        let vectors = office.home.cache(known::VECTORS);
+        let model = Model::of(office.build)?;
+        let files = SearchFiles::of(model, office.home, &vectors);
+        let known = Known::of(office.store, office.session, files)?;
         if self.topics {
             return Ok(known.topics());
         }
@@ -702,14 +797,21 @@ impl RecallArgs {
             let hits = office.recalled(&recall, mail.as_deref(), self.limit);
             (hits, notes.joined())
         });
-        let (hits, older) = hits?;
-        let mut printed = notes.nearest + &hits.to_string() + &older;
+        let Recalled {
+            hits,
+            unread,
+            older,
+        } = hits?;
+        let mut printed = notes.nearest + &hits.to_string() + &unread.concat() + &older;
         if self.all && hits.is_empty() {
             printed.push_str(OWN_MAIL_ONLY);
         }
         printed.push_str(&notes.rest);
         if hits.asks() {
-            printed.push_str(NONE_FITS);
+            printed.push_str(match unread.is_empty() {
+                true => NONE_FITS,
+                false => NOT_ALL_SEARCHED,
+            });
         }
         Ok(printed)
     }
@@ -751,6 +853,8 @@ pub struct KeptNeeds {
     pub store: Arc<ReadStore>,
     /// The build, which names the tasks that stay with their members.
     pub build: Build,
+    /// The settings, which tell the reviews that a request needs.
+    pub settings: Settings,
 }
 
 impl KeptNeeds {
@@ -771,7 +875,10 @@ impl KeptNeeds {
             Some(session) => staffed.shows(task, session),
             None => staffed.closed.named(task).is_none(),
         };
-        let needs = self.waiting.needs(&self.store)?.shown(shows);
+        let needs = self
+            .waiting
+            .needs(&self.store, &self.settings.now().config)?
+            .shown(shows);
         if form == NeedsForm::Text {
             return Ok(format!("{}{}", Listed(waits.as_deref()), needs.text()));
         }

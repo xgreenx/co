@@ -1,6 +1,9 @@
 //! The daemon's routes: each one's handler, all over one room, one read of the staff and one clock.
 
+mod cargo;
 mod company;
+mod coworkers;
+mod disk;
 mod docker;
 mod events;
 mod mail;
@@ -25,7 +28,6 @@ use co_core::{
     System,
     daemon::Handler,
 };
-use co_disk::RunLog;
 use co_docker::OwnersMachine;
 use co_github::{
     FetchLogin,
@@ -56,13 +58,10 @@ use co_messages::{
     },
 };
 use co_page::{
-    disk::{
-        DiskLooker,
-        DiskLooks,
-    },
     link::Sizes,
     tasks::OpenTasks,
 };
+use co_store::board::TellsCarried;
 use co_watch::hook::Misses;
 
 use super::{
@@ -73,12 +72,15 @@ use super::{
         Tended,
     },
 };
-use crate::cmd::slack::{
-    members::Members,
-    released::ReleasedTasks,
-    shelf::{
-        ShelfSources,
-        ToldPages,
+use crate::cmd::{
+    doers::FetchesAs as _,
+    slack::{
+        released::ReleasedTasks,
+        shelf::{
+            ShelfSources,
+            ToldPages,
+        },
+        site::Sites,
     },
 };
 
@@ -92,13 +94,24 @@ impl Common<'_> {
             env: Env::current(),
             main: self.daemon.main.clone(),
         };
+        let copies = Mirrors {
+            folder: self.daemon.home.slack_sources(),
+            source: Source::github(FetchLogin::Nobody),
+            forks: Arc::default(),
+        };
+        let login = self.daemon.build.fetches_as();
         ShelfSources {
-            copies: Mirrors {
-                folder: self.daemon.home.slack_sources(),
-                source: Source::github(FetchLogin::Nobody),
+            signed: Mirrors {
+                source: self.daemon.serves.source(login, &self.daemon.home),
+                ..copies.clone()
+            },
+            copies,
+            sites: Sites {
+                env: Env::current(),
+                runner: Arc::new(System::default()),
             },
             github: self.github.clone(),
-            pages: vec![Arc::new(told), self.versions.clone()],
+            pages: vec![Arc::new(told)],
         }
     }
 
@@ -118,12 +131,19 @@ impl Common<'_> {
             written: Arc::clone(&self.written),
             ledger: Arc::clone(&self.ledger),
             sizes: self.sizes(),
+            movers: Arc::new(self.merge_looks.clone()),
+            carried: self.tells_carried(),
         }
     }
 
     /// How much the open requests change.
     fn sizes(&self) -> Arc<dyn Sizes> {
         Arc::new(events::LastChecks(self.checks.clone()))
+    }
+
+    /// Which verdicts of earlier commits count and which reviews the open requests need, as they stand at each ask.
+    pub(crate) fn tells_carried(&self) -> Box<TellsCarried> {
+        self.standings.turns(&self.daemon.settings)
     }
 
     /// What carries out the owner's words and sends them to who reads them; `wakes` tells what tends to them.
@@ -146,25 +166,6 @@ impl Common<'_> {
         }
     }
 
-    /// The machine's disk: one for the page's look and for the press that deletes, so that both go by the same look.
-    fn disk(&self) -> DiskLooks {
-        DiskLooks::of(DiskLooker {
-            build: self.daemon.build.clone(),
-            home: self.daemon.home.path().to_owned(),
-            runner: Arc::new(System::default()),
-            clock: self.clock.clone(),
-            room: self.room.clone(),
-            store: Arc::clone(self.daemon.store.reading()),
-            log: self
-                .daemon
-                .home
-                .state_dir(&self.daemon.id)
-                .join(RunLog::FILE),
-            screens: self.screens.clone(),
-            docker: self.docker(),
-        })
-    }
-
     /// The machine that Docker runs in, for the owner's page.
     fn docker(&self) -> Option<Arc<dyn OwnersMachine>> {
         let desk = self.docker.clone();
@@ -172,13 +173,13 @@ impl Common<'_> {
     }
 
     /// The server of every route: the messages', the company's views', GitHub's events', which tells `arrived` of
-    /// each, the listener's word of missed ones, which goes to `missing`, and the tally's; and the presses that its
-    /// daemon goes on with.
+    /// each, the listener's word of missed ones, which goes to `missing` and `arrived`, the tally's and those of the
+    /// `chat`; and the presses that its daemon goes on with.
     pub fn server(
         &self,
         arrived: SyncSender<()>,
         missing: SyncSender<()>,
-        chat: Option<Members>,
+        chat: Vec<Arc<dyn Handler>>,
     ) -> Result<(Server, Option<Tended>), Refusal> {
         let (news, heard) = PressNews::of(Arc::clone(&self.room));
         let judges = Judges {
@@ -189,7 +190,6 @@ impl Common<'_> {
         let door = desk.as_ref().map(SignInDesk::page);
         let challenges =
             door.map(|door| Arc::new(Challenges(Arc::clone(door))) as Arc<dyn Handler>);
-        let disk = self.disk();
         let pressing = self.daemon.buttons(
             (&self.room, &self.standings),
             &self.github,
@@ -203,7 +203,7 @@ impl Common<'_> {
                 pressing,
                 words,
                 seen: self.seen.clone(),
-                disk: Arc::new(disk.clone()),
+                disk: Arc::new(self.disk.clone()),
                 docker: self.docker(),
                 judges,
             })),
@@ -221,24 +221,27 @@ impl Common<'_> {
         let waits = Arc::new(self.waits(buttons.clone()));
         let streamed = self.streamed();
         let mut beside = streamed.sources;
-        beside.extend([waits.clone() as _, Arc::new(disk.clone()) as _]);
-        let mut handlers = self.events(arrived, Arc::new(news), buttons, beside)?;
+        beside.extend([waits.clone() as _, Arc::new(self.disk.clone()) as _]);
+        let mut handlers =
+            self.events(arrived.clone(), Arc::new(news), buttons, beside)?;
         handlers.extend(streamed.handlers);
         handlers.extend(
             desk.map(|desk| desk.handlers(&self.identify))
                 .unwrap_or_default(),
         );
         handlers.extend(challenges);
-        handlers.extend(
-            chat.map(|chat| chat.handlers(&self.identify))
-                .unwrap_or_default(),
-        );
+        handlers.extend(chat);
         handlers.push(Arc::new(Misses {
             missing,
+            arrived,
             carry: self.carry.clone(),
+            checks: Arc::clone(&self.checks),
         }));
         for group in [
+            self.cargo(),
             self.company(),
+            self.replies(),
+            self.disk_frees(),
             self.docker_holds(),
             self.mail(),
             self.merges(),
@@ -252,7 +255,7 @@ impl Common<'_> {
             handlers.extend(group);
         }
         handlers.extend(takes.clone().map(Takes::handlers).unwrap_or_default());
-        handlers.push(Arc::new(disk));
+        handlers.push(Arc::new(self.disk.clone()));
         handlers.push(self.tally.clone());
         let server = Server::of(handlers, Limits::DAEMON)
             .map_err(|e| Refusal::new(format!("co daemon: {e}")))?;

@@ -36,8 +36,11 @@ use co_core::{
 use co_reader::{
     ApiKey,
     Ask,
+    AskError,
+    Payer,
     Shelf,
     SlackLevel,
+    Written,
 };
 use co_slack::{
     ChatQuestion,
@@ -105,16 +108,34 @@ fn answers(
     runner: Arc<dyn CommandRunner + Send + Sync>,
     home: &Path,
 ) -> Outcome<Answers> {
+    let build = Build::at(home.join("build"));
+    fs::create_dir_all(home.join("build"))?;
+    let price = "[model.a-model]\npage = \"anthropic\"\ncard = { input = 1.0, write_5m = 1.25, write_1h = 2.0, read = 0.1, output = 5.0 }\n";
+    fs::write(home.join("build/prices.toml"), price)?;
     Ok(Answers {
         runner,
         claude: PathBuf::from("/opt/claude"),
         git: PathBuf::from("/opt/git"),
         co: PathBuf::from("/opt/co"),
-        key: "made-up-key".parse()?,
-        home: home.to_owned(),
+        payer: Payer::Key {
+            key: "made-up-key".parse()?,
+            home: home.to_owned(),
+            curl: "curl".into(),
+        },
+        folder: home.to_owned(),
         env: Env::current(),
+        build,
         approvals: Config::load(&Build::compiled())?.approvals,
     })
+}
+
+/// `message` in a thread of its own.
+fn alone(message: &str) -> Written<'_> {
+    Written {
+        message,
+        in_task: false,
+        files: &[],
+    }
 }
 
 /// Break: name one model for every company, or leave out the limit of an answer.
@@ -127,13 +148,14 @@ fn an_answer_goes_by_the_model_and_the_limits_of_the_settings() -> Outcome {
     let settings: SlackSettings = LIMITS.parse()?;
 
     assert_eq!(
-        answers.sort("Is the refund live?", &settings)?,
+        answers.sort(alone("Is the refund live?"), &settings)?,
         Ask::Question
     );
     // This claude looks nothing up, so its answer counts for nothing: what it was started with does.
     let replied = answers.reply(&ChatQuestion {
         question: "Is the refund live?",
         thread: &[],
+        files: &[],
         shelf: &Shelf::default(),
         level: SlackLevel::Company,
         rules: "Name the unit.",
@@ -162,6 +184,23 @@ fn an_answer_goes_by_the_model_and_the_limits_of_the_settings() -> Outcome {
         word.contains("/opt/co") && word.contains("look") && word.contains("/opt/git")
     };
     assert!(replies.iter().any(served), "{replies:?}");
+    Ok(())
+}
+
+/// A model and its price that the company writes while the application runs. Break: keep the prices of its start.
+#[test]
+fn a_message_is_sorted_at_the_price_that_stands_there_now() -> Outcome {
+    let home = tempfile::tempdir()?;
+    let runner: Arc<dyn CommandRunner + Send + Sync> = Arc::new(Claude::default());
+    let answers = answers(runner, home.path())?;
+    let settings: SlackSettings = LIMITS.replace("a-model", "a-newer-model").parse()?;
+    let sorted = || answers.sort(alone("Is the refund live?"), &settings);
+    assert!(matches!(sorted(), Err(AskError::Unpriced(_))));
+
+    let file = home.path().join("build/prices.toml");
+    let both = fs::read_to_string(&file)?.replace("a-model", "a-newer-model");
+    fs::write(&file, both)?;
+    assert_eq!(sorted()?, Ask::Question);
     Ok(())
 }
 
@@ -229,9 +268,9 @@ fn a_start_empties_the_sessions_home() -> Outcome {
     let folder = tempfile::tempdir()?;
     let home = folder.path().join("claude");
     let answers = answers(Arc::new(Claude::default()), &home)?;
-    answers.clear_home()?;
+    answers.clear_folder()?;
     fs::write(home.join("left"), "a page of a task kept back since")?;
-    answers.clear_home()?;
+    answers.clear_folder()?;
     assert_eq!(fs::read_dir(&home)?.count(), 0);
     assert_eq!(fs::metadata(&home)?.permissions().mode() & 0o777, 0o700);
     Ok(())

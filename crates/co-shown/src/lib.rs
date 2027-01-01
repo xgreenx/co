@@ -21,14 +21,11 @@ pub use line::{
 };
 pub use page::{
     HeaderName,
-    HttpsAddress,
     Identity,
-    NoPlaces,
     PageFile,
     PageList,
     PageLook,
     PageScreen,
-    Places,
     Provider,
     ProxyHeaders,
     Screens,
@@ -41,6 +38,5 @@ pub use page::{
     Stored,
     Unnamed,
     UnnamedError,
-    VersionsReport,
 };
 pub use passage::Passage;

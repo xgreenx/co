@@ -1,7 +1,6 @@
 //! The requests that lack their lead's verdict alone: who is asked, when, once for each turn, and what takes the ask
 //! back.
 
-use co_fixtures::github::APP_LOGIN;
 use std::{
     sync::Arc,
     time::Duration,
@@ -16,6 +15,7 @@ use co_core::{
     Group,
     PrSettled,
     PrState,
+    PullRequestRef,
     Sha,
     StaffLimits,
     Tags,
@@ -24,9 +24,11 @@ use co_core::{
 };
 use co_fixtures::{
     github::{
+        APP_LOGIN,
         Batch,
         FakeGitHub,
     },
+    movers::none_carried,
     pr,
     settings::{
         configured,
@@ -52,11 +54,15 @@ use co_github::{
 };
 use co_messages::{
     members::KeptStaff,
-    messages::record::{
-        PrHold,
-        Record,
-        Wake,
+    messages::{
+        record::{
+            PrHold,
+            Record,
+            Wake,
+        },
+        room::Part,
     },
+    msg::acted::AskedAct,
 };
 use co_store::settings::Settings;
 use co_watch::{
@@ -70,7 +76,10 @@ use co_watch::{
     },
 };
 
-use crate::duties::Desk;
+use crate::duties::{
+    Desk,
+    Wakes as _,
+};
 
 /// The staffed task (co-fixtures' `TaskFolder::staffed`).
 const TASK: &str = "T-0001";
@@ -109,6 +118,7 @@ impl Asks {
             carry: desk.carry(&github),
             github,
             settings: settings(StaffLimits::default()),
+            turns: none_carried(),
             looked: Looked::default(),
         };
         Asks { desk, duty }
@@ -137,7 +147,7 @@ impl Asks {
                 .into();
             let verdict = Verdict {
                 required: required.into(),
-                subject: url.parse().unwrap(),
+                subject: url.parse::<PullRequestRef>().unwrap().into(),
                 name: format!("dry-{by}"),
                 ..verdict_of("developer", Decision::Approve)
             };
@@ -171,6 +181,9 @@ impl Asks {
             name: format!("dry-{by}"),
             findings: vec![Tags {
                 place: "src/count.rs:12".into(),
+                severity: None,
+                mend: None,
+                goes_out: None,
                 trigger: Trigger::Realistic,
                 fix: Fix::Small,
                 rule: "RC-01".into(),
@@ -228,6 +241,11 @@ impl Asks {
             .map(|id| self.desk.room.logged(id))
             .map(|sent| {
                 assert_eq!((sent.notice, sent.wake), (false, Some(Wake::Now)));
+                assert!(
+                    matches!(sent.acts[..], [AskedAct::Verdict(_)]),
+                    "it says what ends it: {:?}",
+                    sent.acts
+                );
                 (sent.to.join(" "), sent.text)
             })
             .collect()
@@ -248,6 +266,8 @@ fn at(sha: &str, state: PrState) -> FakeGitHub {
     github.add(URL, sha, &[]);
     let head = Head {
         sha: commit_id(sha),
+        title: "Keys that turn".to_owned(),
+        ready_since: "2026-12-17T08:00:00+00:00".parse().unwrap(),
         size: Size {
             files: 3,
             added: 10,
@@ -259,6 +279,7 @@ fn at(sha: &str, state: PrState) -> FakeGitHub {
         author: Login::from(APP_LOGIN),
         member: false,
         base: "main".into(),
+        branch: "feature".to_owned(),
         deleted_base: None,
         asked: Vec::new(),
     };
@@ -366,7 +387,9 @@ fn an_authors_ask_beside_the_older_one_is_enough_at_the_next_commit() {
     let mut asks = Asks::waiting();
     assert_eq!(asks.told().len(), 1);
     let text = format!("{URL} has a new commit for you to read.");
-    asks.desk.duties.sends.ask(LEAD, &text, Wake::Now).unwrap();
+    let acts = [AskedAct::Verdict(pull(URL).into())];
+    let sends = &asks.desk.duties.sends;
+    sends.ask(LEAD, &text, &acts, Wake::Now).unwrap();
     asks.moves_on();
     assert_eq!(asks.told(), []);
     assert_eq!(asks.open(LEAD), (1, 1), "the author's ask stands alone");
@@ -492,19 +515,23 @@ fn a_commit_that_is_not_the_newest_of_an_open_request_asks_nobody() {
     assert_eq!(asks.told().len(), 1, "the next pass asks GitHub again");
 }
 
-/// Break: ask about a request that a hold or an open block stops.
+/// Breaks: ask about a request that a hold for a finding or an open block stops; or ask nobody under a hold that stops the
+/// merge alone.
 #[test]
-fn a_request_that_is_held_asks_nobody() {
-    let mut asks = Asks::waiting();
-    let hold = PrHold {
+fn a_request_that_is_held_for_a_finding_asks_nobody() {
+    let hold = |finder: Option<&str>| PrHold {
         pr: URL.parse().unwrap(),
         by: "local_architect".into(),
         at: "2026-12-17T10:00:00+00:00".parse().unwrap(),
         reason: "The index is missing.".into(),
-        finder: None,
+        finder: finder.map(str::to_owned),
     };
-    asks.desk.room.add(vec![Record::PrHeld(hold)]).unwrap();
-    assert_eq!(asks.told(), []);
+    for (finder, told) in [(Some("local_architect"), 0), (None, 1)] {
+        let mut asks = Asks::waiting();
+        let held = Record::PrHeld(hold(finder));
+        asks.desk.room.add(vec![held]).unwrap();
+        assert_eq!(asks.told().len(), told, "{finder:?}");
+    }
 
     let mut asks = Asks::waiting();
     asks.write(
@@ -531,7 +558,8 @@ fn a_lead_whose_queue_has_an_ask_about_it_gets_no_second() {
     let mut asks = Asks::waiting();
     let text = format!("{URL} is ready for your read.");
     let sends = &asks.desk.duties.sends;
-    sends.ask(LEAD, &text, Wake::Now).unwrap();
+    let acts = [AskedAct::Verdict(pull(URL).into())];
+    sends.ask(LEAD, &text, &acts, Wake::Now).unwrap();
     assert_eq!(asks.told(), []);
 }
 
@@ -595,7 +623,7 @@ fn an_ask_stays_while_github_cannot_tell_whose_turn_it_is() {
     assert_eq!(asks.open(LEAD).0, 1);
 }
 
-/// The settings of a company whose reviewers are called for each request linked from `since` on.
+/// The settings of a company whose reviewers are called from `since` on.
 fn called(since: jiff::Timestamp) -> Settings {
     let mut config = Config::load(&Build::compiled()).unwrap();
     config.routing.reviewers_called = Some(since.into());
@@ -649,4 +677,12 @@ fn a_paused_account_keeps_its_own_ask_and_holds_up_no_other() {
     );
     asks.github(NEXT, PrState::Open);
     assert_eq!(asks.asked(), [(LEAD.to_owned(), URL.to_owned())]);
+}
+
+/// A changed rule and a new list of files may leave a request to its lead alone, and no task tells of either. Break: wake at a
+/// change of a task alone.
+#[test]
+fn a_look_at_the_open_requests_wakes_the_asks_of_the_leads() {
+    let Asks { desk, duty } = Asks::new();
+    assert!(duty.is_woken_by(|| desk.room.moved(Part::Looks)));
 }

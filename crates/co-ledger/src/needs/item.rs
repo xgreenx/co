@@ -3,14 +3,11 @@
 
 use co_core::{
     At,
-    PullRequestRef,
     blank,
 };
 use co_github::{
-    MergeState,
-    MergeStatus,
+    Blocked,
     Note,
-    ReviewDecision,
     SearchHit,
 };
 use serde::{
@@ -81,66 +78,6 @@ impl From<&Note> for Asked {
             at: note.at,
             by: note.author.to_string(),
             url: note.url.clone(),
-        }
-    }
-}
-
-/// What keeps a PR GitHub reports from merging now, by its [`MergeStatus`], a blocked one by its [`ReviewDecision`]
-/// first; or, for a PR stacked on another, that it merges after that one.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Blocked {
-    /// A check failing or running.
-    CiRed,
-    /// It conflicts with its base.
-    Conflicts,
-    /// Its base has to be merged in first.
-    Behind,
-    /// A rule other than a review.
-    RequiredCheck,
-    /// It is a draft.
-    Draft,
-    /// An approval is missing.
-    NeedsApproval,
-    /// A reviewer asks for changes.
-    ChangesRequested,
-    /// Stacked on the PR it names, which waits on the owner.
-    After(PullRequestRef),
-}
-
-impl Blocked {
-    /// What `state` says blocks the button; none where it merges and while GitHub works it out.
-    pub fn of(state: Option<&MergeState>) -> Option<Blocked> {
-        let state = state?;
-        match (state.status, state.decision) {
-            (MergeStatus::Clean | MergeStatus::Unknown, _) => None,
-            (MergeStatus::Unstable, _) => Some(Blocked::CiRed),
-            (MergeStatus::Dirty, _) => Some(Blocked::Conflicts),
-            (MergeStatus::Behind, _) => Some(Blocked::Behind),
-            (MergeStatus::Draft, _) => Some(Blocked::Draft),
-            (MergeStatus::Blocked, Some(ReviewDecision::ReviewRequired)) => {
-                Some(Blocked::NeedsApproval)
-            }
-            (MergeStatus::Blocked, Some(ReviewDecision::ChangesRequested)) => {
-                Some(Blocked::ChangesRequested)
-            }
-            (MergeStatus::Blocked, Some(ReviewDecision::Approved) | None) => {
-                Some(Blocked::RequiredCheck)
-            }
-        }
-    }
-}
-
-impl fmt::Display for Blocked {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Blocked::CiRed => f.write_str("CI red"),
-            Blocked::Conflicts => f.write_str("conflicts"),
-            Blocked::Behind => f.write_str("behind its base"),
-            Blocked::RequiredCheck => f.write_str("a required check"),
-            Blocked::Draft => f.write_str("a draft: its author marks it ready"),
-            Blocked::NeedsApproval => f.write_str("needs an approval"),
-            Blocked::ChangesRequested => f.write_str("changes requested"),
-            Blocked::After(base) => write!(f, "after {base}"),
         }
     }
 }

@@ -10,7 +10,10 @@ use crate::github::{
     Result,
     error::GitHubError,
     login::Login,
-    pull_request::PullRequest,
+    pull_request::{
+        LineCounts,
+        PullRequest,
+    },
 };
 
 /// A PR as `gh pr view` gives it.
@@ -24,6 +27,10 @@ pub(crate) struct ViewedPr {
     base_ref_oid: Option<Sha>,
     author: GhAuthor,
     changed_files: u64,
+    #[serde(default)]
+    additions: Option<u64>,
+    #[serde(default)]
+    deletions: Option<u64>,
     state: PrState,
     #[serde(default)]
     head_ref_name: String,
@@ -45,6 +52,7 @@ impl ViewedPr {
             what: "a PR".into(),
             answer: self.url,
         })?;
+        let lines = self.additions.zip(self.deletions);
         Ok(PullRequest {
             reference,
             head_sha: self.head_ref_oid,
@@ -52,6 +60,7 @@ impl ViewedPr {
             author: self.author.login,
             bot: self.author.is_bot,
             changed_count: self.changed_files,
+            lines: lines.map(|(added, removed)| LineCounts { added, removed }),
             state: self.state,
             head_branch: self.head_ref_name,
             base_sha: self.base_ref_oid,

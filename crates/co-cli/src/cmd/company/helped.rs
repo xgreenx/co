@@ -60,7 +60,7 @@ impl Command for HelpedArgs {
         };
         let told = co.helped(&help)?;
         ctx.out
-            .print(format_args!("{} helped by {told}\n", told.url))?;
+            .print(format_args!("{} helped by {}\n", help.pr, told.help))?;
         Ok(ExitCode::SUCCESS)
     }
 }

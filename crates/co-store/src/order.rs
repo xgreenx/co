@@ -13,6 +13,7 @@ use std::{
     iter,
     num::ParseIntError,
     str::FromStr,
+    sync::Arc,
 };
 
 use co_core::{
@@ -595,6 +596,11 @@ impl FromStr for Orders {
 impl Orders {
     /// The orders `tasks` records, a write included.
     pub fn of(tasks: &(impl Tasks + ?Sized)) -> Result<Orders, OrderError> {
+        tasks.orders().map(Arc::unwrap_or_clone)
+    }
+
+    /// The same, read from their log.
+    pub(crate) fn read(tasks: &(impl Tasks + ?Sized)) -> Result<Orders, OrderError> {
         Change::log_text(tasks)?.parse()
     }
 
@@ -764,7 +770,7 @@ impl Orders {
         id: &TaskId,
         rows: Vec<Row>,
     ) -> Vec<Placed<Subtask>> {
-        let mut open: Vec<Row> = rows.into_iter().filter(Row::unfinished).collect();
+        let mut open: Vec<Row> = rows.into_iter().filter(Row::open).collect();
         open.sort_by(|one, other| self.by_row(task, one, other));
         let order = self.of_task(id);
         let mut named = HashSet::new();

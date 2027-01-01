@@ -1025,7 +1025,6 @@ fn merging_by_itself_takes_the_passkey_to_begin_and_a_click_to_end() {
             .expect("a pull request"),
         sha: "abc".to_owned(),
         tested_on: None,
-        joint: false,
         unnamed: None,
         by_itself: Some(ByItself { after: Vec::new() }),
         what: None,

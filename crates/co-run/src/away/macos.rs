@@ -8,11 +8,20 @@ use std::{
     ffi::OsStr,
     ops::RangeInclusive,
     path::Path,
-    sync::LazyLock,
+    sync::{
+        Arc,
+        LazyLock,
+        Mutex,
+    },
 };
 
 use co_core::{
+    Ancestry as _,
+    Fork,
+    GitDir,
+    SANDBOX_TESTS,
     Sha,
+    Whole as _,
     pattern,
 };
 use regex::Regex;
@@ -54,6 +63,9 @@ static WORDS: LazyLock<Regex> = pattern!(r"\w+");
 static HUNK: LazyLock<Regex> =
     pattern!(r"(?m)^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@");
 
+/// The trees that were searched, by their id: a tree never changes.
+static SEARCHED: Mutex<BTreeMap<Sha, Arc<MacCode>>> = Mutex::new(BTreeMap::new());
+
 /// Words of the language, which each file has.
 const OF_RUST: [&str; 15] = [
     "_", "as", "async", "const", "core", "crate", "extern", "fn", "mut", "pub", "self",
@@ -84,10 +96,21 @@ struct Text<'t>(Vec<&'t str>);
 
 impl MacCode {
     /// Those of `commit`.
-    pub(crate) fn of(git: &Git<'_>, commit: &Sha) -> Result<MacCode, Stays> {
+    pub(crate) fn of(git: &Git<'_>, commit: &Sha) -> Result<Arc<MacCode>, Stays> {
+        let tree = git.tree_of(commit)?;
+        if let Some(code) = SEARCHED.lock().whole().get(&tree) {
+            return Ok(Arc::clone(code));
+        }
+        let code = Arc::new(MacCode::searched(git, &tree)?);
+        SEARCHED.lock().whole().insert(tree, Arc::clone(&code));
+        Ok(code)
+    }
+
+    /// The same, from the files of `tree`.
+    fn searched(git: &Git<'_>, tree: &Sha) -> Result<MacCode, Stays> {
         let mut code = MacCode::default();
         let listed =
-            git.or_none(&["grep", "-z", "-lE", MAC, commit.as_str(), "--", "*.rs"])?;
+            git.or_none(&["grep", "-z", "-lE", MAC, tree.as_str(), "--", "*.rs"])?;
         let named: Vec<&str> = listed
             .split_terminator('\0')
             .filter_map(|line| line.split_once(':'))
@@ -96,7 +119,7 @@ impl MacCode {
         if named.is_empty() {
             return Ok(code);
         }
-        let files = git.files(commit)?;
+        let files = git.files(tree)?;
         let ids = named.iter().filter_map(|file| files.get(*file));
         let texts = git.held(ids.map(String::as_str))?;
         let mut whole = BTreeMap::new();
@@ -156,11 +179,73 @@ impl MacCode {
     /// Whether `name` picks a test that macOS alone runs, among those of the programs `suites`, or of all where it names
     /// none.
     pub(crate) fn runs(&self, suites: &[String], name: &str) -> bool {
-        let mut files = self
-            .0
+        self.names(suites).any(|item| MacCode::picks(name, item))
+    }
+
+    /// The tests and modules for macOS alone that `tests` picks: every one of its programs where it names no test.
+    pub(crate) fn picked(&self, tests: &NamedTests) -> BTreeSet<String> {
+        let picks = |item: &&String| {
+            let mut names = tests.names.iter();
+            tests.names.is_empty() || names.any(|name| MacCode::picks(name, item))
+        };
+        self.names(&tests.suites).filter(picks).cloned().collect()
+    }
+
+    /// The tests and modules for macOS alone of the programs `suites`, or of all where it names none.
+    fn names(&self, suites: &[String]) -> impl Iterator<Item = &String> {
+        let files = self.0.iter();
+        files
+            .filter(|(file, _)| MacCode::of_suite(file, suites))
+            .flat_map(|(_, held)| &held.names)
+    }
+
+    /// The tests among which `tests` picks and that other systems run too, each by its path as the test program names it,
+    /// but for the modules inside a file. A crate counts where its folder has its name.
+    pub(crate) fn elsewhere(
+        &self,
+        git: &Git<'_>,
+        commit: &Sha,
+        tests: &NamedTests,
+    ) -> Result<Vec<String>, Stays> {
+        let of_crate = |file: &str| {
+            let folder = file.split("/tests/").next().unwrap_or_default();
+            let folder = folder.rsplit('/').next().unwrap_or_default();
+            tests.packages.is_empty() || tests.packages.iter().any(|name| name == folder)
+        };
+        let files = git.files(commit)?;
+        let own: Vec<(&String, &String)> = files
             .iter()
-            .filter(|(file, _)| MacCode::of_suite(file, suites));
-        files.any(|(_, held)| held.names.iter().any(|item| MacCode::picks(name, item)))
+            .filter(|(file, _)| {
+                file.ends_with(".rs") && MacCode::of_suite(file, &tests.suites)
+            })
+            .filter(|(file, _)| of_crate(file))
+            .filter(|(file, _)| !self.0.get(*file).is_some_and(|held| held.whole))
+            .collect();
+        let texts = git.held(own.iter().map(|(_, id)| id.as_str()))?;
+        let mut found = Vec::new();
+        for ((file, _), text) in own.into_iter().zip(texts) {
+            let text = String::from_utf8_lossy(&text);
+            let module = MacCode::module(file);
+            let on_mac = self.0.get(file).map(|held| &held.lines);
+            for test in TEST.captures_iter(&text) {
+                let Some(name) = test.get(1) else { continue };
+                let line = text[..name.start()].lines().count();
+                if !on_mac.is_some_and(|lines| lines.contains(&line)) {
+                    found.push(format!("{module}{}", name.as_str()));
+                }
+            }
+        }
+        Ok(found)
+    }
+
+    /// The module that `file` of a test program is, with `::` at its end; none for the program's first file.
+    fn module(file: &str) -> String {
+        let below = file.split('/').skip_while(|part| *part != "tests").skip(2);
+        let parts = below.map(|part| part.strip_suffix(".rs").unwrap_or(part));
+        parts
+            .filter(|part| !["main", "mod"].contains(part))
+            .map(|part| format!("{part}::"))
+            .collect()
     }
 
     /// Whether `tests` picks a test that macOS alone runs, in `file`, which holds `text`.
@@ -181,6 +266,13 @@ impl MacCode {
             .chain(module.and_then(OsStr::to_str));
         MacCode::of_suite(file, &tests.suites)
             && items.any(|item| tests.names.iter().any(|name| MacCode::picks(name, item)))
+    }
+
+    /// Whether `file` of a test program lies in its module [`SANDBOX_TESTS`], or is that.
+    pub(crate) fn is_of_sandbox(file: &str) -> bool {
+        MacCode::module(file)
+            .split("::")
+            .any(|module| module == SANDBOX_TESTS)
     }
 
     /// Whether `file` belongs to one of the test programs `suites`, or to any where there are none.
@@ -210,16 +302,28 @@ impl MacCode {
         })
     }
 
-    /// The files in which `commit` changes such code since `main`, or what such code beside it names: what it takes out
-    /// counts too.
+    /// The files in which `commit` changes such code since origin's default branch, or what such code beside it names: what
+    /// it takes out counts too.
     pub(crate) fn unbuilt(
         git: &Git<'_>,
         commit: &Sha,
     ) -> Result<BTreeSet<String>, Stays> {
-        let base = git.sha(
-            git.read(&["merge-base", "refs/remotes/origin/main", commit.as_str()])?
-                .trim(),
-        )?;
+        let main = GitDir::of(git.clone).and_then(|clone| clone.origin_main());
+        let main = main.ok_or_else(|| {
+            Stays::here(
+                "its clone does not know origin's default branch, which `git remote set-head origin -a` asks for",
+            )
+        })?;
+        let main = main.in_clone();
+        let base = match git.fork(&main, commit.as_str()).map_err(Stays::unread)? {
+            Fork::At(base) => Git::id(&base)?,
+            Fork::Apart => {
+                return Err(Stays::here(format!("{commit} and {main} share no commit")));
+            }
+            Fork::NotHere => {
+                return Err(Stays::here(format!("{commit} or {main} is not here")));
+            }
+        };
         let changed = git.names(&[
             "diff",
             "--name-only",

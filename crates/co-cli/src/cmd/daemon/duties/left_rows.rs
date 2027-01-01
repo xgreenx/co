@@ -12,6 +12,7 @@ impl Starting<'_> {
         let Common { daemon, staff, .. } = self.common;
         self.start(LeftRows {
             staff: Arc::clone(staff),
+            settings: daemon.settings.clone(),
             store: Arc::clone(daemon.store.reading()),
             tried: Vec::new(),
         })

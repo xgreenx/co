@@ -15,6 +15,7 @@ use co_core::{
 };
 use co_store::{
     Label,
+    order::Subtask,
     roster::Member,
     task::Tasks as _,
 };
@@ -28,7 +29,10 @@ use serde::{
 };
 
 use crate::{
-    at_rest::Moves,
+    at_rest::{
+        GoesBack,
+        Moves,
+    },
     at_work::{
         AtRest,
         SENT_BACK,
@@ -37,7 +41,7 @@ use crate::{
         Company,
         CompanyError,
     },
-    decided::WholeTask,
+    decided::DecidedIn,
     free::FreeRow,
     last_row::Board,
     untaken::OfferedRow,
@@ -130,10 +134,12 @@ pub struct Looking<'a> {
 pub struct NextPiece {
     /// The row with its task.
     pub free: FreeRow,
-    /// What the owner decided for the whole of its task.
-    pub decided: WholeTask,
+    /// What the owner decided for its task.
+    pub decided: DecidedIn,
     /// Why its member is free.
     pub rest: AtRest,
+    /// The row, where its member has it already and its chat runs another conversation than the row's own.
+    pub elsewhere: Option<Subtask>,
 }
 
 impl NextPiece {
@@ -157,6 +163,7 @@ impl fmt::Display for NextPiece {
             free,
             decided,
             rest,
+            elsewhere,
         } = self;
         let FreeRow { task, row, .. } = free;
         write!(f, "{rest}\nYour next piece, which nothing holds: ")?;
@@ -167,10 +174,14 @@ impl fmt::Display for NextPiece {
             }
             None => write!(f, "{free}")?,
         }
-        write!(f, "\n{decided}")?;
+        write!(f, "\n{}", decided.whole())?;
+        let go_on = elsewhere.as_ref().map_or_else(
+            || "Go on with it now".to_owned(),
+            |row| GoesBack(row).to_string(),
+        );
         write!(
             f,
-            "Go on with it now. If it can't start, tell your team lead what it waits for and end the turn: it is not \
+            "{go_on}. If it can't start, tell your team lead what it waits for and end the turn: it is not \
              named again today. {SENT_BACK}"
         )
     }
@@ -252,11 +263,10 @@ impl Board<'_> {
 
 impl Company<'_> {
     /// The next piece of the member that `looking` names, which [`Company::piece_reached`] records once the member has
-    /// it. Only for a member the company names next pieces to, none under the owner's hold, none while it has a last look,
-    /// and none before a fresh conversation that the company asks of it: its own rows that it can start, else those that
-    /// `co take` gives it, but for one it gave back, the free ones before those that name another member; of each, in the
-    /// one order that rows are offered in. A free one is left out while as many others as the settings let hear at a time
-    /// heard of it in the last [`OFFERED`].
+    /// it. Only for a member the company names next pieces to, and none under the owner's hold: its own rows that it can start and that
+    /// `co take` does not refuse it, else those that `co take` gives it, but for one it gave back, the free ones before
+    /// those that name another member; of each, in the one order that rows are offered in. A free one is left out while as
+    /// many others as the settings let hear at a time heard of it in the last [`OFFERED`].
     pub fn next_piece(
         &self,
         looking: &Looking<'_>,
@@ -276,18 +286,11 @@ impl Company<'_> {
         {
             return Ok(None);
         }
-        let (roster, limits) = (self.staff()?, self.build.limits()?);
-        if roster.rest_of(&member.name).is_some() {
-            return Ok(None);
-        }
-        if !self
-            .awaiting_fresh(&roster, Some(&member.session))?
-            .is_empty()
-        {
-            return Ok(None);
-        }
+        let (roster, limits) =
+            (self.staff()?, self.build.limits_by(&self.config.routing)?);
         let board = self.board(&roster)?;
-        if board.looks(member) {
+        let stands = board.now(member);
+        if stands.put_to_rest.is_some() {
             return Ok(None);
         }
         let named = board.named(now.checked_sub(NAMED).unwrap_or(Timestamp::MIN));
@@ -295,12 +298,24 @@ impl Company<'_> {
             .iter()
             .filter(|one| one.member == member.session)
             .collect();
-        let mut own = board.to_start(member);
+        let mut own = board.to_start(&stands);
+        let mut rest = stands.at_rest();
         own.retain(|piece| {
-            let take = board.take(piece).filter(|take| take.name == member.name);
-            !moves.on(piece, take.map(|take| take.at))
+            let moved = board.moved(piece, member, moves);
+            rest.0
+                .extend(moved.map(|by| (piece.row.id().to_owned(), by.to_string())));
+            moved.is_none()
         });
-        let mut free = board.free(member, &limits, self.sharing(&roster, now));
+        // A take refuses one that is not begun yet as it does here.
+        let work = board.in_hand(member, moves);
+        own.retain(|piece| {
+            piece.row.taker().is_some()
+                || board.planned(&piece.task).is_some_and(|(task, _)| {
+                    let work = work.clone().without(&piece.task, &piece.row);
+                    work.refuses(task, &piece.row).is_none()
+                })
+        });
+        let mut free = board.free(member, &limits, self.sharing(&roster, now), moves);
         if ask == PieceAsk::KeptGoing {
             let last = mine.last();
             if last.is_none_or(|last| own.iter().chain(&free).any(|piece| last.is(piece)))
@@ -308,7 +323,14 @@ impl Company<'_> {
                 return Ok(None);
             }
         }
-        let new = |piece: &FreeRow| !mine.iter().any(|one| one.is(piece));
+        // A take of its own begins a piece anew: what named it before counts for the take before.
+        let new = |piece: &FreeRow| {
+            let take = board.take(piece).filter(|take| take.name == member.name);
+            let since = take.map(|take| Timestamp::from(take.at));
+            !mine
+                .iter()
+                .any(|one| one.is(piece) && since.is_none_or(|since| one.at >= since))
+        };
         let lately = now.checked_sub(OFFERED).unwrap_or(Timestamp::MIN);
         let hearers = named.iter().filter(|one| one.at >= lately).copied();
         let hearers: Vec<Named<'_>> = hearers.chain(on_the_way.since(lately)).collect();
@@ -332,12 +354,15 @@ impl Company<'_> {
         let Some(free) = next else {
             return Ok(None);
         };
-        let decided = self.decided_for_all(&self.store.load(&free.task)?);
-        let rest = board.at_rest(member);
+        let taken = free.row.taker().map(|_| free.subtask()).transpose()?;
+        let elsewhere = self.elsewhere((member, &roster), taken)?.into_keys().next();
+        let task = self.store.shared(&free.task)?;
+        let decided = self.decided_for_task(&task);
         Ok(Some(NextPiece {
             free,
             decided,
             rest,
+            elsewhere,
         }))
     }
 

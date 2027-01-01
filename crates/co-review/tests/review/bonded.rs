@@ -2,20 +2,26 @@
 
 use co_core::{
     Body,
+    PrJoined,
     PrRow,
     PrSettled,
     PrState,
     ReposAdded,
+    TakeSaid,
+    Taken,
     TaskId,
     Verdict,
+    VerdictAct,
 };
 use co_fixtures::tasks::{
     HEAD,
     REPO,
     URL,
+    assigned,
     commit_id,
     linked,
     pull,
+    session,
 };
 use co_github::{
     Settlement,
@@ -39,6 +45,7 @@ use co_review::{
 use crate::{
     answers::Case,
     approval::Shop,
+    approvers,
     fixture::{
         Outcome,
         SECOND_REPO,
@@ -73,7 +80,7 @@ text = "Who calls it?"
 card = "cards/developer.md:4"
 "#;
 /// A set whose one question takes the one place that the limit leaves.
-const SET: &str = r#"
+pub(crate) const SET: &str = r#"
 [[set]]
 name = "public"
 any = true
@@ -124,6 +131,7 @@ impl Case {
             },
             at: None,
             by: String::new(),
+            base: "main".to_owned(),
             branch: "marks".to_owned(),
             fork: false,
             head: commit_id(head),
@@ -148,7 +156,9 @@ impl Case {
             linted: None,
         };
         let co = self.desk.co("developer");
-        Ok(co.ask_author(&self.github, at, given.as_ref(), false)?)
+        Ok(co
+            .ask_author(&self.github, at, self.desk.answering(given.as_ref()), false)?
+            .text)
     }
 
     /// Who has yet to compare the other side before the merge, and the reasons.
@@ -186,7 +196,7 @@ impl Case {
     fn verdict(&self, key: &str, rest: &str) -> Outcome<Result<String, String>> {
         let path = self.desk.path("review.json");
         let review = format!(
-            r#"{{"decision": "approve", "read": "whole", "findings": [], "components": [{{"name": "the marks", "held": true, "why": "read"}}]{rest}}}"#
+            r#"{{"decision": "approve", "read": "whole", "findings": [], "components": [{{"name": "the marks", "held": true, "why": "read", "shown": ["a.txt:1"]}}]{rest}}}"#
         );
         std::fs::write(&path, review)?;
         let weighed = self.weighed(key, &path, &[])?;
@@ -200,7 +210,9 @@ impl Case {
     fn kept_back(&self) -> Outcome<String> {
         let pr = self.github.prs.get(URL).ok_or("the request")?;
         let co = self.desk.co("developer");
-        Ok(co.stays_draft(&self.github, pr, None)?.unwrap_or_default())
+        Ok(co
+            .stays_draft(&self.github, pr, &NoCallers, None)?
+            .unwrap_or_default())
     }
 }
 
@@ -412,6 +424,19 @@ fn an_answer_about_a_bond_says_what_was_compared() -> Outcome {
     Ok(())
 }
 
+/// Break: leave the bonds out of what a round lacks, and a reviewer gives the approval at GitHub before anybody compared.
+#[test]
+fn a_side_that_nobody_compared_keeps_the_approval() -> Outcome {
+    let mut case = Case::of_bond()?;
+    case.github = approvers::unapproved()?;
+    case.push(HEAD, &["fn main() {}"]);
+    case.opened("c")?;
+    case.desk = case.desk.approved(URL)?.later();
+    let why = case.desk.refuses_approval(&case.github, "team-lead")?;
+    assert!(why.contains("its author has yet to compare"), "{why}");
+    Ok(())
+}
+
 /// A merge waits until the author and a reviewer compared the other side at its newest commit, and at what its merge made.
 ///
 /// Breaks: let an answer for an older commit pass; let the merge of a later head pass; keep a request whose
@@ -502,6 +527,89 @@ fn an_author_is_no_reviewer_of_its_own_request() -> Outcome {
     let left = case.unfitting()?;
     let last = Compares::Reviewer(Some("local_developer".to_owned()));
     assert!(matches!(&left[..], [(by, _)] if *by == last), "{left:?}");
+    Ok(())
+}
+
+/// Breaks: count no look that an author gave in its review apart from the work, or name a reviewer that approved so for none; or
+/// take what it compared at its work for the look of its review.
+#[test]
+fn an_author_that_reviews_apart_compares_as_a_reviewer() -> Outcome {
+    let mut case = Case::of_bond()?;
+    case.github = merge::github();
+    case.push(HEAD, &["fn main() {}"]);
+    case.opened("c")?;
+    case.desk = case.desk.approved(URL)?.later();
+    case.author_compares()?;
+    let left = case.unfitting()?;
+    assert!(
+        matches!(&left[..], [(Compares::Reviewer(_), _)]),
+        "{left:?}"
+    );
+    case.desk
+        .begins_review("developer", "developer", &pull(URL))?;
+    let review = Verdict {
+        act: Some(VerdictAct::Review),
+        ..approve(URL, "developer", &["developer", "team-lead"])
+    };
+    case.desk.write_as("developer", review)?;
+    let left = case.unfitting()?;
+    let own = Compares::Reviewer(Some("local_developer".to_owned()));
+    assert!(matches!(&left[..], [(by, _)] if *by == own), "{left:?}");
+    case.before("developer")?;
+    assert_eq!(case.verdict("developer", BESIDE)?, Ok(String::new()));
+    assert_eq!(case.unfitting()?, []);
+    Ok(())
+}
+
+/// Breaks: ask the request's own task alone for who wrote a part, and one whose row of another task went in counts as the
+/// reviewer that compared, or is named for the look by its approve.
+#[test]
+fn who_wrote_a_part_by_another_task_is_no_reviewer_of_the_other_side() -> Outcome {
+    for has_compared in [true, false] {
+        let mut case = Case::of_bond()?;
+        case.github = merge::github();
+        case.push(HEAD, &["fn main() {}"]);
+        case.opened("c")?;
+        let second = assigned("developer", "local_second", "dry-second");
+        case.desk.write_as("manager", second)?;
+        for (key, role) in [
+            ("second", "developer"),
+            ("team-lead", "team-lead"),
+            ("peer", "developer"),
+        ] {
+            let approve = approve(URL, role, &["developer", "team-lead"]);
+            case.desk.write_as(key, approve)?;
+        }
+        case.author_compares()?;
+        if has_compared {
+            case.peer_compares()?;
+            assert_eq!(case.unfitting()?, []);
+        }
+        let other = case.desk.open_task("Roofs")?;
+        let taken = Taken {
+            role: "developer".to_owned(),
+            member: session("local_peer").id,
+            name: "dry-peer".to_owned(),
+            row: "Roof".to_owned(),
+            repos: vec![REPO.to_owned()],
+            word: None,
+            leaves: None,
+            said: TakeSaid::default(),
+        };
+        let joined = PrJoined {
+            url: pull(URL).into(),
+            rows: vec!["Roof".to_owned()],
+        };
+        for body in [Body::from(taken), joined.into()] {
+            case.desk.write_to(&other, "peer", body)?;
+        }
+        let left = case.unfitting()?;
+        let last = Compares::Reviewer(Some("local_team-lead".to_owned()));
+        assert!(
+            matches!(&left[..], [(by, _)] if *by == last),
+            "{has_compared}: {left:?}"
+        );
+    }
     Ok(())
 }
 
@@ -608,6 +716,41 @@ fn one_reviewer_compares_it_for_the_merge() -> Outcome {
     case.before("team-lead")?;
     assert_eq!(case.verdict("team-lead", BESIDE)?, Ok(String::new()));
     assert_eq!(case.unfitting()?, []);
+    Ok(())
+}
+
+/// Break: know by the session alone what was put to a reviewer, and the review apart of one who wrote a part goes through on
+/// the shorter list that their work left.
+#[test]
+fn a_side_compared_from_the_work_is_open_in_the_review_apart() -> Outcome {
+    let case = Case::of_bond()?;
+    let plan = format!(
+        "| task | owner | files | shares | state |\n|---|---|---|---|---|\n\
+         | Stream: it runs [no build] | dry-developer | {REPO} | | open |\n\
+         | Marks: they show [no build] | dry-developer | {SECOND_REPO} | Stream: the marks | open |\n\
+         | Lines: they show [no build] | dry-developer | {SECOND_REPO} | Stream: the lines | open |\n"
+    );
+    std::fs::write(case.desk.path("plan.md"), plan)?;
+    let pr = pull(URL);
+    case.desk.writes_a_part("peer", &pr)?;
+    let rows = PrRow {
+        url: pr.clone().into(),
+        row: "Stream".to_owned(),
+        beside: vec!["Part".to_owned()],
+    };
+    case.desk.write_as("local_developer", rows)?;
+    case.before("peer")?;
+    let work = case.verdict("peer", BESIDE)?;
+    assert!(work.is_err(), "the second side is open: {work:?}");
+    case.before("peer")?;
+
+    case.desk.begins_review("peer", "developer", &pr)?;
+    let open = case.verdict("peer", BESIDE)?.err().ok_or("went through")?;
+    for shares in ["/Marks shares", "/Lines shares"] {
+        assert!(open.contains(shares), "{shares}: {open}");
+    }
+    let both = r#", "bonds": [{"bond": [1, 2], "compared": "the fields of both"}]"#;
+    assert_eq!(case.verdict("peer", both)?, Ok(String::new()));
     Ok(())
 }
 
@@ -746,5 +889,27 @@ fn the_sides_an_author_was_asked_about_are_told() -> Outcome {
         told(&case)?,
         [format!("{id}/Marks shares the marks: {OTHER} at ddddddd")]
     );
+    Ok(())
+}
+
+/// Breaks: ask a reviewer again what it compared after each push of the request that it reads; or keep it once the other side
+/// moved, or where a file that it names changed.
+#[test]
+fn what_was_compared_stays_in_a_form_while_the_other_side_stands() -> Outcome {
+    let mut case = Case::of_bond()?;
+    case.opened("b")?;
+    let blank = case.form_asking("peer", &NoCallers)?.0;
+    let said = r#""compared":"the fields of src/net.rs""#;
+    let old = case.filled(&blank, &[(r#""compared":"""#, said)])?;
+    case.push(&commit("c"), &["fn go() {}"]);
+    let kept = |case: &Case, file: &str| -> Outcome<bool> {
+        let text = case.brought("peer", &old, &NoCallers, file)?;
+        assert_eq!(text.matches(r#"{"bond":1,"#).count(), 1, "{text}");
+        Ok(text.contains(said))
+    };
+    assert!(kept(&case, "src/other.rs")?);
+    assert!(!kept(&case, "src/net.rs")?);
+    case.other(PrState::Open, &commit("d"), None);
+    assert!(!kept(&case, "src/other.rs")?);
     Ok(())
 }

@@ -51,6 +51,7 @@ use co_shown::{
     PageScreen,
     Screens,
 };
+use co_store::task::Task;
 use jiff::Timestamp;
 use serde::{
     Deserialize,
@@ -178,6 +179,12 @@ impl Standing {
     fn capitals<S: Serializer>(state: &PrState, to: S) -> Result<S::Ok, S::Error> {
         to.serialize_str(&state.to_string().to_uppercase())
     }
+}
+
+/// What hears that the daemon goes by other settings.
+pub trait HearsSettings: Send + Sync {
+    /// Looks again at what goes by them.
+    fn settings_moved(&self);
 }
 
 /// What hears each of GitHub's events as it arrives.
@@ -365,12 +372,9 @@ impl<G: GitHub> Prs<G> {
     /// Each PR a task records as merged or closed.
     fn settled(&self) -> Result<HashMap<PullRequestRef, PrState>, Refusal> {
         self.staff.read(|index, _| {
-            let settled = index.tasks().flat_map(|task| &task.settled);
+            let settled = index.tasks().flat_map(Task::settled_prs);
             settled
-                .filter_map(|(name, settled)| {
-                    Some((name.pull_request()?.clone(), settled.body.state))
-                })
-                .filter(|(_, state)| *state != PrState::Open)
+                .map(|(pr, end)| (pr.clone(), end.body.state))
                 .collect()
         })
     }

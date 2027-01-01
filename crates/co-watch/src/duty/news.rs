@@ -32,7 +32,7 @@ use super::News;
 const IDLE: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// Has a duty look, once for however often it was rung since the last look.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Bell(SyncSender<()>);
 
 impl Bell {
@@ -93,6 +93,15 @@ impl CountNews<u64, fn(&Room, &Mailroom) -> u64> {
         room: &Arc<Room>,
     ) -> CountNews<u64, fn(&Room, &Mailroom) -> u64> {
         CountNews::since(None, room, |room, _| room.moves(Part::Store))
+    }
+
+    /// What may change which reviews an open request needs, and which it has: the changes of the tasks, and each look at the
+    /// open requests, which follows other settings and a new list of files. The first wait ends at once.
+    pub(crate) fn of_the_reviews(room: &Arc<Room>) -> Box<dyn News> {
+        let count = |room: &Room, _: &Mailroom| {
+            [Part::Store, Part::Looks].map(|part| room.moves(part))
+        };
+        Box::new(CountNews::since(None, room, count))
     }
 }
 

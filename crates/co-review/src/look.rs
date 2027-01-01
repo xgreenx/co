@@ -2,6 +2,7 @@
 //! reviewers read with the change.
 
 use std::{
+    collections::BTreeSet,
     fmt,
     str::FromStr,
 };
@@ -14,8 +15,11 @@ use co_core::{
     TaskId,
 };
 use co_store::{
+    Joint,
+    order::Subtask,
     store::ReadStore,
     task::{
+        Of,
         Task,
         Tasks as _,
     },
@@ -69,12 +73,21 @@ pub struct LookWords {
     pub shows: OneLine,
 }
 
-/// The open rows that a pull request is for and whose last look nobody told yet, each with the member that took it.
+/// The open rows that a pull request is for and that nobody told how to see live, each with the member that took it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Untold {
     task: String,
     pr: PullRequestRef,
     rows: Vec<(String, Option<String>)>,
+}
+
+impl Untold {
+    /// What of it other members than the one named `own` have to say; none where that is nothing.
+    fn of_others(mut self, own: Option<&String>) -> Option<Untold> {
+        self.rows
+            .retain(|(_, by)| by.is_some() && by.as_ref() != own);
+        (!self.rows.is_empty()).then_some(self)
+    }
 }
 
 impl fmt::Display for Untold {
@@ -105,9 +118,9 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         pr: &PullRequestRef,
     ) -> Result<Option<Untold>, CompanyError> {
         let plan = self.store.as_ref().plan(&task.id)?;
-        let of_pr = task.work_in(pr);
+        let of_pr = task.rows_of(pr, Of::Work);
         let rows: Vec<_> = plan
-            .unfinished()
+            .open_rows()
             .iter()
             .filter(|row| of_pr.iter().any(|id| id == row.id()))
             .filter(|row| row.builds() != Some(false) && task.look_of(row.id()).is_none())
@@ -117,6 +130,39 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             task: task.id.clone(),
             pr: pr.clone(),
             rows,
+        }))
+    }
+}
+
+impl<S: AsRef<ReadStore>> Company<'_, S> {
+    /// The rows of `pr` as its author has them beside those of others; none where no other member took an open one, or its
+    /// author has none.
+    pub fn joint(&self, pr: &PullRequestRef) -> Result<Option<Joint>, CompanyError> {
+        let listing = self.store.as_ref().tasks()?;
+        let Some(task) = listing.task_of(&pr.into()) else {
+            return Ok(None);
+        };
+        let author = task.prs.get(pr).and_then(|author| task.names.get(author));
+        let plan = self.store.as_ref().plan(&task.id)?;
+        let of_pr = task.rows_of(pr, Of::Work);
+        let rows = plan.open_rows();
+        let taken = rows
+            .iter()
+            .filter(|row| of_pr.iter().any(|id| id == row.id()))
+            .filter_map(|row| Some((row.id(), row.taker()?)));
+        let (own, others): (Vec<_>, Vec<_>) =
+            taken.partition(|(_, by)| author.is_some_and(|author| author == by));
+        let (Some((row, _)), false) = (own.first(), others.is_empty()) else {
+            return Ok(None);
+        };
+        let untold = self.untold_looks(task, pr)?;
+        let lacks = untold.and_then(|untold| untold.of_others(author));
+        Ok(Some(Joint {
+            own: Subtask {
+                task: task.id.parse().map_err(Refusal::of)?,
+                row: (*row).to_owned(),
+            },
+            filled: lacks.is_none() && self.asks_authors()?,
         }))
     }
 }
@@ -132,6 +178,43 @@ impl Company<'_> {
         Ok(task.prs.contains_key(pr) || task.joined_prs().any(|joined| joined == pr))
     }
 
+    /// The row that `words` tell how to see live: the one `named`, or the only one of `pr`, which a link brings `more` rows.
+    /// Refused where that is no one open row, or the words may not be public.
+    pub fn row_to_see(
+        &self,
+        task_id: &TaskId,
+        pr: &PullRequestRef,
+        (named, more): (&[String], &[String]),
+        words: &LookWords,
+    ) -> Result<String, CompanyError> {
+        let LookWords { how, shows } = words;
+        self.clean(&how.0)?;
+        self.clean(&shows.0)?;
+        let task = self.store.load(task_id.as_str())?;
+        let rows: BTreeSet<&String> =
+            task.rows_of(pr, Of::Any).iter().chain(more).collect();
+        let row = match (named, rows.first()) {
+            ([row], _) => row,
+            ([], Some(only)) if rows.len() == 1 => *only,
+            _ => {
+                let rows: Vec<&str> = rows.into_iter().map(String::as_str).collect();
+                let of = match rows.is_empty() {
+                    true => String::new(),
+                    false => format!(", of those of {pr}: {}", rows.join(", ")),
+                };
+                return Err(Refusal::new(format!(
+                    "a look is for one row: name it with one --row{of}."
+                ))
+                .into());
+            }
+        };
+        if !rows.contains(row) {
+            return Err(Refusal::new(format!("{pr} is not for row {row}.")).into());
+        }
+        self.open_row(task_id, row)?;
+        Ok(row.clone())
+    }
+
     /// Records `words` as how to see one of the rows of `pr` live: the one `named`, or its only one. Whoever builds the row
     /// says it, whoever linked the request. What is recorded already is written no second time.
     pub fn say_look(
@@ -141,25 +224,8 @@ impl Company<'_> {
         named: &[String],
         words: &LookWords,
     ) -> Result<(), CompanyError> {
+        let row = self.row_to_see(task_id, pr, (named, &[]), words)?;
         let LookWords { how, shows } = words;
-        self.clean(&how.0)?;
-        self.clean(&shows.0)?;
-        let task = self.store.load(task_id.as_str())?;
-        let rows = task.rows_of(pr);
-        let row = match (named, rows) {
-            ([row], _) | ([], [row]) => row.clone(),
-            _ => {
-                return Err(Refusal::new(format!(
-                    "a look is for one row: name it with one --row, of those of {pr}: {}.",
-                    rows.join(", ")
-                ))
-                .into());
-            }
-        };
-        if !rows.contains(&row) {
-            return Err(Refusal::new(format!("{pr} is not for row {row}.")).into());
-        }
-        self.open_row(task_id, &row)?;
         let look = PrLook {
             url: pr.clone().into(),
             row,
@@ -168,7 +234,12 @@ impl Company<'_> {
         };
         let store = self.store;
         store.write(|write| {
-            if write.load(task_id.as_str())?.looks.get(&look.row) != Some(&look) {
+            let task = write.load(task_id.as_str())?;
+            let same = |told: &PrLook| {
+                (&told.how, &told.shows) == (&look.how, &look.shows)
+                    && told.url.of(&task).first() == look.url.of(&task).first()
+            };
+            if !task.looks.get(&look.row).is_some_and(same) {
                 self.append(write, task_id.as_str(), look.clone().into(), None)?;
             }
             Ok(())
@@ -187,5 +258,24 @@ impl Company<'_> {
         let task = self.store.load(task_id.as_str())?;
         let untold = self.untold_looks(&task, pr)?;
         Ok(untold.map_or(String::new(), |untold| untold.to_string()))
+    }
+
+    /// Refused where another member took a row of `pr` and nobody told how to see it live, naming who has to: the author's
+    /// form asks for no such row.
+    pub fn others_told(
+        &self,
+        task_id: &TaskId,
+        pr: &PullRequestRef,
+    ) -> Result<(), CompanyError> {
+        if !self.asks_authors()? {
+            return Ok(());
+        }
+        let task = self.store.load(task_id.as_str())?;
+        let own = task.names.get(task.member_id(&self.session.id));
+        let untold = self.untold_looks(&task, pr)?;
+        match untold.and_then(|untold| untold.of_others(own)) {
+            None => Ok(()),
+            Some(untold) => Err(Refusal::new(untold.to_string().trim_end()).into()),
+        }
     }
 }

@@ -1,7 +1,10 @@
 //! What each part of the program costs while it works: its threads' processor time and what they asked of the system.
 
 use std::{
-    cell::Cell,
+    cell::{
+        Cell,
+        RefCell,
+    },
     collections::BTreeMap,
     mem,
     ops::AddAssign,
@@ -40,6 +43,18 @@ impl Work {
     /// Counts all that this thread does, from its start to its end, also where no part's work begins on it.
     pub fn of_this_thread() {
         BETWEEN.with(|_| ());
+    }
+
+    /// Counts the program that ended at `pid`, for whom nobody waited yet, and all that this thread used so far: a turn of a
+    /// part may last for hours, and what it cost by then counts before it ends.
+    pub fn ended(pid: u32) {
+        Used::ended(pid);
+        GOES_ON.with_borrow_mut(|work| match work {
+            Some((part, since)) => *since = since.counts(part, 0),
+            None => {
+                let _ = BETWEEN.try_with(Between::counts);
+            }
+        });
     }
 }
 
@@ -86,6 +101,8 @@ thread_local! {
         part: Part::of_rest(),
         since: Cell::new(Spent { own: Duration::ZERO, used: Used::default() }),
     };
+    /// The part that this thread works for, and what the thread had used when that was last counted.
+    static GOES_ON: RefCell<Option<(Part, Spent)>> = const { RefCell::new(None) };
 }
 
 /// A thread's time outside the work of its parts, from its start on: it counts for the part that the thread's name says,
@@ -112,9 +129,7 @@ impl Drop for Between {
 
 /// Work of a part on this thread that goes on. Dropped, by a panic too, it is counted.
 pub(crate) struct Working {
-    part: Part,
     turns: u64,
-    since: Spent,
 }
 
 impl Working {
@@ -123,13 +138,17 @@ impl Working {
         let since = BETWEEN
             .try_with(Between::counts)
             .unwrap_or_else(|_| Spent::here());
-        Working { part, turns, since }
+        GOES_ON.set(Some((part, since)));
+        Working { turns }
     }
 }
 
 impl Drop for Working {
     fn drop(&mut self) {
-        let now = self.since.counts(&self.part, self.turns);
+        let Some((part, since)) = GOES_ON.take() else {
+            return;
+        };
+        let now = since.counts(&part, self.turns);
         // A thread that ends has counted its rest already.
         let _ = BETWEEN.try_with(|between| between.since.set(now));
     }

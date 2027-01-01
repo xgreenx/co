@@ -14,6 +14,7 @@ impl Starting<'_> {
             settings: daemon.settings.clone(),
             ours: Default::default(),
             hidden: Default::default(),
+            strangers: Default::default(),
         })
     }
 }

@@ -1,0 +1,680 @@
+//! What the daemon opens for the chat of a reader, whose requests its own count as meanwhile, and the rules that it lays into
+//! a chat before what opens the chat's action.
+
+use std::{
+    error::Error,
+    fs,
+    process,
+    slice,
+    sync::{
+        Arc,
+        atomic::{
+            AtomicUsize,
+            Ordering,
+        },
+    },
+};
+
+use co_cli::cmd::daemon::opening::{
+    OwnSeat,
+    Reader,
+    TakesReviews,
+    WithOwnSeat,
+    WithRules,
+};
+use co_core::{
+    At,
+    Body,
+    Build,
+    ChangeName,
+    Config,
+    Decision,
+    Env,
+    Home,
+    HookRoom,
+    PrRow,
+    Refusal,
+    TakeSaid,
+    Taken,
+    daemon::{
+        Caller,
+        Request,
+        Route as _,
+    },
+};
+use co_fixtures::tasks::{
+    URL,
+    linked,
+    pull,
+    session,
+    takes,
+    verdict_of,
+};
+use co_ledger::decisions::{
+    Draft,
+    Ends,
+    Ledger,
+    Level,
+    Reach,
+};
+use co_messages::{
+    answer::{
+        Answer as _,
+        Identify,
+    },
+    envelope::Asking,
+    messages::{
+        left_open::Owed,
+        record::{
+            Record,
+            Sent,
+        },
+    },
+    msg::runs::{
+        OwedAtRoute,
+        Runs,
+    },
+};
+use co_review::state::{
+    Remembered,
+    StateRoute,
+};
+use co_session::shown::ShownCall;
+use co_store::{
+    action::{
+        Action,
+        NamedAction,
+    },
+    roster::{
+        Began,
+        Change,
+        Holds,
+        Roster,
+    },
+    settings::Settings,
+};
+use co_sys::Process;
+use co_watch::conversations::exchange::{
+    Came,
+    LaidCalls,
+    Opened,
+    Opens,
+};
+use serde::de::IgnoredAny;
+
+use crate::{
+    exchanged::{
+        BEGAN,
+        Case,
+        DEV,
+        Outcome,
+        RUNS,
+    },
+    hearing::Company,
+    pr::copies_of,
+    stand_in::{
+        Answer,
+        StandIn,
+    },
+};
+
+/// The author of the change that is reviewed.
+const PEER: &str = "local_peer";
+/// When the seat of its review was taken.
+const TOOK: &str = "2026-01-01T08:00:00+00:00";
+
+/// Knows nobody.
+struct Nobody;
+
+impl Identify for Nobody {
+    fn asking(&self, _: &Caller) -> Result<Asking, Refusal> {
+        Err(Refusal::new("nobody"))
+    }
+}
+
+/// Breaks: take any other process for the member, or one that has the daemon's pid after it; or leave the member the seat
+/// once the command is over.
+#[test]
+fn the_daemon_asks_as_a_member_only_while_it_runs_their_command()
+-> Result<(), Box<dyn Error>> {
+    let seat = OwnSeat::default();
+    let named = WithOwnSeat {
+        seat: seat.clone(),
+        others: Arc::new(Nobody),
+    };
+    let pid = process::id().cast_signed();
+    let version = Process(pid).version().ok_or("this process runs")?;
+    let own = Caller {
+        pid,
+        pid_version: version,
+    };
+    let later = Caller {
+        pid,
+        pid_version: version.wrapping_add(1),
+    };
+    let above = Caller {
+        pid: 1,
+        pid_version: version,
+    };
+    let asking = Asking {
+        name: "dry-peer".parse()?,
+        member: "local_peer".parse()?,
+        session: "local_peer".parse()?,
+    };
+    let roster = Roster::default();
+    assert!(named.asking(&own).is_err());
+    seat.during(asking.clone(), "c-1".to_owned(), || {
+        assert_eq!(named.asking(&own).ok(), Some(asking.clone()));
+        assert_eq!(named.conversation(&own, &roster).as_deref(), Some("c-1"));
+        for other in [&later, &above] {
+            assert!(named.asking(other).is_err());
+            assert_eq!(named.conversation(other, &roster), None);
+        }
+    });
+    assert!(named.asking(&own).is_err());
+    assert_eq!(named.conversation(&own, &roster), None);
+    Ok(())
+}
+
+impl Case {
+    /// The daemon's own opener over the case, whose member has the seat of the review of `change`.
+    fn opener(&self, change: &ChangeName) -> Outcome<TakesReviews> {
+        self.has_seats_of(change, PEER, &[TOOK.parse()?])?;
+        self.opens()
+    }
+
+    /// The daemon's own opener over the case.
+    fn opens(&self) -> Outcome<TakesReviews> {
+        let seats = self.seat_takes()?;
+        let build = Build::at(self.folder.suite().root().join("settings"));
+        let env = [("HOME", self.home.path()), ("CO_STORE", self.folder.root())];
+        let env = env.map(|(name, value)| (name.into(), value.into()));
+        Ok(TakesReviews {
+            runs: Runs {
+                room: Arc::clone(&self.room),
+                staff: Arc::clone(&self.staff),
+                seats: Arc::new(seats.clone()),
+                settings: Settings::of(&build)?,
+                turn: Arc::default(),
+            },
+            seats,
+            reader: Reader {
+                store: Arc::clone(self.folder.shared()),
+                build,
+                env: Env(env.into_iter().collect()),
+                copies: copies_of(self.home.path(), self.home.path().join("copies")),
+            },
+            seat: OwnSeat::default(),
+        })
+    }
+}
+
+impl Case {
+    /// The same opener, whose commands hear from the mailroom what waits at an action.
+    pub(crate) fn opens_with_asks(&self) -> Outcome<TakesReviews> {
+        let opener = self.opens()?;
+        let (runs, seat) = (opener.runs.clone(), opener.seat.clone());
+        let named = WithOwnSeat {
+            seat,
+            others: Arc::new(Nobody),
+        };
+        let pid = process::id().cast_signed();
+        let own = Caller {
+            pid,
+            pid_version: Process(pid).version().ok_or("this process runs")?,
+        };
+        let stand_in = StandIn {
+            home: self.home.path(),
+            tasks: self.folder.root(),
+        };
+        stand_in.serve(move |asked: Request<NamedAction>| {
+            if asked.route != OwedAtRoute::NAME {
+                return Answer::refused("nobody knows");
+            }
+            let owed = named
+                .asking(&own)
+                .and_then(|asking| runs.answer(&asking, asked.ask));
+            match owed {
+                Ok(owed) => Answer::of(&owed),
+                Err(why) => Answer::refused(&why.to_string()),
+            }
+        });
+        Ok(opener)
+    }
+}
+
+/// What the member's chat comes to.
+trait Comes {
+    /// The member's chat in its conversation.
+    fn comes(&self) -> Came<'_>;
+}
+
+impl Comes for Action {
+    fn comes(&self) -> Came<'_> {
+        Came {
+            session: DEV,
+            conversation: RUNS,
+            folder: "/work/dev",
+            action: self,
+        }
+    }
+}
+
+/// Breaks: leave out the asks that wait at the review; or count an opening that was not laid as the reader's first take, or
+/// one that was laid as none.
+#[test]
+fn a_review_is_opened_with_its_asks_and_costs_its_reader_no_time() -> Outcome {
+    let case = Case::open()?;
+    let change: ChangeName = "C-0001".parse()?;
+    let action = Action::review("developer", change.clone());
+    case.logs(Change::Began(Began {
+        at: BEGAN.parse()?,
+        session: DEV.to_owned(),
+        conversation: RUNS.to_owned(),
+        empty: true,
+    }))?;
+    case.logs(Change::Holds(Holds {
+        at: BEGAN.parse()?,
+        session: DEV.to_owned(),
+        conversation: RUNS.to_owned(),
+        actions: vec![action.clone()],
+        begun: true,
+        given: vec![action.clone()],
+    }))?;
+    let opener = case.opener(&change)?;
+    let id = case.room.read(|mailroom| mailroom.next_id());
+    let ask = Sent {
+        id,
+        asks_back: true,
+        ..Company::sent(PEER, "Does the page need a title?").at_piece(&action)
+    };
+    case.room.add(vec![Record::Sent(ask)])?;
+    opener.runs.tell()?;
+    assert_eq!(case.room.mark_read(DEV, &[id], BEGAN.parse()?)?, [id]);
+
+    let asking = Asking {
+        name: "dry-developer".parse()?,
+        member: DEV.parse()?,
+        session: DEV.parse()?,
+    };
+    let takes = || {
+        let taken = opener
+            .seats
+            .take(&asking, &RUNS.to_owned(), Some(change.clone()));
+        taken.map(|taken| taken.said).map_err(|why| why.to_string())
+    };
+    let opened = opener.opens(action.comes())?;
+    let [call] = &opened.calls[..] else {
+        return Err(format!("{:?}", opened.calls).into());
+    };
+    assert_eq!(call.command, "co change take C-0001");
+    assert!(
+        call.printed.contains("Does the page need a title?"),
+        "{}",
+        call.printed
+    );
+    drop(opened);
+
+    let longer = Ok(format!("{change} stays yours."));
+    let first = opener.opens(action.comes())?;
+    assert!(
+        !first.calls[0].printed.contains("stays yours"),
+        "nothing was laid before: {}",
+        first.calls[0].printed
+    );
+    opener.lands(action.comes(), &first.laid())?;
+    assert_eq!(takes(), longer, "it stands there");
+    assert!(takes().is_err(), "it is asked once");
+    Ok(())
+}
+
+impl Case {
+    /// The member's rows `Page` and `Wire` are one piece, whose request a peer found a fault in and the owner decided
+    /// something for; a daemon knows where that request stands where it `keeps` it, and that two asks wait there, the first
+    /// longer than a hook's output.
+    fn piece_waits(&self, keeps: bool) -> Outcome {
+        self.has_two_rows()?;
+        let (dev, peer) = (session(DEV), session(PEER));
+        let Body::Taken(took) = takes("Wire") else {
+            return Err("a take".into());
+        };
+        let said = TakeSaid {
+            joins: Some("Page".to_owned()),
+            ..TakeSaid::default()
+        };
+        let joins = Taken { said, ..*took };
+        self.folder.append(&self.task, &dev, joins.into(), None)?;
+        self.folder.append(&self.task, &dev, linked(URL), None)?;
+        let of = PrRow {
+            url: pull(URL).into(),
+            row: "Page".to_owned(),
+            beside: vec!["Wire".to_owned()],
+        };
+        self.folder.append(&self.task, &dev, of.into(), None)?;
+        self.folder.append(
+            &self.task,
+            &peer,
+            Body::from(verdict_of("developer", Decision::Changes)),
+            None,
+        )?;
+        let at: At = "2026-12-30T22:35:00+00:00".parse()?;
+        let stand_in = StandIn {
+            home: self.home.path(),
+            tasks: self.folder.root(),
+        };
+        stand_in.serve(
+            move |asked: Request<IgnoredAny>| match asked.route.as_str() {
+                StateRoute::NAME => Answer::of(&keeps.then(|| Remembered {
+                    text: "checks: failed: `ci`\n".to_owned(),
+                    next: None,
+                    at,
+                    head: None,
+                    facts: None,
+                })),
+                OwedAtRoute::NAME => Answer::of(&[
+                    Owed {
+                        id: "M-0006".parse().expect("an id"),
+                        from: "dry-peer".to_owned(),
+                        text: format!("{} Is it long?", "x".repeat(HookRoom::KEPT)),
+                    },
+                    Owed {
+                        id: "M-0007".parse().expect("an id"),
+                        from: "dry-peer".to_owned(),
+                        text: "Is the page wide?".to_owned(),
+                    },
+                ]),
+                _ => Answer::refused("nobody knows"),
+            },
+        );
+        Ok(())
+    }
+}
+
+impl Case {
+    /// The owner decided `settles` for `row`.
+    pub(crate) fn decides(&self, settles: &str, row: &str) -> Outcome {
+        let level = Level::Task {
+            task: self.task.parse()?,
+            rows: [row.parse()?].into(),
+        };
+        let draft = Draft {
+            said: "2026-12-17".parse()?,
+            words: settles.to_owned(),
+            settles: settles.to_owned(),
+            task: Some(self.task.clone()),
+            source: "chat:1".parse()?,
+            supersedes: None,
+            reach: Some(Reach::of(level, Ends::Task)?),
+            word: None,
+            keeps: None,
+            wanted: None,
+        };
+        let store = self.folder.store();
+        let approvals = Config::load(&Build::compiled())?.approvals;
+        let checked = draft.checked(&approvals, store)?;
+        let (_, line) = Ledger::of(store)?.add(checked, BEGAN.parse()?)?;
+        store.write(|write| write.add_rows(slice::from_ref(&line), "decision"))?;
+        Ok(())
+    }
+}
+
+/// A chat comes to a row that waited, with another one of its request. Breaks: leave out what its member read and did not answer,
+/// however long, the finding that stands, what was decided for the row, its other row, or how its checks ended; ask GitHub for a
+/// request that the daemon does not keep, say that this one was run, or leave unsaid that it is still to run; or write anything
+/// down before the chat holds it.
+#[test]
+fn a_row_is_opened_with_all_that_came_for_it() -> Outcome {
+    for keeps in [true, false] {
+        let case = Case::open()?;
+        case.piece_waits(keeps)?;
+        case.decides("the page is blue", "Page")?;
+        let opener = case.opener(&"C-0001".parse()?)?;
+        let action: Action = format!("developer/work/{}/Page", case.task).parse()?;
+        let staff = || case.folder.store().read_log("staff");
+        let before = (staff()?, case.room.read(|mailroom| mailroom.next_id()));
+        let opened = opener.opens(action.comes())?;
+        let after = (staff()?, case.room.read(|mailroom| mailroom.next_id()));
+        assert_eq!(after, before, "nothing is written yet");
+        let printed = &opened.calls[0].printed;
+        for part in [
+            "Is it long?",
+            "Is the page wide?",
+            "asks for changes",
+            "the page is blue",
+            "With it you took Wire",
+            URL,
+        ] {
+            assert!(printed.contains(part), "{part}: {printed}");
+        }
+        let commands: Vec<&str> = opened
+            .calls
+            .iter()
+            .map(|call| call.command.as_str())
+            .collect();
+        let (take, state) = (
+            format!("co take {} Page", case.task),
+            format!("co pr state {URL}"),
+        );
+        let ran = [take.as_str(), state.as_str()];
+        let known = if keeps { 2 } else { 1 };
+        assert_eq!(commands, ran[..known]);
+        assert_eq!(opened.left, ran[known..]);
+        if keeps {
+            let stands = &opened.calls[1].printed;
+            assert!(stands.contains("checks: failed: `ci`"), "{stands}");
+        }
+        opener.lands(action.comes(), &opened.laid())?;
+        let other: Action = format!("developer/work/{}/Wire", case.task).parse()?;
+        assert!(case.roster()?.known_to(DEV, RUNS).contains(&other));
+    }
+    Ok(())
+}
+
+/// Break: open a row that its member gave back meanwhile, or one that goes on in another conversation.
+#[test]
+fn a_row_that_is_not_there_is_not_opened() -> Outcome {
+    let case = Case::open()?;
+    case.has_two_rows()?;
+    let opener = case.opener(&"C-0001".parse()?)?;
+    for row in ["Wire", "Roof"] {
+        let action: Action = format!("developer/work/{}/{row}", case.task).parse()?;
+        assert_eq!(opener.opens(action.comes())?.calls, [], "{row}");
+    }
+    Ok(())
+}
+
+/// Break: lay a review into a conversation that knows other work, though its chat goes on with it in another one.
+#[test]
+fn a_review_that_goes_on_elsewhere_is_not_opened() -> Outcome {
+    let case = Case::open()?;
+    case.runs()?;
+    let change: ChangeName = "C-0001".parse()?;
+    let action = Action::review("developer", change.clone());
+    let opener = case.opener(&change)?;
+    let Err(why) = opener.opens(action.comes()) else {
+        return Err("it is opened".into());
+    };
+    assert!(
+        why.to_string().ends_with("goes on in another conversation"),
+        "{why}"
+    );
+    Ok(())
+}
+
+/// Opens each action with these calls, and counts how often they were written down.
+#[derive(Default)]
+struct Gives {
+    calls: Vec<ShownCall>,
+    landed: AtomicUsize,
+}
+
+impl Opens for Gives {
+    fn opens(&self, _: Came<'_>) -> Result<Opened, Refusal> {
+        Ok(Opened {
+            calls: self.calls.clone(),
+            ..Opened::default()
+        })
+    }
+
+    fn lands(&self, _: Came<'_>, _: &LaidCalls) -> Result<(), Refusal> {
+        self.landed.fetch_add(1, Ordering::Relaxed);
+        Ok(())
+    }
+}
+
+/// What is laid in a chat whose transcript has one byte then.
+trait Laid {
+    fn laid(&self) -> LaidCalls;
+}
+
+impl Laid for Opened {
+    fn laid(&self) -> LaidCalls {
+        LaidCalls {
+            marks: self.marks.clone(),
+            length: 1,
+            commands: Vec::new(),
+            left: self.left.clone(),
+        }
+    }
+}
+
+/// How a review is done, at its take, and the rules of Rust for developers.
+const RULES: &str = r#"
+[[rule]]
+name = "rust"
+roles = ["developer"]
+when = ["rust"]
+say = { live = true, line = "The rules:", file = "~/rust/SKILL.md" }
+
+[[rule]]
+name = "review"
+when = [{ call = 'co pr take' }]
+say = { live = true, line = "How:", file = ["~/how/a.md", "~/how/b.md"] }
+
+[[rule]]
+name = "plain"
+when = [{ call = 'co pr take' }]
+say = { live = true, line = "No file." }
+"#;
+
+impl Case {
+    /// What lies in the chat of the member that comes to `action`, which `calls` open: each command with what it printed. The
+    /// chat holds it from then on.
+    fn lays(&self, action: &str, calls: &[ShownCall]) -> Outcome<Vec<ShownCall>> {
+        let opens = self.behind_rules(calls);
+        let action: Action = action.parse()?;
+        let opened = opens.opens(action.comes())?;
+        opens.lands(action.comes(), &opened.laid())?;
+        Ok(opened.calls)
+    }
+
+    /// Opens each action with `calls` behind its rules.
+    fn behind_rules(&self, calls: &[ShownCall]) -> WithRules<Gives> {
+        WithRules {
+            opens: Gives {
+                calls: calls.to_vec(),
+                ..Gives::default()
+            },
+            store: Arc::clone(self.folder.shared()),
+            build: Build::at(self.home.path()),
+            home: Home::at(self.home.path()),
+        }
+    }
+}
+
+/// A company whose table is [`RULES`], with their files.
+fn with_rules() -> Outcome<Case> {
+    let case = Case::open()?;
+    let home = case.home.path();
+    fs::write(home.join("triggers.toml"), RULES)?;
+    for (file, text) in [
+        ("rust/SKILL.md", "No unwrap.\n"),
+        ("how/a.md", "First.\n"),
+        ("how/b.md", "Second.\n"),
+    ] {
+        let file = home.join(file);
+        fs::create_dir_all(file.parent().ok_or("a folder")?)?;
+        fs::write(file, text)?;
+    }
+    Ok(case)
+}
+
+fn shown(command: &str, printed: &str) -> ShownCall {
+    ShownCall {
+        command: command.to_owned(),
+        printed: printed.to_owned(),
+    }
+}
+
+/// Breaks: lay the texts behind the review; lay those of Rust where the change has none; lay them again in a conversation that
+/// holds them; or lay them where the review was not opened, and the chat is told that its take was run.
+#[test]
+fn a_review_lies_behind_the_rules_that_its_reader_works_by() -> Outcome {
+    let review = "developer/review/xgreenx/co#7";
+    let how = shown("cat ~/how/a.md ~/how/b.md", "First.\nSecond.\n");
+    let rust = shown("cat ~/rust/SKILL.md", "No unwrap.\n");
+    let page = shown("co pr take 7", "diff --git a/a.ts b/a.ts\n");
+    let code = shown("co pr take 7", "diff --git a/a.rs b/a.rs\n");
+
+    let case = with_rules()?;
+    assert_eq!(case.lays(review, &[])?, []);
+    assert_eq!(
+        case.lays(review, slice::from_ref(&page))?,
+        [how.clone(), page.clone()]
+    );
+    assert_eq!(
+        case.lays(review, slice::from_ref(&code))?,
+        [rust.clone(), code.clone()]
+    );
+    assert_eq!(
+        case.lays(review, slice::from_ref(&code))?,
+        slice::from_ref(&code)
+    );
+    let fresh = with_rules()?;
+    assert_eq!(
+        fresh.lays(review, slice::from_ref(&code))?,
+        [rust, how, code]
+    );
+    Ok(())
+}
+
+/// Breaks: read the files of no row, or lay the rules of Rust for each.
+#[test]
+fn a_row_of_rust_begins_with_its_rules() -> Outcome {
+    let case = with_rules()?;
+    let plan = "| row | owner | files | state |\n|---|---|---|---|\n\
+                | **Page. one** | dry-developer | src/page.ts | open |\n\
+                | **Core. two** | dry-developer | crates/core/src/** | open |\n";
+    fs::write(case.folder.root().join(&case.task).join("plan.md"), plan)?;
+    let row = |name: &str| format!("developer/work/{}/{name}", case.task);
+    assert_eq!(case.lays(&row("Page"), &[])?, []);
+    let rules = [shown("cat ~/rust/SKILL.md", "No unwrap.\n")];
+    assert_eq!(case.lays(&row("Core"), &[])?, rules);
+    assert_eq!(case.lays(&row("Core"), &[])?, []);
+    Ok(())
+}
+
+/// Break: give up the review with its rules, and the chat reads nothing of either.
+#[test]
+fn a_review_is_opened_where_the_rules_do_not_read() -> Outcome {
+    let case = Case::open()?;
+    let code = [shown("co pr take 7", "diff --git a/a.rs b/a.rs\n")];
+    assert_eq!(case.lays("developer/review/xgreenx/co#7", &code)?, code);
+    Ok(())
+}
+
+/// Breaks: write the marks of the rules first, and one that does not write leaves out that the chat holds its review; or
+/// stop at that one, and the chat reads the other rules again.
+#[test]
+fn a_review_is_written_down_where_a_rule_s_mark_does_not_write() -> Outcome {
+    let case = with_rules()?;
+    let action: Action = "developer/review/xgreenx/co#7".parse()?;
+    let opens = case.behind_rules(&[shown("co pr take 7", "diff --git a/a.rs b/a.rs\n")]);
+    let mut laid = opens.opens(action.comes())?.laid();
+    // No file can have this name.
+    laid.marks.rules.insert(0, "x".repeat(300));
+    opens.lands(action.comes(), &laid)?;
+    assert_eq!(opens.opens.landed.load(Ordering::Relaxed), 1);
+    assert_eq!(opens.opens(action.comes())?.calls.len(), 1);
+    Ok(())
+}

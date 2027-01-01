@@ -23,8 +23,10 @@ use thiserror::Error;
 
 use super::compose::AGENTS;
 
-/// The models a role may run on.
-pub const MODELS: [&str; 5] = ["opus", "sonnet", "haiku", "fable", "inherit"];
+/// The names that Claude Code has for a model beside its id; `inherit` is the one of the session that starts it.
+const SHORT: [&str; 5] = ["opus", "sonnet", "haiku", "fable", "inherit"];
+/// A model's name as a provider writes it, with the size of its window at the end where it is not the usual one.
+static MODEL: LazyLock<Regex> = pattern!(r"^[A-Za-z0-9][A-Za-z0-9._:/@-]*(?:\[1m\])?$");
 
 /// `| **Team lead** (one per feature) | `feature-lead` | manager | 3 discovery, … | merges for its feature; … |`
 static ROW: LazyLock<Regex> = pattern!(
@@ -266,6 +268,13 @@ pub struct Role {
 }
 
 impl Role {
+    /// The id of its model; none where Claude Code picks one by a short name.
+    pub fn model_id(&self) -> Option<&str> {
+        let model = self.model.as_str();
+        let name = model.strip_suffix("[1m]").unwrap_or(model);
+        (!SHORT.contains(&name)).then_some(model)
+    }
+
     /// Whether it may review a PR: its position works in flow step 8, and this is the card it reviews with. A
     /// position with two cards reviews with the second: "`developer`, and `reviewer` when reviewing a peer".
     fn reviews(&self) -> bool {
@@ -352,11 +361,10 @@ impl RawRole {
                 rows.len()
             )));
         };
-        if !MODELS.contains(&self.model.as_str()) {
-            let mut models = MODELS;
-            models.sort_unstable();
+        if !MODEL.is_match(&self.model) {
             return Err(CatalogError::Invalid(format!(
-                "role {key}: model {:?} is not one of {models:?}",
+                "role {key}: {:?} is no model's name: letters, digits and `.-_:/@`, the first one a letter or a digit, and \
+                 `[1m]` at the end or nothing",
                 self.model
             )));
         }

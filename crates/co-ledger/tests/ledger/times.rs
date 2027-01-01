@@ -20,6 +20,7 @@ use co_ledger::{
     times::{
         TimeGiven,
         Times,
+        Waits,
     },
 };
 use co_store::Plan;
@@ -49,6 +50,43 @@ fn the_settings_give_each_number_of_points_a_time() -> Outcome {
     }
     fs::write(folder.path().join("times.toml"), TIMES)?;
     assert!(read()?.is_some());
+    Ok(())
+}
+
+/// Breaks: take the times of today for what the file says; let a wait that is left out count for nothing; ask `[points]` of a
+/// company that times its calls alone; or let in a text that is no time, no time at all, or an unknown key.
+#[test]
+fn the_settings_say_how_long_a_call_waits() -> Outcome {
+    let folder = tempfile::tempdir()?;
+    let build = Build::at(folder.path().to_owned());
+    let without = Waits {
+        seat: Minutes(15),
+        next: Minutes(3),
+        alone: Minutes(20),
+        draft: Minutes(30),
+    };
+    assert_eq!(Waits::of(&build)?, without);
+    let write = |text: &str| fs::write(folder.path().join("times.toml"), text);
+    write(TIMES)?;
+    assert_eq!(Waits::of(&build)?, without);
+    let waits = "[waits]\nseat = \"25m\"\ndraft = \"1h30m\"\n";
+    write(waits)?;
+    let written = Waits {
+        seat: Minutes(25),
+        draft: Minutes(90),
+        ..without
+    };
+    assert_eq!(Waits::of(&build)?, written);
+    assert_eq!(Times::of(&build)?, None);
+    for (part, bad) in [
+        ("25m", "soon"),
+        ("25m", "0m"),
+        ("\"25m\"", "25"),
+        ("seat", "chair"),
+    ] {
+        write(&waits.replace(part, bad))?;
+        Waits::of(&build).expect_err(bad);
+    }
     Ok(())
 }
 

@@ -10,6 +10,7 @@ use std::{
 use co_core::{
     At,
     ChangeName,
+    NamesChange,
     PullRequestRef,
     Refusal,
 };
@@ -28,6 +29,7 @@ use crate::{
     plan::Row,
     task::{
         Named as _,
+        Of,
         Task,
         Tasks,
     },
@@ -100,6 +102,11 @@ impl Except {
             || (!rows.is_empty() && rows.iter().all(|row| self.lets(task, row)))
     }
 
+    /// Whether a hold with these exceptions stops the work of `row` of `task`.
+    fn stops(&self, task: &Task, row: &Row) -> bool {
+        !self.lets(&task.id, row.id()) && (self.is_empty() || !task.reviews_outside(row))
+    }
+
     /// Whether something of `task` goes on.
     fn touches(&self, task: &str) -> bool {
         self.whole(task) || self.rows_of(task).next().is_some()
@@ -137,9 +144,9 @@ pub struct EndedHold {
 }
 
 impl EndedHold {
-    /// Whether it held `row` of `task` while it stood.
-    pub fn holds(&self, task: &str, row: &str) -> bool {
-        !self.except.lets(task, row)
+    /// Whether it stopped the work of `row` of `task` while it stood, as [`Hold::stops`] says.
+    pub fn stops(&self, task: &Task, row: &Row) -> bool {
+        self.except.stops(task, row)
     }
 
     /// Whether it stopped a pull request of `task` linked for `rows` while it stood.
@@ -155,9 +162,9 @@ impl EndedHold {
 
 impl Roster {
     /// When a hold of the owner's stopped `row` of `task`; one that stands has no end yet.
-    pub fn held_times(&self, task: &str, row: &str) -> Vec<Range<Timestamp>> {
-        let ended = self.ended_holds.iter().filter(|hold| hold.holds(task, row));
-        let stands = self.hold.iter().filter(|hold| hold.holds(task, row));
+    pub fn held_times(&self, task: &Task, row: &Row) -> Vec<Range<Timestamp>> {
+        let ended = self.ended_holds.iter().filter(|hold| hold.stops(task, row));
+        let stands = self.hold.iter().filter(|hold| hold.stops(task, row));
         ended
             .map(|hold| hold.began.into()..hold.ended.into())
             .chain(stands.map(|hold| hold.at.into()..Timestamp::MAX))
@@ -176,7 +183,8 @@ impl Roster {
     ) -> Option<(&'t str, &'t str)> {
         open.into_iter().find_map(|task| {
             let member = task.self_reviewer(pr)?;
-            let stops = |hold: &Hold| hold.holds_request(&task.id, task.rows_of(pr));
+            let stops =
+                |hold: &Hold| hold.holds_request(&task.id, task.rows_of(pr, Of::Any));
             let rests = task.paused.is_some() || self.hold.as_ref().is_some_and(stops);
             let name = task.names.get(member).map_or(member, String::as_str);
             (!rests).then_some((member, name))
@@ -185,7 +193,8 @@ impl Roster {
 }
 
 impl Hold {
-    /// Whether it holds `row` of `task`: every row but an excepted one or one of an excepted task.
+    /// Whether it holds the row of `task` that is named `row`: every row but an excepted one or one of an excepted task.
+    /// [`Hold::stops`] says it of a row at hand, whose work may be a review that goes on.
     pub fn holds(&self, task: &str, row: &str) -> bool {
         !self.except.lets(task, row)
     }
@@ -200,11 +209,10 @@ impl Hold {
         !self.except.lets_request(task, rows)
     }
 
-    /// Whether it stops the work of `row` of `task`: as [`Hold::holds`] says, but for the review of a request that someone
-    /// outside the company opened, which only a stop of every turn holds.
+    /// Whether it stops the work of `row` of `task`: every row but an excepted one, one of an excepted task, and the
+    /// review of a request that someone outside the company opened, which only a stop of every turn holds.
     pub fn stops(&self, task: &Task, row: &Row) -> bool {
-        self.holds(&task.id, row.id())
-            && (self.of_every_turn() || !task.reviews_outside(row))
+        self.except.stops(task, row)
     }
 
     /// Whether it stops the reviews of a pull request of `task` linked for `rows`: as [`Hold::holds_request`] says, but
@@ -269,7 +277,7 @@ impl Roster {
     pub fn hold_of_merge<'t>(
         &self,
         tasks: impl IntoIterator<Item = &'t Task>,
-        pr: &PullRequestRef,
+        pr: &impl NamesChange,
     ) -> Option<&Hold> {
         let hold = self.hold.as_ref()?;
         let mut named = tasks.rows_for(pr).peekable();

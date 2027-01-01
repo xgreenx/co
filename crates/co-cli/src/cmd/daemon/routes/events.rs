@@ -20,10 +20,13 @@ use co_github::{
     Gh,
     Size,
 };
-use co_messages::msg::{
-    buttons::KeptButtons,
-    notices::WakeNotices,
-    traffic::Carried,
+use co_messages::{
+    answer::Served,
+    msg::{
+        buttons::KeptButtons,
+        traffic::Carried,
+    },
+    queue::UnholdRoute,
 };
 use co_page::{
     link::Sizes,
@@ -51,7 +54,6 @@ use co_page::{
 use co_run::Runs;
 use co_shown::Line;
 use co_staff::staff::Standings;
-use co_store::publish::Logs;
 use co_watch::{
     headchecks::HeadChecks,
     hook::Arrivals,
@@ -73,6 +75,7 @@ use crate::{
         daemon::{
             Daemon,
             common::Common,
+            overview::Overviews,
             present::{
                 AtLimits,
                 Present,
@@ -89,6 +92,10 @@ use crate::{
             KeptPages,
             TellsOrders,
             TellsPages,
+        },
+        staff::overview::{
+            OverviewRoute,
+            RequestsRoute,
         },
     },
     main_head::MainSettings,
@@ -135,8 +142,8 @@ impl Sizes for LastChecks {
 
 impl Common<'_> {
     /// The handlers of GitHub's events, which tell `arrived`, `presses` and `buttons` of each, of the PRs they change,
-    /// of a wake's end, of the pinned versions, of the titles of the requests the page lists, and of the page's state, for
-    /// which `beside` tells the topics of other handlers.
+    /// of a publish that fails, of the titles of the requests the page lists, and of the page's state, for which `beside` tells
+    /// the topics of other handlers.
     pub fn events(
         &self,
         arrived: SyncSender<()>,
@@ -150,7 +157,7 @@ impl Common<'_> {
         let staff = self.staff.clone();
         let checks = self.checks.clone();
         self.follow_requests(checks.clone(), presses.clone())?;
-        self.follow_waiting()?;
+        self.follow_waiting(checks.clone())?;
         let route = self.daemon.notices(
             &self.room,
             staff.clone(),
@@ -169,6 +176,7 @@ impl Common<'_> {
             store: Arc::clone(store.reading()),
             standings: self.standings.clone(),
             github: self.github.clone(),
+            movers: Arc::new(self.merge_looks.clone()),
             settings: self.daemon.settings.clone(),
             build: self.daemon.build.clone(),
             room: self.room.clone(),
@@ -198,13 +206,16 @@ impl Common<'_> {
             settings: self.daemon.settings.clone(),
             build: self.daemon.build.clone(),
             store: Arc::clone(store.reading()),
-            room: self.room.clone(),
             stages: Arc::clone(&stages),
+            movers: Arc::new(self.merge_looks.clone()),
+            carried: self.tells_carried(),
+            moving: self.daemon.moving(&self.room),
         });
         let table = Arc::new(WorkTable {
             talk: Arc::new(self.talk()),
             seen: Arc::clone(&self.seen),
             stages: stages.clone(),
+            reviews: Arc::new(self.board.clone()),
         });
         let queue = Runs::home(home)
             .inspect_err(|error| tracing::error!(%error, "co daemon: the page shows no run of this machine"))
@@ -216,15 +227,9 @@ impl Common<'_> {
             self.screens.clone(),
             self.clock.clone(),
         );
-        let wakes = WakeNotices {
-            room: self.room.clone(),
-            staff,
-            clock: self.clock.clone(),
-            store: Arc::clone(store.reading()),
-            publish_logs: Logs::of(home, id),
-            told: Arc::default(),
-        };
-        // The carry first: those after it read a PR's base as they hear of it.
+        let clock = self.clock.clone() as Arc<dyn Clock + Send + Sync>;
+        let notices = self.daemon.wake_notices(&self.room, &staff, &clock);
+        // The carry first, then the PRs, which move the checks that are kept: those after them read both as they hear of it.
         let mut hears: Vec<Arc<dyn Hears>> = vec![
             self.carry.clone(),
             prs.clone(),
@@ -235,9 +240,12 @@ impl Common<'_> {
             self.conflicts.clone(),
             self.indexes.clone(),
             self.train.clone(),
+            self.proven.clone(),
             self.main.clone(),
             Arc::new(self.offers.clone()),
             Arc::new(self.merges.clone()),
+            Arc::new(self.approvals.clone()),
+            Arc::new(self.coworkers.clone()),
             Arc::new(self.merge_looks.clone()),
             Arc::new(self.calls.clone()),
             self.crowd.pulls.clone(),
@@ -247,6 +255,7 @@ impl Common<'_> {
         hears.extend(buttons.map(|buttons| buttons as Arc<dyn Hears>));
         hears.extend(self.hosted.clone().map(|runs| runs as Arc<dyn Hears>));
         let approves = route.approves();
+        let unholds = route.unholds(self.sending());
         let arrivals = Arrivals {
             route,
             hears,
@@ -280,27 +289,41 @@ impl Common<'_> {
         ];
         sources.extend(beside);
         let streams = Streams::of(sources, self.room.clone(), self.clock.clone());
+        let overviews = Arc::new(Overviews {
+            states: self.states(),
+            nexts: self.nexts(),
+            orders: TellsOrders(Arc::clone(&pages)),
+        });
         Ok(vec![
             Arc::new(arrivals),
             Arc::new(approves),
+            Arc::new(Served::<UnholdRoute, _>::of(unholds, self.identify.clone())),
             self.carry.clone(),
             prs,
             stages,
             Arc::new(TellsPages(Arc::clone(&pages))),
-            Arc::new(TellsOrders(pages)),
+            Arc::new(TellsOrders(Arc::clone(&pages))),
+            Arc::new(Served::<OverviewRoute, _>::of(
+                Arc::clone(&overviews),
+                self.identify.clone(),
+            )),
+            Arc::new(Served::<RequestsRoute, _>::of(
+                overviews,
+                self.identify.clone(),
+            )),
             Arc::new(TellsNeeds {
                 kept: KeptNeeds {
                     waiting: self.waiting.clone(),
                     store: Arc::clone(store.reading()),
                     build: self.daemon.build.clone(),
+                    settings: self.daemon.settings.clone(),
                 },
                 room: self.room.clone(),
                 identify: self.identify.clone(),
             }),
             table,
             Arc::new(streams),
-            self.versions.clone(),
-            Arc::new(wakes),
+            Arc::new(notices),
             Arc::new(titles),
             crews,
         ])
@@ -329,12 +352,15 @@ impl Common<'_> {
         })
     }
 
-    /// Has the thread of what waits on the owner read it from now on.
-    fn follow_waiting(&self) -> Result<(), Refusal> {
+    /// Has the thread of what waits on the owner read it from now on, the checks through `checks`.
+    fn follow_waiting(&self, checks: Arc<HeadChecks<Gh>>) -> Result<(), Refusal> {
+        let clock = self.clock.clone();
         let sources = WaitingSources {
             store: Arc::clone(self.daemon.store.reading()),
             settings: self.daemon.settings.clone(),
             github: self.github.clone(),
+            carry: self.carry.clone(),
+            checks: Box::new(move |prs| checks.read(prs, clock.now())),
         };
         let started = Arc::clone(&self.waiting).follow(sources);
         started.map_err(|error| {
@@ -357,11 +383,14 @@ impl Common<'_> {
         };
         Crews {
             staff: standings(),
+            chats: Box::new(self.chats()),
             screens: self.screens.clone(),
             limits: Arc::new(RestingAtLimits::of(limits)),
             kept: Arc::clone(&self.staff),
             store: Arc::clone(self.daemon.store.reading()),
             questions: self.room.clone(),
+            movers: Arc::new(self.merge_looks.clone()),
+            carried: self.tells_carried(),
             runs,
             messages: Arc::clone(&self.carried),
             clock: self.clock.clone(),

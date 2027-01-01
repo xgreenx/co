@@ -55,13 +55,34 @@ fn the_cells_of_one_row_change_and_every_other_line_stays() {
         desk.row(
             "team-lead",
             "Page",
-            &["--set", "after=", "--set", "state=held (until run 128)"]
+            &["--set", "after=run 128", "--set", "state=open"]
         ),
         None
     );
-    let page =
-        "| Page: its part | dry-developer | `page.rs` |  | 2 | held (until run 128) |\n";
+    let page = "| Page: its part | dry-developer | `page.rs` | run 128 | 2 | open |\n";
     assert_eq!(desk.0.plan(), [HEAD, fee, page, TAIL].concat());
+}
+
+/// Breaks: say nothing in the task's log of a row that was over and is open again; or say it of one that was open, or that
+/// ends, or of one whose id an open row had too.
+#[test]
+fn a_row_opened_by_hand_is_told_in_the_log() {
+    for over in ["done", "dropped"] {
+        let desk = TwoRows::new();
+        desk.0
+            .plans(&[HEAD, &FEE.replace("open", over), PAGE, TAIL].concat());
+        let sets = |row, cell| desk.row("team-lead", row, &["--set", cell]);
+        assert_eq!(sets("Fee", "points=5"), None);
+        assert_eq!(sets("Page", "state=open"), None);
+        assert_eq!(desk.0.opened_rows(), [""; 0], "{over}");
+        assert_eq!(sets("Fee", "state=open"), None);
+        assert_eq!(desk.0.opened_rows(), ["Fee"], "{over}");
+    }
+    let desk = TwoRows::new();
+    let twice = [HEAD, &FEE.replace("open", "done"), FEE, PAGE, TAIL].concat();
+    desk.0.plans(&twice);
+    assert_eq!(desk.row("team-lead", "Page", &["--set", "points=1"]), None);
+    assert_eq!(desk.0.opened_rows(), [""; 0], "one id twice");
 }
 
 /// Breaks: write the row at the end; leave its state empty; or take a name the plan has.
@@ -171,6 +192,9 @@ fn a_large_row_names_who_designs_it() {
     for large in [large, ["--set", "Points=13"]] {
         let why = desk.row("team-lead", "Page", &large).expect("a refusal");
         assert!(why.contains("--role architect"), "{why}");
+        let listed = "`--role <role>`, once for each, of code-owner, on-call, performance-engineer, release-operator, \
+                      security-auditor, team-lead, or";
+        assert!(why.contains(listed), "{why}");
         assert_eq!(desk.0.plan(), before);
     }
     let small = ["--set", "points=8"];

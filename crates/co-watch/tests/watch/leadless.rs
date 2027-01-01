@@ -47,7 +47,7 @@ impl Desk {
     }
 
     /// The lead and the manager leave the staff; another manager stays, to hear of the task.
-    fn leaderless(&self) {
+    pub(crate) fn leaderless(&self) {
         self.hire("local_manager-2", "dry-manager-2", "manager");
         self.fire("dry-team-lead");
         self.fire("dry-manager");

@@ -1,7 +1,10 @@
 //! `co needs`: what waits on the owner, from GitHub and the company's store. Python's `test_needs`, but its
 //! `Unanswered` and `ActivityQuery` cases, which are G's, and its `Cli` cases, which are the command's.
 
-use co_fixtures::github::APP_LOGIN;
+use co_fixtures::{
+    github::APP_LOGIN,
+    tasks::repositories,
+};
 use std::{
     error::Error,
     fs,
@@ -25,23 +28,30 @@ use co_core::{
         BOARD_ACCOUNTS,
         BOARD_FIXTURES,
         OWNER,
-        OWNER_LOGIN,
         OWNER_NAME_WORD,
         OWNER_WORD,
     },
     details::Details,
 };
 use co_fixtures::{
+    carry::MainMerge,
     clock::Hands,
     github::{
         ALL_METHODS,
         Batch,
         FakeGitHub,
+        OWNER_LOGIN,
         Read,
         Together,
     },
+    settings::{
+        COMPANY_TABLE,
+        with,
+        without,
+    },
     tasks::{
         AT as STOPPED,
+        HEAD,
         TaskFolder,
         URL,
         commit_id,
@@ -56,6 +66,8 @@ use co_github::{
     Activity,
     Answers,
     Association,
+    Blocked,
+    Carried,
     GitHub as _,
     GitHubError,
     Login,
@@ -72,7 +84,6 @@ use co_github::{
 };
 use co_ledger::{
     needs::{
-        Blocked,
         Item,
         Needs,
         NeedsError,
@@ -116,6 +127,8 @@ const NOW: &str = "2026-12-17T16:00:00+00:00";
 const ACCOUNTS: [&str; 3] = ["ada", "acme", "acme-labs"];
 /// The review groups PR 9 requires.
 const GROUPS: [&[&str]; 2] = [&["developer"], &["security-auditor"]];
+/// A merge of main into the head that was approved.
+const MERGED: &str = "dddddddddddddddddddddddddddddddddddddddd";
 const STALE_PR: &str = "https://github.com/acme-labs/Engine/pull/13";
 const OTHER_PR: &str = "https://github.com/acme-labs/station/pull/8";
 const REVIEW_NEW: &str = "https://github.com/acme-labs/Engine/pull/17";
@@ -179,6 +192,8 @@ struct Case {
     github: FakeGitHub,
     /// The board's accounts: [`ACCOUNTS`] unless a test sets others.
     accounts: Vec<&'static str>,
+    /// Which approves of earlier commits count.
+    carried: Carried,
 }
 
 impl Case {
@@ -194,6 +209,7 @@ impl Case {
             task,
             github: FakeGitHub::new(),
             accounts: ACCOUNTS.to_vec(),
+            carried: Carried::default(),
         }
     }
 
@@ -214,6 +230,7 @@ impl Case {
         let reads = Reads {
             store: &self.store,
             github: &asks,
+            carried: &self.carried,
         };
         Ok(Needs::of(&reads, now)?)
     }
@@ -265,7 +282,7 @@ impl Case {
             .cloned()
             .unwrap_or_else(|| key.to_owned());
         let verdict = Verdict {
-            subject: subject(url),
+            subject: subject(url).into(),
             required: required
                 .iter()
                 .map(|group| group.iter().map(|g| (*g).to_owned()).collect())
@@ -334,9 +351,12 @@ impl Case {
             rebaseable: true,
             state: PrState::Open,
             stacked_on: stacked_on.map(|base| base.parse().expect("a PR link")),
-            into_default: stacked_on.is_none(),
+            base: stacked_on.as_ref().map_or("main", |_| "next").to_owned(),
+            default_branch: "main".to_owned(),
             methods: ALL_METHODS,
             by_itself: false,
+            landed: None,
+            vetoers: Vec::new(),
         };
         self.github.merge_state.insert(url.to_owned(), state);
     }
@@ -377,7 +397,7 @@ fn hit(url: &str, created: f64, updated: f64) -> Hit {
         url: url.into(),
         title: format!("title of {}", url.rsplit('/').nth(2).unwrap_or_default()),
         author: Account {
-            login: Login::from(&*OWNER_LOGIN),
+            login: Login::from(OWNER_LOGIN),
         },
         author_association: Association::Member,
         created_at: ago(created),
@@ -566,6 +586,33 @@ fn each_search_lands_in_its_section_p0_first_then_oldest() -> Outcome {
     Ok(())
 }
 
+/// Breaks: search for the owner's and the App's alone; or name an app as the REST API does, which a search finds nothing by.
+#[test]
+fn the_requests_of_a_listed_account_are_the_company_s() {
+    with(
+        COMPANY_TABLE,
+        "[company]\nlogins = [\"grace\", \"acme[bot]\"]\n",
+        "needs::the_child_with_two_more_accounts",
+    );
+}
+
+/// The child that the case above runs with settings that list two more accounts.
+#[test]
+#[ignore = "the child that a company with more accounts runs"]
+fn the_child_with_two_more_accounts() -> Outcome {
+    let mut case = Case::new();
+    for (login, url, days) in [("grace", STALE_PR, 28.0), ("app/acme", OTHER_PR, 20.0)] {
+        case.found(
+            SearchKind::Prs,
+            &format!("--author={login}"),
+            hits([hit(url, 30.0, days)]),
+        );
+    }
+    let needs = case.needs()?;
+    assert_eq!(urls(&needs.stale), [STALE_PR, OTHER_PR]);
+    Ok(())
+}
+
 #[test]
 fn a_merge_turn_shows_only_where_the_owner_merges() -> Outcome {
     let mut case = Case::new();
@@ -579,6 +626,37 @@ fn a_merge_turn_shows_only_where_the_owner_merges() -> Outcome {
     let company = case.needs_at(at(NOW), Table::Company)?;
     assert!(company.merge.is_empty());
     assert!(company.stale.is_empty());
+    assert_eq!(urls(&case.needs()?.merge), [URL]);
+    Ok(())
+}
+
+/// Break: count an approve at its own commit alone.
+#[test]
+fn a_request_that_merged_main_after_its_approves_still_waits_on_the_owner() -> Outcome {
+    let mut case = Case::new();
+    case.to_merge()?;
+    case.found(
+        SearchKind::Prs,
+        &format!("--author={APP_LOGIN}"),
+        hits([hit(URL, 1.0, 0.2)]),
+    );
+    let merged = commit_id(MERGED);
+    let again = Verdict {
+        sha: Some(merged.clone()),
+        required: GROUPS
+            .iter()
+            .map(|group| group.iter().map(|role| (*role).to_owned()).collect())
+            .collect(),
+        ..verdict_of("developer", Decision::Approve)
+    };
+    case.by("developer", again, Some("verdict"))?;
+    assert!(case.needs()?.merge.is_empty());
+    let merge = MainMerge {
+        pr: pull(URL),
+        merged,
+        reviewed: commit_id(HEAD),
+    };
+    case.carried = merge.recorded();
     assert_eq!(urls(&case.needs()?.merge), [URL]);
     Ok(())
 }
@@ -792,7 +870,7 @@ mod approved_ours {
         case.github.states.insert(URL.into(), PrState::Open);
         assert_eq!(case.after(SignedDuration::from_mins(60))?.approved.len(), 1);
         let pushed = Message {
-            subject: subject(URL),
+            subject: subject(URL).into(),
             sha: commit_id(&"c".repeat(40)),
             role: "developer".into(),
             required: vec![vec!["developer".to_owned()], vec!["manager".to_owned()]]
@@ -924,6 +1002,7 @@ mod waits_on_the_owner {
             let reads = Reads {
                 store: &self.store,
                 github: &asks,
+                carried: &Carried::default(),
             };
             let needs = Needs::of(&reads, at(NOW))?;
             Ok(needs
@@ -1197,7 +1276,7 @@ fn our_prs_waiting_on_an_answer_show_with_their_owner_and_leave_stale() -> Outco
         &format!("--author={APP_LOGIN}"),
         hits([hit(URL, 30.0, 20.0).by(APP)]),
     );
-    let (asked, own) = (note("bo", 20.0), note(&OWNER_LOGIN, 0.5));
+    let (asked, own) = (note("bo", 20.0), note(OWNER_LOGIN, 0.5));
     for (url, notes) in [
         (STALE_PR, vec![asked.clone()]),
         (OTHER_PR, Vec::new()),
@@ -1235,7 +1314,7 @@ fn our_prs_waiting_on_an_answer_show_with_their_owner_and_leave_stale() -> Outco
         answer,
         [
             (STALE_PR, "", "bo", asked.url.as_str()),
-            (URL, case.task.as_str(), &OWNER_LOGIN, own.url.as_str())
+            (URL, case.task.as_str(), OWNER_LOGIN, own.url.as_str())
         ]
     );
     let stale: Vec<(&str, &str)> = needs
@@ -1380,13 +1459,12 @@ fn a_question_the_owner_answered_on_a_later_answer_line_leaves() -> Outcome {
 fn a_task_belongs_to_the_project_of_its_first_repo() -> Outcome {
     let case = Case::new();
     let mut task = case.load()?;
-    task.repos = vec![
-        format!("{}/core", BOARD_ACCOUNTS[1]),
-        format!("{}/site", BOARD_ACCOUNTS[0]),
-    ];
+    let [core, site] = [(1, "core"), (0, "site")]
+        .map(|(account, name)| format!("{}/{name}", BOARD_ACCOUNTS[account]));
+    task.repos = repositories(&[&core, &site]);
     assert_eq!(Project::of(&task), Project::Account(BOARD_ACCOUNTS[1]));
     assert_eq!(Project::of(&task).to_string(), BOARD_ACCOUNTS[1]);
-    task.repos = vec!["ada/company".into()];
+    task.repos = repositories(&["ada/company"]);
     assert_eq!(Project::of(&task).to_string(), "company");
     task.repos = Vec::new();
     assert_eq!(Project::of(&task), Project::Company);
@@ -1467,7 +1545,7 @@ fn a_title_from_outside_is_named_as_one_and_every_other_stands() -> Outcome {
         hit(REVIEW_OLD, 208.0, 100.0).by("someone").outside(),
         hit(STALE_PR, 1.0, 1.0).by("cy"),
         hit(OTHER_PR, 1.0, 1.0).by(APP).outside(),
-        hit(STACKED, 1.0, 1.0).by(&OWNER_LOGIN).outside(),
+        hit(STACKED, 1.0, 1.0).by(OWNER_LOGIN).outside(),
     ];
     case.found(
         SearchKind::Prs,
@@ -1542,8 +1620,40 @@ fn a_merge_turn_of_a_paused_account_is_named_as_not_read() -> Outcome {
     let reads = Reads {
         store: &case.store,
         github: &asks,
+        carried: &Carried::default(),
     };
     let needs = Needs::of(&reads, at(NOW))?;
     assert_eq!((needs.merge.len(), needs.unread), (0, [pull(URL)].into()));
+    Ok(())
+}
+
+/// A company that names no login of its owner asks GitHub for no request of theirs and none that waits for their review.
+/// Break: search with no name behind the flag, which GitHub refuses, and the board is not read.
+#[test]
+fn a_board_without_the_owner_s_login_searches_nothing_by_it() {
+    without(
+        "login = \"ada\"\n",
+        "needs::the_child_without_the_owner_s_login",
+    );
+}
+
+/// The child that the case above runs with settings without the owner's login.
+#[test]
+#[ignore = "the child that a company without the owner's login runs"]
+fn the_child_without_the_owner_s_login() -> Outcome {
+    let mut case = Case::new();
+    for flag in ["--review-requested=ada", "--review-requested="] {
+        case.found(
+            SearchKind::Prs,
+            flag,
+            hits([hit(REVIEW_NEW, 1.0, 1.0).by("cy")]),
+        );
+    }
+
+    let needs = case.needs()?;
+
+    assert_eq!(urls(&needs.review), Vec::<&str>::new());
+    let searches = case.github.take_calls()["search"].calls;
+    assert_eq!(searches, 3, "the App's, the approved, the blocking");
     Ok(())
 }

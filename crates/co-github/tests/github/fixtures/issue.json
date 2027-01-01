@@ -1,0 +1,7 @@
+{
+  "body": "A session on no list stands under the readers' lock once `[lock.readers]` has `who`. The notice \"so the lock holds nobody\" was wrong there, and two texts lagged behind.\n\n**Changes**\n- **The notice of a missing list:** it now says that a member may not be under the lock meant for it, which is true with and without `who`.\n- **The doc of `Lock::readers`:** it names those whom its `who` leaves out, and a session that is no member's.\n- **The change note:** such a session starts with the table's `vars` too, and `who` reaches it once `co settings lay --lock` has laid the new script.\n- **The comment in `run.sh`:** wrapped at 120.\n\nNo behaviour changes.\n\n**Verified:** `the_lock_of_the_table_is_laid_compared_and_switched_in_the_home_alone`, which holds the notice's words, on Linux; the checks of the push.\n",
+  "created_at": "2026-12-29T15:35:11Z",
+  "number": 1713,
+  "state": "closed",
+  "title": "lock: the notice of a missing list is true for each table"
+}

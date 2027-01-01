@@ -6,21 +6,48 @@ use crate::{
         OutsidePost,
     },
     hook::{
+        linked::Linked,
         logged::Untold,
         notices::{
             HOUR,
             Teller,
-            told::Told,
+            told::{
+                Stand,
+                Told,
+            },
         },
+        pushed::Pushed,
     },
 };
-use co_core::PullRequestRef;
+use co_core::{
+    At,
+    PrState,
+    PullRequestRef,
+    Sha,
+};
 use co_github::{
-    Activity,
+    Ci,
     GitHub,
     GitHubError,
+    Note,
+    Outcome,
 };
-use co_messages::messages::record::Ending;
+use co_messages::{
+    messages::record::{
+        Ending,
+        Wake,
+    },
+    msg::acted::Named,
+};
+use co_store::action::Action;
+use jiff::{
+    SignedDuration,
+    Timestamp,
+};
+
+/// How long before a verdict is recorded its hand-in may have read what people wrote: what came in that time is told, though the
+/// reviewer may have it.
+const HANDING_IN: SignedDuration = SignedDuration::from_mins(1);
 
 impl<G: GitHub> Teller<G> {
     /// Whether one of the repository's own people wrote `outside` on `pr` after all: a contributor GitHub is asked about
@@ -111,19 +138,28 @@ impl<G: GitHub> Teller<G> {
             reviews
                 .retain(|review| answered.is_some_and(|answered| review.at > answered));
         }
-        let told = reviews.into_iter().chain(newest);
-        Ok(told
-            .map(|review| Told::Reviewed {
-                id: review.id,
-                author: review.author,
-                state: review.state,
-                commit: review.commit,
-            })
-            .collect())
+        reviews.extend(newest);
+        if reviews.is_empty() {
+            return Ok(Vec::new());
+        }
+        let spoken = self.github.spoken(pr)?;
+        let words = |id: u64| {
+            let of = spoken.iter().filter(|one| one.review == Some(id));
+            of.map(|one| self.cleaned(one.note.clone())).collect()
+        };
+        let told = reviews.into_iter().map(|review| Told::Reviewed {
+            words: words(review.id),
+            id: review.id,
+            at: review.at,
+            author: review.author,
+            state: review.state,
+            commit: review.commit,
+        });
+        Ok(told.collect())
     }
 
     /// Each comment on the PR's conversation still waiting on the company, oldest first: one of the repo's own people
-    /// wrote it, no bot, after the company's last comment and push. One the company answered stays untold after a
+    /// wrote or edited it, no bot, after the company's last comment and push. One the company answered stays untold after a
     /// restart empties what was told.
     pub(crate) fn commented(
         &self,
@@ -133,17 +169,132 @@ impl<G: GitHub> Teller<G> {
             tracing::debug!(url = %pr, "co watch.github: GitHub read no activity of it");
             return Ok(Vec::new());
         };
-        let conversation = Activity {
-            notes: self.github.conversation(pr)?,
-            ..activity
+        let conversation = activity.in_conversation(self.github.conversation(pr)?);
+        let waiting = conversation.waiting().into_iter().cloned();
+        let waiting: Vec<Note> = waiting.map(|note| self.cleaned(note)).collect();
+        Ok(match waiting.is_empty() {
+            true => Vec::new(),
+            false => vec![Told::Commented(waiting)],
+        })
+    }
+
+    /// The reviews of `pr`, which `linked` names a task of, that somebody has in a chat now.
+    fn being_read(
+        &self,
+        pr: &PullRequestRef,
+        linked: &Linked,
+    ) -> Result<Vec<Linked>, Untold> {
+        let roles = self.reads.build.seats().map_err(|e| {
+            tracing::warn!(url = %pr, error = %e, "co watch.github: the roles that review were not read");
+            Untold
+        })?;
+        let on = Named::in_text(&pr.to_string());
+        let mut read = Vec::new();
+        for role in roles {
+            let review = Action::review(role.as_str(), pr.clone().into());
+            if self.log.lies_at(&review, &on)? {
+                read.push(Linked {
+                    task: linked.task.clone(),
+                    to: review.to_string(),
+                });
+            }
+        }
+        Ok(read)
+    }
+
+    /// Tells whoever reads a review of `pr` now which commit is its newest.
+    pub(crate) fn tell_head(
+        &mut self,
+        pr: &PullRequestRef,
+        linked: &Linked,
+    ) -> Result<(), Untold> {
+        let read = self.being_read(pr, linked)?;
+        if read.is_empty() {
+            return Ok(());
+        }
+        let now = self.settlement(pr).map_err(|e| {
+            tracing::warn!(url = %pr, error = %e, "co watch.github: the head of a PR under review was not read");
+            Untold
+        })?;
+        let Some(now) = now.filter(|now| now.state == PrState::Open) else {
+            return Ok(());
         };
-        Ok(conversation
-            .waiting()
-            .into_iter()
-            .map(|note| Told::Commented {
-                author: note.author.clone(),
-                link: note.url.clone(),
-            })
-            .collect())
+        self.tell_stand(&read, pr, now.head, Stand::Pushed)
+    }
+
+    /// Tells whoever reads a review of `pr` now how the checks of its newest commit ended, as `ci` says.
+    pub(crate) fn tell_checks(
+        &mut self,
+        pr: &PullRequestRef,
+        linked: &Linked,
+        ci: &Ci,
+    ) -> Result<(), Untold> {
+        let read = self.being_read(pr, linked)?;
+        let how = match ci.outcome() {
+            Some(Outcome::Passed) => Stand::Passed,
+            Some(Outcome::Failed) => Stand::Failed(ci.failing.clone()),
+            None => return Ok(()),
+        };
+        self.tell_stand(&read, pr, ci.head.clone(), how)
+    }
+
+    /// Tells each of the reviews `read` of `pr` that `head` stands so.
+    fn tell_stand(
+        &mut self,
+        read: &[Linked],
+        pr: &PullRequestRef,
+        head: Sha,
+        how: Stand,
+    ) -> Result<(), Untold> {
+        let told = Told::Stands { head, how };
+        let url = pr.to_string();
+        read.iter().try_for_each(|to| self.say(to, &url, &told))
+    }
+
+    /// Lays `told`, which people wrote on `pr`, at the review of each role whose verdict is of its newest commit, while somebody
+    /// reads there: what was written since that verdict, whose hand-in had all before. A role that is still to judge that commit
+    /// gets it once its findings are written, so that nobody's words lead its look.
+    pub(crate) fn tell_reviewers(
+        &mut self,
+        pr: &PullRequestRef,
+        told: &[Told],
+    ) -> Result<(), Untold> {
+        let mut linking = self.linking(pr);
+        linking.retain(|task| {
+            let thread = task.thread(&pr.into());
+            thread.iter().any(|entry| entry.review().is_some())
+        });
+        if told.is_empty() || linking.is_empty() {
+            return Ok(());
+        }
+        // The thread names a commit that was pushed since only once somebody spoke of it.
+        let now = self.settlement(pr).map_err(|e| {
+            tracing::warn!(url = %pr, error = %e, "co watch.github: the head of a PR that people wrote on was not read");
+            Untold
+        })?;
+        let Some(now) = now.filter(|now| now.state == PrState::Open) else {
+            return Ok(());
+        };
+        let url = pr.to_string();
+        let reviews = linking.iter().flat_map(|task| {
+            let pushed = Pushed {
+                task,
+                url: pr,
+                head: &now.head,
+            };
+            let reviews = pushed.reviews().into_iter();
+            reviews.map(|(review, at)| (task.id.clone(), review, at))
+        });
+        for (task, review, judged) in reviews {
+            let to = review.to_string();
+            let linked = Linked { task, to };
+            let since = At::from(Timestamp::from(judged) - HANDING_IN);
+            for one in told.iter().filter_map(|one| one.after(since)) {
+                if self.log.lies_at(&review, &one.on(&url))? {
+                    self.say_as(&linked, &url, &one, Wake::Ride)?;
+                }
+            }
+        }
+        Ok(())
     }
 }

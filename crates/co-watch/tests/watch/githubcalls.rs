@@ -6,15 +6,19 @@ use std::{
     time::Duration,
 };
 
-use co_core::DEVELOPER;
+use co_core::TEAM_LEAD;
 use co_fixtures::github::{
     Answer,
     ScriptedGh,
 };
 use co_github::{
+    CountedCall,
     Counts,
     Gh,
     GitHub as _,
+    Part,
+    ReadTokens,
+    Reason,
 };
 use co_watch::{
     duty::{
@@ -155,10 +159,27 @@ fn the_hour_names_the_part_that_asked_most_first() {
     assert_eq!(
         lab.report(false, 2),
         "the login gh holds, the last hour: 3 calls, 0 refused; GitHub counts 90 of 6000 of GraphQL, 7 of 5000 of REST\n  \
-         not in the daemon's calls: 87 of GraphQL, 7 of REST; members' own commands, and queries that cost more than \
-         one\n  \
+         not in these calls: 87 of GraphQL, 7 of REST; queries that cost more than one, pages after a member's first, \
+         and others on this login\n  \
          duty calls: 2; graphql Head 2\n  duty approved: 1; graphql Head 1\n"
     );
+}
+
+/// Breaks: drop why a part asks; count a part anew for each reason; or name first the reason of fewest calls.
+#[test]
+fn the_hour_says_why_a_part_asked() {
+    let mut lab = Lab::new(&[nothing(), nothing(), nothing(), nothing(), limits(4)]);
+    for why in ["words on it", "a check", "words on it"] {
+        lab.asks("round", move |github| {
+            let pull = "https://github.com/o/r/pull/7".parse().expect("a PR link");
+            Reason::of(why).does(|| github.heads(&[pull]).is_ok())
+        });
+    }
+    lab.heads("round");
+    assert_eq!(lab.pass(1), []);
+    let hour = lab.report(false, 2);
+    let round = "  duty round: 4; graphql Head 4\n    graphql Head: 2 for words on it, 1 for a check\n";
+    assert!(hour.ends_with(round), "{hour}");
 }
 
 /// Breaks: hear only the answers of the reader that the duty asks; or name calls as unnamed that the daemon made.
@@ -229,7 +250,7 @@ fn a_day_older_than_a_week_goes() {
 
 /// Break: tell at each pass; tell of a limit that begins anew before it is used up; or tell after one minute.
 #[test]
-fn a_developer_hears_once_of_a_limit_that_runs_out_before_it_begins_anew() {
+fn a_lead_hears_once_of_a_limit_that_runs_out_before_it_begins_anew() {
     // 300 a minute: 6000 are used up at the 20th minute, long before the 60th.
     let answers = (2..=6).map(|minute| spent(minute * 300));
     let mut lab = Lab::new(
@@ -247,11 +268,12 @@ fn a_developer_hears_once_of_a_limit_that_runs_out_before_it_begins_anew() {
     let counts: Vec<usize> = tells.iter().map(Vec::len).collect();
     assert_eq!(counts, [0, 0, 0, 0, 1, 0]);
     let tell = &tells[4][0];
-    assert_eq!((tell.address.as_str(), tell.notice), (DEVELOPER, false));
+    assert_eq!((tell.address.as_str(), tell.notice), (TEAM_LEAD, false));
     for said in [
         "the login gh holds: GraphQL runs out in 15 minutes",
         "1500 of 6000 are used, and it begins anew at 02:00 UTC",
-        "the largest caller is duty calls: 5; graphql Head 5. What these do not account for went to others on this login",
+        "No counted call accounts for 1195 of them: they went to queries that cost more than one",
+        "the largest caller is duty calls: 5; graphql Head 5.",
     ] {
         assert!(tell.text.contains(said), "{}", tell.text);
     }
@@ -274,7 +296,8 @@ fn a_developer_hears_of_the_calls_since_the_limit_began_anew() {
         tells.extend(lab.pass(minute));
     }
     assert_eq!(tells.len(), 1);
-    let said = "In the last 4 minutes 1200 went. Of the daemon's 5 calls the largest caller is duty calls: 5;";
+    let said =
+        "In the last 4 minutes 1200 went. No counted call accounts for 1195 of them";
     assert!(tells[0].text.contains(said), "{}", tells[0].text);
 }
 
@@ -324,11 +347,69 @@ fn a_developer_hears_that_others_used_a_limit_the_daemon_asked_nothing_of() {
     let text = &tells[0].text;
     assert!(
         text.contains(
-            "3000 went. The daemon asked nothing of it: others on this login did"
+            "3000 went. No counted call took from it: others on this login did"
         ),
         "{text}"
     );
     assert!(!text.contains("the largest"), "{text}");
+}
+
+/// The App, installed on every account.
+struct Installed;
+
+impl ReadTokens for Installed {
+    fn token(&self, account: &str) -> Option<String> {
+        Some(format!("reads-{account}"))
+    }
+}
+
+/// Breaks: name the daemon's own largest reader where a member's gh asked more; write to that member, whose
+/// chat works on something else; or call it the cause where its calls are a small part of what went.
+#[test]
+fn a_lead_hears_whose_gh_used_most() {
+    let most = "Of the 2222 counted calls the largest caller is member dev-3: 2200; graphql Mine 2200. What these";
+    let least = "3000 went. No counted call accounts for 2648 of them: they went to queries that cost more than one, or to others \
+                 on this login, whose calls `co github` does not show. Find who that is and mend it. Of the 352 counted calls \
+                 the largest caller is member dev-3: 330; graphql Mine 330.";
+    let all = "Of the 3300 counted calls the largest caller is member dev-3: 1210; graphql Mine 1210. What these";
+    for (times, others, said) in [
+        (200, [2, 0], most),
+        (30, [2, 0], least),
+        (110, [100, 90], all),
+    ] {
+        let mut lab = Lab::new(&[limits(300), limits(3300)]);
+        let github = lab.script.gh().counted_in(lab.counts.clone());
+        let github = Arc::new(github.reading_with(Installed).hearing_limits());
+        lab.duty = GitHubCalls::new(lab.counts.clone(), github, log(lab.folder.path()));
+        let asks = |part: Part, times: usize| {
+            for _ in 0..times {
+                let asked =
+                    CountedCall::by(&["api", "graphql", "query=query Mine { viewer }"]);
+                lab.counts.begins("o", part.clone(), asked);
+            }
+        };
+        let mut told = RanOut::default();
+        let mut tells = Vec::new();
+        for minute in 1..=11 {
+            for (route, times) in ["standings", "offers"].into_iter().zip(others) {
+                asks(Part::route(route), times);
+            }
+            asks(Part::member("dev-3"), times);
+            tells.extend(lab.duty.pass(&mut told, at(minute)).expect("a pass"));
+        }
+        let to: Vec<_> = tells
+            .iter()
+            .map(|tell| (tell.address.as_str(), tell.notice))
+            .collect();
+        assert_eq!(to, [(TEAM_LEAD, false)]);
+        for tell in &tells {
+            assert!(
+                tell.text.contains("the App on o: GraphQL runs out"),
+                "{tell:?}"
+            );
+            assert!(tell.text.contains(said), "{tell:?}");
+        }
+    }
 }
 
 /// Break: leave out the time at which the limit begins anew.

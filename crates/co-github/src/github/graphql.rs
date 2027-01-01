@@ -15,8 +15,9 @@ use serde::{
 use crate::github::reader::Reader;
 
 mod activity;
-mod annotated;
 mod author;
+mod branch_checks;
+mod carriers;
 mod checks;
 mod ends;
 mod files;
@@ -27,13 +28,16 @@ mod merged;
 mod merged_below;
 mod newest;
 mod open;
+mod open_heads;
 mod paths;
 mod release;
+mod repositories;
 mod settled;
 mod size;
 mod squash;
 mod state;
 mod tips;
+mod unstarted;
 
 pub(crate) use activity::{
     ActivityRaw,
@@ -41,11 +45,15 @@ pub(crate) use activity::{
     GitActor,
     Post,
 };
-pub(crate) use annotated::Annotated;
 pub(crate) use author::{
     Author,
     Named,
 };
+pub(crate) use branch_checks::{
+    BRANCH_CHECKS,
+    BranchChecksRaw,
+};
+pub(crate) use carriers::CarriersRaw;
 pub(crate) use checks::ChecksRaw;
 pub(crate) use ends::EndsRaw;
 pub(crate) use files::FilesAt;
@@ -65,21 +73,31 @@ pub(crate) use open::{
     OPEN,
     OpenRaw,
 };
+pub(crate) use open_heads::OpenHeadsRaw;
 pub(crate) use paths::PathsRaw;
 pub(crate) use release::{
     RELEASE,
     ReleaseAt,
+};
+pub(crate) use repositories::{
+    OwnerRaw,
+    REPOSITORIES,
 };
 pub(crate) use settled::SettledRaw;
 pub(crate) use size::SizeRaw;
 pub(crate) use squash::{
     SQUASH,
     SquashAt,
+    Squashed,
 };
 pub(crate) use state::StateRaw;
 pub(crate) use tips::{
     Newest,
     TipsRaw,
+};
+pub(crate) use unstarted::{
+    NeverStarted,
+    Unstarted,
 };
 
 /// A fragment on `PullRequest`, its text, and how many PRs one query asks it for: GitHub caps a query's cost.
@@ -110,6 +128,13 @@ const STATE_BATCH: usize = 100;
 #[derive(Debug, Deserialize)]
 pub(crate) struct Nodes<T> {
     pub(crate) nodes: Vec<T>,
+}
+
+/// Where a connection's part ends.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Page {
+    pub(crate) has_next_page: bool,
 }
 
 /// A connection's size.

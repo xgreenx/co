@@ -9,10 +9,13 @@ use co_core::{
 use jiff::civil::Date;
 
 use super::{
+    FirstAsk,
     Index,
     Mailroom,
+    OpenAsk,
 };
 use crate::messages::{
+    inbox::Mail,
     record::{
         MergeLine,
         Merged,
@@ -26,6 +29,22 @@ use crate::messages::{
 use co_core::At;
 
 impl Mailroom {
+    /// Whether an open merge line for `pr` is parked until `pr` itself merges: whoever was asked for the merge hears of
+    /// it no more before it happened.
+    pub fn is_merge_parked(&self, pr: &PullRequestRef) -> bool {
+        let until = Until::Settled(pr.clone());
+        let Some(parked) = self.index.waiting.get(&until) else {
+            return false;
+        };
+        self.merge_lines(pr).any(|line| {
+            let ask = self.index.latest(line.id);
+            parked.iter().any(|address| {
+                let inbox = self.index.inboxes.get(address);
+                Mail(inbox.into_iter().collect()).parked(ask) == Some(&until)
+            })
+        })
+    }
+
     /// Whether an answer to `id` is logged, or to the ask a hand passed it on as: a park until one would wait for
     /// nothing.
     pub fn answered(&self, id: MessageId) -> bool {
@@ -164,6 +183,26 @@ impl Index {
         self.unmerged(pr);
     }
 
+    /// Keeps the ask that a chain of hands began with, where `sent` passes `reply` on; forgets it at the answer. It is read
+    /// before `reply` leaves the inbox of who passes it on.
+    pub(crate) fn keeps_first(&mut self, sent: &Sent, reply: MessageId) {
+        let first = self.firsts.remove(&reply);
+        if sent.answer {
+            return;
+        }
+        let handed = || {
+            let inbox = self.inboxes.get(self.address_of(reply, &sent.sender));
+            let ask = inbox.filter(|_| sent.moved_from.is_none())?.ask(reply)?;
+            Some(FirstAsk {
+                asker: ask.sender.clone(),
+                ask: OpenAsk::of(ask),
+            })
+        };
+        if let Some(first) = first.or_else(handed) {
+            self.firsts.insert(sent.id, first);
+        }
+    }
+
     /// Folds in what `sent` answers, and which ask it hands on.
     pub(crate) fn answers(&mut self, sent: &Sent) {
         if sent.notice {
@@ -192,6 +231,7 @@ impl Index {
         if !self.answered.insert(held) {
             return;
         }
+        self.firsts.remove(&held);
         for inbox in self.inboxes.values_mut() {
             inbox.resolved(held);
         }

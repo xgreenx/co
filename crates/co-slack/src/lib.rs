@@ -14,8 +14,10 @@
 mod attendant;
 mod book;
 mod call;
+mod context;
 mod door;
 mod event;
+mod files;
 mod link;
 mod mind;
 mod missed;
@@ -50,22 +52,35 @@ pub use call::{
     SlackSelf,
     SlackToken,
 };
+pub use context::{
+    Before,
+    ChatContext,
+    SaidBefore,
+    Seen,
+    TalkBefore,
+    Threaded,
+};
 pub use door::{
+    AskRoute,
     CancelRoute,
     Cancels,
     Door,
     Doorkeeper,
+    ForgottenRoute,
+    ForgottenTalkRoute,
     HandRoute,
     NEWS_WAIT,
     NewsRoute,
     RulesRoute,
     SettingsRoute,
     ShelfRoute,
+    WhichForgottenRoute,
 };
 pub use event::{
     Heard,
     Ignored,
 };
+pub use files::SlackFile;
 pub use link::SlackLink;
 pub use mind::{
     ChatQuestion,
@@ -90,6 +105,7 @@ pub use say::{
     Utterance,
 };
 pub use settings::{
+    ManagerReads,
     SlackAnswers,
     SlackGrant,
     SlackLimits,
@@ -104,6 +120,7 @@ pub use socket::{
     Pushed,
 };
 pub use team::{
+    Asked,
     Cancelled,
     ChatAsker,
     ChatTask,
@@ -111,13 +128,17 @@ pub use team::{
     News,
     NewsId,
     NewsKind,
+    QuestionNews,
+    QuestionNewsKind,
     TaskNews,
     TaskNewsKind,
     Team,
+    TeamQuestion,
     TeamShut,
 };
 pub use thread::{
     Remark,
     Speaker,
+    Talk,
 };
 pub use words::ChatWords;

@@ -11,27 +11,26 @@ use co_watch::alertwatch::{
 };
 
 use super::Starting;
-use crate::cmd::daemon::common::Common;
 
 impl Starting<'_> {
-    /// Starts [`SiteAlerts`] and [`DailyLine`], where the settings name a source of alerts.
+    /// Starts [`SiteAlerts`] and [`DailyLine`], for the source of alerts that the settings name.
     pub(crate) fn alerts(&mut self) -> Result<(), Refusal> {
-        let Common { daemon, .. } = self.common;
-        if let Some(source) = daemon.parts.alerts.clone() {
-            let (source, kube) = (
-                Arc::new(source),
-                Kubectl {
-                    runner: Arc::new(System::default()),
-                },
-            );
-            let alerts = SiteAlerts {
-                source: Arc::clone(&source),
-                kube: kube.clone(),
+        let part = &self.common.daemon.parts.alerts;
+        let kube = || Kubectl {
+            runner: Arc::new(System::default()),
+        };
+        self.start_live(part, move |source| {
+            Some(SiteAlerts {
+                source: Arc::new(source.clone()?),
+                kube: kube(),
                 tried: Vec::new(),
-            };
-            self.start(alerts)?;
-            self.start(DailyLine { source, kube })?;
-        }
-        Ok(())
+            })
+        })?;
+        self.start_live(part, move |source| {
+            Some(DailyLine {
+                source: Arc::new(source.clone()?),
+                kube: kube(),
+            })
+        })
     }
 }

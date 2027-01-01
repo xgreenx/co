@@ -106,7 +106,9 @@ impl Origin {
                 address: format!("file://{}/", self.suite.root().display()),
                 protocol: "file",
                 login: FetchLogin::Nobody,
+                checkouts: Default::default(),
             },
+            forks: Arc::default(),
         }
     }
 }
@@ -119,7 +121,9 @@ fn nowhere() -> Mirrors {
             address: "file:///no-origin/".to_owned(),
             protocol: "file",
             login: FetchLogin::Nobody,
+            checkouts: Default::default(),
         },
+        forks: Arc::default(),
     }
 }
 
@@ -250,7 +254,9 @@ impl Desk {
             acts: Arc::new(
                 Acts::read(Path::new("no folder"), true).expect("the usual doers"),
             ),
-            deploys: BTreeSet::from([(run().repo, "deploy.yml".to_owned())]),
+            deploys: Arc::new(|| {
+                Some(BTreeSet::from([(run().repo, "deploy.yml".to_owned())]))
+            }),
             stops: Arc::new(|| BTreeSet::from([(run().repo, "ci.yml".to_owned())])),
             again: AskAgain {
                 times: 0,
@@ -409,7 +415,7 @@ fn a_start_again_is_refused_where_its_workflows_read_the_starter_or_go_unread() 
     let named = "names who started the run";
     let action = "runs:\n  using: composite\n  steps:\n    - run: test \"${{ github.triggering_actor }}\" = ada\n      shell: sh\n";
     let hands_on = "runs:\n  using: node20\n  main: gate.js\n  env:\n    CTX: ${{ toJSON(github) }}\n";
-    let cases: [(&[(&str, &str)], &str); 8] = [
+    let cases: [(&[(&str, &str)], &str); 10] = [
         (&[(".github/workflows/ci.yml", starter)], named),
         (&[CI, ("scripts/gate.sh", &script)], named),
         (&[CI, ("scripts/gate.ps1", &windows)], named),
@@ -429,6 +435,14 @@ fn a_start_again_is_refused_where_its_workflows_read_the_starter_or_go_unread() 
                 "jobs:\n  build:\n    uses: 'eve/tools/.github/workflows/build.yml@main'\n",
             )],
             "another repository",
+        ),
+        (
+            &[(".github/workflows/ci.yml", "jobs: [\n")],
+            "can't be read: .github/workflows/ci.yml",
+        ),
+        (
+            &[CI, (".github/workflows/gate.yml", "on: push\0\n")],
+            "no text of .github/workflows/gate.yml",
         ),
     ];
     for (files, said) in cases {
@@ -510,6 +524,24 @@ fn a_run_of_a_fork_one_that_waits_for_a_person_a_deployment_or_one_started_by_ha
     }
 }
 
+/// Break: take a list of deployments that does not read for an empty one, and a failed deployment is started again.
+#[test]
+fn no_order_is_taken_while_nobody_can_tell_what_deploys() {
+    for does in [OnRun::Again, OnRun::Stop] {
+        let desk = Desk::new();
+        let github = ScriptedGh::new(&[Answer::ok(github_run(HEAD, &[]))]);
+        let hands = Hands::showing(runs());
+        let orders = RunOrders {
+            deploys: Arc::new(|| None),
+            ..desk.orders(&github, &hands, nowhere())
+        };
+        let refused = desk.order(orders, BOSS, &ordered(does, Some(run()), None));
+        let why = refused.expect_err("a refusal");
+        assert!(why.contains("deploys.toml does not read"), "{why}");
+        assert_eq!((hands.started(), desk.next()), (Vec::new(), 1));
+    }
+}
+
 /// A stop needs no inputs, so a run started by hand ends on a manager's order like any other.
 ///
 /// Break: refuse every order on a run whose inputs GitHub doesn't tell again.
@@ -536,15 +568,20 @@ fn a_run_started_by_hand_is_stopped() {
     assert_eq!(hands.started().len(), 1);
 }
 
-/// A program that names GitHub's field, as co's own code does, reads nothing from a run, so its repository's runs start
-/// again.
+/// A program that names GitHub's field, as co's own code does, reads nothing from a run, nor does a workflow that names it
+/// in a comment or a title, so its repository's runs start again.
 ///
-/// Break: look for the field in every file of the head.
+/// Breaks: look for the field in every file of the head, or in the workflows' text.
 #[test]
-fn a_start_again_goes_where_only_a_program_names_the_field() {
+fn a_start_again_goes_where_only_a_program_or_a_comment_names_the_field() {
     let desk = Desk::new();
+    let speaks = format!(
+        "# No job reads {}{} or toJSON(github).\nname: Greets the triggering_actor\n",
+        "GITHUB_TRIGGERING", "_ACTOR"
+    );
     let origin = Origin::with(&[
         CI,
+        (".github/workflows/greet.yml", &speaks),
         (
             "src/runs.rs",
             "struct Run {\n    triggering_actor: String,\n}\n",

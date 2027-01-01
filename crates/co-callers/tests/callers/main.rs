@@ -1,15 +1,39 @@
 //! co-callers' suite: a change of a small program, and the ways from it up to the commands, hooks, duties and files that
 //! reach it.
 
+mod affected;
+mod answered;
+mod checkout;
 mod code;
 mod compiled;
+mod contracts;
+mod copies;
 mod doors;
-#[cfg(target_os = "macos")]
-mod fence;
+mod fetched;
+mod form;
+mod free;
+mod guards;
+mod holes;
+mod last_build;
 mod lints;
+mod loaded;
+mod older;
 mod opens;
+mod own_tests;
+mod packages;
 mod page;
+mod readers;
+mod reads;
+mod remarks;
+#[cfg(target_os = "macos")]
+mod sandbox;
+mod scriptlints;
+mod sent;
+mod solidity;
+mod suites;
 mod uses;
+mod versions;
+mod words;
 
 use co_callers::{
     Answer,
@@ -20,7 +44,7 @@ use co_callers::{
     Entries,
     Index,
     Kind,
-    MainBranch,
+    Namer,
     NoIndex,
     Shelf,
     Source,
@@ -46,6 +70,10 @@ use std::{
         BTreeMap,
         BTreeSet,
     },
+    io::{
+        self,
+        Read as _,
+    },
     path::PathBuf,
     sync::LazyLock,
     time::{
@@ -54,18 +82,21 @@ use std::{
     },
 };
 
+/// No folder.
+pub(crate) const NOWHERE: &str = "/nowhere";
+
 /// The clippy that reads the code of these tests: the one that `TESTED_CLIPPY` names as they are built, else what `cargo build --release`
 /// makes in its folder.
 pub(crate) static CLIPPY: LazyLock<PathBuf> = LazyLock::new(|| {
     let made = concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../clippy/1.100.1/target/release/co-clippy"
+        "/../../clippy/1.101.0/target/release/co-clippy"
     );
     let clippy = PathBuf::from(option_env!("TESTED_CLIPPY").unwrap_or(made));
     assert!(
         clippy.is_file(),
-        "no clippy at {}. Build it: `rustup toolchain install 1.100.1 --profile minimal --component rustc-dev,llvm-tools`, \
-         `sh clippy/fetch.sh 1.100.1`, then `cargo build --release --locked` in clippy/1.100.1",
+        "no clippy at {}. Build it: `rustup toolchain install 1.101.0 --profile minimal --component rustc-dev,llvm-tools`, \
+         `sh clippy/fetch.sh 1.101.0`, then `cargo build --release --locked` in clippy/1.101.0",
         clippy.display()
     );
     clippy
@@ -388,11 +419,17 @@ fn a_change_is_read_without_a_program_of_the_clone() {
 #[test]
 fn an_index_is_the_same_once_it_was_written_and_read() {
     let index = Post::new().index;
-    let written = serde_json::to_vec(&index).expect("written");
-    assert_eq!(
-        serde_json::from_slice::<Index>(&written).expect("read"),
-        index
-    );
+    let written = index.written().expect("written");
+    assert_eq!(Index::read(written.as_slice()).expect("read"), index);
+}
+
+/// Breaks: hold the whole text of an index before any of it is parsed.
+#[test]
+fn an_index_is_parsed_as_it_is_read() {
+    let mut rest = io::repeat(b' ').take(1 << 20);
+    let refused = Index::read(b"{]".chain(&mut rest)).expect_err("no index");
+    assert!(refused.is_syntax(), "{refused}");
+    assert_eq!(rest.limit(), 1 << 20, "it read on behind the fault");
 }
 
 #[test]
@@ -610,9 +647,7 @@ fn a_shelf_keeps_what_is_needed_and_the_last_days_within_its_room() {
         let index = post.indexed(commit, &scip()).expect("an index");
         shelf.keep(&index, of_head).expect("kept");
     }
-    shelf
-        .keep_main(&MainBranch::At(main.clone()))
-        .expect("kept");
+    shelf.keep_main(main).expect("kept");
     let folder = state.path().join("indexes/a/post");
     let names = || -> BTreeSet<String> {
         let files = std::fs::read_dir(&folder).expect("the folder");
@@ -675,6 +710,84 @@ fn a_shelf_keeps_what_is_needed_and_the_last_days_within_its_room() {
     assert_eq!(names(), stay);
 }
 
+/// Breaks: say that a change brings nothing since it touched no code from another commit; wait for a build of it that never
+/// comes; read it again where it is compared with the same one; or take the word on it for git's.
+#[test]
+fn a_head_that_touched_no_code_did_so_from_one_commit() {
+    let (post, state) = (Post::new(), tempfile::tempdir().expect("a folder"));
+    let shelf = Shelf::of(state.path(), &"a/post".parse().expect("a repository"));
+    let head = post.change(&[("    1;", "    4;")]);
+    let older = "a".repeat(40).parse::<Sha>().expect("a commit");
+    let untouched = NoIndex::Never(Why::Untouched);
+    shelf
+        .keep_none(&head, Some(&post.base), untouched)
+        .expect("kept");
+    let brings = |base| {
+        let asked = post.asked(base, &head);
+        shelf
+            .brings(&asked, &[LIB].into(), &System::default())
+            .expect("an answer")
+    };
+    assert_eq!(brings(&post.base), Brought::Nothing);
+    let Brought::Not { why, by_change } = brings(&older) else {
+        panic!("another commit")
+    };
+    assert!(why.contains("changes no code since"), "{why}");
+    assert!(!by_change);
+    let now = Timestamp::UNIX_EPOCH;
+    let is_due = |base| shelf.is_due(&head, base, now).expect("a look");
+    let bases = [Some(&post.base), Some(&older), None];
+    assert_eq!(bases.map(is_due), [false, true, true]);
+    assert!(!shelf.change_waits(&head).expect("a look"));
+    // Git finds code in it now.
+    let asked = post.asked(&post.base, &head);
+    let why = shelf.why_none(&asked, &System::default());
+    assert_eq!(why.expect("a look"), None);
+}
+
+/// Breaks: pass over a change of a setting where the commit that it starts from lacks a part, which it may bring; or ask one
+/// shelf alone for that commit, where a stranger's change starts from main and a pointed one from its own.
+#[test]
+fn a_setting_counts_as_code_where_its_start_was_read_in_part() {
+    let (post, state) = (Post::new(), tempfile::tempdir().expect("a folder"));
+    let shelf = Shelf::of(state.path(), &"a/post".parse().expect("a repository"));
+    post.write("Cargo.toml", "# another\n");
+    let head = post.commit();
+    let asked = post.asked(&post.base, &head);
+    let whys = || {
+        [&shelf, &shelf.stranger_s(7), &shelf.pointed()]
+            .map(|shelf| shelf.why_none(&asked, &System::default()).expect("a look"))
+    };
+    let untouched = Some(Why::Untouched);
+    assert_eq!(whys(), [(); 3].map(|()| untouched.clone()));
+    let text = format!(
+        r#"{{"commit":"{}","items":[],"files":[],"unread":{{"No Rust":"error"}}}}"#,
+        post.base
+    );
+    let part = Index::read(text.as_bytes()).expect("an index");
+    shelf.keep(&part, None).expect("kept");
+    assert_eq!(whys(), [None, None, untouched]);
+    shelf.pointed().keep(&part, None).expect("kept");
+    assert_eq!(whys(), [None, None, None]);
+}
+
+/// Breaks: say nothing of a commit that nobody read where main holds no code, a stranger's too; or say it of one that a command
+/// pointed at.
+#[test]
+fn a_main_branch_without_code_speaks_for_the_commits_beside_it() {
+    let state = tempfile::tempdir().expect("a folder");
+    let shelf = Shelf::of(state.path(), &"a/post".parse().expect("a repository"));
+    let [newest, unknown] =
+        ["b", "a"].map(|name| name.repeat(40).parse::<Sha>().expect("a commit"));
+    shelf.keep_main(&newest).expect("kept");
+    let why = |shelf: &Shelf| shelf.why(&unknown).expect("a look");
+    assert_eq!(why(&shelf), None, "main is not read yet");
+    let nothing = NoIndex::Never(Why::NoCode);
+    shelf.keep_none(&newest, None, nothing).expect("kept");
+    let said = [&shelf, &shelf.stranger_s(7), &shelf.pointed()].map(why);
+    assert_eq!(said, [Some(Why::NoCode), Some(Why::NoCode), None]);
+}
+
 /// Breaks: tell of it in another request, or not in its own; look beside it for the commit that it is compared with; or keep it
 /// for an older head or a closed request, or let that commit go.
 #[test]
@@ -683,9 +796,8 @@ fn a_stranger_s_head_is_read_for_its_own_request_alone() {
     let shelf = Shelf::of(state.path(), &"a/post".parse().expect("a repository"));
     let [older, head] = [4, 5]
         .map(|n| post.change(&[("    size();\n", &format!("    size();\n    {n};\n"))]));
-    shelf
-        .keep_main(&MainBranch::Unread("no build".to_owned()))
-        .expect("kept");
+    let newest = "b".repeat(40).parse().expect("a commit");
+    shelf.keep_main(&newest).expect("kept");
     shelf.keep(&post.index_now(&post.base), None).expect("kept");
     let stranger_s = shelf.stranger_s(7);
     for commit in [&older, &head] {
@@ -707,17 +819,10 @@ fn a_stranger_s_head_is_read_for_its_own_request_alone() {
     shelf.keep_none(&post.base, None, waits).expect("kept");
     let asked = post.asked(&post.base, &head);
     let brought = stranger_s.brings(&asked, &[LIB].into(), &System::default());
-    let Ok(Brought::NotYet(Some(waits))) = brought else {
+    let Ok(Brought::Again(waits)) = brought else {
         panic!("{brought:?}")
     };
     assert!(waits.contains("branch began: later"), "{waits}");
-    let unknown = "a".repeat(40).parse().expect("a commit");
-    let why = stranger_s.why(&unknown);
-    assert_eq!(
-        why.expect("a look"),
-        Some(Why::Hindered("no build".to_owned())),
-        "main's reason"
-    );
 
     let base = state.path().join("indexes/a/post");
     let base = std::fs::read_dir(base)
@@ -781,7 +886,7 @@ fn every_way_is_kept_and_read_again() {
     let traces = shelf.traces(&post.asked(&post.base, &head), &System::default());
     let traces = traces.expect("an answer").expect("it has an index");
 
-    assert!(!kept.holds(&head).expect("a look"));
+    assert!(kept.read(&head).expect("a look").is_none());
     kept.keep(&traces).expect("kept");
     let traces = kept.read(&head).expect("read").expect("it is kept");
     let mut told: Vec<String> = traces.each("size").map(|way| way.told()).collect();
@@ -805,7 +910,8 @@ fn every_way_is_kept_and_read_again() {
         ]
     );
     assert_eq!(kept.newest().expect("read").as_ref(), Some(&traces));
-    assert!(traces.passes(LIB) && !traces.passes("crates/post/src/other.rs"));
+    let written = String::from_utf8(traces.written().expect("written")).expect("text");
+    assert!(written.contains(LIB) && !written.contains("crates/post/src/other.rs"));
     let path = state.path().join(format!("traces/a/post/7/{head}.json.gz"));
     assert!(path.exists(), "{}", path.display());
 }
@@ -850,7 +956,11 @@ fn a_trace_holds_the_repository_s_own_code_alone_and_no_test() {
     for step in ways.iter().flat_map(|way| &way.through) {
         assert_eq!(step.at.file, LIB, "{}", step.name);
     }
-    assert!(!traces.passes(TESTS));
+    let written = String::from_utf8(traces.written().expect("written")).expect("text");
+    assert!(
+        written.contains(LIB) && !written.contains(TESTS),
+        "{written}"
+    );
 }
 
 /// Whoever names a type may meet its change, even where it has no function.
@@ -865,7 +975,7 @@ fn a_changed_type_reaches_who_names_it() {
         &[("struct Settings", "Settings#", Some("pub struct Settings"))],
     ));
     assert_eq!(name, "Settings");
-    assert_eq!(ways, ["FileForm read_settings, untested: read_settings?"]);
+    assert_eq!(ways, ["FileForm read_settings, untested: read_settings"]);
     let flag = (
         "pub struct SendArgs {}",
         "pub struct SendArgs {\n    loud: bool,\n}",
@@ -936,6 +1046,120 @@ fn who_names_the_type_is_told_beside_a_direct_call() {
         .map(|caller| (caller.step.name.as_str(), caller.step.unsure))
         .collect();
     assert_eq!(callers, [("deliver", false), ("read_settings", true)]);
+}
+
+/// Breaks: leave out what an unchanged line of a changed function uses, or tell it as used by an added one; name what a
+/// function uses that the change leaves; or name what the change alters itself.
+#[test]
+fn what_a_changed_function_uses_is_told_with_its_lines() {
+    let calls = (
+        "        deliver();\n    }\n}\n\npub struct Watch",
+        "        deliver();\n        size();\n    }\n}\n\npub struct Watch",
+    );
+    let names: &[Name] = &[("        size();", "size().", None)];
+    let named = |changes: &[(&str, &str)]| {
+        let post = Post::new();
+        let head = post.change_with(changes, names);
+        let named = post.reaches(&post.base, head).named;
+        assert!(named.iter().all(|one| !one.is_type));
+        let told = named
+            .into_iter()
+            .map(|one| (one.name, one.body.len(), one.added));
+        told.collect::<Vec<_>>()
+    };
+    let guard = || ("deliver".to_owned(), 5, false);
+    assert_eq!(named(&[calls]), [guard(), ("size".to_owned(), 3, true)]);
+    assert_eq!(named(&[calls, ("    1;", "    4;")]), [guard()]);
+}
+
+/// Break: name a changed item in the outline of its file, or leave out one that the change leaves.
+#[test]
+fn the_rest_of_a_changed_file_is_told() {
+    let post = Post::new();
+    let head = post.change(&[("    1;", "    4;")]);
+    let reaches = post.reaches(&post.base, head);
+    let outline = reaches.outline.iter().map(|one| one.name.as_str());
+    let outline: Vec<&str> = outline.collect();
+    assert!(outline.contains(&"checked"), "{outline:?}");
+    assert!(!outline.contains(&"size"), "{outline:?}");
+}
+
+/// Breaks: leave out a step up the call stack, or name a function at two of them; tell what a caller calls that is not one
+/// step nearer; take who reads a constant for a caller; or leave that one out.
+#[test]
+fn the_functions_above_a_change_are_told_step_by_step() {
+    let told = |old: &str, new: &str| {
+        let post = Post::new();
+        let head = post.change(&[(old, new)]);
+        let reaches = post.reaches(&post.base, head);
+        let names = |namers: &[Namer]| -> Vec<String> {
+            let one =
+                |one: &Namer| format!("{} > {}", one.step.name, one.uses.join(", "));
+            namers.iter().map(one).collect()
+        };
+        let steps: Vec<Vec<String>> = reaches
+            .steps
+            .iter()
+            .map(|step| names(&step.callers))
+            .collect();
+        (steps, names(&reaches.users))
+    };
+    let (steps, users) = told("    1;", "    4;");
+    let above: [&[&str]; 3] = [
+        &["checked > size"],
+        &["deliver > checked"],
+        &["SendArgs::run > deliver", "Drill::pass > deliver"],
+    ];
+    assert_eq!(steps, above);
+    assert_eq!(users, Vec::<String>::new());
+    let (steps, users) = told("LIMIT: u32 = 3", "LIMIT: u32 = 4");
+    assert_eq!(steps, Vec::<Vec<String>>::new());
+    assert_eq!(users, ["deliver > LIMIT"]);
+}
+
+/// Breaks: tell who names the type of a changed function as one who uses a changed type; or take who names a changed type for
+/// unsure, as if a trait stood between.
+#[test]
+fn who_uses_a_changed_type_is_sure_and_who_may_run_a_function_by_its_type_is_not() {
+    let told = |change: (&str, &str), names: &[Name]| {
+        let post = Post::new();
+        let head = post.change_with(&[change], names);
+        let reaches = post.reaches(&post.base, head);
+        let names = |namers: &[Namer]| -> Vec<(String, bool)> {
+            let one = |one: &Namer| (one.step.name.clone(), one.step.unsure);
+            namers.iter().map(one).collect()
+        };
+        (names(&reaches.users), names(&reaches.by_type))
+    };
+    let reads = |unsure: bool| vec![("read_settings".to_owned(), unsure)];
+    let of_type = told(
+        ("pub struct Settings {}", "pub struct Settings(u8);"),
+        &[("struct Settings", "Settings#", Some("pub struct Settings"))],
+    );
+    assert_eq!(of_type, (reads(false), Vec::new()));
+    let of_function = told(("        3;", "        6;"), &[]);
+    assert_eq!(of_function, (Vec::new(), reads(true)));
+}
+
+/// Breaks: take a caller that changed too for sure since the first name that it uses is, though a later one is not.
+#[test]
+fn a_changed_caller_is_unsure_where_one_of_its_uses_is() {
+    let post = Post::new();
+    let head = post.change_with(
+        &[
+            ("pub struct Settings {}", "pub struct Settings(u8);"),
+            ("        3;", "        6;"),
+            ("::<Settings>();\n", "::<Settings>();\n    7;\n"),
+        ],
+        &[("struct Settings", "Settings#", Some("pub struct Settings"))],
+    );
+    let callers = post.reaches(&post.base, head).changed_callers(|_| true);
+    let callers: Vec<(&str, String, bool)> = callers
+        .iter()
+        .map(|one| (one.step.name.as_str(), one.uses.join(", "), one.step.unsure))
+        .collect();
+    let uses = "Settings, Settings::from_str".to_owned();
+    assert_eq!(callers, [("read_settings", uses, true)]);
 }
 
 /// A module of tests inside the program, a function for tests alone and a new benchmark are no callers and no change;

@@ -71,6 +71,12 @@ impl RoleKey {
     pub fn is_in(&self, group: &[String]) -> bool {
         group.contains(&self.0)
     }
+
+    /// Whether a verdict in it counts for the review group `group`: it is one of the group, or the owner's, who speaks for
+    /// each.
+    pub fn meets(&self, group: &[String]) -> bool {
+        self.0 == OWNER_WORD || self.is_in(group)
+    }
 }
 
 impl From<&str> for RoleKey {
@@ -158,6 +164,11 @@ impl CompanyRoles {
         self.all.contains(role)
     }
 
+    /// The positions that its members' verdicts count for, in their order.
+    pub fn reviewing(&self) -> impl Iterator<Item = &str> {
+        self.reviewing.iter().map(String::as_str)
+    }
+
     /// Whether a verdict of one of its roles can meet `group`.
     pub fn gives(&self, group: &[String]) -> bool {
         group
@@ -218,16 +229,10 @@ impl RoleNames {
 
     /// Whether `name`, in any case, is the owner's, the panel's or co's own: no role and no member has it.
     pub fn is_kept(name: &str) -> bool {
-        [
-            OWNER_WORD,
-            &OWNER,
-            &OWNER_NAME_WORD,
-            &OWNER_LOGIN,
-            &PANEL,
-            WATCHER,
-        ]
-        .iter()
-        .any(|kept| kept.eq_ignore_ascii_case(name))
+        [OWNER_WORD, &OWNER, &OWNER_NAME_WORD, &PANEL, WATCHER]
+            .into_iter()
+            .chain(OWNER_LOGIN.get())
+            .any(|kept| kept.eq_ignore_ascii_case(name))
     }
 
     /// The key of the role that `name` names, by its key or by what it is called; none where no role has it.

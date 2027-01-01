@@ -8,6 +8,7 @@ use std::{
         Path,
         PathBuf,
     },
+    slice,
     sync::{
         Arc,
         Mutex,
@@ -24,15 +25,19 @@ use co_core::{
     Build,
     Config,
     Event,
+    Home,
     Left,
     Paused,
     PrLinked,
+    PrOutside,
     PrRow,
     PrSettled,
     PrState,
+    PrTagged,
     Presence,
     PushRef,
     Refusal,
+    ScopePlaces,
     StaffRow,
     TakeSaid,
     Taken,
@@ -42,6 +47,8 @@ use co_core::{
 use co_fixtures::{
     AnySystem,
     Program as _,
+    github::Repo as _,
+    logs::Warnings,
     store::{
         Clones,
         git,
@@ -69,14 +76,19 @@ use co_messages::{
 use co_run::{
     End,
     Entry,
-    Lane,
+    InTurn,
     Runs,
     What,
 };
 use co_store::{
-    roster::Change,
+    roster::{
+        Change,
+        Rest,
+        RestEnd,
+    },
     store::{
         Store,
+        Write,
         Writer,
     },
     task::{
@@ -89,13 +101,13 @@ use co_store::{
 };
 use co_sys::Used;
 use co_watch::{
+    attendance::Attendance,
     duty::Passed,
     rowfree::{
         Limits,
         Rowfree,
         TakesBack,
     },
-    unbegun::Attendance,
 };
 use jiff::{
     SignedDuration,
@@ -106,6 +118,7 @@ use tempfile::TempDir;
 use crate::{
     duties::Desk,
     places::Leaves as _,
+    runends::hint,
 };
 
 /// The staffed task (co-fixtures' `TaskFolder::staffed`), whose events are of [`AT`].
@@ -186,7 +199,7 @@ impl TakesBack for Gives {
 fn asks(last: &str) -> String {
     let last = At::from(last.parse::<Timestamp>().unwrap());
     format!(
-        "T-0001 row `Menu`, which you took, shows no work since {last}. Do you still work on it? Then say so with `bin/co \
+        "T-0001 row `Menu`, which dry-peer took, shows no work since {last}. Does its work go on? Then say so with `bin/co \
          msg taken` and this message's id. Without an answer it is free again in an hour."
     )
 }
@@ -272,6 +285,8 @@ impl Case {
             name: name.to_owned(),
             row: "Menu".to_owned(),
             repos: repos.iter().map(ToString::to_string).collect(),
+            word: None,
+            leaves: None,
             said: TakeSaid::default(),
         });
     }
@@ -344,25 +359,15 @@ impl Case {
 
     /// A run of `owner` for the task.
     fn runs(&self, owner: &str, added: &str, ended: &str) {
+        self.adds(owner, added, ended, None);
+    }
+
+    /// The same, which gets the words of `in_turn`.
+    fn adds(&self, owner: &str, added: &str, ended: &str, in_turn: Option<InTurn>) {
         let what = What {
-            owner: owner.to_owned(),
             task: Some(TASK.parse().unwrap()),
-            row: None,
-            repo: None,
-            clone: PathBuf::from("/work/menu"),
-            folder: PathBuf::new(),
-            commit: None,
-            tree: None,
-            command: vec!["cargo".to_owned(), "test".to_owned()],
-            lane: Lane::Main,
-            front: None,
-            alone: false,
-            mac: None,
-            server: None,
-            public: false,
-            part: None,
-            in_turn: None,
-            github: None,
+            in_turn,
+            ..What::of(owner, "/work/menu", ["cargo", "test"])
         };
         let runs = Runs::at(self.queue.path()).unwrap();
         let place = runs.add(what, added.parse().unwrap()).unwrap();
@@ -450,10 +455,13 @@ impl Case {
             },
             runs: Runs::at(self.queue.path()).unwrap(),
             work: self.clones.dir().join("work"),
+            home: Home::at(self.clones.dir()),
             runner: Arc::new(AnySystem),
             co: PathBuf::from("bin/co"),
         };
-        let passed = self.desk.duties.turn(&mut duty);
+        let (passed, warned) = Warnings::during(|| self.desk.duties.turn(&mut duty));
+        // A row that does not read is asked nothing: a test that waited for a question shows why.
+        print!("{warned}");
         let Passed::Told(ids) = passed else {
             panic!("the pass did not run: {passed:?}")
         };
@@ -463,9 +471,14 @@ impl Case {
 
     /// What the peer's queue asks of it.
     fn asked(&self) -> Vec<String> {
+        self.asked_of(PEER)
+    }
+
+    /// The same of `reader`.
+    fn asked_of(&self, reader: &str) -> Vec<String> {
         let texts = |mailroom: &Mailroom| {
             mailroom
-                .inbox(PEER)
+                .inbox(reader)
                 .queue()
                 .map(|sent| sent.text.clone())
                 .collect()
@@ -475,17 +488,23 @@ impl Case {
 
     /// The peer says of each question that it has it.
     fn answers(&self) {
+        self.answers_as(PEER);
+    }
+
+    /// The same of `reader`.
+    fn answers_as(&self, reader: &str) {
         let at = self.desk.duties.clock.now().into();
-        let ids: Vec<MessageId> = self
-            .desk
-            .room
-            .read(|mailroom| mailroom.inbox(PEER).queue().map(|sent| sent.id).collect());
+        let ids: Vec<MessageId> = self.desk.room.read(|mailroom| {
+            mailroom.inbox(reader).queue().map(|sent| sent.id).collect()
+        });
         let marks = ids.into_iter().map(|id| {
             Record::Taken(Marked {
                 id,
-                by: PEER.to_owned(),
+                by: reader.to_owned(),
                 to: WATCHER.to_owned(),
                 at,
+                acts: Vec::new(),
+                missed: Vec::new(),
             })
         });
         self.desk.room.add(marks.collect()).unwrap();
@@ -497,19 +516,23 @@ impl Case {
     }
 }
 
-/// Break: leave the clone, the run or the notice to the member out, or tell of the row at each pass.
+/// Break: leave the clone, the run or the notice to the member out, tell of the row at each pass, or leave the words to its
+/// member at the row.
 #[test]
 fn a_row_nobody_worked_on_is_free_again_and_its_log_keeps_what_is_known() {
     let case = Case::new();
+    case.desk
+        .works(&[("developer/work/T-0001/Menu", PEER)], &[]);
     let clone = case.clone();
     case.run(AT);
     assert_eq!(case.told_at("2026-12-17T13:59:00Z"), [], "a minute early");
-    assert_eq!(case.told(), [(PEER.to_owned(), asks(AT))]);
+    assert_eq!(case.told(), [(LEAD.to_owned(), asks(AT))], "its chat left");
+    assert_eq!(case.asked_of(LEAD), [asks(AT)]);
     assert_eq!(case.told_at("2026-12-17T14:59:00Z"), [], "a minute early");
     assert!(case.cell().starts_with("dry-peer (took"));
 
     let told = case.told_at(NEXT);
-    assert_eq!(case.asked(), [""; 0], "the question is taken back");
+    assert_eq!(case.asked_of(LEAD), [""; 0], "the question is taken back");
     assert_eq!(case.cell(), "free (developer)");
     let left = case.left().expect("the let-go");
     assert_eq!(left.name, "dry-peer");
@@ -540,15 +563,81 @@ fn a_row_nobody_worked_on_is_free_again_and_its_log_keeps_what_is_known() {
                 )
             ),
             (
-                PEER.to_owned(),
+                "developer/work/T-0001/Menu".to_owned(),
                 format!(
-                    "T-0001 row `Menu`, which you took, is free again: shows no work on it since \
-                     2026-12-17T10:00:00+00:00 and did not answer. If you go on with it, take it back: `bin/co take T-0001 Menu`. {known}"
+                    "T-0001 row `Menu`, which dry-peer took, is free again: shows no work on it since \
+                     2026-12-17T10:00:00+00:00 and did not answer. Whoever goes on with it takes it: `bin/co take T-0001 Menu`. {known}"
                 )
             )
         ]
     );
     assert_eq!(case.told_at(NEXT), [], "a later pass");
+}
+
+/// Break: look for the clone's own branch name at origin alone, and work pushed under another name is told as nowhere.
+#[test]
+fn a_row_that_is_free_again_names_the_branch_that_its_clone_follows() {
+    let case = Case::new();
+    let clone = case.clone();
+    git(
+        &clone,
+        &["branch", "-q", "--set-upstream-to", "origin/menu"],
+    );
+    git(&clone, &["branch", "-m", "work"]);
+    Case::touch(&clone.join(".git/logs/HEAD"), AT);
+    assert_eq!(case.told().len(), 1);
+    case.told_at(NEXT);
+    let left = case.left().expect("the let-go");
+    let pushed = PushRef {
+        repo: "acme/company".parse().unwrap(),
+        branch: "menu".to_owned(),
+    };
+    assert_eq!(left.branch, Some(pushed));
+    assert!(left.done.starts_with("branch `work` at "), "{}", left.done);
+}
+
+/// Break: say that origin does not have the commit, or name the branch that it follows, where nobody told the clone which
+/// branch is the default one.
+#[test]
+fn a_row_that_is_free_again_says_that_its_clone_knows_no_default_branch() {
+    let case = Case::new();
+    let clone = case.clone();
+    clone.holds_origins("main", "HEAD");
+    git(&clone, &["symbolic-ref", "-d", "refs/remotes/origin/HEAD"]);
+    git(
+        &clone,
+        &["branch", "-q", "--set-upstream-to", "origin/main"],
+    );
+    Case::touch(&clone.join(".git/logs/HEAD"), AT);
+    assert_eq!(case.told().len(), 1);
+    case.told_at(NEXT);
+    let left = case.left().expect("the let-go");
+    assert_eq!(left.branch, None);
+    assert!(
+        left.done
+            .contains("does not know the default branch of its origin: `git remote set-head origin -a`"),
+        "{}",
+        left.done
+    );
+}
+
+/// Break: name the branch that a clone follows whatever it is, and a branch begun at the trunk is told as pushed to it.
+#[test]
+fn a_row_that_is_free_again_names_no_trunk_as_its_work() {
+    let case = Case::new();
+    let clone = case.clone();
+    git(&clone, &["branch", "-m", "work"]);
+    clone.holds_origins("main", "HEAD");
+    git(
+        &clone,
+        &["branch", "-q", "--set-upstream-to", "origin/main"],
+    );
+    Case::touch(&clone.join(".git/logs/HEAD"), AT);
+    assert_eq!(case.told().len(), 1);
+    case.told_at(NEXT);
+    let left = case.left().expect("the let-go");
+    assert!(left.done.starts_with("branch `work` at "), "{}", left.done);
+    assert_eq!(left.branch, None);
 }
 
 /// Breaks, each in turn: read the queue for a row whose member took a step; go on past the run that a row asks for; or
@@ -597,6 +686,23 @@ fn a_member_who_says_so_or_works_again_keeps_the_row() {
     assert_eq!(case.told_at("2026-12-17T20:00:00Z"), []);
     assert_eq!(case.asked(), [""; 0], "the question is taken back");
     assert!(case.cell().starts_with("dry-peer (took"));
+}
+
+/// Breaks: ask the taker by name, whose chat works on something else; or look for the question with the taker alone, and what the
+/// lead answers counts for nothing, or no answer does as one.
+#[test]
+fn the_lead_answers_for_a_taker_whose_chat_works_on_something_else() {
+    let row = "developer/work/T-0001/Menu";
+    let left = Case::new();
+    left.desk.works(&[(row, PEER)], &[]);
+    assert_eq!(left.told(), [(LEAD.to_owned(), asks(AT))]);
+    left.answers_as(LEAD);
+    assert_eq!(left.told_at(NEXT), []);
+    assert!(left.cell().starts_with("dry-peer (took"));
+
+    let there = Case::new();
+    there.desk.works(&[(row, PEER)], &[(row, PEER)]);
+    assert_eq!(there.told(), [(row.to_owned(), asks(AT))]);
 }
 
 /// Breaks, one a line: leave the runs out of `seen`; the commits, then the changed files, out of `Clones::read`; the
@@ -655,6 +761,37 @@ fn a_row_with_a_sign_of_work_or_something_to_wait_for_stays() {
     for (what, case) in cases {
         assert_eq!(case.told(), [], "{what}");
         assert!(case.cell().starts_with("dry-peer (took"), "{what}");
+    }
+}
+
+/// Break: take a run that `co` added in the member's name for its work on the row.
+#[test]
+fn a_run_that_nobody_waits_for_is_no_sign_of_work() {
+    let case = Case::new();
+    case.adds("dry-peer", LATELY, LATELY, Some(hint()));
+    assert_eq!(case.told(), [(PEER.to_owned(), asks(AT))]);
+}
+
+/// Break: take a design that names no row for work on the row.
+#[test]
+fn a_design_without_a_row_is_no_sign_of_work() {
+    for design in [false, true] {
+        let case = Case::new();
+        let request = pull("https://github.com/acme/company/pull/12");
+        case.log(PrLinked {
+            url: request.clone().into(),
+            author: String::new(),
+        });
+        let seat = PrTagged {
+            url: request.into(),
+            importance: "design:architect".to_owned(),
+            groups: vec![vec!["architect".to_owned()]],
+            holds: ScopePlaces::default(),
+        };
+        if design {
+            case.log(seat);
+        }
+        assert_eq!(case.told().is_empty(), !design, "design: {design}");
     }
 }
 
@@ -726,7 +863,10 @@ fn a_question_ends_where_another_takes_the_row() {
     case.takes(LEAD, "dry-team-lead", &[]);
     assert_eq!(
         case.told_at("2026-12-17T14:30:00Z"),
-        [(LEAD.to_owned(), asks(AT))]
+        [(
+            LEAD.to_owned(),
+            asks(AT).replace("dry-peer", "dry-team-lead")
+        )]
     );
     assert_eq!(case.asked(), [""; 0]);
 }
@@ -901,6 +1041,53 @@ fn a_hold_of_all_work_counts_for_no_row() {
     );
 }
 
+/// Breaks: keep the review of a request from outside with a taker who does nothing while a stop that lets it go on stands,
+/// or take the time of one that ended off its days; or free the review of one of ours meanwhile.
+#[test]
+fn a_stop_that_excepts_a_row_leaves_no_review_of_a_request_from_outside_with_its_taker() {
+    let url = pull("https://github.com/acme/company/pull/12");
+    let at = |at: &str| At::from(at.parse::<Timestamp>().unwrap());
+    let review = |from_outside: bool, lifted: bool| {
+        let case = Case::new();
+        let plan = format!(
+            "| task | owner | files | after | state |\n|---|---|---|---|---|\n\
+             | Menu: {url} | dry-peer (took; was free (developer)) | review {url} | | open |\n"
+        );
+        fs::write(case.desk.store.root().join(TASK).join("plan.md"), plan).unwrap();
+        if from_outside {
+            case.log(PrOutside {
+                url: url.clone(),
+                author: "grace".to_owned(),
+            });
+        }
+        let held = Change::Held {
+            at: at("2026-12-17T11:00:00Z"),
+            entry: "entry-1".to_owned(),
+            words: "All but one stop.".to_owned(),
+            except: [format!("{TASK}/Docs")].into(),
+        };
+        case.desk.roster(held, "held");
+        if lifted {
+            let lifted = Change::Lifted {
+                at: at("2026-12-17T13:00:00Z"),
+                entry: "entry-2".to_owned(),
+                words: "Go on.".to_owned(),
+                stops: None,
+            };
+            case.desk.roster(lifted, "lifted");
+        }
+        case.told()
+    };
+    for lifted in [false, true] {
+        assert_eq!(review(false, lifted), [], "ours, lifted: {lifted}");
+        assert_eq!(
+            review(true, lifted),
+            [(PEER.to_owned(), asks(AT))],
+            "from outside, lifted: {lifted}"
+        );
+    }
+}
+
 /// Breaks: take off the last of two holds alone; or take one off for a row that it leaves out.
 #[test]
 fn a_hold_that_ended_counts_for_the_rows_it_stopped() {
@@ -964,4 +1151,69 @@ fn a_question_stands_while_its_member_cannot_answer() {
     assert_eq!(case.told_at(NEXT), []);
     assert_eq!(case.asked(), [asks(AT)]);
     assert!(case.cell().starts_with("dry-peer (took"));
+}
+
+/// Breaks: ask a member at rest about its row; leave a question from before the rest standing, which wakes it; or count the
+/// time of its rest once that ended.
+#[test]
+fn a_member_at_rest_is_asked_nothing_and_its_rest_counts_for_no_row() {
+    let case = Case::new();
+    let logs = |change: Change| {
+        let add =
+            |write: &mut Write<'_>| write.add_rows(slice::from_ref(&change), "staff");
+        case.desk.store.write(add).unwrap();
+    };
+    assert_eq!(case.told(), [(PEER.to_owned(), asks(AT))]);
+    logs(Change::Rest(Rest {
+        at: NOW.parse::<Timestamp>().unwrap().into(),
+        name: "dry-peer".to_owned(),
+        by: LEAD.to_owned(),
+        why: "a test".to_owned(),
+        size: None,
+    }));
+    for now in [NEXT, "2026-12-17T22:00:00Z"] {
+        assert_eq!(case.told_at(now), [], "{now}");
+        assert_eq!(case.asked(), Vec::<String>::new(), "{now}");
+    }
+    assert!(case.cell().starts_with("dry-peer (took"));
+    logs(Change::RestEnd(RestEnd {
+        at: "2026-12-17T22:00:00Z".parse::<Timestamp>().unwrap().into(),
+        name: "dry-peer".to_owned(),
+        by: LEAD.to_owned(),
+    }));
+    assert_eq!(
+        case.told_at("2026-12-17T22:30:00Z"),
+        [(PEER.to_owned(), asks(AT))],
+        "the four hours before its rest count"
+    );
+}
+
+/// Break: add up a rest by the passes that find it alone, and what lies between two of them counts as quiet.
+#[test]
+fn a_rest_between_two_passes_counts_for_no_row() {
+    let case = Case::new();
+    let logs = |change: Change| {
+        let add =
+            |write: &mut Write<'_>| write.add_rows(slice::from_ref(&change), "staff");
+        case.desk.store.write(add).unwrap();
+    };
+    let at = |at: &str| at.parse::<Timestamp>().unwrap().into();
+    logs(Change::Rest(Rest {
+        at: at("2026-12-17T12:10:00Z"),
+        name: "dry-peer".to_owned(),
+        by: LEAD.to_owned(),
+        why: "a test".to_owned(),
+        size: None,
+    }));
+    logs(Change::RestEnd(RestEnd {
+        at: at("2026-12-17T12:40:00Z"),
+        name: "dry-peer".to_owned(),
+        by: LEAD.to_owned(),
+    }));
+    assert_eq!(case.told(), []);
+    assert_eq!(case.told_at("2026-12-17T14:29:00Z"), [], "a minute early");
+    assert_eq!(
+        case.told_at("2026-12-17T14:30:00Z"),
+        [(PEER.to_owned(), asks(AT))]
+    );
 }

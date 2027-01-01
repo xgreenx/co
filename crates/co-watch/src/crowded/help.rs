@@ -43,6 +43,8 @@ pub(crate) struct Help<'l> {
     author: Option<&'l str>,
     /// Whether that is who reads this.
     own: bool,
+    /// The row it is for, where its author reads a message.
+    piece: Option<String>,
     need: Need<'l>,
     /// The files both change, where it takes the change in.
     takes: Option<Shared<'l>>,
@@ -56,8 +58,6 @@ enum Need<'l> {
     Changes(Vec<String>),
     /// The end of a failed check.
     Mend,
-    /// The word of its author, who finished it as a draft.
-    Ready,
     /// What nobody can say here: it is held, or its reviews are not read yet.
     Unknown,
     /// A review that the reader may give, by its positions.
@@ -87,6 +87,7 @@ impl<'l> Help<'l> {
             pr: &one.pr,
             author: author.map(|(_, name)| name),
             own: author.is_some_and(|(session, _)| session == member),
+            piece: look.piece(&one.pr),
             need: Need::of(look, one, standing, member),
             takes: takes.map(Shared),
         }
@@ -117,9 +118,6 @@ impl<'l> Need<'l> {
         if checks == Some(Checks::Failing) {
             return Need::Mend;
         }
-        if one.draft {
-            return Need::Ready;
-        }
         let Some(Followed { seats, .. }) = followed else {
             return Need::Unknown;
         };
@@ -147,6 +145,7 @@ impl fmt::Display for Help<'_> {
             pr,
             author,
             own,
+            piece,
             need,
             takes,
         } = self;
@@ -156,10 +155,10 @@ impl fmt::Display for Help<'_> {
             Some(author) => write!(f, ", {author}'s,")?,
             None => {}
         }
-        let offer = |f: &mut fmt::Formatter<'_>, what: &str| match author {
-            Some(author) if !own => write!(
+        let offer = |f: &mut fmt::Formatter<'_>, what: &str| match piece {
+            Some(piece) if author.is_some() && !own => write!(
                 f,
-                " Offer to {what}: `co msg send {author} --body-file -`, and push it on the yes."
+                " Offer to {what}: `co msg send {piece} --ask --body-file -`, and push it on the yes."
             ),
             _ => Ok(()),
         };
@@ -179,9 +178,6 @@ impl fmt::Display for Help<'_> {
             Need::Mend => {
                 write!(f, " has a failed check: `co pr state {pr}`.")?;
                 offer(f, "mend it")?;
-            }
-            Need::Ready => {
-                f.write_str(" is a finished draft and needs its author's `gh pr ready`.")?
             }
             Need::Unknown => write!(
                 f,

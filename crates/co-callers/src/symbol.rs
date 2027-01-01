@@ -1,5 +1,7 @@
 //! What a SCIP symbol says of a name: the modules and types around it, and what it is.
 
+use crate::index::What;
+
 /// A name as an index writes it: `<scheme> <manager> <package> <version> <path>`, such as
 /// `rust-analyzer cargo co-watch 0.1.0 duty/impl#[Drill][Duty]pass().`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -124,6 +126,22 @@ impl<'s> Symbol<'s> {
     pub(crate) fn is_function(&self) -> bool {
         self.last()
             .is_some_and(|part| part.kind == PartKind::Method)
+    }
+
+    /// What it is to those who name it: a field is a value, and what is neither that nor a type runs.
+    pub(crate) fn what(&self) -> What {
+        match self.last().map(|part| part.kind) {
+            Some(PartKind::Type) => What::Type,
+            Some(PartKind::Term) => What::Value,
+            Some(
+                PartKind::Module
+                | PartKind::Method
+                | PartKind::Macro
+                | PartKind::Of
+                | PartKind::Other,
+            )
+            | None => What::Function,
+        }
     }
 
     /// Whether it is a type, a trait or a variant.

@@ -11,6 +11,7 @@ use co_core::{
     Build,
     Env,
     Home,
+    Live,
     StaffLimits,
     System,
 };
@@ -84,7 +85,7 @@ impl Office {
         };
         fs::create_dir(office.at("build")).unwrap();
         let settings = format!(
-            "model = \"a-model\"\ndollars = 1.0\n[repositories]\n[day]\nlast = \"{LAST}\"\ndollars = 6.0\n\
+            "model = \"claude-opus-5-6\"\ndollars = 1.0\n[repositories]\n[day]\nlast = \"{LAST}\"\ndollars = 6.0\n\
              folder = \"days\"\nleft_out = ['payroll']\n"
         );
         fs::write(office.at("build/reader.toml"), settings).unwrap();
@@ -158,6 +159,7 @@ impl Office {
                 folder: self.home.path().to_owned(),
                 settings: settings(StaffLimits::default()),
             },
+            prices: Live::default(),
         };
         assert_eq!(duty.pass(&mut self.told, now.parse().unwrap()).unwrap(), []);
     }

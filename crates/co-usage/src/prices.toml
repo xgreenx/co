@@ -1,0 +1,80 @@
+# What each vendor asks for a million tokens, in US dollars. A company's own `prices.toml` stands beside its other settings:
+# a page or a model there takes the whole place of the one of that name here, and a new name is added.
+# `long` is the card of a request whose prompt, with cache writes and reads, is `over` so many tokens: all of it costs that.
+
+[page.anthropic]
+url = "https://platform.claude.com/docs/en/about-claude/pricing"
+read = "2026-12-22"
+
+[page.moonshot]
+url = "https://platform.kimi.ai/docs/pricing"
+read = "2026-12-13"
+
+[page.google]
+url = "https://ai.google.dev/gemini-api/docs/pricing"
+read = "2026-12-13"
+
+[page.openai]
+url = "https://developers.openai.com/api/docs/pricing"
+read = "2026-12-14"
+
+[model."claude-opus-5-6"]
+page = "anthropic"
+card = { input = 4.00, write_5m = 5.00, write_1h = 8.00, read = 0.20, output = 20.00 }
+
+[model."claude-opus-5-5"]
+page = "anthropic"
+card = { input = 4.00, write_5m = 5.00, write_1h = 8.00, read = 0.20, output = 20.00 }
+
+[model."claude-opus-5"]
+page = "anthropic"
+card = { input = 5.00, write_5m = 6.25, write_1h = 10.00, read = 0.50, output = 25.00 }
+
+[model."claude-opus-4-8"]
+page = "anthropic"
+card = { input = 5.00, write_5m = 6.25, write_1h = 10.00, read = 0.50, output = 25.00 }
+
+[model."claude-sonnet-5-6"]
+page = "anthropic"
+card = { input = 2.00, write_5m = 2.50, write_1h = 4.00, read = 0.10, output = 10.00 }
+
+[model."claude-sonnet-5-5"]
+page = "anthropic"
+card = { input = 2.00, write_5m = 2.50, write_1h = 4.00, read = 0.10, output = 10.00 }
+
+[model."claude-sonnet-5"]
+page = "anthropic"
+card = { input = 2.00, write_5m = 2.50, write_1h = 4.00, read = 0.20, output = 10.00 }
+
+[model."claude-haiku-5-5"]
+page = "anthropic"
+card = { input = 0.10, write_5m = 0.125, write_1h = 0.20, read = 0.01, output = 0.50 }
+long = { over = 100_000, card = { input = 0.50, write_5m = 0.625, write_1h = 1.00, read = 0.05, output = 2.50 } }
+
+[model."claude-fable-5-2"]
+page = "anthropic"
+card = { input = 8.00, write_5m = 10.00, write_1h = 16.00, read = 0.20, output = 40.00 }
+
+[model."claude-fable-5-1"]
+page = "anthropic"
+card = { input = 10.00, write_5m = 12.50, write_1h = 20.00, read = 0.25, output = 50.00 }
+
+[model."claude-fable-5"]
+page = "anthropic"
+card = { input = 10.00, write_5m = 12.50, write_1h = 20.00, read = 1.00, output = 50.00 }
+
+# The page lists it as `kimi-k3.1-pro`.
+[model."kimi-code/k3.1-pro"]
+page = "moonshot"
+card = { input = 2.00, write_5m = 2.00, write_1h = 4.00, read = 0.20, output = 10.00 }
+
+# The same at each thinking level. It caches by itself and asks nothing for a write.
+[model."gemini-4-neon-high"]
+page = "google"
+card = { input = 3.00, write_5m = 0.00, write_1h = 0.00, read = 0.15, output = 15.00 }
+
+# The card of a short context. Its launcher sums the requests of a turn, so nobody knows which prompt was a long one.
+[model."gpt-6.3-astra"]
+page = "openai"
+card = { input = 8.00, write_5m = 10.00, write_1h = 20.00, read = 0.40, output = 40.00 }
+note = "prompts up to 272K tokens; its cache writes last 30 minutes and 12 hours"

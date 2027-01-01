@@ -58,7 +58,7 @@ const CALLS: &str = "calls";
 /// The file of a review, beside them.
 const REVIEW: &str = "review.json";
 /// A review that finds nothing.
-const FINDS_NOTHING: &str = r#"{"decision":"approve","read":"whole","findings":[],"components":[{"name":"callers","held":true,"why":"none changed"}]}"#;
+const FINDS_NOTHING: &str = r#"{"decision":"approve","read":"whole","findings":[],"components":[{"name":"callers","held":true,"why":"none changed", "shown": ["a.rs:1"]}]}"#;
 /// The line that `co` logs as it ends, before its counts.
 const ASKED: &str = "what the command asked of the system ";
 /// How the kernel names the bytes that a process and those it waited for read.
@@ -111,12 +111,18 @@ impl GitHubAnswers<'_> {
         );
         let answers = [
             ("view", "'pr view '*", viewed.as_str()),
+            ("edit", "'pr edit '*", ""),
             ("compare", "'api repos/'*/compare/*", &compared),
             ("files", "'api '*/pulls/*/files*", files),
             (
                 "graphql",
                 "'api graphql '*",
                 include_str!("costs/graphql.json"),
+            ),
+            (
+                "text",
+                "'api repos/'*/issues/100",
+                r#"{"created_at":"2026-12-17T10:00:00Z","body":"Why it is."}"#,
             ),
             (
                 "repository",
@@ -144,6 +150,8 @@ impl Firm {
         for role in ["manager", "developer", "team-lead", "architect"] {
             case.hire(role, role);
         }
+        // A change of the developer needs a review by another one.
+        case.hire("peer", "developer");
         let (manager, member) = (session("local_manager"), session("local_developer"));
         for number in 0..size {
             let task = case.folder.create("A page", &manager).id;
@@ -156,6 +164,8 @@ impl Firm {
                 name: "developer".to_owned(),
                 row: "Menu".to_owned(),
                 repos: vec![REPO.to_owned()],
+                word: None,
+                leaves: None,
                 said: TakeSaid::default(),
             };
             let row = PrRow {
@@ -178,6 +188,9 @@ impl Firm {
         let intake = format!("- **{}, 2026-12-18, chat:** \"Can it wait?\"\n", &*OWNER);
         fs::write(case.folder.root().join("T-0002").join("intake.md"), intake)
             .expect("an intake");
+        case.folder
+            .append("T-0002", &manager, chatted(None).into(), None)
+            .expect("a message");
         let programs = TempDir::new().expect("a folder");
         fs::write(programs.path().join(REVIEW), FINDS_NOTHING).expect("a review");
         let [base, head] = Firm::commits(&programs.path().join(CLONE));
@@ -224,8 +237,8 @@ impl Firm {
         }
     }
 
-    /// Makes `clone` a clone of the company's repository at the head of a request: the commit it starts from, and the
-    /// head. Its remote `public` is one that strangers read.
+    /// Makes `clone` a clone of the company's repository on the branch `brakes`, at the head of a request: the commit it
+    /// starts from, and the head. Its remote `public` is one that strangers read.
     fn commits(clone: &Path) -> [String; 2] {
         clone.init("main");
         let address = format!("https://github.com/{REPO}.git");
@@ -247,6 +260,7 @@ impl Firm {
         let [head, main] =
             ["HEAD", "main"].map(|name| format!("refs/remotes/origin/{name}"));
         clone.run(&["symbolic-ref", &head, &main]);
+        clone.run(&["switch", "-q", "-c", "brakes"]);
         commits
     }
 
@@ -285,7 +299,7 @@ impl Firm {
         fs::remove_dir_all(&calls).expect("the calls are read");
         let github = Called {
             calls: made.iter().filter(|call| call.starts_with("gh ")).count(),
-            items: 0,
+            ..Called::default()
         };
         let told = |name: &str| {
             ran.err
@@ -427,12 +441,15 @@ fn a_command_that_the_daemon_answers_asks_it_once_and_reads_nothing() {
     let asked = Arc::new(Mutex::new(Vec::new()));
     let routes = Arc::clone(&asked);
     let kept = Remembered {
+        next: None,
         text: "it is open\n".to_owned(),
         at: AT.parse().expect("a moment"),
         head: None,
+        facts: None,
     };
     let judged = MergeLook {
         text: "nothing keeps it\n".to_owned(),
+        mover: None,
         at: AT.parse().expect("a moment"),
         old: false,
         failed: None,
@@ -474,8 +491,13 @@ fn a_verdict_asks_github_once_for_each_thing() {
     for key in ["architect", "peer"] {
         let ((), Cost { calls, .. }) =
             Cost::of(&desk.github, || drop(desk.judge(key, &["approve"])));
-        let once = Called { calls: 1, items: 1 };
-        let each = ["changed_files", "pull_request", "tips"].map(|read| (read, once));
+        let once = Called {
+            calls: 1,
+            items: 1,
+            ..Called::default()
+        };
+        let each = ["changed_files", "pull_request", "tips"];
+        let each = each.map(|read| (read, once.clone()));
         assert_eq!(calls, BTreeMap::from(each), "{key}");
     }
 }

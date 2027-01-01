@@ -27,7 +27,7 @@ use super::{
 };
 
 /// How long a store goes by what its last write left before a write looks for edits by hand again.
-const LOOK: SignedDuration = SignedDuration::from_mins(1);
+pub(crate) const LOOK: SignedDuration = SignedDuration::from_mins(1);
 
 /// How a write left the store.
 #[derive(Clone, Debug, PartialEq, Eq)]

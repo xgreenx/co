@@ -12,7 +12,10 @@ use std::{
 use co_core::{
     Build,
     ConfigError,
+    Positions,
     Refuses,
+    SwitchPosition,
+    Switches,
     checked_text,
 };
 use co_lints::LintName;
@@ -265,6 +268,27 @@ impl CallId {
     /// Whether `text`, the content of its file, holds the line still.
     pub(crate) fn stands_in(&self, text: &str) -> bool {
         text.lines().filter(|line| line.trim() == self.text).count() >= self.nth
+    }
+}
+
+impl Switches for OutsideCalls {
+    fn switches(&self) -> Positions {
+        let OutsideCalls {
+            mode,
+            author: _,
+            reviewer: _,
+            question: _,
+            kind: _,
+            example: _,
+            skip: _,
+            language: _,
+        } = self;
+        let stands = match mode {
+            Mode::Off => SwitchPosition::Off,
+            Mode::Told => SwitchPosition::Told,
+            Mode::Held => SwitchPosition::On,
+        };
+        vec![("mode".to_owned(), stands)]
     }
 }
 

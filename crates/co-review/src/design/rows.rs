@@ -6,7 +6,6 @@ use std::{
 };
 
 use co_core::{
-    ChangeName,
     Finished,
     MANAGER,
     PrState,
@@ -31,6 +30,7 @@ use co_store::{
         RowLists,
     },
     task::{
+        Of,
         Task,
         Tasks as _,
     },
@@ -259,7 +259,7 @@ impl Company<'_> {
             Some(pr) => task.linked_prs().filter(merged).find(|one| *one == pr),
             None => {
                 let last = task.merged_design(&of.row);
-                last.and_then(ChangeName::pull_request).filter(merged)
+                last.and_then(|name| task.shown_by(name)).filter(merged)
             }
         };
         let pr = pr.ok_or_else(|| {
@@ -300,7 +300,7 @@ impl Company<'_> {
         let store = self.store;
         let task_id: &TaskId = &of.task;
         let (id, plan) = (task_id.as_str(), HandFile::Plan.file());
-        let known = self.known_now()?;
+        let known = self.handing_now()?;
         let told = self.questions_of(&store.tasks()?.tasks)?;
         let designed = store.write(|write| {
             let held = write.text(id, plan)?;
@@ -308,7 +308,7 @@ impl Company<'_> {
             self.member(&task, &[self.config.roles.holder(TEAM_LEAD), MANAGER])?;
             let Taken { new, .. } = rows.over(&held, &task, of)?;
             let large = Plan::from(held.as_str()).one_row(&of.row).map_err(Refusal::of)?;
-            if let Some(pr) = task.open_requests_of(&of.row).next() {
+            if let Some(pr) = task.open_requests_of(&of.row, Of::Work).next() {
                 return Err(Refusal::new(format!(
                     "work of {of} stands in {pr}: it merges or closes before its parts take its place"
                 ))
@@ -317,7 +317,7 @@ impl Company<'_> {
             let mut waiting = Vec::new();
             let mut before = None;
             // It ends first: the plan has to read as `co plan` wrote it for that.
-            if large.unfinished() {
+            if large.open() {
                 let tasks = write.tasks()?.tasks;
                 let waits = Waits::of(&tasks, |id| write.plan(id), &told)?;
                 let staff = self.staff()?;
@@ -334,6 +334,7 @@ impl Company<'_> {
                     seen: None,
                     parts: Vec::new(),
                     met: Vec::new(),
+                    beside: None,
                 };
                 let end = RowEnd {
                     row: large,

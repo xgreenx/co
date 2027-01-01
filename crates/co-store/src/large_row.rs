@@ -4,7 +4,10 @@ use std::fmt;
 
 use crate::{
     plan::Row,
-    task::Task,
+    task::{
+        Of,
+        Task,
+    },
 };
 
 /// A row that is designed and split before anybody builds it, as it reads by how far its design is.
@@ -24,7 +27,7 @@ impl LargeRow<'_> {
                 "{merged} is merged, and `co plan split {id}/{row}` writes its rows into the plan"
             );
         }
-        match self.task.open_design(row) {
+        match self.task.open_requests_of(row, Of::Design).next() {
             Some(pr) => format!("{pr} is its design, and is open"),
             None => format!("`co pr design {id}/{row} --role <role>` opens its design"),
         }

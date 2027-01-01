@@ -32,6 +32,7 @@ use std::{
 use co_core::{
     Build,
     Home,
+    Live,
     SessionRecords,
     Sessions,
     Whole as _,
@@ -39,6 +40,7 @@ use co_core::{
     daemon::Serves,
 };
 use co_store::{
+    action::STORED,
     store::Store,
     task::TaskFile,
 };
@@ -66,9 +68,11 @@ use crate::{
         Grown,
         Kind,
         Log,
+        LogReader,
         PIECE,
     },
     mail::Mail,
+    prices::Prices,
     refs::Words,
     reviews::Verdicts,
 };
@@ -92,6 +96,8 @@ struct Served {
 pub struct Places {
     /// Claude Code's transcripts, `~/.claude/projects`.
     pub projects: PathBuf,
+    /// The transcripts of the conversations that no chat holds, by the key of the action of each.
+    pub stored: PathBuf,
     /// Claude Code's records of its running processes, `~/.claude/sessions`.
     pub sessions: SessionRecords,
     /// The harness launchers' folders, `~/.cache/co-harness`: Kimi Code's session logs and the launchers' records.
@@ -120,6 +126,7 @@ impl Places {
     ) -> Places {
         Places {
             projects: home.claude_projects(),
+            stored: state.join(STORED),
             sessions: SessionRecords(home.claude_sessions()),
             harness: home.launchers(),
             jobs: Jobs::of(members, state),
@@ -155,6 +162,18 @@ impl Held {
             unsaved: Vec::new(),
         }
     }
+
+    /// The Claude id of the session whose transcript lies at `path`: one that no chat holds has the name of its action, and
+    /// is of the session that wrote in it last. None for any other log.
+    fn session<'h>(&'h self, path: &'h Path, stored: &Path) -> Option<&'h str> {
+        let Cursor::Session { read, .. } = &self.log.cursor else {
+            return None;
+        };
+        match path.starts_with(stored) {
+            true => read.session.as_deref(),
+            false => path.file_stem()?.to_str(),
+        }
+    }
 }
 
 /// What the tally holds behind its lock.
@@ -173,6 +192,8 @@ pub(crate) struct Inner {
     seen: BTreeMap<String, BTreeSet<String>>,
     /// The logs the first pass has not read to their end.
     pending: BTreeSet<PathBuf>,
+    /// What the tokens of its logs are counted at.
+    prices: Arc<Prices>,
     /// The logs' folders and files the last listing could not read.
     unlisted: usize,
     /// Whether the message log did not read at the last look.
@@ -187,9 +208,13 @@ pub struct Tally {
     places: Places,
     /// Who tells which turns were reviews.
     verdicts: Arc<dyn Verdicts>,
+    /// What tokens cost now.
+    prices: Live<Prices>,
     kept: Kept,
     piece: u64,
     inner: Mutex<Inner>,
+    /// Held by the one pass that runs.
+    passing: Mutex<()>,
     reader: Mutex<Reader>,
     /// Taken before the state's lock, so that an ask arriving during a read waits for its answer.
     served: Mutex<Option<Served>>,
@@ -200,20 +225,31 @@ pub struct Tally {
 }
 
 impl Tally {
-    /// A tally reading and keeping in `places`, with the reviews that `verdicts` tells, a log `PIECE` bytes at a time;
-    /// it reads nothing until its first pass or answer.
-    pub fn new(places: Places, verdicts: Arc<dyn Verdicts>) -> Tally {
-        Tally::reading(places, verdicts, PIECE)
+    /// A tally reading and keeping in `places`, with the reviews that `verdicts` tells and at `prices`, a log `PIECE` bytes at
+    /// a time; it reads nothing until its first pass or answer.
+    pub fn new(
+        places: Places,
+        verdicts: Arc<dyn Verdicts>,
+        prices: Live<Prices>,
+    ) -> Tally {
+        Tally::reading(places, verdicts, prices, PIECE)
     }
 
     /// [`Tally::new`] reading `piece` bytes at a time.
-    pub fn reading(places: Places, verdicts: Arc<dyn Verdicts>, piece: u64) -> Tally {
+    pub fn reading(
+        places: Places,
+        verdicts: Arc<dyn Verdicts>,
+        prices: Live<Prices>,
+        piece: u64,
+    ) -> Tally {
         Tally {
             kept: Kept::at(places.kept.clone()),
             places,
             verdicts,
+            prices,
             piece,
             inner: Mutex::new(Inner::default()),
+            passing: Mutex::new(()),
             reader: Mutex::new(Reader::default()),
             served: Mutex::new(None),
             #[cfg(feature = "test-helpers")]
@@ -264,12 +300,22 @@ impl Tally {
 
     /// Reads every log to its end the first time, a piece at a time, each piece kept as it is read: answers meanwhile
     /// come from what is read, with the logs left counted as `pending`, and a restart goes on from the kept pieces. The
-    /// read buffer, a piece long, goes when it ends.
+    /// read buffer, a piece long, goes when it ends. Called again it does nothing, but where the prices are others than
+    /// its logs are counted at: every log is then read again at those.
     pub fn first_pass(&self) {
-        let todo: Vec<PathBuf> = {
+        let passing = self.passing.lock().whole();
+        let (todo, prices): (Vec<PathBuf>, _) = {
+            let mut served = self.served.lock().whole();
             let mut inner = self.lock();
+            if inner.phase != Phase::Unloaded && inner.prices != self.prices.now() {
+                *inner = Inner::default();
+                *served = None;
+            }
             self.begin(&mut inner, Timestamp::now());
-            inner.pending.iter().cloned().collect()
+            (
+                inner.pending.iter().cloned().collect(),
+                Arc::clone(&inner.prices),
+            )
         };
         for path in todo {
             loop {
@@ -281,7 +327,7 @@ impl Tally {
                 else {
                     break;
                 };
-                let grown = self.grow(&path, &cursor);
+                let grown = self.grow(&path, &cursor, &prices);
                 let done = grown.done;
                 let mut locked = self.lock();
                 let inner = &mut *locked;
@@ -298,6 +344,8 @@ impl Tally {
         let mut inner = self.lock();
         inner.phase = Phase::Ready;
         inner.answered = None;
+        drop(inner);
+        drop(passing);
     }
 
     /// The document for `ask` at `now`: once the first pass ended, every log that grew is read on first, and the
@@ -377,7 +425,8 @@ impl Tally {
         if inner.phase != Phase::Unloaded {
             return;
         }
-        match self.kept.load(&mut inner.words) {
+        inner.prices = self.prices.now();
+        match self.kept.load(&inner.prices, &mut inner.words) {
             Loaded::Reads(reads) => {
                 for (path, kept) in reads {
                     inner.logs.insert(
@@ -418,7 +467,7 @@ impl Tally {
         listing
     }
 
-    /// Lists the logs: a log gone is forgotten, a new one held, a shorter one read again from its start; one under a
+    /// Lists the logs: a log gone is forgotten, a new one held, a shorter one or another file read from its start; one under a
     /// folder or file the listing could not read stands as last read. Returns those with bytes past what was read, and
     /// the new ones.
     fn look(&self, inner: &mut Inner, at: Timestamp) -> Vec<PathBuf> {
@@ -445,13 +494,15 @@ impl Tally {
                 todo.push(found.path.clone());
                 Held::new(found.kind)
             });
-            held.log.changed = found.changed;
-            let offset = held.log.cursor.offset();
-            if found.size < offset {
+            let another = held.log.file.is_some_and(|file| file != found.file);
+            if another || found.size < held.log.cursor.offset() {
                 *held = Held::new(found.kind);
-                held.log.changed = found.changed;
-                todo.push(found.path);
-            } else if found.size > offset && todo.last() != Some(&found.path) {
+            }
+            held.log.file = Some(found.file);
+            held.log.changed = found.changed;
+            if (another || found.size != held.log.cursor.offset())
+                && todo.last() != Some(&found.path)
+            {
                 todo.push(found.path);
             }
         }
@@ -459,10 +510,18 @@ impl Tally {
     }
 
     /// Reads one piece of `path` past `cursor`.
-    fn grow(&self, path: &Path, cursor: &Cursor) -> Grown {
+    fn grow(&self, path: &Path, cursor: &Cursor, prices: &Prices) -> Grown {
         let size = fs::symlink_metadata(path).map_or(0, |meta| meta.len());
         self.count(1);
-        cursor.grow(path, size, self.piece, &mut self.reader())
+        cursor.grow(
+            path,
+            size,
+            LogReader {
+                reader: &mut self.reader(),
+                piece: self.piece,
+                prices,
+            },
+        )
     }
 
     /// Reads `path` to its end, a piece at a time, keeping each piece's read.
@@ -471,7 +530,7 @@ impl Tally {
             let Some(held) = inner.logs.get_mut(path) else {
                 return;
             };
-            let grown = self.grow(path, &held.log.cursor);
+            let grown = self.grow(path, &held.log.cursor, &inner.prices);
             let done = grown.done;
             self.apply(path, held, grown, &mut inner.words);
             if done {

@@ -1,22 +1,17 @@
-//! bge-small-en-v1.5 on candle: the last layer's first token, L2-normalised, from at most 512 word pieces.
+//! A model of the kind `bert` on candle: its last layer pooled, L2-normalised.
 
 use std::{
     fmt,
     fs,
-    path::Path,
 };
 
 use candle_core::{
     DType,
     Device,
-    IndexOp,
     Tensor,
 };
 use candle_nn::VarBuilder;
-use candle_transformers::models::bert::{
-    BertModel,
-    Config,
-};
+use candle_transformers::models::bert::BertModel;
 use tokenizers::{
     Encoding,
     PaddingParams,
@@ -24,13 +19,18 @@ use tokenizers::{
     TruncationParams,
 };
 
-use super::TOKENIZER;
-use crate::rank::SearchError;
+use super::SearchFiles;
+use crate::{
+    model::{
+        Pooling,
+        TOKENIZER,
+        WEIGHTS,
+    },
+    rank::SearchError,
+};
 
 /// Texts encoded in one forward pass; the texts are sorted by length first, so a batch pads little.
 const BATCH: usize = 32;
-/// The most word pieces the model reads of a text.
-const PIECES: usize = 512;
 
 /// Where the model runs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -55,32 +55,29 @@ pub struct Encoder {
     model: BertModel,
     tokenizer: Tokenizer,
     device: Device,
+    pooling: Pooling,
     /// Each vector's length.
     width: usize,
 }
 
 impl Encoder {
-    /// The model in `folder` (`config.json`, `tokenizer.json`, `model.safetensors`) on `backend`.
-    pub fn load(folder: &Path, backend: Backend) -> Result<Encoder, SearchError> {
+    /// The model of `files` on `backend`, which reads as many word pieces of a text as it has places for.
+    pub fn load(files: &SearchFiles, backend: Backend) -> Result<Encoder, SearchError> {
         let device = match backend {
             Backend::Metal => Device::new_metal(0)?,
             Backend::Cpu => Device::Cpu,
         };
-        let path = folder.join("config.json");
-        let text = fs::read_to_string(&path)
-            .map_err(|source| SearchError::file(&path, source))?;
-        let config = serde_json::from_str::<Config>(&text)
-            .map_err(|source| SearchError::line(&path, 1, source))?;
-        let path = folder.join("model.safetensors");
+        let config = files.config()?;
+        let path = files.at.join(WEIGHTS);
         let weights =
             fs::read(&path).map_err(|source| SearchError::file(&path, source))?;
         let model = BertModel::load(
             VarBuilder::from_buffered_safetensors(weights, DType::F32, &device)?,
             &config,
         )?;
-        let mut tokenizer = Tokenizer::from_file(folder.join(TOKENIZER))?;
+        let mut tokenizer = Tokenizer::from_file(files.at.join(TOKENIZER))?;
         tokenizer.with_truncation(Some(TruncationParams {
-            max_length: PIECES,
+            max_length: config.max_position_embeddings,
             ..TruncationParams::default()
         }))?;
         tokenizer.with_padding(Some(PaddingParams::default()));
@@ -88,6 +85,7 @@ impl Encoder {
             model,
             tokenizer,
             device,
+            pooling: files.model.pooling,
             width: config.hidden_size,
         })
     }
@@ -130,8 +128,10 @@ impl Encoder {
         let ids = column(Encoding::get_ids)?;
         let types = column(Encoding::get_type_ids)?;
         let mask = column(Encoding::get_attention_mask)?;
-        let first = self.model.forward(&ids, &types, Some(&mask))?.i((.., 0))?;
-        let mut flat = first
+        let pieces = self.model.forward(&ids, &types, Some(&mask))?;
+        let mut flat = self
+            .pooling
+            .of(&pieces, &mask)?
             .to_dtype(DType::F32)?
             .flatten_all()?
             .to_vec1::<f32>()?;

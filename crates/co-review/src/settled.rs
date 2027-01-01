@@ -124,7 +124,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                 else {
                     return Ok(None);
                 };
-                let (standing, _) = Standing::read(github, pr)?;
+                let (standing, ..) = Standing::read(github, pr)?;
                 let settled = Settled::of(&standing, now.into());
                 let calm = settlement
                     .at
@@ -141,12 +141,14 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             head: &head,
         };
         Ok(Some(Remembered {
+            next: None,
             text: format!(
                 "{before}{reviews}people: not looked up for a merged request, see {pr}\n"
             ),
             at,
             // A later push to its branch is none of its own.
             head: None,
+            facts: None,
         }))
     }
 }

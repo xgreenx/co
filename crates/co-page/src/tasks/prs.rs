@@ -5,11 +5,17 @@ use co_core::{
     MemberName,
     Repo,
 };
-use co_github::Size;
-use co_store::task::{
-    NoCarry,
-    Task,
-    Who,
+use co_github::{
+    AsTold,
+    Size,
+};
+use co_store::{
+    Judged,
+    Mover,
+    task::{
+        Of,
+        Task,
+    },
 };
 use serde::{
     Deserialize,
@@ -49,51 +55,55 @@ pub struct OpenPr {
     pub rows: Vec<String>,
 }
 
-/// Who acts next on an open pull request, as the task's log tells: an approval that a merge of the base carries over
-/// is not counted, as only GitHub knows it.
+/// Who acts next on an open pull request: as it was last judged, else as the task's log tells.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Next {
     /// Its author.
     Author,
-    /// Its reviewers.
+    /// Its reviewers, or the team lead, who decides the round of reviews.
     Reviewers,
-    /// Whoever merges it.
+    /// Whoever merges it, or nobody: it merges by itself, or what keeps it passes.
     Merge,
 }
 
 impl Next {
-    /// Who `who` names; none for a pull request that is merged or closed.
-    fn of(who: &Who) -> Option<Next> {
-        match who {
-            Who::Author => Some(Next::Author),
-            Who::Reviewers => Some(Next::Reviewers),
-            Who::Merge => Some(Next::Merge),
-            Who::Settled(_) => None,
+    /// That of `mover`; the merge, where none is known, as every review is in.
+    pub(crate) fn of(mover: Option<&Mover>) -> Next {
+        match mover {
+            Some(Mover::Author(_)) => Next::Author,
+            Some(Mover::Reviewers(_) | Mover::Lead) => Next::Reviewers,
+            Some(
+                Mover::Holder
+                | Mover::Merger
+                | Mover::Manager
+                | Mover::Owner
+                | Mover::Nobody(_),
+            )
+            | None => Next::Merge,
         }
     }
 }
 
 impl Reader {
-    /// The open pull requests of `task`, in the order linked, each with what `sizes` knows of it.
+    /// The open pull requests of `task`, in the order linked, each with whose move it is by `judged`, whose movers read the
+    /// staff themselves, and with what `sizes` knows of it.
     pub(crate) fn prs(
         &self,
         task: &Task,
         repos: &[Repo],
+        judged: &Judged<'_>,
         sizes: &dyn Sizes,
     ) -> Vec<OpenPr> {
-        let mut carry = NoCarry;
-        let mut turns = task.turns(&mut carry);
+        let mut carry = AsTold(judged.carried.as_ref());
+        let mut turns = task.turns(&mut carry).by(judged.carried);
         let mut open = Vec::new();
         for (name, session) in &task.prs {
-            let Some(pr) = name.pull_request() else {
+            let Some(pr) = task.shown_by(name) else {
                 continue;
             };
             let Ok(turn) = turns.turn(pr);
             let Some(turn) = turn else {
-                continue;
-            };
-            let Some(next) = Next::of(&turn.who) else {
                 continue;
             };
             let registered_by = self.member(session);
@@ -114,7 +124,7 @@ impl Reader {
                     },
                 size,
             } = SizedPr::of(pr.clone(), sizes);
-            let rows = task.rows_of(pr).iter();
+            let rows = task.rows_of(pr, Of::Any).iter();
             let rows = rows.filter(|row| !self.screen.names([row.as_str()], repos));
             open.push(OpenPr {
                 owner,
@@ -122,7 +132,7 @@ impl Reader {
                 number,
                 size,
                 registered_by,
-                next,
+                next: Next::of(judged.movers.of(pr, &turn, judged.now).as_ref()),
                 since: None,
                 rows: rows.cloned().collect(),
             });

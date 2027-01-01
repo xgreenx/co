@@ -53,11 +53,19 @@ pub enum SearchError {
     /// A passage's vector was encoded but not kept.
     #[error("a passage's vector was encoded but not kept")]
     Unkept,
+    /// The model is of a kind that the search cannot run.
+    #[error("{}: a model of the kind {model_type:?}, and the search runs `bert` alone", path.display())]
+    Kind {
+        /// Its `config.json`.
+        path: PathBuf,
+        /// Its kind.
+        model_type: String,
+    },
     /// The model did not load or run on its device.
-    #[error("bge-small: {0}")]
+    #[error("the model of the search: {0}")]
     Candle(#[from] candle_core::Error),
     /// The word pieces did not load or split.
-    #[error("bge-small's tokenizer: {0}")]
+    #[error("the tokenizer of the search's model: {0}")]
     Tokenizer(String),
 }
 

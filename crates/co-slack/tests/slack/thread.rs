@@ -60,24 +60,30 @@ fn a_question_comes_with_the_talk_before_it() {
         Speaker::Other(format!("T0EXAMPLE/{user}").parse().expect("a person"))
     };
     let expected = [
-        (other("U0ADA"), "Is x < y?"),
-        (Speaker::Program, "It broke"),
-        (other("U0EVE"), "Me too"),
+        (0, other("U0ADA"), "Is x < y?"),
+        (1, Speaker::Program, "It broke"),
+        (2, other("U0EVE"), "Me too"),
     ]
-    .map(|(by, words)| Remark {
+    .map(|(second, by, words)| Remark {
+        time: time(second),
         by,
         words: words.to_owned(),
+        files: Vec::new(),
+        passed_on: None,
     });
     assert_eq!(
-        slack.slack().before(&heard, &own()).expect("the talk"),
+        slack.slack().talk(&heard, &own()).expect("the talk").before,
         expected
     );
     let after = Heard {
         time: time(4),
         ..heard
     };
-    let before = slack.slack().before(&after, &own()).expect("the talk");
-    assert_eq!(before.last().map(|remark| &remark.by), Some(&Speaker::Own));
+    let talk = slack.slack().talk(&after, &own()).expect("the talk");
+    assert_eq!(
+        talk.before.last().map(|remark| &remark.by),
+        Some(&Speaker::Own)
+    );
 }
 
 /// Break: look at the mark alone, and somebody else's post counts as the application's answer.

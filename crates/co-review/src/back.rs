@@ -4,17 +4,20 @@
 use std::fmt;
 
 use co_core::{
+    ChangeName,
     Config,
     Globs,
     PathRule,
-    PullRequestRef,
+    Repo,
     RoleKey,
 };
 use co_store::task::{
     BackFiles,
     Task,
+    Voice,
 };
 use indexmap::IndexSet;
+use jiff::Timestamp;
 use serde::Deserialize;
 use thiserror::Error;
 
@@ -69,20 +72,24 @@ impl Back {
     }
 }
 
-/// Whom a `back` is offered to, on a pull request that changes `files`.
+/// Whom a `back` is offered to, on a change of `files`.
 pub(crate) struct Approver<'a> {
     pub(crate) config: &'a Config,
     pub(crate) task: &'a Task,
-    pub(crate) pr: &'a PullRequestRef,
-    pub(crate) member: &'a str,
+    pub(crate) pr: &'a ChangeName,
+    /// Its repository.
+    pub(crate) repo: &'a Repo,
+    pub(crate) voice: Voice<'a>,
     pub(crate) role: &'a RoleKey,
     pub(crate) files: &'a [String],
+    pub(crate) now: Timestamp,
 }
 
 impl Approver<'_> {
     /// Whether its approve has to name them: `co` calls the request's reviewers, so it calls this one again.
     pub(crate) fn asked(&self) -> bool {
-        self.task.calls_reviewers(self.pr, &self.config.routing)
+        self.task
+            .calls_reviewers(self.pr, &self.config.routing, self.now)
     }
 
     /// Every file where a tag asks for its role; else what its last approve named, the files that its findings are in and
@@ -93,7 +100,7 @@ impl Approver<'_> {
         if tagged.into_iter().flatten().any(|asked| asked == role) {
             return Offer(vec![EVERY.to_owned()]);
         }
-        let given = self.task.verdicts_of(self.pr, self.member, self.role);
+        let given = self.task.verdicts_of(self.pr, self.voice, self.role);
         let named = given.iter().rev().find(|verdict| !verdict.back.is_empty());
         let named = named.map_or(&[][..], |verdict| &verdict.back);
         let held = BackFiles::of(named);
@@ -138,7 +145,7 @@ impl Approver<'_> {
             let one = Globs::new(vec![glob.to_owned()]);
             let mut files = self.files.iter();
             files.any(|file| {
-                rule.matches(self.pr.repo.as_str(), file)
+                rule.matches(self.repo.as_str(), file)
                     && one.as_ref().is_ok_and(|one| one.holds(file))
             })
         };
@@ -152,6 +159,11 @@ impl Approver<'_> {
 pub(crate) struct Offer(Vec<String>);
 
 impl Offer {
+    /// The files, folders and patterns.
+    pub(crate) fn globs(&self) -> &[String] {
+        &self.0
+    }
+
     /// Whether it holds a file. An approve that names none is refused where it does; else any change brings the request
     /// back to its reviewer.
     pub(crate) fn any(&self) -> bool {

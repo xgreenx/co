@@ -59,6 +59,9 @@ impl Drives for Did {
     }
 }
 
+/// The files of the workflows that release a version and that check a commit.
+const FILES: (&str, &str) = ("release.yml", "ci.yml");
+
 fn repo(name: &str) -> Repo {
     name.parse().expect("a repository")
 }
@@ -79,11 +82,11 @@ impl Line {
     fn open() -> Line {
         let folder = TempDir::new().expect("a folder");
         let file = folder.path().join("next.json");
-        let (news, bell) =
-            TrainNews::of(repo("acme/co"), "release.yml", repo("acme/company"));
+        let (news, bell) = TrainNews::of(repo("acme/co"), FILES, repo("acme/company"));
         let did = Did::default();
+        let built = folder.path().join("built");
         Line {
-            train: Train::of(did.clone(), file.clone(), bell).expect("the duty"),
+            train: Train::of(did.clone(), (file.clone(), built), bell).expect("the duty"),
             _folder: folder,
             file,
             did,
@@ -111,8 +114,9 @@ impl Line {
     }
 }
 
-/// The merge of the next version waits for that look. Breaks: start again after each end; wait for news as the daemon
-/// starts; say nothing of a look that failed.
+/// The merge of the next version waits for that look, and for its checks, whose end has the program find the request open.
+/// Breaks: start again after each end; wait for news as the daemon starts; say nothing of a look that failed, or of a request
+/// that waits.
 #[test]
 fn a_daemon_that_starts_and_a_version_that_is_live_begin_the_next() {
     let mut line = Line::open();
@@ -123,9 +127,8 @@ fn a_daemon_that_starts_and_a_version_that_is_live_begin_the_next() {
         line.after(End::Stopped("a new fault".to_owned())).0,
         ["looked"]
     );
-    for end in [End::Newest, End::Waits] {
-        assert_eq!(line.after(end.clone()).0, [""; 0], "{end:?}");
-    }
+    assert_eq!(line.after(End::Newest).0, [""; 0]);
+    assert_eq!(line.after(End::Waits).0, ["looked"]);
     assert_eq!(line.after(End::Answered).0, ["start"]);
     // What rang, or the hour.
     assert_eq!(line.pass().0, ["start"]);
@@ -173,19 +176,49 @@ fn a_lead_hears_of_a_missed_step_once_the_next_call_misses_one_too() {
     assert!(twice[0].text.contains("no route"), "{twice:?}");
 }
 
-/// The end of the first call has to bring a pass, and a duty hears of no file that is not there as it starts. Breaks: lay
-/// none; lay one over the end of a call.
+/// The end of a call and that of a build have to bring a pass, and a duty hears of no file that is not there as it starts. Breaks: lay
+/// none; follow the calls alone; lay one over the end of a call.
 #[test]
 fn the_file_that_the_duty_follows_is_there_before_the_first_call() {
     let mut line = Line::open();
-    assert!(line.train.follows().iter().all(|file| file.exists()));
+    let built = line._folder.path().join("built");
+    let follows = line.train.follows();
+    assert_eq!(follows, [line.file.clone(), built.clone()]);
+    assert!(follows.iter().all(|file| file.exists()));
     line.pass();
     line.after(End::Waits);
 
     let last = fs::read(&line.file).expect("the last call");
-    let (_, bell) = TrainNews::of(repo("acme/co"), "release.yml", repo("acme/company"));
-    Train::of(line.did.clone(), line.file.clone(), bell).expect("the duty anew");
+    let (_, bell) = TrainNews::of(repo("acme/co"), FILES, repo("acme/company"));
+    Train::of(line.did.clone(), (line.file.clone(), built), bell).expect("the duty anew");
     assert_eq!(fs::read(&line.file).expect("the last call"), last);
+}
+
+/// Breaks: name the reviews alone to whoever merges it; or leave open whose commit has the checks, and the request's is looked at.
+#[test]
+fn a_request_merges_after_its_reviews_and_the_checks_of_the_version() {
+    let of = |laid: &[&str]| Opened {
+        pr: "https://github.com/acme/company/pull/7"
+            .parse()
+            .expect("a request"),
+        head: "a".repeat(40).parse().expect("a commit"),
+        passed: Vec::new(),
+        laid: laid.iter().map(|file| (*file).to_owned()).collect(),
+    };
+    let once = "once every review is in and the checks of the version's own commit on main passed";
+
+    let alone = of(&[]).merges();
+    let texts = of(&["a.md", "b.md"]).merges();
+
+    assert!(
+        alone.starts_with(&format!("It merges by itself {once}")),
+        "{alone}"
+    );
+    assert!(
+        texts.starts_with(&format!("A manager merges it {once}"))
+            && texts.contains("a.md, b.md"),
+        "{texts}"
+    );
 }
 
 /// Break: offer a request at each pass.
@@ -205,9 +238,10 @@ fn a_request_that_was_opened_is_offered_once() {
     assert_eq!(line.pass().0, ["start"]);
 }
 
-/// Breaks: ring at the start of a run; ring for another repository, another workflow or another branch.
+/// Breaks: ring at the start of a release; ring for another repository, another workflow or another branch; miss the start of
+/// the checks on main, or their end.
 #[test]
-fn the_end_of_a_release_and_a_push_to_the_company_s_main_ring() {
+fn the_end_of_a_release_the_checks_on_main_and_a_push_to_the_company_s_main_ring() {
     let line = Line::open();
     let mut bell = line
         .train
@@ -228,12 +262,25 @@ fn the_end_of_a_release_and_a_push_to_the_company_s_main_ring() {
     bell.wait().expect("it rang");
     line.news.hear(&pushed("acme/company", "main"));
     bell.wait().expect("it rang");
+    let checked = |branch: &str| GitHubEvent {
+        branch: Some(branch.to_owned()),
+        ..ended("acme/co", "ci.yml")
+    };
+    line.news.hear(&checked("main"));
+    bell.wait().expect("it rang");
+    line.news.hear(&GitHubEvent {
+        going: true,
+        ..checked("main")
+    });
+    bell.wait().expect("it rang");
 
     line.news.hear(&GitHubEvent {
         going: true,
         ..ended("acme/co", "release.yml")
     });
     line.news.hear(&ended("acme/co", "ci.yml"));
+    line.news.hear(&checked("a-branch"));
+    line.news.hear(&ended("acme/co", "other.yml"));
     line.news.hear(&ended("acme/other", "release.yml"));
     line.news.hear(&pushed("acme/co", "main"));
     line.news.hear(&pushed("acme/company", "tasks"));

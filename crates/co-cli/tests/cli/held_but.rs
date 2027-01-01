@@ -3,15 +3,13 @@
 
 use std::{
     fs,
-    path::PathBuf,
     sync::Arc,
 };
 
 use co_cli::cmd::msg::ring::Company;
 use co_core::{
     At,
-    ForWhom,
-    StaffLimits,
+    Build,
     Way,
     WordId,
     daemon::{
@@ -40,7 +38,10 @@ use co_messages::{
     },
 };
 use co_review::{
-    holds::Untold,
+    at_rest::{
+        Moves,
+        MovesRoute,
+    },
     next_piece::{
         GivenPiece,
         PieceRoute,
@@ -52,6 +53,7 @@ use co_store::{
         Change,
         FOLDER,
     },
+    settings::Settings,
     store::{
         Store,
         StoreError,
@@ -67,6 +69,7 @@ use crate::{
         Ran,
         short_home,
     },
+    ring::unstored,
     stand_in::{
         Answer,
         StandIn,
@@ -129,6 +132,7 @@ impl Case {
             }
             DecisionsRoute::NAME | StandsRoute::NAME => Answer::of(&None::<String>),
             PieceRoute::NAME => Answer::of(&None::<GivenPiece>),
+            MovesRoute::NAME => Answer::of(&Moves::default()),
             HeldRoute::NAME => Answer::of(&None::<Told>),
             _ => Answer::of(&Vec::<Item>::new()),
         });
@@ -344,13 +348,8 @@ fn a_hold_that_leaves_rows_out_stops_no_turn() {
         let company = Company {
             store: Arc::clone(store.reading()),
             kept,
-            limits: StaffLimits::default(),
-            fresh_start: ForWhom::default(),
-            fresh_reviews: None,
-            allowance: 5,
-            work: PathBuf::new(),
-            questions: Box::new(Untold),
-            stages: Box::new(Untold),
+            settings: Settings::of(&Build::compiled()).expect("the settings"),
+            conversations: unstored(),
         };
         company.read().held()
     };

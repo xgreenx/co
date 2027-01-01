@@ -339,3 +339,26 @@ fn a_file_missing_from_the_export_is_still_held_by_its_commit() -> Outcome {
     assert!(!personality.has("agents/none.md")?);
     Ok(())
 }
+
+/// The commit has one name for each file, and the export's folder would answer to more. Break: join a path to the export
+/// with a `.`, a `..` or an empty part in it.
+#[test]
+fn a_path_that_git_does_not_name_a_file_by_is_not_looked_up_in_the_export() -> Outcome {
+    let company = Pinned::open()?;
+    let personality = company.personality(&company.catalog()?);
+    personality.sync()?;
+    fs::write(
+        personality.export.with_file_name("outside.md"),
+        "# Outside\n",
+    )?;
+    for path in [
+        "agents/./CORE.md",
+        "agents//CORE.md",
+        "agents/../agents/CORE.md",
+        "agents/../../outside.md",
+    ] {
+        assert!(!personality.has(path)?, "{path}");
+        assert!(personality.read(path).is_err(), "{path}");
+    }
+    Ok(())
+}

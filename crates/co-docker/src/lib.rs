@@ -28,8 +28,10 @@ pub use containers::{
 pub use disk::{
     GaveBack,
     Kept,
+    NoImage,
     NoSize,
     Size,
+    Space,
     TRIMMER,
     TrimError,
     UNHURRIED,

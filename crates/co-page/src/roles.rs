@@ -252,7 +252,7 @@ impl RoleSetups {
         });
         Ok(Source {
             reader: Reader::of(&self.staff, &*self.screens)?,
-            repos: git.origin().into_iter().collect(),
+            repos: git.github_origin().into_iter().collect(),
             main: self.commits.roles(&main).map_err(refused)?,
             settings: self.build.role_settings()?,
             skills: self.skills(),

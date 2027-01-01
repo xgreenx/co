@@ -18,7 +18,6 @@ use co_core::{
     Refusal,
     StaffLimits,
     StaffRow,
-    SystemClock,
     TaskId,
     TimePart,
     Told,
@@ -28,6 +27,7 @@ use co_core::{
     daemon::Serves as _,
 };
 use co_fixtures::{
+    clock::Hands,
     settings::settings,
     tasks::assigned,
 };
@@ -193,6 +193,11 @@ pub(crate) fn task(id: &str) -> TaskId {
     id.parse().expect("a task")
 }
 
+/// The time of every test here: behind what the tasks' files say, and before each answer, whose moment [`Said::on`] gives.
+fn now() -> Hands {
+    Hands::at("2026-12-31T12:00:00Z".parse().expect("a moment"))
+}
+
 /// The line of an `intake.md` that quotes the owner's `words` of the moment `said`.
 fn saying(said: &str, words: &str) -> String {
     format!("- **{OWNER}, {said}, chat**: \"{words}\"\n")
@@ -213,7 +218,7 @@ impl Said {
             &page.home.path().join("words"),
             Arc::new(Everybody(Arc::clone(&room))),
             settings.clone(),
-            Arc::new(SystemClock),
+            Arc::new(now()),
         ));
         let store = Arc::new(Store::folder(page.home.path().join("tasks")));
         let questions = Questioning {
@@ -223,7 +228,7 @@ impl Said {
                 secrets: Arc::new(settings.clone()),
                 settlements: Arc::new(OpenPrs),
                 hearing: Arc::new(Unasked),
-                clock: Arc::new(SystemClock),
+                clock: Arc::new(now()),
                 settings: settings.clone(),
             },
             store: Arc::clone(store.reading()),
@@ -239,11 +244,11 @@ impl Said {
             notices: WorkNotices {
                 room,
                 staff: page.days.staff.clone(),
-                clock: Arc::new(SystemClock),
+                clock: Arc::new(now()),
                 turn: Mutex::default(),
             },
             questions,
-            clock: Arc::new(SystemClock),
+            clock: Arc::new(now()),
             wakes: mpsc::sync_channel(1).0,
         };
         Said {
@@ -283,7 +288,7 @@ impl Said {
             buttons: None,
             staff: Arc::clone(&self.page.days.staff),
             screens: Arc::clone(&self.page.days.screens),
-            clock: Arc::new(SystemClock),
+            clock: Arc::new(now()),
             build: Build::compiled(),
             sizes: self.page.sizes.clone(),
         };
@@ -389,10 +394,14 @@ impl Said {
             reply: Some(item),
             moved_from: None,
             asks_back: false,
+            acts: Vec::new(),
             files: Vec::new(),
             follows: None,
             offer: false,
             wake: None,
+            about: None,
+            from: None,
+            teller: None,
         }
     }
 
@@ -420,7 +429,7 @@ impl Said {
             at_work: self.at_work.clone(),
             screens: Arc::clone(&self.page.days.screens),
             build: Build::at(build),
-            clock: Arc::new(SystemClock),
+            clock: Arc::new(now()),
         }
     }
 

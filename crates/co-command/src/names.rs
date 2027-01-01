@@ -2,7 +2,8 @@
 //!
 //! A name is a word of `build/company.words`, but for a public repository's own. An id is a decision's, a task's or a
 //! message's; an example has one digit after its zeros, `P-0001`. A credential is what a shape of `approvals.toml` finds.
-//! In a test, an id, a session and a skill count nowhere; a path of a home counts everywhere.
+//! In a test, an id, a session and a skill count nowhere; a path of a home counts everywhere. A made-up credential that
+//! `names.toml` marks by the sum of its lines counts nowhere in what a run takes to the company's own machine.
 
 use std::{
     borrow::Cow,
@@ -19,6 +20,7 @@ use std::{
     },
     io,
     iter,
+    ops::RangeInclusive,
     path::{
         Path,
         PathBuf,
@@ -33,6 +35,7 @@ use co_core::{
     Home,
     IfThere as _,
     Refuses,
+    Repo,
     RunError,
     company::{
         BOT_LOGIN,
@@ -52,10 +55,15 @@ use sha1::{
 use thiserror::Error;
 
 mod credentials;
+mod made_up;
 mod push;
 mod shapes;
 
 use credentials::Credentials;
+use made_up::{
+    LinesSum,
+    MadeUp,
+};
 use push::Git;
 use shapes::Shape;
 
@@ -127,6 +135,8 @@ pub struct NamesFile {
     outside: Vec<Outside>,
     #[serde(default)]
     instead: BTreeMap<String, String>,
+    #[serde(default)]
+    made_up: Vec<MadeUp>,
 }
 
 impl NamesFile {
@@ -167,8 +177,19 @@ pub struct Found {
 enum What {
     Word(String),
     WordInPath(String),
-    Credential,
+    /// The sum of its lines, where a mark may let it go.
+    Credential(Option<LinesSum>),
     Address,
+}
+
+impl Found {
+    /// Its word; none of a credential and an address.
+    fn word(&self) -> Option<&str> {
+        match &self.what {
+            What::Word(word) | What::WordInPath(word) => Some(word),
+            What::Credential(_) | What::Address => None,
+        }
+    }
 }
 
 impl fmt::Display for Found {
@@ -177,7 +198,7 @@ impl fmt::Display for Found {
         match &self.what {
             What::Word(word) => f.write_str(word),
             What::WordInPath(word) => write!(f, "{word}, in its name"),
-            What::Credential => f.write_str("a credential"),
+            What::Credential(_) => f.write_str("a credential"),
             What::Address => f.write_str(
                 "a mail address that is neither GitHub's private one nor the owner's",
             ),
@@ -230,6 +251,44 @@ impl Finds {
         }
     }
 
+    /// Adds a credential that stands on `lines`, counted from 0, of what is told as `place`.
+    fn add_credential(
+        &mut self,
+        place: &str,
+        lines: &RangeInclusive<usize>,
+        sum: Option<LinesSum>,
+    ) {
+        self.add(
+            format!("{place}:{}", lines.start() + 1),
+            What::Credential(sum),
+        );
+    }
+
+    fn extend(&mut self, others: Finds) {
+        for Found { place, what } in others.all {
+            self.add(place, what);
+        }
+    }
+
+    /// Those that stop a run from leaving for the company's own machine, the first few of them, and what lets a made-up
+    /// credential go; none where nothing was found.
+    pub fn stops(&self) -> Option<String> {
+        const SHOWN: usize = 3;
+        let shown = self.all.iter().take(SHOWN).map(|found| match &found.what {
+            What::Credential(Some(sum)) => format!("{found}, lines = \"{sum}\""),
+            _ => found.to_string(),
+        });
+        let mut told: Vec<String> = shown.collect();
+        if self.all.len() > SHOWN {
+            told.push(format!("and {} more", self.all.len() - SHOWN));
+        }
+        let marks = |found: &Found| matches!(found.what, What::Credential(Some(_)));
+        if self.all.iter().any(marks) {
+            told.push(MadeUp::HOW.to_owned());
+        }
+        (!told.is_empty()).then(|| told.join("\n"))
+    }
+
     /// Whether nothing was found.
     pub fn is_empty(&self) -> bool {
         self.all.is_empty()
@@ -238,6 +297,31 @@ impl Finds {
     /// Whether somebody's own mail address is among them.
     fn address(&self) -> bool {
         self.all.iter().any(|found| found.what == What::Address)
+    }
+
+    /// Each word among them, one in a path too.
+    fn words(&self) -> BTreeSet<&str> {
+        self.all.iter().filter_map(Found::word).collect()
+    }
+
+    /// Those that are none of `words`.
+    fn without(self, words: &HashSet<String>) -> Finds {
+        let mut rest = Finds::default();
+        for Found { place, what } in self
+            .all
+            .into_iter()
+            .filter(|found| !found.word().is_some_and(|word| words.contains(word)))
+        {
+            rest.add(place, what);
+        }
+        rest
+    }
+
+    /// The credentials among them.
+    fn credentials(mut self) -> Finds {
+        self.all
+            .retain(|found| matches!(found.what, What::Credential(_)));
+        self
     }
 
     /// Whether `word` stands anywhere but in a path.
@@ -270,6 +354,12 @@ impl Counts {
         ids: true,
         skills: true,
     };
+    /// The names alone.
+    const NAMES: Counts = Counts {
+        names: true,
+        ids: false,
+        skills: false,
+    };
 }
 
 /// A file of the code.
@@ -283,6 +373,27 @@ struct File<'f> {
     /// Whether a push sends it, where a skill's name counts too.
     sent: bool,
     text: Cow<'f, str>,
+    /// What strangers read at its path already.
+    public: Option<&'f str>,
+    /// Whether a mark lets a credential in it go.
+    marks: bool,
+}
+
+impl File<'_> {
+    /// Whether strangers read its `lines`, counted from 0, at its path already, word for word and one behind the other.
+    fn is_public(&self, lines: RangeInclusive<usize>) -> bool {
+        let count = lines.end() - lines.start() + 1;
+        let ours: Vec<&str> = self
+            .text
+            .split('\n')
+            .skip(*lines.start())
+            .take(count)
+            .collect();
+        self.public.is_some_and(|public| {
+            let public: Vec<&str> = public.split('\n').collect();
+            public.windows(count).any(|theirs| theirs == ours)
+        })
+    }
 }
 
 /// The names, shapes and addresses the search knows.
@@ -293,6 +404,8 @@ pub struct Names {
     public: Option<Regex>,
     credentials: Credentials,
     outside: Vec<Outside>,
+    /// The lines on which a made-up credential stands.
+    made_up: HashSet<LinesSum>,
     /// What to write in place of a word, by the word.
     instead: BTreeMap<String, String>,
     /// The company's skills whose names are no single word.
@@ -334,7 +447,11 @@ impl Names {
             let pattern = (!of.is_empty()).then(|| Regex::new(&pattern));
             pattern.transpose().map_err(NamesError::Words)
         };
-        let NamesFile { outside, instead } = NamesFile::of(build)?;
+        let NamesFile {
+            outside,
+            instead,
+            made_up,
+        } = NamesFile::of(build)?;
         let git = Git::new(env);
         let mut signers: Vec<String> =
             BOT_LOGIN.get().map(str::to_owned).into_iter().collect();
@@ -349,6 +466,7 @@ impl Names {
             )?,
             credentials: Credentials::of(build)?,
             outside,
+            made_up: made_up.into_iter().map(|one| one.lines).collect(),
             instead,
             skills: Names::skills(home)?,
             owner,
@@ -397,6 +515,38 @@ impl Names {
         finds
     }
 
+    /// The same of a text that goes onto a request of `repo`: that repository's own name is no secret there. Another one of its
+    /// owner's that no stranger reads is found.
+    pub fn text_on(&self, text: &str, repo: &Repo) -> Finds {
+        let mut finds = self.text(text);
+        let own: HashSet<String> = finds
+            .words()
+            .into_iter()
+            .filter(|word| repo.as_str().contains(&word.to_lowercase()))
+            .map(str::to_owned)
+            .collect();
+        finds = finds.without(&own);
+        for (number, line) in (1..).zip(text.lines()) {
+            let line = line.to_lowercase();
+            for (at, start) in line.match_indices(repo.owner()) {
+                let name = line[at + start.len()..].strip_prefix('/').unwrap_or("");
+                let end =
+                    name.find(|c: char| !(c.is_alphanumeric() || "-_.".contains(c)));
+                let name = name[..end.unwrap_or(name.len())].trim_end_matches('.');
+                let other = format!("{}/{name}", repo.owner());
+                let is_secret = !name.is_empty()
+                    && other != repo.as_str()
+                    && !PUBLIC_REPOSITORIES
+                        .iter()
+                        .any(|one| one.eq_ignore_ascii_case(&other));
+                if is_secret {
+                    finds.add(format!("text:{number}"), What::Word(other));
+                }
+            }
+        }
+        finds
+    }
+
     /// What the files below `root` hold, but for a build's folder, the packages a build brings and git's own. A skill's
     /// name counts in none: an older branch still holds one that the main branch has lost, and has to build.
     pub fn tree(&self, root: &Path) -> Result<Finds, NamesError> {
@@ -419,6 +569,15 @@ impl Names {
             }
         }
         Ok(finds)
+    }
+
+    /// The same for a clone whose settings others may have written: git starts no program that they name to fetch what it
+    /// lacks.
+    pub fn steady(self) -> Names {
+        Names {
+            git: self.git.steady(),
+            ..self
+        }
     }
 
     /// What the files at `paths` below `root` hold, counted as [`Names::tree`] counts them.
@@ -465,6 +624,8 @@ impl Names {
             outside: self.outside(&place, || Outside::blob(&held)),
             sent: false,
             text: String::from_utf8_lossy(&held),
+            public: None,
+            marks: false,
         };
         self.read_file(&file, finds);
         Ok(())
@@ -508,6 +669,16 @@ impl Names {
         words
     }
 
+    /// Whether nothing but a name counts in `word`. A search for names finds a home too, and a line of the settings may match an
+    /// id or a skill.
+    fn is_name_alone(&self, word: &str) -> bool {
+        let other = Counts {
+            names: false,
+            ..Counts::ALL
+        };
+        self.words(word, other).is_empty()
+    }
+
     /// Takes the words of `line` into `finds`: as it stands, and as it reads once a program has turned its escapes into
     /// white space.
     fn read_line(&self, place: &str, line: &str, counts: Counts, finds: &mut Finds) {
@@ -518,7 +689,7 @@ impl Names {
         }
     }
 
-    /// Takes what a file holds.
+    /// Takes what a file holds, but for what stands on lines that are public at its path.
     fn read_file(&self, file: &File<'_>, finds: &mut Finds) {
         let tests = TESTS.is_match(file.path);
         let counts = Counts {
@@ -526,20 +697,29 @@ impl Names {
             ids: !tests,
             skills: !tests && file.sent,
         };
-        for (number, line) in (1..).zip(file.text.lines()) {
-            self.read_line(&format!("{}:{number}", file.place), line, counts, finds);
+        for (at, line) in file.text.lines().enumerate() {
+            let mut held = Finds::default();
+            let place = format!("{}:{}", file.place, at + 1);
+            self.read_line(&place, line, counts, &mut held);
+            if !held.is_empty() && !file.is_public(at..=at) {
+                finds.extend(held);
+            }
         }
-        self.read_credentials(&file.place, &file.text, finds);
+        for lines in self.credentials(&file.text) {
+            if file.is_public(lines.clone()) {
+                continue;
+            }
+            // From the file's own lines: one of the readings has white space for what it escapes.
+            let sum = file.marks.then(|| LinesSum::of(&file.text, &lines));
+            if !sum.as_ref().is_some_and(|sum| self.made_up.contains(sum)) {
+                finds.add_credential(&file.place, &lines, sum);
+            }
+        }
     }
 
     /// Takes the names in a file's own path.
     fn read_path(&self, path: &str, finds: &mut Finds) {
-        let counts = Counts {
-            names: true,
-            ids: false,
-            skills: false,
-        };
-        for word in self.words(path, counts) {
+        for word in self.words(path, Counts::NAMES) {
             finds.add(path, What::WordInPath(word.to_owned()));
         }
     }
@@ -560,7 +740,9 @@ impl Names {
                 }
             }
         }
-        self.read_credentials(place, text, finds);
+        for lines in self.credentials(text) {
+            finds.add_credential(place, &lines, None);
+        }
     }
 
     /// Takes the name of the company's that a commit is made or signed under, and somebody's own mail address.
@@ -582,13 +764,11 @@ impl Names {
         }
     }
 
-    fn read_credentials(&self, place: &str, text: &str, finds: &mut Finds) {
-        for said in readings(text) {
-            for at in self.credentials.places(&said) {
-                let line = said[..at].matches('\n').count() + 1;
-                finds.add(format!("{place}:{line}"), What::Credential);
-            }
-        }
+    /// The lines of `text` that each credential stands on, counted from 0.
+    fn credentials(&self, text: &str) -> Vec<RangeInclusive<usize>> {
+        readings(text)
+            .flat_map(|said| self.credentials.lines(&said).collect::<Vec<_>>())
+            .collect()
     }
 }
 

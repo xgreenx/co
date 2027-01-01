@@ -53,14 +53,14 @@ const CARD_NAMES: &[Name] = &[
     ("    halt(task)", "page/`card.js`/halt().", None),
     ("    halt(task)", "page/`card.js`/card().(task)", None),
     ("  const again", "page/`dom.js`/button().", None),
-    ("  const again", "page/`card.js`/redo.", None),
+    ("  const again", "page/`card.js`/redo().", None),
     ("  return [stop", "page/`card.js`/sorted().", None),
     (
         "function halt",
         "page/`card.js`/halt().",
         Some("function halt"),
     ),
-    ("const redo", "page/`card.js`/redo.", Some("const redo")),
+    ("const redo", "page/`card.js`/redo().", Some("const redo")),
     ("const redo", "page/`wide.js`/wide().", None),
     (
         "function sorted",
@@ -103,7 +103,7 @@ const DOM_NAMES: &[Name] = &[
     ("export const byId", "page/`dom.js`/", Some("")),
     (
         "export const byId",
-        "page/`dom.js`/byId.",
+        "page/`dom.js`/byId().",
         Some("export const byId"),
     ),
     (
@@ -165,7 +165,7 @@ fn page(file: &str) -> Post {
         .position(|(name, ..)| *name == file)
         .expect("a script");
     scripts.swap(0, at);
-    Post::page(&scripts, SPEC)
+    Post::page(&scripts, SPEC, &[])
 }
 
 /// Each name that the change of `old` to `new` in `file` changes, with the ways up from it.
@@ -211,7 +211,39 @@ fn a_button_is_named_by_its_words() {
     );
 }
 
-/// Breaks, each in turn: leave what stands at the top of a script to nobody; or call a scroll a button.
+/// Breaks: read a template in a template by a call of the same function.
+#[test]
+fn templates_stand_in_each_other_as_deep_as_they_like() {
+    let deep = 100_000;
+    let (opens, closes) = ("`${".repeat(deep), "}`".repeat(deep));
+    let halted = "is ${{ a: '}' }.a} halted";
+    let nested = ways("page/card.js", halted, &format!("is ${{{opens}1{closes}}}"));
+    assert!(!nested.is_empty());
+    assert_eq!(nested, ways("page/card.js", halted, "stands"));
+}
+
+/// Breaks: read a script for its code, however large it is.
+#[test]
+fn a_script_that_nobody_wrote_shows_no_button() {
+    let halted = "is ${{ a: '}' }.a} halted";
+    assert_eq!(
+        ways("page/card.js", halted, &"=".repeat(4 << 20)),
+        [("page::card.js::halt".to_owned(), Vec::new())]
+    );
+}
+
+/// Breaks: count the lines from the start of the text for each import; or read on to its end for each `export {` that
+/// nothing closes. Then this takes hours.
+#[test]
+fn many_imports_are_read_in_one_pass() {
+    let halted = "is ${{ a: '}' }.a} halted";
+    let many = "\nexport {\nimport'a'".repeat(200_000);
+    let text = format!("stands`\n}}\n{many}\nfunction last() {{\n  return `");
+    assert!(!ways("page/card.js", halted, &text).is_empty());
+}
+
+/// Breaks, each in turn: leave what stands at the top of a script to nobody; call a scroll a button; or take the end of a
+/// signal, which something else began, for an entry point.
 #[test]
 fn a_listener_without_words_is_named_by_its_event() {
     assert_eq!(
@@ -227,6 +259,8 @@ fn a_listener_without_words_is_named_by_its_event() {
     let sorted = ways("page/card.js", "all.sort()", "all.toSorted()");
     let by = "Handler scroll in page::card.js::lists, untested: page::card.js::lists";
     assert!(sorted[0].1.contains(&by.to_owned()), "{sorted:?}");
+    let ended = ways("page/card.js", "'scroll'", "'abort'");
+    assert_eq!(ended, [("page::card.js::lists".to_owned(), Vec::new())]);
 }
 
 /// Break: take the function that hands a listener on for the button.
@@ -235,6 +269,21 @@ fn what_makes_the_buttons_is_none_itself() {
     let made = ways("page/dom.js", "detail < 2", "detail < 3");
     let card = "Button Stop it, Do it (again), Do it: page::card.js::card".to_owned();
     assert_eq!(made, [("page::dom.js::button".to_owned(), vec![card])]);
+}
+
+/// Breaks: take a constant that holds a function for a value, and those who call it stand among its readers.
+#[test]
+fn a_function_in_a_constant_has_callers() {
+    let post = page("page/card.js");
+    let head = post.change(&[("wide(3)", "wide(4)")]);
+    let reaches = post.reaches(&post.base, head);
+    let callers = reaches.steps.iter().map(|step| {
+        let names = step.callers.iter().map(|caller| caller.step.name.as_str());
+        names.collect::<Vec<_>>()
+    });
+    let callers: Vec<Vec<&str>> = callers.collect();
+    assert_eq!(callers.first(), Some(&vec!["page::card.js::card"]));
+    assert!(reaches.users.is_empty());
 }
 
 /// Breaks: read a script by the rules of Rust, and what stands inside a function is a name of its own; or take a comment or
@@ -246,7 +295,7 @@ fn a_new_function_is_known_and_a_comment_changes_nothing() {
         "page/card.js",
         ("const redo = () => wide(3)", with),
         &[
-            ("const redo", "page/`card.js`/redo.", Some("const redo")),
+            ("const redo", "page/`card.js`/redo().", Some("const redo")),
             ("const redo", "page/`card.js`/fresh().", None),
             (
                 "function fresh()",

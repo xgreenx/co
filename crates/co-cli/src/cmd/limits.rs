@@ -35,9 +35,12 @@ use crate::{
     Company,
     Context,
     NO,
-    cmd::msg::{
-        Print,
-        ring::Machine,
+    cmd::{
+        msg::{
+            Print,
+            ring::Machine,
+        },
+        run::stopped::Stopped,
     },
 };
 
@@ -80,9 +83,9 @@ enum Unread {
     /// The tasks or the staff log.
     #[error(transparent)]
     Directory(#[from] DirectoryError),
-    /// The members' conversations: the ringer's `ring.json` or the session records.
+    /// The members' conversations, by the ringer's `ring.json` or the session records, or this member's rows.
     #[error(transparent)]
-    Conversations(#[from] Refusal),
+    Refused(#[from] Refusal),
 }
 
 /// What `co cut` tells the session that runs it.
@@ -106,13 +109,14 @@ impl Cut<'_> {
         Ok(cut.verdict().unwrap_or_else(Verdict::untold))
     }
 
-    /// The owner's hold first; then, once this member's newest marker has settled, the cuts' verdict on it. After each
-    /// wait the hold and the markers are read anew: a hold or a marker written during it counts as an earlier one does.
+    /// The owner's hold first, where it stops every turn or each row of this member; then, once this member's newest marker
+    /// has settled, the cuts' verdict on it. After each wait the hold and the markers are read anew: a hold or a marker
+    /// written during it counts as an earlier one does.
     fn verdict(&self) -> Result<Verdict, Unread> {
         let reads = Reads::default();
         loop {
             let roster = Roster::of(self.store)?;
-            if let Some(hold) = &roster.hold {
+            if let Some(hold) = roster.full_hold() {
                 return Ok(Self::wait(hold.to_string()));
             }
             let directory = Directory::load(self.store)?;
@@ -121,6 +125,10 @@ impl Cut<'_> {
                     "cannot tell: this session is no member; wait for {OWNER}"
                 )));
             };
+            let stopped = Stopped::of(self.store, directory.label(me))?;
+            if let Some(stopped) = stopped.filter(Stopped::holds_each_row) {
+                return Ok(Self::wait(stopped.hold().to_string()));
+            }
             let staff = Machine::staff(&self.home, &directory, &roster)?;
             let cuts = staff.at(self.now(), &reads);
             let left = cuts.settles(me);

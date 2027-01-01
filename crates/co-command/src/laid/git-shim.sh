@@ -1,7 +1,8 @@
 #!/bin/sh
-# co shim: git with the https and file transports alone, so no ext:: address runs a command, and with traces that hide
+# co shim: git with the https and file transports, so no ext:: address runs a command, and with traces that hide
 # credentials. A read of the list below goes straight to the real git, which is the first on PATH without this mark. Any
-# other call goes to `co git`, which refuses it or runs it; without `co` it does not run. A SessionStart hook puts this
+# other call goes to `co git`, which refuses it or runs it, by ssh too where a project of the company has its origin by it;
+# without `co` it does not run. A SessionStart hook puts this
 # folder first on PATH.
 GIT_ALLOW_PROTOCOL=https:file
 export GIT_ALLOW_PROTOCOL

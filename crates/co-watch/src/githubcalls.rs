@@ -1,5 +1,6 @@
-//! What the daemon asked of GitHub, minute by minute: a log on the disk, its sums for `co github` beside what GitHub
-//! counted, and a word to a developer when a limit runs out.
+//! What the daemon asked of GitHub, and members' gh with a token of the App, minute by minute: a log on the disk, its sums
+//! for `co github` beside what GitHub counted, and a word to a developer and to the member who asks most when a limit runs
+//! out.
 
 use std::{
     cmp::Reverse,
@@ -23,8 +24,8 @@ use std::{
 
 use co_core::{
     At,
-    DEVELOPER,
     IfThere as _,
+    TEAM_LEAD,
 };
 use co_github::{
     Counted,
@@ -35,6 +36,7 @@ use co_github::{
     Part,
     Payer,
     Quota,
+    Reason,
     Route,
     Times,
 };
@@ -114,13 +116,16 @@ impl Counter {
     }
 }
 
-/// The calls of one part of the daemon at one route.
+/// The calls of one part of the daemon, or of one member, at one route.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Call {
     /// The limit they took from.
     pub quota: Quota,
     /// The part.
     pub part: Part,
+    /// Why it asked, where it says so.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub why: Option<Reason>,
     /// The route.
     pub route: Route,
     /// How many.
@@ -251,6 +256,7 @@ impl GitHubCalls {
                 payer,
                 quota,
                 part,
+                why,
                 route,
             },
             times,
@@ -259,6 +265,7 @@ impl GitHubCalls {
             payers.entry(payer).or_default().push(Call {
                 quota,
                 part,
+                why,
                 route,
                 times,
             });
@@ -363,7 +370,7 @@ struct RunsOut {
     limit: Limit,
     lasts: SignedDuration,
     again: Timestamp,
-    /// The daemon's own calls in `span`.
+    /// The calls that were counted in `span`.
     calls: Sums,
     span: SignedDuration,
     /// What was used of the limit in `span`, by the daemon and everybody else.
@@ -377,6 +384,8 @@ pub struct RanOut(BTreeMap<String, i64>);
 impl Duty for GitHubCalls {
     const NAME: &'static str = "github-calls";
     const EVERY: Duration = EVERY;
+    /// Its words go to leads and managers alone.
+    const WAITS: bool = false;
     type Told = RanOut;
     type Error = io::Error;
 
@@ -404,7 +413,7 @@ impl Duty for GitHubCalls {
                     continue;
                 };
                 if told.0.insert(key.clone(), out.limit.reset).is_none() {
-                    tells.push(Tell::ask(DEVELOPER, out.said(&key), Wake::Now));
+                    tells.push(out.tell(&key));
                 }
             }
         }
@@ -413,29 +422,47 @@ impl Duty for GitHubCalls {
 }
 
 impl RunsOut {
-    /// What the developer hears of the limit `key`.
+    /// The part that asked most, with its routes, and whether its calls are at least as many as what no counted call accounts for.
+    fn largest(&self) -> Option<(&Part, Routes<'_>, bool)> {
+        let (part, routes) = self.calls.parts().into_iter().next()?;
+        let is_most = routes.calls() >= self.uncounted();
+        Some((part, routes, is_most))
+    }
+
+    /// How much of what was used no counted call accounts for.
+    fn uncounted(&self) -> u64 {
+        self.used.saturating_sub(self.calls.calls())
+    }
+
+    /// What a team lead hears of the limit `key`: it is of no piece of work, and names the member whose gh used most.
+    fn tell(&self, key: &str) -> Tell {
+        Tell::act(TEAM_LEAD, self.said(key), Wake::Now)
+    }
+
+    /// What they hear of the limit `key`.
     fn said(&self, key: &str) -> String {
         let Limit { limit, used, .. } = self.limit;
         let lasts = match self.lasts.as_mins() {
             0 if used >= limit => "is used up".to_owned(),
             minutes => format!("runs out in {} minutes", minutes.max(1)),
         };
-        let largest = self.calls.parts().into_iter().next();
-        let cause = largest.map_or_else(
-            || {
-                "The daemon asked nothing of it: others on this login did, and `co github` does not show their calls. \
-                 Find who asks so often and mend that."
-                    .to_owned()
-            },
-            |(part, routes)| {
-                format!(
-                    "Of the daemon's {} calls the largest caller is {part}: {routes}. What these do not account for went \
-                     to others on this login, whose calls `co github` does not show. Find why the largest asks so often \
-                     and mend that; `co github` shows the daemon's hour.",
-                    self.calls.calls()
-                )
-            },
-        );
+        let counted = self.calls.calls();
+        let cause = match self.largest() {
+            None => "No counted call took from it: others on this login did, and `co github` does not show their calls. \
+                     Find who asks so often and mend that."
+                .to_owned(),
+            Some((part, routes, true)) => format!(
+                "Of the {counted} counted calls the largest caller is {part}: {routes}. What these do not account for went to \
+                 queries that cost more than one, and to others on this login, whose calls `co github` does not show. \
+                 Find why the largest asks so often and mend that; `co github` shows the last hour."
+            ),
+            Some((part, routes, false)) => format!(
+                "No counted call accounts for {} of them: they went to queries that cost more than one, or to others on this \
+                 login, whose calls `co github` does not show. Find who that is and mend it. Of the {counted} counted calls \
+                 the largest caller is {part}: {routes}.",
+                self.uncounted()
+            ),
+        };
         format!(
             "**GitHub's limit of {key} {lasts}:** {used} of {limit} are used, and it begins anew at {}. In the last {} \
              minutes {} went. {cause}",
@@ -449,6 +476,38 @@ impl RunsOut {
 /// Calls summed by part and route.
 #[derive(Clone, Debug, Default)]
 struct Sums(BTreeMap<Part, BTreeMap<Route, Times>>);
+
+/// The calls of the parts that say why they ask, by part, route and reason.
+#[derive(Default)]
+struct Reasons<'c>(BTreeMap<&'c Part, BTreeMap<&'c Route, BTreeMap<&'c Reason, u64>>>);
+
+impl<'c> Reasons<'c> {
+    fn of(calls: impl IntoIterator<Item = &'c Call>) -> Reasons<'c> {
+        let mut reasons = Reasons::default();
+        for call in calls {
+            if let Some(why) = &call.why {
+                let routes = reasons.0.entry(&call.part).or_default();
+                let whys = routes.entry(&call.route).or_default();
+                *whys.entry(why).or_default() += call.times.calls;
+            }
+        }
+        reasons
+    }
+
+    /// The lines on `part`, one for each route, with the reason of most calls first.
+    fn lines(&self, part: &Part) -> Vec<String> {
+        let routes = self.0.get(part).into_iter().flatten();
+        let lines = routes.map(|(route, whys)| {
+            let mut whys: Vec<_> = whys.iter().collect();
+            whys.sort_by_key(|(_, calls)| Reverse(**calls));
+            let whys = whys
+                .into_iter()
+                .map(|(why, calls)| format!("{calls} for {why}"));
+            format!("    {route}: {}", whys.collect::<Vec<_>>().join(", "))
+        });
+        lines.collect()
+    }
+}
 
 impl Sums {
     fn of<'c>(calls: impl IntoIterator<Item = &'c Call>) -> Sums {
@@ -608,12 +667,17 @@ impl fmt::Display for Report {
             if !unnamed.is_empty() {
                 writeln!(
                     f,
-                    "  not in the daemon's calls: {}; members' own commands, and queries that cost more than one",
+                    "  not in these calls: {}; queries that cost more than one, pages after a member's first, and others on \
+                     this login",
                     unnamed.join(", ")
                 )?;
             }
+            let reasons = Reasons::of(minutes.iter().flat_map(|minute| &minute.calls));
             for (part, routes) in sums.parts() {
                 writeln!(f, "  {part}: {routes}")?;
+                for line in reasons.lines(part) {
+                    writeln!(f, "{line}")?;
+                }
             }
             if self.day {
                 // The minutes stand in their order, so those of one hour stand together.

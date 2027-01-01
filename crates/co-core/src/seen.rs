@@ -1,6 +1,7 @@
 //! A text as a reader sees it, without the characters that show nothing themselves.
 
 use std::{
+    borrow::Cow,
     fmt::{
         self,
         Write as _,
@@ -20,6 +21,9 @@ pub trait AsSeen {
     /// The text with its line breaks and tabs, without every other character a reader does not see.
     fn shown(&self) -> String;
 
+    /// The text without the commands of a terminal in it, such as its colours, and with all else as it stands.
+    fn uncoloured(&self) -> Cow<'_, str>;
+
     /// The ways a judge reads the text: without what a reader does not see, and with a space where that stood, since a
     /// mark may split a name as well as stand against it.
     fn readings(&self) -> impl Iterator<Item = String>;
@@ -31,10 +35,14 @@ impl AsSeen for str {
     }
 
     fn shown(&self) -> String {
-        let text = COMMAND.replace_all(self, "");
-        text.chars()
+        self.uncoloured()
+            .chars()
             .filter(|c| matches!(c, '\n' | '\t') || !unseen(*c))
             .collect()
+    }
+
+    fn uncoloured(&self) -> Cow<'_, str> {
+        COMMAND.replace_all(self, "")
     }
 
     fn readings(&self) -> impl Iterator<Item = String> {

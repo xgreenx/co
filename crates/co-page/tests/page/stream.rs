@@ -38,7 +38,7 @@ use co_ledger::{
 };
 use co_messages::{
     button::Mark,
-    envelope::Kind,
+    envelope::Sort,
     messages::{
         record::{
             Awaited,
@@ -625,6 +625,7 @@ fn crew(members: &[&str]) -> Crew {
         state: Presence::Working,
         since: None,
         stands: None,
+        holds: None,
     };
     Crew {
         members: members.iter().map(member).collect(),
@@ -643,8 +644,10 @@ fn each_part_the_table_comes_from_ends_a_wait() {
             Part::Store,
             Part::Prs,
             Part::Looks,
+            Part::Movers,
             Part::Served,
             Part::Line,
+            Part::Seats,
             Part::Answers,
         ] {
             scope.spawn(move || {
@@ -1759,7 +1762,7 @@ fn said(n: u32, second: u32) -> Message {
         at: at(second),
         from: "ada".parse().expect("a name"),
         to: vec!["bo".parse().expect("a name")],
-        kind: Kind::Ask,
+        kind: Sort::Ask,
         re: None,
         task: None,
     }

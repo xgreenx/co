@@ -12,6 +12,7 @@ use co_core::{
     Repo,
 };
 use co_github::{
+    BranchChecks,
     ByPr,
     Ci,
     GitHub,
@@ -33,6 +34,7 @@ pub struct Ahead {
     checks: ByPr<Ci>,
     looks: ByPr<Look>,
     branches: Kept<Repo, String>,
+    branch_checks: Kept<(Repo, String), BranchChecks>,
     runs: Kept<(Repo, String), Vec<WorkflowRun>>,
     jobs: Kept<(Repo, u64), Vec<JobAttempt>>,
 }
@@ -92,7 +94,20 @@ impl Ahead {
             .get(repo.clone(), || github.repo_default_branch(repo))
     }
 
-    /// The runs of `workflow` that a push to `branch`, the default one of `repo`, started.
+    /// How each check of `branch` of `repo` last ended.
+    pub(crate) fn branch_checks(
+        &self,
+        github: &impl GitHub,
+        repo: &Repo,
+        branch: &str,
+    ) -> Result<BranchChecks, GitHubError> {
+        self.branch_checks
+            .get((repo.clone(), branch.to_owned()), || {
+                github.branch_checks(repo, branch)
+            })
+    }
+
+    /// The runs of `workflow` that test `branch`, the default one of `repo`, the newest first.
     pub(crate) fn runs(
         &self,
         github: &impl GitHub,
@@ -100,7 +115,7 @@ impl Ahead {
         workflow: &str,
     ) -> Result<Vec<WorkflowRun>, GitHubError> {
         self.runs.get((repo.clone(), workflow.to_owned()), || {
-            github.runs(repo, workflow, "push", Some(branch))
+            github.main_runs(repo, workflow, branch)
         })
     }
 

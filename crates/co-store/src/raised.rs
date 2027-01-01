@@ -2,7 +2,10 @@
 //! company's messages hold.
 
 use std::{
-    collections::BTreeMap,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
     fmt,
 };
 
@@ -14,15 +17,19 @@ use co_core::{
     QuestionId,
     Refusal,
     TaskId,
+    details::Say,
 };
 use serde::{
     Deserialize,
     Serialize,
 };
 
-use crate::task::{
-    Recorded,
-    Task,
+use crate::{
+    order::Subtask,
+    task::{
+        Recorded,
+        Task,
+    },
 };
 
 /// What names a thing raised in a task.
@@ -100,7 +107,14 @@ pub enum Stands {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Answer {
-    /// The words that answered it: a member's, or the owner's on the page or in a decision.
+    /// The owner chose this one of the answers that the question offered.
+    Chosen {
+        /// The answer.
+        say: Say,
+        /// It with what follows it, for a reader.
+        words: String,
+    },
+    /// The words that answered it: a member's, or the owner's own on the page or in a decision.
     Words(String),
     /// Answered, with no words kept to judge it by: the owner's files alone, or a line an earlier co wrote.
     Wordless,
@@ -109,12 +123,28 @@ pub enum Answer {
 }
 
 impl Answer {
+    /// The answer that agrees to what a question of co's own proposes.
+    pub const YES: &str = "yes";
+
     /// The words that answered; none where none were kept.
     pub fn words(&self) -> Option<&str> {
         match self {
-            Answer::Words(words) => Some(words),
+            Answer::Chosen { words, .. } | Answer::Words(words) => Some(words),
             Answer::Wordless | Answer::TakenBack => None,
         }
+    }
+
+    /// Whether it is `answer`: the choice itself, `yes` and not `yes, for a week`. Free words and a line that an earlier co
+    /// wrote name no choice, so theirs begin with it, in any case: `Yes: the menu goes live` begins with `yes`.
+    pub fn says(&self, answer: &str) -> bool {
+        if let Answer::Chosen { say, .. } = self {
+            return say.is_given_by(answer);
+        }
+        let words = self.words().unwrap_or_default().trim_start();
+        let Some((head, rest)) = words.split_at_checked(answer.len()) else {
+            return false;
+        };
+        head.eq_ignore_ascii_case(answer) && !rest.starts_with(char::is_alphanumeric)
     }
 }
 
@@ -126,6 +156,9 @@ pub struct TaskQuestions {
     /// How each ended question was answered, by its id.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     answers: BTreeMap<QuestionId, Answer>,
+    /// The rows that a message waits at.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    asks_wait: BTreeSet<Subtask>,
 }
 
 impl FromIterator<(TaskId, Raised)> for TaskQuestions {
@@ -164,13 +197,26 @@ impl TaskQuestions {
         self
     }
 
+    /// These, with each of `rows` noted as one that a message waits at.
+    pub fn with_asks_at(mut self, rows: impl IntoIterator<Item = Subtask>) -> Self {
+        self.asks_wait.extend(rows);
+        self
+    }
+
+    /// The rows that a message waits at.
+    pub fn asks_wait(&self) -> &BTreeSet<Subtask> {
+        &self.asks_wait
+    }
+
     /// How `question` was answered; none while it is open.
     pub fn answer(&self, question: &QuestionId) -> Option<&Answer> {
         self.answers.get(question)
     }
 
-    /// These, with the line of each open question of `task` replaced by one that says who may read it.
+    /// These, with the line of each open question of `task` replaced by one that says who may read it, and without its rows
+    /// that a message waits at.
     pub fn without_texts(mut self, task: &TaskId) -> TaskQuestions {
+        self.asks_wait.retain(|row| row.task != *task);
         for raised in self.asked.get_mut(task).into_iter().flatten() {
             if let Stands::Open { what, beside, .. } = &mut raised.stands {
                 *what = format!("its text stays with the members of {task}");

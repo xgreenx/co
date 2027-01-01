@@ -147,7 +147,7 @@ fn one_member_hears_of_a_piece_at_a_time_until_the_routing_table_says_how_many()
 /// Break: take a missing line for every member, read `all` as the name of one, or a role as nobody.
 #[test]
 fn a_rule_for_members_is_on_for_nobody_until_the_routing_table_says_for_whom() {
-    for key in ["next_piece", "fresh_start"] {
+    for key in ["next_piece", "news"] {
         let company = Rewritten::new();
         let serves = |name: &str, role: &str| {
             let routing = Config::load(&company.build())
@@ -155,7 +155,7 @@ fn a_rule_for_members_is_on_for_nobody_until_the_routing_table_says_for_whom() {
                 .routing;
             let rule = match key {
                 "next_piece" => routing.next_piece,
-                _ => routing.fresh_start,
+                _ => routing.news,
             };
             rule.serves(name, role)
         };
@@ -237,6 +237,55 @@ fn the_seats_read_in_their_order() {
 fn the_review_task_reads() {
     let task = build().review_task().expect("reviews.toml reads");
     assert_eq!(task.as_deref(), Some("T-0004"));
+}
+
+/// Breaks: make tasks where the settings name nobody; or cover a repository of another account.
+#[test]
+fn whose_requests_make_a_task_reads() {
+    let company = Rewritten::new();
+    let theirs = || company.build().theirs().expect("reviews.toml reads");
+    assert_eq!(theirs(), None);
+    company.rewrite(
+        "reviews.toml",
+        "task = \"T-0004\"\n",
+        "[theirs]\norganisations = [\"acme\"]\nsince = \"2026-12-17T08:00:00+00:00\"\n",
+    );
+    let theirs = theirs().expect("they are named");
+    let covers = |repo: &str| theirs.covers(&repo.parse().expect("a repository"));
+    assert_eq!([covers("acme/site"), covers("bcme/site")], [true, false]);
+}
+
+/// Breaks: read no task for what is left for later; or name one where the settings name none.
+#[test]
+fn the_task_for_what_is_left_for_later_reads() {
+    let company = Rewritten::new();
+    let later = || company.build().later_task().expect("reviews.toml reads");
+    assert_eq!(later(), None);
+    company.rewrite(
+        "reviews.toml",
+        "\nroles = [",
+        "\nlater = \"T-0009\"\nroles = [",
+    );
+    let named = later().map(|task| task.as_str().to_owned());
+    assert_eq!(named.as_deref(), Some("T-0009"));
+}
+
+/// Breaks: ask a role the rounds of all where it has its own; or ask another role those.
+#[test]
+fn a_role_with_rounds_of_its_own_is_asked_those_alone() {
+    let company = Rewritten::new();
+    let asked = |role: &str| {
+        let rounds = company.build().review_rounds(role);
+        let rounds = rounds.expect("reviews.toml reads").into_iter();
+        rounds.map(|round| round.text).collect::<Vec<_>>()
+    };
+    assert_eq!(asked("developer"), [""; 0]);
+    let more = "\nroles = [\"developer\", \"security-auditor\"]\n[[round]]\ntext = \"Again.\"\n\
+                [[round]]\ntext = \"Who gains?\"\nroles = [\"security-auditor\"]\n";
+    let path = company.0.path().join("build/reviews.toml");
+    fs::write(&path, more).expect("it is written");
+    assert_eq!(asked("developer"), ["Again."]);
+    assert_eq!(asked("security-auditor"), ["Who gains?"]);
 }
 
 /// `notes.toml` names the task whose plan takes the notes a program could take the place of.
@@ -386,7 +435,7 @@ fn a_merge_table_with_no_answer_for_a_repo_is_refused() {
         (
             r#""acme/infra" = "owner""#,
             r#""acme/infra" = "nobody""#,
-            r#""nobody" is neither "company" nor"#,
+            r#""nobody" is neither "company", "manager" nor"#,
         ),
         (
             r#""acme/infra" = "owner""#,
@@ -397,6 +446,21 @@ fn a_merge_table_with_no_answer_for_a_repo_is_refused() {
             "[gate.release]",
             "[[gate.merge.tested]]\nrepo = \"acme/app\"\nglobs = [\"src/**\"]\nrun = \" \"\n\n[gate.release]",
             "a tested row of acme/app names no run",
+        ),
+        (
+            "[gate.release]",
+            "[[gate.merge.tested]]\nrepo = \"acme/app\"\nrun = \"make test\"\n\n[gate.release]",
+            "a tested row of acme/app names no globs",
+        ),
+        (
+            "[gate.release]",
+            "[[gate.merge.tested]]\nrepo = \"*\"\nfolder = \"api\"\nrun = \"make test\"\n\n[gate.release]",
+            "asks for every test, so it names no folder, no globs and no run",
+        ),
+        (
+            "[gate.release]",
+            "[[gate.merge.tested]]\nrepo = \"*\"\nglobs = [\"src/**\"]\nrun = \"make test\"\n\n[gate.release]",
+            "asks for every test, so it names no folder, no globs and no run",
         ),
         (
             "[gate.release]",
@@ -417,6 +481,25 @@ fn a_merge_table_with_no_answer_for_a_repo_is_refused() {
         .expect("an edit");
         let refused = Config::load(&build).expect_err(why).to_string();
         assert!(refused.contains(why), "{refused}");
+    }
+}
+
+/// Breaks: let a branch stand on another where commits land anew, or where its author can't move its base.
+#[test]
+fn a_branch_stands_on_another_where_its_commits_stay_and_its_author_moves_it() {
+    let repo: Repo = "acme/site".parse().expect("a repo");
+    for (method, retargeter, stacks) in [
+        ("squash", "app", true),
+        ("merge", "app", true),
+        ("rebase", "app", false),
+        ("squash", "owner", false),
+    ] {
+        let text = format!(
+            "opener = {{ \"*\" = \"app\" }}\nmerger = {{ \"*\" = \"company\" }}\nmethod = {{ \"*\" = \"{method}\" }}\nretargeter = {{ \
+             \"*\" = \"{retargeter}\" }}\n"
+        );
+        let table: MergeTable = toml::from_str(&text).expect("a table");
+        assert_eq!(table.stacks(&repo), stacks, "{method}, {retargeter}");
     }
 }
 
@@ -549,7 +632,7 @@ fn a_pinned_build_reads_its_own_text() {
     assert_eq!(pinned.seats().expect("no seats"), Vec::<String>::new());
 }
 
-/// A push to a branch no reviewed push lands on, or to a name git refuses, is refused; a PR's branch is not.
+/// A push to a full name or to one that git refuses is refused; a PR's branch is not.
 #[test]
 fn a_push_is_judged_only_for_a_branch_git_accepts() {
     let push = |branch: &str| PushRef {
@@ -558,7 +641,7 @@ fn a_push_is_judged_only_for_a_branch_git_accepts() {
     };
     let system = System::default();
     assert_eq!(push("t010-c-core").refusal(&system), Ok(()));
-    for branch in ["main", "refs/heads/x", "a..b", "-x"] {
+    for branch in ["refs/heads/x", "a..b", "-x"] {
         assert!(push(branch).refusal(&system).is_err(), "{branch}");
     }
 }
@@ -901,7 +984,7 @@ fn a_change_needs_its_paths_groups_then_its_tags_then_the_gate_s() {
         },
         Case {
             repo: "acme/infra",
-            files: &["clusters/testnet/app.yaml"],
+            files: &["clusters/staging/app.yaml"],
             gate: GateName::Push,
             tags: &[],
             want: &[
@@ -963,6 +1046,82 @@ fn a_change_needs_its_paths_groups_then_its_tags_then_the_gate_s() {
             "{repo} {files:?} {gate:?} tagged {tags:?}"
         );
     }
+}
+
+/// A change of texts alone needs no review that every other change needs, and still those of its other paths, its tags and
+/// the gate. Breaks: let one text among others do, take a list that is cut short, which names no file, for texts alone,
+/// read the rule for another repository, or leave it out of what a change needs whatever it changes.
+#[test]
+fn a_change_of_texts_alone_needs_none_of_what_every_change_needs() {
+    let company = Rewritten::new();
+    company.rewrite(
+        "routing.toml",
+        "[[review.path]]",
+        "[[review.texts]]\nrepo = \"Acme/App\"\nglobs = [\"docs/**\", \"build/*.toml\"]\n\n[[review.path]]",
+    );
+    let config = Config::load(&company.build()).expect("it loads");
+    let read = |repo: &str, files: &[&str], tags: &[&[&str]]| {
+        let repo: Repo = repo.parse().expect("a repo");
+        let files: Vec<String> = files.iter().map(|&file| file.to_owned()).collect();
+        let tags = groups(tags);
+        let every =
+            config.whatever_it_changes(&repo, &files, &tags.iter().collect::<Vec<_>>());
+        (
+            config.required(&repo, &files, GateName::Merge, &tags),
+            every.into_iter().cloned().collect::<Vec<_>>(),
+        )
+    };
+    let lead: &[&[&str]] = &[&["team-lead"]];
+    let both: &[&[&str]] = &[&["developer"], &["team-lead"]];
+    let texts = ["docs/menu.md", "build/oven.toml"];
+    assert_eq!(read("acme/app", &texts, &[]), (groups(lead), groups(lead)));
+    for (repo, files) in [
+        ("acme/app", &["docs/menu.md", "src/oven.rs"][..]),
+        ("acme/app", &[]),
+        ("acme/other", &texts),
+    ] {
+        assert_eq!(
+            read(repo, files, &[]),
+            (groups(both), groups(both)),
+            "{repo} {files:?}"
+        );
+    }
+    let designed = groups(&[&["architect"], &["team-lead"]]);
+    let design = ["docs/menu.md", "docs/design.md"];
+    assert_eq!(read("acme/app", &design, &[]).0, designed, "by a path");
+    assert_eq!(
+        read("acme/app", &texts, &[&["architect"]]).0,
+        designed,
+        "by a tag"
+    );
+}
+
+/// Where the gate asks for no review, a change of texts alone would merge unread. Breaks: load such a rule, or let one for
+/// every repository pass where the gate asks for none in one of them.
+#[test]
+fn texts_that_nobody_would_read_are_refused_when_the_tables_load() {
+    let gate = r#"requires = { "*" = [["team-lead"]], "acme/site" = [["code-owner"]] }"#;
+    let every = r#"requires = { "*" = [["team-lead"]] }"#;
+    let none_there = r#"requires = { "*" = [["team-lead"]], "acme/app" = [] }"#;
+    let load = |requires: &str, repo: &str| {
+        let company = Rewritten::new();
+        company.rewrite("approvals.toml", gate, requires);
+        let rule = format!(
+            "[[review.texts]]\nrepo = \"{repo}\"\nglobs = [\"docs/**\"]\n\n[[review.path]]"
+        );
+        company.rewrite("routing.toml", "[[review.path]]", &rule);
+        let refused = Config::load(&company.build()).err();
+        refused.map(|why| why.to_string())
+    };
+    for repo in ["acme/app", "*"] {
+        assert_eq!(load(every, repo), None, "{repo}");
+        let why = format!(
+            "review.texts of routing.toml, for docs/** in {repo}: gate.merge of approvals.toml asks for no review there, \
+             so nobody would read such a change"
+        );
+        assert_eq!(load(none_there, repo), Some(why));
+    }
+    assert_eq!(load(none_there, "acme/other"), None);
 }
 
 /// A review path glob matches as written, a leading `!` a literal character. Break: read the review globs with `!` as
@@ -1135,6 +1294,14 @@ fn a_change_merges_by_itself_only_where_the_table_leaves_it_to_nobody() {
             by_hand(&config, &app, &[(lock, None)], &[]),
             Some(ByHand::Path(lock.to_owned()))
         );
+        // Whoever merges the one file may not merge the other.
+        let both = [("src/login.rs", None), (lock, None)];
+        for tags in [&[][..], &["gate"]] {
+            assert_eq!(
+                by_hand(&config, &app, &both, tags),
+                Some(ByHand::Path(lock.to_owned()))
+            );
+        }
     }
 
     assert_eq!(
@@ -1156,6 +1323,18 @@ fn a_change_merges_by_itself_only_where_the_table_leaves_it_to_nobody() {
         let refused = with(&wrong).expect_err(why).to_string();
         assert!(refused.contains(why), "{refused}");
     }
+}
+
+/// Breaks: take any path rule for one that gives the importance asked for, or a rule of another repository.
+#[test]
+fn a_file_has_the_importances_that_the_path_rules_give_it() {
+    let routing = config().routing;
+    let gives = |repo: &str, file: &str, importance: &str| {
+        routing.gives(repo, file, &[importance.to_owned()])
+    };
+    assert!(gives("Acme/App", "src/keys/seed.rs", "gate"));
+    assert!(!gives("acme/app", "src/keys/seed.rs", "design"));
+    assert!(!gives("acme/site", "src/keys/seed.rs", "gate"));
 }
 
 /// Break: pass over the path rules in `Config::check`, or name one importance for each of its rules.
@@ -1356,6 +1535,7 @@ fn a_file_that_guards_something_leaves_out_no_key_but_a_switch_at_its_top() {
         "lanes.toml",
         "limits.toml",
         "page.toml",
+        "sizes.toml",
         "slack.toml",
         "wake.toml",
         "web.toml",

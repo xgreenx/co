@@ -39,10 +39,13 @@ use co_shown::{
     Screens,
 };
 use co_store::{
+    Judged,
+    Movers,
     Plan,
     Points,
     Row,
     RowState,
+    board::TellsCarried,
     goal::Goal,
     order::{
         Base,
@@ -321,6 +324,10 @@ pub struct OpenTasks {
     pub ledger: Arc<KeptLedger>,
     /// How much the tasks' requests change.
     pub sizes: Arc<dyn Sizes>,
+    /// Whose move each open request waits for.
+    pub movers: Arc<dyn Movers>,
+    /// Which verdicts of earlier commits count.
+    pub carried: Box<TellsCarried>,
 }
 
 impl Serves for OpenTasks {
@@ -340,15 +347,9 @@ impl Serves for OpenTasks {
         let ids = self.staff.read(|index, _| index.ids())?;
         let questions = self.questions.of(&ids)?;
         let orders = Orders::of(&*self.store).map_err(Refusal::of)?;
-        let (heads, missing, places, stand) = self.staff.read(|index, _| {
-            let mut open: Vec<&Task> = index.tasks().filter(|task| task.open()).collect();
-            open.sort_by(|a, b| orders.by_task(a, b));
-            let heads: Vec<Head> = open
-                .into_iter()
-                .filter_map(|task| Head::of(task, &questions, &reader, &*self.sizes))
-                .collect();
+        let (mut open, missing, places, stand) = self.staff.read(|index, _| {
             (
-                heads,
+                index.shared(),
                 reader
                     .unread(index)
                     .filter_map(|id| id.parse().ok())
@@ -360,8 +361,19 @@ impl Serves for OpenTasks {
                     .collect::<Vec<_>>(),
             )
         })?;
-        // The files are read once the staff is free again.
-        let shown = heads.into_iter().filter(|head| {
+        open.retain(|task| task.open());
+        open.sort_by(|a, b| orders.by_task(a, b));
+        // The files and whose move the requests wait for are read once the staff is free again.
+        let carried = (self.carried)();
+        let judged = Judged {
+            movers: &*self.movers,
+            carried: &*carried,
+            now: self.store.now().into(),
+        };
+        let heads = open.iter().filter_map(|task| {
+            Head::of(task, &questions, &reader, &judged, &*self.sizes)
+        });
+        let shown = heads.filter(|head| {
             !reader
                 .screen
                 .names([head.id.as_str(), &head.title], &head.repos)
@@ -519,6 +531,7 @@ impl Head {
         task: &Task,
         questions: &TaskQuestions,
         reader: &Reader,
+        judged: &Judged<'_>,
         sizes: &dyn Sizes,
     ) -> Option<Head> {
         let repos = task.repos();
@@ -529,7 +542,7 @@ impl Head {
             place: task.place(),
             paused: task.paused.map(|pause| pause.since),
             merges_without_owner: task.merges_without_owner(),
-            prs: reader.prs(task, &repos, sizes),
+            prs: reader.prs(task, &repos, judged, sizes),
             blockers: reader.blockers(task, questions, &repos),
             takes: task.row_takes.clone(),
             last: task.events.last()?.at,
@@ -567,8 +580,7 @@ impl Reader {
         let mut filled = Filled { done: 0, all: 0 };
         let rows = plan.rows();
         for (row, id) in rows.iter().zip(ids(&rows)) {
-            let first =
-                row.unfinished() && !row.id().is_empty() && named.insert(row.id());
+            let first = row.open() && !row.id().is_empty() && named.insert(row.id());
             let names = self
                 .screen
                 .names([head.id.as_str(), &row.line], &head.repos);

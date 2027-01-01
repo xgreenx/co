@@ -30,6 +30,7 @@ use std::{
 };
 
 use co_core::{
+    IfThere as _,
     Refusal,
     SessionRecords,
 };
@@ -39,6 +40,7 @@ use co_ledger::notes::{
     On,
 };
 use co_store::{
+    action::STORED,
     roster::Directory,
     store::ReadStore,
 };
@@ -48,7 +50,10 @@ use thiserror::Error;
 use crate::{
     Company,
     cmd::hook::{
-        call::ToolCall,
+        call::{
+            ToolCall,
+            ToolInput,
+        },
         triggers::{
             EXITED,
             Telling,
@@ -57,35 +62,18 @@ use crate::{
         },
     },
 };
-use co_usage::shell::Ran;
 
-/// The shells whose `-c` runs a line of commands.
-pub(crate) const SHELLS: [&str; 3] = ["sh", "bash", "zsh"];
-/// The programs whose `-c` or `-e` is code of their own.
-const INTERPRETERS: [&str; 4] = ["python3", "node", "perl", "ruby"];
-/// The options that take the text of a message.
-pub(crate) const SAYS: [&str; 11] = [
-    "-m",
-    "-b",
-    "-t",
-    "-n",
-    "--message",
-    "--body",
-    "--title",
-    "--notes",
-    "--reason",
-    "--subject",
-    "--description",
-];
 /// The words of a call that speaks of other calls: a question, a message, a note, a decision.
-const SPEAKS: [&str; 8] = [
+const SPEAKS: [&str; 10] = [
     "co recall",
     "co msg",
     "co memory",
+    "co note",
     "co decision",
     "co-current recall",
     "co-current msg",
     "co-current memory",
+    "co-current note",
     "co-current decision",
 ];
 /// What ends a line that goes on in the next.
@@ -140,6 +128,21 @@ impl Plain {
                 !(first.is_alphanumeric() && before.is_some_and(joins)
                     || last.is_alphanumeric() && after.is_some_and(joins))
             })
+    }
+
+    /// Where `words` stand in it as the words of a command, whose program may be named by its path: `claude` stands in
+    /// `bin/claude -p`, and not in `~/.claude/x` or `claude/x`.
+    fn ran(&self, words: &Plain) -> Option<usize> {
+        self.0
+            .match_indices(&words.0)
+            .map(|(at, _)| at)
+            .find(|&at| {
+                let before = self.0[..at].chars().next_back();
+                let after = self.0[at + words.0.len()..].chars().next();
+                before.is_none_or(|c| matches!(c, ' ' | '/'))
+                    && after.is_none_or(|c| c == ' ')
+            })
+            .filter(|_| !words.0.is_empty())
     }
 
     /// Where the first of `has` stands, when one form of each stands in it, found by `at`, and none of `lacks`.
@@ -218,7 +221,7 @@ pub enum Missed {
 pub struct Heard {
     /// Each line of its command, none of one that speaks; or the tool's name and what it was given.
     calls: Vec<Plain>,
-    /// The whole call, which was answered.
+    /// The words of the whole call, which was answered, without the quotes and operators of the shell.
     asked: Plain,
     /// The path of the file its tool wrote.
     written: Option<Plain>,
@@ -244,11 +247,12 @@ impl Heard {
                 words.join(" ")
             }
         };
-        let asked = Plain::of(&whole);
+        let line = Plain::of(&whole);
         let speaks = given.command.is_some()
             && SPEAKS
                 .iter()
-                .any(|words| asked.at(&Plain::of(words)).is_some());
+                .any(|words| line.at(&Plain::of(words)).is_some());
+        let words: Vec<&str> = ToolInput::split(&whole).collect();
         let lines = whole.replace(GOES_ON, " ");
         let lines = lines.lines().filter(|_| !speaks);
         // A refused call showed nothing, so its refusal counts whatever it would have shown.
@@ -258,7 +262,7 @@ impl Heard {
             .is_some_and(|error| !error.starts_with(EXITED));
         Heard {
             calls: lines.map(Plain::of).collect(),
-            asked,
+            asked: Plain::of(&words.join(" ")),
             written: call
                 .written()
                 .map(|path| Plain::of(&path.to_string_lossy())),
@@ -350,7 +354,7 @@ impl Heard {
         });
         let asked = wanted.on != On::Answer
             || wanted.command.is_empty()
-            || self.asked.holds(&wanted.command, &[], Plain::at).is_some();
+            || self.asked.holds(&wanted.command, &[], Plain::ran).is_some();
         found.next().filter(|_| asked)
     }
 }
@@ -406,34 +410,6 @@ impl From<Telling> for Step {
     }
 }
 
-/// A command that ran, with the words of the shell or `ssh` that ran it.
-pub(crate) struct Inner {
-    /// Those words; empty for a command of the line itself.
-    pub within: String,
-    /// The command.
-    pub ran: Ran,
-}
-
-/// Each command `line` runs, those a shell's `-c` or `ssh` runs among them.
-pub(crate) fn commands(line: &str) -> Vec<Inner> {
-    let mut all = Vec::new();
-    for ran in Ran::all(line) {
-        let Some(script) = ran.script() else {
-            all.push(Inner {
-                within: String::new(),
-                ran,
-            });
-            continue;
-        };
-        let outer = format!("{} {} ", ran.program, ran.args[..script].join(" "));
-        all.extend(commands(&ran.args[script]).into_iter().map(|inner| Inner {
-            within: format!("{outer}{}", inner.within),
-            ran: inner.ran,
-        }));
-    }
-    all
-}
-
 impl ToolCall {
     /// What it printed or failed with; none for a tool that ran no command and did not fail, which a hook sees no text of.
     fn answered(&self) -> Option<String> {
@@ -450,59 +426,6 @@ impl ToolCall {
             .map(String::as_str)
             .collect();
         Some(printed.join("\n"))
-    }
-}
-
-/// What a hook asks of a command that ran.
-pub(crate) trait Asked {
-    /// Whether it runs programs in a language of their own.
-    fn interprets(&self) -> bool;
-
-    /// Which of its arguments is a line of commands: what a shell's `-c` or `ssh` runs.
-    fn script(&self) -> Option<usize>;
-
-    /// The file `sed` or `perl` edits in place.
-    fn edited(&self) -> Option<&str>;
-}
-
-/// Whether `program`, by its name alone, runs programs in a language of their own.
-pub(crate) fn is_interpreter(program: &str) -> bool {
-    program.starts_with("python") || INTERPRETERS.contains(&program)
-}
-
-impl Asked for Ran {
-    fn interprets(&self) -> bool {
-        is_interpreter(&self.program)
-    }
-
-    fn script(&self) -> Option<usize> {
-        let args = &self.args;
-        match self.program.as_str() {
-            "ssh" => args
-                .len()
-                .checked_sub(1)
-                .filter(|&last| args[last].contains(char::is_whitespace)),
-            shell if SHELLS.contains(&shell) => args
-                .iter()
-                .position(|arg| {
-                    arg.starts_with('-') && !arg.starts_with("--") && arg.ends_with('c')
-                })
-                .map(|flag| flag + 1)
-                .filter(|&script| script < args.len()),
-            _ => None,
-        }
-    }
-
-    fn edited(&self) -> Option<&str> {
-        let edits = matches!(self.program.as_str(), "sed" | "perl")
-            && self
-                .args
-                .iter()
-                .any(|arg| arg.starts_with("-i") || arg.starts_with("-pi"));
-        let mut named = self.args.iter().map(String::as_str);
-        named
-            .rfind(|arg| !arg.starts_with(['-', '>']))
-            .filter(|_| edits)
     }
 }
 
@@ -542,6 +465,8 @@ pub(crate) struct Tail {
 pub struct Transcripts {
     /// Claude Code's folder of transcripts.
     pub projects: PathBuf,
+    /// The folder of the conversations that no chat holds, by the key of the action of each.
+    pub stored: PathBuf,
     /// The members' conversations.
     pub members: BTreeSet<String>,
 }
@@ -557,8 +482,57 @@ impl Transcripts {
             .map_err(|e| Refusal::new(format!("the members: {e}")))?;
         Ok(Transcripts {
             projects: home.claude_projects(),
+            stored: company.state_dir()?.join(STORED),
             members: directory.conversations(&SessionRecords(home.claude_sessions()))?,
         })
+    }
+
+    /// The transcripts that no chat holds and that name any of the steps `entries`, each with those that it names. The
+    /// conversation of a chat goes there once the chat goes on with something else, under the same name. It reads each of them
+    /// once, and none for no step.
+    pub(crate) fn of_steps<'e>(
+        &self,
+        entries: &BTreeSet<&'e str>,
+    ) -> io::Result<Vec<(PathBuf, BTreeSet<&'e str>)>> {
+        let mut found = Vec::new();
+        if entries.is_empty() {
+            return Ok(found);
+        }
+        let mut folders = vec![self.stored.clone()];
+        while let Some(folder) = folders.pop() {
+            for file in fs::read_dir(&folder).if_there()?.into_iter().flatten() {
+                let file = file?;
+                let path = file.path();
+                if file.file_type()?.is_dir() {
+                    folders.push(path);
+                } else if path.extension().is_some_and(|kind| kind == "jsonl") {
+                    let named = Transcripts::named(&path, entries)?;
+                    found.push((path, named));
+                }
+            }
+        }
+        found.retain(|(_, named)| !named.is_empty());
+        Ok(found)
+    }
+
+    /// Those of `entries` that a line of the file at `path` holds.
+    fn named<'e>(
+        path: &Path,
+        entries: &BTreeSet<&'e str>,
+    ) -> io::Result<BTreeSet<&'e str>> {
+        let mut named = BTreeSet::new();
+        // It may have gone back to a chat meanwhile.
+        let Some(file) = File::open(path).if_there()? else {
+            return Ok(named);
+        };
+        for line in BufReader::with_capacity(1 << 20, file).lines() {
+            let line = line?;
+            named.extend(entries.iter().filter(|entry| line.contains(**entry)));
+            if named.len() == entries.len() {
+                break;
+            }
+        }
+        Ok(named)
     }
 
     /// Whether `path` is a member's transcript.

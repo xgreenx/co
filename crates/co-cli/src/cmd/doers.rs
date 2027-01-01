@@ -2,13 +2,12 @@
 //! lock on a page while they start one.
 
 use std::{
+    collections::BTreeSet,
     env,
     fs,
-    path::{
-        Path,
-        PathBuf,
-    },
+    path::PathBuf,
     sync::Arc,
+    time::Duration,
 };
 
 use co_command::{
@@ -26,15 +25,18 @@ use co_core::{
     Build,
     Doer,
     Home,
+    ProgramSetup,
     PullRequestRef,
     Repo,
     Sha,
     SystemClock,
+    daemon::StoreId,
 };
 use co_github::{
     Act,
     ActError,
     Acting,
+    ActsFolder,
     AppSignIn,
     AskAgain,
     Before,
@@ -45,22 +47,13 @@ use co_github::{
     Mirrors,
     Programs,
     Seen,
-    Source,
     TakenBack,
 };
 use co_store::settings::Settings;
 use co_sys::FileLock;
 
-use crate::cmd::daemon::copies::{
-    CopyUse,
-    StateCopies,
-};
-
-/// The folder of the acts' locks in the daemon's state folder.
-const LOCKS: &str = "acts";
-
 /// git's credential helper that signs in as `gh` does.
-const GH_HELPER: &str = "!gh auth git-credential";
+pub(crate) const GH_HELPER: &str = "!gh auth git-credential";
 
 /// Who signs in for the copies of the repositories that a company's daemon and commands keep.
 pub(crate) trait FetchesAs {
@@ -92,6 +85,10 @@ impl AppSignIn for Signs {
     }
 }
 
+/// How long a merge waits for the end of another press of it: a merge is over in a few seconds, and GitHub is asked again for
+/// fifteen.
+const WAITS: Duration = Duration::from_secs(60);
+
 /// The company's doers, over the `gh` that whoever starts an act holds.
 pub struct CompanyDoers {
     github: Arc<Gh>,
@@ -99,20 +96,22 @@ pub struct CompanyDoers {
     settings: Settings,
     /// The folder of the company's own programs.
     programs: PathBuf,
+    /// How each of them runs.
+    setup: ProgramSetup,
     home: PathBuf,
     locks: PathBuf,
     copies: Mirrors,
 }
 
 impl CompanyDoers {
-    /// Those of the installed `co` that runs, for the account of `home`, whose daemon keeps its files in `state`. They
-    /// mint the App's tokens themselves.
+    /// Those of the installed `co` that runs, for the account of `home` and its task store `store`. They try a revert in
+    /// `copies` and mint the App's tokens themselves.
     pub fn installed(
         github: &Arc<Gh>,
         build: &Build,
         settings: &Settings,
-        home: &Home,
-        state: &Path,
+        (home, store): (&Home, &StoreId),
+        copies: Mirrors,
     ) -> Result<CompanyDoers, ActsError> {
         let program = env::current_exe()
             .and_then(fs::canonicalize)
@@ -122,12 +121,12 @@ impl CompanyDoers {
             app: Arc::new(build.clone()),
             settings: settings.clone(),
             programs: Acts::beside(&program),
+            setup: Acts::installed(build)?.program().clone(),
             home: home.path().to_owned(),
-            locks: state.join(LOCKS),
-            copies: Mirrors {
-                folder: StateCopies::of(state.to_owned()).at(CopyUse::Reverts),
-                source: Source::github(build.fetches_as()),
-            },
+            locks: ActsFolder::of(home, store)
+                .locks()
+                .map_err(ActsError::Locks)?,
+            copies,
         })
     }
 
@@ -146,10 +145,12 @@ impl CompanyDoers {
             programs: Programs {
                 folder: self.programs.clone(),
                 home: self.home.clone(),
+                setup: self.setup.clone(),
                 approvals: self.settings.now().config.approvals.clone(),
             },
             locks: self.locks.clone(),
             again: AskAgain::default(),
+            waits: WAITS,
             clock: SystemClock,
         }
     }
@@ -187,6 +188,19 @@ impl Acting for CompanyDoers {
 
     fn reserve(&self, pr: &PullRequestRef) -> Result<FileLock, ActError> {
         self.doers().reserve(pr)
+    }
+
+    fn approve(&self, pr: &PullRequestRef, head: &Sha) -> Result<(), ActError> {
+        self.doers().approve(pr, head)
+    }
+
+    fn retract(
+        &self,
+        pr: &PullRequestRef,
+        head: &Sha,
+        approvals: &BTreeSet<u64>,
+    ) -> Result<bool, ActError> {
+        self.doers().retract(pr, head, approvals)
     }
 
     fn withdraw(&self, act: &Act) -> Result<(), ActError> {

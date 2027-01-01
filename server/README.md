@@ -1,65 +1,76 @@
 # The build server
 
-A rented machine (Ubuntu 24.04) that runs the builds and tests of public repositories, each job in a throwaway virtual machine. Whoever rents it out can read everything on it, so nothing lies there whose loss would hurt: no key, token, message or private code.
-
-## What runs where
+A rented machine (Ubuntu 24.04) that runs builds and tests, each in a folder that stays with its branch, so a run compiles only what changed since the one before. Whoever rents the machine out can read everything on it. No key, token or sign-in lies there.
 
 | Part | What it does |
 |---|---|
-| `setup.sh` | makes a fresh Ubuntu into the server; a second run brings it back to these files |
-| `host/door.py` | all that the queue's key can start: hands one job in, twelve at once, and gives its answer back; further calls wait in a row |
-| `host/job.py`, `units/build-job*` | one job for each connection, each as a user made for it |
-| `host/machine.py` | a virtual machine from a throwaway copy of an image |
-| `host/base.py`, `units/build-base@*` | looks every 15 minutes: tries a repository's image anew once `main` or `guest/` has changed, and each day; tries it before a job gets it |
-| `host/stranger.py`, `units/build-stranger*` | makes the images of public projects without a recipe, as a user that can write no other image |
-| `guest/` | what goes into an image: the tools (`tools.sh`), `main` built, and the program that runs the job |
-| `end_test.py` | what a job makes of its own end, with a stand-in for qemu: `python3 -I server/end_test.py` |
+| `co server run` | takes one order over ssh: the branch's folder, the files, the command in its fence, its log and its code |
+| `co server picked` | prints the names of the tests that a run keeps to, from the list of those it built; the script of a run asks it |
+| `install.sh` | builds that program there from the files of a commit; `co` sends the script along |
 
-## A job
+## A run
 
-The queue calls `ssh job@<server>` and sends one line of JSON, then the commit's files as a tar:
+Each `co` calls the program that is built from its own commit, `/home/dev/programs/<commit>/co`. One connection carries all of a run:
 
-```
-{"repository":"xgreenx/co","commit":"<40 hex>","command":["cargo","test","--workspace"]}
-```
+| From | What |
+|---|---|
+| the caller | one line of JSON: `repo`, `branch`, and under `asks` one of the orders below |
+| the server | `waits 1` each minute while another run has the folder, then `holds <tree>`, or `holds nothing` |
+| the caller | `<tree> <size>` and a pack of git's with what that tree lacks |
+| the server | `took <ms> <ms>` for the folder and for the files, `begins`, then what the command says |
 
-- **A difference in place of the tar:** with `"send":"diff"` in that line the server first answers `base <40 hex>`, the
-  `main` its image of the repository was made from (`base none` for an image without that note). The caller then sends a
-  line `diff` and `git diff --binary --full-index --no-renames <base> <commit>`, or, lacking that commit, a line `tar` and
-  the tar. The machine applies the difference to its checkout of `main` with `git apply --index` and commits it; one
-  that does not apply ends the job as broken. `"send":"tar"`, or no `send`, is the tar alone, as above. The queue sends a
-  difference only for a commit that GitHub shows; other changes go as a tar.
-- **Back come** `started <number> <word>`, the log, and `ended <word> <exit code> <seconds>`. `waits <n>` before them, at once and each minute, while every place is taken: `n` calls came earlier. Neither: the server takes no job, or is away. No last line with the first line's word: the result is unknown, since the log can say anything, or the machine ran out of memory.
-- **Limits:** 30 minutes from `started` (then the exit code is 124), 4 threads, 12 GB, 200 MB of files, a log of 50 MB, 40 GB written to its disk.
-- **All machines together** get 110 GB (`units/build.slice`), so the server keeps the rest for itself. Past that the kernel ends the largest machine; its call ends as one that broke off.
-- **What a job took:** the journal of `build-job@*` holds its memory at most, for the unit and for the machine alone.
-- **No network.** What `main` needs lies in the image.
+An order to run holds the command's `words` and its repository's `row` of `server.toml`, over the usual one, with the parts that these words need. It is `null` where the table has no `[usual]`: the machine's script then sets what the repository needs.
+
+The caller keeps its input open while the run is wanted: when that ends, the command ends too.
+
+- **The end** is the exit code alone, so nothing that a command prints counts as one: 252 for the time, 253 for the memory, 255 for a lost run, 254 for a command's own of these three, and 2 after a line `refused: <why>`.
+- **The program counts as used** at each run: it renews the time of its folder.
+- **The files** are those of the tree and of its submodules, byte for byte. Ignored files are in no tree. No setting of the clone counts, so a filter named there starts nothing. The caller searches the files for keys first.
+- **The folder** is `/home/dev/work/<owner>/<name>/<branch>`, a git checkout. A file that is equal is not written, so it keeps its time and is not built again. What the tree no longer has goes, and so does what a run wrote and the repository does not ignore; what was built stays.
+- **A new branch** begins with a copy of the folder that its repository used last, of those in which nothing runs and whose last run got as far as its command. Every folder is built at the path `/home/dev/checkout`, so what one has built counts in its copy.
+- **One run at a time** in a folder; a second one waits. Other branches go beside it.
+- **Old folders** stay until something of yours removes them. `<branch>.lock` has the time of the last run; take that lock first, then remove `<branch>` and `<branch>.made`.
+- **Limits:** 30 minutes, and 40 % of the machine's memory for each run, so one that takes too much ends alone. Three or more can still take too much together: the kernel then ends a process of one of them, and that run counts as lost, not as over its limit. A run can't raise its limit. `/tmp` is the run's own, in memory.
+- **What comes back** is the log and the exit code. What the command writes stays there.
 - **The log is strangers' text.** Take terminal escapes out before anybody reads it.
 
-## What keeps jobs apart
+## The program of a version
 
-- **The image is only read.** It belongs to the user `base`; a job's machine writes into its own copy, which goes with the job.
-- **The job's process on the server** has a user of its own, no network, and sees no file of another job.
-- **From outside** only port 22 answers, to two keys: the one that administers it, and the queue's, which starts `door.py` and nothing else.
-- **Making an image needs the network.** It reaches public web servers alone, and no job runs meanwhile in that machine.
-- **Other people's projects** have images of their own, below `/var/lib/build-server/strangers`. While such an image is made
-  with a network, nothing of the project runs: `guest/any.sh` first takes away the files that can name a program to cargo,
-  rustup or npm.
+A server without the program of a commit says `lacks the program`. The daemon alone brings it: at its own start, and when a run or a reading hears that it is missing. It sends `install.sh` over the ssh call, with the commit's files as a tar on its input. That builds `co` and its clippy behind the fence and within the memory limit of a run, in a folder that keeps what was built, and puts them into `/home/dev/programs/<commit>` once they are whole. A run waits meanwhile and goes there once more. If the build fails, the run says why.
+
+## Reading a commit for the lints
+
+`co callers make` reads a commit with the compiler, and the lints of `co` go by what it writes. The server does that beside the tests of the same branch, in a folder of its own, `/home/dev/work/.lints/<owner>.<name>/<branch>`. Four such builds run at a time, one in each folder; `AT_ONCE` in `crates/co-run/src/server/reading.rs` holds the number, for a server with 125 GB of memory. One that lacks memory ends with no answer, so its commit counts as not read. The orders under `asks`:
+
+| Order | Files | What it does |
+|---|---|---|
+| `run` | those of the run | runs these words |
+| `read` | those of the commit | reads the commit; `words` go to `co callers make`. A commit that was read before by the same words ends the run before it takes files |
+| `give` | none | prints the answer's bytes and nothing else; exit code 3 where there is none |
+| `forget` | none | lets that answer go, so the next `read` reads the commit anew |
+
+- **`commit`** is the one that the caller knows: the server commits the files anew under another name.
+- **One path for all:** the build is at `/home/dev/reading/build` for each branch, and the program at one path for each clippy. So a new branch compiles no package again that the folder it began with holds.
+- **An answer** lies in `/home/dev/answers/<owner>/<name>/<commit>/`, by the `co`, the system and the words that made it. A run sees the answers and the programs, and can write neither. A build that failed, or that another try may complete, leaves none: its log says why.
+- **Clean both folders** by the age of the folder of each commit, and take that folder whole: nothing here removes any. Each use of a program renews the time of its folder, not of its files.
 
 ## Setting it up
 
-Copy this folder to the server with two more things beside it: the queue's public key as `job.pub`, and `guest/repositories/` with the repositories it builds. Then run `sudo bash setup.sh`. A third file, `commits`, may say which commits these files are from: the last step keeps it as `/usr/local/lib/build-server/commits`. The file is missing there after a setup that broke off among the server's files. A server takes no job until `systemctl enable --now build-job.socket`, also after a restart; `disable --now` closes it again.
+`co server prepare <user>@<address>` sets up an empty Ubuntu 24.04 on x86-64 by [`server.toml`](../crates/co-fixtures/build/server.toml), and `co server check` prints what the machine lacks, each with the command that brings it. Both may run at any time.
 
-## Repositories
+- **Before the first time:** name the folder of the machine's keys as `machine` under `[leaves]` in `lanes.toml`, and have a key of yours let you in as root, or as a user who becomes root without a password. A key that lies in that folder as `key` is taken before the account's own.
+- **The fingerprint:** `prepare` shows the machine's, and waits for your yes. Compare it with the one in your provider's panel. A script gives that one with `--fingerprint`.
+- **What each machine gets:** the user `dev` without sudo, whom the folder's `run-key` alone opens; a systemd manager of its own; the packages of a run's fence; Rust by `rustup` and a C compiler, which build the program of a version; a firewall that lets in port 22 alone; updates by themselves, with a restart at 5:00 where one needs it.
+- **What `server.toml` adds:** packages, Rust toolchains, tools with their checksum, and needs in your own shell lines.
+- **What the runs of a repository need** stands in `[usual]` for all, and in the repository's row: tools and variables, an empty database, and what `made` makes, such as its packages. The file's own lines say what each key means. A version that the machine lacks keeps the run on your computer.
+  - **`made`** runs in the fence of the run, before its command, and its time counts to the run's. A line `== <what runs>` in the log stands before each.
+  - **Without `[usual]`** the script that `starts` names sets all that. It gets `<owner>/<name> <command>`, and `MADE` names a folder for its notes.
+  - **`alone`** is waited for before the run begins, so the wait counts to no limit. The lock is `/home/dev/work/<name>.alone`.
+- **A machine that you set up by hand** keeps its key: run `prepare` for it once. Until then `check` can't say who else than the runs may sign in.
+- **Another machine** is set up beside the old one, in the folder's `next`, and takes its place once it lacks nothing. Until then runs go to the old one.
+- **To read commits for the lints**, on x86-64 alone, `server.toml` needs two more: `typescript` with a link to `node`, as `npm install --prefix ~/.local/share/co-typescript --ignore-scripts typescript@7.1.2 && ln -sfn "$(command -v node)" ~/.local/share/co-typescript/node` lays them, and by `svm install` each version of solc that a project names, both as `dev`. Without one of them a commit that needs it stays unread. `[reads]` in `compiles.toml` names folders of your own machine, which the server does not get: keep a repository whose build reads one in `here`.
+- **Nothing clears old folders:** a machine set up by the table alone keeps every branch's folder, each commit's answer and each version's program until you remove them. Watch its free room; [A run](#a-run) says what may go, and how.
 
-Each repository it builds is `guest/repositories/<owner>/<name>.sh`, which runs as `dev` in a fresh checkout of `main`, and `<name>.env` beside it with the variables of its builds. It writes the names of the Ubuntu packages that it lacks into `~/packages`, and root installs them (`browser_packages` in `tools.sh` does so for Playwright's browsers). `<name>.root.sh`, where the repository needs one, runs then as root, such as `postgres.sh`. `<name>.job.sh` makes anew what the repository builds outside git, in each job, from the job's own files: without it the tests would read what `main` made. Where it fails, the job ends with its code, and the command does not run. It ends with 75 where the image lacks what the files need, such as a package: such a job has no end line.
+## Who can read and change what
 
-## Projects without a recipe
-
-The first job of any other public repository on GitHub is refused, and has an image made at its commit by `guest/any.sh`. Later jobs run from it.
-
-- **What is in it:** the toolchain that `rust-toolchain.toml` names by its channel, else stable, with the packages of `Cargo.lock`; Node with those of `package-lock.json`. Nothing of the project is built, so each job builds it whole.
-- **One image for each set of packages:** its name holds a hash of the files that name them (`guest/locks.py`). A commit that changes one of these files gets an image of its own.
-- **Limits,** at the top of `host/stranger.py`: one is made at a time, in 20 minutes with 4 threads; 12 in a day; 8 stand, in 100 GB together, and the one used longest ago goes first. None is made with less than 100 GB free, or within a day of one that failed.
-- **No image** for a project with neither file at its top, with an npm package from git, or whose packages come through a registry that its own `.cargo` or `.npmrc` names. pnpm, yarn, foundry, submodules and further packages of Ubuntu need a recipe.
-- **What became of each:** `journalctl -u build-stranger`.
+All runs are the user `dev` and have internet. So a run can read and change the folder of another branch and the caches of packages. Run nobody's code there whom you do not trust with that. If a package turns out hostile, set the server up anew and save nothing from it.

@@ -182,11 +182,15 @@ impl Message {
             answer: false,
             reply: None,
             asks_back: false,
+            acts: Vec::new(),
             files: Vec::new(),
             moved_from: None,
             follows: None,
             offer: false,
             wake: None,
+            about: None,
+            from: None,
+            teller: None,
         }
     }
 }
@@ -217,7 +221,7 @@ impl Hearing for Ear {
 }
 
 impl Heard for &Ear {
-    fn heard(&self, sent: &Sent) -> bool {
+    fn heard(&self, _: &CompanySession, sent: &Sent) -> bool {
         self.managers
             .as_ref()
             .is_none_or(|managers| managers.contains(&sent.sender))
@@ -237,6 +241,10 @@ impl Heard for &Ear {
     }
 
     fn in_wake(&self, _: &CompanySession) -> bool {
+        panic!("a wait asks whether the member is kept, not which keeps it")
+    }
+
+    fn asleep(&self, _: &CompanySession) -> bool {
         panic!("a wait asks whether the member is kept, not which keeps it")
     }
 
@@ -347,7 +355,7 @@ impl Desk {
                         .unwrap_or_else(|e| panic!("{e}"))
                 })
                 .collect(),
-            named: Vec::new(),
+            ..Shown::default()
         };
         let unread = shown.ids().collect();
         let delivered = Delivered {

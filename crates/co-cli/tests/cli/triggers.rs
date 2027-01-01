@@ -13,6 +13,7 @@ use co_cli::cmd::hook::triggers::{
     TableError,
 };
 use co_core::Build;
+use regex::Regex;
 
 /// The table of a build whose `triggers.toml` holds `text`.
 pub(crate) fn read(text: &str) -> Result<Table, TableError> {
@@ -156,6 +157,59 @@ fn an_output_pattern_fires_on_the_result_s_text() {
     assert_eq!(transcript.fires(&rule, 0..usize::MAX), vec![fire(0, 1)]);
 }
 
+/// Breaks: take a word that a match can do without for one it holds, as that of one way of several, of a part that may be
+/// missing or of one in any letters; or look for the words of the first part alone.
+#[test]
+fn a_pattern_fires_at_each_text_that_its_expression_matches() {
+    let expressions = [
+        "merged",
+        "(?i)merged",
+        "merged|closed",
+        "merged|\\d+",
+        "(?:re)?open",
+        "(?:re)*open",
+        "(?:re)+open",
+        "(?:re){0,2}open",
+        "(re|un)open(ed)?",
+        "pull/\\d+ (?:merged|closed) at",
+        "^merged",
+        "(?m)^merged$",
+        "[a-c]losed",
+        "clos(?:ed|es)",
+        "gr(?:ü|ö)n",
+        "a?",
+        "",
+    ];
+    let texts = [
+        "merged",
+        "MERGED",
+        "it is merged",
+        "closed",
+        "it closes",
+        "open",
+        "reopened",
+        "unopen",
+        "pull/7 closed at",
+        "pull/7 opened at",
+        "grün",
+        "GRÖN",
+        "7",
+        "nothing",
+    ];
+    for expression in expressions {
+        let written = expression.replace('\\', r"\\");
+        let rule = table(&format!("{{ output = \"{written}\" }}"));
+        let built = Regex::new(expression).expect("an expression");
+        for text in texts {
+            let transcript = Transcript::default()
+                .call("a", "Bash", r#"{"command":"ls"}"#)
+                .result("a", text);
+            let fires = !transcript.fires(&rule, 0..usize::MAX).is_empty();
+            assert_eq!(fires, built.is_match(text), "{expression:?} {text:?}");
+        }
+    }
+}
+
 /// Break: read a failed call as one that passed; its `Exit code` line stands before the text.
 #[test]
 fn an_output_pattern_fires_on_a_failed_call_s_text() {
@@ -218,6 +272,27 @@ fn a_message_pattern_fires_on_a_message_a_hook_brought_and_on_one_a_command_prin
         Transcript::default().raw(file).fires(&rule, 0..usize::MAX),
         vec![]
     );
+}
+
+/// Breaks: read the code that `co` put behind an output as the command's words, also where the Read tool's numbers stand before
+/// its lines; or lose what stands before or behind it.
+#[test]
+fn an_output_pattern_skips_what_co_put_behind_the_output() {
+    let printed = "before\\n\\n[co adds the lines from here on, the command did not print them]\\nadded\\n[co's lines end here]\\nbehind";
+    let numbered = "8\\tbefore\\n9\\t\\n10\\t[co adds the lines from here on, the command did not print them]\\n11\\tadded\\n12\\t[co's lines end here]\\nbehind";
+    for (tool, input, output) in [
+        ("Bash", r#"{"command":"ls"}"#, printed),
+        ("Read", r#"{"file_path":"/repo/src/lib.rs"}"#, numbered),
+    ] {
+        for (word, fires) in [("before", true), ("added", false), ("behind", true)] {
+            let transcript = Transcript::default()
+                .call("a", tool, input)
+                .result("a", output);
+            let rule = table(&format!("{{ output = \"{word}\" }}"));
+            let fired = transcript.fires(&rule, 0..usize::MAX);
+            assert_eq!(!fired.is_empty(), fires, "{tool} {word}: {fired:?}");
+        }
+    }
 }
 
 /// Break: let every rule that says a line speak at one result; both fire at the first.
@@ -336,7 +411,7 @@ fn the_build_s_task_rule_fires_on_co_s_merge_notice_to_the_pr_s_author() {
     let table = Table::of(&Build::compiled()).unwrap();
     let merged = "https://github.com/o/r/pull/876 merged at 5d6395c4db721eeb22837cd9eb4f2b3072f7acde";
     let another_head = " from head 8bd703318f4182bba17bd3cc2bebd6f545510869, not \
-                        e30e155b3c0dba3eb7446f2edf914e7b403ec725 as your merge line named: check what merged.";
+                        e30e155b3c0dba3eb7446f2edf914e7b403ec725 as the merge line M-0012 named: check what merged.";
     for rest in [".", another_head] {
         let transcript = Transcript::default()
             .call("a", "Bash", r#"{"command":"co msg inbox"}"#)

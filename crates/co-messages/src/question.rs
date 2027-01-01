@@ -9,9 +9,13 @@ use std::{
 use co_core::{
     At,
     DecisionId,
+    Instead,
     MemberName,
+    PointId,
+    PullRequestRef,
     QuestionId,
     REVIEWER,
+    Refuses,
     TaskId,
     WordId,
     daemon::Route,
@@ -54,6 +58,8 @@ pub struct About {
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 #[error("{0:?} is no task, such as `T-0001`, and no task's row, such as `T-0001/Menu`")]
 pub struct AboutError(String);
+
+impl Refuses for AboutError {}
 
 impl FromStr for About {
     type Err = AboutError;
@@ -181,6 +187,52 @@ pub struct Asking {
     /// Whether the task's other moves wait for the answer. A daemon older than this field refuses a question with it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub blocks: bool,
+}
+
+/// `question.change`: whether a point of a decision may be built otherwise than the owner said, which the owner alone
+/// answers. The same question asked again while it is open answers where it is.
+pub struct ChangeRoute;
+
+impl Route for ChangeRoute {
+    const NAME: &'static str = "question.change";
+    type Ask = Change;
+    type Answer = Placed;
+}
+
+/// A point that somebody would build otherwise than the owner said.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Change {
+    /// The row that builds it.
+    pub about: About,
+    /// The point.
+    pub point: PointId,
+    /// What is proposed in place of the owner's words, in one line.
+    pub proposed: String,
+    /// Why, in one line.
+    pub why: String,
+    /// The request that builds it; none before any code.
+    pub request: Option<PullRequestRef>,
+    /// Who hears his answer beside the asker and the task's lead.
+    pub told: Vec<Whom>,
+}
+
+impl Change {
+    /// The one by which `row` of `task` would build `instead` of the owner's words on `point`, before any code.
+    pub fn before_code(
+        task: &str,
+        row: &str,
+        point: PointId,
+        instead: &Instead,
+    ) -> Result<Change, AboutError> {
+        Ok(Change {
+            about: format!("{task}/{row}").parse()?,
+            point,
+            proposed: instead.proposed.clone(),
+            why: instead.why.clone(),
+            request: None,
+            told: Vec::new(),
+        })
+    }
 }
 
 /// Where a question is now.

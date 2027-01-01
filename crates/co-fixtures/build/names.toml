@@ -1,6 +1,10 @@
 # May be missing.
 # `[[outside]]` gives the `path` and the `blob` of a file of others, whose own words are no names.
 # `[instead]` says what to write in place of a word.
+# `[[made_up]]` gives the `lines` of a credential that opens nothing anywhere, once the security auditor in `read_by` has read
+# it: the sha256 of the whole lines on which it stands, each without the white space around it, as the answer of a run names
+# it. A run then takes it to the build server. A push to a public repository, a text and a folder still find it, and one sign
+# changed is another credential. `place` says where it stands, for the reader.
 
 # A file of others, copied whole, whose own words are no names: at this path, with the bytes that `git hash-object` names
 # so. An id or a credential in it still counts.

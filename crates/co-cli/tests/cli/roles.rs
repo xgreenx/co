@@ -32,6 +32,7 @@ use co_core::{
     Changed,
     Config,
     Env,
+    Headed as _,
     Ruling,
     company::{
         CHECKOUT,
@@ -212,8 +213,18 @@ impl World {
         self.co_in(&self.root, args)
     }
 
+    /// `co <args>` as the session `local_<key>` runs it in the company checkout.
+    fn co_as(&self, key: &str, args: &[&str]) -> Outcome<Done> {
+        self.co_of(key, &self.root, args)
+    }
+
     /// `co <args>` of the company checkout as a member runs it in `folder`.
     fn co_in(&self, folder: &Path, args: &[&str]) -> Outcome<Done> {
+        self.co_of("dev", folder, args)
+    }
+
+    /// `co <args>` of the company checkout as the session `local_<key>` runs it in `folder`.
+    fn co_of(&self, key: &str, folder: &Path, args: &[&str]) -> Outcome<Done> {
         let output = Command::new(env!("CARGO_BIN_EXE_co"))
             .args(args)
             .env_clear()
@@ -222,7 +233,7 @@ impl World {
             .env("CO_CHECKOUT", &self.root)
             .env("CO_STORE", self.tasks.root())
             .env(NAMED, &self.root)
-            .env("CLAUDE_CODE_HOST_SESSION_ID", "local_dev")
+            .env("CLAUDE_CODE_HOST_SESSION_ID", format!("local_{key}"))
             .current_dir(folder)
             .output()?;
         Done::of(output)
@@ -438,6 +449,27 @@ fn a_member_s_card_is_served_at_main_s_head_and_its_path_printed() -> Outcome {
         assert!(card.is_file() && served.code == Some(0), "{served}");
         assert_eq!(world.kept()?, [(pin, vec!["dev-1".to_owned()])]);
     }
+    Ok(())
+}
+
+/// Two members of one role are given the same bytes: the card without its head, and nothing of whose it is. Breaks: print
+/// the head too; or the path before the text.
+#[test]
+fn a_role_s_text_is_the_same_for_each_of_its_members() -> Outcome {
+    let world = World::open()?;
+    world.hire("dev-1", "dev")?;
+    world.hire("dev-2", "visitor")?;
+    let texts = ["dev", "visitor"]
+        .map(|key| world.co_as(key, &["roles", "card", "--text"]))
+        .into_iter()
+        .collect::<Result<Vec<_>, _>>()?;
+    let card = fs::read_to_string(world.prompts(&world.pin).join("developer.md"))?;
+    assert!(card.starts_with("---\n"), "{card}");
+    for ran in &texts {
+        assert_eq!(ran.code, Some(0), "{ran}");
+        assert_eq!(ran.stdout, card.past_head(), "{ran}");
+    }
+    assert!(!texts[0].stdout.starts_with("---"), "{}", texts[0]);
     Ok(())
 }
 

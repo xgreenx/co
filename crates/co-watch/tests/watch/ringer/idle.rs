@@ -11,11 +11,8 @@ use std::{
 
 use co_core::At;
 use co_messages::{
-    envelope::{
-        LimitedAsk,
-        UnheardAsk,
-    },
     messages::record::MessageId,
+    msg::notices::UnheardOf,
 };
 use co_watch::ring::{
     IDLE_LIMIT,
@@ -66,7 +63,7 @@ impl Bench {
         drop(records);
     }
 
-    fn status(&self, status: Option<&str>) {
+    pub(super) fn status(&self, status: Option<&str>) {
         let mut records = self.machine.records.lock().unwrap();
         records.last_mut().unwrap().status = status.map(str::to_owned);
         drop(records);
@@ -100,10 +97,7 @@ impl Bench {
     /// How many times `local_peer` was told to go on.
     fn told_to_go_on(&self) -> usize {
         let limited = self.notices.limited.lock().unwrap();
-        assert!(limited.iter().all(|ask| *ask
-            == LimitedAsk {
-                member: member(PEER)
-            }));
+        assert!(limited.iter().all(|ask| *ask == member(PEER)));
         limited.len()
     }
 }
@@ -128,7 +122,7 @@ fn a_session_idle_on_a_rung_message_is_rung_again_and_then_its_sender_is_told() 
     assert_eq!(*bench.notices.unheard.lock().unwrap(), []);
     bench.tick_at(&ringer, 2 * limit());
     bench.tick_at(&ringer, 4 * limit());
-    let told = UnheardAsk {
+    let told = UnheardOf {
         member: member(PEER),
         ids: vec![id("M-200001")],
     };
@@ -290,11 +284,12 @@ fn senders_the_daemon_refused_to_tell_are_told_later() {
 }
 
 /// A session with nothing due, idle since its plan's limit ended its turn, is told to go on once another turn ends,
-/// one time for each such stop.
+/// one time for each such stop, whatever notice lies unread: nothing rings it for that one.
 #[test]
 fn a_session_the_limit_stopped_with_nothing_due_is_told_to_go_on_once_a_plan_answers() {
     let bench = Bench::idle_peer();
     let ringer = bench.ringer();
+    bench.mail.lies("peer", &["M-200001"]);
     bench.hits_its_limit();
     bench.served_at(&ringer, limit() - 1);
     bench.tick_at(&ringer, limit());

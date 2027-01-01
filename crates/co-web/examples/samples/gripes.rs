@@ -100,6 +100,7 @@ pub(crate) fn sample() -> Outcome<Griped> {
                 row: None,
                 text: text.to_owned(),
                 minutes: Some(Minutes(*minutes)).filter(|minutes| minutes.0 > 0),
+                counts: None,
             };
             let Named::Recorded { gripe, line } =
                 known.name(which, naming, &approvals, |_| Ok(Mend::Waits))?

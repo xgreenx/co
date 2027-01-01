@@ -3,10 +3,7 @@
 use std::{
     sync::{
         Arc,
-        atomic::{
-            AtomicUsize,
-            Ordering,
-        },
+        atomic::AtomicUsize,
     },
     time::{
         Duration,
@@ -18,6 +15,7 @@ use co_core::{
     At,
     Refusal,
     daemon::{
+        HeldAsk,
         Route,
         Serves,
     },
@@ -150,7 +148,7 @@ impl Serves for Follows {
     /// The marks at once when the caller holds none or others, else once one moves, until the poll ends. Refused once
     /// the changes are heard no more.
     fn serve(&self, Follow { known, poll }: Follow) -> Result<Followed, Refusal> {
-        let waiting = Waiting::of(&self.waiting, FollowRoute::WAITS)?;
+        let held = HeldAsk::of(&self.waiting, FollowRoute::WAITS).map_err(Refusal::of)?;
         let deadline = Instant::now() + poll.min(FollowRoute::POLL);
         let moved = self.room.wait(deadline, |mailroom| {
             if self.room.deaf() {
@@ -159,32 +157,7 @@ impl Serves for Follows {
             let marks = self.marks(mailroom);
             (known != Some(marks)).then_some(Ok(marks))
         });
-        drop(waiting);
+        drop(held);
         moved.map_or(Ok(Followed::Unchanged), |found| found.map(Followed::Marks))
-    }
-}
-
-/// One ask's place among those that wait, given back when it is dropped.
-pub(crate) struct Waiting<'w>(&'w AtomicUsize);
-
-impl Waiting<'_> {
-    /// A place, while fewer than `most` are taken.
-    pub(crate) fn of(waiting: &AtomicUsize, most: usize) -> Result<Waiting<'_>, Refusal> {
-        waiting
-            .try_update(Ordering::SeqCst, Ordering::SeqCst, |taken| {
-                (taken < most).then_some(taken + 1)
-            })
-            .map(|_| Waiting(waiting))
-            .map_err(|_| {
-                Refusal::new(format!(
-                    "{most} asks follow the page already; ask again once one ended"
-                ))
-            })
-    }
-}
-
-impl Drop for Waiting<'_> {
-    fn drop(&mut self) {
-        self.0.fetch_sub(1, Ordering::SeqCst);
     }
 }

@@ -1,34 +1,18 @@
-//! A member of a made-up company: what a call of it runs under, as the program and as the hook on a tool call.
+//! A member of a made-up company: what a call of it runs under.
 
 use std::{
-    collections::BTreeMap,
     error::Error,
-    ffi::{
-        OsStr,
-        OsString,
-    },
+    ffi::OsStr,
     fs::{
         self,
         OpenOptions,
     },
     io::Write as _,
     path::Path,
-    process::{
-        Command,
-        ExitCode,
-    },
+    process::Command,
 };
 
-use co_cli::{
-    Company,
-    Context,
-    cmd::hook::write::WriteHook,
-};
 use co_core::{
-    Build,
-    Clock,
-    Env,
-    SystemClock,
     TakeSaid,
     Taken,
 };
@@ -85,43 +69,19 @@ impl Member<'_> {
         )
     }
 
-    /// What `co hook write` prints on its call `input`, with the settings of the folder `build`.
-    pub(crate) fn hook(&self, build: &Path, input: &str) -> Vec<u8> {
-        self.hook_by(build, input, SystemClock)
-    }
-
-    /// The same, its time told by `clock`.
-    pub(crate) fn hook_by(
-        &self,
-        build: &Path,
-        input: &str,
-        clock: impl Clock + Send + Sync + 'static,
-    ) -> Vec<u8> {
-        let env = Env(BTreeMap::from(
-            [
-                ("HOME", self.home.as_os_str()),
-                ("CO_STORE", self.store.as_os_str()),
-                ("CLAUDE_CODE_HOST_SESSION_ID", self.session.as_ref()),
-            ]
-            .map(|(name, value)| (OsString::from(name), value.to_owned())),
-        ));
-        let mut out = Vec::new();
-        let mut ctx = Context {
-            company: Company::new(&env, Build::at(build), clock),
-            out: &mut out,
-        };
-        assert_eq!(WriteHook {}.answer(&mut ctx, input), Ok(ExitCode::SUCCESS));
-        out
-    }
-
-    /// Hires it as the developer `name`.
+    /// Hires it as the developer `name`, whom Claude Code runs.
     pub(crate) fn hired(&self, name: &str) {
+        self.hired_in(name, "claude");
+    }
+
+    /// Hires it as the developer `name`, whom the program `harness` runs.
+    pub(crate) fn hired_in(&self, name: &str, harness: &str) {
         let hired = Change::Hired {
             at: "2026-12-22T08:00:00+00:00".parse().expect("a moment"),
             session: self.session.to_owned(),
             name: name.to_owned(),
             role: "developer".to_owned(),
-            harness: "claude".to_owned(),
+            harness: harness.to_owned(),
         };
         let folder = self.store.join(FOLDER);
         fs::create_dir_all(&folder).expect("the staff's folder");
@@ -163,6 +123,8 @@ impl Takes for TaskFolder {
             name: name.to_owned(),
             row: "Shelf".to_owned(),
             repos: Vec::new(),
+            word: None,
+            leaves: None,
             said: TakeSaid::default(),
         };
         self.append(&task, &session("local_developer"), taken.into(), None)?;

@@ -2,7 +2,10 @@
 //! read, whose logs stand as last read.
 
 use std::{
-    collections::HashMap,
+    collections::{
+        HashMap,
+        HashSet,
+    },
     fs,
     io::{
         self,
@@ -18,6 +21,7 @@ use std::{
 };
 
 use co_core::LastChange as _;
+use co_store::action::UNNAMED;
 use jiff::{
     SignedDuration,
     Timestamp,
@@ -81,6 +85,8 @@ pub(crate) struct Found {
     pub kind: Kind,
     /// Its length.
     pub size: u64,
+    /// Its inode.
+    pub file: u64,
     /// When it last changed; none where the system keeps no time.
     pub changed: Option<Timestamp>,
 }
@@ -112,6 +118,8 @@ impl Name for Path {
 pub(crate) struct Listing {
     /// The logs found.
     pub found: Vec<Found>,
+    /// What the disk knows each of them by.
+    files: HashSet<u64>,
     /// The subagents' meta files, by their session's name.
     pub metas: HashMap<String, Vec<Meta>>,
     /// The folders and files it could not read.
@@ -176,6 +184,9 @@ impl Listing {
                 }
             }
         }
+        for folder in [places.stored.clone(), places.stored.join(UNNAMED)] {
+            listing.stored(&folder);
+        }
         for folder in listing.entries(&places.harness).iter() {
             let launcher = Launcher::at(folder.clone());
             listing.log(launcher.spends(), Kind::Spends);
@@ -199,6 +210,21 @@ impl Listing {
         }
         *folders = mem::take(&mut listing.listed);
         listing
+    }
+
+    /// Notes every transcript below `folder`, at any depth, but one that was listed in its chat before it moved here.
+    fn stored(&mut self, folder: &Path) {
+        for entry in self.entries(folder).iter() {
+            if !entry.ends_in(".jsonl") {
+                self.stored(entry);
+                continue;
+            }
+            if let Some(found) = self.look(entry.clone(), Kind::Session)
+                && self.files.insert(found.file)
+            {
+                self.found.push(found);
+            }
+        }
     }
 
     /// The entries of `folder` as [`Listing::read`] gives them, those of the listing before where it stands as it did.
@@ -254,18 +280,30 @@ impl Listing {
         found
     }
 
-    /// Notes `path` as a log of `kind` when it is a regular file: a member's sandbox can leave a link, a FIFO or
-    /// nothing under a log's name.
+    /// Notes `path` as a log of `kind`, where [`Listing::look`] finds one.
     fn log(&mut self, path: PathBuf, kind: Kind) {
+        if let Some(found) = self.look(path, kind) {
+            self.files.insert(found.file);
+            self.found.push(found);
+        }
+    }
+
+    /// The log of `kind` at `path` when it is a regular file: a member's sandbox can leave a link, a FIFO or nothing under a
+    /// log's name.
+    fn look(&mut self, path: PathBuf, kind: Kind) -> Option<Found> {
         match fs::symlink_metadata(&path) {
-            Ok(meta) if meta.is_file() => self.found.push(Found {
+            Ok(meta) if meta.is_file() => Some(Found {
                 path,
                 kind,
                 size: meta.len(),
+                file: meta.ino(),
                 changed: meta.changed(),
             }),
-            Ok(_) => {}
-            Err(error) => self.miss(&path, &error),
+            Ok(_) => None,
+            Err(error) => {
+                self.miss(&path, &error);
+                None
+            }
         }
     }
 

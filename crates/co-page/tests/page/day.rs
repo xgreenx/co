@@ -18,6 +18,8 @@ use co_core::{
     Blocker,
     Body,
     Build,
+    ChangeId,
+    ChangeName,
     Config,
     Created,
     Decision,
@@ -25,6 +27,7 @@ use co_core::{
     Fix,
     Moved,
     Orbit,
+    PrLinked,
     PrSettled,
     PrState,
     PullRequestRef,
@@ -41,12 +44,16 @@ use co_core::{
     daemon::Serves as _,
     details::Details,
 };
-use co_fixtures::tasks::{
-    assigned,
-    linked,
-    pull,
-    step,
-    subject,
+use co_fixtures::{
+    movers::FoundLast,
+    tasks::{
+        assigned,
+        linked,
+        numbered,
+        pull,
+        step,
+        subject,
+    },
 };
 use co_github::Size;
 use co_messages::members::KeptStaff;
@@ -138,6 +145,7 @@ impl TellsQuestions for Asked {
 pub(crate) struct Page {
     pub(crate) home: TempDir,
     pub(crate) questions: Arc<Asked>,
+    pub(crate) movers: Arc<FoundLast>,
     pub(crate) days: Days,
     pub(crate) sizes: Arc<Counted>,
 }
@@ -184,6 +192,7 @@ impl Page {
             home,
             questions: Arc::default(),
             sizes: Arc::default(),
+            movers: Arc::new(FoundLast::of(None)),
         };
         for task in ["T-0001", "T-0008"] {
             page.log(task, 0, "local_manager", created());
@@ -267,6 +276,8 @@ pub(crate) fn taken(row: &str) -> Body {
         name: "dev-1".into(),
         row: row.into(),
         repos: Vec::new(),
+        word: None,
+        leaves: None,
         said: TakeSaid::default(),
     }
     .into()
@@ -294,7 +305,7 @@ pub(crate) fn resolved(decision: &str) -> Body {
 
 pub(crate) fn verdict(on: &str) -> Verdict {
     Verdict {
-        subject: subject(on),
+        subject: subject(on).into(),
         sha: None,
         role: "developer".into(),
         decision: Decision::Changes,
@@ -311,8 +322,12 @@ pub(crate) fn verdict(on: &str) -> Verdict {
         unled: false,
         beside: None,
         lifts: BTreeMap::new(),
+        judged: Vec::new(),
+        answered: Vec::new(),
         back: Vec::new(),
+        act: None,
         taken: None,
+        rounds: Vec::new(),
     }
 }
 
@@ -433,6 +448,58 @@ fn each_event_comes_once_oldest_first_with_its_member_s_name() {
     assert_eq!(day.titles, titles.into());
 }
 
+/// The day names a numbered change by the request that shows it, whichever name a record holds, and not one whose request
+/// the page never shows. Breaks: take the link from the record alone, and none of the last three is told; tell no request
+/// that shows a change opened before it, and the first is not; or judge the words
+/// of a record by its number, and the second request shows.
+#[test]
+fn a_change_with_a_number_is_told_by_its_request() {
+    let page = Page::open();
+    let listed = "https://github.com/acme/shop/pull/70";
+    let writes = |task: &str, url: &str| {
+        for body in numbered(url) {
+            page.log(task, 1, "local_dev", body);
+        }
+        let name = || ChangeName::from(ChangeId::after(0));
+        let link = PrLinked {
+            url: name().into(),
+            author: String::new(),
+        };
+        let end = PrSettled {
+            url: name().into(),
+            state: PrState::Merged,
+        };
+        page.log(task, 2, "local_dev", link.into());
+        page.log(task, 3, "local_gone", verdict("C-0001").into());
+        page.log(task, 4, "local_dev", end.into());
+    };
+    writes("T-0001", OPEN);
+    page.log("T-0004", 0, "local_manager", created());
+    writes("T-0004", listed);
+
+    let day = page.ask(since(1));
+
+    let told: Vec<(&str, &Did)> = day
+        .events
+        .iter()
+        .map(|event| (event.task.as_str(), &event.did))
+        .collect();
+    let pr = || pull(OPEN);
+    let expected = [
+        Did::Linked { pr: pr() },
+        Did::Linked { pr: pr() },
+        Did::Judged {
+            pr: Some(pr()),
+            decision: Decision::Changes,
+        },
+        Did::Settled {
+            pr: pr(),
+            state: PrState::Merged,
+        },
+    ];
+    assert_eq!(told, expected.each_ref().map(|did| ("T-0001", did)));
+}
+
 /// The answer crosses the socket and comes back the same, each event's fields on one level. Break: two fields of one
 /// name in [`Happened`] and [`Did`].
 #[test]
@@ -464,6 +531,9 @@ fn no_event_names_what_the_page_never_shows() {
     let found = Verdict {
         findings: vec![Tags {
             place: "src/lib.rs:4".into(),
+            severity: None,
+            mend: None,
+            goes_out: None,
             trigger: Trigger::Realistic,
             fix: Fix::Small,
             rule: "P-0012".into(),

@@ -12,22 +12,33 @@ layer = 1
 
 [lib]
 test = false
+bench = false
 
 [dependencies]
+# base64: the digests of the tests that a run keeps to, as one word of its command.
+base64.workspace = true
 # cargo_metadata: the messages in which a build names the programs it made.
 cargo_metadata.workspace = true
 co-core.workspace = true
 co-sys.workspace = true
+# flate2: the program that the copy of a run of a commit gets.
+flate2.workspace = true
 jiff.workspace = true
 # regex: the code that macOS alone compiles, in a commit's files.
 regex.workspace = true
+# rustfix: what the compiler offers to rewrite, put into the files as `cargo fix` puts it.
+rustfix.workspace = true
 rustix.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+# sha2: a copy of cargo is checked against its original, and a digest stands for a test that a run keeps to.
+sha2.workspace = true
 # shlex: the lines a refusal offers, quoted for the shell.
 shlex.workspace = true
 # signal-hook: a run that ends what it started outlives the signal, to write how it ended.
 signal-hook.workspace = true
+# similar: the difference that these rewrites make.
+similar.workspace = true
 tempfile.workspace = true
 thiserror.workspace = true
 # toml: a package's manifest, which says whether its build is a small one.

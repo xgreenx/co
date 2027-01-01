@@ -1,4 +1,4 @@
-//! The ringer's notices through the daemon once a wake ended: Python's `hand_over` and `sized`.
+//! What the ringer has others told once a wake ended.
 
 use std::{
     collections::{
@@ -13,12 +13,13 @@ use std::{
 };
 
 use co_core::At;
-use co_messages::envelope::{
-    HandoverAsk,
-    MessageId,
-    SizedAsk,
-    UnwokenAsk,
-    WOKEN_LIMIT,
+use co_messages::{
+    envelope::MessageId,
+    msg::notices::{
+        EndedWake,
+        LargeWake,
+        WOKEN_LIMIT,
+    },
 };
 use co_watch::ring::{
     OVER,
@@ -56,8 +57,8 @@ impl Bench {
     }
 
     /// The hand-over the daemon heard for a wake of `local_peer` for `woken`, whose claude started at `since`.
-    fn handed(woken: Vec<MessageId>, since: At) -> HandoverAsk {
-        HandoverAsk {
+    fn handed(woken: Vec<MessageId>, since: At) -> EndedWake {
+        EndedWake {
             member: member(PEER),
             woken,
             since,
@@ -65,8 +66,8 @@ impl Bench {
     }
 
     /// The managers' notice of a wake of `local_peer` that read `tokens`.
-    fn sized(tokens: u64) -> SizedAsk {
-        SizedAsk {
+    fn sized(tokens: u64) -> LargeWake {
+        LargeWake {
             member: member(PEER),
             tokens,
             limit: COMPACTED_AT,
@@ -83,25 +84,6 @@ impl Bench {
         assert_eq!(ran.len(), 1, "one wake for M-{:06}", 200_000 + n);
         ran.remove(0).1
     }
-}
-
-/// `test_a_wake_runs_to_its_end_when_the_app_resumes_its_session_and_is_then_handed_over`: the session the app
-/// resumed while the wake ran is told, once the wake ended, which messages it was for and since when it ran.
-#[test]
-fn a_wake_the_app_resumed_a_session_beside_is_handed_over_once_it_ended() {
-    let bench = Bench::peer();
-    *bench.launch.pid.lock().unwrap() = Some(77);
-    bench.resumed_beside();
-    let ringer = bench.ringer();
-    assert_eq!(
-        bench.wake_for(&ringer, 1),
-        Ran::Woke,
-        "the wake runs to its end"
-    );
-    assert_eq!(
-        *bench.notices.handovers.lock().unwrap(),
-        [Bench::handed(vec![id("M-200001")], Bench::now())]
-    );
 }
 
 /// `test_a_wake_that_failed_beside_the_apps_session_is_handed_over_too`.
@@ -153,7 +135,8 @@ fn a_wake_whose_claude_never_started_is_handed_to_nobody() {
     assert_eq!(*bench.notices.handovers.lock().unwrap(), []);
 }
 
-/// The daemon bounds one hand-over at [`WOKEN_LIMIT`] woken messages: a wake for more names its first ones.
+/// The session that the app resumed while a wake ran is told, once that ended, which messages it was for and since when it
+/// ran. One hand-over names at most [`WOKEN_LIMIT`] woken messages: a wake for more names its first ones.
 #[test]
 fn a_hand_over_names_at_most_the_limit_of_woken_messages() {
     let bench = Bench::peer();
@@ -316,12 +299,7 @@ fn the_leads_hear_once_of_a_reason_while_wakes_fail_for_it() {
     let told =
         bench.unwoken_after(&ringer, &[Ok(()), gone, gone, signed_out, Ok(()), gone]);
     assert_eq!(told, [0, 1, 1, 2, 2, 2]);
-    assert_eq!(
-        bench.notices.unwoken.lock().unwrap()[0],
-        UnwokenAsk {
-            member: member(PEER)
-        }
-    );
+    assert_eq!(bench.notices.unwoken.lock().unwrap()[0], member(PEER));
     *bench.hands.0.lock().unwrap() += OVER.as_secs();
     assert_eq!(bench.unwoken_after(&ringer, &[gone]), [3], "it came back");
 }
@@ -352,7 +330,7 @@ fn wakes_that_fail_together_are_one_notice() {
     let (asked, first_asks) = mpsc::channel();
     let (answers, answered) = mpsc::channel();
     *bench.notices.slow.lock().unwrap() = Some((asked, answered));
-    let wakes = ringer.tick(bench.mail.due().as_deref()).unwrap().wakes;
+    let wakes = ringer.tick(bench.mail.due().as_ref()).unwrap().wakes;
     let [first, second] = &wakes[..] else {
         panic!("two wakes: {wakes:?}")
     };
@@ -368,12 +346,7 @@ fn wakes_that_fail_together_are_one_notice() {
     fails();
     bench.mail.owes("peer", &[]);
     assert_eq!(bench.tick(&ringer).len(), 1);
-    assert_eq!(
-        bench.notices.unwoken.lock().unwrap()[1..],
-        [UnwokenAsk {
-            member: member(OTHER)
-        }]
-    );
+    assert_eq!(bench.notices.unwoken.lock().unwrap()[1..], [member(OTHER)]);
 }
 
 /// Break: count a notice as told that the daemon refused.

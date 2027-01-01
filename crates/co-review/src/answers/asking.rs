@@ -19,13 +19,18 @@ use co_callers::{
 };
 use co_core::{
     At,
+    CompanyRoles,
     DEVELOPER,
     Decision,
+    GateName,
     Group,
     PullRequestRef,
     Refusal,
+    RoleKey,
     SECURITY_AUDITOR,
     Sha,
+    Subject,
+    VerdictAct,
 };
 use co_github::{
     Answers,
@@ -37,12 +42,18 @@ use co_lints::{
     Linted,
 };
 use co_store::{
+    Comes,
+    Does,
+    Mover,
     called::called,
     store::{
         ReadStore,
         Store,
     },
-    task::Tasks as _,
+    task::{
+        Task,
+        Tasks as _,
+    },
 };
 use indexmap::IndexSet;
 use serde::Serialize;
@@ -52,25 +63,36 @@ use super::{
     AnswerLog,
     AnswerRow,
     Answered,
+    Answerer,
+    Answering,
     AskedHead,
     AskedHere,
     AskedPoint,
     Callers,
+    ChangedPoint,
     Followed,
+    Given,
     GivenAnswers,
     GivenGrounds,
     Grounds,
     Judged,
     Judgement,
     NoCallers,
+    PointJudge as _,
     Question,
     RowBody,
     SetName,
     Standing,
+    StillAsks,
     ToldUses,
     Waiting,
     bonded::Sides,
+    changed::{
+        PointsWait,
+        Put,
+    },
     given::Says,
+    pointed::TaskPlan,
     traces::Reached,
 };
 use crate::{
@@ -79,7 +101,13 @@ use crate::{
         CompanyError,
     },
     findings::Line,
+    form::{
+        Asks,
+        ToJudge,
+    },
+    lacks::Lacks,
     layout::Patch,
+    live::AtHead,
     outside::{
         CallId,
         ChangedFile,
@@ -87,9 +115,13 @@ use crate::{
     },
     scope::Touched,
     sets::Questions,
-    verdict::Judgment,
+    verdict::{
+        Judgment,
+        Reviewer,
+    },
 };
 
+mod authoring;
 mod by_bond;
 mod by_content;
 mod by_trace;
@@ -97,8 +129,13 @@ mod early;
 mod pick;
 mod reviewing;
 
+pub(crate) use authoring::AuthorPut;
+pub use authoring::ToAuthor;
 pub use by_content::ByContent;
 pub use early::AskedTask;
+pub(crate) use pick::Picked;
+use reviewing::Asker;
+pub use reviewing::ToReview;
 
 /// A pull request at the head its change is asked about, on the task that links it.
 #[derive(Clone, Copy, Debug)]
@@ -115,16 +152,49 @@ pub struct AskedAt<'a> {
     pub linted: Option<&'a Linted>,
 }
 
-/// The one role that judges the answers about calls where a merge needs a review of each of `groups`: the security
-/// auditor where one group is the auditor's alone, else a developer.
-fn judge_of(groups: &[Group]) -> &'static str {
+/// What an author is told once its answers are recorded.
+#[derive(Debug, Default)]
+pub struct ToldAuthor {
+    /// What it reads: the questions that are open.
+    pub text: String,
+    /// The points of the owner that these answers say were changed, each with the new question that asks him.
+    pub changed: Vec<ChangedPoint>,
+    /// The questions to him that no answer stands behind any more.
+    pub left: BTreeSet<StillAsks>,
+}
+
+/// The one role of a company with `roles` that judges the answers about calls where a merge needs a review of each of
+/// `groups` and of those `tagged` for it: the security auditor where one group is the auditor's alone, else a
+/// developer, or who has that role's duties where the company has none. Where none of these reviews is that role's, the
+/// first that one is of: nobody else is called to read the change.
+fn judge_of(groups: &[Group], tagged: &[&Group], roles: &CompanyRoles) -> String {
     let auditors = |group: &Group| {
         !group.is_empty() && group.iter().all(|role| role == SECURITY_AUDITOR)
     };
-    match groups.iter().any(auditors) {
+    let judge = match groups.iter().any(auditors) {
         true => SECURITY_AUDITOR,
         false => DEVELOPER,
-    }
+    };
+    let holder = match roles.gives(&[judge.to_owned()]) {
+        true => judge,
+        false => roles.holder(judge),
+    };
+    let seats = || groups.iter().chain(tagged.iter().copied()).flatten();
+    let first = match seats().any(|role| role == judge || role == holder) {
+        true => None,
+        false => seats().find(|role| roles.gives(slice::from_ref(*role))),
+    };
+    first.map_or(holder, String::as_str).to_owned()
+}
+
+/// Why a change can't merge yet though every review of it is in, and who clears that.
+pub(crate) struct AnswersWait {
+    /// Why, in words.
+    pub(crate) why: String,
+    /// Who clears it.
+    pub(crate) by: Mover,
+    /// How many answers wait for a judgement; 0 where it waits for something else.
+    pub(crate) answers: usize,
 }
 
 /// A file of a change with its text at the head.
@@ -159,13 +229,27 @@ struct Unindexed {
     why: Option<Why>,
 }
 
+impl Unindexed {
+    /// What it means for the traces of a review, on a line of its own.
+    fn to_reviewer(&self) -> String {
+        match &self.why {
+            Some(why) => format!("no trace is known: {why}\n"),
+            None => format!(
+                "no trace is known yet: the code has no index at {}\n",
+                self.head
+            ),
+        }
+    }
+}
+
 impl fmt::Display for Unindexed {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match &self.why {
             Some(why) => write!(f, "no call paths: {why}"),
             None => write!(
                 f,
-                "who calls what you changed is not asked: the code has no index at {} yet. Run this again later.",
+                "who calls what you changed is not asked: the code has no index at {} yet. `gh pr ready` asks it \
+                 once it has one.",
                 self.head
             ),
         }
@@ -183,6 +267,8 @@ pub(crate) struct HeadTexts<'a, G> {
     unindexed: Option<Unindexed>,
     /// What the change reaches, once it is followed.
     followed: Option<Option<Reaches>>,
+    /// The rows of its task that the change is about to be linked for.
+    to_link: &'a [String],
 }
 
 impl<'a, G: GitHub> HeadTexts<'a, G> {
@@ -194,6 +280,15 @@ impl<'a, G: GitHub> HeadTexts<'a, G> {
             read: HashMap::new(),
             unindexed: None,
             followed: None,
+            to_link: &[],
+        }
+    }
+
+    /// It, whose change is asked about the points of `rows` too, before its task links it for them.
+    fn linking(self, rows: &'a [String]) -> HeadTexts<'a, G> {
+        HeadTexts {
+            to_link: rows,
+            ..self
         }
     }
 
@@ -317,7 +412,7 @@ impl<'a, G: GitHub> HeadTexts<'a, G> {
             let reaches = match self.at.callers.reaches(self.at.pr, self.at.sha) {
                 Some(Answer::Reaches(reaches)) => Some(reaches),
                 Some(Answer::NoIndex {
-                    why: Some(Why::NoCode),
+                    why: Some(Why::NoCode | Why::Untouched),
                     ..
                 }) => None,
                 Some(Answer::NoIndex { head, why }) => {
@@ -412,6 +507,8 @@ impl<'a, G: GitHub> HeadTexts<'a, G> {
     ) -> Result<Grounds, CompanyError> {
         match grounds {
             GivenGrounds::Cannot(why) => Ok(Grounds::Cannot(why.to_string())),
+            // An earlier co reads the answer as words.
+            GivenGrounds::Point(answer) => Ok(Grounds::Cannot(answer.to_string())),
             GivenGrounds::Shown { file, line } => {
                 let at = self
                     .text(file)?
@@ -469,6 +566,14 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             None => (Sides::Unread, Vec::new()),
         };
         let asked = AskedHere::bonded(asked, here, bonds, sides);
+        let asked = match questions.owner_points() {
+            Some(question) => {
+                let points =
+                    self.points_of(pr, (task_id, texts.to_link), &question.name)?;
+                AskedHere::placed(asked, here, &SetName::points(), points, true)
+            }
+            None => asked,
+        };
         Ok((log, asked))
     }
 
@@ -496,13 +601,13 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             .contains_key(at.pr))
     }
 
-    /// Why the change at `at` can't merge yet: an answer its reviewer has not judged. None unless the settings hold
-    /// approves back, and none for a change from outside the staff.
+    /// Why the change at `at` can't merge yet: an answer that its author owes, or one that no reviewer has judged. None
+    /// unless the settings hold approves back, and none for a change from outside the staff.
     pub(crate) fn unjudged(
         &self,
         github: &impl GitHub,
         at: AskedAt<'_>,
-    ) -> Result<Option<String>, CompanyError> {
+    ) -> Result<Option<AnswersWait>, CompanyError> {
         let (questions, unread) = Questions::of_approve(self.build)?;
         if let Some(why) = unread {
             tracing::warn!(%why, "the sets of questions do not read; a merge waits for none of them");
@@ -513,8 +618,26 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         if self.by_outsider(at)? {
             return Ok(None);
         }
+        let of_author = |why| AnswersWait {
+            why,
+            by: Mover::Author(Does::Clear),
+            answers: 0,
+        };
         let mut texts = HeadTexts::new(github, at);
         let head = self.head_now(&mut texts, &questions, Sides::Unread)?;
+        let changed = head.as_ref().map_or(&[][..], |head| &head.changed);
+        let points = self.owners_answers(at.task_id, changed)?.waits();
+        let points = points.map(|PointsWait { why, by }| AnswersWait {
+            why,
+            by,
+            answers: 0,
+        });
+        // Where the owner alone moves there, the author gives meanwhile what else they owe.
+        let is_nobodys =
+            |waits: &AnswersWait| matches!(waits.by, Mover::Nobody(Comes::Answer));
+        if points.as_ref().is_some_and(|waits| !is_nobodys(waits)) {
+            return Ok(points);
+        }
         // GitHub is asked for the files only where a lint that asks has not looked.
         let unlooked = head
             .as_ref()
@@ -524,27 +647,143 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         {
             let files = files.iter().map(|file| file.filename.as_str());
             if let Some(names) = Lint::over(&unlooked, files) {
-                return Ok(Some(format!(
+                return Ok(Some(of_author(format!(
                     "these lints did not look at its newest version: {names}: co pr link {} {}",
                     at.task_id, at.pr
-                )));
+                ))));
             }
         }
         let holds =
             |question: &Question| questions.holds(&question.set, &question.question);
-        let waits = head.and_then(|head| head.waits(holds));
-        Ok(waits.map(|waits| match waits {
-            Waiting::Unanswered(open) => format!(
+        Ok(match head.and_then(|head| head.waits(holds)) {
+            None => points,
+            // No judge approves before the owner answered.
+            Some(Waiting::Unjudged(_)) if points.is_some() => points,
+            Some(Waiting::Unanswered(open)) => Some(of_author(format!(
                 "{} question(s) on what it calls or what the lints find wait for the author's answers: co pr link {} {}",
                 open.len(),
                 at.task_id,
                 at.pr
-            ),
-            Waiting::Unjudged(open) => format!(
-                "{} answer(s) on what it calls or what the lints find wait for the reviewer's judgement",
-                open.len()
-            ),
-        }))
+            ))),
+            Some(Waiting::Unjudged(open)) => {
+                let files = texts.files(|path| questions.reads(path))?;
+                let files = files.iter().flat_map(|files| files.iter());
+                let files: Vec<String> =
+                    files.flat_map(FileDiff::paths).map(str::to_owned).collect();
+                let required =
+                    self.config
+                        .required(&at.pr.repo, &files, GateName::Merge, &[]);
+                let task = self.store.as_ref().load(at.task_id)?;
+                let judges = self.judges_of(&task, at.pr, &required)?;
+                let roles: BTreeSet<&str> = open
+                    .iter()
+                    .map(|question| judges.of(&question.set))
+                    .collect();
+                let named: Vec<String> =
+                    roles.iter().map(|role| called(role).to_string()).collect();
+                Some(AnswersWait {
+                    why: format!(
+                        "{} answer(s) of its author wait for the judgement of the {}",
+                        open.len(),
+                        named.join(" and the ")
+                    ),
+                    by: Mover::Reviewers(
+                        roles.iter().map(|role| vec![(*role).to_owned()]).collect(),
+                    ),
+                    answers: open.len(),
+                })
+            }
+        })
+    }
+
+    /// Who judges the author's answers about the change `pr` of `task`, whose merge needs a review of each of
+    /// `required`.
+    fn judges_of(
+        &self,
+        task: &Task,
+        pr: &PullRequestRef,
+        required: &[Group],
+    ) -> Result<Judges, CompanyError> {
+        let others = judge_of(required, &task.tagged_groups(pr), &self.config.roles);
+        let points = task.point_judge(pr, required, &self.gone()?);
+        Ok(Judges {
+            points: points.map_or_else(|| others.clone(), str::to_owned),
+            others,
+        })
+    }
+
+    /// `given` as the log keeps it at `head`, that of `texts`, with what it says of the functions that got stricter. Refused
+    /// naming each entry that answers no question there, or whose grounds do not stand at that commit.
+    fn answers_of<G: GitHub>(
+        &self,
+        texts: &mut HeadTexts<'_, G>,
+        head: &AskedHead,
+        given: &GivenAnswers,
+    ) -> Result<(Vec<Answered>, Option<RowBody>), CompanyError> {
+        let at = texts.at;
+        let grounds = given.answers.iter().filter_map(|given| match &given.says {
+            Says::Answer(GivenGrounds::Shown { file, .. }) => Some(file.as_str()),
+            _ => None,
+        });
+        texts.fetch(grounds)?;
+        let mut answers: Vec<Answered> = Vec::new();
+        let mut gaps = Lacks::default();
+        let plan = TaskPlan::of(at.task_id);
+        for given in &given.answers {
+            let answer = self.answer_of(texts, head, &plan, given);
+            let Some(answer) = gaps.of(answer)? else {
+                continue;
+            };
+            if answers.iter().any(|other| other.to == answer.to) {
+                gaps.add(Refusal::new(format!("{given}: answered twice")));
+                continue;
+            }
+            answers.push(answer);
+        }
+        let stricter = given.stricter.as_ref();
+        let stricter = stricter.map(|named| head.stricter(named)).transpose();
+        let stricter = gaps.of(stricter.map_err(CompanyError::from))?;
+        gaps.none()?;
+        Ok((answers, stricter.flatten()))
+    }
+
+    /// `given`, an entry of its author's answers at `head`, as the log keeps it.
+    fn answer_of<G: GitHub>(
+        &self,
+        texts: &mut HeadTexts<'_, G>,
+        head: &AskedHead,
+        plan: &TaskPlan<'_>,
+        given: &Given,
+    ) -> Result<Answered, CompanyError> {
+        let (at, github) = (texts.at, texts.github);
+        let Says::Answer(grounds) = &given.says else {
+            return Err(Refusal::new(format!(
+                "{given}: the reviewer judges; an author's answer is shown or cannot"
+            ))
+            .into());
+        };
+        let (to, _) = head.named(given).map_err(Refusal::new)?;
+        if to.set == SetName::lints() && matches!(grounds, GivenGrounds::Shown { .. }) {
+            return Err(Refusal::new(format!(
+                "{given}: what a lint finds is mended, or `cannot` says why the code stays"
+            ))
+            .into());
+        }
+        let point = self.point_of(plan, head.place_of(given), given, grounds)?;
+        let grounds = texts.grounds(given, grounds)?;
+        self.clean(&grounds.to_string())?;
+        Ok(Answered {
+            compared: head.side_of(to).cloned(),
+            to: to.clone(),
+            grounds,
+            point,
+            asked: None,
+            mended: given
+                .mended
+                .as_ref()
+                .map(|named| named.of(github, at.pr))
+                .transpose()?,
+        })
     }
 
     fn row(&self, at: AskedAt<'_>, body: RowBody) -> AnswerRow {
@@ -553,7 +792,24 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             session: self.session.id.clone(),
             url: at.pr.clone(),
             sha: at.sha.clone(),
+            act: None,
             body,
+        }
+    }
+
+    /// What `asker`, this session, answered at `at`.
+    fn answer_row(&self, at: AskedAt<'_>, asker: &Asker, body: RowBody) -> AnswerRow {
+        AnswerRow {
+            act: asker.act,
+            ..self.row(at, body)
+        }
+    }
+
+    /// This session, as it answers by `act`.
+    fn answerer(&self, act: Option<VerdictAct>) -> Answerer<'_> {
+        Answerer {
+            session: &self.session.id,
+            act,
         }
     }
 }
@@ -574,6 +830,7 @@ impl Company<'_, Store> {
                 let more = |here: &AskedHere| {
                     here.followed.is_none() && asked.followed.is_some()
                         || !asked.lints.is_subset(&here.lints)
+                        || !asked.points.iter().all(|point| here.asks(point))
                         || sides != Sides::Unread && !asked.bonds().eq(here.bonds())
                 };
                 if log.here(at.sha).is_none_or(more) {
@@ -620,16 +877,16 @@ impl Company<'_, Store> {
         &self,
         github: &impl GitHub,
         at: AskedAt<'_>,
-        given: Option<&GivenAnswers>,
+        given: Option<Answering<'_>>,
         all: bool,
-    ) -> Result<String, CompanyError> {
+    ) -> Result<ToldAuthor, CompanyError> {
         let Some(questions) = self.questions_asked()? else {
             return match given {
                 Some(_) => Err(Refusal::new(
                     "no questions are on, so no answer is recorded.",
                 )
                 .into()),
-                None => Ok(String::new()),
+                None => Ok(ToldAuthor::default()),
             };
         };
         if self.by_outsider(at)? {
@@ -639,7 +896,7 @@ impl Company<'_, Store> {
                     at.pr
                 ))
                 .into()),
-                None => Ok(String::new()),
+                None => Ok(ToldAuthor::default()),
             };
         }
         let mut texts = HeadTexts::new(github, at);
@@ -650,11 +907,19 @@ impl Company<'_, Store> {
         };
         let mut head = match self.ask(&mut texts, &questions, sides) {
             Err(why) if !questions.held() && given.is_none() => {
-                return Ok(NotAsked(&why).to_string())
+                return Ok(ToldAuthor {
+                    text: NotAsked(&why).to_string(),
+                    ..ToldAuthor::default()
+                })
             }
             asked => asked?,
         };
-        if let Some(given) = given {
+        let mut put = Put::default();
+        if let Some(Answering {
+            answers: given,
+            owner,
+        }) = given
+        {
             let task = self.store.load(at.task_id)?;
             if task.prs.get(at.pr).map(String::as_str)
                 != Some(task.member_id(&self.session.id))
@@ -665,46 +930,11 @@ impl Company<'_, Store> {
                 ))
                 .into());
             }
-            let grounds = given.answers.iter().filter_map(|given| match &given.says {
-                Says::Answer(GivenGrounds::Shown { file, .. }) => Some(file.as_str()),
-                _ => None,
-            });
-            texts.fetch(grounds)?;
-            let mut answers: Vec<Answered> = Vec::new();
-            for given in &given.answers {
-                let Says::Answer(grounds) = &given.says else {
-                    return Err(Refusal::new(format!(
-                        "{given}: the reviewer judges; an author's answer is shown or cannot"
-                    ))
-                    .into());
-                };
-                let (to, _) = head.named(given).map_err(Refusal::new)?;
-                if to.set == SetName::lints()
-                    && matches!(grounds, GivenGrounds::Shown { .. })
-                {
-                    return Err(Refusal::new(format!(
-                        "{given}: what a lint finds is mended, or `cannot` says why the code stays"
-                    ))
-                    .into());
-                }
-                if answers.iter().any(|answer| answer.to == *to) {
-                    return Err(Refusal::new(format!("{given}: answered twice")).into());
-                }
-                let grounds = texts.grounds(given, grounds)?;
-                self.clean(&grounds.to_string())?;
-                answers.push(Answered {
-                    compared: head.side_of(to).cloned(),
-                    to: to.clone(),
-                    grounds,
-                    mended: given
-                        .mended
-                        .as_ref()
-                        .map(|named| named.of(github, at.pr))
-                        .transpose()?,
-                });
-            }
-            if let Some(named) = &given.stricter {
-                self.log(at, head.stricter(named)?, "stricter")?;
+            let (mut answers, stricter) = self.answers_of(&mut texts, &head, given)?;
+            // Asked last: the owner hears of no answer that is refused.
+            put = self.put_to_owner(at, &head, owner, &mut answers)?;
+            if let Some(stricter) = stricter {
+                self.log(at, stricter, "stricter")?;
             }
             if !answers.is_empty() {
                 self.log(at, RowBody::Answered { answers }, "answered")?;
@@ -720,29 +950,45 @@ impl Company<'_, Store> {
             head: &head,
             all,
         };
-        Ok(asked.to_string())
+        Ok(ToldAuthor {
+            text: asked.to_string(),
+            changed: put.changed,
+            left: put.left,
+        })
     }
 
-    /// The author's answers weighed for the verdict `asked` by the one reviewer that judges them: the security auditor
-    /// where a review group is the auditor's alone, else a developer that isn't the author. The verdict records its
+    /// The author's answers weighed for the verdict `asked` by the one reviewer that judges them, never the author: about
+    /// calls and lints the security auditor where a review group is the auditor's alone, else a developer; about points
+    /// the role [`PointJudge::point_judge`] names, else that same one. The verdict records its
     /// judgements, and each reviewer's answers to the questions of its role. Nothing for one that does not stand at the
-    /// live head; `linted` gives what the lints say of it, asked for the one that judges alone.
+    /// live head, or for a change that no pull request shows; `linted` gives what the lints say of it, asked for the one
+    /// that judges alone.
     pub fn weigh(
         &self,
         github: &impl GitHub,
         asked: &Judgment<'_>,
         linted: impl FnOnce() -> Option<Linted>,
     ) -> Result<Weighed, CompanyError> {
+        let shown = match asked.subject {
+            Subject::Change(_) => {
+                let task = self.store.as_ref().load(asked.task_id)?;
+                task.link_of(asked.subject).map(Subject::PullRequest)
+            }
+            _ => None,
+        };
+        let asked = &Judgment {
+            subject: shown.as_ref().unwrap_or(asked.subject),
+            ..*asked
+        };
         let (questions, unread) = Questions::of_approve(self.build)?;
         let mut weighed = match questions {
             Some(questions) => {
                 let mut weighed = self.weigh_by(github, asked, linted, &questions)?;
-                if weighed.refused.is_none() {
-                    let owned = self.weigh_reviewer(github, asked, &questions);
-                    weighed.said.push_str(&owned.said);
-                    weighed.judged.extend(owned.rows);
-                    weighed.refused = owned.refused;
-                }
+                let owned = self.weigh_reviewer(github, asked, &questions);
+                weighed.said.push_str(&owned.said);
+                weighed.judged.extend(owned.rows);
+                let refused = [weighed.refused.take(), owned.refused];
+                weighed.refused = refused.into_iter().flatten().reduce(Refusal::and);
                 weighed
             }
             None => Weighed::default(),
@@ -755,6 +1001,75 @@ impl Company<'_, Store> {
         Ok(weighed)
     }
 
+    /// The author's answers about the change at `at`, whose head is `live`, that wait for the word of this session as its
+    /// reviewer before an approve; none where another reviewer judges them.
+    pub(crate) fn to_judge(
+        &self,
+        github: &impl GitHub,
+        at: AskedAt<'_>,
+        live: &AtHead,
+        on_behalf: Option<&str>,
+    ) -> Result<Vec<ToJudge>, CompanyError> {
+        let (questions, _) = Questions::of_approve(self.build)?;
+        let Some(questions) = questions.filter(Questions::held) else {
+            return Ok(Vec::new());
+        };
+        let reviewer = self.reviewer(at.pr, on_behalf)?;
+        if reviewer.task.outside.contains_key(at.pr) {
+            return Ok(Vec::new());
+        }
+        let judge =
+            self.answers_judge(&reviewer, (at.task_id, at.pr), live, &questions)?;
+        if !judge.judges(&SetName::calls()) && !judge.judges(&SetName::points()) {
+            return Ok(Vec::new());
+        }
+        let head =
+            self.ask(&mut HeadTexts::new(github, at), &questions, Sides::Unread)?;
+        let mut open = Vec::new();
+        for (number, (place, asked)) in (1..).zip(&head.points) {
+            for (question, standing) in asked {
+                let waits = judge.judges(&question.set)
+                    && question.is_judged()
+                    && questions.holds(&question.set, &question.question);
+                if let Standing::Answered(grounds) = standing
+                    && waits
+                {
+                    let of_lint = question.set == SetName::lints();
+                    let words = questions.words(of_lint, &question.question);
+                    let words = words.unwrap_or_default();
+                    open.push(ToJudge {
+                        set: question.set.clone(),
+                        place: number,
+                        question: question.question.clone(),
+                        asks: Asks::words(
+                            format_args!("{place}:"),
+                            &format!("{words} Its author: {grounds}"),
+                        ),
+                    });
+                }
+            }
+        }
+        Ok(open)
+    }
+
+    /// Who judges the author's answers about the change `pr` of the task `task_id`, seen by `reviewer`.
+    fn answers_judge<'q>(
+        &self,
+        reviewer: &Reviewer,
+        (task_id, pr): (&str, &PullRequestRef),
+        live: &AtHead,
+        questions: &'q Questions,
+    ) -> Result<AnswersJudge<'q>, CompanyError> {
+        let task = &reviewer.task;
+        let author = task.prs.get(pr).filter(|_| task.id == task_id);
+        Ok(AnswersJudge {
+            questions,
+            is_author: author.is_none_or(|author| *author == reviewer.member),
+            role: reviewer.role.clone(),
+            judges: self.judges_of(task, pr, &live.required)?,
+        })
+    }
+
     /// The same by `questions`.
     fn weigh_by(
         &self,
@@ -763,7 +1078,10 @@ impl Company<'_, Store> {
         linted: impl FnOnce() -> Option<Linted>,
         questions: &Questions,
     ) -> Result<Weighed, CompanyError> {
-        if questions.calls.is_none() && !questions.lints.ask() {
+        if questions.calls.is_none()
+            && !questions.lints.ask()
+            && questions.owner_points().is_none()
+        {
             return Ok(Weighed::default());
         }
         let (Some(pr), Some(sha)) = (asked.subject.pull_request(), asked.sha) else {
@@ -789,18 +1107,31 @@ impl Company<'_, Store> {
                 .into()),
             };
         }
-        let judge = judge_of(&live.required);
-        let author = task.prs.get(pr).filter(|_| task.id == asked.task_id);
-        if reviewer.role.as_str() != judge
-            || author.is_none_or(|author| *author == reviewer.member)
-        {
+        let judge =
+            self.answers_judge(&reviewer, (asked.task_id, pr), live, questions)?;
+        let judges = |set: &SetName| judge.judges(set);
+        if !judges(&SetName::calls()) && !judges(&SetName::points()) {
+            let by_set = [
+                (SetName::calls(), "calls and lints"),
+                (SetName::points(), "points"),
+            ];
+            let judged: Vec<String> = by_set
+                .iter()
+                .filter(|(set, _)| judge.is_asked(set))
+                .map(|(set, of)| {
+                    format!(
+                        "the {} judges the author's answers about {of}",
+                        called(judge.of(set))
+                    )
+                })
+                .collect();
             return match given {
                 [] => Ok(Weighed::default()),
-                _ => Err(Refusal::new(format!(
-                    "answers: the {} judges the author's answers",
-                    called(judge)
+                _ if judge.is_author => Err(Refusal::new(format!(
+                    "answers: {pr} is yours, and its author judges none of its answers"
                 ))
                 .into()),
+                _ => Err(Refusal::new(format!("answers: {}", judged.join("; "))).into()),
             };
         }
         let linted = linted();
@@ -832,6 +1163,14 @@ impl Company<'_, Store> {
                 .into());
             };
             let (of, standing) = head.named(given).map_err(Refusal::new)?;
+            if !judges(&of.set) {
+                return Err(Refusal::new(format!(
+                    "{given}: the {} judges the author's answers about {}",
+                    called(judge.of(&of.set)),
+                    of.set
+                ))
+                .into());
+            }
             if *standing == Standing::Open {
                 return Err(Refusal::new(format!(
                     "{given}: the author has not answered it"
@@ -859,9 +1198,15 @@ impl Company<'_, Store> {
             judged.push(self.row(at, RowBody::Judged { judgements }));
             head = self.head(at, &judged)?;
         }
+        // Whoever judges the points reads what the owner answered, whatever its verdict.
+        let changed = match judges(&SetName::points()) {
+            true => &head.changed[..],
+            false => &[],
+        };
+        let agreed = self.owners_answers(asked.task_id, changed)?;
         let mut weighed = Weighed {
             said: format!(
-                "{}{}",
+                "{}{}{agreed}",
                 head.unread(),
                 linted.and_then(Linted::unread).unwrap_or_default()
             ),
@@ -891,15 +1236,22 @@ impl Company<'_, Store> {
                 names.join(", ")
             ));
         }
-        let holds =
-            |question: &Question| questions.holds(&question.set, &question.question);
+        if let Some(PointsWait { why, .. }) = agreed.waits() {
+            weighed.refused = Some(Refusal::new(format!(
+                "approve refused: {why}. What differs from the owner's words merges once he agreed."
+            )));
+            return Ok(weighed);
+        }
+        // A reviewer's approve waits for the answers it judges alone.
+        let holds = |question: &Question| {
+            judges(&question.set) && questions.holds(&question.set, &question.question)
+        };
         let held = head.waits(holds);
         let is_held = held.is_some();
-        let Some(waits) = held.or_else(|| head.waits(Question::is_judged)) else {
+        let ours = |question: &Question| judges(&question.set) && question.is_judged();
+        let Some(waits) = held.or_else(|| head.waits(ours)) else {
             return Ok(weighed);
         };
-        let author = author.map(String::as_str).unwrap_or_default();
-        let name = task.names.get(author).map_or(author, String::as_str);
         let lists = Lists {
             head: &head,
             waits: &waits,
@@ -911,19 +1263,66 @@ impl Company<'_, Store> {
         }
         let mut refused = format!("approve refused: {lists}");
         if let Waiting::Unanswered(_) = waits {
-            refused.push_str(&format!("`changes` needs none of them. {name} is rung.\n"));
-            weighed.rings = Some(Ring {
-                member: author.to_owned(),
-                text: format!(
-                    "{task_id}: an approve of {pr} waits for your answers. Run `co pr link {task_id} {pr}`: it prints \
-                     the questions, and takes the answers with `--answers`.",
-                    task_id = asked.task_id
-                ),
-            });
+            refused.push_str(
+                "`changes` needs none of them. Whoever goes on with the request is told at its row, or else the lead of \
+                 its task.\n",
+            );
+            weighed.rings = Some(format!(
+                "{task_id}: an approve of {pr} waits for its author's answers. Run `co pr link {task_id} {pr}`: it prints \
+                 the questions, and takes the answers with `--answers`.",
+                task_id = asked.task_id
+            ));
         }
         weighed.refused = Some(Refusal::new(refused.trim_end()));
         self.log(at, RowBody::Refused(waits), "refused")?;
         Ok(weighed)
+    }
+}
+
+/// The reviewer of a change, beside the roles that judge its author's answers.
+struct AnswersJudge<'q> {
+    questions: &'q Questions,
+    /// Whether the reviewer wrote the change, whose author judges nothing.
+    is_author: bool,
+    role: RoleKey,
+    judges: Judges,
+}
+
+/// The roles that judge the answers of a change's author.
+struct Judges {
+    /// Who judges the answers about points of the owner.
+    points: String,
+    /// Who judges those about calls and lints.
+    others: String,
+}
+
+impl Judges {
+    /// The role that judges the answers of `set`.
+    fn of(&self, set: &SetName) -> &str {
+        match *set == SetName::points() {
+            true => &self.points,
+            false => &self.others,
+        }
+    }
+}
+
+impl AnswersJudge<'_> {
+    /// The role that judges the answers of `set`.
+    fn of(&self, set: &SetName) -> &str {
+        self.judges.of(set)
+    }
+
+    /// Whether the settings ask the questions of `set`.
+    fn is_asked(&self, set: &SetName) -> bool {
+        match *set == SetName::points() {
+            true => self.questions.owner_points().is_some(),
+            false => self.questions.calls.is_some() || self.questions.lints.ask(),
+        }
+    }
+
+    /// Whether the reviewer is the one that judges the answers of `set`.
+    fn judges(&self, set: &SetName) -> bool {
+        !self.is_author && self.is_asked(set) && self.role.as_str() == self.of(set)
     }
 }
 
@@ -934,19 +1333,10 @@ pub struct Weighed {
     pub said: String,
     /// Why the verdict is not recorded.
     pub refused: Option<Refusal>,
-    /// Whom the refusal waits for, and what it is told.
-    pub rings: Option<Ring>,
+    /// What whoever goes on with the request is told, where the refusal waits for their answers.
+    pub rings: Option<String>,
     /// The lines that go into the record with the verdict ([`Judgment::judged`]).
     pub judged: Vec<AnswerRow>,
-}
-
-/// A message to the member an approve waits for.
-#[derive(Debug)]
-pub struct Ring {
-    /// The member's id.
-    pub member: String,
-    /// What it is told.
-    pub text: String,
 }
 
 /// Why a change is asked nothing where the questions refuse nothing: GitHub or the record did not answer.
@@ -1152,10 +1542,7 @@ impl fmt::Display for Texts<'_> {
             .map(|question| (question.set == SetName::lints(), &question.question))
             .collect();
         for (of_lint, name) in names {
-            let text = match of_lint {
-                true => self.questions.lints.question(name.as_str()),
-                false => self.questions.text(name),
-            };
+            let text = self.questions.words(of_lint, name);
             if let Some(text) = text {
                 writeln!(f, "{name}: {text}")?;
             }
@@ -1309,6 +1696,15 @@ impl fmt::Display for AskedOfAuthor<'_> {
             }
             writeln!(f, "{number}. {place}: {}", names.join(", "))?;
         }
+        if blanks.iter().any(|blank| *blank.set == SetName::points()) {
+            writeln!(
+                f,
+                "\nA point of the owner is answered with `shown` where it is built as he asked, with \
+                 \"changed\": {{\"proposed\": \"<what is built in place of his words>\", \"why\": \"<why>\"}} in place of \
+                 `shown`, or with \"in\": {{\"row\": \"<an open row that names its feature>\", \"why\": \"<why>\"}}; never \
+                 with `cannot`."
+            )?;
+        }
         let blanks: Vec<String> = blanks
             .iter()
             .map(serde_json::to_string)
@@ -1316,8 +1712,8 @@ impl fmt::Display for AskedOfAuthor<'_> {
             .map_err(|_| fmt::Error)?;
         writeln!(
             f,
-            "\nAnswer with `co pr link {} {} --answers -` and this list. `cannot` stands in place of `shown` where it \
-             fits, an entry each where the places differ, and \"mended\":\"<commit>\" where an answer led to one:\n\
+            "\nAnswer with `co pr link {} {} --answers -` and this list. Where no line fits, `shown` takes a reason in \
+             words, an entry each where the places differ, and \"mended\":\"<commit>\" where an answer led to one:\n\
              {{\"answers\": [\n{}\n]}}",
             self.task_id,
             self.pr,

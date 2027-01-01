@@ -36,6 +36,8 @@ pub struct PassedKeys {
 impl Duty for PassedKeys {
     const NAME: &'static str = "passed-keys";
     const EVERY: Duration = EVERY;
+    /// Its words go to leads and managers alone.
+    const WAITS: bool = false;
 
     /// The keys told of, each with its file, for as long as they are passed over.
     type Told = BTreeSet<(String, WaitingKey)>;

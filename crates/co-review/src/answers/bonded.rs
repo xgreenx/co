@@ -4,19 +4,22 @@
 use std::fmt;
 
 use co_core::{
-    ChangeName,
     Decision,
     PrState,
     PullRequestRef,
     Sha,
     ShortSha as _,
     TaskId,
+    VerdictAct,
 };
 use co_github::GitHub;
 use co_ledger::LogError;
 use co_store::{
     store::ReadStore,
-    task::Tasks,
+    task::{
+        Of,
+        Tasks,
+    },
 };
 use indexmap::{
     IndexMap,
@@ -30,6 +33,7 @@ use serde::{
 use super::{
     AnswerLog,
     Answered,
+    Answerer,
     AskedAt,
     AskedHead,
     AskedHere,
@@ -235,9 +239,28 @@ impl AskedHere {
         sides: Vec<AskedPoint>,
         read: Sides,
     ) -> Option<AskedHere> {
-        if read == Sides::Unread {
-            return asked;
+        match read {
+            Sides::Unread => asked,
+            Sides::Newest => {
+                AskedHere::placed(asked, here, &SetName::bonds(), sides, true)
+            }
+            Sides::AsPut => {
+                AskedHere::placed(asked, here, &SetName::bonds(), sides, false)
+            }
         }
+    }
+
+    /// What a head is asked once `now`, the places of `set` as they stand, stand among its places: `asked`, else `here`,
+    /// what it was asked before. A place of `set` asked before keeps its number, and is taken as it stands now where
+    /// `newest`; one that is not among `now` any more is asked no more, and one new among them comes last. None where
+    /// nothing is new.
+    pub(crate) fn placed(
+        asked: Option<AskedHere>,
+        here: Option<&AskedHere>,
+        set: &SetName,
+        now: Vec<AskedPoint>,
+        newest: bool,
+    ) -> Option<AskedHere> {
         let is_new = asked.is_some();
         // The answers that ended at this head ended with its first line; one given since stands.
         let before = asked.or_else(|| {
@@ -246,24 +269,23 @@ impl AskedHere {
                 ..here.clone()
             })
         })?;
-        let mut sides = sides;
+        let mut now = now;
         let mut points = Vec::new();
         for point in &before.points {
-            if point.set != SetName::bonds() {
+            if point.set != *set {
                 points.push(point.clone());
                 continue;
             }
             let same = |side: &AskedPoint| side.place.id() == point.place.id();
-            // A side that is gone, as a dropped row is, is asked about no more.
-            if let Some(at) = sides.iter().position(same) {
-                let newest = sides.remove(at);
-                points.push(match read {
-                    Sides::Newest => newest,
-                    Sides::AsPut | Sides::Unread => point.clone(),
+            if let Some(at) = now.iter().position(same) {
+                let stands = now.remove(at);
+                points.push(match newest {
+                    true => stands,
+                    false => point.clone(),
                 });
             }
         }
-        points.extend(sides);
+        points.extend(now);
         (is_new || points != before.points).then_some(AskedHere { points, ..before })
     }
 
@@ -319,13 +341,22 @@ impl AnswerLog {
         left
     }
 
-    /// The reviewers that compared other sides, those that did so last first; whoever `is_author` tells is none of them.
-    fn compared_by(&self, is_author: impl Fn(&str) -> bool) -> IndexSet<&str> {
+    /// The reviewers that compared other sides, each with the act it did so by, those that did so last first; only those
+    /// whose word `counts`.
+    fn compared_by(
+        &self,
+        counts: impl Fn(Answerer<'_>) -> bool,
+    ) -> IndexSet<Answerer<'_>> {
         let rows = self.0.iter().rev();
-        rows.filter(|row| matches!(row.body, RowBody::SidesAnswered { .. }))
-            .map(|row| row.session.as_str())
-            .filter(|session| !is_author(session))
-            .collect()
+        rows.filter_map(|row| match &row.body {
+            RowBody::SidesAnswered { .. } => Some(Answerer {
+                session: &row.session,
+                act: row.act,
+            }),
+            _ => None,
+        })
+        .filter(|who| counts(*who))
+        .collect()
     }
 
     /// The newest answer about each bond in `asked` whose other side stands at another commit than it was compared at.
@@ -427,21 +458,23 @@ impl AskedPoint {
 }
 
 impl AnswerLog {
-    /// The other sides that were put last to `session` at `sha`; none where none was.
-    pub(crate) fn sides_put(&self, session: &str, sha: &Sha) -> Option<&Vec<AskedPoint>> {
+    /// The other sides that were put last to `who` at `sha`; none where none was.
+    pub(crate) fn sides_put(
+        &self,
+        who: Answerer<'_>,
+        sha: &Sha,
+    ) -> Option<&Vec<AskedPoint>> {
         self.0.iter().rev().find_map(|row| match &row.body {
-            RowBody::SidesPut { points, .. }
-                if row.session == session && row.sha == *sha =>
-            {
+            RowBody::SidesPut { points, .. } if who.wrote(row) && row.sha == *sha => {
                 Some(points)
             }
             _ => None,
         })
     }
 
-    /// What `session` compared, its newest answer about each other side.
-    pub(crate) fn sides_answered(&self, session: &str) -> Vec<&SideAnswered> {
-        let mine = self.0.iter().filter(|row| row.session == session);
+    /// What `who` compared, its newest answer about each other side.
+    pub(crate) fn sides_answered(&self, who: Answerer<'_>) -> Vec<&SideAnswered> {
+        let mine = self.0.iter().filter(|row| who.wrote(row));
         let answers = mine.filter_map(|row| match &row.body {
             RowBody::SidesAnswered { answers, .. } => Some(answers),
             _ => None,
@@ -453,13 +486,13 @@ impl AnswerLog {
         newest.into_values().collect()
     }
 
-    /// Those of `sides` that `session` has not compared at the commit they stand at.
+    /// Those of `sides` that `who` has not compared at the commit they stand at.
     pub(crate) fn open_to(
         &self,
-        session: &str,
+        who: Answerer<'_>,
         sides: Vec<AskedPoint>,
     ) -> Vec<AskedPoint> {
-        let answers = self.sides_answered(session);
+        let answers = self.sides_answered(who);
         let is_open = |point: &AskedPoint| {
             point.questions.iter().any(|name| {
                 let to = point.question(name);
@@ -514,14 +547,20 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                 by: Compares::Author,
             });
         }
-        let task = store.load(at.task_id)?;
-        let author = task.prs.get(at.pr);
-        let is_author = |session: &str| {
-            author.is_some_and(|author| author == task.member_id(session))
+        // Read with all others, a task knows who wrote a part of the request by a row of theirs.
+        let tasks = store.tasks()?;
+        let task = tasks.iter().find(|task| task.id == at.task_id);
+        let has_written = |session: &str| {
+            let member = task.map_or(session, |task| task.member_id(session));
+            tasks.has_written(at.pr, member)
         };
-        let reviewers = log.compared_by(is_author);
-        let of_each = reviewers.iter().map(|session| {
-            let answers = log.sides_answered(session);
+        // A review apart from the work counts, whoever gave it.
+        let counts = |who: Answerer<'_>| {
+            who.act == Some(VerdictAct::Review) || !has_written(who.session)
+        };
+        let reviewers = log.compared_by(counts);
+        let of_each = reviewers.iter().map(|who| {
+            let answers = log.sides_answered(*who);
             AnswerLog::uncompared(&sides, |question| {
                 let answer = answers.iter().find(|answer| answer.to == *question);
                 answer.map(|answer| answer.compared.as_ref())
@@ -540,15 +579,20 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                 told(&left),
                 at.pr
             );
-            let thread = task.thread(&at.pr.into());
+            let subject = at.pr.into();
+            let thread = task.map(|task| task.thread(&subject)).unwrap_or_default();
             let approved = thread.iter().rev().find(|entry| {
-                let verdict = entry.verdict();
-                verdict.is_some_and(|verdict| {
-                    verdict.decision == Decision::Approve && verdict.beside.is_none()
-                }) && !is_author(&entry.event.session)
+                let review = entry.review();
+                review.is_some_and(|review| {
+                    review.decision == Decision::Approve
+                        && counts(Answerer {
+                            session: &entry.event.session,
+                            act: review.act,
+                        })
+                })
             });
             let approved = approved.map(|entry| entry.event.session.as_str());
-            let last = reviewers.first().copied().or(approved);
+            let last = reviewers.first().map(|who| who.session).or(approved);
             let last = last.map(str::to_owned);
             unfitting.push(Unfitting {
                 why,
@@ -570,12 +614,19 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let tasks = self.store.as_ref().tasks()?.tasks;
         let closed = self.build.closed_tasks()?;
         let mut bonds: Vec<Bond> = Vec::new();
-        for task in tasks.iter().filter(|task| !task.rows_of(pr).is_empty()) {
+        for task in tasks
+            .iter()
+            .filter(|task| !task.rows_of(pr, Of::Any).is_empty())
+        {
             let Ok(id) = task.id.parse::<TaskId>() else {
                 continue;
             };
             let of_task = self.bonds_of(&id)?;
-            for bond in task.rows_of(pr).iter().flat_map(|row| of_task.of(row)) {
+            for bond in task
+                .rows_of(pr, Of::Any)
+                .iter()
+                .flat_map(|row| of_task.of(row))
+            {
                 let other = &bond.with.task;
                 let is_told = *other == id || closed.named(other.as_str()).is_none();
                 if !bond.gone && is_told && !bonds.contains(bond) {
@@ -585,8 +636,10 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         }
         let requests = |bond: &Bond| -> Vec<PullRequestRef> {
             let other = tasks.iter().find(|task| task.id == bond.with.task.as_str());
-            let named = other.map_or(&[][..], |task| task.prs_of(&bond.with.row));
-            let named = named.iter().filter_map(ChangeName::pull_request);
+            let named = other.into_iter().flat_map(|task| {
+                let named = task.requests_of(&bond.with.row, Of::Work);
+                named.filter_map(|name| task.shown_by(name))
+            });
             named.filter(|one| *one != pr).cloned().collect()
         };
         let sides: Vec<(&Bond, Vec<PullRequestRef>)> =

@@ -8,6 +8,10 @@ use clap::{
     Subcommand,
 };
 use co_core::{
+    ARCHITECT,
+    CompanyRoles,
+    DEVELOPER,
+    MANAGER,
     PullRequestRef,
     Refusal,
     TaskId,
@@ -21,6 +25,7 @@ use co_review::{
     split::SplitAnswer,
     steps::{
         Apart,
+        ENDS_MERGED,
         Stepped,
     },
 };
@@ -31,9 +36,13 @@ use co_store::{
     order::Subtask,
     steps::{
         GivenSteps,
+        Sight,
         Steps,
     },
-    task::Task,
+    task::{
+        Of,
+        Task,
+    },
 };
 
 use crate::cmd::{
@@ -109,8 +118,8 @@ impl PlanSplitArgs {
 pub struct PlanStepsArgs {
     /// the row, such as T-0001/Menu
     pub row: Subtask,
-    /// its steps, a line each, in the order they are done: 3 to 7, or 1 for a row of 0 or 1 point; the last says how
-    /// one sees that it works, in one look and not over an hour or a day; `co` marks by itself a step that begins
+    /// its steps, a line each, in the order they are done: 3 to 7, or 1 for a row of 0 or 1 point; the last is the
+    /// merge, with which the row is done; `co` marks by itself a step that begins
     /// with `request:`, `merged:` or `live:`, and your own before it: with the request whose link the step names,
     /// else with the row's next one that was not over when its first list was written; a step whose text stays keeps
     /// its mark; for a row that had another name or task, `from T-0001/Page` alone, which takes over the steps and
@@ -175,8 +184,13 @@ impl PlanStepsArgs {
                 "{before} requests merged before these steps were written: mark each step they did with `--done`.\n"
             )),
         }
-        if let Some(apart) = Apart::of(&row, &stepped.steps).filter(|_| writes) {
-            told.push_str(&apart.to_string());
+        if writes {
+            let last = stepped.steps.iter().last();
+            if last.and_then(|step| step.text.sight()) == Some(Sight::Live) {
+                told.push_str(&format!("{ENDS_MERGED}\n"));
+            }
+            let apart = Apart::of(&row, &stepped.steps);
+            told.extend(apart.map(|apart| apart.to_string()));
         }
         if stepped.reopened {
             let Subtask { task, row } = &row;
@@ -201,7 +215,10 @@ impl PlanStepsArgs {
 pub struct PlanRowArgs {
     /// the row, such as T-0001/Menu
     pub row: Subtask,
-    /// a cell by its column, once for each: state=open, points=3, "after=Fee, T-0002 Page"; an empty text empties it
+    /// a cell by its column, once for each: state=open, points=3, "after=Fee, T-0002 Page"; an empty text empties it.
+    /// "shares=T-0002/Marks: the marks of the page" names a row of another repository that does one thing with this one,
+    /// and what both hold to: whoever writes, reviews or merges one side is asked for the other. `shares=none` where there
+    /// is none. `co` adds that column to a table without it
     #[arg(long = "set", value_name = "column=text", group = "what")]
     pub cells: Vec<NewCell>,
     /// more text at the end of the row's first cell; of a new row, all of its text behind its name, which `co`
@@ -235,6 +252,21 @@ impl PlanRowArgs {
             .any(|points| points >= Points::DESIGNED)
     }
 
+    /// How `--role` names who else writes a design in a company with `roles`.
+    fn asked(roles: &CompanyRoles) -> String {
+        let others: Vec<&str> = roles
+            .reviewing()
+            .filter(|role| ![ARCHITECT, DEVELOPER, MANAGER].contains(role))
+            .collect();
+        match others.is_empty() {
+            true => "`--role architect`, since no other role here reviews".to_owned(),
+            false => format!(
+                "`--role <role>`, once for each, of {}, or `--role architect` where nobody else does",
+                others.join(", ")
+            ),
+        }
+    }
+
     /// The design to open once `co` wrote the row, where it stood as `held` before; none for a row that needs none, as one
     /// that somebody took or that has a design. Refused where the row needs one and nobody says who writes it, and for roles
     /// that can open none.
@@ -248,16 +280,18 @@ impl PlanRowArgs {
         let merged = task.merged_design(&self.row.row);
         if self.role.is_empty() {
             let is_built = held.is_some_and(|row| row.taker().is_some());
-            let has_design = merged.or_else(|| task.open_design(&self.row.row)).is_some();
+            let has_design = merged
+                .or_else(|| task.open_requests_of(&self.row.row, Of::Design).next())
+                .is_some();
             if !designs_first || is_built || has_design || !self.is_designed_first() {
                 return Ok(None);
             }
             return Err(Refusal::new(format!(
                 "a row of {} points or more is designed and split before anybody builds it: name who writes the design of {} \
-                 beside an architect and a developer, `--role security-auditor`, once for each, or `--role architect` where \
-                 nobody else does",
+                 beside an architect and a developer, {}",
                 Points::DESIGNED,
-                self.row
+                self.row,
+                PlanRowArgs::asked(&co.config.roles)
             )));
         }
         if let Some(merged) = merged {

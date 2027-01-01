@@ -7,7 +7,6 @@ use co_core::{
     DEVELOPER,
     Designs,
     Group,
-    InScope,
     MANAGER,
     PrTagged,
     PullRequestRef,
@@ -25,10 +24,14 @@ use co_store::{
     Row,
     order::Subtask,
     store::ReadStore,
-    task::Tasks as _,
+    task::{
+        Of,
+        Tasks as _,
+    },
 };
 
 use crate::{
+    before_code::RowPoints,
     company::{
         Company,
         CompanyError,
@@ -37,10 +40,6 @@ use crate::{
 };
 
 pub mod rows;
-
-/// The scope of a change to a row that came from a merged design, for a question to its reviewers: no line of the change
-/// puts it there, so `scopes.toml` does not hold it.
-pub(crate) const DESIGNED: &str = "designed";
 
 /// What each asks of their own design while they write it.
 const SPECIAL: &str = "**While you write, ask yourself:** which cases have a rule, a flag, a mode or a value with a meaning of its own, \
@@ -153,16 +152,18 @@ impl Briefs for ReadStore {
     ) -> Result<String, CompanyError> {
         let task = self.load(task)?;
         let plan = self.plan(&task.id)?;
-        let named: Vec<Row> = rows
-            .iter()
-            .filter_map(|id| plan.unfinished_row(id))
-            .collect();
+        let named: Vec<Row> = rows.iter().filter_map(|id| plan.open_row(id)).collect();
         let goals: Vec<String> = named.iter().map(Design::says).collect();
         let names: Vec<RowName> =
             rows.iter().filter_map(|row| row.parse().ok()).collect();
         let decided = self.decided_for(&task, &names, projects)?;
+        let points = RowPoints::of(self, &task.id, &plan, rows)?.to_string();
+        let points = match points.is_empty() {
+            true => points,
+            false => format!("{points}\n\n"),
+        };
         Ok(format!(
-            "{}\n{decided}\n{SPECIAL}\n\n{DATA}",
+            "{}\n{decided}\n{points}{SPECIAL}\n\n{DATA}",
             goals.join("\n")
         ))
     }
@@ -175,19 +176,6 @@ pub struct Behind<'a> {
     pub task: &'a str,
     /// What the task's log keeps of it.
     pub design: &'a RowsDesigned,
-}
-
-impl Behind<'_> {
-    /// It as what puts a change in [`DESIGNED`].
-    pub(crate) fn scope(&self) -> Result<InScope, Refusal> {
-        Ok(InScope {
-            scope: DESIGNED.parse().map_err(Refusal::of)?,
-            file: self.to_string(),
-            line: None,
-            lines: 1,
-            texts: None,
-        })
-    }
 }
 
 impl fmt::Display for Behind<'_> {
@@ -211,7 +199,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
     ) -> Result<Design, CompanyError> {
         let Designers { roles, repository } = self.designers(row, named)?;
         let plan = self.store.as_ref().plan(row.task.as_str())?;
-        let goal = plan.unfinished_row(&row.row).ok_or_else(|| {
+        let goal = plan.open_row(&row.row).ok_or_else(|| {
             Refusal::new(format!("{} has no open row {}.", row.task, row.row))
         })?;
         Ok(Design {
@@ -243,7 +231,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             ))
             .into());
         }
-        if let Some(pr) = task.open_design(&row.row) {
+        if let Some(pr) = task.open_requests_of(&row.row, Of::Design).next() {
             return Err(Refusal::new(format!("{row} has its design: {pr}")).into());
         }
         let mut roles = vec![ARCHITECT.to_owned(), DEVELOPER.to_owned()];

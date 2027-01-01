@@ -17,8 +17,13 @@ use co_core::{
     Command,
     CommandRunner,
     Done,
+    Refusal,
     RunError,
     daemon::Serves as _,
+};
+use co_disk::{
+    Closes,
+    IsClosed,
 };
 use co_fixtures::{
     AnySystem,
@@ -62,6 +67,12 @@ const SIZES: [(&str, u64); 4] = [
 
 /// git as it is, on a machine where no process and no container uses a folder.
 struct Quiet;
+
+impl Closes for Quiet {
+    fn closed(&self) -> Result<IsClosed, Refusal> {
+        Ok(Box::new(|_| false))
+    }
+}
 
 impl CommandRunner for Quiet {
     fn run(&self, command: &Command) -> Result<Done, RunError> {
@@ -144,6 +155,7 @@ pub(crate) fn sample() -> Outcome<DiskStands> {
         log: home.join("runs"),
         screens: company.screens(),
         docker: None,
+        closes: Arc::new(Quiet),
     });
     looks.measure()?;
     let looked = |_: &_| looks.serve(()).ok().filter(|stands| !stands.facts.looking);

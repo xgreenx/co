@@ -27,6 +27,7 @@ use crate::{
     },
     task::{
         Carries,
+        Needs,
         Seated,
         Task,
         Tasks,
@@ -76,36 +77,36 @@ pub enum QueueError {
 
 impl Queue {
     /// The queue of `store`, its seats held by each task's members or else the standing staff, with the earlier heads
-    /// `carry` hands to each PR's head; `limits` keep a standing member from the seats it never takes. Each PR
+    /// `carry` hands to each PR's head and the reviews that `needs` tells it needs; `limits` keep a standing member from the seats it never takes. Each PR
     /// that `skips` names waits for nobody: a draft.
     pub fn read<C: Carries + ?Sized>(
         store: &ReadStore,
         limits: &StaffLimits,
-        carry: &mut C,
+        (carry, needs): (&mut C, &dyn Needs),
         skips: &dyn Fn(&PullRequestRef) -> bool,
     ) -> Result<Queue, QueueError> {
         let standing = store.roster()?.seating(limits);
-        Queue::of(store, &standing, carry, skips)
+        Queue::of(store, &standing, (carry, needs), skips)
     }
 
-    /// The seats waiting on each open task's PRs that neither merged nor closed, each held by the task's members or
+    /// The seats waiting on each open task's PRs that reviewers are still called to, each held by the task's members or
     /// the standing members in `standing`, with the earlier heads `carry` hands to each PR's
     /// head. A done task's PRs wait on no one, as the board lists open tasks alone. A PR the carry cannot tell of is
     /// `unread`, never waiting on a seat that may have answered. One that `skips` names is in neither.
     pub fn of<C: Carries + ?Sized>(
         store: &ReadStore,
         standing: &Seating,
-        carry: &mut C,
+        (carry, needs): (&mut C, &dyn Needs),
         skips: &dyn Fn(&PullRequestRef) -> bool,
     ) -> Result<Queue, QueueError> {
         let listing = store.tasks()?;
         let mut lines: IndexMap<Group, Line> = IndexMap::new();
         let mut unread = Vec::new();
         let open = || listing.iter().filter(|task| task.open());
-        carry.expect(&open().flat_map(Task::unsettled_prs).collect::<Vec<_>>());
+        carry.expect(&open().flat_map(Task::prs_to_review).collect::<Vec<_>>());
         for task in open() {
-            let mut turns = task.turns(carry);
-            for url in task.unsettled_prs().filter(|url| !skips(url)) {
+            let mut turns = task.turns(carry).by(needs);
+            for url in task.prs_to_review().filter(|url| !skips(url)) {
                 let seats = match turns.seats(url, standing) {
                     Ok(seats) => seats,
                     Err(error) => {

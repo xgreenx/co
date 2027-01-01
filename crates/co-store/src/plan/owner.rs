@@ -79,6 +79,17 @@ impl OwnerCell<'_> {
     }
 }
 
+impl<'c> OwnerCell<'c> {
+    /// The names of the members it is meant for, while nobody took the row.
+    pub(crate) fn meant_for(self) -> Vec<&'c str> {
+        match self {
+            OwnerCell::Wish(name) => vec![name],
+            OwnerCell::Only(names) => names,
+            OwnerCell::Free(_) | OwnerCell::Took { .. } => Vec::new(),
+        }
+    }
+}
+
 impl<'c> TryFrom<&'c str> for OwnerCell<'c> {
     type Error = NoOwner;
 

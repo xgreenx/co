@@ -17,7 +17,7 @@ use super::{
 pub struct Table {
     /// The stretch.
     pub stretch: Stretch,
-    /// The versions' first full stretches, once there are two.
+    /// The version's first full stretch and those of the versions before, once there are some.
     pub compared: Option<Compared>,
 }
 
@@ -62,6 +62,7 @@ impl fmt::Display for Table {
             "part of the daemon", "turns", "own s", "programs s", "read MB", "programs"
         )?;
         write!(f, "{}", Line("the whole daemon", whole))?;
+        write!(f, "{}", Line("of it in no part", &self.stretch.unnamed()))?;
         let mut parts: Vec<_> = parts.iter().collect();
         parts.sort_by_key(|(_, cost)| Reverse(cost.core_us()));
         for (part, cost) in parts {
@@ -108,6 +109,9 @@ impl fmt::Display for Table {
         )?;
         for one in costlier {
             writeln!(f, "{one}")?;
+        }
+        if let Some(aside) = compared.aside() {
+            writeln!(f, "{aside}")?;
         }
         Ok(())
     }

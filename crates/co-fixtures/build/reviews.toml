@@ -1,4 +1,31 @@
-# The roles that review, developer first, and the standing review task.
+# The roles that review, developer first, and the standing review task. `later = "T-0005"` names an open task whose plan takes
+# the rows of the findings that reviews left for later; without it each goes into the plan of the request's own task.
 task = "T-0004"
 
 roles = ["developer", "architect", "security-auditor", "performance-engineer", "release-operator", "team-lead"]
+
+# How long the text of a review is that `co pr take` prints. Past that, code far from the change comes by a line each. Tokens
+# are counted by how many of them 1,000 characters of code take.
+[printed]
+tokens = 150000
+tokens_per_1000_characters = 400
+# Up to which step up the call stack the callers of a change stand whole, with the types that they name: 0 for none, 1 for the
+# direct callers, and so on, or "all". Those above are told by their places.
+callers_whole = 1
+# Whether the head of each changed file stands beside the change, with a line for each item that it leaves as it is.
+outline = false
+
+# Each `[[kept_back]]` keeps from a coworker what a review of their request finds in these files, until the entry is taken out:
+# `repo`, `paths` as globs, and `decision`, the owner's that closes them. Without any, each finding goes by what its reviewer says.
+
+# `[theirs]` makes a review task of each request that a person opens or marks ready there: `organisations`, the accounts on GitHub,
+# and `since`, the moment from which on. A person is the owner or one of the repository's own people, no bot. One that was ready
+# before waits until a lead lets it in, by `co pr theirs <link>`. Without the table a lead hears of those that ask the owner.
+
+# Each `[[round]]` with a `text` is one more question to the first review of a request by its reviewer: `co verdict` answers
+# with it once the form is handed in, and records the verdict with the last one. A review typed by `--findings` is asked none.
+# `needs = "findings"` makes it a question about the findings, such as to sort them: it comes after those without the key, and a
+# review that found nothing is not asked it.
+# `roles` makes it a question of these roles alone, which are then asked none of the others. Without any, a review is one round.
+# `skip_rounds = ["deployability"]`, above the first table, names importances of routing.toml: a request of which each file has one
+# of them is asked none of these questions.

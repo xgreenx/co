@@ -9,7 +9,12 @@
 //!              {"set": "calls", "place": 1, "question": "refusing", "finding": 2}]}
 //! ```
 //!
-//! An entry of the set `bonds` holds `compared` instead: what of the other side its author compared.
+//! `shown` takes a reason in words too, where no line fits: it says the same as in `cannot`. Places alone are no reason:
+//! one line goes into each entry.
+//!
+//! An entry of the set `bonds` holds `compared` instead: what of the other side its author compared. One of the set
+//! `points` holds `shown` where the owner's point is built as he asked, `"changed": {"proposed": "…", "why": "…"}`, or
+//! `"in": {"row": "…", "why": "…"}` where another row builds it.
 //!
 //! An entry with several places speaks of each. `mended` names the commit an answer led to.
 //!
@@ -36,10 +41,14 @@
 
 use std::{
     fmt,
+    slice,
     str::FromStr,
 };
 
 use co_core::{
+    Elsewhere,
+    Instead,
+    PointAnswer,
     PullRequestRef,
     Refusal,
     Sha,
@@ -48,6 +57,8 @@ use co_github::GitHub;
 use serde::{
     Deserialize,
     Deserializer,
+    Serialize,
+    de::IgnoredAny,
 };
 use thiserror::Error;
 
@@ -97,7 +108,13 @@ impl Entry {
         from: D,
     ) -> Result<Vec<Given>, D::Error> {
         let entries = Vec::<Entry>::deserialize(from)?;
-        Ok(entries.into_iter().flat_map(|Entry(given)| given).collect())
+        Ok(entries.into_iter().flat_map(Entry::given).collect())
+    }
+
+    /// What it says, place by place.
+    pub(crate) fn given(self) -> Vec<Given> {
+        let Entry(given) = self;
+        given
     }
 }
 
@@ -184,6 +201,8 @@ pub enum GivenGrounds {
     },
     /// Why the question can't arise.
     Cannot(Line),
+    /// Of a point of the owner: changed, or left to another row.
+    Point(PointAnswer),
 }
 
 /// A reviewer's answer to a question of its role.
@@ -201,6 +220,12 @@ pub struct Own {
 #[serde(deny_unknown_fields)]
 struct OwnFields {
     question: QuestionName,
+    /// The question's words, for who reads the file.
+    #[serde(default, rename = "asks")]
+    _asks: IgnoredAny,
+    /// The decision that alone waits for the answer.
+    #[serde(default, rename = "only")]
+    _only: IgnoredAny,
     shown: Option<Line>,
     cannot: Option<Line>,
     finding: Option<usize>,
@@ -224,6 +249,8 @@ impl TryFrom<OwnFields> for Own {
 #[serde(try_from = "TraceFields")]
 pub struct GivenTrace {
     pub(crate) traces: Vec<usize>,
+    /// The words of the trace, where the entry holds them.
+    pub(crate) asks: Option<String>,
     pub(crate) grounds: GivenGrounds,
     /// The number of the review's finding it led to.
     pub(crate) finding: Option<usize>,
@@ -234,6 +261,7 @@ pub struct GivenTrace {
 #[serde(deny_unknown_fields)]
 struct TraceFields {
     trace: Places,
+    asks: Option<String>,
     shown: Option<Line>,
     cannot: Option<Line>,
     finding: Option<usize>,
@@ -246,6 +274,7 @@ impl TryFrom<TraceFields> for GivenTrace {
         let grounds = GivenGrounds::either(fields.shown, fields.cannot);
         Ok(GivenTrace {
             traces: fields.trace.all()?,
+            asks: fields.asks,
             grounds: grounds
                 .ok_or("an answer about a trace holds one of shown and cannot")??,
             finding: fields.finding,
@@ -258,6 +287,8 @@ impl TryFrom<TraceFields> for GivenTrace {
 #[serde(try_from = "BondFields")]
 pub struct GivenBond {
     pub(crate) bonds: Vec<usize>,
+    /// The words of the other side, where the entry holds them.
+    pub(crate) asks: Option<String>,
     pub(crate) compared: Line,
     /// The number of the review's finding it led to.
     pub(crate) finding: Option<usize>,
@@ -268,6 +299,7 @@ pub struct GivenBond {
 #[serde(deny_unknown_fields)]
 struct BondFields {
     bond: Places,
+    asks: Option<String>,
     compared: Line,
     finding: Option<usize>,
 }
@@ -278,20 +310,90 @@ impl TryFrom<BondFields> for GivenBond {
     fn try_from(fields: BondFields) -> Result<GivenBond, String> {
         Ok(GivenBond {
             bonds: fields.bond.all()?,
+            asks: fields.asks,
             compared: fields.compared,
             finding: fields.finding,
         })
     }
 }
 
+/// Why an entry about a point of the owner is refused that gives a reason alone.
+pub(crate) const UNBUILT: &str = "an entry of `points` answers with shown, one `file:line`, where it is built as asked, changed with \
+                       proposed and why, or in with row and why; not with cannot, nor with a reason alone";
+
 impl GivenGrounds {
+    /// The words that join places or stand before the number of a line, and give no reason.
+    const BESIDE_PLACES: [&str; 5] = ["and", "or", "&", "line", "lines"];
+
+    const BRACKETS: [char; 6] = ['(', ')', '[', ']', '{', '}'];
+
+    /// Those that `text`, the field `shown` of an entry, gives: a line, or a reason of several words. One word that is no
+    /// `file:line` is a line written wrong, and so are several words that hold places alone.
+    fn shown(text: Line) -> Result<GivenGrounds, String> {
+        let said = text.as_str();
+        if let Some(place) = GivenGrounds::place(said) {
+            return Ok(place);
+        }
+        if said.split_whitespace().nth(1).is_none() {
+            return Err(format!(
+                "shown is one `file:line`, or a reason in words where no line fits, not {said:?}"
+            ));
+        }
+        if GivenGrounds::names_places_alone(said) {
+            return Err(format!(
+                "shown is one `file:line` without a space, or a reason in words where no line fits, not {said:?}: one line \
+                 goes into each entry"
+            ));
+        }
+        Ok(GivenGrounds::Cannot(text))
+    }
+
+    /// The line that `text` names, where it is one `file:line` and nothing else.
+    fn place(text: &str) -> Option<GivenGrounds> {
+        let (file, line) = text.rsplit_once(':')?;
+        let line = line.parse().ok().filter(|line| *line > 0)?;
+        let is_path = !file.is_empty() && !file.contains(char::is_whitespace);
+        is_path.then(|| GivenGrounds::Shown {
+            file: file.to_owned(),
+            line,
+        })
+    }
+
+    /// Whether each word of `text` is a `file:line`, a path, a number, a range of them or one of
+    /// [`GivenGrounds::BESIDE_PLACES`], also in brackets or where a space stands beside a colon. A bracket inside a word
+    /// belongs to its path, as in `app/(marketing)/page.tsx`.
+    fn names_places_alone(text: &str) -> bool {
+        let is_bracket = |letter: char| GivenGrounds::BRACKETS.contains(&letter);
+        let is_edge = |letter: char| letter.is_whitespace() || is_bracket(letter);
+        let parts: Vec<&str> = text
+            .split(':')
+            .map(|part| part.trim_matches(is_edge))
+            .collect();
+        let joined = parts.join(":");
+        let mut words =
+            joined.split(|letter: char| letter.is_whitespace() || ",;".contains(letter));
+        words.all(|word| {
+            let word = word
+                .trim_start_matches(is_bracket)
+                .trim_end_matches(|letter| is_bracket(letter) || letter == '.');
+            GivenGrounds::place(word).is_some()
+                || word.contains(['/', '.'])
+                || word
+                    .chars()
+                    .all(|letter| letter.is_ascii_digit() || letter == '-')
+                || GivenGrounds::BESIDE_PLACES
+                    .iter()
+                    .any(|beside| word.eq_ignore_ascii_case(beside))
+        })
+    }
+
     /// Those of an entry with one of the two fields; none for both or neither.
     fn either(
         shown: Option<Line>,
         cannot: Option<Line>,
     ) -> Option<Result<GivenGrounds, String>> {
         match (shown, cannot) {
-            (Some(shown), None) => Some(shown.to_string().parse()),
+            (Some(shown), None) => Some(GivenGrounds::shown(shown)),
             (None, Some(why)) => Some(Ok(GivenGrounds::Cannot(why))),
             _ => None,
         }
@@ -302,26 +404,43 @@ impl GivenGrounds {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Fields {
+    /// Its number in the form, for who names it in a call.
+    #[serde(default, rename = "number")]
+    _number: IgnoredAny,
     set: SetName,
     place: Places,
+    /// The place, the question and its answer, for who reads the file.
+    #[serde(default, rename = "asks")]
+    _asks: IgnoredAny,
     question: QuestionName,
     shown: Option<Line>,
     cannot: Option<Line>,
     compared: Option<Line>,
+    changed: Option<Instead>,
+    #[serde(rename = "in")]
+    elsewhere: Option<Elsewhere>,
     held: Option<bool>,
     finding: Option<usize>,
     mended: Option<Named>,
 }
 
 /// The places of an entry, by their numbers.
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize, Serialize)]
 #[serde(untagged)]
-enum Places {
+pub(crate) enum Places {
     One(usize),
     Several(Vec<usize>),
 }
 
 impl Places {
+    /// Their numbers, as they are written.
+    pub(crate) fn each(&self) -> &[usize] {
+        match self {
+            Places::One(place) => slice::from_ref(place),
+            Places::Several(places) => places,
+        }
+    }
+
     /// Their numbers, one at least.
     fn all(self) -> Result<Vec<usize>, String> {
         match self {
@@ -344,17 +463,41 @@ impl TryFrom<Fields> for Entry {
                     .to_owned(),
             );
         }
+        let points = fields.set == SetName::points();
+        let point = match (fields.changed, fields.elsewhere) {
+            (None, None) => None,
+            _ if !points => {
+                return Err("only an entry of `points` holds changed or in".to_owned());
+            }
+            (Some(changed), None) => Some(PointAnswer::Changed(changed).said()?),
+            (None, Some(elsewhere)) => Some(PointAnswer::In(elsewhere).said()?),
+            (Some(_), Some(_)) => {
+                return Err("an entry holds one of changed and in".to_owned());
+            }
+        };
+        if points && fields.cannot.is_some() {
+            return Err(UNBUILT.to_owned());
+        }
         let words = fields.cannot.or(fields.compared);
-        let says = match (fields.shown, words, fields.held, fields.finding) {
-            (Some(shown), None, None, None) => Says::Answer(shown.to_string().parse()?),
-            (None, Some(why), None, None) => Says::Answer(GivenGrounds::Cannot(why)),
-            (None, None, Some(true), None) => Says::Judgement(Judgement::Held),
-            (None, None, None | Some(false), Some(finding)) => {
+        let says = match (fields.shown, words, point, fields.held, fields.finding) {
+            (Some(shown), None, None, None, None) => match GivenGrounds::shown(shown)? {
+                GivenGrounds::Cannot(_) if points => return Err(UNBUILT.to_owned()),
+                grounds => Says::Answer(grounds),
+            },
+            (None, Some(why), None, None, None) => {
+                Says::Answer(GivenGrounds::Cannot(why))
+            }
+            (None, None, Some(point), None, None) => {
+                Says::Answer(GivenGrounds::Point(point))
+            }
+            (None, None, None, Some(true), None) => Says::Judgement(Judgement::Held),
+            (None, None, None, None | Some(false), Some(finding)) => {
                 Says::Judgement(Judgement::Finding(finding))
             }
             _ => {
                 return Err(
-                    "an entry holds one of shown, cannot, held (true) and finding (the number of your finding)"
+                    "an entry holds one of shown, cannot, changed, in, held (true) and finding (the number of your \
+                     finding)"
                         .to_owned(),
                 );
             }
@@ -374,18 +517,14 @@ impl TryFrom<Fields> for Entry {
     }
 }
 
-impl FromStr for GivenGrounds {
-    type Err = String;
-
-    fn from_str(text: &str) -> Result<GivenGrounds, String> {
-        let place = text.rsplit_once(':').and_then(|(file, line)| {
-            let line = line.parse().ok().filter(|line| *line > 0)?;
-            (!file.is_empty()).then(|| GivenGrounds::Shown {
-                file: file.to_owned(),
-                line,
-            })
-        });
-        place.ok_or_else(|| format!("shown is one `file:line`, not {text:?}"))
+impl GivenGrounds {
+    /// What they say of a point of the owner: built as asked where a line shows it; none for words alone.
+    pub(crate) fn point(&self) -> Option<PointAnswer> {
+        match self {
+            GivenGrounds::Shown { .. } => Some(PointAnswer::Asked),
+            GivenGrounds::Point(answer) => Some(answer.clone()),
+            GivenGrounds::Cannot(_) => None,
+        }
     }
 }
 

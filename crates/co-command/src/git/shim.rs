@@ -1,5 +1,6 @@
 //! The git shim: what is refused of a git call, and the real git run with the rest. git gets the https and file
-//! transports alone, so no `ext::` address runs a command, and traces that hide credentials.
+//! transports, and ssh where a project of the company has its origin by it, so no `ext::` address runs a command, and
+//! traces that hide credentials.
 //!
 //! - A push that skips the search of a clone strangers read is refused, by whichever name it goes.
 //! - The company's checkout, its worktrees and the task store share one address and one file of settings: a push from
@@ -51,9 +52,13 @@ use super::{
         GitCall,
         Kind,
     },
+    ssh::{
+        self,
+        SshCheck,
+    },
 };
 
-/// The transports git may use, as `GIT_ALLOW_PROTOCOL` takes them: it wins over each setting.
+/// The transports git may use where no project is reached by ssh, as `GIT_ALLOW_PROTOCOL` takes them: it wins over each setting.
 const TRANSPORTS: (&str, &str) = ("GIT_ALLOW_PROTOCOL", "https:file");
 /// The variable that makes git's traces show credentials.
 const SHOWS: &str = "GIT_TRACE_REDACT";
@@ -121,6 +126,19 @@ pub enum GitShimError {
     /// One of git's own options, or its program, is no text.
     #[error("`{0}` is no UTF-8 text, so git cannot be asked what this call would do")]
     NoText(String),
+    /// What it would push is no commit.
+    #[error("git finds no commit by the name {0}, so nothing was sent")]
+    NoCommit(String),
+    /// The remote did not tell what a ref holds that a forced push replaces.
+    #[error("{remote} did not say what {name} holds, so nothing was sent: {said}")]
+    NoAnswer {
+        /// The remote.
+        remote: String,
+        /// The ref there.
+        name: String,
+        /// What git said.
+        said: String,
+    },
     /// git did not start in place of this process.
     #[error("git: {0}")]
     Start(#[from] io::Error),
@@ -137,6 +155,8 @@ pub struct GitShim<'a> {
     pub env: &'a Env,
     /// The company's main checkout.
     pub checkout: &'a Path,
+    /// The check that git starts in place of ssh; none where no project is reached by it.
+    pub ssh: Option<&'a SshCheck>,
 }
 
 impl GitShim<'_> {
@@ -215,6 +235,20 @@ impl GitShim<'_> {
         GitShimError::Start(git.exec())
     }
 
+    /// What git ends with for `call`, which it runs beside this process for `time` at most.
+    pub fn run(&self, time: Duration, call: &GitCall) -> Result<Done, GitShimError> {
+        let words: Vec<&str> = call
+            .words()
+            .skip(call.own().len())
+            .map(|word| {
+                word.to_str().ok_or_else(|| {
+                    GitShimError::NoText(word.to_string_lossy().into_owned())
+                })
+            })
+            .collect::<Result<_, _>>()?;
+        Ok(System::default().run(&self.within(time, call, &words)?)?)
+    }
+
     /// The folder of the hook that searches the pushes of the clone `call` runs in; none where nothing searches them. The
     /// clone's files and the settings of a session say it, or else the call and its variables, which never hide what
     /// those say.
@@ -284,14 +318,37 @@ impl GitShim<'_> {
     /// The environment git runs with.
     fn env(&self) -> Env {
         let mut env = self.env.clone();
-        let (name, transports) = TRANSPORTS;
+        let (name, mut transports) = TRANSPORTS;
+        if let Some(check) = self.ssh {
+            transports = ssh::TRANSPORTS;
+            check.stands_in(&mut env);
+        }
         env.0.insert(name.into(), transports.into());
         env.0.remove(&OsString::from(SHOWS));
         env
     }
 
     /// What git ends with for `question`, with the options of `call`, on the settings that `call` runs with.
-    fn ask(&self, call: &GitCall, question: &[&str]) -> Result<Done, GitShimError> {
+    pub fn ask(&self, call: &GitCall, question: &[&str]) -> Result<Done, GitShimError> {
+        Ok(System::default().run(&self.question(call, question)?)?)
+    }
+
+    /// `question` to git, with the options of `call`, on the settings that `call` runs with.
+    pub fn question(
+        &self,
+        call: &GitCall,
+        question: &[&str],
+    ) -> Result<Command<'static>, GitShimError> {
+        self.within(TIMEOUT, call, question)
+    }
+
+    /// The same, answered within `time`.
+    pub(crate) fn within(
+        &self,
+        time: Duration,
+        call: &GitCall,
+        question: &[&str],
+    ) -> Result<Command<'static>, GitShimError> {
         let mut words = Vec::new();
         for word in iter::once(self.real.as_os_str())
             .chain(call.own().iter().map(OsString::as_os_str))
@@ -304,6 +361,6 @@ impl GitShim<'_> {
         words.extend(question.iter().map(|word| (*word).to_owned()));
         let mut env = self.env();
         env.0.remove(OsStr::new(CONFIG_FILE));
-        Ok(System::default().run(&Command::new(words, TIMEOUT).env(env))?)
+        Ok(Command::new(words, time).env(env))
     }
 }

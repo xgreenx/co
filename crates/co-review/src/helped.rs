@@ -11,6 +11,7 @@ use std::{
 
 use co_core::{
     At,
+    HelpGiven,
     PrHelped,
     PullRequestRef,
     Refusal,
@@ -87,12 +88,15 @@ impl Company<'_> {
             }
             let helped = PrHelped {
                 url: pr.clone().into(),
-                name: name.clone(),
-                what: what.clone(),
-                minutes: *minutes,
+                help: HelpGiven {
+                    name: name.clone(),
+                    what: what.clone(),
+                    minutes: *minutes,
+                },
             };
             let told = task.helps_of(pr).find(|told| {
-                told.body.name == helped.name && told.body.what == helped.what
+                let (told, now) = (&told.body.help, &helped.help);
+                told.name == now.name && told.what == now.what
             });
             if let Some(told) = told {
                 return Ok(told.body.clone());
@@ -129,7 +133,7 @@ impl HelpDays {
         for task in tasks {
             let told = task.helps.iter();
             let told =
-                told.filter_map(|help| Some((help.body.url.pull_request()?, help.at)));
+                told.filter_map(|help| Some((help.body.url.of(task).link()?, help.at)));
             let helped = told.chain(Joined::from_others(task, tasks));
             for (pr, at) in helped.filter(|(_, at)| *at >= since) {
                 days.entry(day(at)).or_default().requests.insert(pr.clone());

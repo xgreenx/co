@@ -4,27 +4,25 @@
 use std::{
     collections::BTreeSet,
     fmt,
+    io,
     iter,
 };
 
 use co_core::{
     Build,
-    MANAGER,
+    ConfigError,
 };
 use co_memory::search::Bm25;
-use co_roles::roles::Role;
+use co_roles::roles::{
+    Role,
+    Templates,
+};
 
 use super::NEAREST;
 use crate::cmd::hook::triggers::Table;
 
-/// The texts every member reads, from the build folder.
-const FOR_ALL: [&str; 3] = [
-    "templates/brief/common.md",
-    "../docs/rules.md",
-    "../docs/flow-steps.md",
-];
-/// The manager's own text.
-const FOR_THE_MANAGER: &str = "../MANAGER.md";
+/// The part of the brief that every member reads, from the build folder.
+const FOR_ALL: &str = "templates/brief/common.md";
 
 /// A line some members read without any note.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -70,22 +68,38 @@ impl FromIterator<ToldLine> for ToldLines {
 }
 
 impl ToldLines {
-    /// What `build` tells a member of each of `roles`. A text that does not read is logged and tells nothing.
+    /// What `build` tells a member of each of `roles`: its prompt, its brief and the documents that this names, with what
+    /// every member reads. A text that is missing tells nothing, and one that does not read is logged too.
     pub fn of<'r>(
         build: &Build,
         roles: impl IntoIterator<Item = Reads<'r>>,
     ) -> ToldLines {
+        let templates = Templates::of(build);
+        let below = |document: String| format!("../{document}");
+        let shared: BTreeSet<String> = iter::once(FOR_ALL.to_owned())
+            .chain(templates.documents().into_iter().map(below))
+            .collect();
         let own = roles.into_iter().flat_map(|Reads { role, briefed }| {
-            let brief = (!briefed).then(|| format!("templates/brief/{role}.md"));
-            let texts = iter::once(format!("../.claude/agents/{role}.md")).chain(brief);
-            texts.map(|name| (name, vec![role.to_owned()]))
+            let mut texts = vec![format!("../.claude/agents/{role}.md")];
+            if !briefed {
+                let named = templates.names(&format!("brief/{role}.md"));
+                texts.push(format!("templates/brief/{role}.md"));
+                texts.extend(named.into_iter().map(below));
+            }
+            texts.retain(|text| !shared.contains(text));
+            texts
+                .into_iter()
+                .map(|name| (name, vec![role.to_owned()]))
+                .collect::<Vec<_>>()
         });
-        let shared = FOR_ALL.iter().map(|name| ((*name).to_owned(), Vec::new()));
-        let manager = [(FOR_THE_MANAGER.to_owned(), vec![MANAGER.to_owned()])];
+        let own: Vec<_> = own.collect();
         let mut told = ToldLines::default();
-        for (name, roles) in own.chain(shared).chain(manager) {
+        let shared = shared.iter().map(|name| (name.clone(), Vec::new()));
+        for (name, roles) in own.into_iter().chain(shared) {
             match build.text(&name) {
                 Ok(text) => told.add(&name, &text, &roles),
+                Err(ConfigError::Read { source, .. })
+                    if source.kind() == io::ErrorKind::NotFound => {}
                 Err(error) => tracing::warn!(%error, "a text members read does not read"),
             }
         }

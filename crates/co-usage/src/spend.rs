@@ -24,6 +24,7 @@ use serde_json::value::RawValue;
 
 use crate::{
     json::object,
+    prices::Prices,
     tokens::Tokens,
 };
 
@@ -106,7 +107,7 @@ impl Line<'_> {
 
 impl Spend {
     /// The turn a line records; none for a line of another shape, which counts nothing.
-    pub fn of(line: &[u8]) -> Option<Spend> {
+    pub fn of(line: &[u8], prices: &Prices) -> Option<Spend> {
         let line: Line<'_> = object(line)?;
         let at: String = serde_json::from_str(line.at?.get()).ok()?;
         let at = at.parse().ok();
@@ -121,7 +122,7 @@ impl Spend {
         Some(Spend {
             at,
             asked,
-            tokens: tokens.priced(&model, 0),
+            tokens: tokens.priced(prices, &model, 0),
         })
     }
 }
@@ -149,10 +150,13 @@ pub(crate) struct Counted {
 }
 
 impl Counted {
-    /// Its tokens, priced.
-    pub(crate) fn tokens(&self) -> Tokens {
-        Tokens::counted(self.input, 0, self.cache_read, self.output)
-            .priced(&self.model, 0)
+    /// Its tokens, priced by `prices`.
+    pub(crate) fn tokens(&self, prices: &Prices) -> Tokens {
+        Tokens::counted(self.input, 0, self.cache_read, self.output).priced(
+            prices,
+            &self.model,
+            0,
+        )
     }
 
     /// The rows of `path` by member; none when the file is not there, and a line of no row's shape counts nothing.

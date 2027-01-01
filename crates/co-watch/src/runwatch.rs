@@ -21,10 +21,13 @@ use std::{
 
 use co_core::{
     Build,
+    CodePath as _,
     ConfigError,
     EveryLine,
+    Live,
     MANAGER,
     Repo,
+    Wording,
     company::OWNER,
     pattern,
 };
@@ -41,7 +44,10 @@ use co_github::{
     WorkflowRun,
     github::GitHub,
 };
-use co_run::NamedTests;
+use co_run::{
+    NamedTests,
+    Runners,
+};
 use co_store::called::called;
 use jiff::Timestamp;
 use regex::{
@@ -60,16 +66,14 @@ use crate::{
         ON_CALL,
         Tell,
     },
+    listed::FirstFew,
     quote::Quote,
-    runners::Runners,
     tried::{
         Tried,
         Tries,
+        TryKey,
     },
-    watched::{
-        LiveRows,
-        WatchedRows,
-    },
+    watched::WatchedRows,
 };
 use co_messages::messages::record::Wake;
 
@@ -85,9 +89,13 @@ const FAILED: [Conclusion; 3] = [
 /// The output lines quoted from the end of each failing step, and from all of a run's failing steps.
 const STEP_LINES: usize = 5;
 const RUN_LINES: usize = 20;
+/// How many failed tests a notice names.
+const TESTS: usize = 5;
 /// What a held row's failure adds: its alert holds over several runs and has no task yet.
 /// A job log line's timestamp prefix, as GitHub writes it.
 static STAMP: LazyLock<Regex> = pattern!(r"^\x{feff}?\d{4}-\d\d-\d\dT[\d:.]+Z ?");
+// The patterns below read a job's log, which is text alone: GitHub's annotations name a failed step, and neither its tests nor
+// its crates.
 /// A test's end as nextest prints it, `FAIL [   0.006s] (12/80) crate::binary module::test`: its status, its crate, its
 /// binary and its name. `[> 60.000s]` is of a test that goes on. Only what a crate, a binary and a path of modules hold:
 /// a pull request's own test prints what it likes, and a name goes into a message.
@@ -108,10 +116,25 @@ static UNBUILT: LazyLock<Regex> = pattern!(r"^error: could not compile `([\w-]+)
 /// The compiler's or cargo's line of an error, and the place that the compiler names under it.
 static ERROR: LazyLock<Regex> = pattern!(r"^error(?:\[E\d+\])?: .");
 static ERROR_PLACE: LazyLock<Regex> = pattern!(r"^\s*--> (\S+:\d+:\d+)$");
-/// How many tests ended, as cargo's own runner, nextest and Playwright sum them up.
-static TALLY: LazyLock<Regex> = pattern!(
-    r"^test result: \w+\. (\d+) passed; (\d+) failed;|^\s+Summary \[ *[\d.]+s\] (\d+) tests? run:|^  (\d+) (?:passed|failed|flaky)(?: \([\d.]+\w+\))?$"
+/// A test that panicked, and where; its words stand below.
+static PANIC: LazyLock<Regex> =
+    pattern!(r"^\s*thread '([^']+)' (?:\(\d+\) )?panicked at (\S+:\d+:\d+):$");
+/// How GitHub's runner ends the log of a job.
+const LAST_LINE: Wording = Wording::new(
+    "Cleaning up orphan processes",
+    "GitHub tells a job as completed while its log may still lack the last lines",
 );
+/// What stands under the words of a program's first panic.
+const BACKTRACE_NOTE: Wording = Wording::new(
+    "note: run with `RUST_BACKTRACE=",
+    "a panic's own words end above it, and a log is text alone",
+);
+/// How many lines below an error or a panic are searched for its place and its words.
+const UNDER: usize = 8;
+/// How many lines below the first one a failed place keeps.
+const BELOW: usize = 8;
+/// How many of its last lines stand for a log that names no place.
+const LAST: usize = 5;
 /// The longest name or line taken from a log, in bytes.
 const NAME: usize = 200;
 /// The colour codes a step printed.
@@ -167,6 +190,7 @@ impl WatchedRows {
             runs: Watched::judged(file.watch)?,
             mains: MainRow::judged(file.main)?,
             stops: Stops::named(file.stops),
+            runners: Runners::readable(build),
         })
     }
 }
@@ -268,6 +292,15 @@ impl Watched {
             "the {} runs{on} in {} that {} hears of",
             self.event, self.repo, self.to
         )
+    }
+
+    /// What the watch knows the read of them by. No branch has the name `*`.
+    fn tries(&self) -> TryKey {
+        let branch = self.branch().unwrap_or("*");
+        let Watched {
+            repo, event, to, ..
+        } = self;
+        TryKey::of("runs", format_args!("{repo} {event} {branch} {to}"))
     }
 
     /// The runs list's branch filter.
@@ -479,6 +512,16 @@ pub enum Failure {
     Check(String),
 }
 
+impl Failure {
+    /// Whether it names one test, and not a file of them, as some runners do.
+    pub fn is_one_test(&self) -> bool {
+        match self {
+            Failure::Test(name) => name.code_language().is_none(),
+            Failure::Check(_) => false,
+        }
+    }
+}
+
 impl fmt::Display for Failure {
     /// Its name.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -538,7 +581,7 @@ pub struct Results {
 }
 
 impl fmt::Display for Results {
-    /// As cargo's own runner ends a log, by which [`JobLog`] counts the tests and names the failed ones.
+    /// As cargo's own runner ends a log, by which [`Runners`](co_run::Runners) counts the tests and [`JobLog`] names the failed ones.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         for test in &self.failed {
             let name = test.split_once(' ').map_or(test.as_str(), |(_, name)| name);
@@ -554,6 +597,46 @@ impl fmt::Display for Results {
     }
 }
 
+/// What failed at one place of a log.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FailedPlace {
+    /// Where it is and what is wrong there; the name alone of a test whose place the log lacks.
+    pub line: String,
+    /// The lines under it that say more, such as the two sides of a comparison: [`BELOW`] at most, then how many more follow.
+    pub below: Vec<String>,
+}
+
+impl FailedPlace {
+    /// `line`, with those of `below` that say something.
+    fn of<'l>(line: String, below: impl Iterator<Item = &'l String>) -> FailedPlace {
+        // The compiler draws an empty margin around the code that it quotes.
+        let mut says = below.filter(|line| line.trim() != "|");
+        let mut kept: Vec<String> = says
+            .by_ref()
+            .take(BELOW)
+            .map(|line| JobLog::short(line.trim_end().to_owned()))
+            .collect();
+        let cut = says.count();
+        if cut > 0 {
+            kept.push(format!("… and {cut} more"));
+        }
+        FailedPlace {
+            line: JobLog::short(line),
+            below: kept,
+        }
+    }
+}
+
+impl From<String> for FailedPlace {
+    /// One of which nothing more is told.
+    fn from(line: String) -> FailedPlace {
+        FailedPlace {
+            line,
+            below: Vec::new(),
+        }
+    }
+}
+
 /// A job log: the output of each of its steps between GitHub's own lines.
 pub struct JobLog<'a>(pub &'a str);
 
@@ -565,14 +648,16 @@ impl JobLog<'_> {
     }
 
     /// What failed, by name: the tests and lints, or, where it names none, the crates that do not compile. A page's test
-    /// is named by its browser and file. None longer than [`NAME`].
-    pub fn failures(&self) -> BTreeSet<Failure> {
-        self.failures_with(|page| format!("{} in {}", &page[2], &page[1]))
+    /// is named by its browser and file, and one of another program as `runners` say. None longer than [`NAME`].
+    pub fn failures(&self, runners: &Runners) -> BTreeSet<Failure> {
+        self.failures_with(runners, |page| format!("{} in {}", &page[2], &page[1]))
     }
 
     /// The tests that failed, by name; a page's also by its line, `tests/map.spec.ts:26 in android`.
-    pub fn failed_tests(&self) -> BTreeSet<String> {
-        self.failures_with(|page| format!("{}{} in {}", &page[2], &page[3], &page[1]))
+    pub fn failed_tests(&self, runners: &Runners) -> BTreeSet<String> {
+        let page =
+            |page: &Captures<'_>| format!("{}{} in {}", &page[2], &page[3], &page[1]);
+        self.failures_with(runners, page)
             .into_iter()
             .filter_map(|failure| match failure {
                 Failure::Test(name) => Some(name),
@@ -581,17 +666,56 @@ impl JobLog<'_> {
             .collect()
     }
 
-    /// The first error of the compiler or of cargo, with its place: free text, without control characters and no longer
-    /// than [`NAME`].
-    pub fn first_error(&self) -> Option<String> {
-        let mut lines = self.lines().skip_while(|line| !ERROR.is_match(line));
-        let mut error = lines.next()?;
-        let under = lines.next();
-        if let Some(place) = under.as_deref().and_then(|line| ERROR_PLACE.captures(line))
-        {
-            error = format!("{} {error}", &place[1]);
+    /// What failed, each with its place and the lines under it: the compiler's errors, the tests that panicked, and the other
+    /// failed tests by name; where it holds none of them, its last lines.
+    pub fn places(&self, runners: &Runners) -> Vec<FailedPlace> {
+        let lines: Vec<String> = self.lines().collect();
+        let mut places: Vec<FailedPlace> = Vec::new();
+        let mut panicked = BTreeSet::new();
+        let mut add = |place: FailedPlace| {
+            // A crate's code and its tests are two builds, which name one place twice.
+            if places.iter().all(|had| had.line != place.line) {
+                places.push(place);
+            }
+        };
+        for (at, line) in lines.iter().enumerate() {
+            let after = &lines[at + 1..];
+            let below = after.iter().take(UNDER);
+            let says = |line: &&String| {
+                !line.trim().is_empty() && !ERROR.is_match(line) && !PANIC.is_match(line)
+            };
+            if ERROR.is_match(line) {
+                let mut below = below.take_while(|line| !ERROR.is_match(line));
+                if let Some(found) = below.find_map(|line| ERROR_PLACE.captures(line)) {
+                    let quoted = after.iter().take_while(says);
+                    let quoted = quoted.filter(|line| !ERROR_PLACE.is_match(line));
+                    add(FailedPlace::of(format!("{} {line}", &found[1]), quoted));
+                }
+            } else if let Some(found) = PANIC.captures(line) {
+                let why = below
+                    .clone()
+                    .position(|line| !line.trim().is_empty())
+                    .unwrap_or_default();
+                let words = after.get(why).map_or("", |line| line.trim());
+                let rest = after.iter().skip(why + 1).take_while(says);
+                let rest = rest.take_while(|line| !BACKTRACE_NOTE.is_in(line));
+                panicked.insert(found[1].to_owned());
+                let line = format!("{} {}: {words}", &found[2], &found[1]);
+                add(FailedPlace::of(line, rest));
+            }
         }
-        Some(JobLog::short(error))
+        let named = self.failed_tests(runners).into_iter();
+        for test in named.filter(|test| !panicked.iter().any(|name| test.contains(name)))
+        {
+            add(JobLog::short(test).into());
+        }
+        if places.is_empty() {
+            let said = lines.iter().filter(|line| !line.trim().is_empty());
+            let last: Vec<&String> = said.rev().take(LAST).collect();
+            let last = last.into_iter().rev().cloned();
+            places.extend(last.map(|line| JobLog::short(line).into()));
+        }
+        places
     }
 
     /// The last line that says anything; none of an empty log.
@@ -609,26 +733,12 @@ impl JobLog<'_> {
         line
     }
 
-    /// How many tests ended, as cargo, nextest and Playwright tell it, or else one of `runners`; none where none does.
-    pub fn tests_run(&self, runners: &Runners) -> Option<u64> {
-        let lines = self.lines();
-        let tallies = lines.filter_map(|line| {
-            let found = TALLY.captures(&line)?;
-            let counts = found.iter().skip(1).flatten();
-            Some(
-                counts
-                    .filter_map(|count| count.as_str().parse::<u64>().ok())
-                    .sum::<u64>(),
-            )
-        });
-        let told = || self.lines().filter_map(|line| runners.told(&line));
-        tallies
-            .reduce(u64::saturating_add)
-            .or_else(|| told().reduce(u64::saturating_add))
-    }
-
     /// The failures, each of a page's tests named by `page` from what [`PAGE_FAILURE`] captured.
-    fn failures_with(&self, page: impl Fn(&Captures<'_>) -> String) -> BTreeSet<Failure> {
+    fn failures_with(
+        &self,
+        runners: &Runners,
+        page: impl Fn(&Captures<'_>) -> String,
+    ) -> BTreeSet<Failure> {
         let (mut failures, mut unbuilt) = (BTreeSet::new(), BTreeSet::new());
         for line in self.lines() {
             if let Some(end) = TestEnd::of(&line) {
@@ -647,6 +757,9 @@ impl JobLog<'_> {
                 failures.insert(Failure::Test(page(&found)));
             } else if let Some(found) = UNBUILT.captures(&line) {
                 unbuilt.insert(Failure::Check(format!("{} does not compile", &found[1])));
+            } else if let Some(name) = runners.failed(&line) {
+                let name = name.chars().filter(|c| !c.is_control()).collect();
+                failures.insert(Failure::Test(name));
             }
         }
         for names in [&mut failures, &mut unbuilt] {
@@ -659,6 +772,12 @@ impl JobLog<'_> {
         } else {
             failures
         }
+    }
+
+    /// Whether its last line is the one with which GitHub's runner ends a job.
+    pub fn is_whole(&self) -> bool {
+        let last = self.0.trim_end().lines().next_back();
+        last.is_some_and(|line| LAST_LINE.is_in(line))
     }
 
     /// How the tests that `named` picks ended; none where a crate, a suite or a name of it has no test here, since the
@@ -779,6 +898,8 @@ pub struct FailedRun {
     pub run: WorkflowRun,
     /// Its jobs' failure annotations.
     pub annotations: Vec<String>,
+    /// The tests that its failing jobs name.
+    pub tests: BTreeSet<String>,
     /// The last lines of its failing steps.
     pub lines: Vec<String>,
     /// Whether it asks the managers about a billing block.
@@ -798,6 +919,7 @@ impl FailedRun {
         let said: Vec<&str> = self
             .annotations
             .iter()
+            .chain(&self.tests)
             .chain(&self.lines)
             .map(String::as_str)
             .collect();
@@ -825,8 +947,15 @@ impl FailedRun {
                 quotes.join("\n")
             )
         };
+        let tests = match self.tests.is_empty() {
+            true => String::new(),
+            false => format!(
+                "Failed tests: {}\n",
+                FirstFew::<TESTS>::of(self.tests.iter().cloned())
+            ),
+        };
         let text = format!(
-            "{} failed: {}, started {}.\n{said}",
+            "{} failed: {}, started {}.\n{tests}{said}",
             self.watched.names(&self.run),
             self.run.url,
             Timestamp::from(self.run.started)
@@ -883,7 +1012,7 @@ struct RunPass {
 
 /// The run watch: the rows of `build/runs.toml`, read through GitHub.
 pub struct Runs<R> {
-    rows: LiveRows,
+    rows: Live<WatchedRows>,
     github: R,
     /// Each row's read at the last pass.
     tried: Vec<Tried>,
@@ -891,7 +1020,7 @@ pub struct Runs<R> {
 
 impl<R: RunReads> Runs<R> {
     /// The watch of the runs that `rows` name at each pass, reading through `github`.
-    pub fn new(rows: LiveRows, github: R) -> Runs<R> {
+    pub fn new(rows: Live<WatchedRows>, github: R) -> Runs<R> {
         Runs {
             rows,
             github,
@@ -1091,7 +1220,9 @@ impl<R: RunReads> Runs<R> {
         run: &WorkflowRun,
     ) -> Result<FailedRun, GitHubError> {
         let jobs = self.github.run_jobs(&watched.repo, run.id)?;
+        let rows = self.rows.now();
         let (mut annotations, mut lines) = (Vec::new(), Vec::new());
+        let mut tests = BTreeSet::new();
         for job in jobs {
             let said: Vec<String> = self
                 .github
@@ -1105,7 +1236,11 @@ impl<R: RunReads> Runs<R> {
             }
             annotations.extend(said);
             match self.github.job_log(&watched.repo, job) {
-                Ok(log) => lines.extend(JobLog(&log).failing_lines()),
+                Ok(log) => {
+                    let log = JobLog(&log);
+                    lines.extend(log.failing_lines());
+                    tests.extend(log.failed_tests(&rows.runners));
+                }
                 Err(e) => tracing::warn!(
                     job,
                     url = %run.url,
@@ -1118,6 +1253,7 @@ impl<R: RunReads> Runs<R> {
             watched: watched.clone(),
             run: run.clone(),
             annotations,
+            tests,
             lines,
             asks: false,
         })
@@ -1127,6 +1263,8 @@ impl<R: RunReads> Runs<R> {
 impl<R: RunReads + Send + 'static> Duty for Runs<R> {
     const NAME: &'static str = "runs";
     const EVERY: Duration = RUN_WATCH;
+    /// The settings name who hears it; a word for a worker goes to a lead.
+    const WAITS: bool = false;
     type Told = RunsTold;
     type Error = Infallible;
 
@@ -1148,13 +1286,13 @@ impl<R: RunReads + Send + 'static> Duty for Runs<R> {
         }
         for watched in &rows.runs {
             let read = self.read(watched, told);
-            tried.add(watched.runs(), &watched.to, read.unread);
+            tried.add(watched.tries(), watched.runs(), &watched.to, read.unread);
             for one in read.due {
                 match one {
                     Due::Failed(failed) => {
                         tells.push(Tell::notice(&watched.to, failed.text(), Wake::Now));
                         if failed.asks {
-                            tells.push(Tell::ask(MANAGER, failed.ask(), Wake::Now));
+                            tells.push(Tell::act(MANAGER, failed.ask(), Wake::Now));
                         }
                     }
                     Due::Untested(run) => tells.push(Tell::notice(

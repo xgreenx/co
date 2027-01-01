@@ -1,7 +1,16 @@
 //! `disk.look`: what the page reads of the machine's disk, what a new look reads, and what a press deletes.
 
 use std::{
-    fs,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
+    fs::{
+        self,
+        File,
+    },
+    os::unix::fs::MetadataExt as _,
+    path::PathBuf,
     slice,
     sync::{
         Arc,
@@ -12,24 +21,40 @@ use std::{
             Sender,
         },
     },
+    thread,
     time::{
         Duration,
         Instant,
+        SystemTime,
     },
 };
 
 use co_core::{
     Build,
+    Clock,
     Command,
     CommandRunner,
     Done,
+    MANAGER,
     Refusal,
     RunError,
     System,
     SystemClock,
     daemon::Serves as _,
 };
-use co_disk::KindName;
+use co_disk::{
+    CameTo,
+    Closes,
+    EndsFolders as _,
+    FreesItself as _,
+    GIVEN_UP,
+    IsClosed,
+    KindName,
+    Ran,
+    Round,
+    RunLog,
+    Work,
+};
 use co_docker::{
     Because,
     GaveBack,
@@ -41,9 +66,20 @@ use co_docker::{
     Stands,
     Wish,
 };
-use co_fixtures::github::Repo as _;
+use co_fixtures::github::{
+    FakeGitHub,
+    Repo as _,
+};
 use co_messages::{
+    answer::{
+        Answer as _,
+        Asking,
+    },
     button::Mark,
+    members::{
+        Reach,
+        Staff,
+    },
     messages::{
         mailroom::{
             History,
@@ -61,6 +97,10 @@ use co_page::{
         DiskLooker,
         DiskLooks,
         DiskStands,
+        asked::{
+            AskedDisk,
+            Frees,
+        },
     },
     machine::ShownHolder,
 };
@@ -68,13 +108,17 @@ use co_store::{
     log::LogRow as _,
     roster::{
         Change,
+        Directory,
         FOLDER,
         Hold,
     },
     store::Store,
 };
 use co_sys::LSOF;
-use jiff::SignedDuration;
+use jiff::{
+    SignedDuration,
+    Timestamp,
+};
 use tempfile::TempDir;
 
 use crate::day::{
@@ -89,6 +133,27 @@ clones = []
 [[caches]]
 path = "cache"
 "#;
+
+/// The same, and without a press under any free space once nobody used it for a day.
+const BY_ITSELF: &str = r#"
+repos = []
+clones = []
+[[caches]]
+path = "cache"
+[by_itself]
+below_gb = 1000000
+kinds = ["caches"]
+unused = "24h"
+"#;
+
+/// A clock that runs so far ahead of the machine's.
+struct Ahead(SignedDuration);
+
+impl Clock for Ahead {
+    fn now(&self) -> Timestamp {
+        SystemClock.now() + self.0
+    }
+}
 
 /// The settings that let nothing go.
 const NOTHING: &str = "repos = []\nclones = []\n";
@@ -167,6 +232,15 @@ impl OwnersMachine for Held {
     }
 }
 
+/// No member may remove a file named `closed`.
+struct Closed;
+
+impl Closes for Closed {
+    fn closed(&self) -> Result<IsClosed, Refusal> {
+        Ok(Box::new(|path| path.ends_with("closed")))
+    }
+}
+
 /// A home whose cache holds one file, and the company's checkout beside it.
 struct Page {
     home: TempDir,
@@ -184,6 +258,20 @@ impl Page {
 
     /// The same beside a machine that stands so.
     fn beside(main: &str, tree: &str, docker: i32, power: Power) -> Page {
+        Page::at(main, tree, (docker, power), SystemClock)
+    }
+
+    /// A page that frees its disk by itself, by settings that origin's main holds as `main`, `later` after its files came.
+    fn itself(main: &str, later: SignedDuration) -> Page {
+        Page::at(main, BY_ITSELF, (0, Power::On), Ahead(later))
+    }
+
+    fn at(
+        main: &str,
+        tree: &str,
+        (docker, power): (i32, Power),
+        clock: impl Clock + Send + Sync + 'static,
+    ) -> Page {
         let home = tempfile::tempdir().expect("a folder");
         let company = home.path().join("company");
         fs::create_dir_all(home.path().join("cache")).expect("a cache");
@@ -215,12 +303,13 @@ impl Page {
                 go: Mutex::new(wait),
                 docker,
             }),
-            clock: Arc::new(SystemClock),
+            clock: Arc::new(clock),
             room: Arc::clone(&room),
             store: Arc::clone(store.reading()),
             log: home.path().join("runs"),
             screens: Arc::new(Listed(Build::at(company.join("build")))),
             docker: Some(Arc::new(Held(power))),
+            closes: Arc::new(Closed),
         });
         Page {
             home,
@@ -279,6 +368,134 @@ impl Page {
         assert!(refused.to_string().contains(why), "{refused}");
         assert!(self.has_package() && self.ask().facts.freeing.is_none());
     }
+}
+
+/// Two days.
+const LATER: SignedDuration = SignedDuration::from_hours(48);
+
+impl Page {
+    /// What a run that begins now without a press came to.
+    fn freed(&self) -> CameTo {
+        let began = self.looks.begin().expect("a run").expect("one begins");
+        assert_eq!(
+            self.looks.came_to(began).expect("an answer"),
+            CameTo::GoesOn
+        );
+        assert_eq!(self.looks.begin().expect("an answer"), None);
+        // The look, what is taken, and the look after it each ask who uses what. Where nothing is taken, one answer is
+        // left over, so that a later look of this page waits for none.
+        for _ in 0..3 {
+            self.go.send(()).expect("a machine");
+        }
+        self.settled();
+        self.looks.came_to(began).expect("an answer")
+    }
+}
+
+/// Break: go by a press alone.
+#[test]
+fn what_nobody_used_for_a_day_goes_without_a_press() {
+    let page = Page::itself(BY_ITSELF, LATER);
+    assert_eq!(
+        page.looks.below().expect("the settings"),
+        Some(1_000_000_000_000_000)
+    );
+    let CameTo::Went(ran) = page.freed() else {
+        panic!("nothing went")
+    };
+    assert_eq!(
+        (ran.went[0].kind, ran.went[0].things),
+        (KindName::Caches, 1)
+    );
+    assert!(ran.ended.is_some() && !page.has_package());
+}
+
+/// Break: go by the time a file was written alone. An installed package keeps the one it had elsewhere.
+#[test]
+fn what_came_lately_stays_whatever_time_it_bears() {
+    let page = Page::itself(BY_ITSELF, SignedDuration::from_hours(1));
+    let year = Duration::from_secs(365 * 24 * 3600);
+    for path in ["cache/package", "cache"] {
+        let held = File::open(page.home.path().join(path)).expect("a path");
+        held.set_modified(SystemTime::now() - year).expect("a time");
+    }
+    assert_eq!(page.freed(), CameTo::Nothing);
+    assert!(page.has_package());
+}
+
+/// Break: tell of an earlier run without a press.
+#[test]
+fn a_run_that_found_nothing_is_not_told_as_the_one_before_it() {
+    let page = Page::itself(BY_ITSELF, SignedDuration::from_hours(1));
+    let earlier = r#"{"began":{"at":"2026-12-01T00:00:00+00:00","free":1,"by_itself":true}}
+{"takes":{"kind":"caches","name":"cache","aside":"/gone","dev":1,"ino":1,"paths":[]}}
+{"went":{"aside":"/gone","bytes":5000}}
+{"ended":{"at":"2026-12-01T00:01:00+00:00","free":5001}}
+"#;
+    fs::write(page.home.path().join("runs"), earlier).expect("the log");
+    let run = page.ask().facts.run.expect("the earlier run");
+    assert!(run.lost.is_empty());
+    assert_eq!((run.went.len(), page.freed()), (1, CameTo::Nothing));
+}
+
+/// Break: tell of the last run, whoever asked for it.
+#[test]
+fn a_press_after_a_run_without_one_is_not_told_as_that_run() {
+    let page = Page::itself(BY_ITSELF, LATER);
+    fs::write(page.home.path().join("cache/closed"), "").expect("a file");
+    let began = page.looks.begin().expect("a run").expect("one begins");
+    for _ in 0..2 {
+        page.go.send(()).expect("a machine");
+    }
+    let marks = [page.settled().kinds[1].mark.clone()];
+    page.looks.free(&marks).expect("a press");
+    for _ in 0..2 {
+        page.go.send(()).expect("a machine");
+    }
+    assert!(page.settled().facts.run.is_some() && !page.has_package());
+    let came_to = page.looks.came_to(began).expect("an answer");
+    assert_eq!(came_to, CameTo::Nothing);
+}
+
+/// Breaks: leave out the age, the closed paths, or what goes at a press alone.
+#[test]
+fn what_is_new_closed_or_the_owners_to_press_stays_without_a_press() {
+    let new = Page::itself(BY_ITSELF, SignedDuration::from_hours(1));
+    assert_eq!(new.freed(), CameTo::Nothing);
+    assert!(new.has_package());
+    let left = new.looks.by_press().expect("a look");
+    assert_eq!((left[0].kind, left[0].things), (KindName::Caches, 1));
+
+    let closed = Page::itself(BY_ITSELF, LATER);
+    fs::write(closed.home.path().join("cache/closed"), "").expect("a file");
+    assert_eq!(closed.freed(), CameTo::Nothing);
+    assert!(closed.has_package());
+
+    let by_press =
+        BY_ITSELF.replace("path = \"cache\"", "path = \"cache\"\nby_press = true");
+    let pressed = Page::itself(&by_press, LATER);
+    assert_eq!(pressed.freed(), CameTo::Nothing);
+    assert!(pressed.has_package());
+    let shown = Page::itself(&by_press, LATER).looked();
+    assert_eq!(shown.kinds[1].things, 1);
+}
+
+/// Breaks: go by the working tree's word alone; or by a stop's time, as after a press.
+#[test]
+fn the_owners_stop_and_settings_of_the_tree_alone_begin_no_run() {
+    let page = Page::itself(BY_ITSELF, LATER);
+    page.stops("2026-12-18T09:00:00+00:00");
+    assert_eq!(page.looks.begin().expect("an answer"), None);
+
+    let page = Page::itself(CACHE, LATER);
+    let began = page.looks.begin().expect("a run").expect("one begins");
+    page.go.send(()).expect("a machine");
+    page.settled();
+    assert_eq!(
+        page.looks.came_to(began).expect("an answer"),
+        CameTo::Nothing
+    );
+    assert!(page.has_package());
 }
 
 /// Breaks: begin a look at every ask; clear the last look when the next begins.
@@ -359,6 +576,39 @@ fn the_machine_stands_beside_the_disk_with_who_holds_it() {
 fn a_line_of_the_working_tree_alone_lets_nothing_go() {
     let page = Page::open(NOTHING, CACHE, 0);
     assert!(page.looked().kinds.iter().all(|kind| kind.goes.is_empty()));
+}
+
+/// Break: tell of a run before the look that says what a press could free after it.
+#[test]
+fn a_run_goes_on_until_the_look_after_it_ended() {
+    let page = Page::itself(BY_ITSELF, SignedDuration::from_hours(1));
+    let began = page.looks.begin().expect("a run").expect("one begins");
+    page.go.send(()).expect("a machine");
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let looks = page.room.wait(deadline, |_| {
+        Some(page.ask()).filter(|stands| stands.facts.freeing.is_none())
+    });
+    assert!(looks.expect("the run's end").facts.looking);
+    let came_to = || page.looks.came_to(began).expect("an answer");
+    assert_eq!(came_to(), CameTo::GoesOn);
+    page.go.send(()).expect("a machine");
+    page.settled();
+    assert_eq!(came_to(), CameTo::Nothing);
+}
+
+/// Break: tell what a press could free by an earlier look, where the last one failed.
+#[test]
+fn a_look_that_failed_tells_nothing_of_what_a_press_frees() {
+    let page = Page::itself(BY_ITSELF, LATER);
+    page.looked();
+    assert_eq!(page.looks.by_press().expect("a look").len(), 1);
+    let company = page.home.path().join("company");
+    fs::write(company.join("build/disk.toml"), "caches = 1").expect("the settings");
+    company.commit_paths(&["build/disk.toml"], "settings that do not read");
+    company.run(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    page.looks.measure().expect("a look");
+    assert!(page.settled().facts.failed.is_some());
+    assert_eq!(page.looks.by_press(), None);
 }
 
 /// Break: answer an empty look for settings that do not read.
@@ -494,4 +744,261 @@ fn a_text_with_what_the_page_never_shows_has_a_stand_in_there() {
     let run = page.settled().facts.run.expect("a run");
     let stand_in = "a name the page does not show".to_owned();
     assert_eq!(run.docker, Some(GaveBack::Nothing(stand_in)));
+}
+
+/// Break: end nothing that a dead run left where a look finds nothing else to go.
+#[test]
+fn a_run_without_a_press_ends_what_a_dead_one_moved_aside() {
+    let page = Page::itself(BY_ITSELF, LATER);
+    let aside = page.home.path().join("cache/.co-disk-goes");
+    fs::create_dir(&aside).expect("a folder");
+    fs::rename(page.home.path().join("cache/package"), aside.join("0")).expect("a move");
+    let held = fs::symlink_metadata(&aside).expect("the folder");
+    let line = format!(
+        r#"{{"takes":{{"kind":"caches","name":"cache","aside":"{}","dev":{},"ino":{},"paths":[]}}}}"#,
+        aside.display(),
+        held.dev(),
+        held.ino()
+    );
+    fs::write(page.home.path().join("runs"), line).expect("the log");
+    page.freed();
+    assert!(!aside.exists(), "what was moved aside stays on the disk");
+}
+
+/// Break: answer a press with the run that no press began.
+#[test]
+fn a_press_beside_a_run_without_one_deletes_or_is_refused() {
+    let page = Page::itself(BY_ITSELF, LATER);
+    fs::write(page.home.path().join("cache/closed"), "").expect("a file");
+    let marks = [page.looked().kinds[1].mark.clone()];
+    page.looks.begin().expect("a run").expect("one begins");
+    let pressed = page.looks.free(&marks);
+    for _ in 0..5 {
+        page.go.send(()).expect("a machine");
+    }
+    page.settled();
+    assert!(
+        pressed.is_err() || !page.has_package(),
+        "the press came to nothing: {pressed:?}"
+    );
+}
+
+/// Break: keep no reason of a run without a press that failed.
+#[test]
+fn a_run_without_a_press_that_fails_says_why() {
+    let under_a_file =
+        format!("keep = [\"company/build/page.toml/within\"]\n{BY_ITSELF}");
+    let page = Page::itself(&under_a_file, LATER);
+    let CameTo::Failed(why) = page.freed() else {
+        panic!("it says nothing")
+    };
+    assert!(why.contains("page.toml/within"), "{why}");
+    assert!(page.has_package());
+}
+
+/// Break: begin a run while a look goes on.
+#[test]
+fn no_run_without_a_press_begins_beside_a_look() {
+    let page = Page::itself(BY_ITSELF, LATER);
+    page.looks.measure().expect("a look");
+    assert_eq!(page.looks.begin().expect("an answer"), None);
+    page.go.send(()).expect("a machine");
+    assert!(page.settled().facts.freeing.is_none() && page.has_package());
+}
+
+/// Break: skip the run when nothing can go, or discard its report when nothing went.
+#[test]
+fn missing_keep_paths_are_reported_even_when_nothing_goes() {
+    let settings = format!("keep = [\"old\", \"renamed\", \"company\"]\n{BY_ITSELF}");
+    let page = Page::itself(&settings, SignedDuration::from_hours(1));
+    let CameTo::Went(ran) = page.freed() else {
+        panic!("no report of the missing folders");
+    };
+    assert!(ran.went.is_empty() && page.has_package());
+    assert!(ran.docker.is_none());
+    assert_eq!(ran.lost, ["old", "renamed"].map(PathBuf::from));
+}
+
+/// Break: stop the clean-up at a missing keep path.
+#[test]
+fn a_missing_keep_path_does_not_stop_the_run() {
+    let settings = format!("keep = [\"old\"]\n{BY_ITSELF}");
+    let page = Page::itself(&settings, LATER);
+    let CameTo::Went(ran) = page.freed() else {
+        panic!("no clean-up report");
+    };
+    assert_eq!(ran.lost, [PathBuf::from("old")]);
+    assert!(!page.has_package());
+}
+
+/// A staff whose manager is `local_manager`.
+struct Managed;
+
+impl Staff for Managed {
+    fn reach(&self) -> Result<Reach, Refusal> {
+        let managers = BTreeSet::from(["local_manager".to_owned()]);
+        Ok(Reach {
+            directory: Arc::new(Directory {
+                roles: BTreeMap::from([(MANAGER.to_owned(), managers)]),
+                ..Directory::default()
+            }),
+        })
+    }
+}
+
+impl Page {
+    /// What `session` hears that asks for `frees`, on a machine that answers who uses what `asked` times.
+    fn frees(&self, session: &str, frees: Frees, asked: usize) -> Result<Ran, String> {
+        for _ in 0..asked {
+            self.go.send(()).expect("a machine");
+        }
+        let disk = AskedDisk {
+            looks: self.looks.clone(),
+            staff: Arc::new(Managed),
+        };
+        let asking = Asking {
+            name: "ada".parse().expect("a name"),
+            member: session.parse().expect("a session"),
+            session: session.parse().expect("a session"),
+        };
+        disk.answer(&asking, frees)
+            .map_err(|refused| refused.to_string())
+    }
+
+    fn runs(&self) -> Vec<Ran> {
+        let log = RunLog::at(self.home.path().join("runs"));
+        log.runs().expect("the log")
+    }
+}
+
+/// Two caches, `cache` and `smaller`.
+fn two_caches() -> Page {
+    let two = format!("{CACHE}\n[[caches]]\npath = \"smaller\"\n");
+    let page = Page::open(&two, &two, 0);
+    fs::create_dir(page.home.path().join("smaller")).expect("a cache");
+    fs::write(page.home.path().join("smaller/package"), "a package").expect("a package");
+    page
+}
+
+/// Breaks: free all for one name; or write down no member.
+#[test]
+fn the_manager_frees_one_entry_by_its_name_and_then_all() {
+    let page = two_caches();
+    let smaller = page.home.path().join("smaller/package");
+    // The look before the run, the thing it takes, and the look after it.
+    let ran = page
+        .frees("local_manager", Frees::One("smaller".to_owned()), 3)
+        .expect("a run");
+    assert_eq!((ran.went[0].things, ran.went[0].bytes > 0), (1, true));
+    assert!(ran.ended.is_some() && !smaller.exists() && page.has_package());
+
+    // It waits for the look after the first run, and takes one of its own where that one ended already.
+    let ran = page.frees("local_manager", Frees::All, 3).expect("a run");
+    assert_eq!(ran.went[0].things, 1);
+    assert!(!page.has_package());
+    let by = page.runs().into_iter().map(|run| run.asked_by);
+    let ada = Some("ada".parse().expect("a name"));
+    assert_eq!(by.collect::<Vec<_>>(), [ada.clone(), ada]);
+}
+
+/// Breaks: take the word of any member, a name the list does not hold, or a name that stays there.
+#[test]
+fn what_is_not_the_managers_to_free_is_refused_and_begins_no_run() {
+    let page = Page::open(CACHE, CACHE, 0);
+    let refused = page.frees("local_developer", Frees::All, 0);
+    assert_eq!(refused, Err("only the manager frees the disk".to_owned()));
+    let other = page
+        .frees("local_manager", Frees::One("company".to_owned()), 1)
+        .expect_err("a refusal");
+    assert!(other.contains("lists no `company`"), "{other}");
+
+    let unknown = Page::open(CACHE, CACHE, 1);
+    let why = unknown
+        .frees("local_manager", Frees::All, 1)
+        .expect_err("a refusal");
+    assert!(why.contains("everything stays"), "{why}");
+
+    let kept = format!("keep = [\"cache\"]\n{CACHE}");
+    let keeps = Page::open(&kept, &kept, 0);
+    let stays = keeps
+        .frees("local_manager", Frees::One("cache".to_owned()), 1)
+        .expect_err("a refusal");
+    assert!(stays.starts_with("cache stays: "), "{stays}");
+    for page in [page, unknown, keeps] {
+        assert!(page.has_package() && page.runs().is_empty());
+    }
+}
+
+/// Break: answer a press with the manager's run, which may leave what the press chose.
+#[test]
+fn a_press_beside_the_managers_run_is_refused() {
+    let page = Page::open(CACHE, CACHE, 0);
+    let marks = [page.looked().kinds[1].mark.clone()];
+    thread::scope(|scope| {
+        let run = scope.spawn(|| page.frees("local_manager", Frees::All, 1));
+        let deadline = Instant::now() + Duration::from_secs(30);
+        let began = page
+            .room
+            .wait(deadline, |_| page.ask().facts.freeing.map(drop));
+        began.expect("a run");
+        let refused = page.looks.free(&marks).expect_err("a refusal");
+        assert!(refused.to_string().contains("the manager"), "{refused}");
+        // What it takes, and the look after it.
+        page.go.send(()).expect("a machine");
+        page.go.send(()).expect("a machine");
+        run.join().expect("no panic").expect("a run");
+    });
+    assert!(!page.has_package());
+}
+
+/// Break: go by a stop's time, as after a press.
+#[test]
+fn the_managers_command_frees_nothing_under_the_owners_stop() {
+    let page = Page::open(CACHE, CACHE, 0);
+    page.stops("2026-12-18T09:00:00+00:00");
+    let why = page
+        .frees("local_manager", Frees::All, 0)
+        .expect_err("a refusal");
+    assert!(why.contains("stopped all work"), "{why}");
+    assert!(page.has_package() && page.runs().is_empty());
+}
+
+/// The settings by which the folders of `work/ada` go once their work is done.
+const FINISHED: &str = r#"
+repos = []
+clones = ["work/ada"]
+[finished]
+only_names = false
+rests = "1h"
+trial = "24h"
+rebuilt = []
+"#;
+
+/// Breaks: delete under the owner's stop, or where the settings ask for nothing; or keep nothing of a round, so that no
+/// command can print it.
+#[test]
+fn a_round_over_the_members_folders_is_kept() {
+    let round = |page: &Page| {
+        let folder = page.home.path().join("work/ada/old");
+        fs::create_dir_all(&folder).expect("a folder");
+        fs::write(folder.join(GIVEN_UP), "").expect("the owner's word");
+        let ended =
+            page.looks
+                .round(&Work::default(), &BTreeMap::new(), &FakeGitHub::default());
+        (ended.expect("an answer"), folder.exists())
+    };
+    assert_eq!(round(&Page::itself(BY_ITSELF, LATER)), (None, true));
+    let stopped = Page::itself(FINISHED, LATER);
+    stopped.stops("2026-12-18T09:00:00+00:00");
+    assert_eq!(round(&stopped), (None, true));
+
+    let page = Page::itself(FINISHED, LATER);
+    page.go.send(()).expect("a machine");
+    let (ended, is_there) = round(&page);
+    let ended = ended.expect("a round");
+    assert!(!is_there, "{ended:?}");
+    assert_eq!(ended.ends[0].name, "work/ada/old");
+    let kept = fs::read(page.home.path().join(Round::FILE)).expect("its file");
+    let kept: Round = serde_json::from_slice(&kept).expect("a round");
+    assert_eq!(kept, ended);
 }

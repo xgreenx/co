@@ -14,7 +14,9 @@ use co_core::{
     Dispatched,
     Event,
     Group,
+    Limit,
     MANAGER,
+    Never,
     PrLinked,
     PrOutside,
     PrSettled,
@@ -23,6 +25,7 @@ use co_core::{
     Resolved,
     RouteName,
     Routed,
+    StaffLimits,
     Standing,
     StepTaken,
     Verdict,
@@ -37,6 +40,11 @@ use co_fixtures::{
         ALL_METHODS,
         Batch,
         FakeGitHub,
+    },
+    member_name,
+    staff::{
+        hired,
+        rest,
     },
     tasks::{
         assigned,
@@ -54,23 +62,31 @@ use co_github::{
     ReviewDecision,
 };
 use co_store::{
+    Comes,
+    Does,
+    Mover,
     Plan,
     Row,
     called::called,
+    log::LogRow as _,
     raised::{
         Raised,
         RaisedId,
         Stands,
         TaskQuestions,
     },
+    roster::{
+        Change,
+        Roster,
+    },
     task::{
+        ByThread,
         MergeState,
         Merger,
         Merges,
         Moves,
         NoCarry,
         Owners,
-        Staffing,
         Step,
         Task,
     },
@@ -107,7 +123,7 @@ fn required() -> Vec<Group> {
 /// `role`'s verdict on `url` at HEAD, with nothing else recorded.
 fn verdict(url: &str, role: &str, decision: Decision) -> Verdict {
     Verdict {
-        subject: subject(url),
+        subject: subject(url).into(),
         sha: Some(commit_id(HEAD)),
         role: role.into(),
         decision,
@@ -124,8 +140,12 @@ fn verdict(url: &str, role: &str, decision: Decision) -> Verdict {
         unled: false,
         beside: None,
         lifts: BTreeMap::new(),
+        judged: Vec::new(),
+        answered: Vec::new(),
         back: Vec::new(),
+        act: None,
         taken: None,
+        rounds: Vec::new(),
     }
 }
 
@@ -197,11 +217,17 @@ fn task(bodies: impl IntoIterator<Item = (&'static str, Body)>) -> Task {
 struct AtMerge {
     owner: fn(&PullRequestRef, Option<&MergeState>) -> Merger,
     state: Option<MergeState>,
+    /// Whose move each request was judged to be.
+    mover: Option<Mover>,
 }
 
 impl AtMerge {
     fn by(owner: fn(&PullRequestRef, Option<&MergeState>) -> Merger) -> AtMerge {
-        AtMerge { owner, state: None }
+        AtMerge {
+            owner,
+            state: None,
+            mover: None,
+        }
     }
 
     fn lead() -> AtMerge {
@@ -228,6 +254,10 @@ impl Merges for AtMerge {
     fn state(&self, _: &PullRequestRef) -> Option<MergeState> {
         self.state.clone()
     }
+
+    fn mover(&self, _: &PullRequestRef) -> Option<Mover> {
+        self.mover.clone()
+    }
 }
 
 fn state(status: MergeStatus, decision: Option<ReviewDecision>) -> MergeState {
@@ -237,8 +267,11 @@ fn state(status: MergeStatus, decision: Option<ReviewDecision>) -> MergeState {
         rebaseable: true,
         state: PrState::Open,
         stacked_on: None,
-        into_default: true,
+        base: "main".to_owned(),
+        default_branch: "main".to_owned(),
         by_itself: false,
+        landed: None,
+        vetoers: Vec::new(),
         methods: ALL_METHODS,
     }
 }
@@ -275,14 +308,16 @@ impl Around {
 
     /// The task's owners, with `carry` telling which earlier verdicts count.
     fn owners_by(&self, task: &Task, carry: &mut impl Carries) -> Owners {
-        let staffing = Staffing { gone: &self.gone };
+        let mut roster = Roster::default();
+        roster.fired = self.gone.clone();
         let moves = Moves {
-            staffing: &staffing,
+            gone: &roster.gone(&StaffLimits::default()),
             rows: &self.rows,
             merges: &self.merges,
             questions: &self.questions,
+            now: AT.parse().expect("a moment"),
         };
-        task.turns(carry).next_owners(&moves)
+        task.turns(carry).by(&ByThread).next_owners(&moves)
     }
 }
 
@@ -457,7 +492,7 @@ fn a_standing_task_with_an_idle_open_pr_names_its_author() {
         .chain([(MGR, Standing {}.into()), (DEV, linked(URL, ""))]);
     Around::new()
         .owners(&task(bodies))
-        .is(&[(DEV, &format!("{URL}: its author"))], "");
+        .is(&[(DEV, &format!("{URL}: review it yourself first"))], "");
 }
 
 #[test]
@@ -488,10 +523,49 @@ fn an_open_pr_is_its_turns() {
     );
     Around::new()
         .owners(&linked_)
-        .is(&[(DEV, &format!("{URL}: its author"))], "");
+        .is(&[(DEV, &format!("{URL}: review it yourself first"))], "");
     let reviewed_ = task(steps(&[Step::Execution]).into_iter().chain(reviewed(&[])));
     let why = format!("{URL}: your verdict (security-auditor, team-lead missing)");
     Around::new().owners(&reviewed_).is(&[(AUDIT, &why)], "");
+}
+
+/// Breaks: name by the thread alone who moves next, though the judge found a conflict, a hold or a merge; or name somebody
+/// where nobody can act.
+#[test]
+fn a_judged_pr_is_its_movers_whatever_its_thread_says() {
+    let open = approved([]);
+    let owners = |mover: Mover| {
+        let merges = AtMerge {
+            mover: Some(mover),
+            ..AtMerge::lead()
+        };
+        Around::merging(merges).owners(&open)
+    };
+    for (mover, who, why) in [
+        (
+            Mover::Author(Does::Solve),
+            DEV,
+            "take in the branch it goes into, with which it conflicts",
+        ),
+        (Mover::Author(Does::HandIn), DEV, "hand it in"),
+        (Mover::Lead, LEAD, "decide the round of reviews"),
+        (
+            Mover::Reviewers(groups(&[&["security-auditor"]])),
+            AUDIT,
+            "your verdict (security-auditor missing)",
+        ),
+        (Mover::Merger, LEAD, "your merge, by hand"),
+        (Mover::Manager, MGR, "your merge"),
+    ] {
+        owners(mover).is(&[(who, &format!("{URL}: {why}"))], "");
+    }
+    for (mover, rests) in [
+        (Mover::Holder, "is held"),
+        (Mover::Nobody(Comes::Checks), "waits for its checks"),
+        (Mover::Nobody(Comes::Merge), "merges by itself"),
+    ] {
+        owners(mover).is(&[], &format!("{URL} {rests}"));
+    }
 }
 
 /// With no developer bound to a PR's author, its turn names the author.
@@ -531,7 +605,7 @@ fn a_pr_waiting_on_its_author_keeps_its_owner_beside_one_waiting_on_the_owner() 
     };
     around
         .owners(&task(bodies))
-        .is(&[(DEV, &format!("{other}: its author"))], "");
+        .is(&[(DEV, &format!("{other}: review it yourself first"))], "");
 }
 
 #[test]
@@ -684,14 +758,16 @@ fn an_approve_that_names_a_covering_decision_leaves_the_merge_with_the_owner() {
 }
 
 #[test]
-fn an_approved_pr_that_conflicts_or_is_behind_is_its_authors_to_merge_main() {
+fn an_approved_pr_that_conflicts_or_is_behind_is_its_authors_to_merge_its_base() {
     for status in [MergeStatus::Dirty, MergeStatus::Behind] {
-        let around = Around::merging(
-            AtMerge::owner().at(state(status, Some(ReviewDecision::Approved))),
-        );
+        let around = Around::merging(AtMerge::owner().at(MergeState {
+            base: "trunk".to_owned(),
+            default_branch: "trunk".to_owned(),
+            ..state(status, Some(ReviewDecision::Approved))
+        }));
         around
             .owners(&approved([]))
-            .is(&[(DEV, &format!("{URL}: merge main"))], "");
+            .is(&[(DEV, &format!("{URL}: merge trunk"))], "");
     }
 }
 
@@ -712,6 +788,20 @@ fn an_approved_pr_a_person_asked_to_change_is_its_authors() {
     )));
     let answer = format!("{URL}: answer the changes requested on GitHub");
     around.owners(&approved([])).is(&[(DEV, &answer)], "");
+}
+
+/// A repository without review rules has no decision. Break: go by GitHub's decision alone, and the lead reads that the
+/// merge is theirs.
+#[test]
+fn an_approved_pr_that_a_plain_review_asks_to_change_is_its_authors() {
+    let vetoed = MergeState {
+        vetoers: vec!["grace".to_owned()],
+        ..state(MergeStatus::Clean, None)
+    };
+    let answer = format!("{URL}: answer the changes requested on GitHub");
+    Around::merging(AtMerge::lead().at(vetoed))
+        .owners(&approved([]))
+        .is(&[(DEV, &answer)], "");
 }
 
 /// A PR GitHub holds for a review waits on the owner, whose own PR waits on a grant. The merge owner judges the merge
@@ -758,7 +848,8 @@ fn a_pr_stacked_on_an_open_pr_rests_on_it_however_its_own_base_reads() {
     let base = pr(7);
     let stacked = MergeState {
         stacked_on: Some(base.parse().expect("a PR link")),
-        into_default: false,
+        base: "next".to_owned(),
+        default_branch: "main".to_owned(),
         by_itself: false,
         ..state(MergeStatus::Clean, None)
     };
@@ -773,10 +864,24 @@ fn a_pr_stacked_on_an_open_pr_rests_on_it_however_its_own_base_reads() {
         .is(&[(LEAD, &format!("{URL}: your merge"))], "");
 }
 
+/// Break: judge the stacked one alone, and its lead is rung for a merge that is refused.
+#[test]
+fn an_approved_pr_into_another_branch_than_the_default_one_is_its_authors() {
+    let around = Around::merging(AtMerge::lead().at(MergeState {
+        base: "next".to_owned(),
+        default_branch: "trunk".to_owned(),
+        ..state(MergeStatus::Clean, None)
+    }));
+    let retarget = format!("{URL}: set its base to trunk");
+    around.owners(&approved([])).is(&[(DEV, &retarget)], "");
+}
+
 #[test]
 fn an_approved_pr_github_cannot_rebase_is_its_authors_only_where_the_repo_rebases_alone()
 {
     let unrebaseable = |methods| MergeState {
+        base: "trunk".to_owned(),
+        default_branch: "trunk".to_owned(),
         rebaseable: false,
         methods,
         ..state(MergeStatus::Clean, Some(ReviewDecision::Approved))
@@ -791,7 +896,7 @@ fn an_approved_pr_github_cannot_rebase_is_its_authors_only_where_the_repo_rebase
     };
     let around = Around::merging(AtMerge::lead().at(unrebaseable(rebase_alone)));
     let again = format!(
-        "{URL}: open it again from main with its own commits: GitHub cannot rebase it"
+        "{URL}: open it again from trunk with its own commits: GitHub cannot rebase it"
     );
     around.owners(&approved([])).is(&[(DEV, &again)], "");
     for methods in [ALL_METHODS, with_squash] {
@@ -825,9 +930,10 @@ fn an_outside_authors_pr_rests_on_its_author_once_reviewed() {
             .into_iter()
             .chain([(DEV, linked(URL, "outsider"))])
     };
-    Around::new()
-        .owners(&task(linked_()))
-        .is(&[(DEV, &format!("{URL}: its author"))], "");
+    Around::new().owners(&task(linked_())).is(
+        &[(DEV, &format!("{URL}: ask its reviewers for a verdict"))],
+        "",
+    );
     let back = Verdict {
         required: required().into(),
         ..verdict(URL, "team-lead", Decision::Changes)
@@ -870,9 +976,10 @@ fn the_team_leads_changes_wait_for_every_seat_at_the_head() {
         ..verdict(URL, "security-auditor", Decision::Approve)
     };
     let answered = task(linked_().chain([(AUDIT, audit.into())]));
-    Around::new()
-        .owners(&answered)
-        .is(&[(DEV, &format!("{URL}: its author"))], "");
+    Around::new().owners(&answered).is(
+        &[(DEV, &format!("{URL}: make the changes that are asked for"))],
+        "",
+    );
 }
 
 /// A review-only task's PRs, by an author outside the company: with every position's approve, the lead is not rung to
@@ -913,6 +1020,68 @@ fn an_outside_authors_pr_approved_by_every_position_rests_on_its_author() {
     }
 }
 
+/// Breaks: let a lead who is off decide nothing, or let one who left the staff decide; or leave the right with leads who
+/// rest or are off alone, though another one works.
+#[test]
+fn a_lead_who_is_off_still_decides_and_one_who_left_does_not() {
+    let task = task([]);
+    let mut roster = Roster::default();
+    let deciding = |task: &Task, roster: &Roster, limits: &StaffLimits| {
+        let gone = roster.gone(limits);
+        [LEAD, MGR, DEV].map(|member| task.decided_by(member, roster, &gone))
+    };
+    let none = StaffLimits::default();
+    assert_eq!(deciding(&task, &roster, &none), [true, false, false]);
+    roster.fired.insert(LEAD.to_owned());
+    assert_eq!(deciding(&task, &roster, &none), [false, true, false]);
+
+    let staff = [
+        hired(AT, LEAD, "lead-1", "team-lead"),
+        hired(AT, MGR, "mia", "manager"),
+    ];
+    let roster: Roster = staff.join("\n").parse().expect("the staff");
+    let off = StaffLimits {
+        limits: vec![Limit {
+            member: member_name("lead-1"),
+            never: Never::Anything,
+            reason: "a test".into(),
+        }],
+        ..StaffLimits::default()
+    };
+    assert_eq!(deciding(&task, &roster, &off), [true, true, false]);
+}
+
+/// Breaks: leave what the lead decides to nobody while it rests; or tell a lead at rest what somebody at work has to hear.
+#[test]
+fn while_a_lead_rests_whoever_is_at_work_decides_and_hears_too() {
+    let task = task([]);
+    let hired = |session: &str, name: &str, role: &str| hired(AT, session, name, role);
+    let staff = [
+        hired(LEAD, "lead-1", "team-lead"),
+        hired(MGR, "mia", "manager"),
+    ];
+    let rests = |name: &str| Change::Rest(rest(name, AT)).line().expect("a line");
+    let stands = |rests: &[String]| {
+        let log = [&staff[..], rests].concat().join("\n");
+        let roster: Roster = log.parse().expect("the staff");
+        let gone = roster.gone(&StaffLimits::default());
+        let decides =
+            [LEAD, MGR, DEV].map(|member| task.decided_by(member, &roster, &gone));
+        let hears = task.leads_at_work(&gone);
+        let hears: Vec<String> = hears.into_iter().map(str::to_owned).collect();
+        (decides, hears, task.lead(&gone).map(str::to_owned))
+    };
+    let one = |member: &str| (vec![member.to_owned()], Some(member.to_owned()));
+    let (hears, leads) = one(LEAD);
+    assert_eq!(stands(&[]), ([true, false, false], hears, leads));
+    let lead = rests("lead-1");
+    let both = [lead.clone(), rests("mia")];
+    let (hears, leads) = one(MGR);
+    assert_eq!(stands(&[lead]), ([true, true, false], hears, leads));
+    let (_, hears, leads) = stands(&both);
+    assert_eq!((hears, leads), (vec![MANAGER.to_owned()], None));
+}
+
 #[test]
 fn a_fired_authors_pr_is_the_team_leads() {
     let around = Around {
@@ -926,7 +1095,7 @@ fn a_fired_authors_pr_is_the_team_leads() {
     );
     around
         .owners(&task_)
-        .is(&[(LEAD, &format!("{URL}: its author"))], "");
+        .is(&[(LEAD, &format!("{URL}: review it yourself first"))], "");
 }
 
 fn blocker(id: &str, role: &str, what: &str, to: &str) -> Body {

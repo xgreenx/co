@@ -1,0 +1,7 @@
+#!/bin/sh
+# Stands in for solc: keeps its environment and what it is asked to compile in the folder that it is started in, and
+# prints `trees.json`.
+env > had.txt
+cat > now.json
+grep -q '"stopAfter":"parsing"' now.json || mv now.json asked.json
+cat "$(dirname "$0")/trees.json"

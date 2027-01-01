@@ -25,8 +25,8 @@ pub(crate) static REMINDER: LazyLock<Regex> =
     pattern!(r"(?s)<system-reminder>.*?</system-reminder>");
 /// A request a standing member takes: the messages `co msg inbox` prints, each under its header line. `co` is matched
 /// by its subcommands: a session may run it from a branch's build. `msg inbox --all` prints the history, read messages
-/// too, and asks for nothing.
-static INBOX: LazyLock<Regex> = pattern!(r"\bmsg\s+inbox\b");
+/// too, and asks for nothing. The match goes to the command's own end.
+static INBOX: LazyLock<Regex> = pattern!(r"\bmsg\s+inbox\b(?:>&|&>|[^\n;|&])*");
 pub(crate) static MESSAGE: LazyLock<Regex> = pattern!(r"(?m)^M-\d+ from ");
 /// A message as co's hooks and prompts carry it to a session: its header line, then its text with every line quoted. A
 /// header line quoted in another's text is none, and one too long to carry has no text under it.
@@ -65,12 +65,13 @@ pub fn refs(text: &str) -> Vec<String> {
     found.into_iter().collect()
 }
 
-/// Whether `command` reads the inbox's unread messages: a `msg inbox` with no `--all` on the rest of its line.
+/// Whether `command` reads the inbox's unread messages: a `msg inbox` with no `--all` of its own.
 pub(crate) fn reads_inbox(command: &str) -> bool {
-    INBOX.find_iter(command).any(|m| {
-        let rest = &command[m.end()..];
-        let line = rest.split('\n').next().unwrap_or(rest);
-        !line.contains("--all")
+    INBOX.find_iter(command).any(|inbox| {
+        !inbox
+            .as_str()
+            .split_whitespace()
+            .any(|word| word == "--all")
     })
 }
 

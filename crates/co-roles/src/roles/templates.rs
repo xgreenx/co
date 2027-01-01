@@ -2,23 +2,34 @@
 //! the values co fills in.
 
 use std::{
+    collections::BTreeSet,
     fs,
     path::{
         Path,
         PathBuf,
     },
+    sync::LazyLock,
 };
 
 use co_core::{
     Build,
     IfThere as _,
+    pattern,
 };
 use co_store::Template;
+use regex::Regex;
 
 use super::personality::PersonalityError;
 
 /// The templates' folder, in the checkout.
 const FOLDER: &str = "build/templates";
+/// The templates of the agent files.
+const AGENT_FILES: [&str; 2] = ["agent.md", "contractor.md"];
+/// The folder of the checkout with the documents of the company.
+const DOCUMENTS: &str = "docs/";
+
+/// A markdown file that a template names, by its path from the checkout.
+static MARKDOWN: LazyLock<Regex> = pattern!(r"`((?:[\w.-]+/)*[\w.-]+\.md)`");
 
 /// A paragraph a card, a brief or an agent file carries.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -57,7 +68,7 @@ impl Part {
     /// How the member reads its role card.
     pub const READ: Part = Part {
         path: "card/read.md",
-        blanks: &["co", "pin", "name", "role", "how"],
+        blanks: &["card", "co", "pin", "name", "role", "how"],
     };
     /// Where a review's verdict goes.
     pub const REVIEW: Part = Part {
@@ -211,6 +222,23 @@ impl Templates {
             .if_there()
             .map_err(PersonalityError::io(&path))?;
         Ok(text.unwrap_or_default())
+    }
+
+    /// The documents that the agent files' templates name, there or not: every session reads them at its start.
+    pub fn documents(&self) -> BTreeSet<String> {
+        let mut named: BTreeSet<String> = AGENT_FILES
+            .into_iter()
+            .flat_map(|file| self.names(file))
+            .collect();
+        named.retain(|file| file.starts_with(DOCUMENTS));
+        named
+    }
+
+    /// The markdown files that the template `path` names, there or not; none where it does not read.
+    pub fn names(&self, path: &str) -> BTreeSet<String> {
+        let text = self.read(path).unwrap_or_default();
+        let named = MARKDOWN.captures_iter(&text);
+        named.map(|found| found[1].to_owned()).collect()
     }
 
     /// Why a part cannot be filled in: its file is missing, or has a blank co does not know.

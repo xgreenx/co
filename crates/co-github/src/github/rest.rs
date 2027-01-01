@@ -28,10 +28,12 @@ use crate::github::{
         Post,
     },
     pull_request::{
+        AtLine,
         Compare,
         FileDiff,
         GitHubReview,
         Note,
+        Spoken,
         WrittenBy,
     },
     stamp::Stamp,
@@ -60,6 +62,12 @@ pub(crate) struct Listed {
 #[derive(Debug, Deserialize)]
 pub(crate) struct Repository {
     pub(crate) default_branch: String,
+}
+
+/// A repository, as far as who may read it.
+#[derive(Debug, Deserialize)]
+pub(crate) struct Visibility {
+    pub(crate) private: bool,
 }
 
 /// A rule of a ruleset that applies to a branch.
@@ -265,10 +273,12 @@ impl From<Review> for GitHubReview {
     }
 }
 
-/// A comment on a PR's conversation.
+/// A comment on a PR's conversation, or what one on a line of its change shares with it.
 #[derive(Debug, Deserialize)]
 pub(crate) struct Comment {
     created_at: Stamp,
+    /// The time of its last edit; of one never edited, when it was written.
+    updated_at: Stamp,
     html_url: String,
     #[serde(flatten)]
     written: Written,
@@ -278,15 +288,53 @@ impl From<Comment> for Note {
     fn from(comment: Comment) -> Self {
         let Written { writer, body } = comment.written;
         let body = body.unwrap_or_default();
+        let is_edited = comment.updated_at.0 > comment.created_at.0;
         Note::from(Post {
             says: !body.trim().is_empty(),
             association: writer.association(),
             author: writer.user,
             at: comment.created_at,
-            edited: None,
+            edited: is_edited.then_some(comment.updated_at),
             url: comment.html_url,
             body,
         })
+    }
+}
+
+/// A comment on a line of a PR's change.
+#[derive(Debug, Deserialize)]
+pub(crate) struct Inline {
+    pull_request_review_id: Option<u64>,
+    /// Its number, and that of the one that it answers.
+    #[serde(default)]
+    id: Option<u64>,
+    #[serde(default)]
+    in_reply_to_id: Option<u64>,
+    path: String,
+    /// None once a push took the line away, and for a comment on the whole file.
+    line: Option<u64>,
+    #[serde(flatten)]
+    comment: Comment,
+}
+
+impl From<Inline> for Spoken {
+    /// Its words begin with the place that they are about.
+    fn from(inline: Inline) -> Self {
+        let place = match inline.line {
+            Some(line) => format!("{}:{line}", inline.path),
+            None => inline.path.clone(),
+        };
+        let path = inline.path;
+        let thread = inline.in_reply_to_id.or(inline.id);
+        let note = Note::from(inline.comment);
+        Spoken {
+            review: inline.pull_request_review_id,
+            at_line: thread.map(|thread| AtLine { path, thread }),
+            note: Note {
+                text: format!("{place}: {}", note.text),
+                ..note
+            },
+        }
     }
 }
 
@@ -357,6 +405,7 @@ impl Run {
         WorkflowRun {
             id: self.id,
             workflow: workflow.to_owned(),
+            event: self.event,
             head_repo: self.head_repo(),
             head: self.head_sha,
             url: self.html_url,

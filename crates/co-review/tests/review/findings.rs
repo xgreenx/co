@@ -3,6 +3,7 @@
 use co_fixtures::tasks::{
     AT,
     commit_id,
+    verdict_of,
 };
 use std::{
     fs,
@@ -12,15 +13,19 @@ use std::{
 use co_core::{
     Decision,
     Fix,
+    Mend,
     Scope,
+    Severity,
     Tags,
     Trigger,
+    Verdict,
 };
 use co_fixtures::Suite;
 use co_review::findings::{
     Findings,
     FindingsError,
 };
+use co_store::task::Earlier;
 use serde::Serialize;
 
 use crate::fixture::Outcome;
@@ -31,6 +36,8 @@ pub(crate) struct Found<'a> {
     #[serde(rename = "where")]
     pub(crate) place: &'a str,
     pub(crate) text: &'a str,
+    pub(crate) severity: &'a str,
+    pub(crate) mend: &'a str,
     pub(crate) trigger: &'a str,
     pub(crate) fix: &'a str,
     pub(crate) rule: &'a str,
@@ -41,18 +48,29 @@ pub(crate) struct Found<'a> {
 pub(crate) struct Part<'a> {
     pub(crate) name: &'a str,
     pub(crate) held: bool,
-    pub(crate) why: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) why: Option<&'a str>,
+    #[serde(skip_serializing_if = "<[_]>::is_empty")]
+    pub(crate) shown: &'a [&'a str],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) finding: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) prior: Option<usize>,
 }
 
-/// A judgement of a finding of the reviewer's own last `changes`.
+/// A judgement of an earlier finding.
 #[derive(Clone, Copy, Serialize)]
 pub(crate) struct Judged {
     pub(crate) finding: usize,
     pub(crate) fixed: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub(crate) again: Option<usize>,
+    pub(crate) given: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub(crate) decided: Option<&'static str>,
+    pub(crate) withdrawn: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) wrong: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) decision: Option<&'static str>,
 }
 
 /// A findings document as a reviewer writes it.
@@ -67,7 +85,23 @@ pub(crate) struct Doc<'a> {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub(crate) lifts: Vec<Lifted<'a>>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(crate) answered: Vec<AnswerDoc<'a>>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub(crate) back: Vec<&'a str>,
+}
+
+/// What the author of a change says of a finding.
+#[derive(Clone, Copy, Serialize)]
+pub(crate) struct AnswerDoc<'a> {
+    pub(crate) by: &'a str,
+    pub(crate) given: &'a str,
+    pub(crate) finding: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) commit: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) test: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) stays: Option<&'a str>,
 }
 
 /// The judgement of another member's findings.
@@ -81,25 +115,36 @@ pub(crate) struct Lifted<'a> {
 pub(crate) const KEPT: Found = Found {
     place: "build/co/task.py:3",
     text: "drops the row.",
+    severity: "medium",
+    mend: "now",
     trigger: "realistic",
     fix: "small",
     rule: "none",
 };
-pub(crate) const DROPPED: Found = Found {
-    trigger: "crafted",
-    fix: "costly",
+pub(crate) const SMALL: Found = Found {
+    severity: "low",
+    mend: "later",
     ..KEPT
 };
 pub(crate) const HELD: Part = Part {
     name: "`task.py`'s callers",
     held: true,
-    why: "the change reaches none.",
+    why: Some("the change reaches none."),
+    shown: &["build/co/task.py:3"],
+    finding: None,
+    prior: None,
 };
 pub(crate) const FIXED: Judged = Judged {
     finding: 1,
     fixed: true,
-    again: None,
-    decided: None,
+    given: None,
+    withdrawn: None,
+    wrong: None,
+    decision: None,
+};
+pub(crate) const OPEN: Judged = Judged {
+    fixed: false,
+    ..FIXED
 };
 
 /// The PR's files in most cases.
@@ -117,6 +162,7 @@ impl<'a> Doc<'a> {
             components: vec![HELD],
             prior: Vec::new(),
             lifts: Vec::new(),
+            answered: Vec::new(),
             back: Vec::new(),
         }
     }
@@ -171,6 +217,14 @@ impl Desk {
         Ok(Findings::load(&self.file(&serde_json::to_string(doc)?)?)?)
     }
 
+    /// A verdict of the reviewer's own that held these findings.
+    fn own(&self, found: &[Found<'_>]) -> Outcome<Verdict> {
+        Ok(Verdict {
+            findings: self.load(&Doc::of("changes", found))?.tags(),
+            ..verdict_of("developer", Decision::Changes)
+        })
+    }
+
     /// The refusal reading `text` gives.
     fn refused(&self, text: &str) -> Outcome<String> {
         match Findings::load(&self.file(text)?) {
@@ -179,12 +233,12 @@ impl Desk {
         }
     }
 
-    /// The refusal recording `doc` on a diff of `files` gives, after the reviewer's own findings `before`.
+    /// The refusal recording `doc` on a diff of `files` gives, after the reviewer's own verdicts `before`.
     fn refusal(
         &self,
         doc: &Doc,
         files: &[String],
-        before: &[Tags],
+        before: &[Earlier<'_>],
     ) -> Outcome<Option<String>> {
         Ok(self
             .load(doc)?
@@ -203,11 +257,14 @@ fn the_findings_render_their_thread_text_and_keep_their_tags() -> Outcome {
     assert_eq!(found.read(), Scope::Whole);
     assert_eq!(
         found.text(None, &[]),
-        "1. drops the row.\n   Where: build/co/task.py:3\n   Trigger: realistic\n   Fix: small\n   Rule: none\n\n\
-         Components:\n- `task.py`'s callers: held because the change reaches none."
+        "1. drops the row.\n   Where: build/co/task.py:3\n   Severity: medium\n   Mend: now\n   Trigger: realistic\n   Fix: small\n   Rule: none\n\n\
+         Components:\n- `task.py`'s callers: held because the change reaches none. (`build/co/task.py:3`)"
     );
     let tags = Tags {
         place: "build/co/task.py:3".to_owned(),
+        severity: Some(Severity::Medium),
+        mend: Some(Mend::Now),
+        goes_out: None,
         trigger: Trigger::Realistic,
         fix: Fix::Small,
         rule: "none".to_owned(),
@@ -241,32 +298,260 @@ fn a_since_read_names_its_start_and_the_prior_judgements_come_last() -> Outcome 
     Ok(())
 }
 
-/// A decision the findings do not lead to is refused. Break: return none from the decision lines of
-/// `Findings::refusal`, and each is taken.
+/// Breaks: take an approve whatever its findings cost, and one with a finding of a medium severity passes; or a `changes`
+/// that finds nothing for now, and it stops the merge with nothing to mend.
 #[test]
-fn a_decision_d_022_does_not_follow_from_is_refused() -> Outcome {
+fn an_approve_holds_small_findings_alone_and_a_changes_holds_one() -> Outcome {
     let desk = Desk::new()?;
+    let high = Found {
+        severity: "high",
+        ..KEPT
+    };
     for (decision, found, why) in [
         (
             "approve",
             vec![KEPT],
-            "approve with 1 finding(s) that count (realistic, or a small fix)",
+            "approve with finding(s) 1 to be mended now",
         ),
         (
-            "changes",
-            vec![DROPPED],
-            "changes with no finding that counts",
+            "approve",
+            vec![SMALL, high],
+            "approve with finding(s) 2 to be mended now",
         ),
-        ("changes", vec![], "changes with no finding that counts"),
+        ("changes", vec![], "changes with no finding"),
+        (
+            "changes",
+            vec![SMALL],
+            "changes with no finding to be mended now",
+        ),
     ] {
         let refusal = desk
             .refusal(&Doc::of(decision, &found), &files(), &[])?
             .unwrap_or_default();
         assert!(refusal.starts_with(why), "{decision}: {refusal}");
     }
-    assert_eq!(
-        desk.refusal(&Doc::of("approve", &[DROPPED]), &files(), &[])?,
-        None
+    for (decision, found) in [
+        ("approve", vec![SMALL, SMALL]),
+        ("changes", vec![SMALL, KEPT]),
+    ] {
+        assert_eq!(
+            desk.refusal(&Doc::of(decision, &found), &files(), &[])?,
+            None
+        );
+    }
+    let unsaid = serde_json::to_string(&Doc::of("changes", &[KEPT]))?;
+    let unsaid = unsaid.replace("\"severity\":\"medium\",", "");
+    assert!(desk.refused(&unsaid)?.contains("missing field `severity`"));
+    Ok(())
+}
+
+/// Breaks: record a finding that its reviewer did not sort, or say it only of the first; or take an approve over a small one that
+/// is to be mended now.
+#[test]
+fn a_recorded_finding_says_what_becomes_of_it() -> Outcome {
+    let desk = Desk::new()?;
+    let now = Found {
+        mend: "now",
+        ..SMALL
+    };
+    let leave = Found {
+        mend: "leave",
+        ..SMALL
+    };
+    let sorted = Doc::of("approve", &[SMALL, leave]);
+    assert_eq!(desk.refusal(&sorted, &files(), &[])?, None);
+    let refused = desk.refusal(&Doc::of("approve", &[SMALL, now]), &files(), &[])?;
+    let refused = refused.unwrap_or_default();
+    assert!(
+        refused.starts_with("approve with finding(s) 2 to be mended now"),
+        "{refused}"
+    );
+
+    let unsorted = serde_json::to_string(&Doc::of("changes", &[SMALL, KEPT, now]))?;
+    let unsorted = unsorted.replace("\"mend\":\"now\",", "");
+    let read = Findings::load(&desk.file(&unsorted)?)?;
+    let refused = read.refusal(&files(), &[]).map(|why| why.to_string());
+    let refused = refused.unwrap_or_default();
+    assert!(
+        refused.starts_with("finding(s) 2, 3 have no `mend`"),
+        "{refused}"
+    );
+    Ok(())
+}
+
+/// Breaks: take a grave finding for later; or offer a smaller severity in place of the mend.
+#[test]
+fn a_grave_finding_is_for_now_alone() -> Outcome {
+    let desk = Desk::new()?;
+    for (severity, mend) in [("medium", "later"), ("high", "leave")] {
+        let found = Found {
+            severity,
+            mend,
+            ..KEPT
+        };
+        let text = serde_json::to_string(&Doc::of("changes", &[found]))?;
+        assert_eq!(
+            desk.refused(&text)?,
+            format!(
+                "the findings.findings[0].mend: one of a {severity} severity is mended in this request: write `now`"
+            )
+        );
+    }
+    Ok(())
+}
+
+/// The first of three findings is taken back. Breaks: record it; let a component name the finding before the one that it meant;
+/// name the others in a refusal by other numbers than the file's; or take one back without a reason, or under a component.
+#[test]
+fn a_finding_taken_back_goes_to_nobody() -> Outcome {
+    let desk = Desk::new()?;
+    let last = Found {
+        text: "the last one.",
+        ..KEPT
+    };
+    let broken = |finding| Part {
+        held: false,
+        why: None,
+        shown: &[],
+        finding: Some(finding),
+        ..HELD
+    };
+    let taken_back = |why: &str, finding| -> Outcome<PathBuf> {
+        let doc = Doc {
+            components: vec![broken(finding)],
+            ..Doc::of("changes", &[KEPT, SMALL, last])
+        };
+        let text = serde_json::to_string(&doc)?;
+        let withdrawn = format!("{{\"withdrawn\":\"{why}\",\"where\"");
+        desk.file(&text.replacen("{\"where\"", &withdrawn, 1))
+    };
+    let read = Findings::load(&taken_back("the caller checks it", 3)?)?;
+    let texts: Vec<String> = read.tags().into_iter().map(|one| one.text).collect();
+    assert_eq!(texts, ["drops the row.", "the last one."]);
+    let text = read.text(None, &[]);
+    assert!(text.contains("2. the last one."), "{text}");
+    assert!(text.contains("not held: finding 2"), "{text}");
+    let refused = read.refusal(&["other.rs".to_owned()], &[]);
+    let refused = refused.map(|why| why.to_string()).unwrap_or_default();
+    assert!(
+        refused.contains("finding 2: where") && refused.contains("finding 3: where"),
+        "{refused}"
+    );
+
+    for (why, finding, says) in [
+        ("", 3, "the findings.findings[0].withdrawn: is blank"),
+        (
+            "the caller checks it",
+            1,
+            "the findings.components[0].finding: finding 1 is withdrawn",
+        ),
+    ] {
+        let refused = Findings::load(&taken_back(why, finding)?);
+        let refused = refused.err().ok_or("it is taken")?.to_string();
+        assert!(refused.starts_with(says), "{refused}");
+    }
+    Ok(())
+}
+
+/// Breaks: take one that holds without a line that shows it; one that does not without its finding; or a number that
+/// names none.
+#[test]
+fn a_component_names_the_line_that_shows_it_or_its_finding() -> Outcome {
+    let desk = Desk::new()?;
+    let broken = Part {
+        held: false,
+        why: None,
+        shown: &[],
+        finding: Some(1),
+        ..HELD
+    };
+    let with = |part| Doc {
+        components: vec![part],
+        ..Doc::of("changes", &[KEPT])
+    };
+    for (part, why) in [
+        (
+            Part { shown: &[], ..HELD },
+            "a component that holds says why",
+        ),
+        (
+            Part { why: None, ..HELD },
+            "a component that holds says why",
+        ),
+        (
+            Part {
+                finding: Some(1),
+                ..HELD
+            },
+            "a component that holds names no finding",
+        ),
+        (
+            Part {
+                finding: None,
+                ..broken
+            },
+            "names the number of its finding",
+        ),
+        (
+            Part {
+                prior: Some(1),
+                ..broken
+            },
+            "names the number of its finding",
+        ),
+        (
+            Part {
+                why: HELD.why,
+                ..broken
+            },
+            "names the number of its finding",
+        ),
+        (
+            Part {
+                shown: &["build/co/task.py"],
+                ..HELD
+            },
+            "names no line",
+        ),
+        (
+            Part {
+                shown: &["build/co/task.py:0"],
+                ..HELD
+            },
+            "names no line",
+        ),
+    ] {
+        let refused = desk.refused(&serde_json::to_string(&with(part))?)?;
+        assert!(refused.contains(why), "{why}: {refused}");
+    }
+    for (part, why) in [
+        (
+            Part {
+                finding: Some(2),
+                ..broken
+            },
+            "names finding 2, and this review holds 1",
+        ),
+        (
+            Part {
+                finding: None,
+                prior: Some(1),
+                ..broken
+            },
+            "leaves no finding of that number open",
+        ),
+    ] {
+        let refusal = desk
+            .refusal(&with(part), &files(), &[])?
+            .unwrap_or_default();
+        assert!(refusal.contains(why), "{why}: {refusal}");
+    }
+    let found = desk.load(&with(broken))?;
+    assert_eq!(found.refusal(&files(), &[]), None);
+    assert!(
+        found
+            .text(None, &[])
+            .contains("- `task.py`'s callers: not held: finding 1")
     );
     Ok(())
 }
@@ -337,6 +622,35 @@ fn a_where_names_a_path_with_parentheses_spaces_or_commas() -> Outcome {
     Ok(())
 }
 
+/// Break: return at the first of them, and each costs its reviewer a try.
+#[test]
+fn a_refusal_names_every_reason_at_once() -> Outcome {
+    let doc = Doc {
+        components: vec![],
+        ..Doc::of(
+            "approve",
+            &[Found {
+                place: "docs/none.md:1",
+                ..KEPT
+            }],
+        )
+    };
+    let refusal = Desk::new()?
+        .refusal(&doc, &files(), &[])?
+        .unwrap_or_default();
+    let starts = [
+        "components is empty",
+        "finding 1: where",
+        "approve with finding(s) 1",
+    ];
+    let lines: Vec<&str> = refusal.lines().collect();
+    assert_eq!(lines.len(), starts.len(), "{refusal}");
+    for (line, start) in lines.iter().zip(starts) {
+        assert!(line.starts_with(start), "{refusal}");
+    }
+    Ok(())
+}
+
 /// An empty components list is refused. Break: drop the components check in `Findings::refusal`, and an
 /// approve listing none is taken.
 #[test]
@@ -357,8 +671,8 @@ fn an_empty_components_list_is_refused() -> Outcome {
 #[test]
 fn a_malformed_findings_file_is_refused_naming_its_field() -> Outcome {
     let desk = Desk::new()?;
-    let held = r#"[{"name": "n", "held": true, "why": "w"}]"#;
-    let kept = r#"{"where": "a.py:1", "text": "t", "trigger": "realistic", "fix": "small", "rule": "none""#;
+    let held = r#"[{"name": "n", "held": true, "why": "w", "shown": ["a.py:1"]}]"#;
+    let kept = r#"{"where": "a.py:1", "text": "t", "severity": "low", "mend": "later", "trigger": "realistic", "fix": "small", "rule": "none""#;
     for (text, why) in [
         (
             format!(r#"{{"decision": "approve", "read": "whole", "findings": [], "components": {held}, "summary": "x"}}"#),
@@ -404,11 +718,78 @@ fn a_malformed_findings_file_is_refused_naming_its_field() -> Outcome {
     Ok(())
 }
 
+/// Break: name the first gap of a file alone, so that its reviewer hands it in once for each.
+#[test]
+fn a_file_with_several_gaps_is_refused_once_naming_each() -> Outcome {
+    let text = r#"{"decision": "", "read": "whole",
+        "findings": [{"where": "a.py:1", "text": "", "severity": "low", "mend": "later", "trigger": "realistic", "fix": "small", "rule": "none"}],
+        "components": [{"name": "n", "held": true, "why": "w", "shown": ["a.py:1"]}, {"name": "m", "held": true, "why": ""}],
+        "prior": [{"finding": 1, "fixed": true}, {"finding": 2, "fixed": null}],
+        "own": [{"question": "cost", "shown": ""}],
+        "traces": [{"trace": 1, "cannot": ""}],
+        "back": []}"#;
+    let refusal = Desk::new()?.refused(text)?;
+    let starts = [
+        "the findings.decision: ",
+        "the findings.findings[0].text: is blank",
+        "the findings.components[1].why: is blank",
+        "the findings.components[1]: a component that holds says why, and names in shown",
+        "the findings.prior[1].fixed: ",
+        "the findings.own[0].shown: is blank",
+        "the findings.traces[0].cannot: is blank",
+        "the findings.back: is empty",
+    ];
+    let lines: Vec<&str> = refusal.lines().collect();
+    assert_eq!(lines.len(), starts.len(), "{refusal}");
+    for (line, start) in lines.iter().zip(starts) {
+        assert!(line.starts_with(start), "{start}: {refusal}");
+    }
+    Ok(())
+}
+
+/// Breaks: stop at the first wrong field of a finding or of a component, or at a key it does not know; name a missing one
+/// without what it takes; or tell a component that holds of its finding alone, and not of the why it lacks.
+#[test]
+fn an_entry_with_several_wrong_fields_is_refused_once_naming_each() -> Outcome {
+    let text = r#"{"decision": "changes", "read": "whole",
+        "findings": [{"where": "a.py:1", "text": "", "severity": "big", "trigger": "real"},
+                     {"where": "a.py:2", "text": "t", "severity": "low", "mend": "later", "trigger": "crafted", "fix": "small", "rule": "none"},
+                     {"where": "a.py:3", "title": "t", "severity": "big", "trigger": "crafted", "rule": "none", "line": 3}],
+        "components": [{"held": "yes", "shown": "a.py:1"},
+                       {"name": "m", "held": true, "why": "w", "shown": ["a.py", "a.py:1", "b.py:0"]},
+                       {"name": "n", "held": false, "finding": "1"},
+                       {"name": "o", "held": true, "finding": 1, "reason": "w"}]}"#;
+    let refusal = Desk::new()?.refused(text)?;
+    let starts = [
+        "the findings.findings[0].text: is blank",
+        "the findings.findings[0].severity: unknown variant `big`, expected one of `low`, `medium`, `high`",
+        "the findings.findings[0].trigger: unknown variant `real`, expected `realistic` or `crafted`",
+        r#"the findings.findings[0]: missing field `fix`, `rule` of {"where": "path:line", "#,
+        "the findings.findings[2].severity: unknown variant `big`, expected one of `low`, `medium`, `high`",
+        r#"the findings.findings[2]: unknown field `line`, `title`, missing field `text`, `fix` of {"where": "path:line", "#,
+        "the findings.components[0].held: invalid type: string",
+        "the findings.components[0].shown: invalid type: string \"a.py:1\", expected a sequence",
+        r#"the findings.components[0]: missing field `name` of {"name": "#,
+        "the findings.components[1].shown[0]: shown \"a.py\" names no line",
+        "the findings.components[1].shown[2]: shown \"b.py:0\" names no line",
+        "the findings.components[2].finding: invalid type: string",
+        r#"the findings.components[3]: unknown field `reason` of {"name": "#,
+        "the findings.components[3]: a component that holds names no finding",
+        "the findings.components[3]: a component that holds says why, and names in shown",
+    ];
+    let lines: Vec<&str> = refusal.lines().collect();
+    assert_eq!(lines.len(), starts.len(), "{refusal}");
+    for (line, start) in lines.iter().zip(starts) {
+        assert!(line.starts_with(start), "{start}: {refusal}");
+    }
+    Ok(())
+}
+
 /// A list or object where a word belongs is refused naming its field.
 #[test]
 fn a_list_or_object_where_a_word_belongs_is_refused_naming_its_field() -> Outcome {
     let desk = Desk::new()?;
-    let held = r#"[{"name": "n", "held": true, "why": "w"}]"#;
+    let held = r#"[{"name": "n", "held": true, "why": "w", "shown": ["a.py:1"]}]"#;
     for (text, why) in [
         (
             format!(
@@ -418,7 +799,7 @@ fn a_list_or_object_where_a_word_belongs_is_refused_naming_its_field() -> Outcom
         ),
         (
             format!(
-                r#"{{"decision": "changes", "read": "whole", "findings": [{{"where": "a.py:1", "text": "t", "trigger": {{"kind": "crafted"}}, "fix": "small", "rule": "none"}}], "components": {held}}}"#
+                r#"{{"decision": "changes", "read": "whole", "findings": [{{"where": "a.py:1", "text": "t", "severity": "low", "mend": "later", "trigger": {{"kind": "crafted"}}, "fix": "small", "rule": "none"}}], "components": {held}}}"#
             ),
             "the findings.findings[0].trigger: invalid type: map, expected a string",
         ),
@@ -498,7 +879,7 @@ fn a_line_break_in_a_one_line_field_is_refused_and_a_finding_s_text_may_hold_one
                 "components[0].why",
                 Doc {
                     components: vec![Part {
-                        why: &forged,
+                        why: Some(&forged),
                         ..HELD
                     }],
                     ..Doc::of("changes", &[KEPT])
@@ -583,7 +964,7 @@ fn a_fence_left_open_in_the_thread_text_is_refused() -> Outcome {
         ..KEPT
     };
     let named = Part {
-        name: "```yaml",
+        name: "~~~yaml",
         ..HELD
     };
     for doc in [
@@ -613,216 +994,188 @@ fn a_fence_left_open_in_the_thread_text_is_refused() -> Outcome {
     Ok(())
 }
 
-/// After its own changes a seat judges each finding and names the one carrying an open one on.
-/// Breaks: return none from `Findings::unjudged`, and each refused document is taken; skip the `again`
-/// checks, and an approve over an open finding is.
+/// `verdict` as it stands with these of its findings open.
+fn held<'t>(at: &str, verdict: &'t Verdict, open: &[usize]) -> Outcome<Earlier<'t>> {
+    Ok(Earlier {
+        at: at.parse()?,
+        verdict,
+        open: open.to_vec(),
+    })
+}
+
+/// Breaks: return none from `Findings::unjudged`, and each refused document is taken; let a judgement name two ends; or
+/// take one that names no verdict for one of an older.
 #[test]
-fn after_its_own_changes_a_seat_judges_each_finding_and_names_the_one_carrying_an_open_one_on()
--> Outcome {
+fn a_seat_judges_each_open_finding_of_its_own_once() -> Outcome {
+    const OLDER: &str = "2026-12-17T09:00:00+00:00";
     let desk = Desk::new()?;
-    let files = ["build/co/task.py", "build/co/cli.py"].map(str::to_owned);
-    let second = Found {
-        place: "build/co/task.py:9",
-        text: "keeps a stale row.",
-        ..KEPT
-    };
-    let moved = Found {
-        place: "build/co/task.py:40",
-        ..second
-    };
-    let elsewhere = Found {
-        place: "build/co/cli.py:9",
-        ..moved
-    };
-    let before = desk.load(&Doc::of("changes", &[KEPT, second]))?.tags();
-    let open = |again| Judged {
+    let (older, last) = (desk.own(&[KEPT])?, desk.own(&[KEPT, SMALL])?);
+    let before = [held(OLDER, &older, &[1])?, held(AT, &last, &[1, 2])?];
+    let second = |judged: Judged| Judged {
         finding: 2,
-        fixed: false,
-        again,
-        decided: None,
+        ..judged
     };
-    let decided = Judged {
-        decided: Some("M-0007"),
-        ..open(None)
+    let of_older = |judged: Judged| Judged {
+        given: Some(OLDER),
+        ..judged
     };
-    let fixed_2 = Judged {
-        finding: 2,
-        ..FIXED
-    };
-    for (found, prior, why) in [
-        (vec![], vec![], "prior does not judge finding(s) 1, 2"),
+    let all = [FIXED, second(FIXED), of_older(FIXED)];
+    for (prior, why) in [
         (
             vec![],
-            vec![FIXED, FIXED],
+            "does not judge finding(s) 1 of 2026-12-17T09:00:00+00:00, 1, 2 of your own",
+        ),
+        (
+            vec![FIXED, second(FIXED)],
+            "does not judge finding(s) 1 of 2026-12-17T09",
+        ),
+        (
+            [&all[..], &[FIXED]].concat(),
             "prior judges finding(s) 1 more than once",
         ),
         (
-            vec![],
-            vec![
-                FIXED,
-                fixed_2,
-                Judged {
+            [
+                &all[..],
+                &[Judged {
                     finding: 3,
                     ..FIXED
-                },
-            ],
-            "prior names finding(s) 3",
-        ),
-        (
-            vec![],
-            vec![FIXED, open(None)],
-            "prior finding 2 is not fixed: name the finding of this review that carries it on, again: 1 to 0",
-        ),
-        (
-            vec![moved],
-            vec![
-                Judged {
-                    again: Some(1),
-                    ..FIXED
-                },
-                open(Some(1)),
-            ],
-            "prior finding 1 is fixed: it names no finding again",
-        ),
-        (vec![moved], vec![FIXED, open(Some(2))], "again: 1 to 1"),
-        (
-            vec![],
-            vec![
-                FIXED,
-                Judged {
-                    fixed: true,
-                    ..decided
-                },
-            ],
-            "prior finding 2 is decided: it is not fixed, and names no finding again",
-        ),
-        (
-            vec![moved],
-            vec![
-                FIXED,
-                Judged {
-                    again: Some(1),
-                    ..decided
-                },
-            ],
-            "prior finding 2 is decided: it is not fixed, and names no finding again",
-        ),
-        (
-            vec![elsewhere],
-            vec![FIXED, open(Some(1))],
-            "prior finding 2 was in build/co/task.py, and finding 1 names no place there",
-        ),
-        (
-            vec![moved],
-            vec![
-                Judged {
-                    finding: 1,
-                    ..open(Some(1))
-                },
-                open(Some(1)),
-            ],
-            "prior carries more than one finding on as finding(s) 1",
+                }],
+            ]
+            .concat(),
+            "prior names finding(s) 3 of your own verdicts on the PR",
         ),
     ] {
-        let decision = if found.is_empty() {
-            "approve"
-        } else {
-            "changes"
-        };
         let refusal =
-            desk.refusal(&Doc::of(decision, &found).after(&prior), &files, &before)?;
+            desk.refusal(&Doc::of("approve", &[]).after(&prior), &files(), &before)?;
         let refusal = refusal.unwrap_or_default();
         assert!(refusal.contains(why), "{why}: {refusal}");
     }
-    let carried =
-        desk.load(&Doc::of("changes", &[moved]).after(&[FIXED, open(Some(1))]))?;
-    assert_eq!(carried.refusal(&files, &before), None);
-    assert!(
-        carried.text(None, &[]).ends_with(
-            "Prior findings:\n- 1: fixed\n- 2: not fixed, finding 1 carries it on"
-        ),
-        "{}",
-        carried.text(None, &[])
-    );
-    let after = carried.tags();
-    assert_eq!(
-        desk.refusal(&Doc::of("approve", &[]).after(&[FIXED]), &files, &after)?,
-        None
-    );
+    let done = Doc::of("approve", &[]).after(&all);
+    assert_eq!(desk.refusal(&done, &files(), &before)?, None);
+    for twofold in [
+        Judged {
+            wrong: Some("M-0007"),
+            ..FIXED
+        },
+        Judged {
+            withdrawn: Some("a slip"),
+            wrong: Some("M-0007"),
+            ..OPEN
+        },
+        Judged {
+            wrong: Some("M-0007"),
+            decision: Some("P-0001"),
+            ..OPEN
+        },
+    ] {
+        let doc = Doc::of("approve", &[]).after(&[twofold]);
+        let refused = desk.refused(&serde_json::to_string(&doc)?)?;
+        assert!(refused.contains("finding 1 is "), "{refused}");
+    }
     Ok(())
 }
 
-/// An open finding is carried on in the diff file it was in, matched as the path stands; one whose
-/// `where` names no file, as `:12`, is carried on by none. Breaks: take the
-/// old finding's first word, and `docs/a c.md` carries on a finding in `docs/a b.md`; let an empty path name the place
-/// between two separators of a `where`, and `:12` is carried on by any finding listing two places.
+/// Breaks: ask a new finding of each `changes`, and a mended half sends its reader to write the other half again; or let it rest
+/// on one that is for later.
 #[test]
-fn an_open_finding_is_carried_on_in_its_own_file_however_its_path_is_spelled() -> Outcome
-{
+fn a_changes_may_rest_on_an_earlier_finding_that_is_still_open() -> Outcome {
     let desk = Desk::new()?;
-    let files = ["docs/a b.md", "docs/a c.md"].map(str::to_owned);
-    let old = Found {
-        place: "docs/a b.md:3",
-        ..KEPT
+    let last = desk.own(&[KEPT, KEPT])?;
+    let before = [held(AT, &last, &[1, 2])?];
+    let open = Judged { finding: 2, ..OPEN };
+    let broken = Part {
+        held: false,
+        why: None,
+        shown: &[],
+        prior: Some(2),
+        ..HELD
     };
-    let before = desk.load(&Doc::of("changes", &[old]))?.tags();
-    let open = [Judged {
-        finding: 1,
-        fixed: false,
-        again: Some(1),
-        decided: None,
-    }];
-    let other = Found {
-        place: "docs/a c.md:9",
-        ..KEPT
+    let doc = Doc {
+        components: vec![broken],
+        ..Doc::of("changes", &[]).after(&[FIXED, open])
     };
-    let refusal =
-        desk.refusal(&Doc::of("changes", &[other]).after(&open), &files, &before)?;
-    assert_eq!(
-        refusal.as_deref(),
-        Some(
-            "prior finding 1 was in docs/a b.md, and finding 1 names no place there: name the finding that carries it on"
-        )
+    let found = desk.load(&doc)?;
+    assert_eq!(found.refusal(&files(), &before), None);
+    let text = found.text(None, &[]);
+    assert!(
+        text.ends_with(
+            "not held: prior finding 2\n\nPrior findings:\n- 1: fixed\n- 2: still open"
+        ),
+        "{text}"
     );
-    let same = Found {
-        place: "docs/a b.md:9",
-        ..KEPT
-    };
-    assert_eq!(
-        desk.refusal(&Doc::of("changes", &[same]).after(&open), &files, &before)?,
-        None
-    );
-    let nowhere = Found {
-        place: ":12",
-        ..KEPT
-    };
-    let before = desk.load(&Doc::of("changes", &[nowhere]))?.tags();
-    let listed = Found {
-        place: "docs/a c.md:9, docs/a c.md:12",
-        ..KEPT
-    };
-    let refusal =
-        desk.refusal(&Doc::of("changes", &[listed]).after(&open), &files, &before)?;
-    assert_eq!(
-        refusal.as_deref(),
-        Some(
-            "prior finding 1 was in , and finding 1 names no place there: name the finding that carries it on"
-        )
-    );
+    let ended = Doc::of("changes", &[]).after(&[
+        FIXED,
+        Judged {
+            finding: 2,
+            ..FIXED
+        },
+    ]);
+    let refusal = desk.refusal(&ended, &files(), &before)?.unwrap_or_default();
+    assert!(refusal.starts_with("changes with no finding"), "{refusal}");
+
+    let last = desk.own(&[SMALL])?;
+    let before = [held(AT, &last, &[1])?];
+    let waits = Doc::of("changes", &[]).after(&[OPEN]);
+    let refusal = desk.refusal(&waits, &files(), &before)?.unwrap_or_default();
+    assert!(refusal.starts_with("changes with no finding"), "{refusal}");
     Ok(())
 }
 
-/// A prior without an own changes is refused. Break: skip the range check in `Findings::unjudged`, and a
-/// judgement of nothing is taken.
+/// Breaks: ask an approve alone, and the next approve passes over what a `changes` left open; take a finding at another file
+/// for the old one's; or one finding for two.
 #[test]
-fn a_prior_without_an_own_changes_is_refused() -> Outcome {
+fn a_finding_that_says_no_severity_stays_open_as_a_new_one_alone() -> Outcome {
+    let desk = Desk::new()?;
+    let mut last = desk.own(&[KEPT, KEPT])?;
+    for tags in &mut last.findings {
+        tags.severity = None;
+    }
+    let before = [held(AT, &last, &[1, 2])?];
+    let elsewhere = Found {
+        place: "build/co/plan.py:3",
+        ..KEPT
+    };
+    let files = [files(), vec!["build/co/plan.py".to_owned()]].concat();
+    let one = [
+        OPEN,
+        Judged {
+            finding: 2,
+            ..FIXED
+        },
+    ];
+    let both = [OPEN, Judged { finding: 2, ..OPEN }];
+    for (decision, found, prior, left) in [
+        ("approve", &[][..], &one, Some(1)),
+        ("changes", &[elsewhere], &one, Some(1)),
+        ("changes", &[KEPT], &both, Some(2)),
+        ("approve", &[SMALL], &one, None),
+        ("changes", &[KEPT], &one, None),
+        ("changes", &[KEPT, KEPT], &both, None),
+    ] {
+        let refusal =
+            desk.refusal(&Doc::of(decision, found).after(prior), &files, &before)?;
+        let refusal = refusal.unwrap_or_default();
+        let start = left.map(|number| {
+            format!(
+                "finding {number} of your own verdicts stays open and says no severity"
+            )
+        });
+        match start {
+            Some(start) => assert!(refusal.starts_with(&start), "{refusal}"),
+            None => assert_eq!(refusal, ""),
+        }
+    }
+    Ok(())
+}
+
+/// Break: skip the check for findings that nobody raised, and a judgement of nothing is taken.
+#[test]
+fn a_prior_without_an_own_open_finding_is_refused() -> Outcome {
     let refusal =
         Desk::new()?.refusal(&Doc::of("approve", &[]).after(&[FIXED]), &files(), &[])?;
     assert_eq!(
         refusal.as_deref(),
-        Some(
-            "prior names finding(s) 1, and your own last verdict on the PR holds 0 typed finding(s)"
-        )
+        Some("prior names finding(s) 1 of your own verdicts on the PR, and none is open")
     );
     Ok(())
 }

@@ -6,6 +6,7 @@ use crate::{
     apart::Sides,
     find::{
         Found,
+        Gap,
         LintName,
         Linted,
     },
@@ -20,6 +21,8 @@ pub struct Edited<'c> {
     pub before: Option<&'c str>,
     /// Its text after; none for a deleted one.
     pub after: Option<&'c str>,
+    /// Its text at the head of each other change that this one stands on: what those add is none of this one's.
+    pub below: &'c [String],
 }
 
 /// What a change adds.
@@ -61,17 +64,17 @@ impl Added {
 
     /// What the lints say of the change.
     pub fn linted(self) -> Linted {
-        let unread = self.unread.into_iter();
-        Linted {
-            read: self.read,
+        let mut linted = Linted {
             finds: self.found,
-            unread: unread
-                .map(|(path, why)| {
-                    format!("{path} does not read, so a lint says nothing of it: {why}")
-                })
-                .collect(),
-            waits: false,
-            unbuilt: false,
+            ..Linted::default()
+        };
+        for name in self.read {
+            let missed = self.unread.iter();
+            let missed = missed.filter(|(path, _)| name.reads_text(path));
+            let missed = missed.map(|(path, why)| (path.clone(), Gap::Tool(why.clone())));
+            let missed = missed.collect();
+            linted.looks.insert(name, missed);
         }
+        linted
     }
 }

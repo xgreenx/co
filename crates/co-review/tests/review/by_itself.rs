@@ -1,7 +1,11 @@
 //! What keeps a merge line from merging by itself: a complete one is kept by nothing, and each reason alone keeps it.
 
 use std::{
-    collections::BTreeMap,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
+    fs,
     sync::atomic::Ordering,
 };
 
@@ -10,6 +14,7 @@ use co_core::{
     Conclusion,
     Decision,
     MergesWithoutOwner,
+    PrOutside,
     PrRow,
     PrState,
     PrTagged,
@@ -17,7 +22,7 @@ use co_core::{
     Refusal,
     Verdict,
     Whole as _,
-    company::OWNER_LOGIN,
+    company::PROGRAM_REPOSITORY,
 };
 use co_fixtures::{
     cost::{
@@ -29,10 +34,15 @@ use co_fixtures::{
     },
     github::{
         FakeGitHub,
+        OWNER_LOGIN,
         TRUNK,
         app,
     },
     pr,
+    settings::{
+        COMPANY_TABLE,
+        with,
+    },
     tasks::{
         HEAD,
         REPO,
@@ -45,21 +55,28 @@ use co_fixtures::{
 };
 use co_github::{
     Act,
+    BranchChecks,
     Carry,
     Ci,
     Committed,
+    Cut,
     JobAttempt,
+    LastCheck,
     Lent,
     Login,
     MainRow,
     MergeStatus,
     Note,
+    Outcome as CheckOutcome,
     ReviewDecision,
+    ReviewState,
     RollupState,
+    RunEvent,
     RunStatus,
     Touched,
     WorkflowRun,
 };
+use co_lints::Gap;
 use co_messages::{
     messages::record::{
         ByItself,
@@ -78,9 +95,21 @@ use co_review::{
     },
     merge::Files,
 };
-use co_store::roster::Change;
+use co_store::{
+    Comes,
+    Does,
+    Lack,
+    Mover,
+    raised::Answer,
+    roster::Change,
+};
 
 use crate::{
+    answers::{
+        Case,
+        Changed,
+        Entry,
+    },
     fixture::{
         Checks,
         Desk,
@@ -88,11 +117,15 @@ use crate::{
         Outcome,
         RUN,
         Told,
+        approve,
     },
     merge::{
         Down,
+        Joining as _,
         github,
+        review,
     },
+    pointed::AS_ASKED,
 };
 
 /// When the head was made, and a moment on each side of it.
@@ -123,7 +156,6 @@ fn line(url: &str, after: &[&str]) -> Outcome<MergeLine> {
         pr: url.parse()?,
         sha: HEAD.to_owned(),
         tested_on: None,
-        joint: false,
         unnamed: None,
         by_itself: Some(ByItself {
             after: after
@@ -133,6 +165,37 @@ fn line(url: &str, after: &[&str]) -> Outcome<MergeLine> {
         }),
         what: None,
     })
+}
+
+/// The commit of an account that the settings list keeps a merge from going by itself, and so does its comment.
+/// Breaks: take either for the company's.
+#[test]
+fn a_listed_account_s_commit_and_its_comment_each_wait_for_a_person() {
+    with(
+        COMPANY_TABLE,
+        "[company]\nlogins = [\"bo\"]\n",
+        "by_itself::the_child_that_lists_bo",
+    );
+}
+
+/// The child that the case above runs with settings that list `bo`.
+#[test]
+#[ignore = "the child that a company with another account runs"]
+fn the_child_that_lists_bo() -> Outcome {
+    let waits = |request: Complete, why: &str| -> Outcome {
+        let leaves = request.leaves()?;
+        assert!(leaves.iter().any(|told| told.contains(why)), "{leaves:?}");
+        assert_eq!(leaves.len(), 1, "{leaves:?}");
+        Ok(())
+    };
+    let mut committed = Complete::open()?;
+    committed.touched()?.commits[0].by = Some(Login::from("bo"));
+    waits(committed, "by bo")?;
+    let mut noted = Complete::open()?;
+    let note = comment("bo", true, BEFORE, None)?;
+    noted.touched()?.notes.push(note);
+    waits(noted, "bo wrote on it: ")?;
+    Ok(())
 }
 
 /// A commit by `login`.
@@ -190,14 +253,14 @@ impl Complete {
             vec!["tests".to_owned()];
         let touched = Touched {
             commits: vec![
-                commit(OLDER, BEFORE, Some(Login::from(&*OWNER_LOGIN)))?,
+                commit(OLDER, BEFORE, Some(Login::from(OWNER_LOGIN)))?,
                 commit(HEAD, MADE, Some(app()))?,
             ],
             notes: Vec::new(),
         };
         github.touched.insert(URL.to_owned(), touched);
         let mains = MainRow::read(&format!(
-            "[[main]]\nrepo = {REPO:?}\nbranch = {TRUNK:?}\nrepair = \"30m\"\n\
+            "[[main]]\nrepo = {REPO:?}\nrepair = \"30m\"\n\
              workflows = {{ \"ci.yml\" = \"ci\", \"macos.yml\" = \"macos\" }}\n"
         ))?;
         let mut request = Complete {
@@ -505,8 +568,9 @@ fn a_line_left_to_a_person_is_ready_or_names_what_is_missing_first() -> Outcome 
     );
     let mut unwatched = Complete::open()?;
     unwatched.mains.clear();
+    unwatched.ci()?.base = TRUNK.to_owned();
     let unwatched_why =
-        format!("no [[main]] row of runs.toml names the checks on {TRUNK}");
+        format!("no check that is required on {TRUNK} has a result on its last commits");
     assert_eq!(by_hand(&unwatched)?, Some(Hand::Ready(vec![unwatched_why])));
     let mut red_trunk = Complete::open()?;
     red_trunk.pushes(
@@ -548,6 +612,70 @@ fn a_line_left_to_a_person_is_ready_or_names_what_is_missing_first() -> Outcome 
     Ok(())
 }
 
+/// Breaks, each in turn: have the owner merge what the auditor may still leave to the company; or ask the auditor again who
+/// approved without the word.
+#[test]
+fn a_merge_waits_for_the_auditors_word_before_it_is_the_owners() -> Outcome {
+    let waits_for = |audited: bool| -> Outcome<(bool, bool)> {
+        let mut request = Complete::open()?;
+        request.changes(".github/workflows/ci.yaml");
+        if audited {
+            let audit = approve(URL, "security-auditor", &["security-auditor"]);
+            request.desk.write_as("security-auditor", audit)?;
+        }
+        let lacks = request.tried()?.lacks;
+        let of = |mover: &Mover| lacks.iter().any(|lack| lack.mover == *mover);
+        let auditor = Mover::Reviewers(vec![vec!["security-auditor".to_owned()]]);
+        let approve = |lack: &&Lack| lack.approve;
+        assert_eq!(
+            lacks.iter().filter(approve).count(),
+            usize::from(!audited),
+            "{lacks:?}"
+        );
+        Ok((of(&auditor), of(&Mover::Owner)))
+    };
+    assert_eq!(waits_for(false)?, (true, false));
+    assert_eq!(waits_for(true)?, (false, true));
+    Ok(())
+}
+
+/// Break: say of the approve that a request from outside lacks, while nobody judged it, no more than of an answer that waits.
+#[test]
+fn a_request_from_outside_without_a_verdict_lacks_an_approve_of_any_reviewer() -> Outcome
+{
+    let mut request = Complete::open()?;
+    request.desk = Complete::on(Desk::open()?)?;
+    let outside = PrOutside {
+        url: pull(URL),
+        author: "grace".to_owned(),
+    };
+    request.desk.write_as("developer", outside)?;
+    let lacks = request.tried()?.lacks;
+    let approves: Vec<&Mover> = lacks
+        .iter()
+        .filter(|lack| lack.approve)
+        .map(|lack| &lack.mover)
+        .collect();
+    assert_eq!(approves, [&Mover::Reviewers(Vec::new())], "{lacks:?}");
+    Ok(())
+}
+
+/// Break: count a merge that the owner decided as one that waits for them, and the managers' list of merges lacks it.
+#[test]
+fn a_merge_that_the_owner_decided_is_handed_to_a_manager_with_the_decision() -> Outcome {
+    let mut request = Complete::open()?;
+    request.desk = Complete::on(Desk::asking()?)?;
+    let hand = |request: &Complete| -> Outcome<Option<Hand>> {
+        Ok(request.found()?.by_hand(&request.mains))
+    };
+    assert_eq!(hand(&request)?, None, "the owner merges it");
+    let id = request.desk.decides(&format!("{URL} may merge"))?;
+    request.desk.names(id)?;
+    let why = vec![format!("it merges by the owner's decision {id}")];
+    assert_eq!(hand(&request)?, Some(Hand::Decided(id, why)));
+    Ok(())
+}
+
 /// A block that GitHub tells though each required check passed keeps no request, and one with a check that runs
 /// waits. Break: count the block beside the checks that deny it.
 #[test]
@@ -575,67 +703,98 @@ fn a_block_that_the_checks_deny_keeps_no_request_from_merging_by_itself() -> Out
 #[test]
 fn each_reason_alone_keeps_a_complete_request_from_merging_by_itself() -> Outcome {
     assert_eq!(Complete::open()?.leaves()?, Vec::<String>::new());
-    let cases: &[(&str, Edit)] = &[
-        ("does not carry `--by-itself`", |request| {
+    let cases: &[(&str, Mover, Edit)] = &[
+        ("does not carry `--by-itself`", Mover::Merger, |request| {
             request.line()?.by_itself = None;
             Ok(())
         }),
-        ("has no merge line open", |request| {
-            request.line()?.by = "local_manager".to_owned();
-            Ok(())
-        }),
-        ("names no full commit: aaaa", |request| {
-            request.line()?.sha = "aaaa".to_owned();
-            Ok(())
-        }),
-        ("read what changed first", |request| {
-            request.line()?.sha = OLDER.to_owned();
-            Ok(())
-        }),
-        ("a joint request", |request| {
-            request.line()?.joint = true;
-            Ok(())
-        }),
+        (
+            "has no merge line open",
+            Mover::Author(Does::HandIn),
+            |request| {
+                request.line()?.by = "local_manager".to_owned();
+                Ok(())
+            },
+        ),
+        (
+            "names no full commit: aaaa",
+            Mover::Author(Does::HandIn),
+            |request| {
+                request.line()?.sha = "aaaa".to_owned();
+                Ok(())
+            },
+        ),
+        (
+            "read what changed first",
+            Mover::Author(Does::HandIn),
+            |request| {
+                request.line()?.sha = OLDER.to_owned();
+                Ok(())
+            },
+        ),
     ];
-    let others: &[(&str, Edit)] = &[
-        ("build/runs.toml: unknown field `later`", |request| {
-            let fault = "build/runs.toml: unknown field `later`".to_owned();
-            request.files = Checks::telling(Ok(Files::Faulty(fault)));
-            Ok(())
+    let others: &[(&str, Mover, Edit)] = &[
+        (
+            "build/runs.toml: unknown field `later`",
+            Mover::Author(Does::Mend),
+            |request| {
+                let fault = "build/runs.toml: unknown field `later`".to_owned();
+                request.files = Checks::telling(Ok(Files::Faulty(fault)));
+                Ok(())
+            },
+        ),
+        (
+            "all work is held by",
+            Mover::Nobody(Comes::Lift),
+            Complete::stop_all_work,
+        ),
+        ("a joint request", Mover::Merger, |request| {
+            request.github.joins(URL, &[SECOND])
         }),
-        ("all work is held by", Complete::stop_all_work),
-        ("is a draft", |request| {
+        ("is a draft", Mover::Author(Does::Finish), |request| {
             request.github.ci.get_mut(URL).ok_or("PR 9's checks")?.draft = true;
             Ok(())
         }),
-        ("working out whether it merges", |request| {
-            let merge = request
-                .github
-                .merge_state
-                .get_mut(URL)
-                .ok_or("PR 9's merge state")?;
-            merge.status = MergeStatus::Unknown;
-            Ok(())
-        }),
-        ("not the repo's default branch", |request| {
-            let merge = request
-                .github
-                .merge_state
-                .get_mut(URL)
-                .ok_or("PR 9's merge state")?;
-            merge.into_default = false;
-            Ok(())
-        }),
-        ("its base", |request| {
-            let merge = request
-                .github
-                .merge_state
-                .get_mut(URL)
-                .ok_or("PR 9's merge state")?;
-            merge.stacked_on = Some(SECOND.parse()?);
-            Ok(())
-        }),
-        ("allows no squash", |request| {
+        (
+            "working out whether it merges",
+            Mover::Nobody(Comes::GitHub),
+            |request| {
+                let merge = request
+                    .github
+                    .merge_state
+                    .get_mut(URL)
+                    .ok_or("PR 9's merge state")?;
+                merge.status = MergeStatus::Unknown;
+                Ok(())
+            },
+        ),
+        (
+            "not the repo's default branch",
+            Mover::Author(Does::Clear),
+            |request| {
+                let merge = request
+                    .github
+                    .merge_state
+                    .get_mut(URL)
+                    .ok_or("PR 9's merge state")?;
+                merge.base = "next".to_owned();
+                Ok(())
+            },
+        ),
+        (
+            "its base",
+            Mover::Nobody(Comes::Other(SECOND.parse()?)),
+            |request| {
+                let merge = request
+                    .github
+                    .merge_state
+                    .get_mut(URL)
+                    .ok_or("PR 9's merge state")?;
+                merge.stacked_on = Some(SECOND.parse()?);
+                Ok(())
+            },
+        ),
+        ("allows no squash", Mover::Merger, |request| {
             let merge = request
                 .github
                 .merge_state
@@ -644,15 +803,23 @@ fn each_reason_alone_keeps_a_complete_request_from_merging_by_itself() -> Outcom
             merge.methods.squash = false;
             Ok(())
         }),
-        ("checks still running", |request| request.runs_its_checks()),
-        ("these checks failed: tests", |request| {
-            let ci = request.github.ci.get_mut(URL).ok_or("PR 9's checks")?;
-            ci.state = Some(RollupState::Failure);
-            ci.passed.clear();
-            ci.failing = ci.required.clone();
-            Ok(())
-        }),
-        ("no check is required", |request| {
+        (
+            "checks still running",
+            Mover::Nobody(Comes::Checks),
+            |request| request.runs_its_checks(),
+        ),
+        (
+            "these checks failed: tests",
+            Mover::Author(Does::Mend),
+            |request| {
+                let ci = request.github.ci.get_mut(URL).ok_or("PR 9's checks")?;
+                ci.state = Some(RollupState::Failure);
+                ci.passed.clear();
+                ci.failing = ci.required.clone();
+                Ok(())
+            },
+        ),
+        ("no check is required", Mover::Merger, |request| {
             request
                 .github
                 .ci
@@ -662,68 +829,81 @@ fn each_reason_alone_keeps_a_complete_request_from_merging_by_itself() -> Outcom
                 .clear();
             Ok(())
         }),
-        ("none ran at its head", |request| {
+        ("none ran at its head", Mover::Merger, |request| {
             request.github.ci.get_mut(URL).ok_or("PR 9's checks")?.state = None;
             Ok(())
         }),
-        ("asking for changes", Complete::ask_changes),
-        ("drops the old column", Complete::hold),
-        ("a fork", |request| {
+        (
+            "asking for changes",
+            Mover::Author(Does::Answer),
+            Complete::ask_changes,
+        ),
+        ("drops the old column", Mover::Holder, Complete::hold),
+        ("a fork", Mover::Merger, |request| {
             request.github.ci.get_mut(URL).ok_or("PR 9's checks")?.cross = true;
             Ok(())
         }),
-        ("is by bo", |request| {
+        ("is by bo", Mover::Merger, |request| {
             request.touched()?.commits[0].by = Some(Login::from("bo"));
             Ok(())
         }),
-        ("is by no account GitHub knows", |request| {
+        ("is by no account GitHub knows", Mover::Merger, |request| {
             request.touched()?.commits[0].by = None;
             Ok(())
         }),
-        ("does not list aaaa", |request| {
-            request.touched()?.commits.pop();
-            Ok(())
-        }),
-        ("bo wrote on it: ", |request| {
+        (
+            "does not list aaaa",
+            Mover::Author(Does::Clear),
+            |request| {
+                request.touched()?.commits.pop();
+                Ok(())
+            },
+        ),
+        ("bo wrote on it: ", Mover::Merger, |request| {
             let note = comment("bo", true, BEFORE, None)?;
             request.touched()?.notes.push(note);
             Ok(())
         }),
-        ("eve wrote on it since its head", |request| {
+        ("eve wrote on it since its head", Mover::Merger, |request| {
             let note = comment("eve", false, SINCE, None)?;
             request.touched()?.notes.push(note);
             Ok(())
         }),
-        ("eve wrote on it since its head", |request| {
+        ("eve wrote on it since its head", Mover::Merger, |request| {
             let note = comment("eve", false, BEFORE, Some(SINCE))?;
             request.touched()?.notes.push(note);
             Ok(())
         }),
-        ("is one of by_hand_paths", |request| {
+        ("is one of by_hand_paths", Mover::Manager, |request| {
             request.changes("Cargo.lock");
             Ok(())
         }),
-        ("(build/approvals.toml): ", |request| {
+        ("(build/approvals.toml): ", Mover::Owner, |request| {
             request.changes(".github/workflows/ci.yaml");
-            Ok(())
+            let audit = approve(URL, "security-auditor", &["security-auditor"]);
+            request.desk.write_as("security-auditor", audit)
         }),
-        (RUN, |request| {
+        (RUN, Mover::Author(Does::HandIn), |request| {
             request.changes("build/checks.toml");
             Ok(())
         }),
-        ("has no approval", |request| {
+        ("has no approval", Mover::Author(Does::Review), |request| {
             request.desk = Complete::on(Desk::open()?)?;
             Ok(())
         }),
-        ("about each merge (co task merges)", |request| {
-            let asks = MergesWithoutOwner {
-                on: false,
-                decision: None,
-                word: None,
-            };
-            request.desk.write_as("manager", asks)
-        }),
-        ("tagged security", |request| {
+        (
+            "about each merge (co task merges)",
+            Mover::Owner,
+            |request| {
+                let asks = MergesWithoutOwner {
+                    on: false,
+                    decision: None,
+                    word: None,
+                };
+                request.desk.write_as("manager", asks)
+            },
+        ),
+        ("tagged security", Mover::Merger, |request| {
             let tag = PrTagged {
                 url: pull(URL).into(),
                 importance: "security".to_owned(),
@@ -733,18 +913,24 @@ fn each_reason_alone_keeps_a_complete_request_from_merging_by_itself() -> Outcom
             request.desk.write_as("team-lead", tag)
         }),
     ];
-    for (why, change) in cases.iter().chain(others) {
+    assert_eq!(
+        Complete::open()?.found()?.mover(),
+        Mover::Nobody(Comes::Merge)
+    );
+    for (why, mover, change) in cases.iter().chain(others) {
         let mut request = Complete::open()?;
         change(&mut request)?;
         let leaves = request.leaves()?;
+        let tried = request.tried()?;
         assert!(
             leaves.iter().any(|told| told.contains(why)),
             "{why}: {leaves:?}"
         );
-        assert_eq!(Complete::told(&request.tried()?), leaves);
+        assert_eq!(&tried.mover(), mover, "{why}: {leaves:?}");
+        assert_eq!(Complete::told(&tried), leaves);
     }
     let missing = "its author has no merge line open on it";
-    for (why, change) in others {
+    for (why, _, change) in others {
         let mut request = Complete::open()?;
         change(&mut request)?;
         request.lines = Lines(BTreeMap::new());
@@ -784,6 +970,7 @@ pub(crate) fn pushed(
     Ok(WorkflowRun {
         id,
         workflow: workflow.to_owned(),
+        event: RunEvent::Other,
         head: OLDER.parse()?,
         head_repo: REPO.to_owned(),
         url: format!("https://github.com/{REPO}/actions/runs/{id}"),
@@ -897,18 +1084,90 @@ fn a_workflow_whose_last_runs_all_say_nothing_leaves_the_request_to_a_person() -
     Ok(())
 }
 
-/// Break: take a repository without a row for one whose checks pass; or read the row of another branch.
+/// A repository that no row names goes by the checks that its branch requires at GitHub, as each last ended there. Breaks:
+/// take one without a result there for one that passed, though not all was read; ask them of a repository
+/// that a row names; or let a red check that nobody requires keep the request, or a commit that was cut behind the results of
+/// all that are required.
 #[test]
-fn a_default_branch_whose_checks_nobody_named_leaves_the_request_to_a_person() -> Outcome
-{
-    let unwatched = [format!(
-        "no [[main]] row of runs.toml names the checks on {TRUNK}"
-    )];
+fn a_branch_without_a_row_is_red_by_the_checks_that_it_requires() -> Outcome {
     let mut request = Complete::open()?;
-    request.mains[0].branch = "release".to_owned();
-    assert_eq!(request.leaves()?, unwatched);
+    request.ci()?.base = TRUNK.to_owned();
+    let last = |request: &mut Complete, ended: &[(&str, CheckOutcome)]| -> Outcome {
+        let check = |(name, outcome): &(&str, CheckOutcome)| LastCheck {
+            name: (*name).to_owned(),
+            outcome: *outcome,
+            commit: commit_id(OLDER),
+        };
+        let asked = [REPO, TRUNK].map(str::to_owned);
+        let last = ended.iter().map(check).collect();
+        let ended = BranchChecks { last, cut: None };
+        request.github.branch_checks.insert(asked, ended);
+        request.ahead = Ahead::default();
+        Ok(())
+    };
+    let (passed, failed) = (CheckOutcome::Passed, CheckOutcome::Failed);
+    last(&mut request, &[("tests", failed)])?;
+    assert_eq!(
+        request.leaves()?,
+        Vec::<String>::new(),
+        "a row names others"
+    );
+
     request.mains.clear();
-    assert_eq!(request.leaves()?, unwatched);
+    let red = format!("{TRUNK} is red: the check \"tests\" failed at {OLDER}");
+    assert_eq!(request.leaves()?, [red]);
+    last(&mut request, &[("tests", passed), ("nightly", failed)])?;
+    assert_eq!(request.leaves()?, Vec::<String>::new());
+    request.ci()?.required.push("sign-off".to_owned());
+    request.ci()?.passed.push("sign-off".to_owned());
+    assert_eq!(
+        request.leaves()?,
+        Vec::<String>::new(),
+        "it runs on requests alone"
+    );
+    let cut = |request: &mut Complete, how: Cut| {
+        for checks in request.github.branch_checks.values_mut() {
+            checks.cut = Some(how.clone());
+        }
+        request.ahead = Ahead::default();
+    };
+    cut(&mut request, Cut::Commits(commit_id(OLDER)));
+    let hidden = format!(
+        "the commits of merged requests hide those of {TRUNK} before {OLDER}, and not each required check has a newer result"
+    );
+    assert_eq!(request.leaves()?, [hidden]);
+    cut(&mut request, Cut::Checks(commit_id(OLDER)));
+    let unread = format!(
+        "{OLDER} on {TRUNK} has more checks than co reads, and not each required one has a newer result"
+    );
+    assert_eq!(request.leaves()?, [unread]);
+    last(&mut request, &[("tests", passed), ("sign-off", passed)])?;
+    cut(&mut request, Cut::Checks(commit_id(OLDER)));
+    assert_eq!(request.leaves()?, Vec::<String>::new());
+    last(&mut request, &[("nightly", passed)])?;
+    let unsaid =
+        format!("no check that is required on {TRUNK} has a result on its last commits");
+    assert_eq!(request.leaves()?, [unsaid]);
+    Ok(())
+}
+
+/// The word on a branch of which nothing says how it stands: it names the rule that would.
+fn unwatched() -> String {
+    format!(
+        "nothing says whether {TRUNK} is red: have GitHub require its checks, by a ruleset of that branch with \"Require \
+         status checks to pass\", or name them in a [[main]] row of runs.toml"
+    )
+}
+
+/// Break: take a repository without a row and without a rule for one whose checks pass.
+#[test]
+fn a_branch_whose_checks_nobody_named_leaves_the_request_to_a_person() -> Outcome {
+    let mut request = Complete::open()?;
+    request.mains.clear();
+    request.ci()?.required.clear();
+    let unwatched = unwatched();
+    let unchecked = "no check is required of it, or none ran at its head";
+    assert_eq!(request.leaves()?, [unchecked, &unwatched]);
     Ok(())
 }
 
@@ -1120,6 +1379,164 @@ fn a_line_merges_waits_for_time_or_for_somebody_or_is_merged_by_hand() -> Outcom
     Ok(())
 }
 
+/// Breaks: ask the reviewers while a check failed, or its author to mend one finding while a seat may still name another;
+/// or judge the reviews of a line that was sent at an earlier head by that head.
+#[test]
+fn of_all_that_keeps_a_request_the_first_who_can_act_has_the_move() -> Outcome {
+    let mut asked = Complete::open()?;
+    asked.ask_changes()?;
+    asked.runs_its_checks()?;
+    let mover = |request: &Complete| Outcome::Ok(request.found()?.mover());
+    assert_eq!(mover(&asked)?, Mover::Author(Does::Answer));
+    asked.line()?.sha = OLDER.to_owned();
+    assert_eq!(mover(&asked)?, Mover::Author(Does::Answer));
+    let ci = asked.github.ci.get_mut(URL).ok_or("PR 9's checks")?;
+    ci.state = Some(RollupState::Failure);
+    ci.failing = ci.required.clone();
+    assert_eq!(mover(&asked)?, Mover::Author(Does::Mend));
+    asked.github.ci.get_mut(URL).ok_or("PR 9's checks")?.draft = true;
+    assert_eq!(mover(&asked)?, Mover::Author(Does::Finish));
+    let mut held = Complete::open()?;
+    held.hold()?;
+    held.runs_its_checks()?;
+    assert_eq!(mover(&held)?, Mover::Holder);
+    Ok(())
+}
+
+/// Break: count the checks that still run into the fault of those that failed, which is another one then at the end of each.
+#[test]
+fn a_failed_check_is_the_same_fault_whatever_else_runs() -> Outcome {
+    let mut request = Complete::open()?;
+    let ci = request.github.ci.get_mut(URL).ok_or("PR 9's checks")?;
+    ci.state = Some(RollupState::Failure);
+    ci.passed.clear();
+    ci.failing = ci.required.clone();
+    for (running, why) in [
+        (
+            vec!["lint", "web"],
+            "these checks failed: tests; still running: lint, web",
+        ),
+        (
+            vec!["web"],
+            "these checks failed: tests; still running: web",
+        ),
+        (Vec::new(), "these checks failed: tests"),
+    ] {
+        let ci = request.github.ci.get_mut(URL).ok_or("PR 9's checks")?;
+        ci.running = running.into_iter().map(ToOwned::to_owned).collect();
+        let found = request.found()?;
+        let lack = found.lacks.iter().find(|lack| lack.why == why);
+        let lack = lack.ok_or_else(|| format!("{why}: {:?}", found.lacks))?;
+        assert_eq!(lack.fault, "these checks failed: tests");
+    }
+    Ok(())
+}
+
+/// Breaks: tell what holds at the head of the line and at the newest one twice; or leave out that the line is at an
+/// earlier head.
+#[test]
+fn a_line_at_an_earlier_head_tells_once_what_holds_at_both() -> Outcome {
+    let mut moved = Complete::open()?;
+    moved.ask_changes()?;
+    moved.line()?.sha = OLDER.to_owned();
+    let found = moved.found()?;
+    let whys: Vec<&str> = found.lacks.iter().map(|lack| lack.why.as_str()).collect();
+    let each: BTreeSet<&str> = whys.iter().copied().collect();
+    assert_eq!(whys.len(), each.len(), "{whys:#?}");
+    let has = |mover: Mover| found.lacks.iter().any(|lack| lack.mover == mover);
+    assert!(has(Mover::Author(Does::Answer)), "{whys:#?}");
+    assert!(has(Mover::Author(Does::HandIn)), "{whys:#?}");
+    Ok(())
+}
+
+/// Breaks: count what a person asked for as settled by a person's merge; or tell the author to mend what only that person
+/// lifts, and the other way round where a rule of the branch counts it.
+#[test]
+fn a_line_on_which_a_person_asked_for_changes_names_who_clears_it() -> Outcome {
+    let by_a_rule = "its author clears it";
+    let by_a_word = "read it, then merge by hand or have it cleared";
+    for (decision, clears) in [
+        (None, by_a_word),
+        (Some(ReviewDecision::ChangesRequested), by_a_rule),
+    ] {
+        let mut vetoed = Complete::open()?;
+        let veto = vec![review(1, ReviewState::ChangesRequested)];
+        vetoed.github.posted.insert(URL.to_owned(), veto);
+        if decision.is_some() {
+            let states = &mut vetoed.github.merge_state;
+            let merge = states.get_mut(URL).ok_or("PR 9's merge state")?;
+            merge.status = MergeStatus::Blocked;
+            merge.decision = decision;
+        }
+        let told = format!(
+            "bo asked for changes on {URL}; each lifts it on GitHub first. ({clears})"
+        );
+        let standing = vetoed.found()?.standing();
+        assert!(
+            matches!(&standing, Standing::Left { why, .. } if *why == [told.as_str()]),
+            "{standing:?}"
+        );
+        vetoed.line()?.by_itself = None;
+        let hand = vetoed.found()?.by_hand(&vetoed.mains);
+        assert_eq!(hand, Some(Hand::Missing(told)));
+    }
+    Ok(())
+}
+
+/// Breaks: take a note of another repository, or one that is removed, for one that asks; leave out a moved one; leave it to a
+/// manager.
+#[test]
+fn a_note_that_asks_something_leaves_a_request_of_cos_repository_to_whoever_merges()
+-> Outcome {
+    let of_co = format!("https://github.com/{}/pull/9", &*PROGRAM_REPOSITORY);
+    let kept_by = |url: &str, path: &str, how: &str| -> Outcome<Found> {
+        let mut request = Complete::open()?;
+        request.changes(path);
+        match how {
+            "removed" => drop(request.github.removed.insert(path.to_owned())),
+            "renamed" => {
+                let old = "changes/a-door.may.md".to_owned();
+                request.github.renamed.insert(path.to_owned(), old);
+            }
+            _ => {}
+        }
+        if url != URL {
+            request.desk.write_as("developer", linked(url))?;
+            request
+                .lines
+                .0
+                .insert(url.to_owned(), vec![line(url, &[])?]);
+            request.github.stands_as(URL, url);
+        }
+        let mut co = request.desk.co("manager");
+        Ok(co.by_itself(&request.github, &request.judging(), &pull(url))?)
+    };
+    let note = "changes/a-key.do.md";
+    let asks = |found: &Found| {
+        let asks = |why: &&Leaves| **why == Leaves::Asks(note.to_owned());
+        found.leaves.iter().filter(asks).count()
+    };
+    for how in ["modified", "renamed"] {
+        let found = kept_by(&of_co, note, how)?;
+        assert_eq!(asks(&found), 1, "{how}: {:?}", found.leaves);
+        let lack = found.lacks.iter().find(|lack| lack.why.starts_with(note));
+        let lack = lack.ok_or("the note is no lack")?;
+        assert_eq!(lack.mover, Mover::Merger, "{how}");
+        assert!(lack.why.contains("--done"), "{}", lack.why);
+    }
+    for (url, path, how) in [
+        (of_co.as_str(), note, "removed"),
+        (&of_co, "changes/a-key.may.md", "modified"),
+        (&of_co, "docs/a-key.do.md", "modified"),
+        (URL, note, "modified"),
+    ] {
+        let found = kept_by(url, path, how)?;
+        let any = |why: &Leaves| matches!(why, Leaves::Asks(_));
+        assert!(!found.leaves.iter().any(any), "{url} {path} {how}");
+    }
+    Ok(())
+}
+
 /// Breaks: keep the daemon's request for its repository or a path of it; leave out the check of its files; let it past anything else, such as a `changes`.
 #[test]
 fn the_settings_do_not_keep_a_request_of_the_daemon_and_all_else_does() -> Outcome {
@@ -1178,12 +1595,59 @@ fn what_the_store_takes_in_while_github_is_read_stops_a_complete_one() -> Outcom
     Ok(())
 }
 
+/// Breaks: merge what the lints refuse; tell of a build that nobody has to do anything for; or miss what they say between the
+/// look and the merge.
+#[test]
+fn a_merge_by_itself_waits_for_the_lints_and_tells_only_what_somebody_mends() -> Outcome {
+    let request = Complete::open()?;
+    let standing = request.found()?.standing();
+    let Standing::Merges(complete) = &standing else {
+        return Err("a complete one merges".into());
+    };
+    let last = || {
+        let co = request.desk.co("manager");
+        co.unstopped_by_itself(&request.github, complete)
+    };
+    last()?;
+
+    let lints = &request.desk.lints.0;
+    lints.replace(Some(Gap::NotYet("its build waits".to_owned())));
+    assert_eq!(request.found()?.standing(), Standing::Unread);
+    assert!(last().is_err());
+    let mut runs = Complete::open()?;
+    runs.runs_its_checks()?;
+    let unread = Gap::NotYet("its build waits".to_owned());
+    runs.desk.lints.0.replace(Some(unread));
+    assert_eq!(runs.found()?.standing(), Standing::Untold, "its checks too");
+    let mut draft = Complete::open()?;
+    draft.github.ci.get_mut(URL).ok_or("PR 9's checks")?.draft = true;
+    let not_yet = Gap::NotYet("they look at no draft".to_owned());
+    draft.desk.lints.0.replace(Some(not_yet));
+    let standing_draft = draft.found()?.standing();
+    let Standing::Left { why, .. } = &standing_draft else {
+        panic!("its author marks it ready: {standing_draft:?}")
+    };
+    assert!(why.iter().any(|why| why.contains("is a draft")), "{why:?}");
+
+    lints.replace(Some(Gap::Author("`a.rs` does not compile".to_owned())));
+    let told = Complete::told(&request.tried()?);
+    assert!(
+        told.iter().any(|why| why.contains("does not compile")),
+        "{told:?}"
+    );
+    assert!(last().is_err());
+
+    lints.replace(None);
+    assert_eq!(request.found()?.standing(), standing);
+    Ok(())
+}
+
 /// Breaks: stop at any hold, at the look or at the last one before the merge; or ask nothing of the request's row.
 #[test]
 fn a_hold_stops_a_merge_by_itself_unless_it_leaves_the_requests_row_out() -> Outcome {
     for (row, merges) in [("Fee", true), ("Docs", false)] {
         let mut request = Complete::open()?;
-        let url = URL.parse()?;
+        let url = URL.parse::<PullRequestRef>()?.into();
         let beside = Vec::new();
         let row = row.to_owned();
         request
@@ -1236,9 +1700,23 @@ fn faulty_files_keep_a_request_until_the_check_takes_them() -> Outcome {
     Ok(())
 }
 
-/// Breaks: count a check that was not made as passed, whether it can't run or knows nothing of the repository; let it
-/// stand beside a check that GitHub requires; pass over a job that runs all the same, or a branch whose jobs are named;
-/// or merge without the line that tells of the pass.
+/// A judgement that names a conflict is kept until either commit moves, and one that failed is made at each look. Break: fail
+/// on the conflict, with a merge line or without one.
+#[test]
+fn a_conflict_with_main_is_told_as_what_keeps_a_request() -> Outcome {
+    let why = "it conflicts with main in a.toml";
+    let mut request = Complete::unchecked(Ok(Files::Conflicts(why.to_owned())))?;
+    assert_eq!(request.leaves()?, [why]);
+    request.lines = Lines(BTreeMap::new());
+    let told = Complete::told(&request.tried()?);
+    assert!(told.iter().any(|told| told == why), "{told:?}");
+    Ok(())
+}
+
+/// Breaks: count a check that was not made as passed, whether it can't run or knows nothing of the repository, or
+/// leave out there which rule is missing or tell it twice; let it stand beside a check that GitHub requires; pass
+/// over a job that runs all the same, or a branch whose jobs are named; or merge without the line that tells of the
+/// pass.
 #[test]
 fn the_settings_check_stands_where_github_requires_none() -> Outcome {
     let passes = || Complete::unchecked(Ok(Files::Clean(PASSES.to_owned())));
@@ -1253,16 +1731,22 @@ fn the_settings_check_stands_where_github_requires_none() -> Outcome {
         ["a stale command"]
     );
     let unchecked = "no check is required of it, or none ran at its head";
-    assert_eq!(
-        Complete::unchecked(Ok(Files::Elsewhere))?.leaves()?,
-        [unchecked]
-    );
+    let unwatched = unwatched();
+    let mut request = Complete::unchecked(Ok(Files::Elsewhere))?;
+    assert_eq!(request.leaves()?, [unchecked, &unwatched]);
+    let Standing::Left { why, .. } = request.found()?.standing() else {
+        return Err("a person merges what nobody checks".into());
+    };
+    let by_hand = |why: &str| format!("{why} (it merges by hand)");
+    assert_eq!(why, [unchecked, &unwatched].map(by_hand));
+    request.lines = Lines(BTreeMap::new());
+    let told = Complete::told(&request.tried()?);
+    assert!(told.contains(&unwatched), "without a line: {told:?}");
     let unmade = Complete::unchecked(Err("the fetch failed".to_owned()))?.found();
     assert!(unmade.is_err_and(|error| error.to_string().contains("the fetch failed")));
 
     let mut request = passes()?;
     request.desk = Complete::on(Desk::open()?.approved(URL)?)?;
-    let unwatched = format!("no [[main]] row of runs.toml names the checks on {TRUNK}");
     assert_eq!(
         request.leaves()?,
         [unchecked, &unwatched],
@@ -1341,5 +1825,146 @@ fn a_read_that_fails_merges_nothing_by_itself() -> Outcome {
     let mut request = Complete::open()?;
     request.github.touched.clear();
     assert!(request.leaves().is_err());
+    // Which branch is the default one is GitHub's word alone here.
+    let mut request = Complete::open()?;
+    request.github.unnamed = true.into();
+    assert!(request.leaves().is_err());
+    Ok(())
+}
+
+/// Every review is in, and the author's answers about the owner's points are not: they are the author's to give, then
+/// the lead's to judge, the one role that reads the change. Break: name a reviewer of no role for either, and nobody is
+/// asked.
+#[test]
+fn an_answer_that_a_merge_waits_for_is_its_authors_and_then_its_judges() -> Outcome {
+    for (is_answered, mover) in [
+        (false, Mover::Author(Does::Clear)),
+        (true, Mover::Reviewers(vec![vec!["team-lead".to_owned()]])),
+    ] {
+        let mut request = Complete::open()?;
+        let case = Case::of_points()?;
+        if is_answered {
+            case.link("developer", Some(&AS_ASKED))?;
+        }
+        let desk = case.desk.read_by_the_lead_alone().approved(URL)?;
+        request.desk = Complete::on(desk)?;
+        let found = request.tried()?;
+        assert_eq!(found.mover(), mover, "{:?}", found.lacks);
+        let approves = found.lacks.iter().filter(|lack| lack.approve).count();
+        assert_eq!(approves, usize::from(is_answered), "{:?}", found.lacks);
+        let answers: usize = found.lacks.iter().map(|lack| lack.answers).sum();
+        let given = if is_answered { AS_ASKED.len() } else { 0 };
+        assert_eq!(answers, given, "{:?}", found.lacks);
+    }
+    Ok(())
+}
+
+/// Breaks: tell the author to clear what the owner alone can answer; or nobody, once the owner said no or a second point has no
+/// question with them any more.
+#[test]
+fn a_request_that_waits_for_the_owners_answer_is_nobodys_move() -> Outcome {
+    let says = |id: &str, answer: Answer| -> Outcome<_> { Ok((id.parse()?, answer)) };
+    let no = says("Q-0101", Answer::Words("no".to_owned()))?;
+    let back = says("Q-0101", Answer::TakenBack)?;
+    for (told, mover) in [
+        (vec![], Mover::Nobody(Comes::Answer)),
+        (vec![no], Mover::Author(Does::Clear)),
+        (vec![back], Mover::Author(Does::Clear)),
+    ] {
+        let mut request = Complete::open()?;
+        let case = Case::of_points()?;
+        let changed = [("a count", AS_ASKED[0]), ("a sum", AS_ASKED[1])].map(
+            |(proposed, entry)| Entry {
+                changed: Some(Changed {
+                    proposed,
+                    why: "a list is long",
+                }),
+                shown: None,
+                ..entry
+            },
+        );
+        case.link("developer", Some(&changed))?;
+        let desk = case.desk.approved(URL)?;
+        desk.questions.1.replace(told);
+        request.desk = Complete::on(desk)?;
+        let found = request.tried()?;
+        assert_eq!(found.mover(), mover, "{:?}", found.lacks);
+    }
+    Ok(())
+}
+
+/// A decision came after the author's answers. Break: end the look at the wait for the owner, and the author hears of the open point
+/// only after his answer.
+#[test]
+fn an_open_question_is_its_authors_while_another_waits_for_the_owner() -> Outcome {
+    let mut request = Complete::open()?;
+    let case = Case::of_points()?;
+    let changed = Entry {
+        changed: Some(Changed {
+            proposed: "a count",
+            why: "a list is long",
+        }),
+        shown: None,
+        ..AS_ASKED[0]
+    };
+    case.link("developer", Some(&[changed, AS_ASKED[1]]))?;
+    let log = case.desk.store().root().join("decisions/events.jsonl");
+    let mut decisions = fs::read_to_string(&log)?;
+    let last = decisions.lines().last().ok_or("no decision")?;
+    decisions += &(last.replace("P-0002", "P-0003") + "\n");
+    fs::write(&log, decisions)?;
+    case.link("developer", None)?;
+    request.desk = Complete::on(case.desk.approved(URL)?)?;
+    let found = request.tried()?;
+    assert_eq!(
+        found.mover(),
+        Mover::Author(Does::Clear),
+        "{:?}",
+        found.lacks
+    );
+    Ok(())
+}
+
+/// Breaks, each in turn: ask the reviewers of its files whose approve is in; leave the order to the settings; or name the
+/// owner while others have yet to say whether the decision that it names covers it, or after one of them said no.
+#[test]
+fn a_request_waits_for_each_reviewer_its_files_and_its_decision_ask_for() -> Outcome {
+    let mut read = Complete::open()?;
+    read.desk = Complete::on(Desk::open()?)?.audited("src/**")?;
+    read.changes("src/oven.rs");
+    let needs = ["developer", "team-lead", "security-auditor"];
+    for key in ["developer", "peer"] {
+        read.desk.write_as(key, approve(URL, "developer", &needs))?;
+    }
+    let of = |roles: &[&str]| {
+        Mover::Reviewers(roles.iter().map(|role| vec![(*role).to_owned()]).collect())
+    };
+    let first = read.found()?.mover();
+    assert_eq!(first, of(&["security-auditor", "team-lead"]));
+    read.desk
+        .write_as("team-lead", approve(URL, "team-lead", &needs))?;
+    assert_eq!(read.found()?.mover(), of(&["security-auditor"]));
+
+    for (said, then) in [
+        (Verdict::NOT_COVERED, Mover::Author(Does::Answer)),
+        (Verdict::COVERS, Mover::Manager),
+    ] {
+        let mut named = Complete::open()?;
+        named.desk = Complete::on(Desk::asking()?)?;
+        let id = named.desk.decides("alerts may change")?;
+        named.desk.names(id)?;
+        assert_eq!(
+            named.found()?.mover(),
+            of(&["architect", "security-auditor"])
+        );
+        for (role, word) in [("architect", Verdict::COVERS), ("security-auditor", said)] {
+            let verdict = Verdict {
+                checks: vec![format!("{word}{id}")],
+                ..verdict_of(role, Decision::Approve)
+            };
+            named.desk.write_as(role, verdict)?;
+        }
+        assert_eq!(named.found()?.mover(), then, "{said}");
+    }
     Ok(())
 }

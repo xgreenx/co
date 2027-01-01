@@ -15,7 +15,8 @@ use serde::{
 
 use crate::github::stamp::Stamp;
 
-/// What GitHub's annotation says on a job it did not start because of the account's billing.
+/// What GitHub notes on a job that it did not start because of the account's billing. No field tells it from a job whose
+/// deployment a person refused, so these words alone decide whether managers are asked to pay and whether it holds a merge.
 const BILLING: [&str; 2] = ["spending limit", "account payments have failed"];
 
 /// A workflow run.
@@ -128,6 +129,8 @@ pub struct WorkflowRun {
     pub id: u64,
     /// The workflow file.
     pub workflow: String,
+    /// The event that started it.
+    pub event: RunEvent,
     /// Its commit.
     pub head: Sha,
     /// The repo it ran from, lowercase; empty once that is gone.
@@ -149,6 +152,10 @@ pub struct WorkflowRun {
 pub struct Landed {
     /// The commit.
     pub commit: Sha,
+    /// Git's tree of its files.
+    pub tree: Sha,
+    /// The commit before it on its branch; none for the first.
+    pub parent: Option<Sha>,
     /// The pull request; none for a commit pushed without one.
     pub pr: Option<PullRequestRef>,
 }
@@ -173,7 +180,8 @@ pub struct Annotation {
     pub message: String,
 }
 
-/// How GitHub notes on a job that its time limit cut it off. The job's conclusion says `cancelled` then too.
+/// How GitHub notes on a job that its time limit cut it off. No field tells it: the job's conclusion says `cancelled`, as for
+/// one that a person stopped, and its limit stands in the workflow, behind expressions.
 const OVER_TIME: &str = "exceeded the maximum execution time";
 
 impl Annotation {
@@ -247,6 +255,8 @@ impl fmt::Display for RunStatus {
 pub enum RunEvent {
     /// `pull_request`: a pull request opened or got a commit.
     PullRequest,
+    /// `schedule`: a time came. It tests the default branch, whatever merged since the last one.
+    Schedule,
     /// `workflow_dispatch`: started by hand, with inputs that GitHub doesn't tell again.
     WorkflowDispatch,
     /// `repository_dispatch`: started by another program, with a payload that GitHub doesn't tell again.

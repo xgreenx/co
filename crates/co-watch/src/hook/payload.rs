@@ -1,6 +1,6 @@
 //! A signed delivery's body, read only for the repository, the number and the head commit its kind names. Every
 //! other field is skipped unread, but for who wrote a comment or a review, the branch a push went to, what a pull
-//! request merges into and the file of a run's workflow, so no title, body or login leaves the listener.
+//! request merges into, whether it is a draft and the file of a run's workflow, so no title, body or login leaves the listener.
 
 use crate::{
     event::{
@@ -24,7 +24,10 @@ use co_github::{
     PostId,
     WrittenBy,
 };
-use serde::Deserialize;
+use serde::{
+    Deserialize,
+    de::IgnoredAny,
+};
 
 /// The fields of a delivery's JSON body the listener reads.
 #[derive(Deserialize)]
@@ -38,11 +41,21 @@ pub(crate) struct Payload {
     check_suite: Option<Suite>,
     check_run: Option<Suite>,
     workflow_run: Option<Suite>,
-    /// A push's new head.
+    /// What an edit of a pull request changed.
+    #[serde(default)]
+    changes: Changes,
+    /// A push's new head; forty zeros where it deleted its branch.
     after: Option<Sha>,
     /// The ref a push moved.
     #[serde(rename = "ref")]
     moved: Option<String>,
+}
+
+/// Which of a pull request's fields an edit changed.
+#[derive(Default, Deserialize)]
+struct Changes {
+    title: Option<IgnoredAny>,
+    base: Option<IgnoredAny>,
 }
 
 /// What happened to what a delivery is of.
@@ -59,6 +72,12 @@ enum Action {
     Synchronize,
     /// A draft was made ready.
     ReadyForReview,
+    /// A pull request was made a draft again.
+    ConvertedToDraft,
+    /// A pull request was set to merge by itself.
+    AutoMergeEnabled,
+    /// It was set to do so no more.
+    AutoMergeDisabled,
     /// Any other, such as `created`.
     #[serde(other)]
     Other,
@@ -70,6 +89,9 @@ impl From<Action> for PrChange {
             Action::Closed | Action::Reopened => PrChange::State,
             Action::Synchronize => PrChange::Pushed,
             Action::ReadyForReview => PrChange::Ready,
+            Action::ConvertedToDraft
+            | Action::AutoMergeEnabled
+            | Action::AutoMergeDisabled => PrChange::Edited,
             Action::Completed | Action::Other => PrChange::Aside,
         }
     }
@@ -105,6 +127,7 @@ struct PullRequest {
     number: u64,
     head: Commit,
     base: Option<MergesInto>,
+    draft: Option<bool>,
 }
 
 /// The branch a pull request merges into, and the commit GitHub compares it with.
@@ -145,6 +168,8 @@ struct Suite {
     conclusion: Option<Conclusion>,
     /// The workflow's file in the repository; a run's alone.
     path: Option<String>,
+    /// The branch it ran on; a run's alone.
+    head_branch: Option<String>,
 }
 
 impl Suite {
@@ -187,6 +212,7 @@ impl Payload {
             _ => None,
         };
         let ended = self.action == Some(Action::Completed);
+        let edited = self.changes.title.is_some() || self.changes.base.is_some();
         let going = match kind {
             Kind::CheckSuite | Kind::WorkflowRun => !ended,
             Kind::CheckRun => {
@@ -197,16 +223,28 @@ impl Payload {
         let change = self
             .action
             .filter(|_| kind == Kind::PullRequest)
-            .map(PrChange::from);
-        let branch = self.moved.filter(|_| kind == Kind::Push);
-        let branch =
-            branch.and_then(|moved| moved.strip_prefix("refs/heads/").map(str::to_owned));
+            .map(PrChange::from)
+            .map(|change| match change {
+                PrChange::Aside if edited => PrChange::Edited,
+                change => change,
+            });
+        let branch = match kind {
+            Kind::Push => self
+                .moved
+                .and_then(|moved| moved.strip_prefix("refs/heads/").map(str::to_owned)),
+            Kind::WorkflowRun => self
+                .workflow_run
+                .as_mut()
+                .and_then(|run| run.head_branch.take()),
+            _ => None,
+        };
         let workflow = self.workflow_run.as_ref().and_then(Suite::file);
         let base = self
             .pull_request
             .as_mut()
             .and_then(|pr| pr.base.take())
             .map(Base::from);
+        let draft = self.pull_request.as_ref().and_then(|pr| pr.draft);
         let (number, head) = match kind {
             Kind::PullRequest
             | Kind::PullRequestReview
@@ -219,7 +257,11 @@ impl Payload {
             Kind::CheckSuite => self.check_suite.map(Suite::named)?,
             Kind::CheckRun => self.check_run.map(Suite::named)?,
             Kind::WorkflowRun => self.workflow_run.map(Suite::named)?,
-            Kind::Push => (None, Some(self.after?)),
+            Kind::Push => {
+                let after = self.after?;
+                let is_deleted = after.as_str().bytes().all(|digit| digit == b'0');
+                (None, (!is_deleted).then_some(after))
+            }
         };
         Some(GitHubEvent {
             delivery: Some(delivery),
@@ -233,6 +275,7 @@ impl Payload {
             branch,
             workflow,
             base,
+            draft,
         })
     }
 }

@@ -15,6 +15,7 @@ use co_core::{
     NoteId,
     Refusal,
     System,
+    company::places,
 };
 use co_github::Gh;
 use co_ledger::{
@@ -94,8 +95,10 @@ impl<'c, 'a> NoteReader<'c, 'a> {
             github,
             approvals: &self.company.config()?.approvals,
             closed: self.company.build().closed_tasks()?,
+            places: places(),
             runner: &self.runner,
             co: home.co(),
+            programs: self.config.programs(),
             env: self.company.env().clone(),
         })
     }
@@ -138,7 +141,7 @@ impl<'c, 'a> NoteReader<'c, 'a> {
             .collect::<Result<_, Refusal>>()?;
         let github = self.company.owners_github()?;
         for repository in self.world(&github)?.fetch() {
-            tracing::warn!(%repository, "the note reader: origin/main could not be fetched, so it is read as last fetched");
+            tracing::warn!(%repository, "the note reader: origin's default branch could not be fetched, so it is read as last fetched");
         }
         let text = standing.note.form.text.to_string();
         let asked = Asked {

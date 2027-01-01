@@ -13,6 +13,7 @@ use co_core::{
     Event,
     json_lines,
 };
+use co_fixtures::assert_alike;
 use indexmap::IndexMap;
 use serde::de::IgnoredAny;
 
@@ -111,7 +112,7 @@ fn every_live_line_comes_back() {
                 }
             };
             let written = event.to_json().expect("an event writes");
-            assert_eq!(
+            assert_alike!(
                 Event::from_json(&written).expect("its own line reads"),
                 Some(event),
                 "{at}"

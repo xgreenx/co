@@ -63,6 +63,7 @@ use co_core::{
     MemberName,
     Pid,
     ProcessStart,
+    StartsAlone as _,
     Uncopied,
     company::LAUNCHD_PREFIX,
     daemon::Unanswered,
@@ -757,7 +758,7 @@ impl Launcher<'_> {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .new_session()
-            .spawn();
+            .start_alone();
         let mut child = match spawned {
             Ok(child) => child,
             Err(error) => {
@@ -866,6 +867,9 @@ impl Launcher<'_> {
                 self.backoff = timing.backoff_first;
                 self.limit = timing.limit_first;
                 self.ask = Some(now);
+                if self.record.refused_until.take().is_some() {
+                    self.save();
+                }
                 self.read_usage();
             }
             (Some(Ended::Limited { error, refresh }), _) => {
@@ -881,7 +885,10 @@ impl Launcher<'_> {
                         Duration::try_from(refresh.duration_since(Timestamp::now())).ok()
                     })
                     .unwrap_or_default();
-                self.ask = Some(now + self.limit.max(lifts));
+                let wait = self.limit.max(lifts);
+                self.ask = Some(now + wait);
+                self.record.refused_until = Timestamp::now().checked_add(wait).ok();
+                self.save();
                 self.limit = (self.limit * 2).min(timing.limit_max);
             }
             (_, true) => self.signed_out(),

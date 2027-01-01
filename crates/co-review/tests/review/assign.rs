@@ -13,6 +13,7 @@ use co_fixtures::tasks::{
     REPO,
     URL,
     pull,
+    repositories,
 };
 use co_review::{
     company::Assignment,
@@ -182,7 +183,7 @@ fn a_code_owner_names_a_repo_of_the_task_and_a_member_holds_one_role() -> Outcom
     );
     let upper = REPO.to_uppercase();
     let task = desk.co("manager").assign(&owner(Some(&upper)))?;
-    assert_eq!(task.scopes.get("local_owner"), Some(&vec![REPO.to_owned()]));
+    assert_eq!(task.scopes.get("local_owner"), Some(&repositories(&[REPO])));
     assert_eq!(
         desk.co("manager")
             .assign(&desk.assignment(ARCHITECT, "local_developer", "dev-x"))

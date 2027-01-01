@@ -16,6 +16,7 @@ use co_fixtures::{
     member_name,
 };
 use co_messages::envelope::{
+    AnsweredBy,
     Kind,
     MessageId,
     Outgoing,
@@ -260,6 +261,7 @@ fn msg_send_on_the_binary_asks_the_store_s_daemon_and_prints_its_answer()
 -> Result<(), Box<dyn Error>> {
     let tasks = folder("tasks");
     let sent = SentTo {
+        action: None,
         id: "M-0001".parse::<MessageId>()?,
         to: vec![Recipient {
             name: member_name("dev-1"),
@@ -270,6 +272,7 @@ fn msg_send_on_the_binary_asks_the_store_s_daemon_and_prints_its_answer()
         }],
         unopened: Vec::new(),
         passed_over: Vec::new(),
+        comes: Vec::new(),
         draft: None,
         question: None,
         line: None,
@@ -277,7 +280,7 @@ fn msg_send_on_the_binary_asks_the_store_s_daemon_and_prints_its_answer()
     let home = short_home();
     let (listening, served) = Listening::send(&tasks, home.path(), sent)?;
     let out = co_msg(
-        &["send", "dev-1", "--body-file", "-"],
+        &["send", "dev-1", "--ask", "--body-file", "-"],
         &tasks,
         home.path(),
         "hello\n",
@@ -295,11 +298,10 @@ fn msg_send_on_the_binary_asks_the_store_s_daemon_and_prints_its_answer()
         Request {
             route: "msg.send".to_owned(),
             ask: Outgoing {
-                kind: Kind::Ask,
+                kind: Kind::Ask(AnsweredBy::Words),
                 address: "dev-1".to_owned(),
                 text: "hello\n".to_owned(),
-                no_deadline: false,
-                merge: None,
+                about: None,
             },
         }
     );

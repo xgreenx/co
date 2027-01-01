@@ -25,6 +25,12 @@ impl<'t> Arguments<'t> {
         self.lines.get(line.checked_sub(1)? as usize).copied()
     }
 
+    /// The line, from 1, that holds `at`.
+    pub(crate) fn line(&self, at: usize) -> u32 {
+        let before = self.lines.partition_point(|begins| *begins <= at);
+        u32::try_from(before).unwrap_or(u32::MAX)
+    }
+
     /// Where the line `line`, from 1, names `word`: at its column `column`, from 0, or wherever it stands on the line for
     /// an index that tells no column.
     pub(crate) fn named(&self, line: u32, column: u32, word: &str) -> Vec<usize> {

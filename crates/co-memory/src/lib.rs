@@ -13,10 +13,15 @@
 )]
 
 pub mod config;
+mod model;
 pub mod rank;
 pub mod search;
 
 pub use config::MemoryToml;
+pub use model::{
+    Model,
+    Pooling,
+};
 pub use rank::{
     Ranked,
     Scored,

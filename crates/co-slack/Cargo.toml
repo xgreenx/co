@@ -12,6 +12,7 @@ layer = 5
 
 [lib]
 test = false
+bench = false
 
 [dependencies]
 # co-command: a value as curl's config takes it.

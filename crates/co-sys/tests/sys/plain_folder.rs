@@ -39,7 +39,7 @@ fn no_part_below_the_base_is_a_link() {
     assert_eq!(missing.expect_err("no folder").kind(), ErrorKind::NotFound);
 }
 
-/// Breaks: go by the path again for a file, its time or its end; follow a link in the folder; or call a folder a file.
+/// Breaks: go by the path again for a file, its time, its name or its end; follow a link in the folder; or call a folder a file.
 #[test]
 fn a_held_folder_stays_the_one_that_was_opened() {
     let root = tempfile::tempdir().expect("a folder");
@@ -76,6 +76,10 @@ fn a_held_folder_stays_the_one_that_was_opened() {
     file.set_modified(hour).expect("its time");
     assert_eq!(held.written(one).expect("its time"), Some(hour));
     assert_eq!(held.written("deep".as_ref()).expect("it stands"), None);
+
+    held.rename(one, "two".as_ref()).expect("another name");
+    held.rename("two".as_ref(), one).expect("its name again");
+    assert!(moved.join("one").exists() && !path.join("two").exists());
 
     held.remove(one).expect("it goes");
     let mut names = held.names().expect("the names");

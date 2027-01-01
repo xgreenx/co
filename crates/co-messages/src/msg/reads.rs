@@ -5,6 +5,7 @@
 
 use std::{
     collections::VecDeque,
+    fmt::Display,
     sync::Arc,
 };
 
@@ -33,10 +34,15 @@ use crate::{
         FoundMail,
         InboxAsk,
         InboxRoute,
+        LentRoute,
         MessageId,
         ReadRoute,
         Received,
         ShowRoute,
+    },
+    files::{
+        Described,
+        Files,
     },
     members::{
         Reach,
@@ -78,6 +84,8 @@ pub struct Reading {
     pub owing: Arc<dyn Owing>,
     /// What each calling session was delivered and may have read since.
     pub deliveries: Arc<Deliveries>,
+    /// The files that messages from a chat name.
+    pub files: Files,
     /// The daemon's clock.
     pub clock: Arc<dyn Clock + Send + Sync>,
 }
@@ -91,23 +99,36 @@ impl Reading {
     pub(crate) fn now(&self) -> At {
         self.clock.now().into()
     }
+}
 
+impl Files {
     /// `messages` as their recipients receive them, each recipient labelled as `reach` names it.
     pub(crate) fn received(
+        &self,
         reach: &Reach,
         messages: &[Sent],
     ) -> Result<Vec<Received>, Refusal> {
         messages
             .iter()
-            .map(|sent| Self::shown(reach, sent))
+            .map(|sent| self.shown(reach, sent))
             .collect()
     }
 
-    /// `sent` as its recipients receive it, each labelled as `reach` names it.
-    fn shown(reach: &Reach, sent: &Sent) -> Result<Received, Refusal> {
-        Received::of(sent, &reach.directory).map_err(|e| {
-            Refusal::new(format!("message {} cannot be shown: {e}", sent.id))
-        })
+    /// `sent` as its recipients receive it, each labelled as `reach` names it. Below one from a chat stands which of its
+    /// files is deleted: its words are those it was sent with.
+    fn shown(&self, reach: &Reach, sent: &Sent) -> Result<Received, Refusal> {
+        let unshown = |why: &dyn Display| {
+            Refusal::new(format!("message {} cannot be shown: {why}", sent.id))
+        };
+        let mut received =
+            Received::of(sent, &reach.directory).map_err(|e| unshown(&e))?;
+        for file in sent.files.iter().filter(|_| sent.is_from_chat()) {
+            if self.path(&file.sum).map_err(|e| unshown(&e))?.is_none() {
+                let deleted = format!("\nfile deleted: {}", Described(file));
+                received.message.text.push_str(&deleted);
+            }
+        }
+        Ok(received)
     }
 }
 
@@ -150,14 +171,15 @@ impl Answer<FindRoute> for Reading {
             more: false,
             newest: VecDeque::new(),
         });
-        let written = self.room.read(|mailroom| mailroom.written());
+        let member = asking.member.as_str();
+        let written = self.room.read(|mailroom| mailroom.written_for(member));
         written
-            .newest_of(asking.member.as_str(), |sent| {
+            .newest_of(member, |sent| {
                 let Ok(mail) = &mut found else { return false };
                 if ask.ends_at(&sent) {
                     return false;
                 }
-                match Self::shown(&reach, &sent) {
+                match self.files.shown(&reach, &sent) {
                     Ok(message) if ask.describes(&message) => {
                         mail.more = mail.newest.len() == ask.limit;
                         if !mail.more {
@@ -191,7 +213,7 @@ impl Answer<InboxRoute> for Reading {
         let reach = self.reach()?;
         let member = asking.member.as_str();
         let mut messages = if ask.all {
-            let written = self.room.read(|mailroom| mailroom.written());
+            let written = self.room.read(|mailroom| mailroom.written_for(member));
             written.messages(member).map_err(|e| {
                 Refusal::new(format!("the daemon's log cannot be read: {e}"))
             })?
@@ -207,23 +229,22 @@ impl Answer<InboxRoute> for Reading {
         if let Some(after) = ask.after {
             messages.retain(|sent| sent.id > after);
         }
-        Self::received(&reach, &messages)
+        self.files.received(&reach, &messages)
     }
 }
 
 impl Answer<ShowRoute> for Reading {
-    /// The message `id` when the caller sent or received it; another member's message refuses as a missing one does,
+    /// The message `id` when the caller sent or received it, or asked what it answers; another member's message refuses as a missing one does,
     /// so an id tells the caller nothing of mail not its own.
     fn answer(&self, asking: &Asking, id: MessageId) -> Result<Received, Refusal> {
         let reach = self.reach()?;
         let member = asking.member.as_str();
-        let found = self
-            .room
-            .message(id)?
-            .filter(|sent| sent.opens_to(member))
-            .ok_or_else(|| Refusal::new(format!("no message {id} of yours")))?;
-        Received::of(&found, &reach.directory)
-            .map_err(|e| Refusal::new(format!("message {id} cannot be shown: {e}")))
+        let missing = || Refusal::new(format!("no message {id} of yours"));
+        let found = self.room.message(id)?.ok_or_else(missing)?;
+        if !self.room.opens(member, &found)? {
+            return Err(missing());
+        }
+        self.files.shown(&reach, &found)
     }
 }
 
@@ -290,17 +311,44 @@ impl Answer<StandingLinesRoute> for Reading {
     }
 }
 
+impl Answer<LentRoute> for Reading {
+    fn answer(&self, asking: &Asking, (): ()) -> Result<bool, Refusal> {
+        Ok(self.staff.lent()?.contains_key(asking.member.as_str()))
+    }
+}
+
 impl Answer<OpenRoute> for Reading {
     /// The caller's open items, each message once: those to it that it has not read, oldest first, a delivery its
     /// conversation holds by now being read; then, while the ask gate stands, each ask logged after the gate
     /// that it read and has not answered, handed on or parked, or whose park's event came; then each closed
-    /// task whose close left it owing its answer on what it learned, which `co memory learned` clears.
+    /// task whose close left it owing its answer on what it learned, which `co memory learned` clears. While its chat holds a
+    /// lent conversation, only what that is asked and has not read: the member's own items wait for its own one.
     fn answer(&self, asking: &Asking, (): ()) -> Result<Vec<Item>, Refusal> {
         let now = self.now();
         let looked = self
             .deliveries
             .settle(asking, Seen::In(None), &self.room, now);
-        let (unread, asks) = self.room.read(|mailroom| {
+        let as_open = |sent: &Sent| {
+            Some(Item::Unread {
+                id: sent.id,
+                from: sent.member()?,
+                at: sent.at,
+                wake: sent.wakes(),
+                quiet: sent.quiet(),
+                landed: looked
+                    .transcript
+                    .clone()
+                    .filter(|_| looked.landed.contains(&sent.id)),
+            })
+        };
+        if let Some(&since) = self.staff.lent()?.get(asking.member.as_str()) {
+            return Ok(self.room.read(|mailroom| {
+                let inbox = mailroom.inbox(asking.member.as_str());
+                let asked = inbox.unread().filter(|sent| sent.reaches_lent(since));
+                asked.filter_map(as_open).collect()
+            }));
+        }
+        let (unread, mut asks, parts) = self.room.read(|mailroom| {
             let inbox = mailroom.inbox(asking.member.as_str());
             let unread: Vec<Sent> = inbox.unread().cloned().collect();
             let asks: Vec<Item> = inbox
@@ -313,25 +361,27 @@ impl Answer<OpenRoute> for Reading {
                         id: ask.id,
                         from: ask.member()?,
                         at: ask.at,
-                        review: mailroom.review_ask(ask),
+                        review: mailroom
+                            .review_ask(ask)
+                            .filter(|_| !mailroom.asks_for_words(ask)),
+                        left: Vec::new(),
                     })
                 })
                 .collect();
-            (unread, asks)
+            let parts = mailroom.owed_in_parts(asking.member.as_str());
+            (unread, asks, parts)
         });
-        let unread = unread.iter().filter_map(|sent| {
-            Some(Item::Unread {
-                id: sent.id,
-                from: sent.member()?,
-                at: sent.at,
-                wake: sent.wakes(),
-                quiet: sent.quiet(),
-                landed: looked
-                    .transcript
-                    .clone()
-                    .filter(|_| looked.landed.contains(&sent.id)),
-            })
-        });
+        if !parts.is_empty() {
+            let acts = self.owing.acts(&parts)?;
+            for item in &mut asks {
+                if let Item::Ask { id, left, .. } = item
+                    && let Some(owed) = parts.iter().find(|owed| owed.id == *id)
+                {
+                    *left = acts.left(owed);
+                }
+            }
+        }
+        let unread = unread.iter().filter_map(as_open);
         let learned = self.owing.learned(asking.member.as_str())?;
         let learned = learned.into_iter().map(|task| Item::Learned { task });
         Ok(unread.chain(asks).chain(learned).collect())

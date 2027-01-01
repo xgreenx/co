@@ -39,6 +39,7 @@ use crate::{
     tried::{
         Tried,
         Tries,
+        TryKey,
     },
 };
 
@@ -109,6 +110,8 @@ pub struct LeftApprovalsDuty<A> {
 impl<A: Acting + Send + 'static> Duty for LeftApprovalsDuty<A> {
     const NAME: &'static str = "left-approvals";
     const EVERY: Duration = EVERY;
+    /// Its words go to leads and managers alone.
+    const WAITS: bool = false;
     type Told = ();
     type Error = StoreError;
 
@@ -125,6 +128,7 @@ impl<A: Acting + Send + 'static> Duty for LeftApprovalsDuty<A> {
                 looked.pr
             );
             tries.add(
+                TryKey::of("approval", looked.pr),
                 what,
                 MANAGER,
                 looked.taken.as_ref().err().map(ToString::to_string),

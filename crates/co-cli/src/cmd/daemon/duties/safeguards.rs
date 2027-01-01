@@ -16,6 +16,7 @@ impl Starting<'_> {
         let staff = StoreStaffed::of(
             &daemon.home,
             Arc::clone(staff),
+            daemon.settings.clone(),
             Arc::clone(daemon.store.reading()),
         );
         self.start(Safeguards { staff })

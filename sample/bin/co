@@ -52,7 +52,7 @@ export CO_CHECKOUT="$here"
 if [ -x "$binary" ]; then
   exec "$binary" "$@"
 fi
-if [ "$1" = update ] && [ $# -eq 1 ]; then
+if [ "$*" = update ] || [ "$*" = "update --keep" ]; then
   without_shims
   # The first binary: cargo builds the commit build/co pins. Its own `co update` then asks GitHub about that commit,
   # builds and names the binary that serves, and turns bin/co-current to it.
@@ -66,7 +66,7 @@ if [ "$1" = update ] && [ $# -eq 1 ]; then
   mkdir -p "$target" && git -C "$root" show HEAD:build/company.toml >"$target/company.toml" || exit 1
   (cd "$root/build/co" && CO_SETTINGS="$target/company.toml" CO_BUILD="$root/build" CARGO_TARGET_DIR="$target" \
     cargo install --git "${pin% *}" --rev "${pin#* }" --locked --force --root "$first/out" co-cli) || exit 1
-  exec "$first/out/bin/co" update
+  exec "$first/out/bin/co" "$@"
 fi
 if [ "$1" = git ]; then
   without_shims
@@ -75,6 +75,6 @@ fi
 if [ -f "$root/build/co/Cargo.toml" ]; then
   echo "co: $binary is missing: build it once with \`$root/bin/co update\`" >&2
 else
-  echo "co: $binary is missing: put co's program there, as step 2 of https://github.com/xgreenx/co#set-up-a-company says" >&2
+  echo "co: $binary is missing: put co's program there, as https://github.com/xgreenx/co#the-program says" >&2
 fi
 exit 1

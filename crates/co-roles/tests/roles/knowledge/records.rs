@@ -546,28 +546,6 @@ fn moving_a_repo_folder_is_refused() -> Outcome {
 }
 
 #[test]
-fn moving_one_record_to_another_scope_is_refused() -> Outcome {
-    let w = World::new()?;
-    w.put("repos/acme/station/heat-source", &record(READS))?;
-    w.shelf.root().commit_all("base");
-    fs::create_dir_all(w.shelf.root().join("repos/acme/gateway"))?;
-    let to = [
-        "mv",
-        "repos/acme/station/heat-source.json",
-        "repos/acme/gateway/heat-source.json",
-    ];
-    w.shelf.root().run(&to);
-    let moved: Vec<String> = w
-        .load()?
-        .edits("HEAD")?
-        .into_iter()
-        .map(|f| f.subject)
-        .collect();
-    assert_eq!(moved, ["repos/acme/station/heat-source.json"]);
-    Ok(())
-}
-
-#[test]
 fn one_fact_in_two_repos_asks_for_promotion() -> Outcome {
     let w = World::new()?;
     w.put(

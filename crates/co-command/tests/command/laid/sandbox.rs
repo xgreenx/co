@@ -1,4 +1,5 @@
-//! The sandbox of the application in Slack: what it can reach on the machine.
+//! The sandbox of the application in Slack: what it can reach on the machine. A sandbox starts in no other, so on a member's
+//! Mac these tests run outside of any, as the user of that Mac: only a test that starts a sandbox belongs in this module.
 
 use std::{
     error::Error,
@@ -119,7 +120,7 @@ impl Home {
     }
 }
 
-/// Break: leave one of the three files out of the sandbox, or open the folder of one.
+/// Break: leave one of the four files out of the sandbox, or open the folder of one.
 #[test]
 fn the_application_in_slack_reads_what_co_reads_at_its_start() -> Outcome {
     let home = Home::open()?;
@@ -138,6 +139,7 @@ fn the_application_in_slack_reads_what_co_reads_at_its_start() -> Outcome {
         "work/co-1.toml".to_owned(),
         format!("{build}/routing.toml"),
         format!("{build}/approvals.toml"),
+        format!("{build}/roles.toml"),
     ] {
         assert!(read(&file)?, "{file} stays closed");
     }
@@ -179,12 +181,32 @@ fn the_application_in_slack_reaches_its_own_folder_the_clones_and_the_door() -> 
     fs::copy("/usr/bin/true", application.join("A"))?;
     assert!(!home.does("/usr/bin/open", &["-g", &home.at(".config/co/slack/A.app")])?);
 
-    // A service of the system, the settings of other programs, and a process outside.
+    // The accounts' names are open. Closed are a service that says more of them, the settings of other programs, and a
+    // process outside.
+    let own = String::from_utf8(Command::new("/usr/bin/id").arg("-un").output()?.stdout)?;
+    assert!(home.does("/usr/bin/id", &["-u", own.trim()])?, "{own}");
     assert!(!home.does(
         "/usr/bin/dscl",
         &[".", "-read", "/Groups/wheel", "PrimaryGroupID"]
     )?);
-    assert!(!home.does("/usr/bin/defaults", &["write", "co.made-up", "a", "1"])?);
+    assert!(!home.does("/usr/bin/defaults", &["read", "-g", "AppleLanguages"])?);
+    // A write may end well and keep nothing: only a read from outside tells.
+    let setting = ["co.made-up", "a"];
+    home.does(
+        "/usr/bin/defaults",
+        &[&["write"], &setting[..], &["1"]].concat(),
+    )?;
+    let kept = Command::new("/usr/bin/defaults")
+        .arg("read")
+        .args(setting)
+        .output()?;
+    if kept.status.success() {
+        Command::new("/usr/bin/defaults")
+            .arg("delete")
+            .args(setting)
+            .status()?;
+        panic!("a setting was written outside");
+    }
     assert!(!home.does("/bin/kill", &["-0", &process::id().to_string()])?);
 
     assert!(!home.does("/usr/bin/nc", &["-z", "127.0.0.1", &port])?);

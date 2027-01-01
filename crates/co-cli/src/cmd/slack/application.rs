@@ -21,6 +21,7 @@ use std::{
 use co_core::{
     Approvals,
     At,
+    Build,
     CommandRunner,
     Env,
     Refusal,
@@ -33,8 +34,11 @@ use co_reader::{
     Ask,
     AskError,
     Asking,
+    GivenFile,
+    Payer,
     Replied,
     ReplyError,
+    Written,
 };
 use co_slack::{
     Attendant,
@@ -48,11 +52,12 @@ use co_slack::{
     SlackSettings,
 };
 use co_sys::OwnFolder as _;
+use co_usage::Prices;
 use jiff::Timestamp;
 
 use crate::Context;
 
-/// What makes Slack's calls: the system's own, which its sandbox lets run.
+/// What makes the calls of Slack and of the API: the system's own, which its sandbox lets run.
 const CURL: &str = "/usr/bin/curl";
 /// The variables that name the two other programs by their real paths, as a sandbox lets no link be followed.
 const GIT: &str = "CO_GIT";
@@ -67,7 +72,7 @@ pub(crate) struct Application {
     answers: Answers,
 }
 
-/// Answers from sessions of claude that an API key pays for.
+/// Answers from sessions of claude.
 pub struct Answers {
     /// What runs claude.
     pub runner: Arc<dyn CommandRunner + Send + Sync>,
@@ -77,10 +82,12 @@ pub struct Answers {
     pub git: PathBuf,
     /// This program, which serves them.
     pub co: PathBuf,
-    /// The key that pays.
-    pub key: ApiKey,
-    /// The sessions' home, which holds no sign-in.
-    pub home: PathBuf,
+    /// The company's settings, whose prices are read for each message: they change with the model that `slack.toml` names.
+    pub build: Build,
+    /// Who pays.
+    pub payer: Payer,
+    /// The folder the sessions run in.
+    pub folder: PathBuf,
     /// The environment of which a session keeps its PATH and its locale.
     pub env: Env,
     /// The patterns of a credential, which no answer may hold.
@@ -94,19 +101,19 @@ impl Answers {
             runner: Arc::clone(&self.runner),
             program: self.claude.clone(),
             model: settings.answers.model.clone(),
-            key: self.key.clone(),
-            home: self.home.clone(),
+            payer: self.payer.clone(),
+            folder: self.folder.clone(),
             env: self.env.clone(),
         }
     }
 
-    /// Empties the sessions' home, where one that was cut off leaves what it was given to read.
-    pub fn clear_home(&self) -> io::Result<()> {
-        match fs::remove_dir_all(&self.home) {
+    /// Empties the sessions' folder, where one that was cut off leaves what it was given to read.
+    pub fn clear_folder(&self) -> io::Result<()> {
+        match fs::remove_dir_all(&self.folder) {
             Err(error) if error.kind() != ErrorKind::NotFound => return Err(error),
             _ => {}
         }
-        self.home.make_own()
+        self.folder.make_own()
     }
 
     /// The command line that serves the look-ups of an answer.
@@ -126,22 +133,43 @@ impl Answers {
 }
 
 impl Mind for Answers {
-    fn sort(&self, message: &str, settings: &SlackSettings) -> Result<Ask, AskError> {
-        self.answerer(settings).sort(message)
+    fn sort(
+        &self,
+        written: Written<'_>,
+        settings: &SlackSettings,
+    ) -> Result<Ask, AskError> {
+        let prices = Prices::of(&self.build)?;
+        self.answerer(settings).sort(written, &prices)
     }
 
     fn reply(&self, asked: &ChatQuestion<'_>) -> Result<Replied, ReplyError> {
         self.answerer(asked.settings).reply(&Asking {
             question: asked.question,
             thread: asked.thread,
+            files: asked.files,
             shelf: asked.shelf,
             level: asked.level,
             rules: asked.rules,
             dollars: asked.settings.limits.dollars_an_answer,
             within: asked.settings.limits.answer_within,
             server: &self.server(),
+            sites: &asked.settings.sites,
             approvals: &self.approvals,
         })
+    }
+
+    fn weigh(&self, files: &mut [GivenFile], settings: &SlackSettings) {
+        let prices = Prices::of(&self.build).unwrap_or_else(|error| {
+            tracing::warn!(%error, "slack: files are weighed at the list's prices");
+            Prices::default()
+        });
+        let dollars = settings.limits.dollars_an_answer;
+        self.answerer(settings).weigh(files, dollars, &prices);
+    }
+
+    fn clean(&self, files: &mut [GivenFile], settings: &SlackSettings) {
+        let dollars = settings.limits.dollars_an_answer;
+        self.answerer(settings).clean(files, dollars);
     }
 }
 
@@ -161,14 +189,20 @@ impl Application {
                 refused(&format_args!("{name} names no program by its whole path"))
             })
         };
+        let home = folder.join(SESSIONS);
         let answers = Answers {
             runner: Arc::new(System::default()),
             claude: program(CLAUDE)?,
             git: program(GIT)?,
             co: env::current_exe().map_err(|error| refused(&error))?,
-            key: ApiKey::read(&folder)
-                .map_err(|error| refused(&format_args!("the API key: {error}")))?,
-            home: folder.join(SESSIONS),
+            build: ctx.company.build().clone(),
+            payer: Payer::Key {
+                key: ApiKey::read(&folder)
+                    .map_err(|error| refused(&format_args!("the API key: {error}")))?,
+                home: home.clone(),
+                curl: PathBuf::from(CURL),
+            },
+            folder: home,
             env: env.clone(),
             approvals: ctx.company.config()?.approvals.clone(),
         };
@@ -192,8 +226,8 @@ impl Application {
         let book = Book::open(&folder, At::from(Timestamp::now()))
             .map_err(|error| refused(&error))?;
         // The record is this process's alone from here, so no other application's session reads there.
-        answers.clear_home().map_err(|error| {
-            refused(&format_args!("{}: {error}", answers.home.display()))
+        answers.clear_folder().map_err(|error| {
+            refused(&format_args!("{}: {error}", answers.folder.display()))
         })?;
         let attendant = Attendant::new(slack, book, team, answers, approvals)
             .map_err(|error| refused(&error))?;

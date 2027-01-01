@@ -1,11 +1,16 @@
-//! Each task's plan as `co plan` last committed it, kept from one read of the branch to the next.
+//! Each task's plan as `co` last committed it, by its creation or by `co plan`, kept from one read of the branch to the
+//! next.
 
 use std::{
     collections::BTreeMap,
     sync::Arc,
 };
 
-use co_core::Whole as _;
+use co_core::{
+    Ancestry as _,
+    Holds,
+    Whole as _,
+};
 use co_github::GitObjects;
 
 use super::{
@@ -19,12 +24,16 @@ use crate::task::{
     TaskFile,
 };
 
+/// The step of a commit's subject that opens a task, with its files from the templates.
+const CREATED: &str = "created";
+
 /// The plans at one commit of the branch.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Plans {
     /// The commit; none before the first read.
     sha: Option<String>,
-    /// Each task's text, by its id: the one of the last commit whose subject names `<task>: plan.md`.
+    /// Each task's text, by its id: the one of the last commit whose subject names `<task>: plan.md`, or its creation,
+    /// which writes the template.
     texts: BTreeMap<String, String>,
 }
 
@@ -42,7 +51,7 @@ impl ReadStore {
 }
 
 impl Plans {
-    /// The text of `task_id`'s plan; empty where `co plan` wrote none.
+    /// The text of `task_id`'s plan; empty where `co` wrote none.
     pub(crate) fn text(&self, task_id: &str) -> String {
         self.texts.get(task_id).cloned().unwrap_or_default()
     }
@@ -50,19 +59,13 @@ impl Plans {
     /// These brought to the commit `sha`; read anew where `sha` does not go on from theirs.
     fn at(&self, sha: &str, git: &Git<'_>) -> Result<Plans, StoreError> {
         let from = match &self.sha {
-            Some(old)
-                if git
-                    .ask(&[OWN, "merge-base", "--is-ancestor", old, sha])?
-                    .succeeded() =>
-            {
-                Some(old)
-            }
+            Some(old) if git.holds(sha, old)? == Holds::Yes => Some(old),
             _ => None,
         };
         let mut texts = from.map(|_| self.texts.clone()).unwrap_or_default();
         let since = from.map_or_else(|| sha.to_owned(), |old| format!("{old}..{sha}"));
         let named = format!(
-            "--grep=(^|; )T-[0-9]+: {}(;|$)",
+            "--grep=(^|; )T-[0-9]+: ({}|{CREATED})(;|$)",
             TaskFile::Plan.to_string().replace('.', "\\.")
         );
         let log = git.run(
@@ -102,6 +105,7 @@ impl Plans {
     /// The task whose plan the step `step` of a commit's subject says it wrote.
     fn named(step: &str) -> Option<&str> {
         let (task, file) = step.split_once(": ")?;
-        (file == TaskFile::Plan.to_string() && Task::is_id(task)).then_some(task)
+        let writes = file == TaskFile::Plan.name() || file == CREATED;
+        (writes && Task::is_id(task)).then_some(task)
     }
 }

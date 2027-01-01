@@ -16,8 +16,12 @@ use co_core::{
 };
 use co_fixtures::{
     account,
+    assert_alike,
     name,
-    tasks::REPO,
+    tasks::{
+        REPO,
+        repositories,
+    },
 };
 use co_review::{
     company::Took,
@@ -25,12 +29,15 @@ use co_review::{
         Freed,
         HandFile,
     },
+    pr_row::JoinInto,
 };
 use co_store::{
     Plan,
     roster::Roster,
+    store::StoreError,
     task::{
         Step,
+        TaskFile,
         Tasks,
     },
 };
@@ -79,6 +86,43 @@ fn desk() -> Outcome<Desk> {
     Ok(desk)
 }
 
+/// A row stays where its taker works, whatever its files cell says later. Break: read the files cell of a taken row.
+#[test]
+fn an_edit_of_the_files_cell_moves_no_taken_row() -> Outcome {
+    let desk = desk()?;
+    desk.co("dev-9").take(desk.id(), "A")?;
+    let edited = desk.file("plan.md").replace(
+        "| infra: secrets.tf |",
+        concat!("| ", name!(), ": secrets.tf |"),
+    );
+    fs::write(desk.path("plan.md"), edited)?;
+    let joins = |repo: &str| -> Outcome<Vec<String>> {
+        let into = format!("https://github.com/{repo}/pull/9").parse()?;
+        let joined =
+            desk.co("dev-9")
+                .rows_to_join(&into, &[], JoinInto::Open { at: None })?;
+        Ok(joined.map_or_else(Vec::new, |joined| joined.rows))
+    };
+    assert_eq!(joins(SECOND_REPO)?, ["A"]);
+    assert_eq!(joins(REPO)?, [] as [&str; 0]);
+    Ok(())
+}
+
+/// Breaks: give a row whose state cell is of no known form; or refuse it without the forms.
+#[test]
+fn a_row_of_an_unknown_state_is_given_to_nobody_and_its_forms_are_named() -> Outcome {
+    let desk = desk()?;
+    let parked = desk
+        .file("plan.md")
+        .replace("secrets.tf | open", "secrets.tf | parked");
+    fs::write(desk.path("plan.md"), parked)?;
+    let why = desk.co("dev-9").take(desk.id(), "A").refused();
+    let forms =
+        "the state `parked` is none of `open`, `held (<why>)`, `done` and `dropped`";
+    assert!(why.contains(forms), "{why}");
+    Ok(())
+}
+
 /// A free row names its taker who holds its role in the repos it names. Breaks: drop the `Taken` append, and the
 /// taker holds no role; drop the cell rewrite, and the row stays free for a second taker.
 #[test]
@@ -97,16 +141,18 @@ fn a_free_row_names_its_taker_who_holds_its_role_in_the_repos_it_names() -> Outc
         task.names.get("local_dev-9").map(String::as_str),
         Some("dev-9")
     );
-    assert_eq!(task.repos_of(&taker), [SECOND_REPO]);
+    assert_eq!(task.repos_of(&taker), repositories(&[SECOND_REPO]));
     let taken = Body::from(Taken {
         role: "developer".into(),
         member: "local_dev-9".into(),
         name: "dev-9".into(),
         row: "A".into(),
         repos: vec![SECOND_REPO.into()],
+        word: None,
+        leaves: None,
         said: TakeSaid::default(),
     });
-    assert_eq!(task.events.last().map(|e| &e.body), Some(&taken));
+    assert_alike!(task.events.last().map(|e| &e.body), Some(&taken));
     desk.hire("dev-8", "developer", "claude")?;
     let before = Used::so_far().looks;
     let again = desk.co("dev-8").take(desk.id(), "A").refused();
@@ -127,7 +173,10 @@ fn a_free_row_names_its_taker_who_holds_its_role_in_the_repos_it_names() -> Outc
 fn a_row_naming_no_repo_of_a_multi_repo_task_gives_its_taker_all_of_them() -> Outcome {
     let desk = desk()?;
     let Took { task, .. } = desk.co("dev-9").take(desk.id(), "F")?;
-    assert_eq!(task.repos_of(&member("dev-9")), [REPO, SECOND_REPO]);
+    assert_eq!(
+        task.repos_of(&member("dev-9")),
+        repositories(&[REPO, SECOND_REPO])
+    );
     assert!(desk.file("plan.md").contains(
         "| F. the notes | dev-9 (took; was free (developer)) | notes.md | open |"
     ));
@@ -144,7 +193,7 @@ fn a_single_repo_task_scopes_any_row_to_its_one_repo() -> Outcome {
         format!("{PLAN}| L. the log | free (developer) | log.md | open |\n"),
     )?;
     let Took { task, .. } = desk.co("dev-9").take(&single.parse()?, "F")?;
-    assert_eq!(task.repos_of(&member("dev-9")), [REPO]);
+    assert_eq!(task.repos_of(&member("dev-9")), repositories(&[REPO]));
     let Took { task, .. } = desk.co("dev-9").take(&single.parse()?, also("L"))?;
     let rows = task.events.iter().filter_map(|e| match &e.body {
         Body::Taken(taken) => Some((taken.row.as_str(), taken.repos.clone())),
@@ -198,7 +247,7 @@ fn a_reviewer_takes_a_reviewer_row_as_the_developer_and_no_developer_row() -> Ou
     let Took { task, .. } = desk.co("rev-9").take(desk.id(), "G")?;
     assert_eq!(
         (task.role_of(&reviewer), task.repos_of(&reviewer)),
-        (Some("developer"), vec![REPO])
+        (Some("developer"), repositories(&[REPO]))
     );
     let refused = desk.co("dev-9").take(desk.id(), "G").refused();
     assert!(
@@ -238,7 +287,7 @@ fn a_code_owner_takes_a_row_of_one_repo_only() -> Outcome {
     let Took { task, .. } = desk.co("own-9").take(desk.id(), "I")?;
     assert_eq!(
         (task.role_of(&owner), task.repos_of(&owner)),
-        (Some("code-owner"), vec![SECOND_REPO])
+        (Some("code-owner"), repositories(&[SECOND_REPO]))
     );
     let taken = desk.file("plan.md");
     assert_eq!(
@@ -252,7 +301,7 @@ fn a_code_owner_takes_a_row_of_one_repo_only() -> Outcome {
     assert_eq!(desk.file("plan.md"), taken);
     assert_eq!(
         desk.store().load(&desk.task)?.repos_of(&owner),
-        [SECOND_REPO]
+        repositories(&[SECOND_REPO])
     );
     Ok(())
 }
@@ -308,13 +357,16 @@ fn a_further_row_adds_its_repos_and_a_member_with_every_repo_keeps_them() -> Out
     let desk = desk()?;
     let taker = member("dev-9");
     let Took { task, .. } = desk.co("dev-9").take(desk.id(), "A")?;
-    assert_eq!(task.repos_of(&taker), [SECOND_REPO]);
+    assert_eq!(task.repos_of(&taker), repositories(&[SECOND_REPO]));
     let Took { task, .. } = desk.co("dev-9").take(desk.id(), also("B"))?;
-    assert_eq!(task.repos_of(&taker), [REPO, SECOND_REPO]);
+    assert_eq!(task.repos_of(&taker), repositories(&[REPO, SECOND_REPO]));
     let desk = self::desk()?;
     desk.hire("developer", "developer", "claude")?;
     let Took { task, .. } = desk.co("developer").take(desk.id(), "A")?;
-    assert_eq!(task.repos_of(&member("developer")), [REPO, SECOND_REPO]);
+    assert_eq!(
+        task.repos_of(&member("developer")),
+        repositories(&[REPO, SECOND_REPO])
+    );
     assert!(
         desk.file("plan.md")
             .contains("| A. the gate | dry-developer (took; was free (developer))")
@@ -627,6 +679,71 @@ fn a_take_counts_as_the_plan_co_last_wrote() -> Outcome {
         desk.planned()?
             .contains("| A. ci | dev-9 (took; was free (developer)) |")
     );
+    Ok(())
+}
+
+/// Break: write nothing where the file reads as `co plan` was handed it, and a hand edit that the lead takes over stays
+/// one. Or say nothing of the rows that it left, in what the lead reads.
+#[test]
+fn co_plan_takes_over_the_text_that_a_hand_edit_left() -> Outcome {
+    let desk = committed()?;
+    let edited = format!(
+        "{}| X. more | free (developer) | {REPO}: x | open |\n",
+        desk.file("plan.md")
+    );
+    fs::write(desk.path("plan.md"), &edited)?;
+    let why = desk.co("dev-9").take(desk.id(), "X").refused();
+    assert!(why.starts_with("rows X of"), "{why}");
+    let written = desk.planned()?;
+    let planned =
+        desk.co("manager")
+            .plan(&desk.rewrite(HandFile::Plan, &edited, None))?;
+    assert_eq!(
+        (&planned.before, &planned.after),
+        (&written, &edited),
+        "its owners are told what is new since `co plan`"
+    );
+    let told = planned.takes_over().ok_or("it says nothing")?;
+    assert!(told.contains("past `co plan`: rows X. All"), "{told}");
+    assert_eq!(desk.planned()?, edited);
+    let again = desk
+        .co("manager")
+        .plan(&desk.rewrite(HandFile::Plan, &edited, None))?;
+    assert_eq!(again.takes_over(), None);
+    desk.co("dev-9").take(desk.id(), "X")?;
+    Ok(())
+}
+
+/// Break: compare the text that `co plan` is handed with the file, which holds the edit already: a row that was typed done by hand
+/// counts as ended by `co`, and one that was opened again by hand is open with no word of it in the log.
+#[test]
+fn an_edit_that_co_plan_takes_over_passes_the_checks_of_a_write() -> Outcome {
+    let desk = committed()?;
+    let written = desk.file("plan.md");
+    let typed = written.replace("docs | open |", "docs | done |");
+    assert_ne!(typed, written);
+    fs::write(desk.path("plan.md"), &typed)?;
+    let rewrite = desk.rewrite(HandFile::Plan, &typed, None);
+    let why = desk.co("manager").plan(&rewrite).refused();
+    assert!(why.contains("cannot stand as written"), "{why}");
+    assert_eq!(desk.planned()?, written);
+
+    // A write that puts the row back takes nothing over.
+    let rewrite = desk.rewrite(HandFile::Plan, &written, None);
+    assert_eq!(desk.co("manager").plan(&rewrite)?.takes_over(), None);
+    desk.store().write(|write| {
+        let ends = |_: &str| Ok::<_, StoreError>(typed.clone());
+        write.replace(&desk.task, TaskFile::Plan, ends, "plan.md")
+    })?;
+    let opened = desk
+        .file("plan.md")
+        .replace("docs | done |", "docs | open |");
+    fs::write(desk.path("plan.md"), &opened)?;
+    desk.co("manager")
+        .plan(&desk.rewrite(HandFile::Plan, &opened, None))?;
+    let task = desk.store().load(&desk.task)?;
+    let mut events = task.events.iter();
+    assert!(events.any(|event| matches!(&event.body, Body::RowOpened(_))));
     Ok(())
 }
 

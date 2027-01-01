@@ -24,7 +24,15 @@ pub(crate) struct History {
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Brought {
     pub(crate) oid: Sha,
+    pub(crate) tree: Object,
+    pub(crate) parents: Nodes<Object>,
     pub(crate) associated_pull_requests: Nodes<Numbered>,
+}
+
+/// An object of git, by its name.
+#[derive(Debug, Deserialize)]
+pub(crate) struct Object {
+    pub(crate) oid: Sha,
 }
 
 #[derive(Debug, Deserialize)]

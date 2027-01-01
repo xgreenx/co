@@ -2,7 +2,8 @@
 //! repositories, the owner's decisions, the commands' help and pull requests. It says whether a member who follows the
 //! note today is led right, or in one sentence why not. A second reader has no tool at all: it turns a visitor's bug
 //! report into fixed fields. A third says whether a message gives a task or asks a question, and a fourth answers the
-//! question, by look-ups of its own over listed sources. A fifth has no tool either and reads what the company said in a
+//! question, by look-ups of its own over listed sources and by the files sent with it. A fifth says of a picture or a PDF
+//! whether it shows a credential. A sixth has no tool either and reads what the company said in a
 //! day.
 
 #![deny(dead_code)]
@@ -16,24 +17,33 @@
 )]
 
 mod asks;
+mod clean;
 mod config;
 mod day;
+mod files;
 mod keys;
+mod layout;
 mod leaving;
 mod look;
+mod pages;
+mod picture;
+mod programs;
 mod reading;
 mod reply;
 mod report;
 mod screen;
 mod server;
 mod session;
+mod sites;
 mod source;
 mod sources;
+mod weigh;
 
 pub use asks::{
     Answerer,
     Ask,
     AskError,
+    Written,
 };
 pub use config::{
     DayToml,
@@ -41,6 +51,7 @@ pub use config::{
     ReaderToml,
 };
 pub use day::{
+    CharacterPrice,
     Day,
     DayReader,
     DayText,
@@ -48,7 +59,21 @@ pub use day::{
     Row,
     Voice,
 };
+pub use files::{
+    Allowance,
+    FileBytes,
+    FileContent,
+    FilesTold,
+    GivenFile,
+    LeftOut,
+};
 pub use keys::Key;
+pub use layout::{
+    Layout,
+    Look,
+    Piece,
+    Run,
+};
 pub use leaving::{
     Leaving,
     Proof,
@@ -59,6 +84,7 @@ pub use look::{
     LookError,
     World,
 };
+pub use programs::Programs;
 pub use reading::{
     Answer,
     Change,
@@ -96,17 +122,24 @@ pub use session::{
     Asked,
     NoApiKey,
     Opened,
+    Payer,
     ReadError,
     Reader,
 };
+pub use sites::{
+    NoSite,
+    OwnSites,
+};
 pub use source::{
     SlackLevel,
+    SlackOpen,
     SlackRevision,
     SlackSource,
 };
 pub use sources::{
     Files,
     Page,
+    ReadVersion,
     Request,
     Shelf,
     ShelfLooks,

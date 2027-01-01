@@ -16,37 +16,40 @@ use std::{
         Path,
         PathBuf,
     },
+    sync::Arc,
     time::Duration,
 };
 
 use co_core::{
+    Ancestry,
     Command,
     CommandRunner as _,
     Done,
+    FileStamp,
+    Fork,
+    Holds,
+    Home,
     IfThere as _,
     PrState,
     PullRequestRef,
+    RefFiles,
     Repo,
     RunError,
     Sha,
+    Wording,
+    company::Place,
 };
-use co_sys::OwnFolder as _;
+use co_sys::{
+    FileLock,
+    OwnFolder as _,
+};
 
 use crate::{
     act::TakenBack,
     github::{
         Result,
-        actions::Landed,
-        ancestry::{
-            Ancestry,
-            Fork,
-            Holds,
-        },
-        copied::{
-            DIFF,
-            PATCHES,
-        },
         error::GitHubError,
+        forks::Forks,
         gh::Gh,
         merging::Merging,
         object::GitObjects,
@@ -54,25 +57,28 @@ use crate::{
             Run,
             Tool,
         },
-        pull_request::{
-            Compare,
-            MergeMethod,
-        },
+        pull_request::MergeMethod,
         stamp::Stamp,
     },
 };
 
-/// Where git looks for grafts: no file can stand there. Of one that opens, an empty one too, git prints a hint each time.
-const NO_GRAFTS: &str = "/dev/null/grafts";
-/// The variable that names git's list of commits whose parents a copy lacks, and a path where no file can stand.
-const SHALLOW: &str = "GIT_SHALLOW_FILE";
-const NOT_SHALLOW: &str = "/dev/null/shallow";
+mod compared;
+
+use compared::{
+    AS_THEY_STAND,
+    SHALLOW,
+};
+
+/// What git says of a commit that the repository lacks.
+const NOT_THERE: Wording = Wording::new(
+    "not our ref",
+    "git ends with 128 for each failure of a fetch",
+);
+
 /// How long one fetch may take, the first of a repository included.
 const DEADLINE: Duration = Duration::from_secs(300);
 /// How many bytes of files one read of a copy gives at most: whoever writes a change says how large they are.
 const LONGEST: u64 = 16 * 1024 * 1024;
-/// How many bytes of files a compare reads at most to tell their lines: whoever writes a change says how large they are.
-const COMPARED: u64 = 128 * 1024 * 1024;
 /// How many commits a list of them holds at most, as many as GitHub lists of a pull request: whoever pushes says how many
 /// there are.
 pub(crate) const MOST_COMMITS: usize = 250;
@@ -86,6 +92,8 @@ const HEADS: &str = "refs/requests/";
 const WRITTEN: &str = "--format=%H %ct %ae %at %s";
 /// Where a commit is kept that was asked for by its id.
 const COMMITS: &str = "refs/commits/";
+/// Where each branch is kept, where all of them are.
+const BRANCHES: &str = "refs/branches/";
 /// Where a base is kept.
 const BASES: &str = "refs/heads/";
 /// A fetch of what is named and nothing beside it.
@@ -97,6 +105,18 @@ const FETCH: [&str; 5] = [
     "--no-write-fetch-head",
 ];
 
+/// The settings of a fetch by who does not own the copy, behind which its owner's next fetch tidies up: a fetch that is ended at
+/// its deadline leaves its tidying running, beside whoever fetches next.
+const UNTIDIED: [&str; 4] = ["-c", "maintenance.auto=false", "-c", "gc.auto=0"];
+
+/// How git reads a checkout on this computer: from its folder alone, where nobody signs in.
+static CHECKOUTS: Source = Source {
+    address: String::new(),
+    protocol: "file",
+    login: FetchLogin::Nobody,
+    checkouts: BTreeMap::new(),
+};
+
 /// The commits that one commit holds and another lacks.
 #[derive(Clone, Debug)]
 pub(crate) enum Commits {
@@ -104,6 +124,34 @@ pub(crate) enum Commits {
     Listed(Vec<Sha>),
     /// More than [`MOST_COMMITS`].
     TooMany,
+}
+
+/// Which refs of a copy a fetch lets stand beside those that it brings. That of a base that is gone goes in either case.
+#[derive(Clone, Debug)]
+enum Stays {
+    /// Those that hold one of these commits.
+    Of(BTreeSet<Sha>),
+    /// Every one.
+    All,
+}
+
+impl Stays {
+    /// Whether a ref that holds `commit` stands.
+    fn holds(&self, commit: &str) -> bool {
+        match self {
+            Stays::Of(commits) => commits.iter().any(|one| one.as_str() == commit),
+            Stays::All => true,
+        }
+    }
+}
+
+/// Where two commits of a copy part.
+enum Parted {
+    At(Sha),
+    /// They share no commit.
+    Apart,
+    /// The copy lacks one of them.
+    NotHere,
 }
 
 /// Who signs in for a fetch.
@@ -124,6 +172,17 @@ pub struct Source {
     pub protocol: &'static str,
     /// Who signs in.
     pub login: FetchLogin,
+    /// The repositories that stand on this computer: each is fetched from its checkout, and from nowhere else.
+    pub checkouts: BTreeMap<Repo, Checkout>,
+}
+
+/// The checkout of a repository that no server holds.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Checkout {
+    /// Its folder.
+    pub folder: PathBuf,
+    /// The full name of its main branch, whichever one is checked out.
+    pub main: String,
 }
 
 impl Source {
@@ -133,29 +192,52 @@ impl Source {
             address: "https://github.com/".to_owned(),
             protocol: "https",
             login,
+            checkouts: BTreeMap::new(),
+        }
+    }
+
+    /// The same, with the checkouts of `places` below `home`.
+    pub fn with_places(self, places: &[Place], home: &Home) -> Source {
+        let checkouts = places.iter().map(|place| {
+            let checkout = Checkout {
+                folder: place.folder(home),
+                main: place.main_ref(),
+            };
+            (place.repo.clone(), checkout)
+        });
+        Source {
+            checkouts: checkouts.collect(),
+            ..self
         }
     }
 
     /// The copy of `repo` in the bare repository at `path`.
     fn at(&self, repo: &Repo, path: PathBuf) -> Mirror<'_> {
+        let (source, address, tip) = match self.checkouts.get(repo) {
+            Some(Checkout { folder, main }) => {
+                (&CHECKOUTS, folder.display().to_string(), main.clone())
+            }
+            None => {
+                let address = format!("{}{repo}.git", self.address);
+                (self, address, "HEAD".to_owned())
+            }
+        };
         let mut git = Tool::own_git().with_deadline(DEADLINE);
-        // A line in a file of the copy could else give a commit other parents, or put another object in its place.
-        let alone = [
-            ("GIT_GRAFT_FILE", NO_GRAFTS),
-            ("GIT_NO_REPLACE_OBJECTS", "1"),
-            (SHALLOW, NOT_SHALLOW),
-        ];
-        let alone = alone.map(|(name, value)| (name.into(), value.into()));
-        git.env.0.extend(alone);
-        if self.login == FetchLogin::Nobody {
+        let settings = AS_THEY_STAND.map(|(name, value)| (name.into(), value.into()));
+        git.env.0.extend(settings);
+        if source.login == FetchLogin::Nobody {
             // The copy's folder holds no `.netrc`.
             git.env.0.insert("HOME".into(), path.clone().into());
         }
         Mirror {
-            source: self,
+            source,
             repo: repo.clone(),
+            address,
+            tip,
             path,
             git,
+            forks: None,
+            stays: Stays::Of(BTreeSet::new()),
         }
     }
 
@@ -178,7 +260,8 @@ impl Source {
         settings.extend([
             "http.followRedirects=false",
             "fetch.fsckObjects=true",
-            "core.hooksPath=/dev/null",
+            // Nobody else tidies the copy up.
+            "maintenance.auto=true",
             "gc.autoDetach=false",
             "maintenance.autoDetach=false",
             // What no ref holds goes at once: a merge tried meanwhile fails, and nobody keeps one.
@@ -197,19 +280,27 @@ impl Source {
 /// How many merges of the base one mended request may take between two looks.
 const STEPS: usize = 20;
 
-/// The folder of the copies, one for each repository.
+/// How many commits of a branch are tried for the one that a squash was made of.
+const OWN: usize = 200;
+
+/// The folder of the copies, one for each repository. A clone keeps in the same place where two commits part.
 #[derive(Clone, Debug)]
 pub struct Mirrors {
     /// The folder.
     pub folder: PathBuf,
     /// Where they are fetched from.
     pub source: Source,
+    /// Where they keep what git tells of where two commits part; the copies of several folders may share it.
+    pub forks: Arc<Forks>,
 }
 
 impl Mirrors {
     /// The copy of `repo`, which its first fetch makes.
     pub fn of(&self, repo: &Repo) -> Mirror<'_> {
-        self.source.at(repo, Mirrors::git_dir(&self.folder, repo))
+        Mirror {
+            forks: Some(&self.forks),
+            ..self.source.at(repo, Mirrors::git_dir(&self.folder, repo))
+        }
     }
 
     /// Where the copy of `repo` stands among those in `folder`.
@@ -327,11 +418,11 @@ impl<'a> Step<'a> {
     }
 }
 
-/// A request that brought a base on, and the files it changed.
+/// A commit that brought a base on, and the files it changed.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Brought {
-    /// The request.
-    pub pr: PullRequestRef,
+pub struct Arrived {
+    /// The commit.
+    pub commit: Sha,
     /// The files, from the repository's root.
     pub files: Vec<String>,
 }
@@ -355,8 +446,16 @@ impl Refs {
 pub struct Mirror<'m> {
     source: &'m Source,
     repo: Repo,
+    /// Where git finds the repository.
+    address: String,
+    /// The ref of its newest commit there.
+    tip: String,
     path: PathBuf,
     git: Tool,
+    /// Where it keeps what git tells of where two commits part.
+    forks: Option<&'m Forks>,
+    /// The refs that a fetch lets stand.
+    stays: Stays,
 }
 
 impl Ancestry for Mirror<'_> {
@@ -376,7 +475,7 @@ impl Mirror<'_> {
         bases: &BTreeSet<String>,
         requests: &BTreeSet<u64>,
     ) -> Result<BTreeSet<String>> {
-        self.open()?;
+        let held = self.open()?;
         let branches = bases
             .iter()
             .map(|base| (format!("{BASES}{base}"), format!("{BASES}{base}")));
@@ -385,24 +484,22 @@ impl Mirror<'_> {
             .map(|n| (format!("refs/pull/{n}/head"), format!("{HEADS}{n}")));
         let mut wanted: BTreeMap<String, String> =
             branches.chain(heads).map(|(from, to)| (to, from)).collect();
-        self.keep(&wanted)?;
         let mut gone = BTreeSet::new();
+        self.keep(&wanted, &gone)?;
         if let Err(error) = self.bring(&wanted) {
             // git brings nothing where one branch is not there, such as the base that a merge deleted.
             gone = self.gone(bases).unwrap_or_default();
             if gone.is_empty() {
                 return Err(error);
             }
-            wanted.retain(|to, _| {
-                !to.strip_prefix(BASES)
-                    .is_some_and(|base| gone.contains(base))
-            });
-            self.keep(&wanted)?;
+            wanted.retain(|to, _| !Mirror::is_of(to, &gone));
+            self.keep(&wanted, &gone)?;
             self.bring(&wanted)?;
         }
         if !wanted.is_empty() {
             self.weighed()?;
         }
+        drop(held);
         Ok(gone)
     }
 
@@ -411,10 +508,62 @@ impl Mirror<'_> {
     pub fn fetch_newest(mut self) -> Result<()> {
         // git notes there that this commit's parents are left out.
         self.git.env.0.remove(OsStr::new(SHALLOW));
-        self.open()?;
+        let held = self.open()?;
         let call = [&FETCH[..], &["--depth", "1"]].concat();
-        self.asks(&call, &[format!("+HEAD:{}", Mirror::NEWEST)])?;
-        self.weighed()
+        self.asks(&call, &[format!("+{}:{}", self.tip, Mirror::NEWEST)])?;
+        self.weighed()?;
+        drop(held);
+        Ok(())
+    }
+
+    /// Fetches the newest commit of the repository's main branch with what it stands on, as [`Mirror::NEWEST`].
+    pub(crate) fn fetch_main(&self) -> Result<()> {
+        let held = self.open()?;
+        self.asks(&FETCH, &[format!("+{}:{}", self.tip, Mirror::NEWEST)])?;
+        self.weighed()?;
+        drop(held);
+        Ok(())
+    }
+
+    /// Fetches every branch, and the newest commit of the main one as [`Mirror::NEWEST`].
+    pub fn fetch_branches(&self) -> Result<()> {
+        let held = self.open()?;
+        let call = [&FETCH[..], &["--prune"]].concat();
+        let newest = format!("+{}:{}", self.tip, Mirror::NEWEST);
+        self.asks(&call, &[newest, format!("+{BASES}*:{BRANCHES}*")])?;
+        self.weighed()?;
+        drop(held);
+        Ok(())
+    }
+
+    /// The newest commit of the main branch, as [`Mirror::fetch_branches`] found it last.
+    pub fn newest(&self) -> Result<Sha> {
+        self.commit(Mirror::NEWEST)
+    }
+
+    /// Whether the main branch holds `commit`, as [`Mirror::fetch_branches`] found it last.
+    pub fn main_holds(&self, commit: &Sha) -> Result<bool> {
+        if !Mirror::has_newest(&self.path) {
+            return Ok(false);
+        }
+        let newest = self.newest()?;
+        Ok(self.holds(&newest, commit)? == Some(true))
+    }
+
+    /// Whether each of `commits` stands on a branch, as [`Mirror::fetch_branches`] found them last.
+    pub fn branches_hold(&self, commits: &BTreeSet<Sha>) -> Result<bool> {
+        let commits: Vec<&Sha> = commits.iter().collect();
+        if commits.is_empty() {
+            return Ok(true);
+        }
+        if !self.whole()? || !self.has(&commits)? {
+            return Ok(false);
+        }
+        let mut args = vec!["rev-list", "--max-count=1"];
+        args.extend(commits.into_iter().map(Sha::as_str));
+        let branches = format!("--glob={BRANCHES}*");
+        args.extend(["--not", &branches]);
+        Ok(self.git(&args)?.trim().is_empty())
     }
 
     /// Whether the copy in `git_dir` holds [`Mirror::NEWEST`].
@@ -457,15 +606,51 @@ impl Mirror<'_> {
         }
     }
 
+    /// The same, whose fetches let go of no ref that holds one of `commits` but that of a base that is gone.
+    pub fn keeping(self, commits: impl IntoIterator<Item = Sha>) -> Self {
+        Self {
+            stays: Stays::Of(commits.into_iter().collect()),
+            ..self
+        }
+    }
+
+    /// The same, whose fetches let go of no ref but that of a base that is gone: for who does not know which commits are still
+    /// read.
+    pub fn keeping_all(self) -> Self {
+        Self {
+            stays: Stays::All,
+            ..self
+        }
+    }
+
     /// Fetches `commits` by their ids and holds them beside what it holds.
     pub fn hold(&self, commits: &[&Sha]) -> Result<()> {
-        self.open()?;
+        let held = self.open()?;
+        self.take(&FETCH, commits)?;
+        drop(held);
+        Ok(())
+    }
+
+    /// The same for who does not own the copy: one that does not stand yet, or grew by [`GROWN`], is left to its owner, whose
+    /// readers would lose it, and so is its tidying. Answers whether it holds them now.
+    pub fn adds(&self, commits: &[&Sha]) -> Result<bool> {
+        let held = self.locks()?;
+        let serves = self.serves()?;
+        if serves {
+            self.take(&[&UNTIDIED[..], &FETCH].concat(), commits)?;
+        }
+        drop(held);
+        Ok(serves)
+    }
+
+    /// Fetches `commits` by git's `call` into the copy that stands.
+    fn take(&self, call: &[&str], commits: &[&Sha]) -> Result<()> {
         let refs: Vec<String> = commits
             .iter()
             .map(|one| format!("+{one}:{COMMITS}{one}"))
             .collect();
-        match self.asks(&FETCH, &refs) {
-            Err(GitHubError::Failed { stderr, .. }) if stderr.contains("not our ref") => {
+        match self.asks(call, &refs) {
+            Err(GitHubError::Failed { stderr, .. }) if NOT_THERE.is_in(&stderr) => {
                 Err(GitHubError::Shape {
                     what: format!("a fetch from {}", self.repo),
                     answer: stderr,
@@ -477,7 +662,7 @@ impl Mirror<'_> {
     }
 
     /// Whether it is made, and holds all its objects itself.
-    fn whole(&self) -> Result<bool> {
+    pub(crate) fn whole(&self) -> Result<bool> {
         if self.made() && self.path.join("objects/info/alternates").exists() {
             return Err(
                 self.unmade(&io::Error::other("it borrows from another repository"))
@@ -503,6 +688,13 @@ impl Mirror<'_> {
             Holds::No => Some(false),
             Holds::NotHere => None,
         })
+    }
+
+    /// The path of every file at `commit`, which [`Mirror::hold`] holds.
+    pub fn paths(&self, commit: &Sha) -> Result<Vec<String>> {
+        let list = ["ls-tree", "-rz", "--name-only", commit.as_str()];
+        let listed = self.git(&list)?;
+        Ok(listed.split_terminator('\0').map(str::to_owned).collect())
     }
 
     /// The text of each of `paths` at `commit`, none for a file that is not there; none at all where it lacks the commit.
@@ -578,64 +770,20 @@ impl Mirror<'_> {
         if !self.whole()? {
             return Ok(None);
         }
-        let failed = |source| GitHubError::Run {
-            command: format!("git merge-base {base} {head}"),
-            source,
+        let made = self.made_at()?;
+        let kept = |forks: &Forks| {
+            made.as_ref()
+                .and_then(|made| forks.told_by(made, &self.repo, (base, head)))
         };
-        match Ancestry::fork(self, base.as_str(), head.as_str()).map_err(failed)? {
-            Fork::At(commit) => self.sha(&commit).map(Some),
-            Fork::Apart => Err(self.odd(base, head, "they share no commit")),
-            Fork::NotHere => Ok(None),
+        match self.parted((base, head), made, kept)? {
+            Parted::At(commit) => Ok(Some(commit)),
+            Parted::Apart => Err(self.odd(base, head, "they share no commit")),
+            Parted::NotHere => Ok(None),
         }
-    }
-
-    /// How many bytes the files hold that differ between `start` and `head`, on both sides.
-    fn weight(&self, start: &Sha, head: &Sha) -> Result<u64> {
-        let listed = self.git(&[
-            "diff-tree",
-            "-r",
-            "--raw",
-            "--no-renames",
-            "--no-abbrev",
-            start.as_str(),
-            head.as_str(),
-        ])?;
-        // `:<mode> <mode> <blob> <blob> <kind>\t<path>`; a side without the file has a blob of zeros, which is not there.
-        let blobs = listed
-            .lines()
-            .flat_map(|line| line.split(' ').skip(2).take(2));
-        let asks: String = blobs.flat_map(|blob| [blob, "\n"]).collect();
-        if asks.is_empty() {
-            return Ok(0);
-        }
-        self.sizes(&asks)
-    }
-
-    /// How many bytes the objects hold that `asks` names, a line each; one that is not there holds none.
-    fn sizes(&self, asks: &str) -> Result<u64> {
-        let printed = self.objects("--batch-check=%(objectsize)", asks)?;
-        let printed = String::from_utf8_lossy(&printed);
-        // What is not there has a line that is no number.
-        let sizes = printed.lines().filter_map(|size| size.parse::<u64>().ok());
-        Ok(sizes.fold(0, u64::saturating_add))
-    }
-
-    /// What `git cat-file` prints in the way `how` of the objects that `asks` names, a line each.
-    fn objects(&self, how: &str, asks: &str) -> Result<Vec<u8>> {
-        let done = self
-            .git
-            .process
-            .run(&self.command(&["cat-file", how]).input(asks.to_owned()))
-            .and_then(Done::checked);
-        done.map(|done| done.stdout)
-            .map_err(|source| GitHubError::Run {
-                command: format!("git cat-file {how}"),
-                source,
-            })
     }
 
     /// Whether it holds each of `commits`.
-    fn has(&self, commits: &[&Sha]) -> Result<bool> {
+    pub fn has(&self, commits: &[&Sha]) -> Result<bool> {
         if !self.whole()? {
             return Ok(false);
         }
@@ -703,42 +851,27 @@ impl Mirror<'_> {
             .map_err(|_| self.odd(base, head, printed.trim()))
     }
 
-    /// What `head` changes since it left `base`; none where it lacks one of them.
-    pub fn compare(&self, base: &Sha, head: &Sha) -> Result<Option<Compare>> {
-        self.differ(base, head, true)
+    /// Whether the ref `name` is that of one of `bases`.
+    fn is_of(name: &str, bases: &BTreeSet<String>) -> bool {
+        name.strip_prefix(BASES)
+            .is_some_and(|base| bases.contains(base))
     }
 
-    /// The same without the lines of any file: naming the files alone reads none of them.
-    pub fn listed(&self, base: &Sha, head: &Sha) -> Result<Option<Compare>> {
-        self.differ(base, head, false)
-    }
-
-    fn differ(&self, base: &Sha, head: &Sha, lines: bool) -> Result<Option<Compare>> {
-        if !self.whole()? {
-            return Ok(None);
-        }
-        let Some(start) = self.shared(base, head)? else {
-            return Ok(None);
-        };
-        let failed = |command: String| move |source| GitHubError::Run { command, source };
-        let odd = |answer: &str| self.odd(base, head, answer);
-        let patched = lines && self.weight(&start, head)? <= COMPARED;
-        let patches: &[&str] = if patched { &PATCHES } else { &[] };
-        let done =
-            self.ran(&[&DIFF[..], patches, &[start.as_str(), head.as_str()]].concat());
-        let done = done
-            .and_then(Done::checked)
-            .map_err(failed(format!("git diff-tree {start} {head}")))?;
-        let compare = Compare::printed(&start, &done.stdout, patched)
-            .ok_or_else(|| odd("git's diff does not read"))?;
-        Ok(Some(compare))
-    }
-
-    /// Lets go what it holds beside `wanted`.
-    fn keep(&self, wanted: &BTreeMap<String, String>) -> Result<()> {
-        let held = self.git(&["for-each-ref", "--format=%(refname)"])?;
-        for gone in held.lines().filter(|held| !wanted.contains_key(*held)) {
-            self.git(&["update-ref", "-d", gone])?;
+    /// Lets go what it holds beside `wanted` and the commits that stay. The name of a base that is `gone` goes with them: its
+    /// commit would pass for the newest one.
+    fn keep(
+        &self,
+        wanted: &BTreeMap<String, String>,
+        gone: &BTreeSet<String>,
+    ) -> Result<()> {
+        let held = self.git(&["for-each-ref", "--format=%(objectname) %(refname)"])?;
+        let held = held.lines().filter_map(|line| line.split_once(' '));
+        let goes = held.filter(|(commit, name)| {
+            let stays = self.stays.holds(commit) && !Mirror::is_of(name, gone);
+            !wanted.contains_key(*name) && !stays
+        });
+        for (_, name) in goes {
+            self.git(&["update-ref", "-d", name])?;
         }
         Ok(())
     }
@@ -776,8 +909,7 @@ impl Mirror<'_> {
             .flat_map(|one| ["-c", one.as_str()])
             .collect();
         args.extend(call);
-        let address = format!("{}{}.git", self.source.address, self.repo);
-        args.push(&address);
+        args.push(&self.address);
         args.extend(refs.iter().map(String::as_str));
         self.git(&args)
     }
@@ -813,6 +945,31 @@ impl Mirror<'_> {
     /// What merging the second into the first of each of `pairs` gives, an answer for each in their order.
     pub fn merges(&self, pairs: &[(&Sha, &Sha)]) -> Result<Vec<Result<Merging>>> {
         Merging::all(&self.path, pairs)
+    }
+
+    /// Whether `head` holds what the squash `landed` brought: merging one of its own commits into the base before `landed`
+    /// gives exactly the files of `landed`. Of these the newest [`OWN`] are tried.
+    pub fn holds_squash(&self, landed: &Sha, head: &Sha) -> Result<bool> {
+        let printed = self.git(&["rev-list", "--parents", "-n", "1", landed.as_str()])?;
+        let Some(before) = printed.split_whitespace().nth(1) else {
+            return Ok(false);
+        };
+        let before = self.sha(before)?;
+        let tree = self.git(&["rev-parse", "--verify", &format!("{landed}^{{tree}}")])?;
+        let (most, since) = (format!("--max-count={OWN}"), format!("^{before}"));
+        let own = self.git(&["rev-list", &most, head.as_str(), &since])?;
+        let own: Vec<Sha> = own
+            .lines()
+            .map(|commit| self.sha(commit))
+            .collect::<Result<_>>()?;
+        let pairs: Vec<(&Sha, &Sha)> =
+            own.iter().map(|commit| (&before, commit)).collect();
+        for merging in self.merges(&pairs)? {
+            if matches!(merging?, Merging::Clean(gives) if gives == tree.trim()) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     /// The commit that `head` merged into `base` by `method` would give, which no ref holds; none where the two conflict.
@@ -928,16 +1085,55 @@ impl Mirror<'_> {
         })
     }
 
-    /// Where `head` left `base`; none where the two share no commit.
-    pub fn fork(&self, base: &Sha, head: &Sha) -> Result<Option<Sha>> {
+    /// Where `head` left `base`, as `kept` finds it, else as git tells it, kept from then on as told by the copy that was
+    /// made at `made`. Of several who ask at once, one asks git.
+    fn parted(
+        &self,
+        pair: (&Sha, &Sha),
+        made: Option<FileStamp>,
+        kept: impl Fn(&Forks) -> Option<Sha>,
+    ) -> Result<Parted> {
+        let Some(forks) = self.forks else {
+            return self.asked(pair);
+        };
+        if let Some(kept) = kept(forks) {
+            return Ok(Parted::At(kept));
+        }
+        forks.in_turn(&self.repo, pair, || {
+            if let Some(kept) = kept(forks) {
+                return Ok(Parted::At(kept));
+            }
+            let parted = self.asked(pair)?;
+            if let Parted::At(commit) = &parted {
+                forks.keep(&self.repo, pair, (commit, made));
+            }
+            Ok(parted)
+        })
+    }
+
+    /// Where git tells that `head` left `base`.
+    fn asked(&self, (base, head): (&Sha, &Sha)) -> Result<Parted> {
         let failed = |source| GitHubError::Run {
             command: format!("git merge-base {base} {head}"),
             source,
         };
-        match Ancestry::fork(self, base.as_str(), head.as_str()).map_err(failed)? {
-            Fork::At(commit) => self.sha(&commit).map(Some),
-            Fork::Apart => Ok(None),
-            Fork::NotHere => Err(GitHubError::Shape {
+        Ok(
+            match Ancestry::fork(self, base.as_str(), head.as_str()).map_err(failed)? {
+                Fork::At(commit) => Parted::At(self.sha(&commit)?),
+                Fork::Apart => Parted::Apart,
+                Fork::NotHere => Parted::NotHere,
+            },
+        )
+    }
+
+    /// Where `head` left `base`; none where the two share no commit. What another copy told of them is told also where this
+    /// one lacks them: [`Mirror::has`] says whether it does.
+    pub fn fork(&self, base: &Sha, head: &Sha) -> Result<Option<Sha>> {
+        let kept = |forks: &Forks| forks.of(&self.repo, (base, head));
+        match self.parted((base, head), self.made_at()?, kept)? {
+            Parted::At(commit) => Ok(Some(commit)),
+            Parted::Apart => Ok(None),
+            Parted::NotHere => Err(GitHubError::Shape {
                 what: format!("the copy of {} for {base} and {head}", self.repo),
                 answer: "it lacks one of them".to_owned(),
             }),
@@ -978,63 +1174,40 @@ impl Mirror<'_> {
     }
 
     /// The commits that brought the base from `since` to `tip`, the oldest first: of a merge its own commit alone.
-    pub fn landings(&self, since: &Sha, tip: &Sha) -> Result<Vec<Landed>> {
+    pub fn landings(&self, since: &Sha, tip: &Sha) -> Result<Vec<Sha>> {
         let range = format!("{since}..{tip}");
-        let printed = self.git(&[
-            "log",
-            "--first-parent",
-            "--reverse",
-            "--format=%H %s",
-            &range,
-        ])?;
-        let landing = |line: &str| {
-            let (commit, subject) = line.split_once(' ').unwrap_or((line, ""));
-            Ok(Landed {
-                commit: self.sha(commit)?,
-                pr: self.named(subject),
-            })
-        };
-        printed.lines().map(landing).collect()
+        let printed = self.git(&["rev-list", "--first-parent", "--reverse", &range])?;
+        printed.lines().map(|commit| self.sha(commit)).collect()
     }
 
-    /// The requests that brought the base from `since` to `tip`, the oldest first, with the files each changed.
-    pub fn brought(&self, since: &str, tip: &str) -> Result<Vec<Brought>> {
+    /// The commits that brought the base from `since` to `tip`, the oldest first, with the files each changed.
+    pub fn brought(&self, since: &str, tip: &str) -> Result<Vec<Arrived>> {
         let range = format!("{since}..{tip}");
         let shape = [
             "--first-parent",
             "-m",
             "--reverse",
             "--name-only",
-            "--format=%x00%s",
+            "-z",
+            "--format=%x00%H",
         ];
         let printed =
             self.git(&[&["log"], &shape[..], &["--end-of-options", &range]].concat())?;
-        let requests = printed.split('\0').filter_map(|landed| {
-            let mut lines = landed.lines();
-            let pr = self.named(lines.next()?)?;
-            let files = lines
-                .filter(|line| !line.is_empty())
-                .map(str::to_owned)
-                .collect();
-            Some(Brought { pr, files })
+        // Nothing stands before the name of each, and each file and the name end with a zero byte.
+        let mut words = printed.split('\0');
+        let mut landed: Vec<(&str, Vec<String>)> = Vec::new();
+        while let Some(word) = words.next() {
+            match landed.last_mut() {
+                Some((_, files)) if !word.is_empty() => {
+                    files.push(word.strip_prefix('\n').unwrap_or(word).to_owned());
+                }
+                _ => landed.extend(words.next().map(|commit| (commit, Vec::new()))),
+            }
+        }
+        let arrived = landed.into_iter().map(|(commit, files)| {
+            self.sha(commit).map(|commit| Arrived { commit, files })
         });
-        Ok(requests.collect())
-    }
-
-    /// The pull request the first line of a merge names, as GitHub writes it: `… (#12)` or `Merge pull request #12 …`.
-    fn named(&self, subject: &str) -> Option<PullRequestRef> {
-        let squashed = subject
-            .strip_suffix(')')
-            .and_then(|text| text.rsplit_once("(#"))
-            .map(|(_, number)| number);
-        let merged = subject
-            .strip_prefix("Merge pull request #")
-            .and_then(|text| text.split(' ').next());
-        let number = squashed.or(merged)?.parse().ok()?;
-        Some(PullRequestRef {
-            repo: self.repo.clone(),
-            number,
-        })
+        arrived.collect()
     }
 
     /// The file that says that the copy stands. It is written last and removed first, so a copy whose making or removal was
@@ -1043,25 +1216,56 @@ impl Mirror<'_> {
         self.path.join("info/attributes")
     }
 
+    /// The file that says that the copy stands, as it was written when the copy was made; none where there is no copy.
+    pub(crate) fn made_at(&self) -> Result<Option<FileStamp>> {
+        FileStamp::of(&self.stands()).map_err(|error| self.unmade(&error))
+    }
+
     /// Whether the copy stands.
     fn made(&self) -> bool {
         self.stands().exists()
     }
 
-    /// Makes the copy where there is none, and anew where it grew by [`GROWN`] since its first fetch.
-    fn open(&self) -> Result<()> {
-        if self.made() {
-            let first = fs::read_to_string(self.path.join(FIRST)).unwrap_or_default();
-            if self.size()? < first.parse().unwrap_or(0) + GROWN {
-                return Ok(());
-            }
-            fs::remove_file(self.stands()).map_err(|error| self.unmade(&error))?;
+    /// The turn to write to the copy, which one has at a time: another's fetch may make it anew, or throw away what no ref holds
+    /// yet. It is waited for as long as one git may take. Its file lies beside the copy, which goes as a whole.
+    fn locks(&self) -> Result<FileLock> {
+        let path = self.path.with_extension("lock");
+        if let Some(folder) = path.parent() {
+            folder.make_own().map_err(|error| self.unmade(&error))?;
         }
+        let lock = FileLock::open_within(&path, self.git.deadline);
+        lock.map_err(|error| self.unmade(&error))?.ok_or_else(|| {
+            self.unmade(&io::Error::new(
+                io::ErrorKind::TimedOut,
+                "another fetch into it goes on",
+            ))
+        })
+    }
+
+    /// Whether the copy stands and did not grow by [`GROWN`] since its first fetch.
+    fn serves(&self) -> Result<bool> {
+        if !self.made() {
+            return Ok(false);
+        }
+        let first = fs::read_to_string(self.path.join(FIRST)).unwrap_or_default();
+        Ok(self.size()? < first.parse().unwrap_or(0) + GROWN)
+    }
+
+    /// Makes the copy where there is none, and anew where it grew by [`GROWN`] since its first fetch. Nobody else writes to it
+    /// until the lock goes.
+    fn open(&self) -> Result<FileLock> {
+        let held = self.locks()?;
+        if self.serves()? {
+            return Ok(held);
+        }
+        let stood = fs::remove_file(self.stands()).if_there();
+        stood.map_err(|error| self.unmade(&error))?;
         let gone = fs::remove_dir_all(&self.path).if_there();
         gone.map_err(|error| self.unmade(&error))?;
         self.path.make_own().map_err(|error| self.unmade(&error))?;
         self.git(&["init", "--quiet", "--bare", "--template=", "."])?;
-        Merging::prepare(&self.path).map_err(|error| self.unmade(&error))
+        Merging::prepare(&self.path).map_err(|error| self.unmade(&error))?;
+        Ok(held)
     }
 
     /// How much its objects take, in KiB.
@@ -1080,7 +1284,11 @@ impl Mirror<'_> {
         }
     }
 
+    /// The commit that `name` stands for: a ref is read from its file, and git asked for any other word.
     fn commit(&self, name: &str) -> Result<Sha> {
+        if let Some(commit) = RefFiles(&self.path).commit(name) {
+            return Ok(commit);
+        }
         let printed =
             self.git(&["rev-parse", "--verify", &format!("{name}^{{commit}}")])?;
         self.sha(printed.trim())

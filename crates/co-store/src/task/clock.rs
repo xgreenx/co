@@ -7,8 +7,10 @@ use std::{
         BTreeSet,
     },
     ops::Range,
+    sync::Arc,
 };
 
+use crate::task::Of;
 use co_core::{
     Body,
     ChangeName,
@@ -21,7 +23,11 @@ use jiff::{
     Timestamp,
 };
 
-use super::Task;
+use super::{
+    Entry,
+    Task,
+    Voice,
+};
 
 /// What a stretch of a row's time went to. The later one stands where two fall together: a row of which one request waits
 /// for its merge and another for its reviews is in review.
@@ -170,7 +176,7 @@ pub struct Beside {
     pub tests: Vec<Range<Timestamp>>,
     /// When its finished change waited for a place among the open requests.
     pub places: Vec<Range<Timestamp>>,
-    /// When the owner held it.
+    /// When the owner held it, or its member was at rest.
     pub held: Vec<Range<Timestamp>>,
     /// When its member reviewed requests of others or helped with them.
     pub helped: Vec<Range<Timestamp>>,
@@ -207,8 +213,8 @@ impl Helped {
                         (name, Timestamp::from(taken))
                     }
                     Body::PrHelped(help) => {
-                        let took = SignedDuration::from_mins(help.minutes.into());
-                        (help.name.as_str(), end - took)
+                        let took = SignedDuration::from_mins(help.help.minutes.into());
+                        (help.help.name.as_str(), end - took)
                     }
                     _ => continue,
                 };
@@ -246,7 +252,7 @@ struct Round<'t> {
     sha: Option<&'t Sha>,
     approved: BTreeSet<&'t str>,
     /// Who asked for changes and did not approve it after: its author mends it, whoever else approves.
-    against: BTreeSet<&'t str>,
+    against: BTreeSet<Voice<'t>>,
     /// Whether its author called the reviewers, which is the author's own approve; at a commit without one its first
     /// approve is all that the log tells.
     called: bool,
@@ -282,7 +288,8 @@ impl Task {
                 if finished.dropped.is_none() && week.contains(&event.at.into()) =>
             {
                 let requests = self.settled.iter().filter(|(pr, _)| {
-                    self.merged(*pr) && self.work_in(*pr).contains(&finished.row)
+                    self.merged(*pr)
+                        && self.rows_of(*pr, Of::Work).contains(&finished.row)
                 });
                 let merges = requests.map(|(_, settled)| Timestamp::from(settled.at));
                 // A repair of the row merges after its end and is none of its time.
@@ -341,7 +348,7 @@ impl Task {
             }
         }
         stretches.extend(let_go.map(|since| (since..until, Goes::Waiting)));
-        for pr in self.prs_of(row) {
+        for pr in self.requests_of(row, Of::Work) {
             match self.join_of(pr, row) {
                 Some(join) if !self.prs.contains_key(pr) => {
                     // Its log tells nothing of the reviews: its own part was over once the change went in.
@@ -363,7 +370,7 @@ impl Task {
         else {
             return Vec::new();
         };
-        let beside = |event: &'t Event| match &event.body {
+        let beside = |event: &'t Arc<Event>| match &event.body {
             Body::Taken(taken) if event.session == take.session => {
                 Some(taken.row.as_str())
             }
@@ -387,9 +394,9 @@ impl Task {
     fn waited(&self, pr: &ChangeName, until: Timestamp) -> Vec<Stretch> {
         let end = self.end_of(pr, until);
         let author = self.self_reviewer(pr);
-        let own = |event: &Event| author == Some(self.member_id(&event.session));
+        let own = |entry: &Entry<'_>| self.voice(entry).is_authors(author);
         let thread = self.thread(&pr.into());
-        let own_approves = thread.iter().filter(|entry| own(entry.event));
+        let own_approves = thread.iter().filter(|entry| own(entry));
         let own_approves = own_approves.filter_map(|entry| entry.verdict());
         let own_approves: BTreeSet<Option<&Sha>> = own_approves
             .filter(|verdict| verdict.decision == Decision::Approve)
@@ -413,13 +420,13 @@ impl Task {
                 round.turns(at, round.works(), &mut over);
             }
             if verdict.decision != Decision::Approve {
-                round.against.insert(&event.session);
-                round.mended |= !own(event);
+                round.against.insert(self.voice(entry));
+                round.mended |= !own(entry);
                 round.turns(at, round.works(), &mut over);
                 continue;
             }
-            round.against.remove(event.session.as_str());
-            match own(event) {
+            round.against.remove(&self.voice(entry));
+            match own(entry) {
                 true => round.called = true,
                 false => drop(round.approved.insert(verdict.role.as_str())),
             }

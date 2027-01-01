@@ -56,11 +56,13 @@ use crate::{
         Entry,
         Log,
     },
+    prices::Prices,
     refs::Words,
 };
 
 /// The name of what a log is read to: kept reads are read back only by a build that has the same. A change of a
-/// [`Cursor`], of an [`Entry`] or of what they count of a line takes a new name, and every log is read again.
+/// [`Cursor`], of an [`Entry`] or of what they count of a line takes a new name, and every log is read again. Other prices
+/// have that done by themselves.
 pub const READS: &str =
     "6f54dd3293a091706f47b230590d1b80a3262c79302f7cdefc3ef206a2a64612";
 const CURSOR: &str = "cursor";
@@ -82,6 +84,9 @@ struct CursorFile {
     path: PathBuf,
     /// How far.
     cursor: Cursor,
+    /// The inode of the file that was read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    file: Option<u64>,
     /// The bytes of the entries file that hold its entries.
     entries: u64,
 }
@@ -96,7 +101,7 @@ pub(crate) struct Kept {
 pub(crate) enum Loaded {
     /// This build's reads, by log.
     Reads(BTreeMap<PathBuf, KeptLog>),
-    /// None: another build kept them, and they went, or they did not load. Every log is read from its start.
+    /// None: another build or other prices kept them, and they went, or they did not load. Every log is read from its start.
     Dropped,
 }
 
@@ -124,11 +129,11 @@ impl Kept {
         self.logs().join(&hex::encode(digest)[..32])
     }
 
-    /// Every log kept by a build that reads logs as this one does; dropped when another build kept them, whose files
-    /// go. The refs their turns name are held in `words`.
-    pub(crate) fn load(&self, words: &mut Words) -> Loaded {
+    /// Every log kept by a build that reads logs as this one does, at the same `prices`; dropped when others kept them,
+    /// whose files go. The refs their turns name are held in `words`.
+    pub(crate) fn load(&self, prices: &Prices, words: &mut Words) -> Loaded {
         let mut found = BTreeMap::new();
-        match self.code() {
+        match self.code(prices) {
             Ok(true) => {}
             Ok(false) => return Loaded::Dropped,
             Err(error) => {
@@ -161,21 +166,22 @@ impl Kept {
         Loaded::Reads(found)
     }
 
-    /// Checks the folder's `code`, whether this build kept its reads: another build's reads go and this build's code is
+    /// Checks the folder's `code`, whether this build kept its reads at these `prices`: others go and the code of these is
     /// written.
-    fn code(&self) -> io::Result<bool> {
+    fn code(&self, prices: &Prices) -> io::Result<bool> {
+        let here = format!("{READS} {}", prices.digest());
         self.logs().make_own()?;
         let file = self.folder.join("code");
         if fs::read_to_string(&file)
             .if_there()?
-            .is_some_and(|code| code == READS)
+            .is_some_and(|code| code == here)
         {
             return Ok(true);
         }
         for entry in fs::read_dir(self.logs())?.flatten() {
             fs::remove_file(entry.path())?;
         }
-        file.replace_with(READS.as_bytes())?;
+        file.replace_with(here.as_bytes())?;
         Ok(false)
     }
 
@@ -184,6 +190,7 @@ impl Kept {
         let cursor: CursorFile = serde_json::from_slice(&fs::read(file)?)?;
         let mut log = Log::new(cursor.cursor.kind());
         log.cursor = cursor.cursor;
+        log.file = cursor.file;
         let mut text = Vec::new();
         if cursor.entries > 0 {
             File::open(file.with_extension(ENTRIES))?
@@ -244,6 +251,7 @@ impl Kept {
         let cursor = CursorFile {
             path: path.to_owned(),
             cursor: log.cursor.clone(),
+            file: log.file,
             entries: length,
         };
         name.with_extension(CURSOR)

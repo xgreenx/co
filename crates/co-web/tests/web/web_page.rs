@@ -28,6 +28,7 @@ use co_core::{
     Way,
     daemon::Reply,
 };
+use co_fixtures::daemon::Played;
 use co_web::{
     PageSocket,
     Served,
@@ -145,8 +146,8 @@ fn a_question_waits_for_the_server_that_takes_over() {
     thread::scope(|scope| {
         scope.spawn(|| {
             first.answer(&old);
-            fs::remove_file(&socket).expect("its socket");
-            UnixListener::bind(&socket).expect("a socket").answer(&new);
+            drop(first);
+            Played::bind(&socket).answer(&new);
         });
         let served = PageSocket(socket.clone()).serves(&commit, Duration::from_secs(20));
         assert_eq!(served.expect("an answer"), Served::Commit(commit.clone()));

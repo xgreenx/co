@@ -14,16 +14,23 @@ use std::{
     },
 };
 
-use co_cli::cmd::pages::{
-    KeptPages,
-    TellsOrders,
-    TellsPages,
-    Which,
+use co_cli::cmd::{
+    daemon::{
+        moving::Moving,
+        own_runs::OwnRuns,
+    },
+    pages::{
+        KeptPages,
+        TellsOrders,
+        TellsPages,
+        Which,
+    },
 };
 use co_core::{
     Body,
     Build,
     Found,
+    Home,
     LookEnded,
     LookOpened,
     StaffLimits,
@@ -32,6 +39,10 @@ use co_core::{
 };
 use co_fixtures::{
     github::FakeGitHub,
+    movers::{
+        FoundLast,
+        none_carried,
+    },
     settings::settings,
     tasks::{
         TaskFolder,
@@ -84,6 +95,7 @@ impl KeptAnswers for TaskFolder {
             store: Arc::clone(&store),
             standings: Arc::new(OpenRequests::of(Arc::clone(&room))),
             github: Arc::new(FakeGitHub::new()),
+            movers: Arc::new(FoundLast::of(None)),
             settings: settings(StaffLimits::default()),
             build: build.clone(),
             room: Arc::clone(&room),
@@ -105,8 +117,13 @@ impl KeptAnswers for TaskFolder {
             settings: settings(StaffLimits::default()),
             build,
             store,
-            room,
             stages: Arc::new(stages),
+            movers: Arc::new(FoundLast::of(None)),
+            carried: none_carried(),
+            moving: Moving {
+                room,
+                runs: Arc::new(OwnRuns::of(Home::at(mail))),
+            },
         })
     }
 }
@@ -176,6 +193,40 @@ fn the_order_of_a_task_that_stays_with_its_members_tells_not_what_its_rows_share
         assert_eq!(order.contains("T-0008 row 2  "), !told, "{order}");
         assert_eq!(order.contains("the prices"), told, "{order}");
     }
+}
+
+/// Each row keeps the number of its place. Breaks: list by place alone; or take a row that waits, that is for one member
+/// alone, that somebody took, or that stays with the members of its task for one that anybody can take.
+#[test]
+fn the_rows_that_somebody_can_take_come_first() {
+    let folder = TaskFolder::open();
+    let open = folder.staffed().id;
+    folder.create_up_to("T-0008", "Sealed", &session("local_manager"));
+    let sealed = "| Vault: its door | free (developer) | 1 | any | open |\n";
+    let rows = "| Alone: it is one's | only dev-2 | 1 | any | open |\n\
+                | Taken: it is made | dev-1 (took; was free (developer)) | 1 | any | open |\n\
+                | Held: it rests | free (developer) | 1 | any | held (until noon) |\n\
+                | After: it follows | free (developer) | 1 | Taken | open |\n\
+                | Free: it is anybody's | free (developer) | 1 | any | open |\n\
+                | Wish: it is meant for one | dev-1 | 1 | any | open |\n";
+    for (task, rows) in [("T-0008", sealed), (open.as_str(), rows)] {
+        let plan = format!(
+            "| task | owner | points | after | state |\n|---|---|---|---|---|\n{rows}"
+        );
+        fs::write(folder.root().join(task).join("plan.md"), plan).expect("a plan");
+    }
+    let mail = tempfile::tempdir().expect("a folder");
+    let orders = TellsOrders(folder.kept(mail.path()));
+    let placed = orders.serve(Which::AllRows).expect("the order").text;
+    let next = orders.next_rows().expect("the rows");
+    let is_free = |line: &&str| {
+        ["/Free", "/Wish"]
+            .iter()
+            .any(|row| line.starts_with(&format!("{open}{row}")))
+    };
+    let (first, rest): (Vec<&str>, Vec<&str>) = placed.lines().skip(1).partition(is_free);
+    assert_eq!(first.len(), 2, "{placed}");
+    assert_eq!(next, [first, rest].concat());
 }
 
 /// A page rests on the tasks that the store keeps read, so a line still being written to the log hides nothing. Break:
@@ -272,11 +323,13 @@ fn a_task_s_page_says_what_the_looks_that_closed_its_rows_saw() {
     let looked = |row: &str, found: Found| {
         let opened = LookOpened {
             row: row.to_owned(),
-            requests: BTreeSet::new(),
+            requests: BTreeSet::new().into(),
         };
         let ended = LookEnded {
             row: row.to_owned(),
             found,
+            shown: Vec::new(),
+            unsaid: Vec::new(),
         };
         for body in [Body::from(opened), Body::from(ended)] {
             let written = folder.append(&task, &session("local_other"), body, None);
@@ -289,7 +342,9 @@ fn a_task_s_page_says_what_the_looks_that_closed_its_rows_saw() {
     let pages = TellsPages(folder.kept(mail.path()));
     let page = pages.serve(task.parse().expect("a task")).expect("a page");
     let (_, closed) = page
-        .split_once("Last looks that closed a row:\n  Oven: somebody saw at ")
+        .split_once(
+            "What was seen of rows once they were merged:\n  Oven: somebody saw at ",
+        )
         .unwrap_or_else(|| panic!("{page}"));
     let (oven, rest) = closed.split_once('\n').expect("a line");
     assert!(oven.ends_with(" that it works: it bakes"), "{oven}");

@@ -3,6 +3,7 @@
 
 use std::{
     ffi::OsString,
+    fs,
     io::{
         self,
         Read as _,
@@ -16,6 +17,7 @@ use std::{
 use tempfile::TempDir;
 
 use co_command::shim::{
+    Approving,
     Expanded,
     GhAlias,
     GhCall,
@@ -62,8 +64,8 @@ impl Judge {
     fn new() -> Judge {
         let dir = tempfile::tempdir().expect("a folder");
         let gh = dir.path().join("gh");
-        let aliases = r"mm: pr merge\nm: mm\nsh: '!gh pr merge 9'\nv: pr view\nself: self\npr zz: pr view\npr lock: pr view\nrepo autolink zz: pr view\nfirst: pr \$1\nopen: pr ready\n";
-        gh.script(&format!(
+        let aliases = r"mm: pr merge\nm: mm\nsh: '!gh pr merge 9'\nv: pr view\nself: self\npr zz: pr view\npr lock: pr view\nrepo autolink zz: pr view\nok: pr review -a\nfirst: pr \$1\nopen: pr ready\n";
+        gh.stand_in(&format!(
             "#!/bin/sh\n[ -z \"$GH_CONFIG_DIR$XDG_CONFIG_HOME\" ] || exit 0\n[ \"$1 $2\" = 'alias list' ] && printf \"{aliases}\"\n"
         ))
         .expect("the fake gh");
@@ -251,8 +253,9 @@ fn a_members_gh_write_runs_with_the_apps_token_alone() {
     );
 }
 
-/// Breaks: take a flag's value for `--draft`; take a draft for a ready one, or a dry run or a pull request made a draft
-/// again for an opening; or read no alias.
+/// Breaks: take a flag's value for `--draft` or `--help`; take a draft for a ready one, or a dry run for an opening; read a
+/// flag that is given twice by its first value; take a value of `--undo` for none; leave out what a revert opens; or read no
+/// alias.
 #[test]
 fn a_call_opens_a_pull_request_to_its_reviewers() {
     let judge = Judge::new();
@@ -282,6 +285,7 @@ fn a_call_opens_a_pull_request_to_its_reviewers() {
         "pr create -t -d",
         "pr create -tbad -b d",
         "pr create --draft=false",
+        "pr create --draft --draft=false",
     ] {
         assert_eq!(kind(line), Some(OpeningKind::Created), "{line}");
     }
@@ -290,25 +294,60 @@ fn a_call_opens_a_pull_request_to_its_reviewers() {
         ("pr ready".to_owned(), None),
         ("pr ready 9".to_owned(), Some("9")),
         (format!("pr ready {link}"), Some(link)),
+        ("pr ready 9 --undo=0".to_owned(), Some("9")),
+        ("pr ready 9 --undo --undo=false".to_owned(), Some("9")),
         ("open 9".to_owned(), Some("9")),
     ] {
         let named = named.map(str::to_owned);
         assert_eq!(kind(&line), Some(OpeningKind::Ready(named)), "{line}");
     }
     for line in [
+        "pr reopen 9",
+        "pr reopen -c text 9",
+        "pr reopen --comment text 9",
+        "pr reopen 9 -c text",
+        "pr reopen 9 -c --help",
+    ] {
+        let reopened = OpeningKind::Reopened("9".to_owned());
+        assert_eq!(kind(line), Some(reopened), "{line}");
+    }
+    for line in [
         "pr create --draft --title x",
         "pr create -d",
         "pr create -fd -t x",
         "pr create --draft=true",
+        "pr create --draft --title --help",
+        "pr create --draft --dry-run --dry-run=false",
     ] {
         assert_eq!(kind(line), Some(OpeningKind::Drafted), "{line}");
+    }
+    for (line, named) in [
+        ("pr ready 9 --undo", Some("9")),
+        ("pr ready --undo=true 9", Some("9")),
+        ("pr ready --undo", None),
+        ("pr ready 9 --undo=1", Some("9")),
+        ("pr ready 9 --undo=t", Some("9")),
+        ("pr ready 9 --undo=TRUE", Some("9")),
+    ] {
+        let back = OpeningKind::BackToDraft(named.map(str::to_owned));
+        assert_eq!(kind(line), Some(back), "{line}");
+    }
+    for (line, draft) in [
+        ("pr revert 9 --draft", true),
+        ("pr revert -d 9", true),
+        ("pr revert 9 -t x --draft=1", true),
+        ("pr revert 9", false),
+        ("pr revert 9 --title --draft", false),
+    ] {
+        let reverted = OpeningKind::Reverted { draft };
+        assert_eq!(kind(line), Some(reverted), "{line}");
     }
     for line in [
         "pr create --dry-run",
         "pr create --dry-run --draft",
         "pr create -w",
         "pr create --help",
-        "pr ready 9 --undo",
+        "pr revert 9 --help",
         "pr edit 9 --title x",
         "issue create --title x",
     ] {
@@ -317,7 +356,8 @@ fn a_call_opens_a_pull_request_to_its_reviewers() {
 }
 
 /// `gh api` opens one too, whichever way its words come, and gh still gets what stood on standard input. Breaks: read the
-/// arguments of a GraphQL call alone; take a read of the pull requests for an opening; or keep the input.
+/// arguments of a GraphQL call alone; take a read of the pull requests for an opening, or an edit that leaves one closed; let
+/// one go that opens a closed one again; or keep the input.
 #[test]
 fn an_api_call_opens_a_pull_request_too() {
     let judge = Judge::new();
@@ -356,8 +396,29 @@ fn an_api_call_opens_a_pull_request_too() {
         "title=x",
     ];
     assert_eq!(opens(&post, ""), api(Some("acme/shop")));
+    let again = "query=mutation { reopenPullRequest(input: {pullRequestId: 1}) { clientMutationId } }";
+    assert_eq!(opens(&["api", "graphql", "-f", again], ""), api(None));
+    let revert = "query=mutation { revertPullRequest(input: {pullRequestId: 1, draft: true}) { clientMutationId } }";
+    assert_eq!(opens(&["api", "graphql", "-f", revert], ""), api(None));
+    let edit = ["api", "-X", "PATCH", "repos/Acme/shop/pulls/9"];
+    let field = [&edit[..], &["-f", "state=open"]].concat();
+    assert_eq!(opens(&field, ""), api(Some("acme/shop")));
+    let body = [&edit[..], &["--input", "-"]].concat();
+    let state = r#"{"title": "x", "st\u0061te": "open"}"#;
+    assert_eq!(opens(&body, state), api(Some("acme/shop")));
+    for edited in [r#"{"title": "state=open"}"#, r#"{"state": "closed"}"#] {
+        assert_eq!(opens(&body, edited), None, "{edited}");
+    }
     for other in [
         &["api", "graphql", "-f", "query={ viewer { login } }"][..],
+        &[
+            "api",
+            "-X",
+            "PATCH",
+            "repos/acme/shop/pulls/9",
+            "-f",
+            "title=x",
+        ],
         &["api", "repos/acme/shop/pulls"],
         &["api", "repos/acme/shop/pulls/9/comments", "-f", "body=x"],
     ] {
@@ -412,4 +473,110 @@ fn gh_expands_its_own_commands_aliases_and_extensions() {
         expand(&["copilot-x", "run"]),
         Expanded::Extension("copilot-x".to_owned())
     );
+}
+
+/// Each form of an approval is read, with the pull request that gh would approve. Breaks: read the flags as words alone, so
+/// that `-ab` or a text named `-R` hides one; take a `-R` that is a text for the repository; take a link that the word does
+/// not begin with; leave out a form of `gh api`; or take a comment for an approval.
+#[test]
+fn a_call_that_approves_tells_which_pull_request() {
+    let judge = Judge::new();
+    let (gh, cwd) = (judge.gh.display().to_string(), judge.cwd());
+    let acts = Acts::read(Path::new("no folder"), true);
+    let env = Env::of(&[("GH_REPO", "acme/folder")]);
+    fs::write(Path::new(&cwd).join("event"), "APPROVE\n").expect("a file");
+    let shim = Shim {
+        real: &gh,
+        env: &env,
+        cwd: &cwd,
+        public: None,
+        acts: &acts,
+    };
+    let approves = |args: &[&str], stdin: &str| {
+        let (approving, input) = shim
+            .approving(&words(args), None, &mut stdin.as_bytes())
+            .expect("a call");
+        if let Some(mut input) = input {
+            let mut kept = String::new();
+            input.read_to_string(&mut kept).expect("the kept input");
+            assert_eq!(kept, stdin, "{args:?}");
+        }
+        approving
+    };
+    let of = |link: &str| Some(Approving::Of(link.parse().expect("a link")));
+    let shop = of("https://github.com/acme/shop/pull/9");
+    let folder = of("https://github.com/acme/folder/pull/9");
+    let line = |line: &str| approves(&line.split(' ').collect::<Vec<_>>(), "");
+    for given in [
+        "pr review 9 --approve -R Acme/shop",
+        "pr review -a 9 -RAcme/shop",
+        "pr review -ab text #9 --repo=acme/shop",
+        "-R acme/shop pr review 9 --approve=true",
+        "pr review https://github.com/acme/shop/pull/9 -a -R acme/other",
+        "pr review https://github.com/acme/shop/pull/9/files -a",
+        "pr review https://github.com/Acme/shop/pull/9 -a",
+        "ok 9 -R acme/shop",
+        "api repos/Acme/shop/pulls/9/reviews -f event=APPROVE",
+        "api repos/acme/shop/pulls/9/reviews -f body=x -F event=@event",
+        "api repos/acme/shop/pulls/9/reviews/4/events -f event=approve",
+        "api -X POST repos/acme/shop/pulls/9/reviews?event=APPROVE&body=x",
+        "api -X POST https://api.github.com/repos/acme/shop/pulls/9/reviews?event=%41PPROVE",
+    ] {
+        assert_eq!(line(given), shop, "{given}");
+    }
+    for given in [
+        "pr review 9 -a",
+        "pr review 9 -a -b -Racme/shop",
+        "pr review 9 -b -R -a",
+    ] {
+        assert_eq!(line(given), folder, "{given}");
+    }
+    let body = ["api", "repos/acme/shop/pulls/9/reviews", "--input", "-"];
+    for text in [
+        r#"{"event": "\u0041PPROVE"}"#,
+        r#"{"event": "COMMENT", "event": "APPROVE"}"#,
+    ] {
+        assert_eq!(approves(&body, text), shop, "{text}");
+    }
+    let mutation = "query=mutation { addPullRequestReview(input: {pullRequestId: 1, event: APPROVE}) { clientMutationId } }";
+    let by_variable = "query=mutation($e: PullRequestReviewEvent!) { submitPullRequestReview(input: {event: $e}) { clientMutationId } }";
+    for given in [
+        &["pr", "review", "--approve"][..],
+        &[
+            "pr",
+            "review",
+            "http://github.com/acme/other/pull/8/https://github.com/acme/shop/pull/9",
+            "-a",
+        ],
+        &["pr", "review", "a-branch", "-a"],
+        &[
+            "api",
+            "repositories/7/pulls/9/reviews",
+            "-f",
+            "event=APPROVE",
+        ],
+        &[
+            "api",
+            "repos/{owner}/{repo}/pulls/9/reviews",
+            "-f",
+            "event=APPROVE",
+        ],
+        &["api", "graphql", "-f", mutation],
+        &["api", "graphql", "-f", by_variable, "-f", "e=APPROVE"],
+    ] {
+        assert_eq!(approves(given, ""), Some(Approving::Untold), "{given:?}");
+    }
+    for given in [
+        "pr review 9 --comment --body --approve",
+        "pr review 9 -cb -a",
+        "pr review 9 --request-changes -b x",
+        "pr review 9 --approve=false -c -b x",
+        "pr review 9 -c -b x -- -a",
+        "pr comment 9 --body APPROVE",
+        "api repos/acme/shop/pulls/9/reviews",
+        "api repos/acme/shop/pulls/9/reviews -f event=COMMENT -f body=approved",
+        "api repos/acme/shop/issues/9/comments -f body=APPROVE",
+    ] {
+        assert_eq!(line(given), None, "{given}");
+    }
 }

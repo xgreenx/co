@@ -20,9 +20,24 @@ impl HookRoom {
         HookRoom(HookRoom::KEPT)
     }
 
+    /// The room of a text that may have `units`.
+    pub fn of(units: usize) -> HookRoom {
+        HookRoom(units)
+    }
+
+    /// The room of a text that nobody reads.
+    pub fn none() -> HookRoom {
+        HookRoom(0)
+    }
+
     /// The room of a text no hook prints.
     pub fn endless() -> HookRoom {
         HookRoom(usize::MAX)
+    }
+
+    /// How many units are left.
+    pub fn left(self) -> usize {
+        self.0
     }
 
     /// Whether `text` fits, taking its room when it does.
@@ -30,6 +45,16 @@ impl HookRoom {
         let left = self.0.checked_sub(text.encode_utf16().count());
         self.0 = left.unwrap_or(self.0);
         left.is_some()
+    }
+
+    /// One of `among` equal shares of the room left; all of it for none.
+    pub fn share(self, among: usize) -> HookRoom {
+        HookRoom(self.0 / among.max(1))
+    }
+
+    /// The room left but for `kept` characters; none where it has no more than these.
+    pub fn less(self, kept: usize) -> HookRoom {
+        HookRoom(self.0.saturating_sub(kept))
     }
 
     /// Half of the room left.

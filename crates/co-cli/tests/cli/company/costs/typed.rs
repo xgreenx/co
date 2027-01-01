@@ -141,6 +141,7 @@ const PUSHED: &str = "refs/heads/the-page $HEAD refs/heads/the-page 000000000000
 /// The command lines counted, those that run most often first. They run in this order over one store.
 pub(super) const TYPED: &[Typed] = &[
     typed("developer", "hook post").given(POST),
+    typed("developer", "hook beside --room 9000").given(POST),
     typed("developer", "hook write").given(WRITE),
     typed("developer", "hook write").given(BUILDS),
     typed("developer", "hook prompt").given(PROMPT),
@@ -169,10 +170,45 @@ pub(super) const TYPED: &[Typed] = &[
     typed("developer", "task show $TASK").may(&[LOGS, STAMPS]),
     typed("developer", "task quiet").may(&[PLANS, STAMPS]),
     typed("developer", "pr link $TASK $PR").may(&[NAMED]),
+    typed("developer", "change open $TASK --body-file -")
+        .given("The brakes hold on a wet road.")
+        .may(&[
+            PLANS,
+            grows(
+                What::Looks,
+                2,
+                "the time of each task's log: for the number that is next, and for the row that it takes",
+            ),
+            VERDICTS,
+            GH_AND_GIT,
+        ])
+        .then(&[LOGS, STAMPS, VERDICTS, GH_AND_GIT]),
+    typed("developer", "look built $TASK Menu $TASK/Bar || [ $? = 1 ]").may(&[NAMED]),
+    typed("developer", "pr says $PR --waits main").may(&[ASKED_OF_GITHUB, GH_AND_GIT]),
+    // It writes the blank form, which names the row; typed again, it is refused for the gaps.
+    typed("developer", "pr hand $PR")
+        .may(&[LOGS, STAMPS, ASKED_OF_GITHUB, GH_AND_GIT])
+        .then(&[NAMED, ASKED_OF_GITHUB, GH_AND_GIT]),
     typed("team-lead", "pr tag $PR security").may(&[LOGS, STAMPS]),
     typed("team-lead", "pr helped $PR mended --took 10m").may(&[LOGS, STAMPS]),
+    typed("manager", "pr hand-up $PR why").may(&[LOGS, STAMPS]),
+    // It ends with 1: no lint of the company runs.
+    typed("team-lead", "pr pass $PR --file a/b.rs --because no || [ $? = 1 ]")
+        .may(&[LOGS, STAMPS, ASKED_OF_GITHUB, GH_AND_GIT]),
     typed("developer", "run list"),
-    typed("developer", "take $TASK Bar").may(&[PLANS, STAMPS]),
+    // It ends with 1: no run is kept there.
+    typed("developer", "run show 1 || [ $? = 1 ]"),
+    // It ends with 1: no run is kept there.
+    typed("developer", "run mend 1 || [ $? = 1 ]").may(&[grows(
+        What::Files,
+        0,
+        "the staff's log, which names who asks",
+    )]),
+    typed("developer", "take $TASK Bar")
+        .may(&[PLANS, STAMPS])
+        .then(&[NAMED]),
+    // It ends with 1: the row builds no point of the owner.
+    typed("developer", "point $TASK Bar 'P-0001.1=as asked' || [ $? = 1 ]").may(&[NAMED]),
     typed(
         "developer",
         "finish $TASK Bar --result https://example.org/left --seen 'the page there: it opens' --part 1=done",
@@ -200,6 +236,8 @@ pub(super) const TYPED: &[Typed] = &[
     typed("developer", "tell $TASK --body-file -")
         .given("hello")
         .may(&[NAMED]),
+    typed("developer", "findings known").may(&[LOGS, STAMPS]),
+    typed("developer", "findings known --weeks").may(&[LOGS, STAMPS]),
     typed("developer", "gripe slow").may(&[NAMED]),
     typed("developer", "gripes").may(&[NAMED]),
     typed("manager", "gripes end --no 'it is quick' G-0001").may(&[NAMED]),
@@ -220,6 +258,7 @@ pub(super) const TYPED: &[Typed] = &[
     typed("manager", "task needed --because used $TASK").may(&[NAMED]),
     typed("manager", "task move $TASK now").may(&[LOGS, STAMPS]),
     typed("manager", "task release $TASK").may(&[NAMED]),
+    typed("manager", "task thread T-0002/Menu").may(&[NAMED]),
     typed("developer", "research new wallet"),
     typed("developer", "research run wallet || [ $? = 1 ]"),
     typed("developer", "research show wallet || [ $? = 1 ]"),
@@ -239,9 +278,15 @@ pub(super) const TYPED: &[Typed] = &[
         .may(&[LOGS, STAMPS]),
     typed("manager", "staff rest dev-7 --because sick").may(&[LOGS, STAMPS]),
     typed("manager", "staff rest dev-7 --end").may(&[LOGS, STAMPS]),
+    typed("manager", "staff size full").may(&[LOGS, STAMPS]),
     typed("manager", "staff fire dev-7").may(&[LOGS, STAMPS]),
     typed("developer", "pr state $PR").may(&[LOGS, STAMPS_TWICE, VERDICTS, ASKED_OF_GITHUB, GH_AND_GIT]),
     typed("architect", "pr diff $PR").may(&[LOGS, STAMPS_TWICE, ASKED_OF_GITHUB, GH_AND_GIT]),
+    typed("developer", "pr words $PR").may(&[ASKED_OF_GITHUB, GH_AND_GIT]),
+    // It ends with 1: no daemon answers it.
+    typed("team-lead", "pr theirs || [ $? = 1 ]"),
+    // It ends with 1: a member opened the request.
+    typed("team-lead", "pr reply $PR || [ $? = 1 ]").may(&[LOGS, STAMPS]),
     typed("architect", "verdict $TASK $PR --sha $HEAD --findings $REVIEW").may(&[
         LOGS,
         grows(
@@ -258,22 +303,38 @@ pub(super) const TYPED: &[Typed] = &[
         0,
         "git tells the commits that go out and their texts",
     )]),
+    // The sample's settings turn no lint on, so nothing is asked about the change.
+    typed("developer", "callers lints --since HEAD~1"),
     typed("developer", "callers uses --since HEAD~1").may(&[grows(
         What::Programs,
         0,
         "git tells what the change does and who uses its names",
     )]),
+    // It ends with 1: no commit of the clone has an index.
+    typed("developer", "code start || [ $? = 1 ]").may(&[grows(
+        What::Programs,
+        0,
+        "git names the last commit, whose index is looked for",
+    )]),
     typed("developer", "commands"),
-    typed("developer", "free-functions").given(r#"{"lints":[],"files":[]}"#),
+    typed("developer", "unreleased"),
+    typed("developer", "free-functions")
+        .given(r#"{"lints":[],"bounds":{"lines":200,"words":50},"files":[]}"#),
+    typed("developer", "carried-clippy"),
     typed("developer", "settings acts ."),
     // It ends with 3: the sample's settings ask nothing about the ways to a change.
     typed("developer", "settings project || [ $? = 3 ]").then(&[grows(
         What::Programs,
         0,
-        "git tells whether the clone holds Rust, and its main branch",
+        "git tells whether the clone holds Rust",
     )]),
     typed("developer", "github"),
-    typed("developer", "take T-0003 Bar").may(&[PLANS, STAMPS]),
+    typed("developer", "take T-0003 Bar")
+        .may(&[PLANS, STAMPS])
+        .then(&[NAMED]),
+    typed("developer", "summary T-0003 Bar --body-file -")
+        .given("The bar is built.")
+        .may(&[NAMED]),
     typed(
         "developer",
         "leave --why w --done d --left l --tried t --known k --changes none --no-clone T-0003/Bar 'Which docs?'",
@@ -308,7 +369,13 @@ pub(super) const ASKS: &[Asks] = &[
     asks("developer", "take", &["queue.open", "rows.free"]),
     asks("developer", "task list", &["store.board"]),
     asks("developer", "staff list", &["staff.list"]),
+    asks("developer", "staff overview", &["staff.overview"]),
     asks("developer", "wait show 1", &["wait.list"]),
+    asks(
+        "developer",
+        "findings known --row",
+        &["queue.open", "findings.row"],
+    ),
     asks("developer", "pr first oven --because main", &["pr.first"]),
     asks("developer", "pr apart oven --because main", &["pr.apart"]),
     asks("developer", "pr hold --reason no $PR", &["pr.hold"]),
@@ -324,17 +391,32 @@ pub(super) const ASKS: &[Asks] = &[
         &["question.ask"],
     ),
     asks("manager", "page list", &["sign_in.list"]),
+    asks("developer", "slack ask --file /dev/stdin", &["slack.basis"])
+        .given("[[question]]\ntext = \"Why?\"\n"),
     asks("developer", "docker done $TASK", &["docker.done"]),
     asks("developer", "aws session test", &["aws.session"]),
     asks("developer", "gh-app git-credential get", &["gh.token"]).given(LOGIN),
     asks(
         "developer",
         "pr state $PR",
-        &["pr.state", "pr.settings", "calls.read"],
+        &["pr.state", "pr.settings", "calls.read", "pr.place"],
     ),
     asks("developer", "prs --json", &["prs.read"])
         .given(r#"{"prs":["https://github.com/ada/company/pull/100"]}"#),
     asks("developer", "pr take", &["calls.take"]),
+    asks(
+        "developer",
+        "start developer -- /usr/bin/true",
+        &["staff.start"],
+    ),
+    asks("developer", "pr leave $PR", &["calls.leave"]),
+    asks("developer", "change take", &["calls.take"]),
+    asks("developer", "change leave C-0001", &["calls.leave"]),
+    asks(
+        "developer",
+        "change merge C-0001",
+        &["queue.open", "change.merge"],
+    ),
     asks(
         "developer",
         "pr propose $PR --none busy",
@@ -346,6 +428,7 @@ pub(super) const ASKS: &[Asks] = &[
         &["self_merge.look", "self_merge.standing"],
     ),
     asks("developer", "word show W-0001", &["word.show"]),
+    asks("developer", "slack thread S-0007", &["slack.thread"]),
     asks("developer", "answer Q-0001 yes", &["question.answer"]),
     asks("developer", "docker extend $TASK", &["docker.extend"]),
     asks(
@@ -364,8 +447,8 @@ pub(super) const ASKS: &[Asks] = &[
         "msg park --until M-0002 --reason r M-0001",
         &["queue.resolve"],
     ),
-    asks("developer", "msg move M-0001", &["msg.move"]),
     asks("manager", "msg gate on", &["queue.gate"]),
+    asks("developer", "action T-0001/Menu", &["action.held"]),
     asks("developer", "wait add --recommend r look", &["wait.add"]),
     asks("developer", "wait done 1", &["wait.done"]),
     asks("developer", "wait edit --what look 1", &["wait.edit"]),
@@ -375,14 +458,17 @@ pub(super) const ASKS: &[Asks] = &[
 /// depends on the programs that run beside it. `staff card` and `task new` ask the repository that holds the program's
 /// tables for its main, so what they need is there in one checkout and not in another. `pr merge`, `pr join` and the
 /// others of `self-merge` refuse a copy of the store, `plan split` asks GitHub for a merge, `pr design` pushes a branch
-/// there, and `run add` starts a run that outlives it. `cargo`, `forge`, `playwright` and `run hand` start a program whose asks are its own.
+/// there, and `run add` starts a run that outlives it. `init` runs before a company has settings, and so says no counts.
+/// `git-ssh` and `run hand` start a program whose asks are its own. `yes` takes no run without a
+/// terminal.
 pub(super) const UNMEASURED: &[&str] = &[
     "agent",
     "callers keep",
     "callers make",
     "callers of",
+    "callers tests",
     "callers traces",
-    "cargo",
+    "callers unsorted",
     "claude",
     "costs",
     "daemon",
@@ -394,24 +480,21 @@ pub(super) const UNMEASURED: &[&str] = &[
     "decision sort",
     "decision work",
     "disk",
-    "forge",
     "gh-app gh",
     "git",
+    "git-ssh",
     "handover",
     "harness run",
     "hook triggers",
+    "init",
     "lock",
     "look fails",
     "look later",
-    "look take",
-    "look waits",
-    "look works",
     "memory learned",
     "memory look",
     "memory propose",
     "memory read",
     "msg hand",
-    "msg ring",
     "needs",
     "note end",
     "note recheck",
@@ -419,7 +502,6 @@ pub(super) const UNMEASURED: &[&str] = &[
     "page live",
     "page secret",
     "plan split",
-    "playwright",
     "pr design",
     "pr join",
     "pr merge",
@@ -437,6 +519,7 @@ pub(super) const UNMEASURED: &[&str] = &[
     "route",
     "run add",
     "run again",
+    "run anew",
     "run call",
     "run hand",
     "run hold",
@@ -447,6 +530,10 @@ pub(super) const UNMEASURED: &[&str] = &[
     "self-merge list",
     "self-merge off",
     "self-merge on",
+    "server check",
+    "server picked",
+    "server prepare",
+    "server run",
     "settings check",
     "settings lay",
     "settings stamp",
@@ -454,6 +541,7 @@ pub(super) const UNMEASURED: &[&str] = &[
     "shape ask",
     "shape not",
     "shape taken",
+    "slack done",
     "slack drop",
     "slack forget",
     "slack key",
@@ -470,7 +558,9 @@ pub(super) const UNMEASURED: &[&str] = &[
     "timeout",
     "update duties",
     "update fetch",
+    "update samples",
     "update try",
     "version",
     "webhook",
+    "yes",
 ];

@@ -74,11 +74,12 @@ impl Prepared {
 }
 
 /// A folder to copy.
-pub(crate) struct Folder<'a>(pub(crate) &'a Path);
+#[derive(Debug)]
+pub struct Folder<'a>(pub &'a Path);
 
 impl Folder<'_> {
-    /// Copies the folder to `to`: on APFS as one clone, elsewhere file by file.
-    pub(crate) fn copy(&self, to: &Path) -> io::Result<()> {
+    /// Copies the folder to `to`, which must not exist: on APFS as one clone, elsewhere file by file.
+    pub fn copy(&self, to: &Path) -> io::Result<()> {
         #[cfg(target_vendor = "apple")]
         {
             use rustix::{

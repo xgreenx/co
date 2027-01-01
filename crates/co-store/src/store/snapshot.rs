@@ -150,8 +150,8 @@ impl Commit {
 
 impl Snapshot<'_> {
     /// The task's `plan.md` as `co plan` last wrote it: at the branch's last commit whose subject names
-    /// `<task>: plan.md`, so a hand edit committed since, which any member can make, decides nothing that rests on the
-    /// plan. Empty when `co plan` wrote none; a plain folder has only the file.
+    /// `<task>: plan.md` or the task's creation, so a hand edit committed since, which any member can
+    /// make, decides nothing that rests on the plan. Empty when `co plan` wrote none; a plain folder has only the file.
     pub fn planned(&self, task_id: &str) -> Result<String, StoreError> {
         let commit = match &self.record {
             Record::Folder => return self.text(task_id, TaskFile::Plan),

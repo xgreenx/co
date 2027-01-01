@@ -1,10 +1,17 @@
-//! Members put to rest: `co` offers them no work until somebody calls them by name.
+//! Members put to rest: `co` offers them no work until somebody ends their rest.
 
-use std::fmt;
+use std::{
+    collections::BTreeSet,
+    fmt,
+    ops::Range,
+};
 
 use co_core::{
     At,
+    Body,
+    MANAGER,
     Refusal,
+    StaffLimits,
 };
 use jiff::Timestamp;
 use serde::{
@@ -14,11 +21,14 @@ use serde::{
 
 use super::{
     Change,
+    Member,
     Roster,
 };
+use crate::task::Task;
 
-/// A member put to rest: it gets no look, no free row, no call for a review and no reminder of a later look. A message
-/// to it by name still reaches it.
+/// A member put to rest: it gets no look, no free row, no call for a review and no reminder of a later look. It
+/// ends its open requests and answers what it owes; from then on its messages wait unread until its rest ends, as its rows
+/// do from the start.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Rest {
     /// Since when.
@@ -29,6 +39,10 @@ pub struct Rest {
     pub by: String,
     /// Why.
     pub why: String,
+    /// The size of the company that has no place for the member; none where somebody put this one to rest, whom no size
+    /// brings back.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<String>,
 }
 
 /// The end of a member's rest.
@@ -54,24 +68,83 @@ impl Roster {
         self.rests.get(name)
     }
 
-    /// The line at `now` by which `by` puts the member `name` to rest.
+    /// The sessions of the members put to rest.
+    pub(crate) fn resting(&self) -> BTreeSet<String> {
+        let members = self.members().iter();
+        let resting = members.filter(|member| self.rest_of(&member.name).is_some());
+        resting.map(|member| member.session.clone()).collect()
+    }
+
+    /// When the member `name` was at rest; a rest that stands has no end yet.
+    pub fn rest_times(&self, name: &str) -> Vec<Range<Timestamp>> {
+        let ended = self.ended_rests.get(name).into_iter().flatten().cloned();
+        let stands = self
+            .rest_of(name)
+            .map(|rest| rest.at.into()..Timestamp::MAX);
+        ended.chain(stands).collect()
+    }
+
+    /// When whoever had `row` of `task` was at rest: each of its takers from their take until the next one.
+    pub fn rests_on(&self, task: &Task, row: &str) -> Vec<Range<Timestamp>> {
+        let takes = task
+            .events_of(row)
+            .filter_map(|(_, event)| match &event.body {
+                Body::Taken(taken) => Some((Timestamp::from(event.at), &*taken.name)),
+                _ => None,
+            });
+        let takes: Vec<(Timestamp, &str)> = takes.collect();
+        let next = takes.iter().skip(1).map(|(at, _)| *at);
+        let had = takes.iter().zip(next.chain([Timestamp::MAX]));
+        let rests = had.flat_map(|((since, name), until)| {
+            let rests = self.rest_times(name).into_iter();
+            rests.map(move |rest| rest.start.max(*since)..rest.end.min(until))
+        });
+        rests.filter(|rest| !rest.is_empty()).collect()
+    }
+
+    /// Ends the rest of the member `name` at `at`, where one stands.
+    pub(crate) fn ends_rest(&mut self, name: &str, at: At) {
+        if let Some(rest) = self.rests.remove(name) {
+            let ended = rest.at.into()..at.into();
+            self.ended_rests
+                .entry(name.to_owned())
+                .or_default()
+                .push(ended);
+        }
+    }
+
+    /// The line at `now` by which `by` puts the member `name` to rest: one at rest stays there since the same moment, so an ask
+    /// that waits for its rest's end does not wake it. Refused where that leaves no manager at work. One whom
+    /// `limits` keeps off is not at work.
     pub fn put_to_rest(
         &self,
         name: &str,
         by: &str,
         why: &str,
-        now: Timestamp,
+        (now, limits): (Timestamp, &StaffLimits),
     ) -> Result<Change, Refusal> {
         let member = self.on_staff(name)?;
         let why = why.trim();
         if why.is_empty() {
             return Err(Refusal::new("--because: say why the member rests"));
         }
+        let manages = |other: &&Member| {
+            other.role == MANAGER
+                && other.name != member.name
+                && self.rest_of(&other.name).is_none()
+                && limits.off(&other.name).is_none()
+        };
+        if member.role == MANAGER && !self.members().iter().any(|other| manages(&other)) {
+            return Err(Refusal::new(format!(
+                "{name} is the last manager at work, who hears what nobody else can: end another one's rest first"
+            )));
+        }
         Ok(Change::Rest(Rest {
-            at: At::exact(now),
+            at: self.rest_of(name).map_or(At::exact(now), |rest| rest.at),
             name: member.name.clone(),
             by: by.to_owned(),
             why: why.to_owned(),
+            size: None,
         }))
     }
 

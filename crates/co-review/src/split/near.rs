@@ -26,6 +26,7 @@ use super::{
     NAMED,
     Owned,
     Splits as _,
+    Unanswered,
 };
 use crate::{
     company::{
@@ -147,26 +148,26 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         Ok(NearRows(rows))
     }
 
-    /// Refused where `split`, the line of `rewrite` that makes `text` of the plan `held`, has an answer that says nothing of
-    /// the open rows near to a new one.
+    /// What `rewrite` lacks where `split`, its line that makes `text` of the plan `held`, has an answer that says nothing of
+    /// the open rows near to a new one; none where it says it, or there is none.
     pub(crate) fn answers_near(
         &self,
         rewrite: &Rewrite<'_>,
         split: &PlanSplit,
         (held, text): (&str, &str),
-    ) -> Result<(), CompanyError> {
+    ) -> Result<Option<Unanswered>, CompanyError> {
         let silent = split.answer.as_ref().is_some_and(|why| why.near.is_none());
         if !silent
             || self
                 .near_rows(rewrite.task_id, &split.rows, (held, text))?
                 .is_empty()
         {
-            return Ok(());
+            return Ok(None);
         }
         let why =
             "a new row is near an open one, and the answer says nothing under `near`";
         let lacks = rewrite.unanswered(split.rows.clone(), (held, text), why.to_owned());
-        Err(Box::new(lacks).into())
+        Ok(Some(lacks))
     }
 }
 

@@ -1,0 +1,31 @@
+# The tools of Claude Code that a woken member's session starts without: each one's description costs tokens on every call.
+# A company's own `[unused_tools]` in `wake.toml` takes a tool back with `<name> = false`, and adds one with `true`.
+
+[unused_tools]
+# Pages and designs.
+Artifact = true
+ArtifactComments = true
+ArtifactData = true
+DesignSync = true
+# Schedules, and pushes to the owner's devices.
+CronCreate = true
+CronDelete = true
+CronList = true
+ScheduleWakeup = true
+RemoteTrigger = true
+PushNotification = true
+SendUserFile = true
+NotebookEdit = true
+LSP = true
+# A card has its member read a skill with `cat`.
+Skill = true
+SearchPlugins = true
+SuggestPluginInstall = true
+SuggestSkills = true
+ListPlugins = true
+ListSkills = true
+SearchSkills = true
+# Questions and plans for a person, whom the turn of a wake does not have.
+AskUserQuestion = true
+EnterPlanMode = true
+ExitPlanMode = true

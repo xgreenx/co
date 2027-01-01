@@ -1,7 +1,8 @@
 //! Who calls a function: the ways from a changed name up to the command, hook, duty, route or button that a person or a
 //! program uses.
 
-#![deny(dead_code)]
+// What `apart` alone uses is dead without it.
+#![cfg_attr(feature = "apart", deny(dead_code))]
 #![deny(missing_docs)]
 #![deny(
     clippy::expect_used,
@@ -11,40 +12,61 @@
     clippy::unwrap_used
 )]
 
+mod answered;
+#[cfg(feature = "apart")]
+mod apart;
 mod arguments;
 mod build;
 mod cases;
-mod change;
+mod checkout;
 mod commands;
 mod compiled;
+mod contracts;
+mod copy;
+mod counted;
 mod doors;
 mod facts;
 mod fence;
 mod fenced;
-mod graph;
 mod index;
 mod known;
+mod libraries;
 mod lines;
+mod links;
 mod lints;
+mod loaded;
+mod manifests;
+mod missing;
 mod names;
+mod note;
+mod opened;
 mod page;
-mod reaches;
+mod parts;
+mod picks;
+mod ran;
+mod read_by;
+mod reader;
+mod remarks;
 mod rules;
 mod scip;
 mod script;
-mod shelf;
+mod submodules;
 mod symbol;
 mod testcode;
+mod tests;
 mod texts;
 mod toolchain;
-mod traces;
-mod uses;
-mod walk;
+mod typescript;
 mod workspaces;
 
-/// The branch that origin calls its main one, as the clone was told.
-pub const ORIGIN_HEAD: &str = "refs/remotes/origin/HEAD";
-
+pub use answered::{
+    Answered,
+    MOST_PACKED,
+    NotRead,
+    Question,
+};
+#[cfg(feature = "apart")]
+pub use apart::*;
 pub use build::BuildError;
 pub use co_facts::Find;
 pub use compiled::{
@@ -53,6 +75,7 @@ pub use compiled::{
     Compiled,
     Whose,
 };
+pub use contracts::Switched;
 pub use fence::{
     Bounds,
     FenceError,
@@ -60,61 +83,70 @@ pub use fence::{
     STOP,
 };
 pub use fenced::FencedError;
-pub use index::Index;
-pub use names::NameKind;
-pub use reaches::{
-    Answer,
-    Asked,
-    Caller,
-    Changed,
-    Entries,
-    Entry,
-    EntryTraces,
+pub use index::{
+    Cut,
+    Index,
     Kind,
+    MAKER,
     Place,
-    Reaches,
     Source,
-    Step,
-    Trace,
-    WIDE,
-    Way,
+    What,
 };
-pub use scip::NotScip;
-pub use shelf::{
-    Brought,
-    MainBranch,
+pub use lints::{
+    IN_LOOP,
+    NOT_KNOWN,
+    STORED,
+    Touched,
+};
+pub use missing::Language;
+pub use names::NameKind;
+pub use note::{
     NoIndex,
     Note,
     Reading,
-    Shelf,
-    ShelfError,
-    TraceShelf,
     Why,
 };
-pub use texts::Files;
+pub use opened::{
+    Lent,
+    NoFolder,
+    Opened,
+    Started,
+};
+pub use ran::{
+    RECORD,
+    RanFunction,
+    Record,
+};
+pub use read_by::{
+    Feature,
+    Limits,
+    NoFeature,
+    ReadBy,
+    USUAL,
+};
+pub use reader::{
+    NoPart,
+    Reader,
+    Readers,
+};
+pub use remarks::Remarks;
+pub use scip::NotScip;
+pub use script::is_script;
+pub use tests::{
+    Affected,
+    NoList,
+    Picked,
+    Test,
+};
+pub use texts::{
+    Files,
+    MOST_TEXT,
+};
 pub use toolchain::{
     CLIPPY,
     Compiler,
+    TESTED_CLIPPY,
     hand_over,
 };
-pub use traces::{
-    COUNTED,
-    Count,
-    Each,
-    Pick,
-    Traces,
-};
-pub use uses::{
-    Beside,
-    FileNames,
-    Found,
-    Read,
-    TooManyNames,
-    Use,
-    Used,
-    Uses,
-};
-pub use workspaces::{
-    NoWorkspace,
-    Workspaces,
-};
+pub use typescript::ScriptPrograms;
+pub use workspaces::NoWorkspace;

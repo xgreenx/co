@@ -1,9 +1,14 @@
 //! `github.read`: what a command reads of GitHub on the owner's login, asked of the daemon, which alone holds it.
 
 use std::{
-    collections::HashMap,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+        HashMap,
+    },
     fmt::Display,
     path::Path,
+    str::FromStr,
     time::Duration,
 };
 
@@ -57,6 +62,8 @@ use crate::github::{
     held::in_parts,
     pull_request::{
         Activity,
+        BranchChecks,
+        Carrier,
         Ci,
         Compare,
         FileDiff,
@@ -67,6 +74,7 @@ use crate::github::{
         MergeState,
         Merged,
         Note,
+        OpenHead,
         OpenPull,
         Opened,
         PostId,
@@ -75,6 +83,7 @@ use crate::github::{
         SearchHit,
         SearchKind,
         Settlement,
+        Spoken,
         Tips,
     },
     record::HeadRecord,
@@ -201,10 +210,10 @@ impl TryFrom<String> for RefName {
     }
 }
 
-impl TryFrom<&str> for RefName {
-    type Error = NoRefName;
+impl FromStr for RefName {
+    type Err = NoRefName;
 
-    fn try_from(name: &str) -> Result<RefName, NoRefName> {
+    fn from_str(name: &str) -> Result<RefName, NoRefName> {
         name.to_owned().try_into()
     }
 }
@@ -253,6 +262,9 @@ pub enum Read {
     PrStates {
         prs: Vec<PullRequestRef>,
     },
+    Activity {
+        prs: Vec<PullRequestRef>,
+    },
     Looks {
         prs: Vec<PullRequestRef>,
     },
@@ -295,6 +307,9 @@ pub enum Read {
     Conversation {
         pr: PullRequestRef,
     },
+    Inline {
+        pr: PullRequestRef,
+    },
     ByInsider {
         pr: PullRequestRef,
         posted: PostId,
@@ -304,6 +319,10 @@ pub enum Read {
     },
     RepoDefaultBranch {
         repo: Repo,
+    },
+    BranchChecks {
+        repo: Repo,
+        branch: RefName,
     },
     Guarded {
         repo: Repo,
@@ -339,6 +358,7 @@ impl Read {
             | Read::Copied { repo, .. }
             | Read::CopiedTexts { repo, .. }
             | Read::RepoDefaultBranch { repo }
+            | Read::BranchChecks { repo, .. }
             | Read::Guarded { repo, .. }
             | Read::OpenPr { repo, .. }
             | Read::OpenPulls { repo }
@@ -348,6 +368,7 @@ impl Read {
             | Read::MergeStates { prs }
             | Read::Heads { prs }
             | Read::PrStates { prs }
+            | Read::Activity { prs }
             | Read::Looks { prs }
             | Read::Settlements { prs } => prs.iter().map(|pr| &pr.repo).collect(),
             Read::Touched { pr }
@@ -357,6 +378,7 @@ impl Read {
             | Read::MergedBelow { pr }
             | Read::Reviews { pr }
             | Read::Conversation { pr }
+            | Read::Inline { pr }
             | Read::ByInsider { pr, .. }
             | Read::PrText { pr }
             | Read::IssueText { issue: pr } => vec![&pr.repo],
@@ -378,6 +400,7 @@ impl Read {
             Read::MergeStates { prs } => Told::whole(&github.merge_states(prs)?),
             Read::Heads { prs } => Told::whole(&github.heads(prs)?),
             Read::PrStates { prs } => Told::whole(&github.pr_states(prs)?),
+            Read::Activity { prs } => Told::whole(&github.activity(prs)?),
             Read::Looks { prs } => Told::whole(&github.looks(prs)?),
             Read::Settlements { prs } => Told::whole(&github.settlements(prs)?),
             Read::ChangedFiles { pr, head } => {
@@ -394,12 +417,16 @@ impl Read {
             Read::MergedBelow { pr } => Told::whole(&github.merged_below(pr)?),
             Read::Reviews { pr } => Told::whole(&github.reviews(pr)?),
             Read::Conversation { pr } => Told::whole(&github.conversation(pr)?),
+            Read::Inline { pr } => Told::whole(&github.inline(pr)?),
             Read::ByInsider { pr, posted } => {
                 Told::whole(&github.by_insider(pr, *posted)?)
             }
             Read::PrText { pr } => Told::whole(&github.pr_text(pr)?),
             Read::RepoDefaultBranch { repo } => {
                 Told::whole(&github.repo_default_branch(repo)?)
+            }
+            Read::BranchChecks { repo, branch } => {
+                Told::whole(&github.branch_checks(repo, branch.as_str())?)
             }
             Read::Guarded { repo, branch } => {
                 Told::whole(&github.guarded(repo, branch.as_str())?)
@@ -693,7 +720,7 @@ impl<D: Daemon + Sync, G: GitHub> GitHub for DaemonReads<D, G> {
                 let repo = repo.clone();
                 let named = match text.parse() {
                     Ok(number) => Named::Number(number),
-                    Err(_) => Named::Branch(text.try_into()?),
+                    Err(_) => Named::Branch(text.parse()?),
                 };
                 Ok(Read::PullRequest { repo, named })
             },
@@ -711,7 +738,11 @@ impl<D: Daemon + Sync, G: GitHub> GitHub for DaemonReads<D, G> {
     }
 
     fn activity(&self, prs: &[PullRequestRef]) -> Result<Answers<Activity>> {
-        self.alone_each(prs, |github, prs| github.activity(prs))
+        self.read_each(
+            prs,
+            |github, prs| github.activity(prs),
+            |prs| Read::Activity { prs },
+        )
     }
 
     fn touched(&self, pr: &PullRequestRef) -> Result<Touched> {
@@ -807,8 +838,8 @@ impl<D: Daemon + Sync, G: GitHub> GitHub for DaemonReads<D, G> {
             || {
                 Ok(Read::Compare {
                     repo: repo.clone(),
-                    base: base.try_into()?,
-                    head: head.try_into()?,
+                    base: base.parse()?,
+                    head: head.parse()?,
                 })
             },
         )
@@ -821,6 +852,18 @@ impl<D: Daemon + Sync, G: GitHub> GitHub for DaemonReads<D, G> {
             head: head.clone(),
         };
         self.copied(&ask, || self.compare(repo, base.as_str(), head.as_str()))
+    }
+
+    fn known(&self, repo: &Repo, commits: &BTreeSet<Sha>) -> Result<BTreeSet<Sha>> {
+        self.alone(|github| github.known(repo, commits))
+    }
+
+    fn carriers(
+        &self,
+        repo: &Repo,
+        commits: &BTreeSet<Sha>,
+    ) -> Result<BTreeMap<Sha, Vec<Carrier>>> {
+        self.alone(|github| github.carriers(repo, commits))
     }
 
     fn contains(&self, repo: &Repo, ancestor: &Sha, head: &str) -> Result<bool> {
@@ -861,6 +904,13 @@ impl<D: Daemon + Sync, G: GitHub> GitHub for DaemonReads<D, G> {
         )
     }
 
+    fn inline(&self, pr: &PullRequestRef) -> Result<Vec<Spoken>> {
+        self.read(
+            |github| github.inline(pr),
+            || Ok(Read::Inline { pr: pr.clone() }),
+        )
+    }
+
     fn by_insider(&self, pr: &PullRequestRef, posted: PostId) -> Result<bool> {
         self.read(
             |github| github.by_insider(pr, posted),
@@ -887,13 +937,25 @@ impl<D: Daemon + Sync, G: GitHub> GitHub for DaemonReads<D, G> {
         )
     }
 
+    fn branch_checks(&self, repo: &Repo, branch: &str) -> Result<BranchChecks> {
+        self.read(
+            |github| github.branch_checks(repo, branch),
+            || {
+                Ok(Read::BranchChecks {
+                    repo: repo.clone(),
+                    branch: branch.parse()?,
+                })
+            },
+        )
+    }
+
     fn guarded(&self, repo: &Repo, branch: &str) -> Result<bool> {
         self.read(
             |github| github.guarded(repo, branch),
             || {
                 Ok(Read::Guarded {
                     repo: repo.clone(),
-                    branch: branch.try_into()?,
+                    branch: branch.parse()?,
                 })
             },
         )
@@ -905,7 +967,7 @@ impl<D: Daemon + Sync, G: GitHub> GitHub for DaemonReads<D, G> {
             || {
                 Ok(Read::OpenPr {
                     repo: repo.clone(),
-                    branch: branch.try_into()?,
+                    branch: branch.parse()?,
                 })
             },
         )
@@ -941,6 +1003,15 @@ impl<D: Daemon + Sync, G: GitHub> GitHub for DaemonReads<D, G> {
         self.alone(|github| github.runs(repo, workflow, event, branch))
     }
 
+    fn queued_runs(
+        &self,
+        repo: &Repo,
+        workflow: &str,
+        branch: &str,
+    ) -> Result<Vec<WorkflowRun>> {
+        self.alone(|github| github.queued_runs(repo, workflow, branch))
+    }
+
     fn workflow_run(&self, run: &RunRef, workflow: &str) -> Result<WorkflowRun> {
         self.alone(|github| github.workflow_run(run, workflow))
     }
@@ -948,7 +1019,7 @@ impl<D: Daemon + Sync, G: GitHub> GitHub for DaemonReads<D, G> {
     fn merged(
         &self,
         repo: &Repo,
-        head: &Sha,
+        head: &str,
         after: Option<&Sha>,
     ) -> Result<Vec<Landed>> {
         self.alone(|github| github.merged(repo, head, after))
@@ -962,6 +1033,10 @@ impl<D: Daemon + Sync, G: GitHub> GitHub for DaemonReads<D, G> {
         self.alone(|github| github.newest(repo))
     }
 
+    fn repositories(&self, owner: &str) -> Result<Vec<Repo>> {
+        self.alone(|github| github.repositories(owner))
+    }
+
     fn open_pulls(&self, repo: &Repo) -> Result<Vec<OpenPull>> {
         self.read(
             |github| github.open_pulls(repo),
@@ -969,8 +1044,9 @@ impl<D: Daemon + Sync, G: GitHub> GitHub for DaemonReads<D, G> {
         )
     }
 
-    fn run_file(&self, run: &RunRef, name: &str, most: u64) -> Result<String> {
-        self.alone(|github| github.run_file(run, name, most))
+    // The daemon alone follows whole accounts, and it reads by itself.
+    fn open_heads(&self, repos: &[Repo]) -> BTreeMap<Repo, Result<Vec<OpenHead>>> {
+        self.app.open_heads(repos)
     }
 
     fn annotations(&self, repo: &Repo, check_run: u64) -> Result<Vec<Annotation>> {
@@ -1004,7 +1080,7 @@ impl<D: Daemon + Sync, G: GitHub> GitHub for DaemonReads<D, G> {
                 Ok(Read::FileTexts {
                     repo: repo.clone(),
                     paths: paths.iter().map(|path| (*path).to_owned()).collect(),
-                    at: git_ref.try_into()?,
+                    at: git_ref.parse()?,
                 })
             },
         )

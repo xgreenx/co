@@ -20,6 +20,9 @@ use tempfile::TempDir;
 
 use crate::settings::settings;
 
+#[cfg(target_os = "macos")]
+mod macos;
+
 type Outcome = Result<(), Box<dyn Error>>;
 
 /// The shim's text, as co lays it at `bin/shims/git`.
@@ -39,10 +42,10 @@ const APP: &str = "lin-app[bot]";
 
 /// A company's checkout with its `co` and shim, a worktree of it, as the task store is one, a clone of its own, and a
 /// repository of somebody else's.
-struct Office(TempDir);
+pub(crate) struct Office(TempDir);
 
 impl Office {
-    fn open() -> Result<Office, Box<dyn Error>> {
+    pub(crate) fn open() -> Result<Office, Box<dyn Error>> {
         let office = Office(tempfile::tempdir()?);
         for folder in ["main/bin/shims", "main/build/git-hooks/company"] {
             fs::create_dir_all(office.path(folder))?;
@@ -88,7 +91,7 @@ impl Office {
         Ok(office)
     }
 
-    fn path(&self, name: &str) -> PathBuf {
+    pub(crate) fn path(&self, name: &str) -> PathBuf {
         self.0.path().join(name)
     }
 
@@ -99,7 +102,12 @@ impl Office {
             .script(&format!("#!/bin/sh\n{text}\n"))?)
     }
 
-    fn command(&self, git: impl AsRef<Path>, folder: &str, args: &[&str]) -> Command {
+    pub(crate) fn command(
+        &self,
+        git: impl AsRef<Path>,
+        folder: &str,
+        args: &[&str],
+    ) -> Command {
         let mut command = Command::new(git.as_ref());
         command.args(args).current_dir(self.path(folder));
         command
@@ -334,43 +342,6 @@ fn a_read_finds_the_real_git_behind_each_spelling_of_the_shims_folder() -> Outco
             "{folders:?}: {}",
             out.status
         );
-    }
-    Ok(())
-}
-
-/// On macOS both ways start the git of the developer tools and not the system's stub, which sets variables of the tools for
-/// what it starts. Break: take the look for the tools out of the shim, or `real` out of `co git`.
-#[cfg(target_os = "macos")]
-#[test]
-fn git_starts_without_the_system_s_stub() -> Outcome {
-    let selected = Path::new("/var/db/xcode_select_link");
-    let tools = match selected.is_symlink() {
-        true => selected,
-        false => Path::new("/Applications/Xcode.app/Contents/Developer"),
-    };
-    assert!(
-        tools.join("usr/bin/git").is_file(),
-        "no git in {}",
-        tools.display()
-    );
-    let office = Office::open()?;
-    office
-        .path("told")
-        .script("#!/bin/sh\necho \"by ${SDKROOT:+the stub}\"\n")?;
-    fs::write(office.path("clone/a"), "one\n")?;
-    assert_eq!(office.refused("clone", &["add", "a"])?, None);
-    fs::write(office.path("clone/a"), "two\n")?;
-    for args in [&["diff"][..], &["-c", "a.b=c", "diff"]] {
-        let out = office
-            .command(office.path("main/bin/shims/git"), "clone", args)
-            .env(
-                "PATH",
-                format!("{}:/usr/bin:/bin", office.path("main/bin/shims").display()),
-            )
-            .env("GIT_EXTERNAL_DIFF", office.path("told"))
-            .env_remove("SDKROOT")
-            .output()?;
-        assert_eq!(String::from_utf8(out.stdout)?, "by \n", "{args:?}");
     }
     Ok(())
 }

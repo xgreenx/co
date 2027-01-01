@@ -235,7 +235,7 @@ impl Presses {
                 false
             }
             Err(error) => {
-                tracing::error!(%error, "a list waits: nobody can tell whether its browser is signed in");
+                tracing::error!(%error, sign_in = "unknown", "a list waits: nobody can tell whether its browser is signed in");
                 false
             }
         }
@@ -357,7 +357,7 @@ impl Presses {
             .spawn(move || Part::here().does(run))
         {
             // The next look at what became of it says that it did not start.
-            tracing::error!(%error, "a press was written down and not started");
+            tracing::error!(%error, press = "not started", "a press was written down and not started");
         }
     }
 }

@@ -386,3 +386,127 @@ fn the_question_on_a_split_stands_where_nobody_tells_the_questions_that_rows_wai
     );
     Ok(())
 }
+
+/// The rows were added by hand, and `co plan` is handed the text that the file holds already. Break: let one of these checks compare
+/// with the file, and what no write of `co plan` could add counts as written.
+#[test]
+fn a_row_added_by_hand_meets_each_check_of_its_cells() -> Outcome {
+    let desk = Desk::committed()?;
+    let writes = |file: HandFile, text: &str| {
+        desk.co("manager").plan(&desk.rewrite(file, text, None))
+    };
+    writes(HandFile::Spec, SPEC)?;
+    let row = |id: &str, owner: &str, feature: &str, shares: &str| {
+        format!("| {id} | {owner} | any | 1 | {feature} | {shares} | open |\n")
+    };
+    let free = "free (developer)";
+    let held = format!(
+        "| task | owner | after | points | feature | shares | state |\n|---|---|---|---|---|---|---|\n{}",
+        row("Cart", free, "Talk", "–")
+    );
+    writes(HandFile::Plan, &held)?;
+    for (added, why) in [
+        (
+            row("Tray", free, "Talks", "–"),
+            "a feature that no spec.md has",
+        ),
+        (
+            row("Tray", free, "Talk", "Nowhere: the tray"),
+            "which no plan has",
+        ),
+        (
+            row("Tray", "free (developer) after lunch", "Talk", "–"),
+            "holds more than `free (<role>)`",
+        ),
+    ] {
+        let edited = format!("{held}{added}");
+        fs::write(desk.path("plan.md"), &edited)?;
+        let refused = writes(HandFile::Plan, &edited).refused();
+        assert!(refused.contains(why), "{refused}");
+        assert!(refused.contains(PAST), "{refused}");
+        assert_eq!(desk.planned()?, held);
+    }
+    Ok(())
+}
+
+/// What a refusal says of the row `Tray` that was added by hand.
+const PAST: &str =
+    "edited past `co plan`, and this write is judged for that too: rows Tray.";
+
+/// Break: refuse a row for the cells of one that was added by hand, or for a table that lost its rule so, without a word of that.
+#[test]
+fn a_plan_that_a_hand_edit_put_out_of_shape_is_refused_with_that() -> Outcome {
+    let desk = Desk::committed()?;
+    let writes = |text: &str| {
+        desk.co("manager")
+            .plan(&desk.rewrite(HandFile::Plan, text, None))
+    };
+    let head = "| row | owner | points | state |\n|---|---|---|---|\n";
+    let held = format!("{head}| Cart | free (developer) | 1 | open |\n");
+    writes(&held)?;
+    for (edited, why) in [
+        (
+            format!("{held}| Tray | free (developer) | 1 | a | open |\n"),
+            "cells differ from its header's",
+        ),
+        (
+            held.replace("|---|---|---|---|\n", ""),
+            "an owner table reads as text",
+        ),
+    ] {
+        fs::write(desk.path("plan.md"), &edited)?;
+        let refused = writes(&edited.replace("| 1 | open", "| 2 | open")).refused();
+        assert!(refused.contains(why), "{refused}");
+        assert!(refused.contains("edited past `co plan`"), "{refused}");
+    }
+    Ok(())
+}
+
+/// Break: ask why the split stands, or what a near row is, without a word of the row that was added by hand.
+#[test]
+fn a_question_on_the_split_names_a_row_that_was_added_by_hand() -> Outcome {
+    let desk = Desk::committed()?.asking_split();
+    let writes = |file: HandFile, text: &str, split: SplitAnswer<'_>| {
+        desk.co("manager").plan(&Rewrite {
+            split,
+            ..desk.rewrite(file, text, None)
+        })
+    };
+    writes(HandFile::Spec, SPEC, SplitAnswer::Missing)?;
+    let held = plan("Talk").replace("| Cart |", "| Cart: the oven bakes bread, cakes and pastry before the shop opens in the morning |");
+    let first = "first = \"Cart\"\nbeside = \"nothing\"\ntests = \"dev-1\"";
+    writes(HandFile::Plan, &held, SplitAnswer::Given(first))?;
+    let row = "| Tray: the oven bakes bread, cakes and pastry before the shop opens in the morning | free (developer) | any | 1 | Talk | open |\n";
+    let edited = format!("{held}{row}");
+    fs::write(desk.path("plan.md"), &edited)?;
+    let silent = first.replace("nothing", "Tray");
+    for (split, why) in [
+        (SplitAnswer::Missing, "nothing is written yet."),
+        (SplitAnswer::Given(&silent), "says nothing under `near`"),
+    ] {
+        let refused = writes(HandFile::Plan, &edited, split).refused();
+        assert!(refused.contains(why), "{refused}");
+        assert!(refused.contains(PAST), "{refused}");
+    }
+    Ok(())
+}
+
+/// Break: refuse a member at work a piece that they were given by hand, without a word of that.
+#[test]
+fn a_piece_given_by_hand_to_a_member_at_work_is_named() -> Outcome {
+    let desk = Desk::committed()?;
+    desk.hire("dev-9", "developer", "claude")?;
+    let writes = |text: &str| {
+        desk.co("manager")
+            .plan(&desk.rewrite(HandFile::Plan, text, None))
+    };
+    let head = "| row | owner | points | state |\n|---|---|---|---|\n";
+    writes(&format!("{head}| Cart | free (developer) | 1 | open |\n"))?;
+    desk.co("dev-9").take(desk.id(), "Cart")?;
+    let edited = format!("{}| Tray | dev-9 | 1 | open |\n", desk.file("plan.md"));
+    fs::write(desk.path("plan.md"), &edited)?;
+    let refused = writes(&edited).refused();
+    assert!(refused.contains("Tray to dev-9"), "{refused}");
+    assert!(refused.contains(PAST), "{refused}");
+    Ok(())
+}

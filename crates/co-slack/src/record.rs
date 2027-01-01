@@ -47,6 +47,8 @@ pub enum ChatStep {
     Asked,
     /// Its words go to the team; whether they arrived is not known yet.
     Handed,
+    /// It goes to the team as a question; whether it arrived is not known yet.
+    Passed,
     /// The team has it as a task.
     Tasked,
     /// This is about to be posted in answer.
@@ -59,14 +61,22 @@ pub enum ChatStep {
         /// The answer's own message; none where nothing was said.
         answer: Option<ChatMessage>,
     },
-    /// Somebody had it forgotten. It stands alone, so that the message is not heard anew from its chat.
+    /// The team's answer to it was posted, after the application's own.
+    Brought {
+        /// The answer's own message.
+        answer: ChatMessage,
+    },
+    /// Somebody had it forgotten, maybe before it was heard. It stands alone, so that the message is not heard anew from its chat.
     Forgotten,
 }
 
 impl ChatStep {
     /// Whether nothing comes after it.
     pub fn is_last(&self) -> bool {
-        matches!(self, ChatStep::Done { .. } | ChatStep::Forgotten)
+        matches!(
+            self,
+            ChatStep::Done { .. } | ChatStep::Brought { .. } | ChatStep::Forgotten
+        )
     }
 }
 
