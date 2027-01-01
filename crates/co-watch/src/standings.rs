@@ -348,7 +348,7 @@ pub struct Standing {
     listed: Option<Arc<FilesAt>>,
     /// Since when it stands as it does.
     since: Option<Timestamp>,
-    /// Whether an item of the owner's list or an open press is about it.
+    /// Whether a button or an open press is about it.
     named: bool,
     /// The head at which GitHub last did not list its files, and when.
     refused: Option<(Sha, Timestamp)>,
@@ -494,8 +494,8 @@ impl Standing {
             && activity(self) == activity(last)
     }
 
-    /// The head its files are to be listed at; none for a draft that no item of the owner's list or open press is about,
-    /// or where GitHub refused them there within [`PERIOD`] before `now`.
+    /// The head its files are to be listed at; none for a draft that no button is about, or where GitHub refused them
+    /// there within [`PERIOD`] before `now`.
     fn listable(&self, now: Timestamp) -> Option<&Sha> {
         let ci = self.ci.as_ref().filter(|ci| self.named || !ci.draft)?;
         let refused = |(head, at): &(Sha, Timestamp)| {
@@ -608,7 +608,7 @@ impl Told {
         self.at
     }
 
-    /// How `pr` stands; none for one that neither an open task links nor an item of the owner's list or an open press is about, or not
+    /// How `pr` stands; none for one that neither an open task links nor a button or an open press is about, or not
     /// yet.
     pub fn of(&self, pr: &PullRequestRef) -> Option<&Standing> {
         self.requests.get(pr)
@@ -1405,6 +1405,17 @@ pub struct OpenRequests {
     asked: AtomicU64,
     /// The repositories of ours that somebody works in, by the duty that keeps where members work.
     worked: Mutex<BTreeSet<Repo>>,
+    /// The requests that the owner's list only mentions, as their checks were read last.
+    mentioned: Mutex<Mentioned>,
+}
+
+/// The requests that an item of the owner's list mentions and that are none of [`Told`]: no open task links one, and no
+/// button or open press is about it. An item may link any request, also one that GitHub does not know.
+#[derive(Debug, Default)]
+struct Mentioned {
+    prs: BTreeSet<PullRequestRef>,
+    /// When their checks were asked for.
+    read: Timestamp,
 }
 
 /// What the thread of [`OpenRequests`] reads.
@@ -1431,6 +1442,7 @@ impl OpenRequests {
             heard: AtomicU64::default(),
             asked: AtomicU64::default(),
             worked: Mutex::default(),
+            mentioned: Mutex::default(),
         }
     }
 
@@ -1583,6 +1595,7 @@ impl OpenRequests {
         match told {
             Ok(told) => {
                 told.say_untold((!first).then_some(&*last));
+                self.reads_mentioned(looks, &told, &moved);
                 self.tell(told);
                 Ok(())
             }
@@ -1679,13 +1692,50 @@ impl OpenRequests {
         ]
     }
 
-    /// The requests that an item of the owner's list or an open press in `mailroom` is about.
+    /// Has the checks of the requests read that the owner's list only mentions, for who keeps those: the page shows their
+    /// sizes. Read again once `moved` names one, others are mentioned, or the last read is [`PERIOD`] old, whatever came of
+    /// it: one that GitHub does not know would be asked for at each look.
+    fn reads_mentioned(&self, looks: &RequestSources, told: &Told, moved: &MovedRepos) {
+        let prs: BTreeSet<PullRequestRef> = self.room.read(|mailroom| {
+            let items = mailroom.awaited_items().flat_map(Awaited::requests);
+            items.filter(|pr| told.of(pr).is_none()).collect()
+        });
+        let read = looks.store.now();
+        let mut last = self.mentioned.lock().whole();
+        let stands = last.prs == prs
+            && read.duration_since(last.read).unsigned_abs() < PERIOD
+            && moved.named.is_disjoint(&prs);
+        if stands {
+            return;
+        }
+        *last = Mentioned { prs, read };
+        let asked = Vec::from_iter(last.prs.iter().cloned());
+        drop(last);
+        if asked.is_empty() {
+            return;
+        }
+        match (looks.checks)(&asked) {
+            Ok(answers) => {
+                let (_, unread) = answers.apart();
+                if !unread.is_empty() {
+                    tracing::warn!(%unread, "co_watch::standings: GitHub did not tell how large each request is that the owner's list mentions");
+                }
+            }
+            Err(error) => {
+                tracing::warn!(%error, "co_watch::standings: how large the requests are that the owner's list mentions is not known")
+            }
+        }
+    }
+
+    /// The requests that a button of the owner's list or an open press in `mailroom` is about.
     fn named(mailroom: &Mailroom) -> BTreeSet<PullRequestRef> {
-        let items = mailroom.awaited_items().flat_map(Awaited::requests);
+        let buttons = mailroom
+            .awaited_items()
+            .filter_map(|item| item.button.as_ref()?.pr().cloned());
         let presses = mailroom
             .open_presses()
             .filter_map(|press| press.act()?.pr().cloned());
-        items.chain(presses).collect()
+        buttons.chain(presses).collect()
     }
 }
 

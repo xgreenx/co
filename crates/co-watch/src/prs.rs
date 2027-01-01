@@ -311,7 +311,7 @@ pub struct Prs<G> {
     checks: Arc<HeadChecks<G>>,
     screens: Arc<dyn Screens>,
     clock: Arc<dyn Clock + Send + Sync>,
-    /// Told of each event that may move a PR kept here.
+    /// Told of each event that may move a PR kept here, and of each read that tells another size of a settled one.
     room: Arc<Room>,
     kept: Mutex<HashMap<PullRequestRef, Kept>>,
     /// Held over a read of GitHub, so two boards that ask at once read it once.
