@@ -623,3 +623,53 @@ fn a_day_has_its_dollars() -> Outcomes {
     assert!(one.most() > unjudged.most());
     Ok(())
 }
+
+/// The judge reads the passages of the worker's start that are nearest to the texts, and what it finds said there is left out and
+/// named in the report, however much it is worth. Breaks: hand that over; lose the other text with it; give the judge the whole
+/// start; or judge by an older start than the one in view.
+#[test]
+fn what_the_start_says_is_left_out() -> Outcomes {
+    let folder = tempfile::tempdir()?;
+    let path = folder.path().join("talk.jsonl");
+    let start = r#"{"type":"attachment","attachment":{"type":"prompt_snapshot","systemPrompt":["CARD\nNever turn an oven off before the morning.\nCount the money twice each evening."]}}"#;
+    fs::write(&path, format!("{start}\n"))?;
+    let judged = |n: usize, told: bool| {
+        format!(
+            r#"{{"n":{n},"told":{told},"touches":"","where":"","worth":3,"proof":"stays on all night","say":"a"}}"#
+        )
+    };
+    let answer = format!(
+        r#"{{"memories":[{},{}]}}"#,
+        judged(1, true),
+        judged(2, false)
+    );
+    let models = Arc::new(Models {
+        reader: Some(
+            r#"{"found":[{"n":5,"words":"Oven 5 stays","do":""},{"n":1,"words":"Oven 1 stays","do":""}]}"#,
+        ),
+        writer: Some(answer.leak()),
+        ..Models::default()
+    });
+    let mut asked = look(&[Way::Reader], SOON);
+    asked.state.length = fs::metadata(&path)?.len();
+    asked.state.transcript = Some(path);
+    let found = fitting(asked.clone(), &models);
+    let ids: Vec<&str> = found.bears.iter().map(|one| one.id.as_str()).collect();
+    assert_eq!(ids, ["N-1"]);
+    assert_eq!(found.report.told, ["N-5"]);
+    assert_eq!(
+        found.weighed,
+        ["N-5", "N-1"],
+        "it is not weighed at each step"
+    );
+    let read = models.read().ok_or("the judge read nothing")?;
+    let passages = "PASSAGES OF WHAT THE WORKER WAS STARTED WITH:\n\nNever turn an oven off before the morning.\n\n";
+    assert!(read.contains(passages), "{read}");
+
+    asked.state.transcript = None;
+    models.asked.lock().whole().clear();
+    fitting(asked, &models);
+    let read = models.read().ok_or("the judge read nothing")?;
+    assert!(read.contains("STARTED WITH:\n\nnone is known\n"), "{read}");
+    Ok(())
+}

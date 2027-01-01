@@ -140,3 +140,32 @@ fn the_turns_of_some_hours_are_what_a_person_and_the_model_said_as_written() {
     fs::remove_file(transcript.path()).unwrap();
     assert_eq!(turns("2026-12-25T05:00:00Z", "2026-12-26T05:00:00Z"), []);
 }
+
+/// Breaks: read what stood before a compaction, what came after the step, a line that only quotes one, or an older prompt than the
+/// last.
+#[test]
+fn a_conversation_has_what_it_was_started_with_last() {
+    let written = Transcripts::new();
+    let transcript = written.empty();
+    let prompt = |text: &str| {
+        format!(
+            r#"{{"type":"attachment","attachment":{{"type":"prompt_snapshot","systemPrompt":["Bake.","{text}"]}}}}"#
+        )
+    };
+    let files = r#"{"type":"attachment","attachment":{"type":"instructions","files":[{"path":"/shop/CLAUDE.md","content":"Sweep."}]}}"#;
+    let cut = r#"{"type":"system","subtype":"compact_boundary"}"#;
+    let quotes = r#"{"type":"user","message":{"content":"{\"type\":\"prompt_snapshot\",\"systemPrompt\":[\"Burn.\"]}"}}"#;
+    let old = prompt("An old card.");
+    let card = prompt("The card.");
+    let later = prompt("A later card.");
+    let started = |before: &[&str], after: &[&str]| {
+        let before = before.join("\n") + "\n";
+        fs::write(transcript.path(), format!("{before}{}", after.join("\n"))).unwrap();
+        transcript.started_with(before.len() as u64).unwrap()
+    };
+    let whole = ["Bake.", "The card.", "Sweep."];
+    assert_eq!(started(&[files, &old, &card, quotes], &[&later]), whole);
+    assert_eq!(started(&[files, &old, cut, files, &card], &[]), whole);
+    assert_eq!(started(&[files, cut, &card], &[]), whole[..2]);
+    assert_eq!(started(&[quotes], &[&card]), Vec::<String>::new());
+}

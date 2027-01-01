@@ -215,7 +215,7 @@ fn printed(bears: Vec<Bears>) -> Outcome<Vec<u8>> {
         most: 0.5,
         report: Report {
             ways: vec![(Way::Reader, part)],
-            writer: None,
+            ..Report::default()
         },
     })?)
 }

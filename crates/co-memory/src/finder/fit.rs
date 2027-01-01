@@ -5,6 +5,7 @@ mod purse;
 mod reader;
 mod say;
 mod situations;
+mod started;
 mod state;
 mod weighed;
 mod writer;
@@ -33,6 +34,8 @@ use serde::{
 pub use purse::Purse;
 pub use state::WorkState;
 pub use weighed::Weighed;
+
+use writer::Kept;
 
 use super::{
     About,
@@ -137,6 +140,9 @@ pub struct Report {
     pub ways: Vec<(Way, Part)>,
     /// The writer; none where the settings name none, and where no way named anything.
     pub writer: Option<Part>,
+    /// The ids that the writer left out, since what the worker was started with says the same.
+    #[serde(default)]
+    pub told: Vec<String>,
 }
 
 impl Part {
@@ -396,6 +402,7 @@ impl Look {
         let mut report = Report {
             ways: ways.into_iter().map(|(way, part, _)| (way, part)).collect(),
             writer: None,
+            told: Vec::new(),
         };
         let writer = look.writer.clone().filter(|_| !places.is_empty());
         let Some(writer) = writer else {
@@ -415,10 +422,11 @@ impl Look {
             &now,
             whole.saturating_sub(began.elapsed()),
         );
-        let (bears, lost, dollars) = match kept {
-            Ok((bears, dollars)) => (bears, None, dollars),
-            Err(Unanswered { lost, dollars }) => (Vec::new(), Some(lost), dollars),
+        let (Kept { bears, told }, lost, dollars) = match kept {
+            Ok((kept, dollars)) => (kept, None, dollars),
+            Err(Unanswered { lost, dollars }) => (Kept::default(), Some(lost), dollars),
         };
+        report.told = told;
         let named = bears.iter().map(|one| one.id.clone()).collect();
         report.writer = Some(Part::of(lost, dollars, asked.elapsed(), named));
         let weighed = places.iter().filter_map(|place| look.texts.get(*place));
