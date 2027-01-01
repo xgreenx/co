@@ -1,7 +1,5 @@
 //! The owner's words in the log: where the ask of each lies, who may answer it, and what its answer ends.
 
-use std::collections::BTreeSet;
-
 use co_core::{
     At,
     WATCHER,
@@ -38,17 +36,21 @@ pub(crate) enum Instead {
 }
 
 impl Mailroom {
-    /// The one ask of `word` where it lies now, whoever it moved to since; none for a word that asks nobody.
+    /// The one ask of `word` where the word itself lies now: the newest that it sent, since one that moves keeps the word as its
+    /// sender. An ask by which a member handed it on is that member's own. None for a word that asks nobody.
     pub fn word_ask(&self, word: WordId) -> Option<MessageId> {
-        let word = word.to_string();
-        let mut sent = self.index.traffic.sent(&word);
-        let first = sent.find(|id| self.asks_answer(*id))?;
-        Some(self.awaited(first))
+        self.asks_of(&word.to_string()).last()
     }
 
-    /// Whether nobody answered `word` yet, which asks for an answer.
+    /// The asks that `word` sent, in the order logged.
+    fn asks_of(&self, word: &str) -> impl Iterator<Item = MessageId> {
+        let sent = self.index.traffic.sent(word);
+        sent.filter(|id| self.asks_answer(*id))
+    }
+
+    /// Whether `word` asks for an answer and the owner has none yet, whatever members answered each other.
     pub(crate) fn word_waits(&self, word: WordId) -> bool {
-        self.word_ask(word).is_some_and(|ask| !self.answered(ask))
+        self.word_ask(word).is_some()
             && self.index.traffic.reached(&word.to_string()).is_empty()
     }
 
@@ -83,14 +85,15 @@ impl Mailroom {
                 runner: runner.map(str::to_owned),
             }));
         }
-        let mut asked = traffic.sent(&key).filter(|id| self.asks_answer(*id));
-        if traffic.received(member, ask) || asked.any(|id| traffic.received(member, id)) {
+        if self.asks_of(&key).any(|id| traffic.received(member, id)) {
             return Ok(None);
         }
-        let mut holders = self.holders(ask);
-        Ok(holders
-            .find(|one| !stands_in(one))
-            .map(|one| Instead::Asked(one.to_owned())))
+        let asked = match self.line(ask) {
+            Some(line) => line.message()?.to,
+            None => Vec::new(),
+        };
+        let instead = asked.into_iter().find(|one| !stands_in(one));
+        Ok(instead.map(Instead::Asked))
     }
 
     /// The addresses at which the ask `id` is open.
@@ -110,17 +113,12 @@ impl Mailroom {
         at: At,
     ) -> Vec<Record> {
         let word = word.to_string();
-        let sent = self.index.traffic.sent(&word);
-        let asks: BTreeSet<MessageId> = sent
-            .filter(|id| self.asks_answer(*id))
-            .map(|id| self.awaited(id))
-            .collect();
         let is_left = |id: &MessageId| {
             let ends = resolved == Some(*id);
             self.holders(*id)
                 .any(|address| !ends || self.reader(address) != Some(member))
         };
-        asks.into_iter()
+        self.asks_of(&word)
             .filter(is_left)
             .map(|id| {
                 Record::Taken(Taken {

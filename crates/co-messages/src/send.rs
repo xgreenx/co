@@ -233,6 +233,8 @@ pub(crate) struct Resolves {
     /// Whether it is the recipient's own message to the sender: an answer to it asks nothing back even where it is no
     /// open ask.
     pub(crate) own: bool,
+    /// Whether it is a comment of the owner's about a task or a row, which a manager may answer for a team lead.
+    pub(crate) comment: bool,
     /// The files that go with the answer.
     pub(crate) files: Vec<Attached>,
 }
@@ -459,7 +461,8 @@ impl Sending {
                 let member = asking.member.as_str();
                 let mut ends = Vec::new();
                 if let Some(word) = word {
-                    reach.answers_word(word, member, mailroom, &set.limits)?;
+                    let comment = resolves.as_ref().is_some_and(|one| one.comment);
+                    reach.answers_word(word, comment, member, mailroom, &set.limits)?;
                     let resolved = item.filter(|_| holds == Some(true));
                     ends = mailroom.ends_word(word, member, resolved, at);
                 }
@@ -960,11 +963,13 @@ impl Reach {
     }
 
     /// Refuses the answer of `member` to the owner's `word` where somebody else gives it, as
-    /// [`Mailroom::answers_instead`] tells. A manager stands in for a team lead, and whoever the word reached for one who
+    /// [`Mailroom::answers_instead`] tells. A manager stands in for a team lead at a
+    /// `comment`, and whoever the word reached for one who
     /// left the staff or whom `limits` keep off.
     fn answers_word(
         &self,
         word: WordId,
+        comment: bool,
         member: &str,
         mailroom: &Mailroom,
         limits: &StaffLimits,
@@ -973,7 +978,7 @@ impl Reach {
         let stands_in = |asked: &str| {
             directory.left(asked).is_some()
                 || limits.off(directory.label(asked)).is_some()
-                || directory.is_manager(member) && directory.leads_work(asked)
+                || comment && directory.is_manager(member) && directory.leads_work(asked)
         };
         let instead = mailroom
             .answers_instead(word, member, stands_in)

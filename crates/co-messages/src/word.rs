@@ -46,9 +46,9 @@ use crate::{
 };
 
 mod change;
-mod goes_to;
 mod log;
 mod mail;
+mod reader;
 mod said;
 mod tell;
 
@@ -59,12 +59,12 @@ pub use change::{
     Changes,
     NotChanged,
 };
-pub use goes_to::{
-    GoesTo,
-    NoPiece,
-};
 pub use log::LogError;
 pub use mail::WordMail;
+pub use reader::{
+    CommentReader,
+    NoPiece,
+};
 pub use said::{
     Answered,
     Came,

@@ -19,8 +19,8 @@ use co_messages::{
     members::KeptStaff,
     messages::room::Room,
     word::{
+        CommentReader,
         Company,
-        GoesTo,
     },
 };
 use co_roles::roles::Catalog;
@@ -86,7 +86,11 @@ impl Company for Now {
         self.staff.read(|index, _| index.task(task).is_some())
     }
 
-    fn goes_to(&self, task: &TaskId, row: Option<&RowName>) -> Result<GoesTo, Refusal> {
+    fn goes_to(
+        &self,
+        task: &TaskId,
+        row: Option<&RowName>,
+    ) -> Result<CommentReader, Refusal> {
         self.staff.goes_to(task, row, &self.settings.now())
     }
 

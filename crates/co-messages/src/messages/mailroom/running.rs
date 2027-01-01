@@ -136,12 +136,15 @@ impl Runners {
         coming.insert(member.into());
     }
 
-    /// Notes that the chat of `member` is still on `action`, which the owner took off it: a worker who has it now reads what
+    /// Notes that the chat of `member` is still on `action`, which the owner took off it: whoever has it now reads what
     /// waits there, and while there is none that chat does.
     pub fn leaves(&mut self, action: Action, member: impl Into<String>) {
         let place = action.place();
         let mut had = self.has.values().flatten();
-        match had.any(|one| one.place() == place) {
+        // A lead who has it is known by the place alone.
+        let is_had =
+            self.places.contains_key(&place) || had.any(|one| one.place() == place);
+        match is_had {
             true => _ = self.leaving.insert(place, member.into()),
             false => self.runs(action, member),
         }

@@ -45,6 +45,7 @@ use co_messages::{
     },
     messages::{
         WATCHER,
+        mailroom::Mailroom,
         record::Sent,
     },
     msg::{
@@ -52,17 +53,19 @@ use co_messages::{
             NoteFiles,
             NoteFilesRoute,
         },
+        resolve::Resolving,
         shown::Header,
     },
     queue::{
         Resolve,
+        ResolveRoute,
         Resolved,
     },
     word::{
         Came,
+        CommentReader,
         Company,
         Form,
-        GoesTo,
         NoPiece,
         Word,
         WordMail,
@@ -116,7 +119,7 @@ const ALONG: &str = "From co: me answers this. You read along, and may answer it
 const COPY: &str = "From co: me answers this, and you read along.\n";
 
 /// A company that has every member, kind of worker and task a word names.
-struct Everybody;
+pub(crate) struct Everybody;
 
 impl Company for Everybody {
     fn item(&self, _: u32) -> Option<Item> {
@@ -141,19 +144,23 @@ impl Company for Everybody {
 
     /// The first task has a team lead, `me`. Its rows and those of the second are pieces of work, which [`LEAD`] leads in the
     /// first, but for one that is over.
-    fn goes_to(&self, task: &TaskId, row: Option<&RowName>) -> Result<GoesTo, Refusal> {
+    fn goes_to(
+        &self,
+        task: &TaskId,
+        row: Option<&RowName>,
+    ) -> Result<CommentReader, Refusal> {
         let is_first = task.to_string() == "T-0001";
         let lead = |lead: &str| is_first.then(|| lead.to_owned());
         Ok(match row {
-            None => GoesTo::Member {
+            None => CommentReader::Member {
                 lead: lead(ME),
                 why: NoPiece::Epic,
             },
-            Some(row) if row.to_string() == "Over" => GoesTo::Member {
+            Some(row) if row.to_string() == "Over" => CommentReader::Member {
                 lead: lead(LEAD),
                 why: NoPiece::Over,
             },
-            Some(row) => GoesTo::Piece {
+            Some(row) => CommentReader::Piece {
                 action: format!("developer/work/{task}/{row}")
                     .parse()
                     .expect("an action"),
@@ -294,7 +301,11 @@ impl Post {
             files: Vec::new(),
             about: None,
         };
-        self.desk.resolve(who, answer)
+        let resolving = Resolving {
+            words: Arc::clone(&self.mail.words),
+            ..self.desk.resolving()
+        };
+        Desk::ask::<ResolveRoute, _>(resolving, who, &answer)
     }
 
     /// The number of the first word.
@@ -649,6 +660,49 @@ fn a_comment_open_at_the_end_of_its_piece_moves_to_the_lead_once() {
     }
 }
 
+/// Breaks: take the ask by which a member handed a comment on for the comment, and the owner's answer ends an order that nobody
+/// read; or count what members answer each other, and nobody hears that the owner waits.
+#[test]
+fn a_comment_that_was_handed_on_is_the_owners_until_the_owner_has_an_answer() {
+    let hand = |post: &Post, who, item, to: &str| -> MessageId {
+        let hand = Resolve::Hand {
+            item,
+            to: to.parse().expect("a name"),
+            text: "Turn it off first.".to_owned(),
+        };
+        match post.desk.resolve(who, hand) {
+            Ok(Resolved::Sent(sent)) => sent.id,
+            other => panic!("no hand: {other:?}"),
+        }
+    };
+    let post = Post::new();
+    let ask = post.say(1, about("T-0002", "is the oven off?"))[0].id;
+    let order = hand(&post, BOSS, ask, "lead-1");
+    post.answer(BOSS, ask, "lead-1 looks.", false)
+        .expect("the answer");
+    assert_eq!(post.asked(LEAD), [order]);
+    let is_unread = |mailroom: &Mailroom| mailroom.inbox(LEAD).waits(order);
+    assert!(post.desk.room.read(is_unread));
+
+    let post = Post::new();
+    let ask = post.say(1, about("T-0001", "is the oven off?"))[0].id;
+    let order = hand(&post, ME, ask, "other");
+    let back = Resolve::Re {
+        item: order,
+        to: "me".to_owned(),
+        text: "It is.".to_owned(),
+        notice: false,
+        ask: None,
+        files: Vec::new(),
+        about: None,
+    };
+    post.desk.resolve(OTHER, back).expect("an answer to me");
+    post.desk.wind(SignedDuration::from_mins(11));
+    post.mail.tend();
+    assert_eq!(post.waits().len(), 1);
+    post.answer(ME, ask, "It is.", false).expect("the answer");
+}
+
 /// Breaks: tell of it before its time, at each look, after its answer or for ever; tell the lead to answer what is refused to
 /// them; or tell a lead who has the piece about themselves.
 #[test]
@@ -858,7 +912,7 @@ fn an_answer_takes_the_files_that_the_page_may_show() {
     assert_eq!(kept, [picture.sum, note.sum].into());
 }
 
-/// Breaks: let a manager answer a line to a worker on their copy; or keep the one it asks from answering.
+/// Breaks: let a manager answer a line to a worker or a lead on their copy; or keep the one it asks from answering.
 #[test]
 fn only_the_member_a_line_asks_answers_it() {
     let post = Post::of(Desk::new().of_workers());
@@ -871,6 +925,13 @@ fn only_the_member_a_line_asks_answers_it() {
         "me answers W-0001, and the owner gets one answer: write to me what it should say"
     );
     assert!(post.answer(ME, sent[0].id, "It is.", false).is_ok());
+
+    let sent = post.say(2, line("lead-1", "is the oven off?"));
+    let refused = post
+        .answer(BOSS, sent[1].id, "It is.", false)
+        .expect_err("a lead's");
+    assert!(refused.starts_with("lead-1 answers W-0002"), "{refused}");
+    assert!(post.answer(LEAD, sent[0].id, "It is.", false).is_ok());
 }
 
 /// Break: take the owner's name as any address, or an item that is no word of his to the caller, and a member writes to

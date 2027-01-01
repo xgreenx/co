@@ -95,9 +95,9 @@ use co_messages::{
     send::Sending,
     word::{
         Came,
+        CommentReader,
         Company,
         Form,
-        GoesTo,
         NoPiece,
         Word,
         WordMail,
@@ -190,13 +190,17 @@ impl Company for Everybody {
     }
 
     /// A comment about a row goes to it, and the managers are asked about a whole task.
-    fn goes_to(&self, _: &TaskId, row: Option<&RowName>) -> Result<GoesTo, Refusal> {
+    fn goes_to(
+        &self,
+        _: &TaskId,
+        row: Option<&RowName>,
+    ) -> Result<CommentReader, Refusal> {
         Ok(match row {
-            Some(_) => GoesTo::Piece {
+            Some(_) => CommentReader::Piece {
                 action: MENU.parse().expect("an action"),
                 lead: None,
             },
-            None => GoesTo::Member {
+            None => CommentReader::Member {
                 lead: None,
                 why: NoPiece::Epic,
             },

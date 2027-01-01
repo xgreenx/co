@@ -2,6 +2,8 @@
 //! Each is one line of the mailroom's log, written under its lock after the check that the ask is still the
 //! member's and open, so two resolutions of one ask never both land.
 
+use std::sync::Arc;
+
 use co_core::{
     At,
     MemberName,
@@ -54,6 +56,10 @@ use crate::{
         Resolves,
         Sending,
     },
+    word::{
+        Word,
+        Words,
+    },
 };
 
 /// The `queue.resolve` answer.
@@ -63,6 +69,8 @@ pub struct Resolving {
     pub sending: Sending,
     /// The files that go with an answer to the owner.
     pub files: AnswerFiles,
+    /// The owner's words, which tell whether one that is answered is a comment.
+    pub words: Arc<Words>,
 }
 
 impl Answer<ResolveRoute> for Resolving {
@@ -106,12 +114,10 @@ impl Answer<ResolveRoute> for Resolving {
                     about,
                 };
                 match answer.address == OWNER_WORD {
-                    true => sending.to_owner(
-                        asking,
-                        item,
-                        answer,
-                        self.files.attached(&files, &sending.room)?,
-                    ),
+                    true => {
+                        let files = self.files.attached(&files, &sending.room)?;
+                        self.to_owner(asking, item, answer, files)
+                    }
                     false => sending.re(asking, item, answer),
                 }
             }
@@ -128,6 +134,50 @@ impl Answer<ResolveRoute> for Resolving {
                 .park(asking, item, until, reason)
                 .map(Resolved::Parked),
         }
+    }
+}
+
+impl Resolving {
+    /// `answer` to the owner's word that reached the caller as `item`, which the page shows beside the word. Refused
+    /// where somebody else answers the word, so that it gets one answer: the same append that logs the answer decides it.
+    fn to_owner(
+        &self,
+        asking: &Asking,
+        item: MessageId,
+        answer: Outgoing,
+        files: Vec<Attached>,
+    ) -> Result<Resolved, Refusal> {
+        if answer.kind.asks() {
+            return Err(Refusal::new(
+                "the owner has no queue for --ask: send the answer without it, and ask in its words",
+            ));
+        }
+        let member = asking.member.as_str();
+        let room = &self.sending.room;
+        let word = room
+            .message(item)?
+            .filter(|sent| {
+                sent.reaches(member)
+                    || room.read(|mailroom| mailroom.reached(member, item))
+            })
+            .and_then(|sent| sent.word())
+            .ok_or_else(|| {
+                Refusal::new(format!(
+                    "{item} is no word of the owner's to you, and he reads nothing else"
+                ))
+            })?;
+        // A word whose log does not read counts as none, so that it stays with whom it asks.
+        let said = self.words.get(word).ok().and_then(|said| said.word);
+        let resolves = Resolves {
+            id: item,
+            answers: Some(word.to_string()),
+            own: true,
+            comment: matches!(said, Some(Word::About { .. })),
+            files,
+        };
+        self.sending
+            .send(asking, answer, Some(resolves), None)
+            .map(|logged| Resolved::Sent(logged.sent))
     }
 }
 
@@ -225,6 +275,7 @@ impl Sending {
             id: item,
             answers: Some(asker),
             own,
+            comment: false,
             files: Vec::new(),
         });
         let mut logged = self.send(asking, answer, resolves, Some(reach))?;
@@ -233,44 +284,6 @@ impl Sending {
             true => Resolved::Sent(logged.sent),
             false => Resolved::Plain(logged.sent),
         })
-    }
-
-    /// `answer` to the owner's word that reached the caller as `item`, which the page shows beside the word. Refused
-    /// where somebody else answers the word, so that it gets one answer: the same append that logs the answer decides it.
-    fn to_owner(
-        &self,
-        asking: &Asking,
-        item: MessageId,
-        answer: Outgoing,
-        files: Vec<Attached>,
-    ) -> Result<Resolved, Refusal> {
-        if answer.kind.asks() {
-            return Err(Refusal::new(
-                "the owner has no queue for --ask: send the answer without it, and ask in its words",
-            ));
-        }
-        let member = asking.member.as_str();
-        let word = self
-            .room
-            .message(item)?
-            .filter(|sent| {
-                sent.reaches(member)
-                    || self.room.read(|mailroom| mailroom.reached(member, item))
-            })
-            .and_then(|sent| sent.word())
-            .ok_or_else(|| {
-                Refusal::new(format!(
-                    "{item} is no word of the owner's to you, and he reads nothing else"
-                ))
-            })?;
-        let resolves = Resolves {
-            id: item,
-            answers: Some(word.to_string()),
-            own: true,
-            files,
-        };
-        self.send(asking, answer, Some(resolves), None)
-            .map(|logged| Resolved::Sent(logged.sent))
     }
 
     /// The caller's ask `item` handed on to the member `to`, with the caller's `text`, as a new ask in `to`'s queue.
@@ -330,6 +343,7 @@ impl Sending {
             id: item,
             answers: None,
             own: false,
+            comment: false,
             files: Vec::new(),
         };
         self.send(asking, handed, Some(resolves), Some(reach))

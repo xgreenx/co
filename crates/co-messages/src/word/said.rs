@@ -41,10 +41,10 @@ use thiserror::Error;
 
 use super::{
     Asked,
+    CommentReader,
     FileRoom,
     FileRoomRoute,
     Form,
-    GoesTo,
     Said,
     ShowRoute,
     SpeakerRoute,
@@ -126,8 +126,12 @@ pub trait Company: Send + Sync {
     fn known(&self, task: &TaskId) -> Result<bool, Refusal>;
 
     /// Whom a comment about the task asks, or about this row of its plan. A company that reads no plan has its managers asked.
-    fn goes_to(&self, _task: &TaskId, _row: Option<&RowName>) -> Result<GoesTo, Refusal> {
-        Ok(GoesTo::MANAGERS)
+    fn goes_to(
+        &self,
+        _task: &TaskId,
+        _row: Option<&RowName>,
+    ) -> Result<CommentReader, Refusal> {
+        Ok(CommentReader::MANAGERS)
     }
 
     /// The files that go with the members' answers and notes and with what came from the chat, every one of them or none
@@ -325,10 +329,10 @@ impl Words {
 
     /// Whom a comment about `task`, or its `row`, asks: what sends it and what tells the owner who reads it both ask here.
     /// The managers where that does not read, so that no comment waits for a plan that somebody has to mend.
-    pub fn goes_to(&self, task: &TaskId, row: Option<&RowName>) -> GoesTo {
+    pub fn goes_to(&self, task: &TaskId, row: Option<&RowName>) -> CommentReader {
         self.company.goes_to(task, row).unwrap_or_else(|error| {
             tracing::warn!(%task, %error, "who works on it does not read: the managers are asked");
-            GoesTo::MANAGERS
+            CommentReader::MANAGERS
         })
     }
 

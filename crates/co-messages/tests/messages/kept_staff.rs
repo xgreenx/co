@@ -95,7 +95,7 @@ use co_messages::{
     },
     queue::Owing,
     word::{
-        GoesTo,
+        CommentReader,
         NoPiece,
     },
 };
@@ -662,6 +662,11 @@ impl Logs {
 
     /// The lead `boss` takes the row `Held`.
     fn lead_takes_held(&self) {
+        self.lead_takes_held_by(None);
+    }
+
+    /// The same, by the owner's `word`.
+    fn lead_takes_held_by(&self, word: Option<WordId>) {
         self.plans(&[("Held", "boss (took; was free (team-lead))")]);
         let taken = Taken {
             role: "team-lead".into(),
@@ -669,7 +674,7 @@ impl Logs {
             name: "boss".into(),
             row: "Held".into(),
             repos: Vec::new(),
-            word: None,
+            word,
             leaves: None,
             said: TakeSaid::default(),
         };
@@ -796,7 +801,7 @@ fn an_action_is_run_by_the_chat_that_has_its_conversation_open() {
 }
 
 /// Breaks: drop a cancelled row from the chat that is on it, and nobody there reads that it stops; keep it there once that chat
-/// went on; let that chat read what waits for whoever the row was given to; or keep a row that its member let go.
+/// went on; let that chat read what waits for whoever the row was given to, a lead too; or keep a row that its member let go.
 #[test]
 fn a_cancelled_row_is_run_by_the_chat_that_is_still_on_it_and_a_given_one_by_its_new_member()
  {
@@ -843,6 +848,18 @@ fn a_cancelled_row_is_run_by_the_chat_that_is_still_on_it_and_a_given_one_by_its
     let logs = started();
     logs.plans(&[("Held", "free (developer)")]);
     assert_eq!(logs.runs(&[]), [], "no word of the owner's took it");
+
+    let logs = started();
+    logs.append("staff", &hired(AT, "local_boss", "boss", "team-lead"));
+    logs.lead_takes_held_by(Some(word));
+    assert_eq!(
+        logs.runs(&[]),
+        [run_by(
+            HELD.replace("developer", "team-lead").as_str(),
+            "local_boss"
+        )],
+        "a lead has it now"
+    );
 }
 
 /// Breaks: look at the first row alone of a chat that took several, and it works on at the other one; or at each row that it ever
@@ -1392,11 +1409,11 @@ fn a_comment_goes_to_the_piece_or_says_why_to_nobody_there() {
             .goes_to(&task, row.as_ref(), &set)
             .unwrap_or_else(|e| panic!("{e}"))
     };
-    let held = || GoesTo::Piece {
+    let held = || CommentReader::Piece {
         action: HELD.parse().expect("an action"),
         lead: None,
     };
-    let member = |why| GoesTo::Member { lead: None, why };
+    let member = |why| CommentReader::Member { lead: None, why };
     assert_eq!(goes(None), member(NoPiece::Epic), "no plan yet");
 
     let one =
@@ -1428,12 +1445,12 @@ fn a_comment_goes_to_the_piece_or_says_why_to_nobody_there() {
     assert_ne!(gemini, claude);
     logs.append("staff", &gemini);
     plan("| Held | only gem | open |\n");
-    let GoesTo::Member { why, .. } = goes(Some("Held")) else {
+    let CommentReader::Member { why, .. } = goes(Some("Held")) else {
         panic!("it takes no row: {gemini}")
     };
     assert_eq!(why, NoPiece::OtherProgram);
     logs.step("T-0001", "done");
-    let closed = GoesTo::Member {
+    let closed = CommentReader::Member {
         lead: Some("local_lead".to_owned()),
         why: NoPiece::Closed,
     };

@@ -81,9 +81,9 @@ use co_messages::{
     },
     word::{
         Came,
+        CommentReader,
         Company as WordCompany,
         Form,
-        GoesTo,
         NoPiece,
         Word,
         WordMail,
@@ -147,8 +147,8 @@ impl WordCompany for Led {
         Ok(true)
     }
 
-    fn goes_to(&self, _: &TaskId, _: Option<&RowName>) -> Result<GoesTo, Refusal> {
-        Ok(GoesTo::Member {
+    fn goes_to(&self, _: &TaskId, _: Option<&RowName>) -> Result<CommentReader, Refusal> {
+        Ok(CommentReader::Member {
             lead: Some(LEAD.into()),
             why: NoPiece::Epic,
         })

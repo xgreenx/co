@@ -28,8 +28,8 @@ use super::{
     Applied,
     Came,
     Changes,
+    CommentReader,
     Form,
-    GoesTo,
     NotChanged,
     Said,
     Word,
@@ -173,7 +173,7 @@ impl WordMail {
             tracing::error!(%error, words = "unsent", "a word of the owner's waits: it did not go out as a message");
         }
         if let Err(error) = self.remind() {
-            tracing::error!(%error, reminder = "unsent", "no manager hears that a comment of the owner's waits for its answer");
+            tracing::error!(%error, reminder = "unsent", "nobody hears that a comment of the owner's waits for its answer");
         }
     }
 
@@ -338,7 +338,7 @@ impl WordMail {
         };
         let reader = match &said.word {
             Some(Word::About { .. }) => {
-                let lead = goes.as_ref().and_then(GoesTo::lead);
+                let lead = goes.as_ref().and_then(CommentReader::lead);
                 lead.map(str::to_owned)
             }
             Some(Word::AskBack { item, .. } | Word::Answer { item, .. }) => {
@@ -372,12 +372,14 @@ impl WordMail {
         let mut open = left.map(|left| left.to_string()).unwrap_or(about);
         if let Some(goes) = &goes {
             open += &format!("\nFrom co: it was written in {}.", said.browser);
-            if let GoesTo::Member { why, .. } = goes {
+            if let CommentReader::Member { why, .. } = goes {
                 open += why.told();
             }
         }
         let key = match &goes {
-            Some(GoesTo::Piece { action, .. }) => Some((action, action.to_string())),
+            Some(CommentReader::Piece { action, .. }) => {
+                Some((action, action.to_string()))
+            }
             _ => None,
         };
         let letters = match member {

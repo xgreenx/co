@@ -92,7 +92,7 @@ use crate::{
     },
     queue::Owing,
     word::{
-        GoesTo,
+        CommentReader,
         NoPiece,
     },
 };
@@ -719,11 +719,11 @@ impl KeptStaff {
         task: &TaskId,
         row: Option<&RowName>,
         set: &SettingsSet,
-    ) -> Result<GoesTo, Refusal> {
+    ) -> Result<CommentReader, Refusal> {
         let (is_open, lead) = self.led(task, set)?;
         if !is_open {
             let why = NoPiece::Closed;
-            return Ok(GoesTo::Member { lead, why });
+            return Ok(CommentReader::Member { lead, why });
         }
         let row = match row {
             Some(row) => row.to_string(),
@@ -735,7 +735,7 @@ impl KeptStaff {
                     (Some(only), None) => only.id().to_owned(),
                     _ => {
                         let why = NoPiece::Epic;
-                        return Ok(GoesTo::Member { lead, why });
+                        return Ok(CommentReader::Member { lead, why });
                     }
                 }
             }
@@ -746,24 +746,24 @@ impl KeptStaff {
         };
         let Some((task, planned)) = self.planned(&row)? else {
             let why = NoPiece::Unplanned;
-            return Ok(GoesTo::Member { lead, why });
+            return Ok(CommentReader::Member { lead, why });
         };
         if planned.ended() {
             let why = NoPiece::Over;
-            return Ok(GoesTo::Member { lead, why });
+            return Ok(CommentReader::Member { lead, why });
         }
         let roster = self.members()?.roster;
         let holder = task.holder(&planned, &roster);
         if holder.is_some_and(Member::is_launched) {
             let why = NoPiece::OtherProgram;
-            return Ok(GoesTo::Member { lead, why });
+            return Ok(CommentReader::Member { lead, why });
         }
         let row = Subtask {
             row: planned.id().to_owned(),
             ..row
         };
         let action = task.work_on(&planned, row, &roster);
-        Ok(GoesTo::Piece { action, lead })
+        Ok(CommentReader::Piece { action, lead })
     }
 
     /// The later looks that nobody took yet, each with the name of who wrote it, who looks.
@@ -951,7 +951,20 @@ impl KeptStaff {
                 }
             }
         }
-        // Behind the workers, who read alone at a row that they have now. Before the leads, who hear the owner's words by name.
+        // A lead takes no message at a review, and reads what waited at a row before its take. No take of a lead's is written
+        // down as given.
+        for one in leads {
+            if !matches!(one.action.act, Act::Work(_)) {
+                continue;
+            }
+            for name in endings.names(&one.action).map_err(Refusal::of)? {
+                if one.ahead {
+                    runners.comes(&name, one.session.clone());
+                }
+                runners.runs(name, one.session.clone());
+            }
+        }
+        // Behind everybody who has a row now, who reads alone there.
         for (session, actions) in roster.in_chats() {
             // What was taken off before its newest action is of a piece that the chat went on from.
             let Some(since) = roster.given_last(session) else {
@@ -968,19 +981,6 @@ impl KeptStaff {
                 {
                     runners.leaves(action.clone(), session);
                 }
-            }
-        }
-        // A lead takes no message at a review, and reads what waited at a row before its take. No take of a lead's is written
-        // down as given.
-        for one in leads {
-            if !matches!(one.action.act, Act::Work(_)) {
-                continue;
-            }
-            for name in endings.names(&one.action).map_err(Refusal::of)? {
-                if one.ahead {
-                    runners.comes(&name, one.session.clone());
-                }
-                runners.runs(name, one.session.clone());
             }
         }
         Ok(runners)

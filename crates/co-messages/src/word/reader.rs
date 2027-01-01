@@ -2,9 +2,9 @@
 
 use co_store::action::Action;
 
-/// Where a comment goes, by the piece or the task that it is about.
+/// Who reads a comment and answers it, by the piece or the task that it is about.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum GoesTo {
+pub enum CommentReader {
     /// To a piece of work: whoever works on it answers, now or once somebody takes it.
     Piece {
         /// The work on it.
@@ -53,9 +53,9 @@ impl NoPiece {
     }
 }
 
-impl GoesTo {
+impl CommentReader {
     /// To the managers, where it is not known who leads or works.
-    pub(crate) const MANAGERS: GoesTo = GoesTo::Member {
+    pub(crate) const MANAGERS: CommentReader = CommentReader::Member {
         lead: None,
         why: NoPiece::Epic,
     };
@@ -63,7 +63,9 @@ impl GoesTo {
     /// The session of the task's team lead; none without one.
     pub fn lead(&self) -> Option<&str> {
         match self {
-            GoesTo::Piece { lead, .. } | GoesTo::Member { lead, .. } => lead.as_deref(),
+            CommentReader::Piece { lead, .. } | CommentReader::Member { lead, .. } => {
+                lead.as_deref()
+            }
         }
     }
 }

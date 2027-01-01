@@ -59,7 +59,7 @@ use co_messages::{
         room::Room,
     },
     word::{
-        GoesTo,
+        CommentReader,
         NoPiece,
         Said,
         Word,
@@ -348,7 +348,7 @@ pub struct Settled {
 /// A member that got a word.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WordReader {
-    /// The member, whoever holds an ask that moved on; none for one without a name.
+    /// The member, whoever holds an ask that moved on; none for one without a name, and at a piece that nobody has.
     pub member: Option<MemberName>,
     /// Whether it asks the member for an answer; the others got a copy.
     pub asked: bool,
@@ -369,7 +369,7 @@ pub enum Stands {
     },
     /// Nobody it waits for has read it.
     Sent {
-        /// The member it waits for; none for one without a name.
+        /// The member it waits for; none for one without a name, and at a piece that nobody has.
         to: Option<MemberName>,
         /// Since when it waits there.
         since: At,
@@ -643,9 +643,9 @@ impl<S> TaskTalk<S> {
     }
 
     /// Who reads a comment that `goes` there, as the page names them.
-    fn reads(&self, goes: GoesTo, judge: &Judge<'_>) -> Reads {
+    fn reads(&self, goes: CommentReader, judge: &Judge<'_>) -> Reads {
         match goes {
-            GoesTo::Piece { action, .. } => {
+            CommentReader::Piece { action, .. } => {
                 let (by, works) = self.room.read(|mailroom| {
                     let by = mailroom.worker_of(&action);
                     (
@@ -656,7 +656,7 @@ impl<S> TaskTalk<S> {
                 let key = judge.reader.line(&action.to_string(), judge.repos);
                 Reads::Piece { key, by, works }
             }
-            GoesTo::Member { lead, why } => Reads::Member {
+            CommentReader::Member { lead, why } => Reads::Member {
                 lead: lead.and_then(|lead| judge.reader.member(&lead)),
                 why: why.into(),
             },
