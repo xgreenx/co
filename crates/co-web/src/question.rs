@@ -38,6 +38,7 @@ use co_page::{
         Topic,
     },
     talk::TalkRoute,
+    work::WorkRoute,
 };
 use percent_encoding::percent_decode_str;
 use serde::{
@@ -127,7 +128,7 @@ pub(crate) struct Question {
 }
 
 /// Every one a page may ask.
-pub(crate) const QUESTIONS: [Question; 12] = [
+pub(crate) const QUESTIONS: [Question; 13] = [
     Question::of::<RowsRoute>(Holds::Nothing, include_str!("../answers/page.rows.json")),
     Question::whole::<MergeTitlesRoute>(
         Holds::Nothing,
@@ -159,6 +160,7 @@ pub(crate) const QUESTIONS: [Question; 12] = [
         Holds::Nothing,
         include_str!("../answers/page.review.json"),
     ),
+    Question::of::<WorkRoute>(Holds::Nothing, include_str!("../answers/page.work.json")),
     Question {
         name: FollowRoute::NAME,
         sample: include_str!("../answers/page.follow.json"),

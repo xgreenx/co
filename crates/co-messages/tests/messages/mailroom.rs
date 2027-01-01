@@ -46,6 +46,7 @@ use co_messages::messages::{
     },
     room::Room,
 };
+use co_store::action::Action;
 use sha2::{
     Digest,
     Sha256,
@@ -734,6 +735,35 @@ fn a_message_is_found_by_its_id_in_the_history_or_the_daemons_file() {
     }
 }
 
+/// What lies at a place is read by that place, in the order it was sent, also once the log is opened again. Breaks: answer what
+/// lies at another piece, or what went to a member by name.
+#[test]
+fn what_lies_at_a_piece_is_found_by_its_place() {
+    let key = |row: &str| format!("developer/work/T-0001/{row}");
+    let log = Log::started();
+    let room = log.opened();
+    room.add(vec![
+        sent(5, LEAD, &key("Menu")),
+        sent(6, LEAD, &key("Door")),
+        sent(7, LEAD, DEV),
+        sent(8, DEV, &key("Menu")),
+    ])
+    .expect("an append");
+    let at = |room: &Room, rows: &[&str]| {
+        let keys = rows.iter().map(|row| key(row).parse::<Action>());
+        let places: Vec<String> =
+            keys.map(|key| key.expect("an action").place()).collect();
+        let lines = room.read(|mailroom| mailroom.lines_at(&places));
+        let read: Result<Vec<Sent>, _> = lines.iter().map(Line::message).collect();
+        ids(&read.expect("a read"))
+    };
+    for room in [&room, &log.opened()] {
+        assert_eq!(at(room, &["Menu"]), [id(5), id(8)]);
+        assert_eq!(at(room, &["Menu", "Door"]), [id(5), id(6), id(8)]);
+        assert_eq!(at(room, &["Till"]), []);
+    }
+}
+
 /// A message's line edited after the fold read it refuses its show, in the history or the daemon's file, at the same
 /// length or cut short, while an untouched line still reads. Breaks: `Line::message` skipping the digest check; an
 /// append counting no lines.
@@ -847,7 +877,7 @@ fn the_newest_messages_are_read_from_the_end_and_no_further_than_asked() {
         .expect("an append by another hand");
     let newest = |most: usize| {
         let mut found = Vec::new();
-        let read = room.written().newest_of(DEV, |sent| {
+        let read = room.written().newest_of(&[DEV], |sent| {
             found.push(sent);
             found.len() < most
         });

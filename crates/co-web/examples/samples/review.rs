@@ -1,4 +1,4 @@
-//! `page.review`: the chat of a reviewer's session.
+//! `page.work` of a review, and the same for an older page as `page.review`.
 
 use std::{
     fs,
@@ -11,19 +11,31 @@ use co_core::{
     daemon::Serves as _,
 };
 use co_messages::messages::record::Record;
-use co_page::review::{
-    Ask,
-    Review,
-    Reviews,
-    Seats,
-    TakenSeat,
+use co_page::{
+    review::{
+        Review,
+        Reviews,
+    },
+    work::{
+        Ask,
+        Lain,
+        Lie,
+        Lies,
+        OfReview,
+        Seats,
+        TakenSeat,
+        Work,
+        Works,
+    },
 };
 use co_store::{
+    action::Action,
     log::LogRow as _,
     roster::{
-        Began,
         Change,
         FOLDER,
+        Holds,
+        Roster,
     },
     store::CURRENT,
 };
@@ -48,15 +60,26 @@ impl Seats for One {
     }
 }
 
+/// Where the one conversation lies.
+struct Here(Lain);
+
+impl Lies for Here {
+    fn of(&self, _: &Roster, _: &[Action]) -> Result<Lie, Refusal> {
+        Ok(Lie::Here(self.0.clone()))
+    }
+}
+
 /// A review with its call, a line of each kind, a message about other work and a text that is held back.
-pub(crate) fn sample() -> Outcome<Review> {
+pub(crate) fn sample() -> Outcome<(Work, Review)> {
     let company = Company::of(&MEMBERS)?;
     company.open(&TASKS[0], 0)?;
-    let began = Change::Began(Began {
+    let began = Change::Holds(Holds {
         at: SINCE.parse()?,
         session: REV.into(),
         conversation: CONVERSATION.into(),
-        empty: true,
+        actions: vec!["reviewer/review/acme/site#12".parse()?],
+        begun: true,
+        given: Vec::new(),
     });
     let staff = company.tasks().join(FOLDER).join(CURRENT);
     let log = fs::read_to_string(&staff)?;
@@ -104,12 +127,16 @@ pub(crate) fn sample() -> Outcome<Review> {
             "{{\"type\":\"assistant\",\"timestamp\":\"2026-05-04T10:{minute:02}:30.000Z\",\"message\":{{\"content\":[{block}]}}}}\n"
         )
     });
-    let projects = company.home.path().join("projects");
-    fs::create_dir_all(projects.join("site"))?;
-    fs::write(
-        projects.join("site").join(format!("{CONVERSATION}.jsonl")),
-        lines.collect::<String>(),
-    )?;
+    let file = company.home.path().join(format!("{CONVERSATION}.jsonl"));
+    fs::write(&file, lines.collect::<String>())?;
+    let here = Lain {
+        file,
+        inode: 1,
+        session: REV.into(),
+        runs: Some(SINCE.parse()?),
+        laid: None,
+        began: Some(SINCE.parse()?),
+    };
 
     let seat = TakenSeat {
         change: "https://github.com/acme/site/pull/12".parse()?,
@@ -119,17 +146,18 @@ pub(crate) fn sample() -> Outcome<Review> {
         since: SINCE.parse()?,
         text: call.into(),
     };
-    let ask = Ask {
+    let of = OfReview {
         change: seat.change.clone(),
         reader: "rev-1".parse()?,
     };
-    let route = Reviews {
+    let works = Arc::new(Works {
         seats: Arc::new(One(seat)),
+        lies: Arc::new(Here(here)),
         staff: company.staff(),
         room,
         screens: company.screens(),
         build: company.build(),
-        projects,
-    };
-    Ok(route.serve(ask)?)
+    });
+    let work = works.serve(Ask::Review(of.clone()))?;
+    Ok((work, Reviews(works).serve(of)?))
 }

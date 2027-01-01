@@ -43,6 +43,7 @@ pub mod talk;
 pub mod tasks;
 pub mod waits;
 pub mod wishes;
+pub mod work;
 pub mod written;
 
 use co_core::TaskId;

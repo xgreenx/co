@@ -6,8 +6,11 @@ use std::{
 };
 
 use co_core::{
+    Build,
     Clock,
+    Home,
     Refusal,
+    daemon::StoreId,
 };
 use co_ledger::{
     Projects,
@@ -24,11 +27,7 @@ use co_page::{
     gripes::GripeList,
     look::Looks,
     notes::LiveNotes,
-    review::{
-        Reviews,
-        Seats,
-        TakenSeat,
-    },
+    review::Reviews,
     roles::{
         Commits,
         RoleSetups,
@@ -40,17 +39,31 @@ use co_page::{
     },
     stumble::Stumbles,
     switches::Switched,
+    work::{
+        Lain,
+        Lie,
+        Lies,
+        Seats,
+        TakenSeat,
+        Works,
+    },
 };
 use co_review::{
     company::CompanyError,
     decided::Holdings as _,
 };
 use co_store::{
+    action::Action,
     board::Boards,
     publish::Logs,
+    roster::Roster,
 };
 use co_watch::{
     calls::CallBoard,
+    conversations::{
+        Conversations,
+        LiesAt,
+    },
     queues::Queues,
 };
 
@@ -109,14 +122,19 @@ impl Common<'_> {
             &home.state_dir(id),
         );
         let follows = Follows::of(self.room.clone(), self.clock.now().into());
-        let reviews = Reviews {
+        let works = Arc::new(Works {
             seats: Arc::new(Called(self.board.clone())),
+            lies: Arc::new(Lying {
+                home: home.clone(),
+                id: id.clone(),
+                build: self.daemon.build.clone(),
+            }),
             staff: self.staff.clone(),
             room: self.room.clone(),
             screens: self.screens.clone(),
             build: self.daemon.build.clone(),
-            projects: home.claude_projects(),
-        };
+        });
+        let reviews = Reviews(Arc::clone(&works));
         vec![
             Arc::new(boards),
             Arc::new(queues),
@@ -126,6 +144,7 @@ impl Common<'_> {
             Arc::new(stumbles),
             Arc::new(follows),
             Arc::new(reviews),
+            works,
         ]
     }
 
@@ -212,5 +231,32 @@ pub struct Streamed {
 impl Streamed {
     fn add(&mut self, source: impl Source + 'static) {
         self.sources.push(Arc::new(source));
+    }
+}
+
+/// The conversations of this home, by the settings as they stand at each look.
+struct Lying {
+    home: Home,
+    id: StoreId,
+    build: Build,
+}
+
+impl Lies for Lying {
+    fn of(&self, roster: &Roster, names: &[Action]) -> Result<Lie, Refusal> {
+        let conversations = Conversations::of(&self.home, &self.id, &self.build);
+        let conversations = conversations.map_err(Refusal::of)?;
+        Ok(match conversations.alone(roster, names)? {
+            LiesAt::Nowhere => Lie::Nowhere,
+            LiesAt::WithOthers => Lie::WithOthers,
+            LiesAt::Gone => Lie::Gone,
+            LiesAt::Here(lies) => Lie::Here(Lain {
+                file: lies.file,
+                inode: lies.inode,
+                session: lies.session,
+                runs: lies.runs,
+                laid: lies.laid,
+                began: lies.began,
+            }),
+        })
     }
 }
