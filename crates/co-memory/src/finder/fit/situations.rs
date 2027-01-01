@@ -102,6 +102,14 @@ impl Look {
     ) -> Result<Named, Unanswered> {
         let began = Instant::now();
         let step = self.about.words();
+        // Nothing is near to no words, yet each ranking would name its first.
+        if step.trim().is_empty() {
+            return Ok(Named {
+                places: Vec::new(),
+                dollars: 0.0,
+                lost: None,
+            });
+        }
         let lines = [
             (Measure::Meaning, step.chars().take(MEANT).collect()),
             (Measure::Words, step.into_owned()),

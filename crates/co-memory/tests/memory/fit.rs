@@ -252,6 +252,24 @@ fn a_call_is_searched_by_what_its_input_says() {
     }
 }
 
+/// Breaks: search for no words, by which the oldest texts are as near as any; or have a model sift them.
+#[test]
+fn a_call_that_says_nothing_finds_nothing() {
+    let models = Arc::new(Models {
+        situations: Some("1"),
+        near: vec![(0, 0.9)],
+        ..Models::default()
+    });
+    let mut asked = look(&[Way::Situations], SOON);
+    if let About::Call { input, .. } = &mut asked.about {
+        *input = r#"{"times":3}"#.to_owned();
+    }
+    let found = fitting(asked, &models);
+    assert!(models.searched.lock().whole().is_empty());
+    assert!(models.asked.lock().whole().is_empty());
+    assert!(found.bears.is_empty() && !found.report.is_failed());
+}
+
 /// Break: tell the judge of a review that is handed in that its worker stopped.
 #[test]
 fn the_judge_of_a_review_knows_that_it_goes_on() -> Outcomes {
