@@ -111,7 +111,12 @@ fn a_member_or_cli_with_no_table_is_refused() {
         "{member:?}"
     );
     let cli = config
-        .install(Vendor::Codex, Path::new("/Users/x"), PathBuf::new())
+        .install(
+            Vendor::Codex,
+            Path::new("/Users/x"),
+            Arc::new(Words::Unlaid),
+            Arc::new(SharedRecord::at(PathBuf::new())),
+        )
         .expect_err("codex has no table");
     assert!(
         matches!(cli, ConfigError::NoAdapter(Vendor::Codex)),

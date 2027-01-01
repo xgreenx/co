@@ -178,6 +178,18 @@ fn a_kimi_member_mid_turn_reads_the_running_turns_tasks() {
     assert_eq!((live.busy, &live.focus), (true, &vec!["T-0003".to_owned()]));
 }
 
+/// Break: open the log by its path, and a link in the place of a folder above it has another file counted.
+#[test]
+fn a_log_behind_a_link_in_the_place_of_a_folder_counts_nothing() {
+    let red = RedTeam::new();
+    red.logged("kimi-turn.jsonl");
+    let sessions = red.sessions();
+    let moved = red.company.launcher("ruby-1").join("moved");
+    fs::rename(&sessions, &moved).unwrap_or_else(|e| panic!("{e}"));
+    symlink(&moved, &sessions).unwrap_or_else(|e| panic!("{e}"));
+    assert!(!red.answer().tasks.contains_key("T-0003"));
+}
+
 #[test]
 fn a_malformed_record_counts_nothing_and_the_records_around_it_still_count() {
     // A wire line of another shape, hand-written or from a Kimi Code release: text and negative counts,

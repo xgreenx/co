@@ -39,6 +39,7 @@ impl Reads {
                 reader: &mut Reader::default(),
                 piece: PIECE,
                 prices: &Prices::default(),
+                launchers: Path::new(env!("CARGO_MANIFEST_DIR")),
             },
         );
         let reads = Reads {

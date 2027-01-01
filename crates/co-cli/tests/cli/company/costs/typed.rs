@@ -479,6 +479,7 @@ pub(super) const UNMEASURED: &[&str] = &[
     "git",
     "git-ssh",
     "handover",
+    "harness cli",
     "harness run",
     "hook triggers",
     "init",

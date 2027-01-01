@@ -1414,6 +1414,7 @@ fn each_command_meets_the_queue_as_it_says() {
                 "staff overview",
                 "harness run dev-2",
                 "harness usage",
+                "harness cli dev-2 -- login",
                 "task list",
                 "order",
                 "order T-0001",

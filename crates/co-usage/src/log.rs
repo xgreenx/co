@@ -110,6 +110,8 @@ pub struct LogReader<'r> {
     pub piece: u64,
     /// What the tokens cost.
     pub prices: &'r Prices,
+    /// The launchers' folder: a log of Kimi Code lies below it, and is reached through no link there.
+    pub launchers: &'r Path,
 }
 
 impl Cursor {
@@ -163,9 +165,15 @@ impl Cursor {
             reader,
             piece,
             prices,
+            launchers,
         } = by;
         let whole = self.kind() != Kind::Wire;
-        let read = reader.read(path, self.offset(), piece, whole);
+        let read = match self.kind() {
+            Kind::Wire => {
+                reader.read_below(launchers, path, (self.offset(), piece, whole))
+            }
+            _ => reader.read(path, self.offset(), piece, whole),
+        };
         let done = read.end >= size || read.end == self.offset();
         let mut cursor = self.clone();
         let mut entries = Vec::new();
