@@ -332,12 +332,14 @@ pub enum AdapterError {
         why: String,
     },
     /// The CLI is not the version its adapter speaks: a person installs that one.
-    #[error("{vendor} reports {found}, not the version its adapter speaks")]
+    #[error("{vendor} reports {found}, and its adapter was tried with {wanted} alone")]
     Version {
         /// The vendor.
         vendor: Vendor,
         /// The version the CLI reports.
         found: String,
+        /// The version to install.
+        wanted: &'static str,
     },
     /// A file the CLI needs is missing.
     #[error("{vendor} needs {path}, which is missing")]
@@ -422,6 +424,12 @@ pub trait Adapter: Send {
     /// Keeps what the CLI writes outside its `HOME`: an error where a link stands in its place or above it. A CLI that writes
     /// nowhere else keeps nothing.
     fn keep_home(&self) -> Result<(), AdapterError> {
+        Ok(())
+    }
+
+    /// Whether the CLI, asked under its `home`, is the release that its adapter was tried with: [`AdapterError::Version`] where
+    /// it is another one. An adapter that runs with any release asks nothing.
+    fn tried(&self, _home: &Path) -> Result<(), AdapterError> {
         Ok(())
     }
 

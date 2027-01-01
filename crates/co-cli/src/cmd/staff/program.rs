@@ -188,6 +188,9 @@ impl CliArgs {
         // command it runs. Through no link.
         home.lay(&adapter.before_start())
             .map_err(|e| refused(&PlainFolder::explained(e)))?;
+        adapter
+            .tried(&folder.join(STATE))
+            .map_err(|e| refused(&e))?;
         let start = adapter.program().start(
             adapter.vendor(),
             &self.words,

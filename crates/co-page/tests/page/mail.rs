@@ -193,6 +193,11 @@ fn an_answer_at_a_row_is_read_there_or_in_the_whole_talk() {
     assert_eq!(desk.mail(), unread(2));
     desk.answered_at(Some("Oven"), 4, "Still.");
     assert_eq!(desk.mail(), unread(3));
+    assert_eq!(
+        desk.rows(),
+        [("Door".to_owned(), 1), ("Oven".to_owned(), 1)],
+        "what was read at its row counts there no more"
+    );
     desk.reads(&desk.newest());
     assert_eq!(desk.mail(), []);
 }

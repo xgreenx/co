@@ -77,6 +77,23 @@ impl Start {
             .current_dir(&self.work);
         Ok(command)
     }
+
+    /// The question that it is, which ends past `within`. As a guest it leads a group of its own, which the next launcher can
+    /// end whole.
+    fn asks(self, within: Duration) -> Asked<'static> {
+        let mut env = Env::current();
+        env.0.extend(self.vars);
+        Asked::new(self.argv, within)
+            .env(env)
+            .cwd(self.work)
+            .guest(ANSWER)
+    }
+
+    /// Runs it to its end, and ends it past `within`. The record says nothing of it: only the launcher opens that, and a note
+    /// by anybody else would write over what it holds.
+    pub(crate) fn answers_unnoted(self, within: Duration) -> Result<Done, RunError> {
+        System::default().run_noted(&self.asks(within), |_| {})
+    }
 }
 
 impl Program {
@@ -150,13 +167,7 @@ impl Program {
         start: Start,
         within: Duration,
     ) -> Result<Done, RunError> {
-        let mut env = Env::current();
-        env.0.extend(start.vars);
-        // As a guest it leads a group of its own, which the next launcher can end whole.
-        let command = Asked::new(start.argv, within)
-            .env(env)
-            .cwd(start.work)
-            .guest(ANSWER);
+        let command = start.asks(within);
         let done = System::default().run_noted(&command, |pid| self.started(pid));
         self.ended();
         done

@@ -123,21 +123,6 @@ impl Merge {
 }
 
 impl<'p> Piece<'p> {
-    /// The owner's word it is.
-    pub(crate) fn word(&self) -> Option<&'p Said> {
-        match self {
-            Piece::Word { word, .. } => Some(word.said),
-            Piece::Saying { .. }
-            | Piece::Message { .. }
-            | Piece::Decided { .. }
-            | Piece::Answer { .. }
-            | Piece::Note { .. }
-            | Piece::Question { .. }
-            | Piece::Merged(_)
-            | Piece::Ended { .. } => None,
-        }
-    }
-
     /// The row in whose talk it stands beside that of the whole task; none for a day of merges, each of which may have several.
     pub(crate) fn row(&self) -> Option<&RowName> {
         match self {

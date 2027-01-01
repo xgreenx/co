@@ -3,6 +3,7 @@
 
 use std::{
     borrow::Cow,
+    collections::BTreeMap,
     fs::{
         self,
         DirBuilder,
@@ -249,6 +250,9 @@ struct Switches {
     feedback: Enabled,
     otel: Otel,
     features: Features,
+    web_search: String,
+    agents: Enabled,
+    hooks: Hooks,
     shell_environment_policy: Policy,
     developer_instructions: Option<String>,
 }
@@ -273,6 +277,42 @@ struct Features {
     apps: bool,
     plugins: bool,
     memories: bool,
+    view_image: bool,
+    image_generation: bool,
+    goals: bool,
+    hooks: bool,
+}
+
+/// The hooks of a start, and what Codex holds of each by its key.
+#[derive(Debug, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+struct Hooks {
+    #[serde(rename = "PreToolUse")]
+    pre_tool_use: Vec<Matched>,
+    state: BTreeMap<String, Known>,
+}
+
+#[derive(Debug, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+struct Matched {
+    matcher: String,
+    hooks: Vec<Hook>,
+}
+
+#[derive(Debug, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+struct Hook {
+    r#type: String,
+    command: String,
+    #[serde(rename = "onFailure")]
+    on_failure: String,
+}
+
+#[derive(Debug, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+struct Known {
+    enabled: bool,
+    trusted_hash: String,
 }
 
 #[derive(Debug, Deserialize, PartialEq)]
@@ -495,9 +535,10 @@ fn a_missing_code_mode_host_is_refused_by_its_path() {
 }
 
 /// The switches run the member with no sandbox or approval of Codex's own, keep the sign-in in Codex's home, turn off what
-/// reaches out, look for no settings above the work folder, and pass no credential variable to the member's commands. Breaks:
-/// drop a switch, and Codex sends analytics or update checks, or keeps the sign-in in the keychain; inherit every variable,
-/// and a command reads a token from the environment.
+/// reaches out and the tools its work does not need, look for no settings above the work folder, and pass no credential
+/// variable to the member's commands. Breaks: drop a switch, and Codex sends analytics or update checks, keeps the sign-in
+/// in the keychain, or offers web search, agents of its own, goals or its image tools; inherit every variable, and a command
+/// reads a token from the environment.
 #[test]
 fn the_switches_turn_off_what_reaches_out_and_pass_no_credential_variable() {
     let installed = Installed::with(Host::Executable);
@@ -556,9 +597,15 @@ fn the_switches_turn_off_what_reaches_out_and_pass_no_credential_variable() {
         Features {
             apps: false,
             plugins: false,
-            memories: false
+            memories: false,
+            view_image: false,
+            image_generation: false,
+            goals: false,
+            hooks: true
         }
     );
+    assert_eq!(switches.web_search, "disabled");
+    assert_eq!(switches.agents, Enabled { enabled: false });
     assert_eq!(switches.shell_environment_policy.inherit, "all");
     for name in [
         "*KEY*",
@@ -577,6 +624,78 @@ fn the_switches_turn_off_what_reaches_out_and_pass_no_credential_variable() {
             "{name}"
         );
     }
+}
+
+/// Breaks: leave out or change one of the hook's parts. `examples/patch_tool.rs` tries them with the real release.
+#[test]
+fn the_patch_tool_is_off_at_each_start_and_a_member_changes_files_by_commands() {
+    let installed = Installed::with(Host::Executable);
+    installed.sign_in();
+    let mut adapter = installed.adapter();
+    installed.summon(adapter.as_mut(), None, "run the probe command");
+    for conversation in [None, Some(THREAD)] {
+        let turn = installed
+            .turn(adapter.as_mut(), conversation, "go")
+            .expect("a turn");
+        let switches = turn.switches();
+        assert!(switches.features.hooks, "{conversation:?}");
+        let hook = Hook {
+            r#type: "command".to_owned(),
+            command:
+                "echo 'The patch tool is off: change files by commands.' >&2; exit 2"
+                    .to_owned(),
+            on_failure: "block".to_owned(),
+        };
+        let known = Known {
+            enabled: true,
+            trusted_hash:
+                "sha256:257bdb767d08950bde45376c075a4280f4ee85392a18384fd692aff183ed775c"
+                    .to_owned(),
+        };
+        let key = "/<session-flags>/config.toml:pre_tool_use:0:0".to_owned();
+        assert_eq!(
+            switches.hooks,
+            Hooks {
+                pre_tool_use: vec![Matched {
+                    matcher: "^apply_patch$".to_owned(),
+                    hooks: vec![hook],
+                }],
+                state: BTreeMap::from([(key, known)]),
+            },
+            "{conversation:?}"
+        );
+        let bypass = |arg: &String| arg.contains("bypass");
+        assert!(!turn.args.iter().any(bypass), "{:?}", turn.args);
+    }
+}
+
+/// Breaks: start whatever release stands at the path, for a turn or for a read of the usage.
+#[test]
+fn a_release_that_the_adapter_was_not_tried_with_halts_the_member() {
+    let installed = Installed::with(Host::Executable);
+    installed.sign_in();
+    installed
+        .opt()
+        .join("codex")
+        .script("#!/bin/sh\necho codex-cli 0.178.0\n")
+        .expect("another release");
+    let mut adapter = installed.adapter();
+
+    let refused = adapter
+        .setup(&card(), &installed.user())
+        .expect_err("another release");
+
+    assert!(
+        matches!(refused, AdapterError::Version { .. }),
+        "{refused:?}"
+    );
+    let why = "codex reports codex-cli 0.178.0, and its adapter was tried with codex-cli 0.177.4 alone";
+    assert_eq!(refused.to_string(), why);
+    let read = adapter.usage().read(&installed.user(), &adapter.env());
+    assert!(
+        matches!(read, Err(AdapterError::Version { .. })),
+        "{read:?}"
+    );
 }
 
 /// Breaks: follow a link to Codex's home or to the launcher's folder, and the folder that it leads to is closed to others.
