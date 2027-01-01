@@ -406,10 +406,11 @@ impl DecisionTie {
                 };
                 match said {
                     Said::Wrong => {
-                        for (decision, line) in one.untied(&ledger, signature)? {
-                            done.wrong.push(decision);
-                            lines.push(line);
-                        }
+                        let untied = one.untied(&ledger, signature)?;
+                        let (decisions, ends): (Vec<_>, Vec<_>) =
+                            untied.into_iter().unzip();
+                        done.wrong.extend(decisions);
+                        lines.extend(ends);
                     }
                     Said::Whole(words) => {
                         let message = messages.get(&one.id.to_string());
