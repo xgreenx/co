@@ -252,7 +252,8 @@ pub struct Look {
     pub ways: BTreeSet<Way>,
     /// The model that judges what they find; none where nobody does.
     pub writer: Option<String>,
-    /// The ids of the texts that its reader has, or that were weighed for it just now: none of them comes up again.
+    /// The ids of the texts that its reader has or is about to get, and of those that rest for it by [`Weighed::still`]: none of them
+    /// comes up again.
     pub without: BTreeSet<String>,
     /// The daemon's own folder of the store, which holds the vectors of the situations.
     pub folder: PathBuf,

@@ -424,6 +424,9 @@ pub trait Finder: Send + Sync {
     /// Whether it looks for anything now.
     fn is_on(&self) -> bool;
 
+    /// Hears of `step` as it comes, before any look for it, which may never begin.
+    fn came(&self, _step: &Step) {}
+
     /// The program that looks for `step` and is ended at `ends`. Words of the conversation go to its standard input, never into its arguments, which
     /// every process of the machine can read.
     fn command(&self, step: &Step, ends: Timestamp) -> Result<Command<'static>, NoLook>;

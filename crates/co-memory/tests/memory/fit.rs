@@ -589,32 +589,42 @@ fn what_was_weighed_stays_out_for_twenty_calls() -> Outcomes {
     Ok(())
 }
 
-/// A grade is for the work at hand. Breaks: let what was far from the work before a prompt rest at it, or at a call behind it; or let it
-/// rest at the words that end a turn or at a review, or come up at the next call behind these.
+/// A grade is for the work at hand. Breaks: let it rest at the words that end a turn or at a review, or come up at the next call behind
+/// these; let what was far from the work before a prompt rest behind it, where no look ever began for that prompt, or where the older look
+/// ends only then; or forget what was weighed for the prompt itself.
 #[test]
 fn a_prompt_ends_the_rest() -> Outcomes {
     let folder = tempfile::tempdir()?;
     let path = folder.path().join("talk.jsonl");
     fs::write(&path, "{}\n")?;
-    let call = || look(&[], SOON).about;
+    let call = || baker_at(&path, look(&[], SOON).about);
     let weighed = Weighed::default();
-    let far = Graded {
-        id: "N-1".to_owned(),
-        key: text(1, "").text.key(),
-        worth: Some(0),
+    let far = || {
+        vec![Graded {
+            id: "N-1".to_owned(),
+            key: text(1, "").text.key(),
+            worth: Some(0),
+        }]
     };
-    weighed.add(&baker_at(&path, call())?, vec![far]);
+    let before = call()?;
+    weighed.add(&before, far());
     for (about, is_out) in [
         (About::Words("Baked.".to_owned()), false),
         (About::Review("It burns.".to_owned()), false),
-        (call(), true),
-        (About::Prompt("Now sweep.".to_owned()), false),
-        (call(), false),
+        (before.about.clone(), true),
     ] {
         let step = baker_at(&path, about)?;
+        weighed.came(&step);
         let held = weighed.still(&step);
         assert_eq!(held.contains_key("N-1"), is_out, "{:?}", step.about);
     }
+    let prompt = baker_at(&path, About::Prompt("Now sweep.".to_owned()))?;
+    weighed.came(&prompt);
+    assert!(weighed.still(&call()?).is_empty(), "no look for the prompt");
+    weighed.add(&before, far());
+    assert!(weighed.still(&call()?).is_empty(), "the older look ended");
+    weighed.add(&prompt, far());
+    assert!(weighed.still(&call()?).contains_key("N-1"));
     Ok(())
 }
 

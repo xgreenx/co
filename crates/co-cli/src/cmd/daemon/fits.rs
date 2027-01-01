@@ -179,6 +179,10 @@ impl<C: Clock + Send + Sync> Finder for Fits<C> {
         looks.map_or(true, |looks| !looks.ways().is_empty())
     }
 
+    fn came(&self, step: &Step) {
+        self.weighed.came(step);
+    }
+
     fn command(&self, step: &Step, ends: Timestamp) -> Result<Command<'static>, NoLook> {
         let now = self.clock.now();
         let looks = LooksToml::of(&self.nearby.memories.build).map_err(Refusal::of)?;

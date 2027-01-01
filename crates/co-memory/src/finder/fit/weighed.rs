@@ -60,9 +60,18 @@ struct Weighing {
     texts: Vec<Graded>,
 }
 
+/// What was weighed for one reader.
+#[derive(Debug, Default)]
+struct Lately {
+    /// When its last prompt came: what was weighed for a step before it holds no more, also where that look ends later.
+    prompt: Option<Timestamp>,
+    /// Its looks, in the order of their steps.
+    looks: Vec<Weighing>,
+}
+
 /// What was weighed for each reader, in the daemon's memory alone: after its start a text may be weighed once more.
 #[derive(Debug, Default)]
-pub struct Weighed(Mutex<HashMap<(SessionId, Thread), Vec<Weighing>>>);
+pub struct Weighed(Mutex<HashMap<(SessionId, Thread), Lately>>);
 
 #[derive(Default, Deserialize)]
 struct Given {
@@ -188,16 +197,27 @@ impl Step {
 }
 
 impl Weighed {
+    /// Notes that `step` came, before any look for it: a prompt ends the rest of all that was weighed for the steps before it.
+    pub fn came(&self, step: &Step) {
+        if matches!(step.about, About::Prompt(_)) {
+            let reader = (step.conversation.clone(), step.thread.clone());
+            let mut readers = self.0.lock().whole();
+            let lately = readers.entry(reader).or_default();
+            lately.prompt = lately.prompt.max(Some(step.at));
+            drop(readers);
+        }
+    }
+
     /// The judge weighed `texts` for `step`.
     pub fn add(&self, step: &Step, texts: Vec<Graded>) {
         let mut readers = self.0.lock().whole();
-        readers.retain(|_, looks| {
+        readers.retain(|_, Lately { prompt, looks }| {
             looks.retain(|look| look.at + KNOWN > step.at);
-            !looks.is_empty()
+            !looks.is_empty() || prompt.is_some_and(|prompt| prompt + KNOWN > step.at)
         });
         if !texts.is_empty() {
             let reader = (step.conversation.clone(), step.thread.clone());
-            let looks = readers.entry(reader).or_default();
+            let Lately { looks, .. } = readers.entry(reader).or_default();
             looks.push(Weighing {
                 at: step.at,
                 length: step.length,
@@ -205,7 +225,7 @@ impl Weighed {
                 texts,
             });
             // Of two that ran at once the older one may end last.
-            looks.sort_by_key(|look| look.length);
+            looks.sort_by_key(|look| look.at);
         }
         drop(readers);
     }
@@ -214,18 +234,17 @@ impl Weighed {
     /// from the work, or it was weighed for every kind of step that this one is. One that is nearer may settle a step of another kind.
     /// One that was worth [`ENOUGH`] never rests: its reader may not have got it.
     ///
-    /// A grade is for the work that the reader was at. So a prompt ends the rest of all that was weighed before it, and at the words
-    /// that end a turn or a review none rests that was weighed at a call. Each comes with the digest of its words.
+    /// A grade is for the work that the reader was at. So none rests that was weighed before its last prompt, which [`Weighed::came`]
+    /// notes, and at the words that end a turn or a review none that was weighed at a call. Each comes with the digest of its words.
     pub fn still(&self, step: &Step) -> BTreeMap<String, Key> {
         let reader = (step.conversation.clone(), step.thread.clone());
         let mut readers = self.0.lock().whole();
-        let Some(looks) = readers.get_mut(&reader) else {
+        let Some(Lately { prompt, looks }) = readers.get_mut(&reader) else {
             return BTreeMap::new();
         };
-        if matches!(step.about, About::Prompt(_)) {
-            looks.clear();
-        }
-        let oldest = looks.first().map_or(step.length, |look| look.length);
+        looks.retain(|look| prompt.is_none_or(|prompt| look.at >= prompt));
+        let oldest = looks.iter().map(|look| look.length).min();
+        let oldest = oldest.unwrap_or(step.length);
         let calls = step.calls_since(oldest).ok().flatten();
         looks.retain(|look| {
             let since = |calls: &Vec<u64>| {
