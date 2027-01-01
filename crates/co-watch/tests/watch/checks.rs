@@ -236,6 +236,41 @@ fn a_check_that_needs_docker_waits_until_it_answers() {
     );
 }
 
+/// Notes how long each program may run.
+#[derive(Clone, Default)]
+struct Noted(Arc<Mutex<Vec<Duration>>>);
+
+impl CommandRunner for Noted {
+    fn run(&self, command: &Command) -> Result<Done, RunError> {
+        let mut noted = self.0.lock().expect("the notes");
+        noted.push(command.deadline());
+        System::default().run(command)
+    }
+}
+
+/// Break: stop each program after the same time, and one that needs longer never ends.
+#[test]
+fn a_program_has_the_time_that_its_row_gives() {
+    let checkout = Checkout::new();
+    checkout.program("disk", "true");
+    checkout.program("queue", "true");
+    let rows = ROWS.replacen("every = \"1d\"", "every = \"1d\"\nwithin = \"15m\"", 1);
+    let noted = Noted::default();
+    let mut duty = Checks::new(
+        checkout.load(&rows).expect("the checks"),
+        checkout.root().to_owned(),
+        noted.clone(),
+        Env::current(),
+        own(),
+    );
+
+    duty.pass(&mut ChecksTold::default(), at(NOON))
+        .expect("a pass");
+
+    let noted = noted.0.lock().expect("the notes");
+    assert_eq!(*noted, [Duration::from_secs(900), Duration::from_secs(120)]);
+}
+
 /// Docker's machine, which goes off while the first program runs.
 #[derive(Clone)]
 struct GoesOff {
@@ -714,6 +749,7 @@ fn a_row_names_one_check_with_all_its_figures() {
         ("", "exactly one"),
         (&format!("run = \"disk\"\n{disk}"), "exactly one"),
         (&format!("needs = \"docker\"\n{disk}"), "`needs`"),
+        (&format!("within = \"15m\"\n{disk}"), "`within`"),
         ("docker_disc = { gb = 50, percent = 80 }", "docker_disc"),
         ("docker_disk = { gb = 50 }", "percent"),
         ("docker_disk = { gb = 50, percent = 101 }", "101 %"),

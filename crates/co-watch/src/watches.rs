@@ -329,7 +329,7 @@ impl<R> Watches<R> {
     ) -> Watches<R> {
         Watches {
             watches,
-            programs: OwnPrograms::new(main, DEADLINE, env),
+            programs: OwnPrograms::new(main, env),
             runner,
             next: None,
             tried: Vec::new(),
@@ -533,9 +533,9 @@ impl<R: CommandRunner + Sync> Watches<R> {
 
     /// What the program of `watch` prints.
     fn reading(&self, watch: &Watch) -> Result<String, Unread> {
-        let text = self
-            .programs
-            .printed(&self.runner, &watch.run, &watch.args)?;
+        let text =
+            self.programs
+                .printed(&self.runner, &watch.run, &watch.args, DEADLINE)?;
         match text.chars().count() > LONGEST {
             true => Err(Unread::Long),
             false => Ok(text),

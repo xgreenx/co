@@ -33,8 +33,6 @@ static PRIVATE: LazyLock<Regex> = pattern!(r"\w+://\S+|\b\d{12}\b");
 pub(crate) struct OwnPrograms {
     /// The main checkout, which each runs in.
     pub(crate) main: PathBuf,
-    /// How long each has to end before it is stopped.
-    deadline: Duration,
     /// Their environment.
     pub(crate) env: Env,
 }
@@ -59,22 +57,20 @@ pub(crate) enum ProgramError {
 }
 
 impl OwnPrograms {
-    /// Those in the checkout `main`, each run with [`KEPT`] of `env` for `deadline` at most.
-    pub(crate) fn new(main: PathBuf, deadline: Duration, mut env: Env) -> OwnPrograms {
+    /// Those in the checkout `main`, each run with [`KEPT`] of `env`.
+    pub(crate) fn new(main: PathBuf, mut env: Env) -> OwnPrograms {
         env.0.retain(|name, _| KEPT.iter().any(|kept| name == kept));
-        OwnPrograms {
-            main,
-            deadline,
-            env,
-        }
+        OwnPrograms { main, env }
     }
 
-    /// What `program` prints, up to [`HELD`], run by `runner` with `args`. What it started ends with it.
+    /// What `program` prints, up to [`HELD`], run by `runner` with `args` for `deadline` at most. What it started
+    /// ends with it.
     pub(crate) fn printed(
         &self,
         runner: &impl CommandRunner,
         program: &ProgramFile,
         args: &[String],
+        deadline: Duration,
     ) -> Result<String, ProgramError> {
         let path = program.within(&self.main.join(PROGRAMS));
         match fs::symlink_metadata(&path) {
@@ -85,7 +81,7 @@ impl OwnPrograms {
         let argv = [path.display().to_string()]
             .into_iter()
             .chain(args.iter().cloned());
-        let command = Command::new(argv, self.deadline)
+        let command = Command::new(argv, deadline)
             .cwd(&self.main)
             .env(self.env.clone())
             .guest(HELD);

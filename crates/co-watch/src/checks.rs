@@ -98,7 +98,7 @@ pub use same_copy::SameCopy;
 
 /// The table in the build folder.
 const FILE: &str = "checks.toml";
-/// How long a check has to end before it is stopped.
+/// How long a check has to end before it is stopped, where its row does not say.
 const DEADLINE: Duration = Duration::from_secs(120);
 /// How many characters of what a check prints are sent.
 const LONGEST: usize = 4_000;
@@ -126,6 +126,8 @@ pub enum Work {
         program: ProgramFile,
         /// What has to answer before it runs; none for one that runs once it is due.
         needs: Option<Needs>,
+        /// How long it has to end before it is stopped.
+        within: Duration,
     },
     /// Looks at what Docker keeps on its disk.
     DockerDisk(DockerDisk),
@@ -158,6 +160,7 @@ struct Written {
     same_copy: Option<SameCopy>,
     every: Every,
     needs: Option<Needs>,
+    within: Option<Every>,
     to: String,
 }
 
@@ -173,6 +176,9 @@ pub enum NoCheck {
     /// It says what a check of co's own needs, which that check knows itself.
     #[error("the check {0}: `needs` goes with `run` alone")]
     Needs(String),
+    /// It gives a check of co's own a time to end.
+    #[error("the check {0}: `within` goes with `run` alone")]
+    Within(String),
 }
 
 impl TryFrom<Written> for Check {
@@ -191,13 +197,22 @@ impl TryFrom<Written> for Check {
             same_copy,
             every,
             needs,
+            within,
             to,
         } = written;
         if run.is_none() && needs.is_some() {
             return Err(NoCheck::Needs(name));
         }
+        if run.is_none() && within.is_some() {
+            return Err(NoCheck::Within(name));
+        }
+        let within = within.map_or(DEADLINE, Every::whole);
         let works = [
-            run.map(|program| Work::Run { program, needs }),
+            run.map(|program| Work::Run {
+                program,
+                needs,
+                within,
+            }),
             docker_disk.map(Work::DockerDisk),
             docker_tests.map(Work::DockerTests),
             daemon_cost.map(Work::DaemonCost),
@@ -353,7 +368,7 @@ impl<R> Checks<R> {
     ) -> Checks<R> {
         Checks {
             checks,
-            programs: OwnPrograms::new(main, DEADLINE, env),
+            programs: OwnPrograms::new(main, env),
             runner,
             docker: None,
             own,
@@ -443,8 +458,10 @@ impl<R: CommandRunner> Checks<R> {
         now: Timestamp,
     ) -> Result<Found, CheckError> {
         Ok(match &check.work {
-            Work::Run { program, .. } => {
-                let text = self.programs.printed(&self.runner, program, &[])?;
+            Work::Run {
+                program, within, ..
+            } => {
+                let text = self.programs.printed(&self.runner, program, &[], *within)?;
                 Found::Said(cut(&text), Ran::At(now))
             }
             Work::RolePin(pin) => Found::Said(
