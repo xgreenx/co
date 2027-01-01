@@ -239,6 +239,14 @@ pub(crate) struct Resolves {
     pub(crate) files: Vec<Attached>,
 }
 
+/// The owner's word that a message answers.
+struct Answered {
+    /// Its number.
+    word: WordId,
+    /// Whether it is a comment, as [`Resolves::comment`] tells.
+    comment: bool,
+}
+
 /// The members whose chats could come to a research, by session.
 #[derive(Default)]
 struct Comers {
@@ -390,7 +398,12 @@ impl Sending {
             .as_ref()
             .and_then(|resolves| resolves.answers.clone());
         let answer = answers.is_some();
-        let word: Option<WordId> = answers.as_ref().and_then(|to| to.parse().ok());
+        let word = resolves.as_ref().and_then(|resolves| {
+            Some(Answered {
+                word: resolves.answers.as_ref()?.parse().ok()?,
+                comment: resolves.comment,
+            })
+        });
         let mut comers = Comers::default();
         let mut research = None;
         let (address, to) = match answers {
@@ -461,10 +474,9 @@ impl Sending {
                 let member = asking.member.as_str();
                 let mut ends = Vec::new();
                 if let Some(word) = word {
-                    let comment = resolves.as_ref().is_some_and(|one| one.comment);
-                    reach.answers_word(word, comment, member, mailroom, &set.limits)?;
+                    reach.answers_word(&word, member, mailroom, &set.limits)?;
                     let resolved = item.filter(|_| holds == Some(true));
-                    ends = mailroom.ends_word(word, member, resolved, at);
+                    ends = mailroom.ends_word(word.word, member, resolved, at);
                 }
                 // The conversation that asks reads the answer, whichever row of its member's waits for it.
                 let mut own = works_on.into_iter();
@@ -962,18 +974,18 @@ impl Reach {
             .collect()
     }
 
-    /// Refuses the answer of `member` to the owner's `word` where somebody else gives it, as
+    /// Refuses the answer of `member` to the owner's word `answered` where somebody else gives it, as
     /// [`Mailroom::answers_instead`] tells. A manager stands in for a team lead at a
-    /// `comment`, and whoever the word reached for one who
+    /// comment, and whoever the word reached for one who
     /// left the staff or whom `limits` keep off.
     fn answers_word(
         &self,
-        word: WordId,
-        comment: bool,
+        answered: &Answered,
         member: &str,
         mailroom: &Mailroom,
         limits: &StaffLimits,
     ) -> Result<(), Refusal> {
+        let &Answered { word, comment } = answered;
         let directory = &self.directory;
         let stands_in = |asked: &str| {
             directory.left(asked).is_some()
