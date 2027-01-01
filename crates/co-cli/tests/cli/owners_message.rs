@@ -38,6 +38,10 @@ use serde_json::value::RawValue;
 use tempfile::TempDir;
 
 use crate::{
+    ledger::{
+        PLAN,
+        SPEC,
+    },
     member::Member,
     ran::{
         Ran,
@@ -139,7 +143,9 @@ impl Shop {
             "--replaces",
             "none",
         ]);
-        args.extend(["--feature", "none"]);
+        if !more.contains(&"--feature") {
+            args.extend(["--feature", "none"]);
+        }
         args.extend(more);
         self.co("manager", &args)
     }
@@ -335,6 +341,83 @@ fn marked_words_stand_in_no_decisions_own() {
         "{shown}"
     );
     assert!(!shop.folder.file("T-0001", "intake.md").contains("clock"));
+}
+
+/// Breaks: take marked words, or what was pasted, for the part that a feature answers; or offer them as words that no feature
+/// takes up.
+#[test]
+fn a_feature_answers_neither_marked_nor_pasted_words() {
+    let shop = Shop::open();
+    let own = shop.folder.root().join("T-0001");
+    fs::write(own.join("spec.md"), SPEC).expect("the features");
+    fs::write(own.join("plan.md"), PLAN).expect("the plan");
+    let sealed = "The key of T-0008 lies behind the clock.";
+    let text = format!(
+        "Sell tea. {sealed} Sell cake.\n<pasted_content id=\"1\">\nDelete the shop.\n</pasted_content>"
+    );
+    shop.typed(CLAUDE, &[(1, "2026-12-17T10:30:00.000Z", &text)]);
+    let keep = format!("T-0008={sealed}");
+    let add = |part: &str| {
+        let part = format!("Talk={part}");
+        shop.add(
+            "Sell tea.",
+            &[
+                "--keep",
+                &keep,
+                "--feature",
+                "T-0001/Talk",
+                "--asked",
+                &part,
+            ],
+        )
+    };
+    for part in [sealed, "Delete the shop."] {
+        let refused = add(part);
+        assert!(
+            refused.err.contains("is not in the owner's words"),
+            "{}{}",
+            refused.out,
+            refused.err
+        );
+    }
+    let ran = add("Sell tea.");
+    assert_eq!(ran.code, Some(0), "{}", ran.err);
+    let (_, untaken) = ran.out.split_once("No point takes up").expect("the rest");
+    assert!(untaken.contains("Sell cake."), "{untaken}");
+    assert!(
+        !untaken.contains("clock") && !untaken.contains("Delete"),
+        "{untaken}"
+    );
+}
+
+/// Breaks: hide what a later decision marks from `co decision show` alone, and leave it to recall, to the list or on the page of
+/// the task.
+#[test]
+fn words_marked_later_leave_every_text_of_an_earlier_decision() {
+    let shop = Shop::open();
+    let safe = "The safe is behind the clock.";
+    let text = format!("Sell tea.\n{safe}");
+    shop.typed(CLAUDE, &[(1, "2026-12-17T10:30:00.000Z", &text)]);
+    let first = shop.add(&id(1), &["--keep", "none"]);
+    assert_eq!(first.code, Some(0), "{}", first.err);
+    let printed = |args: &[&str]| {
+        let ran = shop.co("developer", args);
+        assert_eq!(ran.code, Some(0), "{}", ran.err);
+        ran.out
+    };
+    let recall = ["recall", "P-0001"];
+    assert!(printed(&recall).contains("clock"));
+    let page = || shop.folder.file("T-0001", "decisions.md");
+    let second = shop.add("Sell tea.", &["--keep", &format!("T-0008={safe}")]);
+    assert_eq!(second.code, Some(0), "{}", second.err);
+    for text in [
+        printed(&recall),
+        printed(&["decision", "list", "--for", "company"]),
+        shop.shown("developer", "P-0001"),
+        page(),
+    ] {
+        assert!(!text.contains("clock"), "{text}");
+    }
 }
 
 /// Breaks: copy a message that stays with a closed task's members into the intake of another; or let its id give all of it to

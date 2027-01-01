@@ -812,6 +812,8 @@ impl DecisionAdd {
             if let Some(question) = &given.question {
                 anybody.reads(&question.text, &question.kept).map_err(unmarked)?;
             }
+            // What of the message the readers of this decision have, for the parts that its features answer.
+            let mut of_message = None;
             let source = match (&given.source, &given.message) {
                 (Some(source), _) => source.clone(),
                 (None, Some(message)) => {
@@ -844,10 +846,12 @@ impl DecisionAdd {
                     let cited = before.on_message(&message.id).filter(|one| one.task.as_deref() == Some(own.as_str()));
                     let intake = write.text(own.as_str(), TaskFile::Intake)?;
                     let cited = cited.map(|one| &one.source).find(|source| source.quotes(&intake, &given.words));
-                    match cited {
+                    let source = match cited {
                         Some(cited) => cited.clone(),
                         None => self.line_of((write, own), (message.at, &shown), intake, asked.as_deref())?,
-                    }
+                    };
+                    of_message = Some(shown);
+                    source
                 }
                 (None, None) => return Err(Refusal::new("a decision needs --source, --word or --message")),
             };
@@ -865,8 +869,8 @@ impl DecisionAdd {
                 message: given.message.as_ref().map(|message| message.id.clone()),
                 question: given.question.clone(),
             };
-            let said = match &given.message {
-                Some(message) => message.text.clone(),
+            let said = match of_message {
+                Some(shown) => shown,
                 None => source.said(&*write, &given.words)?,
             };
             let checked = draft.checked(&office.config.approvals, &*write)?.by(office.caller()?);
@@ -910,7 +914,9 @@ impl DecisionAdd {
                 .map(|note| (note.id, note.form.text.to_string().one_line()))
                 .collect();
             let replaced = decision.supersedes.and_then(|old| ledger.recorded(old));
-            office.print_pages(write, [Some(&decision), replaced].into_iter().flatten())?;
+            // What this one marks is gone from the pages of the others on its message too.
+            let beside = given.message.iter().flat_map(|message| before.on_message(&message.id));
+            office.print_pages(write, [Some(&decision), replaced].into_iter().flatten().chain(beside))?;
             let planned = match (task, &new) {
                 (Some(task), Some(new)) => {
                     let planned = company.write_features(write, &task, (new, split), Some(decision.id))?;

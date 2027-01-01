@@ -8,7 +8,9 @@
 - **A manager reads a message before every member can:** where it holds more than the words named, `co decision add` prints it
   and asks for `--keep "<task>=<words>"`, the words that stay with that task's members, or `--keep none`; so it does where its id
   names it. It refuses a text that names such a task outside of the kept words, and a decision whose own words hold some of
-  them. A message that a closed task has recorded gives another task's intake the named words alone. A credential is cut out of the message, the question and the line of the
+  them. Words marked by a later
+  decision leave every text of an earlier one: recall, the list, the page of a task. A feature answers no marked and no pasted
+  words. A message that a closed task has recorded gives another task's intake the named words alone. A credential is cut out of the message, the question and the line of the
   intake.
 - **`co decision show` says how sure it is that the owner typed the words:** typed in the manager's chat, typed on the page, or
   not proven; and whether the conversation says the same today.
