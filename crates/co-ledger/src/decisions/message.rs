@@ -12,6 +12,7 @@ use co_core::{
     At,
     OneLine as _,
     TaskId,
+    company::OWNER,
     pasted,
 };
 use serde::{
@@ -210,6 +211,11 @@ pub enum Proof {
     Typed(At),
     /// They stand in the log of the owner's page.
     Page,
+    /// Somebody copied them, and `co` found the one message of that time that holds them.
+    Found {
+        /// How many characters of the message the copy lacks; none where the log keeps the message.
+        longer: Option<usize>,
+    },
     /// Somebody copied them, and no message is known that holds them.
     Unknown,
 }
@@ -221,6 +227,14 @@ impl fmt::Display for Proof {
                 write!(f, "typed in the manager's chat, read at {read}")
             }
             Proof::Page => f.write_str("typed on the owner's page"),
+            Proof::Found { longer } => {
+                f.write_str("found by day and words")?;
+                match longer {
+                    None => Ok(()),
+                    Some(0) => f.write_str(" in a message that says no more"),
+                    Some(more) => write!(f, ", and {OWNER} typed {more} characters more"),
+                }
+            }
             Proof::Unknown => f.write_str("not proven"),
         }
     }

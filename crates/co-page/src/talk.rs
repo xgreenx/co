@@ -40,6 +40,7 @@ use co_ledger::{
         Decision,
         EntryId,
         KeptLedger,
+        Ledger,
         Message,
         RowName,
         Saying,
@@ -421,7 +422,7 @@ impl<S: Serves<Route = StaffRoute>> Serves for TaskTalk<S> {
         }
 
         let before = match &said {
-            Some(said) => Self::around(said, &all)?,
+            Some(said) => Self::around(said, &all, &ledger)?,
             None => before,
         };
         let list = self.at_work.serve(()).map_err(Refusal::of)?;
@@ -443,13 +444,14 @@ impl<S> TaskTalk<S> {
     fn around(
         said: &SaidId,
         all: &BTreeMap<Place, Piece<'_>>,
+        ledger: &Ledger,
     ) -> Result<Option<Place>, Refusal> {
-        let (place, _) =
-            all.iter()
-                .find(|(_, piece)| piece.is(said))
-                .ok_or_else(|| {
-                    Refusal::new(format!("nothing in this talk has the id {said}"))
-                })?;
+        let (place, _) = all
+            .iter()
+            .find(|(_, piece)| piece.is(said, ledger))
+            .ok_or_else(|| {
+                Refusal::new(format!("nothing in this talk has the id {said}"))
+            })?;
         let newer = (Bound::Excluded(place), Bound::Unbounded);
         let mut newer = all.range::<Place, _>(newer);
         Ok(newer

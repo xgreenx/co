@@ -11,6 +11,7 @@ use co_core::{
 };
 use co_ledger::decisions::{
     Decision,
+    EntryId,
     Hold,
     Ledger,
     Message,
@@ -40,6 +41,8 @@ pub(crate) struct Whole<'d> {
     pub decision: &'d Decision,
     /// The texts behind it, as its reader may have them.
     pub texts: &'d Texts,
+    /// The message behind it, where the log keeps it.
+    pub message: Option<&'d EntryId>,
     /// How sure it is that the owner typed the words.
     pub proof: Proof,
     /// What the conversation says of the message now; none leaves that out.
@@ -103,6 +106,7 @@ impl DecisionShow {
         let whole = Whole {
             decision,
             texts: &ledger.texts(decision, office.store, &reader),
+            message: message.map(|message| &message.id),
             proof: ledger.proof(decision),
             today: message
                 .map(|message| Today::of(office, message))
@@ -142,10 +146,10 @@ impl fmt::Display for Whole<'_> {
         write!(f, "{}", Quoted(words))?;
         if let Some(word) = &decision.word {
             writeln!(f, "{} from the page, in whole:", word.id)?;
-        } else if let Some(message) = &decision.message {
+        } else if let Some(message) = self.message {
             writeln!(f, "The message {message}, in whole:")?;
         }
-        let behind = decision.word.is_some() || decision.message.is_some();
+        let behind = decision.word.is_some() || self.message.is_some();
         match kept_by {
             Some(_) => writeln!(f, "{}", self.texts)?,
             None if behind => write!(f, "{}", Quoted(text))?,

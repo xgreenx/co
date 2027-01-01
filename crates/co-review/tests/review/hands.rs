@@ -321,6 +321,11 @@ fn a_line_of_another_log_names_nobody_else() -> Outcome {
     let corrected = format!(
         r#"{{"v":1,"kind":"corrected","id":"P-0001","at":"{AT}","said":"2026-12-17T10:00Z"}}"#
     );
+    let tied = |by: &str| {
+        format!(
+            r#"{{"v":1,"kind":"tied","id":"P-0001","to":{{"message":"0a1b2c3d-0000-4000-8000-000000000001","session":"c-1","sent":"{AT}","longer":3}},"by":"{by}","at":"{AT}"}}"#
+        )
+    };
     let hired = format!(
         r#"{{"v":1,"kind":"hired","at":"{AT}","session":"local_new","name":"x","role":"developer","harness":"claude"}}"#
     );
@@ -357,6 +362,8 @@ fn a_line_of_another_log_names_nobody_else() -> Outcome {
         ("team-lead", "decisions", agreed("team-lead"), true),
         ("team-lead", "decisions", corrected.clone(), false),
         ("manager", "decisions", corrected, true),
+        ("team-lead", "decisions", tied("team-lead"), false),
+        ("manager", "decisions", tied("manager"), true),
         ("developer", "staff", hired.clone(), false),
         ("manager", "staff", hired, true),
         ("team-lead", "staff", rest("team-lead"), true),

@@ -1,9 +1,11 @@
-//! `co decision add --message`: the owner's whole message behind a decision, as the manager's own chat holds it, and who
-//! reads what of it.
+//! `co decision add --message` and `co decision tie`: the owner's whole message behind a decision, as the manager's own chat
+//! holds it, and who reads what of it.
 
 use std::{
     collections::BTreeMap,
     fs,
+    os::unix::fs::PermissionsExt as _,
+    path::PathBuf,
 };
 
 use co_core::{
@@ -33,7 +35,16 @@ use co_messages::{
         OpenRoute,
     },
 };
-use co_store::roster::InHand;
+use co_store::{
+    log::LogRow as _,
+    roster::{
+        Began,
+        Change,
+        FOLDER,
+        InHand,
+    },
+    store::StoreError,
+};
 use serde_json::value::RawValue;
 use tempfile::TempDir;
 
@@ -55,6 +66,8 @@ use crate::{
 
 /// The manager's Claude conversation.
 const CLAUDE: &str = "5e6f7a8b-9c0d-4e1f-8a2b-3c4d5e6f7a8b";
+/// The one that the manager was in before.
+const BEFORE: &str = "4d5e6f7a-8b9c-4d0e-9f1a-2b3c4d5e6f7a";
 
 /// A staffed task, whose manager is `local_manager`, and a home with the manager's chat.
 struct Shop {
@@ -155,6 +168,71 @@ impl Shop {
         let ran = self.co(key, &["decision", "show", decision]);
         assert_eq!(ran.code, Some(0), "{}", ran.err);
         ran.out
+    }
+
+    /// Records `words`, said at `said`, as a copy of which no message is named.
+    fn copied(&self, said: &str, words: &str) {
+        let mut args = vec!["decision", "add", "--words", words, "--said", said];
+        args.extend(["--source", "chat:1", "--settles", "what the shop sells"]);
+        args.extend(["--for", "company", "--ends", "replaced"]);
+        args.extend(["--replaces", "none", "--feature", "none"]);
+        let ran = self.co("manager", &args);
+        assert_eq!(ran.code, Some(0), "{}", ran.err);
+    }
+
+    /// The manager's conversation is [`CLAUDE`] now, and was [`BEFORE`].
+    fn moved(&self) {
+        for (conversation, empty) in [(BEFORE, false), (CLAUDE, true)] {
+            let began = Change::from(Began {
+                at: "2026-12-17T09:00:00+00:00".parse().expect("a moment"),
+                session: "local_manager".to_owned(),
+                conversation: conversation.to_owned(),
+                empty,
+            });
+            let line = began.line().expect("a roster line");
+            let store = self.folder.store();
+            store
+                .log(FOLDER, "staff", |_| Ok::<_, StoreError>(vec![line.clone()]))
+                .expect("the staff log");
+        }
+    }
+
+    /// By number, how sure it is that the owner typed each decision, and the message that it stands on.
+    fn behind(&self) -> Vec<(Proof, Option<String>)> {
+        let ledger = self.ledger();
+        let history = ledger.history().into_iter().rev();
+        let behind = history.map(|(decision, _)| {
+            let entry = ledger.entry_of(decision);
+            (ledger.proof(decision), entry.map(ToString::to_string))
+        });
+        behind.collect()
+    }
+
+    /// Where the parts go.
+    fn parts(&self) -> PathBuf {
+        self.home.path().join("parts")
+    }
+
+    /// Ties the copied decisions, and the first part of what is to read.
+    fn tie(&self) -> String {
+        let to = self.parts().display().to_string();
+        let ran = self.co("manager", &["decision", "tie", "--to", &to]);
+        assert_eq!(ran.code, Some(0), "{}", ran.err);
+        fs::read_to_string(self.parts().join("part-01.toml")).expect("a part")
+    }
+
+    /// Reads `part`, the answers of its messages filled in, in their order.
+    fn answer(&self, part: &str, answers: &[&str]) -> Ran {
+        let mut pieces = part.split("\nanswer = []\n");
+        let mut text = pieces.next().expect("the head").to_owned();
+        for (piece, answer) in pieces.by_ref().zip(answers) {
+            text += &format!("\nanswer = [{answer}]\n{piece}");
+        }
+        assert!(pieces.next().is_none(), "an answer for each: {part}");
+        let file = self.home.path().join("answered.toml");
+        fs::write(&file, text).expect("the answers");
+        let file = file.display().to_string();
+        self.co("manager", &["decision", "tie", "--read", &file])
     }
 
     fn ledger(&self) -> Ledger {
@@ -618,4 +696,224 @@ fn no_key_reaches_the_log() {
         let shown = shop.shown("developer", "P-0001");
         assert!(shown.contains("the same there today"), "{shown}");
     }
+}
+
+/// Breaks: read the conversation that the chat is in alone; tie a decision to one of two messages, to one of another hour or
+/// another day, or a few letters to a sentence that holds them; write in a dry run; or tie again what is tied.
+#[test]
+fn a_copied_decision_is_tied_to_the_one_message_of_its_time() {
+    let shop = Shop::open();
+    shop.moved();
+    shop.typed(
+        BEFORE,
+        &[
+            (1, "2026-12-16T10:00:00.000Z", "Sell cake in the shop."),
+            (
+                2,
+                "2026-12-17T10:04:00.000Z",
+                "Sell  tea in\nthe shop. Always.",
+            ),
+        ],
+    );
+    shop.typed(
+        CLAUDE,
+        &[
+            (3, "2026-12-17T11:00:00.000Z", "Sell milk in the shop."),
+            (4, "2026-12-17T11:01:00.000Z", "Sell milk in the shop."),
+            (5, "2026-12-17T15:00:00.000Z", "Sell a jam. And a pie."),
+            (6, "2026-12-17T16:00:00.000Z", "1. b"),
+        ],
+    );
+    for (said, words) in [
+        ("2026-12-17T10:00Z", "Sell tea in the shop."),
+        ("2026-12-17", "Sell cake in the shop."),
+        ("2026-12-17T11:00Z", "Sell milk in the shop."),
+        ("2026-12-17T10:00Z", "a"),
+        ("2026-12-17T15:00Z", "a"),
+        ("2026-12-17T14:54Z", "Sell a jam. And a pie."),
+        ("2026-12-17T16:00Z", "1. b"),
+    ] {
+        shop.copied(said, words);
+    }
+    let unproven = || (Proof::Unknown, None);
+    let dry = shop.co("manager", &["decision", "tie", "--dry-run"]);
+    assert!(dry.out.contains("\n2 are tied"), "{}{}", dry.out, dry.err);
+    assert!(shop.behind().iter().all(|one| *one == unproven()));
+    let refused = shop.co("developer", &["decision", "tie", "--dry-run"]);
+    assert_ne!(refused.code, Some(0), "{}", refused.out);
+
+    shop.tie();
+    let found = |longer, n| {
+        let longer = Some(longer);
+        (Proof::Found { longer }, Some(id(n)))
+    };
+    let tied = [
+        found(7, 2),
+        unproven(),
+        unproven(),
+        unproven(),
+        unproven(),
+        unproven(),
+        found(0, 6),
+    ];
+    assert_eq!(shop.behind(), tied);
+    let again = shop.co("manager", &["decision", "tie", "--dry-run"]);
+    assert!(again.out.contains("\n0 are tied"), "{}", again.out);
+}
+
+/// What a message says beyond the copy reaches nobody before the manager read it. Breaks: print or store the rest at the tie;
+/// write the parts for others to open, or into the store.
+#[test]
+fn what_a_copy_lacks_is_told_by_its_length_alone() {
+    let shop = Shop::open();
+    let text = format!(
+        "Sell tea in the shop. The safe is behind the clock. {}",
+        key()
+    );
+    shop.typed(CLAUDE, &[(1, "2026-12-17T10:00:00.000Z", &text)]);
+    shop.copied("2026-12-17T10:00Z", "Sell tea in the shop.");
+    let inside = shop.folder.root().join("parts").display().to_string();
+    let refused = shop.co("manager", &["decision", "tie", "--to", &inside]);
+    assert!(refused.err.contains("lies in the store"), "{}", refused.err);
+
+    let part = shop.tie();
+    assert!(part.contains("Sell tea in the shop. ⟪The safe"), "{part}");
+    assert!(!part.contains(&key()), "{part}");
+    let mode = |path: PathBuf| fs::metadata(path).expect("there").permissions().mode();
+    assert_eq!(mode(shop.parts()) & 0o777, 0o700);
+    assert_eq!(mode(shop.parts().join("part-01.toml")) & 0o777, 0o600);
+
+    let log = fs::read_to_string(shop.folder.root().join("decisions/events.jsonl"))
+        .expect("the log");
+    let shown = shop.shown("developer", "P-0001");
+    for text in [&log, &shown] {
+        assert!(!text.contains("clock") && !text.contains("ghp_"), "{text}");
+    }
+    assert!(shown.contains("found by day and words, and "), "{shown}");
+    assert!(shown.contains(" characters more"), "{shown}");
+}
+
+/// Breaks: give the decision another id; keep a message without an answer; let words on a closed task through; lose the other
+/// answers of a part that is read again; or tie again what was called wrong.
+#[test]
+fn a_read_message_is_kept_whole_under_its_old_decision() {
+    let shop = Shop::open();
+    let sealed = "The key of T-0008 lies behind the clock.";
+    let milk = format!("Sell milk in the shop. {sealed}");
+    shop.typed(
+        CLAUDE,
+        &[
+            (
+                1,
+                "2026-12-17T10:00:00.000Z",
+                "Sell tea in the shop. Always.",
+            ),
+            (2, "2026-12-17T11:00:00.000Z", &milk),
+            (
+                3,
+                "2026-12-17T12:00:00.000Z",
+                "Sell cake in the shop. Never.",
+            ),
+            (
+                4,
+                "2026-12-17T13:00:00.000Z",
+                "Sell bread in the shop. Daily.",
+            ),
+        ],
+    );
+    for (hour, what) in [(10, "tea"), (11, "milk"), (12, "cake"), (13, "bread")] {
+        let words = format!("Sell {what} in the shop.");
+        shop.copied(&format!("2026-12-17T{hour}:00Z"), &words);
+    }
+    let part = shop.tie();
+    let before = shop.behind();
+
+    for (answer, why) in [
+        ("\"none\"", "speaks of T-0008"),
+        (
+            "\"T-0001=Sell milk\"",
+            "every member reads the texts of T-0001",
+        ),
+        ("\"T-0008=no such words\"", "does not hold"),
+        ("\"none\", \"wrong message\"", "stands alone"),
+    ] {
+        let refused = shop.answer(&part, &["\"none\"", answer, "", ""]);
+        assert!(refused.err.contains(why), "{answer}: {}", refused.err);
+        assert_eq!(shop.behind(), before, "{answer}");
+    }
+    let keep = format!("\"T-0008={sealed}\"");
+    let altered = part.replace("Always.", "Seldom.");
+    let refused = shop.answer(&altered, &["\"none\"", &keep, "", ""]);
+    assert!(refused.err.contains("nobody read"), "{}", refused.err);
+
+    let kept = |n| (Proof::Found { longer: None }, Some(id(n)));
+    let answers = ["\"none\"", &keep, "\"wrong message\"", ""];
+    // The second time nothing is left to do.
+    for _ in 0..2 {
+        let ran = shop.answer(&part, &answers);
+        assert_eq!(ran.code, Some(0), "{}", ran.err);
+        assert!(ran.out.contains("1 have no answer yet"), "{}", ran.out);
+        let wrong = (Proof::Unknown, None);
+        assert_eq!(shop.behind(), [kept(1), kept(2), wrong, before[3].clone()]);
+    }
+    let tea = shop.shown("developer", "P-0001");
+    assert!(tea.contains("> Sell tea in the shop. Always."), "{tea}");
+    assert!(
+        tea.contains("found by day and words, and the same there today"),
+        "{tea}"
+    );
+    let milk = shop.shown("developer", "P-0002");
+    assert!(
+        milk.contains("left out") && !milk.contains("clock"),
+        "{milk}"
+    );
+
+    let again = shop.co("manager", &["decision", "tie", "--dry-run"]);
+    assert!(again.out.contains("\n0 are tied"), "{}", again.out);
+}
+
+/// Breaks: drop words that are marked once the message is kept.
+#[test]
+fn a_second_answer_marks_words_of_a_message_that_is_kept() {
+    let shop = Shop::open();
+    let safe = "The safe is behind the clock.";
+    let text = format!("Sell tea in the shop. {safe}");
+    shop.typed(CLAUDE, &[(1, "2026-12-17T10:00:00.000Z", &text)]);
+    shop.copied("2026-12-17T10:00Z", "Sell tea in the shop.");
+    let part = shop.tie();
+    let first = shop.answer(&part, &["\"none\""]);
+    assert_eq!(first.code, Some(0), "{}", first.err);
+    assert!(shop.shown("developer", "P-0001").contains("clock"));
+
+    let second = shop.answer(&part, &[&format!("\"T-0008={safe}\"")]);
+    assert!(second.out.starts_with("1 messages"), "{}", second.out);
+    let shown = shop.shown("developer", "P-0001");
+    assert!(!shown.contains("clock"), "{shown}");
+}
+
+/// Breaks: show a kept message under a decision that was tied to it, and ask nobody; or untie the decisions alone that still hold.
+#[test]
+fn a_tie_to_a_kept_message_is_put_to_the_manager_and_ends_for_all() {
+    let shop = Shop::open();
+    let text = "Sell tea in the shop. Always.";
+    shop.typed(CLAUDE, &[(1, "2026-12-17T10:00:00.000Z", text)]);
+    let kept = shop.add(&id(1), &["--keep", "none"]);
+    assert_eq!(kept.code, Some(0), "{}", kept.err);
+    for _ in 0..2 {
+        shop.copied("2026-12-17T10:00Z", "Sell tea in the shop.");
+    }
+    let over = ["decision", "end", "P-0002", "--why", "the shop closed"];
+    assert_eq!(shop.co("manager", &over).code, Some(0));
+    let part = shop.tie();
+    assert!(
+        part.contains("P-0003") && !part.contains("P-0002"),
+        "{part}"
+    );
+
+    let wrong = shop.answer(&part, &["\"wrong message\""]);
+    assert!(wrong.out.contains("P-0002, P-0003"), "{}", wrong.out);
+    let behind = shop.behind();
+    let unproven = (Proof::Unknown, None);
+    assert_eq!(behind[1..], [unproven.clone(), unproven]);
+    assert!(matches!(behind[0].0, Proof::Typed(_)));
 }

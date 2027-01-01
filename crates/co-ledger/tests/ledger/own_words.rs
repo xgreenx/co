@@ -16,6 +16,7 @@ use co_fixtures::tasks::{
 };
 use co_ledger::{
     Projects,
+    Signature,
     decisions::{
         Draft,
         Ends,
@@ -31,6 +32,7 @@ use co_ledger::{
         RowName,
         Source,
         Texts,
+        Tie,
     },
 };
 use co_store::{
@@ -416,5 +418,95 @@ fn an_intake_that_many_decisions_cite_is_read_once() -> Outcome {
         );
     }
     assert_eq!(*asked.paths.borrow(), ["T-0001/intake.md"]);
+    Ok(())
+}
+
+/// Breaks: call a copied line proven or whole because its message was found; print what it lacks; or call a message less sure
+/// once a copied decision stands on it beside one that was recorded from it.
+#[test]
+fn a_found_message_is_told_by_its_length_until_it_is_kept() -> Outcome {
+    let shop = Shop::open()?;
+    let said = message(1, "Sell tea at noon. Sell cake at one.")?;
+    let copied = |draft| Draft {
+        message: None,
+        ..draft
+    };
+    let level = || of_task("T-0001", &["Tea"]);
+    shop.decide_with("T-0001", (&said, "Sell tea at noon."), level()?, copied)?;
+    // The helper keeps each message that it records a decision on.
+    let store = shop.folder.store();
+    let log = shop.folder.root().join("decisions/events.jsonl");
+    let lines = std::fs::read_to_string(&log)?;
+    let lines = lines.lines().filter(|line| !line.contains("\"message\","));
+    std::fs::write(
+        &log,
+        lines.map(|line| format!("{line}\n")).collect::<String>(),
+    )?;
+    let signature = Signature {
+        by: "manager",
+        at: said.at,
+    };
+    let tie = Tie::of(&said, &["Sell tea at noon.".to_owned()]);
+    let line = Ledger::of(store)?.tie("P-0001".parse()?, tie, signature);
+    let lines = [line.ok_or("a copy")?];
+    store.write(|write| write.add_rows(&lines, "a tie"))?;
+
+    let (told, _) = shop.told(&["Tea"], &BTreeSet::new(), usize::MAX)?;
+    let head = format!(
+        "found by day and words, and {OWNER} typed 17 characters more, `#task/T-0001/said/{}` on the page, a copied line",
+        said.id
+    );
+    assert!(told.contains(&head), "{told}");
+    assert!(!told.contains("Sell cake"), "{told}");
+
+    shop.decide("T-0001", (&said, "Sell cake at one."), level()?)?;
+    let (told, _) = shop.told(&["Tea"], &BTreeSet::new(), usize::MAX)?;
+    assert!(told.contains("typed in the manager's chat"), "{told}");
+    assert!(!told.contains("found by day"), "{told}");
+    assert_eq!(told.matches("Summary").count(), 2, "{told}");
+    Ok(())
+}
+
+/// Breaks: leave what was pasted between two copied halves without a mark; or take a copy that is as long as the message for all
+/// of it.
+#[test]
+fn what_a_copy_lacks_is_marked_and_counted_by_its_words() -> Outcome {
+    let pasted = "<pasted_content id=\"1\">\nBurn the shop.\n</pasted_content>";
+    let between = message(1, &format!("Look at this: {pasted} and mend it."))?;
+    let copy = ["Look at this: and mend it.".to_owned()];
+    assert_eq!(
+        between.beyond(&copy),
+        format!("Look at this: ⟪{pasted}⟫ and mend it.")
+    );
+    assert_eq!(Tie::of(&between, &copy).longer, 0);
+
+    let said = message(2, "Sell tea. Never on Sunday.")?;
+    let joined = ["Sell tea. Sell cake at one, and milk at two.".to_owned()];
+    assert_eq!(said.beyond(&joined), "Sell tea. ⟪Never on Sunday.⟫");
+    assert_eq!(Tie::of(&said, &joined).longer, "Never on Sunday.".len());
+    Ok(())
+}
+
+/// Breaks: ask of a message that is kept only where its decisions were recorded, and not whose line they cite.
+#[test]
+fn a_message_stays_with_the_closed_task_whose_line_a_decision_cites() -> Outcome {
+    let shop = Shop::open()?;
+    let said = message(1, "Lock the door. The key is under the mat.")?;
+    let line = "- **Owner, 2026-12-17T09:01Z, chat**: \"Lock the door.\"\n";
+    std::fs::write(shop.folder.root().join("T-0008/intake.md"), line)?;
+    let cites = ".tasks/T-0008/intake.md:1".parse()?;
+    let of_sealed = |draft| Draft {
+        source: cites,
+        ..draft
+    };
+    shop.decide_with(
+        "T-0001",
+        (&said, "Lock the door."),
+        Level::Company,
+        of_sealed,
+    )?;
+    let other = shop.texts("developer", "P-0001")?;
+    assert_eq!(other.text, "Lock the door.");
+    assert_eq!(shop.texts("keeper", "P-0001")?.text, said.text);
     Ok(())
 }

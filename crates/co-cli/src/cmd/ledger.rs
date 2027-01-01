@@ -364,6 +364,12 @@ impl Command for LedgerArgs {
             LedgerArgs::Decision(DecisionCommand::End(end)) => end.run(&writes()?)?,
             LedgerArgs::Decision(DecisionCommand::List(list)) => list.run(&reads()?)?,
             LedgerArgs::Decision(DecisionCommand::Show(show)) => show.run(&reads()?)?,
+            LedgerArgs::Decision(DecisionCommand::Tie(tie)) => {
+                tie.run(&writes()?, || {
+                    let hearing = company.hearing(company.reader()?)?;
+                    hearing.chat(&company.session()?.id)
+                })?
+            }
             LedgerArgs::Recall(recall) => recall.run(&reads()?, company.daemon()?)?,
             LedgerArgs::Needs(needs) => needs.run(company.daemon()?)?,
             LedgerArgs::Remind(remind) => {
