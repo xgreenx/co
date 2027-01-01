@@ -216,7 +216,10 @@ pub struct ResolvedTold {
     called: ByRow,
     /// Since when each row stands open that called nobody yet.
     #[serde(default)]
-    uncalled: BTreeMap<String, BTreeMap<String, At>>,
+    uncalled: Since,
+    /// Since when each free row stands open whose offer reached nobody, as each who could take it was at work.
+    #[serde(default)]
+    unoffered: Since,
     /// Those whose take refuses that member, each with the reason that its lead heard.
     #[serde(default)]
     refused: ByRow,
@@ -224,6 +227,9 @@ pub struct ResolvedTold {
 
 /// A text for each of some rows, by the task and the row's id.
 type ByRow = BTreeMap<String, BTreeMap<String, String>>;
+
+/// Since when each of some rows stands open, by the task and the row's id.
+type Since = BTreeMap<String, BTreeMap<String, At>>;
 
 /// A row that waits for nothing and names one member alone.
 struct Calls<'l> {
@@ -248,23 +254,6 @@ impl Calls<'_> {
     fn note(&self, text: &str, texts: &mut ByRow) {
         let rows = texts.entry(self.task.id.clone()).or_default();
         rows.insert(self.row.id().to_owned(), text.to_owned());
-    }
-
-    /// Whether the end of a turn named its row to that member at `since` or later.
-    fn was_named(&self, since: Timestamp) -> bool {
-        self.task
-            .events
-            .iter()
-            .rev()
-            .any(|event| match &event.body {
-                Body::PieceNamed(named) => {
-                    named.why.is_none()
-                        && named.member == self.member.session
-                        && named.row == self.row.id()
-                        && Timestamp::from(event.at) >= since
-                }
-                _ => false,
-            })
     }
 }
 
@@ -522,11 +511,28 @@ impl Look {
             .is_none_or(|listed| listed.has(&task.id, row.id()))
     }
 
-    /// The member of the staff whom `row` names alone and who begins it with a take.
+    /// The member of the staff whom `row` names alone and who begins it with a take; none where no message starts that member's
+    /// program.
     fn alone(&self, row: &Row) -> Option<&Member> {
         let cell = row.cell()?;
         let mut members = self.roster.members().iter();
-        members.find(|member| cell.begun_by(&member.name))
+        members.find(|member| cell.begun_by(&member.name) && !member.is_started())
+    }
+
+    /// The members who heard of `row` of `task` by an offer or as a turn ended, `since` then, by session.
+    fn hearers<'t>(
+        task: &'t Task,
+        row: &'t Row,
+        since: At,
+    ) -> impl Iterator<Item = &'t str> {
+        let late = task.events.iter().rev();
+        let late = late.take_while(move |event| event.at >= since);
+        late.filter_map(|event| match &event.body {
+            Body::PieceNamed(named) if named.why.is_none() && named.row == row.id() => {
+                Some(named.member.as_str())
+            }
+            _ => None,
+        })
     }
 
     /// The rows that `marks` has ready and that call a member.
@@ -810,20 +816,29 @@ impl Look {
         owners
     }
 
+    /// The earliest moment at which a row opened that a pass `now` is the first to find open: a change brings its pass within
+    /// that rest.
+    fn opened_by(now: Timestamp) -> At {
+        At::from(now - STORE_REST)
+    }
+
     /// Whether `row` can be taken by a role and could not be as `before` has it.
     fn newly_free(row: &Row, mark: &Mark, before: Option<&Mark>) -> bool {
         matches!(mark, Mark::Ready(_)) && row.free_for().is_some() && before != Some(mark)
     }
 
     /// Who hears of the rows that stand otherwise than `before` says, the free ones offered by `offers`. `paused` are
-    /// the tasks the owner had paused then.
+    /// the tasks the owner had paused then. A free row whose offer reached nobody `now` stays in `marks` as it was, so that the next
+    /// pass offers it, and in `unoffered`, until somebody hears of it.
     fn turned(
         &self,
-        marks: &Marks,
+        marks: &mut Marks,
         before: &Marks,
         paused: &BTreeSet<String>,
         offers: &impl Offering,
+        (unoffered, now): (&mut Since, Timestamp),
     ) -> Result<Vec<Tell>, Refusal> {
+        let waited = mem::take(unoffered);
         let (mut tells, mut free) = (Vec::new(), Vec::new());
         let mut unpointed: BTreeMap<&str, Vec<String>> = BTreeMap::new();
         let mut stepless: BTreeMap<&str, Vec<String>> = BTreeMap::new();
@@ -844,7 +859,12 @@ impl Look {
                     Some(Mark::Taken(by)) => Some(by.as_str()),
                     _ => None,
                 };
+                let since = waited.get(&task.id).and_then(|rows| rows.get(id));
                 match (was, mark) {
+                    _ if Look::newly_free(row, mark, was)
+                        && since.is_some_and(|since| {
+                            Look::hearers(task, row, *since).next().is_some()
+                        }) => {}
                     _ if Look::newly_free(row, mark, was) => free.push(Vacancy {
                         task,
                         row,
@@ -943,6 +963,18 @@ impl Look {
         for (one, offer) in free.iter().zip(offers.offers(&free)?) {
             let (task, id) = (one.task, one.row.id());
             match offer {
+                Offer::Told(heard) if heard.is_empty() => {
+                    let since = waited.get(&task.id).and_then(|rows| rows.get(id));
+                    let since = since.copied().unwrap_or_else(|| Look::opened_by(now));
+                    let rows = unoffered.entry(task.id.clone()).or_default();
+                    rows.insert(id.to_owned(), since);
+                    let was = before.get(&task.id).and_then(|rows| rows.get(id));
+                    let rows = marks.entry(task.id.clone()).or_default();
+                    match was {
+                        Some(was) => rows.insert(id.to_owned(), was.clone()),
+                        None => rows.remove(id),
+                    };
+                }
                 Offer::Told(heard) => tells.extend(heard),
                 Offer::Beside => {}
                 Offer::Nobody(why) => {
@@ -1103,11 +1135,9 @@ impl<O: Offering> Resolved<O> {
             }
             let id = one.row.id();
             let before = uncalled.get(&one.task.id).and_then(|rows| rows.get(id));
-            // A row that opens brings its pass within that rest.
-            let since = before
-                .copied()
-                .unwrap_or_else(|| At::from(now - STORE_REST));
-            if one.was_named(since.into()) {
+            let since = before.copied().unwrap_or_else(|| Look::opened_by(now));
+            let mut hearers = Look::hearers(one.task, one.row, since);
+            if hearers.any(|session| session == one.member.session) {
                 one.note(&one.member.session, &mut told.called);
                 continue;
             }
@@ -1125,22 +1155,40 @@ impl<O: Offering> Resolved<O> {
                 }
                 continue;
             }
-            let Some(why) = self.offers.refusal(one.task, one.row, one.member) else {
+            let name = &one.member.name;
+            let why = match one.task.gave_back(one.row.id(), name) {
+                true => Some(format!("{name} gave it back. Name somebody else")),
+                false => {
+                    let refusal = self.offers.refusal(one.task, one.row, one.member);
+                    refusal
+                        .map(|why| format!("its take would be refused: {}", why.reason()))
+                }
+            };
+            let Some(why) = why else {
                 waiting.push(one);
                 continue;
             };
             self.again = Some(now + LOOK);
-            one.note(why.reason(), &mut told.refused);
-            if heard != Some(why.reason()) {
+            one.note(&why, &mut told.refused);
+            if heard != Some(why.as_str()) {
                 let text = format!(
-                    "{} row `{}` names {}, and its take would be refused, so nobody is called to it: {}",
+                    "{} row `{}` names {name}, and nobody is called to it: {why}",
                     one.task.id,
                     one.row.id(),
-                    one.member.name,
-                    why.reason()
                 );
                 tells.push(Tell::act(look.lead(one.task), text, Wake::Now));
             }
+        }
+        // Asked first: where nobody can begin, nothing more is read.
+        let members: Vec<&Member> = waiting.iter().map(|one| one.member).collect();
+        let startable = match members.is_empty() {
+            true => BTreeSet::new(),
+            false => self.offers.startable(&members)?,
+        };
+        let count = waiting.len();
+        waiting.retain(|one| startable.contains(&one.member.session));
+        if waiting.len() < count {
+            self.again = Some(now + LOOK);
         }
         if waiting.is_empty() {
             return Ok(tells);
@@ -1151,8 +1199,6 @@ impl<O: Offering> Resolved<O> {
             .staff
             .assignments_of(&look.roster, &self.settings.now())?;
         let at_work = self.offers.at_work(&look.roster)?;
-        let members: Vec<&Member> = waiting.iter().map(|one| one.member).collect();
-        let startable = self.offers.startable(&members)?;
         let mut seen = BTreeSet::new();
         for one in waiting {
             let session = one.member.session.as_str();
@@ -1162,7 +1208,6 @@ impl<O: Offering> Resolved<O> {
             if !seen.insert(session)
                 || at_work.contains(session)
                 || have.reads(session)
-                || !startable.contains(session)
                 || self.room.read(is_rung)
             {
                 self.again = Some(now + LOOK);
@@ -1257,8 +1302,16 @@ impl<O: Offering> Duty for Resolved<O> {
         let mut tells = match before {
             None => look.first(),
             Some(before) => {
-                let mut tells =
-                    look.turned(&marks, &before, &told.paused, &self.offers)?;
+                let mut tells = look.turned(
+                    &mut marks,
+                    &before,
+                    &told.paused,
+                    &self.offers,
+                    (&mut told.unoffered, now),
+                )?;
+                if !told.unoffered.is_empty() {
+                    self.again = Some(now + LOOK);
+                }
                 tells.extend(
                     look.in_vain(&never.difference(&told.never).cloned().collect()),
                 );
@@ -1288,6 +1341,7 @@ impl<O: Offering> Duty for Resolved<O> {
             called: mem::take(&mut told.called),
             refused: mem::take(&mut told.refused),
             uncalled: mem::take(&mut told.uncalled),
+            unoffered: mem::take(&mut told.unoffered),
         };
         Ok(tells)
     }

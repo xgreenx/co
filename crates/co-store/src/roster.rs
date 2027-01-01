@@ -454,6 +454,11 @@ impl Member {
     pub fn is_launched(&self) -> bool {
         ![CLAUDE, STARTED].contains(&self.harness.as_str())
     }
+
+    /// Whether a person starts its program in a terminal, which no message does.
+    pub fn is_started(&self) -> bool {
+        self.harness == STARTED
+    }
 }
 
 /// The owner's stop of all work, or of all but some rows: when it was recorded, the prompt that says it with its words,

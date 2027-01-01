@@ -1,7 +1,10 @@
 //! The rows that wait no more: who hears of one, what a lead hears, and a pass that is the first, repeated or failed.
 
 use std::{
-    collections::BTreeSet,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
     fs,
     slice,
     sync::Arc,
@@ -9,6 +12,7 @@ use std::{
 
 use co_core::{
     Finished,
+    Left,
     Moved,
     Orbit,
     Paused,
@@ -55,6 +59,7 @@ use co_store::{
         Released,
         RestEnd,
         Roster,
+        STARTED,
         Why,
     },
     task::{
@@ -262,6 +267,19 @@ impl Desk {
             (sent.to.join(" "), !sent.notice, sent.text)
         })
         .collect()
+    }
+
+    /// The end of a turn names the row `id` to `member`.
+    fn names_next(&self, member: &str, id: &str) {
+        self.tasks.clock().set(NOW.parse().unwrap());
+        let named = PieceNamed {
+            member: member.to_owned(),
+            row: id.to_owned(),
+            why: None,
+        };
+        self.tasks
+            .append(TASK, &session(MANAGER), named.into(), None)
+            .unwrap();
     }
 
     /// A pass that calls each member to the row of `names` that it may begin, and tells nobody anything else.
@@ -730,19 +748,37 @@ fn a_record_of_the_waiting_rows_alone_offers_none_but_those() {
     assert_eq!(duty.pass(&mut told, now).unwrap(), []);
 }
 
-/// A member at work hears of its next piece as its turn ends. Breaks: tell the lead that no member can take the row; or
-/// offer it again at a later pass, and a member hears of it twice.
+/// Breaks: tell the lead that no member can take the row; forget one of which the end of no turn told; or offer it again once
+/// somebody heard.
 #[test]
-fn a_row_that_comes_free_while_its_takers_work_is_offered_to_nobody() {
+fn a_row_that_comes_free_while_its_takers_work_is_offered_once_one_rests() {
     let free = "| Last | free (developer) | Mark | open |";
     let desk = Desk::waits(&["| Mark | dry-developer | | open |", free]);
     desk.opens(&[(DEVELOPER, "Mark")]);
     desk.after(&["| Mark | dry-developer | | done |", free]);
+    for pass in ["first", "later"] {
+        let mut duty = desk.duty(AtWork);
+        let told = desk.duties.turn(&mut duty);
+        assert_eq!(told, Passed::Told(Vec::new()), "the {pass} pass");
+        assert!(duty.again.is_some(), "no event tells of a turn's end");
+    }
+    assert_eq!(desk.heard(), [told(PEER, "T-0001 Last is free")]);
+    assert_eq!(desk.heard(), []);
+}
+
+/// Break: offer it to a member again that heard of it as its turn ended.
+#[test]
+fn a_free_row_that_the_end_of_a_turn_named_is_offered_to_nobody() {
+    let desk = Desk::waits(&["| Last | free (developer) | | held (until run 128) |"]);
+    assert_eq!(desk.heard(), []);
+    desk.after(&["| Last | free (developer) | | open |"]);
     assert_eq!(
         desk.duties.turn(&mut desk.duty(AtWork)),
         Passed::Told(Vec::new())
     );
+    desk.names_next(PEER, "Last");
     assert_eq!(desk.heard(), []);
+    assert_eq!(desk.heard(), [], "a later pass");
 }
 
 /// Breaks: keep the review of a request from outside from its takers, or from the managers what holds it, until a stop
@@ -1373,15 +1409,7 @@ fn a_row_that_the_end_of_a_turn_named_to_its_member_calls_nobody() {
         ..Launched::UP
     };
     assert_eq!(desk.calls(asleep()), (vec![], true), "a turn runs");
-    desk.tasks.clock().set(NOW.parse().unwrap());
-    let named = PieceNamed {
-        member: NEON.1.to_owned(),
-        row: "Read".to_owned(),
-        why: None,
-    };
-    desk.tasks
-        .append(TASK, &session(MANAGER), named.into(), None)
-        .unwrap();
+    desk.names_next(NEON.1, "Read");
     assert_eq!(desk.calls(Launched::UP), (vec![], false));
 }
 
@@ -1557,10 +1585,60 @@ fn a_row_whose_take_is_refused_calls_nobody_and_its_lead_hears_why_once() {
         sent.map(|sent| (sent.to.join(" "), sent.text))
             .collect::<Vec<_>>()
     };
-    let why = "T-0001 row `Read` names neon-1, and its take would be refused, so nobody is called to it: it is too large.";
+    let why = "T-0001 row `Read` names neon-1, and nobody is called to it: its take would be refused: it is too large.";
     assert_eq!(refused(), [(LEAD.to_owned(), why.to_owned())]);
     assert_eq!(refused(), [], "a later pass");
     assert_eq!(desk.calls(Launched::UP), (vec![call("Read")], false));
+}
+
+/// Break: call a member to the row that it gave back a moment ago.
+#[test]
+fn a_row_given_back_by_the_one_it_names_is_its_leads() {
+    let desk = Desk::waits(&["| Read | dry-peer (took; was only dry-peer) | | open |"]);
+    assert_eq!(desk.heard(), []);
+    let left = Left {
+        name: "dry-peer".to_owned(),
+        row: "Read".to_owned(),
+        waits: Vec::new(),
+        branch: None,
+        done: String::new(),
+        left: String::new(),
+        tried: String::new(),
+        known: String::new(),
+        changes: String::new(),
+        because: None,
+        back: Some("It is for another role.".to_owned()),
+        handed_on: BTreeMap::new().into(),
+    };
+    desk.tasks
+        .append(TASK, &session(PEER), left.into(), None)
+        .unwrap();
+    desk.after(&["| Read | only dry-peer | | open |"]);
+    let text = "T-0001 row `Read` names dry-peer, and nobody is called to it: dry-peer gave it back. Name somebody else";
+    assert_eq!(desk.heard(), [(LEAD.to_owned(), true, text.to_owned())]);
+    assert_eq!(desk.heard(), [], "a later pass");
+}
+
+/// Break: count a member whose program a person starts in a terminal as called, where no message starts it.
+#[test]
+fn a_row_of_a_member_started_in_a_terminal_keeps_its_word_at_the_row() {
+    let desk = Desk::waits(&[]);
+    let hired = Change::Hired {
+        at: NOW.parse::<jiff::Timestamp>().unwrap().into(),
+        session: NEON.1.to_owned(),
+        name: NEON.0.to_owned(),
+        role: "developer".to_owned(),
+        harness: STARTED.to_owned(),
+    };
+    desk.roster(hired, "staff hire");
+    desk.heard();
+    desk.after(&["| Read | only neon-1 | | open |"]);
+    let heard = desk.heard();
+    let [(_, false, text)] = &heard[..] else {
+        panic!("one word: {heard:?}")
+    };
+    assert!(text.starts_with("T-0001 row `Read` names you"), "{text}");
+    assert_eq!(desk.heard(), []);
 }
 
 #[test]
