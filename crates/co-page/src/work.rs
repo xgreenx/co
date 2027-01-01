@@ -55,14 +55,13 @@ use co_shown::{
     Screens,
 };
 use co_store::{
-    Plan,
-    action::{
-        Action,
-        Endings,
-    },
+    action::Action,
     order::Subtask,
     roster::Roster,
-    task::Task,
+    task::{
+        Task,
+        Tasks as _,
+    },
 };
 use jiff::{
     SignedDuration,
@@ -563,8 +562,7 @@ impl Works {
         let Some(task) = found else {
             return hidden;
         };
-        let store = self.staff.store();
-        let plan = Plan::from(store.snapshot()?.planned(&task.id)?.as_str());
+        let plan = self.staff.store().plan(&task.id).map_err(Refusal::of)?;
         let Some(line) = plan.every().iter().find(|one| one.id() == row.row) else {
             return hidden;
         };
@@ -588,15 +586,14 @@ impl Works {
                 last = Some(taken);
             }
         }
+        if line.ended() {
+            return Ok(Err(Work::Over));
+        }
         let Some(taken) = last else {
-            let ended = line.ended();
-            return Ok(Err(if ended { Work::Over } else { Work::Nobody }));
+            return Ok(Err(Work::Nobody));
         };
         let position = CompanyRoles::position_of(&taken.role);
         let action = Action::work(position, row.clone());
-        if Endings::of(store).is_over(&action).map_err(Refusal::of)? {
-            return Ok(Err(Work::Over));
-        }
         if let Some(why) = Why::of_member(look, &taken.name, position) {
             return Ok(Err(Work::NotShown(why)));
         }
