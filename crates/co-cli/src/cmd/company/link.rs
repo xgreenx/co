@@ -158,9 +158,16 @@ impl<G: GitHub> AsksAuthor<'_, G> {
         let told = co.ask_author(self.github, at, given, self.all)?;
         post.asked(co, at, &told)?;
         if pr.reference.repo.as_str() == PROGRAM_REPOSITORY {
-            let files = self.github.changed_files(pr)?;
-            if let Some(lacks) = LacksNote::of(&files) {
-                post.out.print(format_args!("{lacks}\n"))?;
+            // A reminder alone: what was asked and kept above stands without it.
+            match self.github.changed_files(pr) {
+                Ok(files) => {
+                    if let Some(lacks) = LacksNote::of(&files) {
+                        post.out.print(format_args!("{lacks}\n"))?;
+                    }
+                }
+                Err(error) => {
+                    tracing::warn!(%error, "whether the change has a note is not known");
+                }
             }
         }
         Ok(())
