@@ -1,6 +1,7 @@
 //! The doorbell: one line on the socket a member's session listens on, which a mod that delivers reads as a
 //! ring and answers by delivering the member's unread messages between turns. A ring for another chat, whose process
-//! ended, the mod passes on by a message of the app's, which starts that chat.
+//! ended, the mod passes on by a message of the app's, which starts that chat. A mod says when asked
+//! that it does so: one from before it learned to answer closes the connection of who asks, whether it passes rings on or not.
 
 use std::{
     fs::{
@@ -9,6 +10,8 @@ use std::{
     },
     io::{
         self,
+        BufRead as _,
+        BufReader,
         ErrorKind,
         Write,
     },
@@ -56,13 +59,20 @@ use nix::sys::{
         TimeValLike,
     },
 };
-use serde::Serialize;
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
 /// The ring's format, which the mod checks before it delivers.
 pub const RING_VERSION: u32 = 1;
 
 /// How long a ring waits for the session's socket to take its line.
 pub const RING_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// How long a mod that is asked has to answer. One answers within milliseconds; an answer that comes after the connection closed
+/// goes to the next one, and ends the mod's listener where that is a ring.
+const ANSWER_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// The longest a ring waits: a send timeout of zero waits without bound, and the system refuses one past its clock.
 const LONGEST: Duration = Duration::from_secs(24 * 60 * 60);
@@ -83,30 +93,61 @@ struct Bell<'s> {
     to: &'s str,
 }
 
+/// What a mod is asked.
+#[derive(Serialize)]
+#[serde(rename_all = "lowercase")]
+enum Asks {
+    /// Whether it passes a ring on.
+    Passes,
+}
+
+/// The line that asks a mod something: `{"v": 1, "asks": "passes"}`.
+#[derive(Serialize)]
+struct Question {
+    v: u32,
+    asks: Asks,
+}
+
+/// The line of a mod that passes a ring on: `{"v":1,"passes":true}`.
+#[derive(Deserialize)]
+struct Answer {
+    passes: bool,
+}
+
 /// The folder of the sessions' sockets and of their message waits, in the home's cache.
 pub const INBOX: &str = "co-inbox";
 
-/// The folder each session listens in, on `<session>.sock`, and how long a ring waits there.
+/// The folder each session listens in, on `<session>.sock`, how long a ring waits there, and how long a question for its answer.
 #[derive(Clone, Debug)]
 pub struct Doorbell {
     sockets: PathBuf,
     timeout: TimeVal,
+    answer: TimeVal,
 }
 
 impl Doorbell {
     /// The doorbell of the sessions under `home`: `~/.cache/co-inbox`, where the mod listens.
     pub fn of(home: &Home) -> Doorbell {
-        Doorbell::at(home.cache(INBOX), RING_TIMEOUT)
+        Doorbell {
+            answer: Doorbell::within(ANSWER_TIMEOUT),
+            ..Doorbell::at(home.cache(INBOX), RING_TIMEOUT)
+        }
     }
 
-    /// The doorbell of the sessions listening in `sockets`, each ring's connect and write waiting up to `timeout`,
-    /// held between a microsecond and a day.
+    /// The doorbell of the sessions listening in `sockets`, each ring's connect and write, and each answer, waiting up to
+    /// `timeout`, held between a microsecond and a day.
     pub fn at(sockets: impl Into<PathBuf>, timeout: Duration) -> Doorbell {
-        let micros = timeout.clamp(Duration::from_micros(1), LONGEST).as_micros();
+        let timeout = Doorbell::within(timeout);
         Doorbell {
             sockets: sockets.into(),
-            timeout: TimeVal::microseconds(i64::try_from(micros).unwrap_or(i64::MAX)),
+            timeout,
+            answer: timeout,
         }
+    }
+
+    fn within(timeout: Duration) -> TimeVal {
+        let micros = timeout.clamp(Duration::from_micros(1), LONGEST).as_micros();
+        TimeVal::microseconds(i64::try_from(micros).unwrap_or(i64::MAX))
     }
 
     /// Rings `session`, on `<session>.sock` in its folder: whether its socket took the line. Nothing listening, a
@@ -155,6 +196,24 @@ impl Doorbell {
         self.open(session).is_ok()
     }
 
+    /// Asks the mod of `session`, and reads its line. An older one reads the question and answers nothing; a connection that
+    /// breaks is a listener that ended, of a mod that may say yes once it listens again.
+    fn asks(&self, session: &CompanySession) -> io::Result<bool> {
+        let question = Question {
+            v: RING_VERSION,
+            asks: Asks::Passes,
+        };
+        let line = (StoreJson { ascii: true })
+            .write(&question)
+            .map_err(io::Error::other)?;
+        let mut socket = self.open(session)?;
+        setsockopt(&socket, sockopt::ReceiveTimeout, &self.answer)?;
+        let mut answer = String::new();
+        socket.write_all((line + "\n").as_bytes())?;
+        BufReader::new(socket).read_line(&mut answer)?;
+        Ok(serde_json::from_str(&answer).is_ok_and(|Answer { passes }| passes))
+    }
+
     /// The connection a ring to `session` writes its line on, close-on-exec as std and Python make theirs. Its send
     /// timeout is set before the connect: Linux holds a connect to a listener whose backlog is full that long before
     /// it fails, where macOS refuses it at once, and the write waits no longer.
@@ -188,6 +247,18 @@ impl Doorbell {
 impl Ring for Doorbell {
     fn ring(&self, session: &CompanySession) -> bool {
         Doorbell::ring(self, session)
+    }
+
+    fn passes(&self, by: &CompanySession) -> Option<bool> {
+        self.asks(by)
+            .inspect_err(|error| {
+                tracing::info!(
+                    session = %by,
+                    %error,
+                    "co_staff::doorbell::Doorbell::passes: it did not say whether it passes a ring on"
+                );
+            })
+            .ok()
     }
 
     fn pass(&self, by: &CompanySession, chat: &CompanySession) -> bool {

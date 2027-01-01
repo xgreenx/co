@@ -78,6 +78,8 @@ use calls::{
     Down,
     Heard,
     Lost,
+    Passer,
+    Silent,
 };
 
 pub mod calls;
@@ -314,6 +316,13 @@ pub struct RingState {
     /// The processes that run through which the last call started nothing, the one it was longest ago for first.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub lost: Vec<Lost>,
+    /// The processes that run whose mod does not say that it passes a ring on. No call goes through them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub silent: Vec<Silent>,
+    /// Whether each call that is counted went through a chat that said before that it passes one on. A state of a ringer that
+    /// did not ask holds calls which nobody may have made.
+    #[serde(default)]
+    pub asks: bool,
     /// The process that the app was last seen to hear, also once it ended or a call through it was lost.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub heard: Option<Heard>,
@@ -525,8 +534,9 @@ impl RingState {
         let mut newest: BTreeMap<CompanySession, &SessionRecord> = BTreeMap::new();
         let live: Vec<&SessionRecord> =
             records.0.iter().filter(|record| alive(record)).collect();
-        self.lost
-            .retain(|one| live.iter().any(|record| record.pid == Some(one.by.pid)));
+        let runs = |by: &Passer| live.iter().any(|record| record.pid == Some(by.pid));
+        self.lost.retain(|one| runs(&one.by));
+        self.silent.retain(|one| runs(&one.by));
         for record in live {
             let Some(member) = record.session().and_then(|session| session.parse().ok())
             else {
@@ -666,7 +676,8 @@ impl Ringer {
     /// The ringer of `home`, with the state its last run saved in `ring.json`.
     pub fn open(home: &Home, ports: Ports) -> Result<Ringer, StateError> {
         let file: StateFile<RingState> = StateFile::open(RingState::file(home))?;
-        let state = file.state().clone();
+        let mut state = file.state().clone();
+        state.begins_to_ask();
         let inherited = state.wakes.keys().cloned().collect();
         Ok(Ringer {
             staff: ports.staff,

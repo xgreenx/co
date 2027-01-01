@@ -468,12 +468,14 @@ impl Waker for Launch {
 /// The context every member's conversation is compacted at.
 pub(crate) const COMPACTED_AT: u64 = 350_000;
 
-/// The doorbell: each session rung, each call as the chat it goes through and the chat called, and the sessions
-/// nothing listens on.
+/// The doorbell: each session rung, each call as the chat it goes through and the chat called, each chat asked whether it passes
+/// one on, those that do not, and the sessions nothing listens on.
 #[derive(Default)]
 struct Doorbell {
     rung: Mutex<Vec<String>>,
     passed: Mutex<Vec<(String, String)>>,
+    asked: Mutex<Vec<String>>,
+    silent: Mutex<BTreeSet<String>>,
     deaf: BTreeSet<String>,
 }
 
@@ -481,6 +483,12 @@ impl Ring for Doorbell {
     fn ring(&self, session: &CompanySession) -> bool {
         self.rung.lock().unwrap().push(session.as_str().to_owned());
         !self.deaf.contains(session.as_str())
+    }
+
+    fn passes(&self, by: &CompanySession) -> Option<bool> {
+        self.asked.lock().unwrap().push(by.as_str().to_owned());
+        let is_silent = self.silent.lock().unwrap().contains(by.as_str());
+        (!self.deaf.contains(by.as_str())).then_some(!is_silent)
     }
 
     fn pass(&self, by: &CompanySession, chat: &CompanySession) -> bool {

@@ -164,8 +164,18 @@ pub enum Unstarted {
     /// A call was lost through each chat that runs: the app hears none of them, as after it was away, or the chat itself does
     /// not start.
     Unheard {
-        /// How many processes of chats run.
+        /// How many processes of chats run that pass a call on.
         processes: usize,
+        /// The member in whose chat a person writes, so that the app hears it.
+        write_in: CompanySession,
+    },
+    /// Nothing was called: chats run that do not say that they pass a call on, as each began before its mod could say so, and no
+    /// other took it.
+    Silent {
+        /// How many processes of chats do not say it.
+        processes: usize,
+        /// The member in whose chat a person loads the mod anew.
+        reload_in: CompanySession,
     },
 }
 
@@ -292,7 +302,7 @@ impl TellsWakes for WakeNotices {
         let now: At = self.clock.now().into();
         let reach = self.member(&chat.member)?;
         let text = Uncalled {
-            name: reach.directory.label(chat.member.as_str()),
+            directory: &reach.directory,
             chat,
         }
         .to_string();
@@ -1018,14 +1028,15 @@ impl fmt::Display for Unwoken<'_> {
 
 /// What the managers are told of a chat that no call started.
 struct Uncalled<'a> {
-    name: &'a str,
+    directory: &'a Directory,
     chat: &'a UncalledChat,
 }
 
-impl fmt::Display for Uncalled<'_> {
+impl<'a> fmt::Display for Uncalled<'a> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let UncalledChat { member, since, why } = self.chat;
-        write!(f, "The chat of {} ({member}) has no process", self.name)?;
+        let name = |member: &'a CompanySession| self.directory.label(member.as_str());
+        write!(f, "The chat of {} ({member}) has no process", name(member))?;
         if let Some(since) = since {
             write!(f, " since {} UTC", Minute::from(*since))?;
         }
@@ -1040,11 +1051,26 @@ impl fmt::Display for Uncalled<'_> {
                 f,
                 ", and nothing calls it: it opens the conversation {opens}, and its member goes on in {runs}."
             )?,
-            Some(Unstarted::Unheard { processes }) => write!(
+            Some(Unstarted::Unheard {
+                processes,
+                write_in,
+            }) => write!(
                 f,
                 ", and no call through another chat started it: the app hears none of the {processes} chats whose processes \
-                 run, as after it was away, or this one does not start. Write in one of them in the app, and it is called \
-                 through that one at its next message. Where it still does not start, open it: what it shows is the reason."
+                 run and can call it, as after it was away, or this one does not start. Write in the chat of {} in the app, \
+                 and it is called through that one at its next message. Where it still does not start, open it: what it \
+                 shows is the reason.",
+                name(write_in)
+            )?,
+            Some(Unstarted::Silent {
+                processes,
+                reload_in,
+            }) => write!(
+                f,
+                ", and nothing calls it: {processes} of the chats that run keep a plugin from before it could say that it starts \
+                 others, and no other chat took the call. Whoever sits at the app types `/reload-plugins` in the chat of {}, \
+                 once, and any words after it: closed chats are called through that one from then on.",
+                name(reload_in)
             )?,
         }
         f.write_str(" Its messages wake it without a window until it runs again.")?;

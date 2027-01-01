@@ -57,6 +57,14 @@ const PRIVATE: &str = "local_private";
 /// The conversation of a chat that a person types in.
 const TYPED_IN: &str = "33333333-3333-4333-8333-333333333333";
 
+/// Why no call starts a chat where one was lost through each of `processes`.
+fn unheard(processes: usize, write_in: &str) -> Unstarted {
+    Unstarted::Unheard {
+        processes,
+        write_in: member(write_in),
+    }
+}
+
 impl Bench {
     /// `peer`, whose chat last ran in [`CONVERSATION`] and has no process, with a message due, beside chats that run.
     fn chat_down(staff: Roster, doorbell: Doorbell, up: &[&str]) -> Bench {
@@ -67,6 +75,7 @@ impl Bench {
         let bench = Bench::new(staff, machine, doorbell);
         let mut state = resumed(&[PEER]);
         state.chats = state.resumed.clone();
+        state.asks = true;
         bench.starts_from(&state);
         bench.mail.owes("peer", &[("M-200001", false)]);
         bench
@@ -157,7 +166,7 @@ fn after_three_calls_in_vain_the_managers_hear_it_and_the_wake_runs() {
     let told = UncalledChat {
         member: member(PEER),
         since: Some(Bench::now()),
-        why: Some(Unstarted::Unheard { processes: 2 }),
+        why: Some(unheard(2, UP)),
     };
     assert_eq!(*bench.notices.uncalled.lock().unwrap(), [told]);
 }
@@ -308,8 +317,7 @@ fn a_chat_is_called_again_through_one_that_a_person_typed_in_since() {
     let ringer = bench.ringer();
     bench.calls_in_vain(&ringer);
     bench.tick(&ringer);
-    let unheard = Unstarted::Unheard { processes: 2 };
-    assert_eq!(bench.told_why(), [Some(unheard)]);
+    assert_eq!(bench.told_why(), [Some(unheard(2, UP))]);
 
     bench.mail.owes("peer", &[("M-200002", false)]);
     assert_eq!(bench.tick(&ringer).len(), 1, "nobody typed since");
@@ -392,6 +400,7 @@ fn chats_closed_at_once_are_called_through_different_ones_where_all_lost_a_call(
     let bench = Bench::chat_down(staff, Doorbell::default(), &[UP, ALSO_UP]);
     let mut state = resumed(&[PEER, "local_other"]);
     state.chats = state.resumed.clone();
+    state.asks = true;
     state.lost = [(UP, 80), (ALSO_UP, 81)]
         .map(|(chat, pid)| Lost {
             by: Passer {
@@ -419,6 +428,7 @@ fn chats_closed_at_once_are_called_through_different_ones_where_all_lost_a_call(
 fn a_state_without_the_time_of_a_lost_call_reads() {
     let saved = r#"{"lost": [{"chat": "local_up", "pid": 80}]}"#;
     let state: RingState = serde_json::from_str(saved).unwrap();
+    assert!(!state.asks, "its ringer asked no chat");
     let by = Passer {
         chat: member(UP),
         pid: 80,
@@ -442,8 +452,7 @@ fn a_chat_has_three_minutes_from_its_first_call_before_its_member_is_woken_headl
 
     bench.later(LAST_CALL_WAIT - CALL_WAIT);
     assert_eq!(bench.tick(&ringer).len(), 1);
-    let unheard = Unstarted::Unheard { processes: 1 };
-    assert_eq!(bench.told_why(), [Some(unheard)]);
+    assert_eq!(bench.told_why(), [Some(unheard(1, UP))]);
 }
 
 /// Breaks: count a chat among the wakes that run for all the time after its last call; or look again only at the end of that.
@@ -510,7 +519,135 @@ fn a_call_goes_to_the_next_chat_where_the_first_does_not_listen() {
     };
     let bench = Bench::chat_down(Bench::staff_of_peer(), deaf, &[UP, ALSO_UP]);
     assert_eq!(bench.tick(&bench.ringer()), []);
-    assert_eq!(bench.passed(), [ALSO_UP, UP].map(|by| bench.passes(by)));
+    assert_eq!(bench.passed(), [bench.passes(UP)]);
+}
+
+/// Breaks: call through a chat that passes nothing on; count such a call; ask it again at each message; tell the managers
+/// nothing, or at each wake; or take a person's prompt there for a sign that calls go through.
+#[test]
+fn where_no_chat_passes_a_call_on_none_is_spent_and_the_managers_hear_what_mends_it() {
+    let bench = Bench::chat_down(Bench::staff_of_peer(), Doorbell::default(), &[ALSO_UP]);
+    bench.machine.runs(70, Some(UP), TYPED_IN);
+    let silent = BTreeSet::from([UP, ALSO_UP].map(str::to_owned));
+    *bench.doorbell.silent.lock().unwrap() = silent;
+    let ringer = bench.ringer();
+    for id in ["M-200001", "M-200002"] {
+        bench.mail.owes("peer", &[(id, false)]);
+        assert_eq!(bench.tick(&ringer).len(), 1, "woken headless at once");
+    }
+    let asked = || bench.doorbell.asked.lock().unwrap().len();
+    assert_eq!(asked(), 2, "each once");
+    let why = Unstarted::Silent {
+        processes: 2,
+        reload_in: member(ALSO_UP),
+    };
+    assert_eq!(bench.told_why(), [Some(why)], "once");
+
+    bench.types(SignedDuration::from_secs(10));
+    bench.later(SignedDuration::from_mins(1));
+    bench.mail.owes("peer", &[("M-200003", false)]);
+    assert_eq!(bench.tick(&ringer).len(), 1, "typed in, and as silent");
+    assert_eq!(asked(), 3);
+    let state = bench.ring();
+    assert!(state.called.is_empty() && state.heard.is_none());
+    assert_eq!(bench.passed(), []);
+    assert_eq!(bench.told_why().len(), 1);
+
+    bench.doorbell.silent.lock().unwrap().remove(UP);
+    bench.types(SignedDuration::from_mins(2));
+    bench.later(SignedDuration::from_mins(3));
+    drop(ringer);
+    bench.mail.owes("peer", &[("M-200004", false)]);
+    assert_eq!(bench.tick(&bench.ringer()), [], "its mod was loaded anew");
+    assert_eq!(bench.passed(), [bench.passes(UP)]);
+}
+
+/// Breaks: tell nobody why a chat is not called where one that runs gives no word beside the silent ones; name that one to load
+/// the mod anew in; or read again what was typed before the last look.
+#[test]
+fn the_managers_hear_of_a_silent_chat_beside_one_that_gives_no_word() {
+    let deaf = Doorbell {
+        silent: BTreeSet::from([UP.to_owned()]).into(),
+        deaf: BTreeSet::from([ALSO_UP.to_owned()]),
+        ..Doorbell::default()
+    };
+    let bench = Bench::chat_down(Bench::staff_of_peer(), deaf, &[UP, ALSO_UP]);
+    let ringer = bench.ringer();
+    assert_eq!(bench.tick(&ringer).len(), 1);
+    let why = Unstarted::Silent {
+        processes: 1,
+        reload_in: member(UP),
+    };
+    assert_eq!(bench.told_why(), [Some(why)]);
+
+    bench.later(SignedDuration::from_hours(1));
+    bench.mail.owes("peer", &[("M-200002", false)]);
+    assert_eq!(bench.tick(&ringer).len(), 1);
+    let looked = Timestamp::from(Bench::now()) + SignedDuration::from_hours(1);
+    let silent = bench.ring().silent;
+    assert_eq!(
+        silent
+            .iter()
+            .map(|one| one.at.into())
+            .collect::<Vec<Timestamp>>(),
+        [looked]
+    );
+}
+
+/// Break: give the calls back for one that was typed in last and passes none on, and lose them through the others.
+#[test]
+fn a_silent_chat_that_a_person_typed_in_gives_no_calls_back() {
+    let bench = Bench::chat_down(Bench::staff_of_peer(), Doorbell::default(), &[ALSO_UP]);
+    bench.machine.runs(70, Some(UP), TYPED_IN);
+    let silent = BTreeSet::from([UP.to_owned()]);
+    *bench.doorbell.silent.lock().unwrap() = silent;
+    let ringer = bench.ringer();
+    bench.calls_in_vain(&ringer);
+    bench.tick(&ringer);
+    assert_eq!(bench.told_why(), [Some(unheard(1, ALSO_UP))]);
+
+    bench.types(SignedDuration::from_hours(1));
+    bench.later(SignedDuration::from_hours(2));
+    bench.mail.owes("peer", &[("M-200002", false)]);
+    assert_eq!(bench.tick(&ringer).len(), 1);
+    assert_eq!(bench.passed().len(), CALLS);
+    assert!(!bench.ring().called[&member(PEER)].again);
+}
+
+/// Breaks: let what a ringer counted that did not ask first keep a chat from its calls, also where it had them back before;
+/// give them back at each start; or forget that a chat was called just now.
+#[test]
+fn calls_counted_before_chats_were_asked_come_back_once() {
+    let bench = Bench::chat_down(Bench::staff_of_peer(), Doorbell::default(), &[UP]);
+    let mut state = bench.ring();
+    let spent = Called {
+        at: Bench::now(),
+        tries: CALLS,
+        only: true,
+        again: true,
+        by: None,
+        told: true,
+    };
+    state.called.insert(member(PEER), spent);
+    let by = Passer {
+        chat: member(UP),
+        pid: 80,
+    };
+    let at = Bench::now();
+    state.heard = Some(Heard { by, at });
+    state.asks = false;
+    bench.starts_from(&state);
+    let ringer = bench.ringer();
+    assert_eq!(bench.tick(&ringer), [], "it may be starting");
+    assert_eq!(bench.passed(), []);
+    bench.later(CALL_WAIT);
+    bench.calls_in_vain(&ringer);
+    assert_eq!(bench.tick(&ringer).len(), 1);
+    drop(ringer);
+
+    bench.mail.owes("peer", &[("M-200002", false)]);
+    assert_eq!(bench.tick(&bench.ringer()).len(), 1, "spent for good");
+    assert_eq!(bench.passed().len(), CALLS);
 }
 
 /// Break: count a call that no chat took.

@@ -4,8 +4,11 @@ use std::{
     error::Error,
     fs,
     io::{
+        BufRead as _,
+        BufReader,
         ErrorKind,
         Read,
+        Write as _,
     },
     os::{
         fd::{
@@ -135,6 +138,76 @@ fn a_ring_writes_the_line_python_writes_and_the_session_takes_it() {
         heard.join().expect("the listener ends"),
         "{\"v\": 1, \"to\": \"local_x-1\"}\n"
     );
+}
+
+/// Breaks: take the word of a mod that closes without one, or one that says no, for a yes; take one that is slow or is not
+/// there for one that passes none on; or wait for the end of the connection in place of the line's.
+#[test]
+fn a_chat_passes_a_ring_on_where_its_mod_says_so() {
+    let answers = [
+        (Some("{\"v\":1,\"passes\":true}\n"), Some(true)),
+        (Some("{\"v\":1,\"passes\":false}\n"), Some(false)),
+        (Some("what\n"), Some(false)),
+        (Some(""), Some(false)),
+        (None, None),
+    ];
+    for (answer, passes) in answers {
+        let sockets = Sockets::new();
+        let listener = sockets.bind("local_x-1");
+        let (over, ends) = mpsc::channel::<()>();
+        let mod_of_it = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().expect("a question connects");
+            let mut line = String::new();
+            let mut lines = BufReader::new(stream.try_clone().expect("its reader"));
+            lines.read_line(&mut line).expect("the question reads");
+            stream
+                .write_all(answer.unwrap_or_default().as_bytes())
+                .expect("the asker reads");
+            // The connection of one that says something, or nothing yet, stays open.
+            if answer != Some("") {
+                ends.recv().expect_err("the test ends it");
+            }
+            line
+        });
+        let timeout = match answer {
+            Some(_) => GIVES_UP,
+            None => Duration::from_millis(50),
+        };
+        let doorbell: &dyn Ring = &sockets.doorbell(timeout);
+        assert_eq!(
+            doorbell.passes(&company_session("local_x-1")),
+            passes,
+            "{answer:?}"
+        );
+        drop(over);
+        assert_eq!(
+            mod_of_it.join().expect("the listener ends"),
+            "{\"v\": 1, \"asks\": \"passes\"}\n"
+        );
+    }
+    let nobody = Sockets::new().doorbell(RING_TIMEOUT);
+    assert_eq!(nobody.passes(&company_session("local_x-1")), None);
+}
+
+/// Break: take a listener that ended with the question unread for a mod that passes none on. Linux alone resets the connection
+/// of such a one.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_listener_that_ends_before_it_reads_the_question_says_nothing() {
+    use nix::sys::socket::{
+        MsgFlags,
+        recv,
+    };
+    let sockets = Sockets::new();
+    let listener = sockets.bind("local_x-1");
+    let ends = thread::spawn(move || {
+        let (stream, _) = listener.accept().expect("a question connects");
+        let came = recv(stream.as_raw_fd(), &mut [0], MsgFlags::MSG_PEEK);
+        assert_eq!(came, Ok(1), "it lies there unread");
+    });
+    let doorbell: &dyn Ring = &sockets.doorbell(GIVES_UP);
+    assert_eq!(doorbell.passes(&company_session("local_x-1")), None);
+    ends.join().expect("the listener ends");
 }
 
 /// Break: write the ring on the called chat's own socket, where nothing listens.
