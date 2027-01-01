@@ -37,7 +37,11 @@ use co_core::{
 use co_fixtures::Program as _;
 use co_ledger::decisions::KeptLedger;
 use co_memory::{
-    described::Text,
+    described::{
+        Descriptions,
+        Holds,
+        Text,
+    },
     finder::{
         About,
         Finder as _,
@@ -222,17 +226,30 @@ fn printed(bears: Vec<Bears>) -> Outcome<Vec<u8>> {
 }
 
 /// The program is given what its member may read and what is for it, and no word of it stands on the command line. Breaks: hand over
-/// what stays with a closed task's members, or what holds for a task of others; or put the texts or the step into the arguments.
+/// what stays with a closed task's members, or what holds for a task of others; leave out how long a described text guides; or put the
+/// texts or the step into the arguments.
 #[test]
 fn a_look_is_given_what_its_member_may_read() -> Outcome {
-    let fits = Bakery::open(10.0)?;
-    let command = fits.fits().command(&step()?, Timestamp::now())?;
+    let bakery = Bakery::open(10.0)?;
+    let fits = bakery.fits();
+    let mut texts = fits.nearby.memories.texts(NOW.parse()?)?;
+    texts.retain(|text| text.id == "P-0001");
+    let state = &fits.nearby.state;
+    let mut described = Descriptions::open(state.join(Descriptions::FILE))?;
+    let day = "2026-12-01".parse()?;
+    let question = described.questions(&texts, day).remove(0);
+    let answer = r#"{"n":1,"holds":"past","known":"ours","work":"baking","when":["Opening an oven"],"gist":"It stays shut."}"#;
+    described.answered(&question, answer, day)?;
+    let command = fits.command(&step()?, Timestamp::now())?;
     assert_eq!(command.argv(), ["/opt/co", "memory", "fit"]);
     let echo = command.with_argv(["/bin/cat".to_owned()]).ends_within(SOON);
     let told = System::default().run_noted(&echo, |_| {})?;
     let look: Look = serde_json::from_slice(&told.stdout)?;
     let ids: Vec<&str> = look.texts.iter().map(|one| one.text.id.as_str()).collect();
     assert_eq!(ids, ["guide.md:3", "P-0001"]);
+    let holds: Vec<Option<Holds>> = look.texts.iter().map(|one| one.holds).collect();
+    assert_eq!(holds, [None, Some(Holds::Past)]);
+    assert_eq!(look.texts[1].when, ["Opening an oven"]);
     Ok(())
 }
 

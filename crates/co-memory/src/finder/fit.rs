@@ -4,6 +4,7 @@
 mod purse;
 mod reader;
 mod say;
+mod sentences;
 mod situations;
 mod state;
 mod weighed;
@@ -40,6 +41,7 @@ use super::{
     Step,
 };
 use crate::described::{
+    Holds,
     Key,
     Measure,
     Text,
@@ -62,6 +64,8 @@ const TELLS: Duration = Duration::from_secs(1);
 pub enum Way {
     /// By the situations that stand beside each text, held against what the worker is doing.
     Situations,
+    /// By the same situations, held against what a small model says in sentences that the worker is doing and comes to next.
+    Sentences,
     /// By a small model that reads the short form of every text.
     Reader,
 }
@@ -127,7 +131,7 @@ pub struct Part {
     pub dollars: f64,
     /// How long it took.
     pub milliseconds: u64,
-    /// The ids that it named, the best first. A late or failed way may name what it found before its model was asked.
+    /// The ids that it named, the best first. A late or failed way may name what it found without the answer that is lost.
     pub named: Vec<String>,
 }
 
@@ -218,6 +222,9 @@ pub struct Readable {
     pub when: Vec<String>,
     /// It in one sentence; empty until then too.
     pub gist: String,
+    /// How long it guides, as far as a model said.
+    #[serde(default)]
+    pub holds: Option<Holds>,
 }
 
 /// What the program reads on its standard input: all that it knows of the company.
@@ -267,6 +274,7 @@ impl Way {
     fn questions(self) -> usize {
         match self {
             Way::Situations => 1,
+            Way::Sentences => sentences::QUESTIONS,
             Way::Reader => reader::PARTS,
         }
     }
@@ -330,7 +338,7 @@ pub(crate) struct Named {
     /// Places in the look's texts, the best first.
     places: Vec<usize>,
     dollars: f64,
-    /// How its model's answer was lost: it names what it found before. None where the model answered.
+    /// How an answer of its models was lost: it names what it found without that one. None where all answered.
     lost: Option<Lost>,
 }
 
@@ -455,6 +463,7 @@ impl Look {
             thread::spawn(move || {
                 let found = match way {
                     Way::Situations => look.by_situations(&*helpers, &now, within),
+                    Way::Sentences => look.by_sentences(&*helpers, within),
                     Way::Reader => look.by_reading(&*helpers, &now, within),
                 };
                 // Nobody hears one that is late.

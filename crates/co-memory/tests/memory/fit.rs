@@ -58,7 +58,7 @@ use jiff::Timestamp;
 type Outcomes<T = ()> = Result<T, Box<dyn Error>>;
 
 /// Longer than any look here takes.
-const SOON: Duration = Duration::from_secs(20);
+pub(crate) const SOON: Duration = Duration::from_secs(20);
 
 /// What answers a look, and what it was asked.
 #[derive(Default)]
@@ -134,11 +134,12 @@ fn text(nth: usize, words: &str) -> Readable {
         },
         when: Vec::new(),
         gist: String::new(),
+        holds: None,
     }
 }
 
 /// A look by `ways` over ten texts, which ends after `within`.
-fn look(ways: &[Way], within: Duration) -> Look {
+pub(crate) fn look(ways: &[Way], within: Duration) -> Look {
     let texts = (0..10).map(|nth| text(nth, &format!("Oven {nth} stays on all night.")));
     Look {
         about: About::Call {
