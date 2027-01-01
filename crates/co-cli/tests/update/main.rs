@@ -157,8 +157,8 @@ use co_cli::{
 };
 use co_command::{
     laid::{
+        self,
         Laid,
-        Places,
     },
     shim::{
         Opening,
@@ -3772,7 +3772,8 @@ fn the_application_in_slack_restarts_only_where_what_it_reads_changed() {
 #[test]
 fn the_files_noted_for_the_application_in_slack_are_those_its_sandbox_opens() {
     let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../co-fixtures");
-    let places = Places::at(&fixtures, [".cargo/bin"]).expect("the company's places");
+    let places =
+        laid::Places::at(&fixtures, [".cargo/bin"]).expect("the company's places");
     let sandbox = Laid::SlackSandbox.text(&places);
     let opened: BTreeSet<&str> = sandbox
         .split('"')
