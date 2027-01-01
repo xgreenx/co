@@ -29,6 +29,7 @@ use co_memory::{
         fit::{
             Bears,
             Fitting,
+            Look,
             Quoted as _,
             Readable,
         },
@@ -117,14 +118,15 @@ impl<C: Clock + Send + Sync> Finder for Fits<C> {
         });
         let roster = self.nearby.memories.store.roster().map_err(Refusal::of)?;
         let role = roster.by_session(member).map(|member| member.role.clone());
-        let writer = looks.writer().map(str::to_owned);
-        let look = step.look(
-            role,
-            texts.collect(),
-            (ways, writer),
-            self.nearby.state.clone(),
+        let look = Look {
+            about: step.about.clone(),
+            state: step.state(role),
+            texts: texts.collect(),
+            ways,
+            writer: looks.writer().map(str::to_owned),
+            folder: self.nearby.state.clone(),
             ends,
-        );
+        };
         let most = look.most();
         let look = serde_json::to_vec(&look).map_err(Refusal::of)?;
         let taken = self.purse.takes(now.utc_day(), most, looks.dollars_a_day());

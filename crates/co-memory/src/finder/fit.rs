@@ -281,29 +281,14 @@ impl Text {
 }
 
 impl Step {
-    /// What the program of a look for it reads. Of its thread's transcript it reads the end.
-    pub fn look(
-        &self,
-        role: Option<String>,
-        texts: Vec<Readable>,
-        (ways, writer): (BTreeSet<Way>, Option<String>),
-        folder: PathBuf,
-        ends: Timestamp,
-    ) -> Look {
-        Look {
-            about: self.about.clone(),
-            state: WorkState {
-                role,
-                thread: self.thread.clone(),
-                transcript: self.transcript.clone(),
-                length: self.length,
-                at: self.at,
-            },
-            texts,
-            ways,
-            writer,
-            folder,
-            ends,
+    /// The state of the work at it, whose worker has the `role`.
+    pub fn state(&self, role: Option<String>) -> WorkState {
+        WorkState {
+            role,
+            thread: self.thread.clone(),
+            transcript: self.transcript.clone(),
+            length: self.length,
+            at: self.at,
         }
     }
 }
