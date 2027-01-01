@@ -247,6 +247,24 @@ impl Company<'_> {
         of: &Subtask,
         request: Option<&PullRequestRef>,
     ) -> Result<MergedDesign, CompanyError> {
+        let (pr, commit, rows) = self.design_at_merge(github, of, request)?;
+        let rows = rows.ok_or_else(|| {
+            Refusal::new(format!(
+                "{pr} has no `{}` at its merge: the row stays one piece, or a request adds that file",
+                Design::rows_of(of)
+            ))
+        })?;
+        Ok(MergedDesign { pr, commit, rows })
+    }
+
+    /// The request of the same design, the commit that its merge made, and its `rows.md` there; none of the last where it
+    /// has none.
+    fn design_at_merge(
+        &self,
+        github: &impl GitHub,
+        of: &Subtask,
+        request: Option<&PullRequestRef>,
+    ) -> Result<(PullRequestRef, Sha, Option<String>), CompanyError> {
         let task: Task = self.store.load(of.task.as_str())?;
         let designs = self.config.routing.designs();
         let is_there = |pr: &PullRequestRef| {
@@ -271,18 +289,33 @@ impl Company<'_> {
             .filter(|settled| settled.state == PrState::Merged)
             .and_then(|settled| settled.commit.clone())
             .ok_or_else(|| Refusal::new(format!("GitHub names no merge of {pr}")))?;
-        let file = Design::rows_of(of);
-        let rows = github
-            .file_text(&pr.repo, &file, commit.as_str())?
-            .ok_or_else(|| {
-                Refusal::new(format!(
-                    "{pr} has no `{file}` at its merge: the row stays one piece, or a request adds that file"
-                ))
-            })?;
-        Ok(MergedDesign {
-            pr: pr.clone(),
+        let rows = github.file_text(&pr.repo, &Design::rows_of(of), commit.as_str())?;
+        Ok((pr.clone(), commit, rows))
+    }
+
+    /// Writes down that the merged design of `of` leaves it one piece, where that lists no rows: whoever is free may take it
+    /// then. Whether it does.
+    pub fn leaves_whole(
+        &mut self,
+        github: &impl GitHub,
+        of: &Subtask,
+    ) -> Result<bool, CompanyError> {
+        let (url, commit, rows) = self.design_at_merge(github, of, None)?;
+        if rows.is_some() {
+            return Ok(false);
+        }
+        let whole = RowsDesigned {
+            rows: Vec::new(),
+            of: of.row.clone(),
+            url,
             commit,
-            rows,
+        };
+        let store = self.store;
+        store.write(|write| {
+            if !write.load(of.task.as_str())?.is_left_whole(&of.row) {
+                self.append(write, of.task.as_str(), whole.clone().into(), None)?;
+            }
+            Ok::<_, CompanyError>(true)
         })
     }
 

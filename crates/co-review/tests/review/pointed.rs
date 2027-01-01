@@ -212,6 +212,7 @@ impl Case {
                 .map(|role| vec![role.to_owned()])
                 .to_vec(),
             holds: ScopePlaces::default(),
+            without: Vec::new(),
         };
         self.desk.write_as("local_developer", seat)
     }

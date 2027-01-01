@@ -8,12 +8,9 @@ use clap::{
     Subcommand,
 };
 use co_core::{
-    ARCHITECT,
-    CompanyRoles,
-    DEVELOPER,
-    MANAGER,
     PullRequestRef,
     Refusal,
+    StaffLimits,
     TaskId,
 };
 use co_github::GitHub;
@@ -31,8 +28,8 @@ use co_review::{
 };
 use co_store::{
     NewCell,
-    Points,
-    Row,
+    RISK,
+    large_row::LargeRow,
     order::Subtask,
     steps::{
         GivenSteps,
@@ -46,7 +43,10 @@ use co_store::{
 };
 
 use crate::cmd::{
-    company::design::DesignArgs,
+    company::design::{
+        DesignArgs,
+        WhoReads,
+    },
     msg::BodyFile,
 };
 
@@ -218,7 +218,8 @@ pub struct PlanRowArgs {
     /// a cell by its column, once for each: state=open, points=3, "after=Fee, T-0002 Page"; an empty text empties it.
     /// "shares=T-0002/Marks: the marks of the page" names a row of another repository that does one thing with this one,
     /// and what both hold to: whoever writes, reviews or merges one side is asked for the other. `shares=none` where there
-    /// is none. `co` adds that column to a table without it
+    /// is none. "risk=money, keys" names what a row of 8 points touches, of money, keys, sign-in, private data and shared
+    /// format, or `risk=none`. `co` adds either column to a table without it
     #[arg(long = "set", value_name = "column=text", group = "what")]
     pub cells: Vec<NewCell>,
     /// more text at the end of the row's first cell; of a new row, all of its text behind its name, which `co`
@@ -231,80 +232,84 @@ pub struct PlanRowArgs {
     /// where the row is new or split anew: why no other split delivers sooner in solid quality, as `co plan` takes it
     #[arg(long, value_name = "path")]
     pub split_file: Option<BodyFile>,
-    /// where the row has 13 points or more: a role that writes its design beside an architect and a developer, once for
-    /// each; `architect` alone where nobody else does. The design is opened in the same call, as `co pr design` does it
-    #[arg(long, value_name = "role")]
-    pub role: Vec<String>,
+    /// where the row is designed first, as one of 13 points or one of 8 whose `risk` names something: its design is opened
+    /// in the same call, as `co pr design` does it
+    #[command(flatten)]
+    pub who: WhoReads,
     /// of a new row, the steps in which it is built, as `co plan steps` takes them
     #[arg(long, value_name = "path", requires = "below")]
     pub steps_file: Option<BodyFile>,
 }
 
 impl PlanRowArgs {
-    /// Whether it gives the row so many points that it is designed first.
-    fn is_designed_first(&self) -> bool {
-        let points = self
-            .cells
-            .iter()
-            .filter(|cell| cell.heading.eq_ignore_ascii_case("points"));
-        points
-            .filter_map(|cell| cell.text.parse::<Points>().ok())
-            .any(|points| points >= Points::DESIGNED)
+    /// Whether it says how much work the row is, or what it touches.
+    fn is_sized(&self) -> bool {
+        let sizes = |cell: &NewCell| {
+            let is = |heading: &str| cell.heading.eq_ignore_ascii_case(heading);
+            is("points") || is(RISK)
+        };
+        self.cells.iter().any(sizes)
     }
 
-    /// How `--role` names who else writes a design in a company with `roles`.
-    fn asked(roles: &CompanyRoles) -> String {
-        let others: Vec<&str> = roles
-            .reviewing()
-            .filter(|role| ![ARCHITECT, DEVELOPER, MANAGER].contains(role))
-            .collect();
-        match others.is_empty() {
-            true => "`--role architect`, since no other role here reviews".to_owned(),
-            false => format!(
-                "`--role <role>`, once for each, of {}, or `--role architect` where nobody else does",
-                others.join(", ")
-            ),
+    /// What it writes of the row, with these `steps`.
+    fn write_of<'a>(&'a self, steps: Option<&'a GivenSteps>) -> RowWrite<'a> {
+        RowWrite {
+            row: &self.row.row,
+            below: self.below.as_deref(),
+            cells: &self.cells,
+            more: self.add.as_deref(),
+            steps,
         }
     }
 
-    /// The design to open once `co` wrote the row, where it stood as `held` before; none for a row that needs none, as one
-    /// that somebody took or that has a design. Refused where the row needs one and nobody says who writes it, and for roles
-    /// that can open none.
+    /// The design to open once `co` wrote the row over the plan `held` of `task`; none for a row that needs none, as one that
+    /// somebody took or that has a design. Refused for one whose design nobody could read.
     pub(crate) fn design(
         &self,
         co: &Company<'_>,
-        designs_first: bool,
+        limits: &StaffLimits,
         task: &Task,
-        held: Option<&Row>,
+        held: &str,
     ) -> Result<Option<DesignArgs>, Refusal> {
         let merged = task.merged_design(&self.row.row);
-        if self.role.is_empty() {
-            let is_built = held.is_some_and(|row| row.taker().is_some());
-            let has_design = merged
-                .or_else(|| task.open_requests_of(&self.row.row, Of::Design).next())
-                .is_some();
-            if !designs_first || is_built || has_design || !self.is_designed_first() {
-                return Ok(None);
-            }
-            return Err(Refusal::new(format!(
-                "a row of {} points or more is designed and split before anybody builds it: name who writes the design of {} \
-                 beside an architect and a developer, {}",
-                Points::DESIGNED,
-                self.row,
-                PlanRowArgs::asked(&co.config.roles)
-            )));
+        let asked = !self.who.is_empty();
+        if !asked && !(limits.designs_first_in(&task.id) && self.is_sized()) {
+            return Ok(None);
         }
-        if let Some(merged) = merged {
+        if let Some(merged) = merged.filter(|_| asked) {
             return Err(Refusal::new(format!(
-                "{} has its design: {merged}, which is merged: leave `--role` out",
+                "{} has its design: {merged}, which is merged: leave `--role` and `--without` out",
                 self.row
             )));
         }
-        co.designers(&self.row, &self.role)?;
+        let row = self.write_of(None).row_over(held)?;
+        let has_design = merged
+            .or_else(|| task.open_requests_of(&self.row.row, Of::Design).next())
+            .is_some();
+        if !asked && (has_design || LargeRow::of(task, &row).is_none()) {
+            return Ok(None);
+        }
+        let risk = row.risk.map_err(Refusal::of)?.unwrap_or_default();
+        co.design_readers(&self.row, &risk, self.who.asked())?;
         Ok(Some(DesignArgs {
             row: self.row.clone(),
-            role: self.role.clone(),
+            who: self.who.clone(),
         }))
+    }
+
+    /// Whether the row, written over the plan `held` of `task`, needs a design that the members of the task read by hand.
+    pub(crate) fn is_read_by_hand(
+        &self,
+        limits: &StaffLimits,
+        task: &Task,
+        held: &str,
+    ) -> Result<bool, Refusal> {
+        let by_hand = limits.designs_first && !limits.designs_first_in(&task.id);
+        if !by_hand || !self.is_sized() {
+            return Ok(false);
+        }
+        let row = self.write_of(None).row_over(held)?;
+        Ok(LargeRow::of(task, &row).is_some())
     }
 
     /// Writes the row through `co`: its task, and what was written.
@@ -318,15 +323,8 @@ impl PlanRowArgs {
             .as_ref()
             .map(BodyFile::parsed::<GivenSteps>)
             .transpose()?;
-        let Subtask { task, row } = self.row;
-        let write = RowWrite {
-            row: &row,
-            below: self.below.as_deref(),
-            cells: &self.cells,
-            more: self.add.as_deref(),
-            steps: steps.as_ref(),
-        };
-        let planned = co.plan_row(&task, write, split)?;
-        Ok((task, planned))
+        let planned =
+            co.plan_row(&self.row.task, self.write_of(steps.as_ref()), split)?;
+        Ok((self.row.task, planned))
     }
 }

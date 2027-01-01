@@ -22,5 +22,3 @@ seat = "15m"
 next = "3m"
 # The last review that nobody takes is the team lead's to give out this long after its last call.
 alone = "20m"
-# The drafts of a design go out this long after its call, whoever's is missing.
-draft = "30m"

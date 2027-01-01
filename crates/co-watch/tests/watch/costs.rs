@@ -108,11 +108,14 @@ use co_messages::{
     send::Sending,
 };
 use co_run::Runs;
-use co_store::task::{
-    KeptFiles,
-    NoCarry,
-    Step,
-    Tasks as _,
+use co_store::{
+    order::Subtask,
+    task::{
+        KeptFiles,
+        NoCarry,
+        Step,
+        Tasks as _,
+    },
 };
 use co_watch::{
     acted::Acted,
@@ -209,7 +212,6 @@ use crate::{
         Idling,
         NoDesigns,
         Other,
-        Seats,
         Sizes,
     },
     covers::Asks,
@@ -253,6 +255,10 @@ impl WritesLeftover for Unwritten {
 struct NoEnds;
 
 impl RowEnds for NoEnds {
+    fn frees(&self, _: &Subtask) -> Result<bool, Refusal> {
+        Ok(false)
+    }
+
     fn end(
         &self,
         _: &TaskId,
@@ -841,7 +847,6 @@ impl Company {
             CallNews::of(Arc::clone(&self.desk.room)),
             CallBoard::of(Live::default()),
         );
-        let drafts = Arc::new(Seats::drafts(&self.desk, &staff, &board, &news));
         Calls {
             staff,
             store: Arc::clone(&self.desk.store),
@@ -866,7 +871,6 @@ impl Company {
             sides: Arc::new(Other(Vec::new())),
             designs: Arc::new(NoDesigns),
             yes: Arc::new(Asks::of(false)),
-            drafts,
             sizes: Arc::new(Sizes::default()),
             idle: Arc::new(Idling::default()),
             exchange: Bell::hung().0,

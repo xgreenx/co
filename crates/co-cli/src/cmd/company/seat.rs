@@ -56,6 +56,7 @@ use co_review::{
 use co_session::shown::ShownCall;
 use co_store::{
     action::{
+        Act,
         Action,
         NamedAction,
     },
@@ -496,9 +497,16 @@ impl SeatArgs {
             })
             .flatten();
         let said = format!("{said}\n{owed}").trim_end().to_owned();
-        let ChangeName::PullRequest(pr) = &change else {
-            out.print(format_args!("{said}\n"))?;
-            return Ok(Some(Gave::default()));
+        let writes = action
+            .as_ref()
+            .is_some_and(|action| matches!(action.act, Act::Draft { .. }));
+        // Whoever writes a design reviews nothing: there is no change to read, and no form.
+        let pr = match &change {
+            ChangeName::PullRequest(pr) if !writes => pr,
+            _ => {
+                out.print(format_args!("{said}\n"))?;
+                return Ok(Some(Gave::default()));
+            }
         };
         // The seat is taken: without a text or a form its review is given all the same.
         let printed = Printed::of(place.env());

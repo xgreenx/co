@@ -7,7 +7,6 @@ use std::{
 };
 
 use co_core::{
-    At,
     PullRequestRef,
     Repo,
 };
@@ -41,8 +40,6 @@ pub struct SelfMergeSwitched {
 pub(crate) struct Stops {
     /// The holds that stand, by their pull request.
     holds: HashMap<PullRequestRef, Vec<PrHold>>,
-    /// When the last hold of each pull request that stood for a finding ended.
-    ended: HashMap<PullRequestRef, At>,
     /// The last switch of whether merge lines merge by themselves.
     self_merge: Option<SelfMergeSwitched>,
 }
@@ -74,15 +71,8 @@ impl Stops {
                 holds.push(hold.clone());
             }
             Record::PrUnheld(PrUnhold {
-                pr,
-                holder,
-                finder,
-                at,
-                ..
+                pr, holder, finder, ..
             }) => {
-                if finder.is_some() {
-                    self.ended.insert(pr.clone(), *at);
-                }
                 if let Some(holds) = self.holds.get_mut(pr) {
                     holds.retain(|held| (&held.by, &held.finder) != (holder, finder));
                 }
@@ -111,11 +101,6 @@ impl Mailroom {
     /// The hold that stops the reviews of `pr`: one that stands for a finding. Any other stops the merge alone.
     pub fn review_hold(&self, pr: &PullRequestRef) -> Option<&PrHold> {
         self.pr_holds(pr).iter().find(|hold| hold.finder.is_some())
-    }
-
-    /// When the last hold that stopped the reviews of `pr` ended; none where none did.
-    pub fn reviews_let_go(&self, pr: &PullRequestRef) -> Option<At> {
-        self.stops().ended.get(pr).copied()
     }
 
     /// The pull requests that `member`, by its session, keeps from merging, each with why, in their order.

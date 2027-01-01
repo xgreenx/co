@@ -215,6 +215,7 @@ impl Company<'_> {
                     importance: importance.clone(),
                     groups,
                     holds: places.clone(),
+                    without: Vec::new(),
                 };
                 self.append(write, &task.id, tag.into(), None)?;
                 // Lines that say something else where it knew of some, or fewer, are no news to the author.

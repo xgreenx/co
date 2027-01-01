@@ -8,6 +8,7 @@ use std::{
 };
 
 use co_core::{
+    ARCHITECT,
     ChangeName,
     PullRequestRef,
     Refuses,
@@ -67,11 +68,11 @@ pub enum Act {
     },
     /// Whether a decision of the owner's covers a change.
     Cover(ChangeName),
-    /// A draft of the design of a row, made before its author sees another's.
+    /// The design of a row, which one architect writes. An older log holds several of one row, by members of any role.
     Draft {
         /// The row.
         row: Subtask,
-        /// Which of its drafts, from 1.
+        /// Which of them, from 1.
         seat: NonZeroU8,
     },
     /// The agreement of a role to the plan of a task.
@@ -203,6 +204,17 @@ impl Action {
         Action {
             role: role.into(),
             act: Act::Work(row),
+        }
+    }
+
+    /// The design of `row`, which one architect writes.
+    pub fn design(row: Subtask) -> Action {
+        Action {
+            role: ARCHITECT.into(),
+            act: Act::Draft {
+                row,
+                seat: NonZeroU8::MIN,
+            },
         }
     }
 

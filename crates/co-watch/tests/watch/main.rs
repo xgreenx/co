@@ -29,7 +29,6 @@ mod deadline;
 mod deployedimage;
 mod deploys;
 mod designasks;
-mod designdrafts;
 mod diskclean;
 mod diskspace;
 mod dockerkeep;

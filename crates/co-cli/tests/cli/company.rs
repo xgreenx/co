@@ -1477,6 +1477,7 @@ impl Desk {
             importance: Designs::seat("architect"),
             groups: vec![vec!["architect".to_owned()]],
             holds: ScopePlaces::default(),
+            without: Vec::new(),
         };
         self.records([linked(url), of.into(), seat.into()]);
     }
@@ -1501,6 +1502,14 @@ impl Desk {
             );
             written.expect("an event");
         }
+    }
+
+    /// The texts of its task stay with the members of that.
+    pub(crate) fn closes_its_task(&self) {
+        let notes = self.build.join("notes.toml");
+        fs::remove_file(&notes).expect("the link to it");
+        let closed = format!("task = \"T-0007\"\nclosed = [\"{}\"]\n", self.task());
+        fs::write(&notes, closed).expect("the notes' table");
     }
 
     /// Puts `now` where the routing table says `was`.

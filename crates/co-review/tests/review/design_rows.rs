@@ -1,17 +1,21 @@
 //! How the rows of a merged design come into the plan in the place of the row that was designed.
 
 use std::{
+    cell::Cell,
     fs,
     path::Path,
+    sync::Arc,
 };
 
 use co_core::{
     Body,
+    Event,
     PrRow,
     PrSettled,
     PrState,
     PrTagged,
     PullRequestRef,
+    RowsDesigned,
     ScopePlaces,
     StaffLimits,
 };
@@ -31,13 +35,18 @@ use co_github::{
 };
 use co_review::{
     company::CompanyError,
-    design::rows::Designed,
+    design::{
+        Asked,
+        rows::Designed,
+    },
     take::{
         Taker,
         Takes as _,
     },
 };
 use co_store::{
+    Row,
+    large_row::LargeRow,
     order::Subtask,
     roster::{
         Roster,
@@ -93,7 +102,7 @@ impl Case {
             github: FakeGitHub::new(),
         };
         let mut lead = case.desk.co("team-lead");
-        let design = lead.design(&case.menu(), &[])?;
+        let design = lead.design(&case.menu(), Asked::default())?;
         lead.opens_design(&design, &pull(DESIGN))?;
         drop(lead);
         case.merges(DESIGN, "aa", &format!("{HEAD}{rows}{BESIDE}{STEPS}"))?;
@@ -274,7 +283,7 @@ fn a_row_with_open_work_is_not_split() -> Outcome {
 fn of_two_merged_designs_the_later_one_counts() -> Outcome {
     let mut case = Case::open(ROWS)?;
     let mut lead = case.desk.co("team-lead");
-    let design = lead.design(&case.menu(), &[])?;
+    let design = lead.design(&case.menu(), Asked::default())?;
     lead.opens_design(&design, &pull(ANEW))?;
     drop(lead);
     let rows = ROWS.replace("List", "Sheet");
@@ -353,7 +362,7 @@ fn keys_audited() -> Outcome<Desk> {
     fs::write(desk.path("plan.md"), format!("{HEAD}{PLAN}"))?;
     let menu: Subtask = format!("{}/Menu", desk.task).parse()?;
     let mut lead = desk.co("team-lead");
-    let design = lead.design(&menu, &[])?;
+    let design = lead.design(&menu, Asked::default())?;
     lead.opens_design(&design, &pull(DESIGN))?;
     drop(lead);
     Ok(desk)
@@ -402,9 +411,12 @@ fn a_large_row_goes_to_nobody_before_it_is_split() -> Outcome {
         id: member.session.clone(),
         claude: None,
     };
+    let closed = Cell::new(false);
     let refused = |row: &str, designs_first: bool| -> Outcome<Option<String>> {
+        let of_task = desk.task.parse()?;
         let limits = StaffLimits {
             designs_first,
+            closed: closed.get().then_some(of_task).into_iter().collect(),
             ..StaffLimits::default()
         };
         let taker = Taker {
@@ -421,20 +433,25 @@ fn a_large_row_goes_to_nobody_before_it_is_split() -> Outcome {
     let id = &desk.task;
     let says = |then: &str| {
         format!(
-            "row Menu of {id} has 13 points, so it is designed and split before anybody builds it: {then}"
+            "row Menu of {id} has 13 points, so it is designed before anybody builds it: {then}"
         )
     };
-    let opens = says(&format!(
-        "`co pr design {id}/Menu --role <role>` opens its design"
-    ));
+    let opens = says(&format!("`co pr design {id}/Menu` opens its design"));
     assert_eq!(refused("Menu", true)?, Some(opens.clone()));
     assert_eq!(refused("Menu", false)?, None);
+    closed.set(true);
+    assert_eq!(
+        refused("Menu", true)?,
+        None,
+        "nobody else may read a design of it"
+    );
+    closed.set(false);
     assert_eq!(refused("Fee", true)?, None);
     let taken = refused("Roof", true)?.ok_or("it is dev-b's")?;
     assert!(taken.contains("is not free"), "{taken}");
 
     let mut lead = desk.co("team-lead");
-    let design = lead.design(&format!("{id}/Menu").parse()?, &[])?;
+    let design = lead.design(&format!("{id}/Menu").parse()?, Asked::default())?;
     lead.opens_design(&design, &pull(DESIGN))?;
     let open = says(&format!("{DESIGN} is its design, and is open"));
     assert_eq!(refused("Menu", true)?, Some(open));
@@ -451,6 +468,76 @@ fn a_large_row_goes_to_nobody_before_it_is_split() -> Outcome {
         desk.write_as("manager", PrSettled { url, state })?;
         assert_eq!(refused("Menu", true)?, Some(then), "{state:?}");
     }
+    let whole = |url: &str| RowsDesigned {
+        rows: Vec::new(),
+        of: "Menu".to_owned(),
+        url: pull(url),
+        commit: commit_id("aa"),
+    };
+    desk.write_as("team-lead", whole(ANEW))?;
+    assert!(refused("Menu", true)?.is_some(), "another design's word");
+    desk.write_as("team-lead", whole(DESIGN))?;
+    assert_eq!(refused("Menu", true)?, None, "it lists no rows");
+    Ok(())
+}
+
+/// Breaks: give a row of 8 points that touches money to whoever is free; refuse one that touches nothing, that says nothing, a
+/// smaller one, or a part that a design made.
+#[test]
+fn a_risky_row_goes_to_nobody_before_its_design() -> Outcome {
+    let desk = Desk::open()?.with_designs(DESIGNS)?;
+    let head = "| row | owner | points | risk | state |\n|---|---|---|---|---|\n";
+    let rows = "| Till. it pays | free (developer) | 8 | money | open |\n\
+                | Key. it signs | free (developer) | 8 | Keys, shared format | open |\n\
+                | Wall. a colour | free (developer) | 8 | none | open |\n\
+                | Old. a door | free (developer) | 8 | | open |\n\
+                | Coin. one | free (developer) | 5 | money | open |\n\
+                | Part. of a till | free (developer) | 8 | money | open |\n";
+    fs::write(desk.path("plan.md"), format!("{head}{rows}"))?;
+    let split = RowsDesigned {
+        rows: vec!["Part".to_owned()],
+        of: "Shop".to_owned(),
+        url: pull(DESIGN),
+        commit: commit_id("aa"),
+    };
+    desk.write_as("team-lead", split)?;
+    let task = desk.store().load(&desk.task)?;
+    let plan = desk.store().plan(&desk.task)?;
+    let rows = plan.every().iter();
+    let first: Vec<&str> = rows
+        .filter(|row| LargeRow::of(&task, row).is_some())
+        .map(Row::id)
+        .collect();
+    assert_eq!(first, ["Till", "Key"]);
+    Ok(())
+}
+
+/// Breaks: leave a row refused whose design lists no rows; free one whose design lists some; or write it twice.
+#[test]
+fn a_design_without_rows_leaves_its_row_whole() -> Outcome {
+    let case = Case::open(ROWS)?;
+    assert!(
+        !case
+            .desk
+            .co("manager")
+            .leaves_whole(&case.github, &case.menu())?
+    );
+    assert!(!case.task()?.is_left_whole("Menu"));
+
+    let mut case = case;
+    case.github.texts.clear();
+    for _ in 0..2 {
+        let mut co = case.desk.co("manager");
+        assert!(co.leaves_whole(&case.github, &case.menu())?);
+    }
+    let task = case.task()?;
+    assert!(task.is_left_whole("Menu"));
+    let behind = task
+        .design_behind("Menu")
+        .ok_or("whoever takes it reads it")?;
+    assert_eq!((behind.of.as_str(), &behind.url), ("Menu", &pull(DESIGN)));
+    let told = |event: &&Arc<Event>| matches!(event.body, Body::RowsDesigned(_));
+    assert_eq!(task.events.iter().filter(told).count(), 1);
     Ok(())
 }
 
@@ -463,6 +550,7 @@ fn a_person_s_tag_of_a_design_stands_whatever_its_rows_name() -> Outcome {
         importance: "secrets".to_owned(),
         groups: vec![vec!["security-auditor".to_owned()]],
         holds: ScopePlaces::default(),
+        without: Vec::new(),
     };
     desk.write_as("manager", by_person)?;
     let mut github = FakeGitHub::new();

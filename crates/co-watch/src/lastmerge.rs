@@ -20,6 +20,7 @@ use std::{
     },
     io,
     mem,
+    ops::Not,
     sync::Arc,
     time::Duration,
 };
@@ -102,6 +103,9 @@ pub trait RowEnds: Send + 'static {
         row: &str,
         requests: &BTreeSet<ChangeName>,
     ) -> Result<Vec<Tell>, Refusal>;
+
+    /// Lets whoever is free take `row`, whose design is merged, where that lists no rows for it. Whether it did.
+    fn frees(&self, row: &Subtask) -> Result<bool, Refusal>;
 }
 
 /// The duty: one pass at each change of a task.
@@ -208,6 +212,9 @@ struct Said {
     /// When its builder last worked on something else since, so that the question lay unheard at the row.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     left: Option<At>,
+    /// Of a design, whether it was read if it lists rows; the version before read none.
+    #[serde(default, skip_serializing_if = "Not::not")]
+    rows_read: bool,
 }
 
 /// A merged row at one pass.
@@ -244,8 +251,15 @@ struct Round {
 }
 
 impl Round {
-    /// Tells `lead` of the merged designs of `row`, once for the same ones.
-    fn design(&mut self, task: &Task, row: &Row, lead: &str, told: &LastMergeTold) {
+    /// Frees `row` where its merged design leaves it one piece, and tells `lead` what became of it, once for the same merged
+    /// designs.
+    fn design(
+        &mut self,
+        (task, row): (&Task, &Row),
+        lead: &str,
+        (told, ends): (&LastMergeTold, &impl RowEnds),
+        now: Timestamp,
+    ) {
         let of_row = |(pr, rows): &(&ChangeName, &[String])| {
             rows.iter().any(|one| one == row.id()) && task.merged(*pr)
         };
@@ -259,21 +273,56 @@ impl Round {
         };
         let (id, name) = (&task.id, LastMergeTold::design_of(row.id()));
         let before = told.rows.get(id).and_then(|rows| rows.get(&name));
-        let said = match before.filter(|said| said.merged == merged) {
-            Some(said) => said.clone(),
-            None => {
-                let text = format!(
-                    "**The design of row `{row}` of {id} is merged:** {last}\n`bin/co plan split {id}/{row}` puts the rows of its \
-                     `rows.md` into the plan in the place of `{row}`. A design without that file leaves the row one piece.",
-                    row = row.id()
-                );
-                self.tells.push(Tell::owed(lead, &text, Wake::Now));
-                Said {
-                    merged,
-                    text,
-                    ..Said::default()
+        let before = before.filter(|said| said.merged == merged);
+        let said = match before {
+            Some(said) if said.rows_read => Some(said.clone()),
+            _ => {
+                let freed = task.id.parse().map_err(Refusal::of).and_then(|task| {
+                    let row = row.id().to_owned();
+                    ends.frees(&Subtask { task, row })
+                });
+                let text = match freed {
+                    Ok(true) => {
+                        let text = format!(
+                            "**The design of row `{row}` of {id} is merged:** {last}\nIt lists no rows, so `{row}` is free as one \
+                             piece.",
+                            row = row.id()
+                        );
+                        self.tells.push(Tell::notice(lead, &text, Wake::Ride));
+                        // Nobody has to act on it, so nothing of it stands open.
+                        Some(String::new())
+                    }
+                    Ok(false) => {
+                        let text = format!(
+                            "**The design of row `{row}` of {id} is merged:** {last}\n`bin/co plan split {id}/{row}` puts the rows \
+                             of its `rows.md` into the plan in the place of `{row}`.",
+                            row = row.id()
+                        );
+                        if before.is_none_or(|said| said.text != text) {
+                            self.tells.push(Tell::owed(lead, &text, Wake::Now));
+                        }
+                        Some(text)
+                    }
+                    Err(error) => {
+                        tracing::warn!(%error, task = %id, row = row.id(), "co_watch::lastmerge: whether a merged design lists rows is not known yet");
+                        self.wakes(now + RETRY);
+                        None
+                    }
+                };
+                match text {
+                    Some(text) => Some(Said {
+                        merged,
+                        text,
+                        rows_read: true,
+                        ..Said::default()
+                    }),
+                    // What was said stands until an answer comes: dropped, it goes out a second time.
+                    None => before.cloned(),
                 }
             }
+        };
+        let Some(said) = said else {
+            return;
         };
         self.said
             .rows
@@ -490,7 +539,7 @@ impl<E: RowEnds> Duty for LastMerge<E> {
                 |row: &Row| hold.as_ref().is_some_and(|hold| hold.stops(task, row));
             let lead = task.lead(&gone).unwrap_or(MANAGER);
             for row in plan.open_rows().iter().filter(|row| !held(row)) {
-                round.design(task, row, lead, told);
+                round.design((task, row), lead, (told, &self.ends), now);
             }
         }
         for task in tasks.iter() {

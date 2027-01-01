@@ -571,8 +571,14 @@ impl Build {
 
     /// The same, by a `routing` that was read already.
     pub fn limits_by(&self, routing: &Routing) -> Result<StaffLimits, ConfigError> {
+        let designs_first = routing.designs().is_some();
+        let closed = match designs_first {
+            true => self.read_if_there::<NotesFile>(NOTES)?,
+            false => None,
+        };
         Ok(StaffLimits {
-            designs_first: routing.designs().is_some(),
+            designs_first,
+            closed: closed.map(|notes| notes.closed).unwrap_or_default(),
             ..self.read(LIMITS)?
         })
     }

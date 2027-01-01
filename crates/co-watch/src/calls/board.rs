@@ -479,16 +479,6 @@ impl CallBoard {
         self.drafts.lock().whole().get(pr).cloned()
     }
 
-    /// The role as which `member` has a seat of the design `pr`, a draft still; none where they have none.
-    pub(crate) fn designs(&self, pr: &PullRequestRef, member: &str) -> Option<String> {
-        self.drafted(pr)?;
-        let seats = self.seats(pr)?.seats;
-        let seat = seats
-            .into_iter()
-            .find(|seat| seat.to.as_deref() == Some(member))?;
-        seat.group.into_iter().next()
-    }
-
     /// The open seats of `change`; none where the duty calls nobody for it.
     pub fn seats(&self, change: &impl NamesChange) -> Option<Followed> {
         let name = self.listed(change.name());
@@ -1197,15 +1187,18 @@ impl SeatTakes {
         let turn = self.board.turn();
         let change = change.map(|change| self.board.listed(change));
         if let Some(change) = &change
-            && let Some((text, reads, act, group)) =
+            && let Some((text, brief, reads, act, group)) =
                 self.board.own(change, member, |seat| {
                     let again = seat.last.as_deref() == Some(member);
                     let reads = seat.words.reads(again);
                     let text = seat.text.clone();
-                    (text, reads, seat.act.clone(), seat.group.clone())
+                    let brief = seat.words.brief.clone();
+                    (text, brief, reads, seat.act.clone(), seat.group.clone())
                 })
         {
             let act = act.ok_or(NotTaken::Nothing)?;
+            // Nobody waits for its time, so a take says what it is of each time.
+            let writes = matches!(act, Act::Draft { .. });
             let assigned = Assigned {
                 at: self.sends.clock.now().into(),
                 action: self.action(member, act).map_err(NotTaken::Unread)?,
@@ -1225,13 +1218,17 @@ impl SeatTakes {
             }
             // The time for a review counts once it is read, not for the way there.
             let arrives = !moves && goes_there && self.arrived(member, since);
-            if !moves && !arrives && self.board.longer(change, member) == Some(false) {
+            if !writes
+                && !moves
+                && !arrives
+                && self.board.longer(change, member) == Some(false)
+            {
                 return Err(NotTaken::Longer(change.clone()));
             }
             return Ok(Taken {
                 change: change.clone(),
-                said: match arrives {
-                    true => text,
+                said: match arrives || writes {
+                    true => Words::told(text, &brief),
                     false => format!("{change} stays yours."),
                 },
                 reads,
@@ -1257,9 +1254,10 @@ impl SeatTakes {
             let words = &seat.words;
             let ask = (words.ask(again), words.acts.clone());
             let seat = (seat.act.clone(), seat.group.clone());
+            let ask = (ask, words.brief.clone());
             (change.clone(), ask, words.reads(again), seat)
         });
-        let Some((taken, (text, acts), reads, (act, group))) = open else {
+        let Some((taken, ((text, acts), brief), reads, (act, group))) = open else {
             let Some(change) = change else {
                 return Err(NotTaken::Nothing);
             };
@@ -1314,7 +1312,7 @@ impl SeatTakes {
         let moves = goes_there && has.as_ref().is_some_and(|has| has.goes.is_some());
         Ok(Taken {
             change: taken,
-            said: text,
+            said: Words::told(text, &brief),
             reads,
             action: Some(has.map_or(action, |has| has.kept_by)),
             moves,

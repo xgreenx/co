@@ -405,6 +405,19 @@ impl Case {
     }
 }
 
+/// Break: give the author of a design its review in a conversation of its own, as of any other request.
+#[test]
+fn an_author_gets_no_seat_on_their_own_design() -> Outcome {
+    let mut case = Case::open()?;
+    case.seats.is(AUTHOR, "developer", Presence::Idle);
+    case.seats.is(FIRST, "developer", Presence::Working);
+    case.seats.calls_designer("developer");
+    assert!(!case.seats.called().contains(&AUTHOR.to_owned()));
+    let refused = case.takes(AUTHOR).err().ok_or("no seat")?;
+    assert!(refused.contains(URL), "{refused}");
+    Ok(())
+}
+
 /// The author of a request reviews it, and a peer goes on with that review. Breaks: offer the author no
 /// seat before a conversation was begun for it; print the review into the conversation of the work; have the author review
 /// where the work is known; count the take that reads the change as an ask for more time; or begin the peer's look anew where

@@ -8,6 +8,8 @@ use co_core::{
 use co_store::{
     NewCell,
     Plan,
+    RISK,
+    Row,
     RowError,
     SHARES,
     steps::{
@@ -46,14 +48,38 @@ pub struct RowWrite<'a> {
 }
 
 impl RowWrite<'_> {
-    /// The plan `held` with the column `shares` in the table that the row stands in, where this writes that cell.
+    /// The columns that this may add to a table without them.
+    const ADDED: [&str; 2] = [SHARES, RISK];
+
+    /// The plan `held` with each of [`RowWrite::ADDED`] in the table that the row stands in, where this writes that cell.
     fn widened(&self, held: &str) -> Result<String, Refusal> {
-        match self.cells.iter().any(|cell| cell.heading == SHARES) {
-            true => Plan::from(held)
-                .with_shares(self.below.unwrap_or(self.row))
-                .map_err(Refusal::of),
-            false => Ok(held.to_owned()),
-        }
+        let added = RowWrite::ADDED.into_iter();
+        let mut written =
+            added.filter(|added| self.cells.iter().any(|cell| cell.heading == *added));
+        written.try_fold(held.to_owned(), |text, heading| {
+            Plan::from(text.as_str())
+                .with_column(self.below.unwrap_or(self.row), heading)
+                .map_err(Refusal::of)
+        })
+    }
+
+    /// Those of [`RowWrite::ADDED`] that this writes a cell of, as a text names them.
+    fn added(&self) -> String {
+        let written =
+            |added: &&str| self.cells.iter().any(|cell| cell.heading == **added);
+        let added = RowWrite::ADDED.into_iter().filter(|added| written(added));
+        added
+            .map(|added| format!("`{added}`"))
+            .collect::<Vec<_>>()
+            .join(" or ")
+    }
+
+    /// The row as it reads in the plan `held` with this.
+    pub fn row_over(&self, held: &str) -> Result<Row, Refusal> {
+        let text = self.over(&self.widened(held)?)?;
+        Plan::from(text.as_str())
+            .one_row(self.row)
+            .map_err(Refusal::of)
     }
 
     /// The plan `held` with it.
@@ -114,8 +140,9 @@ impl Company<'_> {
         let file_now = store.text(task.as_str(), file)?;
         if row.widened(&file_now)? != file_now && self.edited_plan(&rewrite)?.is_some() {
             return Err(Refusal::new(format!(
-                "plan.md of {task} was edited past `co plan`, and this adds the column `{SHARES}` to it: write the whole plan \
-                 with `co plan` first, then this row."
+                "plan.md of {task} was edited past `co plan`, and this adds the column {} to it: write the whole plan \
+                 with `co plan` first, then this row.",
+                row.added()
             ))
             .into());
         }
@@ -128,7 +155,8 @@ impl Company<'_> {
             let text = &row.over(&held)?;
             let rewrite = Rewrite { text, ..rewrite };
             let planned = self.written(write, &rewrite, known.clone())?;
-            self.says_shares(task, planned)
+            let planned = self.says_shares(task, planned)?;
+            self.says_risk(planned)
         });
         planned.map_err(|error| self.counted(error))
     }

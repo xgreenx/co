@@ -16,7 +16,6 @@ use co_core::{
     PointAnswer,
     PointAnswered,
     PointId,
-    PullRequestRef,
     QuestionId,
     Refusal,
     RowsDesigned,
@@ -39,7 +38,6 @@ use co_store::{
     stamp::UtcDay as _,
     store::ReadStore,
     task::{
-        Of,
         Task,
         Tasks as _,
     },
@@ -63,8 +61,8 @@ use crate::{
     sets::QuestionSets,
 };
 
-/// How a draft of a design answers the points of the owner.
-const DRAFT_SAYS: &str = "It answers each on a line of its own, which does not count towards its length: `P-0001.1=as asked`, \
+/// How a design answers the points of the owner.
+const DESIGN_SAYS: &str = "The design answers each on a line of its own: `P-0001.1=as asked`, \
                           `P-0001.1=changed: <what>; why: <why>`, or `P-0001.1=in <row>: <why>` where another row builds it.";
 
 /// How many features of the rows near a silent one are named.
@@ -79,7 +77,7 @@ pub(crate) struct Built {
     features: BTreeSet<String>,
     /// The ids of the rows that leave open which features they serve.
     silent: BTreeSet<String>,
-    /// The merged design that each of the rows came from, by the row's id.
+    /// The merged design behind each of the rows, by the row's id.
     designed: BTreeMap<String, RowsDesigned>,
     /// The questions to the owner behind the answers that stand for the rows.
     asked: BTreeSet<QuestionId>,
@@ -100,7 +98,7 @@ impl Built {
             if row.names_no_feature {
                 built.silent.insert(row.id().to_owned());
             }
-            if let Some(design) = task.designed.get(row.id()) {
+            if let Some(design) = task.design_behind(row.id()) {
                 built.designed.insert(row.id().to_owned(), design.clone());
             }
             let said = task.points.get(row.id()).into_iter().flatten();
@@ -187,39 +185,6 @@ impl RowPoints {
         let points = ledger.points_for(features, &moment);
         Ok(RowPoints(points.into_iter().map(AskedOf::from).collect()))
     }
-
-    /// Those that the design in `pr` is about.
-    pub fn of_design(
-        store: &ReadStore,
-        pr: &PullRequestRef,
-    ) -> Result<RowPoints, CompanyError> {
-        let mut all = RowPoints::default();
-        for task in store.tasks()?.tasks.iter() {
-            let rows = task.rows_of(pr, Of::Any);
-            if !rows.is_empty() {
-                let plan = store.plan(&task.id)?;
-                all.0.extend(RowPoints::of(store, &task.id, &plan, rows)?.0);
-            }
-        }
-        Ok(all)
-    }
-
-    /// Refused, with those that are open, unless a line of `draft` answers each.
-    pub fn answered_in(&self, draft: &str) -> Result<(), Refusal> {
-        let answered: BTreeSet<PointId> = draft
-            .lines()
-            .filter_map(AnsweredPoint::of_line)
-            .map(|said| said.point)
-            .collect();
-        let open = self.0.iter().filter(|one| !answered.contains(&one.id));
-        let open: String = open.map(|one| format!("\n- {}", one.said)).collect();
-        match open.is_empty() {
-            true => Ok(()),
-            false => Err(Refusal::new(format!(
-                "the draft does not say how it builds each point of the owner. {DRAFT_SAYS}{open}"
-            ))),
-        }
-    }
 }
 
 impl fmt::Display for RowPoints {
@@ -227,7 +192,7 @@ impl fmt::Display for RowPoints {
         if self.0.is_empty() {
             return Ok(());
         }
-        write!(f, "**What he asked for, point by point.** {DRAFT_SAYS}")?;
+        write!(f, "**What he asked for, point by point.** {DESIGN_SAYS}")?;
         for point in &self.0 {
             write!(f, "\n- {}", point.said)?;
         }
@@ -657,14 +622,14 @@ impl Company<'_> {
     }
 
     /// What stands for each point of the owner that `row` of `task` builds: the row's own answer, else that of the design
-    /// it came from.
+    /// behind it.
     pub fn agreed(
         &self,
         task: &Task,
         row: &str,
     ) -> Result<Vec<PointAgreed>, CompanyError> {
         let mut said = BTreeMap::new();
-        if let Some(design) = task.designed.get(row) {
+        if let Some(design) = task.design_behind(row) {
             let store: &ReadStore = self.store.as_ref();
             let plan = store.plan(&task.id)?;
             let builds = RowPoints::of(store, &task.id, &plan, &[row.to_owned()])?;

@@ -1104,42 +1104,6 @@ fn a_take_and_a_later_answer_put_a_changed_point_to_the_owner()
     Ok(())
 }
 
-/// Break: hand in a draft that says nothing of a point.
-#[test]
-fn a_draft_that_leaves_out_a_point_of_the_owner_is_not_handed_in()
--> Result<(), Box<dyn Error>> {
-    let (case, company) = of_a_point("dry-developer")?;
-    let checkout = Checkout::on(BRANCH);
-    let head = checkout.commit("a.txt", "one\n");
-    let author = Author {
-        login: "lin",
-        is_bot: false,
-    };
-    case.gh_by(&head, &"b".repeat(40), &author);
-    let linked = case.co(
-        "developer",
-        &["pr", "link", &case.task, NEW, "--row", "Lock"],
-        &checkout.path(),
-    );
-    assert_eq!(linked.code, Some(0), "{}{}", linked.out, linked.err);
-    let draft = company.path().join("draft.md");
-    fs::write(&draft, "One lock with one key.\n")?;
-    let draft = draft.display().to_string();
-    let handed = case.co(
-        "developer",
-        &["pr", "propose", NEW, "--body-file", &draft],
-        &checkout.path(),
-    );
-    assert_ne!(handed.code, Some(0), "{}", handed.out);
-    assert!(
-        handed.err.contains("does not say how it builds each point"),
-        "{}",
-        handed.err
-    );
-    assert!(handed.err.contains("One key opens all"), "{}", handed.err);
-    Ok(())
-}
-
 /// Breaks: drop the words of the first link, or of a later one; let a later one's row stand in place of the request's rows;
 /// or take how to look without what that has to show.
 #[test]

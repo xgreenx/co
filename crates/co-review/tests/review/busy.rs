@@ -87,6 +87,7 @@ fn a_request_takes_off_the_row_it_names() -> Outcome {
         importance: "design:developer".to_owned(),
         groups: vec![vec!["developer".to_owned()]],
         holds: ScopePlaces::default(),
+        without: Vec::new(),
     };
     desk.write_as("dev-row", seat)?;
     assert!(busy()?, "U has a design alone");

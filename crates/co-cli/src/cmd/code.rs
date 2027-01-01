@@ -220,8 +220,9 @@ pub struct CodeArgs {
     /// Print too what stands around the code: the types that it names, its tests, what it calls, and who calls its callers.
     #[arg(long)]
     around: bool,
-    /// Read the code of this commit, branch or tag of the clone, and not the folder. As `<owner>/<name>@<commit>` it is read in
-    /// any folder: from the daemon's copy of that repository, and what that lacks is fetched.
+    /// Read the code of this commit, branch or tag of the clone, and not the folder. As `<owner>/<name>@<commit>`, or with a
+    /// branch or a tag behind the `@`, it is read in any folder: from the daemon's copy of that repository, and what that lacks
+    /// is fetched.
     #[arg(long, value_name = "commit")]
     at: Option<At>,
     /// Print too what stands in this conversation already, from a review or an earlier `co code`: for a subagent, which has
@@ -239,6 +240,8 @@ pub(crate) enum At {
     Of(Repo, Sha),
     /// One of this repository, by the beginning of its id.
     Begins(Repo, String),
+    /// The newest one of this branch or tag of this repository.
+    Newest(Repo, String),
 }
 
 impl At {
@@ -246,6 +249,12 @@ impl At {
     fn is_short(commit: &str) -> bool {
         (4..40).contains(&commit.len())
             && commit.bytes().all(|sign| sign.is_ascii_hexdigit())
+    }
+
+    /// Whether `name` may be that of a branch or a tag: git writes the steps from one in signs that none has.
+    fn is_branch(name: &str) -> bool {
+        let is_sign = |sign: char| sign.is_ascii_alphanumeric() || "-_./+".contains(sign);
+        !name.is_empty() && !name.contains("..") && name.chars().all(is_sign)
     }
 }
 
@@ -262,6 +271,7 @@ impl FromStr for At {
         Ok(match commit.parse() {
             Ok(commit) => At::Of(repo, commit),
             Err(_) if At::is_short(commit) => At::Begins(repo, commit.to_owned()),
+            Err(_) if At::is_branch(commit) => At::Newest(repo, commit.to_owned()),
             Err(_) => At::Here(text.to_owned()),
         })
     }
@@ -455,7 +465,7 @@ impl<'h> Shelves<'h> {
 pub(crate) enum Unread {
     /// The folder is in no clone.
     #[error(
-        "co code: {} is in no clone of a repository: run it in one, or name the commit as `--at <owner>/<name>@<full id>`, \
+        "co code: {} is in no clone of a repository: run it in one, or name the commit as `--at <owner>/<name>@<commit or branch>`, \
          which is read in any folder",
         .0.display()
     )]
@@ -657,6 +667,20 @@ impl Indexed {
         Err(Refusal::new(format!(
             "co code: no commit of {repo} here begins with `{short}`, and GitHub names none: {why}"
         )))
+    }
+
+    /// The newest commit of the branch or tag `name` of `repo`, as GitHub has it now: the daemon's copy may be behind.
+    fn newest(
+        (repo, name): (&Repo, &str),
+        company: &Company<'_>,
+    ) -> Result<Sha, Refusal> {
+        // A branch shares its newest commit with itself.
+        let named = company.github()?.merge_base(repo, name, name);
+        named.map_err(|error| {
+            Refusal::new(format!(
+                "co code: GitHub names no branch or tag `{name}` of {repo}: {error}"
+            ))
+        })
     }
 
     /// The commits in `here` whose ids begin with `short`; none for another word.
@@ -2365,6 +2389,9 @@ impl Command for CodeArgs {
             Some(At::Begins(repo, short)) => {
                 let commit = Indexed::whole_id((repo, short), &folder, &ctx.company)?;
                 named(repo, &commit)?
+            }
+            Some(At::Newest(repo, name)) => {
+                named(repo, &Indexed::newest((repo, name), &ctx.company)?)?
             }
             Some(At::Here(commit)) => here_at(Some(commit))?,
             // A history is of commits alone.

@@ -8,7 +8,10 @@ use serde::{
 };
 
 use crate::{
-    ids::MemberName,
+    ids::{
+        MemberName,
+        TaskId,
+    },
     subject::{
         PullRequestRef,
         Repo,
@@ -23,6 +26,15 @@ pub struct StaffLimits {
     pub limits: Vec<Limit>,
     /// Whether nobody takes a large row before its design: `routing.toml` says so, by naming where designs lie.
     pub designs_first: bool,
+    /// The tasks whose texts stay with their members: no other reads a design of theirs, so none is opened.
+    pub closed: Vec<TaskId>,
+}
+
+impl StaffLimits {
+    /// Whether a large row of `task` waits for its design.
+    pub fn designs_first_in(&self, task: &str) -> bool {
+        self.designs_first && !self.closed.iter().any(|closed| closed.as_str() == task)
+    }
 }
 
 /// The file as it is written.
@@ -38,6 +50,7 @@ impl From<LimitsFile> for StaffLimits {
         StaffLimits {
             limits: file.limits,
             designs_first: false,
+            closed: Vec::new(),
         }
     }
 }

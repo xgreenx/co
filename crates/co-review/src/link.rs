@@ -654,6 +654,7 @@ impl Company<'_> {
                 importance: importance.to_owned(),
                 groups: groups.clone(),
                 holds: ScopePlaces::default(),
+                without: Vec::new(),
             };
             self.append(write, &task.id, tagged.into(), None)
         })

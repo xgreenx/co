@@ -1,0 +1,1 @@
+- **`co pr link` reminds the author of a change of co's own code that has no note in `changes/`.** It refuses nothing.

@@ -573,6 +573,8 @@ pub struct Task {
     pub requests: ByChange<LinkedRequest>,
     /// The merged design that each row came from which one split off a larger row, by the row's id.
     pub designed: IndexMap<String, RowsDesigned>,
+    /// The merged design that left each row one piece, by the row's id.
+    pub left_whole: IndexMap<String, RowsDesigned>,
     /// Each PR that a change of its rows went into, with when and by whom each row's did.
     pub joins: ByChange<IndexMap<String, Mark>>,
     /// The push whose verdicts at one commit count on each linked PR.
@@ -962,6 +964,10 @@ impl Task {
             Body::RowsDesigned(design) => {
                 for row in &design.rows {
                     self.designed.insert(row.clone(), (**design).clone());
+                }
+                if design.rows.is_empty() {
+                    self.left_whole
+                        .insert(design.of.clone(), (**design).clone());
                 }
             }
             Body::PrRowLeft(left) => {
@@ -1961,6 +1967,23 @@ impl Task {
         self.settled
             .get(pr)
             .is_some_and(|settled| settled.body.state == PrState::Merged)
+    }
+
+    /// Whether the design of `row` that merged last leaves it one piece.
+    pub fn is_left_whole(&self, row: &str) -> bool {
+        self.whole_design(row).is_some()
+    }
+
+    /// The same design.
+    fn whole_design(&self, row: &str) -> Option<&RowsDesigned> {
+        let left = self.left_whole.get(row)?;
+        let by = ChangeName::from(left.url.clone());
+        (self.merged_design(row) == Some(&by)).then_some(left)
+    }
+
+    /// The merged design behind `row`: the one that it is a part of, or its own, which left it one piece.
+    pub fn design_behind(&self, row: &str) -> Option<&RowsDesigned> {
+        self.designed.get(row).or_else(|| self.whole_design(row))
     }
 
     /// The design of `row` that merged last; none where none did.

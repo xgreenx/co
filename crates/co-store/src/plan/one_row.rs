@@ -14,7 +14,6 @@ use super::{
     Need,
     Plan,
     Row,
-    SHARES,
     Table,
     cells,
     state_cell::OPEN,
@@ -129,11 +128,11 @@ impl Plan {
         names.filter(move |name| rows.iter().all(|row| row.id() != name))
     }
 
-    /// The text with an empty column `shares` more in the table of the row `id`; as it is where the table has one.
-    pub fn with_shares(&self, id: &str) -> Result<String, RowError> {
+    /// The text with an empty column `heading` more in the table of the row `id`; as it is where the table has one.
+    pub fn with_column(&self, id: &str, heading: &str) -> Result<String, RowError> {
         let row = self.one_row(id)?;
         let table = self.table_of(&row);
-        let Some(table) = table.filter(|table| table.column(SHARES).is_none()) else {
+        let Some(table) = table.filter(|table| table.column(heading).is_none()) else {
             return Ok(self.text.clone());
         };
         let width = table.header.len();
@@ -148,7 +147,7 @@ impl Plan {
         for (at, held) in self.text.split_inclusive('\n').enumerate() {
             let line = held.trim_end_matches(['\r', '\n']);
             match at {
-                at if at + 1 == table.rule => text += &wider(line, SHARES),
+                at if at + 1 == table.rule => text += &wider(line, heading),
                 at if at == table.rule => {
                     text += line.trim_end().trim_end_matches('|');
                     text += "|---|";

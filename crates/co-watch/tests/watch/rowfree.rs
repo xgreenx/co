@@ -787,6 +787,7 @@ fn a_design_without_a_row_is_no_sign_of_work() {
             importance: "design:architect".to_owned(),
             groups: vec![vec!["architect".to_owned()]],
             holds: ScopePlaces::default(),
+            without: Vec::new(),
         };
         if design {
             case.log(seat);

@@ -97,7 +97,6 @@ use co_watch::{
         Heard,
         RunNews,
     },
-    designdrafts::DraftBox,
     dockerkeep::{
         DockerDesk,
         DockerHeard,
@@ -114,7 +113,6 @@ use co_watch::{
     hostedends::HostedNews,
     mergelooks::MergeLooks,
     offers::OfferNews,
-    onduty::OnDuty,
     openchanges::OpenChanges,
     placeline::PlaceLine,
     program::{
@@ -283,8 +281,6 @@ pub struct Common<'d> {
     pub board: CallBoard,
     /// Held while who runs which action is read, by [`Runs::turn`](co_messages::msg::runs::Runs::turn).
     pub runs_turn: Arc<Mutex<()>>,
-    /// The drafts of the designs.
-    pub drafts: Arc<DraftBox>,
     /// The judge of how many requests are open, for who opens one more and for the duty.
     pub crowd: Arc<Crowd<Gh>>,
     /// When the runs of each row waited and went.
@@ -417,16 +413,6 @@ impl<'d> Common<'d> {
             },
             stirs,
         };
-        let drafts = DraftBox::open(
-            daemon.home.state_dir(&daemon.id).join(DraftBox::FILE),
-            OnDuty {
-                staff: Arc::clone(&staff),
-                settings: daemon.settings.clone(),
-            },
-            board.clone(),
-            calls.clone(),
-            Arc::new(daemon.settings.clone()),
-        )?;
         let crowd = Crowd {
             build: Build::at(daemon.main.join(BUILD)),
             staff: Arc::clone(&staff),
@@ -551,7 +537,6 @@ impl<'d> Common<'d> {
             calls,
             idle: Arc::new(idle),
             board,
-            drafts: Arc::new(drafts),
             crowd: Arc::new(crowd),
             row_runs: Arc::new(RowRuns::of(queue)),
             docker: desk,

@@ -12,6 +12,7 @@ use std::{
 };
 
 use co_core::{
+    CompanyRoles,
     PullRequestRef,
     Refusal,
 };
@@ -20,6 +21,7 @@ use co_messages::{
     messages::record::Wake,
 };
 use co_review::form::ReviewForm;
+use co_store::action::Action;
 use co_watch::{
     calls::CallBoard,
     duty::{
@@ -66,6 +68,17 @@ pub struct DraftReviews {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DraftReviewsTold(BTreeSet<PathBuf>);
 
+impl DraftReviews {
+    /// Whether `pr` is a design that the member of `session` wrote.
+    fn is_own_design(&self, pr: &PullRequestRef, session: &str) -> Result<bool, Refusal> {
+        self.staff.read(|index, _| {
+            index
+                .tasks()
+                .any(|task| task.is_design(pr) && task.self_reviewer(pr) == Some(session))
+        })
+    }
+}
+
 impl Duty for DraftReviews {
     const NAME: &'static str = "draft-reviews";
     const EVERY: Duration = EVERY;
@@ -77,15 +90,19 @@ impl Duty for DraftReviews {
         told: &mut DraftReviewsTold,
         _: Timestamp,
     ) -> Result<Vec<Tell>, Refusal> {
-        let members: Vec<(String, String)> = self.staff.read(|_, roster| {
+        let members: Vec<(String, String, String)> = self.staff.read(|_, roster| {
             let members = roster.members().iter();
             members
-                .map(|member| (member.name.clone(), member.session.clone()))
+                .map(|member| {
+                    let position = CompanyRoles::position_of(&member.role);
+                    let name = member.name.clone();
+                    (name, member.session.clone(), position.to_owned())
+                })
                 .collect()
         })?;
         let before = mem::take(&mut told.0);
         let mut tells = Vec::new();
-        for (name, session) in members {
+        for (name, session, position) in members {
             let folder = self.work.join(name);
             let forms = match ReviewForm::of_drafts(&folder) {
                 Ok(forms) => forms,
@@ -102,8 +119,18 @@ impl Duty for DraftReviews {
                     // The next time that it is ready is another one.
                     Some(true) => continue,
                     None if !heard => continue,
+                    // The take of a design, a draft then, wrote its author a form too before this version.
+                    Some(false)
+                        if !heard && self.is_own_design(&form.request, &session)? =>
+                    {
+                        continue;
+                    }
                     Some(false) if !heard => {
-                        let to = To::piece(&session, [form.request.clone()]);
+                        // The form is this member's own, whoever works on the request.
+                        let role = form.position.as_ref().unwrap_or(&position);
+                        let review =
+                            Action::review(role.as_str(), form.request.clone().into());
+                        let to = To::called(&session, review);
                         tells.push(Tell::act(to, form.is_ready(&path), Wake::Now));
                     }
                     None | Some(false) => {}

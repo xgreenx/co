@@ -101,7 +101,10 @@ use co_store::{
         Act,
         Action,
     },
-    assignments::Assignments,
+    assignments::{
+        Assignment,
+        Assignments,
+    },
     exchanges::Exchanges,
     index::Index,
     order::Subtask,
@@ -174,10 +177,6 @@ pub use shut::Shut;
 
 use crate::{
     attendance::Attendance,
-    designdrafts::{
-        DraftBox,
-        DraftText,
-    },
     duty::{
         Duty,
         News,
@@ -287,8 +286,6 @@ pub struct Calls<G, A> {
     pub designs: Arc<dyn KnowsDesigns>,
     /// Whether the decision that a request names lets it merge once others say that its words cover it.
     pub yes: Arc<dyn KnowsYes>,
-    /// The drafts of the designs: a role that handed one in is called no more.
-    pub drafts: Arc<DraftBox>,
     /// How long the members' conversations are.
     pub sizes: Arc<dyn KnowsSizes>,
     /// In whose chat a review is opened.
@@ -306,8 +303,8 @@ pub struct Calls<G, A> {
 enum Calling {
     /// The reviews that its route names.
     Reviews,
-    /// A design from each role that it names: it is a design, and a draft still.
-    Designs,
+    /// An architect who writes it: it is a design, and a draft still.
+    Design,
     /// Nothing: it is any other draft, or it merged or closed.
     Nothing,
 }
@@ -325,7 +322,7 @@ struct Reviews {
     changes: Vec<String>,
     /// What it does one thing with.
     sides: Vec<String>,
-    /// What its designers have to know; empty for any request but a design that is a draft.
+    /// What the writer of a design has to know; empty for any request but a design that is a draft.
     brief: String,
 }
 
@@ -356,7 +353,7 @@ struct Known {
     /// How many events its task had.
     events: usize,
     sha: Sha,
-    /// The roles that it called as a design.
+    /// Whom it called to write the design.
     design: Vec<Group>,
     /// The decision that others were to say covers it.
     named: Option<Named>,
@@ -445,7 +442,7 @@ impl Live {
     fn calling(&self, one: &Open) -> Calling {
         match self.stage {
             Stage::Ready => Calling::Reviews,
-            Stage::Draft if !one.design.is_empty() => Calling::Designs,
+            Stage::Draft if !one.design.is_empty() => Calling::Design,
             Stage::Draft | Stage::Over => Calling::Nothing,
         }
     }
@@ -590,10 +587,12 @@ pub(crate) struct Open {
     lead: Option<String>,
     /// The login of the person outside the company who opened it.
     outside: Option<String>,
-    /// The roles that it calls while it is a draft, as the design of a row does.
+    /// Who is called to write it while it is a draft, as the design of a row is.
     design: Vec<Group>,
-    /// The row that it is the design of; none for one that calls nobody so.
+    /// The row that it is the design of; none for any other.
     designs: Option<Subtask>,
+    /// The sessions of those who get no part in the design.
+    without: BTreeSet<String>,
     /// The decision of the owner by which it is to merge, where others say whether its words cover it.
     named: Option<Named>,
     /// Whether a task that links it asks the owner about each of its merges.
@@ -633,7 +632,6 @@ impl Open {
         set: &Arc<SettingsSet>,
         questions: &TaskQuestions,
         looked: &Looked,
-        drafts: &DraftBox,
     ) -> (Vec<Open>, Closed) {
         let (mut open, mut shut) = (Vec::new(), Closed::default());
         for listed in index.to_review() {
@@ -666,15 +664,10 @@ impl Open {
                     row: row.clone(),
                 })
             });
-            let awaited = link.as_ref().filter(|_| designs.is_some()).map(|pr| {
-                let seats = task.design_seats(pr).into_iter().flatten().cloned();
-                drafts.awaited(pr, seats.collect())
-            });
-            let design: Vec<Group> = awaited
-                .into_iter()
-                .flatten()
-                .map(|role| vec![role])
-                .collect();
+            let designed = link.as_ref().filter(|pr| !task.design_seats(pr).is_empty());
+            let designs = designs.filter(|_| designed.is_some());
+            let design: Vec<Group> =
+                designs.iter().map(|_| vec![ARCHITECT.to_owned()]).collect();
             let own = link.as_ref().is_some_and(|pr| {
                 let links = index.tasks().filter(|task| task.prs.contains_key(pr));
                 OwnChecks::<()>::allowed(&set.config.approvals.merge, pr, links)
@@ -704,8 +697,11 @@ impl Open {
                     .map(str::to_owned)
                     .collect(),
                 lead: None,
-                designs: designs.filter(|_| !design.is_empty()),
+                designs,
                 design,
+                without: designed
+                    .map(|pr| task.design_without(pr))
+                    .unwrap_or_default(),
                 named,
                 asks_owner,
                 called: BTreeSet::new(),
@@ -726,7 +722,7 @@ impl Open {
     }
 
     /// What its reader does, who is asked `covers`: a review, or a word on the decision alone where one of its role approved
-    /// the commit already; or a `draft` of the design. A design calls a role once, so each writes the role's first draft.
+    /// the commit already; or the design itself, while it is a `draft`.
     fn act(&self, draft: bool, covers: Option<Cover>) -> Act {
         match &self.designs {
             Some(row) if draft => Act::Draft {
@@ -797,7 +793,7 @@ pub(crate) struct Round<'a> {
     rows: &'a [StaffRow],
     /// What it does one thing with.
     sides: &'a [String],
-    /// What its designers have to know.
+    /// What the writer of a design has to know.
     brief: &'a str,
     /// What came of the question about its design.
     design: &'a Design,
@@ -865,6 +861,10 @@ struct Sitters {
     nobody: bool,
 }
 
+/// What the readers of a design do with it.
+const TRIED: &str = "\n**It is a design, so read it to prove it wrong:** look for the case in which it breaks, loses or shows what it \
+                     must not, and for each point of the owner that it meets otherwise than they said, which goes to the owner first.";
+
 /// What is said of an open seat.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Words {
@@ -876,6 +876,8 @@ pub(crate) struct Words {
     opened: String,
     /// Whether that one reads only what changed since its verdict; any other reads the whole change.
     since: bool,
+    /// What a take prints behind the ask: the message names it alone, so that nobody reads it twice.
+    pub(crate) brief: String,
     /// The offer to a member of its role.
     offer: String,
     /// The word that nobody can fill it.
@@ -890,6 +892,14 @@ impl Words {
         match again {
             true => self.again.clone(),
             false => self.first.clone(),
+        }
+    }
+
+    /// What a take prints: the ask `text` and the `brief` behind it.
+    pub(crate) fn told(text: String, brief: &str) -> String {
+        match brief.is_empty() {
+            true => text,
+            false => format!("{text}\n\n{brief}"),
         }
     }
 
@@ -932,7 +942,7 @@ impl Words {
                  for {minutes} more, and {leave} gives it back."
             ),
         };
-        if *calling == Calling::Designs {
+        if *calling == Calling::Design {
             let rows: Vec<String> = open
                 .rows
                 .iter()
@@ -941,24 +951,24 @@ impl Words {
             let rows = rows.join(", ");
             return Words {
                 first: format!(
-                    "{pr} waits for your design of {rows}, as {positions}. {whose}\n\n{brief}\n\nWork out your own, {} lines at \
-                     most: how it works, who does what in which order, and what it leaves open. Ask none of the others what \
-                     they think. Hand it in with `co pr propose {pr} --body-file -`, or `--none \"<why>\"`: nobody sees it \
-                     before all are in, {} minutes after the call at the latest, and nobody changes theirs.{until}",
-                    DraftText::LINES,
-                    round.times.draft.0
+                    "{pr} waits for your design of {rows}, as {positions}. {whose} You alone write it, and three others read it then \
+                     to prove it wrong. {take} prints what it is of. It is yours until it is ready; {leave} gives it back."
                 ),
-                again: String::new(),
-                opened: String::new(),
-                since: false,
+                brief: format!(
+                    "{brief}\n\n**Write `design.md` on the branch of {pr}:** how it works and why, a line for each point of the owner, \
+                     what is stored today and what an older version does with the new form, which code it copies, by path, and \
+                     what it leaves open. Where the work splits, `rows.md` beside it lists the rows; without that file the row \
+                     goes whole to one developer. What you would do otherwise than the owner said goes to the owner first. Then \
+                     `co pr link {task} {pr}`, and mark it ready."
+                ),
                 offer: format!(
                     "{pr} waits for a design of {rows} by {positions}. {whose}\n{take} makes it yours. {next}"
                 ),
                 nobody: format!(
-                    "Nobody can write the design of {rows} as {positions}, {pr}: each of them opened it, has the row or is \
+                    "Nobody can write the design of {rows} as {positions}, {pr}: each of them was left out, has the row or is \
                      off. Say who does. {whose}"
                 ),
-                acts: Vec::new(),
+                ..Words::default()
             };
         }
         let beside: String = sides
@@ -1041,6 +1051,10 @@ impl Words {
             .covers
             .map(|covers| covers.asks())
             .unwrap_or_default();
+        let covers = match &open.designs {
+            Some(_) => format!("{TRIED}{covers}"),
+            None => covers,
+        };
         // Only a read of the whole change shows another's findings.
         let since = others.is_empty() && !approved;
         Words {
@@ -1048,6 +1062,7 @@ impl Words {
             again: ask(again, since) + &others + &covers,
             opened: opened + &lifts(None) + &design + &covers,
             since,
+            brief: String::new(),
             offer: format!(
                 "{pr} waits for a review as {positions}, at `{sha}`. {whose}\n{take} makes it yours. \
                  {next}{old}"
@@ -1076,7 +1091,7 @@ impl Round<'_> {
     fn action(&self, vacant: &Vacant, session: &str) -> Action {
         let member = self.members.roster.by_session(session);
         let role = member.map_or(session, |member| &member.role);
-        let draft = self.calling == Calling::Designs;
+        let draft = self.calling == Calling::Design;
         Action {
             role: CompanyRoles::position_of(role).into(),
             act: self.open.act(draft, vacant.covers),
@@ -1129,9 +1144,30 @@ impl Round<'_> {
         whose
     }
 
-    /// Whether `session` wrote it or a part of it, or works on it.
+    /// Whether `session` wrote it or a part of it, or works on it: of a design also who has the seat in which it was written.
     fn wrote(&self, session: &str) -> bool {
-        self.open.is_by(session) || self.helpers.contains(session)
+        let designs = self.open.designs.clone().map(SeatOf::Design);
+        let has_it = |has: &Assignment| {
+            has.session == session && SeatOf::act(&has.action.act) == designs
+        };
+        self.open.is_by(session)
+            || self.helpers.contains(session)
+            || designs.is_some() && self.have.iter().any(has_it)
+    }
+
+    /// Whether `session` may fill `vacant`, by what it had to do with the request. Who wrote a part of it reads it apart from that
+    /// work alone, and nobody reads a design of their own. Of a design those whom its call left out may neither.
+    fn may_fill(&self, session: &str, vacant: &Vacant) -> bool {
+        if self.open.without.contains(session) {
+            return false;
+        }
+        match self.calling {
+            Calling::Design => true,
+            Calling::Reviews | Calling::Nothing => {
+                !self.wrote(session)
+                    || self.open.designs.is_none() && self.reviews_apart(session, vacant)
+            }
+        }
     }
 
     /// Whether `session` can give the review that fills `vacant` in a conversation begun for that alone, as who wrote a part of
@@ -1152,8 +1188,7 @@ impl Round<'_> {
     fn readers(&self, vacant: &Vacant) -> BTreeSet<String> {
         let sitters = self.members.roster.members().iter().filter(|member| {
             let position = CompanyRoles::position_of(&member.role);
-            let wrote = self.wrote(&member.session);
-            (!wrote || self.reviews_apart(&member.session, vacant))
+            self.may_fill(&member.session, vacant)
                 && vacant.group.iter().any(|role| role == position)
         });
         let mut readers: BTreeSet<String> =
@@ -1298,7 +1333,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
         let recorded = task.required_at(&pr.subject(), &thread, Some(&live.sha));
         let needed = task.needed((pr, Some(&live.sha)), recorded, Some(facts));
         let mut groups = needed.of_others();
-        if calling == Calling::Designs {
+        if calling == Calling::Design {
             groups.clone_from(&open.design);
         }
         let mut turns = task.turns(carry);
@@ -1446,7 +1481,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
                 .map(|pr| self.sides.sides(&open.task, pr))
                 .unwrap_or_default(),
             brief: match calling {
-                Calling::Designs => self.sides.brief(&open.task, &open.rows),
+                Calling::Design => self.sides.brief(&open.task, &open.rows),
                 Calling::Reviews | Calling::Nothing => String::new(),
             },
         })
@@ -1650,12 +1685,13 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
             .seating(&self.sends.settings.now().limits);
         let takers = seating.takers(&round.open.repo, &vacant.group);
         let able: BTreeSet<String> = takers
-            .filter(|session| {
-                !round.wrote(session) || round.reviews_apart(session, vacant)
-            })
+            .filter(|session| round.may_fill(session, vacant))
             .map(str::to_owned)
             .collect();
-        let wrote = able.iter().filter(|session| round.wrote(session));
+        let reviews = round.calling == Calling::Reviews;
+        let wrote = able
+            .iter()
+            .filter(|session| reviews && round.wrote(session));
         let wrote = wrote.cloned().collect();
         let rests = |session: &&String| {
             let state = round.state(session);
@@ -1725,7 +1761,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
     ) -> Option<String> {
         // No verdict ends the call for a design.
         let names = match round.calling {
-            Calling::Designs => Vec::new(),
+            Calling::Design => Vec::new(),
             Calling::Reviews | Calling::Nothing => round.open.names(),
         };
         let action = round.action(vacant, reader);
@@ -1780,7 +1816,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
             at: now.into(),
             text: String::new(),
             nobody: false,
-            draft: round.calling == Calling::Designs,
+            draft: round.calling == Calling::Design,
             longer: false,
             heard: BTreeSet::new(),
             rode: BTreeSet::new(),
@@ -2043,7 +2079,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
     ) -> Option<Reading> {
         let (pr, group) = (&round.open.change, &vacant.group);
         let action = |to: &str| round.action(vacant, to);
-        let of = SeatOf::act(&round.open.act(round.calling == Calling::Designs, None))?;
+        let of = SeatOf::act(&round.open.act(round.calling == Calling::Design, None))?;
         let has = round.have.seat(&of, group)?;
         let to = &has.session;
         let sits = to == MANAGER || round.readers(vacant).contains(to);
@@ -2067,7 +2103,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
         Some(Reading {
             call: Call {
                 group: group.clone(),
-                draft: round.calling == Calling::Designs,
+                draft: round.calling == Calling::Design,
                 longer,
                 to: Some(to.clone()),
                 at: has.since,
@@ -2094,7 +2130,9 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
         given: Option<&Given>,
         now: Timestamp,
     ) -> bool {
-        if given.is_some_and(|given| given.alone && call.to.as_ref() == Some(&given.to)) {
+        // A design takes as long as it takes: whoever writes it gives it back, or goes off.
+        let is_bound = |given: &Given| given.alone && call.to.as_ref() == Some(&given.to);
+        if call.draft || given.is_some_and(is_bound) {
             return true;
         }
         let seat = SignedDuration::from(round.times.seat);
@@ -2153,6 +2191,15 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
                 .iter()
                 .find(|one| one.seats_of().any(|seat| seat == of));
             let calls = one.and_then(|one| calls.get(&one.change.to_string()));
+            // Whoever wrote a design keeps its seat until its request is over, linked or not: once it is ready nobody is called to
+            // write it.
+            let is_written =
+                || !calls.is_some_and(|calls| calls.iter().any(|call| call.draft));
+            let writes = matches!(of, SeatOf::Design(_))
+                && one.is_some_and(|one| one.is_by(&has.session) || is_written());
+            if writes {
+                continue;
+            }
             let call = calls
                 .into_iter()
                 .flatten()
@@ -2210,7 +2257,6 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Duty for Calls<G, A> {
                 &set,
                 &questions,
                 &self.looked,
-                &self.drafts,
             )
         })?;
         let mut called = self.sends.room.read(Mailroom::asked_verdicts);
@@ -2339,7 +2385,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Duty for Calls<G, A> {
                 Some(rows) => rows,
                 none => none.insert(self.attendance.rows()?),
             };
-            let draft = calling == Calling::Designs;
+            let draft = calling == Calling::Design;
             let round = Round {
                 open: one,
                 sha: &sha,

@@ -578,6 +578,7 @@ fn a_tag_for_what_a_change_holds_is_the_daemon_s_and_whom_it_called_takes_it_bac
         importance: importance.to_owned(),
         groups: vec![vec![role.to_owned()]],
         holds,
+        without: Vec::new(),
     };
     let untag = |importance: &str| PrUntagged {
         url: pull(URL).into(),
@@ -638,6 +639,7 @@ fn a_role_that_a_design_calls_goes_by_the_manager_s_hand_alone() -> Outcome {
         importance: seat.to_owned(),
         groups: vec![vec!["security-auditor".to_owned()]],
         holds: ScopePlaces::default(),
+        without: Vec::new(),
     };
     case.desk.write_as("manager", tagged)?;
     for reason in [None, Some("no key is near it".to_owned())] {
@@ -676,6 +678,7 @@ fn the_tag_of_a_design_s_role_calls_that_role_and_no_other() -> Outcome {
             importance: format!("design:{own}"),
             groups,
             holds: ScopePlaces::default(),
+            without: Vec::new(),
         };
         let line = case.event("team-lead", tagged.clone())?;
         let handed = case.adds("team-lead", &case.log(), &line)?;

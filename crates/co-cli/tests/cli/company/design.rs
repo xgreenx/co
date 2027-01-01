@@ -87,7 +87,8 @@ fn opens(
 ) -> Result<PullRequestRef, Refusal> {
     let design = Design {
         row: "T-0001/Menu".parse().expect("a row"),
-        roles: vec!["architect".to_owned(), "developer".to_owned()],
+        readers: vec!["architect".to_owned(), "developer".to_owned()],
+        without: Vec::new(),
         repository: "acme/designs".parse().expect("a repository"),
         goal: "# The goal\n".to_owned(),
     };
