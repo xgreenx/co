@@ -125,7 +125,9 @@ fn a_request_without_a_row_is_for_a_row_that_goes_on() -> Outcome {
 fn a_member_put_to_rest_keeps_its_rows() -> Outcome {
     let desk = desk()?;
     desk.plan(&[("A", "dev-row", "any", "open")])?;
-    assert!(desk.dev_row()?.put_to_rest.is_none());
+    let named = desk.dev_row()?;
+    assert!(named.put_to_rest.is_none());
+    assert!(!named.has_taken(), "a row that only names it");
     let now = desk.store().now();
     let rest = Roster::of(desk.store())?.put_to_rest(
         "dev-row",

@@ -806,6 +806,8 @@ impl Company {
             settings: settings(StaffLimits::default()),
             room: Arc::clone(&self.desk.room),
             offers: AtWork,
+            co: "bin/co".into(),
+            again: None,
         }
     }
 

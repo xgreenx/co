@@ -15,13 +15,16 @@ use co_core::{
     Build,
     Found,
     Home,
+    LauncherRecord,
     LookEnded,
     LookOpened,
+    Pid,
 };
 use co_fixtures::{
     pr,
     store::git,
     tasks::{
+        REPO,
         pull,
         session,
     },
@@ -248,7 +251,7 @@ fn a_row_is_offered_once_it_says_what_it_builds() {
         panic!("one message to the lead, not {told:?}")
     };
     assert!(
-        asked.starts_with("These free rows do not say which feature they serve"),
+        asked.starts_with("These rows do not say which feature they serve"),
         "{asked}"
     );
     let plan = offers
@@ -263,4 +266,68 @@ fn a_row_is_offered_once_it_says_what_it_builds() {
     fs::write(&plan, said).expect("the plan");
     let rows = ["Docs", "Fee", "Page"].map(str::to_owned);
     assert_eq!(offers.next(), rows.into());
+}
+
+/// Breaks: call a launched member to a row that its take refuses; or judge the take by anything but the settings in force.
+#[test]
+fn a_launched_member_is_called_to_its_row_once_the_take_gives_it() {
+    let case = Case::new();
+    case.hire("neon-1", "developer", "codex");
+    let launcher = Home::at(case.home.path()).launchers().join("neon-1");
+    fs::create_dir_all(&launcher).expect("the launcher's folder");
+    let record = LauncherRecord {
+        launcher: Some(Pid::own().read().expect("this process").start()),
+        ..LauncherRecord::default()
+    };
+    record.save(&launcher).expect("the launcher's record");
+    let settings = case.folder.suite().root().join("build");
+    link_sample(&settings);
+    let limits = settings.join("limits.toml");
+    fs::remove_file(&limits).expect("the link to the sample's");
+    let never = format!(
+        "[[limit]]\nmember = \"neon-1\"\nnever = {{ repos = [\"{REPO}\"] }}\nreason = \"a test\"\n"
+    );
+    fs::write(&limits, never).expect("the limits");
+
+    let mut offers = Offers::of(case, Build::at(&settings));
+    offers.case.plans();
+    let plan = offers
+        .case
+        .folder
+        .root()
+        .join(&offers.case.task)
+        .join("plan.md");
+    let free = fs::read_to_string(&plan).expect("the plan");
+    let named = free.replace(
+        "Fee: its part | free (developer)",
+        "Fee: its part | only neon-1",
+    );
+    assert_ne!(named, free);
+    fs::write(&plan, named).expect("the plan");
+    let of_fee = |tells: Vec<Tell>| {
+        let tells = tells
+            .into_iter()
+            .filter(|tell| tell.text.contains("row `Fee`"));
+        tells.map(|tell| tell.text).collect::<Vec<_>>()
+    };
+    let refused = of_fee(offers.tells());
+    let [why] = refused.as_slice() else {
+        panic!("one message to the lead, not {refused:?}")
+    };
+    assert!(
+        why.contains("its take would be refused") && why.contains("is not for"),
+        "{why}"
+    );
+
+    fs::write(&limits, "").expect("the limits");
+    offers.starts_anew();
+    let called = of_fee(offers.tells());
+    let [call] = called.as_slice() else {
+        panic!("one call, not {called:?}")
+    };
+    assert!(
+        call.contains(&format!("take {} Fee`", offers.case.task)),
+        "{call}"
+    );
+    assert_eq!(of_fee(offers.tells()), Vec::<String>::new());
 }

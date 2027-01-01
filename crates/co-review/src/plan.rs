@@ -136,7 +136,7 @@ impl Freed {
             None => Ok(roster
                 .members()
                 .iter()
-                .filter(|member| Freed::to(member, &row, task, limits))
+                .filter(|member| Freed::refusal(member, &row, task, limits).is_none())
                 .cloned()
                 .collect()),
         };
@@ -157,8 +157,13 @@ impl Freed {
         })
     }
 
-    /// Whether `co take` gives `member` the free `row` of `task`.
-    fn to(member: &Member, row: &Row, task: &Task, limits: &StaffLimits) -> bool {
+    /// Why `co take` refuses `member` the open `row` of `task`; none where it gives it.
+    pub fn refusal(
+        member: &Member,
+        row: &Row,
+        task: &Task,
+        limits: &StaffLimits,
+    ) -> Option<Refusal> {
         let session = Session {
             id: member.session.clone(),
             claude: None,
@@ -169,7 +174,7 @@ impl Freed {
             limits,
             staff: None,
         };
-        task.take_refusal(&taker, row).is_none()
+        task.take_refusal(&taker, row)
     }
 }
 

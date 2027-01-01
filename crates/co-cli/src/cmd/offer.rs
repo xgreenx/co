@@ -45,6 +45,7 @@ use co_review::{
         Untaken,
     },
 };
+use co_staff::harness::Launchers;
 use co_store::{
     Row,
     action::Action,
@@ -58,6 +59,7 @@ use co_store::{
         Roster,
     },
     store::Store,
+    task::Task,
 };
 use co_watch::{
     calls::KnowsSizes as _,
@@ -223,6 +225,8 @@ pub struct LiveOffers {
     pub machine: Machine,
     /// The `co` a take line names.
     pub co: PathBuf,
+    /// The launchers of the members that run another vendor's program.
+    pub launchers: Launchers,
 }
 
 impl Offering for LiveOffers {
@@ -275,6 +279,21 @@ impl Offering for LiveOffers {
     fn asks_feature(&self) -> Result<bool, Refusal> {
         let set = self.looks.settings();
         Ok(self.looks.company(&set).asks_before_code())
+    }
+
+    fn launcher(&self, member: &Member) -> Presence {
+        self.launchers.state(&member.name)
+    }
+
+    fn refusal(&self, task: &Task, row: &Row, member: &Member) -> Option<Refusal> {
+        Freed::refusal(member, row, task, &self.looks.settings().limits)
+    }
+
+    fn at_work(&self, roster: &Roster) -> Result<BTreeSet<String>, Refusal> {
+        let set = self.looks.settings();
+        let now = self.looks.company(&set).each_now(roster)?.into_iter();
+        let at_work = now.filter(|(_, now)| now.has_taken());
+        Ok(at_work.map(|(session, _)| session).collect())
     }
 }
 

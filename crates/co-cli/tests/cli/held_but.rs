@@ -106,7 +106,7 @@ impl Case {
             ("team-lead", "team-lead"),
             ("manager", "manager"),
         ] {
-            case.hire(name, role);
+            case.hire(name, role, "claude");
         }
         case
     }
@@ -138,13 +138,14 @@ impl Case {
         });
     }
 
-    fn hire(&self, name: &str, role: &str) {
+    /// The staff gains `name`, who runs in `harness`.
+    pub(crate) fn hire(&self, name: &str, role: &str, harness: &str) {
         let hired = Change::Hired {
             at: moment(),
             session: format!("local_{name}"),
             name: name.to_owned(),
             role: role.to_owned(),
-            harness: "claude".to_owned(),
+            harness: harness.to_owned(),
         };
         let line = hired.line().expect("a roster line");
         let written = self

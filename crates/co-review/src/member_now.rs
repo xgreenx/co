@@ -165,6 +165,13 @@ impl MemberNow {
         }
     }
 
+    /// Whether a row that it took is in work, one that it stays with while that waits for a run too. One that only names it is
+    /// none.
+    pub fn has_taken(&self) -> bool {
+        let in_work = self.in_work();
+        in_work.rows.iter().any(|own| own.row.taker().is_some())
+    }
+
     /// Whether it has no row to work on now, of a paused task either.
     pub fn rests(&self) -> bool {
         self.tasks.iter().all(|own| own.to_start() == 0)
