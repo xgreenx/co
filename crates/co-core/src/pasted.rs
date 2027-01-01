@@ -14,8 +14,10 @@ use crate::pattern;
 static OPENS: LazyLock<Regex> =
     pattern!(r#"<pasted_content\b(?:[^>]*?\sid=("[^"]*"|[^\s>]*))?[^>]*>"#);
 
-/// A block that the app marks as pasted. Its end mark carries the id of the mark that opens it, and what was pasted may
-/// hold any other mark. A block whose end mark is missing runs to the text's end.
+/// A block that the app marks as pasted. Its end mark carries the id of the mark that opens it, and the last such mark
+/// counts: what was pasted may hold any mark, and the app's own comes after it. Claude Code gives all blocks of a message
+/// one id, so they are one block here, with what stands between them. A block whose end mark is missing runs to the text's
+/// end.
 struct Block<'a> {
     /// Where it stands, its marks included.
     at: Range<usize>,
@@ -33,7 +35,7 @@ impl<'a> Block<'a> {
             None => "</pasted_content>".to_owned(),
         };
         let rest = &text[mark.end()..];
-        let (pasted, end) = match rest.find(&ends) {
+        let (pasted, end) = match rest.rfind(&ends) {
             Some(at) => (&rest[..at], mark.end() + at + ends.len()),
             None => (rest, text.len()),
         };

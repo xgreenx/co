@@ -104,6 +104,18 @@ fn a_pasted_block_ends_only_at_the_mark_with_its_id() {
         let closed = format!("{open}\n</pasted_content id=\"b1c4\"> more");
         assert_eq!(own(&closed), "mine more", "{inside}");
     }
+    let twice = "mine <pasted_content id=\"b1c4\">a</pasted_content id=\"b1c4\"> pasted \
+                 </pasted_content id=\"b1c4\"> more";
+    assert_eq!(own(twice), "mine more");
+}
+
+/// Claude Code gives all blocks of a message one id, and what was pasted may hold the same marks as what stands between
+/// two blocks.
+#[test]
+fn words_between_pasted_blocks_of_one_id_count_as_pasted() {
+    let text = "before <pasted_content id=\"b1c4\">one</pasted_content id=\"b1c4\"> between \
+                <pasted_content id=\"b1c4\">two</pasted_content id=\"b1c4\"> after";
+    assert_eq!(own(text), "before after");
 }
 
 #[test]
