@@ -86,5 +86,6 @@ mod theirs;
 mod trunk;
 mod unassign;
 mod verdict;
+mod versions;
 mod ways;
 mod yes;

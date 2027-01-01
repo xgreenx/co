@@ -1331,7 +1331,8 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
             is_merged: false,
         };
         let recorded = task.required_at(&pr.subject(), &thread, Some(&live.sha));
-        let mut groups = task.needed(pr, recorded, Some(facts)).of_others();
+        let needed = task.needed((pr, Some(&live.sha)), recorded, Some(facts));
+        let mut groups = needed.of_others();
         if calling == Calling::Design {
             groups.clone_from(&open.design);
         }

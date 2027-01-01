@@ -9,4 +9,6 @@
   somebody out of writing and of reading it.
 - **A merged design without a `rows.md` frees its row** at the points it has, whole to one developer. Before, a lead had to
   lower them by hand.
+- **A task whose texts stay with its members gets no design by `co`:** its large rows are free, and `co plan row` tells the lead to
+  have a design read by hand.
 - **`co msg send <link of a design>` reaches everybody on it,** and names whom it did not reach.

@@ -34,6 +34,7 @@ use co_core::{
     Ruling,
     Sha,
     UnreadFiles,
+    WATCHER,
     company::OWNER,
 };
 use co_github::{
@@ -44,6 +45,7 @@ use co_github::{
     AskAgain,
     Before,
     Blocked,
+    Commit,
     FileDiff,
     GitHub,
     GitHubReview,
@@ -1436,6 +1438,23 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                 let why = format!("{pr} has {lacks}.{yes}");
                 let by = state.approved.mover(state.at);
                 stops.push(Stop::new(StopKind::Review, why).by(by));
+            }
+        }
+        // The daemon reads the checks and the facts at the merge, and asks for the reviews where a fact fails there.
+        let table = &self.config.approvals.merge;
+        if let Some(moves) = state.approved.said.version(table, &pr.repo)
+            && self.session.id != WATCHER
+        {
+            let version = Commit {
+                repo: moves.of.clone(),
+                rev: moves.to.clone(),
+            };
+            if let Err(error) = version.prove(github) {
+                let why = format!("{pr} has no review, and {error}.");
+                stops.push(Stop::company(why).by(Mover::Nobody(Comes::Checks)));
+            }
+            if let Some(fact) = state.unfit(github, table, &NoReviews)? {
+                stops.push(Stop::company(format!("{pr} has no review, and {fact}.")));
             }
         }
         stops.extend(self.owes_a_coworker(github, state, pr)?);

@@ -19,7 +19,10 @@ use co_core::{
     PullRequestRef,
     Refusal,
     Repo,
+    StaffLimits,
     Verdict,
+    VersionMove,
+    VersionTried,
     WATCHER,
 };
 use co_fixtures::{
@@ -27,6 +30,7 @@ use co_fixtures::{
         Batch,
         FakeGitHub,
     },
+    settings::configured,
     tasks::{
         HEAD,
         URL,
@@ -439,4 +443,49 @@ fn who_is_asked_for_the_decision_alone_takes_that_and_no_review() {
     };
     assert_eq!(action(ARCHITECT), "architect/cover/ada/company#9");
     assert_eq!(action(AUDITOR), "security-auditor/review/ada/company#9");
+}
+
+/// Breaks: call the reviewers that its paths ask for, or the auditor whose check they ask for; or call nobody once its head
+/// moved on from the one that was tried, or a fact failed.
+#[test]
+fn a_tried_version_calls_nobody_at_the_commit_that_was_tried() {
+    let tried = |head: &str| VersionTried {
+        url: pull(URL).into(),
+        head: commit_id(head),
+        moves: VersionMove {
+            of: "acme/co".parse().unwrap(),
+            from: commit_id(HEAD),
+            to: commit_id(NEXT),
+            back: false,
+        },
+        fails: None,
+    };
+    let taking = || {
+        let (mut seats, _) = seats_of(ASKED);
+        let mut config = seats.duty.settings.now().config.clone();
+        let repo = pull(URL).repo;
+        config.approvals.merge.unreviewed_versions.push(repo);
+        seats.duty.settings = configured(config, StaffLimits::default());
+        seats
+    };
+    let mut seats = taking();
+    seats.write(WATCHER, tried(HEAD));
+    assert!(seats.turn().is_empty());
+    assert!(
+        seats
+            .duty
+            .board
+            .seats(&pull(URL))
+            .is_none_or(|followed| followed.seats.is_empty())
+    );
+    let failed = VersionTried {
+        fails: Some("it is not ahead".to_owned()),
+        ..tried(HEAD)
+    };
+    seats.write(WATCHER, failed);
+    assert!(!seats.turn().is_empty());
+
+    let mut moved = taking();
+    moved.write(WATCHER, tried(NEXT));
+    assert!(!moved.turn().is_empty());
 }

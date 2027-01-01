@@ -1,13 +1,11 @@
 //! What the split of a plan comes to, counted: how long it takes at least, and what in it could go on at once.
 
 use std::{
-    cmp::Reverse,
     collections::{
         BTreeMap,
         BTreeSet,
     },
     fmt,
-    iter::successors,
     sync::Arc,
 };
 
@@ -26,6 +24,7 @@ use co_store::{
     Row,
     Stands,
     What,
+    chain::Chains,
     roster::{
         Member,
         Roster,
@@ -228,29 +227,13 @@ impl<'r> Order<'r> {
             .collect();
         // Whatever a row waits for waits for fewer rows than it does.
         places.sort_by_key(|place| self.before[*place].len());
-        // By a chain's last row: its points, and the row before the last.
-        let mut chains: BTreeMap<usize, (u32, Option<usize>)> = BTreeMap::new();
-        for place in places {
-            let ends = self.after[place]
-                .iter()
-                .filter_map(|last| Some((chains.get(last)?.0, *last)));
-            let longest = ends.max_by_key(|(points, last)| (*points, Reverse(*last)));
-            let points = longest.map_or(0, |(points, _)| points)
-                + InWork::weight(&self.rows[place]);
-            chains.insert(place, (points, longest.map(|(_, last)| last)));
-        }
-        let end = chains
-            .iter()
-            .max_by_key(|(place, (points, _))| (*points, Reverse(**place)));
-        let Some((end, (points, _))) = end else {
-            return (Vec::new(), 0);
-        };
-        let last = successors(Some(*end), |place| {
-            chains.get(place).and_then(|(_, before)| *before)
-        });
-        let mut chain: Vec<&Row> = last.map(|place| &self.rows[place]).collect();
-        chain.reverse();
-        (chain, *points)
+        let weight = |place: usize| InWork::weight(&self.rows[place]);
+        let chain = Chains::of(&self.after, places, weight).longest(|_| true);
+        let points = chain.iter().map(|place| weight(*place)).sum();
+        (
+            chain.into_iter().map(|place| &self.rows[place]).collect(),
+            points,
+        )
     }
 
     /// Whether the rows at the two places can run at the same time: neither waits for the other, and both can start.

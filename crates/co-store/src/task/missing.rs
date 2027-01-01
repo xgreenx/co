@@ -149,7 +149,8 @@ impl<C: Carries + ?Sized, N> Turns<'_, '_, C, N> {
     /// approve counts there, or none was given that names a group, or that was given on the push that the request was opened
     /// from. Where `own` allows it, the author's approve meets the groups every PR needs, but for those a path it changes or a
     /// tag asks for too. None too where its files are not all known and nothing was written down; and where the settings ask
-    /// for no review, until somebody else than its author approves.
+    /// for no review, until somebody else than its author approves. A version that was tried there lacks none, while the
+    /// settings take one without reviews.
     pub fn missing<F: ChangedPaths>(
         &mut self,
         pr: &PullRequestRef,
@@ -158,6 +159,12 @@ impl<C: Carries + ?Sized, N> Turns<'_, '_, C, N> {
     ) -> Result<Option<Vec<Group>>, MissingError<C::Error>> {
         let subject = pr.into();
         let task = self.task;
+        let table = &own.config.approvals.merge;
+        if task.version_tried(pr, Some(sha)).is_some()
+            && table.takes_tried_versions(&pr.repo)
+        {
+            return Ok(Some(Vec::new()));
+        }
         let thread = task.thread(&subject);
         let ballots = self
             .ballots(&subject, Some(sha), None)
@@ -185,7 +192,7 @@ impl<C: Carries + ?Sized, N> Turns<'_, '_, C, N> {
             return Ok(None);
         }
         let facts = own.facts(pr, paths.as_deref());
-        let needed = task.needed(pr, recorded, Some(facts));
+        let needed = task.needed((pr, Some(sha)), recorded, Some(facts));
         let reviews = self.reviews(pr, Some(sha)).map_err(MissingError::Carry)?;
         let approved = |given: &&Verdict| given.decision == Decision::Approve;
         if needed.groups().is_empty() && !reviews.values().any(approved) {

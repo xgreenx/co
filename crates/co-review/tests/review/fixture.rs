@@ -631,6 +631,13 @@ impl Desk {
         Ok(self)
     }
 
+    /// The same desk whose settings ask for no review of a version that the daemon tried.
+    pub(crate) fn taking_versions(mut self) -> Outcome<Desk> {
+        let merge = &mut self.config.approvals.merge;
+        merge.unreviewed_versions.push(REPO.parse()?);
+        Ok(self)
+    }
+
     /// The same desk where one of `requires` alone reviews a move of the line in `path` that names a commit of `of`,
     /// and none where it is empty.
     pub(crate) fn with_a_line_pinned(
