@@ -2218,7 +2218,8 @@ fn a_start_by_hand_has_the_members_home_and_never_runs_beside_another() -> Outco
     Ok(())
 }
 
-/// Breaks: lay a lock whose table opens what it does not close, or call such a table right; look at no program; or read the
+/// Breaks: lay a lock whose table opens what it does not close, or call such a table right; look at no program, or at the
+/// check alone; or read the
 /// members' programs where the table opens nothing for them.
 #[test]
 fn a_table_that_opens_more_than_it_closes_is_wrong() -> Outcome {
@@ -2257,6 +2258,21 @@ fn a_table_that_opens_more_than_it_closes_is_wrong() -> Outcome {
         );
     }
     assert_eq!(wrong("no table", work, "")?, [""; 0]);
+
+    wrong(harness, work, own)?;
+    let installed = Installed::with(&settings("office"))?;
+    let laid = installed
+        .typed()?
+        .args(["settings", "lay", "--lock"])
+        .arg(root)
+        .env("HOME", home.path())
+        .output()?;
+    let said = String::from_utf8(laid.stderr)?;
+    assert!(
+        !laid.status.success() && said.contains("tools/one has to lie in a path"),
+        "{said}"
+    );
+    assert!(!home.path().join(".local/state/co/lock/run").exists());
     Ok(())
 }
 

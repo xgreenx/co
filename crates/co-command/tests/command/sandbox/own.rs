@@ -544,7 +544,8 @@ fn a_changed_table_of_one_s_own_leaves_the_sessions_lock_as_it_was() -> Outcome 
     Ok(())
 }
 
-/// Breaks, each in turn: leave out one of the five looks at the table; or look at a program's link alone, or at its end alone.
+/// Breaks, each in turn: leave out one of the five looks at the table; or leave out of the way to a
+/// program a link, one in the middle, a linked folder, its end, or an end that is not there.
 #[test]
 fn a_table_that_opens_what_is_not_closed_is_refused() -> Outcome {
     let home = Home::open()?;
@@ -584,7 +585,29 @@ fn a_table_that_opens_what_is_not_closed_is_refused() -> Outcome {
     )?;
     fs::create_dir(home.folder.join("open"))?;
     symlink(&one[0], home.folder.join("open/in"))?;
-    for program in ["work/ann/one", "programs/out", "open/in"] {
+    symlink(
+        home.folder.join("open/in"),
+        home.folder.join("programs/through"),
+    )?;
+    symlink(
+        home.folder.join("open/later"),
+        home.folder.join("programs/later"),
+    )?;
+    symlink(
+        home.folder.join("programs"),
+        home.folder.join("open/folder"),
+    )?;
+    symlink("one", home.folder.join("programs/beside"))?;
+    let beside = [home.folder.join("programs/beside")];
+    assert_eq!(fault("", "", &beside)?, "");
+    for program in [
+        "work/ann/one",
+        "programs/out",
+        "open/in",
+        "programs/through",
+        "programs/later",
+        "open/folder/one",
+    ] {
         let said = fault("", "", &[home.folder.join(program)])?;
         assert!(said.contains("the program"), "{program}: {said:?}");
     }

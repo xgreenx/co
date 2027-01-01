@@ -37,6 +37,7 @@ use super::{
     SIGNS,
     SWITCH,
     Variable,
+    writing::Followed,
 };
 
 /// The file of the profile.
@@ -191,9 +192,9 @@ impl Own {
         programs: &[PathBuf],
     ) -> Option<OwnFault> {
         for program in programs {
-            // A link and its end each name what starts.
-            let ends = [Some(program.clone()), program.canonicalize().ok()];
-            for path in ends.into_iter().flatten() {
+            // Whoever replaces a link on the way, or makes what it names, names what starts.
+            let Followed { links, end } = Followed::of(program);
+            for path in links.into_iter().chain([end]) {
                 let written = members.keys().any(|name| {
                     let mut writes = self.writes.iter().map(|path| path.of(name));
                     writes.any(|written| written.holds(&path, home))
