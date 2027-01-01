@@ -54,7 +54,10 @@ use co_watch::{
         RETRY,
         Tell,
     },
-    tried::Tried,
+    tried::{
+        Failing,
+        Tried,
+    },
 };
 use jiff::Timestamp;
 use tempfile::TempDir;
@@ -277,8 +280,8 @@ fn a_long_program_has_its_time_and_starts_once_the_others_are_told() {
     assert_eq!(times(), [short, long]);
 }
 
-/// Breaks: try a long program again after five minutes, and it starts anew as soon as it was stopped; or forget that it
-/// failed.
+/// Breaks: try a long program again after five minutes, and it starts anew as soon as it was stopped; or tell its
+/// failure only once it failed again, a whole pace later.
 #[test]
 fn a_long_program_that_fails_waits_for_its_next_turn() {
     let checkout = Checkout::new();
@@ -302,6 +305,9 @@ fn a_long_program_that_fails_waits_for_its_next_turn() {
     assert_eq!(runs(NOON), (1, true));
     assert_eq!(runs("2026-12-08T12:20:00Z"), (1, false), "not tried");
     assert_eq!(runs("2026-12-08T18:00:00Z"), (2, true));
+
+    let heard = Failing::default().after(MANAGER, duty.tried(), at(NOON));
+    assert!(heard.is_some(), "its first failure is told");
 }
 
 /// Docker's machine, which goes off while the first program runs.
@@ -324,8 +330,15 @@ impl CommandRunner for GoesOff {
 /// Break: record the run whatever became of Docker, and the check's day is lost.
 #[test]
 fn a_check_that_docker_left_while_it_ran_stays_due() {
+    let (log, long) = ("echo ran >> disk.log", "within = \"15m\"\n");
+    docker_leaves(log, "");
+    docker_leaves(&format!("{log}; exit 3"), long);
+}
+
+/// Docker goes off during the first run of `program`, whose row also holds `more`.
+fn docker_leaves(program: &str, more: &str) {
     let checkout = Checkout::new();
-    checkout.program("disk", "echo ran >> disk.log");
+    checkout.program("disk", program);
     let row = "[[check]]\nname = \"disk\"\nrun = \"disk\"\nevery = \"1d\"\nneeds = \"docker\"\nto = \"manager\"\n";
     let (docker, heard) = DockerNews::of();
     docker.answered();
@@ -333,7 +346,7 @@ fn a_check_that_docker_left_while_it_ran_stays_due() {
         docker: Arc::new(docker),
         gone: Arc::default(),
     };
-    let checks = checkout.load(row).expect("the check");
+    let checks = checkout.load(&format!("{row}{more}")).expect("the check");
     let mut duty = Checks::new(
         checks,
         checkout.root().to_owned(),

@@ -37,6 +37,7 @@ use co_docker::{
 use co_github::GitHub;
 use co_messages::messages::record::Wake;
 use jiff::{
+    SignedDuration,
     Span,
     SpanRelativeTo,
     Timestamp,
@@ -349,6 +350,14 @@ impl Check {
         match self.is_long() {
             true => self.every.whole(),
             false => RETRY,
+        }
+    }
+
+    /// How long it fails before its address hears of it: one that waits its whole pace is told at once.
+    fn patience(&self) -> SignedDuration {
+        match self.is_long() {
+            true => SignedDuration::ZERO,
+            false => PATIENCE,
         }
     }
 
@@ -691,7 +700,7 @@ impl<R: CommandRunner + Send + 'static> Duty for Checks<R> {
                 key: TryKey::of("check", &check.name),
                 what: format!("the check `{}`", check.name),
                 to: check.to.clone(),
-                patience: PATIENCE,
+                patience: check.patience(),
                 failed: ran.as_ref().err().map(ToString::to_string),
             });
             match ran {
@@ -707,7 +716,7 @@ impl<R: CommandRunner + Send + 'static> Duty for Checks<R> {
                 }
                 Err(error) => {
                     let retry = check.retry();
-                    if check.is_long() {
+                    if check.is_long() && self.met(check) {
                         told.0.insert(check.name.clone(), Ran::At(now));
                     }
                     next = next.min(retry);
