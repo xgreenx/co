@@ -61,7 +61,11 @@ use co_cli::{
     },
     provenance::Provenance,
 };
-use co_command::lock::LockedPath;
+use co_command::lock::{
+    Lock,
+    LockFolder,
+    LockedPath,
+};
 use co_core::{
     Acts,
     Build,
