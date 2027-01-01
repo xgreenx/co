@@ -520,7 +520,7 @@ struct Around<'a> {
 }
 
 /// What a task's log says of it, its pull requests and blockers as the page shows them.
-struct Head {
+pub(crate) struct Head {
     id: TaskId,
     title: String,
     repos: Vec<Repo>,
