@@ -19,5 +19,6 @@
     a path, a line of a file, a command in backticks, a `0x` address or the id of a decision or a note that it names.
   - `memory-looks.jsonl` tells for each look what each way named, how it ended, its dollars and its milliseconds. A look for which
     the day had no dollars left ends as `spent`. Of a part that failed it names the cause in one word, such as `sign-in` or `model`.
+    `unheard` counts the questions of a way that were late or failed while another one of it answered.
   - `co usage` counts each question to a model among the jobs of the member whose step it was. One that was ended before it told its
     cost is not in that count; the log and the day's dollars take it for the most that it might have cost.

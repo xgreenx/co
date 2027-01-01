@@ -132,6 +132,9 @@ pub struct Part {
     pub milliseconds: u64,
     /// The ids that it named, the best first. A late or failed way may name what it found before its model was asked.
     pub named: Vec<String>,
+    /// How many of its questions side by side were late or failed while another one answered: what it names lacks their part.
+    #[serde(default, skip_serializing_if = "Part::is_none")]
+    pub unheard: usize,
 }
 
 /// What each part of a look did.
@@ -157,7 +160,13 @@ impl Part {
             dollars,
             milliseconds: took.as_millis() as u64,
             named,
+            unheard: 0,
         }
+    }
+
+    /// Whether `unheard` are none, which no line of the log tells.
+    fn is_none(unheard: &usize) -> bool {
+        *unheard == 0
     }
 }
 
@@ -335,6 +344,8 @@ pub(crate) struct Named {
     dollars: f64,
     /// How its model's answer was lost: it names what it found before. None where the model answered.
     lost: Option<Lost>,
+    /// How many of its questions gave no answer beside one that did.
+    unheard: usize,
 }
 
 impl Unanswered {
@@ -478,17 +489,23 @@ impl Look {
                 let dollars = way.most();
                 (Err(Unanswered { lost, dollars }), began.elapsed())
             });
-            let (places, lost, dollars) = match found {
-                Ok(Named {
-                    places,
-                    dollars,
-                    lost,
-                }) => (places, lost, dollars),
-                Err(Unanswered { lost, dollars }) => (Vec::new(), Some(lost), dollars),
-            };
+            let Named {
+                places,
+                dollars,
+                lost,
+                unheard,
+            } = found.unwrap_or_else(|Unanswered { lost, dollars }| Named {
+                places: Vec::new(),
+                dollars,
+                lost: Some(lost),
+                unheard: 0,
+            });
             let ids = places.iter().filter_map(|place| self.texts.get(*place));
             let named = ids.map(|one| one.text.id.clone()).collect();
-            let part = Part::of(lost, dollars, took, named);
+            let part = Part {
+                unheard,
+                ..Part::of(lost, dollars, took, named)
+            };
             (way, part, places)
         });
         heard.collect()

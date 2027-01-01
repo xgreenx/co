@@ -249,6 +249,7 @@ impl Look {
             places: Vec::new(),
             dollars,
             lost: None,
+            unheard: 0,
         };
         if self.about.only_looks() {
             return Ok(none(0.0));
@@ -298,12 +299,13 @@ impl Look {
         });
         let mut kept = Vec::new();
         let mut lost = None;
-        let mut heard = false;
+        let asked = answers.len();
+        let mut heard = 0;
         for (first, answer) in answers.into_iter().enumerate() {
             match answer {
                 Ok(answered) => {
                     dollars += answered.dollars;
-                    heard = true;
+                    heard += 1;
                     let yes = yes(&answered.text);
                     let part = near.iter().skip(first).step_by(WEIGHERS);
                     kept.extend(part.filter(|(nth, _)| yes.contains(nth)));
@@ -315,7 +317,7 @@ impl Look {
             }
         }
         // One that weighed its part counts, whatever the others do.
-        if let (Some(lost), false) = (lost, heard) {
+        if let (Some(lost), 0) = (lost, heard) {
             return Err(Unanswered { lost, dollars });
         }
         kept.sort_by_key(|(nth, _)| *nth);
@@ -323,6 +325,7 @@ impl Look {
             places: kept.into_iter().map(|(_, one)| one.place).collect(),
             dollars,
             lost: None,
+            unheard: asked - heard,
         })
     }
 
