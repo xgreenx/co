@@ -458,7 +458,7 @@ impl Case {
                 };
                 let news = [
                     (" is free for a ", "may take"),
-                    (" waits for nothing now: go on", "goes on with"),
+                    (" waits for nothing and is yours to begin", "is called to"),
                     (" is done, says ", "hears the end of"),
                     (" is linked in no task", "hears of the unknown"),
                 ];
@@ -814,9 +814,9 @@ fn ten_rows_go_from_written_to_closed_and_nobody_types_a_state() {
     case.then(&[
         "Page is done",
         "Names is ready for only dev-1",
-        "dev-1 goes on with Names",
+        "dev-2 may take Wire",
         "team-lead hears the end of Page",
-        "dev-2 starts Wire next",
+        "dev-2 has nothing to start",
     ]);
 
     case.staff(&Change::Fired {
@@ -865,6 +865,7 @@ fn ten_rows_go_from_written_to_closed_and_nobody_types_a_state() {
         "Docs is ready for free (developer)",
         "dev-2 may take Docs",
         "team-lead hears the end of Store",
+        "dev-1 is called to Names",
         "dev-1 starts Names next",
     ]);
 
@@ -876,21 +877,21 @@ fn ten_rows_go_from_written_to_closed_and_nobody_types_a_state() {
         (
             "dev-2",
             "Fee",
-            &["Check is ready for dev-2", "dev-2 goes on with Check"],
-            &["dev-2 starts Check next"],
+            &["Check is ready for dev-2"],
+            &["dev-2 is called to Check", "dev-2 starts Check next"],
         ),
         (
             "dev-1",
             "Names",
             &["Release waits for `Docs`, `Wire`"],
-            &["dev-1 starts Wire next"],
+            &["dev-1 has nothing to start"],
         ),
-        ("dev-2", "Check", &[], &["dev-2 starts Wire next"]),
+        ("dev-2", "Check", &[], &["dev-2 has nothing to start"]),
         (
             "dev-1",
             "Docs",
             &["Release waits for `Wire`"],
-            &["dev-1 starts Wire next"],
+            &["dev-1 has nothing to start"],
         ),
         (
             "dev-2",

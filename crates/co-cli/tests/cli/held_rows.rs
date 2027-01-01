@@ -19,6 +19,7 @@ use co_core::{
     LookEnded,
     LookOpened,
     Pid,
+    SessionRecord,
 };
 use co_fixtures::{
     pr,
@@ -116,6 +117,22 @@ impl Offers {
             Daemon::at(build, Home::at(case.home.path()), store).expect("a daemon");
         let kept = Arc::new(KeptStaff::of(Arc::clone(case.folder.shared().reading())));
         daemon.resolved(room, &kept)
+    }
+
+    /// The chat of `member` runs, in the state `status`.
+    fn chats(&self, member: &str, status: &str) {
+        let own = Pid::own();
+        let record = SessionRecord {
+            pid: Some(own.0),
+            proc_start: Some(own.read().expect("this process").start().started),
+            host_session_id: Some(format!("local_{member}")),
+            status: Some(status.to_owned()),
+            ..SessionRecord::default()
+        };
+        let records = Home::at(self.case.home.path()).claude_sessions();
+        fs::create_dir_all(&records).expect("the folder of the chats' records");
+        let record = serde_json::to_vec(&record).expect("a record");
+        fs::write(records.join(format!("{member}.json")), record).expect("the record");
     }
 
     /// The daemon ends and another one starts.
@@ -330,4 +347,70 @@ fn a_launched_member_is_called_to_its_row_once_the_take_gives_it() {
         "{call}"
     );
     assert_eq!(of_fee(offers.tells()), Vec::<String>::new());
+}
+
+/// Breaks: call a member whose chat is in a turn; or call one between two turns twice.
+#[test]
+fn a_member_of_claude_code_is_called_to_its_row_between_two_turns() {
+    let mut offers = Offers::new();
+    offers.case.plans();
+    let plan = offers
+        .case
+        .folder
+        .root()
+        .join(&offers.case.task)
+        .join("plan.md");
+    let free = fs::read_to_string(&plan).expect("the plan");
+    let named = free.replace(
+        "Fee: its part | free (developer)",
+        "Fee: its part | only dev-1",
+    );
+    assert_ne!(named, free);
+    fs::write(&plan, named).expect("the plan");
+    let mut called = |status: &str| -> Vec<String> {
+        offers.chats("dev-1", status);
+        let tells = offers.tells().into_iter();
+        let of_fee = tells.filter(|tell| tell.text.contains("row `Fee`"));
+        of_fee.map(|tell| tell.address).collect()
+    };
+    assert_eq!(called("busy"), [""; 0]);
+    assert_eq!(
+        called("waiting"),
+        [""; 0],
+        "a question stands in its window"
+    );
+    assert_eq!(called("idle"), ["local_dev-1"]);
+    assert_eq!(called("idle"), [""; 0], "a later pass");
+}
+
+/// Breaks: offer a free row in the middle of a turn to a member without one, where it counts as heard though nobody can take it; or
+/// pass over one to whom no end of a turn names the row.
+#[test]
+fn a_free_row_waits_for_the_end_of_a_turn_that_names_it() {
+    for (status, names_next, hears) in [
+        ("busy", true, false),
+        ("busy", false, true),
+        ("idle", true, true),
+    ] {
+        let case = Case::new();
+        let settings = case.folder.suite().root().join("build");
+        link_sample(&settings);
+        let routing = settings.join("routing.toml");
+        let sample = fs::read_to_string(&routing).expect("the sample's routing");
+        fs::remove_file(&routing).expect("the link to the sample's");
+        let next = match names_next {
+            true => "next_piece = \"all\"",
+            false => "next_piece = []",
+        };
+        assert!(sample.contains("next_piece = []"));
+        fs::write(&routing, sample.replace("next_piece = []", next))
+            .expect("the routing");
+        let mut offers = Offers::of(case, Build::at(&settings));
+        offers.chats("dev-1", status);
+        offers.chats("dev-2", status);
+        offers.case.plans();
+        let tells = offers.tells();
+        let is_offer = |tell: &Tell| tell.text.contains(" is free for a ");
+        assert_eq!(tells.iter().any(is_offer), hears, "{status}, {next}");
+    }
 }

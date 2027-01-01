@@ -166,30 +166,34 @@ pub struct Idle<'m> {
 
 impl<'m> Idle<'m> {
     /// The members as they stand `now`, but for those with a row to work on that `machine` reads at work or
-    /// stopped. Those that `asked` have no such row, so one of them hears with its session down too. Where the sessions do
-    /// not read, each member with a row to work on counts as at work.
+    /// stopped, and those without one in whose chat a turn runs, as for a review or a research, where they are among `named`: as
+    /// it ends `co` names them their next piece, and an offer that came before would count as heard. Those that `asked` have no such row, so one of them hears
+    /// with its session down too. Where the sessions do not read, each member with a row to work on counts as at work.
     fn of(
         now: BTreeMap<String, MemberNow>,
         asked: BTreeSet<String>,
+        named: &BTreeSet<&str>,
         machine: &'m Machine,
     ) -> Idle<'m> {
-        let busy = now.iter().filter(|(_, now)| !now.rests());
-        let mut busy: BTreeSet<String> =
-            busy.map(|(session, _)| session.clone()).collect();
-        if !busy.is_empty() {
-            match machine.records() {
-                Ok(sessions) => {
-                    busy.retain(|member| match machine.presence(member, &sessions) {
-                        Presence::Idle | Presence::Headless => false,
-                        Presence::Down => !asked.contains(member),
-                        Presence::Working | Presence::Stuck | Presence::Off => true,
-                    })
+        let sessions = machine.records().inspect_err(|error| {
+            tracing::warn!(%error, "the offers count each member with an open row as at work");
+        });
+        let is_busy = |(member, now): &(&String, &MemberNow)| {
+            let Ok(sessions) = &sessions else {
+                return !now.rests();
+            };
+            match machine.presence(member, sessions) {
+                Presence::Working | Presence::Stuck => {
+                    !now.rests() || named.contains(member.as_str())
                 }
-                Err(error) => {
-                    tracing::warn!(%error, "the offers count each member with an open row as at work")
+                Presence::Down | Presence::Off => {
+                    !now.rests() && !asked.contains(*member)
                 }
+                Presence::Idle | Presence::Headless => false,
             }
-        }
+        };
+        let busy = now.iter().filter(is_busy);
+        let busy = busy.map(|(session, _)| session.clone()).collect();
         Idle {
             now,
             busy,
@@ -241,9 +245,13 @@ impl Offering for LiveOffers {
             turns,
             small,
         } = company.members_now(&roster)?;
+        let next_piece = &set.config.routing.next_piece;
+        let named = roster.members().iter();
+        let named = named.filter(|member| next_piece.serves(&member.name, &member.role));
+        let named = named.map(|member| member.session.as_str()).collect();
         let mut round = Round {
             roster: &roster,
-            idle: Idle::of(now, asked, &self.machine),
+            idle: Idle::of(now, asked, &named, &self.machine),
             turns,
             first: BTreeSet::new(),
             sizes: HashMap::new(),
@@ -281,8 +289,34 @@ impl Offering for LiveOffers {
         Ok(self.looks.company(&set).asks_before_code())
     }
 
-    fn launcher(&self, member: &Member) -> Presence {
-        self.launchers.state(&member.name)
+    fn startable(&self, members: &[&Member]) -> Result<BTreeSet<String>, Refusal> {
+        let (launched, chats): (Vec<&Member>, Vec<&Member>) =
+            members.iter().partition(|member| member.is_launched());
+        let mut startable: BTreeSet<String> = launched
+            .into_iter()
+            .filter(|member| self.launchers.state(&member.name) == Presence::Idle)
+            .map(|member| member.session.clone())
+            .collect();
+        if chats.is_empty() {
+            return Ok(startable);
+        }
+        let sessions = match self.machine.records() {
+            Ok(sessions) => sessions,
+            Err(error) => {
+                tracing::warn!(%error, "no member of Claude Code is called to a row");
+                return Ok(startable);
+            }
+        };
+        let cuts = self.machine.cuts();
+        let waits = |member: &&Member| {
+            let is_stopped = |session: CompanySession| cuts.cut(&session);
+            let state = self.machine.presence(&member.session, &sessions);
+            !matches!(state, Presence::Working | Presence::Stuck)
+                && !member.session.parse().is_ok_and(is_stopped)
+        };
+        let waiting = chats.into_iter().filter(waits);
+        startable.extend(waiting.map(|member| member.session.clone()));
+        Ok(startable)
     }
 
     fn refusal(&self, task: &Task, row: &Row, member: &Member) -> Option<Refusal> {
