@@ -400,9 +400,6 @@ impl LockFolder {
             format!(
                 "(allow process-exec* (require-all {started} (process-path \"{SANDBOX}\")))\n"
             ),
-            format!(
-                "(deny network-inbound (require-all {program} (remote ip \"localhost:*\")))\n"
-            ),
         ];
         Some(text.concat())
     }
