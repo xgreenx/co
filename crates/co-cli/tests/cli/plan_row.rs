@@ -238,10 +238,11 @@ fn a_row_of_eight_points_says_once_what_it_touches() {
         desk.0.plan()
     );
     assert_eq!(desk.row("team-lead", "Fee", &["--add", "In cents."]), None);
-    let risky = ["--set", "risk=money, keys", "--without", "dry-peer"];
+    desk.0.hired("dev-9");
+    let risky = ["--set", "risk=money, keys", "--without", "dev-9"];
     let why = desk.row("team-lead", "Fee", &risky).expect("no GitHub");
     assert!(why.contains(OPENS), "{why}");
-    assert!(why.contains("/Fee --without dry-peer` opens it"), "{why}");
+    assert!(why.contains("/Fee --without dev-9` opens it"), "{why}");
     let emptied = desk.row("team-lead", "Fee", &["--set", "risk="]);
     let why = emptied.expect("only `none` takes it back");
     assert!(why.contains("--set \"risk=money\""), "{why}");

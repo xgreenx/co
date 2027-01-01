@@ -71,11 +71,11 @@ pub struct DraftReviewsTold(BTreeSet<PathBuf>);
 impl DraftReviews {
     /// Whether `pr` is a design that the member of `session` wrote.
     fn is_own_design(&self, pr: &PullRequestRef, session: &str) -> Result<bool, Refusal> {
-        Ok(self.staff.read(|index, _| {
+        self.staff.read(|index, _| {
             index
                 .tasks()
                 .any(|task| task.is_design(pr) && task.self_reviewer(pr) == Some(session))
-        })?)
+        })
     }
 }
 
@@ -119,11 +119,13 @@ impl Duty for DraftReviews {
                     // The next time that it is ready is another one.
                     Some(true) => continue,
                     None if !heard => continue,
+                    // The take of a design, a draft then, wrote its author a form too before this version.
+                    Some(false)
+                        if !heard && self.is_own_design(&form.request, &session)? =>
+                    {
+                        continue;
+                    }
                     Some(false) if !heard => {
-                        // The take of a design, a draft then, wrote its author a form too before this version.
-                        if self.is_own_design(&form.request, &session)? {
-                            continue;
-                        }
                         // The form is this member's own, whoever works on the request.
                         let role = form.position.as_ref().unwrap_or(&position);
                         let review =

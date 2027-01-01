@@ -307,18 +307,16 @@ impl Case {
 
     /// What it keeps reads as the version before wrote it, which looked at no design.
     fn forgets_looks(&self) {
-        let looked = ",\"looked\":true";
-        let files = fs::read_dir(self.desk.state.path()).unwrap();
-        let kept = files.filter_map(|file| {
-            let file = file.unwrap().path();
-            let text = fs::read_to_string(&file).ok()?;
-            text.contains(looked).then_some((file, text))
-        });
-        let kept: Vec<_> = kept.collect();
-        assert_eq!(kept.len(), 1, "what was said is kept once");
-        for (file, text) in kept {
-            fs::write(file, text.replace(looked, "")).unwrap();
-        }
+        let name = LastMerge::<Kept>::NAME;
+        let kept = self
+            .desk
+            .state
+            .path()
+            .join(format!("watch-told/{name}.json"));
+        let text = fs::read_to_string(kept).unwrap();
+        let before = text.replace(",\"looked\":true", "");
+        assert_ne!(before, text, "what was said is kept");
+        self.desk.saved(name, &before);
     }
 
     /// The peer's open asks.

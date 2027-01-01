@@ -67,7 +67,7 @@ impl RowWrite<'_> {
     fn added(&self) -> String {
         let written =
             |added: &&str| self.cells.iter().any(|cell| cell.heading == **added);
-        let added = RowWrite::ADDED.into_iter().filter(|added| written(&added));
+        let added = RowWrite::ADDED.into_iter().filter(|added| written(added));
         added
             .map(|added| format!("`{added}`"))
             .collect::<Vec<_>>()
