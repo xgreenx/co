@@ -149,7 +149,7 @@ fn a_description_by_an_earlier_prompt_serves_until_the_next() -> Outcome {
 }
 
 /// Breaks: leave out a text without a description; bring one text by two of its passages; or let a text that the member may not read
-/// take a place.
+/// take a place; or count a passage that the caller left out.
 #[test]
 fn each_text_comes_once_by_its_nearest_passage() -> Outcome {
     let folder = tempfile::tempdir()?;
@@ -187,5 +187,9 @@ fn each_text_comes_once_by_its_nearest_passage() -> Outcome {
         .map(|one| (one.text.words.as_str(), one.by))
         .collect();
     assert_eq!(found, [("oven", By::Moment), ("flour", By::Words)]);
+
+    let own = passages.only(&[By::Words]).numbered();
+    let own: Vec<&str> = own.iter().map(|passage| passage.text.as_str()).collect();
+    assert_eq!(own, ["oven", "secret", "flour"]);
     Ok(())
 }

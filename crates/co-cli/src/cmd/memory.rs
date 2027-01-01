@@ -30,6 +30,7 @@ use co_memory::{
     described::{
         By,
         Candidate,
+        Measure,
     },
     finder::{
         SwitchAsk,
@@ -46,6 +47,7 @@ use crate::{
     Context,
     cmd::{
         daemon::described::{
+            Asked,
             Memories,
             Nearby,
             Nearest,
@@ -121,6 +123,13 @@ enum Action {
         /// The most texts.
         #[arg(long, default_value_t = 10)]
         most: usize,
+        /// Which of a text's passages count: situation, what a model says of when it matters; moment, what its writer says of that;
+        /// words, its own. It may stand several times; all count without it.
+        #[arg(long)]
+        by: Vec<By>,
+        /// Hold the words themselves against the passages too, beside their meaning: for a command, a path or an id.
+        #[arg(long)]
+        words_too: bool,
     },
     /// Make the vectors of the passages on standard input, a JSON list, for `near`: the daemon starts it.
     #[command(hide = true)]
@@ -197,7 +206,23 @@ impl Command for MemoryArgs {
                 words,
                 member,
                 most,
-            } => ctx.near(&words, member.as_deref(), most)?,
+                by,
+                words_too,
+            } => {
+                let asked = Asked {
+                    words,
+                    most,
+                    by: match by.is_empty() {
+                        true => vec![By::Situation, By::Moment, By::Words],
+                        false => by,
+                    },
+                    measure: match words_too {
+                        true => Measure::WordsToo,
+                        false => Measure::Meaning,
+                    },
+                };
+                ctx.near(&asked, member.as_deref())?;
+            }
             Action::Encode => {
                 let passages: Vec<String> = serde_json::from_reader(io::stdin().lock())
                     .map_err(|error| {
@@ -217,14 +242,9 @@ impl Command for MemoryArgs {
 }
 
 impl Context<'_> {
-    /// Prints the `most` texts nearest to `words` that the caller may read, and `member` too where it names one: of each what it is,
+    /// Prints the texts nearest to what is `asked` that the caller may read, and `member` too where it names one: of each what it is,
     /// what of it is near, and its words.
-    fn near(
-        &mut self,
-        words: &str,
-        member: Option<&str>,
-        most: usize,
-    ) -> Result<(), Refusal> {
+    fn near(&mut self, asked: &Asked, member: Option<&str>) -> Result<(), Refusal> {
         let company = &self.company;
         let build = company.build();
         if !MemoryToml::describes(build)? {
@@ -256,8 +276,7 @@ impl Context<'_> {
             home: company.home()?.clone(),
             state: company.state_dir()?,
         };
-        let Nearest { texts, of, lacking } =
-            nearby.to(words, most, company.now(), &readers)?;
+        let Nearest { texts, of, lacking } = nearby.to(asked, company.now(), &readers)?;
         let out: &mut dyn Write = self.out;
         for Candidate {
             text,

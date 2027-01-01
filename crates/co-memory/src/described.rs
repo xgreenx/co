@@ -8,7 +8,6 @@ use std::{
         BTreeMap,
         BTreeSet,
     },
-    fmt,
     fs,
     io,
     path::PathBuf,
@@ -34,6 +33,7 @@ use sha2::{
 pub use near::{
     By,
     Candidate,
+    Measure,
     Near,
     Passages,
 };
@@ -61,15 +61,7 @@ pub enum TextKind {
     Rule,
 }
 
-impl fmt::Display for TextKind {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
-            TextKind::Decision => "decision",
-            TextKind::Note => "note",
-            TextKind::Rule => "rule",
-        })
-    }
-}
+co_core::named!(TextKind);
 
 /// A text of the memory that stands now.
 #[derive(Clone, Debug, PartialEq, Eq)]

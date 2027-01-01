@@ -1,6 +1,9 @@
 //! The texts that are nearest to some words.
 
-use std::collections::BTreeSet;
+use std::{
+    collections::BTreeSet,
+    str::FromStr,
+};
 
 use serde::{
     Deserialize,
@@ -32,6 +35,31 @@ pub enum By {
     Words,
 }
 
+co_core::named!(By);
+
+/// A word that is no kind of passage.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+#[error("{0} is no passage: situation, moment or words")]
+pub struct NoPassage(String);
+
+impl FromStr for By {
+    type Err = NoPassage;
+
+    fn from_str(name: &str) -> Result<By, NoPassage> {
+        co_core::named(name).ok_or_else(|| NoPassage(name.to_owned()))
+    }
+}
+
+/// How the passages are held against some words.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Measure {
+    /// By their meaning alone, which finds what is said in other words.
+    #[default]
+    Meaning,
+    /// By the words that they share too, which finds a command, a path or an id.
+    WordsToo,
+}
+
 /// A text that may fit, and its passage that is nearest to the words.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Candidate {
@@ -41,7 +69,7 @@ pub struct Candidate {
     pub by: By,
     /// The passage.
     pub passage: String,
-    /// The cosine of the two.
+    /// The cosine of the two, or by [`Measure::WordsToo`] the sum of its places in both rankings.
     pub score: f32,
 }
 
@@ -66,6 +94,12 @@ impl Passages {
             each.push((place, By::Words, text.words.clone()));
         }
         Passages { texts, each }
+    }
+
+    /// Those of the kinds `by` alone. A text that has none of them is not found.
+    pub fn only(mut self, by: &[By]) -> Passages {
+        self.each.retain(|(_, is, _)| by.contains(is));
+        self
     }
 
     /// The `most` texts that `may_read` lets through, each once by its first passage in `ranked`, whose numbers are the passages'
@@ -129,6 +163,24 @@ impl Near {
         may_read: impl Fn(&Text) -> bool,
     ) -> Result<Vec<Candidate>, SearchError> {
         let ranked = self.search.nearest(words)?;
+        Ok(self.over.best(&ranked, most, may_read))
+    }
+
+    /// The same by `measure`.
+    pub fn by(
+        &self,
+        measure: Measure,
+        words: &str,
+        most: usize,
+        may_read: impl Fn(&Text) -> bool,
+    ) -> Result<Vec<Candidate>, SearchError> {
+        if measure == Measure::Meaning {
+            return self.to(words, most, may_read);
+        }
+        let ranked = self
+            .search
+            .search(&[words.to_owned()], self.over.each.len())?;
+        let ranked = ranked.first().cloned().unwrap_or_default();
         Ok(self.over.best(&ranked, most, may_read))
     }
 }

@@ -97,12 +97,16 @@ impl Bakery {
         ];
         write("tasks/decisions/events.jsonl", &log.concat())?;
         write("build/notes.toml", "task = \"\"\nclosed = [\"T-0008\"]\n")?;
-        write("build/recall.toml", "guides = [\"guide.md\"]\n")?;
+        write("build/recall.toml", "guides = [\"guide.md\", \"docs\"]\n")?;
         write(
             "build/memory.toml",
             &format!("only_way = false\ndescribes = {describes}\n"),
         )?;
         write("guide.md", "# The shop\n\n- Sweep the floor.\n")?;
+        write(
+            "docs/decisions.md",
+            "# Rulings\n\n- **D-001 Ovens** are red.\n",
+        )?;
         Ok(Bakery(folder))
     }
 
@@ -138,7 +142,7 @@ fn now() -> Outcome<Timestamp> {
     Ok(NOW.parse()?)
 }
 
-/// Breaks: bring a decision that is over; leave out the company's own texts; or say of a text that stays with the members of a
+/// Breaks: bring a decision that is over; leave out the company's own texts, its rulings among them; or say of a text that stays with the members of a
 /// task that all may read it, or hand it to one who is none.
 #[test]
 fn the_texts_are_those_that_stand_each_with_its_readers() -> Outcome {
@@ -158,6 +162,7 @@ fn the_texts_are_those_that_stand_each_with_its_readers() -> Outcome {
             ("P-0001", TextKind::Decision, None),
             ("P-0002", TextKind::Decision, Some("T-0008")),
             ("guide.md:3", TextKind::Rule, None),
+            ("D-001", TextKind::Decision, None),
         ]
     );
     let rights = duty
@@ -166,7 +171,7 @@ fn the_texts_are_those_that_stand_each_with_its_readers() -> Outcome {
         .rights(&["local_stranger".to_owned()])?;
     let readable = texts.iter().filter(|text| rights.may_read(text));
     let ids: Vec<&str> = readable.map(|text| text.id.as_str()).collect();
-    assert_eq!(ids, ["P-0001", "guide.md:3"]);
+    assert_eq!(ids, ["P-0001", "guide.md:3", "D-001"]);
     Ok(())
 }
 
@@ -217,7 +222,7 @@ fn a_dead_model_delays_a_description_and_costs_no_more_than_a_day_may() -> Outco
     assert_eq!(claude.started.lock().whole().len(), 20);
 
     let texts = duty.nearby.memories.texts(now()?)?;
-    assert_eq!(bakery.descriptions()?.lacking(&texts), 3);
+    assert_eq!(bakery.descriptions()?.lacking(&texts), 4);
     let tomorrow = "2026-12-21T10:00:00Z".parse()?;
     let awake = Arc::new(Claude::default());
     bakery.duty(&awake).pass(&mut (), tomorrow)?;

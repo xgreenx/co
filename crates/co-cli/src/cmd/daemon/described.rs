@@ -49,8 +49,10 @@ use co_memory::{
     SearchError,
     SearchFiles,
     described::{
+        By,
         Candidate,
         Descriptions,
+        Measure,
         Near,
         PROMPT,
         Passages,
@@ -265,11 +267,10 @@ impl Nearby {
             .map_err(|error| Refusal::new(format!("{}: {error}", path.display())))
     }
 
-    /// The `most` texts nearest to `words` at `now` of those that the members with these ids may all read.
+    /// The texts nearest to what is `asked` at `now`, of those that the members with these ids may all read.
     pub fn to(
         &self,
-        words: &str,
-        most: usize,
+        asked: &Asked,
         now: Timestamp,
         members: &[String],
     ) -> Result<Nearest, Refusal> {
@@ -279,15 +280,29 @@ impl Nearby {
         let described = self.descriptions()?;
         let (of, lacking) = (texts.len(), described.lacking(&texts));
         let files = Vectors::of(&self.memories.build, &self.home)?;
-        let passages = Passages::of(texts, &described);
+        let passages = Passages::of(texts, &described).only(&asked.by);
         let near = Near::beside(passages, &files.0, Backend::HERE);
-        let found = near.and_then(|near| near.to(words, most, |_| true));
+        let found = near
+            .and_then(|near| near.by(asked.measure, &asked.words, asked.most, |_| true));
         Ok(Nearest {
             texts: found.map_err(Vectors::failed)?,
             of,
             lacking,
         })
     }
+}
+
+/// What a search of the texts is asked.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Asked {
+    /// The words.
+    pub words: String,
+    /// The most texts.
+    pub most: usize,
+    /// Which passages of a text count.
+    pub by: Vec<By>,
+    /// How they are held against the words.
+    pub measure: Measure,
 }
 
 /// The files of this search: its model, and the vectors in a folder that it has to itself.
