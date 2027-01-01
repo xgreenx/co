@@ -169,7 +169,8 @@ fn a_non_serving_cli_refuses_a_service_table() {
 
         let refused = vendor
             .adapter(install)
-            .expect_err("a service table is refused");
+            .err()
+            .expect("a service table is refused");
         assert!(
             matches!(refused, AdapterError::NoService { vendor: v } if v == vendor),
             "{vendor}: {refused:?}"
