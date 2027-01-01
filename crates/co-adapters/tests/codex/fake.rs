@@ -1,4 +1,4 @@
-//! The Codex CLI 0.177.4 as the launcher runs it, for tests: `codex login status` and `codex exec --json`, each
+//! The Codex CLI 0.177.4 as the launcher runs it, for tests: `codex --version`, `codex login status` and `codex exec --json`, each
 //! answered with what the real release printed (`RECORDING.md` beside this file), and `codex app-server`, which answers
 //! `account/rateLimits/read` with the plan's limits after a notice. A sign-in is a file
 //! `$CODEX_HOME/auth.json`, and the threads it started are listed in `$CODEX_HOME/threads`, one id per line.
@@ -21,6 +21,7 @@ use std::{
 
 use serde::Deserialize;
 
+const VERSION: &str = include_str!("version.stdout");
 const NEW_THREAD: &str = include_str!("new-thread.jsonl");
 const RESUMED: &str = include_str!("resume.jsonl");
 const LIMITED: &str = include_str!("limit.jsonl");
@@ -43,6 +44,7 @@ struct ThreadStarted {
 
 /// What the launcher asked for.
 enum Asked {
+    Version,
     Status,
     Exec {
         resume: Option<String>,
@@ -56,6 +58,7 @@ impl Asked {
         // The switches that stand before the subcommand.
         let switches = args.chunks(2).take_while(|pair| pair[0] == "-c").count();
         match &args[2 * switches..] {
+            [version] if version == "--version" => Asked::Version,
             [login, status, ..] if login == "login" && status == "status" => {
                 Asked::Status
             }
@@ -81,7 +84,7 @@ impl Asked {
             }
             [server, ..] if server == "app-server" => Asked::AppServer,
             _ => panic!(
-                "the fake codex serves `login status`, `exec --json` and `app-server`, not {args:?}"
+                "the fake codex serves `--version`, `login status`, `exec --json` and `app-server`, not {args:?}"
             ),
         }
     }
@@ -114,6 +117,7 @@ fn main() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
     let home = Home(env::var_os("CODEX_HOME").expect("CODEX_HOME").into());
     let (stdout, stderr, code) = match Asked::of(&args) {
+        Asked::Version => (VERSION.to_owned(), String::new(), 0),
         Asked::Status if home.signed_in() => (String::new(), SIGNED_IN.to_owned(), 0),
         Asked::Status => (String::new(), SIGNED_OUT.to_owned(), 1),
         Asked::AppServer => {
