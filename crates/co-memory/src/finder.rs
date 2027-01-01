@@ -96,7 +96,30 @@ struct Known {
     description: Option<String>,
 }
 
+/// The signs by which a command starts more than one program.
+const JOINS: [&str; 8] = ["|", ";", "&", "$(", "<(", ">(", "`", "\n"];
+
 impl About {
+    /// The texts of its own call that a sentence about it may name: the command, and the path of the file. Of a command only what
+    /// stands before the first `<<` is the worker's own line, and one that starts several programs is none. Nothing of a prompt, of
+    /// words, or of a call whose input does not read.
+    pub fn own_texts(&self) -> Vec<String> {
+        let About::Call { input, .. } = self else {
+            return Vec::new();
+        };
+        let known: Known = serde_json::from_str(input).unwrap_or_default();
+        let line = known
+            .command
+            .as_deref()
+            .and_then(|all| all.split("<<").next());
+        let command = line.filter(|line| !JOINS.iter().any(|sign| line.contains(sign)));
+        command
+            .map(str::to_owned)
+            .into_iter()
+            .chain(known.file_path)
+            .collect()
+    }
+
     /// The same with no text longer than a look gets.
     pub fn cut(self) -> About {
         let cut = |text: String| match text.char_indices().nth(GIVEN) {

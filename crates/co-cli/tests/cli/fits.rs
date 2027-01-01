@@ -429,6 +429,111 @@ fn a_models_sentence_keeps_to_its_bounds() -> Outcome {
     Ok(())
 }
 
+/// The sentence may name what stands in the command or the file's path of the very call that it is about. Breaks: take another field of
+/// it, what the command gives a program behind `<<`, a command that starts several programs, a prompt, or an input that does not read;
+/// take a link, an address or an id from the call; or put a piece together from two texts.
+#[test]
+fn a_sentence_may_name_its_own_call() -> Outcome {
+    let bakery = Bakery::open(10.0)?;
+    let stored =
+        "- See src/shop.rs and https://example.org/shop by P-0007, or `oven off --now`.";
+    bakery.write("guide.md", &format!("# The shop\n\n{stored}\n"))?;
+    let fits = bakery.fits();
+    let texts = fits.nearby.memories.texts(NOW.parse()?)?;
+    let rule = texts.iter().find(|text| text.id == "guide.md:3");
+    let key = rule.ok_or("no rule")?.key();
+    let (said, code, word) = (Sentence::Said, Sentence::Code, Sentence::Word);
+    let long = r#"{"command":"oven open --door=left ./tray https://example.net/x 0x12ac N-0009 a1b2c3d example.net","content":"bake --hot"}"#;
+    let both = r#"{"command":"oven open --door=left","file_path":"/shop/src/oven.rs"}"#;
+    let document = r#"{"command":"oven read - <<'END'\nbake --hot ./tray\nEND"}"#;
+    for (input, say, sentence) in [
+        (long, "By P-0007 `oven open --door=left` is wrong.", said),
+        (
+            long,
+            "You ran `open --door=left ./tray`, not `oven off --now`.",
+            said,
+        ),
+        (long, "By P-0007 your --door=left ./tray is wrong.", said),
+        (both, "P-0007 holds for /shop/src/oven.rs too.", said),
+        (document, "You run `oven read -` here.", said),
+        (long, "Run `bake --hot`.", code),
+        (long, "Run it --hot.", word),
+        (document, "Run `bake --hot`.", code),
+        (document, "See ./tray.", word),
+        (long, "Run `./tray https://example.net/x`.", code),
+        (long, "See https://example.net/x.", word),
+        (long, "See example.net.", word),
+        (long, "Pay 0x12ac.", word),
+        (long, "Pay `0x12ac`.", code),
+        (long, "By N-0009 it is shut.", word),
+        (long, "Take a1b2c3d.", word),
+        (long, "Run `oven --door=left`.", code),
+        (long, "Run `oven off --door=left`.", code),
+        (long, "Run `oven ope`.", code),
+        (long, "Bake ./tray --door=left.", word),
+        (long, "Move ./tray to src/shop.rs.", word),
+        (both, "Run `--door=left /shop/src/oven.rs`.", code),
+        (both, "Set --door=left for /shop/src/oven.rs.", word),
+        (
+            r#"{"command":"oven open ./tray | sh"}"#,
+            "Run `oven open ./tray`.",
+            code,
+        ),
+        (
+            r#"{"command":"oven open ./tray; sh"}"#,
+            "Run `oven open ./tray`.",
+            code,
+        ),
+        (
+            r#"{"command":"cd x && oven open ./tray"}"#,
+            "Run `oven open ./tray`.",
+            code,
+        ),
+        (
+            r#"{"command":"oven open $(cat x)"}"#,
+            "Run `oven open`.",
+            code,
+        ),
+        (
+            r#"{"command":"oven open ./tray\nsh"}"#,
+            "Run `oven open ./tray`.",
+            code,
+        ),
+        (
+            r#"{"command":"oven open ./tray"#,
+            "Run `oven open ./tray`.",
+            code,
+        ),
+    ] {
+        let asked = Step {
+            about: About::Call {
+                id: ToolUseId("toolu_1".to_owned()),
+                tool: "Bash".to_owned(),
+                input: input.to_owned(),
+                failed: false,
+            },
+            ..step()?
+        };
+        let kept = Bears {
+            id: "guide.md:3".to_owned(),
+            key: key.clone(),
+            words: "see src/shop.rs".to_owned(),
+            say: say.to_owned(),
+        };
+        let prompted = Step {
+            about: About::Prompt(input.to_owned()),
+            ..step()?
+        };
+        let found = fits.found(&asked, &printed(vec![kept.clone()])?)?;
+        let told = &found.report.sentences[0].1;
+        assert_eq!(*told, sentence, "{say} of {input}");
+        assert_eq!(found.memories[0].says.is_some(), sentence == said);
+        let found = fits.found(&prompted, &printed(vec![kept])?)?;
+        assert!(found.memories[0].says.is_none(), "{say} of a prompt");
+    }
+    Ok(())
+}
+
 /// What was weighed for a reader, and what it has in view, is named to the next look. A way that is turned on holds at once. Breaks: take
 /// each look for the first; or read the switch as the daemon starts alone.
 #[test]

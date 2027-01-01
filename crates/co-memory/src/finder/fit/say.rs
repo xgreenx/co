@@ -3,7 +3,11 @@
 
 use std::collections::BTreeSet;
 
-use co_core::AsSeen as _;
+use co_core::{
+    AsSeen as _,
+    DecisionId,
+    NoteId,
+};
 use serde::{
     Deserialize,
     Serialize,
@@ -67,10 +71,27 @@ impl<'t> Named<'t> {
     }
 }
 
+/// One text of the call that the sentence is about, by its words.
+struct OwnCall<'t>(Vec<&'t str>);
+
+impl OwnCall<'_> {
+    /// Whether `words` stand in it whole and one after the other, and none of them is one that the stored text alone may bring.
+    fn holds(&self, words: &[&str]) -> bool {
+        !words.is_empty()
+            && !words.iter().any(|word| word.leads_out())
+            && self.0.windows(words.len()).any(|window| {
+                let mut pairs = window.iter().zip(words);
+                pairs.all(|(own, word)| own == word || own.bare() == *word)
+            })
+    }
+}
+
 /// A word of a sentence.
 trait Worded {
     fn bare(&self) -> &str;
     fn is_prose(&self) -> bool;
+    fn is_entry(&self) -> bool;
+    fn leads_out(&self) -> bool;
 }
 
 impl Worded for str {
@@ -109,13 +130,37 @@ impl Worded for str {
         });
         matches!(self, "–" | "—") || (is_plain && !(has_letters && has_digits))
     }
+
+    /// Whether it names a decision or a note.
+    fn is_entry(&self) -> bool {
+        DecisionId::named_in(self).next().is_some()
+            || NoteId::named_in(self).next().is_some()
+    }
+
+    /// Whether it may be a link, an address or an id. A name with a dot may be a host as well as a file, so of the files only those
+    /// with a folder before them are none.
+    fn leads_out(&self) -> bool {
+        let first = self.split('/').next().unwrap_or_default();
+        let is_host = first.trim_start_matches('.').contains('.');
+        let has_letters = self.chars().any(char::is_alphabetic);
+        let has_digits = self.chars().any(char::is_numeric);
+        let is_id = !self.contains('/') && has_letters && has_digits;
+        is_host
+            || is_id
+            || self.contains([':', '@'])
+            || self.to_lowercase().contains("0x")
+            || self.is_entry()
+    }
 }
 
 impl Bears {
-    /// What becomes of the judge's sentence beside the `stored` texts, the words that decide; none where the judge gave none. Nothing
-    /// in it tells prose from a command or a link: each word with a sign of its own, and each piece between backticks, stands in
-    /// those texts.
-    pub fn sentence(&self, stored: &[&str]) -> Option<Sentence> {
+    /// What becomes of the judge's sentence beside the `stored` texts, the words that decide, and the `own` texts of the call that it is
+    /// about, as [`About::own_texts`] gives them; none where the judge gave none. Nothing in it tells prose from a command or a link:
+    /// each word with a sign of its own, and each piece between backticks, stands in those texts. A piece comes out of one text, and
+    /// so do all words outside of the pieces, but for the ids of decisions and notes, which the stored texts alone bring.
+    ///
+    /// [`About::own_texts`]: crate::finder::About::own_texts
+    pub fn sentence(&self, stored: &[&str], own: &[String]) -> Option<Sentence> {
         let say = self.say.trim();
         if say.is_empty() {
             return None;
@@ -127,17 +172,32 @@ impl Bears {
             return Some(Sentence::Hidden);
         }
         let named = Named::of(stored);
+        let own = own.iter().map(|text| text.split_whitespace().collect());
+        let own: Vec<OwnCall<'_>> = own.map(OwnCall).collect();
+        let holds_code = |code: &str| {
+            let words: Vec<&str> = code.split_whitespace().collect();
+            named.holds_code(code) || own.iter().any(|text| text.holds(&words))
+        };
         let pieces: Vec<&str> = say.split('`').collect();
         let mut codes = pieces.iter().skip(1).step_by(2);
         // An even count leaves one backtick open.
-        if pieces.len() % 2 == 0 || !codes.all(|code| named.holds_code(code)) {
+        if pieces.len() % 2 == 0 || !codes.all(|code| holds_code(code)) {
             return Some(Sentence::Code);
         }
         // A letter in the place of each piece, so that what touches it is read with it.
         let prose: Vec<&str> = pieces.iter().step_by(2).copied().collect();
         let prose = prose.join("x");
-        let mut words = prose.split_whitespace().map(Worded::bare);
-        Some(match words.all(|word| named.holds_word(word)) {
+        let words: Vec<&str> = prose.split_whitespace().map(Worded::bare).collect();
+        let is_own = |text: &OwnCall<'_>| {
+            let mut entries = words.iter().filter(|word| word.is_entry());
+            let mut runs = words
+                .split(|word| word.is_prose() || word.is_entry())
+                .filter(|run| !run.is_empty());
+            entries.all(|word| named.holds_word(word)) && runs.all(|run| text.holds(run))
+        };
+        let is_held =
+            words.iter().all(|word| named.holds_word(word)) || own.iter().any(is_own);
+        Some(match is_held {
             true => Sentence::Said,
             false => Sentence::Word,
         })
