@@ -271,6 +271,38 @@ fn a_program_has_the_time_that_its_row_gives() {
     assert_eq!(*noted, [Duration::from_secs(900), Duration::from_secs(120)]);
 }
 
+/// Breaks: try a long program again after five minutes, and it starts anew as soon as it was stopped; or forget that it
+/// failed.
+#[test]
+fn a_long_program_that_fails_waits_for_its_next_turn() {
+    let checkout = Checkout::new();
+    checkout.program("walk", "echo ran >> walk.log; exit 3");
+    checkout.program("queue", "true");
+    let rows = ROWS.replace("\"disk\"", "\"walk\"").replacen(
+        "every = \"1d\"",
+        "every = \"6h\"\nwithin = \"15m\"",
+        1,
+    );
+    let mut duty = Checks::new(
+        checkout.load(&rows).expect("the checks"),
+        checkout.root().to_owned(),
+        System::default(),
+        Env::current(),
+        own(),
+    );
+    let mut told = ChecksTold::default();
+    let mut runs = |time: &str| {
+        duty.pass(&mut told, at(time)).expect("a pass");
+        let failed = duty.tried().iter().any(|tried| tried.failed.is_some());
+        let log = fs::read_to_string(checkout.root().join("walk.log")).expect("a log");
+        (log.lines().count(), failed)
+    };
+
+    assert_eq!(runs(NOON), (1, true));
+    assert_eq!(runs("2026-12-08T12:20:00Z"), (1, false), "not tried");
+    assert_eq!(runs("2026-12-08T18:00:00Z"), (2, true));
+}
+
 /// Docker's machine, which goes off while the first program runs.
 #[derive(Clone)]
 struct GoesOff {
@@ -749,7 +781,8 @@ fn a_row_names_one_check_with_all_its_figures() {
         ("", "exactly one"),
         (&format!("run = \"disk\"\n{disk}"), "exactly one"),
         (&format!("needs = \"docker\"\n{disk}"), "`needs`"),
-        (&format!("within = \"15m\"\n{disk}"), "`within`"),
+        (&format!("within = \"15m\"\n{disk}"), "goes with `run`"),
+        ("run = \"disk\"\nwithin = \"30d\"", "shorter than `every`"),
         ("docker_disc = { gb = 50, percent = 80 }", "docker_disc"),
         ("docker_disk = { gb = 50 }", "percent"),
         ("docker_disk = { gb = 50, percent = 101 }", "101 %"),

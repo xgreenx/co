@@ -126,8 +126,8 @@ pub enum Work {
         program: ProgramFile,
         /// What has to answer before it runs; none for one that runs once it is due.
         needs: Option<Needs>,
-        /// How long it has to end before it is stopped.
-        within: Duration,
+        /// How long it has to end before it is stopped, where its row says so.
+        within: Option<Duration>,
     },
     /// Looks at what Docker keeps on its disk.
     DockerDisk(DockerDisk),
@@ -179,6 +179,9 @@ pub enum NoCheck {
     /// It gives a check of co's own a time to end.
     #[error("the check {0}: `within` goes with `run` alone")]
     Within(String),
+    /// Its program may still run when the next run is due.
+    #[error("the check {0}: `within` has to be shorter than `every`")]
+    Overlong(String),
 }
 
 impl TryFrom<Written> for Check {
@@ -206,7 +209,10 @@ impl TryFrom<Written> for Check {
         if run.is_none() && within.is_some() {
             return Err(NoCheck::Within(name));
         }
-        let within = within.map_or(DEADLINE, Every::whole);
+        let within = within.map(Every::whole);
+        if within.is_some_and(|within| within >= every.whole()) {
+            return Err(NoCheck::Overlong(name));
+        }
         let works = [
             run.map(|program| Work::Run {
                 program,
@@ -307,6 +313,17 @@ pub enum ChecksFileError {
 }
 
 impl Check {
+    /// How long after the start of a run that failed the next one comes: a program that may run long waits its whole
+    /// pace, since a shorter pause would be over before it was stopped.
+    fn retry(&self) -> Duration {
+        match self.work {
+            Work::Run {
+                within: Some(_), ..
+            } => self.every.whole(),
+            _ => RETRY,
+        }
+    }
+
     /// The checks of `checks.toml` in `build`; none where there is no such file.
     pub fn all(build: &Build) -> Result<Vec<Check>, ChecksFileError> {
         let file: ChecksFile = build.read_if_there(FILE)?.unwrap_or_default();
@@ -461,7 +478,10 @@ impl<R: CommandRunner> Checks<R> {
             Work::Run {
                 program, within, ..
             } => {
-                let text = self.programs.printed(&self.runner, program, &[], *within)?;
+                let deadline = within.unwrap_or(DEADLINE);
+                let text = self
+                    .programs
+                    .printed(&self.runner, program, &[], deadline)?;
                 Found::Said(cut(&text), Ran::At(now))
             }
             Work::RolePin(pin) => Found::Said(
@@ -592,7 +612,7 @@ impl<R: CommandRunner + Send + 'static> Duty for Checks<R> {
         Ok(self.docker.as_ref().and_then(DockerHeard::news))
     }
 
-    /// A check that fails is logged and stays due, as does one that Docker left while it ran.
+    /// A check that fails is logged and tried again after [`Check::retry`]. One that Docker left while it ran stays due.
     fn pass(
         &mut self,
         told: &mut ChecksTold,
@@ -640,7 +660,11 @@ impl<R: CommandRunner + Send + 'static> Duty for Checks<R> {
                     }
                 }
                 Err(error) => {
-                    next = next.min(RETRY);
+                    let retry = check.retry();
+                    if retry > RETRY {
+                        told.0.insert(check.name.clone(), Ran::At(now));
+                    }
+                    next = next.min(retry);
                     tracing::warn!(check = %check.name, %error, "co daemon: a check failed");
                 }
             }
