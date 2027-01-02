@@ -140,8 +140,7 @@ impl Freshness {
             return Ok(over.and_then(|over| Due::from(over).leaving(left_open())));
         }
         let leads = FreshReviews::of(company.build)?.and_then(|rule| rule.leads);
-        let done = || self.room.read(|mailroom| mailroom.has_done(session));
-        let Some(rule) = leads.filter(|_| member.role == TEAM_LEAD && done()) else {
+        let Some(rule) = leads.filter(|_| member.role == TEAM_LEAD) else {
             return Ok(None);
         };
         let last = self.conversations(company.build)?.last_call(&conversation);

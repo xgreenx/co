@@ -42,35 +42,6 @@ impl Asked for Room {
     }
 }
 
-/// Breaks: call a member done that has a message to read or an ask in hand; or keep it from that for an ask that it parked,
-/// for a notice, or for an ask of its own.
-#[test]
-fn a_member_has_done_all_that_reached_it() {
-    const PEER: &str = "local_peer";
-    let room = Log::started().opened();
-    let done = || room.read(|mailroom| mailroom.has_done(PEER));
-    let add = |record: Record| room.add(vec![record]).expect("an append");
-    let Record::Sent(mut notice) = sent(5, LEAD, PEER) else {
-        unreachable!("a message")
-    };
-    notice.notice = true;
-    add(Record::Sent(notice));
-    add(sent(6, PEER, LEAD));
-    assert!(done(), "it waits for another");
-    add(sent(7, LEAD, PEER));
-    assert!(!done(), "it has not read the ask");
-    add(read(7, PEER));
-    assert!(!done(), "it owes an answer");
-    add(Record::Parked(Parked {
-        id: id(7),
-        by: PEER.to_owned(),
-        at: "2026-12-17T16:00:00+00:00".parse().expect("a moment"),
-        until: Until::Answer(id(6)),
-        reason: "Waits for the lead.".to_owned(),
-    }));
-    assert!(done(), "it parked the ask");
-}
-
 /// Breaks: name an ask that was answered, or one that the member owes; or somebody else's hold.
 #[test]
 fn a_member_hears_of_its_own_asks_and_holds() {
@@ -145,7 +116,7 @@ fn a_member_hears_of_each_ask_that_it_read_and_has_not_answered() {
     assert_eq!(owed(), before, "it is done");
 }
 
-/// Breaks: count a call that the member has not read; or any ask that links a request, from whomever.
+/// Breaks: count a call that the member has not read, or that it parked; or any ask that links a request, from whomever.
 #[test]
 fn a_call_that_was_read_is_a_review_under_way() {
     let log = Log::started();
@@ -169,4 +140,13 @@ fn a_call_that_was_read_is_a_review_under_way() {
     assert!(!room.left(DEV).reviews, "unread");
     room.add(vec![read(6, DEV)]).expect("an append");
     assert!(room.left(DEV).reviews);
+    let parked = Parked {
+        id: id(6),
+        by: DEV.to_owned(),
+        at: "2026-12-17T16:00:00+00:00".parse().expect("a moment"),
+        until: Until::Answer(id(5)),
+        reason: "Waits for its author.".to_owned(),
+    };
+    room.add(vec![Record::Parked(parked)]).expect("an append");
+    assert!(!room.left(DEV).reviews, "parked");
 }

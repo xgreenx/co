@@ -2965,7 +2965,7 @@ impl Lab {
         ran.out
     }
 
-    /// dev-2 reads an ask of dev-1, which keeps its conversation, and answers it.
+    /// dev-2 reads an ask of dev-1, whose words its next conversation begins with, and answers it.
     fn answers_an_ask(&self) -> Result<(), Box<dyn Error>> {
         let file = self.home.path().join("words.md");
         fs::write(&file, "Which bolts?\n")?;
@@ -2973,7 +2973,8 @@ impl Lab {
         let asked = ["msg", "send", "dev-2", "--ask", "--body-file", file];
         let asked = self.run_as("local_dev", &asked).sent();
         assert_eq!(self.run(&["msg", "read", &asked]).code, Some(0));
-        assert_eq!(self.prompted(LAST).clear, None, "it owes an answer");
+        let first = self.prompted(LAST).clear.ok_or("it clears")?;
+        assert!(first.contains("> Which bolts?"), "{first}");
         let answer = [
             "msg",
             "send",
@@ -3212,7 +3213,8 @@ fn a_chat_that_is_exchanged_is_not_cleared_at_its_next_piece()
 }
 
 /// A team lead's long conversation ends between two pieces of work, with no note, whatever the cache holds.
-/// Breaks: clear while it owes an answer, or while the owner stops all work; or ask it for a note.
+/// Breaks: keep it for an ask that it owes an answer, or leave out that ask's words; clear while the owner stops all work;
+/// or ask it for a note.
 #[test]
 fn a_team_leads_long_conversation_ends_between_two_pieces_of_work()
 -> Result<(), Box<dyn Error>> {

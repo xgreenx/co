@@ -59,7 +59,7 @@ pub struct LeftOpen {
     pub owed: Vec<Owed>,
     /// The pull requests it keeps from merging, each with why.
     pub holds: Vec<(PullRequestRef, String)>,
-    /// Whether it read a call for a review that it gave no verdict on yet.
+    /// Whether it read a call for a review that it neither gave a verdict on nor parked.
     pub reviews: bool,
 }
 
@@ -89,12 +89,6 @@ impl fmt::Display for LeftOpen {
 }
 
 impl Mailroom {
-    /// Whether `member` has done all that reached it: no message rings it, and it read no ask that it neither answered nor
-    /// parked. Its own asks may wait for others.
-    pub fn has_done(&self, member: &str) -> bool {
-        self.inbox(member).load() == 0
-    }
-
     /// What `member`, by its session, left open.
     pub fn left_open(&self, member: &str) -> LeftOpen {
         let asks = self.open_asks();
@@ -112,7 +106,7 @@ impl Mailroom {
             owed,
             holds: self.holds_of(member),
             reviews: calls.into_iter().any(|(_, ask)| {
-                ask.read.is_some() && self.review_ask(&ask.sent).is_some()
+                ask.in_hands().is_some() && self.review_ask(&ask.sent).is_some()
             }),
         }
     }

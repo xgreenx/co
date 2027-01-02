@@ -55,6 +55,7 @@ use co_core::{
     SessionRecords,
     StaffLimits,
     SystemClock,
+    TEAM_LEAD,
     Taken,
     daemon::{
         Caller,
@@ -494,6 +495,55 @@ fn a_member_is_written_down_for_the_conversation_that_its_processes_run() -> Out
     let roster = case.roster()?;
     let running = roster.running.get(DEV).ok_or("it is not written down")?;
     assert_eq!(running.conversation, RUNS);
+    Ok(())
+}
+
+/// Breaks: keep a team lead's long conversation for a message that it has not read, or for an ask that it owes an answer; leave
+/// out that ask's words; or end one that is short.
+#[test]
+fn a_team_leads_long_conversation_ends_with_asks_in_hand() -> Outcome {
+    let case = Case::open()?;
+    let build = case.folder.suite().root().join("settings");
+    let fresh = build.join("fresh.toml");
+    // A write through a link would change the sample of all tests.
+    fs::remove_file(&fresh)?;
+    fs::write(&fresh, "[leads]\nover = 200000\n")?;
+    case.logs(Change::Hired {
+        at: BEGAN.parse()?,
+        session: DEV.to_owned(),
+        name: "dry-developer".to_owned(),
+        role: TEAM_LEAD.to_owned(),
+        harness: "claude".to_owned(),
+    })?;
+    case.runs()?;
+    let now = At::from(jiff::Timestamp::now());
+    let project = Home::at(case.home.path()).claude_projects().join("dev");
+    fs::create_dir_all(&project)?;
+    let called = |tokens: u64| {
+        let usage = format!(r#"{{"usage":{{"cache_read_input_tokens":{tokens}}}}}"#);
+        let call =
+            format!(r#"{{"type":"assistant","timestamp":"{now}","message":{usage}}}"#);
+        fs::write(project.join(format!("{RUNS}.jsonl")), call + "\n")
+    };
+    let id = case.room.read(Mailroom::next_id);
+    let ask = format!(
+        r#"{{"id":"{id}","at":"{now}","sender":"local_peer","name":"dry-peer","to":["{DEV}"],"address":"{DEV}","text":"Which base?","asks_back":true}}"#
+    );
+    case.room
+        .add(vec![Record::Sent(serde_json::from_str(&ask)?)])?;
+    called(200_000)?;
+    assert_eq!(case.due(RUNS, true)?, None, "it is short");
+    called(200_001)?;
+    let unread = case
+        .due(RUNS, true)?
+        .ok_or("it ends with a message unread")?;
+    assert!(unread.left_open.owed.is_empty(), "that one comes by itself");
+    let read = format!(r#"{{"id":"{id}","reader":"{DEV}","at":"{now}"}}"#);
+    case.room
+        .add(vec![Record::Read(serde_json::from_str(&read)?)])?;
+    let owing = case.due(RUNS, true)?.ok_or("it ends with an ask in hand")?;
+    let first = owing.begins();
+    assert!(first.contains("> Which base?"), "{first}");
     Ok(())
 }
 
