@@ -263,7 +263,7 @@ pub enum Stays {
     #[error("git's sign-in to GitHub failed: {0}")]
     Unsigned(String),
     /// The other machine began it and gave no end; these are the last lines that it said. A later try may end.
-    #[error("the other machine was lost before the end")]
+    #[error("the other machine was lost before the end; {}", Stays::said(.0))]
     Lost(Vec<String>),
     /// The other machine ended it at this limit, as it would again.
     #[error("it was {0}")]
@@ -275,6 +275,14 @@ impl Refuses for Stays {}
 impl Stays {
     fn here(why: impl Into<String>) -> Stays {
         Stays::Here(why.into())
+    }
+
+    /// What the other machine said by these last lines of it.
+    pub(crate) fn said(last: &[String]) -> String {
+        match last {
+            [] => "it said nothing".to_owned(),
+            _ => format!("its last lines: {}", last.join(" / ")),
+        }
     }
 
     /// That a job has no end of its own, and nothing is known of what it said.
