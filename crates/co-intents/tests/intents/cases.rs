@@ -824,6 +824,35 @@ pub mod parts {
         store.write(&path).ok();
     }
 
+    pub fn by_a_closure(store: &Store, home: &Home) {
+        let path = both(home).map(|(path, _)| path);
+        store.write(&path.unwrap()).ok();
+    }
+
+    fn first_part(both: (String, String)) -> String {
+        both.0
+    }
+
+    pub fn by_a_function_as_closure(store: &Store, home: &Home) {
+        store.write(&both(home).map(first_part).unwrap()).ok();
+    }
+
+    pub fn by_a_closure_of_each(store: &Store, home: &Home) {
+        let all = vec![("/tmp".to_owned(), home.path())];
+        let first: Vec<_> = all.into_iter().map(|both| both.0).collect();
+        store.write(&first.join("/")).ok();
+    }
+
+    pub fn by_an_index_in_a_closure(store: &Store, home: &Home) {
+        let all = Some(vec!["/tmp".to_owned(), home.path()]);
+        store.write(&all.map(|all| all[0].clone()).unwrap()).ok();
+    }
+
+    pub fn by_a_closure_of_one(store: &Store, home: &Home) {
+        let all = Some((home.path(),));
+        store.write(&all.map(|all| all.0).unwrap()).ok();
+    }
+
     pub fn from_a_list(store: &Store, home: &Home) {
         let paths = vec![home.path()];
         store.write(&paths[0]).ok();

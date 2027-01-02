@@ -415,6 +415,13 @@ pub enum Step<T> {
     Element,
 }
 
+impl<T> Step<T> {
+    /// Whether it leads to one of several things that lie beside each other without a name.
+    pub(crate) fn is_piece(&self) -> bool {
+        matches!(self, Self::Part(_) | Self::Element)
+    }
+}
+
 /// What stands in a file and the compiler left out of the crate.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct LeftOut<T> {
