@@ -26,6 +26,7 @@ use co_core::{
     Refusal,
     SessionRecord,
     SystemClock,
+    company::OWNER,
     daemon::{
         Request,
         Route as _,
@@ -1027,8 +1028,7 @@ fn a_tie_to_a_marked_message_hides_its_words_in_the_intake() {
     let text = format!("Sell tea in the shop. {safe}");
     shop.typed(CLAUDE, &[(1, "2026-12-17T10:00:00.000Z", &text)]);
     let path = shop.folder.root().join("T-0001/intake.md");
-    let owner = &co_core::company::OWNER;
-    let line = format!("- **{owner}, 2026-12-17T10:00Z, chat** (manager): \"{text}\"\n");
+    let line = format!("- **{OWNER}, 2026-12-17T10:00Z, chat** (manager): \"{text}\"\n");
     fs::write(&path, &line).expect("an intake");
     let mut args = vec!["decision", "add", "--words", &text];
     args.extend(["--source", ".tasks/T-0001/intake.md:1"]);
