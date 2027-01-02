@@ -423,8 +423,38 @@ fn a_note_in_a_text_of_yaml_belongs_to_the_text() {
     assert_eq!(lines(10), Some(10..13));
 }
 
-/// Holds that `reads` takes about four times as long for a text of four times the size, not sixteen times. Each size counts by
-/// its fastest run, as a busy machine only ever adds time.
+/// The fastest run of each of two sizes, one four times the other.
+struct Fastest([Duration; 2]);
+
+impl Fastest {
+    /// As many rounds always run, so that one slow run of the small size hides no growth.
+    const LEAST: usize = 3;
+    /// As many run at most while the large size seems to take too long.
+    const MOST: usize = 20;
+
+    /// By the times that `takes` gives for the small size, at 0, and for the large one, at 1. A busy machine only ever adds time, so
+    /// more rounds bring both nearer to what they take on a quiet one.
+    fn of(mut takes: impl FnMut(usize) -> Duration) -> Self {
+        let mut fastest = Self([Duration::MAX; 2]);
+        for round in 1..=Self::MOST {
+            for (size, fastest) in fastest.0.iter_mut().enumerate() {
+                *fastest = takes(size).min(*fastest);
+            }
+            if round >= Self::LEAST && fastest.grows_with_the_size() {
+                break;
+            }
+        }
+        fastest
+    }
+
+    /// Whether the large size takes about four times as long as the small one, not sixteen times.
+    fn grows_with_the_size(&self) -> bool {
+        let [small, large] = self.0;
+        large < small * 8
+    }
+}
+
+/// Holds that the time of `reads` grows with the size of the text, not with its square.
 fn grows_with_the_text(
     name: &str,
     sizes: [usize; 2],
@@ -432,21 +462,41 @@ fn grows_with_the_text(
     reads: impl Fn(usize, &str),
 ) {
     let texts = sizes.map(|size| (size, text(size)));
-    let mut fastest = [Duration::MAX; 2];
-    for _ in 0..3 {
-        for (fastest, (size, text)) in fastest.iter_mut().zip(&texts) {
-            let begins = Instant::now();
-            reads(*size, text);
-            *fastest = begins.elapsed().min(*fastest);
-        }
-    }
-    let [small, large] = fastest;
+    let fastest = Fastest::of(|nth| {
+        let (size, text) = &texts[nth];
+        let begins = Instant::now();
+        reads(*size, text);
+        begins.elapsed()
+    });
+    let [small, large] = fastest.0;
     assert!(
-        large < small * 8,
+        fastest.grows_with_the_size(),
         "{name}: {small:?} at {}, {large:?} at {}",
         sizes[0],
         sizes[1]
     );
+}
+
+/// Breaks: judge by rounds that all ran while the machine was busy; or let time that grows with the square pass, in later rounds or
+/// where the first run of the small size was slow.
+#[test]
+fn a_busy_machine_hides_no_growth_and_makes_none() {
+    let times = |small: u64, large: u64| [small, large].map(Duration::from_millis);
+    let grows = |busy: usize, slowed: [Duration; 2], quiet: [Duration; 2]| {
+        let mut runs = [0; 2];
+        Fastest::of(|size| {
+            runs[size] += 1;
+            if runs[size] <= busy {
+                slowed[size]
+            } else {
+                quiet[size]
+            }
+        })
+        .grows_with_the_size()
+    };
+    assert!(grows(Fastest::MOST - 1, times(10, 90), times(10, 40)));
+    assert!(!grows(0, times(10, 160), times(10, 160)));
+    assert!(!grows(Fastest::LEAST - 1, times(40, 160), times(10, 160)));
 }
 
 /// Break: look for the end of a text from each sign that begins one, though none stands below or on its line; or read all of the
