@@ -632,7 +632,7 @@ fn a_row_lacks_what_its_order_leaves_open() -> Outcome {
         [place.clone(), word.clone()]
     );
     shop.says(order, &otherwise(&["nothing"])?, &["Tea", "Cake"])?;
-    assert_eq!(shop.lacks("Tea", Some(&none))?, [place.clone()]);
+    assert_eq!(shop.lacks("Tea", Some(&none))?, slice::from_ref(&place));
     let follows = Says {
         follows: "3".parse()?,
         ..Says::default()

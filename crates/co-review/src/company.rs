@@ -524,7 +524,7 @@ pub(crate) enum AskFirst {
     /// Ask the daemon for these tasks' questions outside the lock, then try again.
     Questions(Vec<TaskId>),
     /// Read outside the lock what whoever takes these rows is asked before their code, then try again.
-    BeforeCode(Built),
+    BeforeCode(Box<Built>),
     /// The write failed.
     Error(CompanyError),
 }
@@ -581,7 +581,7 @@ impl AskedQuestions {
         }
         match &self.before_code {
             Some((read, asks)) if *read == built => Ok(asks.as_ref()),
-            _ => Err(AskFirst::BeforeCode(built)),
+            _ => Err(AskFirst::BeforeCode(built.into())),
         }
     }
 
@@ -626,7 +626,7 @@ impl Company<'_> {
                 }
                 Err(AskFirst::BeforeCode(built)) => {
                     let asks = self.before_code(&built)?;
-                    asked.before_code = Some((built, asks));
+                    asked.before_code = Some((*built, asks));
                 }
                 Err(AskFirst::Error(error)) => return Err(error),
             }
