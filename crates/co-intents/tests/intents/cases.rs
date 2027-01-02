@@ -664,6 +664,12 @@ pub mod parts {
         let text = std::fs::read_to_string(home.path());
         store.write(&text.unwrap_or_default()).ok();
     }
+
+    pub fn with_an_ending(store: &Store, home: &Home) {
+        let mut path = home.path();
+        path.push_str("/x");
+        store.write(&path).ok();
+    }
 }
 
 /// Calls of `act` that run later than they are written, and steps that run unseen.

@@ -84,6 +84,47 @@ pub(crate) fn short(path: &str) -> String {
     names[names.len().saturating_sub(2)..].join("::")
 }
 
+/// The functions of the language that change a list, a map or a text and put nothing in the place of all that it holds.
+const KEEPING: [&str; 30] = [
+    "append",
+    "dedup_by",
+    "dedup_by_key",
+    "drain",
+    "entry",
+    "extend",
+    "extend_from_slice",
+    "get_mut",
+    "insert",
+    "insert_str",
+    "nth",
+    "push",
+    "push_back",
+    "push_front",
+    "push_str",
+    "remove",
+    "reserve",
+    "resize",
+    "retain",
+    "sort_by",
+    "sort_by_cached_key",
+    "sort_by_key",
+    "sort_unstable_by",
+    "sort_unstable_by_key",
+    "split_off",
+    "swap_remove",
+    "truncate",
+    "write_all",
+    "write_fmt",
+    "write_str",
+];
+
+/// Whether this function of the language leaves in what it changes what that held, but for what it takes out.
+pub(crate) fn keeps(path: &str) -> bool {
+    let name = short(path);
+    let name = name.rsplit("::").next().unwrap_or_default();
+    KEEPING.contains(&name) && !fits("Option::insert", path)
+}
+
 /// Whether a path is of the language itself, whose functions work with what they are given alone.
 pub(crate) fn is_language(path: &str) -> bool {
     let first = |path: &str| {

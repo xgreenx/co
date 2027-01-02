@@ -215,11 +215,7 @@ impl<'p, 'f> Order<'p, 'f> {
         let given = self.handed
             && call.args.iter().any(|arg| match arg {
                 Value::Function(path) => may(path),
-                Value::Place(place) => code
-                    .held(place.local)
-                    .runs
-                    .into_iter()
-                    .any(|path| may(path)),
+                Value::Place(place) => code.held(place.local).runs.into_iter().any(&may),
                 Value::Fixed(_) | Value::Untold => false,
             });
         if given {

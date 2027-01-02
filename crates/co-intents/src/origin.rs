@@ -19,6 +19,7 @@ use crate::{
         fits,
         is_language,
         is_outside,
+        keeps,
         short,
     },
     program::{
@@ -41,8 +42,8 @@ use std::{
 const INSIDE: usize = 100;
 /// How many looks one place may take, and all places of a question together: a bound on time and memory for a check that
 /// nobody has tried before. What hangs on a look that is not taken by then is not known.
-const LOOKS: usize = 2_000_000;
-const LOOKS_OF_ALL: usize = 4_000_000;
+const LOOKS: usize = 20_000;
+const LOOKS_OF_ALL: usize = 400_000;
 /// Where the language keeps what changes behind a shared borrow.
 const CELLS: [&str; 3] = ["core::cell::", "std::sync::", "core::sync::"];
 
@@ -444,12 +445,15 @@ impl<'p, 'f> Origin<'p, 'f> {
             all = Ways::nothing();
         }
         for &spot in &reaching.parts {
+            let to = self.to(spot);
+            let element = to.is_some_and(|to| to.steps.contains(&Step::Element));
+            // What is put in beside changes nothing where all so far is from there.
+            if all.settled() && !element {
+                continue;
+            }
             let one = self.write(frame, spot, place);
             let program = self.program;
-            all = match self
-                .to(spot)
-                .is_some_and(|to| to.steps.contains(&Step::Element))
-            {
+            all = match element {
                 // Which element it is that is read is not told.
                 true => all.either(one, move || {
                     format!("one element is set at {}", program.told(spot))
@@ -459,12 +463,14 @@ impl<'p, 'f> Origin<'p, 'f> {
         }
         // What is given beside a borrow that may change the place may go into it.
         for (spot, call, lent) in lent {
-            let into = self.given_beside(frame, spot, call, lent);
             let known = is_language(call.real) && !is_outside(call.real);
-            let puts = call.args.len() > 1 || fits("mem::take", call.real);
+            let takes_over = call.args.len() > 1 || fits("mem::take", call.real);
             // Something else may take the place of what came from there.
-            let lost = puts && all.may_hold() && (into.lacks() || into.hangs());
-            all = all.beside(into);
+            let lost = takes_over && all.may_hold() && !keeps(call.real);
+            // What is put in beside changes nothing where all so far is from there.
+            if !all.settled() {
+                all = all.beside(self.given_beside(frame, spot, call, lent));
+            }
             if !known || lost {
                 all.add(Ways::open(move || {
                     format!("{} may change it, line {}", short(call.real), call.line)
