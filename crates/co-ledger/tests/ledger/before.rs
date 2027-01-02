@@ -52,6 +52,11 @@ use crate::{
     },
 };
 
+/// What `--settled` says of the second sentence, by `older`.
+fn by_coffee(older: DecisionId) -> String {
+    format!("2={older}: Coffee will do; fits: it says the same")
+}
+
 /// A draft that holds for `level` until `ends` and asks for nothing.
 fn rule(level: Level, ends: Ends) -> Outcome<impl FnOnce(Draft) -> Draft> {
     let reach = Reach::of(level, ends)?;
@@ -103,6 +108,17 @@ impl Shop {
         let store = self.0.store();
         store.write(|write| write.add_rows(&[fits.line()], "it fits"))?;
         Ok(())
+    }
+
+    /// The sentence on the coffee, in an order of the tea, that `older` is said to settle.
+    fn settled(&self, older: DecisionId) -> Outcome<DifferenceId> {
+        let said = message(9, "Pour the tea. Coffee if it is out.")?;
+        let order = self.order(TASK, &said, &["T-0001/Tea=Pour the tea."], |d| d)?;
+        let says = Says {
+            settled: vec![by_coffee(older).parse()?],
+            ..otherwise(&["nothing"])?
+        };
+        Ok(self.says(order, &says, &["Tea"])?.otherwise[0].id)
     }
 
     /// The order of the tea, with the one difference that `by` is said to settle.
@@ -344,14 +360,8 @@ fn a_doubt_leaves_the_question_to_the_owner() -> Outcome {
 fn a_sentence_settled_by_an_older_decision_has_a_place_while_that_holds() -> Outcome {
     let shop = Shop::open()?;
     let older = shop.rules(1, COFFEE)?;
-    let said = message(9, "Pour the tea. Coffee if it is out.")?;
-    let order = shop.order(TASK, &said, &["T-0001/Tea=Pour the tea."], |d| d)?;
-    let by = format!("2={older}: Coffee will do; fits: it says the same");
-    let says = Says {
-        settled: vec![by.parse()?],
-        ..otherwise(&["nothing"])?
-    };
-    let id = shop.says(order, &says, &["Tea"])?.otherwise[0].id;
+    let id = shop.settled(older)?;
+    let (order, by) = (id.order, by_coffee(older));
     let states = DifferenceStates::default();
     let rests = |stand| vec![WordLack::Sentence(id, stand)];
     let lacks = || shop.lacks("Tea", Some(&states));
@@ -391,14 +401,8 @@ fn a_sentence_leaves_an_older_decision_that_did_not_settle_it() -> Outcome {
     for state in [DifferenceState::NotAsked, DifferenceState::Refused] {
         let shop = Shop::open()?;
         let older = shop.rules(1, COFFEE)?;
-        let said = message(9, "Pour the tea. Coffee if it is out.")?;
-        let order = shop.order(TASK, &said, &["T-0001/Tea=Pour the tea."], |d| d)?;
-        let by = format!("2={older}: Coffee will do; fits: it says the same");
-        let says = Says {
-            settled: vec![by.parse()?],
-            ..otherwise(&["nothing"])?
-        };
-        let id = shop.says(order, &says, &["Tea"])?.otherwise[0].id;
+        let id = shop.settled(older)?;
+        let order = id.order;
         assert_eq!(shop.ledger()?.unconfirmed_differences(), [id]);
         let states = |state| -> DifferenceStates { [(id, state)].into_iter().collect() };
         for (told, why) in [
@@ -431,19 +435,14 @@ fn an_older_decision_is_named_once_for_a_sentence() -> Outcome {
     let [older, other] = [(1, COFFEE), (2, "Coffee is fine too.")]
         .map(|(day, words)| shop.rules(day, words));
     let (older, other) = (older?, other?);
-    let said = message(9, "Pour the tea. Coffee if it is out.")?;
-    let order = shop.order(TASK, &said, &["T-0001/Tea=Pour the tea."], |d| d)?;
+    let id = shop.settled(older)?;
+    let order = id.order;
     let settled = |by: String| -> Outcome<Says> {
         Ok(Says {
             settled: vec![format!("2={by}").parse()?],
             ..Says::default()
         })
     };
-    let first = Says {
-        otherwise: otherwise(&["nothing"])?.otherwise,
-        ..settled(format!("{older}: Coffee will do; fits: it says the same"))?
-    };
-    let id = shop.says(order, &first, &["Tea"])?.otherwise[0].id;
     let same = settled(format!("{older}: Coffee will do; fits: it says the same"))?;
     let states = |state| -> DifferenceStates { [(id, state)].into_iter().collect() };
     for told in [

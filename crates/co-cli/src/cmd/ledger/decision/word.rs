@@ -548,24 +548,19 @@ impl PutDifferences<'_> {
                 DifferenceStand::Unconfirmed => {
                     let seconds =
                         scales.seconds(difference, &rows, self.store, self.build)?;
-                    match seconds.is_empty() {
+                    let names: Vec<&str> =
+                        seconds.iter().map(|one| directory.label(one)).collect();
+                    let waits = match names.is_empty() {
                         true => format!("nobody is left to confirm it. {}", asks()),
-                        false => {
-                            let names = seconds
-                                .iter()
-                                .map(|one| directory.label(one))
-                                .collect::<Vec<_>>()
-                                .join(" or ");
-                            if new.contains(&id) {
-                                for second in seconds {
-                                    calls.entry(second).or_default().push(id);
-                                }
-                            }
-                            format!(
-                                "it waits for a second person, {names}: `co decision confirm {id}`"
-                            )
-                        }
+                        false => format!(
+                            "it waits for a second person, {}: `co decision confirm {id}`",
+                            names.join(" or ")
+                        ),
+                    };
+                    for second in seconds.into_iter().filter(|_| new.contains(&id)) {
+                        calls.entry(second).or_default().push(id);
                     }
+                    waits
                 }
                 _ => asks(),
             };
