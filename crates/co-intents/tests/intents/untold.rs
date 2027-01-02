@@ -31,6 +31,8 @@ fn what_is_changed_by_an_unknown_step_is_not_known() {
                 ("through_a_struct", Open),
                 ("from_kept", Open),
                 ("by_the_run_before", Open),
+                ("by_a_closure_in_a_closure", Open),
+                ("by_each_in_a_closure", Open),
                 ("by_its_text", Open),
                 ("text_of_any", Open),
                 ("string_of_any", Open),
@@ -74,5 +76,26 @@ fn a_failure_is_the_steps_own_only_behind_known_functions() {
         ways("a_later_one_fails"),
         told([("a_later_one_fails", Open)])
     );
-    assert_eq!(ways("one_of_two_fails"), told([("one_of_two_fails", Open)]));
+    assert_eq!(ways("one_of_two_fails"), told([("one_of_two_fails", Not)]));
+}
+
+/// A value that is changed through a borrow, or comes out of something that held it, may be the step's own failure or not.
+#[test]
+fn a_failure_through_a_borrow_or_a_list_is_not_known() {
+    for function in [
+        "a_lent_one_fails",
+        "a_borrowed_one_fails",
+        "a_replaced_one_fails",
+        "one_through_a_borrow_fails",
+        "one_in_a_list_fails",
+        "one_put_in_a_list_fails",
+        "one_in_some_fails",
+    ] {
+        for must in ["must", "must not"] {
+            let check = format!(
+                "find way out of {function}\nwhere by ?\n{must} after call of checked"
+            );
+            assert_eq!(says(&check), told([(function, Open)]), "{must}");
+        }
+    }
 }
