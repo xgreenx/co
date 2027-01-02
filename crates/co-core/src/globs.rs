@@ -101,6 +101,11 @@ fn reaches_into(glob: &str, folder: &str) -> bool {
         match globs.next() {
             None => return false,
             Some("**") => return true,
+            Some(one) if !one.contains(['*', '?', '[', ']', '{', '}', '\\']) => {
+                if one != segment {
+                    return false;
+                }
+            }
             Some(one) => match Matcher::of(one) {
                 Ok(one) if !one.holds(segment) => return false,
                 Ok(_) => {}

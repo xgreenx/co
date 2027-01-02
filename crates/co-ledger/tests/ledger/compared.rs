@@ -1,5 +1,10 @@
 //! A row held against the owner's words by a separate reader: which rows are read, which findings count, and what answers one.
 
+use std::{
+    fs,
+    os::unix::fs::symlink,
+};
+
 use co_core::{
     Build,
     DecisionId,
@@ -14,6 +19,7 @@ use co_ledger::{
         DifferenceState,
         DifferenceStates,
         HeldRow,
+        OrderWords,
         People,
         Reader,
         RowText,
@@ -21,7 +27,11 @@ use co_ledger::{
         Second,
     },
 };
-use co_store::WordLack;
+use co_store::{
+    OrderWord as _,
+    WordLack,
+    task::Tasks as _,
+};
 
 use crate::{
     decisions::approvals,
@@ -105,9 +115,8 @@ impl Shop {
                 at: "2026-12-17T12:00:00+00:00".parse()?,
             },
         };
-        let none = DifferenceStates::default();
         let ledger = self.ledger()?;
-        let lines = ledger.second(second, Some(&none), &approvals())?;
+        let lines = ledger.second(second, &approvals())?;
         self.0
             .store()
             .write(|write| write.add_rows(&lines, "a second person"))?;
@@ -128,7 +137,8 @@ fn same(why: &str) -> Outcome<Says> {
     })
 }
 
-/// Breaks: read every row; pass over a small one that names a file of keys, or a folder that holds one; or not look again once a row has
+/// Breaks: read every row; pass over a small one that names a file of keys, a folder that holds one, or one in a repository that its
+/// task does not list; or not look again once a row has
 /// more points.
 #[test]
 fn a_large_row_and_one_of_a_risky_file_wait_for_the_reader() -> Outcome {
@@ -141,6 +151,9 @@ fn a_large_row_and_one_of_a_risky_file_wait_for_the_reader() -> Outcome {
         ("build/", 3, true),
         ("build/*.toml", 3, true),
         ("web/", 3, false),
+        ("acme/site: src/till/a.rs", 3, true),
+        ("acme/site: src/a.rs", 3, false),
+        (".github/workflows/ci.yml", 3, true),
     ] {
         shop.plans_tea(file, points, "pours it")?;
         let unread = shop.tea_lacks()?.contains(&WordLack::Unread(order));
@@ -167,6 +180,7 @@ fn a_finding_quotes_a_sentence_of_the_owner_s() -> Outcome {
         .map(|one| one.sentence.as_str())
         .collect();
     assert_eq!(sentences, [SAID, SAID]);
+    assert_eq!(read.unquoted, 1);
     assert_eq!(read.findings[0].otherwise, "it is cold");
     assert!(
         !read.findings[1].otherwise.contains("ghp_"),
@@ -248,7 +262,8 @@ fn a_doubt_puts_the_finding_to_the_owner() -> Outcome {
     Ok(())
 }
 
-/// Breaks: rest the row for the finding beside the difference that the writer gave in its place; or after the owner's no to it.
+/// Breaks: rest the row for the finding beside the difference that the writer gave in its place; or free it once that one is dropped
+/// after the owner's no.
 #[test]
 fn a_difference_takes_the_place_of_its_finding() -> Outcome {
     let shop = Shop::open()?;
@@ -264,6 +279,110 @@ fn a_difference_takes_the_place_of_its_finding() -> Outcome {
         assert!(!matches!(lack, WordLack::Finding(_)), "{lack:?}");
     }
     assert_eq!(lacks(DifferenceState::Agreed)?, []);
+    let drops = Says {
+        dropped: vec!["d1".parse()?],
+        ..Says::default()
+    };
+    shop.says(id.order, &drops, &["Tea"])?;
+    assert_eq!(lacks(DifferenceState::Refused)?, [WordLack::Finding(id)]);
+    Ok(())
+}
+
+/// Breaks: ask anew for what the owner agreed to once the row says it; or take a difference on another sentence for the answer.
+#[test]
+fn a_difference_that_stands_there_answers_a_finding() -> Outcome {
+    let shop = Shop::open()?;
+    shop.plans_tea("a.rs", 8, "pours it")?;
+    let said = format!("{SAID} Bring the milk.");
+    let order = shop.order(TASK, &message(1, &said)?, PARTS, |d| d)?;
+    let differs = [
+        "1: it is poured cold; why: the stove is out",
+        "2: it comes black; why: the milk is off",
+    ];
+    shop.says(order, &otherwise(&differs)?, &["Tea"])?;
+    for (finding, what) in [("f1", "pours it"), ("f2", "pours it cold")] {
+        shop.plans_tea("a.rs", 8, what)?;
+        shop.says(order, &otherwise(&["d1", "d2"])?, &["Tea"])?;
+        let read = shop.reads(order, shop.row("Tea")?, Ok(&[(SAID, "it is cold")]))?;
+        let id = read.findings[0].id;
+        let other = otherwise(&[&format!("{finding}: d2"), "d1"])?;
+        let refused = shop.refused(order, &other, &["Tea"])?;
+        assert!(refused.contains("is not on the sentence of"), "{refused}");
+        assert!(shop.tea_lacks()?.contains(&WordLack::Finding(id)));
+        let met = otherwise(&[&format!("{finding}: d1"), "d2"])?;
+        shop.says(order, &met, &["Tea"])?;
+        assert!(!shop.tea_lacks()?.contains(&WordLack::Finding(id)));
+    }
+    Ok(())
+}
+
+/// Breaks: free a row of what was found while the reader's settings do not read.
+#[test]
+fn a_finding_stays_where_the_reader_s_settings_do_not_read() -> Outcome {
+    let shop = Shop::open()?;
+    let id = shop.found()?;
+    let folder = tempfile::tempdir()?;
+    for file in fs::read_dir(Build::compiled().path())? {
+        let file = file?;
+        symlink(file.path(), folder.path().join(file.file_name()))?;
+    }
+    let settings = folder.path().join("reader.toml");
+    fs::remove_file(&settings)?;
+    fs::write(&settings, "[order]\nsoon = 1\n")?;
+    let build = Build::at(folder.path().to_owned());
+    let store = shop.0.store();
+    let words = OrderWords::read(true, &build, store, store.now())?;
+    let lacks = words.lacks(TASK, &*store.plan(TASK)?, None);
+    assert_eq!(lacks["Tea"], [WordLack::Finding(id)]);
+    assert!(!words.reads_rows());
+    Ok(())
+}
+
+/// Breaks: write down a credential that the error of a reading holds; or say that nothing was found where the claims quoted nobody.
+#[test]
+fn a_reading_without_an_answer_says_so() -> Outcome {
+    let shop = Shop::open()?;
+    let order = shop.large()?;
+    let why = format!("no answer: ghp_{}", "a".repeat(36));
+    let read = shop.reads(order, shop.row("Tea")?, Err(&why))?;
+    let why = read.failed.ok_or("it failed")?;
+    assert!(
+        why.contains("a credential") && !why.contains("ghp_"),
+        "{why}"
+    );
+
+    let claims: Claims<'_> = &[("Pour it cold.", "it is hot")];
+    let read = shop.reads(order, shop.row("Tea")?, Ok(claims))?;
+    let store = shop.0.store();
+    let closed = Build::compiled().closed_tasks()?;
+    let asking = session("local_developer");
+    let reader = Reader::member(store.reading(), &asking, closed);
+    let told = shop.ledger()?.reading_for(&read, store, &reader);
+    assert!(
+        told.starts_with("1 of what a separate reader found"),
+        "{told}"
+    );
+    Ok(())
+}
+
+/// Breaks: show what the plan of a closed task says to who is no member of it, where everybody may read the order.
+#[test]
+fn a_finding_on_a_closed_task_s_row_stays_there_though_its_order_is_open() -> Outcome {
+    const SEALED: &str = "T-0008";
+    let shop = Shop::open()?;
+    let order = shop.large()?;
+    let mut row = shop.row("Tea")?;
+    row.row.task = SEALED.parse()?;
+    let read = shop.reads(order, row, Ok(&[(SAID, "it is cold")]))?;
+    let (store, ledger) = (shop.0.store(), shop.ledger()?);
+    for (key, shown) in [("keeper", true), ("developer", false)] {
+        let session = session(&format!("local_{key}"));
+        let closed = Build::compiled().closed_tasks()?;
+        let reader = Reader::member(store.reading(), &session, closed);
+        let told = ledger.reading_for(&read, store, &reader);
+        assert_eq!(told.contains("it is cold"), shown, "{key}: {told}");
+        assert_eq!(told.contains("/Tea"), shown, "{key}: {told}");
+    }
     Ok(())
 }
 

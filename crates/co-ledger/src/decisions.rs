@@ -58,6 +58,7 @@ pub use compared::{
     Explained,
     Finding,
     HeldRow,
+    Met,
     Second,
     Seconded,
 };

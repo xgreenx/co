@@ -90,6 +90,8 @@ pub(crate) struct Differences {
     /// Whether the company's settings ask for a word on the orders: without that no difference is read, so none was dropped.
     asks: bool,
     standing: Vec<Standing>,
+    /// What the separate reader found on the rows and has no answer yet, each with its row.
+    findings: Vec<(WordLack, Subtask)>,
     /// The others from the orders behind these rows, which a word dropped there or which stand on other rows.
     others: Vec<Given>,
     /// How each wish without work stands, for these rows too; none where nobody told how it stands with the owner.
@@ -115,6 +117,11 @@ impl Differences {
             let id = one.difference.id;
             if !self.others.iter().any(|held| held.difference.id == id) {
                 self.others.push(one);
+            }
+        }
+        for one in other.findings {
+            if !self.findings.contains(&one) {
+                self.findings.push(one);
             }
         }
         self.asks |= other.asks;
@@ -193,14 +200,15 @@ impl Differences {
         ids.into_iter().filter(goes_ahead).collect()
     }
 
-    /// Why a request of the rows is not approved yet, and who moves; none where each goes ahead.
+    /// Why a request of the rows is not approved yet, and who moves; none where each goes ahead and each finding has its answer.
     pub(crate) fn waits(&self) -> Option<PointsWait> {
         let standing = self.standing.iter().filter(|one| !one.goes_ahead());
         let open = standing.map(|one| {
             let id = one.given.difference.id;
             (WordLack::Difference(id, one.stand), &one.row)
         });
-        let open: Vec<(WordLack, &Subtask)> = open.collect();
+        let found = self.findings.iter().map(|(lack, row)| (lack.clone(), row));
+        let open: Vec<(WordLack, &Subtask)> = open.chain(found).collect();
         if open.is_empty() {
             return None;
         }
@@ -210,7 +218,9 @@ impl Differences {
             .collect();
         Some(PointsWait {
             why: whys.join("; "),
-            by: match open.iter().all(|(lack, _)| lack.is_asked()) {
+            by: match open.iter().all(|(lack, _)| {
+                lack.is_asked() || matches!(lack, WordLack::Unseconded(_))
+            }) {
                 true => Mover::Nobody(Comes::Answer),
                 // Only the lead of the rows gives a word on them.
                 false => Mover::Lead,
@@ -350,6 +360,11 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             let on = Differences {
                 asks,
                 standing: standing.collect(),
+                findings: words
+                    .unanswered(&work.text)
+                    .into_iter()
+                    .map(|lack| (lack, work.text.row.clone()))
+                    .collect(),
                 others: words.given_behind(&work.text).map(given).collect(),
                 wishes: wishes
                     .map(|one| (one.id, words.stand(one, &work, states)))

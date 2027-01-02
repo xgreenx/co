@@ -2446,6 +2446,7 @@ fn a_difference_from_an_order_is_asked_of_the_owner() -> Result<(), Box<dyn Erro
                 otherwise,
                 again: Vec::new(),
                 same: Vec::new(),
+                met: Vec::new(),
                 dropped: Vec::new(),
                 rows: Vec::new(),
                 by: LEAD.to_owned(),

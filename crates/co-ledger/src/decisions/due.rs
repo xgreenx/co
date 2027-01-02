@@ -45,6 +45,8 @@ pub struct ReadRule {
     order: Option<OrderToml>,
     /// The paths whose changes a security auditor reviews.
     audited: Vec<PathRule>,
+    /// Whether the settings do not read, so that nobody knows which.
+    is_broken: bool,
 }
 
 impl ReadRule {
@@ -57,7 +59,21 @@ impl ReadRule {
         Ok(ReadRule {
             order: Some(order),
             audited: Routing::load(build)?.audited().cloned().collect(),
+            is_broken: false,
         })
+    }
+
+    /// That of settings which do not read: no further row is read, and what was found stays.
+    pub(crate) fn broken() -> ReadRule {
+        ReadRule {
+            is_broken: true,
+            ..ReadRule::default()
+        }
+    }
+
+    /// Whether what was found on a row rests it.
+    pub(crate) fn keeps_findings(&self) -> bool {
+        self.is_on() || self.is_broken
     }
 
     /// Whether any row is read.
@@ -65,8 +81,9 @@ impl ReadRule {
         self.order.is_some()
     }
 
-    /// Whether `row` of a task that works in `repos` is read. A folder counts where such a path can lie in it, and a path whose
-    /// repository the row leaves open counts for each of `repos`.
+    /// Whether `row`, which can work in `repos`, is read. A folder counts where such a path can lie in it. A path behind a repository's
+    /// name counts for each of that name, one whose repository the row leaves open for each of `repos`, and for every one where there
+    /// are none.
     pub fn is_due(&self, row: &PlanRow, repos: &[Repo]) -> bool {
         let Some(order) = &self.order else {
             return false;
@@ -77,19 +94,22 @@ impl ReadRule {
         let paths = row.paths_in(repos);
         paths.iter().any(|(named, path)| {
             let path = ReadRule::whole_part(path);
-            let mut of = repos.iter().filter(|repo| {
-                named
-                    .as_ref()
-                    .is_none_or(|named| repo.name().eq_ignore_ascii_case(named))
-            });
-            of.any(|repo| {
-                let seen = order.seen.get(repo);
-                seen.is_some_and(|seen| seen.reach(path))
-                    || self
-                        .audited
-                        .iter()
-                        .any(|rule| rule.covers(repo.as_str()) && rule.globs.reach(path))
-            })
+            let is_of = |repo: &str| match named {
+                Some(named) => {
+                    let name = repo.rsplit('/').next();
+                    name.is_some_and(|name| name.eq_ignore_ascii_case(named))
+                }
+                None => {
+                    let mut all = repos.iter();
+                    repos.is_empty()
+                        || all.any(|one| one.as_str().eq_ignore_ascii_case(repo))
+                }
+            };
+            let mut seen = order.seen.iter();
+            seen.any(|(repo, globs)| is_of(repo.as_str()) && globs.reach(path))
+                || self.audited.iter().any(|rule| {
+                    (rule.repo == "*" || is_of(&rule.repo)) && rule.globs.reach(path)
+                })
         })
     }
 

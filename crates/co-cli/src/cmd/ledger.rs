@@ -377,6 +377,7 @@ impl Command for LedgerArgs {
                 let mut printed = format!("{worked}{}", built(worked.planned.as_ref())?);
                 if let Some(word) = &worked.word {
                     printed.push_str(&put(worked.decision.id, None, &word.new)?);
+                    printed.push_str(&puts()?.put_findings(&word.same)?);
                 }
                 printed
             }

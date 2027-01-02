@@ -20,6 +20,7 @@ use co_core::{
     Build,
     Config,
     Env,
+    company::OWNER,
 };
 use co_fixtures::{
     Program as _,
@@ -1431,6 +1432,11 @@ impl Own {
             row: "Bell".to_owned(),
         };
         self.reader.compare(&row, "P-0001".parse()?)?;
+        self.read_rows()
+    }
+
+    /// What the log holds of each reading: what was found, and why nobody read it.
+    fn read_rows(&self) -> Outcome<Vec<(Vec<String>, Option<String>)>> {
         let ledger = Ledger::of(&*self.reader.store)?;
         let read = ledger.read_rows().iter().map(|read| {
             let found = read.findings.iter().map(ToString::to_string);
@@ -1484,5 +1490,44 @@ fn what_was_found_of_a_row_that_changed_meanwhile_does_not_count() -> Outcome {
     let own = desk.rings(&changes)?;
     assert_eq!(own.holds()?, []);
     assert!(fs::read_to_string(plan)?.contains("rings"));
+    Ok(())
+}
+
+/// Breaks: take a day without dollars, or a claude that does not start, for a reader that gave no answer, and the row goes on unread.
+#[test]
+fn a_row_waits_where_no_reading_can_begin() -> Outcome {
+    let desk = Desk::open()?;
+    let own = desk.rings("echo no; exit 1")?;
+    let (claude, away) = (desk.folder("bin/claude"), desk.folder("bin/away"));
+    fs::rename(&claude, &away)?;
+    assert_eq!(own.holds()?, [], "nobody starts");
+    fs::rename(&away, &claude)?;
+    assert_eq!(own.holds()?.len(), 1, "two tries failed");
+    let plan = desk.folder("tasks/T-0001/plan.md");
+    fs::write(plan, BELL.replace("hums", "rings"))?;
+    assert_eq!(own.holds()?.len(), 1, "the day's dollars are spent");
+    assert_eq!(desk.calls(), 2);
+    Ok(())
+}
+
+/// Breaks: pay for a comparison with words that the row's members may not read, and say that nothing was found.
+#[test]
+fn a_row_is_not_held_against_words_that_its_members_may_not_read() -> Outcome {
+    let desk = Desk::open()?;
+    let own = desk.rings(HUMS)?;
+    let log = desk.folder("tasks/decisions/events.jsonl");
+    let order = fs::read_to_string(&log)?;
+    fs::write(&log, order.replace("chat:1", ".tasks/T-0008/intake.md:1"))?;
+    fs::create_dir_all(desk.folder("tasks/T-0008"))?;
+    fs::write(
+        desk.folder("tasks/T-0008/intake.md"),
+        format!("- **{OWNER}, 2026-12-17T09:01Z, chat**: \"Ring it. Softly.\"\n"),
+    )?;
+    let read = own.holds()?;
+    let [(_, Some(why))] = read.as_slice() else {
+        return Err(format!("one reading without an answer: {read:?}").into());
+    };
+    assert!(why.contains("may not read the words"), "{why}");
+    assert_eq!(desk.calls(), 0);
     Ok(())
 }

@@ -436,9 +436,9 @@ pub enum Wait {
 
 impl Wait {
     /// That of `row` of `task`, which lacks `lacks`; none where nothing of them keeps it. A row that a member has goes on past a
-    /// missing word, since its work began, and rests for each difference that the owner did not agree to.
+    /// missing word, since its work began, and rests for what [`WordLack::holds_work`] names.
     pub fn word(task: &TaskId, row: &Row, mut lacks: Vec<WordLack>) -> Option<Wait> {
-        lacks.retain(|one| row.taker().is_none() || one.is_difference());
+        lacks.retain(|one| row.taker().is_none() || one.holds_work());
         let row = Subtask {
             task: task.clone(),
             row: row.id().to_owned(),

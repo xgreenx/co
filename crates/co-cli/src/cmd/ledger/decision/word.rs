@@ -91,8 +91,8 @@ use crate::cmd::{
 pub struct OtherwiseFlags {
     /// What will be otherwise than the owner's words: `nothing`; or once for each, `<number of the sentence, or feature>:
     /// <what comes instead>; why: <why>`, which goes to the owner, or to a second person with `; by P-0001=<the owner's words
-    /// there>; fits: <why>` behind it, where an older decision settles it; or `d1` for one that stands already. Where rows build
-    /// several orders, each behind its own: `P-0001/2: …`.
+    /// there>; fits: <why>` behind it, where an older decision settles it; or `d1` for one that stands already, `f1: d1` where that
+    /// one says what the separate reader found. Where rows build several orders, each behind its own: `P-0001/2: …`.
     #[arg(long, value_name = "WHAT")]
     pub otherwise: Vec<Otherwise>,
     /// A difference that stands on the row and that it gives up, `d1`: the row is built as the owner said.
@@ -137,7 +137,8 @@ pub struct WordFlags {
     #[arg(long, value_name = "NUMBERS")]
     pub follows: Option<Numbers>,
     /// What the separate reader found and is no difference, `f1: <why>`, once for each. A second person confirms it before the
-    /// work begins. One that is a difference goes with `--otherwise "f1: <what comes instead>; why: <why>"`.
+    /// work begins. One that is a difference goes with `--otherwise "f1: <what comes instead>; why: <why>"`, and one that a
+    /// difference says already with `--otherwise "f1: d1"`.
     #[arg(long, value_name = "F…: WHY")]
     pub same: Vec<Explains>,
     /// What will be otherwise.
@@ -223,6 +224,7 @@ impl WordTold {
             again,
             dropped,
             same,
+            met,
             rows,
             ..
         } = given;
@@ -242,7 +244,9 @@ impl WordTold {
             .map(|one| ledger.difference_for(one, tasks, reader));
         let again = again.iter().map(|id| format!("{id} stands there too"));
         let dropped = dropped.iter().map(|id| format!("{id} is dropped there"));
-        let found = same.iter().filter_map(|one| ledger.finding(one.finding));
+        let found = same.iter().map(|one| one.finding);
+        let found = found.chain(met.iter().map(|one| one.finding));
+        let found = found.filter_map(|id| ledger.finding(id));
         let found = found.map(|(_, finding)| ledger.finding_for(finding, tasks, reader));
         let lines = otherwise.chain(again).chain(dropped).chain(found);
         let lines: String = lines.map(|line| format!("- {line}\n")).collect();
@@ -325,7 +329,6 @@ impl DecisionWord {
             let new: Vec<DifferenceId> =
                 word.otherwise.iter().map(|one| one.id).collect();
             company.can_ask(write, &new, self.task.as_ref())?;
-            office.answers_findings(&ledger, &word)?;
             let after = Ledger::of(write)?;
             Ok(Some(WordTold::of(&word, &after, &*write, &office.reads()?)))
         })
@@ -364,18 +367,16 @@ impl Pen<'_> {
     /// Refused where the caller does not lead the row of a finding of `ledger` that `word` answers, or where nobody is left to confirm that
     /// one is no difference.
     fn answers_findings(&self, ledger: &Ledger, word: &WordGiven) -> Result<(), Refusal> {
-        let given = word.otherwise.iter().filter_map(|one| one.finding);
-        let same: Vec<FindingId> = word.same.iter().map(|one| one.finding).collect();
-        for id in given.chain(same.iter().copied()) {
+        for id in word.answered() {
             if let Some((read, _)) = ledger.finding(id) {
                 self.leads(Some(&read.row.row.task))?;
             }
         }
-        if same.is_empty() {
+        if word.same.is_empty() {
             return Ok(());
         }
         let people = People::load(self.office.store, self.build)?;
-        for id in same {
+        for id in word.same.iter().map(|one| one.finding) {
             let Some((read, finding)) = ledger.finding(id) else {
                 continue;
             };
@@ -424,7 +425,7 @@ impl Pen<'_> {
         )
     }
 
-    /// Records `says` on what `on` names, of `ledger`.
+    /// Records `says` on what `on` names, of `ledger`. Refused where it answers a finding that is not the caller's to answer.
     pub(crate) fn worded(
         &self,
         write: &mut Write<'_>,
@@ -439,6 +440,7 @@ impl Pen<'_> {
         };
         let approvals = &self.config.approvals;
         let word = ledger.word(on, says, signature, approvals)?;
+        self.answers_findings(ledger, &word)?;
         let built = match on.part {
             WordFor::Rows(_) => &[][..],
             WordFor::Order { built, .. } => built,

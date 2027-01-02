@@ -3230,6 +3230,7 @@ fn a_second_person_hears_what_the_owner_has_and_no_closed_task() -> Outcome {
         ],
         again: Vec::new(),
         same: Vec::new(),
+        met: Vec::new(),
         dropped: Vec::new(),
         rows: Vec::new(),
         by: "manager".to_owned(),

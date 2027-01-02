@@ -75,6 +75,7 @@ pub(crate) fn no_word() -> WordGiven {
         otherwise: Vec::new(),
         again: Vec::new(),
         same: Vec::new(),
+        met: Vec::new(),
         dropped: Vec::new(),
         rows: Vec::new(),
         by: "dry-lead".to_owned(),

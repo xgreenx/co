@@ -184,7 +184,7 @@ impl DecisionShow {
         let read = ledger.readings(|read| read.order == self.id).into_iter();
         let read = read.map(|read| {
             let waits = read.findings.iter().filter(|one| {
-                let lack = ledger.lack_of(one, &read.row, None);
+                let lack = ledger.lack_of(one, &read.row);
                 matches!(lack, Some(WordLack::Unseconded(_)))
                     && ledger.shows_finding(one, office.store, reader)
             });

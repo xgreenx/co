@@ -231,13 +231,13 @@ impl DecisionConfirm {
         })
     }
 
-    /// Records what the caller says of the finding `id`, where the owner's answers are `told`. Refused for whoever is no second person for
-    /// it.
+    /// Records what the caller says of the finding `id`. Refused for whoever is no second person for it, and for a doubt that no question
+    /// can put to the owner.
     fn is_none(
         &self,
         write: &mut Write<'_>,
         ledger: &Ledger,
-        (id, told): (FindingId, Option<&DifferenceStates>),
+        id: FindingId,
         office: &Pen<'_>,
     ) -> Result<String, Refusal> {
         let by = office.caller()?;
@@ -250,7 +250,7 @@ impl DecisionConfirm {
                 at: office.now,
             },
         };
-        let lines = ledger.second(second, told, &office.config.approvals)?;
+        let lines = ledger.second(second, &office.config.approvals)?;
         if let (Some((read, finding)), Some((_, giver))) =
             (ledger.finding(id), ledger.explained(id))
         {
@@ -264,9 +264,9 @@ impl DecisionConfirm {
                     seconds.iter().map(|one| directory.label(one)).collect();
                 return Err(Refusal::new(match names.is_empty() {
                     true => format!(
-                        "nobody is left to confirm {id}: `co decision word {} --otherwise \"f{}: <what comes instead>; why: <why>\"` \
-                         asks {OWNER}",
-                        id.order, id.number
+                        "nobody is left to confirm {id}: `co decision word {} --row {} --otherwise \"f{}: <what comes instead>; why: \
+                         <why>\"` asks {OWNER}",
+                        id.order, read.row.row, id.number
                     ),
                     false => format!(
                         "{id} waits for another: {} confirms it",
@@ -276,6 +276,13 @@ impl DecisionConfirm {
             }
         }
         write.add_rows(&lines, "whether what a reader found is a difference")?;
+        if doubt.is_some() {
+            let after = Ledger::of(write)?;
+            let asked = after.differences(id.order);
+            let asked = asked.filter(|one| one.finding == Some(id));
+            let asked: Vec<DifferenceId> = asked.map(|one| one.id).collect();
+            office.company().can_ask(write, &asked, None)?;
+        }
         Ok(match doubt {
             None => format!("{id}: confirmed: it is no difference\n"),
             Some(doubt) => format!("{id}: in doubt, so {OWNER} is asked: {doubt}\n"),
@@ -291,8 +298,7 @@ impl DecisionConfirm {
     ) -> Result<String, Refusal> {
         let told = match &self.what {
             ToConfirm::Difference(id) => office.told(id.order, daemon)?,
-            ToConfirm::Finding(id) => office.told(id.order, daemon)?,
-            ToConfirm::Decision(_) | ToConfirm::Line(_) => None,
+            ToConfirm::Finding(_) | ToConfirm::Decision(_) | ToConfirm::Line(_) => None,
         };
         office.store.write(|write| {
             let ledger = Ledger::of(write)?;
@@ -310,7 +316,7 @@ impl DecisionConfirm {
                     return self.fits(write, &ledger, (*id, told.as_ref()), office);
                 }
                 ToConfirm::Finding(id) => {
-                    return self.is_none(write, &ledger, (*id, told.as_ref()), office);
+                    return self.is_none(write, &ledger, *id, office);
                 }
                 ToConfirm::Decision(id) => {
                     let order = ledger.recorded(*id);

@@ -43,9 +43,18 @@ pub enum WordLack {
 }
 
 impl WordLack {
-    /// Whether it is a difference that the owner did not agree to, which holds a row in work too.
-    pub fn is_difference(&self) -> bool {
-        matches!(self, WordLack::Difference(..))
+    /// Whether it holds a row in work too: a difference that the owner did not agree to, and what the separate reader found while it
+    /// has no answer, which may be one.
+    pub fn holds_work(&self) -> bool {
+        match self {
+            WordLack::Difference(..) | WordLack::Finding(_) | WordLack::Unseconded(_) => {
+                true
+            }
+            WordLack::Place(_)
+            | WordLack::Word(_)
+            | WordLack::Sentence(..)
+            | WordLack::Unread(_) => false,
+        }
     }
 
     /// Whether the owner's answer alone ends it.
@@ -113,9 +122,9 @@ impl fmt::Display for WordLackTold<'_> {
                 let (order, number) = (id.order, id.number);
                 write!(
                     f,
-                    "the reader found {id}, as `co decision show {order} --said` prints: `co decision word {order} --otherwise \"f{number}: \
-                     <what comes instead>; why: <why>\"` asks {OWNER}, or `--same \"f{number}: <why it is no difference>\"` a second \
-                     person"
+                    "the reader found {id}, as `co decision show {order} --said` prints: `co decision word {order} --row {row} --otherwise \
+                     \"f{number}: <what comes instead>; why: <why>\"` asks {OWNER}, `--otherwise \"f{number}: d1\"` names a difference \
+                     that stands there and says it already, and `--same \"f{number}: <why it is no difference>\"` asks a second person"
                 )
             }
             WordLack::Unseconded(id) => write!(

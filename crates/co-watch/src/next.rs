@@ -2,7 +2,10 @@
 //! move PRs red at their head: what `co next` prints, each task read as the owner watch reads it.
 
 use std::{
-    collections::BTreeMap,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
     fmt,
     sync::Arc,
     time::Duration,
@@ -1075,8 +1078,10 @@ impl Reads<'_> {
         let Some(ledger) = self.ledger.filter(|_| words.holds_rows()) else {
             return Ok(());
         };
+        let called = ledger.unseconded();
+        let tasks: BTreeSet<&str> = called.into_values().map(TaskId::as_str).collect();
         let mut people = None;
-        for task in open {
+        for task in open.iter().filter(|task| tasks.contains(task.id.as_str())) {
             let plan = self.store.plan(&task.id)?;
             let lacks = words.lacks(&task.id, &plan, Some(states));
             let waiting = lacks.values().flatten().filter_map(|lack| match lack {

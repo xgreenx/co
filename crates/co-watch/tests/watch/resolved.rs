@@ -542,6 +542,7 @@ fn a_standing_row_that_a_new_order_rests_is_told_to_its_lead_once() {
         otherwise: Vec::new(),
         again: Vec::new(),
         same: Vec::new(),
+        met: Vec::new(),
         dropped: Vec::new(),
         rows: desk
             .store
@@ -583,6 +584,7 @@ fn whoever_has_a_row_hears_that_it_rests_and_that_it_goes_on() {
             again: Vec::new(),
             dropped,
             same: Vec::new(),
+            met: Vec::new(),
             rows,
             by: "dry-lead".to_owned(),
             at: "2026-12-17T11:00:00+00:00".parse().unwrap(),

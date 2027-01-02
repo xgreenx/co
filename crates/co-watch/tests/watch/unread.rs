@@ -1,6 +1,7 @@
 //! The unread rows duty: which row is read when, and who hears what was found.
 
 use std::{
+    collections::BTreeMap,
     error::Error,
     fs,
     slice,
@@ -38,6 +39,7 @@ use co_watch::{
     },
     unread::{
         ComparesRows,
+        RowReading,
         UnreadRows,
     },
 };
@@ -58,11 +60,17 @@ struct Scripted {
     store: Arc<Store>,
     finds: Result<Vec<Claim>, String>,
     asked: Mutex<Vec<String>>,
+    /// What keeps the reading of a row from its end, by the row.
+    kept: BTreeMap<&'static str, Result<RowReading, Refusal>>,
 }
 
 impl ComparesRows for Scripted {
-    fn compare(&self, row: &Subtask, order: DecisionId) -> Result<(), Refusal> {
-        self.asked.lock().expect("the asks").push(row.to_string());
+    fn compare(&self, row: &Subtask, order: DecisionId) -> Result<RowReading, Refusal> {
+        let name = row.to_string();
+        self.asked.lock().expect("the asks").push(name.clone());
+        if let Some(kept) = self.kept.get(name.as_str()) {
+            return kept.clone();
+        }
         let approvals = Config::load(&Build::compiled())
             .expect("settings")
             .approvals;
@@ -83,7 +91,7 @@ impl ComparesRows for Scripted {
         self.store
             .write(|write| write.add_rows(slice::from_ref(&line), "read"))
             .expect("a write");
-        Ok(())
+        Ok(RowReading::Done)
     }
 }
 
@@ -118,6 +126,7 @@ impl Case {
             store: Arc::clone(&desk.store),
             finds: finds.map(claim).map_err(str::to_owned),
             asked: Mutex::default(),
+            kept: BTreeMap::new(),
         };
         Ok(Case {
             desk,
@@ -126,8 +135,24 @@ impl Case {
         })
     }
 
-    /// A pass: which rows were read, what was sent, and whether another follows at once.
+    /// The same, where `kept` keeps the reading of `row` from its end.
+    fn keeping(
+        mut self,
+        row: &'static str,
+        kept: Result<RowReading, Refusal>,
+    ) -> Outcome<Case> {
+        let reads = Arc::get_mut(&mut self.reads).ok_or("nobody else holds it")?;
+        reads.kept.insert(row, kept);
+        Ok(self)
+    }
+
+    /// A pass: which rows were read, what was sent, and whether another follows.
     fn pass(&self) -> Outcome<(Vec<String>, Vec<Sent>, bool)> {
+        self.pass_at(NOW)
+    }
+
+    /// The same at `now`.
+    fn pass_at(&self, now: &str) -> Outcome<(Vec<String>, Vec<Sent>, bool)> {
         let mut config = Config::load(&Build::compiled())?;
         config.routing.asks_word = self.asks_word;
         let mut duty = UnreadRows {
@@ -139,7 +164,7 @@ impl Case {
             reads: Arc::clone(&self.reads) as Arc<_>,
             due: None,
         };
-        self.desk.at(NOW);
+        self.desk.at(now);
         let passed = self.desk.duties.turn(&mut duty);
         let Passed::Told(ids) = passed else {
             return Err(format!("the pass did not run: {passed:?}").into());
@@ -152,7 +177,7 @@ impl Case {
             .expect("the asks")
             .drain(..)
             .collect();
-        let again = duty.next(NOW.parse()?).is_some();
+        let again = duty.next(now.parse()?).is_some();
         Ok((asked, sent.collect(), again))
     }
 }
@@ -201,6 +226,55 @@ fn the_lead_hears_of_a_row_that_nobody_read() -> Outcome {
     assert!(sent.notice && sent.text.contains("no answer in 60 s"));
     let (asked, sent, _) = case.pass()?;
     assert_eq!((asked.len(), sent.len()), (0, 0));
+    Ok(())
+}
+
+/// Breaks: try the same row at each pass and no other; tell its lead at each try, or never; or try it no more.
+#[test]
+fn a_row_that_cannot_be_read_keeps_no_other_from_its_reading() -> Outcome {
+    let case = Case::open(LARGE, Ok("it hums"))?
+        .keeping("T-0001/Bell", Err(Refusal::new("two rows are named Bell")))?;
+    let (asked, sent, more) = case.pass()?;
+    assert_eq!((asked, more), (vec!["T-0001/Bell".to_owned()], true));
+    let [sent] = sent.as_slice() else {
+        return Err(format!("one message: {sent:?}").into());
+    };
+    assert_eq!((&sent.to[..], sent.notice), (&[LEAD.to_owned()][..], false));
+    assert!(
+        sent.text.contains("two rows are named Bell"),
+        "{}",
+        sent.text
+    );
+    let (asked, sent, more) = case.pass()?;
+    assert_eq!((asked, more), (vec!["T-0001/Tower".to_owned()], true));
+    assert_eq!(sent.len(), 1, "what was found of it");
+    assert_eq!(case.pass()?.0, [""; 0]);
+    let (asked, sent, _) = case.pass_at("2026-12-18T10:10:00Z")?;
+    assert_eq!((asked.len(), sent.len()), (1, 0));
+    Ok(())
+}
+
+/// Breaks: take a day without dollars for a reading that failed; ask for one at each pass; or tell the lead each hour.
+#[test]
+fn rows_wait_while_no_reading_begins() -> Outcome {
+    let none = RowReading::NoneBegins("the day's dollars are spent".to_owned());
+    let case = Case::open(LARGE, Ok("it hums"))?.keeping("T-0001/Bell", Ok(none))?;
+    let (asked, sent, more) = case.pass()?;
+    assert_eq!((asked.len(), more), (1, true));
+    let [sent] = sent.as_slice() else {
+        return Err(format!("one message: {sent:?}").into());
+    };
+    assert_eq!(sent.to, [LEAD]);
+    for text in ["dollars are spent", "T-0001/Bell", "T-0001/Tower"] {
+        assert!(sent.text.contains(text), "{text}: {}", sent.text);
+    }
+    let heard = |now: &str| -> Outcome<(usize, usize)> {
+        let (asked, sent, _) = case.pass_at(now)?;
+        Ok((asked.len(), sent.len()))
+    };
+    assert_eq!(heard(NOW)?, (0, 0));
+    assert_eq!(heard("2026-12-18T11:00:00Z")?, (1, 0));
+    assert_eq!(heard("2026-12-19T00:00:00Z")?, (1, 1));
     Ok(())
 }
 

@@ -2,6 +2,7 @@
 //! soon as its text or the order is written. Whoever answers for the row hears what was found.
 
 use std::{
+    collections::BTreeMap,
     io,
     sync::Arc,
     time::Duration,
@@ -33,12 +34,14 @@ use co_store::{
     order::Subtask,
     roster::Directory,
     settings::Settings,
+    stamp::UtcDay as _,
     store::ReadStore,
     task::Tasks as _,
 };
 use jiff::{
     SignedDuration,
     Timestamp,
+    civil::Date,
 };
 use serde::{
     Deserialize,
@@ -58,14 +61,25 @@ use crate::{
 
 /// How often a pass looks where no news brings one.
 const EVERY: Duration = Duration::from_secs(60 * 60);
-/// How long the duty rests after a reading that could not be written down.
-const AGAIN: SignedDuration = SignedDuration::from_mins(1);
+/// How long a row rests after a reading of it that could not be written down.
+const AGAIN: SignedDuration = SignedDuration::from_mins(10);
+/// How long all of them rest where no reading begins.
+const HOURLY: SignedDuration = SignedDuration::from_hours(1);
+
+/// What came of the reading of a row.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RowReading {
+    /// It is written down: what was found, or that the reader gave no answer.
+    Done,
+    /// None of any row begins for now, and nothing is written down: why.
+    NoneBegins(String),
+}
 
 /// Has the separate reader read one row.
 pub trait ComparesRows: Send + Sync {
     /// Holds `row` as it is now against `order` and writes down what was found, or that the reader gave no answer. Refused where
     /// neither could be written.
-    fn compare(&self, row: &Subtask, order: DecisionId) -> Result<(), Refusal>;
+    fn compare(&self, row: &Subtask, order: DecisionId) -> Result<RowReading, Refusal>;
 }
 
 /// The unread rows duty.
@@ -92,6 +106,46 @@ pub struct ReadingsHeard {
     /// How many readings of the log somebody heard of.
     #[serde(default)]
     pub heard: usize,
+    /// The rows whose reading could not be written down.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub stuck: Vec<StuckRow>,
+    /// Since when no reading began; none where the last one did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stopped: Option<Stopped>,
+}
+
+/// A row whose reading could not be written down.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StuckRow {
+    /// The row.
+    pub row: Subtask,
+    /// The order that it is held against.
+    pub order: DecisionId,
+    /// When the last try ended.
+    pub at: Timestamp,
+}
+
+impl StuckRow {
+    fn is(&self, (row, order): &(Subtask, DecisionId)) -> bool {
+        self.row == *row && self.order == *order
+    }
+}
+
+/// That no reading of any row began.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Stopped {
+    /// When the last one was asked for.
+    pub at: Timestamp,
+    /// The day on which the leads heard of it.
+    pub told: Date,
+}
+
+impl ReadingsHeard {
+    /// When `unread` may be read, where a reading begins at all.
+    fn due(&self, unread: &(Subtask, DecisionId), now: Timestamp) -> Timestamp {
+        let stuck = self.stuck.iter().find(|one| one.is(unread));
+        stuck.map_or(now, |stuck| stuck.at + AGAIN)
+    }
 }
 
 impl UnreadRows {
@@ -104,7 +158,7 @@ impl UnreadRows {
         let projects = OrderWords::<Ledger, ReadStore>::projects(&self.build);
         let words =
             OrderWords::of(ledger, projects, &*self.store, now).with_reader(&self.build);
-        if !words.holds_rows() {
+        if !words.reads_rows() {
             return Ok(Vec::new());
         }
         let mut unread = Vec::new();
@@ -127,6 +181,96 @@ impl UnreadRows {
         Ok(unread)
     }
 
+    /// Who leads the task of `row`, else any team lead.
+    fn lead(&self, row: &Subtask) -> Result<String, PassError> {
+        let (_, lead) = self.staff.led(&row.task, &self.settings.now())?;
+        Ok(lead.unwrap_or_else(|| TEAM_LEAD.to_owned()))
+    }
+
+    /// Has the first of `unread` read that is due, and says to their leads what stands in the way: of that one, or of all.
+    fn reads_one(
+        &mut self,
+        told: &mut ReadingsHeard,
+        mut unread: Vec<(Subtask, DecisionId)>,
+        now: Timestamp,
+    ) -> Result<Vec<Tell>, PassError> {
+        told.stuck
+            .retain(|one| unread.iter().any(|row| one.is(row)));
+        let stopped = told.stopped.as_ref().map(|stopped| stopped.at + HOURLY);
+        if let Some(until) = stopped.filter(|until| *until > now) {
+            self.due = (!unread.is_empty()).then_some(until);
+            return Ok(Vec::new());
+        }
+        let mut tells = Vec::new();
+        if let Some(at) = unread.iter().position(|one| told.due(one, now) <= now) {
+            let (row, order) = &unread[at];
+            match self.reads.compare(row, *order) {
+                Ok(RowReading::Done) => {
+                    told.stopped = None;
+                    told.stuck.retain(|one| !one.is(&unread[at]));
+                    unread.remove(at);
+                }
+                Ok(RowReading::NoneBegins(why)) => {
+                    tracing::warn!(why, "no row is held against the owner's words");
+                    let today = now.utc_day();
+                    let heard = told.stopped.as_ref().map(|stopped| stopped.told);
+                    if heard != Some(today) {
+                        tells = self.none_begins(&unread, &why)?;
+                    }
+                    told.stopped = Some(Stopped {
+                        at: now,
+                        told: today,
+                    });
+                    self.due = Some(now + HOURLY);
+                    return Ok(tells);
+                }
+                Err(error) => {
+                    tracing::warn!(%row, %order, %error, "what a reader found of a row is not written down");
+                    let known = told.stuck.iter().position(|one| one.is(&unread[at]));
+                    match known {
+                        Some(known) => told.stuck[known].at = now,
+                        None => {
+                            let text = format!(
+                                "No separate reader can hold {row} against {order}, so the row rests: {error}\nMend what stops it: it is \
+                                 tried again every {} minutes.",
+                                AGAIN.as_mins()
+                            );
+                            tells.push(Tell::act(self.lead(row)?, text, Wake::Now));
+                            told.stuck.push(StuckRow {
+                                row: row.clone(),
+                                order: *order,
+                                at: now,
+                            });
+                        }
+                    }
+                }
+            }
+        }
+        self.due = unread.iter().map(|one| told.due(one, now)).min();
+        Ok(tells)
+    }
+
+    /// What each lead of a row of `unread` hears where none is read: why, and which of theirs rest for it.
+    fn none_begins(
+        &self,
+        unread: &[(Subtask, DecisionId)],
+        why: &str,
+    ) -> Result<Vec<Tell>, PassError> {
+        let mut leads: BTreeMap<String, String> = BTreeMap::new();
+        for (row, order) in unread {
+            let rows = leads.entry(self.lead(row)?).or_default();
+            rows.push_str(&format!("\n- {row}, for {order}"));
+        }
+        let tells = leads.into_iter().map(|(lead, rows)| {
+            let text = format!(
+                "No separate reader holds a row against the owner's words for now: {why}\nIt is tried again every hour. Until then nobody \
+                 takes these:{rows}"
+            );
+            Tell::notice(lead, text, Wake::Ride)
+        });
+        Ok(tells.collect())
+    }
+
     /// The session of the member `name`; none where it names nobody, or several.
     fn session(&self, name: &str) -> Result<Option<String>, Refusal> {
         let directory = Directory::load(&self.store).map_err(Refusal::from)?;
@@ -138,25 +282,31 @@ impl UnreadRows {
     /// hears of a finding with the row that rests for it.
     fn tells(&self, ledger: &Ledger, read: &Compared) -> Result<Option<Tell>, PassError> {
         let (order, row) = (read.order, &read.row.row);
-        let (_, lead) = self.staff.led(&row.task, &self.settings.now())?;
-        if let Some(why) = &read.failed {
+        let lead = self.lead(row)?;
+        let why = match (&read.failed, read.unquoted) {
+            (Some(why), _) => Some(why.clone()),
+            (None, 0) => None,
+            (None, count) => Some(format!(
+                "{count} of what it found quotes no words of the owner's, and is not kept"
+            )),
+        };
+        if let Some(why) = why.filter(|_| read.findings.is_empty()) {
             let text = format!(
                 "No separate reader held {row} against {order}, and the row goes on without one: {why}\nCompare them yourself: \
                  `co decision show {order} --said` prints the owner's words."
             );
-            let lead = lead.unwrap_or_else(|| TEAM_LEAD.to_owned());
             return Ok(Some(Tell::notice(lead, text, Wake::Ride)));
         }
         let open = read.findings.iter().filter(|finding| {
             matches!(
-                ledger.lack_of(finding, &read.row, None),
+                ledger.lack_of(finding, &read.row),
                 Some(WordLack::Finding(_))
             )
         });
         let open: Vec<FindingId> = open.map(|finding| finding.id).collect();
         let writer = ledger.writer(order, row).map(|name| self.session(name));
         let writer = writer.transpose()?.flatten();
-        let Some(writer) = writer.filter(|writer| Some(writer) != lead.as_ref()) else {
+        let Some(writer) = writer.filter(|writer| *writer != lead) else {
             return Ok(None);
         };
         let lines: String = open
@@ -198,17 +348,11 @@ impl Duty for UnreadRows {
         }
         let mut ledger = Ledger::of(&*self.store)?;
         let unread = self.unread(&ledger, now)?;
-        if let Some((row, order)) = unread.first() {
-            match self.reads.compare(row, *order) {
-                Ok(()) => self.due = (unread.len() > 1).then_some(now),
-                Err(error) => {
-                    tracing::warn!(%row, %order, %error, "what a reader found of a row is not written down");
-                    self.due = Some(now + AGAIN);
-                }
-            }
+        let has_unread = !unread.is_empty();
+        let mut tells = self.reads_one(told, unread, now)?;
+        if has_unread {
             ledger = Ledger::of(&*self.store)?;
         }
-        let mut tells = Vec::new();
         for read in ledger.read_rows().iter().skip(told.heard) {
             tells.extend(self.tells(&ledger, read)?);
         }
