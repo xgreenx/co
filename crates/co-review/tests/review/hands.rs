@@ -399,7 +399,13 @@ fn a_line_of_another_log_names_nobody_else() -> Outcome {
     let called = |by: &str| {
         format!(r#"{{"v":1,"kind":"rest-end","at":"{AT}","name":"dev-x","by":"{by}"}}"#)
     };
+    let judged = format!(
+        r#"{{"v":1,"kind":"judged","id":"P-0001","why":"built","by":"judge","at":"{AT}"}}"#
+    );
     let lines = [
+        // What a decision was judged to be is the daemon's word alone.
+        ("developer", "decisions", judged.clone(), false),
+        ("manager", "decisions", judged, false),
         ("developer", "notes", moved("local_developer"), true),
         ("developer", "notes", moved("aud-9"), false),
         ("developer", "notes", moved("reader"), true),

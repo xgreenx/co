@@ -9,17 +9,22 @@ use co_core::{
     DecisionId,
     Refusal,
     SystemClock,
+    WATCHER,
 };
-use co_ledger::decisions::{
-    Cuts as _,
-    Draft,
-    Ends,
-    Ledger,
-    Level,
-    OwnerAsked,
-    Reach,
-    Spoken,
-    Wanted,
+use co_ledger::{
+    Signature,
+    decisions::{
+        Cuts as _,
+        Draft,
+        Ends,
+        Ledger,
+        Level,
+        OwnerAsked,
+        Reach,
+        Spoken,
+        Wanted,
+    },
+    notes::Notes,
 };
 use co_messages::{
     msg::question::{
@@ -111,6 +116,16 @@ impl Decides for LedgerDecides {
             let now: At = SystemClock.now().into();
             let (decision, line) = ledger.add(checked, now)?;
             write.add_rows(&[line], "decision")?;
+            if let Some(old) = decision.supersedes {
+                let signature = Signature {
+                    by: WATCHER,
+                    at: now,
+                };
+                let replaced = (old, decision.id);
+                let (lines, _) =
+                    Notes::legible(write)?.decision_replaced(replaced, signature, approvals)?;
+                write.add_rows(&lines, "notes a decision touches")?;
+            }
             let company = Company::watcher(&set.config, &set.build, self.store.as_ref());
             // The decision stands; its page is printed again with the task's next change.
             if let Err(error) = company.print_decisions(write, about.task.as_str()) {

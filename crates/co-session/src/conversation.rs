@@ -337,7 +337,7 @@ impl Reads {
     /// The name of what a transcript is read to: saved reads are read back only by a build that has the same. A change
     /// of what they take of a line, or of the form they are saved in, takes a new name, and every transcript is read
     /// again.
-    const NAME: &str = "13840470616c2c55178edfa2d9139018b0cd58efb29ed45ab5668505a07a39ac";
+    const NAME: &str = "544d4d0d022b2db5c4dab466fb3c505513e11474ec00939810d7d188953233fd";
 
     /// The reads [`Reads::save`] wrote at `path`; none when there is no file there, or a build that reads
     /// transcripts otherwise wrote it.

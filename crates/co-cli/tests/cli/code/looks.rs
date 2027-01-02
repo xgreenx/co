@@ -4,19 +4,13 @@ use std::{
     fmt::Write as _,
     fs,
     io::Write as _,
-    path::PathBuf,
     process::{
         Command,
         Stdio,
     },
 };
 
-use co_cli::cmd::hook::call::{
-    ToolCall,
-    ToolResponse,
-};
 use co_fixtures::github::Repo as _;
-use serde::Serialize;
 
 use super::{
     Asks,
@@ -27,7 +21,6 @@ use super::{
     STOP,
     World,
     long,
-    shell,
 };
 
 const TERRAFORM: &str = "provider \"aws\" {\n  region = \"eu\"\n}\n\n# Mail.\nresource \"queue\" \"mail\" {\n  name = \"mail\"\n\n  \
@@ -338,8 +331,7 @@ fn a_history_that_is_cut_says_how_it_goes_on() -> Outcome {
     Ok(())
 }
 
-/// Breaks: take one of several commits whose ids begin the same, or say that there is none; or let the hook behind a plain command
-/// fail at such a word.
+/// Breaks: take one of several commits whose ids begin the same, or say that there is none.
 #[test]
 fn a_short_id_of_several_commits_is_refused_with_their_names() -> Outcome {
     let world = World::new()?;
@@ -376,38 +368,6 @@ fn a_short_id_of_several_commits_is_refused_with_their_names() -> Outcome {
     }
     let whole = world.code(&["--at", one, "."])?;
     assert_ne!(whole.code, Some(2), "{whole}");
-
-    #[derive(Serialize)]
-    struct Shown {
-        session_id: &'static str,
-        tool_use_id: &'static str,
-        cwd: PathBuf,
-        #[serde(flatten)]
-        call: ToolCall,
-    }
-    let shown = Shown {
-        session_id: Asks::NAME,
-        tool_use_id: "toolu_1",
-        cwd: world.clone.clone(),
-        call: ToolCall {
-            tool_response: Some(ToolResponse {
-                stdout: Some("    let kept = Kept;".to_owned()),
-                ..ToolResponse::default()
-            }),
-            ..shell(&format!("git show {}:src/main.rs", &one[..4]))
-        },
-    };
-    let mut hook = world
-        .command(&["hook", "beside", "--room", "9000"])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()?;
-    let mut stdin = hook.stdin.take().ok_or("no standard input")?;
-    stdin.write_all(&serde_json::to_vec(&shown)?)?;
-    drop(stdin);
-    let beside = Done::of(hook.wait_with_output()?)?;
-    assert_eq!((beside.code, &*beside.stdout), (Some(0), ""), "{beside}");
     Ok(())
 }
 
