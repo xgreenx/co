@@ -613,19 +613,29 @@ impl Passes {
     }
 }
 
-/// Those that say of a failure only whether it is one: it is gone where nobody looks at that.
-const SAYING: [Named; 8] = [
+/// Those that say something of a failure, such as whether it is one: it is gone where nobody looks at that.
+const SAYING: [Named; 16] = [
     ("Option", "is_none"),
     ("Option", "is_none_or"),
     ("Option", "is_some"),
     ("Option", "is_some_and"),
+    ("Ord", "cmp"),
+    ("PartialEq", "eq"),
+    ("PartialEq", "ne"),
+    ("PartialOrd", "ge"),
+    ("PartialOrd", "gt"),
+    ("PartialOrd", "le"),
+    ("PartialOrd", "lt"),
+    ("PartialOrd", "partial_cmp"),
     ("Result", "is_err"),
     ("Result", "is_err_and"),
     ("Result", "is_ok"),
     ("Result", "is_ok_and"),
 ];
+/// Those that end something without a look at it.
+const ENDING: [Named; 2] = [("mem", "drop"), ("mem", "forget")];
 /// Those that drop a failure or put something else in its place.
-const LOSING: [Named; 17] = [
+const LOSING: [Named; 15] = [
     ("Option", "map_or"),
     ("Option", "map_or_else"),
     ("Option", "or"),
@@ -641,36 +651,32 @@ const LOSING: [Named; 17] = [
     ("Result", "unwrap_or"),
     ("Result", "unwrap_or_default"),
     ("Result", "unwrap_or_else"),
-    ("mem", "drop"),
-    ("mem", "forget"),
 ];
 /// Those that run a closure on the failure, which may drop it or give it back.
 const DECIDED: [Named; 2] = [("Option", "or_else"), ("Result", "or_else")];
-/// Those whose answer still holds the failure.
-const KEEPING_FAILURE: [Named; 17] = [
+/// Those whose answer still holds the failure of the first that they are given.
+const KEEPING_FAILURE: [Named; 18] = [
     ("Clone", "clone"),
-    ("From", "from"),
     ("Future", "poll"),
-    ("Into", "into"),
+    ("Option", "and"),
     ("Option", "and_then"),
     ("Option", "as_deref_mut"),
     ("Option", "filter"),
     ("Option", "flatten"),
     ("Option", "take"),
     ("Option", "transpose"),
+    ("Option", "zip"),
     ("Pin", "new"),
     ("Pin", "new_unchecked"),
+    ("Result", "and"),
     ("Result", "and_then"),
     ("Result", "as_deref_mut"),
     ("Result", "err"),
     ("Result", "flatten"),
     ("Result", "transpose"),
 ];
-/// Those whose answer holds the failure of either that they are given.
-const KEEPING_BOTH: [Named; 3] =
-    [("Option", "and"), ("Option", "zip"), ("Result", "and")];
-/// Those that look at a failure, or end the program by it.
-const LOOKING: [Named; 23] = [
+/// Those that look at the failure of the first that they are given, or end the program by it.
+const LOOKING: [Named; 14] = [
     ("Argument", "new_debug"),
     ("Argument", "new_display"),
     ("Debug", "fmt"),
@@ -678,14 +684,6 @@ const LOOKING: [Named; 23] = [
     ("Hash", "hash"),
     ("Option", "expect"),
     ("Option", "unwrap"),
-    ("Ord", "cmp"),
-    ("PartialEq", "eq"),
-    ("PartialEq", "ne"),
-    ("PartialOrd", "ge"),
-    ("PartialOrd", "gt"),
-    ("PartialOrd", "le"),
-    ("PartialOrd", "lt"),
-    ("PartialOrd", "partial_cmp"),
     ("Result", "expect"),
     ("Result", "expect_err"),
     ("Result", "unwrap"),
@@ -693,9 +691,8 @@ const LOOKING: [Named; 23] = [
     ("ToString", "to_string"),
     ("bool", "then"),
     ("bool", "then_some"),
-    ("panicking", "assert_failed"),
 ];
-/// Those that put it into something that stays.
+/// Those that put it into the first that they are given.
 const PUTTING: [Named; 18] = [
     ("AtomicBool", "store"),
     ("AtomicBool", "swap"),
@@ -720,28 +717,33 @@ const PUTTING: [Named; 18] = [
 /// What a function of the language does with a failure that it is given.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Keeps {
-    /// Its answer still holds it.
+    /// The answer still holds that of the first that it is given.
     All,
-    /// The same of each that it is given.
-    Both,
     /// It is a `?`, by which the caller has it.
     Handed,
     /// It is gone.
     Lost,
-    /// Its answer says whether it was one.
+    /// It is gone, and so is all that lies in it.
+    Ended,
+    /// The answer says something of it.
     Said,
     /// A closure makes something of it.
     Decided,
-    /// It is looked at, or kept in something that stays.
-    Used,
+    /// It is looked at.
+    Looked,
+    /// It is put into the first that it is given.
+    Put,
     Untold,
 }
 
 impl Keeps {
-    /// A trait's function may do with one type what it does with no other.
+    /// What a trait's function does with one type is told by that type's own, and where that is ours by its code alone; the
+    /// code of a future is its steps, and whoever asks for them gets what they make.
     pub(crate) fn of(call: &Call<&str>) -> Self {
         match Self::of_path(call.real) {
-            Self::Untold => Self::of_path(call.to),
+            Self::Untold if is_language(call.real) || among(call.to, &PASSING) => {
+                Self::of_path(call.to)
+            }
             keeps => keeps,
         }
     }
@@ -750,12 +752,13 @@ impl Keeps {
         match () {
             () if !is_language(path) => Self::Untold,
             () if among(path, &[("Try", "branch")]) => Self::Handed,
+            () if among(path, &ENDING) => Self::Ended,
             () if among(path, &LOSING) => Self::Lost,
             () if among(path, &SAYING) => Self::Said,
             () if among(path, &DECIDED) => Self::Decided,
             () if among(path, &KEEPING_FAILURE) => Self::All,
-            () if among(path, &KEEPING_BOTH) => Self::Both,
-            () if among(path, &LOOKING) || among(path, &PUTTING) => Self::Used,
+            () if among(path, &LOOKING) => Self::Looked,
+            () if among(path, &PUTTING) => Self::Put,
             () if Passes::of(path) != Passes::Not => Self::All,
             () => Self::Untold,
         }

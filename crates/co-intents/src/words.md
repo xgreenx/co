@@ -69,3 +69,8 @@ where `F` gave its case stands for `F` by its own `Ok`.
 `not` before one asks that no way does it, and `maybe` that one does. `or` stands between two in one line: steps before
 a place and `in F` are joined on each way, others are read apart. `here` behind `after` or `then` leaves out whatever
 runs the function. A value of which only a part is from there is a no for `not`, and is not known otherwise.
+
+An answer is followed into a tuple, a struct and a variant, and into functions of ours. A borrow of it, a copy and what
+`is_ok`, `==` and their like say of it have to be looked at on each way too; one on which a log line is switched off is a
+way. What is put into a list that the function made, taken by a closure or given to a function that no rule is about is
+not known.
