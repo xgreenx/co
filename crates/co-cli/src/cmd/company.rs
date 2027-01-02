@@ -728,9 +728,11 @@ impl Post<'_, '_> {
         if roster.rest_of(&standing.name).is_some() {
             return self.out.print(format_args!("{first}\n"));
         }
+        // The log has it that this was said, whatever the free rows come to.
+        self.out.print(format_args!("{first}"))?;
         let moves = ask::<MovesRoute>(self.place.daemon()?, &(), ANSWER)?;
         let free = co.free_rows(standing, &moves)?;
-        self.out.print(format_args!("{first} {free}\n"))
+        self.out.print(format_args!(" {free}\n"))
     }
 
     /// Records which rows of `task`'s plan `pr` is for, each of `named` or the linker's only open one, and says them.
@@ -1176,6 +1178,9 @@ impl Post<'_, '_> {
         for ended in ended {
             let text = format!("{id} {ended}");
             let goes_on = now.get(&ended.member).is_some_and(|now| !now.rests());
+            if ended.member == co.session.id && ended.question.is_counted() {
+                self.place.leaves_more();
+            }
             match (ended.member == co.session.id, goes_on) {
                 (true, true) => self.out.print(format_args!("{text}\n"))?,
                 (true, false) => self.tell_free(co, text)?,

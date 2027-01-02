@@ -612,8 +612,8 @@ fn a_member_says_what_it_learned_in_a_row() {
         assert!(ran.err.contains(why), "{}", ran.err);
     }
     // The chat of this case has no transcript, so nothing can be asked about a note.
-    let says = ["memory", "learned", &row, "The lock turns left."];
-    let ran = case.co("dev-ring", &says, "");
+    let says = ["memory", "learned", &row, "--body-file", "-"];
+    let ran = case.co("dev-ring", &says, "The `lock` turns left.\n");
     assert_eq!(ran.code, Some(1), "{}", ran.out);
     assert!(
         ran.err.contains("It is kept, but makes no note yet"),
@@ -625,5 +625,5 @@ fn a_member_says_what_it_learned_in_a_row() {
     assert_eq!((ran.code, ran.out), (Some(0), said), "{}", ran.err);
     let log = case.file("events.jsonl");
     assert_eq!(log.matches(r#""kind":"learned""#).count(), 1, "{log}");
-    assert!(log.contains(r#""says":"The lock turns left.""#), "{log}");
+    assert!(log.contains(r#""says":"The `lock` turns left.""#), "{log}");
 }

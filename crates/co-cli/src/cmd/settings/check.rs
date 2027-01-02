@@ -39,9 +39,11 @@ use co_core::{
     GitDir,
     Home,
     IfThere as _,
+    MEMORY,
     ORIGIN_UNTOLD,
     Refusal,
     Routing,
+    RowEnd,
     SettingsStamp,
     TEAM_LEAD,
     company::{
@@ -419,7 +421,8 @@ impl Found {
     }
 
     /// Tells each member that `limits.toml` or a `[[limits]]` line names and `staff` lacks, and each in `limits.toml`
-    /// who left; a line may name one who left for a case of the past. None of it is wrong, but a word of the lock or of a list
+    /// who left; a line may name one who left for a case of the past. None of it is wrong, but a name in `[row_end]` of
+    /// `memory.toml` that no member has, by which nobody is asked, and a word of the lock or of a list
     /// in `routing.toml` that is no role either: one spelled wrong locks a member who stands outside, frees one that the lock
     /// holds, or leaves out one whom the list is for.
     fn members(&mut self, build: &Build, expected: Option<&Expected>, staff: &StaffRoll) {
@@ -469,6 +472,19 @@ impl Found {
         let unknown = locked
             .chain(served)
             .filter(|(_, name)| !roles.has(name) && !now.contains(*name));
+        // The end of a row asks members alone, so a role there asks nobody.
+        let asked = RowEnd::of(build).unwrap_or_default();
+        for (key, name) in asked.named().filter(|(_, name)| !now.contains(*name)) {
+            let place = format!("build/{MEMORY}: `{key}` of `[row_end]`");
+            match left.contains(name) {
+                true => self
+                    .told
+                    .push(format!("{place} names {name}, who has left the staff")),
+                false => self
+                    .wrong
+                    .push(format!("{place} names {name}, no member of the staff")),
+            }
+        }
         for (place, name) in unknown {
             match left.contains(name) {
                 true => self

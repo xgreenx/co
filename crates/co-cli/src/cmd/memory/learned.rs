@@ -93,6 +93,8 @@ impl LearnedOn {
         if !is_sentence {
             return Ok(said);
         }
+        // What it prints asks for the rest of the note.
+        company.leaves_more();
         let proposal = Proposal {
             body: typed,
             task: Some(row.task.to_string()),

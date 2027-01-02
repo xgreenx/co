@@ -1212,7 +1212,8 @@ pub struct LearnedOwed {
     pub members: Vec<String>,
 }
 
-/// What a member learned on a task: a note it wrote, or nothing. On a command line, `N-0001` or `nothing`.
+/// What a member learned on a task or in one of its rows: a note it wrote, or nothing; of a row also a sentence that is no note yet.
+/// On a command line, `N-0001` or `nothing`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Learned {
     /// The note; none when it learned nothing, or has only said it so far.

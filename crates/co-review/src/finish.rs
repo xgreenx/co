@@ -785,8 +785,9 @@ impl Company<'_> {
             task: task_id.clone(),
             row: row.id().to_owned(),
         };
-        let ended =
-            self.asks_at_end(&write.load(task_id.as_str())?, of, merged, &planned)?;
+        let told = write.load(task_id.as_str())?;
+        let taken = told.take_of(&row).map(|take| take.at);
+        let ended = self.asks_at_end(&told, (of, taken), merged, &planned)?;
         finished.asked = ended.iter().filter_map(Ended::asked).collect();
         let (results, parts) = (finished.results.clone(), finished.parts.clone());
         let task = self.append(write, task_id.as_str(), finished.into(), None)?;
@@ -813,12 +814,12 @@ impl Company<'_> {
         })
     }
 
-    /// What each member hears whose row `of` of `task` ended, as `planned` has it, by its merges where `merged` says so. Those for
-    /// whom `[row_end]` is on are asked in their way, once for each row, where the question reaches them.
+    /// What each member hears whose row `of` of `task`, last taken at `taken`, ended, as `planned` has it, by its merges where
+    /// `merged` says so. Those for whom `[row_end]` is on are asked in their way, once for each row, where the question reaches them.
     fn asks_at_end(
         &self,
         task: &Task,
-        of: Subtask,
+        (of, taken): (Subtask, Option<At>),
         merged: bool,
         planned: &Planned,
     ) -> Result<Vec<Ended>, CompanyError> {
@@ -844,7 +845,11 @@ impl Company<'_> {
                 AsksBy::Sentence => Question::Sentence(of.clone()),
                 AsksBy::Drafts => {
                     let summary = task.summaries.get(&of.row);
-                    let own = summary.filter(|summary| summary.by == one.member);
+                    // Another chat that was lent the conversation may have written it. One from before the take tells of other work.
+                    let own = summary.filter(|summary| {
+                        summary.by == one.member
+                            || taken.is_some_and(|taken| summary.at >= taken)
+                    });
                     match own.map(|summary| summary.tried()).unwrap_or_default() {
                         none if none.is_empty() => Question::Nothing,
                         drafts => Question::Drafts(of.clone(), drafts),

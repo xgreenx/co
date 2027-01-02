@@ -125,6 +125,19 @@ impl RowEnd {
         }
     }
 
+    /// Each name that `asks` or `drafts` lists, with that key.
+    pub fn named(&self) -> impl Iterator<Item = (&'static str, &str)> {
+        let keys = [("asks", &self.asks), ("drafts", &self.drafts)];
+        keys.into_iter().flat_map(|(key, members)| {
+            let names = match members {
+                Members::Named(names) => Some(names),
+                Members::Alike(_) => None,
+            };
+            let names = names.into_iter().flatten();
+            names.map(move |name| (key, name.as_str()))
+        })
+    }
+
     /// Whether anybody is asked for a sentence.
     pub fn asks_anybody(&self) -> bool {
         self.asks.holds_anybody()

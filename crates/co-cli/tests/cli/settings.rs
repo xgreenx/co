@@ -3501,6 +3501,36 @@ fn a_size_names_roles_of_the_company_alone() -> Outcome {
     Ok(())
 }
 
+/// Each name by which the end of a row asks is a member's. Break: leave out one of the lists, and a name spelled wrong asks nobody.
+#[test]
+fn a_name_that_the_end_of_a_row_asks_is_a_member() -> Outcome {
+    let checkout = Checkout::open()?;
+    let root = checkout.0.path();
+    let (home, env) = (Home::at(checkout.1.path()), Env::current());
+    let staff = StaffRoll::Known {
+        now: ["dev-1".to_owned()].into(),
+        left: ["dev-2".to_owned()].into(),
+    };
+    for key in ["asks", "drafts"] {
+        let table = format!("[row_end]\n{key} = [\"dev-1\", \"dev-2\", \"developer\"]\n");
+        fs::write(root.join("build/memory.toml"), table)?;
+        let found = Found::at(root, &home, &env, &staff)?;
+        let place = format!("build/memory.toml: `{key}` of `[row_end]` names");
+        let wrong: Vec<_> = found
+            .wrong()
+            .iter()
+            .filter(|it| it.contains(" names "))
+            .collect();
+        assert_eq!(
+            wrong,
+            [&format!("{place} developer, no member of the staff")]
+        );
+        let left = format!("{place} dev-2, who has left the staff");
+        assert!(found.to_string().contains(&left), "{found}");
+    }
+    Ok(())
+}
+
 /// Each word of a list of `routing.toml` is a role or a member, as one of the lock. Break: leave out one of the lists, and
 /// those whom a misspelt word is for hear nothing.
 #[test]

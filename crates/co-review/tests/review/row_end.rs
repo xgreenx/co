@@ -177,6 +177,35 @@ fn what_was_tried_and_failed_comes_back_as_drafts() -> Outcome {
     Ok(())
 }
 
+/// Breaks: pass over a summary that another chat wrote, which was lent the conversation; or make drafts of one that tells of the work
+/// before the take.
+#[test]
+fn drafts_come_from_what_was_written_since_the_take() -> Outcome {
+    let summed = || Summed {
+        row: "A".into(),
+        text: "**Tried and failed:** gas, no pipe.\n".into(),
+    };
+    for (since, kept) in [(true, vec![asked(&["gas, no pipe."])]), (false, vec![])] {
+        let at = tempfile::tempdir()?;
+        let mut desk = desk(at.path(), "[row_end]\ndrafts = [\"dev-9\"]\n")?;
+        desk.hire("dev-3", "developer", "claude")?;
+        if since {
+            desk = desk.later();
+        }
+        desk.write_as("dev-3", summed())?;
+        if !since {
+            desk = desk.later();
+            let plan = "| row | owner | after | state |\n|---|---|---|---|\n| A. the gate | dev-9 | | open |\n";
+            fs::write(desk.path("plan.md"), plan)?;
+            desk.co("dev-9").take(desk.id(), "A")?;
+        }
+        desk.merges_a(ONE)?;
+        desk.heard_at_the_merge(&[ONE])?;
+        assert_eq!(desk.asked_at_ends()?, kept, "{since}");
+    }
+    Ok(())
+}
+
 /// Break: ask again as a row that did not work ends once more.
 #[test]
 fn a_row_that_ends_again_asks_nobody_twice() -> Outcome {

@@ -99,9 +99,13 @@ enum Action {
     Learned {
         /// The task, or one of its rows, such as T-0001/Menu.
         of: LearnedOn,
-        /// The note, `N-0001`, or `nothing`; of a row also what cost you time or surprised you there, in one sentence, or the number of a
-        /// draft that its end showed you.
-        learned: String,
+        /// The note, `N-0001`, or `nothing`; of a row also the number of a draft that its end showed you, or what cost you time or
+        /// surprised you there, in one sentence.
+        #[arg(required_unless_present = "body_file", conflicts_with = "body_file")]
+        learned: Option<String>,
+        /// The same from a file; - reads standard input, where no shell runs what the sentence has in backticks.
+        #[arg(long)]
+        body_file: Option<BodyFile>,
     },
     /// Have the daemon look, beside the work, for the memories that fit each step, and hand them over at a later one: for all, or for
     /// one member. Who reviews a change gets none before its first look, and then what bears on the review as it is handed in. It
@@ -187,7 +191,15 @@ impl Command for MemoryArgs {
         let MemoryArgs::Memory(args) = self;
         let folder = ctx.company.home()?.work().join(FOLDER);
         match args.command {
-            Action::Learned { of, learned } => {
+            Action::Learned {
+                of,
+                learned,
+                body_file,
+            } => {
+                let learned = match body_file {
+                    Some(file) => file.read()?,
+                    None => learned.unwrap_or_default(),
+                };
                 let store = ctx.company.store(&checked)?;
                 let said = of.says(&learned, &ctx.company, store, &folder)?;
                 let out: &mut dyn Write = ctx.out;

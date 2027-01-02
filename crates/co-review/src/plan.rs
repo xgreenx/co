@@ -115,6 +115,13 @@ pub enum Question {
     Nothing,
 }
 
+impl Question {
+    /// Whether the log keeps that it was asked, and its answer.
+    pub fn is_counted(&self) -> bool {
+        matches!(self, Question::Sentence(_) | Question::Drafts(..))
+    }
+}
+
 impl Ended {
     /// What the log keeps of the question; none for one whose answer nobody counts.
     pub(crate) fn asked(&self) -> Option<RowAsked> {
@@ -138,8 +145,8 @@ impl fmt::Display for Question {
             ),
             Question::Sentence(row) => write!(
                 f,
-                " What cost you time or surprised you in {row} that another would meet too? Say it in one sentence: \
-                 `co memory learned {row} \"<the sentence>\"`, or `{}` in its place.",
+                " What cost you time or surprised you in {row} that another would meet too? Say it in one sentence, on the \
+                 standard input of `co memory learned {row} --body-file -`; `co memory learned {row} {}` says that there is none.",
                 Learned::NOTHING
             ),
             Question::Drafts(row, drafts) => {
