@@ -3,6 +3,7 @@
 use super::{
     facts,
     lay,
+    written,
 };
 use std::{
     fs,
@@ -42,8 +43,11 @@ fn the_exit_code_tells_whether_all_hold() {
             code("where in act\nmust in act"),
             code("must in nothing"),
             code("must"),
+            code(
+                "must in directly\ncheck other\nfind call of Word::from_str\nmust in directly"
+            ),
         ],
-        [Some(0), Some(1), Some(1), Some(2), Some(2)]
+        [Some(0), Some(1), Some(1), Some(2), Some(2), Some(1)]
     );
 }
 
@@ -143,13 +147,34 @@ fn what_was_not_seen_is_named_with_the_reason() {
     assert_eq!(
         unseen,
         "\x20 for tests, measurements or examples: 1 places\n\
-         \x20   cases.rs:901-904 tests\n\
+         \x20   cases.rs:1199-1202 tests\n\
          \x20 needs #[cfg(windows)]: 6 places\n\
-         \x20   cases.rs:866-866 There\n\
-         \x20   cases.rs:872-872 there\n\
-         \x20   cases.rs:875-875\n\
+         \x20   cases.rs:1164-1164 There\n\
+         \x20   cases.rs:1170-1170 there\n\
+         \x20   cases.rs:1173-1173\n\
          \x20   and 3 more\n\
          \x20 a macro's call with a `cfg`, not looked into: 1 places\n\
-         \x20   cases.rs:858-861 only\n"
+         \x20   cases.rs:1156-1159 only\n"
     );
+}
+
+/// What stands in a program has the same answers as in a library, though its paths say what it is.
+#[test]
+fn the_same_code_as_a_program_has_the_same_answers() {
+    let program = TempDir::new().expect("a folder");
+    fs::write(program.path().join("cases.flow"), written("bin")).expect("the facts");
+    for check in [
+        "find call of Store::write\nmust arg path from call of Home::path",
+        "find call of act\nmust not after call of checked",
+        "find make of Path::Only\nmust arg 1 from call of Home::path",
+        "find make of Path::Of\nmust field by from call of Home::path",
+        "find match on Kind\nmust names every variant",
+    ] {
+        let check = format!("check it\n{check}");
+        let places = |folder: &Path| {
+            let (code, out, _) = called(folder, &check);
+            (code, out)
+        };
+        assert_eq!(places(program.path()), places(facts().path()));
+    }
 }

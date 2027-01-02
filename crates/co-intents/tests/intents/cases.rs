@@ -508,7 +508,7 @@ pub mod closures {
 
     pub fn from_trimmed(store: &Store, home: &Home) {
         let path = Some(home.path()).map(|path| path.trim().to_owned());
-        store.write(&path.unwrap_or_default()).ok();
+        store.write(&path.unwrap()).ok();
     }
 
     pub fn from_replaced(store: &Store, home: &Home) {
@@ -670,6 +670,245 @@ pub mod parts {
         path.push_str("/x");
         store.write(&path).ok();
     }
+
+    pub fn emptied(store: &Store, home: &Home) {
+        let mut path = home.path();
+        path.clear();
+        path.push_str("/tmp");
+        store.write(&path).ok();
+    }
+
+    pub fn first_removed(store: &Store, home: &Home) {
+        let mut paths = vec![home.path()];
+        paths.remove(0);
+        paths.push("/tmp".to_owned());
+        store.write(&paths[0]).ok();
+    }
+
+    pub fn resized(store: &Store, home: &Home) {
+        let mut paths = vec![home.path()];
+        paths.resize(0, String::new());
+        paths.push("/tmp".to_owned());
+        store.write(&paths[0]).ok();
+    }
+
+    pub fn last_removed(store: &Store, home: &Home) {
+        let mut paths = vec![home.path()];
+        paths.pop();
+        paths.push("/tmp".to_owned());
+        store.write(&paths[0]).ok();
+    }
+
+    pub fn taken_out(store: &Store, home: &Home) {
+        let mut path = Some(home.path());
+        path.take();
+        store.write(&path.unwrap_or_default()).ok();
+    }
+
+    pub fn or_fixed(store: &Store, home: &Home) {
+        let path = Some(home.path()).filter(|path| path.len() > 2);
+        store.write(&path.unwrap_or("/tmp".to_owned())).ok();
+    }
+
+    pub fn or_path(store: &Store, home: &Home) {
+        store.write(&Some(home.path()).unwrap_or(home.path())).ok();
+    }
+
+    pub fn mapped_or_fixed(store: &Store, home: &Home) {
+        let path = store.tip().map_or("/tmp".to_owned(), |_| home.path());
+        store.write(&path).ok();
+    }
+
+    pub fn or_empty(store: &Store, home: &Home) {
+        let path = Some(home.path()).filter(|path| path.len() > 2);
+        store.write(&path.unwrap_or_default()).ok();
+    }
+
+    pub fn and_fixed(store: &Store, home: &Home) {
+        let path = Some(home.path()).and(Some("/tmp".to_owned()));
+        store.write(&path.unwrap()).ok();
+    }
+
+    pub fn first_of_two(store: &Store, home: &Home) {
+        let paths = vec!["/tmp".to_owned(), home.path()];
+        store.write(&paths[0]).ok();
+    }
+
+    pub fn first_before_pushed(store: &Store, home: &Home) {
+        let mut paths = vec!["/tmp".to_owned()];
+        paths.push(home.path());
+        store.write(&paths[0]).ok();
+    }
+
+    pub fn pushed(store: &Store, home: &Home) {
+        let mut paths = Vec::new();
+        paths.push(home.path());
+        store.write(&paths[0]).ok();
+    }
+
+    pub fn of_a_key(store: &Store, home: &Home) {
+        let mut paths = std::collections::HashMap::new();
+        paths.insert(1, home.path());
+        paths.insert(1, "/tmp".to_owned());
+        store.write(&paths[&1]).ok();
+    }
+
+    pub fn by_an_index(store: &Store, home: &Home, paths: &[String]) {
+        store.write(&paths.to_vec()[home.path().len()]).ok();
+    }
+
+    pub fn of_a_chain(store: &Store, home: &Home) {
+        for path in [home.path()].into_iter().chain(["/tmp".to_owned()]) {
+            store.write(&path).ok();
+        }
+    }
+
+    pub fn front(store: &Store, home: &Home) {
+        let paths = std::collections::VecDeque::from(["/tmp".to_owned(), home.path()]);
+        store.write(paths.front().unwrap()).ok();
+    }
+
+    pub fn greatest(store: &Store, home: &Home) {
+        let paths = vec!["/tmp".to_owned(), home.path()];
+        store.write(paths.iter().max().unwrap()).ok();
+    }
+
+    pub fn by_a_pattern(store: &Store, home: &Home) {
+        let paths = vec!["/tmp".to_owned(), home.path()];
+        if let [first, ..] = paths.as_slice() {
+            store.write(first).ok();
+        }
+    }
+
+    pub fn of_an_entry(store: &Store, home: &Home) {
+        let mut paths = std::collections::HashMap::new();
+        paths.insert(1, "/tmp".to_owned());
+        store.write(paths.entry(1).or_insert(home.path())).ok();
+    }
+
+    fn second_of(paths: &[String]) -> &String {
+        &paths[1]
+    }
+
+    fn front_of(paths: &std::collections::VecDeque<String>) -> &String {
+        paths.front().unwrap()
+    }
+
+    pub fn by_a_function(store: &Store, home: &Home) {
+        let paths = vec![home.path(), "/tmp".to_owned()];
+        store.write(second_of(&paths)).ok();
+    }
+
+    pub fn by_another_function(store: &Store, home: &Home) {
+        let paths = std::collections::VecDeque::from(["/tmp".to_owned(), home.path()]);
+        store.write(front_of(&paths)).ok();
+    }
+
+    pub fn by_a_function_of_one(store: &Store, home: &Home) {
+        let paths = vec![home.path()];
+        store.write(second_of(&paths)).ok();
+    }
+
+    fn both(home: &Home) -> Result<(String, String), String> {
+        Ok(("/tmp".to_owned(), home.path()))
+    }
+
+    pub fn of_a_pair(store: &Store, home: &Home) -> Result<(), String> {
+        let (path, _) = both(home)?;
+        store.write(&path)?;
+        Ok(())
+    }
+
+    pub fn of_an_unwrapped_pair(store: &Store, home: &Home) {
+        let (path, _) = Some(("/tmp".to_owned(), home.path())).unwrap();
+        store.write(&path).ok();
+    }
+
+    pub fn from_a_list(store: &Store, home: &Home) {
+        let paths = vec![home.path()];
+        store.write(&paths[0]).ok();
+    }
+
+    pub fn from_a_fixed_list(store: &Store) {
+        let paths = vec!["/tmp".to_owned()];
+        store.write(&paths[0]).ok();
+    }
+
+    pub fn set_by_a_list(store: &Store, home: &Home) {
+        let mut path = home.path();
+        let mut lent = Vec::new();
+        lent.push(&mut path);
+        for path in lent {
+            *path = "/tmp".to_owned();
+        }
+        store.write(&path).ok();
+    }
+
+    pub fn from_a_link(store: &Store, home: &Home) {
+        let link = std::path::Path::new(&home.path()).read_link();
+        store
+            .write(&link.unwrap_or_default().to_string_lossy())
+            .ok();
+    }
+}
+
+/// Functions of ours that the language runs, and that answer something of their own.
+pub mod own {
+    use super::*;
+
+    pub struct Hidden(pub String);
+
+    impl std::fmt::Display for Hidden {
+        fn fmt(&self, to: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            to.write_str("/tmp")
+        }
+    }
+
+    impl From<Hidden> for String {
+        fn from(_: Hidden) -> Self {
+            "/tmp".to_owned()
+        }
+    }
+
+    #[derive(Clone)]
+    pub struct Plain(pub String);
+
+    pub fn from_text(store: &Store, home: &Home) {
+        store.write(&Hidden(home.path()).to_string()).ok();
+    }
+
+    pub fn from_format(store: &Store, home: &Home) {
+        store.write(&format!("{}", Hidden(home.path()))).ok();
+    }
+
+    pub fn from_conversion(store: &Store, home: &Home) {
+        let path: String = Hidden(home.path()).into();
+        store.write(&path).ok();
+    }
+
+    macro_rules! made {
+        ($name:ident) => {
+            pub struct $name(pub String);
+
+            impl From<$name> for String {
+                fn from(_: $name) -> Self {
+                    "/tmp".to_owned()
+                }
+            }
+        };
+    }
+
+    made!(Made);
+
+    pub fn from_a_macro(store: &Store, home: &Home) {
+        let path: String = Made(home.path()).into();
+        store.write(&path).ok();
+    }
+
+    pub fn from_plain(store: &Store, home: &Home) {
+        let plain = Some(Plain(home.path())).unwrap();
+        store.write(&plain.0).ok();
+    }
 }
 
 /// Calls of `act` that run later than they are written, and steps that run unseen.
@@ -779,6 +1018,32 @@ pub mod later {
         act();
     }
 
+    pub struct Mine;
+
+    impl From<std::fmt::Error> for Mine {
+        fn from(_: std::fmt::Error) -> Self {
+            checked("row").ok();
+            Self
+        }
+    }
+
+    impl FromIterator<u8> for Mine {
+        fn from_iter<I: IntoIterator<Item = u8>>(_: I) -> Self {
+            checked("row").ok();
+            Self
+        }
+    }
+
+    pub fn behind_conversion() {
+        let _: Mine = std::fmt::Error.into();
+        act();
+    }
+
+    pub fn behind_collect() {
+        let _: Mine = [1_u8].into_iter().collect();
+        act();
+    }
+
     pub fn behind_other_variable(rows: &[String]) {
         let count = |row: &String| {
             row.len();
@@ -850,6 +1115,39 @@ pub mod wrapped {
         store.write(held.path).ok();
     }
 }
+
+/// Variants: one of two fields that is read again, and one that is made by a function which is handed on.
+pub mod variants {
+    use super::*;
+
+    pub enum Path {
+        Of { to: String, by: String },
+        Only(String),
+    }
+
+    pub fn from_a_variant(store: &Store, home: &Home) {
+        let path = Path::Of {
+            to: "/tmp".to_owned(),
+            by: home.path(),
+        };
+        if let Path::Of { to, .. } = path {
+            store.write(&to).ok();
+        }
+    }
+
+    pub fn makes_only() -> Option<Path> {
+        Some("/tmp".to_owned()).map(Path::Only)
+    }
+
+    pub fn from_a_given_variant(store: &Store, path: &Path) {
+        if let Path::Of { by, .. } = path {
+            store.write(by).ok();
+        }
+    }
+}
+
+/// Where the same code is a program.
+pub fn main() {}
 
 macro_rules! only {
     ($($code:item)*) => { $($code)* };

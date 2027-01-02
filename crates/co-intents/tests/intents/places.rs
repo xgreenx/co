@@ -7,9 +7,12 @@ use super::{
         Open,
     },
     run,
+    run_within,
     says,
     told,
 };
+use co_intents::Bound;
+use std::time::Duration;
 
 /// A call by the trait may be of this function, and who is handed it gives the arguments.
 #[test]
@@ -78,7 +81,7 @@ fn an_answer_says_what_it_read_and_what_it_left_out() {
          \x20 from_path: cases::writes::from_path\n\
          \x20 Home::path: cases::Home::path\n\
          \x20 holds          cases.rs:44  in writes::from_path\n\
-         \x20 1 hold, 0 do not hold, 0 not known, 47 left out by `where`\n"
+         \x20 1 hold, 0 do not hold, 0 not known, 83 left out by `where`\n"
     );
 }
 
@@ -90,5 +93,51 @@ fn a_check_about_no_place_says_so() {
     assert!(
         answer.to_string().contains("\n  NO PLACE: "),
         "it says: {answer}"
+    );
+}
+
+/// What a check has not reached at its end is not known, whether it asks for a value or for what ran before.
+#[test]
+fn a_check_ends_at_its_bound() {
+    let of_steps = Bound {
+        steps: 1,
+        ..Bound::default()
+    };
+    let of_time = Bound {
+        time: Duration::ZERO,
+        ..Bound::default()
+    };
+    let value = "find call of Store::write\nwhere in from_path\n\
+                 must arg path from call of Home::path";
+    let order = "find call of act\nwhere in behind\nmust after call of checked";
+    for (lines, bound, finished) in [
+        (value, of_steps, true),
+        (order, of_steps, true),
+        (value, of_time, false),
+        (order, of_time, false),
+    ] {
+        let check = format!("check it\n{lines}");
+        let held = run(&check).expect("an answer");
+        assert_eq!((held.counted(), held.finished), ((1, 0, 0), true), "{held}");
+        let ended = run_within(&check, bound).expect("an answer");
+        assert_eq!(
+            (ended.counted(), ended.finished),
+            ((0, 0, 1), finished),
+            "{ended}"
+        );
+        assert!(ended.to_string().contains("ended at its bound"), "{ended}");
+    }
+}
+
+/// `parse` runs `from_str` in code that was not read: the direct call is not the only one.
+#[test]
+fn a_function_that_others_run_by_its_trait_says_so() {
+    let answer = run("check it\nfind call of Word::from_str\nmust in directly")
+        .expect("an answer");
+    assert_eq!(answer.counted(), (1, 0, 0), "{answer}");
+    assert_eq!(answer.elsewhere.len(), 1, "{answer}");
+    assert!(
+        answer.to_string().contains("ALSO RUN ELSEWHERE"),
+        "{answer}"
     );
 }

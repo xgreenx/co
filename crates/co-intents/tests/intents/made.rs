@@ -251,3 +251,39 @@ fn a_value_that_is_made_in_too_many_steps_is_not_known() {
     assert_eq!(made_in(1_000), told([("writes", Holds)]));
     assert_eq!(made_in(21_000), told([("writes", Open)]));
 }
+
+/// Functions that each run the next one, far more than a look at all of them for each could take.
+#[test]
+fn a_long_way_through_functions_is_followed() {
+    const LENGTH: usize = 4000;
+    let mut draft = draft(false);
+    for at in 0..LENGTH {
+        let calls = match at {
+            0 => "checked".to_owned(),
+            at => format!("runs_{}", at - 1),
+        };
+        let answer = draft.place(0, false);
+        draft.function(
+            &format!("runs_{at}"),
+            Vec::new(),
+            (&calls, None, answer),
+            Vec::new(),
+        );
+    }
+    let answer = draft.place(0, false);
+    let last = format!("runs_{}", LENGTH - 1);
+    draft.function("behind", Vec::new(), (&last, None, answer), Vec::new());
+    let (_, behind) = draft.bodies.last_mut().expect("a function");
+    let mut act = behind.blocks[0].clone();
+    if let End::Call(call) = &mut act.end {
+        call.next = Some(2);
+    }
+    behind.blocks.insert(1, act);
+    let act = draft.name("made::act".to_owned());
+    let (_, behind) = draft.bodies.last_mut().expect("a function");
+    if let End::Call(call) = &mut behind.blocks[1].end {
+        (call.to, call.real) = (act, act);
+    }
+    let check = "check it\nfind call of act\nmust after call of checked";
+    assert_eq!(says(vec![draft], check).0, told([("behind", Holds)]));
+}

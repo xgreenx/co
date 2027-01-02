@@ -1,4 +1,5 @@
-//! Checks as they are written and run, over the facts that our clippy writes of `cases.rs`, a library called `cases`.
+//! Checks as they are written and run, over the facts that our clippy writes of `cases.rs`, compiled as a library called
+//! `cases`, and once as a program.
 
 mod language;
 mod made;
@@ -17,6 +18,7 @@ use std::{
 use co_facts::flow::ASKED;
 use co_intents::{
     Answer,
+    Bound,
     Check,
     CrateFacts,
     Program,
@@ -25,8 +27,11 @@ use co_intents::{
 };
 use tempfile::TempDir;
 
-/// The facts of `cases.rs`.
-static CASES: LazyLock<Vec<u8>> = LazyLock::new(|| {
+/// The facts of `cases.rs` as a library.
+static CASES: LazyLock<Vec<u8>> = LazyLock::new(|| written("lib"));
+
+/// The facts that our clippy writes of `cases.rs` as a crate of this type.
+fn written(crate_type: &str) -> Vec<u8> {
     let made = concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../../clippy/1.101.0/target/release/co-clippy"
@@ -41,7 +46,7 @@ static CASES: LazyLock<Vec<u8>> = LazyLock::new(|| {
     let sysroot = Path::new(sysroot.trim_end());
     let folder = TempDir::new().expect("a folder");
     let done = Command::new(clippy)
-        .args(["rustc", "--crate-name", "cases", "--crate-type", "lib"])
+        .args(["rustc", "--crate-name", "cases", "--crate-type", crate_type])
         .args(["--edition", "2024", "--emit", "metadata", "--out-dir"])
         .arg(folder.path())
         .arg("cases.rs")
@@ -59,7 +64,7 @@ static CASES: LazyLock<Vec<u8>> = LazyLock::new(|| {
         String::from_utf8_lossy(&done.stderr)
     );
     fs::read(folder.path().join("cases.flow")).expect("the facts")
-});
+}
 
 /// A folder that holds the facts of `cases.rs`.
 fn facts() -> TempDir {
@@ -75,6 +80,11 @@ fn lay(folder: &Path, file: &str) {
 
 /// What the one check of `text` finds.
 fn run(text: &str) -> Result<Answer, Refused> {
+    run_within(text, Bound::default())
+}
+
+/// The same with another end of the check.
+fn run_within(text: &str, bound: Bound) -> Result<Answer, Refused> {
     let folder = facts();
     let facts = CrateFacts::read(folder.path()).expect("facts");
     let program = Program::new(&facts);
@@ -82,7 +92,7 @@ fn run(text: &str) -> Result<Answer, Refused> {
     let [check] = checks.as_slice() else {
         panic!("{} checks", checks.len());
     };
-    check.run(&program)
+    check.run_within(&program, bound)
 }
 
 /// What a check says of a place: yes, no, or that it is not known.

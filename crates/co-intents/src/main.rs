@@ -29,8 +29,9 @@ co-intents <folder of facts> <file of checks>
 
 Prints for each check the places that it is about: it holds there, it does not, or it is not known, and why.
 Behind them stands the code that the facts do not tell of, each with the reason.
-It ends with 0 where all hold, with 1 where one does not hold, is not known or has no place, and with 2 where the
-facts or the checks cannot be read, there is no check, or one names something that the code has not.
+It ends with 0 where all hold; with 1 where one does not hold, is not known or has no place, or where code that was not
+read runs what it is about; and with 2 where the facts or the checks cannot be read, there is no check, one names
+something that the code has not, or the time was over before one was finished.
 ";
 
 /// How many places that were not seen for one reason are printed.
@@ -64,8 +65,12 @@ fn answer(facts: &OsString, file: &OsString) -> Result<ExitCode, Box<dyn Error>>
         match check.run(&program) {
             Ok(answer) => {
                 let (_, not, open) = answer.counted();
-                if not + open > 0 || answer.places.is_empty() {
+                let more = answer.places.is_empty() || !answer.elsewhere.is_empty();
+                if not + open > 0 || more {
                     code = code.max(1);
+                }
+                if !answer.finished {
+                    code = 2;
                 }
                 writeln!(out, "{answer}")?;
             }

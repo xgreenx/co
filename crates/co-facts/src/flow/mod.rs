@@ -138,7 +138,8 @@ pub struct Body<T> {
     pub args: usize,
     /// The trait's function that it is.
     pub implements: Option<T>,
-    /// The struct or enum by whose trait it is that; empty where it is so for another type or for several.
+    /// The struct or enum by whose trait it is that, or the one in that type or in the trait where the type is the
+    /// language's; empty where there is none.
     pub of_type: Option<T>,
     /// The macro that wrote it, such as `derive(Clone)` or `vec!`.
     pub written_by: Option<T>,
@@ -220,7 +221,7 @@ impl<T> Inside<T> {
 pub struct Local<T> {
     /// A variable's name.
     pub name: Option<T>,
-    /// Whether it is a borrow through which its value may change.
+    /// Whether it is a borrow or a pointer through which its value may change.
     pub may_change: bool,
     /// Whether its type may hold a borrow.
     pub holds: bool,
@@ -351,8 +352,8 @@ pub struct Call<T> {
     pub args: Vec<Value<T>>,
     /// Where its answer goes.
     pub result: Place<T>,
-    /// Of a call into another crate, the structs and enums of ours in what it is given; an empty one stands for a type
-    /// that the code does not name, as behind `dyn`.
+    /// Of a call into another crate, the structs and enums of ours in what it is given, in what it answers and in what it
+    /// is called for; an empty one stands for a type that the code does not name, as behind `dyn`.
     pub types: Vec<T>,
     /// The block that follows; none where it never comes back.
     pub next: Option<usize>,

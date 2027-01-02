@@ -135,7 +135,7 @@ fn part(ends: &[usize], at: usize) -> Option<Range<usize>> {
 
 impl CrateFacts {
     /// The facts that the files of `folder` hold, by the files' names. Of a crate that was built with its tests and
-    /// without them the first alone is taken: it holds all that the other does.
+    /// without them the first alone is taken: it holds all that the other does, but for what stands behind `cfg(not(test))`.
     pub fn read(folder: &Path) -> Result<Vec<Self>, Unread> {
         let mut files = fs::read_dir(folder)
             .and_then(|all| {

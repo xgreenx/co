@@ -93,6 +93,12 @@ pub(crate) struct Ways<'w, 'f> {
     open: Option<Why<'w>>,
     /// What the ways hang on that take it from what their function is given.
     given: BTreeSet<Place<&'f str>>,
+    /// Whether a no is of something that is there, and not of a list or a text in which nothing lies yet.
+    solid: bool,
+    /// Whether something lies beside what says yes, such as another element of a list.
+    partly: bool,
+    /// Whether only one piece is read of what the function is given.
+    picked: bool,
 }
 
 impl<'w, 'f> Ways<'w, 'f> {
@@ -106,6 +112,7 @@ impl<'w, 'f> Ways<'w, 'f> {
     pub(crate) fn no(why: impl Fn() -> String + 'w) -> Self {
         Self {
             no: Why::new(why),
+            solid: true,
             ..Self::default()
         }
     }
@@ -113,9 +120,37 @@ impl<'w, 'f> Ways<'w, 'f> {
     /// A no with no more to say.
     pub(crate) fn nothing() -> Self {
         Self {
+            solid: true,
+            ..Self::empty()
+        }
+    }
+
+    /// The no of a list, a map or a text in which nothing lies yet.
+    pub(crate) fn empty() -> Self {
+        Self {
             no: Some(Why(None)),
             ..Self::default()
         }
+    }
+
+    /// The same, where something lies beside that nobody looked at.
+    pub(crate) fn in_part(mut self) -> Self {
+        self.partly = true;
+        self
+    }
+
+    /// The ways of one piece of it: where something else lies beside what says yes, that piece may be it.
+    pub(crate) fn one_piece(mut self, why: impl Fn() -> String + 'w) -> Self {
+        if self.partly {
+            return self.unsure(why);
+        }
+        self.picked |= self.hangs();
+        self
+    }
+
+    /// Whether one piece alone is read of what the function is given.
+    pub(crate) fn is_picked(&self) -> bool {
+        self.picked
     }
 
     pub(crate) fn open(why: impl Fn() -> String + 'w) -> Self {
@@ -152,6 +187,14 @@ impl<'w, 'f> Ways<'w, 'f> {
                 new = true;
             }
         }
+        for (mine, theirs) in [
+            (&mut self.solid, other.solid),
+            (&mut self.partly, other.partly),
+            (&mut self.picked, other.picked),
+        ] {
+            new |= theirs && !*mine;
+            *mine |= theirs;
+        }
         let given = self.given.len();
         self.given.extend(other.given);
         new || self.given.len() > given
@@ -175,6 +218,14 @@ impl<'w, 'f> Ways<'w, 'f> {
         let rest =
             |one: &Self| one.no.is_some() || one.open.is_some() || !one.given.is_empty();
         let (my_rest, their_rest) = (rest(&self), rest(&other));
+        let there = |one: &Self| one.solid || one.open.is_some() || !one.given.is_empty();
+        let may = |one: &Self| one.yes.is_some() || !one.given.is_empty();
+        let partly = self.partly
+            || other.partly
+            || (may(&self) && there(&other))
+            || (may(&other) && there(&self));
+        let solid = self.solid || other.solid;
+        let picked = self.picked || other.picked;
         let (mine, theirs) = (
             my_rest || self.yes.is_some(),
             their_rest || other.yes.is_some(),
@@ -195,6 +246,9 @@ impl<'w, 'f> Ways<'w, 'f> {
                 .filter(|_| their_rest)
                 .or(other.open.filter(|_| my_rest)),
             given,
+            solid,
+            partly,
+            picked,
         }
     }
 
@@ -208,6 +262,9 @@ impl<'w, 'f> Ways<'w, 'f> {
             no: self.no.zip(other.no).map(|(one, _)| one),
             open: open.or_else(|| apart.then(|| Why::new(why)).flatten()),
             given: self.given.into_iter().chain(other.given).collect(),
+            solid: self.solid || other.solid,
+            partly: self.partly || other.partly,
+            picked: self.picked || other.picked,
         }
     }
 
@@ -263,6 +320,9 @@ impl<'w, 'f> Ways<'w, 'f> {
             no: self.no.map(tell),
             open: self.open.map(tell),
             given: self.given,
+            solid: self.solid,
+            partly: self.partly,
+            picked: self.picked,
         }
     }
 

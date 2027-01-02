@@ -29,7 +29,10 @@ use co_facts::flow::{
 };
 use rustc_abi::FieldIdx;
 use rustc_hir::{
-    def::DefKind,
+    def::{
+        CtorOf,
+        DefKind,
+    },
     def_id::{
         DefId,
         LocalDefId,
@@ -155,17 +158,6 @@ impl<'tcx> Reader<'tcx> {
         name
     }
 
-    /// The path of a variant behind that of its enum.
-    fn variant(&mut self, of: DefId, variant: &VariantDef) -> Name {
-        if let Some(name) = self.paths.get(&variant.def_id) {
-            return *name;
-        }
-        let path = format!("{}::{}", self.path_of(of), variant.name);
-        let name = self.draft.name(path);
-        self.paths.insert(variant.def_id, name);
-        name
-    }
-
     /// The path of a field of this struct or variant.
     fn field(&mut self, of: &VariantDef, at: FieldIdx) -> Name {
         if let Some(name) = self.fields.get(&(of.def_id, at)) {
@@ -177,7 +169,16 @@ impl<'tcx> Reader<'tcx> {
         name
     }
 
+    /// The path of a variant, and of the function that makes one, is that of its enum and its name.
     fn path_of(&self, id: DefId) -> String {
+        match self.tcx.def_kind(id) {
+            DefKind::Ctor(CtorOf::Variant, _) => return self.path_of(self.tcx.parent(id)),
+            DefKind::Variant => {
+                let of = self.path_of(self.tcx.parent(id));
+                return format!("{of}::{}", self.tcx.item_name(id));
+            }
+            _ => {}
+        }
         let path = with_resolve_crate_name!(with_no_visible_paths!(
             with_no_trimmed_paths!(self.tcx.def_path_str(id))
         ));
@@ -274,10 +275,13 @@ impl<'tcx> Reader<'tcx> {
             .and_then(|one| one.trait_item_def_id())
             .filter(|of| *of != item);
         let of_type = of_trait.and_then(|_| {
-            let of = tcx.type_of(tcx.impl_of_assoc(item)?).skip_binder();
-            Some(match of.kind() {
-                ty::Adt(adt, _) => self.path(adt.did()),
-                _ => self.draft.name(String::new()),
+            let of = tcx.impl_trait_ref(tcx.impl_of_assoc(item)?).skip_binder();
+            // The type that has the trait stands first. A text that is made from a type of ours goes by that one.
+            let types = of.args.iter().flat_map(|one| one.walk());
+            let mut types = types.filter_map(|one| one.as_type()?.ty_adt_def());
+            Some(match types.find(|adt| !self.is_language(adt.did())) {
+                Some(adt) => self.path(adt.did()),
+                None => self.draft.name(String::new()),
             })
         });
         let (file, line, _) = self.lines(body.span);
@@ -298,8 +302,12 @@ impl<'tcx> Reader<'tcx> {
             .iter()
             .map(|one| Local {
                 name: None,
-                may_change: matches!(one.ty.kind(), ty::Ref(_, _, how) | ty::RawPtr(_, how)
-                    if how.is_mut()),
+                // A list that `vec!` makes is filled through a pointer which says that it changes nothing.
+                may_change: match one.ty.kind() {
+                    ty::Ref(_, _, how) => how.is_mut(),
+                    ty::RawPtr(..) => true,
+                    _ => false,
+                },
                 holds: one.ty.may_hold(),
             })
             .collect();
@@ -355,10 +363,13 @@ impl<'tcx> Reader<'tcx> {
                 let of = func.ty(body, self.tcx);
                 let (to, real, dynamic) = self.called(id, of);
                 let types = match of.kind() {
-                    ty::FnDef(id, _) if !id.is_local() => {
+                    // A conversion or a `collect` picks a function by what it answers.
+                    ty::FnDef(id, generics) if !id.is_local() => {
                         let tcx = self.tcx;
+                        let generics = generics.skip_binder();
                         let given = args.iter().map(|one| one.node.ty(body, tcx));
-                        self.taken(given)
+                        let given = given.chain(generics.types());
+                        self.taken(given.chain([destination.ty(body, tcx).ty]))
                     }
                     _ => Vec::new(),
                 };
@@ -596,7 +607,7 @@ impl<'tcx> Reader<'tcx> {
                     AggregateKind::Adt(id, at, ..) => {
                         let adt = self.tcx.adt_def(*id);
                         Makes::Made(if adt.is_enum() {
-                            self.variant(*id, adt.variant(*at))
+                            self.path(adt.variant(*at).def_id)
                         } else {
                             self.path(*id)
                         })

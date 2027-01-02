@@ -6,6 +6,7 @@
 //! from is looked at first, and no further than it takes to settle it; where that grows later, the set is made anew.
 
 use crate::{
+    bound::Left,
     facts::{
         Call,
         End,
@@ -16,11 +17,16 @@ use crate::{
         Write,
     },
     names::{
+        begins,
+        chooses,
         fits,
+        hands_on,
         is_language,
         is_outside,
         keeps,
+        points,
         short,
+        takes_out,
     },
     program::{
         Code,
@@ -36,14 +42,14 @@ use std::{
         HashMap,
     },
     ops::Range,
+    rc::Rc,
 };
 
 /// How many looks may be begun inside of one another; what comes deeper waits for its turn.
 const INSIDE: usize = 100;
-/// How many looks one place may take, and all places of a question together: a bound on time and memory for a check that
-/// nobody has tried before. What hangs on a look that is not taken by then is not known.
+/// How many looks one place may take, so that one which leads through the whole program leaves the others theirs. What hangs
+/// on a look that is not taken by then is not known.
 const LOOKS: usize = 20_000;
-const LOOKS_OF_ALL: usize = 400_000;
 /// Where the language keeps what changes behind a shared borrow.
 const CELLS: [&str; 3] = ["core::cell::", "std::sync::", "core::sync::"];
 
@@ -130,9 +136,10 @@ pub(crate) struct Origin<'p, 'f> {
     todo: Vec<usize>,
     /// How many looks are begun and not ended.
     begun: usize,
-    /// How many looks may still be taken for this place, and for all.
+    /// How many looks may still be taken for this place.
     left: usize,
-    left_of_all: usize,
+    /// What is left for all that the check asks.
+    bound: Rc<Left>,
     /// Whether a look waits in `todo`.
     waits: Vec<bool>,
     /// Whether a place is put together in its own body.
@@ -140,7 +147,11 @@ pub(crate) struct Origin<'p, 'f> {
 }
 
 impl<'p, 'f> Origin<'p, 'f> {
-    pub(crate) fn new(program: &'p Program<'f>, source: Source<'f>) -> Self {
+    pub(crate) fn new(
+        program: &'p Program<'f>,
+        source: Source<'f>,
+        bound: Rc<Left>,
+    ) -> Self {
         Self {
             program,
             source,
@@ -151,7 +162,7 @@ impl<'p, 'f> Origin<'p, 'f> {
             todo: Vec::new(),
             begun: 0,
             left: LOOKS,
-            left_of_all: LOOKS_OF_ALL,
+            bound,
             waits: Vec::new(),
             near: HashMap::new(),
         }
@@ -165,11 +176,14 @@ impl<'p, 'f> Origin<'p, 'f> {
 
     /// The ways of `value` as it is at `spot`.
     pub(crate) fn of(&mut self, spot: Spot, value: &'p Value<&'f str>) -> Ways<'p, 'f> {
+        if self.bound.is_over() {
+            return Ways::open(|| Left::WHY.to_owned());
+        }
         let frame = Frame {
             body: spot.body,
             given: Given::Callers,
         };
-        self.left = LOOKS.min(self.left_of_all);
+        self.left = LOOKS;
         // What an earlier place left undone waits below.
         let waiting = self.todo.len();
         let asked = self.looks.len();
@@ -179,7 +193,7 @@ impl<'p, 'f> Origin<'p, 'f> {
         self.waits.push(false);
         self.now = Some(asked);
         self.value(frame, spot, value, &[]);
-        while self.left > 0 && self.todo.len() > waiting {
+        while !self.is_over() && self.todo.len() > waiting {
             if let Some(number) = self.todo.pop() {
                 self.waits[number] = false;
                 self.work_out(number);
@@ -188,9 +202,18 @@ impl<'p, 'f> Origin<'p, 'f> {
         let mut ways = self.value(frame, spot, value, &[]);
         self.now = None;
         if self.hangs_on_undone(asked) {
-            ways.add(Ways::open(|| "it is made in too many steps".to_owned()));
+            let why = match self.bound.is_over() {
+                true => Left::WHY,
+                false => "it is made in too many steps",
+            };
+            ways.add(Ways::open(|| why.to_owned()));
         }
         ways
+    }
+
+    /// Whether no more looks may be taken for this place.
+    fn is_over(&self) -> bool {
+        self.left == 0 || self.bound.is_over()
     }
 
     /// Whether a look is made, also through others, from one that still waits for its turn.
@@ -206,6 +229,9 @@ impl<'p, 'f> Origin<'p, 'f> {
                 todo.extend(&self.rests[number]);
             }
         }
+        // So many of these go into the time of one look.
+        self.bound
+            .take(seen.iter().filter(|seen| **seen).count() / 64);
         false
     }
 
@@ -214,7 +240,7 @@ impl<'p, 'f> Origin<'p, 'f> {
         let before = self.now.replace(number);
         self.begun += 1;
         self.left = self.left.saturating_sub(1);
-        self.left_of_all = self.left_of_all.saturating_sub(1);
+        self.bound.take(1);
         let new = self.work(self.looks[number].clone());
         self.begun -= 1;
         self.now = before;
@@ -245,7 +271,7 @@ impl<'p, 'f> Origin<'p, 'f> {
             self.looks.insert(look);
             self.ways.push(Ways::default());
             self.rests.push(BTreeSet::new());
-            let waits = self.begun >= INSIDE || self.left == 0;
+            let waits = self.begun >= INSIDE || self.is_over();
             self.waits.push(waits);
             if waits {
                 self.todo.push(number);
@@ -453,6 +479,7 @@ impl<'p, 'f> Origin<'p, 'f> {
             let element = to.is_some_and(|to| to.steps.contains(&Step::Element));
             // What is put in beside changes nothing where all so far is from there.
             if all.settled() && !element {
+                all = all.in_part();
                 continue;
             }
             let one = self.write(frame, spot, place);
@@ -468,13 +495,15 @@ impl<'p, 'f> Origin<'p, 'f> {
         // What is given beside a borrow that may change the place may go into it.
         for (spot, call, lent) in lent {
             let known = is_language(call.real) && !is_outside(call.real);
-            let takes_over = call.args.len() > 1 || fits("mem::take", call.real);
+            let takes_over = call.args.len() > 1 || takes_out(call.real);
             // Something else may take the place of what came from there.
             let lost = takes_over && all.may_hold() && !keeps(call.real);
             // What is put in beside changes nothing where all so far is from there.
-            if !all.settled() {
-                all = all.beside(self.given_beside(frame, spot, call, lent));
-            }
+            all = match all.settled() {
+                true if takes_over => all.in_part(),
+                true => all,
+                false => all.beside(self.given_beside(frame, spot, call, lent)),
+            };
             if !known || lost {
                 all.add(Ways::open(move || {
                     format!("{} may change it, line {}", short(call.real), call.line)
@@ -610,11 +639,80 @@ impl<'p, 'f> Origin<'p, 'f> {
         let mut all: Option<Ways<'p, 'f>> = None;
         for value in of {
             if all.as_ref().is_some_and(Ways::settled) {
-                break;
+                return all.unwrap_or_default().in_part();
             }
             let one = self.value(frame, at, value, steps);
             all = Some(match all {
                 Some(all) => all.beside(one),
+                None => one,
+            });
+        }
+        all.unwrap_or_else(Ways::nothing)
+    }
+
+    /// What a function of the language makes of what it is given.
+    fn language_answers(
+        &mut self,
+        frame: Frame,
+        spot: Spot,
+        call: &'p Call<&'f str>,
+    ) -> Ways<'p, 'f> {
+        // `max` of one list answers a piece of it, and of two values one of them.
+        if chooses(call.real) && call.args.len() > 1 {
+            return self.one_of(frame, spot, call);
+        }
+        if call.args.is_empty() && begins(call.real) {
+            return Ways::empty();
+        }
+        let args = match points(call.real) {
+            true => call.args.get(..1).unwrap_or_default(),
+            false => &call.args,
+        };
+        let given = match hands_on(call.real) {
+            true => self.all(frame, spot, args, &[]),
+            false => self.pieces(frame, spot, call, args),
+        };
+        match fits("unwrap_or_default", call.real) {
+            true => given.unsure(|| "it may be the empty value".to_owned()),
+            false => given,
+        }
+    }
+
+    /// What is made of these, of each of which one piece alone may be read.
+    fn pieces(
+        &mut self,
+        frame: Frame,
+        spot: Spot,
+        call: &'p Call<&'f str>,
+        args: &'p [Value<&'f str>],
+    ) -> Ways<'p, 'f> {
+        let mut all: Option<Ways<'p, 'f>> = None;
+        for arg in args {
+            let one = self.value(frame, spot, arg, &[]).one_piece(move || {
+                format!("{} may answer something else in it", short(call.real))
+            });
+            all = Some(match all {
+                Some(all) => all.beside(one),
+                None => one,
+            });
+        }
+        all.unwrap_or_else(Ways::nothing)
+    }
+
+    /// What a call answers that gives back one of the things that it is given.
+    fn one_of(
+        &mut self,
+        frame: Frame,
+        spot: Spot,
+        call: &'p Call<&'f str>,
+    ) -> Ways<'p, 'f> {
+        let mut all: Option<Ways<'p, 'f>> = None;
+        for arg in &call.args {
+            let one = self.value(frame, spot, arg, &[]);
+            all = Some(match all {
+                Some(all) => all.either(one, move || {
+                    format!("{} answers one of several things", short(call.real))
+                }),
                 None => one,
             });
         }
@@ -641,11 +739,28 @@ impl<'p, 'f> Origin<'p, 'f> {
             let back = self.given_back(body, rest);
             return self.filled(frame, spot, call, back);
         }
-        let mut given = self.all(frame, spot, &call.args, &[]);
+        let mut given = match is_language(call.real) {
+            true => self.language_answers(frame, spot, call),
+            false => self.all(frame, spot, &call.args, &[]),
+        };
+        // Which piece of it is read behind the call is told, but not which of them came from where.
+        let piece = |step: &Step<&str>| matches!(step, Step::Part(_) | Step::Element);
+        if rest.iter().any(piece) {
+            given = given.one_piece(move || {
+                format!("one piece of what {} answers is read", short(call.real))
+            });
+        }
         // Whether the answer is what is handed in or what the closure makes of it is the callee's to say.
         if call.args.iter().any(|arg| self.makes_otherwise(spot, arg)) {
             given = given.unsure(move || {
                 format!("{} may answer what its closure makes", short(call.real))
+            });
+        }
+        let runs = call.types.iter().find(|of| self.runs_otherwise(of, call));
+        if let Some(of) = runs {
+            given = given.unsure(move || {
+                let real = short(call.real);
+                format!("{real} may answer what a function of {} makes", short(of))
             });
         }
         let doubt = if call.to.is_empty() {
@@ -683,6 +798,17 @@ impl<'p, 'f> Origin<'p, 'f> {
         body.is_some_and(|body| self.given_back(body, &[]).lacks())
     }
 
+    /// Whether code that was not read may run a function of this type which gives back something else than what it is given,
+    /// or writes into what it is lent, as `Display::fmt` does.
+    fn runs_otherwise(&mut self, of: &str, call: &Call<&str>) -> bool {
+        let program = self.program;
+        program.run_by_others(of, call).any(|body| {
+            let code = &program.bodies[body];
+            let mut given = code.locals().iter().skip(1).take(code.facts.args);
+            given.any(|local| local.may_change) || self.given_back(body, &[]).lacks()
+        })
+    }
+
     /// The closure that a local which is written once holds.
     fn closure_in(&self, within: Spot, place: &'p Place<&'f str>) -> Option<&'f str> {
         let mut place = place;
@@ -713,7 +839,7 @@ impl<'p, 'f> Origin<'p, 'f> {
         call: &'p Call<&'f str>,
         lent: usize,
     ) -> Ways<'p, 'f> {
-        let mut made = Ways::nothing();
+        let mut made = Ways::empty();
         for (at, arg) in call.args.iter().enumerate() {
             if at != lent {
                 made = made.beside(self.value(frame, spot, arg, &[]));
@@ -745,6 +871,12 @@ impl<'p, 'f> Origin<'p, 'f> {
                 None => {
                     Ways::open(|| "the facts do not tell what it is given".to_owned())
                 }
+            };
+            let one = match back.is_picked() {
+                true => one.one_piece(move || {
+                    format!("{} may answer something else in it", short(call.real))
+                }),
+                false => one,
             };
             filled = Some(match filled {
                 Some(filled) => filled.either(one, move || {

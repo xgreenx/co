@@ -1,6 +1,7 @@
 //! What has run before a place.
 
 use crate::{
+    bound::Left,
     facts::{
         Block,
         Call,
@@ -52,10 +53,17 @@ pub(crate) struct Order<'p, 'f> {
     /// Whether the end of a value may run one of them, where its type does not tell all that it holds.
     ends: bool,
     known: RefCell<HashMap<usize, Rc<Steps>>>,
+    bound: Rc<Left>,
+    /// Whether all who may run one of them were found.
+    whole: bool,
 }
 
 impl<'p, 'f> Order<'p, 'f> {
-    pub(crate) fn new(program: &'p Program<'f>, of: BTreeSet<&'f str>) -> Self {
+    pub(crate) fn new(
+        program: &'p Program<'f>,
+        of: BTreeSet<&'f str>,
+        bound: Rc<Left>,
+    ) -> Self {
         let mut order = Self {
             program,
             handed: false,
@@ -65,21 +73,38 @@ impl<'p, 'f> Order<'p, 'f> {
             may: BTreeSet::new(),
             always: BTreeSet::new(),
             of,
+            bound,
+            whole: true,
         };
         order.spread();
-        // One that runs another may turn out to run it always once that one does, until nothing is new.
-        loop {
-            let new: Vec<_> = order
-                .may
-                .iter()
-                .copied()
-                .filter(|body| !order.always.contains(body) && order.each_time(*body))
-                .collect();
-            if new.is_empty() {
-                break order;
+        order.settle();
+        order
+    }
+
+    /// Finds who runs one of them each time.
+    fn settle(&mut self) {
+        let program = self.program;
+        let callers = |path| program.callers(path).into_iter().map(|spot| spot.body);
+        let mut todo: BTreeSet<usize> =
+            self.of.iter().flat_map(|path| callers(path)).collect();
+        while let Some(body) = todo.pop_first() {
+            self.take_for(body);
+            if self.bound.is_over() {
+                return;
             }
-            order.always.extend(new);
+            if self.always.contains(&body) || !self.each_time(body) {
+                continue;
+            }
+            self.always.insert(body);
+            // One that runs another may turn out to run it always once that one does.
+            todo.extend(callers(program.bodies[body].facts.path));
         }
+    }
+
+    /// Takes the steps for a look at the blocks of a body.
+    fn take_for(&self, body: usize) {
+        self.bound
+            .take(1 + self.program.bodies[body].blocks().len() / 64);
     }
 
     /// Finds who may run one of them.
@@ -87,12 +112,22 @@ impl<'p, 'f> Order<'p, 'f> {
         let program = self.program;
         let mut todo: Vec<&str> = self.of.iter().copied().collect();
         let mut seen: BTreeSet<&str> = todo.iter().copied().collect();
+        // Many functions are of one trait, whose callers are the same for each of them.
+        let mut traits_seen = BTreeSet::new();
+        // A call that is given a type which is not told may run a function of each type.
+        let mut any_taken = false;
         while let Some(path) = todo.pop() {
+            self.bound.take(1);
+            if self.bound.is_over() {
+                self.whole = false;
+                return;
+            }
             let traits: Vec<&str> = program
                 .bodies_of(path)
                 .iter()
                 .copied()
                 .filter_map(|one| program.bodies[one].facts.implements)
+                .filter(|of| traits_seen.insert(*of))
                 .collect();
             let through = traits.iter().flat_map(|of| program.callers(of));
             let through = through
@@ -119,10 +154,17 @@ impl<'p, 'f> Order<'p, 'f> {
                 .map(|one| &program.bodies[*one].facts)
                 .filter(|one| one.implements.is_some_and(|of| !program.is_read(of)))
                 .filter_map(|one| one.of_type)
+                .filter(|of| self.types.insert(*of))
                 .collect();
-            let taken = types.iter().flat_map(|of| program.taken(of));
-            let taken: Vec<Spot> = taken.collect();
-            self.types.extend(types);
+            let untyped = match types.is_empty() || any_taken {
+                true => Vec::new(),
+                false => program.taken(""),
+            };
+            any_taken |= !types.is_empty();
+            let taken = types.iter().copied().flat_map(|of| match of {
+                "" => program.all_taken(),
+                of => program.taken(of),
+            });
             let by: BTreeSet<usize> = program
                 .callers(path)
                 .into_iter()
@@ -132,10 +174,14 @@ impl<'p, 'f> Order<'p, 'f> {
                 .chain(program.ends(path))
                 .chain(untold)
                 .chain(taken)
+                .chain(untyped)
                 .map(|spot| spot.body)
                 .collect();
-            self.may.extend(&by);
+            self.bound.take(by.len() / 64);
             for body in by {
+                if !self.may.insert(body) {
+                    continue;
+                }
                 let code = &program.bodies[body];
                 self.handed |= code.is_closure();
                 if seen.insert(code.facts.path) {
@@ -262,6 +308,11 @@ impl<'p, 'f> Order<'p, 'f> {
         // Behind a place stands where the closure was made by which the way went up to it.
         let mut todo = vec![(spot, None)];
         while let Some((spot, late)) = todo.pop() {
+            self.take_for(spot.body);
+            if !self.whole || self.bound.is_over() {
+                all.add(Ways::open(|| Left::WHY.to_owned()));
+                break;
+            }
             let (here, goes_on) = self.here(spot);
             all.add(here);
             if !goes_on {
@@ -304,7 +355,8 @@ impl<'p, 'f> Order<'p, 'f> {
     fn here(&self, spot: Spot) -> (Ways<'p, 'f>, bool) {
         let code = &self.program.bodies[spot.body];
         let steps = self.steps(spot.body);
-        let leads = |block: &usize| code.behind(*block)[spot.block];
+        let leading = code.leading_to(spot.block);
+        let leads = |block: &usize| leading[*block];
         let mut ways = Ways::default();
         if let Some(block) = steps.sure.iter().copied().find(leads) {
             let at = Spot {
