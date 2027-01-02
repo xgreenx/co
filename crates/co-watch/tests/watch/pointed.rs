@@ -35,7 +35,10 @@ use co_core::{
     System,
     daemon::Serves as _,
 };
-use co_fixtures::github::FakeGitHub;
+use co_fixtures::github::{
+    FakeGitHub,
+    Repo as _,
+};
 use co_watch::{
     callersindex::{
         IndexNews,
@@ -403,6 +406,40 @@ fn a_folder_that_does_not_read_or_leads_elsewhere_is_passed_over_alone() {
     assert!(pack.exists() && laid.join("half").exists());
 }
 
+/// Breaks: write anything into the repository that a change is handed over from, which may be a copy that is not the command's own.
+#[test]
+fn a_change_is_handed_over_from_a_copy_that_takes_no_writes() {
+    let clone = Clone::new();
+    let copy = clone.desk.state.path().join("away.git");
+    clone
+        .path
+        .run(&["clone", "-q", "--bare", ".", &copy.to_string_lossy()]);
+    // A folder comes before those in it.
+    let mut folders = vec![copy.clone()];
+    let mut next = 0;
+    while let Some(folder) = folders.get(next) {
+        let inside = fs::read_dir(folder).expect("a folder");
+        let inside = inside.map(|one| one.expect("an entry").path());
+        let inside: Vec<PathBuf> = inside.filter(|one| one.is_dir()).collect();
+        folders.extend(inside);
+        next += 1;
+    }
+    let allows = |mode| {
+        for folder in &folders {
+            let mode = Permissions::from_mode(mode);
+            fs::set_permissions(folder, mode).expect("its mode");
+        }
+    };
+    allows(0o555);
+    let handed = clone
+        .pointed
+        .hand_over(&copy, &clone.members(), &System::default());
+    allows(0o755);
+    handed.expect("handed over");
+    assert!(clone.passes());
+    assert_eq!(clone.holds(&clone.pointed.head), [true, false]);
+}
+
 /// Breaks: leave what a killed command packed; take away what one still packs; or take away what no command laid there.
 #[test]
 fn what_a_killed_command_packed_goes_once_no_packing_is_as_old() {
@@ -412,7 +449,10 @@ fn what_a_killed_command_packed_goes_once_no_packing_is_as_old() {
     let [laid, other] = ["laid-Xy12", "notes"].map(|name| folder.join(name));
     for made in [&laid, &other] {
         fs::create_dir(made).expect("a folder");
-        fs::write(made.join("tmp_pack_1"), "half").expect("written");
+        fs::create_dir(made.join("pack")).expect("a folder");
+        for half in ["half", "pack/tmp_pack_1"] {
+            fs::write(made.join(half), "half").expect("written");
+        }
         let made = File::open(made).expect("the folder");
         made.set_modified(Desk::at(0).into()).expect("its time");
     }

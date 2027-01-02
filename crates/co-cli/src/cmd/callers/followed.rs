@@ -39,6 +39,7 @@ use co_review::change::{
     Checkout,
 };
 use co_run::{
+    BareCopy,
     Files,
     Look,
 };
@@ -188,6 +189,19 @@ pub(crate) enum Waits {
     Ended(Why),
     /// It would be built, and no daemon runs.
     NoDaemon,
+    /// It is not known whose its commits are, which a later look may tell.
+    NotKnown,
+}
+
+/// Whose the commits of a change are.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum MadeBy {
+    /// Each is ours.
+    Us,
+    /// One is a stranger's.
+    Stranger,
+    /// GitHub does not say it now.
+    NotKnown,
 }
 
 impl fmt::Display for Waits {
@@ -202,6 +216,9 @@ impl fmt::Display for Waits {
             Waits::NoDaemon => f.write_str(
                 "it is not built: the daemon builds it, and none runs. `co daemon` starts one",
             ),
+            Waits::NotKnown => f.write_str(
+                "it is not built: it is not known now whose the commit is, and GitHub may say it later",
+            ),
         }
     }
 }
@@ -209,18 +226,18 @@ impl fmt::Display for Waits {
 impl Company<'_> {
     /// How `pointed` stands, after it was handed to the daemon from `clone` where it had to be: not where both its commits were
     /// read, or gave no index that another try now would. Whoever `waits` hears of the
-    /// end of its build, or that it takes long; none where no daemon runs. What `is_outside` holds a stranger's commit, and is
-    /// not handed over.
+    /// end of its build, or that it takes long. Only what is `made_by` us is handed over. Or why it waits for no build: no daemon
+    /// runs, or it is not known whose it is.
     pub(crate) fn point(
         &self,
         (pointed, clone): (Pointed, &Path),
         waits: bool,
-        is_outside: impl FnOnce() -> bool,
-    ) -> Result<Option<Pointing>, Refusal> {
+        made_by: impl FnOnce() -> MadeBy,
+    ) -> Result<Result<Pointing, Waits>, Refusal> {
         let shelf = Shelf::of(&self.state_dir()?, &pointed.repo).pointed();
         let ends = (&pointed.base, &pointed.head);
         if shelf.due(ends, Timestamp::now())?.is_empty() {
-            return Ok(Some(Pointing::Rests));
+            return Ok(Ok(Pointing::Rests));
         }
         let stands = |waits| {
             let asked = PointAsk {
@@ -228,39 +245,62 @@ impl Company<'_> {
                 waits,
             };
             match ask::<PointRoute>(self.daemon()?, &asked, asked.deadline()) {
-                Ok(stands) => Ok(Some(stands)),
-                Err(Unanswered::NotRunning) => Ok(None),
+                Ok(stands) => Ok(Ok(stands)),
+                Err(Unanswered::NotRunning) => Ok(Err(Waits::NoDaemon)),
                 Err(error) => Err(Refusal::of(error)),
             }
         };
         match stands(false)? {
-            Some(Pointing::Rests) if is_outside() => Ok(Some(Pointing::Outside)),
-            Some(Pointing::Rests) => {
-                let members = self.members_dir()?;
-                pointed
-                    .hand_over(clone, &members, &System::default())
-                    .map_err(|error| Refusal::new(format!("co callers: {error}")))?;
-                stands(waits)
-            }
+            Ok(Pointing::Rests) => match made_by() {
+                MadeBy::Us => {
+                    let members = self.members_dir()?;
+                    pointed
+                        .hand_over(clone, &members, &System::default())
+                        .map_err(|error| Refusal::new(format!("co callers: {error}")))?;
+                    stands(waits)
+                }
+                MadeBy::Stranger => Ok(Ok(Pointing::Outside)),
+                MadeBy::NotKnown => Ok(Err(Waits::NotKnown)),
+            },
             // Somebody else handed it over: the end of that build answers too.
-            Some(Pointing::UnderWay | Pointing::Behind(_)) if waits => stands(true),
+            Ok(Pointing::UnderWay | Pointing::Behind(_)) if waits => stands(true),
             before => Ok(before),
         }
     }
 
-    /// Whether a stranger's commit is in `pointed`, a change of `clone`. Where GitHub says it of neither end, it is built: the
-    /// daemon reads each as other people's code.
-    pub(crate) fn is_outside(&self, pointed: &Pointed, clone: &Path) -> bool {
+    /// Whose the commits of `pointed` are, a change of `clone`: a clone, or a bare copy, which is only read.
+    pub(crate) fn made_by(&self, pointed: &Pointed, clone: &Path) -> MadeBy {
+        self.looked_up(pointed, clone).unwrap_or_else(|error| {
+            tracing::warn!(%error, "co callers: whose the commits are is not known");
+            MadeBy::NotKnown
+        })
+    }
+
+    /// The same, or why it is not known.
+    fn looked_up(&self, pointed: &Pointed, clone: &Path) -> Result<MadeBy, Refusal> {
         let Pointed { repo, base, head } = pointed;
+        // GitHub alone tells of strangers: of a repository elsewhere, or of a clone without an origin, nobody could.
+        if !repo.is_on_github() {
+            return Ok(MadeBy::Us);
+        }
+        let runner = System::default();
+        let own = match BareCopy::at(clone, &runner) {
+            Some(copy) if copy.holds(&[head, base]).map_err(Refusal::of)? => {
+                return Ok(MadeBy::Us);
+            }
+            Some(copy) => Some(copy.cloned().map_err(Refusal::of)?),
+            None => None,
+        };
+        let clone = own.as_ref().map_or(clone, |own| own.path());
         // One look tells of both ends.
         let look = OnceCell::new();
         let looks = |repo: &Repo| look.get_or_init(|| Look::now(clone, repo)).clone();
-        // Whether one is among the last `commit` and those before it, and whether `base` is one of these.
-        let of = |commit: &Sha| -> Result<(bool, bool), Refusal> {
+        // Whose `commit` and those before it are, and whether `base` is one of these.
+        let of = |commit: &Sha| -> Result<(MadeBy, bool), Refusal> {
             let files = Files::at(clone, Some(repo.clone()), commit)?;
             let own = files.beyond_main(commit)?;
             if own.is_empty() {
-                return Ok((false, false));
+                return Ok((MadeBy::Us, false));
             }
             let whose = Whose {
                 github: &self.github()?.with_reserve(),
@@ -268,17 +308,15 @@ impl Company<'_> {
                 look: Some(looks(repo)),
                 looks: &looks,
             };
-            Ok((whose.stranger()?.is_some(), own.contains(base)))
+            let by = match whose.stranger()? {
+                Some(_) => MadeBy::Stranger,
+                None => MadeBy::Us,
+            };
+            Ok((by, own.contains(base)))
         };
-        let told = |commit: &Sha| {
-            of(commit).inspect_err(|error| {
-                tracing::warn!(%error, "co callers: whose the commits are is not known");
-            })
-        };
-        match told(head) {
-            Ok((true, _)) => true,
-            Ok((false, true)) => false,
-            Ok((false, false)) | Err(_) => told(base).is_ok_and(|(outside, _)| outside),
+        match of(head)? {
+            (MadeBy::Us, false) => of(base).map(|(by, _)| by),
+            (by, _) => Ok(by),
         }
     }
 }
@@ -428,18 +466,18 @@ impl Followed {
             base: asked.base.clone(),
             head: asked.head.clone(),
         };
-        let is_outside = || ctx.company.is_outside(&pointed, asked.clone);
+        let made_by = || ctx.company.made_by(&pointed, asked.clone);
         let point = (pointed.clone(), asked.clone);
-        let waits = match ctx.company.point(point, true, is_outside)? {
-            Some(Pointing::Rests) => match answer(&self.pointed)? {
+        let waits = match ctx.company.point(point, true, made_by)? {
+            Ok(Pointing::Rests) => match answer(&self.pointed)? {
                 Some(answer) => return Ok(Answered::Now(answer)),
                 None => Waits::Ended(self.ended(&asked)?),
             },
-            Some(Pointing::Soon) => Waits::Soon,
-            Some(Pointing::UnderWay) => Waits::UnderWay,
-            Some(Pointing::Behind(before)) => Waits::Behind(before),
-            Some(Pointing::Outside) => Waits::Ended(Why::Hindered(OUTSIDE.to_owned())),
-            None => Waits::NoDaemon,
+            Ok(Pointing::Soon) => Waits::Soon,
+            Ok(Pointing::UnderWay) => Waits::UnderWay,
+            Ok(Pointing::Behind(before)) => Waits::Behind(before),
+            Ok(Pointing::Outside) => Waits::Ended(Why::Hindered(OUTSIDE.to_owned())),
+            Err(waits) => waits,
         };
         Ok(Answered::Waits(waits))
     }
@@ -532,7 +570,11 @@ impl Followed {
                 return Ok(Refusal::new(format!("co callers: {why}")));
             }
             Waits::Ended(why @ Why::Hindered(_)) => why.to_string(),
-            Waits::Soon | Waits::UnderWay | Waits::Behind(_) | Waits::NoDaemon => {
+            Waits::Soon
+            | Waits::UnderWay
+            | Waits::Behind(_)
+            | Waits::NoDaemon
+            | Waits::NotKnown => {
                 format!("{waits}: ask again then, `{again}`")
             }
         };

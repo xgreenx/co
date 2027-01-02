@@ -425,7 +425,10 @@ fn a_clone_that_nobody_named_is_answered_by_a_build_of_its_own() -> Outcome {
     let said = "the head of an open request of ours is, within minutes";
     assert!(soon.stderr.contains(said), "{soon}");
     assert!(!pack.exists());
-    let built = world.co(&["of"])?;
+    let tools = world.folder.path().join("tools");
+    fs::create_dir(&tools)?;
+    tools.join("gh").answers_open(&head, false)?;
+    let built = world.co_with(&tools, &["of"])?;
     let expected = format!(
         "No entry point known for 1: fresh.\nBy the index of {}.\n",
         &head[..7]
@@ -792,7 +795,7 @@ fn a_change_is_built_from_each_commit_that_it_is_asked_from() -> Outcome {
         Ok(clone.commit_all(name))
     };
     let later = grown("one")?;
-    grown("two")?;
+    clone.holds_origins("main", &grown("two")?);
     let shelf = Shelf::of(&world.state()?, &"acme/station".parse()?).pointed();
     let members = Home::at(world.folder.path())
         .members_dir(&StoreId::of(&world.folder.path().join("tasks"))?);
@@ -847,6 +850,7 @@ fn a_change_is_built_from_each_commit_that_it_is_asked_from() -> Outcome {
     assert_eq!(lints(&later)?, [false, true]);
     assert_eq!(builds.load(Ordering::Relaxed), 2);
 
+    clone.holds_origins("main", &world.base);
     let none = world.co(&["tests"])?;
     assert!(none.stderr.contains("its build gave none"), "{none}");
     let never = NoIndex::Never(Why::Hindered("error: no `Rail`".to_owned()));
