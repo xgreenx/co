@@ -228,11 +228,9 @@ impl NotRead {
         let others = others.filter(|why| **why != Why::Test && !told.contains(why));
         match others.count() {
             0 => {}
-            count => parts.push(format!(
-                "code for {count} {}reason{}",
-                if told.is_empty() { "" } else { "more " },
-                plural(count)
-            )),
+            count => {
+                parts.push(format!("other code, for {count} reason{}", plural(count)))
+            }
         }
         if !self.tests || self.kinds.iter().any(|(why, _)| *why == Why::Test) {
             parts.push("tests".to_owned());
