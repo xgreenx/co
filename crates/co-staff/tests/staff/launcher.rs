@@ -199,8 +199,10 @@ echo "started ${1:-c-$$}"
 exec sleep 30
 "#;
 
-/// A CLI that needs longer to end than a check waits for it, and says so as it is stopped.
+/// A CLI that needs longer to end than a check waits for it, and says so as it is stopped. A stop before it wrote `trapped`
+/// ends it without a word.
 const LINGERING: &str = r#"trap 'echo x > "$HOME/stopping"; sleep 1; exit 0' TERM
+echo x > "$HOME/trapped"
 while :; do sleep 0.1; done
 "#;
 
@@ -1988,6 +1990,7 @@ fn told_as_stopped(answer: Option<u16>) -> Vec<String> {
         scope.spawn(|| {
             let (stop, begins, answers) = (stop, begins, answers);
             begins.recv_timeout(PATIENCE).expect("the check began");
+            assert!(waited(|| !place.state("trapped").is_empty()), "it runs");
             drop(stop);
             assert!(waited(|| !place.state("stopping").is_empty()), "it stops");
             if let Some(status) = answer {
