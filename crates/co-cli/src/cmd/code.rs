@@ -784,11 +784,6 @@ impl Indexed {
         })
     }
 
-    /// Whether no index tells of it.
-    pub(crate) fn is_blank(&self) -> bool {
-        self.is_blank
-    }
-
     /// What `word` means there, in the files `within` where these are some; its path may begin with that of the clone. A file, or
     /// a line of one, that is not `within` is meant all the same.
     pub(crate) fn meant(&self, word: &str, within: Option<&Within>) -> Meant {
