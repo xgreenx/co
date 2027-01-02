@@ -38,7 +38,8 @@ pub struct Chain {
     /// The time of its pieces by their points, also of those that are begun.
     pub minutes: Minutes,
     /// Whether the epic may take longer, as nobody can tell the time of all that it waits for: a piece has no time by its
-    /// points, is on hold, waits for something that is no piece, or is one that the page never shows, or some never begin.
+    /// points, is on hold, is one of a paused epic, rests until the owner is asked about a point, waits for something that is
+    /// no piece, or is one that the page never shows, or some never begin.
     pub at_least: bool,
     /// How many open pieces of the epic are in no chain, as they never begin: they wait for each other in a ring, for
     /// something that never comes, or for such a piece.
@@ -85,7 +86,10 @@ impl Chain {
                 _ => None,
             });
             let found: Vec<Option<&Vec<usize>>> = found.collect();
-            if time(row).is_none() || row.on_hold().is_some() || found.contains(&None) {
+            let rests = row.on_hold().is_some()
+                || head.paused.is_some()
+                || lineup.now.rests(&head.id, row);
+            if time(row).is_none() || rests || found.contains(&None) {
                 vague.insert(place);
             }
             let before: BTreeSet<usize> =

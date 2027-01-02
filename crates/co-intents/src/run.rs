@@ -14,13 +14,10 @@ use crate::{
         Call,
         End,
         Makes,
-        Step,
         Value,
     },
     names::{
-        fails_alike,
         fits,
-        is_language,
         short,
         unmarked,
     },
@@ -44,7 +41,6 @@ use crate::{
     truth::{
         Asked,
         Truth,
-        Ways,
     },
 };
 use std::{
@@ -495,13 +491,7 @@ impl<'p, 'f> Run<'p, 'f> {
                 Err(why) => Truth::NotKnown(why),
             },
             Question::After(order, asked) => {
-                let ways = match self.fails_by(place, order) {
-                    Truth::Holds => {
-                        Ways::no(|| "it is that step itself which failed".to_owned())
-                    }
-                    Truth::DoesNotHold(_) => order.before(place.spot),
-                    Truth::NotKnown(why) => Ways::open(move || why.clone()),
-                };
+                let ways = order.before(place.spot);
                 // Whoever it is handed to runs it later.
                 let ways = match place.kind {
                     Kind::Handed => ways.doubted(|| {
@@ -574,24 +564,6 @@ impl<'p, 'f> Run<'p, 'f> {
         let call = program.call(place.spot)?;
         fits("FromResidual::from_residual", call.to).then_some(call)
     }
-
-    /// Whether a `?` leaves there because one of the functions itself failed: that is no later step.
-    fn fails_by(&self, place: &Place<'f>, order: &Order<'_, 'f>) -> Truth {
-        let failed = self.question_mark(place).and_then(|call| call.args.first());
-        let code = &self.program.bodies[place.spot.body];
-        let asked = failed.map_or_else(Vec::new, |failed| code.asked(failed, order));
-        let itself =
-            |call: &Option<&Call<&str>>| call.is_some_and(|call| order.is_one(call));
-        if !asked.iter().any(|(call, _)| itself(call)) {
-            return Truth::NO;
-        }
-        match asked.iter().all(|(call, told)| *told && itself(call)) {
-            true => Truth::Holds,
-            false => Truth::NotKnown(
-                "it may be that step itself which failed, or another one".to_owned(),
-            ),
-        }
-    }
 }
 
 impl Question<'_, '_, '_> {
@@ -657,54 +629,6 @@ impl<'f> Code<'f> {
             }
         }
         false
-    }
-
-    /// The calls whose answers `value` may be, none for what no call answered, and whether each has come there as it was:
-    /// where a function on the way may make a failure of its own, that is not told.
-    fn asked<'c>(
-        &'c self,
-        value: &'c Value<&'f str>,
-        order: &Order<'_, 'f>,
-    ) -> Vec<(Option<&'c Call<&'f str>>, bool)> {
-        let (mut asked, mut seen) = (Vec::new(), BTreeSet::new());
-        let mut todo = vec![(value, true)];
-        while let Some((value, told)) = todo.pop() {
-            let Value::Place(place) = value else {
-                asked.push((None, told));
-                continue;
-            };
-            // What lies where a call succeeded is no failure of it.
-            let succeeded = place
-                .steps
-                .iter()
-                .any(|step| matches!(step, Step::Variant("Continue" | "Ok" | "Some")));
-            if succeeded || place.local <= self.facts.args {
-                asked.push((None, told));
-                continue;
-            }
-            if !seen.insert((place.local, told)) {
-                continue;
-            }
-            for (_, _, write) in self.writes() {
-                if write.to.local == place.local {
-                    let same = matches!(write.makes, Makes::Same | Makes::Borrow);
-                    todo.extend(write.of.iter().map(|of| (of, told && same)));
-                }
-            }
-            for (_, call) in self.calls() {
-                if call.result.local != place.local {
-                    continue;
-                }
-                if order.is_one(call) || !is_language(call.real) {
-                    asked.push((Some(call), told));
-                    continue;
-                }
-                let alike = told && fails_alike(call.real);
-                let given = call.args.iter().enumerate();
-                todo.extend(given.map(|(at, of)| (of, alike && at == 0)));
-            }
-        }
-        asked
     }
 }
 

@@ -34,7 +34,6 @@ use co_ledger::Projects;
 use co_messages::{
     members::KeptStaff,
     messages::{
-        mailroom::Line,
         record::{
             MessageId,
             Sent,
@@ -492,29 +491,17 @@ impl Piece {
         self.actions.iter().map(Action::place).collect()
     }
 
-    /// When the work ended that came before the conversation which began at `began`, so that what was sent to the piece since
-    /// waited there for it; the first moment there is where none did.
+    /// When the work ended that came before the conversation which began at `began`: what nobody had read at the piece by then
+    /// waited there for it. The first moment there is where none came before. A seat is anew with each of its readers and rounds.
     fn waits_since(&self, began: Timestamp) -> Timestamp {
-        let ended = match &self.seat {
+        match &self.seat {
             None => {
                 let ends = self.had.iter().map(|had| had.until);
-                ends.filter(|until| *until <= began).max()
+                let ended = ends.filter(|until| *until <= began).max();
+                ended.unwrap_or(Timestamp::MIN)
             }
-            Some(seat) => {
-                let given = self.task.verdicts().filter(|given| {
-                    given.at < seat.since
-                        && self
-                            .had
-                            .iter()
-                            .any(|had| self.task.member_id(given.session) == had.member)
-                        && seat.change.pull_request().is_some_and(|pr| {
-                            given.body.subject.of(&*self.task).link() == Some(pr)
-                        })
-                });
-                given.map(|given| Timestamp::from(given.at)).max()
-            }
-        };
-        ended.unwrap_or(Timestamp::MIN)
+            Some(seat) => seat.since.into(),
+        }
     }
 
     /// Whether a message to a member is about this piece: it names the row, the request or the request's task.
@@ -731,11 +718,11 @@ impl Works {
             .room
             .read(|mailroom| (mailroom.written(), mailroom.lines_at(&places)));
         let waits = piece.waits_since(began);
-        let here = lines.iter().map(Line::message);
-        let here = here.filter(|sent| {
-            sent.as_ref()
-                .map_or(true, |sent| Timestamp::from(sent.at) >= waits)
-        });
+        // One that was read before was read in an earlier conversation.
+        let waited = lines
+            .iter()
+            .filter(|(_, read)| read.is_none_or(|read| Timestamp::from(read) >= waits));
+        let here = waited.map(|(line, _)| line.message());
         let here = here.collect::<Result<_, _>>().map_err(unread)?;
         let own = had.into_iter().map(|had| Own {
             since: had.from.max(began),
@@ -804,18 +791,27 @@ impl Works {
         {
             return Err(again());
         }
-        let Steps { steps, broken } = steps.ok_or_else(again)?;
+        let Steps { mut steps, broken } = steps.ok_or_else(again)?;
+        // Who sums the conversation up in its member's place writes into it, and had the piece at no time.
+        steps.retain(|step| {
+            let by = look.roster.lent_to(&piece.actions, step.at);
+            by.is_none_or(|by| piece.had.iter().any(|had| had.member == by))
+        });
 
-        // Whoever let the piece go writes in its conversation still until the daemon takes that from the chat, and nothing tells
-        // when that was. So all that they did and were asked counts up to the last line.
+        // Whoever let the piece go writes in its conversation still until the daemon takes that from the chat: up to the last
+        // line, or until the chat that runs it now got it. So long all that they did and were asked counts.
         let last = steps.last().map(|step| step.at);
         let end = last.map_or(Timestamp::MIN, |at| {
             at.checked_add(SignedDuration::from_secs(1)).unwrap_or(at)
         });
         let had = piece.had.iter().filter(|had| had.until > began);
-        let had = had.map(|had| Had {
-            until: had.until.max(end),
-            ..had.clone()
+        let had = had.map(|had| {
+            let others = lain.runs.filter(|_| lain.session != had.member);
+            let left = others.map_or(end, |runs| end.min(runs.into()));
+            Had {
+                until: had.until.max(left),
+                ..had.clone()
+            }
         });
         let had: Vec<Had> = had.collect();
         let wrote_hidden = had.iter().any(|had| look.wrote_hidden(had, began));

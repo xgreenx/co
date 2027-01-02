@@ -32,7 +32,7 @@ pub struct Decided {
     pub day: Day,
     /// The line it settles.
     pub text: Option<Line>,
-    /// The rows of the task's plan that it holds for alone; empty where it names none of them.
+    /// The rows of the task's plan that it holds for alone, those whose name the page may show; empty where it names none.
     pub rows: Vec<RowName>,
 }
 
@@ -55,7 +55,8 @@ impl Reader {
                 text: self.line(&decision.settles, &repos),
                 rows: match decision.reach.as_ref().map(Reach::level) {
                     Some(Level::Task { task: of, rows }) if of.as_str() == task => {
-                        rows.clone()
+                        let rows = rows.iter();
+                        rows.filter_map(|row| self.row_name(row, &repos)).collect()
                     }
                     _ => Vec::new(),
                 },

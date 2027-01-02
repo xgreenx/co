@@ -540,6 +540,40 @@ impl Shelf {
         self.write((index.commit(), base), reading, Some(index))
     }
 
+    /// Keeps for the head of `asked` what is kept of its base, where it changes nothing that a build of that reads; false where
+    /// it may, by the files that the base's list of tests tells, and where there is none or another try may give more of the
+    /// base.
+    pub fn keep_as_base(
+        &self,
+        asked: &Asked<'_>,
+        runner: &dyn CommandRunner,
+    ) -> Result<bool, ShelfError> {
+        let Asked { clone, base, head } = asked;
+        if self.note(base)?.is_none_or(|note| note.reading.waits()) {
+            return Ok(false);
+        }
+        let (Some(index), Some(tests)) = (self.read(base)?, self.tests(base)?) else {
+            return Ok(false);
+        };
+        // Where git gives no answer, the build says why.
+        let is_read = Readers::any_reads(clone, (base, head), true, runner)
+            .and_then(|reads| Ok(reads || tests.may_read_change(clone, head, runner)?));
+        if is_read.unwrap_or(true) {
+            return Ok(false);
+        }
+        let index = Index {
+            commit: head.clone(),
+            tests: Some(Tests {
+                commit: head.clone(),
+                ..tests
+            }),
+            remarks: self.remarks(base)?,
+            ..index
+        };
+        self.keep(&index, Some(base))?;
+        Ok(true)
+    }
+
     /// Keeps what `own` holds of `commit`; false where a build at `now` tells more of it, its list of tests too, and where `own`
     /// was read with other features.
     pub fn takes(

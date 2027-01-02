@@ -80,6 +80,7 @@ use co_store::{
         Task,
         Tasks,
         Turn,
+        UnfitError,
         Voice,
     },
 };
@@ -148,6 +149,8 @@ pub struct LastVerdict {
     pub own: bool,
     /// The push it was given on, in words; empty where it was given on the pull request.
     pub given_on: String,
+    /// That it rests on a summary, as it stands behind its decision; empty where it does not.
+    pub basis: &'static str,
 }
 
 impl LastVerdict {
@@ -295,7 +298,7 @@ impl State {
         github: &impl GitHub,
         table: &MergeTable,
         approvals: &dyn Approvals,
-    ) -> Result<Option<&str>, GitHubError> {
+    ) -> Result<Option<&str>, UnfitError> {
         let Some(moves) = self.approved.said.version(table, &self.standing.pr.repo)
         else {
             return Ok(None);
@@ -551,6 +554,9 @@ pub struct OpenRequest {
     pub next: Option<LastMover>,
     /// The files that it changes; none where they are not read, or GitHub may not have told all.
     pub files: Option<Vec<String>>,
+    /// Its newest commit; none where its checks are not read, and from a daemon that does not say.
+    #[serde(default)]
+    pub head: Option<Sha>,
 }
 
 impl fmt::Display for OpenRequest {
@@ -559,6 +565,7 @@ impl fmt::Display for OpenRequest {
             request,
             next,
             files,
+            head: _,
         } = self;
         write!(f, "{request}")?;
         if let Some(next) = next {
@@ -1053,6 +1060,7 @@ impl LastVerdict {
                     replaced,
                     own: voice.is_authors(author),
                     given_on: verdict.given_on(),
+                    basis: verdict.basis(),
                 },
             );
         }
@@ -1624,6 +1632,7 @@ impl fmt::Display for Reviews<'_> {
                 given_on,
                 back,
                 replaced,
+                basis,
                 ..
             } = verdict;
             let (role, sha) = (called(role.as_str()), sha.as_ref());
@@ -1641,11 +1650,11 @@ impl fmt::Display for Reviews<'_> {
                 )?,
                 (None, true) => writeln!(
                     f,
-                    "- {role} {by}: {decision} at this head{claims}{place}{given_on}{back}"
+                    "- {role} {by}: {decision} at this head{claims}{place}{basis}{given_on}{back}"
                 )?,
                 (None, false) => writeln!(
                     f,
-                    "- {role} {by}: {decision} at {short}, not this head{claims}{place}{given_on}{back}"
+                    "- {role} {by}: {decision} at {short}, not this head{claims}{place}{basis}{given_on}{back}"
                 )?,
             }
         }

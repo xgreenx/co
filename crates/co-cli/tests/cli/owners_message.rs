@@ -6,6 +6,7 @@ use std::{
     fs,
     os::unix::fs::PermissionsExt as _,
     path::PathBuf,
+    slice,
     sync::Arc,
 };
 
@@ -21,9 +22,11 @@ use co_core::{
     Build,
     Config,
     Home,
+    NoteId,
     Refusal,
     SessionRecord,
     SystemClock,
+    company::OWNER,
     daemon::{
         Request,
         Route as _,
@@ -33,9 +36,23 @@ use co_fixtures::tasks::{
     TaskFolder,
     session,
 };
-use co_ledger::decisions::{
-    Ledger,
-    Proof,
+use co_ledger::{
+    decisions::{
+        Ledger,
+        Proof,
+    },
+    notes::{
+        End,
+        Ending,
+        Form,
+        JUDGE,
+        Needed,
+        Notes,
+        Source,
+        State,
+        Topic,
+        Without,
+    },
 };
 use co_messages::{
     awaited::{
@@ -282,6 +299,31 @@ impl Shop {
         tie.run(&pen, || hearing.chat(&session.id))
     }
 
+    /// The note that the judge made of `decision`.
+    fn judged(&self, decision: &str) -> NoteId {
+        let id = decision.parse().expect("a decision's id");
+        let form = Form {
+            text: "The safe is behind the clock.".parse().expect("a text"),
+            needed: Needed::Topic(Topic::when("You look for the safe.")),
+            program: None,
+            without: Without::Said { id },
+            source: Source::Decision { id },
+            touches: Vec::new(),
+            roles: Vec::new(),
+            repositories: Vec::new(),
+            learned_in: None,
+        };
+        let config = Config::load(&Build::compiled()).expect("the settings");
+        let form = form.checked(&config.approvals).expect("a form");
+        let store = self.folder.store();
+        let notes = Notes::of(store).expect("the notes");
+        let now = "2026-12-17T11:00:00+00:00".parse().expect("a moment");
+        let (added, line) = notes.add(form, JUDGE, None, now).expect("a note");
+        let written = store.write(|write| write.add_rows(slice::from_ref(&line), "note"));
+        written.expect("a write");
+        added.note.id
+    }
+
     fn ledger(&self) -> Ledger {
         Ledger::of(self.folder.store()).expect("the ledger")
     }
@@ -516,7 +558,7 @@ fn a_feature_answers_neither_marked_nor_pasted_words() {
 }
 
 /// Breaks: hide what a later decision marks from `co decision show` alone, and leave it to recall, to the list or on the page of
-/// the task.
+/// the task; or leave the note that the judge made of them.
 #[test]
 fn words_marked_later_leave_every_text_of_an_earlier_decision() {
     let shop = Shop::open();
@@ -533,6 +575,7 @@ fn words_marked_later_leave_every_text_of_an_earlier_decision() {
     let recall = ["recall", "P-0001"];
     assert!(printed(&recall).contains("clock"));
     let page = || shop.folder.file("T-0001", "decisions.md");
+    let note = shop.judged("P-0001");
     let second = shop.add("Sell tea.", &["--keep", &format!("T-0008={safe}")]);
     assert_eq!(second.code, Some(0), "{}", second.err);
     for text in [
@@ -540,9 +583,13 @@ fn words_marked_later_leave_every_text_of_an_earlier_decision() {
         printed(&["decision", "list", "--for", "company"]),
         shop.shown("developer", "P-0001"),
         page(),
+        shop.folder.file("T-0001", "intake.md"),
     ] {
         assert!(!text.contains("clock"), "{text}");
     }
+    let notes = Notes::of(shop.folder.store()).expect("the notes");
+    let state = notes.note(note).expect("the note").state;
+    assert_eq!(state, State::Ended(End::Moved(Ending::Overturned)));
 }
 
 /// Breaks: copy a message that stays with a closed task's members into the intake of another; or let its id give all of it to
@@ -936,6 +983,82 @@ fn a_second_answer_marks_words_of_a_message_that_is_kept() {
     assert!(second.out.starts_with("1 messages"), "{}", second.out);
     let shown = shop.shown("developer", "P-0001");
     assert!(!shown.contains("clock"), "{shown}");
+}
+
+/// A message is marked by a tie after the line that its decision cites was written. Breaks: leave the words in that line; change
+/// another one; or move a line, and a decision cites the next.
+#[test]
+fn a_mark_reaches_the_line_that_an_older_decision_cites() {
+    let shop = Shop::open();
+    let safe = "The safe is\nbehind the clock.";
+    let door = "The door\nhas no lock.";
+    let text = format!("Sell tea in the shop.\n{safe}\n{door}");
+    shop.typed(CLAUDE, &[(1, "2026-12-17T10:00:00.000Z", &text)]);
+    let first = shop.add(&id(1), &["--keep", "none"]);
+    assert_eq!(first.code, Some(0), "{}", first.err);
+    let intake = || shop.folder.file("T-0001", "intake.md");
+    let before = intake();
+    assert!(before.contains("behind the clock"), "{before}");
+
+    let keep = format!("T-0008={safe}");
+    let second = shop.add("Sell tea in the shop.", &["--keep", &keep]);
+    assert_eq!(second.code, Some(0), "{}", second.err);
+    let after = intake();
+    assert!(!after.contains("clock"), "{after}");
+    let lines = after.lines().zip(before.lines());
+    let changed = lines.filter(|(after, before)| after != before);
+    assert_eq!(changed.count(), 1, "{after}");
+    assert!(after.contains("Sell tea in the shop. [left out"), "{after}");
+    assert!(after.contains("The door has no lock."), "{after}");
+
+    let keep = format!("T-0008={door}");
+    let third = shop.add("Sell tea in the shop.", &["--keep", &keep]);
+    assert_eq!(third.code, Some(0), "{}", third.err);
+    let last = intake();
+    assert!(!last.contains("lock") && !last.contains("clock"), "{last}");
+    assert!(last.contains("Sell tea in the shop. [left out"), "{last}");
+}
+
+/// A message was kept with its marks before a copied decision was tied to it. Break: leave the words in the line that the decision
+/// cites.
+#[test]
+fn a_tie_to_a_marked_message_hides_its_words_in_the_intake() {
+    let shop = Shop::open();
+    let safe = "The safe is behind the clock.";
+    let text = format!("Sell tea in the shop. {safe}");
+    shop.typed(CLAUDE, &[(1, "2026-12-17T10:00:00.000Z", &text)]);
+    let path = shop.folder.root().join("T-0001/intake.md");
+    let line = format!("- **{OWNER}, 2026-12-17T10:00Z, chat** (manager): \"{text}\"\n");
+    fs::write(&path, &line).expect("an intake");
+    let mut args = vec!["decision", "add", "--words", &text];
+    args.extend(["--source", ".tasks/T-0001/intake.md:1"]);
+    args.extend(["--said", "2026-12-17T10:00Z"]);
+    args.extend(["--settles", "what the shop sells", "--for", "company"]);
+    args.extend([
+        "--ends",
+        "replaced",
+        "--replaces",
+        "none",
+        "--feature",
+        "none",
+    ]);
+    let copied = shop.co("manager", &args);
+    assert_eq!(copied.code, Some(0), "{}", copied.err);
+    let marked = shop.add(&id(1), &["--keep", &format!("T-0008={safe}")]);
+    assert_eq!(marked.code, Some(0), "{}", marked.err);
+    let first = || {
+        let intake = shop.folder.file("T-0001", "intake.md");
+        intake.lines().next().expect("a line").to_owned()
+    };
+    assert!(first().contains("clock"), "{}", first());
+
+    shop.tie();
+    assert!(!first().contains("clock"), "{}", first());
+    assert!(
+        first().contains("Sell tea in the shop. [left out"),
+        "{}",
+        first()
+    );
 }
 
 /// The line of a kept message names the conversation that the owner typed it in. Break: have the daemon take that for who

@@ -9,7 +9,6 @@ use co_core::{
     Repo,
 };
 use co_ledger::notes::{
-    Line,
     Notes,
     Source,
     Standing,
@@ -23,7 +22,6 @@ use co_memory::{
 };
 use co_store::{
     called::called,
-    log::LogRow as _,
     roster::{
         Directory,
         Roster,
@@ -71,10 +69,7 @@ impl Known {
         session: &Session,
         files: SearchFiles,
     ) -> Result<Known, Refusal> {
-        let (notes, unread) = Notes::readable(&Line::log_text(store)?);
-        for error in unread {
-            tracing::warn!(%error, "a note did not read");
-        }
+        let notes = Notes::legible(store)?;
         let roles = match Roster::of(store)?.by_session(&session.id) {
             Some(member) => vec![member.role.clone()],
             None => {
@@ -108,6 +103,10 @@ impl Known {
         };
         let mut seen = self.notes.answering(question);
         seen.retain(about);
+        if self.asks_notes(question) {
+            // Those that speak of them are no answer.
+            seen.retain(|standing| Notes::asks_for(question, standing.note.id));
+        }
         let by_id = Notes::asks_ids(question);
         if !by_id && seen.len() > 1 && self.files.stands() {
             match Self::meant(&seen, question, &self.files) {

@@ -16,7 +16,7 @@ use crate::cmd::{
     memory::own::OwnReader,
 };
 
-/// The file in the daemon's state folder with what the readings of a day cost.
+/// The file in the daemon's state folder with what the readings and the judgements of a day cost.
 const PAID: &str = "note-readings-paid.json";
 
 impl Starting<'_> {
@@ -32,19 +32,21 @@ impl Starting<'_> {
             return Ok(());
         }
         let state = daemon.home.state_dir(&daemon.id);
+        let reader = Arc::new(OwnReader {
+            store: Arc::clone(&daemon.store),
+            build: daemon.build.clone(),
+            env: Env::current(),
+            room: Arc::clone(room),
+            purse: Purse::at(state.join(PAID)),
+        });
         let unjudged = Unjudged {
             store: Arc::clone(daemon.store.reading()),
             sends: self.duties.sends.clone(),
             staff: Arc::clone(staff),
             settings: daemon.settings.clone(),
             build: daemon.build.clone(),
-            reads: Arc::new(OwnReader {
-                store: Arc::clone(&daemon.store),
-                build: daemon.build.clone(),
-                env: Env::current(),
-                room: Arc::clone(room),
-                purse: Purse::at(state.join(PAID)),
-            }),
+            reads: Arc::clone(&reader) as Arc<_>,
+            judges: reader,
             due: None,
         };
         self.start(unjudged)

@@ -1456,6 +1456,33 @@ fn a_review_that_was_called_off_calls_nobody() {
     assert_eq!(seats.called(), [""; 0]);
 }
 
+/// The first review ended while the request was open, a push opened another, and that one was called off. Break: go by the first
+/// task that closed, and its reviewers are called for good.
+#[test]
+fn a_review_that_was_called_off_last_calls_nobody_for_an_older_one() {
+    let mut seats = Seats::of(READY);
+    let outside = || PrOutside {
+        url: pull(URL),
+        author: "grace".to_owned(),
+    };
+    seats.write(WATCHER, outside());
+    seats.write(WATCHER, PrCoworkers { url: pull(URL) });
+    seats.write(LEAD, step(Step::Done, "finished: read"));
+    let tasks = &seats.desk.tasks;
+    tasks.create_up_to("T-0002", "The review anew", &session(LEAD));
+    let coworkers: Body = PrCoworkers { url: pull(URL) }.into();
+    for (by, body) in [
+        (WATCHER, linked(URL)),
+        (WATCHER, outside().into()),
+        (WATCHER, coworkers),
+        (LEAD, step(Step::Done, "stopped: not now")),
+    ] {
+        tasks.append("T-0002", &session(by), body, None).unwrap();
+    }
+    seats.github(Told { sha: NEXT, ..READY });
+    assert_eq!(seats.called(), [""; 0]);
+}
+
 /// Break: go by the account alone, and the owner's own request is called its linker's.
 #[test]
 fn a_request_that_the_owner_opened_is_theirs_and_not_its_linkers() {

@@ -4,7 +4,6 @@ use co_core::{
     Build,
     Env,
     Refusal,
-    System,
 };
 use co_watch::checks::{
     Checks,
@@ -35,6 +34,11 @@ impl Starting<'_> {
         let store = Arc::clone(daemon.store.reading());
         let github = daemon.github();
         let docker = docker_heard.clone();
+        // What the daemon before left running would do its work beside the run that is due again.
+        let running = OwnChecks::programs(&home.state_dir(&id));
+        if let Err(error) = running.end() {
+            tracing::warn!(%error, "co daemon: a check's program of the daemon before may run on");
+        }
         self.start_live(&daemon.parts.checks, move |checks| {
             if checks.is_empty() {
                 return None;
@@ -52,7 +56,7 @@ impl Starting<'_> {
             let checks = Checks::new(
                 checks.clone(),
                 main.clone(),
-                System::default(),
+                running.clone(),
                 Env::current(),
                 own,
             );

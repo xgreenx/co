@@ -64,6 +64,13 @@ pub enum NoPart {
     ForNow(String),
 }
 
+impl NoPart {
+    /// Whether the same commit may be read at another time.
+    pub(crate) fn may_pass(&self) -> bool {
+        !matches!(self, NoPart::InCommit(_) | NoPart::Ignored(_))
+    }
+}
+
 impl Refuses for NoPart {}
 
 /// A place where a program may come to stand.

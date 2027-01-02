@@ -98,3 +98,37 @@ fn one_file_that_does_not_read_leaves_the_whole_set_as_it_was() -> Outcome {
     assert_ne!(settings.now().limits, before.limits);
     Ok(())
 }
+
+/// `notes.toml` names the tasks whose texts stay with their members, and a company may do without it. Breaks: refuse a set without the
+/// file; or miss it once it comes or goes alone, and a large row of a closed task is sent to a design that is refused.
+#[test]
+fn a_task_that_is_closed_while_the_service_runs_is_seen() -> Outcome {
+    const PATHS: &str = "[[review.path]]";
+    let company = Company::open()?;
+    let routing = company.whole.build().text("routing.toml")?;
+    let designs =
+        "repo = \"acme/designs\"\nglobs = [\"designs/**\"]\nimportance = \"security\"";
+    let routing = routing.replacen(PATHS, &format!("{PATHS}\n{designs}\n\n{PATHS}"), 1);
+    company.write("routing.toml", &routing)?;
+    let settings = Settings::of(&company.build())?;
+    assert!(settings.now().limits.designs_first);
+    let waits = || settings.now().limits.designs_first_in("T-0001");
+    let takes = || settings.take(SettingsSet::of(&company.build())?);
+    assert_eq!(takes()?, [""; 0]);
+    assert!(waits());
+
+    let turn = settings.now();
+    let closed = "task = \"\"\nclosed = [\"T-0001\"]\n";
+    company.write("notes.toml", closed)?;
+    assert_eq!(takes()?, ["notes.toml"]);
+    assert!(
+        turn.limits.designs_first_in("T-0001"),
+        "a turn that goes on"
+    );
+    assert!(!waits());
+
+    fs::remove_file(company.folder.path().join("notes.toml"))?;
+    assert_eq!(takes()?, ["notes.toml"]);
+    assert!(waits());
+    Ok(())
+}

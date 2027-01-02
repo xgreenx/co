@@ -24,6 +24,7 @@ use co_watch::{
     },
     event::GitHubEvent,
     fencetests::{
+        Asked,
         ChecksNews,
         End,
         FenceTests,
@@ -217,6 +218,32 @@ fn tests_that_give_way_for_hours_are_tried_again_and_told_once() {
     case.after(ran('a', &[]));
     let since = Timestamp::from_second(case.ended).expect("a time");
     assert_eq!(case.after(End::GaveWay { since }).1, []);
+}
+
+/// Breaks: hear of an ask at the next news or hour alone; take one that was met for open; or take one for met that came while the
+/// tests ran for another.
+#[test]
+fn an_ask_is_heard_at_once_and_stands_until_it_is_met() {
+    let case = Case::open();
+    let asked = |at| Asked {
+        at: Timestamp::from_second(at).expect("a time"),
+    };
+    let open = || Asked::open(&case.file).expect("an ask");
+    assert_eq!(open(), None);
+    let before = case.duty.follows();
+    let texts = || -> Vec<Vec<u8>> {
+        let read = |file| fs::read(file).expect("a file that is there from the start");
+        before.iter().map(read).collect()
+    };
+    let laid = texts();
+    asked(1).keep(&case.file).expect("the ask");
+    assert_ne!(texts(), laid, "the duty follows the file of who asks");
+    assert_eq!(open(), Some(asked(1)));
+    asked(2).keep(&case.file).expect("the ask");
+    asked(1).meet(&case.file).expect("its end");
+    assert_eq!(open(), Some(asked(2)));
+    asked(2).meet(&case.file).expect("its end");
+    assert_eq!(open(), None);
 }
 
 /// How far a call came, as a version reads it that knows of no tests that gave way.

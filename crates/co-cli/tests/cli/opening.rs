@@ -21,6 +21,7 @@ use co_cli::cmd::daemon::opening::{
     TakesReviews,
     WithOwnSeat,
     WithRules,
+    WithSize,
 };
 use co_core::{
     At,
@@ -98,6 +99,7 @@ use co_store::{
 use co_sys::Process;
 use co_watch::conversations::exchange::{
     Came,
+    Crowded,
     LaidCalls,
     Opened,
     Opens,
@@ -344,7 +346,11 @@ impl Case {
             joins: Some("Page".to_owned()),
             ..TakeSaid::default()
         };
-        let joins = Taken { said, ..*took };
+        let joins = Taken {
+            repos: vec![REPO.parse()?],
+            said,
+            ..*took
+        };
         self.folder.append(&self.task, &dev, joins.into(), None)?;
         self.folder.append(&self.task, &dev, linked(URL), None)?;
         let of = PrRow {
@@ -423,9 +429,10 @@ impl Case {
 }
 
 /// A chat comes to a row that waited, with another one of its request. Breaks: leave out what its member read and did not answer,
-/// however long, the finding that stands, what was decided for the row, its other row, or how its checks ended; ask GitHub for a
-/// request that the daemon does not keep, say that this one was run, or leave unsaid that it is still to run; or write anything
-/// down before the chat holds it.
+/// however long, the finding that stands, what was decided for the row, its other row, or how its checks ended; give its author the
+/// change as a reviewer reads it, or the form of a review; ask GitHub for a
+/// request that the daemon does not keep, say that this one was run, or leave unsaid that it is still to run; leave out the command that
+/// prints the code of its files; or write anything down before the chat holds it.
 #[test]
 fn a_row_is_opened_with_all_that_came_for_it() -> Outcome {
     for keeps in [true, false] {
@@ -463,6 +470,21 @@ fn a_row_is_opened_with_all_that_came_for_it() -> Outcome {
         let known = if keeps { 2 } else { 1 };
         assert_eq!(commands, ran[..known]);
         assert_eq!(opened.left, ran[known..]);
+        for call in &opened.calls {
+            for of_review in
+                ["The review of ", "## The form of your review", "diff --git"]
+            {
+                assert!(!call.printed.contains(of_review), "{of_review}: {call:?}");
+            }
+        }
+        let code = opened.marks.code.as_ref().ok_or("no code is named")?;
+        let command = format!(" code --at {REPO}@HEAD src/page.ts`");
+        assert!(code.contains(&command), "{code}");
+        assert!(
+            code.contains(&format!("the head of {URL} is not known")),
+            "{code}"
+        );
+        assert!(printed.contains(&format!("{code}\n")), "{printed}");
         if keeps {
             let stands = &opened.calls[1].printed;
             assert!(stands.contains("checks: failed: `ci`"), "{stands}");
@@ -538,6 +560,7 @@ impl Laid for Opened {
             length: 1,
             commands: Vec::new(),
             left: self.left.clone(),
+            crowded: self.crowded,
         }
     }
 }
@@ -638,6 +661,50 @@ fn a_review_lies_behind_the_rules_that_its_reader_works_by() -> Outcome {
     assert_eq!(
         fresh.lays(review, slice::from_ref(&code))?,
         [rust, how, code]
+    );
+    Ok(())
+}
+
+/// Claude Code shortens the chat at 400,000 tokens, and a text takes 400 of them for 1,000 bytes. Breaks: say of a review that fits that
+/// it does not; take bytes for tokens; leave out what the chat holds, or what each begins with where no call tells; or say it of a row.
+#[test]
+fn a_review_that_fills_its_chat_says_how_large_it_is() -> Outcome {
+    let review: Action = "developer/review/xgreenx/co#7".parse()?;
+    let row: Action = "developer/work/T-0001/Page".parse()?;
+    let crowded = |action: &Action, bytes: usize, held: Option<u64>| -> Outcome<_> {
+        let case = with_rules()?;
+        if let Some(held) = held {
+            case.holds(&Case::call(held))?;
+        }
+        let printed = "a".repeat(bytes);
+        let opens = WithSize {
+            opens: Gives {
+                calls: vec![shown("co pr take 7", &printed)],
+                ..Gives::default()
+            },
+            store: Arc::clone(case.folder.shared()),
+            build: Build::at(case.folder.suite().root().join("settings")),
+            home: Home::at(case.home.path()),
+        };
+        Ok(opens.opens(action.comes())?.crowded)
+    };
+    let says = |laid, held| {
+        Some(Crowded {
+            laid,
+            held,
+            most: 400_000,
+        })
+    };
+    assert_eq!(crowded(&review, 147_500, Some(300_000))?, None);
+    assert_eq!(crowded(&row, 150_000, Some(300_000))?, None, "a row");
+    assert_eq!(
+        crowded(&review, 150_000, Some(300_000))?,
+        says(60_000, 300_000)
+    );
+    assert_eq!(crowded(&review, 772_500, None)?, None);
+    assert_eq!(
+        crowded(&review, 775_000, None)?,
+        says(310_000, Crowded::BEGINS)
     );
     Ok(())
 }

@@ -35,6 +35,8 @@ pub(crate) struct Runs {
     pub(crate) unclosed: BTreeSet<usize>,
     /// The lines of a shell's `case` that stand as deep as it does, such as its patterns.
     pub(crate) of_case: BTreeSet<usize>,
+    /// The byte where a text begins that goes on below, by its first line.
+    texts: BTreeMap<usize, usize>,
 }
 
 /// Where in a text of a shell in double quotes a sign stands.
@@ -176,7 +178,7 @@ impl Span {
                     }
                     1
                 }
-                (Quoted::Text, '$') if rest.starts_with("$(") => {
+                (_, '$') if rest.starts_with("$(") => {
                     open.push(Quoted::Command {
                         open: 0,
                         is_sum: rest.starts_with("$(("),
@@ -215,6 +217,15 @@ impl Span {
                         len += named.text_len(rest.get(len..)?)?;
                     }
                     len
+                }
+                (Quoted::Command { is_sum: false, .. }, '(')
+                    if rest.starts_with("((") =>
+                {
+                    open.push(Quoted::Command {
+                        open: 0,
+                        is_sum: true,
+                    });
+                    1
                 }
                 (Quoted::Command { open, .. }, '(') => {
                     *open += 1;
@@ -518,6 +529,7 @@ impl Syntax {
                 lines: vec![None; begins.len()],
                 unclosed: BTreeSet::new(),
                 of_case: BTreeSet::new(),
+                texts: BTreeMap::new(),
             },
             begins,
             missing: BTreeSet::new(),
@@ -579,7 +591,10 @@ impl Runs {
     fn finds_cases(&mut self, text: &str) {
         // The depth of each `case` that is open, with the lines as deep as it since.
         let mut open: Vec<(usize, Vec<usize>)> = Vec::new();
-        for (at, line) in text.lines().enumerate() {
+        let mut begin = 0;
+        for (at, line) in text.split_inclusive('\n').enumerate() {
+            let begun = begin;
+            begin += line.len();
             let code = line.trim_start();
             if self.lines.get(at).copied().flatten().is_some()
                 || code.is_empty()
@@ -591,17 +606,38 @@ impl Runs {
             if let Some((_, level)) = open.last_mut().filter(|(case, _)| *case == depth) {
                 level.push(at);
             }
+            // The lines of a text that goes on below are passed over, so what it opens here would never end.
+            let own = self
+                .texts
+                .get(&at)
+                .and_then(|text| line.get(..text - begun));
             let mut before = "";
-            let words = code.split_whitespace();
+            let words = own.unwrap_or(line).split_whitespace();
             for word in words.take_while(|word| !word.starts_with('#')) {
                 let is_first = before.is_empty()
                     || before.ends_with([';', '&', '|', '(', ')', '{'])
                     || ["do", "else", "then"].contains(&before);
-                if is_first && word == "case" {
-                    open.push((depth, Vec::new()));
-                } else if is_first && word.trim_end_matches([';', ')', '"']) == "esac" {
+                // It may stand between others in one word, as in `d;;esac)/bin`.
+                let mut ahead = "";
+                let signs = [';', '&', '|', '(', ')', '"', '`'];
+                let ends = word.split_inclusive(signs).any(|part| {
+                    let begins = match ahead {
+                        "" => is_first,
+                        ahead => ahead.ends_with([';', '&', '|', ')']),
+                    };
+                    ahead = part;
+                    begins && part.trim_end_matches(signs) == "esac"
+                });
+                if ends {
                     self.of_case
                         .extend(open.pop().into_iter().flat_map(|(_, level)| level));
+                }
+                // A command may begin within a word, as in `a=$(case`.
+                let (ahead, last) = word.rsplit_once('(').unwrap_or(("", word));
+                let begins =
+                    ahead.ends_with(['$', '<', '>']) || ahead.is_empty() && is_first;
+                if begins && last == "case" {
+                    open.push((depth, Vec::new()));
                 }
                 before = word;
             }
@@ -719,6 +755,14 @@ impl<'t> Scan<'t> {
         }
     }
 
+    /// Keeps where the text of `len` bytes from here begins, where it goes on below.
+    fn keep_text(&mut self, len: usize) {
+        let line = self.line_of(self.at);
+        if self.line_of(self.at + len - 1) > line {
+            self.runs.texts.insert(line, self.at);
+        }
+    }
+
     /// Notes that what the byte `from` opens has no end.
     fn lacks_end(&mut self, from: usize) {
         let line = self.line_of(from);
@@ -803,6 +847,7 @@ impl<'t> Scan<'t> {
                     }
                     if let Some(kind) = kind {
                         self.mark(self.at, self.at + len, kind);
+                        self.keep_text(len);
                     }
                     return Some(len);
                 }

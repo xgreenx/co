@@ -17,6 +17,7 @@ use co_ledger::{
         Reach,
         Sorting,
     },
+    notes::Notes,
 };
 use serde::Deserialize;
 
@@ -145,12 +146,9 @@ impl DecisionSort {
             } in &sorted
             {
                 if !replaced_by.is_empty() && after.replacing(*id).is_empty() {
-                    let news: Vec<String> =
-                        replaced_by.iter().map(ToString::to_string).collect();
-                    let why = format!("replaced by {}", news.join(", "));
-                    ended.push(after.end(
+                    ended.push(after.end_replaced(
                         *id,
-                        &why,
+                        replaced_by,
                         Signature {
                             by: &by,
                             at: office.now,
@@ -160,6 +158,17 @@ impl DecisionSort {
                 }
             }
             write.add_rows(&ended, "replaced decisions ended")?;
+            let notes = Notes::legible(write)?;
+            let mut lines = Vec::new();
+            for Sorted { id, .. } in &sorted {
+                let signature = Signature {
+                    by: &by,
+                    at: office.now,
+                };
+                let why = format!("{id} was sorted anew");
+                lines.extend(notes.end_judged(*id, &why, signature, approvals)?);
+            }
+            write.add_rows(&lines, "notes a decision touches")?;
             let touched = sorted
                 .iter()
                 .flat_map(|one| [ledger.recorded(one.id), after.recorded(one.id)]);

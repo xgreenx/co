@@ -34,7 +34,10 @@ use co_review::{
     kept::mark,
     reading::Printed,
 };
-use co_session::shown::ShownCall;
+use co_session::{
+    shown::ShownCall,
+    transcript::Transcript,
+};
 use co_store::{
     action::{
         Act,
@@ -56,6 +59,7 @@ use co_watch::{
     },
     conversations::exchange::{
         Came,
+        Crowded,
         LaidCalls,
         Marks,
         Opened,
@@ -67,6 +71,7 @@ use crate::{
     Company,
     cmd::{
         company::{
+            OpenedRow,
             StateArgs,
             TakeArgs,
             seat::{
@@ -205,8 +210,8 @@ impl Reader {
         };
         Ok(Opened {
             calls,
-            left: Vec::new(),
             marks,
+            ..Opened::default()
         })
     }
 
@@ -215,10 +220,15 @@ impl Reader {
     pub fn goes_on(&self, came: Came<'_>, row: &Subtask) -> Result<Opened, Refusal> {
         let env = self.env_of(came);
         let place = self.place(&env, came);
-        let Some((take, requests)) = TakeArgs::opened((&place, &self.store), row)? else {
+        let Some(OpenedRow {
+            call,
+            requests,
+            code,
+        }) = TakeArgs::opened((&place, &self.store), row)?
+        else {
             return Ok(Opened::default());
         };
-        let mut calls = vec![take];
+        let mut calls = vec![call];
         let mut left = Vec::new();
         for request in &requests {
             let stands = StateArgs::opened(&place, request).unwrap_or_else(|why| {
@@ -233,7 +243,11 @@ impl Reader {
         Ok(Opened {
             calls,
             left,
-            marks: Marks::default(),
+            marks: Marks {
+                code: code.map(|code| code.to_string()),
+                ..Marks::default()
+            },
+            ..Opened::default()
         })
     }
 
@@ -352,7 +366,8 @@ impl Opens for TakesReviews {
 }
 
 /// Opens an action as `opens` does, behind the texts that the rules of `triggers.toml` say at it, which its member would read
-/// first: for a review those that its calls fire, for a row those that it does, whose lines without a text stand behind its take.
+/// first: for a review those that its calls fire, for a row those that it does. A rule with a text brings that alone, as its line is
+/// the head of it in a hook; the line of one without stands behind the take.
 pub struct WithRules<O> {
     /// What opens the action.
     pub opens: O,
@@ -384,12 +399,13 @@ impl<O> WithRules<O> {
         let reads = match &came.action.act {
             Act::Work(at) => {
                 let plan = store.plan(at.task.as_str()).map_err(Refusal::of)?;
-                let rows = plan.rows();
-                let Some(row) = rows.iter().find(|row| row.id() == at.row) else {
-                    return Ok(rules);
-                };
-                let task = store.load(at.task.as_str()).map_err(Refusal::of)?;
-                let said: Vec<Said<'_>> = table.said_at_row(row, &task.repos).collect();
+                let task = store.shared(at.task.as_str()).map_err(Refusal::of)?;
+                let mut piece = task.piece_of(&at.row);
+                piece.insert(&at.row);
+                let rows = plan.every().iter().filter(|row| piece.contains(row.id()));
+                let said: Vec<Said<'_>> = rows
+                    .flat_map(|row| table.said_at_row(row, &task.repos))
+                    .collect();
                 if let Some(take) = calls.first_mut() {
                     for said in lines.untold(&conversation, said.iter().cloned()) {
                         take.printed.push_str(&format!("\n{}\n", said.line));
@@ -413,18 +429,14 @@ impl<O> WithRules<O> {
 
 impl<O: Opens> Opens for WithRules<O> {
     fn opens(&self, came: Came<'_>) -> Result<Opened, Refusal> {
-        let Opened {
-            mut calls,
-            left,
-            mut marks,
-        } = self.opens.opens(came)?;
-        match self.lays(came, &mut calls) {
-            Ok(rules) => marks.rules = rules,
+        let mut opened = self.opens.opens(came)?;
+        match self.lays(came, &mut opened.calls) {
+            Ok(rules) => opened.marks.rules = rules,
             Err(why) => {
                 tracing::warn!(session = came.session, action = %came.action, %why, "a chat reads its rules itself");
             }
         }
-        Ok(Opened { calls, left, marks })
+        Ok(opened)
     }
 
     fn lands(&self, came: Came<'_>, laid: &LaidCalls) -> Result<(), Refusal> {
@@ -439,5 +451,65 @@ impl<O: Opens> Opens for WithRules<O> {
             }
         }
         Ok(())
+    }
+}
+
+/// Opens an action as `opens` does, and says of a review that it does not fit into the conversation it is laid into.
+pub struct WithSize<O> {
+    /// What opens the action, with all that is laid for it.
+    pub opens: O,
+    /// The staff log.
+    pub store: Arc<Store>,
+    /// The settings.
+    pub build: Build,
+    /// The home folder, with the transcripts.
+    pub home: Home,
+}
+
+impl<O> WithSize<O> {
+    /// Whether the review of `opened` leaves the conversation that `came` to it so full that Claude Code shortens it soon.
+    fn crowded(
+        &self,
+        came: Came<'_>,
+        opened: &Opened,
+    ) -> Result<Option<Crowded>, Refusal> {
+        let roster = self.store.reading().roster()?;
+        let role = roster.by_session(came.session);
+        let role = role.map(|member| member.role.as_str());
+        let Some(size) = self.build.compaction(role).map_err(Refusal::of)? else {
+            return Ok(None);
+        };
+        let id = came.conversation.parse().map_err(Refusal::of)?;
+        let transcript = Transcript::of_session(&self.home.claude_projects(), &id);
+        let held = transcript.map_err(Refusal::of)?;
+        let held = held.map(|transcript| transcript.context());
+        let held = held.transpose().map_err(Refusal::of)?.flatten();
+        let held = held.unwrap_or(Crowded::BEGINS);
+        let length = self.build.review_length().map_err(Refusal::of)?;
+        let laid =
+            length.tokens_in(opened.calls.iter().map(|call| call.printed.len()).sum());
+        let crowded = Crowded {
+            laid,
+            held,
+            most: size.by_claude(),
+        };
+        Ok(size.is_near(held.saturating_add(laid)).then_some(crowded))
+    }
+}
+
+impl<O: Opens> Opens for WithSize<O> {
+    fn opens(&self, came: Came<'_>) -> Result<Opened, Refusal> {
+        let mut opened = self.opens.opens(came)?;
+        if matches!(came.action.act, Act::Review { .. }) {
+            opened.crowded = self.crowded(came, &opened).unwrap_or_else(|why| {
+                tracing::warn!(session = came.session, action = %came.action, %why, "whether a review fits is not known");
+                None
+            });
+        }
+        Ok(opened)
+    }
+
+    fn lands(&self, came: Came<'_>, laid: &LaidCalls) -> Result<(), Refusal> {
+        self.opens.lands(came, laid)
     }
 }

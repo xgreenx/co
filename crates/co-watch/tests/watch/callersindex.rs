@@ -797,9 +797,14 @@ impl Desk {
 
     /// The index of `commit`, whose code was compiled, with a list of its tests that holds none.
     pub(crate) fn index_with_tests(commit: &Sha) -> Index {
+        Desk::index_said(commit, "null")
+    }
+
+    /// The same of one of which clippy says `remarks`, as a file holds them.
+    pub(crate) fn index_said(commit: &Sha, remarks: &str) -> Index {
         let text = format!(
             r#"{{"commit":"{commit}","items":[],"files":[],"tests":{{"commit":"{commit}","files":[],"left_out":[],"lacks":[],
-                "scripts":{{}},"links":{{"packages":{{}},"pieces":[]}}}}}}"#
+                "scripts":{{}},"links":{{"packages":{{}},"pieces":[]}}}},"remarks":{remarks}}}"#
         );
         Index::read(text.as_bytes()).expect("an index")
     }

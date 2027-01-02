@@ -236,6 +236,33 @@ fn a_full_disk_gets_back_what_every_build_left() -> Outcome {
     Ok(())
 }
 
+/// Breaks: wait for the next build with what goes on a full disk, while no run of the queue starts there; or take it from a
+/// repository where somebody builds, whose folder may be copied.
+#[test]
+fn a_full_disk_gets_it_back_while_nobody_builds() -> Outcome {
+    let world = tempfile::tempdir()?;
+    let left = ["acme/station/main", "acme/station/7", "acme/yard/main"];
+    let compiler = compiler(world.path(), &left)?;
+    let open = [
+        ("acme/station".parse()?, Some([Place::Request(7)].into())),
+        ("acme/yard".parse()?, Some([].into())),
+    ]
+    .into();
+    let stands = || left.map(|folder| compiler.folder.join(folder).exists());
+    compiler.keep_only(&open);
+    assert_eq!(stands(), [true; 3], "the disk has room");
+
+    fill(world.path())?;
+    let turn = File::create(compiler.folder.join("acme/yard.turn"))?;
+    turn.lock()?;
+    compiler.keep_only(&open);
+    assert_eq!(stands(), [false, false, true]);
+    drop(turn);
+    compiler.keep_only(&open);
+    assert_eq!(stands(), [false; 3]);
+    Ok(())
+}
+
 /// How a script in the compiler's place fails.
 const FAILS: &str = r#"{ printf '{"failed":"it wrote too much"}' > "$came"; exit 1; }"#;
 

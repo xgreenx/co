@@ -63,8 +63,6 @@ const HOUR: SignedDuration = SignedDuration::from_hours(1);
 const LONGEST: u64 = 16 * 1024 * 1024;
 /// The folder gh runs in, which holds no repository.
 const FOLDER: &str = "/";
-/// Where gh finds the programs it starts.
-const PATH: &str = "/usr/bin:/bin";
 
 /// A link to a pull request or an issue on GitHub, whole.
 static NUMBER_LINK: LazyLock<Regex> = pattern!(
@@ -1103,12 +1101,10 @@ impl<R: CommandRunner, C: Clock> OwnersGh<R, C> {
     /// gh's whole environment. `--jq` prints any of it to the member, so it holds nothing secret, a token least of all: gh
     /// takes the login from its file.
     fn env(&self) -> Env {
-        let home = self.home.clone().into_os_string();
-        let own = Env([("HOME".into(), home), ("PATH".into(), PATH.into())].into());
-        let mut env = own.for_gh(None);
-        let fixed = [("GH_HOST", "github.com"), ("GH_NO_UPDATE_NOTIFIER", "1")];
-        env.0
-            .extend(fixed.map(|(name, value)| (name.into(), value.into())));
-        env
+        let mut own = Env::system();
+        own.0
+            .insert("HOME".into(), self.home.clone().into_os_string());
+        own.for_gh(None)
+            .with([("GH_HOST", "github.com"), ("GH_NO_UPDATE_NOTIFIER", "1")])
     }
 }

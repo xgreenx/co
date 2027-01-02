@@ -81,7 +81,7 @@ pub struct LiveNote {
     pub repositories: Vec<Line>,
     /// The roles it is for; every role when empty.
     pub roles: Vec<Line>,
-    /// What brings it up at the act; none for one that is found by its words alone.
+    /// What brings it up at the act; none for one that only a question finds, by its words or its meaning.
     pub event: Option<Trigger>,
     /// The question that finds it.
     pub question: Option<Question>,

@@ -393,6 +393,9 @@ impl Compiles for OwnCompiler {
         if let Err(error) = self.let_go_but(open) {
             tracing::warn!(%error, "what the builds of repositories out of work left stays");
         }
+        if let Err(error) = self.make_room() {
+            tracing::warn!(%error, "what the builds left stays on a disk that may lack room");
+        }
     }
 
     fn keep_runs_of(&self, open: &BTreeMap<Repo, BTreeSet<u64>>) {
@@ -1023,6 +1026,19 @@ impl OwnCompiler {
             .saturating_add(BEYOND_GB))
     }
 
+    /// Removes what the builds left, one folder after the other, where the disk has less than [`OwnCompiler::least`]: that is
+    /// more than a run of the queue needs, so these go before a run is stopped for room.
+    fn make_room(&self) -> Result<(), Refusal> {
+        if !self.folder.exists() {
+            return Ok(());
+        }
+        let least = self.least()?;
+        let enough = || Ok(self.folder.free_space()? / Bytes::GB >= least);
+        // None of them is to be built in next.
+        self.give_until(Path::new(""), enough)
+            .map_err(self.folder.refused())
+    }
+
     /// The folder of each repository that was built, with its name.
     fn left(&self) -> io::Result<Vec<(String, PathBuf)>> {
         let mut left = Vec::new();
@@ -1065,8 +1081,8 @@ impl OwnCompiler {
     }
 
     /// Removes one folder after the other until there is `enough` room: those of requests before those of main branches, from
-    /// which the next request begins, and of each kind the one longest unused first. The one that builds `next` goes last, and
-    /// one that builds now stays.
+    /// which the next request begins, and of each kind the one longest unused first. The one that builds `next`, whose turn the
+    /// caller holds, goes last, and those of another repository stay while somebody builds there: one may be copied.
     pub fn give_until(
         &self,
         next: &Path,
@@ -1075,8 +1091,18 @@ impl OwnCompiler {
         if enough()? {
             return Ok(());
         }
-        let mut folders = Vec::new();
-        for (_, of_repo) in self.left()? {
+        let (mut folders, mut turns) = (Vec::new(), Vec::new());
+        for (name, of_repo) in self.left()? {
+            if !next.starts_with(&of_repo) {
+                match Site::of(of_repo.clone()).free() {
+                    Ok(Some(turn)) => turns.push(turn),
+                    Ok(None) => continue,
+                    Err(error) => {
+                        tracing::warn!(%name, %error, "what its builds left stays");
+                        continue;
+                    }
+                }
+            }
             for folder in Folders::of(&of_repo)? {
                 if folder.file_name() == Some(SITE.as_ref()) {
                     continue;

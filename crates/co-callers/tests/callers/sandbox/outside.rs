@@ -5,6 +5,7 @@ use std::{
     io::Write as _,
     path::PathBuf,
     process::Command,
+    time::Duration,
 };
 
 use co_callers::{
@@ -178,7 +179,8 @@ fn the_tests_of_a_commit_are_built_in_the_fence_and_run_outside() -> Outcome {
     let results = making.lay(suites)?.run(Outside {
         compiler: &shop.toolchain.join("bin"),
         scripts: scripts.path(),
-        runner: &shop.runner,
+        starts: &|program| Command::new(program),
+        time: Duration::from_secs(60),
     })?;
     assert!(results.said.contains("1 passed"), "{}", results.said);
     assert!(results.red.is_empty(), "{}", results.said);

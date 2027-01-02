@@ -37,6 +37,7 @@ use co_adapters::{
         HOME,
         HOST,
     },
+    program::STATE,
 };
 use co_core::{
     CliTokens,
@@ -138,7 +139,7 @@ impl Installed {
 
     /// The CLI's `HOME`, as the launcher sets it.
     fn user(&self) -> PathBuf {
-        self.root.path().join("user")
+        self.launcher().join(STATE)
     }
 
     fn work(&self) -> PathBuf {
@@ -152,7 +153,10 @@ impl Installed {
 
     fn install(&self) -> Install {
         Install {
-            program: starts::free(self.opt().join("codex"), &self.launcher()),
+            program: starts::free(
+                self.opt().join("codex"),
+                (&self.launcher(), &self.work()),
+            ),
             model: MODEL.to_owned(),
             folder: self.launcher(),
             guard: None,
@@ -183,27 +187,22 @@ impl Installed {
         let conversation = conversation.map(|id| Conversation(id.to_owned()));
         let turn = adapter.turn(&card(), conversation.as_ref(), prompt)?;
         let program = adapter.program();
-        let start =
-            program.start(adapter.vendor(), &turn.args, &self.user(), &adapter.env())?;
+        let start = program.start(adapter.vendor(), &turn.args, &adapter.env())?;
         let command = start.command().expect("a command");
         let args = command.get_args().map(|arg| arg.to_string_lossy());
         let args = args.map(Cow::into_owned).collect();
         Ok(Planned { turn, args })
     }
 
-    /// Runs `planned` to its exit in the work folder, as the launcher does, and hears each line it printed.
+    /// Runs `planned` to its exit, and hears each line it printed.
     fn run(&self, adapter: &mut dyn Adapter, planned: &Planned) -> Vec<Got> {
         let turn = &planned.turn;
-        let start = adapter.program().start(
-            adapter.vendor(),
-            &turn.args,
-            &self.user(),
-            &adapter.env(),
-        );
+        let start = adapter
+            .program()
+            .start(adapter.vendor(), &turn.args, &adapter.env());
         let mut child = start
             .map(|start| start.command().expect("a command"))
             .expect("a start")
-            .current_dir(self.work())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -691,7 +690,7 @@ fn a_release_that_the_adapter_was_not_tried_with_halts_the_member() {
     );
     let why = "codex reports codex-cli 0.178.0, and its adapter was tried with codex-cli 0.177.4 alone";
     assert_eq!(refused.to_string(), why);
-    let read = adapter.usage().read(&installed.user(), &adapter.env());
+    let read = adapter.usage().read(&adapter.env());
     assert!(
         matches!(read, Err(AdapterError::Version { .. })),
         "{read:?}"
@@ -712,7 +711,7 @@ fn a_link_in_the_place_of_codex_s_home_or_above_it_is_refused_and_its_folder_sta
             false => (installed.home(), theirs.clone()),
         };
         if above {
-            fs::remove_dir(&link).expect("the launcher's folder goes");
+            fs::remove_dir_all(&link).expect("the launcher's folder goes");
         }
         fs::set_permissions(&kept, Permissions::from_mode(0o755)).expect("its mode");
         symlink(&theirs, &link).expect("a link");
@@ -800,10 +799,7 @@ fn a_usage_read_asks_codexs_app_server_for_the_plans_limits_past_its_notices() {
     installed.sign_in();
     let adapter = installed.adapter();
 
-    let read = adapter
-        .usage()
-        .read(&installed.user(), &adapter.env())
-        .expect("the usage");
+    let read = adapter.usage().read(&adapter.env()).expect("the usage");
 
     let limit = |window, used, reset| PlanLimit {
         group: String::new(),
@@ -825,7 +821,7 @@ fn a_usage_read_of_a_codex_with_no_sign_in_fails() {
     let installed = Installed::with(Host::Executable);
     let adapter = installed.adapter();
 
-    let read = adapter.usage().read(&installed.user(), &adapter.env());
+    let read = adapter.usage().read(&adapter.env());
 
     assert!(
         matches!(

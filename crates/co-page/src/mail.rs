@@ -126,18 +126,24 @@ impl<S: Send + Sync> Serves for Unread<S> {
                 entries,
                 ..
             } = logged;
-            merges.retain(|merge| reader.names_pr(&merge.pr, repos));
+            // A day is unread where one of its merges is, and most were read long ago.
+            merges.retain(|merge| {
+                upto.passes(&task, &merge.rows, &merge.place())
+                    && reader.names_pr(&merge.pr, repos)
+            });
             let of_task = self.talk.of_task(Some(&task), &words);
             let mut all: BTreeMap<_, _> = of_task.into_iter().map(Piece::said).collect();
             self.talk.add_answers(&mut all)?;
             self.talk.add_logged(&mut all, &task, entries);
             all.retain(|place, piece| {
-                upto.leaves(&task, place, piece) && judge.mail(piece).is_some()
+                upto.passes(&task, piece.row(), place) && judge.mail(piece).is_some()
             });
             let days = |row: Option<&RowName>| {
-                let days = Piece::by_day(&merges, row).into_iter();
-                days.filter(|(place, day)| upto.leaves(&task, place, day))
-                    .count()
+                let of_row = merges
+                    .iter()
+                    .filter(|merge| row.is_none_or(|row| merge.rows.contains(row)));
+                let days = of_row.map(|merge| merge.place().day());
+                days.collect::<BTreeSet<_>>().len()
             };
             let unread = all.len() + days(None);
             if unread == 0 {

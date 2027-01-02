@@ -242,6 +242,11 @@ impl<'lock> Command<'lock> {
         self
     }
 
+    /// Whether it runs as a guest, and so leads a process group.
+    pub(crate) fn is_guest(&self) -> bool {
+        self.guest.is_some()
+    }
+
     /// Refuse its standard output, which holds `what`, past `most` bytes: the run ends as [`RunError::TooMuch`], and no more
     /// than that is held of it.
     pub fn at_most(mut self, what: &'static str, most: u64) -> Command<'lock> {
@@ -271,7 +276,7 @@ impl<'lock> Command<'lock> {
         self.deadline
     }
 
-    fn program(&self) -> String {
+    pub(crate) fn program(&self) -> String {
         self.argv.first().cloned().unwrap_or_default()
     }
 }
@@ -376,6 +381,12 @@ pub enum RunError {
         file: String,
         /// The commit, or its tree.
         commit: Sha,
+    },
+    /// The daemon that started it ended it, as that ended itself: it tells nothing of the program.
+    #[error("{program} was ended with the daemon that started it")]
+    Left {
+        /// The program.
+        program: String,
     },
     /// Waiting on it failed.
     #[error("waiting on {program} failed: {source}")]

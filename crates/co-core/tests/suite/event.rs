@@ -358,6 +358,15 @@ fn a_typed_verdict_writes_its_findings_and_reads_back_equal() {
     assert_eq!(event.to_json().expect("writes"), line);
 }
 
+/// Breaks: rename the word that the store holds; or say of an older verdict that it rests on a summary.
+#[test]
+fn a_verdict_says_that_it_rests_on_a_summary_and_an_older_one_nothing() {
+    let older = r#"{"v":1,"at":"2026-12-17T10:00:00+00:00","kind":"verdict","session":"local_s","subject":"https://github.com/o/r/pull/1","sha":"abc0000000000000000000000000000000000000","role":"developer","decision":"approve"}"#;
+    assert_eq!(verdict(older).basis(), "");
+    let given = verdict(&older.replace("\"}", "\",\"from_summary\":true}"));
+    assert!(given.basis().contains("from a summary"));
+}
+
 /// `fixtures/event/judged.jsonl`: a verdict that names a finding of each severity and says what ended each of four earlier
 /// ones.
 ///

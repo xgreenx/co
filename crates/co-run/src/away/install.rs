@@ -62,10 +62,8 @@ impl Install<'_> {
         let files = files
             .and_then(|done| done.checked())
             .map_err(Stays::unread)?;
-        let env = [("PATH", "/usr/bin:/bin"), ("HOME", "/var/empty")];
-        let env = Env(env.map(|(name, value)| (name.into(), value.into())).into());
         let call = Command::new(call.iter().cloned(), INSTALLS)
-            .env(env)
+            .env(Env::system())
             .input(files.stdout);
         let done = self.away.runner.run(&call).map_err(|error| {
             Stays::Shut(format!(

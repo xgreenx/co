@@ -19,6 +19,7 @@ pub mod program;
 pub mod usage;
 
 use std::{
+    collections::BTreeMap,
     error::Error as StdError,
     fmt,
     io,
@@ -83,13 +84,22 @@ impl Vendor {
         }
     }
 
-    /// Whether this CLI serves on this machine, so its `[launcher.adapter.<vendor>.service]` settings must say how its
-    /// service is checked or it does not start. The one place that says which CLIs serve; each such adapter's install
-    /// requires the settings, and each other refuses them.
+    /// Whether this CLI serves on this machine. The one place that says which CLIs do.
     pub fn serves(self) -> bool {
         match self {
             Vendor::Antigravity => true,
             Vendor::Codex | Vendor::Kimi => false,
+        }
+    }
+
+    /// Whether the CLI starts with `service`, its `[launcher.adapter.<vendor>.service]` table: one that serves on this machine
+    /// needs each value there, and for any other the table would be read and then ignored.
+    pub fn check_service(self, service: Option<&Guarding>) -> Result<(), AdapterError> {
+        match (self.serves(), service) {
+            (true, Some(service)) if service.stands() => Ok(()),
+            (true, _) => Err(AdapterError::Service { vendor: self }),
+            (false, None) => Ok(()),
+            (false, Some(_)) => Err(AdapterError::NoService { vendor: self }),
         }
     }
 
@@ -106,6 +116,7 @@ impl Vendor {
 
     /// The adapter that runs the CLI `install` names.
     pub fn adapter(self, install: Install) -> Result<Box<dyn Adapter>, AdapterError> {
+        self.check_service(install.guard.as_ref())?;
         match self {
             Vendor::Antigravity => antigravity::adapter(install),
             Vendor::Codex => codex::adapter(install),
@@ -113,12 +124,11 @@ impl Vendor {
         }
     }
 
-    /// Runs `program` with `args` under `home` and `env` to check sign-in: [`AdapterError::SignIn`] with `missing`'s reason when it
+    /// Runs `program` with `args` and `env` to check sign-in: [`AdapterError::SignIn`] with `missing`'s reason when it
     /// flags a missing sign-in, [`AdapterError::Run`] when the command failed to run or exited non-zero otherwise.
     pub(crate) fn check_sign_in(
         self,
         (program, args): (&Program, &[String]),
-        home: &Path,
         env: &[(&'static str, String)],
         missing: impl FnOnce(&Done) -> Option<String>,
     ) -> Result<(), AdapterError> {
@@ -126,7 +136,7 @@ impl Vendor {
             vendor: self,
             source,
         };
-        let start = program.start(self, args, home, env)?;
+        let start = program.start(self, args, env)?;
         let done = program.answers(start, Self::STATUS_WITHIN).map_err(ran)?;
         if let Some(why) = missing(&done) {
             return Err(AdapterError::SignIn { vendor: self, why });
@@ -175,25 +185,37 @@ pub struct Install {
 
 /// What the launcher needs for a CLI that serves on this machine, from the CLI's settings. A command starts without
 /// the CLI's own variables, which a startup file clears, and at each turn the launcher checks that the CLI's local
-/// service refuses a call that carries no token. Every value comes from the settings, not from code.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// service refuses a call that carries no token. Every value comes from the settings, not from code: it is the table
+/// `[launcher.adapter.<vendor>.service]`.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 pub struct Guarding {
     /// The line written into the shell's startup file that clears the CLI's own variables from each command.
     pub clear: String,
     /// How many ports the CLI opens, each of which the check asks.
     pub ports: usize,
-    /// The path a port is asked, without a token.
-    pub ask: String,
-    /// The body of that request.
+    /// The request each port is asked, without a token.
+    #[serde(flatten)]
+    pub ask: Ask,
+}
+
+/// The request that a port of the CLI's service is asked with no token.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct Ask {
+    /// Its path, the table's `ask`.
+    #[serde(rename = "ask")]
+    pub path: String,
+    /// Its body.
+    #[serde(default)]
     pub body: String,
-    /// The extra headers the request carries, each a name and a value; empty where none are needed.
-    pub headers: Vec<(String, String)>,
+    /// The extra headers it carries, by name; none where the table leaves them out.
+    #[serde(default)]
+    pub headers: BTreeMap<String, String>,
 }
 
 impl Guarding {
     /// Whether every value stands: an empty one is as good as missing, so the CLI does not start.
-    pub fn stands(&self) -> bool {
-        self.ports > 0 && !self.clear.is_empty() && !self.ask.is_empty()
+    fn stands(&self) -> bool {
+        self.ports > 0 && !self.clear.is_empty() && !self.ask.path.is_empty()
     }
 }
 
@@ -206,15 +228,6 @@ impl Install {
                 vendor,
                 path: self.program.path().to_owned(),
             }),
-        }
-    }
-
-    /// Refuses an install of `vendor` that carries service settings, for a CLI whose adapter checks no on-machine
-    /// service: the table would otherwise be read and then ignored.
-    pub(crate) fn no_service(&self, vendor: Vendor) -> Result<(), AdapterError> {
-        match self.guard {
-            None => Ok(()),
-            Some(_) => Err(AdapterError::NoService { vendor }),
         }
     }
 }
@@ -241,7 +254,8 @@ impl fmt::Display for Conversation {
     }
 }
 
-/// A file the launcher writes under the CLI's home before each summon: its settings and the member's card.
+/// A file written under the CLI's home: its settings and the member's card before each summon, or what stands before every
+/// start of its [`Program`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Written {
     /// Its path under the home.
@@ -427,9 +441,9 @@ pub trait Adapter: Send {
         Ok(())
     }
 
-    /// Whether the CLI, asked under its `home`, is the release that its adapter was tried with: [`AdapterError::Version`] where
+    /// Whether the CLI is the release that its adapter was tried with: [`AdapterError::Version`] where
     /// it is another one. An adapter that runs with any release asks nothing.
-    fn tried(&self, _home: &Path) -> Result<(), AdapterError> {
+    fn tried(&self) -> Result<(), AdapterError> {
         Ok(())
     }
 
@@ -443,13 +457,6 @@ pub trait Adapter: Send {
     /// sign-in writes too is rebuilt on what the sign-in left there. A missing sign-in and a command that gave no
     /// answer count as a failed summon; any other error halts the member.
     fn setup(&mut self, card: &Card, home: &Path) -> Result<Vec<Written>, AdapterError>;
-
-    /// Files that must stand under the CLI's `home` before every start — the launcher's summon and a person's
-    /// `co harness cli` alike — beyond those `setup` writes for a turn. The launcher writes them within `setup`; a
-    /// start whose write of one fails does not begin. A CLI that needs none returns an empty list.
-    fn before_start(&self) -> Vec<Written> {
-        Vec::new()
-    }
 
     /// How a CLI that serves on this machine is checked before each turn's prompt: every port it opened is asked, by
     /// these settings, and must refuse a call with no token. None for a CLI that serves nowhere.

@@ -674,7 +674,6 @@ fn each_part_the_table_comes_from_ends_a_wait() {
             Part::Served,
             Part::Line,
             Part::Seats,
-            Part::Answers,
         ] {
             scope.spawn(move || {
                 let Company { page, table, .. } = &Company::of(&[]);

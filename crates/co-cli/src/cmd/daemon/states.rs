@@ -94,6 +94,7 @@ impl Answer<OpenRequestsRoute> for States {
             Some(OpenRequest {
                 next: self.movers.mover(&request),
                 files: standing.files(),
+                head: standing.head().cloned(),
                 request,
             })
         });

@@ -813,6 +813,86 @@ fn a_run_alone_waits_for_each_place_and_holds_each() {
     );
 }
 
+/// Breaks: let two that hold one name go side by side, in one lane or in two; or hold back one that holds another.
+#[test]
+fn a_run_waits_for_the_one_that_holds_the_same_name() {
+    let machine = Machine::new();
+    let holding = |name: &str, held: &str| What {
+        held: Some(held.parse().expect("a name")),
+        ..machine.apart(name)
+    };
+    let first = machine.add_of_two(holding("first", "port-1"));
+    machine.started("first");
+    let second = machine.add_of_two(holding("second", "port-1"));
+    let short = machine.add_of_two(What {
+        lane: Lane::Short,
+        ..holding("short", "port-1")
+    });
+    let other = machine.add_of_two(holding("other", "port-2"));
+    machine.started("other");
+    assert_eq!(
+        [second, short].map(|id| machine.state(id)),
+        [State::Waiting, State::Waiting]
+    );
+    machine.go("other");
+    machine.ended(other);
+    machine.go("first");
+    // Either of the two that wait may take the name next.
+    thread::scope(|scope| {
+        for name in ["second", "short"] {
+            let machine = &machine;
+            scope.spawn(move || {
+                machine.started(name);
+                machine.go(name);
+            });
+        }
+    });
+    for id in [first, second, short] {
+        machine.ended(id);
+    }
+    let held = machine.journal();
+    let held: Vec<&str> = held
+        .iter()
+        .filter_map(|line| line.split_whitespace().next())
+        .filter(|name| *name != "other")
+        .collect();
+    assert_eq!(held.len(), 6, "{held:?}");
+    assert!(held.chunks(2).all(|pair| pair[0] == pair[1]), "{held:?}");
+}
+
+/// Breaks: have a run that waits for a name take the free place of its lane, as its holder goes on in the other one; or have a run
+/// of the short lane wait for one of the main lane that only waits.
+#[test]
+fn a_run_that_waits_for_a_name_stands_in_nobody_s_way() {
+    let machine = Machine::new();
+    let of = |name: &str, lane: Lane, held: Option<&str>| What {
+        lane,
+        held: held.map(|held| held.parse().expect("a name")),
+        ..machine.apart(name)
+    };
+    let holder = machine.add_of_two(of("holder", Lane::Short, Some("port-1")));
+    machine.started("holder");
+    let one = machine.add_of_two(of("one", Lane::Main, None));
+    machine.started("one");
+    let waits = machine.add_of_two(of("waits", Lane::Main, Some("port-1")));
+    let two = machine.add_of_two(of("two", Lane::Main, None));
+    machine.started("two");
+    assert_eq!(machine.state(waits), State::Waiting);
+    machine.go("holder");
+    machine.ended(holder);
+    // Both places of the main lane are taken, so nobody holds the name.
+    let short = machine.add_of_two(of("short", Lane::Short, Some("port-1")));
+    machine.started("short");
+    assert_eq!(machine.state(waits), State::Waiting);
+    for (name, id) in [("short", short), ("one", one), ("two", two)] {
+        machine.go(name);
+        machine.ended(id);
+    }
+    machine.started("waits");
+    machine.go("waits");
+    machine.ended(waits);
+}
+
 #[test]
 fn what_a_killed_run_started_keeps_its_place() {
     let machine = Machine::new();

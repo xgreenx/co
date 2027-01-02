@@ -335,6 +335,7 @@ pub use process::{
     LauncherRoots,
     LimitWindow,
     NoGitVersion,
+    NotedPrograms,
     OthersClone,
     Own,
     Owned,

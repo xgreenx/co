@@ -76,16 +76,22 @@ impl<'t> RowEnds<'t> {
 }
 
 impl Task {
+    /// The ids of the rows that the merged design of the row `id` split it into, without the parts of those.
+    pub fn parts_of<'t>(&'t self, id: &'t str) -> impl Iterator<Item = &'t str> {
+        let parts = self.designed.iter();
+        parts
+            .filter(move |(row, design)| {
+                Row::id_of(&design.of) == id && row.as_str() != id
+            })
+            .map(|(row, _)| row.as_str())
+    }
+
     /// The ids of the row `named` and of all that merged designs split it into.
     pub fn with_parts<'t>(&'t self, named: &'t str) -> Vec<&'t str> {
         let mut rows = vec![Row::id_of(named)];
         let mut next = 0;
         while let Some(&large) = rows.get(next) {
-            let parts = self
-                .designed
-                .iter()
-                .filter(|(_, design)| Row::id_of(&design.of) == large)
-                .map(|(row, _)| row.as_str());
+            let parts = self.parts_of(large);
             let new: Vec<&str> = parts.filter(|row| !rows.contains(row)).collect();
             rows.extend(new);
             next += 1;

@@ -1712,6 +1712,9 @@ pub struct Verdict {
     /// The rounds of the review, for one that was asked in rounds.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub rounds: Vec<ReviewRound>,
+    /// Whether it rests on a summary: the conversation of its reviewer was shortened behind the change.
+    #[serde(default, skip_serializing_if = "Not::not")]
+    pub from_summary: bool,
 }
 
 /// One round of a review: from the answer to the one before it, or the take of the review, to its own.
@@ -1799,6 +1802,14 @@ impl Verdict {
         }
     }
 
+    /// The same of what it rests on.
+    pub fn basis(&self) -> &'static str {
+        match self.from_summary {
+            true => ", from a summary: the chat was shortened behind the change",
+            false => "",
+        }
+    }
+
     /// What stands behind it among the verdicts on a PR: the push it was given on, where it was not given on the PR.
     pub fn given_on(&self) -> String {
         let push = self.subject.push();
@@ -1841,6 +1852,11 @@ pub struct Blocker {
 }
 
 impl Blocker {
+    /// The pull requests that it asks about, by [`Details::requests`].
+    pub fn requests(&self) -> Vec<PullRequestRef> {
+        Details::requests([], &self.what, self.details.as_ref())
+    }
+
     /// Each text it holds, those of its details too.
     pub fn texts(&self) -> impl Iterator<Item = &str> {
         // Every field is named: a new one does not build before its texts are here.

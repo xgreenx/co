@@ -70,6 +70,42 @@ fn a_take_prints_the_asks_that_were_read_at_its_row_and_not_answered() {
     assert!(ran.out.contains(&told), "{}", ran.out);
 }
 
+/// Breaks: keep silent of a rule at the row where the member types the take; say it again in a conversation that holds it; or leave
+/// out the text of one that has it in a file.
+#[test]
+fn a_typed_take_says_the_lines_of_its_row_once() {
+    let desk = Desk::new();
+    desk.hired("dev-9");
+    desk.plans(PLAN);
+    let triggers = desk.build.join("triggers.toml");
+    fs::remove_file(&triggers).expect("the link to it");
+    let rule = "[[rule]]\nname = \"site\"\nwhen = [{ row = \"ada/company\" }]\n\
+                say = { live = true, line = \"Keep the tour true.\" }\n\
+                [[rule]]\nname = \"tour\"\nwhen = [{ row = \"ada/company\" }]\n\
+                say = { live = true, line = \"Its head.\", file = \"~/tour.md\" }\n";
+    let text = desk.case.home.path().join("tour.md");
+    fs::write(text, "The tour has three halls.\n").expect("a text");
+    fs::write(&triggers, rule).expect("the rules");
+    let desk = Desk {
+        conversation: Some("c-1".to_owned()),
+        ..desk
+    };
+    let task = desk.task().to_owned();
+    let takes = || {
+        let told = desk.runs("dev-9", &["take", &task, "A"]);
+        told.expect("a take")
+    };
+    let first = takes();
+    assert!(first.contains("\nKeep the tour true.\n"), "{first}");
+    let (_, last) = first.split_once("three halls.").expect("the text");
+    assert!(last.contains("\nThe code of these files: "), "{first}");
+    assert!(first.contains("\nThe tour has three halls.\n"), "{first}");
+    assert!(!first.contains("Its head."), "{first}");
+    let again = takes();
+    assert!(!again.contains("Keep the tour true."), "{again}");
+    assert!(!again.contains("three halls"), "{again}");
+}
+
 /// Break: hand over a part of a design without the design.
 #[test]
 fn a_take_shows_the_design_that_its_row_came_from() {
@@ -126,6 +162,47 @@ fn a_take_names_the_requests_that_change_functions_of_its_files() {
     let begun = begun.expect("it asked");
     assert_eq!(begun.repos, [REPO.parse().expect("a repository")].into());
     assert_eq!(begun.files, ["docs/flow.md".to_owned()].into());
+}
+
+/// Breaks: leave the taker to look for its files; name one of another repository, one twice, an option or a pattern; take the dot
+/// of a sentence for a part of a path, or a folder for a name; name all of a long list, or leave unsaid that there are more; or
+/// print the line for a row that names no path.
+#[test]
+fn a_take_ends_with_the_command_that_prints_its_files() {
+    let many: Vec<String> = (1..=14).map(|nth| format!("src/{nth}.rs")).collect();
+    let first = many[..12].join(" ");
+    for (files, told) in [
+        (
+            "docs/flow.md, src/**, src/*.rs, crates/*/deep, *.md, docs/flow.md, ../up.rs, their tests; acme/shop: docs/shop.md",
+            Some("docs/flow.md src/ crates/`"),
+        ),
+        ("the guide, docs/flow.md.", Some("docs/flow.md`")),
+        (
+            &many.join(", "),
+            Some(&*format!("{first}`, and 2 more that the row names")),
+        ),
+        ("the guide", None),
+    ] {
+        let case = Case::new();
+        let _post = case.daemon();
+        case.hire("dev-9", "developer");
+        fs::write(case.path("plan.md"), PLAN.replace("docs/flow.md", files))
+            .expect("a plan");
+
+        let ran = case.co("dev-9", &["take", &case.task, "A"], "");
+
+        assert_eq!(ran.code, Some(0), "{}", ran.err);
+        let Some(told) = told else {
+            assert!(!ran.out.contains("The code of these files"), "{}", ran.out);
+            continue;
+        };
+        let co = Home::at(case.home.path()).co();
+        let line = format!(
+            "\nThe code of these files: `{} code --at {REPO}@HEAD {told}\n",
+            co.display()
+        );
+        assert!(ran.out.ends_with(&line), "{files}: {}", ran.out);
+    }
 }
 
 /// Breaks: print nothing on a take, and the taker reads neither its row nor who agrees the route; write no name in the
@@ -187,8 +264,10 @@ fn a_take_names_its_taker_in_the_row_prints_what_to_read_before_code_and_tells_t
          {0}/A has no steps yet. Write how it is built: `co plan steps {0}/A --body-file -`, a line each. `co` marks \
          those that begin with `request:`, `merged:` or `live:` itself.\n\
          You have 45 min to finish this task. Choose the way of work that delivers the task in time or earlier, with best \
-         performance and perfect or almost perfect quality.\n",
-        case.task
+         performance and perfect or almost perfect quality.\n\
+         The code of these files: `{1} code --at {REPO}@HEAD docs/flow.md`\n",
+        case.task,
+        Home::at(case.home.path()).co().display()
     );
     assert!(ran.out.starts_with(&opening), "{}", ran.out);
     assert!(ran.out.ends_with(&closing), "{}", ran.out);
@@ -369,7 +448,8 @@ fn whoever_takes_a_big_row_is_asked_whether_part_of_it_can_go_to_somebody_else()
 }
 
 /// Breaks: send whoever goes on with a row to other commands for how far it is, or for what its open requests wait for and
-/// change; say of files that nobody will read again that they are to come; name no file as if one followed; or refuse it a take printed again where the daemon knows a request not yet.
+/// change; say of files that nobody will read again that they are to come; name no file as if one followed; read the code of its
+/// files elsewhere than at the head of its request, or say nothing where that is not known; or refuse it a take printed again where the daemon knows a request not yet.
 #[test]
 fn a_take_prints_how_far_its_row_and_its_open_requests_are() {
     let case = Case::new();
@@ -402,6 +482,10 @@ fn a_take_prints_how_far_its_row_and_its_open_requests_are() {
     }
     let told = take();
     assert!(told.contains(&format!("Open request: {URL}\n")), "{told}");
+    let code = format!(
+        "@HEAD docs/flow.md`. It reads the default branch, as the head of {URL} is not known now\n"
+    );
+    assert!(told.ends_with(&code), "{told}");
 
     let files = (1..=22).map(|nth| format!("src/{nth}.rs")).collect();
     let open = OpenRequest {
@@ -411,6 +495,7 @@ fn a_take_prints_how_far_its_row_and_its_open_requests_are() {
             old: false,
         }),
         files: Some(files),
+        head: Some(HEAD.parse().expect("a commit")),
     };
     post.1.lock().expect("the queue").requests = vec![open];
     let told = take();
@@ -422,6 +507,8 @@ fn a_take_prints_how_far_its_row_and_its_open_requests_are() {
     );
     assert!(told.contains(&waits), "{told}");
     assert!(told.contains("src/20.rs and 2 more\n"), "{told}");
+    let code = format!(" code --at {REPO}@{HEAD} docs/flow.md`\n");
+    assert!(told.ends_with(&code), "{told}");
     for (files, said) in [
         (None, "; its files are not known\n"),
         (Some(Vec::new()), "; it changes no file\n"),

@@ -9,7 +9,6 @@
 use std::{
     collections::BTreeMap,
     convert::Infallible,
-    ffi::OsString,
     fmt,
     fs::{
         self,
@@ -112,16 +111,6 @@ const LONGEST: Duration = CACHE
     .saturating_add(TIMEOUT)
     .saturating_add(CURL_ENDS)
     .saturating_add(CACHE);
-/// The system's own programs, which alone see the key, a JWT or a token: Python's `os.defpath` on macOS.
-const SYSTEM_PATH: &str = "/bin:/usr/bin";
-
-/// The environment of a program that is given a secret: the system's PATH alone.
-fn system_env() -> Env {
-    Env(BTreeMap::from([(
-        OsString::from("PATH"),
-        OsString::from(SYSTEM_PATH),
-    )]))
-}
 
 /// What git's credential protocol says of a login by the App's `token`.
 fn login(token: &str) -> String {
@@ -585,10 +574,10 @@ impl Curl {
     }
 
     /// curl with `env` but its PATH.
-    pub fn with(mut env: Env) -> Curl {
-        env.0
-            .insert(OsString::from("PATH"), OsString::from(SYSTEM_PATH));
-        Curl { env }
+    pub fn with(env: Env) -> Curl {
+        Curl {
+            env: env.with([("PATH", Env::SYSTEM_PATH)]),
+        }
     }
 }
 
@@ -783,7 +772,7 @@ impl TokenCache {
             "store".to_owned(),
         ];
         let command = Command::new(argv, self.deadline)
-            .env(system_env())
+            .env(Env::system())
             .input(request);
         let detail = match System::default().run(&command) {
             Ok(done) if done.succeeded() => return,
@@ -1097,7 +1086,7 @@ impl<H: Http, C: Clock> App<H, C> {
             .into_iter();
         let argv = argv.chain([key.display().to_string()]);
         let command = Command::new(argv, TIMEOUT)
-            .env(system_env())
+            .env(Env::system())
             .input(signing.as_bytes());
         let signed = System::default()
             .run(&command)

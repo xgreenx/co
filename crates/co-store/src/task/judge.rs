@@ -323,7 +323,7 @@ impl<G: GitHub + ?Sized> Judge<'_, G> {
         };
         Ok(
             match self.unreviewed(&proven.commit, &proven.from, approvals)? {
-                Some(fact) => Pin::Unproven(fact),
+                Some(lack) => Pin::Unproven(lack.to_string()),
                 None => Pin::Proven(proven),
             },
         )
@@ -383,12 +383,13 @@ impl<G: GitHub + ?Sized> Judge<'_, G> {
 
     /// The fact that fails of the version to which `moves` takes the company, in words, by which it would need its reviews after
     /// all; none where each holds: it is only ahead of the one before it, and each merge between the two had its reviews, as
-    /// `approvals` says. One that the company goes back to has served, and is asked neither.
+    /// `approvals` says. One that the company goes back to has served, and is asked neither. An error where that was not read,
+    /// which says nothing of the version.
     pub fn unfit(
         &self,
         moves: &VersionMove,
         approvals: &dyn Approvals,
-    ) -> Result<Option<String>, GitHubError> {
+    ) -> Result<Option<String>, UnfitError> {
         let VersionMove { of, from, to, .. } = moves;
         if moves.back {
             return Ok(None);
@@ -400,7 +401,11 @@ impl<G: GitHub + ?Sized> Judge<'_, G> {
             repo: of.clone(),
             rev: to.clone(),
         };
-        self.unreviewed(&commit, from, approvals)
+        match self.unreviewed(&commit, from, approvals)? {
+            Some(Lack::Fact(fact)) => Ok(Some(fact)),
+            Some(Lack::Unread(why)) => Err(UnfitError::Unread(why)),
+            None => Ok(None),
+        }
     }
 
     /// The merge into `commit`'s main after `from` that lacked its reviews, in words; none where each had them. A commit
@@ -410,15 +415,15 @@ impl<G: GitHub + ?Sized> Judge<'_, G> {
         commit: &Commit,
         from: &Sha,
         approvals: &dyn Approvals,
-    ) -> Result<Option<String>, GitHubError> {
+    ) -> Result<Option<Lack>, GitHubError> {
         let landed = self
             .github
             .merged(&commit.repo, commit.rev.as_str(), Some(from))?;
         if landed.len() >= MERGED_MOST {
-            return Ok(Some(format!(
+            return Ok(Some(Lack::Fact(format!(
                 "{} holds {MERGED_MOST} commits or more after {from}, too many to read their reviews",
                 commit.rev
-            )));
+            ))));
         }
         let mut prs = Vec::new();
         for one in &landed {
@@ -426,30 +431,59 @@ impl<G: GitHub + ?Sized> Judge<'_, G> {
                 Some(pr) if !prs.contains(pr) => prs.push(pr.clone()),
                 Some(_) => {}
                 None => {
-                    return Ok(Some(format!(
+                    return Ok(Some(Lack::Fact(format!(
                         "{} came to main through no pull request",
                         one.commit
-                    )))
+                    ))))
                 }
             }
         }
         let settled = self.github.settlements(&prs)?.whole()?;
         for pr in &prs {
             let Some(merge) = settled.get(pr) else {
-                return Ok(Some(format!("GitHub did not say how {pr} merged")));
+                let why = format!("GitHub did not say how {pr} merged");
+                return Ok(Some(Lack::Unread(why)));
             };
             match approvals.approved(pr, &merge.head) {
                 Ok(true) => {}
                 Ok(false) => {
-                    return Ok(Some(format!("{pr} merged without the reviews it needed")))
+                    let fact = format!("{pr} merged without the reviews it needed");
+                    return Ok(Some(Lack::Fact(fact)));
                 }
                 Err(why) => {
-                    return Ok(Some(format!("the reviews of {pr} were not read: {why}")))
+                    let why = format!("the reviews of {pr} were not read: {why}");
+                    return Ok(Some(Lack::Unread(why)));
                 }
             }
         }
         Ok(None)
     }
+}
+
+/// What keeps the merges between two commits from counting as reviewed.
+enum Lack {
+    /// A fact of one of them, which no later look changes.
+    Fact(String),
+    /// What was not read of one: a later look may read it.
+    Unread(String),
+}
+
+impl fmt::Display for Lack {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let (Lack::Fact(why) | Lack::Unread(why)) = self;
+        f.write_str(why)
+    }
+}
+
+/// Why nobody can tell whether a fact of a version fails.
+#[derive(Debug, thiserror::Error)]
+pub enum UnfitError {
+    /// GitHub gave no answer.
+    #[error(transparent)]
+    GitHub(#[from] GitHubError),
+    /// What was not read of a merge that the version brings.
+    #[error("{0}")]
+    Unread(String),
 }
 
 /// What [`Judge::pin`] found of a change.

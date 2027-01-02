@@ -360,6 +360,7 @@ impl Reader {
                     act: _,
                     taken: _,
                     rounds: _,
+                    from_summary: _,
                 } = &**verdict;
                 let pr = subject.of(&**task).link();
                 let did = Did::Judged {
