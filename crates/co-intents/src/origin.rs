@@ -387,6 +387,7 @@ impl<'p, 'f> Origin<'p, 'f> {
             Value::Fixed(text) => {
                 Ways::no(move || format!("it is the fixed value {text}"))
             }
+            Value::Named(path) => self.named(at, path, steps),
             Value::Function(path) if self.source.calls.contains(path) => {
                 Ways::yes(move || format!("{} makes it", short(path)))
             }
@@ -396,6 +397,14 @@ impl<'p, 'f> Origin<'p, 'f> {
                 None => Ways::open(move || format!("{} was not read", short(path))),
             },
             Value::Untold => Ways::open(|| "the facts do not tell what it is".to_owned()),
+        }
+    }
+
+    /// What lies in a constant or a static, `rest` into it.
+    fn named(&mut self, at: Spot, path: &'f str, rest: &[Step<&'f str>]) -> Ways<'p, 'f> {
+        match self.program.body(at.body, path) {
+            Some(body) => self.given_back(body, rest),
+            None => Ways::no(move || format!("it is the constant {}", short(path))),
         }
     }
 
@@ -1004,7 +1013,7 @@ impl<'p, 'f> Origin<'p, 'f> {
         let path = match value {
             Value::Function(path) => Some(*path),
             Value::Place(place) => self.function_in(at, place),
-            Value::Fixed(_) | Value::Untold => None,
+            Value::Fixed(_) | Value::Named(_) | Value::Untold => None,
         };
         let Some(path) = path else {
             return Handed::Untold;

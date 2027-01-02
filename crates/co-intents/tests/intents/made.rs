@@ -103,6 +103,7 @@ impl Puts for Draft {
             name: None,
             may_change: false,
             holds: false,
+            tells: false,
         };
         let inside = Inside {
             locals: vec![local; 3],
@@ -229,6 +230,7 @@ impl Named for Value<Name> {
         match self {
             Self::Place(_) => "place",
             Self::Fixed(_) => "fixed",
+            Self::Named(_) => "named",
             Self::Function(_) => "function",
             Self::Untold => "untold",
         }
@@ -342,6 +344,7 @@ fn each_kind_of_the_facts_has_an_answer() {
     for (at, (value, says)) in [
         (Value::Place(unset.clone()), Open),
         (fixed, Not),
+        (Value::Named(draft.name("other::NAME".to_owned())), Not),
         (path.clone(), Holds),
         (unread, Open),
         (Value::Untold, Open),

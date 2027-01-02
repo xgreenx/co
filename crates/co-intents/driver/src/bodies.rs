@@ -161,12 +161,24 @@ impl<'tcx> CanRun<'tcx> for ty::Ty<'tcx> {
     }
 }
 
-trait IsConstant {
+trait Tells<'tcx> {
+    /// Whether a value of this type tells how something ended.
+    fn tells(self, of: ty::Ty<'tcx>) -> bool;
     /// Whether it is a constant or a static with a name.
     fn is_constant(self, id: LocalDefId) -> bool;
 }
 
-impl IsConstant for TyCtxt<'_> {
+impl<'tcx> Tells<'tcx> for TyCtxt<'tcx> {
+    fn tells(self, of: ty::Ty<'tcx>) -> bool {
+        match of.kind() {
+            ty::Bool => true,
+            ty::Adt(adt, _) => [sym::Result, sym::Option]
+                .iter()
+                .any(|name| self.is_diagnostic_item(*name, adt.did())),
+            _ => false,
+        }
+    }
+
     fn is_constant(self, id: LocalDefId) -> bool {
         matches!(
             self.def_kind(id),
@@ -365,6 +377,7 @@ impl<'tcx> Reader<'tcx> {
                     _ => false,
                 },
                 holds: one.ty.may_hold(),
+                tells: tcx.tells(one.ty),
             })
             .collect();
         for one in &body.var_debug_info {
@@ -766,6 +779,15 @@ impl<'tcx> Reader<'tcx> {
         }
         if !self.is_fixed(one, within) {
             return Value::Untold;
+        }
+        if let Const::Unevaluated(of, _) = value
+            && of.promoted.is_none()
+            && self.tcx.opt_item_name(of.def).is_some()
+        {
+            return Value::Named(self.path(of.def));
+        }
+        if let Some(of) = one.check_static_ptr(self.tcx) {
+            return Value::Named(self.path(of));
         }
         let text = match value {
             // The compiler drew it out of the function: what it is made of says more than its name.

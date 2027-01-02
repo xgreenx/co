@@ -145,6 +145,7 @@ impl<T> Inside<T> {
             name: one.name.as_ref().map(&mut *to),
             may_change: one.may_change,
             holds: one.holds,
+            tells: one.tells,
         });
         Inside {
             locals: locals.collect(),
@@ -162,6 +163,8 @@ pub struct Local<T> {
     pub may_change: bool,
     /// Whether its type may hold a borrow.
     pub holds: bool,
+    /// Whether it tells how something ended: a `Result`, an `Option` or a `bool`.
+    pub tells: bool,
 }
 
 /// Writes that follow one another, and where the code goes then.
@@ -345,6 +348,8 @@ pub enum Value<T> {
     Place(Place<T>),
     /// A constant, as the compiler prints it.
     Fixed(T),
+    /// A constant or a static with a name, by its path.
+    Named(T),
     /// A function as a value.
     Function(T),
     /// What the compiler's facts do not tell.
@@ -356,6 +361,7 @@ impl<T> Value<T> {
         match self {
             Self::Place(place) => Value::Place(place.map(to)),
             Self::Fixed(text) => Value::Fixed(to(text)),
+            Self::Named(path) => Value::Named(to(path)),
             Self::Function(path) => Value::Function(to(path)),
             Self::Untold => Value::Untold,
         }
@@ -434,6 +440,8 @@ pub struct LeftOut<T> {
     pub needs: Option<T>,
     /// Whether it is there for tests alone.
     pub test: bool,
+    /// The last words of the paths and the method calls in it.
+    pub words: Vec<T>,
     /// For a module in files of its own their path, without the `.rs` or the `/` behind it.
     pub module: Option<T>,
 }
@@ -447,6 +455,7 @@ impl<T> LeftOut<T> {
             name: self.name.as_ref().map(&mut *to),
             needs: self.needs.as_ref().map(&mut *to),
             test: self.test,
+            words: self.words.iter().map(&mut *to).collect(),
             module: self.module.as_ref().map(to),
         }
     }

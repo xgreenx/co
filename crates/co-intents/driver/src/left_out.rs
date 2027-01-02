@@ -1,6 +1,7 @@
 //! What stands in a crate's files behind a condition that does not hold.
 
 use std::{
+    collections::BTreeSet,
     mem,
     path::{
         Path,
@@ -14,7 +15,9 @@ use rustc_ast::{
     AssocItem,
     Attribute,
     CRATE_NODE_ID,
+    Expr,
     ExprField,
+    ExprKind,
     FieldDef,
     HasAttrs as _,
     Inline,
@@ -24,6 +27,7 @@ use rustc_ast::{
     ModKind,
     Param,
     PatField,
+    Path as Named,
     Stmt,
     StmtKind,
     Variant,
@@ -103,6 +107,8 @@ impl Reader<'_> {
         for found in left.found {
             let (file, line, last) = self.lines(found.span);
             let module = found.module.map(|module| module.display().to_string());
+            let words = found.words.into_iter().map(|word| self.draft.name(word));
+            let words = words.collect();
             let out = LeftOut {
                 file: self.draft.name(file),
                 line,
@@ -110,6 +116,7 @@ impl Reader<'_> {
                 name: found.name.map(|name| self.draft.name(name)),
                 needs: found.needs.map(|needs| self.draft.name(needs)),
                 test: found.test,
+                words,
                 module: module.map(|module| self.draft.name(module)),
             };
             self.draft.left_out.push(out);
@@ -132,6 +139,7 @@ struct Found {
     name: Option<String>,
     needs: Option<String>,
     test: bool,
+    words: BTreeSet<String>,
     module: Option<PathBuf>,
 }
 
@@ -143,6 +151,7 @@ impl Left<'_> {
         span: Span,
         name: Option<String>,
         module: Option<PathBuf>,
+        walk: impl FnOnce(&mut Words),
     ) -> bool {
         let needs = attributes.iter().find_map(|one| {
             let needs = one.condition(self.sess)?;
@@ -153,11 +162,14 @@ impl Left<'_> {
             return false;
         };
         let needs = self.sess.source_map().span_to_snippet(needs);
+        let mut words = Words::default();
+        walk(&mut words);
         self.found.push(Found {
             span,
             name,
             needs: Some(needs.unwrap_or_default()),
             test,
+            words: words.0,
             module,
         });
         true
@@ -180,7 +192,9 @@ impl Left<'_> {
 impl<'ast> Visitor<'ast> for Left<'_> {
     fn visit_item(&mut self, item: &'ast Item) {
         let name = item.kind.ident().map(|name| name.to_string());
-        if self.leaves(&item.attrs, item.span, name, self.module(item)) {
+        if self.leaves(&item.attrs, item.span, name, self.module(item), |words| {
+            words.visit_item(item)
+        }) {
             return;
         }
         if let ItemKind::Mod(_, name, ModKind::Loaded(_, Inline::Yes, _)) = &item.kind {
@@ -195,7 +209,9 @@ impl<'ast> Visitor<'ast> for Left<'_> {
 
     fn visit_assoc_item(&mut self, item: &'ast AssocItem, context: AssocCtxt) {
         let name = item.kind.ident().map(|name| name.to_string());
-        if !self.leaves(&item.attrs, item.span, name, None) {
+        if !self.leaves(&item.attrs, item.span, name, None, |words| {
+            words.visit_assoc_item(item, context)
+        }) {
             visit::walk_assoc_item(self, item, context);
         }
     }
@@ -203,7 +219,9 @@ impl<'ast> Visitor<'ast> for Left<'_> {
     fn visit_stmt(&mut self, statement: &'ast Stmt) {
         // An item tells of itself.
         if matches!(statement.kind, StmtKind::Item(_))
-            || !self.leaves(statement.attrs(), statement.span, None, None)
+            || !self.leaves(statement.attrs(), statement.span, None, None, |words| {
+                words.visit_stmt(statement)
+            })
         {
             visit::walk_stmt(self, statement);
         }
@@ -211,34 +229,44 @@ impl<'ast> Visitor<'ast> for Left<'_> {
 
     fn visit_variant(&mut self, variant: &'ast Variant) {
         let name = Some(variant.ident.to_string());
-        if !self.leaves(&variant.attrs, variant.span, name, None) {
+        if !self.leaves(&variant.attrs, variant.span, name, None, |words| {
+            words.visit_variant(variant)
+        }) {
             visit::walk_variant(self, variant);
         }
     }
 
     fn visit_field_def(&mut self, field: &'ast FieldDef) {
         let name = field.ident.map(|name| name.to_string());
-        if !self.leaves(&field.attrs, field.span, name, None) {
+        if !self.leaves(&field.attrs, field.span, name, None, |words| {
+            words.visit_field_def(field)
+        }) {
             visit::walk_field_def(self, field);
         }
     }
 
     fn visit_expr_field(&mut self, field: &'ast ExprField) {
         let name = Some(field.ident.to_string());
-        if !self.leaves(&field.attrs, field.span, name, None) {
+        if !self.leaves(&field.attrs, field.span, name, None, |words| {
+            words.visit_expr_field(field)
+        }) {
             visit::walk_expr_field(self, field);
         }
     }
 
     fn visit_pat_field(&mut self, field: &'ast PatField) {
         let name = Some(field.ident.to_string());
-        if !self.leaves(&field.attrs, field.span, name, None) {
+        if !self.leaves(&field.attrs, field.span, name, None, |words| {
+            words.visit_pat_field(field)
+        }) {
             visit::walk_pat_field(self, field);
         }
     }
 
     fn visit_param(&mut self, given: &'ast Param) {
-        if !self.leaves(&given.attrs, given.span, None, None) {
+        if !self.leaves(&given.attrs, given.span, None, None, |words| {
+            words.visit_param(given)
+        }) {
             visit::walk_param(self, given);
         }
     }
@@ -250,15 +278,37 @@ impl<'ast> Visitor<'ast> for Left<'_> {
                 name: call.path.segments.last().map(|last| last.ident.to_string()),
                 needs: None,
                 test: false,
+                words: BTreeSet::new(),
                 module: None,
             });
         }
     }
 
     fn visit_arm(&mut self, arm: &'ast Arm) {
-        if !self.leaves(&arm.attrs, arm.span, None, None) {
+        if !self.leaves(&arm.attrs, arm.span, None, None, |words| {
+            words.visit_arm(arm)
+        }) {
             visit::walk_arm(self, arm);
         }
+    }
+}
+
+/// The last words of the paths and the method calls in some code.
+#[derive(Default)]
+struct Words(BTreeSet<String>);
+
+impl<'ast> Visitor<'ast> for Words {
+    fn visit_path(&mut self, path: &'ast Named) {
+        let last = path.segments.last().map(|last| last.ident.to_string());
+        self.0.extend(last);
+        visit::walk_path(self, path);
+    }
+
+    fn visit_expr(&mut self, expression: &'ast Expr) {
+        if let ExprKind::MethodCall(call) = &expression.kind {
+            self.0.insert(call.seg.ident.to_string());
+        }
+        visit::walk_expr(self, expression);
     }
 }
 

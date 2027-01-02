@@ -342,7 +342,10 @@ impl<'f> Code<'f> {
                 Value::Place(place) => {
                     self.borrows().get(&place.local).map(|of| of.local) != Some(local)
                 }
-                Value::Function(_) | Value::Fixed(_) | Value::Untold => true,
+                Value::Function(_)
+                | Value::Fixed(_)
+                | Value::Named(_)
+                | Value::Untold => true,
             })
     }
 
@@ -385,6 +388,11 @@ impl<'f> Code<'f> {
                         continue;
                     }
                     Value::Fixed(_) => continue,
+                    // What lies in it stands elsewhere.
+                    Value::Named(_) => {
+                        held.untold |= !taken;
+                        continue;
+                    }
                     Value::Untold => {
                         held.untold |= !taken;
                         continue;
@@ -476,7 +484,10 @@ impl<'f> Code<'f> {
             let at = self.blocks()[block].writes.len();
             let places = call.args.iter().filter_map(|arg| match arg {
                 Value::Place(place) => self.locals()[place.local].holds.then_some(place),
-                Value::Function(_) | Value::Fixed(_) | Value::Untold => None,
+                Value::Function(_)
+                | Value::Fixed(_)
+                | Value::Named(_)
+                | Value::Untold => None,
             });
             let result = call.result.steps.contains(&Step::Behind);
             places

@@ -185,7 +185,7 @@ impl Found {
                             | Step::Element => None,
                         }));
                 }
-                Value::Fixed(_) | Value::Untold => {}
+                Value::Fixed(_) | Value::Named(_) | Value::Untold => {}
             }
         }
     }
