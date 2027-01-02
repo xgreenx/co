@@ -2,11 +2,11 @@
 
 use super::{
     Body,
-    Index,
     Inside,
     LeftOut,
     Name,
     Type,
+    index::Found,
     stored::Head,
 };
 use std::{
@@ -71,7 +71,10 @@ impl Draft {
             .iter()
             .map(|(body, inside)| (body.map(&mut to), inside.map(&mut to)))
             .collect();
-        let index = Index::new(&bodies);
+        let mut found = Found::default();
+        for (body, inside) in &bodies {
+            found.add(body, inside);
+        }
         let mut insides = Vec::new();
         let mut inside_ends = Vec::new();
         for (_, inside) in &bodies {
@@ -96,7 +99,7 @@ impl Draft {
             left_out: self.left_out.iter().map(|one| one.map(&mut to)).collect(),
             types: self.types.iter().map(|one| one.map(&mut to)).collect(),
             bodies: bodies.into_iter().map(|(body, _)| body).collect(),
-            index,
+            index: found.into(),
         };
         head.written(&all, &insides)
     }

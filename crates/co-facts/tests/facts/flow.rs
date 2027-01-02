@@ -88,6 +88,45 @@ fn a_file_that_leads_astray_is_not_read() {
     }
 }
 
+/// Break: let a file of some MB take as many GB once it is read.
+#[test]
+fn a_file_that_would_fill_the_memory_is_not_read() -> Result<(), NoFacts> {
+    let mut draft = Draft::new("shop".to_owned());
+    let path = draft.name("shop::fill".to_owned());
+    let body = Body {
+        path,
+        item: path,
+        kind: Kind::Function,
+        file: path,
+        line: 3,
+        args: 0,
+        implements: None,
+        of_type: None,
+        written_by: None,
+    };
+    let result = Local {
+        name: None,
+        may_change: false,
+        holds: false,
+    };
+    let empty = Block {
+        writes: Vec::new(),
+        end: End::Return,
+    };
+    let too_many = 256 * 1024 * 1024 / size_of_val(&empty) + 1;
+    let inside = Inside {
+        locals: vec![result],
+        blocks: vec![empty; too_many],
+    };
+    draft.bodies.push((body, inside));
+    let bytes = draft.written().expect("it is written");
+    assert!(bytes.len() < 4 * 1024 * 1024, "{}", bytes.len());
+    let read = CrateFacts::checked(&bytes).map(|facts| facts.name().to_owned());
+    assert!(matches!(read, Err(NoFacts::TooMuch(256))), "{read:?}");
+    // The next one begins anew.
+    CrateFacts::checked(&written(1, 1, 1)).map(drop)
+}
+
 /// Breaks: end, or read something, at a file that was cut off or of which one byte is another.
 #[test]
 fn a_damaged_file_is_not_read() {

@@ -2,9 +2,20 @@
 //! the facts are stored, and the text itself as they are read.
 //!
 //! They lie in a file of their own beside the other facts, so whoever needs no code of functions pays nothing for them.
+//!
+//! [`CrateFacts::read`] reads a folder of such files. Our clippy makes one of a repository in the repository's folder:
+//!
+//! ```sh
+//! export CO_FLOW=1 SYSROOT="$(rustc --print sysroot)" RUSTC_WORKSPACE_WRAPPER=<the clippy>
+//! cargo check --workspace --target-dir <a new folder>
+//! ```
+//!
+//! The files end with `.flow` and lie in `debug/deps` of that folder. It has to be a new one: cargo leaves there what it built
+//! of a crate that has another name or other features by now, and that would be read beside the rest.
 
 mod draft;
 mod index;
+mod purse;
 mod stored;
 
 pub use draft::Draft;
@@ -72,12 +83,15 @@ pub struct Spot {
 
 /// A struct, or an enum with its variants.
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(bound(deserialize = "T: Deserialize<'de>"))]
 pub struct Type<T> {
     /// Its path from its crate's name on.
     pub path: T,
     /// The variants of an enum.
+    #[serde(deserialize_with = "purse::list")]
     pub variants: Vec<Variant<T>>,
     /// The fields of a struct.
+    #[serde(deserialize_with = "purse::list")]
     pub fields: Vec<T>,
 }
 
@@ -98,12 +112,14 @@ impl<T> Type<T> {
 
 /// A variant of an enum.
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(bound(deserialize = "T: Deserialize<'de>"))]
 pub struct Variant<T> {
     /// What stands for it where the code branches.
     pub number: T,
     /// Its name.
     pub name: T,
     /// The names of its fields, a number where they have none.
+    #[serde(deserialize_with = "purse::list")]
     pub fields: Vec<T>,
 }
 
@@ -163,10 +179,13 @@ impl<T> Body<T> {
 
 /// The code of a body.
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(bound(deserialize = "T: Deserialize<'de>"))]
 pub struct Inside<T> {
     /// The first is what it gives back.
+    #[serde(deserialize_with = "purse::list")]
     pub locals: Vec<Local<T>>,
     /// The first runs first.
+    #[serde(deserialize_with = "purse::list")]
     pub blocks: Vec<Block<T>>,
 }
 
@@ -230,8 +249,10 @@ pub struct Local<T> {
 
 /// Writes that follow one another, and where the code goes then.
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(bound(deserialize = "T: Deserialize<'de>"))]
 pub struct Block<T> {
     /// They.
+    #[serde(deserialize_with = "purse::list")]
     pub writes: Vec<Write<T>>,
     /// Where it goes.
     pub end: End<T>,
@@ -248,12 +269,14 @@ impl<T> Block<T> {
 
 /// A place that is given something.
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(bound(deserialize = "T: Deserialize<'de>"))]
 pub struct Write<T> {
     /// The place.
     pub to: Place<T>,
     /// What is done with the values.
     pub makes: Makes<T>,
     /// The values.
+    #[serde(deserialize_with = "purse::list")]
     pub of: Vec<Value<T>>,
     /// The line, from 1.
     pub line: u32,
@@ -272,6 +295,7 @@ impl<T> Write<T> {
 
 /// How a block ends.
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(bound(deserialize = "T: Deserialize<'de>"))]
 pub enum End<T> {
     /// By a call.
     Call(Call<T>),
@@ -280,6 +304,7 @@ pub enum End<T> {
         /// What decides.
         on: Value<T>,
         /// Each number with the block that it leads to.
+        #[serde(deserialize_with = "purse::list")]
         values: Vec<(T, usize)>,
         /// The block for any other.
         other: usize,
@@ -290,6 +315,7 @@ pub enum End<T> {
         of: Place<T>,
         /// The functions `Drop::drop` that run there, those of its parts among them; an empty one where its type does not
         /// tell all that it holds, as behind `dyn`.
+        #[serde(deserialize_with = "purse::list")]
         runs: Vec<T>,
         /// The block that follows.
         next: usize,
@@ -345,6 +371,7 @@ impl<T> End<T> {
 
 /// A call.
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(bound(deserialize = "T: Deserialize<'de>"))]
 pub struct Call<T> {
     /// The function that the code names; empty where it runs one that it was handed.
     pub to: T,
@@ -353,17 +380,21 @@ pub struct Call<T> {
     /// Whether only the running program knows which one runs.
     pub dynamic: bool,
     /// What it is given.
+    #[serde(deserialize_with = "purse::list")]
     pub args: Vec<Value<T>>,
     /// Where its answer goes.
     pub result: Place<T>,
     /// Of a call into another crate, the structs and enums of ours in what it is given, in what it answers and in what it
     /// is called for; an empty one stands for a type that the code does not name, as behind `dyn`.
+    #[serde(deserialize_with = "purse::list")]
     pub types: Vec<T>,
     /// The numbers of the arguments, from 0, that whoever has them can run: a closure, a function by its name or by a
     /// pointer, and what is bound by `Fn`, also behind a borrow or a box.
+    #[serde(deserialize_with = "purse::list")]
     pub run: Vec<usize>,
     /// The numbers of the arguments, from 0, in which something lies that runs a function which their type does not name: a
     /// function pointer, or a function, an iterator or a future behind `dyn` or a type's parameter.
+    #[serde(deserialize_with = "purse::list")]
     pub hidden: Vec<usize>,
     /// What holds the function that runs, where the code names none.
     pub by: Option<Value<T>>,
@@ -418,6 +449,7 @@ impl<T> Makes<T> {
 
 /// Something that the code reads.
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(bound(deserialize = "T: Deserialize<'de>"))]
 pub enum Value<T> {
     /// What lies in a place.
     Place(Place<T>),
@@ -427,7 +459,7 @@ pub enum Value<T> {
     Function(T),
     /// What the compiler's facts do not tell, with the functions, constants and statics that it is made of, as far as they
     /// are known: whoever has it may run what those hold.
-    Untold(Vec<T>),
+    Untold(#[serde(deserialize_with = "purse::list")] Vec<T>),
 }
 
 impl<T> Value<T> {
@@ -443,10 +475,12 @@ impl<T> Value<T> {
 
 /// A local, or a part of it.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(bound(deserialize = "T: Deserialize<'de>"))]
 pub struct Place<T> {
     /// The local's number.
     pub local: usize,
     /// The way from it to the part.
+    #[serde(deserialize_with = "purse::list")]
     pub steps: Vec<Step<T>>,
 }
 

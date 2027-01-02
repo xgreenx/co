@@ -11,6 +11,8 @@ use super::{
     Inside,
     LeftOut,
     Type,
+    index::Found,
+    purse,
 };
 use serde::{
     Deserialize,
@@ -45,6 +47,9 @@ pub enum NoFacts {
     /// They are not as they were written.
     #[error("it is damaged: have it made anew")]
     Damaged,
+    /// They hold so many parts that a stranger may have written them to fill the memory.
+    #[error("what it holds takes more than {0} MB of memory")]
+    TooMuch(usize),
     /// A number in them leads to nothing that they hold.
     #[error("it contradicts itself")]
     Astray,
@@ -91,13 +96,20 @@ pub(crate) struct Head {
     /// Whether it was built with its tests.
     pub(crate) tests: bool,
     /// Where each text ends.
+    #[serde(deserialize_with = "purse::list")]
     pub(crate) text_ends: Vec<usize>,
     /// Where the code of each body ends.
+    #[serde(deserialize_with = "purse::list")]
     pub(crate) inside_ends: Vec<usize>,
+    #[serde(deserialize_with = "purse::list")]
     pub(crate) files: Vec<Name>,
+    #[serde(deserialize_with = "purse::list")]
     pub(crate) around: Vec<Name>,
+    #[serde(deserialize_with = "purse::list")]
     pub(crate) left_out: Vec<LeftOut<Name>>,
+    #[serde(deserialize_with = "purse::list")]
     pub(crate) types: Vec<Type<Name>>,
+    #[serde(deserialize_with = "purse::list")]
     pub(crate) bodies: Vec<Body<Name>>,
     pub(crate) index: Index,
 }
@@ -187,7 +199,7 @@ impl CrateFacts {
         if told != crc32fast::hash(rest) {
             return Err(NoFacts::Damaged);
         }
-        let (head, rest) = postcard::take_from_bytes(rest)?;
+        let (head, rest) = purse::within(|| postcard::take_from_bytes(rest))?;
         let (texts, insides) = postcard::take_from_bytes::<&str>(rest)?;
         Ok(Self {
             head,
@@ -240,20 +252,25 @@ impl CrateFacts {
         self.head.types.iter().for_each(|one| {
             one.map(&mut name);
         });
-        let mut all = Vec::new();
+        let mut found = Found::default();
         for (at, body) in bodies.iter().enumerate() {
             let bytes = part(inside_ends, at)
                 .and_then(|ends| self.insides.get(ends))
                 .ok_or(NoFacts::Astray)?;
-            let (inside, rest) = postcard::take_from_bytes::<Inside<Name>>(bytes)?;
+            let (inside, rest) =
+                purse::within(|| postcard::take_from_bytes::<Inside<Name>>(bytes))?;
             // The first local is what it gives back.
             if !rest.is_empty() || !inside.holds_all() || body.args >= inside.locals.len()
             {
                 return Ok(false);
             }
-            all.push((body.map(&mut name), inside.map(&mut name)));
+            body.map(&mut name);
+            inside.map(&mut |one| {
+                name(one);
+            });
+            found.add(body, &inside);
         }
-        Ok(is_told && Index::new(&all) == self.head.index)
+        Ok(is_told && Index::from(found) == self.head.index)
     }
 
     /// The crate's name, as code writes it.

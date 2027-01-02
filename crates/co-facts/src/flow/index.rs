@@ -9,6 +9,7 @@ use super::{
     Spot,
     Step,
     Value,
+    purse,
 };
 use serde::{
     Deserialize,
@@ -21,27 +22,38 @@ use std::collections::{
 
 /// A list for each of some names, by their order.
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Lists<V>(Vec<(Name, Vec<V>)>);
+#[serde(bound(deserialize = "V: Deserialize<'de>"))]
+pub struct Lists<V>(#[serde(deserialize_with = "purse::list")] Vec<List<V>>);
+
+/// The list of one name.
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(bound(deserialize = "V: Deserialize<'de>"))]
+struct List<V> {
+    name: Name,
+    #[serde(deserialize_with = "purse::list")]
+    of: Vec<V>,
+}
 
 impl<V> Lists<V> {
     /// The list of `name`; an empty one where it has none.
     pub fn of(&self, name: Name) -> &[V] {
         self.0
-            .binary_search_by_key(&name, |(name, _)| *name)
+            .binary_search_by_key(&name, |list| list.name)
             .ok()
             .and_then(|at| self.0.get(at))
-            .map_or(&[], |(_, list)| list)
+            .map_or(&[], |list| &list.of)
     }
 
     /// The names that have one.
     pub fn names(&self) -> impl Iterator<Item = Name> {
-        self.0.iter().map(|(name, _)| *name)
+        self.0.iter().map(|list| list.name)
     }
 }
 
 impl<V> From<BTreeMap<Name, Vec<V>>> for Lists<V> {
     fn from(lists: BTreeMap<Name, Vec<V>>) -> Self {
-        Self(lists.into_iter().collect())
+        let lists = lists.into_iter().map(|(name, of)| List { name, of });
+        Self(lists.collect())
     }
 }
 
@@ -71,19 +83,33 @@ pub struct Index {
     /// Where the variant of an enum's value is asked for.
     pub asked: Lists<Spot>,
     /// The fields that are read somewhere.
+    #[serde(deserialize_with = "purse::list")]
     pub read: Vec<Name>,
 }
 
-impl Index {
-    pub(crate) fn new(bodies: &[(Body<Name>, Inside<Name>)]) -> Self {
-        let mut found = Found::default();
-        for (number, (body, inside)) in bodies.iter().enumerate() {
-            found.bodies.entry(body.path).or_default().push(number);
-            if let Some(of) = body.implements {
-                found.implementing.entry(of).or_default().push(number);
-            }
-            found.take(number, inside);
-        }
+type Spots = BTreeMap<Name, Vec<Spot>>;
+
+/// An index on its way.
+#[derive(Default)]
+pub(crate) struct Found {
+    /// How many bodies were taken.
+    taken_in: usize,
+    bodies: BTreeMap<Name, Vec<usize>>,
+    implementing: BTreeMap<Name, Vec<usize>>,
+    callers: Spots,
+    ends: Spots,
+    taken: Spots,
+    handed: Spots,
+    makers: Spots,
+    setters: Spots,
+    lenders: Spots,
+    closures: Spots,
+    asked: Spots,
+    read: BTreeSet<Name>,
+}
+
+impl From<Found> for Index {
+    fn from(found: Found) -> Self {
         Self {
             bodies: found.bodies.into(),
             implementing: found.implementing.into(),
@@ -101,26 +127,18 @@ impl Index {
     }
 }
 
-type Spots = BTreeMap<Name, Vec<Spot>>;
-
-/// An index on its way.
-#[derive(Default)]
-struct Found {
-    bodies: BTreeMap<Name, Vec<usize>>,
-    implementing: BTreeMap<Name, Vec<usize>>,
-    callers: Spots,
-    ends: Spots,
-    taken: Spots,
-    handed: Spots,
-    makers: Spots,
-    setters: Spots,
-    lenders: Spots,
-    closures: Spots,
-    asked: Spots,
-    read: BTreeSet<Name>,
-}
-
 impl Found {
+    /// Takes in the next body of the crate with its code.
+    pub(crate) fn add(&mut self, body: &Body<Name>, inside: &Inside<Name>) {
+        let number = self.taken_in;
+        self.taken_in += 1;
+        self.bodies.entry(body.path).or_default().push(number);
+        if let Some(of) = body.implements {
+            self.implementing.entry(of).or_default().push(number);
+        }
+        self.take(number, inside);
+    }
+
     fn take(&mut self, body: usize, inside: &Inside<Name>) {
         for (block, one) in inside.blocks.iter().enumerate() {
             let spot = |at| Spot { body, block, at };
