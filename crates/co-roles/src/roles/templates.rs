@@ -222,11 +222,11 @@ impl Templates {
     }
 
     /// What fills `$keep` in `text`: [`Part::KEEP`], which is read only where the text has a place for it.
-    pub fn keep(&self, text: &str) -> Result<String, PersonalityError> {
-        match Template(text).holds("keep") {
-            true => self.part(Part::KEEP, &[]),
-            false => Ok(String::new()),
-        }
+    pub fn keep(&self, text: &str) -> Result<Option<String>, PersonalityError> {
+        Template(text)
+            .holds("keep")
+            .then(|| self.part(Part::KEEP, &[]))
+            .transpose()
     }
 
     /// What the role `key` looks for in a review, `brief/lens/<key>.md`; no text for a role without the file.

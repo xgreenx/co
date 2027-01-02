@@ -221,7 +221,10 @@ fn a_prompt_carries_the_part_on_what_to_keep_where_its_text_names_it() -> Outcom
     let missing = missing.err().map(|e| e.to_string()).unwrap_or_default();
     assert!(missing.contains("shared/keep.md"), "{missing}");
     let contractor = catalog.role("process-contractor")?;
-    compose.agent(contractor, &personality)?;
+    let brief = build.join("briefs/process-contractor.md");
+    brief.write("Cook in kitchen $$.\n")?;
+    let silent = compose.agent(contractor, &personality)?;
+    assert!(silent.ends_with("Cook in kitchen $$.\n"), "{silent}");
     build
         .join("templates/shared/keep.md")
         .write("Write down what burnt.\n")?;
@@ -231,11 +234,8 @@ fn a_prompt_carries_the_part_on_what_to_keep_where_its_text_names_it() -> Outcom
         1,
         "{reviewer}"
     );
-    let silent = compose.agent(contractor, &personality)?;
-    assert!(!silent.contains("burnt"), "{silent}");
-    build
-        .join("briefs/process-contractor.md")
-        .write("Cook in `$KITCHEN`, not in `${{ oven }}`.\n\n$keep\n")?;
+    assert_eq!(compose.agent(contractor, &personality)?, silent);
+    brief.write("Cook in `$KITCHEN`, not in `${{ oven }}`.\n\n$keep\n")?;
     let told = compose.agent(contractor, &personality)?;
     let brief = "Cook in `$KITCHEN`, not in `${{ oven }}`.\n\nWrite down what burnt.\n";
     assert!(told.ends_with(brief), "{told}");

@@ -129,7 +129,9 @@ impl Compose<'_> {
             false => format!("\n- {}", role.layer),
         };
         let templates = self.templates();
-        let keep = templates.keep(&templates.read("agent.md")?)?;
+        let keep = templates
+            .keep(&templates.read("agent.md")?)?
+            .unwrap_or_default();
         let head = templates.fill(
             "agent.md",
             &[
@@ -214,8 +216,10 @@ impl Compose<'_> {
     pub fn contractor(&self, role: &Role) -> Result<String, PersonalityError> {
         let templates = self.templates();
         let body = self.own(role, &role.brief)?;
-        let keep = templates.keep(&body)?;
-        let body = Template(&body).safe_substitute(&[("keep", &keep)]);
+        let body = match templates.keep(&body)? {
+            Some(keep) => Template(&body).safe_substitute(&[("keep", &keep)]),
+            None => body,
+        };
         let description = Compose::json(&role.description)?;
         let head = templates.fill(
             "contractor.md",
