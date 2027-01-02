@@ -33,16 +33,23 @@ fn decided() -> Decided {
     }
 }
 
-fn judge(caught: &Caught) -> Result<(Reuse, Tokens), ReadError> {
-    Judge {
-        runner: &System::default(),
-        program: caught.program(),
-        model: "claude-opus-5-6",
-        dollars: 0.1,
-        env: caught.env(),
-        folder: "/".into(),
+/// Judges [`decided`].
+trait Judges {
+    fn judge(&self) -> Result<(Reuse, Tokens), ReadError>;
+}
+
+impl Judges for Caught {
+    fn judge(&self) -> Result<(Reuse, Tokens), ReadError> {
+        Judge {
+            runner: &System::default(),
+            program: self.program(),
+            model: "claude-opus-5-6",
+            dollars: 0.1,
+            env: self.env(),
+            folder: "/".into(),
+        }
+        .judge(&decided())
     }
-    .judge(&decided())
 }
 
 /// Breaks: pay for a cache that no second call reads; give the call a tool; or let an `@` in the owner's words attach a file.
@@ -52,7 +59,7 @@ fn a_decision_is_judged_by_one_plain_call_without_the_cache() -> Outcome {
         r#""reuse":true,"no":"","text":"No release on Fridays.","when":"You plan a release.","roles":["developer"],"repositories":[]"#,
     );
     let caught = Caught::printing(&yes)?;
-    let (reuse, spent) = judge(&caught)?;
+    let (reuse, spent) = caught.judge()?;
     let note = Draft {
         text: "No release on Fridays.".into(),
         when: "You plan a release.".into(),
@@ -88,7 +95,7 @@ fn an_answer_that_does_not_hold_together_is_no_judgement() -> Outcome {
     let no = printed(
         r#""reuse":false,"no":"built","text":"","when":"","roles":[],"repositories":[]"#,
     );
-    let (reuse, _) = judge(&Caught::printing(&no)?)?;
+    let (reuse, _) = Caught::printing(&no)?.judge()?;
     assert_eq!(reuse, Reuse::No("built: w".into()));
     for wrong in [
         r#""reuse":true,"no":"built","text":"t","when":"w","roles":[],"repositories":[]"#,
@@ -98,7 +105,7 @@ fn an_answer_that_does_not_hold_together_is_no_judgement() -> Outcome {
         r#""reuse":true,"no":"","text":"t","when":"w","roles":["cook"],"repositories":[]"#,
         r#""reuse":true,"no":"","text":"t","when":"w","roles":[],"repositories":["ada/other"]"#,
     ] {
-        let judged = judge(&Caught::printing(&printed(wrong))?);
+        let judged = Caught::printing(&printed(wrong))?.judge();
         let Err(error @ ReadError::Askew { .. }) = judged else {
             return Err(format!("{wrong}: {judged:?}").into());
         };

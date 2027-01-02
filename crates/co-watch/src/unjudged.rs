@@ -48,8 +48,8 @@ use serde::{
 
 use crate::{
     decided::{
-        self,
         JudgesDecisions,
+        ToJudge,
     },
     duty::{
         Duty,
@@ -242,7 +242,12 @@ impl Unjudged {
         told.spent = told
             .spent
             .filter(|day| *day == now.utc_day() && !waiting.is_empty());
-        let decided = decided::unjudged(&self.store, &self.build, &self.settings, now)?;
+        let decided = ToJudge {
+            store: &self.store,
+            build: &self.build,
+            settings: &self.settings,
+        }
+        .at(now)?;
         told.decisions.retain(|id, _| decided.contains(id));
         let has_left = !waiting.is_empty() || !decided.is_empty();
         told.stopped = told.stopped.take().filter(|_| has_left);
