@@ -997,7 +997,7 @@ fn a_history_without_room_names_its_commits() -> Outcome {
     assert!(told.contains(": Make it long\n"), "{told}");
     let git = format!(
         "`git -C {} show <commit>` prints one.",
-        world.clone.display()
+        world.clone.canonicalize()?.display()
     );
     assert!(told.contains(&git), "{git}: {told}");
     assert!(told.contains("These are all."), "{told}");

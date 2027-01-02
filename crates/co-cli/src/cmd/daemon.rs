@@ -1035,7 +1035,6 @@ impl Daemon {
         let handlers = chat.as_ref().map(|chat| chat.handlers(&common.identify));
         let (server, tended) =
             common.server(arriving, missing, handlers.unwrap_or_default())?;
-        let duties = Starting::over(&common)?;
         let moves = Moves::start(Arc::clone(&room), self.sources()?).map_err(|e| {
             Refusal::new(format!(
                 "co daemon: what follows the company's changes: {e}"
@@ -1051,6 +1050,8 @@ impl Daemon {
         let slack = chat.map(|chat| self.slack_door(chat)).transpose()?;
         let sends = self.sends(&common.room, &common.staff, Arc::clone(&common.clock));
         let calls = self.calls_door(&common, sends)?;
+        // Behind each bind: a daemon that is refused its socket ran no duty, and who sees what a duty wrote is answered.
+        let duties = Starting::over(&common)?;
         tracing::debug!(
             "co daemon: bound {} ms after its start",
             began.elapsed().as_millis()
