@@ -35,6 +35,7 @@ use crate::{
         Code,
         Program,
         Spot,
+        Used,
     },
     text::Does,
     truth::{
@@ -1584,6 +1585,15 @@ struct Brought<'f> {
     held: HashSet<(usize, usize)>,
 }
 
+/// A local that holds something which others give.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct Held {
+    body: usize,
+    local: usize,
+    /// Of a closure the number of what it took, as it holds other things beside that.
+    part: Option<usize>,
+}
+
 /// Whether a field lies in what others give.
 enum IsBrought<'f> {
     Holds,
@@ -1601,72 +1611,95 @@ impl<'f> Program<'f> {
     /// Where that goes which these bodies are given as these locals: as a whole, as a part, or within something else.
     fn brought_by(&self, given: impl Iterator<Item = (usize, usize)>) -> Brought<'f> {
         let mut types = BTreeSet::new();
-        // A closure holds what it took beside other things, each with its number.
-        let mut todo: Vec<_> = given.map(|(body, local)| (body, local, None)).collect();
+        let given = given.map(|(body, local)| Held {
+            body,
+            local,
+            part: None,
+        });
+        let mut todo: Vec<_> = given.collect();
         let mut seen: HashSet<_> = todo.iter().copied().collect();
-        while let Some((body, local, part)) = todo.pop() {
-            let code = &self.bodies[body];
-            let mut next = Vec::new();
-            for used in code.uses(local) {
+        while let Some(held) = todo.pop() {
+            let code = &self.bodies[held.body];
+            for used in code.uses(held.local) {
                 let steps = &used.place(code).steps;
                 let took = steps.iter().find(|step| **step != Step::Behind);
-                if part.is_some_and(|part| took != Some(&Step::Part(part))) {
+                if held
+                    .part
+                    .is_some_and(|part| took != Some(&Step::Part(part)))
+                {
                     continue;
                 }
                 types.extend(steps.iter().filter_map(|step| match step {
                     Step::Field(path) if !is_language(path) => Some(holder(path)),
                     _ => None,
                 }));
-                let is_it = |(_, value): &(usize, &Value<&str>)| matches!(value, Value::Place(place) if place.local == local);
-                let block = &code.blocks()[used.block];
-                match (block.writes.get(used.at), &block.end) {
-                    (Some(write), _) => match &write.makes {
-                        Makes::Closure(path) => {
-                            let of = self.body(body, path);
-                            let took = write.of.iter().enumerate().filter(is_it);
-                            next.extend(
-                                took.filter_map(|(at, _)| Some((of?, 1, Some(at)))),
-                            );
-                        }
-                        Makes::Same | Makes::Borrow | Makes::Made(_) | Makes::Tuple => {
-                            next.push((body, write.to.local, None));
-                        }
-                        Makes::VariantOf(_)
-                        | Makes::Compared { .. }
-                        | Makes::Not
-                        | Makes::Computed
-                        | Makes::Untold => {}
-                    },
-                    (None, End::Call(call)) => {
-                        let mut runs = self.implementing(call.real);
-                        runs.extend(self.body(body, call.real));
-                        // One that is not read, such as `clone`, may answer what it is given.
-                        if runs.is_empty() {
-                            next.push((body, call.result.local, None));
-                        }
-                        let args = call.args.iter().enumerate().filter(is_it);
-                        next.extend(args.flat_map(|(at, _)| {
-                            // A closure is given its arguments as one, behind itself.
-                            let takes =
-                                move |run: &&usize| at < self.bodies[**run].facts.args;
-                            runs.iter()
-                                .filter(takes)
-                                .map(move |run| (*run, at + 1, None))
-                        }));
-                    }
-                    (None, _) => {}
-                }
+                let next = self.handed_on(held, used).into_iter();
+                todo.extend(next.filter(|one| seen.insert(*one)));
             }
-            todo.extend(next.into_iter().filter(|one| seen.insert(*one)));
         }
         let held = match seen.len() > FOLLOWED {
             true => HashSet::new(),
-            false => {
-                let held = seen.into_iter().map(|(body, local, _)| (body, local));
-                held.collect()
-            }
+            false => seen.iter().map(|held| (held.body, held.local)).collect(),
         };
         Brought { types, held }
+    }
+
+    /// What holds something of `held` behind this use of it.
+    fn handed_on(&self, held: Held, used: &Used) -> Vec<Held> {
+        let Held { body, local, .. } = held;
+        let here = |local| Held {
+            body,
+            local,
+            part: None,
+        };
+        let is_it = |(_, value): &(usize, &Value<&str>)| matches!(value, Value::Place(place) if place.local == local);
+        let block = &self.bodies[body].blocks()[used.block];
+        match (block.writes.get(used.at), &block.end) {
+            (Some(write), _) => match &write.makes {
+                Makes::Closure(path) => {
+                    let of = self.body(body, path);
+                    let took = write.of.iter().enumerate().filter(is_it);
+                    let took = took.filter_map(|(at, _)| {
+                        Some(Held {
+                            body: of?,
+                            local: 1,
+                            part: Some(at),
+                        })
+                    });
+                    took.collect()
+                }
+                Makes::Same | Makes::Borrow | Makes::Made(_) | Makes::Tuple => {
+                    vec![here(write.to.local)]
+                }
+                Makes::VariantOf(_)
+                | Makes::Compared { .. }
+                | Makes::Not
+                | Makes::Computed
+                | Makes::Untold => Vec::new(),
+            },
+            (None, End::Call(call)) => {
+                let mut runs = self.implementing(call.real);
+                runs.extend(self.body(body, call.real));
+                // One that is not read, such as `clone`, may answer what it is given.
+                if runs.is_empty() {
+                    return vec![here(call.result.local)];
+                }
+                let args = call.args.iter().enumerate().filter(is_it);
+                let args = args.flat_map(|(at, _)| {
+                    // A closure is given its arguments as one, behind itself.
+                    let takes = runs
+                        .iter()
+                        .filter(move |run| at < self.bodies[**run].facts.args);
+                    takes.map(move |run| Held {
+                        body: *run,
+                        local: at + 1,
+                        part: None,
+                    })
+                });
+                args.collect()
+            }
+            (None, _) => Vec::new(),
+        }
     }
 
     /// Whether a field is given a borrow at a spot by which something may be changed, or what holds one: as the value with
