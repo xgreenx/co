@@ -185,6 +185,27 @@ struct Answer {
 }
 
 impl Answer {
+    /// Becomes the first of `cuts` that `put` takes, or the last one; what became of that.
+    fn shrinks(&mut self, cuts: Vec<String>, mut put: impl FnMut(&str) -> Put) -> Put {
+        let mut became = Put::TooLong;
+        let mut text = String::new();
+        for cut in cuts {
+            became = put(&cut);
+            text = cut;
+            if became != Put::TooLong {
+                break;
+            }
+        }
+        match text.strip_prefix(&*self.begins.text) {
+            // It may come a second time, with its first lines before it.
+            Some(behind) => text = behind.trim_start_matches('\n').to_owned(),
+            // The cut has taken a part of the first lines too.
+            None => self.begins = Begins::default(),
+        }
+        (self.look, self.text, self.essential) = (None, text, None);
+        became
+    }
+
     /// The marks of what its reader has with it.
     fn marks(&self) -> Vec<String> {
         let known = (!self.begins.text.is_empty()).then(|| mark(&self.begins.known_as));
@@ -495,22 +516,8 @@ impl Taker {
             };
             if became == Put::TooLong {
                 // It would keep back all that come after it.
-                let mut text = String::new();
-                for cut in cut(&answer, &whole, &path)? {
-                    became = put(&cut);
-                    text = cut;
-                    if became != Put::TooLong {
-                        break;
-                    }
-                }
-                let begins = &answer.begins.text;
-                match text.strip_prefix(&**begins) {
-                    // It may come a second time, with its first lines before it.
-                    Some(behind) => text = behind.trim_start_matches('\n').to_owned(),
-                    // The cut has taken a part of the first lines too.
-                    None => answer.begins = Begins::default(),
-                }
-                (answer.look, answer.text, answer.essential) = (None, text, None);
+                let cuts = cut(&answer, &whole, &path)?;
+                became = answer.shrinks(cuts, &mut put);
             }
             is_full = became != Put::In;
             if !is_full {
