@@ -230,7 +230,9 @@ impl<'w> Chat<'w> {
         let mut stdin = hook.stdin.take().ok_or("no standard input")?;
         stdin.write_all(&serde_json::to_vec(&input)?)?;
         drop(stdin);
-        Ok(hook.wait_with_output()?.stdout)
+        let done = hook.wait_with_output()?;
+        assert!(done.status.success(), "co hook {name}: {}", done.status);
+        Ok(done.stdout)
     }
 
     /// What the hook `name` adds for `input`.
@@ -266,6 +268,7 @@ impl<'w> Chat<'w> {
     /// Tells that a request carried `files`.
     fn carried(&self, files: &[PathBuf]) -> Outcome {
         let input = Input {
+            hook_event_name: "PostToolUse",
             files: Some(files),
             ..Input::default()
         };
@@ -501,7 +504,8 @@ fn an_answer_longer_than_any_call_shows_comes_in_parts() -> Outcome {
         assert!(part.contains(&format!("part {number} of 3:")), "{part}");
         parts.push(part);
     }
-    let signs = parts.iter().map(|part| part.matches('x').count());
+    let all = parts.iter().flat_map(|part| part.split(|sign| sign != 'x'));
+    let signs = all.map(str::len).filter(|long| *long > 1);
     assert_eq!(signs.sum::<usize>(), 60_000);
     for part in &parts {
         assert!(part.len() <= 30_000, "{} bytes", part.len());
