@@ -649,7 +649,12 @@ fn a_file_that_no_crate_read_is_found_by_its_words() {
     let check = "check it\nfind call of act\nmust in calls";
     let answer = answer(vec![draft], check, Bound::default());
     assert_eq!(
-        answer.not_read.named,
+        answer
+            .not_read
+            .named
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>(),
         ["`act` stands in src/windows.rs, which was not read"]
     );
     assert_eq!(answer.outcome(), Outcome::Open);
