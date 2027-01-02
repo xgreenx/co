@@ -18,10 +18,12 @@ use std::{
         PathBuf,
     },
     process::{
+        self,
         Child,
         Command as Process,
         Stdio,
     },
+    time::Duration,
 };
 
 use co_callers::{
@@ -52,7 +54,11 @@ use co_run::{
     KeptBuild,
     What,
 };
-use co_sys::FileLock;
+use co_sys::{
+    FileLock,
+    Process as Running,
+    Session,
+};
 use co_watch::train::End;
 use jiff::Timestamp;
 use serde::{
@@ -86,6 +92,7 @@ use crate::{
         toolchain::OwnToolchains,
     },
     git_in::GitIn,
+    unwound::Unwound,
 };
 
 /// The folder of the builds, beside those of the versions: at one path cargo takes what the build before compiled.
@@ -107,6 +114,8 @@ const BUILDING: &str = "build-commit";
 const UNPROVEN: &str = "build-unproven";
 /// When a build ended last, which the daemon follows.
 const BUILT: &str = "built";
+/// How long the tests that are ended have to go: less than the queue gives a run that it takes out.
+const GONE: Duration = Duration::from_secs(5);
 /// The file in which a commit names its compiler.
 pub(crate) const COMPILER: &str = "rust-toolchain.toml";
 
@@ -347,6 +356,16 @@ impl InQueue<'_, '_, '_> {
         self.queue.ends_own(Work::Tests.words(), why)?;
         Way::ends_left(&self.versions.join(fencetests::FOLDER))
     }
+
+    /// Ends the test program that this process started, with all that came of it, and what the build in `folder` left.
+    fn ends_started(folder: &Path) -> Result<(), Refusal> {
+        for tests in
+            Session::below(Running(process::id().cast_signed())).map_err(Refusal::of)?
+        {
+            tests.end(GONE).map_err(Refusal::of)?;
+        }
+        Way::ends_left(folder)
+    }
 }
 
 impl Builds for InQueue<'_, '_, '_> {
@@ -396,8 +415,19 @@ impl Builds for InQueue<'_, '_, '_> {
                 false => Err(Unbuilt::GivesWay),
             }
         };
+        let folder = self.versions.join(fencetests::FOLDER);
         self.at(Work::Tests, wanted, &newer, |here, commit| {
-            Ok(here.tests(commit, &self.scripts)?)
+            // Whoever takes the run out of the queue tells its group alone to end, and the tests lead groups of their own.
+            let unwound = Unwound::hold().map_err(Refusal::of)?;
+            let taken_out = unwound.notify(move |signal| {
+                if let Err(error) = InQueue::ends_started(&folder) {
+                    tracing::warn!(%error, "co version: some of what the tests started goes on");
+                }
+                process::exit(128 + signal);
+            });
+            let results = here.tests(commit, &self.scripts);
+            drop(taken_out);
+            Ok(results?)
         })
     }
 }

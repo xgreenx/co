@@ -1,21 +1,32 @@
 //! A child in a session of its own.
 
 use std::{
-    io,
+    io::{
+        self,
+        BufRead as _,
+        BufReader,
+    },
     process::{
+        self,
         Child,
         Command,
+        Stdio,
     },
+    time::Duration,
 };
 
-use co_sys::NewSession;
+use co_sys::{
+    NewSession,
+    Process,
+    Session,
+};
 
 /// The session `child` belongs to, as `getsid` answers it.
-trait Session {
+trait InSession {
     fn session(&self) -> libc::pid_t;
 }
 
-impl Session for Child {
+impl InSession for Child {
     fn session(&self) -> libc::pid_t {
         let pid = libc::pid_t::try_from(self.id()).expect("a pid fits pid_t");
         // SAFETY: getsid takes a pid by value and reads no memory of this process.
@@ -51,4 +62,26 @@ fn a_child_started_in_a_new_session_leads_it() {
     }
     assert_eq!(u32::try_from(session).ok(), Some(leader));
     assert_ne!(shared, session);
+}
+
+/// Breaks: find the session by its leader's group alone; or answer before what was killed is gone.
+#[test]
+fn a_session_ends_with_what_left_its_group() -> io::Result<()> {
+    let mut leader = Command::new("/bin/bash")
+        .args(["-c", "set -m; sleep 300 & echo $!; kill -STOP $$"])
+        .stdout(Stdio::piped())
+        .new_session()
+        .spawn()?;
+    let mut said = String::new();
+    let stdout = leader.stdout.take().expect("it is piped");
+    BufReader::new(stdout).read_line(&mut said)?;
+    let left = Process(said.trim().parse().expect("a pid"));
+    let session = Session::of(&leader);
+    let own = Process(process::id().cast_signed());
+    assert!(Session::below(own)?.contains(&session));
+    assert!(left.entry().is_some_and(|entry| !entry.exited));
+    session.end(Duration::from_secs(10))?;
+    assert!(left.entry().is_none_or(|entry| entry.exited));
+    leader.wait()?;
+    Ok(())
 }

@@ -140,13 +140,16 @@ impl Way<'_> {
         for test in &results.red {
             said.push_str(&format!("failed: {test}\n"));
         }
+        for test in &results.late {
+            said.push_str(&format!("not ended when the time was over: {test}\n"));
+        }
         out.print(format_args!("{said}"))?;
         let file = LastCall::said(&Way::fence_tests_end(&self.update.builds));
         file.replace_with(said.as_bytes())
             .map_err(|e| Refusal::new(format!("{}: {e}", file.display())))?;
         Ok(Some(End::Ran {
             commit,
-            red: results.red,
+            red: results.red.into_iter().chain(results.late).collect(),
             left: results.left,
         }))
     }

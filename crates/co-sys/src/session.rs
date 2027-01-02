@@ -1,19 +1,32 @@
 //! A child process in a session of its own, and the end of all that it started there.
 
 use std::{
+    collections::BTreeSet,
     io,
     os::unix::process::CommandExt,
     process::{
         Child,
         Command,
     },
+    thread,
+    time::{
+        Duration,
+        Instant,
+    },
 };
 
 use rustix::process::{
     Pid,
     Signal,
+    getsid,
+    kill_process,
     kill_process_group,
 };
+
+use crate::Process;
+
+/// How long to wait before looking again whether the killed ones went.
+const AGAIN: Duration = Duration::from_millis(20);
 
 /// A command whose child leads a new session, with no controlling terminal.
 pub trait NewSession {
@@ -46,5 +59,106 @@ pub trait LeadsGroup {
 impl LeadsGroup for Child {
     fn kill_group(&self) -> io::Result<()> {
         Ok(kill_process_group(Pid::from_child(self), Signal::KILL)?)
+    }
+}
+
+/// A session, by the process that leads it. What a process starts stays in its session, also in a group of its own and
+/// once its parent is gone, until it opens another.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Session(Process);
+
+impl Session {
+    /// That of a child of [`NewSession`]. Before the child is waited for: its number is its own until then.
+    pub fn of(leader: &Child) -> Session {
+        Session(Process(leader.id().cast_signed()))
+    }
+
+    /// Those that the living children of `parent` lead.
+    pub fn below(parent: Process) -> io::Result<Vec<Session>> {
+        let children = Process::of_user()?.into_iter();
+        Ok(children
+            .filter(|child| child.parent() == Some(parent) && child.leads_session())
+            .map(Session)
+            .collect())
+    }
+
+    /// Kills all that runs in it, with what a program of it started in another session and did not outlive, and waits `within`
+    /// that time until they are gone.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the system announces the end of its own children alone"
+    )]
+    pub fn end(self, within: Duration) -> io::Result<()> {
+        let until = Instant::now() + within;
+        loop {
+            let left = self.kill()?;
+            if left == 0 {
+                return Ok(());
+            }
+            if Instant::now() >= until {
+                return Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    format!("{left} processes of its session still run"),
+                ));
+            }
+            thread::sleep(AGAIN);
+        }
+    }
+
+    /// Kills them, and answers how many those were. Each is stopped before any is killed: one that runs on could start
+    /// another meanwhile, and a parent that is gone no longer leads to its child.
+    fn kill(self) -> io::Result<usize> {
+        let mut sessions = BTreeSet::from([self.0.0]);
+        let mut stopped = BTreeSet::new();
+        let listed = loop {
+            let mut found = match Process::of_user() {
+                Ok(all) => all,
+                Err(error) => break Err(error),
+            };
+            found.retain(|process| {
+                let is_of_it =
+                    process.session().is_some_and(|of| sessions.contains(&of.0))
+                        || process.parent().is_some_and(|of| stopped.contains(&of.0));
+                is_of_it && !stopped.contains(&process.0) && process.runs()
+            });
+            if found.is_empty() {
+                break Ok(());
+            }
+            for process in found {
+                process.send(Signal::STOP);
+                stopped.insert(process.0);
+                if process.leads_session() {
+                    sessions.insert(process.0);
+                }
+            }
+        };
+        for pid in &stopped {
+            Process(*pid).send(Signal::KILL);
+        }
+        listed.map(|()| stopped.len())
+    }
+}
+
+impl Process {
+    /// The process that leads its session. None where no process runs at this pid.
+    fn session(self) -> Option<Process> {
+        let leader = getsid(Some(Pid::from_raw(self.0)?)).ok()?;
+        Some(Process(leader.as_raw_nonzero().get()))
+    }
+
+    fn leads_session(self) -> bool {
+        self.session() == Some(self)
+    }
+
+    /// Whether it did not exit yet.
+    fn runs(self) -> bool {
+        self.entry().is_some_and(|entry| !entry.exited)
+    }
+
+    /// Sends it `signal`; one that is gone needs none.
+    fn send(self, signal: Signal) {
+        if let Some(pid) = Pid::from_raw(self.0) {
+            kill_process(pid, signal).ok();
+        }
     }
 }

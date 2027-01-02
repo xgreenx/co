@@ -6697,6 +6697,7 @@ fn the_tests_of_a_fence_run_once_at_the_newest_commit_that_passed() {
     versions.here.lands = true;
     versions.here.results = Results {
         red: ["co-callers callers sandbox::fence::closes".to_owned()].into(),
+        late: ["co-cli cli sandbox::waits".to_owned()].into(),
         left: ["co-callers callers sandbox::node::reads".to_owned()].into(),
         said: "what they say\n".to_owned(),
     };
@@ -6707,7 +6708,8 @@ fn the_tests_of_a_fence_run_once_at_the_newest_commit_that_passed() {
     let (commit, red, left) = ran(versions.fences());
     let results = &versions.here.results;
     assert_eq!(commit.as_str(), versions.commits[2]);
-    assert_eq!((&red, &left), (&results.red, &results.left));
+    let failed: BTreeSet<String> = results.red.union(&results.late).cloned().collect();
+    assert_eq!((&red, &left), (&failed, &results.left));
     assert_eq!(versions.here.taken(), [versions.commits[2].clone()]);
     let folder = versions.checkout._folder.path().join("co-update/versions");
     let said =
@@ -6715,6 +6717,7 @@ fn the_tests_of_a_fence_run_once_at_the_newest_commit_that_passed() {
     for line in [
         "what they say",
         "failed: co-callers callers sandbox::fence::closes",
+        "not ended when the time was over: co-cli cli sandbox::waits",
         "no `node`: co-callers callers sandbox::node::reads",
     ] {
         assert!(said.contains(line), "{said}");
