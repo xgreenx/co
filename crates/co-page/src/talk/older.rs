@@ -34,20 +34,20 @@ use co_store::{
 use super::OlderStands;
 
 /// The decisions, and all that says how a difference from one of them stands now.
-pub(super) struct Olders<'o> {
-    pub(super) ledger: &'o Ledger,
+pub(crate) struct Olders<'o> {
+    pub(crate) ledger: &'o Ledger,
     /// What the owner answered.
-    pub(super) states: DifferenceStates,
-    pub(super) projects: &'o Projects,
-    pub(super) store: &'o ReadStore,
-    pub(super) moment: Moment<'o, ReadStore>,
+    pub(crate) states: DifferenceStates,
+    pub(crate) projects: &'o Projects,
+    pub(crate) store: &'o ReadStore,
+    pub(crate) moment: Moment<'o, ReadStore>,
     /// Every task whose log reads.
-    pub(super) tasks: Vec<Arc<Task>>,
+    pub(crate) tasks: Vec<Arc<Task>>,
 }
 
 impl Olders<'_> {
     /// How `difference`, which an older decision is said to settle, stands; none where a plan that says so does not read.
-    pub(super) fn stands(&self, difference: &Difference) -> Option<OlderStands> {
+    pub(crate) fn stands(&self, difference: &Difference) -> Option<OlderStands> {
         let rows = self
             .works(difference)
             .inspect_err(|error| tracing::warn!(id = %difference.id, %error, "co-page: how a difference stands is not known"))
