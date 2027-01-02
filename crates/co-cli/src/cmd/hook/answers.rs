@@ -248,7 +248,7 @@ impl Answers {
     pub(crate) fn keep(
         &self,
         ran: Ran,
-        (begins, (text, essential), look): (Begins, (&str, &str), Option<String>),
+        (begins, (text, essential), look): (Begins, (&str, Option<&str>), Option<String>),
         now: Timestamp,
     ) -> io::Result<()> {
         for path in self.files()? {
@@ -263,8 +263,7 @@ impl Answers {
             begins,
             look,
             text: text.trim_matches('\n').to_owned(),
-            essential: (text.len() > Printed::MOST / 2)
-                .then(|| essential.trim_matches('\n').to_owned()),
+            essential: essential.map(|text| text.trim_matches('\n').to_owned()),
         };
         Answers::write(&self.folder.join(name), &answer)
     }

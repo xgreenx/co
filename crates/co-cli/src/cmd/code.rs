@@ -1326,9 +1326,9 @@ impl Indexed {
         source: &Source<'_>,
         texts: &[&str],
         within: Option<&Within>,
-    ) -> Result<(String, Places), Refusal> {
+    ) -> Result<Holding, Refusal> {
         let all = source.search(Sought::Texts(texts), within);
-        let mut told = String::new();
+        let (mut told, mut counted) = (String::new(), String::new());
         let mut places = Places::new();
         for word in texts {
             let alone;
@@ -1384,8 +1384,17 @@ impl Indexed {
                 (None, None) if word.contains('|') => Reads::Sided,
                 (None, None) => Reads::Text,
             };
-            told += &self.lacks(word, (all.len(), read), within);
+            let lacks = self.lacks(word, (all.len(), read), within);
+            told += &lacks;
             told.extend(all.iter().map(|hit| self.line(hit)));
+            counted += &lacks;
+            let mut files: BTreeMap<&str, usize> = BTreeMap::new();
+            for hit in &all {
+                *files.entry(&hit.file).or_default() += 1;
+            }
+            counted.extend(files.iter().map(|(file, lines)| {
+                format!("- {}: {lines} lines\n", file.escape_debug())
+            }));
             for hit in all {
                 places
                     .entry(hit.file.clone())
@@ -1393,7 +1402,11 @@ impl Indexed {
                     .insert(hit.line, hit.text.chars().count() <= LINE);
             }
         }
-        Ok((told, places))
+        Ok(Holding {
+            told,
+            counted,
+            places,
+        })
     }
 
     /// The line of `hit`, with the item that it stands in.
@@ -1518,6 +1531,8 @@ impl Indexed {
         }
         let place = within.map(Within::told).unwrap_or_default();
         let mut texts: Vec<&str> = Vec::new();
+        // What is said before all code, with the lines that hold a text counted alone.
+        let mut counted = None;
         // Those of the words that are the name of an item, and not its place.
         let mut names: Vec<&str> = Vec::new();
         let mut bared: Vec<Cow<'_, str>> = Vec::new();
@@ -1647,8 +1662,13 @@ impl Indexed {
             }
         }
         if !texts.is_empty() {
-            let (told, places) = self.holding(&source, &texts, within)?;
+            let Holding {
+                told,
+                counted: of_texts,
+                places,
+            } = self.holding(&source, &texts, within)?;
             is_found |= !places.is_empty();
+            counted = Some(format!("{}{of_texts}", found.told));
             found.told += &told;
             let code = self.functions(&mut source, &places)?;
             found.items.extend(code);
@@ -1678,10 +1698,8 @@ impl Indexed {
             None => CodeAbove::default(),
         };
         let has_look = !items.is_empty() || !lists.is_empty();
-        let mut essential = told.clone();
-        essential.extend(lists.iter().map(List::text));
-        essential.extend(items.iter().map(|one| self.place(one)));
-        essential += &histories.text;
+        let places = lists.iter().map(List::text).collect::<String>();
+        let before = counted.unwrap_or_else(|| told.clone());
         let mut of_items = code.told(&above);
         let lists = of_items.lists(&above, lists);
         // Nobody asked for these lines, so the first ones stand, and how many there are.
@@ -1699,6 +1717,14 @@ impl Indexed {
         told += &none;
         told += &others;
         told += &histories.text;
+        let essential = (told.len() > Printed::MOST / 2).then(|| {
+            let command = self.command(&[]);
+            format!(
+                "{before}\n`{command} <file>:<from>-<to>` prints the code of a place.\n{places}{}{}",
+                code.essential(),
+                histories.text
+            )
+        });
         let look = has_look.then(|| of_items.look((&self.repo, &told), &code));
         Ok(Told {
             text: told,
@@ -1707,18 +1733,15 @@ impl Indexed {
             look,
         })
     }
+}
 
-    /// Where `wanted` stands, and the items that stand in it, a line for each.
-    fn place(&self, wanted: &Wanted) -> String {
-        let mut told = wanted.head.clone();
-        for own in &wanted.around.reaches.changed {
-            let file = &own.at.file;
-            writeln!(told, "- {}", Asked::written(file, &own.body)).ok();
-            let items = self.index.on(file, own.body.clone()).items;
-            told.extend(items.listed(usize::MAX));
-        }
-        told
-    }
+/// Where some texts stand.
+struct Holding {
+    /// A line for each place.
+    told: String,
+    /// How many lines each file has of them.
+    counted: String,
+    places: Places,
 }
 
 /// What the words of a call mean.
@@ -2011,8 +2034,8 @@ impl Text<'_> {
 /// What the command prints.
 struct Told {
     text: String,
-    /// Where all of it stands, without the code.
-    essential: String,
+    /// Where all of it stands, without the code; none where all of it has room in any conversation.
+    essential: Option<String>,
     /// Whether one of the names means anything.
     is_found: bool,
     /// What its reader has with it; none where it holds neither code nor a list.
@@ -2119,7 +2142,7 @@ impl Command for CodeArgs {
                     };
                     let behind =
                         |text| str::strip_prefix(text, &*begins.text).unwrap_or(text);
-                    let texts = (behind(&text), behind(&essential));
+                    let texts = (behind(&text), essential.as_deref().map(behind));
                     answers.keep(ran, (begins, texts, of_look), ctx.company.now())
                 });
                 match kept {

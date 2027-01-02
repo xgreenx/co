@@ -803,7 +803,12 @@ fn the_mod_brings_no_answer_past_the_conversation() -> Outcome {
         return Err(format!("{} answers", told.len()).into());
     };
     assert!(long.text.contains("without the code"), "{}", long.text);
-    assert!(long.text.contains("\n- src/long.rs:1-3\n"), "{}", long.text);
+    assert!(
+        long.text
+            .contains("\n- `long` src/long.rs:1-3, 400023 bytes\n"),
+        "{}",
+        long.text
+    );
     assert!(!long.text.contains("xxx"));
     // No request carried it, so it comes again.
     let anew = chat.brings("ls", Some("a1"), (&[], 100_000))?;
@@ -818,7 +823,7 @@ fn the_mod_brings_no_answer_past_the_conversation() -> Outcome {
     chat.carried(std::slice::from_ref(&main))?;
     assert!(main.exists());
 
-    let text = "// needle\n".repeat(20_000);
+    let text = "fn needle() {}\n".repeat(20_000);
     fs::write(world.clone.join("src/main.rs"), text)?;
     let line = "\"$CO\" code needle";
     chat.runs(line)?;

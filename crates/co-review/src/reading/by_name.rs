@@ -1,9 +1,12 @@
 //! Code that somebody asks for by its name, as one command prints it: each function or type whole, then its callers, its types
 //! and its tests, whatever all of it takes.
 
-use std::collections::{
-    BTreeMap,
-    BTreeSet,
+use std::{
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
+    ops::Range,
 };
 
 use co_callers::{
@@ -25,6 +28,7 @@ use super::{
     Piece,
     Section,
     Shown,
+    items::Item,
 };
 use crate::kept::{
     CodeAbove,
@@ -189,6 +193,46 @@ impl<'a> ByName<'a> {
                 ..printing
             },
         }
+    }
+
+    /// Where each of them stands, with the functions and types in it, their places and their sizes, and none of the code.
+    pub fn essential(&self) -> String {
+        let mut told = String::new();
+        // A file is taken apart once, whatever number of these stand in it.
+        let mut files: BTreeMap<&str, Vec<Item>> = BTreeMap::new();
+        for wanted in self.items {
+            told += &wanted.head;
+            for own in &wanted.around.reaches.changed {
+                let file = &*own.at.file;
+                let text = self.texts.get(file).map_or("", String::as_str);
+                let number = |line: u32| usize::try_from(line).unwrap_or(usize::MAX);
+                let body = number(own.body.start)..number(own.body.end);
+                let size = |lines: &Range<usize>| -> usize {
+                    let lines = text.lines().skip(lines.start - 1).take(lines.len());
+                    lines.map(|line| line.len() + 1).sum()
+                };
+                let mut line = |name: &str, lines: &Range<usize>| {
+                    let place = format!("{file}:{}-{}", lines.start, lines.end - 1);
+                    told += &Item::line(name, &place, size(lines));
+                };
+                if body.is_empty() || body.start == 0 {
+                    continue;
+                }
+                line(&own.name, &body);
+                let items = files.entry(file).or_insert_with(|| Item::all(file, text));
+                let within = items.iter().filter(|item| {
+                    body.start <= item.lines.start
+                        && item.lines.end <= body.end
+                        && item.lines.len() < body.len()
+                });
+                // One alone is the item itself below its comments.
+                let within: Vec<&Item> = within.collect();
+                for item in within.iter().filter(|_| within.len() > 1) {
+                    line(&Item::name(&item.head), &item.lines);
+                }
+            }
+        }
+        told
     }
 
     /// One of them: its code, then what stands around it.

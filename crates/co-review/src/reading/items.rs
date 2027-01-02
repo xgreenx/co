@@ -10,6 +10,9 @@ use co_lints::{
 
 use super::mixed::Placed;
 
+/// The most bytes of the line of code that names an item: the whole head of most functions, and of each test its full name.
+const NAME: usize = 200;
+
 /// A function or a type of a file, or what else stands there by itself.
 pub(crate) struct Item {
     pub(crate) lines: Range<usize>,
@@ -57,6 +60,17 @@ impl Item {
             })
         });
         items.collect()
+    }
+
+    /// What its first line `head` names it by.
+    pub(crate) fn name(head: &str) -> String {
+        let name = &head[..head.floor_char_boundary(NAME)];
+        name.trim_end_matches([' ', '{']).replace('`', "'")
+    }
+
+    /// What is told in the place of code that is called `name`: where it stands, and how long it is.
+    pub(crate) fn line(name: &str, place: &str, size: usize) -> String {
+        format!("- `{name}` {place}, {size} bytes\n")
     }
 
     /// The line that names `lines`: the first that begins with a word, one that came or went before one that stood; where none
