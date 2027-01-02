@@ -21,7 +21,8 @@ pooling = "first"
 # these. `reader` has small models read the short form of every text. The model that `writer` names reads what they find whole and
 # keeps what bears on the work; without that line nobody judges, and the best three are handed over. No look begins once those of the
 # UTC day cost `dollars_a_day`. With `clean` they search the members' notes alone, and no decision, text of the company or skill; a
-# note whose source is a decision falls out once that is replaced, ended by hand or past its last day.
+# note whose source is a decision falls out once that is replaced, ended by hand or past its last day, and one by the judge of finished
+# decisions only once it is replaced.
 [looks]
 clean = false
 situations = false

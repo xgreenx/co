@@ -38,7 +38,10 @@ use co_fixtures::{
     Program as _,
     github::Repo as _,
 };
-use co_ledger::decisions::KeptLedger;
+use co_ledger::{
+    decisions::KeptLedger,
+    notes::JUDGE,
+};
 use co_memory::{
     described::{
         Descriptions,
@@ -278,8 +281,9 @@ fn a_look_is_given_what_its_member_may_read() -> Outcome {
 
 /// With `clean` a look finds live notes alone, and a note goes with the decision that it rests on, also where that is overturned while
 /// the look runs. Breaks: search a decision or a rule; find a note that waits, or one whose decision was replaced, was ended by hand or
-/// is past its last day; lose one whose decision only had its one act; pay for a look over no note; bring one
-/// whose decision stays with a closed task's members to somebody else; or search the notes alone without the line.
+/// is past its last day; lose one whose decision only had its one act, or the judge's on one that is over and was not replaced; pay for
+/// a look over no note; bring one whose decision stays with a closed task's members to somebody else; or search the notes alone without
+/// the line.
 #[test]
 fn a_clean_look_finds_the_notes_whose_decisions_stand() -> Outcome {
     let bakery = Bakery::open(10.0)?;
@@ -306,9 +310,9 @@ fn a_clean_look_finds_the_notes_whose_decisions_stand() -> Outcome {
     ]
     .concat();
     bakery.write("tasks/decisions/events.jsonl", &log)?;
-    let note = |n: u32, source: &str| {
+    let note = |n: u32, by: &str, source: &str| {
         format!(
-            r#"{{"v":1,"kind":"added","id":"N-{n:04}","at":"2026-12-03T10:00:00+00:00","by":"dev-1","task":"","text":"Note {n}.","needed":{{"kind":"topic","topic":"ovens","question":"Is it hot?"}},"without":{{"kind":"unshown","why":"nobody asked"}},"source":{source}}}"#
+            r#"{{"v":1,"kind":"added","id":"N-{n:04}","at":"2026-12-03T10:00:00+00:00","by":"{by}","task":"","text":"Note {n}.","needed":{{"kind":"topic","topic":"ovens","question":"Is it hot?"}},"without":{{"kind":"unshown","why":"nobody asked"}},"source":{source}}}"#
         ) + "\n"
     };
     let live = |n: u32| {
@@ -316,13 +320,15 @@ fn a_clean_look_finds_the_notes_whose_decisions_stand() -> Outcome {
             r#"{{"v":1,"kind":"moved","id":"N-{n:04}","at":"2026-12-03T11:00:00+00:00","by":"reader","to":{{"kind":"live"}},"because":"read"}}"#
         ) + "\n"
     };
-    // Each of the first eight rests on the decision of its number, the eighth on one of a closed task; the last waits for its reader.
-    let mut notes: Vec<String> = (1..=8)
-        .map(|n| note(n, &format!(r#"{{"kind":"decision","id":"P-000{n}"}}"#)))
-        .collect();
+    let on = |n: u32| format!(r#"{{"kind":"decision","id":"P-000{n}"}}"#);
+    // Each of the first eight rests on the decision of its number, the eighth on one of a closed task; the tenth waits for its reader.
+    // The last three are the judge's, on the decisions that were ended by hand, are past their last day and were replaced.
+    let mut notes: Vec<String> = (1..=8).map(|n| note(n, "dev-1", &on(n))).collect();
     let ruling = r#"{"kind":"ruling","id":"D-001"}"#;
-    notes.extend([note(9, ruling), note(10, ruling)]);
-    notes.extend((1..=9).map(live));
+    notes.extend([note(9, "dev-1", ruling), note(10, "dev-1", ruling)]);
+    let judged = [(11, 4), (12, 5), (13, 2)];
+    notes.extend(judged.map(|(n, decision)| note(n, JUDGE, &on(decision))));
+    notes.extend((1..=9).chain(11..=13).map(live));
     bakery.write("tasks/notes/events.jsonl", &notes.concat())?;
 
     let fits = bakery.fits();
@@ -351,7 +357,9 @@ fn a_clean_look_finds_the_notes_whose_decisions_stand() -> Outcome {
     )?;
     assert_eq!(
         searched()?,
-        ["N-0001", "N-0003", "N-0006", "N-0007", "N-0009"]
+        [
+            "N-0001", "N-0003", "N-0006", "N-0007", "N-0009", "N-0011", "N-0012"
+        ]
     );
 
     let texts = fits.nearby.memories.standing_notes(NOW.parse()?)?;

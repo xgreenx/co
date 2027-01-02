@@ -7,7 +7,8 @@
     situations are nearest to these. Three more questions leave those that change the work. It needs `describes = true` too.
   - `reader = true` has three small models read the short form of every text.
   - `clean = true` has the looks search the members' notes alone, and no decision, text of the company or skill. A note whose source
-    is a decision is found no more once that is replaced, ended by hand or past its last day.
+    is a decision is found no more once that is replaced, ended by hand or past its last day. One that the judge of finished
+    decisions wrote is found until its decision is replaced.
   - A note whose source is a decision that stays with the members of a closed task stays with them too, here and in
     `co memory near`.
   - `dollars_a_day` is the most that the looks of a UTC day may cost; without it none begins. A look that is cut off counts as all

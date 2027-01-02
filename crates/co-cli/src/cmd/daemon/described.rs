@@ -42,12 +42,14 @@ use co_ledger::{
         Level,
         Line as DecisionLine,
         Moment,
+        Over,
         Reach,
         Reader,
         Unit,
     },
     notes::{
         AnyOf,
+        JUDGE,
         Line as NoteLine,
         Notes,
         Source,
@@ -149,7 +151,7 @@ impl Memories {
             })
             .collect();
 
-        texts.extend(self.notes((&ledger, &closed), |_| true)?);
+        texts.extend(self.notes((&ledger, &closed), |_, _| true)?);
 
         let rulings = self.build.decisions_md();
         let rulings = fs::read_to_string(&rulings)
@@ -166,22 +168,27 @@ impl Memories {
         Ok(texts)
     }
 
-    /// Each live note, but those whose source is a decision that is overturned at `now`.
+    /// Each live note, but those whose source is a decision that is overturned at `now`. The judge writes of a decision that is over, and
+    /// its note is ended in the log when that decision changes again: only a replacement takes it away here.
     pub fn standing_notes(&self, now: Timestamp) -> Result<Vec<Text>, Refusal> {
         let closed = self.build.closed_tasks()?;
         let ledger = self.ledger.read().map_err(Refusal::from)?.ledger;
         let moment = Moment::at(&*self.store, now.utc_day());
-        self.notes((&ledger, &closed), |source| {
-            !matches!(ledger.hold(source, &moment), Hold::Over(over) if over.is_overturned())
+        self.notes((&ledger, &closed), |note, source| {
+            match ledger.hold(source, &moment) {
+                Hold::Over(Over::Replaced(_)) => false,
+                Hold::Over(over) => note.note.by == JUDGE || !over.is_overturned(),
+                Hold::Holds | Hold::Unsorted => true,
+            }
         })
     }
 
-    /// Each live note whose source is no decision of `ledger`, or one that `stands`. Where that decision stays with the members of one of
-    /// the `closed` tasks, so does the note.
+    /// Each live note whose source is no decision of `ledger`, or one with which it `stands`. Where that decision stays with the members
+    /// of one of the `closed` tasks, so does the note.
     fn notes(
         &self,
         (ledger, closed): (&Ledger, &ClosedTasks),
-        stands: impl Fn(&Decision) -> bool,
+        stands: impl Fn(&Standing, &Decision) -> bool,
     ) -> Result<Vec<Text>, Refusal> {
         let notes = Notes::legible(&*self.store)?;
         let standing = notes.live().filter_map(|note| {
@@ -190,7 +197,8 @@ impl Memories {
                 _ => None,
             };
             let kept_by = source.and_then(|decision| decision.kept_by(closed));
-            source.is_none_or(&stands).then(|| Text {
+            let is_shown = source.is_none_or(|decision| stands(note, decision));
+            is_shown.then(|| Text {
                 kept_by: kept_by.cloned(),
                 ..note.remembered()
             })
