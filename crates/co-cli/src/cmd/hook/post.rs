@@ -95,7 +95,10 @@ use crate::{
             Behind,
             Block,
             StopHook,
-            answers::Taker,
+            answers::{
+                Answers,
+                Taker,
+            },
             call::ToolCall,
             lines::{
                 Lines,
@@ -754,7 +757,11 @@ impl PostHook {
             Ok(None) => {
                 let input = serde_json::from_str::<PostInput>(text).ok();
                 taker = input.zip(Home::of_env().ok()).and_then(|(input, home)| {
-                    Taker::of((&input, call.as_ref()), &home, ctx.company.now())
+                    Taker::of(
+                        (&input, call.as_ref()),
+                        (&home, ctx.company.env()),
+                        ctx.company.now(),
+                    )
                 });
                 if let Some(taker) = &mut taker {
                     let shown = Printed::of(ctx.company.env());
@@ -821,7 +828,8 @@ impl PostHook {
                 roomy = Roomy::of(text, answered.as_ref(), shown);
                 let now = ctx.company.now();
                 let is_over = additions.is_over(input.began(now));
-                taker = Taker::of((&input, call.as_ref()), &home, now);
+                taker =
+                    Taker::of((&input, call.as_ref()), (&home, ctx.company.env()), now);
                 if let Some(taker) = taker.as_mut().filter(|_| roomy.is_some()) {
                     taker.takes(is_over, (&mut added, &mut roomy));
                 }
@@ -899,8 +907,10 @@ impl PostHook {
                 }
                 // What was added waits for a chat that moves until it comes back.
                 let is_said = call.as_ref().is_some_and(ToolCall::is_last);
-                let is_bare =
-                    added.is_empty() && roomy.as_ref().is_none_or(Roomy::is_bare);
+                // An answer that the session's mod put behind the call is still to be read.
+                let is_bare = added.is_empty()
+                    && roomy.as_ref().is_none_or(Roomy::is_bare)
+                    && !Answers::of(&home, &conversation).are_coming();
                 if went_through && (moves || is_said && is_bare) {
                     match self.ends(ctx, (&lines, &conversation), (behind, text)) {
                         Ok(After::Ends) => ends = true,

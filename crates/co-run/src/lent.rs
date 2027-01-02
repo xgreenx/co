@@ -268,6 +268,12 @@ impl<'a> LentRepo<'a> {
         self
     }
 
+    /// The same one, where git has `deadline` for each question.
+    pub fn ends_within(mut self, deadline: Duration) -> LentRepo<'a> {
+        self.deadline = deadline;
+        self
+    }
+
     /// The commits of the refs of the clone whose top folder is `top`, by name, but for those that stand for a remote's. A tag
     /// with a text of its own has the commit that it stands on.
     pub fn refs_of(&self, top: &Path) -> Result<Vec<(String, Sha)>, LentError> {

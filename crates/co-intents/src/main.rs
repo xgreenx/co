@@ -16,18 +16,20 @@ use std::{
 use co_intents::{
     Check,
     CrateFacts,
+    Groups,
     Outcome,
     Program,
     Shown,
 };
 
 const USAGE: &str = "\
-co-intents [--yes] [--open] [--not-read] <folder of facts> <file of checks>
+co-intents [--yes] [--open] [--not-read] [--groups <list>] <folder of facts> <file of checks>
 
 Prints for each check the places that it is about and where it does not hold, or is not known, and why.
   --yes       also those at which it holds
   --open      all that are not known, or hang on one call, in the place of the first ones
   --not-read  behind the answers all code that the facts do not tell of
+  --groups    the file with the groups whose names the checks may use
 `no unless` and `yes unless` say what the code that is named comes to, and the first call on the way that names no function
 and may do the step all the same: whoever looks at that call knows. Neither counts as a no or a yes.
 It ends with 0 where all hold; with 1 where one does not hold; with 2 where the facts or the checks cannot be read, there
@@ -41,23 +43,28 @@ word that several functions are called is only told there: it changes no end.
 struct Options {
     shown: Shown,
     not_read: bool,
+    /// The file with the groups.
+    groups: Option<OsString>,
 }
 
 fn main() -> ExitCode {
     let mut options = Options::default();
     let mut files = Vec::new();
-    for word in env::args_os().skip(1) {
+    let mut words = env::args_os().skip(1);
+    while let Some(word) = words.next() {
         match word.to_str() {
             Some("--yes") => options.shown.yes = true,
             Some("--open") => options.shown.open = true,
             Some("--not-read") => options.not_read = true,
+            Some("--groups") => match words.next() {
+                Some(list) => options.groups = Some(list),
+                None => return usage(),
+            },
             _ => files.push(word),
         }
     }
     let [facts, checks] = files.as_slice() else {
-        // Standard error may be closed; the exit code still tells the end.
-        io::stderr().write_all(USAGE.as_bytes()).ok();
-        return ExitCode::from(2);
+        return usage();
     };
     answer(facts, checks, &options).unwrap_or_else(|why| {
         io::stderr().write_all(format!("{why}\n").as_bytes()).ok();
@@ -65,14 +72,27 @@ fn main() -> ExitCode {
     })
 }
 
+fn usage() -> ExitCode {
+    // Standard error may be closed; the exit code still tells the end.
+    io::stderr().write_all(USAGE.as_bytes()).ok();
+    ExitCode::from(2)
+}
+
+fn read(file: &OsString) -> Result<String, String> {
+    fs::read_to_string(file).map_err(|why| format!("{}: {why}", file.display()))
+}
+
 fn answer(
     facts: &OsString,
     file: &OsString,
     options: &Options,
 ) -> Result<ExitCode, Box<dyn Error>> {
-    let text =
-        fs::read_to_string(file).map_err(|why| format!("{}: {why}", file.display()))?;
-    let checks = Check::read(&text)?;
+    let groups = match &options.groups {
+        Some(list) => Groups::read(&read(list)?)
+            .map_err(|misread| format!("{}: {misread}", list.display()))?,
+        None => Groups::default(),
+    };
+    let checks = Check::read_with(&read(file)?, &groups)?;
     if checks.is_empty() {
         return Err(format!("{} holds no check", file.display()).into());
     }

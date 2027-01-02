@@ -7,6 +7,7 @@ use std::{
     io::Write as _,
     mem,
     process::{
+        self,
         Command,
         Stdio,
     },
@@ -51,6 +52,7 @@ use co_review::fresh::{
     Over,
     TookRow,
 };
+use co_session::session::Thread;
 use co_watch::calls::HearRoute;
 use jiff::Timestamp;
 use serde::{
@@ -412,6 +414,33 @@ fn a_rule_behind_the_output_of_the_last_act_is_read_first() -> Outcome {
         assert_eq!(said.goes_on, ends);
         let beside = said.hook_specific_output;
         assert_eq!(beside.and_then(|said| said.additional_context), None);
+    }
+    Ok(())
+}
+
+/// The session's mod has put an answer of `co code` behind the last act itself. Breaks: look at what the hook brings alone, and the
+/// turn ends over code that nobody read; or go on for an answer whose session is gone, or for a subagent's.
+#[test]
+fn code_that_a_mod_put_behind_the_last_act_is_read_first() -> Outcome {
+    let desk = Desk::open(Some(Vec::new()))?;
+    let answers = Home::at(desk.home.path()).cache("co/answers");
+    let answers = answers.join(CONVERSATION);
+    fs::create_dir_all(&answers)?;
+    let (own, gone) = (process::id(), i32::MAX.unsigned_abs());
+    for (by, thread, goes_on) in [
+        (own, Thread::Main, true),
+        (own, Thread::Sub("a91".to_owned()), false),
+        (gone, Thread::Main, false),
+    ] {
+        let thread = serde_json::to_string(&thread)?;
+        let coming = answers.join(format!("1-1.taken-{by}"));
+        let waits = format!(
+            r#"{{"whose":{{"owed":{thread}}},"begins":{{"known_as":"","text":""}},"look":null,"text":"fn stop"}}"#
+        );
+        fs::write(&coming, waits)?;
+        desk.went_through(Duration::ZERO)?;
+        assert_eq!(desk.goes_on(LAST, None)?, goes_on, "{by}, {thread}");
+        fs::remove_file(&coming).ok();
     }
     Ok(())
 }
