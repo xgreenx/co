@@ -29,7 +29,10 @@ use co_intents::facts::{
 };
 use rustc_abi::FieldIdx;
 use rustc_hir::{
-    def::DefKind,
+    def::{
+        CtorOf,
+        DefKind,
+    },
     def_id::{
         DefId,
         LocalDefId,
@@ -155,17 +158,6 @@ impl<'tcx> Reader<'tcx> {
         name
     }
 
-    /// The path of a variant behind that of its enum.
-    fn variant(&mut self, of: DefId, variant: &VariantDef) -> Name {
-        if let Some(name) = self.paths.get(&variant.def_id) {
-            return *name;
-        }
-        let path = format!("{}::{}", self.path_of(of), variant.name);
-        let name = self.draft.name(path);
-        self.paths.insert(variant.def_id, name);
-        name
-    }
-
     /// The path of a field of this struct or variant.
     fn field(&mut self, of: &VariantDef, at: FieldIdx) -> Name {
         if let Some(name) = self.fields.get(&(of.def_id, at)) {
@@ -177,7 +169,16 @@ impl<'tcx> Reader<'tcx> {
         name
     }
 
+    /// The path of a variant, and of the function that makes one, is that of its enum and its name.
     fn path_of(&self, id: DefId) -> String {
+        match self.tcx.def_kind(id) {
+            DefKind::Ctor(CtorOf::Variant, _) => return self.path_of(self.tcx.parent(id)),
+            DefKind::Variant => {
+                let of = self.path_of(self.tcx.parent(id));
+                return format!("{of}::{}", self.tcx.item_name(id));
+            }
+            _ => {}
+        }
         let path = with_resolve_crate_name!(with_no_visible_paths!(
             with_no_trimmed_paths!(self.tcx.def_path_str(id))
         ));
@@ -599,7 +600,7 @@ impl<'tcx> Reader<'tcx> {
                     AggregateKind::Adt(id, at, ..) => {
                         let adt = self.tcx.adt_def(*id);
                         Makes::Made(if adt.is_enum() {
-                            self.variant(*id, adt.variant(*at))
+                            self.path(adt.variant(*at).def_id)
                         } else {
                             self.path(*id)
                         })

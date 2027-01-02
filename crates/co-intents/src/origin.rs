@@ -18,11 +18,11 @@ use crate::{
     },
     names::{
         chooses,
-        empties,
         is_language,
         is_outside,
         keeps,
         short,
+        takes_out,
     },
     program::{
         Code,
@@ -486,7 +486,7 @@ impl<'p, 'f> Origin<'p, 'f> {
         // What is given beside a borrow that may change the place may go into it.
         for (spot, call, lent) in lent {
             let known = is_language(call.real) && !is_outside(call.real);
-            let takes_over = call.args.len() > 1 || empties(call.real);
+            let takes_over = call.args.len() > 1 || takes_out(call.real);
             // Something else may take the place of what came from there.
             let lost = takes_over && all.may_hold() && !keeps(call.real);
             // What is put in beside changes nothing where all so far is from there.

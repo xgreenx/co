@@ -19,8 +19,8 @@ use crate::{
     names::{
         fits,
         is_language,
-        label,
         short,
+        unmarked,
     },
     order::Order,
     origin::{
@@ -230,7 +230,7 @@ impl<'p, 'f> Run<'p, 'f> {
         if !self.meant.iter().any(|one| one.said == name.said) {
             self.meant.push(Meant {
                 said: name.said.clone(),
-                paths: named.iter().map(|path| label(path).to_owned()).collect(),
+                paths: named.iter().map(|path| unmarked(path)).collect(),
             });
         }
         Ok(named)
@@ -242,7 +242,7 @@ impl<'p, 'f> Run<'p, 'f> {
             Find::Calls(name) => {
                 let paths = self.named(name, program.functions(), "function")?;
                 let elsewhere = paths.iter().filter(|path| program.runs_elsewhere(path));
-                self.elsewhere = elsewhere.map(|&path| path.to_owned()).collect();
+                self.elsewhere = elsewhere.map(|path| unmarked(path)).collect();
                 self.calls(&paths)
             }
             Find::Makes(name) => {

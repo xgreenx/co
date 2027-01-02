@@ -1,7 +1,7 @@
 //! Checks as they are written and run, over the compiler's facts of `cases.rs`.
 //!
 //! `cases.hex` is what the program that writes the facts says of `cases.rs`, compiled as a library called `cases` in
-//! edition 2024. Whoever changes `cases.rs` has it written anew, as `driver/README.md` says.
+//! edition 2024, and `program.hex` the same of it as a program. Whoever changes `cases.rs` has it written anew, as `driver/README.md` says.
 
 mod language;
 mod made;
@@ -35,7 +35,12 @@ fn facts() -> TempDir {
 
 /// Writes the facts of `cases.rs` into a file of `folder`.
 fn lay(folder: &Path, file: &str) {
-    let digits = include_str!("cases.hex").lines().flat_map(str::bytes);
+    lay_all(folder, file, include_str!("cases.hex"));
+}
+
+/// Writes these facts there.
+fn lay_all(folder: &Path, file: &str, digits: &str) {
+    let digits = digits.lines().flat_map(str::bytes);
     let digits: Vec<u8> = digits
         .map(|digit| char::from(digit).to_digit(16).expect("a digit") as u8)
         .collect();

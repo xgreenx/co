@@ -35,3 +35,5 @@ CARGO_PKG_NAME=cases CO_INTENTS_FACTS=<folder> co-intents-driver rustc --crate-n
   --emit metadata --out-dir <folder> cases.rs
 xxd -p -c 60 <folder>/*.facts > cases.hex
 ```
+
+`program.hex` holds the same of `--crate-type bin`.

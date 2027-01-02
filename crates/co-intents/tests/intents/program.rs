@@ -3,6 +3,7 @@
 use super::{
     facts,
     lay,
+    lay_all,
 };
 use std::{
     fs,
@@ -146,13 +147,34 @@ fn what_was_not_seen_is_named_with_the_reason() {
     assert_eq!(
         unseen,
         "\x20 for tests, measurements or examples: 1 places\n\
-         \x20   cases.rs:1021-1024 tests\n\
+         \x20   cases.rs:1068-1071 tests\n\
          \x20 needs #[cfg(windows)]: 6 places\n\
-         \x20   cases.rs:986-986 There\n\
-         \x20   cases.rs:992-992 there\n\
-         \x20   cases.rs:995-995\n\
+         \x20   cases.rs:1033-1033 There\n\
+         \x20   cases.rs:1039-1039 there\n\
+         \x20   cases.rs:1042-1042\n\
          \x20   and 3 more\n\
          \x20 a macro's call with a `cfg`, not looked into: 1 places\n\
-         \x20   cases.rs:978-981 only\n"
+         \x20   cases.rs:1025-1028 only\n"
     );
+}
+
+/// What stands in a program has the same answers as in a library, though its paths say what it is.
+#[test]
+fn the_same_code_as_a_program_has_the_same_answers() {
+    let program = TempDir::new().expect("a folder");
+    lay_all(program.path(), "cases.facts", include_str!("program.hex"));
+    for check in [
+        "find call of Store::write\nmust arg path from call of Home::path",
+        "find call of act\nmust not after call of checked",
+        "find make of Path::Only\nmust arg 1 from call of Home::path",
+        "find make of Path::Of\nmust field by from call of Home::path",
+        "find match on Kind\nmust names every variant",
+    ] {
+        let check = format!("check it\n{check}");
+        let places = |folder: &Path| {
+            let (code, out, _) = called(folder, &check);
+            (code, out)
+        };
+        assert_eq!(places(program.path()), places(facts().path()));
+    }
 }

@@ -678,6 +678,20 @@ pub mod parts {
         store.write(&path).ok();
     }
 
+    pub fn first_removed(store: &Store, home: &Home) {
+        let mut paths = vec![home.path()];
+        paths.remove(0);
+        paths.push("/tmp".to_owned());
+        store.write(&paths[0]).ok();
+    }
+
+    pub fn last_removed(store: &Store, home: &Home) {
+        let mut paths = vec![home.path()];
+        paths.pop();
+        paths.push("/tmp".to_owned());
+        store.write(&paths[0]).ok();
+    }
+
     pub fn taken_out(store: &Store, home: &Home) {
         let mut path = Some(home.path());
         path.take();
@@ -970,6 +984,39 @@ pub mod wrapped {
         store.write(held.path).ok();
     }
 }
+
+/// Variants: one of two fields that is read again, and one that is made by a function which is handed on.
+pub mod variants {
+    use super::*;
+
+    pub enum Path {
+        Of { to: String, by: String },
+        Only(String),
+    }
+
+    pub fn from_a_variant(store: &Store, home: &Home) {
+        let path = Path::Of {
+            to: "/tmp".to_owned(),
+            by: home.path(),
+        };
+        if let Path::Of { to, .. } = path {
+            store.write(&to).ok();
+        }
+    }
+
+    pub fn makes_only() -> Option<Path> {
+        Some("/tmp".to_owned()).map(Path::Only)
+    }
+
+    pub fn from_a_given_variant(store: &Store, path: &Path) {
+        if let Path::Of { by, .. } = path {
+            store.write(by).ok();
+        }
+    }
+}
+
+/// Where the same code is a program.
+pub fn main() {}
 
 macro_rules! only {
     ($($code:item)*) => { $($code)* };

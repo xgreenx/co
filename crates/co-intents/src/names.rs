@@ -77,9 +77,20 @@ pub(crate) fn called(path: &str) -> Vec<Vec<&str>> {
         .collect()
 }
 
-/// A name or a path without what its crate is.
-pub(crate) fn label(path: &str) -> &str {
-    path.split('@').next().unwrap_or(path)
+/// A name without what its crate is.
+fn label(name: &str) -> &str {
+    name.split('@').next().unwrap_or(name)
+}
+
+/// A path without what its crates are, as a person reads it.
+pub(crate) fn unmarked(path: &str) -> String {
+    let mut parts = path.split('@');
+    let mut all = parts.next().unwrap_or_default().to_owned();
+    for part in parts {
+        let end = part.find(|letter| ":<>, ".contains(letter));
+        all.push_str(end.map_or("", |end| &part[end..]));
+    }
+    all
 }
 
 /// Whether a path is of what the language reads from outside of the program.
@@ -98,32 +109,26 @@ pub(crate) fn short(path: &str) -> String {
     names[names.len().saturating_sub(2)..].join("::")
 }
 
-/// The functions of the language that change a list, a map or a text and put nothing in the place of all that it holds.
-const KEEPING: [&str; 27] = [
+/// The functions of the language that change a list, a map or a text and leave in it all that it holds.
+const KEEPING: [&str; 21] = [
     "append",
-    "dedup_by",
-    "dedup_by_key",
     "entry",
     "extend",
     "extend_from_slice",
     "get_mut",
     "insert",
     "insert_str",
-    "nth",
     "push",
     "push_back",
     "push_front",
     "push_str",
-    "remove",
     "reserve",
     "resize",
-    "retain",
     "sort_by",
     "sort_by_cached_key",
     "sort_by_key",
     "sort_unstable_by",
     "sort_unstable_by_key",
-    "swap_remove",
     "write_all",
     "write_fmt",
     "write_str",
@@ -131,8 +136,16 @@ const KEEPING: [&str; 27] = [
 
 /// The functions of the language that answer one or another of the things that they are given.
 const CHOOSING: [&str; 7] = ["clamp", "map_or", "max", "min", "or", "unwrap_or", "xor"];
-/// Those that leave nothing of what they change.
-const EMPTYING: [&str; 2] = ["clear", "take"];
+/// Those that are given nothing beside what they change, and take something out of it or all.
+const TAKING: [&str; 7] = [
+    "clear",
+    "pop",
+    "pop_back",
+    "pop_first",
+    "pop_front",
+    "pop_last",
+    "take",
+];
 
 fn last(path: &str) -> String {
     let name = short(path);
@@ -144,12 +157,12 @@ pub(crate) fn chooses(path: &str) -> bool {
     CHOOSING.contains(&last(path).as_str())
 }
 
-/// Whether this function of the language takes out all that lies in what it changes.
-pub(crate) fn empties(path: &str) -> bool {
-    EMPTYING.contains(&last(path).as_str())
+/// Whether this function of the language, which is given nothing beside what it changes, takes something out of that.
+pub(crate) fn takes_out(path: &str) -> bool {
+    TAKING.contains(&last(path).as_str())
 }
 
-/// Whether this function of the language leaves in what it changes what that held, but for what it takes out.
+/// Whether this function of the language leaves in what it changes all that this held.
 pub(crate) fn keeps(path: &str) -> bool {
     KEEPING.contains(&last(path).as_str()) && !fits("Option::insert", path)
 }
