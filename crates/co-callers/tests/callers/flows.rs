@@ -54,8 +54,8 @@ fn beans() -> impl Iterator<Item = u8> {
     [1, 2].into_iter()
 }
 pub async fn count() -> u8 {
-    boil().await;
-    beans().sum()
+    let first = grind().await;
+    first + beans().sum::<u8>()
 }
 const SIZES: [u8; 2] = [pot::GRAMS, 2];
 static LID: &str = \"lid\";
