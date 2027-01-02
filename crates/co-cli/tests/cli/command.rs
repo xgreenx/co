@@ -1361,6 +1361,8 @@ fn each_command_meets_the_queue_as_it_says() {
                 "hook stop",
                 "hook post",
                 "hook failed",
+                "hook bring",
+                "hook brought",
                 "hook prompt",
                 "hook write",
                 "hook compact",
