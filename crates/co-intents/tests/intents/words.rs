@@ -11,9 +11,11 @@ use super::{
     },
     says_of,
     told,
+    written_in,
 };
 use co_intents::{
     Answer,
+    Bound,
     Check,
     CrateFacts,
     Outcome,
@@ -24,12 +26,29 @@ use tempfile::TempDir;
 
 /// What the check of these lines finds in `small.rs`.
 fn run(lines: &str) -> Answer {
+    run_over(&SMALL, lines)
+}
+
+/// The same in the crate with these facts.
+fn run_over(facts: &[u8], lines: &str) -> Answer {
+    run_within(facts, lines, Bound::default())
+}
+
+/// The same within another bound.
+fn run_within(facts: &[u8], lines: &str, bound: Bound) -> Answer {
     let folder = TempDir::new().expect("a folder");
-    fs::write(folder.path().join("small.flow"), &*SMALL).expect("the facts");
+    fs::write(folder.path().join("small.flow"), facts).expect("the facts");
     let facts = CrateFacts::read(folder.path()).expect("facts");
     let checks = Check::read(&format!("check it\n{lines}")).expect("a check");
     let program = Program::new(&facts);
-    checks[0].run(&program).expect("an answer")
+    checks[0].run_within(&program, bound).expect("an answer")
+}
+
+/// The facts of a library with this code.
+fn written_of(text: &str) -> Vec<u8> {
+    let folder = TempDir::new().expect("a folder");
+    fs::write(folder.path().join("many.rs"), text).expect("the code");
+    written_in(folder.path(), "many", "lib")
 }
 
 /// What it says of each place that is meant.
@@ -389,7 +408,8 @@ fn a_place_is_in_what_runs_its_function() {
 #[test]
 fn a_place_that_may_not_be_meant_is_counted_apart() {
     let check = "find call of Db::act\nwhere after call of Db::commit gave Ok(true)\n\
-                 where not in by_bool\nmust in by_const";
+                 where not in by_bool\n\
+                 where not in unwrapped_and_asked\nmust in by_const";
     let answer = run(check);
     assert_eq!(answer.outcome(), Outcome::Open, "{answer}");
     assert_eq!(answer.counted().1, 0, "{answer}");
@@ -764,4 +784,235 @@ fn what_hangs_on_an_unnamed_call_is_told_apart() {
             "{line}"
         );
     }
+}
+
+/// Whoever has the borrow changes the field, and not the place that lends it.
+#[test]
+fn a_lent_field_is_changed_where_the_borrow_is_used() {
+    for (function, must, truth) in [
+        ("lent_at_once", "then", Holds),
+        ("lent_before", "then", Open),
+        ("lent_before", "after", Holds),
+        ("lent_before", "not after", Open),
+        ("lent_and_done", "then", Holds),
+        ("lent_and_done", "not after", Holds),
+        ("lent_by_parts", "then", Open),
+        ("lent_by_parts", "not after", Open),
+        ("lent_to_one_that_saves", "not after", Open),
+        ("lent_to_one_that_saves", "not then", Open),
+        ("lent_to_the_caller", "not after", Open),
+    ] {
+        assert_eq!(
+            says(&format!(
+                "find set of Book.log\nwhere in {function}\nmust {must} call of Db::save"
+            )),
+            told([(function, truth)]),
+            "{must}"
+        );
+    }
+    assert_eq!(
+        says(
+            "find set of Book.log\nwhere in lent_before\nmust then call of Db::save here"
+        ),
+        told([("lent_before", Open)])
+    );
+    assert_eq!(
+        says("find set of Book.log\nwhere in lent_in_a_loop\nmust in a loop"),
+        told([("lent_in_a_loop", Holds)])
+    );
+    // As a step it is done there too.
+    for must in ["then", "not then"] {
+        assert_eq!(
+            says(&format!(
+                "find call of Db::act\nwhere in lent_around_an_act\nmust {must} set of Book.log"
+            )),
+            told([("lent_around_an_act", Open)])
+        );
+    }
+    assert_eq!(
+        says(
+            "find call of Db::act\nwhere in lent_around_an_act\nmust not after set of Book.log"
+        ),
+        told([("lent_around_an_act", Holds)])
+    );
+}
+
+/// What one of them comes to is known only once the other is.
+#[test]
+fn functions_that_run_one_another_are_settled_together() {
+    for (function, truth) in [("by_a_round", Not), ("by_a_round_that_runs", Open)] {
+        assert_eq!(
+            says(&format!(
+                "find call of Db::save\nwhere in {function}\nmust after call of Db::act"
+            )),
+            told([(function, truth)])
+        );
+    }
+    assert_eq!(
+        says("find fn by_a_round\nmust then call of Db::act"),
+        told([("by_a_round", Not)])
+    );
+}
+
+/// What no rule names is not known, and a function that answers with the failure is followed by its answer.
+#[test]
+fn a_function_of_the_language_looks_at_a_failure_only_by_a_rule() {
+    for (function, truth) in [
+        ("lost_by_err", Not),
+        ("looked_at_by_err", Holds),
+        ("lost_by_and", Not),
+        ("lost_by_a_loop", Not),
+        ("looked_at_by_unwrap", Holds),
+        ("kept_in_a_list", Holds),
+        ("given_to_no_rule", Open),
+    ] {
+        assert_eq!(
+            says(&format!(
+                "find call of Db::commit\nwhere in {function}\nmust not result lost"
+            )),
+            told([(function, truth)])
+        );
+    }
+}
+
+/// What is done with a borrow decides only where the answer itself goes nowhere behind it.
+#[test]
+fn what_is_done_with_a_borrow_leaves_the_answer_where_it_is() {
+    for (function, lost, on) in [
+        ("lent_to_nobody", Holds, Holds),
+        ("lent_to_nobody_and_lost", Not, Not),
+        ("lent_and_dropped", Holds, Holds),
+        ("lent_and_looked_at", Holds, Holds),
+        ("looked_at_on_a_way", Holds, Not),
+        ("seen_again_and_again", Holds, Not),
+    ] {
+        for (must, truth) in [("not result lost", lost), ("result handed on", on)] {
+            assert_eq!(
+                says(&format!(
+                    "find call of Db::commit\nwhere in {function}\nmust {must}"
+                )),
+                told([(function, truth)]),
+                "{must}"
+            );
+        }
+    }
+}
+
+/// Behind an `unwrap` only the good case comes back.
+#[test]
+fn an_unwrap_asks_for_the_case() {
+    for (function, case, truth) in [
+        ("unwrapped", "Ok", Holds),
+        ("unwrapped", "Err", Not),
+        ("unwrapped_as_a_failure", "Ok", Not),
+        ("unwrapped_as_a_failure", "Err", Holds),
+        ("unwrapped_and_asked", "Ok(true)", Holds),
+        ("unwrapped_and_asked", "Ok(false)", Not),
+    ] {
+        assert_eq!(
+            says(&format!(
+                "find call of Db::act\nwhere in {function}\nmust after call of Db::commit gave {case}"
+            )),
+            told([(function, truth)]),
+            "{case}"
+        );
+    }
+}
+
+/// An `.await` asks again until the answer is there, which is no loop of the code.
+#[test]
+fn a_loop_that_waits_is_a_loop() {
+    for (function, truth) in [("waits_in_a_loop", Holds), ("waits_once", Not)] {
+        assert_eq!(
+            says(&format!(
+                "find call of Db::act\nwhere in {function}\nmust in a loop"
+            )),
+            told([(function, truth)])
+        );
+    }
+}
+
+#[test]
+fn a_closure_that_is_called_by_its_name_runs_there() {
+    for (function, truth) in [("named_closure", Holds), ("named_closure_before", Not)] {
+        assert_eq!(
+            says(&format!(
+                "find call of Db::act\nwhere in {function}\nmust after call of asked"
+            )),
+            told([(function, truth)])
+        );
+    }
+}
+
+#[test]
+fn places_that_a_derive_wrote_are_told() {
+    let answer = run("find call of Inside::clone\nmust in asked");
+    assert!(
+        answer
+            .to_string()
+            .contains("only code that a `derive` wrote"),
+        "{answer}"
+    );
+}
+
+/// Far more functions than may wait inside of one another: none runs what it is handed.
+#[test]
+fn a_long_chain_of_functions_is_followed_to_its_end() {
+    let mut text =
+        "pub struct Db;\nimpl Db { pub fn act(&self) {} pub fn save(&self) {} }\n\
+                    fn f0(_: &dyn Fn()) {}\n"
+            .to_owned();
+    for n in 1..=230 {
+        text += &format!("fn f{n}(run: &dyn Fn()) {{ f{}(run) }}\n", n - 1);
+    }
+    text += "pub fn first(s: &Db) { f230(&|| s.act()); s.save(); }\n";
+    assert_eq!(
+        says_of(run_over(
+            &written_of(&text),
+            "find call of Db::save\nmust after call of Db::act"
+        )),
+        told([("first", Not)])
+    );
+}
+
+/// Each of them hands the borrow on three times, and one that runs itself does at ten places: each is looked at once.
+#[test]
+fn an_answer_that_is_lent_on_many_ways_ends_soon() {
+    let mut text = "pub fn act() -> Result<u32, String> { Ok(1) }\n\
+                    fn f0(r: &Result<u32, String>) -> bool { r.is_ok() }\n"
+        .to_owned();
+    for n in 1..=40 {
+        let call = format!("f{}(r)", n - 1);
+        text += &format!(
+            "fn f{n}(r: &Result<u32, String>) -> bool {{ {call} && {call} && {call} }}\n"
+        );
+    }
+    text += "pub fn first() -> bool { let done = act(); f40(&done) }\n";
+    let bound = Bound {
+        steps: 2_000,
+        ..Bound::default()
+    };
+    let facts = written_of(&text);
+    let check = "find call of act\nmust not result lost";
+    assert_eq!(
+        says_of(run_within(&facts, check, bound)),
+        told([("first", Holds)])
+    );
+    // The walk takes its steps from the bound of the check.
+    let bound = Bound { steps: 5, ..bound };
+    assert_eq!(
+        says_of(run_within(&facts, check, bound)),
+        told([("first", Open)])
+    );
+}
+
+/// The type of a failure may have code of its own, which a `?` does not run where the answer is good.
+#[test]
+fn a_question_mark_takes_out_what_the_good_case_holds() {
+    assert_eq!(
+        says(
+            "find call of Db::act\nwhere in behind_an_own_failure\nmust arg p from call of sized"
+        ),
+        told([("behind_an_own_failure", Holds)])
+    );
 }

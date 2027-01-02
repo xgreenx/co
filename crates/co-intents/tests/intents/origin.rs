@@ -144,12 +144,7 @@ fn a_value_may_come_from_another_source_on_each_way() {
              where in from_one_of_two or in from_path_or_fixed\n\
              must arg path from call of Home::path or arg path from call of other_path"
         ),
-        told([
-            ("from_one_of_two", Holds),
-            ("from_path_or_fixed", Not),
-            // It is run in there.
-            ("in_closure", Holds),
-        ])
+        told([("from_one_of_two", Holds), ("from_path_or_fixed", Not),])
     );
 }
 

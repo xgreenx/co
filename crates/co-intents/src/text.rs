@@ -348,10 +348,14 @@ const OTHERS: [(&str, &str); 12] = [
     ("within", "in"),
 ];
 
-/// The names of a case: `Ok(true)` is `Ok` and then `true`.
-fn case_of(said: &str) -> Case {
-    let names = said.split(['(', ')']).filter(|name| !name.is_empty());
-    Case(names.map(str::to_owned).collect())
+/// The names of a case: `Ok(true)` is `Ok` and then `true`, and `Ok(())` is `Ok`. None where it has no such form.
+fn case_of(said: &str) -> Option<Case> {
+    let said = said.replace("(())", "");
+    let open = said.trim_end_matches(')');
+    let names: Vec<_> = open.split('(').map(str::to_owned).collect();
+    let fits = names.len() == said.len() - open.len() + 1;
+    let named = |name: &String| !name.is_empty() && !name.contains(')');
+    (fits && names.iter().all(named)).then_some(Case(names))
 }
 
 /// The words of a line that are still to be read.
@@ -520,9 +524,12 @@ impl<'t> Words<'t> {
                     true if step.does != Does::Call => {
                         return Err(first.wrong(Wrong::Caseless));
                     }
-                    true => Some(case_of(
-                        &self.want("a case such as `Ok` or `Ok(true)`")?.said,
-                    )),
+                    true => {
+                        let expected = "a case such as `Ok` or `Ok(true)`";
+                        let said = self.want(expected)?;
+                        let case = case_of(&said.said);
+                        Some(case.ok_or_else(|| said.unexpected(expected, &[]))?)
+                    }
                     false => None,
                 };
                 let here = self.takes("here");

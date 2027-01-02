@@ -23,9 +23,14 @@ const OF_PATHS: [&str; 9] = [
 fn cut<'t>(text: &'t str, by: &str) -> Option<(&'t str, &'t str)> {
     let mut depth = 0_usize;
     let letters = text.as_bytes();
+    let first = by.as_bytes().first();
     for (at, letter) in letters.iter().enumerate() {
         let arrow = *letter == b'>' && letters[..at].ends_with(b"-");
-        if depth == 0 && !arrow && letters[at..].starts_with(by.as_bytes()) {
+        if depth == 0
+            && first == Some(letter)
+            && !arrow
+            && letters[at..].starts_with(by.as_bytes())
+        {
             return Some((&text[..at], &text[at + by.len()..]));
         }
         match letter {
@@ -553,6 +558,20 @@ pub(crate) fn tells(path: &str) -> Option<[&'static str; 2]> {
     found.filter(|_| is_language(path)).map(|(_, cases)| *cases)
 }
 
+/// The case that a function of the language was given wherever it comes back.
+pub(crate) fn proves(path: &str) -> Option<&'static str> {
+    let all = [
+        (("Option", "expect"), "Some"),
+        (("Option", "unwrap"), "Some"),
+        (("Result", "expect"), "Ok"),
+        (("Result", "expect_err"), "Err"),
+        (("Result", "unwrap"), "Ok"),
+        (("Result", "unwrap_err"), "Err"),
+    ];
+    let found = all.iter().find(|(name, _)| among(path, &[*name]));
+    found.filter(|_| is_language(path)).map(|(_, case)| *case)
+}
+
 /// The good and the bad case of what a `?` is given.
 pub(crate) fn asks(path: &str) -> Option<[&'static str; 2]> {
     match () {
@@ -595,19 +614,25 @@ impl Passes {
 }
 
 /// Those that say of a failure only whether it is one: it is gone where nobody looks at that.
-const SAYING: [Named; 4] = [
+const SAYING: [Named; 8] = [
+    ("Option", "is_none"),
+    ("Option", "is_none_or"),
+    ("Option", "is_some"),
+    ("Option", "is_some_and"),
     ("Result", "is_err"),
     ("Result", "is_err_and"),
     ("Result", "is_ok"),
     ("Result", "is_ok_and"),
 ];
 /// Those that drop a failure or put something else in its place.
-const LOSING: [Named; 14] = [
+const LOSING: [Named; 17] = [
     ("Option", "map_or"),
     ("Option", "map_or_else"),
+    ("Option", "or"),
     ("Option", "unwrap_or"),
     ("Option", "unwrap_or_default"),
     ("Option", "unwrap_or_else"),
+    ("Result", "into_iter"),
     ("Result", "iter"),
     ("Result", "map_or"),
     ("Result", "map_or_else"),
@@ -617,16 +642,79 @@ const LOSING: [Named; 14] = [
     ("Result", "unwrap_or_default"),
     ("Result", "unwrap_or_else"),
     ("mem", "drop"),
+    ("mem", "forget"),
 ];
 /// Those that run a closure on the failure, which may drop it or give it back.
 const DECIDED: [Named; 2] = [("Option", "or_else"), ("Result", "or_else")];
 /// Those whose answer still holds the failure.
-const KEEPING_FAILURE: [Named; 5] = [
+const KEEPING_FAILURE: [Named; 17] = [
+    ("Clone", "clone"),
+    ("From", "from"),
     ("Future", "poll"),
+    ("Into", "into"),
     ("Option", "and_then"),
+    ("Option", "as_deref_mut"),
     ("Option", "filter"),
+    ("Option", "flatten"),
+    ("Option", "take"),
+    ("Option", "transpose"),
+    ("Pin", "new"),
     ("Pin", "new_unchecked"),
     ("Result", "and_then"),
+    ("Result", "as_deref_mut"),
+    ("Result", "err"),
+    ("Result", "flatten"),
+    ("Result", "transpose"),
+];
+/// Those whose answer holds the failure of either that they are given.
+const KEEPING_BOTH: [Named; 3] =
+    [("Option", "and"), ("Option", "zip"), ("Result", "and")];
+/// Those that look at a failure, or end the program by it.
+const LOOKING: [Named; 23] = [
+    ("Argument", "new_debug"),
+    ("Argument", "new_display"),
+    ("Debug", "fmt"),
+    ("Display", "fmt"),
+    ("Hash", "hash"),
+    ("Option", "expect"),
+    ("Option", "unwrap"),
+    ("Ord", "cmp"),
+    ("PartialEq", "eq"),
+    ("PartialEq", "ne"),
+    ("PartialOrd", "ge"),
+    ("PartialOrd", "gt"),
+    ("PartialOrd", "le"),
+    ("PartialOrd", "lt"),
+    ("PartialOrd", "partial_cmp"),
+    ("Result", "expect"),
+    ("Result", "expect_err"),
+    ("Result", "unwrap"),
+    ("Result", "unwrap_err"),
+    ("ToString", "to_string"),
+    ("bool", "then"),
+    ("bool", "then_some"),
+    ("panicking", "assert_failed"),
+];
+/// Those that put it into something that stays.
+const PUTTING: [Named; 18] = [
+    ("AtomicBool", "store"),
+    ("AtomicBool", "swap"),
+    ("BTreeMap", "insert"),
+    ("BTreeSet", "insert"),
+    ("Cell", "replace"),
+    ("Cell", "set"),
+    ("HashMap", "insert"),
+    ("HashSet", "insert"),
+    ("OnceCell", "set"),
+    ("OnceLock", "set"),
+    ("Option", "insert"),
+    ("Option", "replace"),
+    ("RefCell", "replace"),
+    ("Sender", "send"),
+    ("SyncSender", "send"),
+    ("Vec", "push"),
+    ("VecDeque", "push_back"),
+    ("VecDeque", "push_front"),
 ];
 
 /// What a function of the language does with a failure that it is given.
@@ -634,6 +722,8 @@ const KEEPING_FAILURE: [Named; 5] = [
 pub(crate) enum Keeps {
     /// Its answer still holds it.
     All,
+    /// The same of each that it is given.
+    Both,
     /// It is a `?`, by which the caller has it.
     Handed,
     /// It is gone.
@@ -642,11 +732,21 @@ pub(crate) enum Keeps {
     Said,
     /// A closure makes something of it.
     Decided,
+    /// It is looked at, or kept in something that stays.
+    Used,
     Untold,
 }
 
 impl Keeps {
-    pub(crate) fn of(path: &str) -> Self {
+    /// A trait's function may do with one type what it does with no other.
+    pub(crate) fn of(call: &Call<&str>) -> Self {
+        match Self::of_path(call.real) {
+            Self::Untold => Self::of_path(call.to),
+            keeps => keeps,
+        }
+    }
+
+    fn of_path(path: &str) -> Self {
         match () {
             () if !is_language(path) => Self::Untold,
             () if among(path, &[("Try", "branch")]) => Self::Handed,
@@ -654,6 +754,8 @@ impl Keeps {
             () if among(path, &SAYING) => Self::Said,
             () if among(path, &DECIDED) => Self::Decided,
             () if among(path, &KEEPING_FAILURE) => Self::All,
+            () if among(path, &KEEPING_BOTH) => Self::Both,
+            () if among(path, &LOOKING) || among(path, &PUTTING) => Self::Used,
             () if Passes::of(path) != Passes::Not => Self::All,
             () => Self::Untold,
         }

@@ -994,7 +994,14 @@ impl<'p, 'f> Run<'p, 'f> {
         if let (Kind::Later, Some(why)) = (&place.kind, place.kind.unsure()) {
             return Ways::open(|| why.to_owned());
         }
+        let lent = matches!(place.kind, Kind::Lent);
         match question {
+            // What its function runs in is asked of the place itself.
+            Question::Behind(above) if lent && above.asks.along.has_steps() => {
+                self.changed(spot, above)
+            }
+            Question::Onward(above) if lent => self.changed(spot, above),
+            Question::InLoop(above) if lent => self.changed(spot, above),
             Question::Behind(above) => {
                 let ways = above.ways(spot);
                 let ways = match above.asks.along.passed(spot) {
@@ -1032,13 +1039,35 @@ impl<'p, 'f> Run<'p, 'f> {
             },
             Question::Error => program.fails(spot),
             Question::Result(_) if handed => Ways::open(elsewhere),
-            Question::Result(fate) => program.fate(spot, *fate),
+            Question::Result(fate) => program.fate(spot, *fate, &self.bound),
             Question::NamesCases(None) => match &place.kind {
                 Kind::Match(branches) => branches.names_all(),
                 _ => Ways::open(|| "the code does not branch there".to_owned()),
             },
             Question::NamesCases(Some(of)) => program.names_cases(code.facts.item, of),
             Question::ReadsFields(of) => program.reads_fields(code.facts.item, of),
+        }
+    }
+
+    /// What the ways say to each place where the field that is lent at `spot` may be changed.
+    fn changed<Q: Along<'p, 'f>>(
+        &self,
+        spot: Spot,
+        above: &Upwards<'p, 'f, Q>,
+    ) -> Ways<'p, 'f> {
+        let changes = self.program.changes(spot);
+        let mut all = Ways::default();
+        for at in changes.at {
+            let ways = above.ways(at);
+            // What has the borrow there may do a step as well, before it changes the field or behind that.
+            all.add(match above.asks.again(at) {
+                Some(why) => ways.unsure_all(move || why.to_string()),
+                None => ways,
+            });
+        }
+        match changes.away {
+            Some(why) => all.unsure_all(move || why.to_owned()),
+            None => all,
         }
     }
 
@@ -1222,10 +1251,9 @@ impl<'f> Program<'f> {
             .iter()
             .map(|body| self.bodies[*body].home());
         let homes: BTreeSet<usize> = homes.collect();
-        let all = self.bodies.iter().enumerate();
-        let all = all
-            .filter(|(_, code)| code.facts.item == item && homes.contains(&code.home()));
-        let mut all: BTreeSet<usize> = all.map(|(body, _)| body).collect();
+        let all = self.bodies_in(item).iter().copied();
+        let all = all.filter(|body| homes.contains(&self.bodies[*body].home()));
+        let mut all: BTreeSet<usize> = all.collect();
         let mut todo: Vec<usize> = all.iter().copied().collect();
         while let Some(body) = todo.pop() {
             for (_, value) in self.bodies[body].values() {

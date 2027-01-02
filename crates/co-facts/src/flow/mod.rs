@@ -253,7 +253,7 @@ pub struct Local<T> {
     pub may_change: bool,
     /// Whether its type may hold a borrow.
     pub holds: bool,
-    /// Whether it tells how something ended: a `Result`, an `Option` or a `bool`.
+    /// Whether it tells how something ended: a `Result`, an `Option` or a `bool`, or a future that gives one.
     pub tells: bool,
 }
 
@@ -591,7 +591,7 @@ pub struct LeftOut<T> {
     pub needs: Option<T>,
     /// Whether it is there for tests alone.
     pub test: bool,
-    /// The last words of the paths, the fields and the method calls in it.
+    /// The words of the paths, the fields, the method calls and the macros' calls in it.
     #[serde(deserialize_with = "purse::list")]
     pub words: Vec<T>,
     /// For a module in files of its own their path, without the `.rs` or the `/` behind it.

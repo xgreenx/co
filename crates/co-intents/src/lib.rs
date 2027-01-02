@@ -48,12 +48,13 @@
 //! field or a list, behind `dyn`, in a `Drop`, an operator, an iterator, a future or a value made at its first use. Behind
 //! such a call a question about `after` or `then` is a [`Truth::DoesNotHoldUnless`] where one way lacks the step but for
 //! it, and a [`Truth::HoldsUnless`] where all else is known to hold. Behind a call of an async function of ours it is not
-//! known: that makes a future, and the facts do not tell whether somebody waited for it. Five ways are not seen, and an answer
+//! known: that makes a future, and the facts do not tell whether somebody waited for it. Six ways are not seen, and an answer
 //! does not count them:
 //!
 //! - what a panic hook, a signal handler or `atexit` runs
 //! - what a thread that was started elsewhere runs meanwhile
 //! - that a field is set with the whole of what it lies in, as by `*tip = Tip { .. }`
+//! - that a field is changed by the caller to whom its function hands a borrow of it
 //! - a function in a private field of another crate's type, where the type does not show it
 //! - that an async function of another crate runs only where somebody waits for it: its call counts as its run
 
@@ -75,6 +76,7 @@ mod closures;
 mod deeds;
 pub mod facts;
 mod fate;
+mod lent;
 mod names;
 mod order;
 mod origin;

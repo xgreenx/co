@@ -322,13 +322,44 @@ impl<'f> Code<'f> {
 
     /// Whether `block` may run a second time, other than to wait for an answer.
     pub(crate) fn repeats(&self, block: usize) -> bool {
-        let behind = self.behind(block);
-        behind[block]
-            && !self.calls().any(|(at, call)| {
-                behind[at]
-                    && names::fits("Future::poll", call.to)
-                    && self.behind(at)[block]
-            })
+        let waits = self.waits();
+        let mut seen = vec![false; self.blocks().len()];
+        let mut todo = vec![block];
+        while let Some(from) = todo.pop() {
+            for to in self.next(from) {
+                if to == block && !waits.contains(&(from, to)) {
+                    return true;
+                }
+                if !waits.contains(&(from, to)) && !mem::replace(&mut seen[to], true) {
+                    todo.push(to);
+                }
+            }
+        }
+        false
+    }
+
+    /// The ways from one block to the next on which an `.await` goes back to ask again.
+    fn waits(&self) -> BTreeSet<(usize, usize)> {
+        if self.facts.kind != Kind::Async {
+            return BTreeSet::new();
+        }
+        let polls = self.calls();
+        let polls = polls.filter(|(_, call)| names::fits("Future::poll", call.to));
+        let asked = polls.flat_map(|(_, call)| self.uses(call.result.local));
+        let asked = asked.filter_map(|used| {
+            let write = self.blocks()[used.block].writes.get(used.at)?;
+            matches!(write.makes, Makes::VariantOf(_)).then_some(write.to.local)
+        });
+        let branches = asked.flat_map(|local| self.uses(local));
+        let waits = branches.filter_map(|used| match &self.blocks()[used.block].end {
+            End::Switch { values, other, .. } => {
+                // `Ready` is the first case of `Poll`, `Pending` the second.
+                let pending = values.iter().find(|(number, _)| *number == "1");
+                Some((used.block, pending.map_or(*other, |(_, to)| *to)))
+            }
+            _ => None,
+        });
+        waits.collect()
     }
 
     /// All that it reads, each with its place.
@@ -832,6 +863,8 @@ pub struct Program<'f> {
     types: HashMap<&'f str, Type<&'f str>>,
     by_path: HashMap<&'f str, Vec<usize>>,
     elsewhere: OnceCell<HashMap<&'f str, Vec<usize>>>,
+    /// The bodies that each function is written in, its closures among them.
+    by_item: OnceCell<HashMap<&'f str, Vec<usize>>>,
     /// The bodies that may run a function which nothing in them names.
     pub(crate) unnamed: OnceCell<BTreeSet<usize>>,
     named: OnceCell<Named<'f>>,
@@ -903,6 +936,7 @@ impl<'f> Program<'f> {
             types: HashMap::new(),
             by_path: HashMap::new(),
             elsewhere: OnceCell::new(),
+            by_item: OnceCell::new(),
             unnamed: OnceCell::new(),
             named: OnceCell::new(),
             rules: RefCell::new(HashMap::new()),
@@ -1044,6 +1078,18 @@ impl<'f> Program<'f> {
     /// The bodies with this path: a library and its program may share one, and so do functions that a macro writes.
     pub(crate) fn bodies_of(&self, path: &str) -> &[usize] {
         self.by_path.get(path).map_or(&[], Vec::as_slice)
+    }
+
+    /// The bodies that a function with this path is written in, its closures and constants among them.
+    pub(crate) fn bodies_in(&self, item: &str) -> &[usize] {
+        let all = self.by_item.get_or_init(|| {
+            let mut all: HashMap<&'f str, Vec<usize>> = HashMap::new();
+            for (number, body) in self.bodies.iter().enumerate() {
+                all.entry(body.facts.item).or_default().push(number);
+            }
+            all
+        });
+        all.get(item).map_or(&[], Vec::as_slice)
     }
 
     /// Where a function is called, by its own path or as the trait's function that it is.

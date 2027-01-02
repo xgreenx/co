@@ -1,6 +1,7 @@
 //! What is done before a place and behind it.
 
 mod helped;
+mod through;
 
 use crate::{
     above::{
@@ -68,10 +69,8 @@ pub(crate) struct Order<'p, 'f> {
     /// Whether a function that may do it is handed on as a value.
     handed: bool,
     known: RefCell<HashMap<usize, Rc<Steps>>>,
-    /// What the ways through each function come to; none while that is worked out.
-    throughs: RefCell<HashMap<usize, Option<Comes>>>,
-    /// How many of them are begun.
-    begun: Cell<usize>,
+    /// What the ways through each function come to.
+    throughs: RefCell<HashMap<usize, Comes>>,
     bound: Rc<Left>,
     /// Whether all who may do it were found.
     whole: bool,
@@ -128,7 +127,9 @@ const INSIDE: usize = 200;
 struct Maybe {
     at: usize,
     why: Rc<str>,
-    /// What the ways through it come to.
+    /// The function of ours whose ways tell what it comes to.
+    inside: Option<usize>,
+    /// What the ways through it come to, where there is none.
     comes: Comes,
     /// Whether it is handed a function that does it.
     given: bool,
@@ -148,7 +149,6 @@ impl<'p, 'f> Order<'p, 'f> {
             known: RefCell::new(HashMap::new()),
             always: vec![false; program.bodies.len()],
             throughs: RefCell::new(HashMap::new()),
-            begun: Cell::new(0),
             some_at: BTreeSet::new(),
             bound,
             whole: true,
@@ -521,6 +521,7 @@ impl<'p, 'f> Order<'p, 'f> {
             maybe.entry(spot.block).or_default().push(Maybe {
                 at: spot.at,
                 why: why.into(),
+                inside: None,
                 comes: Comes::open(),
                 given: false,
             });
@@ -540,14 +541,12 @@ impl<'p, 'f> Order<'p, 'f> {
             };
             let why: Rc<str> = format!("{text}, {}", program.told(end)).into();
             let inside = called.and_then(|call| self.looks_into(body, call));
-            let comes = match inside {
-                Some(one) if given && !hangs => self.through(one).handed_it(),
-                Some(one) => self.through(one),
-                None if hangs => Comes {
+            let comes = match hangs {
+                true => Comes {
                     behind: Some(Rc::clone(&why)),
                     ..Comes::default()
                 },
-                None => Comes {
+                false => Comes {
                     done: self.some_at.contains(&end).then_some(end),
                     ..Comes::open()
                 },
@@ -555,6 +554,7 @@ impl<'p, 'f> Order<'p, 'f> {
             maybe.entry(block).or_default().push(Maybe {
                 at: end.at,
                 why,
+                inside,
                 comes,
                 given: given && !hangs,
             });
@@ -588,64 +588,6 @@ impl<'p, 'f> Order<'p, 'f> {
         let called = self.program.body(body, call.real)?;
         // What a future does, it does once it is waited for.
         (!call.dynamic && !self.program.is_async(called)).then_some(called)
-    }
-
-    /// What the ways through a function come to.
-    fn through(&self, body: usize) -> Comes {
-        let known = self.throughs.borrow().get(&body).cloned();
-        if let Some(Some(known)) = known {
-            return known;
-        }
-        self.take_for(body);
-        if self.bound.is_over() {
-            return Comes::open();
-        }
-        // One that is begun waits inside of each that it runs.
-        if known.is_some() || self.begun.get() >= INSIDE || self.untold(body).is_some() {
-            return match self.named.may[body] {
-                true => Comes::open(),
-                false => Comes {
-                    behind: self.unnamed_in(body),
-                    ..Comes::default()
-                },
-            };
-        }
-        self.throughs.borrow_mut().insert(body, None);
-        self.begun.set(self.begun.get() + 1);
-        let code = &self.program.bodies[body];
-        let steps = self.steps(body);
-        let mut comes = Comes::default();
-        // Of each block whether a way came there, and whether one came behind a call that names no function.
-        let mut seen = vec![[false; 2]; code.blocks().len()];
-        let mut todo = vec![(0, None)];
-        while let Some((block, behind)) = todo.pop() {
-            let lane = usize::from(behind.is_some());
-            if mem::replace(&mut seen[block][lane], true) {
-                continue;
-            }
-            if let Some(sure) = steps.sure.get(&block) {
-                comes.done.get_or_insert(Spot {
-                    body,
-                    block,
-                    at: sure.first,
-                });
-                continue;
-            }
-            let maybe = steps.maybe.get(&block).into_iter().flatten();
-            let way = comes.take_in(maybe, behind);
-            let ways = way.free.then_some(None);
-            for behind in ways.into_iter().chain(way.behind.map(Some)) {
-                if matches!(code.blocks()[block].end, End::Return) {
-                    comes.free |= behind.is_none();
-                    comes.behind = comes.behind.take().or_else(|| behind.clone());
-                }
-                let next = code.next(block).into_iter();
-                todo.extend(next.map(|next| (next, behind.clone())));
-            }
-        }
-        self.begun.set(self.begun.get() - 1);
-        self.throughs.borrow_mut().insert(body, Some(comes.clone()));
-        comes
     }
 
     /// The call by which a body may do it that names no function: its own, or that of a function that it runs.
@@ -875,6 +817,11 @@ impl<'p, 'f> Behind<'p, 'f> {
         }
     }
 
+    /// Whether it asks for a step, and not for what a place runs in alone.
+    pub(crate) fn has_steps(&self) -> bool {
+        !self.steps.is_empty()
+    }
+
     /// The step before `spot` that a function does on some of its ways alone.
     pub(crate) fn passed(&self, spot: Spot) -> Option<String> {
         let program = self.program;
@@ -885,10 +832,8 @@ impl<'p, 'f> Behind<'p, 'f> {
             let mut maybe =
                 maybe.flat_map(|(block, all)| all.iter().map(move |one| (block, one)));
             maybe.find_map(|(block, maybe)| {
-                let at = maybe
-                    .comes
-                    .done
-                    .filter(|_| maybe.comes.free && leading[*block])?;
+                let comes = leading[*block].then(|| one.order.comes_of(maybe))?;
+                let at = comes.done.filter(|_| comes.free)?;
                 Some(format!(
                     "{}, which has a way without {}",
                     maybe.why,
@@ -960,7 +905,10 @@ impl<'p, 'f> Behind<'p, 'f> {
         maybe.try_fold(came, |came, maybe| {
             let helps = going.helper.is_some() && maybe.at == going.call.at;
             match maybe.at < going.until.at && !helps {
-                true => Self::past_one(maybe, gave.is_some(), going, came),
+                true => {
+                    let comes = order.comes_of(maybe);
+                    Self::past_one((maybe, comes), gave.is_some(), going, came)
+                }
                 false => Some(came),
             }
         })
@@ -968,15 +916,14 @@ impl<'p, 'f> Behind<'p, 'f> {
 
     /// The same through one of them, where `gave` tells whether the case of its answer counts.
     fn past_one(
-        maybe: &Maybe,
+        (maybe, comes): (&Maybe, Comes),
         gave: bool,
         going: &mut Going<'_>,
         came: Came,
     ) -> Option<Came> {
-        let comes = &maybe.comes;
         let hangs_alone = comes.done.is_none() && comes.open.is_none();
         let comes = match gave && !hangs_alone {
-            true => &Comes::open(),
+            true => Comes::open(),
             false => comes,
         };
         going.more.extend(comes.done.map(Came::Done));
@@ -1241,24 +1188,23 @@ impl Comes {
     /// one stands before it; how that way goes on.
     fn take_in<'m>(
         &mut self,
-        maybe: impl Iterator<Item = &'m Maybe>,
+        maybe: impl Iterator<Item = (&'m Maybe, Self)>,
         behind: Option<Rc<str>>,
     ) -> GoesOn {
         let mut way = GoesOn {
             free: behind.is_none(),
             behind,
         };
-        for maybe in maybe {
+        for (maybe, inside) in maybe {
             if !way.free && way.behind.is_none() {
                 break;
             }
-            let inside = &maybe.comes;
             self.done = self.done.or(inside.done);
             if inside.open.is_some() {
                 self.open.get_or_insert_with(|| Rc::clone(&maybe.why));
             }
             let before = way.behind.filter(|_| inside.free);
-            way.behind = before.or_else(|| inside.behind.clone());
+            way.behind = before.or(inside.behind);
             way.free &= inside.free;
         }
         way
@@ -1362,15 +1308,16 @@ impl<'p, 'f> Onward<'p, 'f> {
                 // Where each way behind it does the step, it says nothing more. One that never ends says nothing either.
                 let goes_on = behind.free || behind.behind.is_some();
                 let all_do = behind.done.is_some() && !goes_on;
-                let call = maybe.comes.behind.as_ref();
-                let is_open = maybe.comes.open.is_some() || (call.is_some() && !goes_on);
+                let comes = order.comes_of(maybe);
+                let call = comes.behind.as_ref();
+                let is_open = comes.open.is_some() || (call.is_some() && !goes_on);
                 if opens && !all_do && is_open {
                     behind.open.get_or_insert_with(|| Rc::clone(&maybe.why));
                 }
-                let inner = behind.behind.take().filter(|_| maybe.comes.free);
+                let inner = behind.behind.take().filter(|_| comes.free);
                 behind.behind = call.filter(|_| goes_on).cloned().or(inner);
-                behind.free &= maybe.comes.free;
-                behind.done = behind.done.or(maybe.comes.done);
+                behind.free &= comes.free;
+                behind.done = behind.done.or(comes.done);
             }
         }
         behind

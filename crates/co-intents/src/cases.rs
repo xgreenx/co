@@ -149,6 +149,17 @@ struct Branches<'c> {
 }
 
 impl Branches<'_> {
+    /// Takes in that the code goes on from `block` to `next` only where the answer is this case.
+    fn proves(&mut self, block: usize, next: usize, proven: &str, holds: &Holds<'_>) {
+        let (at, asked) = (holds.way.len(), &self.case.0);
+        let edge = match holds.own(at, proven) == Some(asked[at].as_str()) {
+            true if at + 1 < asked.len() => return,
+            true => Edge::Right,
+            false => Edge::Wrong,
+        };
+        self.edges.insert((block, next), edge);
+    }
+
     /// Takes in what each way out of the branch at the end of `block` says of the case.
     fn take(
         &mut self,
@@ -282,6 +293,13 @@ impl<'f> Code<'f> {
         if of_first && let Some(tells) = names::tells(call.to) {
             return (holds.tells == BOOL).then_some(Holds { tells, ..on });
         }
+        if at == 0
+            && let Some(proven) = names::proves(call.to)
+        {
+            let named = holds.own(holds.way.len(), proven)?;
+            let way = [holds.way.as_slice(), &[named]].concat();
+            return Some(Holds { way, ..on });
+        }
         let asks = names::asks(call.real).map(|cases| (holds.way.len(), cases));
         let turns = names::swaps(call.to);
         if turns && !holds.way.is_empty() {
@@ -361,6 +379,12 @@ impl<'f> Code<'f> {
                     mem::swap(&mut no, &mut yes);
                 }
                 branches.take(self, used.block, &[("0", no), ("1", yes)], holds);
+            }
+            By::Arg(0) => {
+                let End::Call(call) = &block.end else { return };
+                if let (Some(proven), Some(next)) = (names::proves(call.to), call.next) {
+                    branches.proves(used.block, next, proven, holds);
+                }
             }
             By::Switch | By::Arg(_) => {}
         }

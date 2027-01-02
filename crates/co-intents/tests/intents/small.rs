@@ -1052,3 +1052,215 @@ pub fn takes_a_text(text: &str) -> usize {
 pub fn by_a_long_one() {
     takes_a_text(AS_WORDY);
 }
+pub struct Book {
+    pub log: Vec<u32>,
+}
+pub fn lent_at_once(t: &mut Book, s: &Db) {
+    t.log.push(1);
+    s.save();
+}
+pub fn lent_before(t: &mut Book, s: &Db) {
+    let all = &mut t.log;
+    s.save();
+    all.push(7);
+}
+pub fn lent_and_done(t: &mut Book, s: &Db) {
+    let all = &mut t.log;
+    all.push(8);
+    s.save();
+}
+pub fn lent_by_parts(t: &mut Book, s: &Db) {
+    let first = t.log.iter_mut().next();
+    s.save();
+    if let Some(first) = first {
+        *first = 1;
+    }
+}
+fn adds_and_saves(all: &mut Vec<u32>, s: &Db) {
+    s.save();
+    all.push(9);
+}
+pub fn lent_to_one_that_saves(t: &mut Book, s: &Db) {
+    adds_and_saves(&mut t.log, s);
+}
+pub fn lent_to_the_caller<'t>(t: &'t mut Book, s: &Db) -> &'t mut Vec<u32> {
+    let all = &mut t.log;
+    s.save();
+    all
+}
+pub fn lent_around_an_act(t: &mut Book, s: &Db) {
+    let all = &mut t.log;
+    s.act("mm");
+    all.push(10);
+}
+pub fn lent_in_a_loop(t: &mut Book) {
+    let all = &mut t.log;
+    for n in 0..3 {
+        all.push(n);
+    }
+}
+fn round(n: u32, run: &dyn Fn()) {
+    if n > 0 {
+        round_again(n - 1, run);
+    }
+}
+fn round_again(n: u32, run: &dyn Fn()) {
+    round(n, run);
+}
+pub fn by_a_round(s: &Db, x: bool) {
+    round(1, &|| s.act("nn"));
+    if x {
+        s.act("oo");
+    } else {
+        round_again(3, &|| s.act("pp"));
+    }
+    s.save();
+}
+fn round_that_runs(n: u32, run: &dyn Fn()) {
+    match n {
+        0 => run(),
+        n => round_that_runs_again(n - 1, run),
+    }
+}
+fn round_that_runs_again(n: u32, run: &dyn Fn()) {
+    round_that_runs(n, run);
+}
+pub fn by_a_round_that_runs(s: &Db) {
+    round_that_runs(3, &|| s.act("qq"));
+    s.save();
+}
+pub fn lost_by_err(s: &Db) {
+    let _ = s.commit().err();
+}
+pub fn looked_at_by_err(s: &Db) -> u32 {
+    match s.commit().err() {
+        Some(_) => 1,
+        None => 0,
+    }
+}
+pub fn lost_by_and(s: &Db) {
+    let _ = s.commit().and(other());
+}
+pub fn lost_by_a_loop(s: &Db) {
+    for _ in s.commit() {}
+}
+pub fn looked_at_by_unwrap(s: &Db) -> bool {
+    s.commit().unwrap()
+}
+pub fn kept_in_a_list(s: &Db, all: &mut Vec<Result<bool, String>>) {
+    all.push(s.commit());
+}
+pub fn given_to_no_rule(s: &Db) {
+    let _ = std::hint::black_box(s.commit());
+}
+fn glance(_: &Result<bool, String>) {}
+pub fn lent_to_nobody(s: &Db) -> Result<bool, String> {
+    let done = s.commit();
+    glance(&done);
+    done
+}
+pub fn lent_to_nobody_and_lost(s: &Db) {
+    let done = s.commit();
+    glance(&done);
+}
+pub fn lent_and_dropped(s: &Db) -> Result<bool, String> {
+    let done = s.commit();
+    if let Some(one) = done.as_ref().ok() {
+        asked(u32::from(*one));
+    }
+    done
+}
+pub fn lent_and_looked_at(s: &Db) -> Result<bool, String> {
+    let done = s.commit();
+    if done.is_ok() {
+        asked(1);
+    }
+    done
+}
+pub fn looked_at_on_a_way(s: &Db, n: u32) -> Result<bool, String> {
+    let done = s.commit();
+    if done.is_ok() && n > 1 {
+        return Ok(false);
+    }
+    done
+}
+fn sees_again(done: &Result<bool, String>, n: u32) -> bool {
+    match n {
+        0 => done.is_ok(),
+        1 => sees_again(done, 2),
+        2 => sees_again(done, 3),
+        3 => sees_again(done, 4),
+        4 => sees_again(done, 5),
+        5 => sees_again(done, 6),
+        6 => sees_again(done, 7),
+        7 => sees_again(done, 8),
+        8 => sees_again(done, 9),
+        9 => sees_again(done, 10),
+        _ => sees_again(done, 0),
+    }
+}
+pub fn seen_again_and_again(s: &Db) -> bool {
+    let done = s.commit();
+    sees_again(&done, 1)
+}
+pub fn unwrapped(s: &Db) {
+    s.commit().unwrap();
+    s.act("rr");
+}
+pub fn unwrapped_as_a_failure(s: &Db) {
+    let _ = s.commit().unwrap_err();
+    s.act("ss");
+}
+pub fn unwrapped_and_asked(s: &Db) {
+    if s.commit().expect("it") {
+        s.act("tt");
+    }
+}
+async fn rests() {}
+pub async fn waits_in_a_loop(s: &Db) {
+    loop {
+        s.act("uu");
+        rests().await;
+    }
+}
+pub async fn waits_once(s: &Db) {
+    s.act("vv");
+    rests().await;
+}
+pub fn named_closure(s: &Db) {
+    let send = || s.act("ww");
+    asked(1);
+    send();
+}
+pub fn named_closure_before(s: &Db) {
+    let send = || s.act("xx");
+    send();
+    asked(1);
+}
+pub struct Inside;
+impl Clone for Inside {
+    fn clone(&self) -> Self {
+        Self
+    }
+}
+#[derive(Clone)]
+pub struct Derived {
+    pub one: Inside,
+}
+pub struct Refusal(u32);
+impl std::fmt::Debug for Refusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&raw())
+    }
+}
+fn sized(n: u32) -> Result<String, Refusal> {
+    match n {
+        0 => Err(Refusal(n)),
+        n => Ok(n.to_string()),
+    }
+}
+pub fn behind_an_own_failure(s: &Db, n: u32) -> Result<(), Refusal> {
+    let p = sized(n)?;
+    s.act(&p);
+    Ok(())
+}

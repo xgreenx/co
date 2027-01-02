@@ -21,6 +21,7 @@ use crate::{
         Write,
     },
     names::{
+        self,
         Answers,
         Inside,
         Leaves,
@@ -1134,7 +1135,12 @@ impl<'p, 'f> Origin<'p, 'f> {
             });
         }
         let mut given = self.language_answers(Asker { frame, spot, call }, rest);
-        for of in &call.types {
+        // A `?` takes the good case out, and runs nothing of the failure's type for that.
+        let types = match names::asks(call.real) {
+            Some(_) => &[][..],
+            None => &call.types,
+        };
+        for of in types {
             let (other, from_there) = self.runs_otherwise(of, call);
             let why = move || {
                 let real = short(call.real);

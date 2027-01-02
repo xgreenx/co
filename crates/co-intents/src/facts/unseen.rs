@@ -38,7 +38,8 @@ pub struct Unseen {
     pub name: Option<String>,
     /// Why.
     pub why: Why,
-    /// The last words of the paths, the fields and the method calls in it, where its text was looked at.
+    /// The words of the paths, the fields, the method calls and the macros' calls in it, where its text was looked at; of a
+    /// file that is no whole Rust all its words.
     pub words: BTreeSet<String>,
 }
 
