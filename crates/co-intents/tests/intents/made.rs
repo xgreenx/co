@@ -37,6 +37,7 @@ use co_intents::{
         Name,
         Place,
         Step,
+        Test,
         Value,
         Write,
     },
@@ -125,6 +126,7 @@ impl Puts for Draft {
                     end: End::Return,
                 },
             ],
+            crashes: Vec::new(),
         };
         self.bodies.push((body, inside));
     }
@@ -230,6 +232,8 @@ impl Named for Makes<Name> {
             Self::Closure(_) => "closure",
             Self::Tuple => "tuple",
             Self::VariantOf(_) => "variant_of",
+            Self::Compared { .. } => "compared",
+            Self::Not => "not",
             Self::Computed => "computed",
             Self::Untold => "untold",
         }
@@ -328,6 +332,15 @@ fn each_kind_of_the_facts_has_an_answer() {
         (Makes::Closure(other), vec![path.clone()], Open),
         (Makes::Tuple, both.clone(), Open),
         (Makes::VariantOf(other), vec![path.clone()], Holds),
+        (
+            Makes::Compared {
+                test: Test::Less,
+                total: true,
+            },
+            both.clone(),
+            Open,
+        ),
+        (Makes::Not, vec![path.clone()], Holds),
         (Makes::Computed, both.clone(), Open),
         (Makes::Untold, vec![path.clone()], Open),
     ] {

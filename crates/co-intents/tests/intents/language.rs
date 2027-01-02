@@ -23,11 +23,11 @@ fn a_text_holds_several_checks_and_remarks() {
 fn a_wrong_word_is_named_with_its_place() {
     assert_eq!(
         misread("check it\nfind call of a\nmust arg path by call of b"),
-        "line 3, column 15: `from` is expected, not `by`"
+        "line 3, column 15: `from`, `compared`, `less than`, `at most`, `more than` or `at least` is expected, not `by`"
     );
     assert_eq!(
         misread("check it\nfind calls of a"),
-        "line 2, column 6: `call of`, `make of`, `set of`, `read of`, a group, `way out of`, `match on` or `fn` is \
+        "line 2, column 6: `call of`, `make of`, `set of`, `read of`, a group, `way out of`, `match on`, `crash` or `fn` is \
          expected, not `calls`; did you mean `call`?"
     );
     assert_eq!(
@@ -54,10 +54,6 @@ fn a_check_without_its_lines_is_refused() {
         misread("check it\nmust in b"),
         "line 1, column 1: the check has no line `find`: which places is it about?"
     );
-    assert_eq!(
-        misread("check it\nfind call of a"),
-        "line 1, column 1: the check has no line `must`: what has to hold there?"
-    );
 }
 
 /// Asked of a call it could only be answered with a no that means nothing.
@@ -69,8 +65,19 @@ fn what_a_place_does_not_have_is_not_asked() {
     );
     assert_eq!(
         misread("check it\nfind match on a\nmust in b or arg c from call of d"),
-        "line 3, column 14: `arg` is asked of `call of`, `make of` and `set of` alone"
+        "line 3, column 14: `arg` is asked of `call of`, `make of`, `set of` and `crash` alone"
     );
+}
+
+/// Breaks: ask what a change touched of a place that is meant already, or where no change is asked about.
+#[test]
+fn what_changed_chooses_places_of_a_change() {
+    assert_eq!(
+        misread("check it\nfind call of a\nmust in b or changed"),
+        "line 3, column 14: `changed` stands behind `where` alone"
+    );
+    let said = refused("check it\nfind call of Store::write\nwhere changed");
+    assert!(said.contains("`co check --since <commit>`"), "{said}");
 }
 
 /// What is said of a check that names what the code has not.

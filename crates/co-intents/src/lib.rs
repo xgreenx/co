@@ -42,7 +42,9 @@ mod answer;
 mod awaits;
 mod bound;
 mod cases;
+mod change;
 mod closures;
+mod compared;
 mod deeds;
 pub mod facts;
 mod fate;
@@ -64,10 +66,20 @@ pub use answer::{
     Meant,
     NotRead,
     Outcome,
+    Remark,
     Shown,
     Told,
 };
 pub use bound::Bound;
+pub use change::{
+    Came,
+    Change,
+    Differs,
+    Replaced,
+    Stands,
+    Touched,
+    TouchedFile,
+};
 pub use facts::{
     CrateFacts,
     Unread,

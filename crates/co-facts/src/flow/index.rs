@@ -6,6 +6,7 @@ use super::{
     End,
     Inside,
     Makes,
+    Misfit,
     Name,
     Spot,
     Step,
@@ -99,6 +100,9 @@ pub struct Index {
     /// Those that hand on nothing but functions by their names and closures that the body makes for them alone.
     #[serde(deserialize_with = "purse::list")]
     pub plain: Vec<Spot>,
+    /// Where the language itself may end the program, and why.
+    #[serde(deserialize_with = "purse::list")]
+    pub crashes: Vec<(Misfit, Spot)>,
 }
 
 impl Index {
@@ -122,6 +126,7 @@ impl Index {
             constants: _,
             running: _,
             plain: _,
+            crashes: _,
         } = self;
         let spots = [
             callers, ends, taken, handed, makers, setters, lenders, closures, asked, read,
@@ -154,6 +159,7 @@ pub(crate) struct Found {
     constants: BTreeSet<Name>,
     running: Vec<Spot>,
     plain: Vec<Spot>,
+    crashes: Vec<(Misfit, Spot)>,
 }
 
 impl Inside<Name> {
@@ -221,6 +227,7 @@ impl From<Found> for Index {
             constants: found.constants.into_iter().collect(),
             running: found.running,
             plain: found.plain,
+            crashes: found.crashes,
         }
     }
 }
@@ -238,6 +245,12 @@ impl Found {
     }
 
     fn take(&mut self, body: usize, inside: &Inside<Name>) {
+        let crashes = inside.crashes.iter().filter_map(|crash| {
+            let at = inside.blocks.get(crash.block)?.writes.len();
+            let block = crash.block;
+            Some((crash.by, Spot { body, block, at }))
+        });
+        self.crashes.extend(crashes);
         let closures = inside.closures_alone();
         for (block, one) in inside.blocks.iter().enumerate() {
             let spot = |at| Spot { body, block, at };

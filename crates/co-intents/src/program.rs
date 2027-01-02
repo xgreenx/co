@@ -4,11 +4,13 @@ pub(crate) use crate::facts::Spot;
 use crate::{
     above::Up,
     awaits::Wait,
+    change::Touched,
     closures::Ran,
     facts::{
         Block,
         Body,
         Call,
+        Crash,
         CrateFacts,
         End,
         Index,
@@ -17,6 +19,7 @@ use crate::{
         Lists,
         Local,
         Makes,
+        Misfit,
         Name,
         Place,
         Step,
@@ -524,7 +527,7 @@ impl<'f> Code<'f> {
     /// The same where `place` is read: what such a borrow is, is what it leads to.
     pub(crate) fn lent_by(&self, place: &Place<&'f str>) -> Option<Place<&'f str>> {
         let of = self.borrows().get(&place.local)?;
-        Some(of.behind(&place.steps))
+        Some(of.lending(&place.steps))
     }
 
     /// Where each local is given something, by block and place there.
@@ -655,6 +658,8 @@ impl<'f> Code<'f> {
                     | Makes::Made(_)
                     | Makes::Tuple
                     | Makes::VariantOf(_)
+                    | Makes::Compared { .. }
+                    | Makes::Not
                     | Makes::Computed => {}
                 }
                 (&write.of, matches!(write.makes, Makes::Closure(_)))
@@ -832,7 +837,7 @@ impl<'f> Code<'f> {
                     }
                     return Some((*local, place));
                 };
-                place = from.behind(&place.steps);
+                place = from.lending(&place.steps);
             }
             None
         });
@@ -883,6 +888,8 @@ pub struct Program<'f> {
     shared: OnceCell<BTreeSet<&'f str>>,
     /// What is not read beside what the facts themselves tell of.
     lacks: Vec<Unseen>,
+    /// What the change did that these facts are the head of.
+    pub(crate) touched: Option<&'f Touched>,
     /// The functions whose callers were asked for since this was last taken.
     climbed: RefCell<BTreeSet<&'f str>>,
 }
@@ -958,6 +965,7 @@ impl<'f> Program<'f> {
             asking: OnceCell::new(),
             shared: OnceCell::new(),
             lacks: Vec::new(),
+            touched: None,
             climbed: RefCell::default(),
         };
         for (home, of) in facts.iter().enumerate() {
@@ -985,6 +993,22 @@ impl<'f> Program<'f> {
             }
         }
         program
+    }
+
+    /// The same as the head of a change that `touched` these lines.
+    pub fn changed_by(mut self, touched: &'f Touched) -> Self {
+        self.touched = Some(touched);
+        self
+    }
+
+    /// The first file of each crate.
+    pub(crate) fn roots(&self) -> impl Iterator<Item = &'f str> {
+        self.crates.iter().map(|home| home.facts.root())
+    }
+
+    /// The first file of the crate that a body stands in.
+    pub(crate) fn root_of(&self, body: usize) -> &'f str {
+        self.crates[self.bodies[body].home].facts.root()
     }
 
     /// The same, where whoever brings the facts knows that they lack this too. What is there for tests, measurements or
@@ -1424,6 +1448,36 @@ impl<'f> Program<'f> {
             .get(spot.at)
     }
 
+    /// What is given something at a spot.
+    pub(crate) fn to(&self, spot: Spot) -> Option<&Place<&'f str>> {
+        let write = self.write(spot).map(|write| &write.to);
+        write.or_else(|| self.call(spot).map(|call| &call.result))
+    }
+
+    /// Where the language itself may end the program, and why.
+    pub(crate) fn crashes(&self) -> impl Iterator<Item = (Misfit, Spot)> {
+        self.crates.iter().flat_map(|home| {
+            let all = home.facts.index().crashes.iter();
+            all.map(|(by, spot)| {
+                let body = home.first + spot.body;
+                (*by, Spot { body, ..*spot })
+            })
+        })
+    }
+
+    /// Why the language may end the program at a spot.
+    pub(crate) fn crash(&self, spot: Spot) -> Option<&Crash<&'f str>> {
+        let inside = self.bodies[spot.body].inside();
+        let mut all = inside.crashes.iter().filter(|one| one.block == spot.block);
+        all.find(|_| spot.at == inside.blocks[spot.block].writes.len())
+    }
+
+    /// The crates that were built without a look at whether a number is too large for its type.
+    pub(crate) fn wrapping(&self) -> impl Iterator<Item = &'f str> {
+        let homes = self.crates.iter().filter(|home| !home.facts.overflow());
+        homes.map(|home| home.facts.name())
+    }
+
     /// The line of a spot; none at the end of a block that calls nothing.
     pub(crate) fn line(&self, spot: Spot) -> Option<u32> {
         if let Some(write) = self.write(spot) {
@@ -1431,7 +1485,8 @@ impl<'f> Program<'f> {
         }
         match &self.bodies[spot.body].blocks()[spot.block].end {
             End::Call(Call { line, .. }) | End::Drop { line, .. } => Some(*line),
-            End::Switch { .. } | End::Go(_) | End::Return | End::Dead => None,
+            End::Go(_) => self.crash(spot).map(|crash| crash.line),
+            End::Switch { .. } | End::Return | End::Dead => None,
         }
     }
 

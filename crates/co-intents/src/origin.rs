@@ -222,7 +222,7 @@ struct Frame {
     given: Given,
 }
 
-trait Rounds {
+pub(crate) trait Rounds {
     /// The same place, where a step into a field that comes again counts once: a type that holds itself is taken for one
     /// at each depth, or a way into it would have no end.
     fn without_rounds(self) -> Self;
@@ -539,7 +539,7 @@ impl<'p, 'f> Origin<'p, 'f> {
             (Makes::Borrow, [Step::Behind, rest @ ..], [value])
             | (Makes::Same | Makes::Borrow, rest, [value]) => (value, rest),
             (Makes::Tuple, [Step::Part(at), rest @ ..], of) => (of.get(*at)?, rest),
-            (Makes::Made(path), [_, ..], of) => match self.part(path, steps) {
+            (Makes::Made(path), [_, ..], of) => match self.program.part(path, steps) {
                 Part::At(at, rest) => (of.get(at)?, rest),
                 Part::Another | Part::Whole => return None,
             },
@@ -759,7 +759,7 @@ impl<'p, 'f> Origin<'p, 'f> {
         };
         let set: Vec<_> = parts
             .iter()
-            .filter_map(|spot| Some((*spot, self.to(*spot)?)))
+            .filter_map(|spot| Some((*spot, self.program.to(*spot)?)))
             .collect();
         let is_element = |to: &Place<&str>| to.steps.contains(&Step::Element);
         if let Some((spot, _)) = set.iter().find(|(_, to)| !is_element(to)) {
@@ -781,12 +781,6 @@ impl<'p, 'f> Origin<'p, 'f> {
             });
         }
         all
-    }
-
-    /// What is set at a spot.
-    fn to(&self, spot: Spot) -> Option<&'p Place<&'f str>> {
-        let write = self.program.write(spot).map(|write| &write.to);
-        write.or_else(|| self.program.call(spot).map(|call| &call.result))
     }
 
     /// What one write gives `place`.
@@ -855,7 +849,7 @@ impl<'p, 'f> Origin<'p, 'f> {
                 }
                 all.unwrap_or_else(Ways::nothing)
             }
-            (Makes::Made(path), [_, ..]) => match self.part(path, rest) {
+            (Makes::Made(path), [_, ..]) => match self.program.part(path, rest) {
                 Part::At(at, rest) if at < write.of.len() => {
                     self.value(frame, spot, &write.of[at], rest)
                 }
@@ -881,38 +875,14 @@ impl<'p, 'f> Origin<'p, 'f> {
             },
             // A sum is made of both, and so is whether there was too much for it.
             (Makes::Tuple | Makes::Made(_), [])
-            | (Makes::Computed | Makes::VariantOf(_), _) => {
-                self.all(frame, spot, &write.of, &[])
-            }
+            | (
+                Makes::Compared { .. }
+                | Makes::Not
+                | Makes::Computed
+                | Makes::VariantOf(_),
+                _,
+            ) => self.all(frame, spot, &write.of, &[]),
         }
-    }
-
-    /// Which of the values that make `made` the steps lead to.
-    fn part<'s>(&self, made: &str, steps: &'s [Step<&'f str>]) -> Part<'s, 'f> {
-        let (variant, steps) = match steps {
-            [Step::Variant(name), rest @ ..] => (Some(name), rest),
-            steps => (None, steps),
-        };
-        if variant.is_some_and(|name| made.rsplit("::").next() != Some(name)) {
-            return Part::Another;
-        }
-        let [Step::Field(path), rest @ ..] = steps else {
-            return Part::Whole;
-        };
-        let Some((of, name)) = path.rsplit_once("::") else {
-            return Part::Whole;
-        };
-        if of != made {
-            return Part::Whole;
-        }
-        let named = || {
-            let fields = self.program.fields_of(made);
-            fields.iter().position(|field| *field == name)
-        };
-        name.parse()
-            .ok()
-            .or_else(named)
-            .map_or(Part::Whole, |at| Part::At(at, rest))
     }
 
     /// What is made of all these values.
@@ -1254,6 +1224,8 @@ impl<'p, 'f> Origin<'p, 'f> {
                     | Makes::Made(_)
                     | Makes::Tuple
                     | Makes::VariantOf(_)
+                    | Makes::Compared { .. }
+                    | Makes::Not
                     | Makes::Computed
                     | Makes::Untold,
                     _,
@@ -1533,9 +1505,43 @@ impl Program<'_> {
     }
 }
 
+impl<'f> Program<'f> {
+    /// Which of the values that make `made` the steps lead to.
+    pub(crate) fn part<'s>(
+        &self,
+        made: &str,
+        steps: &'s [Step<&'f str>],
+    ) -> Part<'s, 'f> {
+        let (variant, steps) = match steps {
+            [Step::Variant(name), rest @ ..] => (Some(name), rest),
+            steps => (None, steps),
+        };
+        if variant.is_some_and(|name| made.rsplit("::").next() != Some(name)) {
+            return Part::Another;
+        }
+        let [Step::Field(path), rest @ ..] = steps else {
+            return Part::Whole;
+        };
+        let Some((of, name)) = path.rsplit_once("::") else {
+            return Part::Whole;
+        };
+        if of != made {
+            return Part::Whole;
+        }
+        let named = || {
+            let fields = self.fields_of(made);
+            fields.iter().position(|field| *field == name)
+        };
+        name.parse()
+            .ok()
+            .or_else(named)
+            .map_or(Part::Whole, |at| Part::At(at, rest))
+    }
+}
+
 impl<'f> Code<'f> {
     /// Whether this closure changes `place`, which lies in what it took from around it, for its next run.
-    fn sets(&self, place: &Place<&'f str>) -> bool {
+    pub(crate) fn sets(&self, place: &Place<&'f str>) -> bool {
         if self.facts.kind != Kind::Closure {
             return false;
         }
@@ -1591,7 +1597,7 @@ impl<'f> Code<'f> {
 }
 
 /// What steps into a struct or a variant lead to.
-enum Part<'s, 'f> {
+pub(crate) enum Part<'s, 'f> {
     /// This one of its values, and the steps that are left.
     At(usize, &'s [Step<&'f str>]),
     /// A variant that it is not.

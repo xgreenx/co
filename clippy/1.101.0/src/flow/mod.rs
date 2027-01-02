@@ -151,6 +151,7 @@ impl Begins for TyCtxt<'_> {
         let mut draft = Draft::new(self.crate_name(LOCAL_CRATE).to_string());
         draft.root = root.display().to_string();
         draft.tests = self.sess.is_test_crate();
+        draft.overflow = self.sess.overflow_checks();
         let program = !draft.tests && self.crate_types().contains(&CrateType::Executable);
         // Cargo sets these for the tests of a program and for a file of tests. Others name what a library has, with its tests
         // or without.

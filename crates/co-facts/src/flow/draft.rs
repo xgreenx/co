@@ -26,6 +26,8 @@ pub struct Draft {
     pub root: String,
     /// Whether it is built with its tests.
     pub tests: bool,
+    /// Whether it is built so that a number which is too large for its type ends the program.
+    pub overflow: bool,
     /// The files that the compiler read for it.
     pub files: Vec<Name>,
     /// The files of code in its package's folder.
@@ -93,6 +95,7 @@ impl Draft {
             package: self.package,
             root: self.root,
             tests: self.tests,
+            overflow: self.overflow,
             text_ends,
             inside_ends,
             files: self.files.iter().map(&mut to).collect(),

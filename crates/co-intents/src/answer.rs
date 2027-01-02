@@ -1,7 +1,12 @@
 //! What a check found, as types and as a text.
 
 use crate::{
+    change::{
+        Change,
+        Differs,
+    },
     facts::Why,
+    run::Refused,
     truth::Truth,
 };
 use std::{
@@ -25,6 +30,10 @@ const FILES: usize = 3;
 pub struct Answer {
     /// The check's name.
     pub check: String,
+    /// Whether it asks nothing of its places and only lists them: each holds.
+    pub lists: bool,
+    /// What a change did to its places, or why the check does not run on the base; none where no change was asked about.
+    pub change: Option<Result<Change, Refused>>,
     /// The crates that were read.
     pub crates: Vec<String>,
     /// What each name in the check stands for.
@@ -46,10 +55,40 @@ pub struct Answer {
     pub to_the_end: bool,
     /// The functions named in `find call of` that code which was not read runs too: those runs are no places here.
     pub elsewhere: Vec<String>,
+    /// What its words leave open.
+    pub remarks: Vec<Remark>,
     /// What was not read.
     pub not_read: NotRead,
     /// Whether it came to its end. Where the time ended it, another run may know more.
     pub finished: bool,
+}
+
+/// What a word of a check does not ask, which an answer says beside what it found.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Remark {
+    /// Nobody tells whether a limit is the right one.
+    Limit,
+    /// `crash` is about what the language does by itself.
+    Crashes,
+    /// Where a number overflows, only some builds end.
+    Wraps,
+}
+
+impl fmt::Display for Remark {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Limit => {
+                "a comparison says that the value was looked at, not that the limit is the right one"
+            }
+            Self::Crashes => {
+                "`crash` leaves out calls that end the program, such as `unwrap`, `expect`, `panic!` and \
+                 the sum of two `Duration`: `find call of` names those"
+            }
+            Self::Wraps => {
+                "a program that is built without overflow checks goes on with a wrong number where one overflows"
+            }
+        })
+    }
 }
 
 /// The code that an answer does not rest on.
@@ -105,7 +144,7 @@ pub struct Found {
 /// What an answer comes to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Outcome {
-    /// It holds at each place.
+    /// It holds at each place, or a check that only lists its places has one.
     Yes,
     /// It does not hold at one.
     No,
@@ -151,7 +190,7 @@ pub struct Told<'a> {
     answer: &'a Answer,
     shown: Shown,
     /// The code at a place, lines that end with one; none where nothing is shown of it.
-    code: &'a dyn Fn(&Found) -> Option<String>,
+    code: &'a dyn Fn(&str, u32) -> Option<String>,
 }
 
 impl Answer {
@@ -184,8 +223,12 @@ impl Answer {
 
     /// What it comes to.
     pub fn outcome(&self) -> Outcome {
+        if let Some(Ok(change)) = &self.change {
+            return self.outcome_of(change);
+        }
         match self.counted() {
             _ if !self.finished => Outcome::Unfinished,
+            (1.., ..) if self.lists => Outcome::Yes,
             (_, 1.., _) => Outcome::No,
             (1.., 0, 0)
                 if self.unless() == (0, 0)
@@ -199,20 +242,66 @@ impl Answer {
         }
     }
 
+    /// The same of what a change did: what stands as before counts for nothing.
+    fn outcome_of(&self, change: &Change) -> Outcome {
+        let Change {
+            differs,
+            same,
+            not_read,
+            ..
+        } = change;
+        let is_whole = not_read.is_empty()
+            && self.gone.is_empty()
+            && self.not_read.named.is_empty()
+            && self.elsewhere.is_empty();
+        match differs.is_empty() {
+            _ if !self.finished => Outcome::Unfinished,
+            // A place that nothing tells of is no change that was found.
+            _ if self.lists => match differs.iter().all(Differs::is_open) {
+                true => Outcome::Open,
+                false => Outcome::Yes,
+            },
+            _ if differs.iter().any(Differs::is_no) => Outcome::No,
+            _ if !is_whole || differs.iter().any(Differs::is_open) => Outcome::Open,
+            true if *same == 0 => Outcome::Open,
+            _ => Outcome::Yes,
+        }
+    }
+
     /// Its text with these places.
     pub fn told(&self, shown: Shown) -> Told<'_> {
         Told {
             answer: self,
             shown,
-            code: &|_| None,
+            code: &|_, _| None,
         }
     }
 
-    /// The same, with `code` below each place at which it does not hold.
+    /// The places below which their code belongs, by file and line: where the check does not hold, and where it only lists them;
+    /// of a change those that differ.
+    pub fn shown_places(&self) -> Vec<(&str, u32)> {
+        if let Some(Ok(change)) = &self.change {
+            let differs = change.differs.iter();
+            let differs = differs.filter(|one| one.shows_code(self.lists));
+            return differs.map(|one| (one.file.as_str(), one.line)).collect();
+        }
+        let places = self.places.iter().filter(|one| self.shows_code(one));
+        places.map(|one| (one.file.as_str(), one.line)).collect()
+    }
+
+    fn shows_code(&self, place: &Found) -> bool {
+        match place.truth {
+            Truth::DoesNotHold(_) => true,
+            Truth::Holds => self.lists,
+            _ => false,
+        }
+    }
+
+    /// The same, with the `code` of a file's line below each of [`Answer::shown_places`].
     pub fn told_with<'a>(
         &'a self,
         shown: Shown,
-        code: &'a dyn Fn(&Found) -> Option<String>,
+        code: &'a dyn Fn(&str, u32) -> Option<String>,
     ) -> Told<'a> {
         Told {
             answer: self,
@@ -253,12 +342,81 @@ impl Told<'_> {
                 write!(f, ": {why}")?;
             }
             writeln!(f)?;
-            if matches!(place.truth, Truth::DoesNotHold(_)) {
-                f.write_str(&(self.code)(place).unwrap_or_default())?;
+            if self.answer.shows_code(place) {
+                f.write_str(&(self.code)(file, *line).unwrap_or_default())?;
             }
         }
         if let Some(more @ 1..) = places.len().checked_sub(most) {
             writeln!(f, "  {word:<10}  and {more} more places")?;
+        }
+        Ok(())
+    }
+
+    /// The places of one end, and how many there are of each kind.
+    fn places(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let answer = self.answer;
+        self.list(f, "no", usize::MAX, |truth| match truth {
+            Truth::DoesNotHold(why) => Some(why),
+            _ => None,
+        })?;
+        let most = if self.shown.open { usize::MAX } else { OPEN };
+        self.list(f, "no unless", most, |truth| match truth {
+            Truth::DoesNotHoldUnless(why) => Some(why),
+            _ => None,
+        })?;
+        self.list(f, "yes unless", most, |truth| match truth {
+            Truth::HoldsUnless(why) => Some(why),
+            _ => None,
+        })?;
+        self.list(f, "can't tell", most, |truth| match truth {
+            Truth::NotKnown(why) => Some(why),
+            _ => None,
+        })?;
+        if self.shown.yes || answer.lists {
+            let word = if answer.lists { "place" } else { "yes" };
+            self.list(f, word, usize::MAX, |truth| match truth {
+                Truth::Holds => Some(""),
+                _ => None,
+            })?;
+        }
+        self.unclear(f)?;
+        let (yes, no, open) = answer.counted();
+        let (yes_unless, no_unless) = answer.unless();
+        let said = yes + no + open + yes_unless + no_unless;
+        let all = said + answer.left;
+        match answer.lists {
+            true => {
+                let plural = if yes == 1 { "" } else { "s" };
+                write!(f, "  {yes} place{plural}, {open} can't tell")?;
+            }
+            false => write!(f, "  {no} no, {yes} yes, {open} can't tell")?,
+        }
+        if yes_unless + no_unless > 0 {
+            write!(
+                f,
+                "; {no_unless} no and {yes_unless} yes unless a call that names no function does it"
+            )?;
+        }
+        if answer.left > 0 {
+            write!(f, "; {} of {all} places are not meant", answer.left)?;
+        }
+        if answer.derived > 0 {
+            write!(
+                f,
+                "; {} in code that a `derive` wrote are left aside",
+                answer.derived
+            )?;
+        }
+        writeln!(f)?;
+        if all == 0 && answer.derived > 0 {
+            writeln!(
+                f,
+                "  nothing is meant: only code that a `derive` wrote does what `find` names"
+            )?;
+        } else if all == 0 {
+            writeln!(f, "  nothing is meant: no place does what `find` names")?;
+        } else if said == 0 {
+            writeln!(f, "  nothing is meant: `where` leaves out all places")?;
         }
         Ok(())
     }
@@ -366,61 +524,22 @@ impl fmt::Display for Told<'_> {
                 "  gone from the group `{group}`, line {line} of the list: {why}"
             )?;
         }
-        self.list(f, "no", usize::MAX, |truth| match truth {
-            Truth::DoesNotHold(why) => Some(why),
-            _ => None,
-        })?;
-        let most = if self.shown.open { usize::MAX } else { OPEN };
-        self.list(f, "no unless", most, |truth| match truth {
-            Truth::DoesNotHoldUnless(why) => Some(why),
-            _ => None,
-        })?;
-        self.list(f, "yes unless", most, |truth| match truth {
-            Truth::HoldsUnless(why) => Some(why),
-            _ => None,
-        })?;
-        self.list(f, "can't tell", most, |truth| match truth {
-            Truth::NotKnown(why) => Some(why),
-            _ => None,
-        })?;
-        if self.shown.yes {
-            self.list(f, "yes", usize::MAX, |truth| match truth {
-                Truth::Holds => Some(""),
-                _ => None,
-            })?;
-        }
-        self.unclear(f)?;
-        let (yes, no, open) = answer.counted();
-        let (yes_unless, no_unless) = answer.unless();
-        let said = yes + no + open + yes_unless + no_unless;
-        let all = said + answer.left;
-        write!(f, "  {no} no, {yes} yes, {open} can't tell")?;
-        if yes_unless + no_unless > 0 {
-            write!(
-                f,
-                "; {no_unless} no and {yes_unless} yes unless a call that names no function does it"
-            )?;
-        }
-        if answer.left > 0 {
-            write!(f, "; {} of {all} places are not meant", answer.left)?;
-        }
-        if answer.derived > 0 {
-            write!(
-                f,
-                "; {} in code that a `derive` wrote are left aside",
-                answer.derived
-            )?;
-        }
-        writeln!(f)?;
-        if all == 0 && answer.derived > 0 {
-            writeln!(
-                f,
-                "  nothing is meant: only code that a `derive` wrote does what `find` names"
-            )?;
-        } else if all == 0 {
-            writeln!(f, "  nothing is meant: no place does what `find` names")?;
-        } else if said == 0 {
-            writeln!(f, "  nothing is meant: `where` leaves out all places")?;
+        match &answer.change {
+            Some(Ok(change)) => {
+                change.write(f, answer.lists, self.code)?;
+                if change.differs.is_empty() && change.same == 0 {
+                    writeln!(f, "  nothing is meant at either end")?;
+                }
+            }
+            alone => {
+                self.places(f)?;
+                if let Some(Err(why)) = alone {
+                    writeln!(
+                        f,
+                        "  the base does not run it, {why}: this is the answer of the head alone"
+                    )?;
+                }
+            }
         }
         for name in &answer.by_order {
             writeln!(
@@ -433,6 +552,9 @@ impl fmt::Display for Told<'_> {
                 f,
                 "  `then` counts each `.await` as coming to its end: a future that is dropped there does not do the step"
             )?;
+        }
+        for remark in &answer.remarks {
+            writeln!(f, "  {remark}")?;
         }
         for path in &answer.elsewhere {
             writeln!(f, "  code that was not read runs {path} too, by its trait")?;

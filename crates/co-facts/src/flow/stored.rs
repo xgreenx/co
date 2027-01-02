@@ -96,6 +96,8 @@ pub(crate) struct Head {
     pub(crate) root: String,
     /// Whether it was built with its tests.
     pub(crate) tests: bool,
+    /// Whether a number that is too large for its type ends the program.
+    pub(crate) overflow: bool,
     /// Where each text ends.
     #[serde(deserialize_with = "purse::list")]
     pub(crate) text_ends: Vec<usize>,
@@ -180,8 +182,16 @@ impl CrateFacts {
         Ok(Self::each_once(all))
     }
 
-    /// Those of `all` without the crates that are there with their tests too.
-    pub fn each_once(mut all: Vec<Self>) -> Vec<Self> {
+    /// Those of `all` without the crates that are there with their tests too, and each once that is there twice, byte for
+    /// byte: cargo builds a crate anew for a build script that uses it.
+    pub fn each_once(all: Vec<Self>) -> Vec<Self> {
+        let mut once: Vec<Self> = Vec::with_capacity(all.len());
+        for one in all {
+            if once.iter().all(|other| other.bytes != one.bytes) {
+                once.push(one);
+            }
+        }
+        let mut all = once;
         let tested: BTreeSet<_> = all
             .iter()
             .filter(|one| one.head.tests)
@@ -304,6 +314,12 @@ impl CrateFacts {
         self.head.tests
     }
 
+    /// Whether it was built so that a number which is too large for its type ends the program. Where it was not, its code
+    /// has no [`Misfit::Overflow`](super::Misfit).
+    pub fn overflow(&self) -> bool {
+        self.head.overflow
+    }
+
     /// Where its code calls, makes and sets what.
     pub fn index(&self) -> &Index {
         &self.head.index
@@ -352,6 +368,7 @@ impl CrateFacts {
         let inside: Inside<Name> = postcard::from_bytes(bytes).unwrap_or(Inside {
             locals: Vec::new(),
             blocks: Vec::new(),
+            crashes: Vec::new(),
         });
         inside.map(&mut |name| self.text(*name))
     }
