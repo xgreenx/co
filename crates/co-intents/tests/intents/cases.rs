@@ -685,6 +685,13 @@ pub mod parts {
         store.write(&paths[0]).ok();
     }
 
+    pub fn resized(store: &Store, home: &Home) {
+        let mut paths = vec![home.path()];
+        paths.resize(0, String::new());
+        paths.push("/tmp".to_owned());
+        store.write(&paths[0]).ok();
+    }
+
     pub fn last_removed(store: &Store, home: &Home) {
         let mut paths = vec![home.path()];
         paths.pop();
