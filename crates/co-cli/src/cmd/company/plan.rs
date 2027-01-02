@@ -128,16 +128,13 @@ impl Command for PlanArgs {
                 let held = store.text(row.row.task.as_str(), HandFile::Plan.file())?;
                 let task = store.load(row.row.task.as_str())?;
                 let design = row.design(&co, &limits, &task, &held)?;
-                let by_hand = row.is_read_by_hand(&limits, &task, &held)?;
+                let by_hand = row.read_by_hand(&limits, &task, &held)?;
                 let audited = row.is_audited(&held)?;
                 let named = row.row.clone();
                 let (id, planned) = row.write(&mut co)?;
                 place.tell_planned(out, store, &id, &[planned])?;
-                if by_hand {
-                    out.print(format_args!(
-                        "{named} gets no design by `co`, since the texts of {id} stay with its members: have them read one by hand \
-                         before somebody builds it.\n"
-                    ))?;
+                if let Some(by_hand) = by_hand {
+                    out.print(format_args!("{by_hand}\n"))?;
                 }
                 if audited && let Some(pr) = co.audits_design(&named)? {
                     out.print(format_args!(

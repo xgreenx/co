@@ -295,19 +295,20 @@ impl PlanRowArgs {
         }))
     }
 
-    /// Whether the row, written over the plan `held` of `task`, needs a design that the members of the task read by hand.
-    pub(crate) fn is_read_by_hand(
+    /// What to say where the row, written over the plan `held` of `task`, needs a design that the members of the task read by hand.
+    pub(crate) fn read_by_hand(
         &self,
         limits: &StaffLimits,
         task: &Task,
         held: &str,
-    ) -> Result<bool, Refusal> {
+    ) -> Result<Option<String>, Refusal> {
         if !self.is_sized() {
-            return Ok(false);
+            return Ok(None);
         }
         let row = self.write_of(None).row_over(held)?;
-        let by_hand = ReadByHand::of(limits, task, &row).is_some();
-        Ok(by_hand && row.taker().is_none())
+        let by_hand = ReadByHand::of(limits, task, &row);
+        let by_hand = by_hand.filter(|_| row.taker().is_none());
+        Ok(by_hand.map(|by_hand| by_hand.to_string()))
     }
 
     /// Whether the row, written over the plan `held`, names something now that a security auditor reads.
