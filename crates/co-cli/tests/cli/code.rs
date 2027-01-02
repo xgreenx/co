@@ -1151,9 +1151,7 @@ fn callers_without_room_stand_as_a_line() -> Outcome {
 
     let at_commit = world.code(&["--at", "HEAD", "--around", "called"])?.stdout;
     let command = format!("co code --at {}", &world.head[..7]);
-    let rest = format!(
-        "`{command} <name>` prints one by itself, and `{command} <file>:<line>` what"
-    );
+    let rest = format!("carries no more in one call. `{command} --around src/main.rs:");
     assert!(at_commit.contains(&rest), "{at_commit}");
 
     let alone = world.code(&["called"])?.stdout;
@@ -1190,7 +1188,7 @@ fn callers_without_room_stand_as_a_line() -> Outcome {
     world.keeps(&own)?;
     let both = world.code(&["long", "odd"])?.stdout;
     assert!(
-        both.contains("`co code 'src/a; b.rs:1'` prints it"),
+        both.contains("`co code 'src/a; b.rs:1'` prints all"),
         "{both}"
     );
 
@@ -1481,7 +1479,7 @@ fn code_is_read_at_the_commit_that_is_asked_for() -> Outcome {
     fs::write(world.clone.join("src/two.rs"), &long)?;
     let last = world.clone.commit_all("two that are long");
     let both = world.code(&["--at", "HEAD", "src/one.rs", "src/two.rs"])?;
-    let again = format!("`co code --at {} src/two.rs:2-3` prints them", &last[..7]);
+    let again = format!("`co code --at {} src/two.rs:1-3` prints all", &last[..7]);
     assert!(both.stdout.contains(&again), "{again}: {both}");
     let lacks = world.code(&["--at", "nowhere", "stop"])?;
     assert_eq!(lacks.code, Some(1), "{lacks}");
@@ -1568,7 +1566,7 @@ fn code_of_a_named_repository_is_read_in_any_folder() -> Outcome {
     assert!(by_place.stdout.contains(STOP), "{by_place}");
     let both = ran(elsewhere, &head, &["src/one.rs", "src/two.rs"])?;
     let again =
-        format!("`co code --at this.computer/station@{head} src/two.rs:2-3` prints them");
+        format!("`co code --at this.computer/station@{head} src/two.rs:1-3` prints all");
     assert!(both.stdout.contains(&again), "{again}: {both}");
     let history = ran(elsewhere, &head, &["--history", "src/one.rs"])?;
     let git = format!("`git -C {} show -s {}`", copy.display(), &head[..7]);
@@ -1658,7 +1656,7 @@ fn what_many_functions_hold_stays_within_one_output() -> Outcome {
     let whole = text.matches("\n#### `one_of_many").count();
     assert!((10..60).contains(&whole), "{whole}: {text}");
     assert!(
-        text.contains("Not each function of these places has room here"),
+        text.contains("Not each function of these places stands here"),
         "{text}"
     );
     let more = format!(
@@ -1670,11 +1668,300 @@ fn what_many_functions_hold_stays_within_one_output() -> Outcome {
     let lines = world.code(&["src/main.rs:1-900"])?.stdout;
     assert!(lines.len() <= 30_000, "{} bytes", lines.len());
     let last = lines.matches("    // xxx").count() * 3;
-    let rest = lines.split_once(" lines are left out: `co code src/main.rs:");
+    let rest = lines.split_once("carries no more in one call. `co code src/main.rs:");
     let (_, rest) = rest.ok_or("no command for the rest")?;
-    let (from, _) = rest.split_once("-900` prints them").ok_or("no end")?;
+    let (from, _) = rest.split_once("-900` prints all").ok_or("no end")?;
     let from: usize = from.parse()?;
     assert!((last..=last + 3).contains(&from), "{from}: {lines}");
+    Ok(())
+}
+
+/// Breaks: let an answer of code alone, or one with its callers, take less than all that a session shows; or let the named things
+/// share less than that, so that one of them is a list or a word on missing room.
+#[test]
+fn each_thing_that_is_named_comes_whole_beside_the_others() -> Outcome {
+    const PARTS: u32 = 7;
+    const LINES: u32 = 107;
+    const SHORT: u32 = 367;
+    let part = |nth: u32| {
+        let body = (2..LINES)
+            .map(|line| format!("    // part {nth}, line {line}, {}\n", "x".repeat(40)));
+        format!("fn part_{nth}() {{\n{}}}\n", body.collect::<String>())
+    };
+    let world = World::with(&(0..PARTS).map(part).collect::<String>())?;
+    let short =
+        (2..SHORT).map(|line| format!("    // short, line {line}, {}\n", "y".repeat(40)));
+    let short = format!("fn short() {{\n{}}}\n", short.collect::<String>());
+    fs::write(world.clone.join("src/short.rs"), short)?;
+    let head = world.clone.commit_all("a short file");
+    let world = World { head, ..world };
+    let names: Vec<String> = (0..PARTS).map(|nth| format!("part_{nth}")).collect();
+    let parts = (0..).zip(&names).map(|(nth, name)| {
+        let first = nth * LINES + 1;
+        let lines = [first, first, first + LINES - 1];
+        Of(name, "src/main.rs", lines, false, false, &[])
+    });
+    let short = Of("short", "src/short.rs", [1, 1, SHORT], false, false, &[]);
+    world.keeps(&parts.chain([short]).collect::<Vec<_>>())?;
+
+    // Two by name, two by a line of theirs, the others by their lines, and a file.
+    let places: Vec<String> = (0..PARTS)
+        .map(|nth| match (nth, nth * LINES + 1) {
+            (0 | 1, _) => format!("part_{nth}"),
+            (2 | 3, first) => format!("src/main.rs:{}", first + 9),
+            (_, first) => format!("src/main.rs:{first}-{}", first + LINES - 1),
+        })
+        .chain(["src/short.rs".to_owned()])
+        .collect();
+    for around in [&[][..], &["--callers", "1"], &["--around"]] {
+        let mut args = vec!["code"];
+        args.extend(around);
+        args.extend(places.iter().map(String::as_str));
+        let mut command = world.command(&args);
+        let told = Done::of(command.env("CO_OUTPUT_SHOWN", "128000").output()?)?;
+        assert_eq!(told.code, Some(0), "{told}");
+        for nth in 0..PARTS {
+            let lines = told
+                .stdout
+                .matches(&format!("// part {nth}, line "))
+                .count();
+            assert_eq!(lines, 105, "part {nth} with {around:?}: {told}");
+        }
+        let lines = told.stdout.matches("// short, line ").count();
+        assert_eq!(lines, 365, "the file with {around:?}: {told}");
+        assert!(told.stdout.len() <= 128_000, "{} bytes", told.stdout.len());
+    }
+    Ok(())
+}
+
+/// Functions `one` to `many`, each of `lines` long lines, and their index.
+fn of_long_ones(many: u32, lines: u32) -> Outcome<World> {
+    let all = lines + 2;
+    let body = |nth: u32| {
+        let lines =
+            (1..=lines).map(|line| format!("    // {nth}.{line}. {}\n", "x".repeat(80)));
+        format!("fn long_{nth}() {{\n{}}}\n", lines.collect::<String>())
+    };
+    let world = World::with(&(0..many).map(body).collect::<String>())?;
+    let names: Vec<String> = (0..many).map(|nth| format!("long_{nth}")).collect();
+    let items = (0..).zip(&names).map(|(nth, name)| {
+        let first = nth * all + 1;
+        let lines = [first, first, first + all - 1];
+        Of(name, "src/main.rs", lines, false, false, &[])
+    });
+    world.keeps(&items.collect::<Vec<_>>())?;
+    Ok(world)
+}
+
+impl World {
+    /// What the commands print that go on with each other, the first of which asks for `args`; each goes on with what the one before
+    /// names.
+    fn goes_on(&self, args: &[&str]) -> Outcome<Vec<String>> {
+        let mut answers: Vec<String> = Vec::new();
+        let mut words: Vec<String> = args.iter().map(|word| (*word).to_owned()).collect();
+        while answers.len() < 9 {
+            let mut command = self.command(&["code"]);
+            let done = Done::of(
+                command
+                    .args(&words)
+                    .env("CO_OUTPUT_SHOWN", "128000")
+                    .output()?,
+            )?;
+            assert_eq!(done.code, Some(0), "{done}");
+            assert!(done.stdout.len() <= 128_000, "{} bytes", done.stdout.len());
+            let rest = done
+                .stdout
+                .split_once("carries no more in one call. `co code ");
+            let rest = rest.and_then(|(_, rest)| rest.split_once('`'));
+            assert!(!done.stdout.contains("No room is left"), "{done}");
+            let next =
+                rest.map(|(words, _)| words.split(' ').map(ToOwned::to_owned).collect());
+            answers.push(done.stdout);
+            match next {
+                Some(next) => words = next,
+                None => return Ok(answers),
+            }
+        }
+        Err("it goes on without end".into())
+    }
+}
+
+/// Breaks: cut one of several things; say nothing of those that one call can't hold, or name them one by one; bring one of them
+/// twice; or lose what the call was asked with.
+#[test]
+fn things_past_one_call_come_whole_by_one_command() -> Outcome {
+    let world = of_long_ones(7, 300)?;
+    let names: Vec<String> = (0..7).map(|nth| format!("long_{nth}")).collect();
+    let mut args: Vec<&str> = names.iter().map(String::as_str).collect();
+    args.push("--whole");
+    let answers = world.goes_on(&args)?;
+    assert_eq!(answers.len(), 2, "{answers:?}");
+    for nth in 0..7 {
+        let in_each = answers
+            .iter()
+            .map(|answer| answer.matches(&format!("    // {nth}.")).count());
+        let in_each: Vec<usize> = in_each.filter(|count| *count > 0).collect();
+        assert_eq!(in_each, [300], "long_{nth}");
+    }
+    let first = &answers[0];
+    assert!(first.contains(" --whole src/main.rs:"), "{first}");
+    assert!(
+        first.contains("still to come: `long_4`, `long_5`, `long_6`."),
+        "{first}"
+    );
+    assert!(!first.contains("No room is left"), "{first}");
+    Ok(())
+}
+
+/// Breaks: bring nothing of a function that no call holds; cut it within a line; or go on with the whole of it again, above all
+/// where one line is left.
+#[test]
+fn one_thing_longer_than_a_call_comes_in_parts_of_whole_lines() -> Outcome {
+    // At one of these lengths one line alone is left for the last call.
+    for lines in (1_200..1_230).chain([2_600]) {
+        let world = of_long_ones(1, lines)?;
+        let answers = world.goes_on(&["long_0"])?;
+        let all: String = answers.concat();
+        for line in 1..=lines {
+            let text = format!("    // 0.{line}. {}\n", "x".repeat(80));
+            assert_eq!(all.matches(&text).count(), 1, "line {line} of {lines}");
+        }
+        let parts = if lines == 2_600 { 3..=3 } else { 1..=2 };
+        assert!(
+            parts.contains(&answers.len()),
+            "{} for {lines}",
+            answers.len()
+        );
+    }
+    Ok(())
+}
+
+/// Breaks: stop at a line that no call holds, print more than a call shows of it, or keep silent on what is missing; or cut a
+/// short function in two, whose first lines then come twice.
+#[test]
+fn a_cut_goes_past_a_long_line_and_parts_no_short_function() -> Outcome {
+    let wide = format!("// {}\n", "é".repeat(100_000));
+    let world = World::with(&format!("// before\n{wide}// behind\n"))?;
+    let answers = world.goes_on(&["src/main.rs", "--whole"])?;
+    let all = answers.concat();
+    for line in [
+        "     1  // before\n",
+        "     2  // éé",
+        "     3  // behind\n",
+    ] {
+        assert_eq!(all.matches(line).count(), 1, "{line}");
+    }
+    assert!(all.contains("The line goes on: "), "{}", all.len());
+
+    let world = of_long_ones(60, 30)?;
+    let answers = world.goes_on(&["src/main.rs:1-1920", "--whole"])?;
+    assert_eq!(answers.len(), 2);
+    for nth in 0..60 {
+        let whole = answers.iter().filter(|answer| {
+            answer.contains(&format!("fn long_{nth}() {{\n"))
+                && answer.contains(&format!("    // {nth}.30. "))
+        });
+        assert_eq!(whole.count(), 1, "long_{nth}");
+    }
+    Ok(())
+}
+
+/// Break: let a list take the room of code that was asked for.
+#[test]
+fn code_goes_before_lists() -> Outcome {
+    let world = of_long_ones(4, 300)?;
+    let names: Vec<String> = (0..400)
+        .map(|nth| format!("{}_{nth}", "listed".repeat(20)))
+        .collect();
+    let listed = (1..)
+        .zip(&names)
+        .map(|(line, name)| Of(name, "src/listed.rs", [line; 3], false, false, &[]));
+    let long = ["long_0", "long_1", "long_2", "long_3"];
+    let own = (0..).zip(long).map(|(nth, name)| {
+        let first = nth * 302 + 1;
+        Of(
+            name,
+            "src/main.rs",
+            [first, first, first + 301],
+            false,
+            false,
+            &[],
+        )
+    });
+    world.keeps(&own.chain(listed).collect::<Vec<_>>())?;
+    let args = [&["src/listed.rs"][..], &long].concat();
+    let answers = world.goes_on(&args)?;
+    assert_eq!(answers.len(), 1);
+    assert!(answers[0].contains("src/listed.rs holds 400, the first "));
+    Ok(())
+}
+
+/// Breaks: leave a caller that one call can't hold without its place in the command that goes on; or bring a function that had no
+/// room without its callers.
+#[test]
+fn callers_past_one_call_come_by_the_same_command() -> Outcome {
+    let world = of_long_ones(7, 300)?;
+    let main = world.clone.join("src/main.rs");
+    let text = fs::read_to_string(&main)?;
+    fs::write(&main, text + "fn called() {}\n")?;
+    let head = world.clone.commit_all("one that they call");
+    let world = World { head, ..world };
+    let names: Vec<String> = (0..7).map(|nth| format!("long_{nth}")).collect();
+    let callers = (0..).zip(&names).map(|(nth, name)| {
+        let first = nth * 302 + 1;
+        Of(
+            name,
+            "src/main.rs",
+            [first, first, first + 301],
+            false,
+            false,
+            &[],
+        )
+    });
+    let calls: Vec<(u32, u32, &str)> =
+        (0..7).map(|by| (by, by * 302 + 2, "Named")).collect();
+    let line = 7 * 302 + 1;
+    let called = Of("called", "src/main.rs", [line; 3], false, false, &calls);
+    world.keeps(&callers.chain([called]).collect::<Vec<_>>())?;
+    let answers = world.goes_on(&["--callers", "1", "called"])?;
+    assert_eq!(answers.len(), 2);
+    for nth in 0..7 {
+        let lines = answers.concat().matches(&format!("    // {nth}.")).count();
+        assert_eq!(lines, 300, "long_{nth}");
+    }
+
+    // The last one named has no room, and comes with its caller.
+    let world = of_long_ones(6, 300)?;
+    let names: Vec<String> = (0..6).map(|nth| format!("long_{nth}")).collect();
+    let items = (0..).zip(&names).map(|(nth, name)| {
+        let first = nth * 302 + 1;
+        let calls: &[(u32, u32, &str)] = if nth == 4 {
+            &[(5, 1_511, "Named")]
+        } else {
+            &[]
+        };
+        Of(
+            name,
+            "src/main.rs",
+            [first, first, first + 301],
+            false,
+            false,
+            calls,
+        )
+    });
+    world.keeps(&items.collect::<Vec<_>>())?;
+    let args = [
+        &["--callers", "1"],
+        &names[..5].iter().map(String::as_str).collect::<Vec<_>>()[..],
+    ];
+    let answers = world.goes_on(&args.concat())?;
+    assert_eq!(answers.len(), 2);
+    let last = &answers[1];
+    for nth in [4, 5] {
+        let lines = last.matches(&format!("    // {nth}.")).count();
+        assert_eq!(lines, 300, "long_{nth}");
+    }
+    assert!(last.contains("### Who calls it: 1\n"), "{}", last.len());
     Ok(())
 }
 

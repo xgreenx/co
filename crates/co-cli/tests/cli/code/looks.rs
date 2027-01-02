@@ -573,8 +573,8 @@ fn a_text_that_stands_nowhere_as_written_is_looked_for_once_more() -> Outcome {
     Ok(())
 }
 
-/// Breaks: tell a short file of code by its outline; print it once more where it stands above; or print a long one whole, or one
-/// for which the answer has no room.
+/// Breaks: tell a short file of code by its outline, one with a line that no call shows too; print it once more where it stands
+/// above; or print a long one whole.
 #[test]
 fn a_short_file_of_code_comes_whole() -> Outcome {
     let world = World::new()?;
@@ -591,14 +591,17 @@ fn a_short_file_of_code_comes_whole() -> Outcome {
 
     let path = world.clone.join("src/main.rs");
     let wide = format!("{MAIN}// {}\n", "x".repeat(30_000));
-    for text in [long(MAIN), wide] {
-        fs::write(&path, text)?;
-        let outline = world.code(&["src/main.rs"])?.stdout;
-        assert!(outline.contains("     6  `stop`, function\n"), "{outline}");
-        assert!(!outline.contains(whole), "{outline}");
-        let text = world.types(&outline, "src/main.rs holds 7; `")?.stdout;
-        assert!(text.contains(whole), "{text}");
-    }
+    fs::write(&path, long(MAIN))?;
+    let outline = world.code(&["src/main.rs"])?.stdout;
+    assert!(outline.contains("     6  `stop`, function\n"), "{outline}");
+    assert!(!outline.contains(whole), "{outline}");
+    let text = world.types(&outline, "src/main.rs holds 7; `")?.stdout;
+    assert!(text.contains(whole), "{text}");
+
+    fs::write(&path, wide)?;
+    let parts = world.code(&["src/main.rs"])?.stdout;
+    assert!(parts.contains(whole), "{parts}");
+    assert!(parts.contains("the rest of `lines 1 to 21`"), "{parts}");
     Ok(())
 }
 

@@ -1584,8 +1584,12 @@ impl<'a> Piece<'a> {
     }
 
     fn lines(&self) -> Range<usize> {
+        Piece::lines_of(self.body)
+    }
+
+    fn lines_of(body: &Range<u32>) -> Range<usize> {
         let line = |line: u32| usize::try_from(line).unwrap_or_default();
-        line(self.body.start)..line(self.body.end)
+        line(body.start)..line(body.end)
     }
 }
 

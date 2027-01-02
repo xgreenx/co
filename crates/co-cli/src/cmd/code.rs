@@ -157,11 +157,11 @@ const ELSEWHERE: usize = 4_000;
 const LINE: usize = 240;
 /// The most files whose lines are counted that have none in an answer.
 const COUNTED: usize = 20;
-/// The most bytes that all histories of one call take.
-const HISTORIES: usize = 28_000;
+/// The most bytes that an answer takes before the functions of a text end, which nobody named.
+const OF_TEXTS: usize = 28_000;
 /// The bytes of a function's heads beside its code.
 const HEADS: usize = 300;
-/// The bytes of a block of lines beside its code: its heads, and what says that it is cut.
+/// The bytes of an answer that no list and no history takes.
 const FRAME: usize = 1_000;
 
 /// What stands behind code that is told without all that is around it.
@@ -180,8 +180,9 @@ pub struct CodeArgs {
     /// code the outline; a line of one, as `src/duty.rs:40`; lines of one, as `src/duty.rs:40-90`; a folder, whose files are
     /// listed; or any other text, as it is written, or a choice such as `one|other`, read as `git grep -P` does; where no line
     /// holds it so, in other letters and as a pattern. A name that is also a folder is the folder with a `/` at its end.
-    /// Several at once share the room of one output. A name and a single line bring the places that call it. A name of several
-    /// places brings the whole functions where these are short, else a line for each. A text brings a line for each place, then
+    /// Each of several at once comes whole, and where one output can't hold all, one command prints the others. A name and a
+    /// single line bring the places that call it. A name of several places brings the whole functions where these are short, else
+    /// a line for each. A text brings a line for each place, then
     /// the whole functions while there is room; in a file that is no code, such as `Cargo.toml` or one of Terraform, the whole
     /// block. A repository without an index is read by git alone. Behind the code of a name stand the other lines that hold it,
     /// such as those of a comment, a string or a manifest. A whole path, or one that begins with `..`, is read in the clone that
@@ -1097,6 +1098,7 @@ impl Indexed {
             around,
             command: self.command(&[]),
             place: quoted(&format!("{}:{}", item.at.file, item.at.line)),
+            uncut: Vec::new(),
         }
     }
 
@@ -1280,28 +1282,29 @@ impl Indexed {
 
     /// The `lines` of `file` as they stand, whatever they hold.
     fn lines(&self, file: &str, lines: Range<u32>) -> Wanted {
-        let place = Asked::written(file, &lines);
+        let written = Asked::written(file, &lines);
+        // As one line it would ask for all that the line is in.
+        let place = format!("{file}:{}-{}", lines.start, lines.end.saturating_sub(1));
         Wanted {
-            head: format!("\n## {}\n", place.escape_debug()),
+            head: format!("\n## {}\n", written.escape_debug()),
             command: self.command(&[]),
             place: quoted(&place),
+            uncut: Vec::new(),
             around: self.index.lines_alone(file, lines),
         }
     }
 
-    /// The `lines` of `file` as one block. A short function at an end of them is whole. Those past `room` bytes are left out,
-    /// and the text says which command prints them.
+    /// The `lines` of `file` as one block; none where nothing stands there. A short function at an end of them is whole.
     fn block(
         &self,
         source: &mut Source<'_>,
         (file, lines): (&str, Range<u32>),
-        room: usize,
-    ) -> Result<(String, Vec<Wanted>), Refusal> {
+    ) -> Result<Vec<Wanted>, Refusal> {
         let text = source.text(file)?.unwrap_or_default();
         let text: Vec<&str> = text.lines().collect();
         let text = Text(&text);
         let Some((mut from, mut to)) = text.trimmed(lines) else {
-            return Ok((String::new(), Vec::new()));
+            return Ok(Vec::new());
         };
         for item in self.index.on(file, [from, to - 1]).items {
             let whole = self.index.alone(&item).reaches.changed;
@@ -1310,35 +1313,15 @@ impl Indexed {
                 (from, to) = (from.min(body.start), to.max(body.end));
             }
         }
-        let mut size = 0;
-        let fits = (from..to).take_while(|line| {
-            size += text.size(&(*line..line + 1));
-            size <= room
-        });
-        // One line that is longer than all of the room is told as such.
-        let end = fits.last().map_or(from + 1, |last| last + 1);
-        let mut told = String::new();
-        if end < to {
-            let rest = Asked::written(file, &(end..to));
-            let command = self.command(&[&rest]);
-            writeln!(
-                told,
-                "\n{} lines are left out: `{command}` prints them.",
-                to - end
-            )
-            .ok();
-        }
-        Ok((told, vec![self.lines(file, from..end)]))
+        Ok(vec![self.lines(file, from..to)])
     }
 
-    /// What the place `word` names, a file or lines of one that the index does not tell by itself, within `room` bytes; none where
-    /// it is no such.
+    /// What the place `word` names, a file or lines of one that the index does not tell by itself; none where it is no such.
     fn at_place(
         &self,
         source: &mut Source<'_>,
         word: &str,
-        room: usize,
-    ) -> Result<Option<(String, Vec<Wanted>)>, Refusal> {
+    ) -> Result<Option<Vec<Wanted>>, Refusal> {
         let (path, asked) = match word.rsplit_once(':') {
             Some((path, lines)) => match Asked::of(lines) {
                 Some(asked) => (path, asked),
@@ -1350,12 +1333,9 @@ impl Indexed {
             return Ok(None);
         };
         match asked {
-            Asked::File => self.block(source, (&file, 1..u32::MAX), room),
-            Asked::Lines(lines) => self.block(source, (&file, lines), room),
-            Asked::Line(line) => {
-                let found = self.on(source, (&file, &BTreeSet::from([line])))?;
-                Ok((String::new(), found))
-            }
+            Asked::File => self.block(source, (&file, 1..u32::MAX)),
+            Asked::Lines(lines) => self.block(source, (&file, lines)),
+            Asked::Line(line) => self.on(source, (&file, &BTreeSet::from([line]))),
         }
         .map(Some)
     }
@@ -1633,6 +1613,30 @@ impl Indexed {
         Ok((found, is_all))
     }
 
+    /// The short functions in `wanted`, where that is longer than what is `printed` at once.
+    fn uncut(
+        &self,
+        source: &mut Source<'_>,
+        wanted: &Wanted,
+        printed: Printed,
+    ) -> Result<Vec<Range<u32>>, Refusal> {
+        let mut uncut = Vec::new();
+        for own in &wanted.around.reaches.changed {
+            let text = source.text(&own.at.file)?.unwrap_or_default();
+            let text: Vec<&str> = text.lines().collect();
+            let text = Text(&text);
+            if text.size(&own.body) <= printed.part() / 2 {
+                continue;
+            }
+            for item in self.index.on(&own.at.file, own.body.clone()).items {
+                let bodies = self.index.alone(&item).reaches.changed;
+                let bodies = bodies.into_iter().map(|one| one.body);
+                uncut.extend(bodies.filter(|body| text.size(body) <= NEW));
+            }
+        }
+        Ok(uncut)
+    }
+
     /// The bytes that the code of `all` takes in an answer.
     fn size(&self, source: &mut Source<'_>, all: &[Wanted]) -> Result<usize, Refusal> {
         let own = || all.iter().flat_map(|one| &one.around.reaches.changed);
@@ -1673,9 +1677,6 @@ impl Indexed {
             writeln!(found.told, "\n`--in {place}` holds no file here.").ok();
         }
         let place = within.map(Within::told).unwrap_or_default();
-        let room = ByName::room(level, printed);
-        // Blocks of lines share it: what one takes, the next ones lack.
-        let mut left = room.saturating_sub(FRAME);
         let mut texts: Vec<&str> = Vec::new();
         // Those of the words that are the name of an item, and not its place.
         let mut names: Vec<&str> = Vec::new();
@@ -1761,10 +1762,7 @@ impl Indexed {
                     let text: Vec<&str> = text.lines().collect();
                     let text = Text(&text);
                     let all = text.trimmed(1..u32::MAX).map(|(from, to)| from..to);
-                    let short = all.as_ref().filter(|all| all.len() <= SHORT);
-                    let short = short.map(|all| (all, text.size(all) + FRAME));
-                    if let Some((all, size)) = short.filter(|(_, size)| *size <= left) {
-                        left -= size;
+                    if let Some(all) = all.as_ref().filter(|all| all.len() <= SHORT) {
                         found.items.push(self.lines(&file, all.clone()));
                         continue;
                     }
@@ -1798,24 +1796,16 @@ impl Indexed {
                         lines: lines.map(|file| format!("- {file}\n")).collect(),
                     });
                 }
-                Meant::Nothing => match self.at_place(
-                    &mut source,
-                    word,
-                    // With next to none left it is told that it has no room beside the others.
-                    if left > FRAME { left } else { room },
-                ) {
+                Meant::Nothing => match self.at_place(&mut source, word) {
                     // The others have their answers all the same.
                     Err(error) => {
                         writeln!(found.told, "\n`{word}` is not told: {error}").ok();
                     }
-                    Ok(Some((_, code))) if code.is_empty() => {
+                    Ok(Some(code)) if code.is_empty() => {
                         writeln!(found.told, "\n`{word}`: no code stands there.").ok();
                     }
-                    Ok(Some((rest, code))) => {
+                    Ok(Some(code)) => {
                         is_found = true;
-                        found.told += &rest;
-                        let size = self.size(&mut source, &code)? + FRAME;
-                        left = left.saturating_sub(size);
                         found.items.extend(code);
                     }
                     Ok(None) => match source.folder(word, &here()?)? {
@@ -1835,22 +1825,24 @@ impl Indexed {
             }
         }
         if !texts.is_empty() {
+            let room = printed.part().min(OF_TEXTS);
             // The functions have the other half.
             let lines = (SEVERAL * texts.len()).min(room / 2);
             let (told, places) = self.holding(&source, &texts, (within, lines))?;
+            let of_texts = room.saturating_sub(told.len());
             is_found |= !places.is_empty();
             found.told += &told;
             let lists = found.lists.iter().map(|list| list.text().len());
             let taken = found.told.len() + lists.sum::<usize>() + MORE.len();
             let named = self.size(&mut source, &found.items)?;
             let named = named + found.items.len() * HEADS;
-            let left = room.saturating_sub(taken + named);
+            let left = printed.part().saturating_sub(taken + named).min(of_texts);
             let most = LISTED.saturating_sub(found.items.len());
             let (code, is_all) = self.functions(&mut source, &places, (most, left))?;
             if !is_all {
                 writeln!(
                     found.told,
-                    "\nNot each function of these places has room here: `{} <file>:<line>` prints one, of several places at once \
+                    "\nNot each function of these places stands here: `{} <file>:<line>` prints one, of several places at once \
                      too.",
                     self.command(&[])
                 )
@@ -1872,17 +1864,14 @@ impl Indexed {
             lists,
             listed: _,
         } = found;
-        let left = items.split_off(items.len().min(LISTED)).len();
-        if left > 0 {
-            writeln!(
-                told,
-                "\n{left} more places are left out: ask for fewer at once."
-            )
-            .ok();
+        for item in &mut items {
+            item.uncut = self.uncut(&mut source, item, printed)?;
         }
+        // The code that was asked for goes before the lists, which are told by their heads at least.
+        let of_code = self.size(&mut source, &items)? + items.len() * HEADS;
         let for_lists = printed
             .part()
-            .saturating_sub(told.len() + MORE.len() + FRAME);
+            .saturating_sub(told.len() + MORE.len() + FRAME + of_code);
         let mut lists = List::within(lists, for_lists);
         for (nth, outline) in &outlines {
             if let Some(list) = lists.get_mut(*nth) {
@@ -1894,8 +1883,12 @@ impl Indexed {
         // How many others there are is always told, and their lines take what the code leaves.
         let heads = others.iter().map(|list| list.head.len()).sum::<usize>();
         let taken = taken + MORE.len() + none.len() + heads;
-        let code =
-            ByName::of(&items, level, (printed, taken), |files| source.texts(files))?;
+        let code = ByName::of(
+            &items,
+            (level, asked.goes_on(self)),
+            (printed, taken),
+            |files| source.texts(files),
+        )?;
         let above = match reader {
             Some(reader) => self
                 .above(reader, &code.files().collect(), &runner)
@@ -2262,6 +2255,17 @@ impl InLines for Vec<Listed> {
     }
 }
 
+impl CodeArgs {
+    /// The command that prints, as this one does, the places that are put behind it, of the same code as `indexed`.
+    fn goes_on(&self, indexed: &Indexed) -> String {
+        let callers = self.callers.map(|steps| steps.to_string());
+        let callers = callers.iter().flat_map(|steps| ["--callers", steps]);
+        let around = self.around.then_some("--around");
+        let whole = self.whole.then_some("--whole");
+        indexed.command(&callers.chain(around).chain(whole).collect::<Vec<_>>())
+    }
+}
+
 impl Command for CodeArgs {
     fn queue(&self) -> QueueCheck {
         QueueCheck::Read
@@ -2327,7 +2331,7 @@ impl Command for CodeArgs {
                     true => printed.part(),
                     false => printed.part() / 2,
                 };
-                let room = most.saturating_sub(FRAME).min(HISTORIES);
+                let room = most.saturating_sub(FRAME);
                 match indexed.tree {
                     Tree::Folder => here_at(Some("HEAD"))?.histories(&self, room)?,
                     Tree::Commit(_) => indexed.histories(&self, room)?,
