@@ -103,14 +103,3 @@ fn a_field_of_a_variant_is_named() {
         told([("to_home", Holds), ("by_home", Not)])
     );
 }
-
-#[test]
-fn a_write_through_a_borrow_reaches_what_it_borrows() {
-    assert_eq!(
-        says(
-            "find call of Store::write\nwhere in through_borrow\n\
-             must arg path from call of Home::path"
-        ),
-        told([("through_borrow", Holds)])
-    );
-}

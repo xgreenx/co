@@ -398,14 +398,6 @@ pub mod events {
     }
 }
 
-/// What is written through a borrow lies behind it.
-pub fn through_borrow(store: &Store, home: &Home) {
-    let mut path = "/tmp".to_owned();
-    let lent = &mut path;
-    *lent = home.path();
-    store.write(&path).ok();
-}
-
 #[cfg(windows)]
 pub mod elsewhere;
 

@@ -14,7 +14,6 @@ cargo build --release
 rustc-workspace-wrapper = "<this folder>/target/release/co-intents-driver"
 target-dir = "<a folder of its own>"
 [env]
-SYSROOT = "<what `rustc --print sysroot` says>"
 CO_INTENTS_FACTS = "<the folder for the facts>"
 ```
 

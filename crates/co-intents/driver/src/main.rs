@@ -136,8 +136,8 @@ fn main() -> ExitCode {
                 .any(|word| word == option || word.starts_with(&format!("{option}=")))
         };
         let asks = given("-vV") || given("--print");
-        if let (Ok(root), false) = (env::var("SYSROOT"), given("--sysroot")) {
-            words.extend(["--sysroot".to_owned(), root]);
+        if !given("--sysroot") {
+            words.extend(["--sysroot", env!("DRIVER_SYSROOT")].map(str::to_owned));
         }
         match env::var_os(FOLDER) {
             Some(folder) if !asks => {
