@@ -46,6 +46,10 @@ pub(crate) struct Lies<'f> {
     /// The steps to it from that local; none where it is the local's own value.
     pub(crate) within: Vec<In<'f>>,
     pub(crate) holds: As,
+    /// Where it is put there; none for what the body is given.
+    pub(crate) put: Option<Spot>,
+    /// Whether the answer may be changed through it.
+    pub(crate) may_change: bool,
     /// Whether it may be something else: a function handed it back on some ways, and did nothing with it on others.
     pub(crate) perhaps: bool,
 }
@@ -60,6 +64,8 @@ pub(crate) struct Held<'f> {
     pub(crate) holds: As,
     /// Where it is put there; none for what the body is given.
     pub(crate) put: Option<Spot>,
+    /// Whether the answer may be changed through it.
+    pub(crate) may_change: bool,
     /// What the walk came into this body by; none where it began in it.
     pub(crate) given: Option<Given<'f>>,
 }
@@ -71,6 +77,8 @@ pub(crate) struct Given<'f> {
     pub(crate) local: usize,
     pub(crate) within: Vec<In<'f>>,
     pub(crate) holds: As,
+    /// Whether the answer may be changed through it.
+    pub(crate) may_change: bool,
 }
 
 impl<'f> Held<'f> {
@@ -82,6 +90,7 @@ impl<'f> Held<'f> {
             within: given.within.clone(),
             holds: given.holds,
             put: None,
+            may_change: given.may_change,
             given: Some(given),
         }
     }
@@ -91,6 +100,8 @@ impl<'f> Held<'f> {
             local: self.local,
             within: self.within.clone(),
             holds: self.holds,
+            put: self.put,
+            may_change: self.may_change,
             perhaps: false,
         }
     }
