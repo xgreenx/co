@@ -4,7 +4,6 @@ use std::slice;
 
 use co_cli::cmd::hook::lines::Lines;
 use co_review::fresh::{
-    Over,
     TookRow,
     TookSeat,
 };
