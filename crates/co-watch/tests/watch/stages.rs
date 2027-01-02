@@ -1053,6 +1053,28 @@ fn a_request_shows_the_mover_that_the_daemon_found_last() {
     assert_eq!(next(), None);
 }
 
+/// Breaks: take a row for finished while a review, a check or its author still has something to do; or never, and a conversation
+/// that nobody goes on with is summed up.
+#[test]
+fn a_row_awaits_its_merge_once_nothing_else_is_left() {
+    let awaits = |mover: Mover, draft: bool| {
+        let epic = Epic::open();
+        epic.movers.finds(Some(mover));
+        let mut github = github();
+        github.ci.get_mut(URL).expect("the request").draft = draft;
+        let stages = epic.reads(github).serve(Ask::default());
+        let mut rows = stages.expect("the store reads").rows.into_values();
+        let oven = rows.find(|row| row.requests == [pull(URL)]);
+        oven.expect("the row of the request").awaits_merge()
+    };
+    assert!(awaits(Mover::Merger, false));
+    for does in [Does::Mend, Does::Answer, Does::Solve] {
+        assert!(!awaits(Mover::Author(does), false), "{does:?}");
+    }
+    assert!(!awaits(Mover::Reviewers(Vec::new()), false));
+    assert!(!awaits(Mover::Author(Does::Finish), true));
+}
+
 /// A merged change of the program itself is live once the program that runs holds it, and GitHub is asked that once.
 /// Breaks: take each merge for live; ask at each read.
 #[test]

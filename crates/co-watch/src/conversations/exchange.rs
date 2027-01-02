@@ -12,6 +12,7 @@ use std::{
     fmt,
     fs,
     io,
+    ops::Not,
     os::unix::fs::MetadataExt as _,
     path::{
         Path,
@@ -298,6 +299,9 @@ struct Move {
     /// The calls that open the action, from right before the transcript is written with them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     laid: Option<LaidCalls>,
+    /// Whether the daemon reads now what opens the action, which takes some seconds: a chat that starts meanwhile goes without it.
+    #[serde(default, skip_serializing_if = "Not::not")]
+    opens: bool,
 }
 
 impl Move {
@@ -623,13 +627,15 @@ impl Conversations {
         }))
     }
 
-    /// Whether the exchange of the chat of `session` began, and the staff log of `roster` does not have it yet or no conversation
-    /// lies in the chat: the log has the next one before that is laid. Where the chat itself asks, it does not end: the process
+    /// Whether the exchange of the chat of `session` began, and the staff log of `roster` does not have it yet, no conversation
+    /// lies in the chat or its action is being opened there: the log has the next one before that is laid. Where the chat itself asks, it does not end: the process
     /// that it ends came up again with the conversation that it was to leave.
     pub fn is_under_way(&self, roster: &Roster, session: &str) -> Result<bool, Refusal> {
         let moves: BTreeMap<String, Move> = self.under_way(MOVES)?;
         let one = moves.get(session);
-        Ok(one.is_some_and(|one| !one.is_written(session, roster) || !one.file.exists()))
+        Ok(one.is_some_and(|one| {
+            one.opens || !one.is_written(session, roster) || !one.file.exists()
+        }))
     }
 
     /// Where the conversation goes that lies in the chat of `session`.
@@ -1107,6 +1113,7 @@ impl<C: Chats> Exchange<C> {
             room: next.room,
             read: next.read.clone(),
             laid: None,
+            opens: false,
         };
         if one.stays(roster, session, &known).is_some() {
             one.read.clear();
@@ -1379,6 +1386,18 @@ impl<C: Chats> Exchange<C> {
         conversations: &Conversations,
         (session, one): (&str, &Move),
     ) -> Result<Option<LaidCalls>, Refusal> {
+        let waits = |laid: Option<LaidCalls>, opens| {
+            let stored = Move {
+                laid,
+                opens,
+                ..one.clone()
+            };
+            conversations.write_under_way(MOVES, session, &stored)
+        };
+        if one.opens {
+            // The daemon stopped over it.
+            waits(one.laid.clone(), false)?;
+        }
         let roster = self.store.reading().roster()?;
         let is_laid = roster.laid.get(session) == Some(&one.at);
         // A review lies in the conversation that the chat stays in, too.
@@ -1410,6 +1429,24 @@ impl<C: Chats> Exchange<C> {
             one.laid.iter().for_each(lands);
             return Ok(one.laid.clone());
         }
+        waits(None, true)?;
+        let laid = self.lay((session, one), (came, of), |laid| waits(Some(laid), true));
+        waits(laid.as_ref().ok().cloned().flatten(), false)?;
+        if let Ok(Some(laid)) = &laid {
+            lands(laid);
+        }
+        laid
+    }
+
+    /// Writes the calls that open the action of `one` behind the conversation in the chat of `session`, which `came` to it, in lines
+    /// of `of`: those that it holds now, none where there are none. `stores` has them right before they are written.
+    fn lay(
+        &self,
+        (session, one): (&str, &Move),
+        (came, of): (Came<'_>, LineOf<'_>),
+        stores: impl FnOnce(LaidCalls) -> Result<(), Refusal>,
+    ) -> Result<Option<LaidCalls>, Refusal> {
+        let transcript = Transcript::at(one.file.clone());
         let stands = || -> Result<(u64, u64), Refusal> {
             let file = fs::metadata(&one.file).map_err(Refusal::of)?;
             Ok((file.ino(), file.len()))
@@ -1432,17 +1469,12 @@ impl<C: Chats> Exchange<C> {
             commands: calls.into_iter().map(|call| call.command).collect(),
             left,
         };
-        let stored = Move {
-            laid: Some(laid.clone()),
-            ..one.clone()
-        };
-        conversations.write_under_way(MOVES, session, &stored)?;
+        stores(laid.clone())?;
         // One may have come up while the action was opened.
         if self.chats.runs(session)? || stands()? != stood {
             return Err(Refusal::new("the chat went on meanwhile"));
         }
         one.file.replace_with(&text).map_err(Refusal::of)?;
-        lands(&laid);
         Ok(Some(laid))
     }
 

@@ -149,6 +149,10 @@ struct State {
     code: Option<String>,
     /// Whether a process of the chat comes up while its review is opened.
     comes_up: bool,
+    /// Where the moves under way stand, for an opening that looks there.
+    moves: Option<PathBuf>,
+    /// What the move of the chat said while its review was opened.
+    opening: Option<String>,
     /// The conversations that have their review, each with the length of its transcript.
     has: Vec<(String, u64)>,
     /// The parts that were written down.
@@ -174,6 +178,10 @@ impl Opens for Fake {
         let calls = state.opens.clone();
         let calls = calls.ok_or_else(|| Refusal::new("somebody else has it"))?;
         state.up = state.comes_up;
+        let moves = state.moves.as_ref();
+        let there = moves.map(|moves| moves.join(format!("{}.json", came.session)));
+        let there = there.map(fs::read_to_string).transpose();
+        state.opening = there.map_err(Refusal::of)?;
         let marks = Marks {
             parts: calls.iter().map(|call| call.printed.clone()).collect(),
             head: Some(HEAD.parse().map_err(Refusal::of)?),
@@ -676,6 +684,36 @@ fn a_review_that_is_not_opened_is_taken_by_its_reader() -> Outcome {
         tell.text
     );
     assert_eq!(fs::read_to_string(case.file())?.lines().count(), 1);
+    Ok(())
+}
+
+/// What starts chats leaves one alone while its review is read for it. Breaks: start it meanwhile, and its reader takes the
+/// review by hand; or hold the message back that starts it once the review lies there, or nothing could be read of it.
+#[test]
+fn a_chat_is_left_alone_while_its_review_is_opened() -> Outcome {
+    for reads in [true, false] {
+        let mut case = Case::open()?;
+        let begins = r#"{"type":"user","uuid":"b-1","sessionId":"{conversation}","cwd":"{cwd}","timestamp":"{at}"}"#;
+        fs::write(case.build.path().join("begins.jsonl"), begins)?;
+        let id = StoreId::of(case.home.path())?;
+        let state = Home::at(case.home.path()).state_dir(&id);
+        let call = ShownCall {
+            command: "co pr take".to_owned(),
+            printed: "the change".to_owned(),
+        };
+        case.set(|chats| {
+            chats.opens = Some(if reads { vec![call] } else { Vec::new() });
+            chats.moves = Some(state.join("conversations/.moves"));
+        });
+        case.next(READS)?;
+        assert_eq!(case.pass(NOW)?.len(), 1);
+        let opening = case.chats.0.lock().expect("no panic").opening.clone();
+        let opening = opening.ok_or("it was not opened")?;
+        assert!(opening.contains(r#""opens":true"#), "{opening}");
+        assert!(!case.is_under_way()?, "the message starts it now");
+        let there = fs::read_to_string(case.file())?;
+        assert_eq!(there.contains("the change"), reads);
+    }
     Ok(())
 }
 
