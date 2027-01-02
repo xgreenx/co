@@ -305,7 +305,11 @@ fn a_manager_whom_only_a_task_names_keeps_its_longer_conversation() {
     );
     let ran = case.co("manager", &["hook", "compact"], &input);
     assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""));
-    assert!(ran.out.contains("is compacted at 600000"), "{}", ran.out);
+    assert!(
+        ran.out.contains("is compacted once a call read 600000"),
+        "{}",
+        ran.out
+    );
 }
 
 /// Breaks: shorten a conversation of a review where one of work is; hold one of work as long; shorten it where the daemon does not
@@ -332,7 +336,7 @@ fn a_conversation_that_holds_a_review_is_compacted_later() {
         fs::write(&transcript, call).expect("a transcript");
         let said = hook("PreCompact", &["hook", "compact"]);
         assert!(
-            said.is_empty() || said.contains("compacted at 600000"),
+            said.is_empty() || said.contains("compacted once a call read 600000"),
             "{said}"
         );
         !said.is_empty()

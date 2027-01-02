@@ -119,9 +119,9 @@ fn the_printed_settings_call_co_s_own_commands_with_its_git_settings()
 
 /// The manager's compaction waits until its conversation has its role's size. A subagent's does not, whose context the
 /// transcript does not count, nor one of a model with a smaller context, nor one whose size does not read, nor one without a
-/// role. A developer's waits where no daemon says whether it holds a review. Breaks: hold at the size itself, leave out the
-/// least of the window, count nothing of a text that was laid before the first call or of what each
-/// conversation begins with, or take no answer for work.
+/// role, nor one that the model refused as too long. A developer's waits where no daemon says whether it holds a review.
+/// Breaks: hold at the size itself or after a refusal, leave out the least of the window, count nothing of a text that was laid
+/// before the first call or of what each conversation begins with, or take no answer for work.
 #[test]
 fn a_compaction_waits_until_the_conversation_has_its_role_s_size()
 -> Result<(), Box<dyn Error>> {
@@ -154,16 +154,33 @@ fn a_compaction_waits_until_the_conversation_has_its_role_s_size()
             tokens - 2
         )
     };
-    assert_eq!(
-        compact(Some("manager"), &holding(599_999), "")?,
-        "{\"decision\":\"block\",\"reason\":\"the conversation holds 599999 tokens, and is compacted at 600000\"}\n"
+    let held = compact(Some("manager"), &holding(599_999), "")?;
+    assert!(
+        held.starts_with("{\"decision\":\"block\",\"reason\":"),
+        "{held}"
     );
+    assert!(
+        held.contains("is compacted once a call read 600000"),
+        "{held}"
+    );
+    // More came since the last call than any model takes.
+    let laid = format!("{}\n{}", holding(60_000), "a".repeat(5_000_000));
+    assert!(!compact(Some("manager"), &laid, "")?.is_empty());
+    let refused = r#"{"type":"assistant","apiError":"prompt_too_long","message":{"usage":{"input_tokens":0}}}"#;
+    let refused = format!("{laid}\n{refused}");
     let laid = compact(Some("manager"), &"a".repeat(625_000), "")?;
-    assert!(laid.contains("is compacted at 600000"), "{laid}");
+    assert!(
+        laid.contains("is compacted once a call read 600000"),
+        "{laid}"
+    );
     let unsaid = compact(Some("developer"), &holding(380_000), "")?;
-    assert!(unsaid.contains("is compacted at 600000"), "{unsaid}");
+    assert!(
+        unsaid.contains("is compacted once a call read 600000"),
+        "{unsaid}"
+    );
     for (role, context, more) in [
         (Some("manager"), "a".repeat(615_000), ""),
+        (Some("manager"), refused, ""),
         (Some("manager"), holding(600_000), ""),
         (Some("manager"), holding(199_999), ""),
         (Some("manager"), holding(500_000), r#","agent_id":"a-1""#),

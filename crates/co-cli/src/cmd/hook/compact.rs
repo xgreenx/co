@@ -51,6 +51,8 @@ pub(crate) struct Fullness {
     pub(crate) tokens: u64,
     /// About how many it holds with what came since, such as a review that was laid whole.
     about: u64,
+    /// Whether the model refused it since that call, as longer than it takes.
+    is_too_long: bool,
     /// The size that its member's role gives it, or the review that it holds.
     pub(crate) compaction: Compaction,
 }
@@ -71,7 +73,11 @@ impl Fullness {
         let Some(compaction) = ctx.company.build().compaction(role.as_deref())? else {
             return Ok(None);
         };
-        let ContextSize { read, since } = Transcript::at(path)
+        let ContextSize {
+            read,
+            since,
+            is_too_long,
+        } = Transcript::at(path)
             .size()
             .map_err(|e| Refusal::new(format!("the transcript did not read: {e}")))?;
         let length = ctx.company.build().review_length()?;
@@ -92,6 +98,7 @@ impl Fullness {
         Ok(Some(Fullness {
             tokens,
             about,
+            is_too_long,
             compaction,
         }))
     }
@@ -148,7 +155,8 @@ impl CompactHook {
         Ok(ExitCode::SUCCESS)
     }
 
-    /// Why the compaction waits; none where it goes on, as a subagent's does: its context is not the transcript's.
+    /// Why the compaction waits; none where it goes on, as a subagent's does: its context is not the transcript's. So does that of
+    /// a conversation which the model refused as too long: no later call would tell a larger size.
     fn waits(&self, ctx: &Context<'_>, text: &str) -> Result<Option<String>, Refusal> {
         let input: CompactInput = serde_json::from_str(text).map_err(|e| {
             Refusal::new(format!("standard input is no PreCompact hook input: {e}"))
@@ -160,13 +168,15 @@ impl CompactHook {
         };
         let full = Fullness::of(ctx, &conversation, path, DEADLINE)?;
         Ok(full
-            .filter(|full| full.compaction.waits(full.tokens, full.about))
+            .filter(|full| {
+                !full.is_too_long && full.compaction.waits(full.tokens, full.about)
+            })
             .map(
                 |Fullness {
-                     tokens, compaction, ..
+                     about, compaction, ..
                  }| {
                     format!(
-                        "the conversation holds {tokens} tokens, and is compacted at {}",
+                        "the conversation holds about {about} tokens, and is compacted once a call read {}",
                         compaction.at
                     )
                 },

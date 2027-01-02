@@ -71,15 +71,25 @@ fn a_conversation_holds_what_its_last_call_read() {
     assert!(!last.is_compacted);
 }
 
+/// The answer that Claude Code writes where the model takes no conversation of that length.
+const REFUSED: &str = "{\"type\":\"assistant\",\"apiError\":\"prompt_too_long\",\"message\":{\"usage\":{\"input_tokens\":0}}}\n";
+
 /// Breaks: leave out what came behind the last call, and a review that was laid whole counts as nothing; count what stood before a
-/// compaction; or end at a subagent's call, or at an answer that read nothing, as that of a failed call.
+/// compaction; end at a subagent's call, or at an answer that read nothing, as that of a failed call; or take any failed call, or one
+/// before the last that read something, for a refusal of the conversation's length.
 #[test]
 fn a_conversation_s_size_tells_what_came_since_its_last_call() {
     let folder = tempfile::tempdir().unwrap();
     let path = folder.path().join("a.jsonl");
     let size = |lines: &[&str]| {
         fs::write(&path, lines.concat()).unwrap();
-        let ContextSize { read, since } = Transcript::at(path.clone()).size().unwrap();
+        let size = Transcript::at(path.clone()).size().unwrap();
+        let ContextSize {
+            read,
+            since,
+            is_too_long,
+        } = size;
+        assert_eq!(is_too_long, lines.last() == Some(&REFUSED));
         (read, usize::try_from(since).unwrap())
     };
     let call = "{\"type\":\"assistant\",\"message\":{\"usage\":{\"input_tokens\":7}}}\n";
@@ -102,6 +112,13 @@ fn a_conversation_s_size_tells_what_came_since_its_last_call() {
         size(&[text, call, boundary, text]),
         (None, boundary.len() + text.len())
     );
+    assert_eq!(
+        size(&[call, REFUSED]),
+        (Some(7), call.len() + REFUSED.len())
+    );
+    assert_eq!(size(&[REFUSED, call]), (Some(7), call.len()));
+    assert_eq!(size(&[REFUSED, boundary]), (None, boundary.len()));
+    assert_eq!(size(&[text, REFUSED]), (None, text.len() + REFUSED.len()));
 }
 
 /// Breaks: tell the size from before a compaction; or take a text that names one for it.

@@ -16,6 +16,9 @@ use crate::{
 /// The entry that a compaction writes: what comes after it is the shorter conversation.
 const COMPACTED: &str = "compact_boundary";
 
+/// How Claude Code names the error of a call whose conversation is longer than the model takes.
+const TOO_LONG: &str = "prompt_too_long";
+
 /// What the lines of [`Answered`] hold.
 const KINDS: [&[u8]; 2] = [br#""usage""#, br#""compact_boundary""#];
 
@@ -28,6 +31,8 @@ struct Answered {
     is_sidechain: bool,
     timestamp: Option<Timestamp>,
     subtype: Option<String>,
+    /// Why the call failed.
+    api_error: Option<String>,
     message: Option<Message>,
 }
 
@@ -76,6 +81,8 @@ pub struct ContextSize {
     pub read: Option<u64>,
     /// The bytes that its transcript has from that call on, or from the compaction: what the next call reads besides.
     pub since: u64,
+    /// Whether the model refused a call since, as the conversation is longer than it takes.
+    pub is_too_long: bool,
 }
 
 /// A call of the model.
@@ -102,21 +109,28 @@ impl Transcript {
         let file = File::open(self.path())?;
         let end = file.metadata()?.len();
         let mut lines = Backwards::<Answered>::before(file, end, &KINDS)?;
+        let mut is_too_long = false;
         while let Some(answered) = lines.next() {
             let answered = answered?;
             let is_compacted = answered.subtype.as_deref() == Some(COMPACTED);
             let read = answered.read().filter(|_| !is_compacted);
-            if answered.is_sidechain || !is_compacted && read.is_none() {
+            if answered.is_sidechain {
+                continue;
+            }
+            if !is_compacted && read.is_none() {
+                is_too_long |= answered.api_error.as_deref() == Some(TOO_LONG);
                 continue;
             }
             return Ok(ContextSize {
                 read,
                 since: end.saturating_sub(lines.at()),
+                is_too_long,
             });
         }
         Ok(ContextSize {
             read: None,
             since: end,
+            is_too_long,
         })
     }
 
