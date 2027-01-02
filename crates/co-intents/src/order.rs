@@ -1,6 +1,7 @@
 //! What has run before a place.
 
 use crate::{
+    above::Above,
     bound::Left,
     facts::{
         Block,
@@ -54,6 +55,7 @@ pub(crate) struct Order<'p, 'f> {
     /// Whether the end of a value may run one of them, where its type does not tell all that it holds.
     ends: bool,
     known: RefCell<HashMap<usize, Rc<Steps>>>,
+    above: Above<'p, 'f>,
     bound: Rc<Left>,
     /// Whether all who may run one of them were found.
     whole: bool,
@@ -71,6 +73,7 @@ impl<'p, 'f> Order<'p, 'f> {
             ends: false,
             types: BTreeSet::new(),
             known: RefCell::new(HashMap::new()),
+            above: Above::new(program, Rc::clone(&bound)),
             may: BTreeSet::new(),
             always: BTreeSet::new(),
             of,
@@ -341,55 +344,12 @@ impl<'p, 'f> Order<'p, 'f> {
     }
 
     /// What the ways to `spot` say of whether one of them ran before: in its function, and where that leaves it open, in
-    /// whatever runs the function, each place once.
+    /// whatever runs the function.
     pub(crate) fn before(&self, spot: Spot) -> Ways<'p, 'f> {
-        let program = self.program;
-        let mut all = Ways::default();
-        let mut seen = BTreeSet::from([(spot, None)]);
-        // Behind a place stands where the closure was made by which the way went up to it.
-        let mut todo = vec![(spot, None)];
-        while let Some((spot, late)) = todo.pop() {
-            self.take_for(spot.body);
-            if !self.whole || self.bound.is_over() {
-                all.add(Ways::open(|| Left::WHY.to_owned()));
-                break;
-            }
-            let (here, goes_on) = self.here(spot);
-            all.add(here);
-            if !goes_on {
-                continue;
-            }
-            let path = program.bodies[spot.body].facts.path;
-            let closure = program.bodies[spot.body].is_closure();
-            let (runs, unseen) = program.runs_of(spot.body);
-            if runs.is_empty() && unseen.is_none() {
-                all.add(match late {
-                    // It runs later than it is made, and so may one of them.
-                    Some(made) => Ways::open(move || {
-                        format!(
-                            "the closure made at {} may run later",
-                            program.told(made)
-                        )
-                    }),
-                    None => Ways::no(move || {
-                        format!("nothing that leads to {} runs it", short(path))
-                    }),
-                });
-            }
-            if let Some(why) = unseen {
-                all.add(Ways::open(move || why.clone()));
-            }
-            for &run in runs {
-                let next = (run, late.or_else(|| closure.then_some(run)));
-                if seen.insert(next) {
-                    todo.push(next);
-                }
-            }
-            if all.full() {
-                break;
-            }
+        if !self.whole {
+            return Ways::open(|| Left::WHY.to_owned());
         }
-        all
+        self.above.ways(spot, &|spot| self.here(spot))
     }
 
     /// What the ways from the start of its function to `spot` say, and whether one of them says nothing.
