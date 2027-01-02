@@ -103,9 +103,9 @@ impl Puts for Draft {
             dynamic: false,
             args: arg.into_iter().collect(),
             result,
-            types: Vec::new(),
-            run: Vec::new(),
-            hidden: Vec::new(),
+            types: Box::default(),
+            run: Box::default(),
+            hidden: Box::default(),
             by: None,
             next: Some(1),
             line: 1,
@@ -194,7 +194,7 @@ fn a_field_of_a_type_that_was_not_read_is_not_told_by_its_setters() {
     let set = Write {
         to: field.clone(),
         makes: Makes::Same,
-        of: vec![Value::Place(path.clone())],
+        of: vec![Value::Place(path.clone())].into(),
         line: 1,
     };
     draft.function("sets", Vec::new(), ("path", None, path), vec![set]);
@@ -210,7 +210,7 @@ fn a_field_of_a_type_that_was_not_read_is_not_told_by_its_setters() {
     let other = Write {
         to: made,
         makes: Makes::Made(draft.name("other::Other".to_owned())),
-        of: vec![fixed],
+        of: vec![fixed].into(),
         line: 1,
     };
     draft.function("makes", vec![other], ("act", None, answer), Vec::new());
@@ -294,13 +294,13 @@ impl Asked {
         let writes = Write {
             to: value,
             makes: self.makes,
-            of: self.of,
+            of: self.of.into(),
             line: 1,
         };
         let written = Write {
             to: answer.clone(),
             makes: Makes::Made(draft.name("made::Written".to_owned())),
-            of: vec![Value::Place(given)],
+            of: vec![Value::Place(given)].into(),
             line: 1,
         };
         draft.function(name, vec![writes], ("act", None, answer), vec![written]);
@@ -392,7 +392,7 @@ fn each_kind_of_the_facts_has_an_answer() {
         let name = format!("value_{}_{at}", value.kind());
         let asked = Asked {
             makes: Makes::Same,
-            of: vec![value],
+            of: vec![value].into(),
             step: None,
             end: End::Go(1),
         };
@@ -403,23 +403,23 @@ fn each_kind_of_the_facts_has_an_answer() {
         to: first,
         real: first,
         dynamic: false,
-        args: vec![path.clone()],
+        args: vec![path.clone()].into(),
         result: draft.place(1, false),
-        types: Vec::new(),
-        run: Vec::new(),
-        hidden: Vec::new(),
+        types: Box::default(),
+        run: Box::default(),
+        hidden: Box::default(),
         by: None,
         next: Some(1),
         line: 1,
     };
     let switch = End::Switch {
         on: Value::Untold(Vec::new()),
-        values: Vec::new(),
+        values: Box::default(),
         other: 1,
     };
     let drop = End::Drop {
         of: unset,
-        runs: Vec::new(),
+        runs: Box::default(),
         next: 1,
         line: 1,
     };
@@ -436,7 +436,7 @@ fn each_kind_of_the_facts_has_an_answer() {
         let name = format!("end_{}", end.kind());
         let asked = Asked {
             makes: Makes::Same,
-            of: vec![path.clone()],
+            of: vec![path.clone()].into(),
             step: None,
             end,
         };
@@ -466,7 +466,7 @@ fn a_program_is_told_apart_from_its_library() {
         let write = Write {
             to: answer.clone(),
             makes: Makes::Made(program.name("made::Written@program".to_owned())),
-            of: vec![given],
+            of: vec![given].into(),
             line: 1,
         };
         program.function(name, Vec::new(), (calls, None, made), vec![write]);
@@ -495,7 +495,7 @@ fn made_in(steps: usize) -> Draft {
     let write = Write {
         to: answer,
         makes: Makes::Made(draft.name("made::Written".to_owned())),
-        of: vec![Value::Place(made.clone())],
+        of: vec![Value::Place(made.clone())].into(),
         line: 1,
     };
     draft.function("writes", Vec::new(), ("step0", None, made), vec![write]);
@@ -527,13 +527,13 @@ fn functions_that_answer_one_another_lead_to_no_answer() {
         let back = Write {
             to: draft.place(0, false),
             makes: Makes::Same,
-            of: of(&mut draft, answer),
+            of: of(&mut draft, answer).into(),
             line: 1,
         };
         let made = Write {
             to: draft.place(0, false),
             makes: Makes::Made(draft.name("made::Written".to_owned())),
-            of: of(&mut draft, name),
+            of: of(&mut draft, name).into(),
             line: 2,
         };
         let call = ("path", None, draft.place(1, false));
@@ -560,7 +560,7 @@ fn a_place_behind_the_bound_is_no_yes_and_no_no() {
         let write = Write {
             to: draft.place(0, false),
             makes: Makes::Made(draft.name("made::Written".to_owned())),
-            of: vec![Value::Fixed(draft.name("7".to_owned()))],
+            of: vec![Value::Fixed(draft.name("7".to_owned()))].into(),
             line: 2,
         };
         let call = ("other", None, draft.place(1, false));

@@ -18,6 +18,7 @@ mod draft;
 mod index;
 mod purse;
 mod stored;
+mod values;
 
 pub use draft::Draft;
 pub use index::{
@@ -30,6 +31,7 @@ pub use stored::{
     NoFacts,
     Unread,
 };
+pub use values::Values;
 
 use serde::{
     Deserialize,
@@ -335,8 +337,7 @@ pub struct Write<T> {
     /// What is done with the values.
     pub makes: Makes<T>,
     /// The values.
-    #[serde(deserialize_with = "purse::list")]
-    pub of: Vec<Value<T>>,
+    pub of: Values<T>,
     /// The line, from 1.
     pub line: u32,
 }
@@ -363,8 +364,8 @@ pub enum End<T> {
         /// What decides.
         on: Value<T>,
         /// Each number with the block that it leads to.
-        #[serde(deserialize_with = "purse::list")]
-        values: Vec<(T, usize)>,
+        #[serde(deserialize_with = "purse::fixed")]
+        values: Box<[(T, usize)]>,
         /// The block for any other.
         other: usize,
     },
@@ -374,8 +375,8 @@ pub enum End<T> {
         of: Place<T>,
         /// The functions `Drop::drop` that run there, those of its parts among them; an empty one where its type does not
         /// tell all that it holds, as behind `dyn`.
-        #[serde(deserialize_with = "purse::list")]
-        runs: Vec<T>,
+        #[serde(deserialize_with = "purse::fixed")]
+        runs: Box<[T]>,
         /// The block that follows.
         next: usize,
         /// The line, from 1.
@@ -439,22 +440,21 @@ pub struct Call<T> {
     /// Whether only the running program knows which one runs.
     pub dynamic: bool,
     /// What it is given.
-    #[serde(deserialize_with = "purse::list")]
-    pub args: Vec<Value<T>>,
+    pub args: Values<T>,
     /// Where its answer goes.
     pub result: Place<T>,
     /// Of a call into another crate, the structs and enums of ours in what it is given, in what it answers and in what it
     /// is called for; an empty one stands for a type that the code does not name, as behind `dyn`.
-    #[serde(deserialize_with = "purse::list")]
-    pub types: Vec<T>,
+    #[serde(deserialize_with = "purse::fixed")]
+    pub types: Box<[T]>,
     /// The numbers of the arguments, from 0, that whoever has them can run: a closure, a function by its name or by a
     /// pointer, and what is bound by `Fn`, also behind a borrow or a box.
-    #[serde(deserialize_with = "purse::list")]
-    pub run: Vec<usize>,
+    #[serde(deserialize_with = "purse::fixed")]
+    pub run: Box<[usize]>,
     /// The numbers of the arguments, from 0, in which something lies that runs a function which their type does not name: a
     /// function pointer, or a function, an iterator or a future behind `dyn` or a type's parameter.
-    #[serde(deserialize_with = "purse::list")]
-    pub hidden: Vec<usize>,
+    #[serde(deserialize_with = "purse::fixed")]
+    pub hidden: Box<[usize]>,
     /// What holds the function that runs, where the code names none.
     pub by: Option<Value<T>>,
     /// The block that follows; none where it never comes back.

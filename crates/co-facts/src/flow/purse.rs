@@ -72,6 +72,32 @@ where
     from.deserialize_seq(Parts(PhantomData))
 }
 
+/// A list that never grows, for which the memory is there.
+pub(crate) fn fixed<'de, D, T>(from: D) -> Result<Box<[T]>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    list(from).map(Vec::into_boxed_slice)
+}
+
+/// `all` and the parts that are still to be read behind them, for which the memory is there.
+pub(crate) fn rest<'de, A, T>(mut all: Vec<T>, mut parts: A) -> Result<Vec<T>, A::Error>
+where
+    A: SeqAccess<'de>,
+    T: Deserialize<'de>,
+{
+    take(size_of::<T>() * all.len())?;
+    // The bytes may name any length, so no more than this is made ready for it.
+    all.reserve_exact(parts.size_hint().unwrap_or(0).min(READY));
+    while let Some(part) = parts.next_element()? {
+        take(size_of::<T>())?;
+        all.push(part);
+    }
+    all.shrink_to_fit();
+    Ok(all)
+}
+
 /// A value in a place of its own, for which the memory is there.
 pub(crate) fn boxed<'de, D, T>(from: D) -> Result<Box<T>, D::Error>
 where
@@ -101,14 +127,7 @@ impl<'de, T: Deserialize<'de>> Visitor<'de> for Parts<T> {
         f.write_str("a list")
     }
 
-    fn visit_seq<A: SeqAccess<'de>>(self, mut parts: A) -> Result<Vec<T>, A::Error> {
-        // The bytes may name any length, so no more than this is made ready for it.
-        let mut all = Vec::with_capacity(parts.size_hint().unwrap_or(0).min(READY));
-        while let Some(part) = parts.next_element()? {
-            take(size_of::<T>())?;
-            all.push(part);
-        }
-        all.shrink_to_fit();
-        Ok(all)
+    fn visit_seq<A: SeqAccess<'de>>(self, parts: A) -> Result<Vec<T>, A::Error> {
+        rest(Vec::new(), parts)
     }
 }

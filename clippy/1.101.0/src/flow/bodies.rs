@@ -704,7 +704,7 @@ impl<'tcx> Reader<'tcx> {
                     block.writes.push(Write {
                         to: whole(to),
                         makes,
-                        of: vec![Value::Place(whole(of))],
+                        of: vec![Value::Place(whole(of))].into(),
                         line,
                     });
                 };
@@ -1054,7 +1054,7 @@ impl<'tcx> Reader<'tcx> {
             Some(Write {
                 to,
                 makes,
-                of,
+                of: of.into(),
                 line: self.line(one.source_info.span),
             })
         });
@@ -1064,7 +1064,7 @@ impl<'tcx> Reader<'tcx> {
         let untold = |to| Write {
             to,
             makes: Makes::Untold,
-            of: Vec::new(),
+            of: Vec::new().into(),
             line,
         };
         let end = match &end.kind {
@@ -1106,7 +1106,7 @@ impl<'tcx> Reader<'tcx> {
                     dynamic,
                     args: args.iter().map(|one| self.value(body, &one.node)).collect(),
                     result: self.place(body, destination),
-                    types,
+                    types: types.into(),
                     run,
                     hidden,
                     by,
@@ -1126,7 +1126,7 @@ impl<'tcx> Reader<'tcx> {
             },
             TerminatorKind::Drop { place, target, .. } => End::Drop {
                 of: self.place(body, place),
-                runs: self.drops(place.ty(body, self.tcx).ty),
+                runs: self.drops(place.ty(body, self.tcx).ty).into(),
                 next: target.as_usize(),
                 line,
             },
