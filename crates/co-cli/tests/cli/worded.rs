@@ -1,9 +1,6 @@
 //! The word on an order of the owner's, as the commands take it: with the decision, with the rows that build it and by itself.
 
-use std::{
-    fs,
-    process::ExitCode,
-};
+use std::process::ExitCode;
 
 use crate::company::Desk;
 

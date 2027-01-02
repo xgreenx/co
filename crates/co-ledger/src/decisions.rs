@@ -129,6 +129,7 @@ pub use word::{
     SaysError,
     Sentence,
     WordGiven,
+    WordOn,
 };
 
 use std::{

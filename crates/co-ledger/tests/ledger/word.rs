@@ -38,6 +38,7 @@ use co_ledger::{
         Says,
         Wanted,
         WordGiven,
+        WordOn,
     },
 };
 use co_store::{
@@ -146,7 +147,16 @@ impl Shop {
             by: "ada",
             at: "2026-12-17T11:00:00+00:00".parse()?,
         };
-        let word = ledger.word((held, &typed), says, &rows, signature, &approvals())?;
+        let word = ledger.word(
+            WordOn {
+                order: held,
+                typed: &typed,
+                rows: &rows,
+            },
+            says,
+            signature,
+            &approvals(),
+        )?;
         store.write(|write| write.add_rows(&[word.line()], "a word"))?;
         Ok(word)
     }

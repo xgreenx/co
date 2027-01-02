@@ -479,6 +479,7 @@ pub(super) const UNMEASURED: &[&str] = &[
     "decision show",
     "decision sort",
     "decision tie",
+    "decision word",
     "decision work",
     "disk",
     "gh-app gh",

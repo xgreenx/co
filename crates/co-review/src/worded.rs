@@ -22,6 +22,7 @@ use co_ledger::{
         RowText,
         Says,
         WordGiven,
+        WordOn,
     },
 };
 use co_messages::question::{
@@ -213,9 +214,12 @@ impl Company<'_> {
                 at: write.now().into(),
             };
             given.push(ledger.word(
-                (order, &typed),
+                WordOn {
+                    order,
+                    typed: &typed,
+                    rows,
+                },
                 &says,
-                rows,
                 signature,
                 &self.config.approvals,
             )?);

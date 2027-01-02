@@ -36,6 +36,7 @@ use super::{
     Open,
     QuestionError,
     Questioning,
+    owner::Apart,
 };
 use crate::{
     answer::{
@@ -155,7 +156,15 @@ impl Answer<DifferRoute> for Questioning {
             ..ask
         };
         let his = Some(His::Decision(difference.order));
-        let placed = self.straight_about(by, &scene, ask, his, Some(difference))?;
+        let placed = self.straight_about(
+            by,
+            &scene,
+            ask,
+            Apart {
+                his,
+                difference: Some(difference),
+            },
+        )?;
         Ok(placed.id)
     }
 }
@@ -189,7 +198,7 @@ impl Questioning {
 
     /// `told`, where each open question about a difference shows its words only to a `caller` who may read those of the
     /// order that it is from.
-    pub(super) fn without_orders(
+    pub(crate) fn without_orders(
         &self,
         told: TaskQuestions,
         caller: &Session,

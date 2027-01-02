@@ -170,13 +170,6 @@ pub enum DifferenceState {
     Refused,
 }
 
-impl DifferenceState {
-    /// Whether the rows that it stands on go on with it.
-    pub fn goes_ahead(self) -> bool {
-        self == DifferenceState::Agreed
-    }
-}
-
 impl fmt::Display for DifferenceState {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -299,6 +292,17 @@ impl WordGiven {
     fn is_for(&self, row: &Subtask) -> bool {
         self.rows.iter().any(|given| given.row == *row)
     }
+}
+
+/// What a word is given on.
+#[derive(Clone, Copy, Debug)]
+pub struct WordOn<'a> {
+    /// The order.
+    pub order: &'a Decision,
+    /// The words that the owner typed there.
+    pub typed: &'a str,
+    /// The rows that it is for; none for a word on the order itself.
+    pub rows: &'a [RowText],
 }
 
 /// Numbers of sentences, as a command takes them: `2,5-8`.
@@ -905,14 +909,12 @@ impl Ledger {
         !written && !difference.features.is_empty()
     }
 
-    /// The word `says` on `order`, whose typed words are `typed`, signed `signature`: for `rows`, or on the order itself
-    /// where there are none. Refused where it names a sentence, a feature or a difference that is not there, leaves out one
+    /// The word `says` on an order, signed `signature`. Refused where it names a sentence, a feature or a difference that is not there, leaves out one
     /// that stands on a row, gives one that stands already in the same words, or holds a credential.
     pub fn word(
         &self,
-        (order, typed): (&Decision, &str),
+        WordOn { order, typed, rows }: WordOn<'_>,
         says: &Says,
-        rows: &[RowText],
         Signature { by, at }: Signature<'_>,
         approvals: &Approvals,
     ) -> Result<WordGiven, Refusal> {

@@ -295,6 +295,14 @@ impl Placed {
     }
 }
 
+/// What sets a question that goes straight to the owner apart from others.
+pub(crate) struct Apart {
+    /// What makes it the owner's, where neither its answers nor its asker does.
+    pub(crate) his: Option<His>,
+    /// The difference from an order that it asks about.
+    pub(crate) difference: Option<DifferenceId>,
+}
+
 impl Questioning {
     /// Puts `open` on the owner's list for a manager, in the write that takes it from the members.
     pub(crate) fn to_owner(
@@ -324,17 +332,24 @@ impl Questioning {
         ask: Asking,
         his: Option<His>,
     ) -> Result<Placed, Refusal> {
-        self.straight_about(by, scene, ask, his, None)
+        self.straight_about(
+            by,
+            scene,
+            ask,
+            Apart {
+                his,
+                difference: None,
+            },
+        )
     }
 
-    /// The same, about `difference` from an order where there is one: refused where a question about it is out already.
+    /// The same, with what sets the question `Apart`: refused where one about its difference is out already.
     pub(crate) fn straight_about(
         &self,
         by: &answer::Asking,
         scene: &Scene,
         ask: Asking,
-        his: Option<His>,
-        difference: Option<DifferenceId>,
+        Apart { his, difference }: Apart,
     ) -> Result<Placed, Refusal> {
         let put = ToOwner {
             advice: ask.because.clone().unwrap_or_default(),

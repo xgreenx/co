@@ -21,7 +21,6 @@ use co_core::{
 use co_ledger::{
     Signature,
     decisions::{
-        Decision,
         Difference,
         DifferencePlans,
         DifferenceState,
@@ -36,6 +35,7 @@ use co_ledger::{
         Says,
         Sentence,
         WordGiven,
+        WordOn,
     },
 };
 use co_messages::question::{
@@ -247,7 +247,7 @@ impl DecisionWord {
             }
             let says = says.of(self.id, &[self.id])?;
             let typed = ledger.typed(order, write)?;
-            let word = office.worded(write, (&ledger, order, &typed), &says, &rows)?;
+            let word = office.worded(write, &ledger, WordOn { order, typed: &typed, rows: &rows }, &says)?;
             let new: Vec<DifferenceId> =
                 word.otherwise.iter().map(|one| one.id).collect();
             company.can_ask(write, &new, self.task.as_ref())?;
@@ -257,13 +257,13 @@ impl DecisionWord {
 }
 
 impl Pen<'_> {
-    /// Records `says` on `order`, of `ledger`, for `rows`.
+    /// Records `says` on what `on` names, of `ledger`.
     pub(crate) fn worded(
         &self,
         write: &mut Write<'_>,
-        (ledger, order, typed): (&Ledger, &Decision, &str),
+        ledger: &Ledger,
+        on: WordOn<'_>,
         says: &Says,
-        rows: &[RowText],
     ) -> Result<WordGiven, Refusal> {
         let by = self.caller()?;
         let signature = Signature {
@@ -271,7 +271,7 @@ impl Pen<'_> {
             at: self.now,
         };
         let approvals = &self.config.approvals;
-        let word = ledger.word((order, typed), says, rows, signature, approvals)?;
+        let word = ledger.word(on, says, signature, approvals)?;
         write.add_rows(&[word.line()], "what will be otherwise than an order says")?;
         Ok(word)
     }
@@ -302,7 +302,16 @@ impl Pen<'_> {
                  of the sentence, or feature>: <what comes instead>; why: <why>\"`"
             )));
         }
-        let word = self.worded(write, (&ledger, order, &typed), &says, &[])?;
+        let word = self.worded(
+            write,
+            &ledger,
+            WordOn {
+                order,
+                typed: &typed,
+                rows: &[],
+            },
+            &says,
+        )?;
         let open = ledger.open_sentences(
             order,
             &typed,

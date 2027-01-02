@@ -100,16 +100,24 @@ impl DecisionAdd {
                 .map(|held| held.line())
                 .collect()
         });
+        let worded = sentences.is_empty() || self.says.says().says_otherwise();
+        let lacks: Vec<&str> = read
+            .as_ref()
+            .map(|_| "keep")
+            .into_iter()
+            .chain((!worded).then_some("otherwise"))
+            .collect();
         Ok(Asked {
             near: near.unwrap_or_default(),
-            line: self.again(words, read.is_some(), !sentences.is_empty())?,
+            line: self.again(words, &lacks)?,
             sentences,
             read,
         })
     }
 
-    /// The call that records it with `words`, each answer given so far in place and `…` for each missing one.
-    fn again(&self, words: &str, unread: bool, worded: bool) -> Result<String, Refusal> {
+    /// The call that records it with `words`, each answer given so far in place and `…` for each missing one, `lacks`
+    /// too.
+    fn again(&self, words: &str, lacks: &[&'static str]) -> Result<String, Refusal> {
         let answer = |given: Option<String>| given.unwrap_or_else(|| MISSING.to_owned());
         let reach = &self.reach;
         let of_task = !matches!(reach.whom, Some(Whom::Wider(_)));
@@ -126,7 +134,6 @@ impl DecisionAdd {
             ("message", self.message.clone()),
             ("on", self.on.clone()),
             ("item", self.item.map(|n| n.to_string())),
-            ("keep", unread.then(|| MISSING.to_owned())),
             ("word", self.word.map(|word| word.to_string())),
             (
                 "for",
@@ -166,12 +173,9 @@ impl DecisionAdd {
             .iter()
             .map(|keep| ("keep", Some(keep.to_string())));
         let says = self.says.given();
-        let lacks = worded && !self.says.says().says_otherwise();
-        let says = says
-            .into_iter()
-            .chain(lacks.then(|| ("otherwise", MISSING.to_owned())))
-            .map(|(name, value)| (name, Some(value)));
-        for (name, value) in flags.into_iter().chain(keeps).chain(says) {
+        let says = says.into_iter().map(|(name, value)| (name, Some(value)));
+        let lacks = lacks.iter().map(|name| (*name, Some(MISSING.to_owned())));
+        for (name, value) in flags.into_iter().chain(keeps).chain(says).chain(lacks) {
             if let Some(value) = value {
                 let quoted = try_quote(&value)
                     .map_err(|error| Refusal::new(format!("--{name}: {error}")))?;

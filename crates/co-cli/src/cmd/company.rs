@@ -291,7 +291,7 @@ handed! {
         Shape(ShapeArgs),
         Unassign(UnassignArgs),
         Handover(HandoverArgs),
-        Plan(PlanArgs),
+        Plan(Box<PlanArgs>),
         Route(RouteArgs),
         Point(PointArgs),
         Summary(SummaryArgs),
