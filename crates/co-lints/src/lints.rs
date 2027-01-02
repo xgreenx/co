@@ -46,6 +46,8 @@ const COPIED: &str = "copied-block";
 const RUST: &[&str] = &[".rs"];
 /// How the names of contracts end.
 const CONTRACTS: &[&str] = &[".sol"];
+/// Both.
+const RUST_AND_CONTRACTS: &[&str] = &[".rs", ".sol"];
 
 /// A lint: what it is called, what the author of a change is asked at each place it finds, and how it finds them.
 #[derive(Debug)]
@@ -179,7 +181,7 @@ impl Lint {
             question: "Which one goes, or why may they differ?",
             starts: LintMode::Told,
             reads: Script::READS,
-            compiled: CONTRACTS,
+            compiled: RUST_AND_CONTRACTS,
             needs_types: false,
             finds: Finds::InTree(|tree| {
                 let [project, before] = tree.projects();
@@ -201,7 +203,7 @@ impl Lint {
             question: "Which one goes?",
             starts: LintMode::Told,
             reads: Tongue::ENDINGS,
-            compiled: &[".rs", ".sol"],
+            compiled: RUST_AND_CONTRACTS,
             needs_types: false,
             finds: Finds::InTree(|tree| tree.copied()),
         },

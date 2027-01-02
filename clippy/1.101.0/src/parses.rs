@@ -65,6 +65,7 @@ impl Callbacks for Parses {
             files: written.files,
             finds: written.finds,
             runs: written.runs,
+            values: written.values,
             unread,
         };
         let told = parsed.written().map_err(io::Error::from);

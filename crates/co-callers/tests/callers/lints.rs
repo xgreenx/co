@@ -664,13 +664,60 @@ pub(crate) const MANIFEST: &str =
 /// The indexes before the change and after it.
 static TWO: LazyLock<[Index; 2]> = LazyLock::new(|| compiled().expect("both compile"));
 
+/// Constants in a file that a change leaves alone.
+const KEPT: &str = "pub const FLOUR: &str = \"rye/whole\";
+pub const SALTS: [&str; 2] = [\"sea\", \"rock\"];
+pub const MOST: u32 = 4096;
+pub const MOST_LOAVES: u32 = 1_200;
+pub const STATE: &str = \"state\";
+pub const SHORT: &str = \"a/b\";
+pub const PATHS: &str = concat!(\"rye/\", \"bread\");
+";
+
+/// Those of the file beside it, before the change and after it.
+const WORTH: &str = "pub const STOOD: &str = \"rye/whole\";
+pub const MOVES: &str = \"oats/whole\";
+";
+const WORTHS: &str = "pub const STOOD: &str = \"rye/whole\";
+pub const MOVED: &str = \"oats/whole\";
+pub const GRAIN: &str = \"rye/whole\";
+pub static BOTH: [&str; 2] = [
+    \"sea\", // And none of it from a lake.
+    \"rock\",
+];
+pub struct Shelf;
+impl Shelf {
+    pub const MOST: u32 = 4096;
+    pub const MOST_LOAVES: u32 = 1200;
+}
+pub const STATE: &str = \"state\";
+pub const TINY: &str = \"a/b\";
+pub const FIRST: &str = \"malt/dark\";
+pub const SECOND: &str = \"malt/dark\";
+pub const PATH: &str = concat!(\"rye/\", \"bread\");
+pub trait Named {
+    const NAME: &str;
+}
+impl Named for Shelf {
+    const NAME: &str = \"rye/whole\";
+}
+#[cfg(test)]
+mod samples {
+    pub const SAMPLE: &str = \"rye/whole\";
+}
+";
+
 fn compiled() -> Outcome<[Index; 2]> {
     let package = |name: &str, more: &str| MANIFEST.replace("NAME", name) + more;
     let count = |name: &str| {
         format!("pub fn {name}(first: i64, second: i64) -> i64 {{\n{BLOCK}    sum\n}}\n")
     };
     let third = count("third");
-    let of = |text: &str| format!("pub mod count;\npub mod also;\n{third}{STOOD}{text}");
+    let of = |text: &str| {
+        format!(
+            "pub mod count;\npub mod also; pub mod kept; pub mod worth;\n{third}{STOOD}{text}"
+        )
+    };
     let twice = |name: &str| count(name).replace("sum", "whole");
     let bakes =
         |name: &str, kneads: &str| BAKES.replace("NAME", name).replace("KNEADS", kneads);
@@ -734,6 +781,8 @@ fn compiled() -> Outcome<[Index; 2]> {
                 + &bakes("Crumb", "third")),
         ),
         ("shop/src/also.rs", ""),
+        ("shop/src/kept.rs", KEPT),
+        ("shop/src/worth.rs", WORTH),
         (
             "shop/src/main.rs",
             "fn main() {\n    shop::stood(&oven::Oven);\n}\n",
@@ -750,6 +799,7 @@ fn compiled() -> Outcome<[Index; 2]> {
             + &bakes("Oat", "second")
             + &bakes("Crumb", "third")),
     )?;
+    program.write("shop/src/worth.rs", WORTHS)?;
     program.write("oven/src/lib.rs", &[OVEN, COOLS].concat())?;
     program.write("tray/src/lib.rs", &format!("{TRAY}pub fn cool() {{}}\n"))?;
     program.write("coal/src/lib.rs", &format!("{COAL}pub fn ash() {{}}\n"))?;
@@ -760,7 +810,8 @@ fn compiled() -> Outcome<[Index; 2]> {
 /// What `lint` finds in the change, a sentence each.
 fn brings(lint: &str) -> Vec<String> {
     let [before, after] = &*TWO;
-    let touched = BTreeSet::from(["shop/src/lib.rs", "shop/src/also.rs"]);
+    let touched =
+        BTreeSet::from(["shop/src/lib.rs", "shop/src/also.rs", "shop/src/worth.rs"]);
     let finds = after
         .brings(before, &touched)
         .expect("our clippy made both");
@@ -858,6 +909,22 @@ fn a_block_that_the_change_copies_is_named_with_each_other_one() {
         [
             "11 lines stand at shop/src/count.rs:2 and shop/src/lib.rs:4 too",
             "11 lines stand at shop/src/lib.rs:359 too",
+        ]
+    );
+}
+
+/// Breaks: read no list, `static` or constant of a type, or a list as another one where its lines are broken otherwise; ask at
+/// both of two that the change brings; ask about one that stood, that got another name, that a trait names or a test has; or
+/// take a number, a single word or a short text for the same by its value alone, or a number by a name of one word.
+#[test]
+fn a_value_that_the_change_writes_a_second_time_is_named_with_the_first() {
+    assert_eq!(
+        brings("value-written-twice"),
+        [
+            "`GRAIN` is `\"rye/whole\"`, and so is `FLOUR` at shop/src/kept.rs:1",
+            "`BOTH` is `[\"sea\", \"rock\"]`, and so is `SALTS` at shop/src/kept.rs:2",
+            "`Shelf::MOST_LOAVES` is `1200`, and so is `MOST_LOAVES` at shop/src/kept.rs:4",
+            "`SECOND` is `\"malt/dark\"`, and so is `FIRST` at shop/src/worth.rs:15",
         ]
     );
 }
@@ -1285,6 +1352,28 @@ fn each_file_is_parsed_by_the_edition_of_its_package() -> Outcome {
     let found: BTreeSet<_> = found.map(|find| find.file).collect();
     let own = ["old/src/a.rs", "shared/src/a.rs"].map(str::to_owned);
     assert_eq!(found, own.into());
+    Ok(())
+}
+
+/// Breaks: read the constants of code that compiles alone, or ask about one of a test by the file's place.
+#[test]
+fn a_value_written_twice_is_found_where_the_crate_does_not_compile() -> Outcome {
+    let constant = |name: &str| format!("pub const {name}: &str = \"rye/whole\";\n");
+    let program = Program::of(&[
+        ("Cargo.toml", &MANIFEST.replace("NAME", "kiln")),
+        ("src/lib.rs", "mod a;\npub fn lost(a: Gone) {}\n"),
+        ("src/a.rs", &constant("FLOUR")),
+    ])?;
+    let before = program.indexed()?;
+    program.write("src/b.rs", &constant("GRAIN"))?;
+    program.write("tests/c.rs", &constant("SAMPLE"))?;
+    let touched = BTreeSet::from(["src/b.rs", "tests/c.rs"]);
+    let finds = program.indexed()?.brings(&before, &touched);
+    let finds = finds.expect("our clippy made both").into_iter();
+    assert_eq!(
+        finds.map(|find| find.says).collect::<Vec<_>>(),
+        ["`GRAIN` is `\"rye/whole\"`, and so is `FLOUR` at src/a.rs:1"]
+    );
     Ok(())
 }
 

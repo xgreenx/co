@@ -20,6 +20,7 @@ use co_facts::{
     Piece,
     Run,
     Said,
+    Written as Value,
 };
 use rustc_ast::{
     HasAttrs as _,
@@ -32,12 +33,15 @@ use rustc_ast::{
         Block,
         Expr,
         ExprField,
+        ExprKind,
         Item,
         ItemKind,
+        LitKind,
         MacCall,
         MetaItemInner,
         Stmt,
         StmtKind,
+        UnOp,
     },
     token::TokenKind as Kind,
     tokenstream::TokenTree,
@@ -155,6 +159,8 @@ pub(crate) struct Written<'tcx> {
     pub(crate) finds: Vec<Find>,
     /// The code in pieces.
     pub(crate) runs: Vec<Run>,
+    /// The constants whose values are written out, but for those of tests.
+    pub(crate) values: Vec<Value>,
     /// They, by their names.
     pub(crate) files: Vec<String>,
 }
@@ -222,6 +228,7 @@ impl<'tcx> Written<'tcx> {
             off: BTreeSet::new(),
             finds: Vec::new(),
             runs: Vec::new(),
+            values: Vec::new(),
             files: Vec::new(),
         }
     }
@@ -308,6 +315,24 @@ impl<'tcx> Written<'tcx> {
             last,
             name: format!("{}{name}", self.within),
             test: self.for_tests || attributes.for_tests(),
+        });
+    }
+
+    /// Takes in the constant `name` with its `value`, where that is written out and no test's.
+    fn value(&mut self, name: Ident, value: Option<&Expr>, attributes: &[Attribute]) {
+        let written = value.and_then(Spelled::of);
+        let Some(Spelled { value, has_text }) =
+            written.filter(|_| !self.for_tests && !attributes.for_tests())
+        else {
+            return;
+        };
+        let (file, line, _) = self.sess.lines(name.span);
+        self.values.push(Value {
+            file,
+            line,
+            name: format!("{}{name}", self.within),
+            value,
+            has_text,
         });
     }
 
@@ -442,6 +467,12 @@ impl<'ast> Visitor<'ast> for Written<'_> {
                     item.kind.ident().filter(|name| name.name.as_str() != "_")
                 {
                     self.add(name, item.span, &item.attrs);
+                    let value = match &item.kind {
+                        ItemKind::Const(of) => of.body.as_deref(),
+                        ItemKind::Static(of) => of.expr.as_deref(),
+                        _ => None,
+                    };
+                    self.value(name, value, &item.attrs);
                 }
                 self.measured(|written| visit::walk_item(written, item));
             }
@@ -514,6 +545,12 @@ impl<'ast> Visitor<'ast> for Written<'_> {
             && let Some(name) = item.kind.ident()
         {
             self.add(name, item.span, &item.attrs);
+            // A trait names those of its implementations, each of which says its own by it.
+            if let AssocItemKind::Const(of) = &item.kind
+                && !matches!(context, AssocCtxt::Impl { of_trait: true })
+            {
+                self.value(name, of.body.as_deref(), &item.attrs);
+            }
         }
         self.measured(|written| visit::walk_assoc_item(written, item, context));
     }
@@ -579,6 +616,79 @@ impl Written<'_> {
             }
         }
         self.named.extend(names.into_iter().chain(last));
+    }
+}
+
+/// A value as it is written out.
+struct Spelled {
+    value: String,
+    /// Whether a text stands in it.
+    has_text: bool,
+}
+
+impl Spelled {
+    /// That of `expr`: a text, a number, a sum of numbers, or a list of such. None where it names anything.
+    fn of(expr: &Expr) -> Option<Spelled> {
+        match &expr.kind {
+            ExprKind::Lit(token) => {
+                let has_text = match LitKind::from_token_lit(*token).ok()? {
+                    LitKind::Str(..) | LitKind::ByteStr(..) | LitKind::CStr(..) => true,
+                    LitKind::Int(..) | LitKind::Float(..) => false,
+                    _ => return None,
+                };
+                let value = token.to_string();
+                Some(Spelled {
+                    value: match has_text {
+                        true => value,
+                        false => value.replace('_', ""),
+                    },
+                    has_text,
+                })
+            }
+            ExprKind::AddrOf(_, _, inner) => Spelled::of(inner),
+            ExprKind::Paren(inner) => {
+                Spelled::of(inner).map(|inner| inner.within("(", ")"))
+            }
+            ExprKind::Unary(UnOp::Neg, inner) => {
+                Spelled::of(inner).map(|inner| inner.within("-", ""))
+            }
+            ExprKind::Binary(how, left, right) => {
+                let (left, right) = (Spelled::of(left)?, Spelled::of(right)?);
+                Some(Spelled {
+                    value: format!(
+                        "{} {} {}",
+                        left.value,
+                        how.node.as_str(),
+                        right.value
+                    ),
+                    has_text: left.has_text || right.has_text,
+                })
+            }
+            ExprKind::Array(all) => Spelled::all(all).map(|all| all.within("[", "]")),
+            ExprKind::Tup(all) => Spelled::all(all).map(|all| all.within("(", ")")),
+            _ => None,
+        }
+    }
+
+    /// Those of a list, a comma between each two.
+    fn all<'e>(all: impl IntoIterator<Item = &'e Box<Expr>>) -> Option<Spelled> {
+        let all: Vec<Spelled> = all
+            .into_iter()
+            .map(|one| Spelled::of(one))
+            .collect::<Option<_>>()?;
+        let values: Vec<&str> = all.iter().map(|one| one.value.as_str()).collect();
+        Some(Spelled {
+            value: values.join(", "),
+            has_text: all.iter().any(|one| one.has_text),
+        })
+    }
+
+    /// The same between two signs.
+    fn within(self, first: &str, last: &str) -> Spelled {
+        Spelled {
+            value: format!("{first}{}{last}", self.value),
+            ..self
+        }
     }
 }
 
