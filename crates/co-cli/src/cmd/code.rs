@@ -1188,6 +1188,15 @@ impl Indexed {
         self.index.tells_parts(item) && !self.differ.contains(&item.at.file)
     }
 
+    /// The same of each type that `owner` is.
+    fn tells_parts_of(&self, owner: &Meant) -> bool {
+        match owner {
+            Meant::One(one, _) => self.tells_parts(one),
+            Meant::Several(all) => all.iter().all(|one| self.tells_parts(one)),
+            _ => false,
+        }
+    }
+
     /// The type `of` of a `part` with who names that, and with what else is `around` it.
     fn part(&self, (of, part): (&Listed, &TypePart), around: Around) -> Wanted {
         let name = format!("{}::{}", of.name, part.name);
@@ -1800,15 +1809,8 @@ impl Indexed {
                     let path = of.rsplit_once("::").map_or("", |(path, _)| path);
                     let part = name.strip_prefix(path).unwrap_or(name);
                     let part = part.trim_start_matches("::");
-                    let is_told = with_part.is_none()
-                        && match &nearest.owner {
-                            Meant::One(one, _) => self.tells_parts(one),
-                            Meant::Several(all) => {
-                                all.iter().all(|one| self.tells_parts(one))
-                            }
-                            _ => false,
-                        };
-                    let may_be = match is_told {
+                    let is_told = self.tells_parts_of(&nearest.owner);
+                    let may_be = match with_part.is_none() && is_told {
                         true => "which is no variant and no field there",
                         false => "which may be a variant, a field or none at all",
                     };

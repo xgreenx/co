@@ -841,13 +841,7 @@ impl Index {
                 }
             }
             for part in item.parts.iter_mut().flatten() {
-                part.users
-                    .retain(|(by, _)| stands.get(*by as usize) == Some(&true));
-                for (by, line) in &mut part.users {
-                    if let Some(Some(hunks)) = hunks.get(*by as usize) {
-                        *line = hunks.line(*line);
-                    }
-                }
+                part.move_users(&stands, &hunks);
             }
         }
         let differ = change.files.keys().map(|file| file.to_string()).collect();
@@ -857,6 +851,19 @@ impl Index {
     /// What is missing from it, a sentence each.
     pub fn gaps(&self) -> &[String] {
         &self.gaps
+    }
+}
+
+impl TypePart {
+    /// Keeps the users that still `stand`, each on the line where the `hunks` of its file have it now.
+    fn move_users(&mut self, stand: &[bool], hunks: &[Option<&Hunks<'_>>]) {
+        self.users
+            .retain(|(by, _)| stand.get(*by as usize) == Some(&true));
+        for (by, line) in &mut self.users {
+            if let Some(Some(hunks)) = hunks.get(*by as usize) {
+                *line = hunks.line(*line);
+            }
+        }
     }
 }
 
