@@ -193,12 +193,12 @@ fn what_left_is_named_with_its_place_its_size_and_its_command() -> Outcome {
     let given = change.given(1, 6_000, None)?;
     let code = change.code(1);
     for told in [
-        format!("\ntests/it/case.hex: new, all of it, "),
+        "\ntests/it/case.hex: new, all of it, ".to_owned(),
         format!("`{code} tests/it/case.hex:1-2000`"),
-        format!("\ntests/it/main.rs: new, all of it, "),
+        "\ntests/it/main.rs: new, all of it, ".to_owned(),
         "- `fn a_test_whose_whole_name_says_what_it_shows()` lines 1-304, ".to_owned(),
         "- `fn another_test()` lines 305-508, ".to_owned(),
-        format!("\nsrc/b.rs: new, 1 of its places, "),
+        "\nsrc/b.rs: new, 1 of its places, ".to_owned(),
         format!("`{code} src/b.rs:1-404`"),
         "- `fn added()` lines 1-404, ".to_owned(),
         "1 places of it stand above by their names alone\n".to_owned(),
@@ -309,10 +309,7 @@ fn a_later_look_names_again_what_was_never_shown() -> Outcome {
             ("src/b.rs", Some(code.clone())),
             ("tests/it.rs", Some(test("tested"))),
         ],
-        &[(
-            "src/b.rs",
-            Some(code.clone() + &function("fixed", 20, "fixed")),
-        )],
+        &[("src/b.rs", Some(code + &function("fixed", 20, "fixed")))],
     ])?;
     let first = change.given(1, 12_000, None)?;
     assert_eq!(first.stands(), [0, 0, 300, 5], "{}", first.text);
