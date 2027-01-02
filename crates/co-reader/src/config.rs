@@ -105,9 +105,25 @@ impl DayToml {
 impl ReaderToml {
     /// The file in `build`.
     pub fn of(build: &Build) -> Result<ReaderToml, ConfigError> {
-        let file: ReaderToml = build.read(FILE)?;
-        file.day.as_ref().map(DayToml::left_out).transpose()?;
-        Ok(file)
+        build.read::<ReaderToml>(FILE)?.checked()
+    }
+
+    /// The file in `build`; none where there is no such file.
+    pub fn if_there(build: &Build) -> Result<Option<ReaderToml>, ConfigError> {
+        let file = build.read_if_there::<ReaderToml>(FILE)?;
+        file.map(ReaderToml::checked).transpose()
+    }
+
+    /// This file, refused where its settings do not go together.
+    fn checked(self) -> Result<ReaderToml, ConfigError> {
+        self.day.as_ref().map(DayToml::left_out).transpose()?;
+        if self.dollars_a_day.is_some_and(|day| day < self.dollars) {
+            return Err(ConfigError::Short {
+                place: format!("{FILE}: dollars_a_day"),
+                part: "`dollars`, the most that one reading may cost",
+            });
+        }
+        Ok(self)
     }
 
     /// The programs whose help it reads.

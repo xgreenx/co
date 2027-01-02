@@ -17,7 +17,10 @@ use co_core::{
     NoteId,
     StaffLimits,
 };
-use co_fixtures::settings::settings;
+use co_fixtures::settings::{
+    off,
+    settings,
+};
 use co_ledger::{
     Signature,
     notes::{
@@ -284,6 +287,93 @@ fn a_reading_that_fails_is_tried_three_times_and_then_the_lead_hears_why() -> Ou
     Ok(())
 }
 
+/// A reader that takes ten minutes and comes to no verdict.
+struct Slow(Arc<Case>);
+
+impl ReadsNotes for Slow {
+    fn read(&self, _id: NoteId, _writer: Option<&str>, _now: Timestamp) -> Reading {
+        self.0.desk.at("2026-12-22T14:10:00+00:00");
+        Reading::Failed("claude ran past 600s and was ended".into())
+    }
+}
+
+/// Break: count the rest from the start of the reading, and one that takes as long as the rest is tried again at once.
+#[test]
+fn a_note_rests_from_the_end_of_its_reading() -> Outcome {
+    let case = Arc::new(Case::open());
+    case.note("ada")?;
+    case.desk.at(KEPT);
+    let mut duty = Unjudged {
+        reads: Arc::new(Slow(Arc::clone(&case))),
+        ..case.duty()
+    };
+    duty.pass(&mut None, KEPT.parse()?)?;
+    let due = duty.due.map(|due| due.to_string());
+    assert_eq!(due.as_deref(), Some("2026-12-22T14:20:00Z"));
+    Ok(())
+}
+
+/// Breaks: count the account's limit as a failed reading of a note; go on with the next note, which it stops too; tell the lead
+/// at each try, or wake them; or keep the notes at rest once one was read.
+#[test]
+fn what_stops_every_reading_counts_for_no_note_and_is_told_once() -> Outcome {
+    let case = Case::open();
+    let (first, second) = (case.note("ada")?, case.note("ada")?);
+    for note in [first, second] {
+        case.says(
+            note,
+            Reading::Stopped("the account's limit is reached".into()),
+        );
+    }
+    let mut told = Vec::new();
+    for (at, next) in [
+        ("2026-12-22T14:00:00+00:00", "2026-12-22T14:10:00Z"),
+        ("2026-12-22T14:10:00+00:00", "2026-12-22T15:10:00Z"),
+        ("2026-12-22T15:10:00+00:00", "2026-12-22T16:10:00Z"),
+        ("2026-12-22T16:10:00+00:00", "2026-12-22T17:10:00Z"),
+    ] {
+        let (read, sent, due) = case.pass(at)?;
+        assert_eq!((read, due.as_deref()), (vec![first], Some(next)), "{at}");
+        told.extend(sent);
+    }
+    let [word] = told.as_slice() else {
+        return Err(format!("one word: {told:?}").into());
+    };
+    assert_eq!(
+        (&*word.to, word.wakes()),
+        (&["local_lead-a".to_owned()][..], Wake::Ride)
+    );
+    assert!(word.text.contains("limit is reached"), "{}", word.text);
+    let kept = case.desk.duties.records.told::<Unjudged>()?;
+    assert_eq!(kept.map(|kept| kept.failed.len()), Some(0));
+
+    case.says(first, Reading::Done("live".into()));
+    let (read, _, due) = case.pass("2026-12-22T17:10:00+00:00")?;
+    assert_eq!(read, [first]);
+    assert_eq!(
+        due.as_deref(),
+        Some("2026-12-22T17:10:00Z"),
+        "the other at once"
+    );
+    Ok(())
+}
+
+/// The words may quote a message that the writer alone was found to be able to open. Break: send them to the managers in the place of a
+/// writer who is off.
+#[test]
+fn a_writer_who_is_off_hears_nothing_and_neither_does_anybody_else() -> Outcome {
+    let case = Case::open();
+    case.desk.hire("local_boss", "boss", "manager");
+    let note = case.note("ada")?;
+    case.desk.at(KEPT);
+    let mut duties = case.duty();
+    duties.sends.settings = settings(off("ada"));
+    assert_eq!(duties.pass(&mut None, KEPT.parse()?)?, []);
+    let asked = case.reads.asked.lock().expect("the asks");
+    assert_eq!(*asked, [(note, Some("local_ada".to_owned()))]);
+    Ok(())
+}
+
 /// Break: count a day without dollars, or the switch that is off, as a failed reading.
 #[test]
 fn a_spent_day_is_no_failed_reading() -> Outcome {
@@ -301,11 +391,12 @@ fn a_spent_day_is_no_failed_reading() -> Outcome {
         if expected.spent.is_some() {
             assert_eq!(told()?, Some(expected));
         }
-        assert_eq!(told()?.map(|told| told.failed.len()), Some(0));
+        let failed = told()?.map(|told| told.failed.len());
+        assert_eq!(failed.unwrap_or_default(), 0);
     }
     case.says(note, Reading::Done("live".into()));
     assert_eq!(case.pass("2026-12-23T00:10:00+00:00")?.0, [note]);
-    assert_eq!(told()?, Some(Readings::default()));
+    assert_eq!(told()?, None);
     Ok(())
 }
 
@@ -331,7 +422,7 @@ fn a_note_that_somebody_read_meanwhile_did_not_fail() -> Outcome {
     };
     let mut told = None;
     assert_eq!(duty.pass(&mut told, KEPT.parse()?)?, []);
-    assert_eq!(told, Some(Readings::default()));
+    assert_eq!(told, None);
     Ok(())
 }
 
@@ -359,13 +450,14 @@ fn none_is_read_while_the_owner_stops_work() -> Outcome {
     Ok(())
 }
 
-/// Break: refuse the record of a version that asked a team lead, and the duty stands still.
+/// Breaks: refuse the record of a version that asked a team lead, and the duty stands still; or leave one behind that says nothing
+/// and that the version before does not read, where that one serves again.
 #[test]
 fn what_a_version_before_asked_of_a_lead_is_taken_back() -> Outcome {
     let before = r#"{"reader":"lead-a","at":"2026-12-22T14:00:00Z","notes":["N-0001"],"text":"Please run each"}"#;
     let mut told: Option<Readings> = serde_json::from_str(before)?;
     let case = Case::open();
     case.duty().pass(&mut told, KEPT.parse()?)?;
-    assert_eq!(told, Some(Readings::default()));
+    assert_eq!(told, None);
     Ok(())
 }

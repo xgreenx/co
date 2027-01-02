@@ -55,25 +55,25 @@ pub struct OwnReader {
 }
 
 impl OwnReader {
-    /// The message that the note `id` rests on, where `writer` may not open it now.
-    fn unopened(
-        &self,
-        id: NoteId,
-        writer: Option<&str>,
-    ) -> Result<Option<String>, Refusal> {
+    /// The message that the note `id` rests on.
+    fn message(&self, id: NoteId) -> Result<Option<String>, Refusal> {
         let notes = Notes::of(&*self.store)?;
-        let Source::Message { id: named, .. } = &notes.note(id)?.note.form.source else {
-            return Ok(None);
-        };
-        let sent = match named.parse() {
+        Ok(match &notes.note(id)?.note.form.source {
+            Source::Message { id, .. } => Some(id.clone()),
+            _ => None,
+        })
+    }
+
+    /// Whether `writer` may open `message` now.
+    fn opens(&self, writer: Option<&str>, message: &str) -> Result<bool, Refusal> {
+        let sent = match message.parse() {
             Ok(message) => self.room.message(message)?,
             Err(_) => None,
         };
-        let opens = match (writer, sent) {
-            (Some(writer), Some(sent)) => self.room.opens(writer, &sent)?,
-            _ => false,
-        };
-        Ok((!opens).then(|| named.clone()))
+        match (writer, sent) {
+            (Some(writer), Some(sent)) => Ok(self.room.opens(writer, &sent)?),
+            _ => Ok(false),
+        }
     }
 
     /// Reads the note `id` and moves it: what its writer may hear.
@@ -89,13 +89,22 @@ impl OwnReader {
         // What the reading cost counts as its writer's, as where they start it.
         let company = Company::new(&self.env, self.build.clone(), SystemClock)
             .in_chat(seat, PathBuf::from("/"));
+        let message = self.message(id)?;
+        let unopened = match &message {
+            Some(message) if !self.opens(writer, message)? => Some(message.clone()),
+            _ => None,
+        };
         let evidence = Evidence {
-            unopened: self.unopened(id, writer)?,
+            unopened,
             ..Evidence::of(&company, self.store.reading(), id, &*self.room)?
         };
         let mut said = Vec::new();
-        let Settled { is_live, dollars } =
-            NoteReader::of(&company)?.settle(&self.store, id, evidence, &mut said)?;
+        let Settled { is_live, dollars } = NoteReader::of(&company)?
+            .settle(&self.store, id, evidence, &mut said)
+            .map_err(|unsettled| match &message {
+                Some(message) => unsettled.about(message),
+                None => unsettled,
+            })?;
         if is_live {
             company.note_tasks(&self.store, &mut io::sink());
         }
@@ -108,9 +117,10 @@ impl OwnReader {
 
 impl ReadsNotes for OwnReader {
     fn read(&self, id: NoteId, writer: Option<&str>, now: Timestamp) -> Reading {
-        let config = match ReaderToml::of(&self.build) {
-            Ok(config) => config,
-            Err(error) => return Reading::Failed(error.to_string()),
+        let config = match ReaderToml::if_there(&self.build) {
+            Ok(Some(config)) => config,
+            Ok(None) => return Reading::Off,
+            Err(error) => return Reading::Stopped(error.to_string()),
         };
         let Some(most) = config.dollars_a_day else {
             return Reading::Off;
@@ -120,15 +130,24 @@ impl ReadsNotes for OwnReader {
             Ok(true) => {}
             Ok(false) => return Reading::Spent,
             Err(error) => {
-                return Reading::Failed(format!(
+                return Reading::Stopped(format!(
                     "what the day cost does not read: {error}"
                 ))
             }
         }
         let (reading, dollars) = match self.settle(id, writer) {
             Ok((said, dollars)) => (Reading::Done(said), Some(dollars)),
-            Err(Unsettled { why, dollars }) => {
-                (Reading::Failed(why.to_string()), dollars)
+            Err(Unsettled {
+                why,
+                stops_all,
+                dollars,
+                ..
+            }) => {
+                let reading = match stops_all {
+                    true => Reading::Stopped(why.to_string()),
+                    false => Reading::Failed(why.to_string()),
+                };
+                (reading, dollars)
             }
         };
         // One that never told what it cost may have cost all.

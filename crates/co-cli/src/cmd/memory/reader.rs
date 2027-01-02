@@ -90,6 +90,10 @@ pub(crate) struct Settled {
 pub(crate) struct Unsettled {
     /// Why.
     pub(crate) why: Refusal,
+    /// What kind of failure it was, where `why` may hold words of the reader's.
+    pub(crate) kind: Option<String>,
+    /// Whether no other note can be read for now either.
+    pub(crate) stops_all: bool,
     /// What the reading cost; none where claude never said.
     pub(crate) dollars: Option<f64>,
 }
@@ -99,7 +103,24 @@ impl From<Refusal> for Unsettled {
     fn from(why: Refusal) -> Unsettled {
         Unsettled {
             why,
+            kind: None,
+            stops_all: false,
             dollars: Some(0.0),
+        }
+    }
+}
+
+impl Unsettled {
+    /// The same of a note that rests on `message`, which not everybody may open who hears why: no word of the reader's is in it.
+    pub(crate) fn about(self, message: &str) -> Unsettled {
+        let Some(kind) = &self.kind else {
+            return self;
+        };
+        let why =
+            format!("{kind}. The note rests on {message}, so no more is told of it");
+        Unsettled {
+            why: NoteReader::refused(&why),
+            ..self
         }
     }
 }
@@ -237,14 +258,19 @@ impl<'c, 'a> NoteReader<'c, 'a> {
             }
         }
         let dollars = spent.map(|tokens| tokens.usd);
-        let paid = |why| Unsettled { why, dollars };
-        let judged = judged.map_err(|e| {
-            paid(NoteReader::refused(&format!("{id} stays waiting: {e}")))
+        let judged = judged.map_err(|e| Unsettled {
+            why: NoteReader::refused(&format!("{id} stays waiting: {e}")),
+            kind: Some(e.kind()),
+            stops_all: e.stops_all(),
+            dollars,
         })?;
         let hidden = shown.unopened.as_deref();
         let is_live = self
             .move_note(store, (&asked, when), (&judged, hidden), out)
-            .map_err(paid)?;
+            .map_err(|why| Unsettled {
+                dollars,
+                ..why.into()
+            })?;
         Ok(Settled {
             is_live,
             dollars: judged.spent.usd,
@@ -285,9 +311,9 @@ impl<'c, 'a> NoteReader<'c, 'a> {
     /// Moves the note `asked` about where `judged` puts it, and says so. A live one keeps the reader's topic beside what its
     /// writer named, so a question finds it too, and one whose event fell keeps what it says of `when` it matters.
     ///
-    /// The log has more readers than a message, so for a note that rests on one it holds none of the reader's words. Where its
-    /// writer may not open that message, `hidden`, they read none either, and no text that the reader put right goes live.
-    /// Whether the note is live.
+    /// The log has more readers than a message, so for a note that rests on one it holds no reason of the reader's. Its topic and
+    /// a text that it put right go in, for its writer hears of them and can object. Where the writer may not open that message,
+    /// `hidden`, neither does, and they read no word of the reader's. Whether the note is live.
     fn move_note(
         &self,
         store: &Store,

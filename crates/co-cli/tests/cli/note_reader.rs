@@ -52,16 +52,19 @@ use co_ledger::{
     },
 };
 use co_memory::finder::Purse;
-use co_messages::messages::{
-    mailroom::{
-        History,
-        Mailroom,
+use co_messages::{
+    messages::{
+        mailroom::{
+            History,
+            Mailroom,
+        },
+        record::{
+            Record,
+            Sent,
+        },
+        room::Room,
     },
-    record::{
-        Record,
-        Sent,
-    },
-    room::Room,
+    msg::acted::AskedAct,
 };
 use co_store::{
     log::LogRow as _,
@@ -910,6 +913,14 @@ fn the_daemon_reads_within_the_dollars_of_a_day() -> Outcome {
     let desk = Desk::open()?;
     let off = Own::of(&desk, "local_dev-1", Some(&settings("")))?;
     assert_eq!(off.read(&desk, "")?, Reading::Off);
+    let file = desk.folder("company/build/reader.toml");
+    for wrong in [settings("dollars_a_day = 0.5\n"), "dollars = ".to_owned()] {
+        fs::write(&file, wrong)?;
+        let stopped = off.read(&desk, "")?;
+        assert!(matches!(stopped, Reading::Stopped(_)), "{stopped:?}");
+    }
+    fs::remove_file(file)?;
+    assert_eq!(off.read(&desk, "")?, Reading::Off, "no reader is set up");
     assert!(!desk.folder("home/asked").exists());
 
     let desk = Desk::open()?;
@@ -930,8 +941,8 @@ fn the_daemon_reads_within_the_dollars_of_a_day() -> Outcome {
     Ok(())
 }
 
-/// Breaks: judge a message by its words and its address alone, and one sent from the work on a closed task, or about it, is handed to
-/// the reader.
+/// Breaks: judge a message by its words and its address alone, and one that was sent from the work on a closed task, is about it, asks
+/// for an act on it or lay there before is handed to the reader.
 #[test]
 fn a_message_of_a_closed_task_s_work_reaches_no_reader() -> Outcome {
     let about = Sent {
@@ -942,7 +953,19 @@ fn a_message_of_a_closed_task_s_work_reaches_no_reader() -> Outcome {
         from: Some("developer/work/T-0008/Key".parse()?),
         ..Own::sent("local_dev-1")?
     };
-    for sent in [about, from] {
+    let lay_at = Sent {
+        moved_from: Some("developer/work/T-0008/Key".to_owned()),
+        ..Own::sent("local_dev-1")?
+    };
+    let asks = |act| -> Outcome<Sent> {
+        Ok(Sent {
+            acts: vec![act],
+            ..Own::sent("local_dev-1")?
+        })
+    };
+    let take = asks(AskedAct::Take("T-0008/Key".parse()?))?;
+    let end = asks(AskedAct::End("T-0008/Key".parse()?))?;
+    for sent in [about, from, lay_at, take, end] {
         let desk = Desk::open()?;
         desk.rests_on_message()?;
         let own = Own::over(&desk, sent, None)?;
@@ -950,6 +973,50 @@ fn a_message_of_a_closed_task_s_work_reaches_no_reader() -> Outcome {
         assert!(matches!(read, Reading::Done(_)), "{read:?}");
         assert!(!desk.folder("home/asked").exists(), "no session began");
         assert_eq!(desk.note()?.0, State::Ended(End::Moved(Ending::Refused)));
+    }
+    Ok(())
+}
+
+/// What claude says as it ends without an answer may quote what it was shown. Breaks: hand those words on where the note rests on a
+/// message; leave them out of every other one; or take what the vendor refuses every
+/// session, such as at the account's limit, for the failure of one note.
+#[test]
+fn a_failed_reading_tells_no_word_that_may_be_of_a_message() -> Outcome {
+    let ends = |more: &str| {
+        format!(
+            r#"{{"type":"system","subtype":"init","tools":["mcp__look__read"]}}
+{{"type":"result",{more}"result":"The cellar: wait(30) is unclear","total_cost_usd":0.1}}"#
+        )
+    };
+    for on_message in [true, false] {
+        let desk = Desk::open()?;
+        if on_message {
+            desk.rests_on_message()?;
+        }
+        let own = Own::of(&desk, "local_dev-1", None)?;
+        let Reading::Failed(why) = own.read(&desk, &ends(""))? else {
+            return Err("it failed".into());
+        };
+        assert_eq!(why.contains("cellar"), !on_message, "{why}");
+        assert_eq!(why.contains(MESSAGE), on_message, "{why}");
+        for (status, stops_all) in [
+            (400, false),
+            (401, true),
+            (404, true),
+            (429, true),
+            (529, true),
+        ] {
+            let refused =
+                ends(&format!(r#""is_error":true,"api_error_status":{status},"#));
+            let (why, all) = match own.read(&desk, &refused)? {
+                Reading::Stopped(why) => (why, true),
+                Reading::Failed(why) => (why, false),
+                other => return Err(format!("{status}: {other:?}").into()),
+            };
+            assert_eq!(all, stops_all, "{status}: {why}");
+            assert_eq!(why.contains("cellar"), !on_message, "{why}");
+        }
+        assert_eq!(desk.note()?.0, State::Waiting);
     }
     Ok(())
 }

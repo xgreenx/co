@@ -19,6 +19,7 @@ use co_ledger::{
 };
 use co_messages::{
     envelope::{
+        Envelope,
         MessageId,
         ShowRoute,
     },
@@ -35,7 +36,8 @@ pub(crate) const KEPT: &str = "a note is for every member, and its source, its w
 pub(crate) struct Letter {
     /// What it says.
     pub(crate) text: String,
-    /// What its sender addressed, and the work that it was sent from or is about, as far as its opener is told.
+    /// What its sender addressed, and each piece of work that it was sent from, is about, asks for or lay at before, as far as its
+    /// opener is told.
     pub(crate) places: Vec<String>,
 }
 
@@ -55,9 +57,12 @@ impl Letters for OwnLetters<'_> {
                 "{error}. Who sent or got it can have the note read"
             ))
         })?;
+        let Envelope { address, acts, .. } = read.message.envelope;
+        let asks = acts.iter().map(|act| act.on().to_string());
+        let places = [address].into_iter().chain(asks).chain(read.moved_from);
         Ok(Letter {
             text: read.message.text,
-            places: vec![read.message.envelope.address],
+            places: places.collect(),
         })
     }
 }
@@ -69,7 +74,9 @@ impl Letters for Room {
         let sent = sent.ok_or_else(|| Refusal::new("it is not in the log"))?;
         let about = sent.about.as_ref().map(ToString::to_string);
         let from = sent.from.as_ref().map(ToString::to_string);
+        let asks = sent.acts.iter().map(|act| act.on().to_string());
         let places = [sent.address].into_iter().chain(about).chain(from);
+        let places = places.chain(asks).chain(sent.moved_from);
         Ok(Letter {
             text: sent.text,
             places: places.chain(sent.to).collect(),
