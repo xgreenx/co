@@ -82,7 +82,7 @@ pub(crate) fn no_word() -> WordGiven {
 }
 
 /// For the whole company, until another decision replaces it.
-fn company() -> Reach {
+pub(crate) fn company() -> Reach {
     Reach::of(Level::Company, Ends::Replaced).expect("a reach")
 }
 
