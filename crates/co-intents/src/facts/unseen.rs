@@ -37,15 +37,27 @@ pub struct Unseen {
     pub name: Option<String>,
     /// Why.
     pub why: Why,
+    /// The last words of the paths, the fields and the method calls in it, where its text was looked at.
+    pub words: BTreeSet<String>,
 }
 
 impl Unseen {
+    /// Whether it may run where this program does, or where it is built otherwise.
+    pub(crate) fn serves(&self) -> bool {
+        self.why != Why::Test
+    }
+
+    /// Whether this word stands in it as a name.
+    pub(crate) fn holds(&self, word: &str) -> bool {
+        self.words.contains(word) || self.name.as_deref() == Some(word)
+    }
+
     /// What the files of the packages hold and no crate among `facts` does, by its place.
     pub fn of(facts: &[CrateFacts]) -> BTreeSet<Self> {
         let read: BTreeSet<&str> = facts.iter().flat_map(CrateFacts::files).collect();
         let mut all = BTreeSet::new();
         // A crate that was built with its tests holds what the one without them leaves out.
-        let mut left: BTreeMap<_, (usize, Why)> = BTreeMap::new();
+        let mut left: BTreeMap<_, (usize, Why, BTreeSet<String>)> = BTreeMap::new();
         let mut modules = BTreeMap::new();
         let mut readers: BTreeMap<&str, usize> = BTreeMap::new();
         for one in facts {
@@ -62,26 +74,32 @@ impl Unseen {
                     modules.insert(module, why.clone());
                 }
                 let at = (out.file, out.line, out.last, out.name);
-                left.entry(at).or_insert((0, why)).0 += 1;
+                let words = || out.words.iter().map(|&word| word.to_owned()).collect();
+                left.entry(at).or_insert_with(|| (0, why, words())).0 += 1;
             }
         }
-        for ((file, first, last, name), (times, why)) in left {
+        for ((file, first, last, name), (times, why, words)) in left {
             if readers.get(file) == Some(&times) {
                 all.insert(Self {
                     file: file.to_owned(),
                     lines: Some((first, last)),
                     name: name.map(str::to_owned),
                     why,
+                    words,
                 });
             }
         }
         for one in facts {
-            for file in one.around().filter(|file| !read.contains(file)) {
+            for (file, words) in one.around().filter(|(file, _)| !read.contains(file)) {
                 all.insert(Self {
                     file: file.to_owned(),
                     lines: None,
                     name: None,
                     why: one.why(file, &modules),
+                    words: words
+                        .iter()
+                        .map(|word| one.text(*word).to_owned())
+                        .collect(),
                 });
             }
         }
@@ -89,13 +107,17 @@ impl Unseen {
     }
 }
 
+/// Whether a file, as its package names it, is there for tests, measurements or examples alone.
+pub fn stands_apart(below: &Path) -> bool {
+    let first = below.components().next();
+    first.is_some_and(|first| APART.iter().any(|name| first.as_os_str() == *name))
+}
+
 impl CrateFacts {
     /// Why no crate read this file of the package.
     fn why(&self, file: &str, modules: &BTreeMap<&str, Why>) -> Why {
         let below = Path::new(file).strip_prefix(self.package()).ok();
-        let first = below.and_then(|below| below.components().next());
-        if first.is_some_and(|first| APART.iter().any(|name| first.as_os_str() == *name))
-        {
+        if below.is_some_and(stands_apart) {
             return Why::Test;
         }
         let module = Path::new(file).with_extension("");

@@ -1,7 +1,8 @@
 //! Checks as they are written and run, over the compiler's facts of `cases.rs`.
 //!
 //! `cases.hex` is what the program that writes the facts says of `cases.rs`, compiled as a library called `cases` in
-//! edition 2024, and `program.hex` the same of it as a program. Whoever changes `cases.rs` has it written anew, as `driver/README.md` says.
+//! edition 2024, and `program.hex` the same of it as a program; `small.hex` is that of `small.rs`. Whoever changes one of them has
+//! its facts written anew, as `driver/README.md` says.
 
 mod language;
 mod library;
@@ -11,6 +12,7 @@ mod origin;
 mod places;
 mod program;
 mod untold;
+mod words;
 
 use std::{
     fs,
@@ -67,21 +69,29 @@ fn run_within(text: &str, bound: Bound) -> Result<Answer, Refused> {
     check.run_within(&program, bound)
 }
 
-/// What a check says of a place: yes, no, or that it is not known.
+/// What a check says of a place: yes, no, one of them unless a call that names no function does the step, or not known.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Says {
     Holds,
     Not,
+    HoldsUnless,
+    NotUnless,
     Open,
 }
 
 /// What the check of these lines says of each function, in the order of the code.
 fn says(lines: &str) -> Vec<(String, Says)> {
-    let answer = run(&format!("check it\n{lines}")).expect("an answer");
+    says_of(run(&format!("check it\n{lines}")).expect("an answer"))
+}
+
+/// What an answer says of each of its places.
+fn says_of(answer: Answer) -> Vec<(String, Says)> {
     let places = answer.places.into_iter().map(|place| {
         let says = match place.truth {
             Truth::Holds => Says::Holds,
             Truth::DoesNotHold(_) => Says::Not,
+            Truth::HoldsUnless(_) => Says::HoldsUnless,
+            Truth::DoesNotHoldUnless(_) => Says::NotUnless,
             Truth::NotKnown(_) => Says::Open,
         };
         let name = place.function.rsplit("::").next().unwrap_or_default();
@@ -96,7 +106,10 @@ fn why(lines: &str) -> String {
     match answer.places.as_slice() {
         [place] => match &place.truth {
             Truth::Holds => String::new(),
-            Truth::DoesNotHold(why) | Truth::NotKnown(why) => why.clone(),
+            Truth::DoesNotHold(why)
+            | Truth::HoldsUnless(why)
+            | Truth::DoesNotHoldUnless(why)
+            | Truth::NotKnown(why) => why.clone(),
         },
         places => panic!("{} places", places.len()),
     }

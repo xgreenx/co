@@ -15,9 +15,12 @@ use serde::{
     Deserialize,
     Serialize,
 };
-use std::collections::{
-    BTreeMap,
-    BTreeSet,
+use std::{
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
+    slice,
 };
 
 /// A list for each of some names, by their order.
@@ -71,8 +74,10 @@ pub(crate) struct Index {
     pub(crate) closures: Lists<Spot>,
     /// Where the variant of an enum's value is asked for.
     pub(crate) asked: Lists<Spot>,
-    /// The fields that are read somewhere.
-    pub(crate) read: Vec<Name>,
+    /// Where a field is read.
+    pub(crate) read: Lists<Spot>,
+    /// The constants and statics that the code names.
+    pub(crate) constants: Vec<Name>,
     /// The calls that run a function which they do not name, or hand on what may run one, but for those in `plain`.
     pub(crate) running: Vec<Spot>,
     /// Those that hand on nothing but functions by their names and closures that the body makes for them alone.
@@ -102,7 +107,8 @@ impl Index {
             lenders: found.lenders.into(),
             closures: found.closures.into(),
             asked: found.asked.into(),
-            read: found.read.into_iter().collect(),
+            read: found.read.into(),
+            constants: found.constants.into_iter().collect(),
             running: found.running,
             plain: found.plain,
         }
@@ -124,12 +130,13 @@ impl Index {
             lenders,
             closures,
             asked,
-            read: _,
+            read,
+            constants: _,
             running: _,
             plain: _,
         } = self;
         let spots = [
-            callers, ends, taken, handed, makers, setters, lenders, closures, asked,
+            callers, ends, taken, handed, makers, setters, lenders, closures, asked, read,
         ];
         let spots = spots.into_iter().flat_map(Lists::names);
         spots.chain(implementing.names()).collect()
@@ -153,7 +160,8 @@ struct Found {
     lenders: Spots,
     closures: Spots,
     asked: Spots,
-    read: BTreeSet<Name>,
+    read: Spots,
+    constants: BTreeSet<Name>,
     running: Vec<Spot>,
     plain: Vec<Spot>,
 }
@@ -198,7 +206,7 @@ impl Call<Name> {
                 Value::Place(place) => {
                     place.steps.is_empty() && closures.contains(&place.local)
                 }
-                Value::Function(_) | Value::Fixed(_) => true,
+                Value::Function(_) | Value::Fixed(_) | Value::Named(_) => true,
                 Value::Untold(_) => false,
             })
     }
@@ -239,6 +247,9 @@ impl Found {
                     list.push(spot(one.writes.len()));
                 }
             }
+            if let End::Switch { on, .. } = &one.end {
+                self.values(slice::from_ref(on), spot(one.writes.len()));
+            }
             if let End::Call(call) = &one.end {
                 let end = spot(one.writes.len());
                 self.callers.entry(call.to).or_default().push(end);
@@ -274,14 +285,16 @@ impl Found {
                     self.handed.entry(*path).or_default().push(spot);
                 }
                 Value::Place(place) => {
-                    self.read
-                        .extend(place.steps.iter().filter_map(|step| match step {
-                            Step::Field(path) => Some(*path),
-                            Step::Behind
-                            | Step::Variant(_)
-                            | Step::Part(_)
-                            | Step::Element => None,
-                        }));
+                    let fields = place.steps.iter().filter_map(|step| match step {
+                        Step::Field(path) => Some(*path),
+                        _ => None,
+                    });
+                    for path in fields {
+                        self.read.entry(path).or_default().push(spot);
+                    }
+                }
+                Value::Named(path) => {
+                    self.constants.insert(*path);
                 }
                 Value::Untold(of) => {
                     for path in of {

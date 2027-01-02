@@ -25,6 +25,8 @@ bench = false
 crc32fast.workspace = true
 indexmap.workspace = true
 serde.workspace = true
+# strsim: the names that are near one which the code has not.
+strsim.workspace = true
 postcard.workspace = true
 thiserror.workspace = true
 

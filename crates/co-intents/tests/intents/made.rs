@@ -6,7 +6,9 @@ use super::{
     Says::{
         self,
         Holds,
+        HoldsUnless,
         Not,
+        NotUnless,
         Open,
     },
     told,
@@ -16,6 +18,7 @@ use co_intents::{
     Bound,
     Check,
     CrateFacts,
+    Outcome,
     Program,
     Truth,
     facts::{
@@ -107,6 +110,7 @@ impl Puts for Draft {
             name: None,
             may_change: false,
             holds: false,
+            tells: false,
         };
         let inside = Inside {
             locals: vec![local; 3],
@@ -142,12 +146,14 @@ fn says(drafts: Vec<Draft>, check: &str) -> (Vec<(String, Says)>, bool) {
         let says = match place.truth {
             Truth::Holds => Holds,
             Truth::DoesNotHold(_) => Not,
+            Truth::HoldsUnless(_) => HoldsUnless,
+            Truth::DoesNotHoldUnless(_) => NotUnless,
             Truth::NotKnown(_) => Open,
         };
         let name = place.function.rsplit("::").next().unwrap_or_default();
         (name.to_owned(), says)
     });
-    (places.collect(), answer.tests)
+    (places.collect(), answer.not_read.tests)
 }
 
 /// A crate that is built with its tests and without them holds each function twice.
@@ -238,6 +244,7 @@ impl Named for Value<Name> {
         match self {
             Self::Place(_) => "place",
             Self::Fixed(_) => "fixed",
+            Self::Named(_) => "named",
             Self::Function(_) => "function",
             Self::Untold(_) => "untold",
         }
@@ -304,14 +311,15 @@ fn each_kind_of_the_facts_has_an_answer() {
         asked.put(draft, &name);
         want.push((name, says));
     };
+    // What is made of both is from there in part alone.
     for (makes, of, says) in [
         (Makes::Same, vec![path.clone()], Holds),
         (Makes::Borrow, vec![path.clone()], Holds),
-        (Makes::Made(other), both.clone(), Holds),
+        (Makes::Made(other), both.clone(), Open),
         (Makes::Closure(other), vec![path.clone()], Open),
-        (Makes::Tuple, both.clone(), Holds),
+        (Makes::Tuple, both.clone(), Open),
         (Makes::VariantOf(other), vec![path.clone()], Holds),
-        (Makes::Computed, both.clone(), Holds),
+        (Makes::Computed, both.clone(), Open),
         (Makes::Untold, vec![path.clone()], Open),
     ] {
         let name = format!("makes_{}", makes.kind());
@@ -351,6 +359,7 @@ fn each_kind_of_the_facts_has_an_answer() {
     for (at, (value, says)) in [
         (Value::Place(unset.clone()), Open),
         (fixed, Not),
+        (Value::Named(draft.name("other::NAME".to_owned())), Not),
         (path.clone(), Holds),
         (unread, Open),
         (Value::Untold(Vec::new()), Open),
@@ -585,4 +594,24 @@ fn a_long_way_through_functions_is_followed() {
     }
     let check = "check it\nfind call of act\nmust after call of checked";
     assert_eq!(says(vec![draft], check).0, told([("behind", Holds)]));
+}
+
+/// A word that stands in a file which no crate read leaves the check open, as one in a function that was left out does.
+#[test]
+fn a_file_that_no_crate_read_is_found_by_its_words() {
+    let mut draft = draft(false);
+    let result = draft.place(0, false);
+    draft.function("calls", Vec::new(), ("act", None, result), Vec::new());
+    let read = draft.name("src/lib.rs".to_owned());
+    let unread = draft.name("src/windows.rs".to_owned());
+    let word = draft.name("act".to_owned());
+    draft.files = vec![read];
+    draft.around = vec![(read, Vec::new()), (unread, vec![word])];
+    let check = "check it\nfind call of act\nmust in calls";
+    let answer = answer(vec![draft], check, Bound::default());
+    assert_eq!(
+        answer.not_read.named,
+        ["`act` stands in src/windows.rs, which was not read"]
+    );
+    assert_eq!(answer.outcome(), Outcome::Open);
 }

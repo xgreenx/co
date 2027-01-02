@@ -112,6 +112,29 @@ impl MayHold for ty::Ty<'_> {
     }
 }
 
+trait BoundsOf<'tcx> {
+    /// The traits that a type has of which the code knows no more than that; none of any other type.
+    fn bounds_of(
+        self,
+        tcx: TyCtxt<'tcx>,
+    ) -> impl Iterator<Item = ty::PolyTraitClause<'tcx>>;
+}
+
+impl<'tcx> BoundsOf<'tcx> for ty::Ty<'tcx> {
+    fn bounds_of(
+        self,
+        tcx: TyCtxt<'tcx>,
+    ) -> impl Iterator<Item = ty::PolyTraitClause<'tcx>> {
+        let id = match self.kind() {
+            ty::Alias(_, of) => Some(of.kind.of_alias()),
+            _ => None,
+        };
+        let bounds = id.map(|id| tcx.item_self_bounds(id).skip_binder());
+        let bounds = bounds.into_iter().flat_map(|bounds| bounds.iter());
+        bounds.filter_map(|one| one.as_trait_clause())
+    }
+}
+
 trait RunsLate {
     /// Whether whoever has a value of this trait can run what somebody else put into it: a function, an iterator or a future.
     fn runs_late(self, of: DefId) -> bool;
@@ -232,9 +255,8 @@ impl<'tcx> CanRun<'tcx> for ty::Ty<'tcx> {
                 .principal_def_id()
                 .is_some_and(|of| tcx.is_callable_trait(of)),
             ty::Param(_) => is_bound(),
-            ty::Alias(_, of) => {
-                let bounds = tcx.item_self_bounds(of.kind.of_alias()).skip_binder();
-                let mut bounds = bounds.iter().filter_map(|one| one.as_trait_clause());
+            ty::Alias(..) => {
+                let mut bounds = self.bounds_of(tcx);
                 is_bound() || bounds.any(|of| tcx.is_callable_trait(of.def_id()))
             }
             ty::Ref(_, of, _) => of.can_run(tcx, within),
@@ -251,12 +273,48 @@ impl<'tcx> CanRun<'tcx> for ty::Ty<'tcx> {
     }
 }
 
-trait IsConstant {
+trait Tells<'tcx> {
+    /// Whether a value of this type tells how something ended, or is a future, which may.
+    fn tells(self, of: ty::Ty<'tcx>) -> bool;
+    /// Whether it is a future, also behind a borrow, a box or a pin.
+    fn is_future(self, of: ty::Ty<'tcx>) -> bool;
     /// Whether it is a constant or a static with a name, or a `const` block.
     fn is_constant(self, id: LocalDefId) -> bool;
 }
 
-impl IsConstant for TyCtxt<'_> {
+impl<'tcx> Tells<'tcx> for TyCtxt<'tcx> {
+    fn tells(self, of: ty::Ty<'tcx>) -> bool {
+        match of.kind() {
+            ty::Bool => true,
+            ty::Adt(adt, _) => {
+                [sym::Result, sym::Option]
+                    .iter()
+                    .any(|name| self.is_diagnostic_item(*name, adt.did()))
+                    || self.is_future(of)
+            }
+            _ => self.is_future(of),
+        }
+    }
+
+    fn is_future(self, of: ty::Ty<'tcx>) -> bool {
+        let Some(future) = self.lang_items().future_trait() else {
+            return false;
+        };
+        match of.kind() {
+            ty::Coroutine(..) => true,
+            ty::Dynamic(of, ..) => of.principal_def_id() == Some(future),
+            ty::Alias(..) => of.bounds_of(self).any(|of| of.def_id() == future),
+            ty::Adt(adt, inside)
+                if adt.is_box() || self.lang_items().pin_type() == Some(adt.did()) =>
+            {
+                self.is_future(inside.type_at(0))
+            }
+            ty::Ref(_, of, _) => self.is_future(*of),
+            ty::Adt(..) => self.non_blanket_impls_for_ty(future, of).next().is_some(),
+            _ => false,
+        }
+    }
+
     fn is_constant(self, id: LocalDefId) -> bool {
         match self.def_kind(id) {
             DefKind::Const { .. }
@@ -283,6 +341,8 @@ pub(crate) struct Reader<'tcx> {
     fields: HashMap<(DefId, FieldIdx), Name>,
     /// Whether constants and statics are made without a function that is not the language's.
     plain: HashMap<DefId, bool>,
+    /// The constants that the compiler drew out of functions and that have a body here.
+    drawn: HashSet<(DefId, mir::Promoted)>,
     /// Whether a value of a type may hold something that runs.
     running: HashMap<ty::Ty<'tcx>, bool>,
     /// What runs where a value of a type ends.
@@ -300,6 +360,7 @@ impl<'tcx> Reader<'tcx> {
             paths: HashMap::new(),
             fields: HashMap::new(),
             plain: HashMap::new(),
+            drawn: HashSet::new(),
             running: HashMap::new(),
             drops: HashMap::new(),
         }
@@ -462,6 +523,7 @@ impl<'tcx> Reader<'tcx> {
                     _ => false,
                 },
                 holds: one.ty.may_hold(),
+                tells: tcx.tells(one.ty),
             })
             .collect();
         for one in &body.var_debug_info {
@@ -547,7 +609,7 @@ impl<'tcx> Reader<'tcx> {
                 ..
             } => {
                 let of = func.ty(body, self.tcx);
-                let (to, real, dynamic) = self.called(id, of);
+                let (to, real, dynamic) = self.called(id.to_def_id(), of);
                 let types = match of.kind() {
                     // A conversion or a `collect` picks a function by what it answers.
                     ty::FnDef(id, generics) if !id.is_local() => {
@@ -732,7 +794,7 @@ impl<'tcx> Reader<'tcx> {
     }
 
     /// The function that a call names, the one that runs, and whether only the running program knows that one.
-    fn called(&mut self, by: LocalDefId, of: ty::Ty<'tcx>) -> (Name, Name, bool) {
+    fn called(&mut self, by: DefId, of: ty::Ty<'tcx>) -> (Name, Name, bool) {
         let ty::FnDef(id, generics) = of.kind() else {
             let none = self.draft.name(String::new());
             return (none, none, true);
@@ -740,7 +802,7 @@ impl<'tcx> Reader<'tcx> {
         let tcx = self.tcx;
         let to = self.path(*id);
         let generics = tcx.erase_and_anonymize_regions(generics.skip_binder());
-        let env = TypingEnv::post_analysis(tcx, by.to_def_id());
+        let env = TypingEnv::post_analysis(tcx, by);
         match Instance::try_resolve(tcx, env, *id, generics) {
             Ok(Some(found)) => {
                 let dynamic = matches!(found.def, InstanceKind::Virtual(..));
@@ -946,11 +1008,29 @@ impl<'tcx> Reader<'tcx> {
 
     fn constant(&mut self, one: &ConstOperand<'tcx>, within: DefId) -> Value<Name> {
         let value = one.const_;
-        if let ty::FnDef(id, _) = value.ty().kind() {
-            return Value::Function(self.path(*id));
+        if let ty::FnDef(..) = value.ty().kind() {
+            // Of a trait's function that of the type, where the code tells it.
+            let (to, real, dynamic) = self.called(within, value.ty());
+            return Value::Function(if dynamic { to } else { real });
         }
         if !self.is_fixed(one, within) {
             return Value::Untold(self.made_of(one, within));
+        }
+        if let Const::Unevaluated(of, _) = value
+            && of.promoted.is_none()
+            && self.tcx.opt_item_name(of.def).is_some()
+        {
+            return Value::Named(self.path(of.def));
+        }
+        if let Some(of) = one.check_static_ptr(self.tcx) {
+            return Value::Named(self.path(of));
+        }
+        if let Const::Unevaluated(of, _) = value
+            && let Some(at) = of.promoted
+            && let Some(id) = of.def.as_local()
+            && self.tcx.promoted_mir(of.def)[at].makes_a_type()
+        {
+            return Value::Named(self.drawn(id, at));
         }
         let text = match value {
             // The compiler drew it out of the function: what it is made of says more than its name.
@@ -965,6 +1045,35 @@ impl<'tcx> Reader<'tcx> {
             _ => with_no_trimmed_paths!(value.to_string()),
         };
         Value::Fixed(self.draft.name(text.chars().take(SHOWN).collect()))
+    }
+
+    /// The path of a constant that the compiler drew out of a function, which gets a body of its own.
+    fn drawn(&mut self, id: LocalDefId, at: mir::Promoted) -> Name {
+        let of = id.to_def_id();
+        let path = format!("{}::{{constant#{}}}", self.path_of(of), at.as_usize());
+        let path = self.draft.name(path);
+        if self.drawn.insert((of, at)) {
+            let body = self.drawn_body(id, path, &self.tcx.promoted_mir(of)[at]);
+            self.draft.bodies.push(body);
+        }
+        path
+    }
+
+    /// The body of a constant that was drawn out of the function `id`, by the path `path`.
+    fn drawn_body(
+        &mut self,
+        id: LocalDefId,
+        path: Name,
+        made: &mir::Body<'tcx>,
+    ) -> (Body<Name>, Inside<Name>) {
+        let (head, inside) = self.inside(id, Kind::Constant, made);
+        let head = Body {
+            path,
+            implements: None,
+            of_type: None,
+            ..head
+        };
+        (head, inside)
     }
 
     fn made(
@@ -1117,6 +1226,23 @@ impl<'tcx> Visitor<'tcx> for Operands<'tcx> {
         for one in args {
             self.visit_operand(&one.node, at);
         }
+    }
+}
+
+trait MakesAType {
+    /// Whether a struct or an enum's variant is put together there.
+    fn makes_a_type(&self) -> bool;
+}
+
+impl MakesAType for mir::Body<'_> {
+    fn makes_a_type(&self) -> bool {
+        let blocks = self.basic_blocks.iter();
+        let mut all = blocks.flat_map(|block| &block.statements);
+        all.any(|one| {
+            matches!(&one.kind, StatementKind::Assign(both)
+                if matches!(&both.1, Rvalue::Aggregate(kind, _)
+                    if matches!(**kind, AggregateKind::Adt(..))))
+        })
     }
 }
 

@@ -2,6 +2,7 @@
 
 pub(crate) use crate::facts::Spot;
 use crate::{
+    closures::Ran,
     facts::{
         Block,
         Body,
@@ -18,6 +19,7 @@ use crate::{
         Place,
         Step,
         Type,
+        Unseen,
         Value,
         Variant,
         Write,
@@ -115,6 +117,48 @@ struct Kept<'f> {
     runs: OnceCell<(BTreeSet<Spot>, Option<String>)>,
     /// Why more may run it than is seen, where only functions that it leads to do.
     round: OnceCell<Option<String>>,
+    uses: OnceCell<Groups<Used>>,
+    ran: OnceCell<Ran>,
+}
+
+/// How a body uses what lies in a local.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum By {
+    /// As this argument of a call, from 0.
+    Arg(usize),
+    /// As this one of the values of a write.
+    Value(usize),
+    /// It branches by it.
+    Switch,
+}
+
+/// A use of a local.
+#[derive(Clone, Copy)]
+pub(crate) struct Used {
+    pub(crate) block: usize,
+    pub(crate) at: usize,
+    pub(crate) by: By,
+}
+
+impl Used {
+    /// What is used there: the local or a part of it.
+    pub(crate) fn place<'c, 'f>(&self, code: &'c Code<'f>) -> &'c Place<&'f str> {
+        const NONE: &Place<&str> = &Place {
+            local: 0,
+            steps: Vec::new(),
+        };
+        let block = &code.blocks()[self.block];
+        let value = match (self.by, &block.end) {
+            (By::Value(number), _) => &block.writes[self.at].of[number],
+            (By::Arg(number), End::Call(call)) => &call.args[number],
+            (_, End::Switch { on, .. }) => on,
+            _ => return NONE,
+        };
+        match value {
+            Value::Place(place) => place,
+            _ => NONE,
+        }
+    }
 }
 
 /// What may lie in a local.
@@ -160,7 +204,7 @@ impl<'f> Held<'f> {
             Value::Function(path) => {
                 self.runs.insert(path);
             }
-            Value::Fixed(_) => {}
+            Value::Fixed(_) | Value::Named(_) => {}
             Value::Untold(of) => {
                 self.runs.extend(of);
                 if !taken {
@@ -191,6 +235,11 @@ pub(crate) struct Lent<'f> {
 }
 
 impl<'f> Code<'f> {
+    /// The number of its crate.
+    pub(crate) fn home(&self) -> usize {
+        self.home
+    }
+
     fn kept(&self) -> &Kept<'f> {
         self.kept.get_or_init(Box::default)
     }
@@ -280,6 +329,57 @@ impl<'f> Code<'f> {
                     && names::fits("Future::poll", call.to)
                     && self.behind(at)[block]
             })
+    }
+
+    /// All that it reads, each with its place.
+    pub(crate) fn values(&self) -> impl Iterator<Item = (Used, &Value<&'f str>)> {
+        self.blocks().iter().enumerate().flat_map(|(block, one)| {
+            let writes = one.writes.iter().enumerate();
+            let written = writes.flat_map(move |(at, write)| {
+                let of = write.of.iter().enumerate();
+                of.map(move |(number, of)| (at, By::Value(number), of))
+            });
+            let (args, on) = match &one.end {
+                End::Call(call) => (call.args.as_slice(), None),
+                End::Switch { on, .. } => (&[][..], Some(on)),
+                End::Drop { .. } | End::Go(_) | End::Return | End::Dead => {
+                    (&[][..], None)
+                }
+            };
+            let args = args.iter().enumerate();
+            let args = args.map(|(number, of)| (By::Arg(number), of));
+            let end = args.chain(on.map(|on| (By::Switch, on)));
+            let end = end.map(|(by, of)| (one.writes.len(), by, of));
+            let all = written.chain(end);
+            all.map(move |(at, by, of)| (Used { block, at, by }, of))
+        })
+    }
+
+    /// Where a local or a part of it is used.
+    pub(crate) fn uses(&self, local: usize) -> &[Used] {
+        let uses = self.kept().uses.get_or_init(|| {
+            let values = self.values();
+            let uses = values.filter_map(|(used, value)| match value {
+                Value::Place(place) => Some((place.local, used)),
+                _ => None,
+            });
+            Groups::new(self.locals().len(), uses.collect())
+        });
+        uses.of(local)
+    }
+
+    /// Where this closure runs, which is worked out by `make` once.
+    pub(crate) fn ran_by(&self, make: impl FnOnce() -> Ran) -> &Ran {
+        self.kept().ran.get_or_init(make)
+    }
+
+    /// The end of a block of this body, which has this number.
+    pub(crate) fn end_of(&self, body: usize, block: usize) -> Spot {
+        Spot {
+            body,
+            block,
+            at: self.blocks()[block].writes.len(),
+        }
     }
 
     /// Its calls, each with its block.
@@ -410,7 +510,7 @@ impl<'f> Code<'f> {
     }
 
     /// Where each local is given something, by block and place there.
-    fn given_at(&self, local: usize) -> &[(usize, usize)] {
+    pub(crate) fn given_at(&self, local: usize) -> &[(usize, usize)] {
         let all = self.kept().given.get_or_init(|| {
             let writes = self
                 .writes()
@@ -447,7 +547,10 @@ impl<'f> Code<'f> {
                 Value::Place(place) => {
                     self.borrows().get(&place.local).map(|of| of.local) != Some(local)
                 }
-                Value::Function(_) | Value::Fixed(_) | Value::Untold(_) => true,
+                Value::Function(_)
+                | Value::Fixed(_)
+                | Value::Named(_)
+                | Value::Untold(_) => true,
             })
     }
 
@@ -576,7 +679,10 @@ impl<'f> Code<'f> {
             let at = self.blocks()[block].writes.len();
             let places = call.args.iter().filter_map(|arg| match arg {
                 Value::Place(place) => self.locals()[place.local].holds.then_some(place),
-                Value::Function(_) | Value::Fixed(_) | Value::Untold(_) => None,
+                Value::Function(_)
+                | Value::Fixed(_)
+                | Value::Named(_)
+                | Value::Untold(_) => None,
             });
             let result = call.result.steps.contains(&Step::Behind);
             places
@@ -637,17 +743,14 @@ impl<'f> Code<'f> {
         for (block, at) in self.given_at(local) {
             let block = &self.blocks()[*block];
             if let Some(write) = block.writes.get(*at) {
-                if let (Makes::Borrow, [Value::Place(of)]) =
-                    (&write.makes, write.of.as_slice())
+                if let [Value::Place(of)] = write.of.as_slice()
                     && self.changes(&write.to)
-                {
-                    lends.places.push(of);
-                }
-                // A borrow that lies in what the body is given lends what it leads to, also as a copy.
-                if let (Makes::Same, [Value::Place(of)]) =
-                    (&write.makes, write.of.as_slice())
-                    && (1..=self.facts.args).contains(&of.local)
-                    && self.changes(&write.to)
+                    && match write.makes {
+                        Makes::Borrow => true,
+                        // A borrow that lies in what the body is given lends what it leads to, also as a copy.
+                        Makes::Same => (1..=self.facts.args).contains(&of.local),
+                        _ => false,
+                    }
                 {
                     lends.places.push(of);
                 }
@@ -722,6 +825,8 @@ impl<'f> Code<'f> {
 
 /// All crates that were read.
 pub struct Program<'f> {
+    facts: &'f [CrateFacts],
+    unread: OnceCell<BTreeSet<Unseen>>,
     crates: Vec<Home<'f>>,
     pub(crate) bodies: Vec<Code<'f>>,
     types: HashMap<&'f str, Type<&'f str>>,
@@ -793,17 +898,19 @@ impl<'f> Program<'f> {
     /// The crates whose facts these are.
     pub fn new(facts: &'f [CrateFacts]) -> Self {
         let mut program = Self {
+            facts,
+            unread: OnceCell::new(),
             crates: Vec::new(),
             bodies: Vec::new(),
             types: HashMap::new(),
             by_path: HashMap::new(),
             elsewhere: OnceCell::new(),
+            unnamed: OnceCell::new(),
             named: OnceCell::new(),
             rules: RefCell::new(HashMap::new()),
             functions: OnceCell::new(),
             own: OnceCell::new(),
             asking: OnceCell::new(),
-            unnamed: OnceCell::new(),
         };
         for (home, of) in facts.iter().enumerate() {
             program.crates.push(Home {
@@ -901,6 +1008,11 @@ impl<'f> Program<'f> {
         self.crates.iter().any(|home| home.facts.name() == krate)
     }
 
+    /// The code that no facts tell of.
+    pub fn unread(&self) -> &BTreeSet<Unseen> {
+        self.unread.get_or_init(|| Unseen::of(self.facts))
+    }
+
     /// Whether tests were read.
     pub(crate) fn tests(&self) -> bool {
         self.crates.iter().any(|home| home.facts.tests())
@@ -918,6 +1030,24 @@ impl<'f> Program<'f> {
         let mut here = all.iter().filter(|one| self.bodies[**one].home == home);
         match (here.next(), here.next(), all) {
             (Some(one), None, _) | (None, None, [one]) => Some(*one),
+            _ => None,
+        }
+    }
+
+    /// What a constant of ours is worth, where it is one fixed value.
+    pub(crate) fn worth(&self, path: &str) -> Option<&'f str> {
+        let [body] = self.bodies_of(path) else {
+            return None;
+        };
+        let code = &self.bodies[*body];
+        let [(block, at)] = code.given_at(0) else {
+            return None;
+        };
+        let write = code.blocks()[*block].writes.get(*at)?;
+        match (&write.makes, write.of.as_slice()) {
+            (Makes::Same, [Value::Fixed(text)]) if write.to.steps.is_empty() => {
+                Some(text)
+            }
             _ => None,
         }
     }
@@ -1109,6 +1239,11 @@ impl<'f> Program<'f> {
         self.spots(field, |index| &index.setters)
     }
 
+    /// Where a field is read.
+    pub(crate) fn readers(&self, field: &str) -> Vec<Spot> {
+        self.spots(field, |index| &index.read)
+    }
+
     /// Where a field is lent to be changed.
     pub(crate) fn lenders(&self, field: &str) -> Vec<Spot> {
         self.spots(field, |index| &index.lenders)
@@ -1210,7 +1345,8 @@ impl<'f> Program<'f> {
     /// The functions whose code was read.
     pub(crate) fn own(&self) -> &BTreeSet<&'f str> {
         self.own.get_or_init(|| {
-            let own = self.bodies.iter().filter(|code| !code.is_closure());
+            let own = self.bodies.iter();
+            let own = own.filter(|code| code.facts.kind == Kind::Function);
             own.map(|code| code.facts.path).collect()
         })
     }
@@ -1229,8 +1365,35 @@ impl<'f> Program<'f> {
         of.map(|(path, _)| *path).collect()
     }
 
+    /// The structs whose fields are known.
+    pub(crate) fn structs(&self) -> BTreeSet<&'f str> {
+        let of = self.types.iter().filter(|(_, of)| !of.fields.is_empty());
+        of.map(|(path, _)| *path).collect()
+    }
+
     /// The fields that are read somewhere.
     pub(crate) fn fields(&self) -> BTreeSet<&'f str> {
-        self.texts(|index| index.read.iter().copied())
+        self.texts(|index| index.read.names())
+    }
+
+    /// The fields that are set somewhere by themselves, or lent to be changed.
+    pub(crate) fn fields_set(&self) -> BTreeSet<&'f str> {
+        self.texts(|index| index.setters.names().chain(index.lenders.names()))
+    }
+
+    /// The constants and statics that the code has or names.
+    pub(crate) fn constants(&self) -> BTreeSet<&'f str> {
+        let own = self.bodies.iter().map(|code| &code.facts);
+        let own = own.filter(|one| one.kind == Kind::Constant && one.path == one.item);
+        let mut all = self.texts(|index| index.constants.iter().copied());
+        all.retain(|path| {
+            let bodies = self.bodies_of(path);
+            bodies.iter().all(|one| {
+                let facts = &self.bodies[*one].facts;
+                facts.path == facts.item
+            })
+        });
+        all.extend(own.map(|one| one.path));
+        all
     }
 }

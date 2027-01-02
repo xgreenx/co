@@ -27,8 +27,8 @@ fn a_wrong_word_is_named_with_its_place() {
     );
     assert_eq!(
         misread("check it\nfind calls of a"),
-        "line 2, column 6: `call of`, `make of`, `way out of` or `match on` is expected, not \
-         `calls`"
+        "line 2, column 6: `call of`, `make of`, `set of`, `read of`, `way out of`, `match on` or `fn` is \
+         expected, not `calls`; did you mean `call`?"
     );
     assert_eq!(
         misread("check it\nfind call of a\nmust in b in c"),
@@ -51,7 +51,7 @@ fn a_check_without_its_lines_is_refused() {
         "line 1, column 1: a check begins with a line `check` and its name"
     );
     assert_eq!(
-        misread("check it\nmust in a"),
+        misread("check it\nmust in b"),
         "line 1, column 1: the check has no line `find`: which places is it about?"
     );
     assert_eq!(
@@ -64,12 +64,12 @@ fn a_check_without_its_lines_is_refused() {
 #[test]
 fn what_a_place_does_not_have_is_not_asked() {
     assert_eq!(
-        misread("check it\nfind call of a\nmust not by ?"),
-        "line 3, column 6: `by ?` is asked of `way out of` alone"
+        misread("check it\nfind call of a\nmust not an error"),
+        "line 3, column 6: `an error` is asked of `way out of` alone"
     );
     assert_eq!(
         misread("check it\nfind match on a\nmust in b or arg c from call of d"),
-        "line 3, column 6: `arg` is asked of `call of` and `make of` alone"
+        "line 3, column 14: `arg` is asked of `call of`, `make of` and `set of` alone"
     );
 }
 
@@ -85,11 +85,11 @@ fn refused(text: &str) -> String {
 fn a_name_that_the_code_has_not_is_refused() {
     assert_eq!(
         refused("check it\nfind call of Store::wrote\nmust after call of checked"),
-        "line 2, column 14: no function is called `Store::wrote`"
+        "line 2, column 14: no function is called `Store::wrote`; near are cases::Store::write"
     );
     assert_eq!(
         refused("check it\nfind call of Store::write\nmust after call of chekced"),
-        "line 3, column 20: no function is called `chekced`"
+        "line 3, column 20: no function is called `chekced`; near are cases::checked"
     );
     assert_eq!(
         refused(

@@ -27,8 +27,9 @@ pub struct Draft {
     pub tests: bool,
     /// The files that the compiler read for it.
     pub files: Vec<Name>,
-    /// The files of code in its package's folder.
-    pub around: Vec<Name>,
+    /// The files of code in its package's folder, each with the names in one that the crate does not read and that is
+    /// not there for tests, measurements or examples alone.
+    pub around: Vec<(Name, Vec<Name>)>,
     /// What those that it read hold beside the crate.
     pub left_out: Vec<LeftOut<Name>>,
     /// Its structs and enums, and the enums of others that its code branches by.
@@ -92,7 +93,11 @@ impl Draft {
             text_ends,
             inside_ends,
             files: self.files.iter().map(&mut to).collect(),
-            around: self.around.iter().map(&mut to).collect(),
+            around: self
+                .around
+                .iter()
+                .map(|(file, words)| (to(file), words.iter().map(&mut to).collect()))
+                .collect(),
             left_out: self.left_out.iter().map(|one| one.map(&mut to)).collect(),
             types: self.types.iter().map(|one| one.map(&mut to)).collect(),
             bodies: bodies.into_iter().map(|(body, _)| body).collect(),
