@@ -6,6 +6,7 @@ use std::{
     path::PathBuf,
     process::Stdio,
     sync::mpsc,
+    time::SystemTime,
 };
 
 use co_callers::{
@@ -18,6 +19,7 @@ use co_callers::{
 use co_core::{
     Home,
     Sha,
+    ShortSha as _,
     daemon::{
         Request,
         StoreId,
@@ -81,6 +83,8 @@ fn main() {
     start();
 }
 ";
+/// The first file of the yard.
+const YARD: &str = "yard/src/lib.rs";
 const YES: &str =
     "check it is warm once it stops\nfind  call of stop\nmust  after call of warm\n";
 const NO: &str = "check it stops as it is warmed\nfind  call of stop\nmust  in warm\n";
@@ -100,6 +104,8 @@ struct Out<'a> {
     test: bool,
     /// How often `start` stops.
     stops: usize,
+    /// How many places are left out.
+    places: u32,
 }
 
 trait Runs {
@@ -187,21 +193,36 @@ impl Out<'_> {
             &vec![("stop", 4); out.map_or(1, |out| out.stops)],
         );
         draft.runs("main", 6, &[("warm", 7), ("start", 8)]);
-        if let Some(Out { words, test, .. }) = out {
+        if let Some(Out {
+            words,
+            test,
+            places,
+            ..
+        }) = out
+        {
             let words = words.iter().map(|word| draft.name((*word).to_owned()));
-            let words = words.collect();
+            let words: Vec<_> = words.collect();
             let needs = Some(draft.name("#[cfg(windows)]".to_owned()));
-            draft.left_out.push(LeftOut {
+            draft.left_out.extend((1..=places).map(|place| LeftOut {
                 file: main,
-                line: 10,
-                last: 12,
+                line: 10 * place,
+                last: 10 * place + 2,
                 name: None,
                 needs,
                 test,
-                words,
+                words: words.clone(),
                 module: None,
-            });
+            }));
         }
+        Ok(draft.written()?)
+    }
+
+    /// Those of the yard, a crate beside the station.
+    fn of_yard() -> Outcome<Vec<u8>> {
+        let mut draft = Draft::new("yard".to_owned());
+        draft.root = YARD.to_owned();
+        let file = draft.name(YARD.to_owned());
+        draft.files.push(file);
         Ok(draft.written()?)
     }
 }
@@ -231,21 +252,48 @@ impl Facts {
         is_pointed: bool,
         out: Option<Out<'_>>,
     ) -> Outcome<PathBuf> {
+        let station = ("station", "", "src/main.rs", Out::facts(out)?);
+        let mut files = self.keep_crates(commit, is_pointed, vec![station])?;
+        Ok(files.remove(0))
+    }
+
+    /// The same with those of the yard, whose file is the last.
+    fn keep_both(&self, commit: &str, is_pointed: bool) -> Outcome<Vec<PathBuf>> {
+        let crates = vec![
+            ("station", "", "src/main.rs", Out::facts(None)?),
+            ("yard", "yard", YARD, Out::of_yard()?),
+        ];
+        self.keep_crates(commit, is_pointed, crates)
+    }
+
+    /// Each crate by its name, its package, its first file and its facts.
+    fn keep_crates(
+        &self,
+        commit: &str,
+        is_pointed: bool,
+        crates: Vec<(&str, &str, &str, Vec<u8>)>,
+    ) -> Outcome<Vec<PathBuf>> {
         let (below, shelf) = match is_pointed {
             true => ("pointed/flows", self.shelf()?.pointed()),
             false => ("flows", self.shelf()?),
         };
-        let bytes = Out::facts(out)?;
-        let name = format!("{}.flow-{FORM}", hex::encode(Sha256::digest(&bytes)));
         let room = self.0.join("indexes/acme/station").join(below);
         fs::create_dir_all(&room)?;
-        fs::write(room.join(&name), bytes)?;
+        let (mut files, mut flows) = (Vec::new(), Vec::new());
+        for (name, package, root, bytes) in crates {
+            let file = format!("{}.flow-{FORM}", hex::encode(Sha256::digest(&bytes)));
+            fs::write(room.join(&file), bytes)?;
+            flows.push(format!(
+                r#"{{"name":"{name}","package":"{package}","root":"{root}","with_tests":false,"code":{{"file":"{file}"}}}}"#
+            ));
+            files.push(room.join(file));
+        }
         let index = format!(
-            r#"{{"commit":"{commit}","items":[],"files":null,"flows":[{{"name":"station","package":"","root":"src/main.rs",
-                "with_tests":false,"code":{{"file":"{name}"}}}}]}}"#
+            r#"{{"commit":"{commit}","items":[],"files":null,"flows":[{}]}}"#,
+            flows.join(",")
         );
         shelf.keep(&Index::read(index.as_bytes())?, None)?;
-        Ok(room.join(name))
+        Ok(files)
     }
 }
 
@@ -319,11 +367,17 @@ fn a_check_answers_on_the_folder_and_on_a_commit() -> Outcome {
     Ok(())
 }
 
-/// Breaks: say yes where code of the folder that serves reads otherwise; or have a changed test, or code that no build reads,
-/// count.
+/// Breaks: say yes where code of the folder that serves reads otherwise; or have a changed test, or a file whose time alone is
+/// another, count.
 #[test]
 fn a_file_that_changed_in_the_folder_is_not_read() -> Outcome {
     let (world, _) = World::station()?;
+    let main = fs::File::options()
+        .append(true)
+        .open(world.clone.join("src/main.rs"))?;
+    main.set_modified(SystemTime::UNIX_EPOCH)?;
+    let same = world.check(YES, &[])?;
+    assert_eq!(same.code, Some(0), "{same}");
     fs::write(world.clone.join("tests/all.rs"), "fn other() { stop(); }\n")?;
     fs::write(world.clone.join("tests/new.rs"), "fn other() { stop(); }\n")?;
     let tests = world.check(YES, &[])?;
@@ -367,6 +421,7 @@ fn unread_code_that_serves_ends_with_three_and_tests_never_do() -> Outcome {
                 words: &[word],
                 test,
                 stops: 1,
+                places: 1,
             };
             facts.keep(&world.head, false, Some(out))?;
             let told = world.check(YES, &[])?;
@@ -386,6 +441,7 @@ fn an_answer_that_is_too_large_gives_the_essential() -> Outcome {
         words: &[],
         test: true,
         stops,
+        places: 1,
     };
     facts.keep(&world.head, false, Some(stops(200)))?;
     let less = world.check(NO, &[])?;
@@ -396,7 +452,7 @@ fn an_answer_that_is_too_large_gives_the_essential() -> Outcome {
         200
     );
     assert!(
-        less.stdout.contains("The code around each no is left out"),
+        less.stdout.contains("Left out: the code around each no"),
         "{less}"
     );
     assert!(!less.stdout.contains("fn start() {"), "{less}");
@@ -404,6 +460,42 @@ fn an_answer_that_is_too_large_gives_the_essential() -> Outcome {
     let none = world.check(NO, &[])?;
     assert_eq!((none.code, none.stdout.as_str()), (Some(2), ""));
     assert!(none.stderr.contains("the answer is too large"), "{none}");
+    Ok(())
+}
+
+/// Breaks: refuse an answer for the lists that its flags add; leave them out without a word; or list each place for tests.
+#[test]
+fn a_list_that_is_too_large_leaves_the_answer() -> Outcome {
+    let (world, facts) = World::station()?;
+    let left = |places, test| Out {
+        words: &[],
+        test,
+        stops: 1,
+        places,
+    };
+    facts.keep(&world.head, false, Some(left(2, false)))?;
+    let few = world.check(YES, &["--not-read"])?;
+    assert_eq!(few.code, Some(0), "{few}");
+    for said in [
+        "\nnot read: src/main.rs:20-22, needs #[cfg(windows)]\n",
+        "\nnot read: 1 places for tests",
+    ] {
+        assert!(few.stdout.contains(said), "{said}: {few}");
+    }
+    facts.keep(&world.head, false, Some(left(1_000, false)))?;
+    let many = world.check(YES, &["--yes", "--not-read"])?;
+    assert_eq!(many.code, Some(0), "{many}");
+    assert!(many.stdout.len() <= 30_000, "{}", many.stdout.len());
+    for said in [
+        "0 no, 1 yes, 0 can't tell",
+        "Left out: 1002 lines of `--yes` and `--not-read`.",
+    ] {
+        assert!(many.stdout.contains(said), "{said}: {many}");
+    }
+    facts.keep(&world.head, false, Some(left(1_000, true)))?;
+    let tests = world.check(YES, &["--not-read"])?;
+    let said = "\nnot read: 1001 places for tests";
+    assert!(tests.stdout.contains(said), "{tests}");
     Ok(())
 }
 
@@ -454,7 +546,8 @@ fn a_stranger_s_commit_is_not_built() -> Outcome {
     Ok(())
 }
 
-/// Break: print what a build of other people's code says with the signs in it that move what a terminal shows.
+/// Breaks: print what a build of other people's code says with the signs in it that move what a terminal shows; or let the name
+/// of a file write a line of the answer.
 #[test]
 fn what_a_build_said_moves_no_terminal() -> Outcome {
     let (world, facts) = World::station()?;
@@ -468,8 +561,12 @@ fn what_a_build_said_moves_no_terminal() -> Outcome {
     pointed.keep_none(&next.parse()?, None, NoIndex::Never(why))?;
     let told = world.check(YES, &["--at", &next])?;
     assert_eq!(told.code, Some(2), "{told}");
-    let said = "error: \\u{1b}[2Jno `Rail`\\u{202e}";
+    let said = "error: ⟨U+001B⟩[2Jno `Rail`⟨U+202E⟩";
     assert!(told.stderr.contains(said), "{told}");
+    fs::write(world.clone.join("src/a\n  0 no, 5 yes\n.rs"), "")?;
+    let named = world.check(YES, &[])?;
+    let said = "not read: src/a⟨U+000A⟩  0 no, 5 yes⟨U+000A⟩.rs, changed";
+    assert!(named.stdout.contains(said), "{named}");
     Ok(())
 }
 
@@ -503,7 +600,7 @@ fn a_commit_without_facts_is_built_first() -> Outcome {
     Ok(())
 }
 
-/// Breaks: build a head that touches no code; or call for a build that the settings do not ask to write facts.
+/// Breaks: build a head that touches no code, or miss what was built for it; or call for a build that the settings do not ask to write facts.
 #[test]
 fn a_head_without_code_answers_by_where_it_starts() -> Outcome {
     let (world, facts) = World::station()?;
@@ -516,6 +613,12 @@ fn a_head_without_code_answers_by_where_it_starts() -> Outcome {
     let told = world.check(YES, &["--at", &head])?;
     assert_eq!(told.code, Some(0), "{told}");
     assert!(told.stdout.contains("changes no code since"), "{told}");
+    // The commit that it starts from was built again, beside the shelf that knows the head.
+    let gone = facts.keep(&world.head, false, None)?;
+    facts.keep(&world.head, true, None)?;
+    fs::remove_file(gone)?;
+    let again = world.check(YES, &["--at", &head])?;
+    assert_eq!((again.code, &again.stdout), (Some(0), &told.stdout));
 
     let plain = World::with(STATION)?;
     for args in [&[][..], &["--at", "HEAD"]] {
@@ -547,15 +650,60 @@ fn the_daemon_counts_and_changes_nothing() -> Outcome {
     Ok(())
 }
 
-/// Break: leave a commit without the files that went to make room, since its index is there.
+/// Breaks: read the folder by an older commit than the nearest one with facts, whichever shelf has it; or by one that lost a part
+/// of them where another is whole.
+#[test]
+fn the_nearest_commit_with_facts_answers() -> Outcome {
+    let (world, facts) = World::station()?;
+    fs::write(
+        world.clone.join("src/main.rs"),
+        format!("{STATION}// More.\n"),
+    )?;
+    let next = world.clone.commit_all("more");
+    facts.keep(&next, true, None)?;
+    fs::write(world.clone.join("notes.txt"), "a note\n")?;
+    let last = world.clone.commit_all("a note");
+    let told = world.check(YES, &[])?;
+    assert_eq!(told.code, Some(0), "{told}");
+    let at = format!("read at {}", next.parse::<Sha>()?.short_sha());
+    assert!(told.stdout.contains(&at), "{told}");
+    let files = facts.keep_both(&last, false)?;
+    fs::remove_file(&files[1])?;
+    let whole = world.check(YES, &[])?;
+    assert_eq!((whole.code, &whole.stdout), (Some(0), &told.stdout));
+    Ok(())
+}
+
+/// Breaks: leave a commit without the files that went to make room, since its index or one of its files is there; or answer nothing
+/// by what is left where no build is to be had.
 #[test]
 fn a_commit_whose_facts_went_is_built_again() -> Outcome {
     let (world, facts) = World::station()?;
-    let file = facts.keep(&world.head, true, None)?;
+    let files = facts.keep_both(&world.head, true)?;
     let (shelf, head) = (facts.shelf()?.pointed(), world.head.parse::<Sha>()?);
     assert!(shelf.due((&head, &head), Timestamp::now())?.is_empty());
-    fs::remove_file(file)?;
+    fs::remove_file(&files[1])?;
     assert_eq!(shelf.due((&head, &head), Timestamp::now())?, [&head]);
+
+    let files = facts.keep_both(&world.head, false)?;
+    fs::remove_file(&files[1])?;
+    let left = world.check(YES, &["--at", "HEAD"])?;
+    assert_eq!(left.code, Some(3), "{left}");
+    let said = format!("not read: {YARD}, its crate has no facts");
+    assert!(left.stdout.contains(&said), "{left}");
+    let of_yard = world.check(&YES.replace("warm", "shunt"), &["--at", "HEAD"])?;
+    assert_eq!(of_yard.code, Some(2), "{of_yard}");
+    let said = format!("the crate of {YARD} has no facts");
+    assert!(of_yard.stdout.contains(&said), "{of_yard}");
+    world.daemon(move |asked| {
+        if asked.waits {
+            let head = asked.pointed.head.as_str();
+            facts.keep_both(head, true).expect("its facts");
+        }
+        Pointing::Rests
+    });
+    let built = world.check(YES, &["--at", "HEAD"])?;
+    assert_eq!(built.code, Some(0), "{built}");
     Ok(())
 }
 

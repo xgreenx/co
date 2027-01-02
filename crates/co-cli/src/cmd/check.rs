@@ -24,6 +24,7 @@ use std::{
 
 use clap::Args;
 use co_callers::{
+    CodeShelves,
     CommitCode,
     Shelf,
     Why as NoIndexWhy,
@@ -34,6 +35,7 @@ use co_core::{
     Sha,
     ShortSha as _,
     SteadyGit,
+    WrittenOut,
     daemon,
 };
 use co_intents::{
@@ -119,7 +121,7 @@ pub struct CheckArgs {
     /// List all places that are not known, in the place of the first ones.
     #[arg(long)]
     open: bool,
-    /// List all code that was not read, and why.
+    /// List all code that serves and was not read, and why, with the count of that for tests.
     #[arg(long)]
     not_read: bool,
     /// Print the language: what can be asked, with an example of each, and its words.
@@ -154,25 +156,20 @@ struct Told {
     ran: Vec<Ran>,
 }
 
-/// Text that strangers wrote, without the signs that move what a terminal shows.
+/// Text that strangers wrote, with each sign written out that a reader does not see or that moves what a terminal shows.
 trait Shows {
     fn shown(&self) -> String;
+    /// The same of a name or a reason, which takes one line of an answer.
+    fn in_line(&self) -> String;
 }
 
 impl Shows for str {
     fn shown(&self) -> String {
-        let moves = |sign: char| {
-            (sign.is_control() && !matches!(sign, '\n' | '\t'))
-                || matches!(sign, '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
-        };
-        let mut shown = String::with_capacity(self.len());
-        for sign in self.chars() {
-            match moves(sign) {
-                true => shown.extend(sign.escape_unicode()),
-                false => shown.push(sign),
-            }
-        }
-        shown
+        WrittenOut(self).to_string()
+    }
+
+    fn in_line(&self) -> String {
+        self.shown().replace('\n', "⟨U+000A⟩")
     }
 }
 
@@ -308,25 +305,10 @@ impl CheckArgs {
                 }
             }
             None => {
-                let runner = SteadyGit::default();
-                let mut found = None;
-                for shelf in &shelves {
-                    let is_exact =
-                        found.as_ref().is_some_and(|(read_at, _)| *read_at == head);
-                    if is_exact {
-                        break;
-                    }
-                    let nearest = shelf
-                        .nearest_code(code.folder(), &head, &runner)
-                        .map_err(Refusal::of)?;
-                    if found.is_none()
-                        || nearest
-                            .as_ref()
-                            .is_some_and(|(read_at, _)| *read_at == head)
-                    {
-                        found = nearest;
-                    }
-                }
+                let shelves = CodeShelves::of(&shelves).map_err(Refusal::of)?;
+                let found = shelves
+                    .nearest(code.folder(), &head, &SteadyGit::default())
+                    .map_err(Refusal::of)?;
                 match found {
                     Some(found) => found,
                     None => {
@@ -366,74 +348,71 @@ impl CheckArgs {
 }
 
 impl Company<'_> {
-    /// The facts of `commit` of `repo`, whose repository lies in `folder`, from the first of `shelves` that has them, else once
-    /// the daemon built them; or why there are none.
+    /// The facts of `commit` of `repo`, whose repository lies in `folder`, from the first of `shelves` that has all of them, else
+    /// once the daemon built them. Where no build is to be had, those that are left of it; or why there are none.
     fn facts_at(
         &self,
         shelves: &[Shelf],
         (repo, commit): (&Repo, &Sha),
         folder: &Path,
     ) -> Result<Result<(Sha, CommitCode), Refusal>, Refusal> {
-        let here = || -> Result<Option<(Sha, CommitCode)>, Refusal> {
-            for shelf in shelves {
-                if let Some(code) = shelf.code_of(commit).map_err(Refusal::of)? {
-                    return Ok(Some(code));
-                }
-            }
-            Ok(None)
-        };
-        if let Some(found) = here()? {
-            return Ok(Ok(found));
+        let at_first = CodeShelves::of(shelves).map_err(Refusal::of)?;
+        let built = at_first.coded_as(commit).map_err(Refusal::of)?;
+        if let Some(code) = at_first.whole(&built).map_err(Refusal::of)? {
+            return Ok(Ok((built, code)));
         }
         let none = |why: String| {
-            Ok(Err(CheckArgs::refused(format!(
-                "no facts of {}: {why}",
-                commit.short_sha()
-            ))))
+            CheckArgs::refused(format!("no facts of {}: {why}", commit.short_sha()))
         };
-        let Some(daemon) = shelves.first() else {
-            return none("no folder holds any".to_owned());
-        };
-        if !daemon.read_by().functions {
-            return Ok(Err(CheckArgs::refused(CheckArgs::not_asked_for(repo))));
-        }
-        let built = daemon.coded_as(commit).map_err(Refusal::of)?;
-        let pointed = Pointed {
-            repo: repo.clone(),
-            base: built.clone(),
-            head: built.clone(),
-        };
-        let is_outside = || self.is_outside(&pointed, folder);
-        let waits = match self.point((pointed.clone(), folder), true, is_outside)? {
-            Some(Pointing::Rests) => {
-                if let Some(found) = here()? {
-                    return Ok(Ok(found));
+        let asks = shelves
+            .first()
+            .is_some_and(|daemon| daemon.read_by().functions);
+        let why = match asks {
+            false => CheckArgs::refused(CheckArgs::not_asked_for(repo)),
+            true => {
+                let pointed = Pointed {
+                    repo: repo.clone(),
+                    base: built.clone(),
+                    head: built.clone(),
+                };
+                let is_outside = || self.is_outside(&pointed, folder);
+                let soon = |waits: Waits| {
+                    none(format!(
+                        "{waits}. The check itself is fine: ask it again then"
+                    ))
+                };
+                match self.point((pointed.clone(), folder), true, is_outside)? {
+                    Some(Pointing::Rests) => {
+                        let now = CodeShelves::of(shelves).map_err(Refusal::of)?;
+                        if let Some(code) = now.whole(&built).map_err(Refusal::of)? {
+                            return Ok(Ok((built, code)));
+                        }
+                        let mut why = None;
+                        for shelf in shelves {
+                            why = why.or(shelf.why(&built).map_err(Refusal::of)?);
+                        }
+                        let why = why.unwrap_or_else(|| {
+                            NoIndexWhy::Hindered("its build left none".to_owned())
+                        });
+                        none(why.to_string())
+                    }
+                    Some(Pointing::Soon) => return Ok(Err(soon(Waits::Soon))),
+                    Some(Pointing::UnderWay) => return Ok(Err(soon(Waits::UnderWay))),
+                    Some(Pointing::Behind(before)) => {
+                        return Ok(Err(soon(Waits::Behind(before))));
+                    }
+                    Some(Pointing::Outside) => none(format!(
+                        "{OUTSIDE}. The check itself is fine: ask it of the commit that the change starts from, with `--at <that \
+                         commit>`, and read the change by hand"
+                    )),
+                    None => soon(Waits::NoDaemon),
                 }
-                let mut why = None;
-                for shelf in shelves {
-                    why = why.or(shelf.why(&built).map_err(Refusal::of)?);
-                }
-                Waits::Ended(why.unwrap_or_else(|| {
-                    NoIndexWhy::Hindered("its build left none".to_owned())
-                }))
             }
-            Some(Pointing::Soon) => Waits::Soon,
-            Some(Pointing::UnderWay) => Waits::UnderWay,
-            Some(Pointing::Behind(before)) => Waits::Behind(before),
-            Some(Pointing::Outside) => {
-                return none(format!(
-                    "{OUTSIDE}. The check itself is fine: ask it of the commit that the change starts from, with `--at <that commit>`, \
-                     and read the change by hand"
-                ));
-            }
-            None => Waits::NoDaemon,
         };
-        match &waits {
-            Waits::Ended(why) => none(why.to_string()),
-            waits => none(format!(
-                "{waits}. The check itself is fine: ask it again then"
-            )),
-        }
+        let left = CodeShelves::of(shelves)
+            .and_then(|shelves| shelves.part(&built))
+            .map_err(Refusal::of)?;
+        Ok(left.map(|code| (built, code)).ok_or(why))
     }
 
     /// Has the daemon write down how these checks `ran`. One that does not answer changes nothing: they are missing in the count.
@@ -462,20 +441,21 @@ impl Differs {
         let lent = LentRepo::empty(&runner, GIT).map_err(Refusal::of)?;
         let (lent, _) = lent.borrows_of(folder).map_err(Refusal::of)?;
         let lent = lent.over(folder);
-        let names = |words: &[&str]| -> Result<Vec<String>, Refusal> {
+        let told = |words: &[&str]| -> Result<Vec<String>, Refusal> {
             let done = lent.git(words).map_err(Refusal::of)?;
             let done = done.checked().map_err(Refusal::of)?;
-            let names = String::from_utf8_lossy(&done.stdout);
-            let names = names.split('\0').filter(|name| !name.is_empty());
-            Ok(names.map(str::to_owned).collect())
+            let told = String::from_utf8_lossy(&done.stdout);
+            let told = told.split('\0').filter(|one| !one.is_empty());
+            Ok(told.map(str::to_owned).collect())
         };
         const BUILT: [&str; 2] = [":(top,glob)**/*.rs", ":(top,glob)**/Cargo.toml"];
-        let diff = |filter: &str| {
+        // It counts lines, since `--name-only` also names a file whose time alone is another.
+        let diff = |filter: &str| -> Result<Vec<String>, Refusal> {
             let words = [
                 "-c",
                 "diff.autoRefreshIndex=false",
                 "diff",
-                "--name-only",
+                "--numstat",
                 "-z",
                 "--no-renames",
                 "--no-ext-diff",
@@ -485,10 +465,12 @@ impl Differs {
                 commit.as_str(),
                 "--",
             ];
-            names(&[&words[..], &BUILT[..]].concat())
+            let told = told(&[&words[..], &BUILT[..]].concat())?;
+            let names = told.iter().filter_map(|one| one.splitn(3, '\t').nth(2));
+            Ok(names.map(str::to_owned).collect())
         };
         let others = ["ls-files", "-z", "--others", "--exclude-standard", "--"];
-        let others = names(&[&others[..], &BUILT[..]].concat())?;
+        let others = told(&[&others[..], &BUILT[..]].concat())?;
         let new = diff("--diff-filter=A")?.into_iter().chain(others);
         let new = new.map(|file| Differs { file, is_new: true });
         let changed = diff("--diff-filter=a")?.into_iter();
@@ -522,7 +504,7 @@ impl Subject {
                 .split(|sign: char| !(sign.is_alphanumeric() || sign == '_'))
                 .filter(|word| !word.is_empty());
             Unseen {
-                file: file.to_owned(),
+                file: file.in_line(),
                 lines: None,
                 name: None,
                 why: Why::Differs,
@@ -530,10 +512,10 @@ impl Subject {
             }
         });
         let missing = self.facts.missing.iter().map(|one| Unseen {
-            file: one.root.clone(),
+            file: one.root.in_line(),
             lines: None,
             name: None,
-            why: Why::NoFacts(one.why.clone()),
+            why: Why::NoFacts(one.why.in_line()),
             words: BTreeSet::new(),
         });
         Ok(differ.chain(missing).collect())
@@ -610,7 +592,7 @@ impl Subject {
         Ok(shown)
     }
 
-    /// What `checks` come to. Where the session does not show all of it, the code around each no is left out.
+    /// What `checks` come to.
     fn told(
         &self,
         checks: &[Check],
@@ -642,52 +624,90 @@ impl Subject {
             });
             answers.push(answer);
         }
-        let shown = self.shown(&answers)?;
-        let code = |place: &Found| shown.get(&(place.file.clone(), place.line)).cloned();
-        let listed = Shown {
-            yes: args.yes,
-            open: args.open,
-        };
         let codes = answers.iter().map(|answer| match answer {
             Ok(answer) => answer.outcome().code(),
             Err(_) => Outcome::NOT_ASKED,
         });
         let codes = codes.collect();
-        let written = |code: &dyn Fn(&Found) -> Option<String>| {
+        let text = self.text(&answers, &program, args, printed.shown())?;
+        Ok(Told { text, codes, ran })
+    }
+
+    /// The text of `answers` in at most `most` bytes. Where it takes more, first the lists that flags of `args` ask for are left
+    /// out, and then the code around each no; or why it is too much even so.
+    fn text(
+        &self,
+        answers: &[Result<Answer, String>],
+        program: &Program<'_>,
+        args: &CheckArgs,
+        most: usize,
+    ) -> Result<Result<String, Refusal>, Refusal> {
+        let shown = self.shown(answers)?;
+        let code = |place: &Found| shown.get(&(place.file.clone(), place.line)).cloned();
+        let written = |with_lists: bool, code: &dyn Fn(&Found) -> Option<String>| {
+            let listed = Shown {
+                yes: with_lists && args.yes,
+                open: with_lists && args.open,
+            };
             let mut text = self.begins();
-            for answer in &answers {
+            for answer in answers {
                 match answer {
                     Ok(answer) => writeln!(text, "{}", answer.told_with(listed, code)),
                     Err(why) => writeln!(text, "does not run, {why}\n"),
                 }
                 .ok();
             }
-            if args.not_read {
-                for one in program.unread() {
+            if with_lists && args.not_read {
+                let (serving, tests): (Vec<_>, Vec<_>) =
+                    program.unread().iter().partition(|one| one.serves());
+                for one in serving {
                     writeln!(text, "not read: {one}, {}", one.why).ok();
+                }
+                if !tests.is_empty() {
+                    let count = tests.len();
+                    writeln!(text, "not read: {count} places {}", Why::Test).ok();
                 }
             }
             text.shown()
         };
-        let mut text = written(&code);
+        let mut text = written(true, &code);
         let whole = text.len();
-        let most = printed.shown();
-        if whole > most {
-            text = written(&|_| None);
+        if whole <= most {
+            return Ok(Ok(text));
+        }
+        let flags = [
+            ("`--yes`", args.yes),
+            ("`--open`", args.open),
+            ("`--not-read`", args.not_read),
+        ];
+        let flags = flags.iter().filter(|(_, is_asked)| *is_asked);
+        let flags: Vec<&str> = flags.map(|(flag, _)| *flag).collect();
+        let mut left_out = String::new();
+        if !flags.is_empty() {
+            let less = written(false, &code);
             writeln!(
-                text,
-                "The code around each no is left out: with it the answer takes {whole} bytes, and {most} are shown. `co code <file>:<line>` \
-                 prints that of one."
+                left_out,
+                "Left out: {} lines of {}. With them the answer takes {whole} bytes, and {most} are shown.",
+                text.lines().count() - less.lines().count(),
+                flags.join(" and ")
             )
             .ok();
+            text = less + &left_out;
         }
-        let text = match text.len() {
+        if text.len() > most {
+            writeln!(
+                left_out,
+                "Left out: the code around each no, since {most} bytes are shown. `co code <file>:<line>` prints that of one."
+            )
+            .ok();
+            text = written(false, &|_| None) + &left_out;
+        }
+        Ok(match text.len() {
             size if size > most => Err(CheckArgs::refused(format!(
                 "the answer is too large: {size} bytes without any code, and {most} are shown. Ask about fewer places, as by a line \
                  `where in <folder>`, or one check at a time"
             ))),
             _ => Ok(text),
-        };
-        Ok(Told { text, codes, ran })
+        })
     }
 }

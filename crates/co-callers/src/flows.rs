@@ -101,6 +101,12 @@ impl FlowName {
         let digest = hex::encode(Sha256::digest(bytes));
         FlowName(format!("{digest}.{ENDING}-{FORM}"))
     }
+
+    /// Whether this version reads its form.
+    pub(crate) fn is_read_here(&self) -> bool {
+        let form = self.0.rsplit_once('-').map(|(_, form)| form);
+        form.and_then(|form| form.parse().ok()) == Some(FORM)
+    }
 }
 
 impl FromStr for FlowName {
