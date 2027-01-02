@@ -3215,7 +3215,8 @@ fn an_approve_stands_for_a_request_that_was_a_draft_again() {
     assert_eq!(seats.called(), [""; 0]);
     seats.github(READY);
     seats.called();
-    assert!(seats.take(FIRST, Some(URL)).is_err());
+    let given = seats.take(FIRST, Some(URL)).unwrap();
+    assert!(given.contains("is recorded"), "{given}");
     assert_eq!(seats.open(FIRST), 0);
 }
 
