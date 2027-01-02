@@ -408,6 +408,22 @@ impl Answers {
         }))
     }
 
+    /// Refuses a `proof` line that is a path or a repository alone: sought in the session, such a name stands in any answer.
+    fn proofs_have_words(&self) -> Result<(), Wrong> {
+        let is_bare = |line: &&str| {
+            line.contains('/')
+                && !line.contains(char::is_whitespace)
+                && matches!(Shows::of(line), Shows::Told(_))
+        };
+        match self.of(Field::Proof).find(is_bare) {
+            Some(line) => Err(Field::Proof.wrong(format!(
+                "{line:?} has no words that show it: copy them behind owner/repository/path, or behind `session:` where a command \
+                 answered them to you"
+            ))),
+            None => Ok(()),
+        }
+    }
+
     /// What its `proof` lines show, in their order.
     fn proofs(&self) -> Vec<Shows<'_>> {
         self.of(Field::Proof)
@@ -435,6 +451,7 @@ impl Answers {
     }
 
     fn harm(&self) -> Result<Harm, Wrong> {
+        self.proofs_have_words()?;
         let proofs = self.proofs();
         let source = self.source().ok();
         let quoted = |line: &str| Harm::Line(Line::Quoted(line.to_owned()));
@@ -445,10 +462,13 @@ impl Answers {
                 _ => None,
             })
             .collect();
-        let told = proofs.iter().find_map(|shows| match shows {
-            Shows::Told(line) => Some(*line),
-            Shows::At(..) => None,
-        });
+        let told: Vec<&str> = proofs
+            .iter()
+            .filter_map(|shows| match shows {
+                Shows::Told(line) => Some(*line),
+                Shows::At(..) => None,
+            })
+            .collect();
         let decision = proofs.iter().find_map(|shows| match shows {
             Shows::At(Said::Decision(id), _) => Some(*id),
             _ => None,
@@ -457,6 +477,12 @@ impl Answers {
         let is_source =
             self.first(Field::Source).is_none() && source == Some(Said::Session);
         let apart = session.get(usize::from(is_source)).copied();
+        // Without a place the first sentence is sought as the source.
+        let told = match is_source && session.is_empty() {
+            true => told.get(1).or(told.first()),
+            false => told.first(),
+        };
+        let told = told.copied();
         match (apart, told, session.first().copied(), decision) {
             (Some(words), ..) | (None, None, Some(words), _) => Ok(quoted(words)),
             (None, Some(line), ..) => Ok(match Line::of(line) {
@@ -474,6 +500,7 @@ impl Answers {
     /// The place that `proof` names: the first but for the session, else the session, where a line without a place is sought
     /// too.
     fn proved(&self) -> Result<(Said, &str), Wrong> {
+        self.proofs_have_words()?;
         let (mut session, mut told) = (None, None);
         for shows in self.proofs() {
             match shows {

@@ -8,7 +8,7 @@ characters. Right answers look so:
   for: all
 
 1. When does it matter? One sentence, as you would say it while you work.
-2. What shows that it is true, and what went wrong without it? Two lines `proof`, or one that shows both, a P-… or `session:`: a
-   place and the words copied from there, or a sentence. A place is `session:` for what a command answered you, owner/repository/path, a pull request's link, M-…, or
-   P-… and D-…, which need no words.
+2. What shows that it is true, and what went wrong without it? Two lines `proof`, or one that shows both, a P-… or `session:`:
+   a place and the words copied from there, or a sentence. A place is `session:` for what a command answered you,
+   owner/repository/path, a pull request's link, M-…, or P-… and D-…. Only these last two need no words.
 3. Who needs it? Roles, `owner/repository` where it is about one, or `all`.
