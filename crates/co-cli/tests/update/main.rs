@@ -348,14 +348,20 @@ const EVERY_JOB: [Job; 4] = [Job::Webhook, Job::Page, Job::Slack, Job::Daemon];
 /// A stand-in for launchctl: it logs each call; every job but the one ABSENT names is loaded when LOADED is set, the job
 /// STALE names prints a stale code requirement and its plist path, the kickstart of the job KICK_FAILS names fails, and so
 /// does every bootstrap when BOOTSTRAP_FAILS is set. The job KICK_LATE names runs the process in `$LAUNCHES.pid`; its
-/// kickstart puts PID_NOW there, turns the link CURRENT to SERVES where that is set, and does not end.
+/// kickstart puts PID_NOW there, turns the link CURRENT to SERVES where that is set, and does not end. The second question after
+/// that has the process become the program CURRENT_BIN, by the file TURNS where that is set, and waits for it.
 const LAUNCHCTL: &str = r#"#!/bin/sh
 echo "$*" >> "$LAUNCHES"
 case "$1" in
 print) [ -n "$LOADED" ] || exit 1
   case "$2" in */"$ABSENT") exit 1 ;; */"$STALE")
     printf '%s\n' "gui/0/$STALE = {" "	path = /agents/$STALE.plist" "	properties = keepalive | runatload | inferred program | needs LWCR update | managed LWCR | has LWCR" "}" ;; */"$KICK_LATE")
-    [ ! -s "$LAUNCHES.pid" ] || echo "	pid = $(cat "$LAUNCHES.pid")" ;;
+    [ ! -s "$LAUNCHES.pid" ] || echo "	pid = $(cat "$LAUNCHES.pid")"
+    if [ -n "$TURNS" ] && [ "$(cat "$LAUNCHES.pid")" = "$PID_NOW" ]; then
+      if mkdir "$TURNS.seen" 2>/dev/null; then exit; fi
+      touch "$TURNS"
+      until ps -p "$PID_NOW" -o command= | grep -q "^$CURRENT_BIN"; do sleep 0.05; done
+    fi ;;
   esac ;;
 bootstrap) [ -z "$BOOTSTRAP_FAILS" ] ;;
 kickstart) case "$3" in */"$KICK_FAILS") exit 1 ;; */"$KICK_LATE")
@@ -3743,7 +3749,67 @@ fn a_restart_that_outlasts_launchctl_is_judged_by_the_process_that_runs() {
     }
 }
 
-/// What launchd runs for the job in the case above: it ends once its input closes, which the end of its test does.
+/// A shell starts the application in Slack and then becomes it, under one pid. Breaks: take what runs in that stretch for another
+/// program, so that the managers hear of a restart that goes well and the next update does it again; or take a shell that
+/// stays one for a restart.
+#[test]
+fn a_process_that_still_starts_is_looked_at_again_before_it_is_told() {
+    let job = Job::Slack;
+    let tests = env::current_exe().expect("this test binary");
+    for turns in [true, false] {
+        let checkout = Checkout {
+            waits: Waits {
+                launchd: Duration::from_secs(3),
+                begins: Duration::ZERO,
+                ..Waits::default()
+            },
+            ..Checkout::open()
+        };
+        let program = checkout.bin.canonicalize().expect("bin").join("program");
+        program.copy_of(&tests).expect("a program");
+        let go = checkout.launches.with_extension("turns");
+        let shell = format!(
+            "until [ -e '{}' ]; do sleep 0.05; done; exec '{}' --ignored --exact a_process_that_waits",
+            go.display(),
+            program.display()
+        );
+        let mut new = Command::new("/bin/sh");
+        new.args(["-c", &shell])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null());
+        let new = Ended(new.spawn().expect("a process"));
+
+        let ran = checkout.update(&[
+            ("LOADED", "1"),
+            ("KICK_LATE", &job.to_string()),
+            ("PID_NOW", &new.0.id().to_string()),
+            ("SERVES", "program"),
+            (
+                "CURRENT",
+                &checkout.bin.join("co-current").display().to_string(),
+            ),
+            ("CURRENT_BIN", &program.display().to_string()),
+            (
+                "TURNS",
+                &if turns {
+                    go.display().to_string()
+                } else {
+                    String::new()
+                },
+            ),
+        ]);
+
+        if turns {
+            assert_eq!(ran.told(), [], "{}", ran.err);
+            assert_eq!(checkout.markers(), BTreeSet::new());
+        } else {
+            assert_eq!(ran.told(), [checkout.tree().failed(Step::Restart(job))]);
+            assert!(ran.err.contains("still starts and runs"), "{}", ran.err);
+        }
+    }
+}
+
+/// What launchd runs for the job in the cases above: it ends once its input closes, which the end of its test does.
 #[test]
 #[ignore = "the case of a restart that outlasts launchctl starts it"]
 fn a_process_that_waits() {
@@ -3776,6 +3842,23 @@ fn the_application_in_slack_restarts_only_where_what_it_reads_changed() {
         assert!(update(), "{file} changed");
         assert!(!update(), "{file} is as it read it");
     }
+
+    // An update writes the settings beside the program anew where they read otherwise.
+    let beside = checkout.bin.join(checkout.current() + ".toml");
+    let settles = fs::read(&beside).expect("the settings beside the program");
+    fs::write(&beside, "before").expect("other settings");
+    let notes = checkout.bin.join(Job::Slack.notes());
+    let noted = Noted::of(&notes).expect("its notes");
+    let paths: Vec<PathBuf> = noted.disk.into_keys().collect();
+    Noted::ahead(notes.clone(), paths.clone()).expect("the notes");
+    assert!(update(), "the settings beside the program changed");
+    assert_eq!(fs::read(&beside).expect("the settings"), settles);
+    assert!(!update(), "it read those");
+
+    let fewer = paths.into_iter().skip(1);
+    Noted::ahead(notes, fewer).expect("the notes of a version that opened less");
+    assert!(update(), "a file that it goes by is in no note");
+    assert!(!update(), "each is noted");
 }
 
 /// Breaks: open another table to the application, and no update starts it anew when that changes; or leave out the sandbox,

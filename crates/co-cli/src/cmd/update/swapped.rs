@@ -25,6 +25,7 @@ use std::{
         Path,
         PathBuf,
     },
+    thread,
     time::Duration,
 };
 
@@ -175,17 +176,36 @@ impl Job {
         }
     }
 
+    /// The paths of all that it goes by from its start in `checkout`, where [`Job::opened`] names files: those, and the
+    /// settings beside the program that serves, which its sandbox opens by that program's own path.
+    fn goes_by(self, checkout: &Path) -> Option<BTreeSet<PathBuf>> {
+        let build = checkout.join(BUILT);
+        let opened = self.opened()?.iter().map(|file| build.join(file));
+        let serves = checkout.join("bin").join(CURRENT).canonicalize().ok();
+        let beside = serves.map(|serves| {
+            let mut beside = serves.into_os_string();
+            beside.push(".toml");
+            PathBuf::from(beside)
+        });
+        Some(opened.chain(beside).collect())
+    }
+
     /// Writes the notes of a job that can't, before an update starts it in `checkout`. A file that changes before the job
     /// reads it costs one restart more. A start by launchd itself leaves the notes as they are.
     fn note_ahead(self, checkout: &Path) -> io::Result<()> {
-        let Some(opened) = self.opened() else {
-            return Ok(());
-        };
-        let build = checkout.join(BUILT);
-        Noted::ahead(
-            checkout.join("bin").join(self.notes()),
-            opened.iter().map(|file| build.join(file)),
-        )
+        match self.goes_by(checkout) {
+            Some(paths) => Noted::ahead(checkout.join("bin").join(self.notes()), paths),
+            None => Ok(()),
+        }
+    }
+
+    /// Its notes in `bin`; none that read, or that name other files than [`Job::goes_by`] has: the version that wrote those
+    /// opened others to it.
+    fn noted(self, bin: &Path) -> Option<Noted> {
+        let noted = Noted::of(&bin.join(self.notes()))?;
+        let paths = bin.parent().and_then(|checkout| self.goes_by(checkout));
+        let is_whole = paths.is_none_or(|paths| noted.disk.keys().eq(&paths));
+        is_whole.then_some(noted)
     }
 
     /// Begins this job's notes in the `bin` of `build`'s checkout. Notes that cannot begin are logged: with none, every
@@ -219,7 +239,7 @@ impl Job {
         bin: &Path,
         now: impl Fn(Source, &Path, &Found) -> Option<Found>,
     ) -> Option<Unsettled> {
-        let Some(noted) = Noted::of(&bin.join(self.notes())) else {
+        let Some(noted) = self.noted(bin) else {
             return Some(Unsettled {
                 job: self,
                 read: Read::AtTheStart,
@@ -289,7 +309,7 @@ pub(crate) struct Unsettled {
 
 /// What shows that a job goes by other settings.
 enum Why {
-    /// It has no notes that read.
+    /// It has no notes that read, or they name other files than it goes by.
     NoNotes,
     /// This file reads otherwise than it noted.
     Changed(PathBuf),
@@ -301,7 +321,7 @@ impl fmt::Display for Unsettled {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let job = self.job;
         match &self.why {
-            Why::NoNotes => write!(f, "{job} has no notes of what it read"),
+            Why::NoNotes => write!(f, "{job} has no notes of all that it read"),
             Why::Changed(path) => {
                 write!(f, "{job} read {} as it no longer is", path.display())
             }
@@ -355,6 +375,14 @@ enum Late {
         /// The process.
         pid: Pid,
         /// The program.
+        file: PathBuf,
+    },
+    /// Its new process runs no program of `bin` yet: what starts it, as a shell, turns into that.
+    #[error("its new process {} still starts and runs {}", .pid.0, .file.display())]
+    Starting {
+        /// The process.
+        pid: Pid,
+        /// What it runs.
         file: PathBuf,
     },
 }
@@ -456,8 +484,13 @@ impl Update<'_> {
         let before = loaded.as_ref().and_then(|loaded| loaded.pid);
         match Update::start(&launchctl, launched, loaded, marker) {
             Err(KickError::Launchctl(RunError::Timeout { .. })) => {
-                let now = launched.pid(&launchctl)?;
-                self.took_over(before, now).map_err(KickError::Late)?;
+                let mut took = self.took_over(before, launched.pid(&launchctl)?);
+                if matches!(took, Err(Late::Starting { .. })) {
+                    // Nothing announces that a process became another program.
+                    thread::sleep(self.waits.begins);
+                    took = self.took_over(before, launched.pid(&launchctl)?);
+                }
+                took.map_err(KickError::Late)?;
             }
             ended => ended?,
         }
@@ -471,11 +504,21 @@ impl Update<'_> {
             return Err(Late::Before(pid));
         }
         let file = Process(pid.0).file().ok_or(Late::Stopped)?;
-        let serves = self.checkout.join("bin").join(CURRENT).canonicalize();
-        match serves.is_ok_and(|serves| serves == file) {
-            true => Ok(()),
-            false => Err(Late::Another { pid, file }),
+        let bin = self.checkout.join("bin");
+        if bin
+            .join(CURRENT)
+            .canonicalize()
+            .is_ok_and(|serves| serves == file)
+        {
+            return Ok(());
         }
+        let is_ours = bin
+            .canonicalize()
+            .is_ok_and(|bin| file.parent() == Some(&bin));
+        Err(match is_ours {
+            true => Late::Another { pid, file },
+            false => Late::Starting { pid, file },
+        })
     }
 
     /// Starts `job` anew as launchd has it `loaded`, or loads it from the plist that `marker` names. A job whose pinned
