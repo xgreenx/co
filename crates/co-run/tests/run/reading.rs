@@ -386,7 +386,7 @@ fn a_machine_that_lacks_the_program_gets_it_once() -> Outcome {
     let full = Err(Stays::Here("no space is left".to_owned()));
     assert_eq!(reads(full.clone(), false)?, full);
     let still = "the other machine still lacks this version".to_owned();
-    assert_eq!(reads(Ok(()), false)?, Err(Stays::Here(still)));
+    assert_eq!(reads(Ok(()), false)?, Err(Stays::Shut(still)));
     assert_eq!(reads(Ok(()), true)?, Ok(()));
     assert!(there.given(&[])??.is_some());
     assert_eq!(reads(full, false)?, Ok(()));

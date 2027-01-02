@@ -33,7 +33,7 @@ impl Lacking {
         match why {
             Unmade::ByCommit(why) if self.may_come => Unmade::ForNow(lacked(why)),
             Unmade::ByCommit(why) => Unmade::ByCommit(lacked(why)),
-            why @ (Unmade::ForNow(_) | Unmade::Stopped) => why,
+            why @ (Unmade::ForNow(_) | Unmade::Lost(_) | Unmade::Stopped) => why,
         }
     }
 }

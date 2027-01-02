@@ -114,6 +114,28 @@ pub enum Reading {
     None(NoIndex),
 }
 
+/// How many tries a good reading, or changed settings, bring a lost commit before its time. After that it waits for its time.
+pub(crate) const EARLY: u32 = 5;
+
+/// By what a commit that waits is due.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Conditions {
+    /// How much a build may take.
+    pub limits: Limits,
+    /// When the cause of a lost reading was last seen gone; none where it never was.
+    pub mended: Option<Timestamp>,
+}
+
+/// That the last try was lost, for a cause that is not the commit's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Lost {
+    /// When.
+    pub at: Timestamp,
+    /// How many of the tries that were lost came before their time: [`Note::tries`] leaves them out.
+    #[serde(default)]
+    pub early: u32,
+}
+
 /// The first line of a commit's file.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Note {
@@ -128,6 +150,9 @@ pub struct Note {
     /// How many tries, one after the other, something ended that may pass.
     #[serde(default)]
     pub tries: u32,
+    /// Where the last try was lost. An older version kept none, and passes this over.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lost: Option<Lost>,
     /// How much the last build of it might take.
     #[serde(default, skip_serializing_if = "Limits::is_usual")]
     pub limits: Limits,
@@ -163,19 +188,28 @@ impl Reading {
         }
     }
 
+    /// When another try comes, where one does.
+    pub(crate) fn again(&self) -> Option<Timestamp> {
+        match self {
+            Reading::None(NoIndex::NotNow { again, .. }) => Some(*again),
+            Reading::None(NoIndex::Never(_)) => None,
+            Reading::Index { again, .. } => *again,
+        }
+    }
+
     /// Whether another try is to come.
     pub(crate) fn waits(&self) -> bool {
-        matches!(
-            self,
-            Reading::None(NoIndex::NotNow { .. }) | Reading::Index { again: Some(_), .. }
-        )
+        self.again().is_some()
     }
 }
 
 impl Note {
-    /// Whether the commit is to be read again at `now`, where a build may take as much as the `limits` say.
-    pub fn is_due(&self, now: Timestamp, limits: Limits) -> bool {
-        if limits.allow_more_than(self.limits) && self.reading.is_short() {
+    /// Whether the commit is to be read again at `now`, by the `conditions` of its shelf.
+    pub fn is_due(&self, now: Timestamp, conditions: Conditions) -> bool {
+        let Conditions { limits, mended } = conditions;
+        if limits.allow_more_than(self.limits) && self.reading.is_short()
+            || self.is_freed(mended)
+        {
             return true;
         }
         match &self.reading {
@@ -186,6 +220,14 @@ impl Note {
                     || absent.iter().any(|place| place.is_taken())
             }
         }
+    }
+
+    /// Whether the next try comes before its time: the last one was lost before the cause was `mended`, and early tries are left. One
+    /// that was given up after a loss is freed too.
+    pub(crate) fn is_freed(&self, mended: Option<Timestamp>) -> bool {
+        self.lost
+            .zip(mended)
+            .is_some_and(|(lost, mended)| lost.early < EARLY && lost.at < mended)
     }
 
     /// Whether its index stays as it is at `now`, until another try.

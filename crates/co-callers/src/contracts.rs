@@ -297,6 +297,7 @@ impl Reader for Contracts<'_> {
             ignored: BTreeMap::new(),
             absent: BTreeSet::new(),
             later: false,
+            is_lost: false,
             outside: None,
             test_files: test_files.clone(),
             lints: None,

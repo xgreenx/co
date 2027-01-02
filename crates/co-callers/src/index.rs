@@ -75,6 +75,9 @@ pub struct Index {
     /// Whether another try may give some of what is missing.
     #[serde(default, skip_serializing_if = "Not::not")]
     pub(crate) later: bool,
+    /// Whether that is for a loss of the machine that held it. The commit's [`Note`](crate::Note) keeps it.
+    #[serde(skip)]
+    pub(crate) is_lost: bool,
     /// The packages in the repository that are no members of its workspace, by their folders: none of their code was read.
     /// None where nothing was compiled.
     #[serde(default)]
@@ -557,6 +560,17 @@ impl Index {
         self.later = true;
         self.absent.retain(|place| !place.is_taken());
         self
+    }
+
+    /// The same, where the machine was lost before all of it came.
+    pub fn after_loss(mut self) -> Index {
+        self.is_lost = true;
+        self
+    }
+
+    /// Whether a part of it was lost for a cause that is not the commit's.
+    pub fn is_lost(&self) -> bool {
+        self.is_lost
     }
 
     /// Whether another try may give some of what is missing from it.

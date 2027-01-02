@@ -214,7 +214,9 @@ impl Reads<'_> {
             made => made,
         };
         made.map_err(|why| match why {
-            Unrun::Lacks => Stays::here("the other machine still lacks this version"),
+            Unrun::Lacks => {
+                Stays::Shut("the other machine still lacks this version".to_owned())
+            }
             Unrun::Stays(why) => why,
         })
     }
