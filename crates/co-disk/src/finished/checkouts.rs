@@ -235,6 +235,8 @@ impl Finished<'_> {
     fn pins(&self, rules: &Checkouts) -> io::Result<BTreeSet<String>> {
         let tops = self.disk.rules.clones.iter().chain(&rules.pinned_in);
         let mut left: Vec<PathBuf> = tops.map(|top| self.disk.home.join(top)).collect();
+        let is_entered =
+            |last: &str| last != ".git" && !self.rules.rebuilt.contains(last);
         let mut pins = BTreeSet::new();
         while let Some(folder) = left.pop() {
             let named = |error: io::Error| {
@@ -244,13 +246,10 @@ impl Finished<'_> {
             for entry in entries.into_iter().flatten() {
                 let entry = entry.map_err(named)?;
                 let last = entry.file_name();
-                let kind = entry.file_type().map_err(named)?;
-                if kind.is_dir() {
-                    let last = last.to_string_lossy();
-                    if last != ".git" && !self.rules.rebuilt.contains(&*last) {
-                        left.push(entry.path());
-                    }
-                } else if last == LOCKFILE {
+                let is_folder = entry.file_type().map_err(named)?.is_dir();
+                if is_folder && is_entered(&last.to_string_lossy()) {
+                    left.push(entry.path());
+                } else if !is_folder && last == LOCKFILE {
                     let text =
                         Checkouts::readable(fs::read(entry.path())).map_err(named)?;
                     pins.extend(Checkouts::named(&text.unwrap_or_default()));
