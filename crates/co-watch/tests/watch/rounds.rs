@@ -521,7 +521,7 @@ fn the_author_hears_changes_that_the_lead_had_not_heard_of() {
     let (by, role) = LEAD;
     let approve = Verdict {
         name: format!("dry-{by}"),
-        taken: Some(SOON.parse().unwrap()),
+        taken: Some("2026-12-17T10:00:00+00:00".parse().unwrap()),
         ..verdict_of(role, Decision::Approve)
     };
     reviews.write(by, approve);
