@@ -110,7 +110,7 @@ use crate::{
 };
 
 mod answers;
-mod followed;
+pub(crate) mod followed;
 mod lints;
 mod tests;
 mod traces;
@@ -228,7 +228,7 @@ pub struct MakeArgs {
     #[arg(long)]
     feature: Vec<Feature>,
     /// Whether it leaves the code of its functions too, in the folder `flows` below that of the build.
-    #[arg(long, conflicts_with = "answers")]
+    #[arg(long)]
     functions: bool,
     /// How long one language's part of the code may take, such as `30m`.
     #[arg(long, value_parser = part, default_value = "30m")]
@@ -694,15 +694,20 @@ impl MakeArgs {
         let home = Home::of_user().map_err(no_home())?;
         let readers = Readers::of(build, home.path());
         let index = readers.index(&self.commit, &System::default());
+        // Out of the folder that the next build empties.
+        let index = index.map(|mut index| {
+            index.lay_at(&Beside::of(&self.came).code());
+            index
+        });
         if let Some(answers) = &self.answers {
             let read = Files {
                 clone: Path::new("."),
                 commit: &self.commit,
                 runner: &System::default(),
             };
-            return answers.write(index, &read_by.features, read.root()?, &self.came);
+            return answers.write(index, &read_by, read.root()?, &self.came);
         }
-        let mut index = match index {
+        let index = match index {
             Ok(index) => index,
             Err(why) => {
                 let came = match why {
@@ -715,7 +720,6 @@ impl MakeArgs {
                 return came.write(&self.came, None).map_err(refused(&self.came));
             }
         };
-        index.lay_at(&Beside::of(&self.came).code());
         let index = index
             .written()
             .map_err(|error| Refusal::new(format!("co callers: the index: {error}")))?;

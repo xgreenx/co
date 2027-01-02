@@ -9,11 +9,11 @@ use std::{
 
 use co_callers::{
     Answered,
-    Feature,
     Index,
     MAKER,
     NoPart,
     Question,
+    ReadBy,
 };
 use co_core::{
     NotASha,
@@ -57,12 +57,12 @@ impl FromStr for Answers {
 }
 
 impl Answers {
-    /// Writes to `file` what came of the commit, whose files were those of `tree`, with `features` on. Whoever reads it may keep
-    /// it for good, so what another try may give is refused.
+    /// Writes to `file` what came of the commit, whose files were those of `tree`, read as `by` says. Whoever reads it may keep it
+    /// for good, so what another try may give is refused.
     pub(crate) fn write(
         &self,
         index: Result<Index, NoPart>,
-        features: &BTreeSet<Feature>,
+        by: &ReadBy,
         tree: Sha,
         file: &Path,
     ) -> Result<(), Refusal> {
@@ -71,7 +71,8 @@ impl Answers {
             commit: self.commit.clone(),
             tree,
             maker: MAKER.to_owned(),
-            features: features.clone(),
+            features: by.features.clone(),
+            functions: by.functions,
             // What this machine lends a build is its own matter: the one that asks can't know it.
             lent: BTreeSet::new(),
             target: env!("CO_TARGET").to_owned(),

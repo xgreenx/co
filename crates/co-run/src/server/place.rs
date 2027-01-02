@@ -66,7 +66,9 @@ impl Place {
         let all = match order.asks {
             // No owner's name holds a dot.
             Asks::Read(_) => work.join(READINGS).join(repo.replacen('/', ".", 1)),
-            Asks::Run { .. } | Asks::Give(_) | Asks::Forget(_) => work.join(repo),
+            Asks::Run { .. } | Asks::Give(_) | Asks::Forget(_) | Asks::Code(..) => {
+                work.join(repo)
+            }
         };
         Place::named(&all, &order.line())
     }

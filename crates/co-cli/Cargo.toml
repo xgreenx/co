@@ -33,6 +33,8 @@ co-docker.workspace = true
 # co-facts: the name of the code that the carried clippy is built from.
 co-facts.workspace = true
 co-github.workspace = true
+# co-intents: the language of `co check`, and what answers it.
+co-intents.workspace = true
 co-ledger.workspace = true
 co-lints.workspace = true
 # co-memory: the search of `co recall`, the looks beside a member's steps, and the settings of a member's note.
