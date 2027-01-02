@@ -134,6 +134,9 @@ struct Log<'l> {
 impl Log<'_> {
     /// Where the switches of `log` begin among the words, before a commit and paths.
     const SWITCHES: usize = 3;
+    /// Those by which it tells the lines that a commit changed.
+    const PATCH: [&str; 2] = ["-p", "-U0"];
+
     /// What git answers to `asked`.
     fn reads(&self, asked: &[&str]) -> Result<Vec<Commit>, Refusal> {
         let done = self.source.asks(asked).and_then(Done::checked);
@@ -160,11 +163,29 @@ impl Log<'_> {
         if self.holds.is_none() {
             return self.merged(self.followed()?);
         }
+        // By the same walk git would tell all that each merge took from each of its sides.
         let mut commits = self.all(&["-m"])?;
         let mut told = BTreeSet::new();
         // Git tells a merge once for each side.
         commits.retain(|one| told.insert(one.id.clone()));
-        self.merged(commits)
+        self.merged(Log::ordered(commits, self.all(&Log::PATCH)?))
+    }
+
+    /// The merges of `all`, and between them, as they stand there, the commits of `own`, which tell what they changed.
+    fn ordered(all: Vec<Commit>, own: Vec<Commit>) -> Vec<Commit> {
+        let order: Vec<Sha> = own.iter().map(|one| one.id.clone()).collect();
+        let mut own: BTreeMap<Sha, Commit> =
+            own.into_iter().map(|one| (one.id.clone(), one)).collect();
+        let mut ordered = Vec::new();
+        for one in all {
+            if one.is_merge() {
+                ordered.push(one);
+            } else if let Some(one) = own.remove(&one.id) {
+                ordered.push(one);
+            }
+        }
+        ordered.extend(order.iter().filter_map(|id| own.remove(id)));
+        ordered
     }
 
     /// The commits that changed a file under its names, and each merge between them that differs there from one of its sides. At a
@@ -177,19 +198,8 @@ impl Log<'_> {
         asked.extend(self.paths());
         let files = Log::files(&own);
         asked.extend(files.iter().map(String::as_str));
-        let order: Vec<Sha> = own.iter().map(|one| one.id.clone()).collect();
-        let mut own: BTreeMap<Sha, Commit> =
-            own.into_iter().map(|one| (one.id.clone(), one)).collect();
-        let mut ordered = Vec::new();
-        for one in self.reads(&asked)? {
-            if one.is_merge() {
-                ordered.push(one);
-            } else if let Some(one) = own.remove(&one.id) {
-                ordered.push(one);
-            }
-        }
-        ordered.extend(order.iter().filter_map(|id| own.remove(id)));
-        Ok(ordered)
+        let all = self.reads(&asked)?;
+        Ok(Log::ordered(all, own))
     }
 
     /// The paths that it asks for.
@@ -318,7 +328,7 @@ impl Indexed {
             ));
         };
         let runner = SteadyGit::default();
-        let mut source = self.source(&runner)?;
+        let mut source = self.source(&runner)?.of_history();
         let within = source.within(&asked.places, &here()?)?;
         let mut told = Histories::default();
         for what in &asked.history {
@@ -506,14 +516,7 @@ impl Indexed {
             Subject::Text => {
                 searched = format!("-S{what}");
                 // By itself git passes over a side whose change a merge threw away.
-                asked.extend([
-                    "-p",
-                    "-U0",
-                    "--full-history",
-                    &searched,
-                    at.as_str(),
-                    "--",
-                ]);
+                asked.extend(["--full-history", &searched, at.as_str(), "--"]);
                 let places = within.iter().flat_map(|within| &within.paths);
                 asked.extend(places.map(String::as_str));
             }
@@ -533,7 +536,10 @@ impl Indexed {
                 log.with_merges().or_else(|error| {
                     tracing::warn!(%error, "co code: what merges changed is not told");
                     lacks = " What a merge changed by itself was not found in time.";
-                    log.all(&[])
+                    match log.holds {
+                        Some(_) => log.all(&Log::PATCH),
+                        None => log.all(&[]),
+                    }
                 })?
             }
         };

@@ -14,6 +14,7 @@ use std::{
         PathBuf,
     },
     slice,
+    time::Duration,
 };
 
 use co_callers::MOST_TEXT;
@@ -41,6 +42,11 @@ pub(crate) enum Tree {
 
 /// The most files that one question to git names: a system takes a command of some length alone.
 const NAMED: usize = 2_000;
+
+/// How long git may take for one question about all commits of a clone.
+const HISTORY: Duration = Duration::from_secs(60);
+/// The most bytes of its answer, which is held in memory.
+const MOST_HISTORY: u64 = 1 << 30;
 
 /// What the system says of a name that no file can have: one that is too long, that goes on below a file, or that holds a zero byte.
 const NO_NAME: [ErrorKind; 3] = [
@@ -444,6 +450,15 @@ impl<'t> Source<'t> {
                 .at_most("the lines that hold these words", MOST_TEXT),
             languages,
             read: BTreeMap::new(),
+        }
+    }
+
+    /// The same one for questions about all commits, which take git longer and have longer answers than those about one.
+    pub(crate) fn of_history(self) -> Source<'t> {
+        let lent = self.lent.ends_within(HISTORY);
+        Source {
+            lent: lent.at_most("the commits that changed this", MOST_HISTORY),
+            ..self
         }
     }
 
