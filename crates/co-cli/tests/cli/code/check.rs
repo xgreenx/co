@@ -1109,7 +1109,8 @@ fn both_ends_of_a_change_are_read_for_one_system() -> Outcome {
 
     // The start of the next change has facts for both, and its head none yet.
     fs::write(world.clone.join("notes.txt"), "two notes\n")?;
-    world.clone.commit_all("two notes");
+    let next = world.clone.commit_all("two notes");
+    world.clone.holds_origins("main", &next);
     world.daemon(move |asked| {
         if asked.waits {
             let head = asked.pointed.head.as_str();
