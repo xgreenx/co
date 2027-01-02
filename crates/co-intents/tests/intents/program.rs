@@ -204,6 +204,19 @@ fn a_member_that_is_a_link_is_read_by_its_words() {
     }
 }
 
+/// Of a member outside the workspace's folder cargo starts the compiler in the member's own, and names its files whole.
+#[test]
+fn a_member_outside_its_workspace_is_read_by_its_words() {
+    let package = shop();
+    let links = TempDir::new().expect("a folder");
+    let link = links.path().join("link");
+    symlink(package.path(), &link).expect("a link");
+    for named in [package.path(), &link] {
+        let before = format!("{}/", named.display());
+        the_library_alone_keeps_words(package.path(), named, &before);
+    }
+}
+
 /// A package with a library, a program and a file that is no Rust.
 fn shop() -> TempDir {
     let package = TempDir::new().expect("a folder");

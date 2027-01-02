@@ -26,11 +26,14 @@ impl Reader<'_> {
     /// Takes in the crate's files, what it leaves out of them, and the other files of its package.
     pub(crate) fn files(&mut self) -> io::Result<()> {
         let here = env::current_dir()?;
-        // A folder outside the one that cargo starts the compiler in keeps its whole path, as its files do.
+        // Cargo names a crate's files below the folder that it starts the compiler in, or by their whole path: the package's
+        // folder is named as they are.
         let package = env::var_os("CARGO_MANIFEST_DIR").map(PathBuf::from);
         let package = match package {
-            Some(all) => Some(all.below(&here)?.map(Path::to_owned).unwrap_or(all)),
-            None => None,
+            Some(all) if Path::new(&self.draft.root).is_relative() => {
+                Some(all.below(&here)?.map(Path::to_owned).unwrap_or(all))
+            }
+            package => package,
         };
         let map = self.tcx.sess.source_map();
         let files: Vec<_> = map
@@ -49,16 +52,16 @@ impl Reader<'_> {
             return Ok(());
         };
         let mut around = Vec::new();
-        here.join(&package).code_below(&mut around)?;
+        let folder = here.join(&package);
+        folder.code_below(&mut around)?;
         around.sort();
         // Each crate of a package finds the same files, so the library alone keeps their words, where there is one.
         let library = package.join("src/lib.rs");
         let keeps =
             Path::new(&self.draft.root) == library || !here.join(&library).exists();
         for file in around {
-            let named = file.strip_prefix(&here).unwrap_or(&file);
-            let name = self.draft.name(named.display().to_string());
-            let below = named.strip_prefix(&package).unwrap_or(named);
+            let below = file.strip_prefix(&folder).unwrap_or(&file);
+            let name = self.draft.name(package.join(below).display().to_string());
             let words = match keeps
                 && !self.draft.files.contains(&name)
                 && !stands_apart(below)
