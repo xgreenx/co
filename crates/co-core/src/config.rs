@@ -6,6 +6,7 @@ use std::{
         BTreeMap,
         BTreeSet,
     },
+    fmt,
     fs,
     io,
     num::NonZeroU32,
@@ -1037,6 +1038,16 @@ impl WholeSteps {
     "{0:?} is no level of callers: it is 0 for their places alone, 1 for the direct callers whole, 2 and so on, or all"
 )]
 pub struct WholeStepsError(String);
+
+/// As it is typed.
+impl fmt::Display for WholeSteps {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            WholeSteps::UpTo(last) => last.fmt(f),
+            WholeSteps::All => f.write_str("all"),
+        }
+    }
+}
 
 impl FromStr for WholeSteps {
     type Err = WholeStepsError;
