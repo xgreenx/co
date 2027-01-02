@@ -17,6 +17,7 @@ use co_core::{
         StoreId,
     },
 };
+use co_ledger::stages::Standing;
 use co_messages::{
     answer::Identify,
     messages::room::Room,
@@ -41,7 +42,11 @@ use co_review::{
 };
 use co_session::transcript::Transcript;
 use co_store::{
-    action::Endings,
+    action::{
+        Act,
+        Action,
+        Endings,
+    },
     exchanges::Exchanges,
     roster::{
         Began,
@@ -167,7 +172,8 @@ impl Freshness {
     }
 
     /// What the summary of `conversation` keeps, which the member that `caller` asks for runs, where that is longer than its role's
-    /// may be by the settings; none for any other, and for one that its chat is about to leave.
+    /// may be by the settings; none for any other, for one that its chat is about to leave, for that of a review, which has room for
+    /// the whole change, and for one in which nothing is left to do.
     fn shortens(
         &self,
         caller: &Caller,
@@ -185,6 +191,15 @@ impl Freshness {
         let Some(size) = size.filter(Compaction::is_by_co) else {
             return Ok(None);
         };
+        let known = roster.known_to(session.as_str(), conversation);
+        let reviews = Action::keeper(known).is_some_and(|one| one.reviewed().is_some());
+        // Whoever keeps one conversation for all work has no other one for a review.
+        if reviews
+            && Exchanges::chats(&self.looks.settings(), &roster)?
+                .contains(session.as_str())
+        {
+            return Ok(None);
+        }
         let have = self.looks.assignments(&roster)?;
         if have.next(session.as_str()).is_some() {
             return Ok(None);
@@ -198,8 +213,33 @@ impl Freshness {
             Some(transcript) => transcript.context().map_err(unread)?,
             None => None,
         };
-        let is_due = tokens.is_some_and(|tokens| size.is_due(tokens));
-        Ok(is_due.then(|| KEEPS.to_owned()))
+        if !tokens.is_some_and(|tokens| size.is_due(tokens)) || self.is_done(known)? {
+            return Ok(None);
+        }
+        Ok(Some(KEEPS.to_owned()))
+    }
+
+    /// Whether nothing is left to do in a conversation that was given all of `known`, whose summary nobody would go on with: each is
+    /// over, or is the work on a row that waits for its merge alone.
+    fn is_done(&self, known: &[Action]) -> Result<bool, Refusal> {
+        let mut endings = Endings::of(self.store.reading());
+        let mut open = Vec::new();
+        for action in known {
+            if !endings.is_over(action).map_err(Refusal::of)? {
+                open.push(action);
+            }
+        }
+        if open.is_empty() {
+            return Ok(!known.is_empty());
+        }
+        let stages = self.looks.stages();
+        Ok(open.iter().all(|action| match &action.act {
+            Act::Work(row) => stages
+                .as_ref()
+                .and_then(|stages| stages.rows.get(row))
+                .is_some_and(Standing::awaits_merge),
+            _ => false,
+        }))
     }
 
     /// Logs what became of the shortening that the member of `caller` was asked for.

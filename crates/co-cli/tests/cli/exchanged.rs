@@ -536,7 +536,7 @@ fn a_member_is_written_down_for_the_conversation_that_its_processes_run() -> Out
 fn a_conversation_past_its_roles_size_is_shortened() -> Outcome {
     let case = Case::open()?;
     let sized = case.shortens_at_300_000()?;
-    case.runs()?;
+    case.has_two_rows()?;
     let now = At::from(jiff::Timestamp::now());
     let call = Case::call;
     let holds = |lines: &str| case.holds(lines);
@@ -561,6 +561,51 @@ fn a_conversation_past_its_roles_size_is_shortened() -> Outcome {
     let given = fs::read_to_string(&sized)?;
     fs::write(&sized, given.replacen("compact_at = 300000\n", "", 1))?;
     assert_eq!(shortens()?, None, "its role names no size");
+    Ok(())
+}
+
+/// A member goes from its row to a review and back, in a conversation as long each time. Breaks: shorten the one of the review,
+/// which has room for the whole change; keep the one of the row, or the only one of a chat that nobody exchanges; or sum up one
+/// whose row has ended, which nobody goes on with.
+#[test]
+fn the_size_goes_by_what_the_conversation_is_for() -> Outcome {
+    let case = Case::open()?;
+    case.shortens_at_300_000()?;
+    case.has_two_rows()?;
+    case.holds(&Case::call(300_001))?;
+    let shortens = || case.asks::<ShortensRoute>(&RUNS.to_owned());
+    let work = |row: &str| -> Outcome<Action> {
+        Ok(format!("developer/work/{}/{row}", case.task).parse()?)
+    };
+    let knows = |actions: &[Action]| {
+        case.logs(Change::Holds(Holds {
+            at: BEGAN.parse()?,
+            session: DEV.to_owned(),
+            conversation: RUNS.to_owned(),
+            actions: actions.to_vec(),
+            begun: true,
+            given: Vec::new(),
+        }))
+    };
+    let review = Action::review("developer", pull(URL).into());
+    assert_eq!(shortens()?.as_deref(), Some(KEEPS), "it works on a row");
+    knows(slice::from_ref(&review))?;
+    assert_eq!(shortens()?, None, "it reviews");
+    knows(&[work("Page")?])?;
+    assert_eq!(shortens()?.as_deref(), Some(KEEPS), "it is back at the row");
+    knows(&[work("Gone")?])?;
+    assert_eq!(shortens()?, None, "its row is over");
+    knows(&[work("Gone")?, work("Wire")?])?;
+    assert_eq!(shortens()?.as_deref(), Some(KEEPS), "one of two goes on");
+    knows(slice::from_ref(&review))?;
+    let exchange = case.folder.suite().root().join("settings/exchange.toml");
+    fs::write(&exchange, "for = []\nbegins = \"begins.jsonl\"\n")?;
+    let keeps = shortens()?;
+    assert_eq!(
+        keeps.as_deref(),
+        Some(KEEPS),
+        "it has one conversation for all"
+    );
     Ok(())
 }
 

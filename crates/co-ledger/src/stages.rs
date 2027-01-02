@@ -230,6 +230,11 @@ impl Standing {
         }
     }
 
+    /// Whether its requests are approved and its member has nothing to write for it: the merge alone is left.
+    pub fn awaits_merge(&self) -> bool {
+        self.stage == Stage::ReadyToMerge && self.writes == Some(false)
+    }
+
     /// This, with what the logs of `tasks` tell of the helps for its requests.
     #[must_use]
     pub fn with_helps<'t>(mut self, tasks: impl Iterator<Item = &'t Task>) -> Standing {
