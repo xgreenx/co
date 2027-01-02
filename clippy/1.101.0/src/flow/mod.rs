@@ -6,7 +6,10 @@ mod left_out;
 
 use std::{
     any::Any,
-    collections::HashMap,
+    collections::{
+        HashMap,
+        HashSet,
+    },
     env,
     fs,
     io,
@@ -29,6 +32,7 @@ use co_facts::flow::{
     digest,
 };
 use rustc_hir::def_id::{
+    DefId,
     LOCAL_CRATE,
     LocalDefId,
 };
@@ -58,6 +62,8 @@ pub(crate) struct Begun {
     /// What stands behind its own paths.
     apart: Option<String>,
     written: HashMap<LocalDefId, (Body<Name>, Inside<Name>)>,
+    /// The enums of others that they branch by.
+    foreign: HashSet<DefId>,
 }
 
 impl Code {
@@ -84,6 +90,7 @@ impl Code {
                 draft: reader.draft,
                 apart,
                 written,
+                foreign: reader.foreign,
             }
         }));
         match read {
@@ -112,6 +119,7 @@ impl Code {
 impl Begun {
     fn leave(self, tcx: TyCtxt<'_>) -> io::Result<Flow> {
         let mut reader = Reader::new(tcx, self.draft, self.apart);
+        reader.foreign = self.foreign;
         reader.bodies(self.written);
         reader.types();
         reader.files()?;

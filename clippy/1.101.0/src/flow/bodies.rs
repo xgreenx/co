@@ -276,7 +276,7 @@ pub(crate) struct Reader<'tcx> {
     /// What stands behind the crate's own paths.
     apart: Option<String>,
     /// The enums of others that the code branches by.
-    foreign: HashSet<DefId>,
+    pub(crate) foreign: HashSet<DefId>,
     /// The compiler takes long to print a path, and a crate names one again and again.
     paths: HashMap<DefId, Name>,
     /// The paths of fields, each by its struct or variant and its number.
