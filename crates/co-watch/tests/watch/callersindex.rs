@@ -875,6 +875,20 @@ impl Desk {
         );
         Traces::read(text.as_bytes()).expect("traces")
     }
+
+    /// Two requests whose heads leave the main branch of `o/r`, which has an index; the second one is a draft.
+    fn two_heads(&self) -> [UnderReview; 2] {
+        let (origin, first) = self.head_beside_main();
+        let second = Desk::head(&origin, 3);
+        origin.run(&["update-ref", "refs/pull/7/head", first.as_str()]);
+        origin.run(&["update-ref", "refs/pull/8/head", second.as_str()]);
+        let draft = UnderReview {
+            name: "https://github.com/o/r/pull/8".parse().expect("a request"),
+            draft: true,
+            ..self.request(&second)
+        };
+        [self.request(&first), draft]
+    }
 }
 
 /// Breaks: build a branch; build a commit that has its index; leave out what merged since; or build it at once, minutes
@@ -1441,26 +1455,12 @@ fn a_commit_is_tried_five_times_with_growing_waits() {
     }
 }
 
-/// Two requests whose heads leave the main branch of `o/r`, which has an index; the second one is a draft.
-fn two_heads(desk: &Desk) -> [UnderReview; 2] {
-    let (origin, first) = desk.head_beside_main();
-    let second = Desk::head(&origin, 3);
-    origin.run(&["update-ref", "refs/pull/7/head", first.as_str()]);
-    origin.run(&["update-ref", "refs/pull/8/head", second.as_str()]);
-    let draft = UnderReview {
-        name: "https://github.com/o/r/pull/8".parse().expect("a request"),
-        draft: true,
-        ..desk.request(&second)
-    };
-    [desk.request(&first), draft]
-}
-
 /// Breaks: leave a lost head to its hour though another one of its repository was read since; try it again with none read; or
 /// read the draft's again before that of the ready request.
 #[test]
 fn a_lost_head_is_read_again_once_another_reading_ends_well() {
     let desk = Desk::new();
-    let [ready, draft] = two_heads(&desk);
+    let [ready, draft] = desk.two_heads();
     let mut duty = desk.duty(FakeGitHub::new(), &[]);
     let mut pass = |open: &[&UnderReview], minutes| {
         let before = desk.compiler.asked().len();
