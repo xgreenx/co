@@ -26,6 +26,7 @@ use co_ledger::{
         OrderWords,
         People,
         Scales,
+        Second,
         Source,
     },
 };
@@ -240,13 +241,16 @@ impl DecisionConfirm {
         office: &Pen<'_>,
     ) -> Result<String, Refusal> {
         let by = office.caller()?;
-        let signature = Signature {
-            by: &by,
-            at: office.now,
-        };
         let doubt = self.doubt.as_deref();
-        let approvals = &office.config.approvals;
-        let lines = ledger.second(id, doubt, signature, told, approvals)?;
+        let second = Second {
+            finding: id,
+            doubt,
+            signature: Signature {
+                by: &by,
+                at: office.now,
+            },
+        };
+        let lines = ledger.second(second, told, &office.config.approvals)?;
         if let (Some((read, finding)), Some((_, giver))) =
             (ledger.finding(id), ledger.explained(id))
         {

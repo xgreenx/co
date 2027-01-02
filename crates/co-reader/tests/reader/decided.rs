@@ -7,7 +7,7 @@ use co_reader::{
     AskedFeature,
     Decided,
     Draft,
-    Judge,
+    PlainCall,
     ReadError,
     Reuse,
 };
@@ -46,7 +46,7 @@ trait Judges {
 
 impl Judges for Caught {
     fn judge_one(&self, decided: &Decided) -> Result<(Reuse, Tokens), ReadError> {
-        Judge {
+        PlainCall {
             runner: &System::default(),
             program: self.program(),
             model: "claude-opus-5-6",

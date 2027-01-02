@@ -10,14 +10,15 @@ use co_core::{
 };
 use co_ledger::decisions::{
     Claim,
+    HeldRow,
     Ledger,
     OrderToml,
     Reader,
     RowText,
 };
 use co_reader::{
-    OrderReader,
     Ordered,
+    PlainCall,
     ReadError,
     ReaderToml,
 };
@@ -57,7 +58,7 @@ impl Comparing<'_> {
     ) -> Result<(Vec<Claim>, f64), (String, Option<f64>)> {
         let free = |why: Refusal| (why.to_string(), Some(0.0));
         let home = self.company.home().map_err(free)?;
-        let reader = OrderReader {
+        let call = PlainCall {
             runner: &System::default(),
             program: home.claude(),
             model: &self.config.model,
@@ -65,7 +66,7 @@ impl Comparing<'_> {
             env: self.company.env().clone(),
             folder: home.path().to_owned(),
         };
-        let read = reader.read(ordered);
+        let read = call.compare(ordered);
         let spent: Option<&Tokens> = match &read {
             Ok((_, spent)) => Some(spent),
             Err(error) => error.spent(),
@@ -193,10 +194,14 @@ impl ComparesRows for OwnReader {
                 Refusal::new(format!("{id} is no decision of the ledger"))
             })?;
             let typed = ledger.typed(order, write)?;
-            let claims = claims.as_deref().map_err(Clone::clone);
-            let at = At::from(company.now());
-            let read =
-                ledger.compared((order, &typed), text.clone(), claims, at, approvals);
+            let held = HeldRow {
+                order,
+                typed: &typed,
+                row: text.clone(),
+                claims: claims.as_deref().map_err(Clone::clone),
+                at: At::from(company.now()),
+            };
+            let read = ledger.compared(held, approvals);
             write.add_rows(&[read.line()], "a row held against an order")?;
             Ok::<_, Refusal>(())
         })

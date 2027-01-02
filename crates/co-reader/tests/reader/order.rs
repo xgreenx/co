@@ -5,8 +5,8 @@ use std::error::Error;
 use co_core::System;
 use co_ledger::decisions::Claim;
 use co_reader::{
-    OrderReader,
     Ordered,
+    PlainCall,
     ReadError,
 };
 use co_usage::Tokens;
@@ -23,7 +23,7 @@ trait Holds {
 
 impl Holds for Caught {
     fn hold(&self) -> Result<(Vec<Claim>, Tokens), ReadError> {
-        OrderReader {
+        PlainCall {
             runner: &System::default(),
             program: self.program(),
             model: "claude-opus-5-6",
@@ -31,7 +31,7 @@ impl Holds for Caught {
             env: self.env(),
             folder: "/".into(),
         }
-        .read(&Ordered {
+        .compare(&Ordered {
             words: "Only @ada opens the gate.".into(),
             settles: "The gate opens.".into(),
             what: "opens the gate".into(),

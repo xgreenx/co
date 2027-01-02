@@ -11,6 +11,7 @@ use co_core::{
 };
 use co_ledger::decisions::{
     Claim,
+    HeldRow,
     Ledger,
     RowText,
 };
@@ -582,10 +583,13 @@ impl Worded {
         };
         let config = Config::load(&Build::compiled()).expect("the settings");
         let read = ledger.compared(
-            (order, &ledger.typed(order, store).expect("the words")),
-            RowText::of(&self.0.task().parse().expect("a task"), &row),
-            Ok(&[claim]),
-            "2026-11-26T12:00:00+00:00".parse().expect("a moment"),
+            HeldRow {
+                order,
+                typed: &ledger.typed(order, store).expect("the words"),
+                row: RowText::of(&self.0.task().parse().expect("a task"), &row),
+                claims: Ok(&[claim]),
+                at: "2026-11-26T12:00:00+00:00".parse().expect("a moment"),
+            },
             &config.approvals,
         );
         store

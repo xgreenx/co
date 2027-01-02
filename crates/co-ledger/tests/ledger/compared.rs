@@ -13,10 +13,12 @@ use co_ledger::{
         Compared,
         DifferenceState,
         DifferenceStates,
+        HeldRow,
         People,
         Reader,
         RowText,
         Says,
+        Second,
     },
 };
 use co_store::WordLack;
@@ -73,10 +75,13 @@ impl Shop {
             claims.collect::<Vec<_>>()
         });
         let read = ledger.compared(
-            (held, &ledger.typed(held, store)?),
-            row,
-            claims.as_deref().map_err(|why| (*why).to_owned()),
-            "2026-12-17T11:30:00+00:00".parse()?,
+            HeldRow {
+                order: held,
+                typed: &ledger.typed(held, store)?,
+                row,
+                claims: claims.as_deref().map_err(|why| (*why).to_owned()),
+                at: "2026-12-17T11:30:00+00:00".parse()?,
+            },
             &approvals(),
         );
         store.write(|write| write.add_rows(&[read.line()], "read"))?;
@@ -92,14 +97,17 @@ impl Shop {
 
     /// The word of `by` that `finding` is none, or their doubt.
     fn says_of(&self, finding: FindingId, by: &str, doubt: Option<&str>) -> Outcome {
-        let signature = Signature {
-            by,
-            at: "2026-12-17T12:00:00+00:00".parse()?,
+        let second = Second {
+            finding,
+            doubt,
+            signature: Signature {
+                by,
+                at: "2026-12-17T12:00:00+00:00".parse()?,
+            },
         };
         let none = DifferenceStates::default();
         let ledger = self.ledger()?;
-        let lines =
-            ledger.second(finding, doubt, signature, Some(&none), &approvals())?;
+        let lines = ledger.second(second, Some(&none), &approvals())?;
         self.0
             .store()
             .write(|write| write.add_rows(&lines, "a second person"))?;

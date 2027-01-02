@@ -57,6 +57,8 @@ pub use compared::{
     Compared,
     Explained,
     Finding,
+    HeldRow,
+    Second,
     Seconded,
 };
 pub use due::{

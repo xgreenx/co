@@ -63,6 +63,30 @@ pub struct Claim {
     pub otherwise: String,
 }
 
+/// A row that was held against an order.
+pub struct HeldRow<'h> {
+    /// The order.
+    pub order: &'h Decision,
+    /// What the owner typed there.
+    pub typed: &'h str,
+    /// The row, as it was read.
+    pub row: RowText,
+    /// What the reader claims, or why there is no answer.
+    pub claims: Result<&'h [Claim], String>,
+    /// When it was read.
+    pub at: At,
+}
+
+/// What a second person says of a finding that was called no difference.
+pub struct Second<'s> {
+    /// The finding.
+    pub finding: FindingId,
+    /// Why it may be a difference; none where it is none to them too.
+    pub doubt: Option<&'s str>,
+    /// Who says it, and when.
+    pub signature: Signature<'s>,
+}
+
 /// One thing of which the reader says that the row does it otherwise than the owner's words.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Finding {
@@ -253,16 +277,16 @@ impl Ledger {
         })
     }
 
-    /// The reading of `row` against `order`, on which the owner typed `typed`: each of `claims` with the whole sentence that it
-    /// quotes, or why there is none. A claim on words that the owner did not type there is dropped.
-    pub fn compared(
-        &self,
-        (order, typed): (&Decision, &str),
-        row: RowText,
-        claims: Result<&[Claim], String>,
-        at: At,
-        approvals: &Approvals,
-    ) -> Compared {
+    /// The reading that `held` makes: each claim with the whole sentence that it quotes, or why there is none. A claim on words that
+    /// the owner did not type there is dropped.
+    pub fn compared(&self, held: HeldRow<'_>, approvals: &Approvals) -> Compared {
+        let HeldRow {
+            order,
+            typed,
+            row,
+            claims,
+            at,
+        } = held;
         let sentences = Sentence::all(typed);
         let (claims, failed) = match claims {
             Ok(claims) => (claims, None),
@@ -301,17 +325,20 @@ impl Ledger {
         }
     }
 
-    /// The word of a second person, signed `signature`, that the finding `id` is no difference, or why it may be one, `doubt`, which
-    /// puts it to the owner as a difference in the reader's words: the lines that record it. Refused where nobody called it none,
-    /// where it has its answer, and where whoever signs called it so.
+    /// The lines that record the word of a `second` person, where the owner's answers are `states`. A doubt puts the finding to the
+    /// owner as a difference in the reader's words. Refused where nobody called it none, where it has its answer, and where whoever
+    /// signs called it so.
     pub fn second(
         &self,
-        id: FindingId,
-        doubt: Option<&str>,
-        Signature { by, at }: Signature<'_>,
+        second: Second<'_>,
         states: Option<&DifferenceStates>,
         approvals: &Approvals,
     ) -> Result<Vec<Line>, Refusal> {
+        let Second {
+            finding: id,
+            doubt,
+            signature: Signature { by, at },
+        } = second;
         let (read, finding) = self.open_finding(id, states)?;
         if let Some(said) = self.seconded(id) {
             return Err(Refusal::new(format!("{} doubted {id} already", said.by)));

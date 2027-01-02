@@ -21,6 +21,7 @@ use co_core::{
 use co_fixtures::settings::configured;
 use co_ledger::decisions::{
     Claim,
+    HeldRow,
     Ledger,
     RowText,
 };
@@ -69,10 +70,13 @@ impl ComparesRows for Scripted {
         let held = plan.one_row(&row.row).expect("the row");
         let ledger = Ledger::of(&*self.store)?;
         let held = ledger.compared(
-            (ledger.recorded(order).expect("the order"), "Ring it."),
-            RowText::of(&row.task, &held),
-            self.finds.as_deref().map_err(Clone::clone),
-            At::from(NOW.parse::<jiff::Timestamp>().expect("a moment")),
+            HeldRow {
+                order: ledger.recorded(order).expect("the order"),
+                typed: "Ring it.",
+                row: RowText::of(&row.task, &held),
+                claims: self.finds.as_deref().map_err(Clone::clone),
+                at: At::from(NOW.parse::<jiff::Timestamp>().expect("a moment")),
+            },
             &approvals,
         );
         let line = held.line();

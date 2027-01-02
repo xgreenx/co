@@ -30,6 +30,7 @@ use co_ledger::decisions::{
     Difference,
     DifferenceState,
     Fits,
+    HeldRow,
     Ledger,
     On,
     Place as SentencePlace,
@@ -723,10 +724,13 @@ fn the_word_tells_what_a_separate_reader_found() -> Outcome {
             otherwise: "it only counts".to_owned(),
         }];
         let read = ledger.compared(
-            (order, &typed),
-            case.text_of("Oven")?,
-            claims.map(|()| &claim[..]).map_err(str::to_owned),
-            "2026-12-01T11:00:00+00:00".parse()?,
+            HeldRow {
+                order,
+                typed: &typed,
+                row: case.text_of("Oven")?,
+                claims: claims.map(|()| &claim[..]).map_err(str::to_owned),
+                at: "2026-12-01T11:00:00+00:00".parse()?,
+            },
             &Config::load(&Build::compiled())?.approvals,
         );
         let log = fs::read_to_string(case.log())?;
