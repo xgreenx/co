@@ -43,7 +43,7 @@ impl FromStr for LearnedOn {
 
 impl LearnedOn {
     /// Records the answer `typed` of the member that runs co, and tells what it reads: of a sentence also what makes a note of it.
-    /// One that can be no note is refused before it is recorded.
+    /// The sentence is recorded also where that cannot be asked.
     pub(super) fn says(
         self,
         typed: &str,
@@ -68,8 +68,8 @@ impl LearnedOn {
             }
             LearnedOn::Row(row) => row,
         };
-        let (learned, asks) = match answer {
-            Ok(learned) => (learned, None),
+        let (learned, is_sentence) = match answer {
+            Ok(learned) => (learned, false),
             // One word is a slip in an id or in `nothing`.
             Err(error) if drafted.is_none() && !typed.contains(char::is_whitespace) => {
                 return Err(Refusal::new(error.to_string()));
@@ -78,26 +78,31 @@ impl LearnedOn {
                 return Err(Refusal::new("say it in one sentence, on one line"));
             }
             Err(_) => {
-                let proposal = Proposal {
-                    body: typed,
-                    task: Some(row.task.to_string()),
-                    save: false,
-                };
-                let asks = proposal.of(company, store, folder)?;
-                let learned = Learned {
-                    says: Some(typed.to_owned()),
-                    ..Learned::default()
-                };
-                (learned, Some(asks))
+                let says = Some(typed.to_owned());
+                (
+                    Learned {
+                        says,
+                        ..Learned::default()
+                    },
+                    true,
+                )
             }
         };
         let learned = company.acting(store)?.learned_in(&row, learned)?;
         let said = format!("{row}: learned {learned}\n");
-        Ok(match asks {
-            Some(asks) => format!(
-                "{said}{asks}\nOnce it is kept, name it: `co memory learned {row} <N-…>`.\n"
-            ),
-            None => said,
-        })
+        if !is_sentence {
+            return Ok(said);
+        }
+        let proposal = Proposal {
+            body: typed,
+            task: Some(row.task.to_string()),
+            save: false,
+        };
+        let asks = proposal.of(company, store, folder).map_err(|why| {
+            Refusal::new(format!("{said}It is kept, but makes no note yet: {why}"))
+        })?;
+        Ok(format!(
+            "{said}{asks}\nOnce it is kept, name it: `co memory learned {row} <N-…>`.\n"
+        ))
     }
 }

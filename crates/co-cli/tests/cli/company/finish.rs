@@ -593,7 +593,8 @@ fn the_end_of_a_rest_is_told_at_the_row_where_another_answers_the_question() {
     assert_eq!(told().0, 1, "the other one reads at the question");
 }
 
-/// Breaks: refuse the name of a row; record a slip of one word as a sentence; or a credential.
+/// Breaks: refuse the name of a row; record a slip of one word as a sentence; lose a sentence
+/// of which no note can be made; or write `nothing` after it.
 #[test]
 fn a_member_says_what_it_learned_in_a_row() {
     let case = Case::new();
@@ -610,9 +611,19 @@ fn a_member_says_what_it_learned_in_a_row() {
         assert_eq!(ran.code, Some(1), "{}", ran.out);
         assert!(ran.err.contains(why), "{}", ran.err);
     }
+    // The chat of this case has no transcript, so nothing can be asked about a note.
+    let says = ["memory", "learned", &row, "The lock turns left."];
+    let ran = case.co("dev-ring", &says, "");
+    assert_eq!(ran.code, Some(1), "{}", ran.out);
+    assert!(
+        ran.err.contains("It is kept, but makes no note yet"),
+        "{}",
+        ran.err
+    );
     let ran = case.co("dev-ring", &["memory", "learned", &row, "nothing"], "");
     let said = format!("{row}: learned nothing\n");
     assert_eq!((ran.code, ran.out), (Some(0), said), "{}", ran.err);
     let log = case.file("events.jsonl");
     assert_eq!(log.matches(r#""kind":"learned""#).count(), 1, "{log}");
+    assert!(log.contains(r#""says":"The lock turns left.""#), "{log}");
 }
