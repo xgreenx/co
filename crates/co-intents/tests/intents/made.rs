@@ -392,7 +392,7 @@ fn each_kind_of_the_facts_has_an_answer() {
         let name = format!("value_{}_{at}", value.kind());
         let asked = Asked {
             makes: Makes::Same,
-            of: vec![value].into(),
+            of: vec![value],
             step: None,
             end: End::Go(1),
         };
@@ -436,7 +436,7 @@ fn each_kind_of_the_facts_has_an_answer() {
         let name = format!("end_{}", end.kind());
         let asked = Asked {
             makes: Makes::Same,
-            of: vec![path.clone()].into(),
+            of: vec![path.clone()],
             step: None,
             end,
         };
