@@ -566,12 +566,17 @@ impl CliCommand for VersionArgs {
             if self.to != To::Next {
                 return Err(Refusal::new("--fence-tests is for `co version next`"));
             }
-            // The daemon's own call; the same words in a session start sandboxes inside it.
             let in_session = || Pid::own().ancestors().iter().any(Proc::is_claude);
-            if self.by_itself && !in_session() {
-                way.tests_fence(ctx.out)?;
-            } else {
+            if !self.by_itself {
                 way.asks_tests(ctx.out)?;
+            } else if in_session() {
+                // It asks for nothing: a daemon below a session would hear the ask, and call this again.
+                return Err(Refusal::new(
+                    "these tests start sandboxes, which start in no session of Claude Code: `co version next --fence-tests` \
+                     has the daemon run them",
+                ));
+            } else {
+                way.tests_fence(ctx.out)?;
             }
         } else if self.by_itself {
             way.reports(&self, ctx.out)?;
