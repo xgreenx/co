@@ -90,11 +90,11 @@ fn or(one: Made, other: Made) -> Made {
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Given {
     /// Each of its callers.
-    ByAll,
+    Callers,
     /// The call at this spot, seen from that frame.
-    ByCall(usize, Spot),
+    Call(usize, Spot),
     /// Whoever a closure is handed to, out of what is handed to it beside.
-    ByRunner,
+    Runner,
 }
 
 /// A body as it is looked at once.
@@ -152,7 +152,7 @@ impl<'p, 'f> Origin<'p, 'f> {
 
     /// Whether `value`, as it is at `spot`, comes from the source.
     pub(crate) fn of(mut self, spot: Spot, value: &Value<&'f str>) -> Truth {
-        let frame = self.frame(spot.body, Given::ByAll, 0);
+        let frame = self.frame(spot.body, Given::Callers, 0);
         self.value(frame, spot, value, &[])
             .unwrap_or_else(|| Truth::unknown("it is made of itself alone"))
     }
@@ -216,7 +216,7 @@ impl<'p, 'f> Origin<'p, 'f> {
                 Some(Truth::Holds)
             }
             Value::Function(path) => match self.program.body(at.body, path) {
-                Some(body) => self.given_back(frame, body, Given::ByRunner, &[]),
+                Some(body) => self.given_back(frame, body, Given::Runner, &[]),
                 None => Some(Truth::NO),
             },
             Value::Untold => Some(Truth::unknown("the facts do not tell what it is")),
@@ -269,11 +269,11 @@ impl<'p, 'f> Origin<'p, 'f> {
             let mut all = Vec::new();
             for spot in program.makers(of) {
                 let value = program.write(spot)?.of.get(at)?;
-                let frame = walk.frame(spot.body, Given::ByAll, far);
+                let frame = walk.frame(spot.body, Given::Callers, far);
                 all.push((spot, walk.value(frame, spot, value, rest)));
             }
             for spot in program.setters(field) {
-                let frame = walk.frame(spot.body, Given::ByAll, far);
+                let frame = walk.frame(spot.body, Given::Callers, far);
                 let made = match program.write(spot) {
                     Some(write) => walk.assigned(frame, spot, write, rest),
                     None => walk.answered(frame, spot, program.call(spot)?, rest),
@@ -348,7 +348,7 @@ impl<'p, 'f> Origin<'p, 'f> {
             let Some(lent) = call
                 .args
                 .iter()
-                .position(|arg| code.lent(arg).is_some_and(|lent| meet(&lent, place)))
+                .position(|arg| code.lent(arg).is_some_and(|lent| lent.meets(place)))
             else {
                 continue;
             };
@@ -411,7 +411,7 @@ impl<'p, 'f> Origin<'p, 'f> {
             }
             (Makes::Closure(path), _) => {
                 let made = match self.program.body(spot.body, path) {
-                    Some(body) => self.given_back(frame, body, Given::ByRunner, &[]),
+                    Some(body) => self.given_back(frame, body, Given::Runner, &[]),
                     None => None,
                 };
                 or(made, self.any(frame, spot, &write.of, &[]))
@@ -484,7 +484,7 @@ impl<'p, 'f> Origin<'p, 'f> {
         {
             let far = self.frames[frame].far;
             return if far < FAR {
-                self.given_back(frame, body, Given::ByCall(frame, spot), rest)
+                self.given_back(frame, body, Given::Call(frame, spot), rest)
             } else {
                 Some(Truth::unknown(format!(
                     "{name} makes it, too far from here"
@@ -593,29 +593,29 @@ impl<'p, 'f> Origin<'p, 'f> {
                 return Some(Truth::unknown("it is the closure itself"));
             };
             let value = self.program.write(maker)?.of.get(*at)?;
-            let around = self.frame(maker.body, Given::ByAll, far + 1);
+            let around = self.frame(maker.body, Given::Callers, far + 1);
             return self.value(around, maker, value, rest);
         }
         match given {
-            Given::ByRunner => None,
-            Given::ByCall(up, spot) if code.is_closure() => {
+            Given::Runner => None,
+            Given::Call(up, spot) if code.is_closure() => {
                 let args = self.program.call(spot)?.args.get(1)?;
                 let steps = [&[Step::Part(local - 2)], steps.as_slice()].concat();
                 self.value(up, spot, args, &steps)
             }
-            Given::ByCall(up, spot) => {
+            Given::Call(up, spot) => {
                 let arg = self.program.call(spot)?.args.get(local - 1)?;
                 self.value(up, spot, arg, steps)
             }
-            Given::ByAll if code.is_closure() => Some(Truth::unknown(format!(
+            Given::Callers if code.is_closure() => Some(Truth::unknown(format!(
                 "whoever runs the closure at {}:{} gives it",
                 code.facts.file, code.facts.line
             ))),
-            Given::ByAll => Some(self.from_callers(frame, place)),
+            Given::Callers => Some(self.callers_give(frame, place)),
         }
     }
 
-    fn from_callers(&mut self, frame: usize, place: &Place<&'f str>) -> Truth {
+    fn callers_give(&mut self, frame: usize, place: &Place<&'f str>) -> Truth {
         let program = self.program;
         let code = self.code(frame);
         let far = self.frames[frame].far + 1;
@@ -633,7 +633,7 @@ impl<'p, 'f> Origin<'p, 'f> {
             else {
                 continue;
             };
-            let up = self.frame(caller.body, Given::ByAll, far);
+            let up = self.frame(caller.body, Given::Callers, far);
             let one = self.value(up, caller, arg, &place.steps);
             let one = one.map(|one| match one {
                 Truth::DoesNotHold(why) => {
@@ -668,16 +668,6 @@ enum Part<'s, 'f> {
     Another,
     /// Something that the facts do not tell apart.
     Whole,
-}
-
-/// Whether one of the places is a part of the other.
-fn meet(one: &Place<&str>, other: &Place<&str>) -> bool {
-    one.local == other.local
-        && one
-            .steps
-            .iter()
-            .zip(&other.steps)
-            .all(|(one, two)| one == two)
 }
 
 /// The writes to a place that a spot may still see.
@@ -736,7 +726,7 @@ impl Reaching {
     }
 
     fn takes(&mut self, spot: Spot, to: &Place<&str>, place: &Place<&str>) -> bool {
-        if !meet(to, place) {
+        if !to.meets(place) {
             return false;
         }
         let whole = to.steps.len() <= place.steps.len();

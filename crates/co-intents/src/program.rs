@@ -69,17 +69,18 @@ impl<'f> Code<'f> {
 
     /// The blocks that go to `block`.
     pub(crate) fn before(&self, block: usize) -> &[usize] {
-        &self.before.get_or_init(|| {
-            let mut before = vec![Vec::new(); self.blocks().len()];
-            for from in 0..before.len() {
-                for to in self.next(from) {
-                    if !before[to].contains(&from) {
-                        before[to].push(from);
-                    }
-                }
+        &self.before.get_or_init(|| self.all_before())[block]
+    }
+
+    fn all_before(&self) -> Vec<Vec<usize>> {
+        let mut before = vec![Vec::new(); self.blocks().len()];
+        for from in 0..before.len() {
+            let next: BTreeSet<usize> = self.next(from).into_iter().collect();
+            for to in next {
+                before[to].push(from);
             }
-            before
-        })[block]
+        }
+        before
     }
 
     /// The blocks that run from the start of `from` on, `from` among them, where the way ends behind each of `stops`.

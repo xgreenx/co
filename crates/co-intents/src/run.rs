@@ -119,7 +119,7 @@ enum Question<'p, 'f> {
     Given(&'p Name, Source<'f>, Ways),
     After(Order<'p, 'f>),
     MaybeAfter(Order<'p, 'f>),
-    ByQuestion,
+    Mark,
     OutOfLoop,
     NamesAll,
 }
@@ -261,14 +261,16 @@ impl<'p, 'f> Run<'p, 'f> {
             for spot in program.handed(path) {
                 put(spot, Kind::Handed);
             }
-            for body in program.bodies_of(path) {
-                let of = program.bodies[body].facts.implements;
-                let through = of.map_or_else(Vec::new, |of| program.callers(of));
-                for spot in through {
-                    if program.call(spot).is_some_and(|call| call.dynamic) {
-                        put(spot, Kind::Maybe(path));
-                    }
-                }
+            // The facts name a type's function that is handed on by its trait alone.
+            let bodies = program.bodies_of(path).into_iter();
+            let traits = bodies.filter_map(|body| program.bodies[body].facts.implements);
+            for of in traits {
+                let called = program.callers(of).into_iter();
+                let maybe = called
+                    .filter(|spot| program.call(*spot).is_some_and(|call| call.dynamic));
+                maybe.for_each(|spot| put(spot, Kind::Maybe(path)));
+                let handed = program.handed(of).into_iter();
+                handed.for_each(|spot| put(spot, Kind::Handed));
             }
         }
         places
@@ -390,7 +392,7 @@ impl<'p, 'f> Run<'p, 'f> {
                 let of = self.named(name, program.functions(), "function")?;
                 Question::MaybeAfter(Order::new(program, of))
             }
-            Ask::ByQuestion => Question::ByQuestion,
+            Ask::ByQuestion => Question::Mark,
             Ask::OutOfLoop => Question::OutOfLoop,
             Ask::NamesAll => Question::NamesAll,
         })
@@ -447,7 +449,7 @@ impl<'p, 'f> Run<'p, 'f> {
             Question::After(order) => order.after(place.spot),
             Question::MaybeAfter(order) if self.fails_by(place, order) => Truth::NO,
             Question::MaybeAfter(order) => order.maybe_after(place.spot),
-            Question::ByQuestion => Truth::of(self.question_mark(place).is_some()),
+            Question::Mark => Truth::of(self.question_mark(place).is_some()),
             Question::OutOfLoop => Truth::of(code.leaves_loop(place.spot.block)),
             Question::NamesAll => match &place.kind {
                 Kind::Match(branches) => branches.names_all(),

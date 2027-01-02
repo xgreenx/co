@@ -63,11 +63,13 @@ impl<'p, 'f> Order<'p, 'f> {
         let mut todo: Vec<&str> = self.of.iter().copied().collect();
         let mut seen: BTreeSet<&str> = todo.iter().copied().collect();
         while let Some(path) = todo.pop() {
-            let traits = program
+            let traits: Vec<&str> = program
                 .bodies_of(path)
                 .into_iter()
-                .filter_map(|one| program.bodies[one].facts.implements);
+                .filter_map(|one| program.bodies[one].facts.implements)
+                .collect();
             let through = traits
+                .iter()
                 .flat_map(|of| program.callers(of))
                 .filter(|spot| program.call(*spot).is_some_and(|call| call.dynamic));
             let made = program
@@ -75,11 +77,17 @@ impl<'p, 'f> Order<'p, 'f> {
                 .into_iter()
                 .filter(|one| program.bodies[*one].is_closure())
                 .filter_map(|one| program.maker(one));
-            self.handed |= !program.handed(path).is_empty();
+            let handed: Vec<Spot> = traits
+                .iter()
+                .copied()
+                .chain([path])
+                .flat_map(|path| program.handed(path))
+                .collect();
+            self.handed |= !handed.is_empty();
             let by: BTreeSet<usize> = program
                 .callers(path)
                 .into_iter()
-                .chain(program.handed(path))
+                .chain(handed)
                 .chain(through)
                 .chain(made)
                 .map(|spot| spot.body)

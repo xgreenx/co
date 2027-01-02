@@ -66,9 +66,9 @@ fn what_may_run_it_unseen_is_named() {
             why("behind_trait")
         ],
         [
-            "Iter::for_each is handed a function that runs it, line 238",
-            "a function that was handed on runs there, line 250",
-            "Gate::pass is a trait's function, and one type's runs it, line 267",
+            "Iter::for_each is handed a function that runs it, line 242",
+            "a function that was handed on runs there, line 254",
+            "Gate::pass is a trait's function, and one type's runs it, line 271",
         ]
     );
 }

@@ -344,6 +344,15 @@ impl<T> Place<T> {
         }
     }
 
+    /// Whether one of the places is a part of the other.
+    pub(crate) fn meets(&self, other: &Self) -> bool
+    where
+        T: PartialEq,
+    {
+        let mut both = self.steps.iter().zip(&other.steps);
+        self.local == other.local && both.all(|(one, two)| one == two)
+    }
+
     /// The field that it is, or that it lies in.
     pub(crate) fn field(&self) -> Option<&T> {
         self.steps.iter().rev().find_map(|step| match step {

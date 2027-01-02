@@ -78,7 +78,7 @@ fn a_place_that_gives_it_otherwise_is_named() {
     assert_eq!(
         why("find call of Store::write\nwhere in given_wrongly\n\
              must arg path from call of Home::path"),
-        "the caller of writes::given_wrongly gives it as path, at cases.rs:91: \
+        "the caller of writes::given_wrongly gives it as path, at cases.rs:95: \
          it is the fixed value \"/tmp\""
     );
 }
@@ -88,7 +88,7 @@ fn a_field_that_is_set_in_two_ways_names_both() {
     assert_eq!(
         why("find call of Store::write\nwhere in sometimes\n\
              must arg path from call of Home::path"),
-        "it is read from Sometimes::path, which is set otherwise at cases.rs:164 than at \
-         cases.rs:168"
+        "it is read from Sometimes::path, which is set otherwise at cases.rs:168 than at \
+         cases.rs:172"
     );
 }
