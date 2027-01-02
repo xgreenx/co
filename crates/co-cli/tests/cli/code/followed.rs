@@ -805,7 +805,7 @@ fn the_mod_brings_no_answer_past_the_conversation() -> Outcome {
     assert!(long.text.contains("without the code"), "{}", long.text);
     assert!(
         long.text
-            .contains("\n- `long` src/long.rs:1-3, 400022 bytes\n"),
+            .ends_with("\n- `long` src/long.rs:1-3, 400022 bytes"),
         "{}",
         long.text
     );
@@ -825,11 +825,19 @@ fn the_mod_brings_no_answer_past_the_conversation() -> Outcome {
 
     let text = "fn needle() {}\n".repeat(20_000);
     fs::write(world.clone.join("src/main.rs"), text)?;
-    let line = "\"$CO\" code needle";
+    let line = "\"$CO\" code needle; \"$CO\" code src/main.rs";
     chat.runs(line)?;
     let held: Vec<PathBuf> = told.iter().map(|one| one.file.clone()).collect();
-    let huge = chat.brings(line, Some("a1"), (&held, 100_000))?;
-    let huge = &huge[0].text;
+    let told = chat.brings(line, Some("a1"), (&held, 100_000))?;
+    let [counted, huge] = &told[..] else {
+        return Err(format!("{} answers", told.len()).into());
+    };
+    let counted = &counted.text;
+    assert!(
+        counted.contains("\n- src/main.rs: 20000 lines"),
+        "{counted}"
+    );
+    let huge = &huge.text;
     assert!(huge.contains("the output is too huge"), "{huge}");
     assert!(huge.len() < 400, "{huge}");
     Ok(())
