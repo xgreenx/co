@@ -118,15 +118,13 @@ const KEEPING: [Named; 2] = [("String", "push_str"), ("Vec", "push")];
 /// Those that take one piece out of what is lent to them, into which nothing can be put any more.
 const TAKING: [Named; 1] = [("Iterator", "next")];
 /// Those that answer all that lies in each thing that they are given.
-const HANDING_ON: [Named; 18] = [
+const HANDING_ON: [Named; 16] = [
     ("Argument", "new_display"),
     ("Arguments", "new"),
     ("AsRef", "as_ref"),
     ("Clone", "clone"),
     ("Deref", "deref"),
     ("IntoIterator", "into_iter"),
-    ("Path", "new"),
-    ("PathBuf", "from"),
     ("String", "as_str"),
     ("String", "from"),
     ("String", "leak"),

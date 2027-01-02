@@ -578,18 +578,16 @@ impl<'p, 'f> Origin<'p, 'f> {
             let known = is_language(call.real) && !is_outside(call.real);
             let beside = call.args.len() > 1;
             // Something else may take the place of what came from there.
-            let mut lost = false;
-            if all.may_hold() {
-                match Leaves::of(call.real) {
-                    Leaves::All => {}
-                    Leaves::Rest => {
-                        all = all.one_piece(move || {
-                            format!("{} takes one piece out of it", short(call.real))
-                        });
-                    }
-                    Leaves::Untold => lost = true,
-                }
+            let leaves = match all.may_hold() {
+                true => Leaves::of(call.real),
+                false => Leaves::All,
+            };
+            if leaves == Leaves::Rest {
+                all = all.one_piece(move || {
+                    format!("{} takes one piece out of it", short(call.real))
+                });
             }
+            let lost = leaves == Leaves::Untold;
             // What is put in beside changes nothing where all so far is from there.
             all = match all.settled() {
                 true if beside => all.in_part(),
