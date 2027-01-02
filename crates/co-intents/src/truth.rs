@@ -443,6 +443,12 @@ impl<'w, 'f> Ways<'w, 'f> {
             ..
         } = self;
         let told = |why: Option<Why<'_>>| why.map(|why| why.written());
+        let none = |no: Option<Why<'_>>| {
+            told(no).map(|why| match why.is_empty() {
+                true => "nothing that is asked for lies in it".to_owned(),
+                false => why,
+            })
+        };
         let in_part = |part: Option<(Why<'_>, Why<'_>)>| {
             part.map(|(_, beside)| match beside.written() {
                 beside if beside.is_empty() => {
@@ -454,14 +460,14 @@ impl<'w, 'f> Ways<'w, 'f> {
         let fit = match asked {
             Asked::Every => Fit {
                 yes: yes.is_some(),
-                no: told(no),
+                no: none(no),
                 open: told(open).or_else(|| in_part(part)),
             },
             Asked::Some if yes.is_some() => Fit::yes(),
             Asked::Some => match told(open).or_else(|| in_part(part)) {
                 Some(why) => Fit::open(why),
                 None => Fit {
-                    no: told(no),
+                    no: none(no),
                     ..Fit::default()
                 },
             },

@@ -431,3 +431,25 @@ fn a_case_is_followed_through_what_hands_it_on() {
         assert_eq!(says(&check), told([(function, is)]));
     }
 }
+
+/// Each no has a reason, also where nothing lies in the value, and where a step is done on another way alone.
+#[test]
+fn a_no_has_a_reason() {
+    for (function, must, why) in [
+        (
+            "of_nothing",
+            "arg p from call of clean",
+            "nothing that is asked for lies in it",
+        ),
+        (
+            "neither",
+            "after call of asked here",
+            "a way through small::neither goes without it",
+        ),
+    ] {
+        let check = format!("find call of Db::act\nwhere in {function}\nmust {must}");
+        let answer = run(&check);
+        assert_eq!(answer.counted(), (0, 1, 0), "{answer}");
+        assert!(answer.to_string().contains(why), "{answer}");
+    }
+}

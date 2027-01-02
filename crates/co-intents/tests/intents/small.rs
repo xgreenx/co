@@ -589,3 +589,6 @@ pub fn asked_twice(s: &Db) {
         s.act("au");
     }
 }
+pub fn of_nothing(s: &Db) {
+    s.act(&String::new());
+}

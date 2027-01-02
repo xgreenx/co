@@ -762,11 +762,11 @@ impl<'p, 'f> Run<'p, 'f> {
         let climb = self.climb(
             reach,
             match reach {
-                Reach::Here => {
-                    |program, body| format!("{} itself does not", program.called(body))
-                }
+                Reach::Here => |program, body| {
+                    format!("a way through {} goes without it", program.called(body))
+                },
                 Reach::All | Reach::Standing => |program, body| {
-                    format!("nothing that leads to {} does it", program.called(body))
+                    format!("a way from {} comes without it", program.called(body))
                 },
             },
         );

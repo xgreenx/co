@@ -33,6 +33,9 @@
 //! | `names every case`, `names every case of E` | the branch leaves none to the rest; the function names each |
 //! | `reads every field of T` | the function reads each |
 //!
+//! A case is followed through a `?`, a `match`, `is_ok` and their like, and into functions of ours: one that answers `Ok` only
+//! where `F` gave its case stands for `F` by its own `Ok`.
+//!
 //! `not` before one asks that no way does it, and `maybe` that one does. `or` stands between two in one line: steps before
 //! a place and `in F` are joined on each way, others are read apart. `here` behind `after` or `then` leaves out whatever
 //! runs the function. A value of which only a part is from there is a no for `not`, and is not known otherwise.
