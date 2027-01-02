@@ -95,13 +95,7 @@ impl Callbacks for Facts {
 impl Facts {
     fn leave(&self, tcx: TyCtxt<'_>) -> Result<(), Box<dyn Error>> {
         let krate = tcx.crate_name(LOCAL_CRATE).to_string();
-        let mut reader = Reader::new(
-            tcx,
-            Draft {
-                krate: krate.clone(),
-                ..Draft::default()
-            },
-        );
+        let mut reader = Reader::new(tcx, Draft::new(krate.clone()));
         reader.bodies();
         reader.types();
         reader.files()?;

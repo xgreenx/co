@@ -92,3 +92,25 @@ fn a_field_that_is_set_in_two_ways_names_both() {
          cases.rs:172"
     );
 }
+
+#[test]
+fn a_field_of_a_variant_is_named() {
+    assert_eq!(
+        says(
+            "find make of Event::Sent\nwhere not in Event::clone\n\
+             must field to from call of Home::path"
+        ),
+        told([("to_home", Holds), ("by_home", Not)])
+    );
+}
+
+#[test]
+fn a_write_through_a_borrow_reaches_what_it_borrows() {
+    assert_eq!(
+        says(
+            "find call of Store::write\nwhere in through_borrow\n\
+             must arg path from call of Home::path"
+        ),
+        told([("through_borrow", Holds)])
+    );
+}

@@ -35,6 +35,14 @@ pub struct Draft {
 }
 
 impl Draft {
+    /// Nothing so far of the crate with this name.
+    pub fn new(krate: String) -> Self {
+        Self {
+            krate,
+            ..Self::default()
+        }
+    }
+
     /// The name that stands for `text`.
     pub fn name(&mut self, text: String) -> Name {
         // A crate has fewer texts than 2³²: the compiler itself numbers its names so.

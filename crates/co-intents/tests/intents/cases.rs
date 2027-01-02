@@ -1,4 +1,4 @@
-//! Code that the tests' checks are asked of. `cases.json` holds the compiler's facts of it.
+//! Code that the tests' checks are asked of. `cases.facts` holds the compiler's facts of it.
 
 use std::cell::RefCell;
 
@@ -371,4 +371,53 @@ pub mod records {
             word: "none".to_owned(),
         }
     }
+}
+
+#[derive(Clone)]
+pub enum Event {
+    Sent { to: String, by: String },
+    Lost,
+}
+
+/// Each makes an `Event::Sent`.
+pub mod events {
+    use super::*;
+
+    pub fn to_home(home: &Home) -> Event {
+        Event::Sent {
+            to: home.path(),
+            by: "me".to_owned(),
+        }
+    }
+
+    pub fn by_home(home: &Home) -> Event {
+        Event::Sent {
+            to: "me".to_owned(),
+            by: home.path(),
+        }
+    }
+}
+
+/// What is written through a borrow lies behind it.
+pub fn through_borrow(store: &Store, home: &Home) {
+    let mut path = "/tmp".to_owned();
+    let lent = &mut path;
+    *lent = home.path();
+    store.write(&path).ok();
+}
+
+#[cfg(windows)]
+pub mod elsewhere;
+
+pub fn on_this_system() -> u32 {
+    #[cfg(windows)]
+    return 1;
+    #[cfg(not(windows))]
+    0
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn it_works() {}
 }
