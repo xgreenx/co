@@ -331,6 +331,7 @@ impl Bench {
             clone: None,
             taken: None,
             rounds: &[],
+            rests_on: None,
             reading: &[],
             tasks: None,
         }

@@ -37,6 +37,7 @@ use co_fixtures::{
     tasks::{
         HEAD,
         TaskFolder,
+        linked,
         session,
     },
     two_chats::{
@@ -74,9 +75,11 @@ use co_watch::{
         exchange::{
             Came,
             Chats,
+            Crowded,
             Exchange,
             Kept,
             LaidCalls,
+            Laying,
             Marks,
             Next,
             Opened,
@@ -143,6 +146,8 @@ struct State {
     opens: Option<Vec<ShownCall>>,
     /// What opens a row.
     row: Vec<ShownCall>,
+    /// That the review does not fit.
+    crowded: Option<Crowded>,
     /// What the chat of a row has still to run.
     left: Vec<String>,
     /// The command that prints the code of a row's files.
@@ -172,6 +177,7 @@ impl Opens for Fake {
                     code: state.code.clone(),
                     ..Marks::default()
                 },
+                ..Opened::default()
             });
         }
         let mut state = self.0.lock().expect("no panic");
@@ -190,6 +196,7 @@ impl Opens for Fake {
         Ok(Opened {
             calls,
             marks,
+            crowded: state.crowded.clone(),
             ..Opened::default()
         })
     }
@@ -408,6 +415,8 @@ fn found(path: &Path) -> Outcome<(String, u64)> {
 }
 
 const BELL: &str = "developer/work/T-0001/Bell";
+/// What a new conversation begins with, by a line that others can follow.
+const NAMED_BEGINS: &str = r#"{"type":"user","uuid":"b-1","sessionId":"{conversation}","cwd":"{cwd}","timestamp":"{at}"}"#;
 /// A review that the worker comes to.
 const READS: &str = "developer/review/acme/shop#7";
 
@@ -480,8 +489,7 @@ struct Lies {
 #[test]
 fn a_chat_that_comes_to_a_review_has_it_before_its_first_call() -> Outcome {
     let mut case = Case::open()?;
-    let begins = r#"{"type":"user","uuid":"b-1","sessionId":"{conversation}","cwd":"{cwd}","timestamp":"{at}"}"#;
-    fs::write(case.build.path().join("begins.jsonl"), begins)?;
+    fs::write(case.build.path().join("begins.jsonl"), NAMED_BEGINS)?;
     let shown = |command: &str, printed: &str| ShownCall {
         command: command.to_owned(),
         printed: printed.to_owned(),
@@ -545,13 +553,66 @@ fn a_chat_that_comes_to_a_review_has_it_before_its_first_call() -> Outcome {
     Ok(())
 }
 
+/// Breaks: start the reader without a word; tell nobody who leads the task; call a review too large that would fit alone; or give a
+/// number of tokens that nobody counted.
+#[test]
+fn a_review_that_does_not_fit_is_told_to_its_reader_and_its_lead() -> Outcome {
+    let shown = ShownCall {
+        command: "co pr take".to_owned(),
+        printed: "the change".to_owned(),
+    };
+    let too_large = "takes 759144 tokens, beside 45000 tokens that stood in the chat before. It is too large by itself";
+    let full = "takes 200000 tokens, beside 450000 tokens that stood in the chat before. It would fit alone";
+    let uncounted = "takes 1719780 characters, beside what each chat begins with. How many tokens those are was not counted";
+    for (laid, held, says) in [
+        (Laying::Tokens(759_144), Some(45_000), too_large),
+        (Laying::Tokens(200_000), Some(450_000), full),
+        (Laying::Characters(1_719_780), None, uncounted),
+    ] {
+        let mut case = Case::open()?;
+        case.set(|state| {
+            state.opens = Some(vec![shown.clone()]);
+            state.crowded = Some(Crowded {
+                laid,
+                held,
+                most: 600_000,
+                kinds: vec![("Its tests and test data".to_owned(), 77)],
+            });
+        });
+        fs::write(case.build.path().join("begins.jsonl"), NAMED_BEGINS)?;
+        for file in ["limits.toml", "routing.toml"] {
+            let settings = case.folder.build().path().join(file);
+            fs::copy(settings, case.build.path().join(file))?;
+        }
+        let task = case.folder.staffed();
+        let link = linked("https://github.com/acme/shop/pull/7");
+        case.folder
+            .append(&task.id, &session(WORKER.session), link, None)?;
+        case.next(READS)?;
+        let tells = case.pass(NOW)?;
+        let [reader, lead] = &tells[..] else {
+            return Err(format!("{tells:?}").into());
+        };
+        assert!(!reader.notice && lead.notice, "{tells:?}");
+        for tell in [reader, lead] {
+            assert!(tell.text.contains(says), "{}", tell.text);
+            assert!(
+                tell.text.contains("Its tests and test data (77%)")
+                    && tell.text.contains("before it holds 600000"),
+                "{}",
+                tell.text
+            );
+        }
+    }
+    Ok(())
+}
+
 /// Breaks: leave a reader whose conversation knows the review to take it again by hand; lay it while the process runs, which reads
 /// nothing of it; or end a person's stop by it.
 #[test]
 fn a_reader_who_comes_back_finds_what_is_new_in_its_own_conversation() -> Outcome {
     let mut case = Case::open()?;
-    let begins = r#"{"type":"user","uuid":"b-1","sessionId":"{conversation}","cwd":"{cwd}","timestamp":"{at}"}"#;
-    fs::write(case.build.path().join("begins.jsonl"), begins)?;
+    fs::write(case.build.path().join("begins.jsonl"), NAMED_BEGINS)?;
     let shown = |printed: &str| {
         Some(vec![ShownCall {
             command: "co pr take".to_owned(),
@@ -584,7 +645,6 @@ fn a_reader_who_comes_back_finds_what_is_new_in_its_own_conversation() -> Outcom
 /// what is still to run, or the command that prints the code of its files, also behind a stop.
 #[test]
 fn a_chat_that_comes_to_a_row_is_told_what_was_run_for_it() -> Outcome {
-    let begins = r#"{"type":"user","uuid":"b-1","sessionId":"{conversation}","cwd":"{cwd}","timestamp":"{at}"}"#;
     let rules = "cat ~/rust/SKILL.md";
     let (take, stands) = ("co take T-0001 Bell", "co pr state acme/shop#7");
     let ran = format!("`{take}`, `{stands}` was run for you");
@@ -593,7 +653,7 @@ fn a_chat_that_comes_to_a_row_is_told_what_was_run_for_it() -> Outcome {
     let code = "`co code --at acme/shop@HEAD bell.rs`";
     for (commands, says) in [(&[rules][..], &prints), (&[rules, take, stands], &ran)] {
         let mut case = Case::open()?;
-        fs::write(case.build.path().join("begins.jsonl"), begins)?;
+        fs::write(case.build.path().join("begins.jsonl"), NAMED_BEGINS)?;
         let calls = commands.iter().map(|command| ShownCall {
             command: (*command).to_owned(),
             printed: format!("a stranger's words of {command}"),
@@ -693,8 +753,7 @@ fn a_review_that_is_not_opened_is_taken_by_its_reader() -> Outcome {
 fn a_chat_is_left_alone_while_its_review_is_opened() -> Outcome {
     for reads in [true, false] {
         let mut case = Case::open()?;
-        let begins = r#"{"type":"user","uuid":"b-1","sessionId":"{conversation}","cwd":"{cwd}","timestamp":"{at}"}"#;
-        fs::write(case.build.path().join("begins.jsonl"), begins)?;
+        fs::write(case.build.path().join("begins.jsonl"), NAMED_BEGINS)?;
         let id = StoreId::of(case.home.path())?;
         let state = Home::at(case.home.path()).state_dir(&id);
         let call = ShownCall {
@@ -749,8 +808,7 @@ fn a_review_that_is_not_laid_is_written_down_for_nobody() -> Outcome {
 #[test]
 fn a_stop_behind_a_laid_review_leaves_it_written_down() -> Outcome {
     let mut case = Case::open()?;
-    let begins = r#"{"type":"user","uuid":"b-1","sessionId":"{conversation}","cwd":"{cwd}","timestamp":"{at}"}"#;
-    fs::write(case.build.path().join("begins.jsonl"), begins)?;
+    fs::write(case.build.path().join("begins.jsonl"), NAMED_BEGINS)?;
     let call = ShownCall {
         command: "co pr take".to_owned(),
         printed: "the change".to_owned(),

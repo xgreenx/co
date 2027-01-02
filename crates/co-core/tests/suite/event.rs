@@ -13,6 +13,7 @@ use co_core::{
     Event,
     EventError,
     Fix,
+    RestsOn,
     Scope,
     Severity,
     ShapeAsked,
@@ -356,6 +357,24 @@ fn a_typed_verdict_writes_its_findings_and_reads_back_equal() {
         .expect("reads")
         .expect("a known kind");
     assert_eq!(event.to_json().expect("writes"), line);
+}
+
+/// Breaks: rename a word that the store holds; or say of an older verdict, which names none, what it rests on.
+#[test]
+fn a_verdict_says_what_it_rests_on_and_an_older_one_nothing() {
+    let older = r#"{"v":1,"at":"2026-12-17T10:00:00+00:00","kind":"verdict","session":"local_s","subject":"https://github.com/o/r/pull/1","sha":"abc0000000000000000000000000000000000000","role":"developer","decision":"approve"}"#;
+    let given = verdict(older);
+    assert_eq!((given.rests_on, given.basis()), (None, ""));
+    for (word, rests_on) in [
+        ("whole", RestsOn::Whole),
+        ("summary", RestsOn::Summary),
+        ("part", RestsOn::Part),
+    ] {
+        let line = older.replace("\"}", &format!("\",\"rests_on\":\"{word}\"}}"));
+        let given = verdict(&line);
+        assert_eq!(given.rests_on, Some(rests_on));
+        assert_eq!(given.basis().is_empty(), rests_on == RestsOn::Whole);
+    }
 }
 
 /// `fixtures/event/judged.jsonl`: a verdict that names a finding of each severity and says what ended each of four earlier

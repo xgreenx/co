@@ -21,6 +21,7 @@ use co_core::{
     NamesChange as _,
     PullRequestRef,
     Refusal,
+    RestsOn,
     ReviewLength,
     Scope,
     Sha,
@@ -47,6 +48,7 @@ use co_review::{
     },
     reading::{
         Beside,
+        Kind,
         Part,
         Printed,
         Reading,
@@ -347,6 +349,8 @@ struct Gave {
     words: Vec<String>,
     /// The commit under review; none where `co code` can't read it.
     head: Option<Sha>,
+    /// What the text has of each kind.
+    kinds: Vec<Kind>,
 }
 
 /// What a take prints for a chat.
@@ -359,6 +363,8 @@ pub(crate) struct Prints {
     pub(crate) words: Vec<String>,
     /// The commit of the pull request that they are about; none where `co code` can't read it.
     pub(crate) head: Option<Sha>,
+    /// What they have of each kind.
+    pub(crate) kinds: Vec<Kind>,
 }
 
 impl Written {
@@ -411,6 +417,29 @@ impl Forms<'_> {
             text,
             ..part.clone()
         })
+    }
+
+    /// What the verdict of whoever asks on `pr` at `head` rests on, by what the conversation that asks was given of it last. None
+    /// outside of a conversation, and for one that was given nothing of that commit.
+    pub(crate) fn rests_on(
+        &self,
+        place: &Company<'_>,
+        pr: &PullRequestRef,
+        head: &Sha,
+    ) -> Result<Option<RestsOn>, Refusal> {
+        let Some(conversation) = Conversation::of_env(place.env()) else {
+            return Ok(None);
+        };
+        let kept = Kept::read(&self.kept(pr, &conversation)?);
+        let Some(Kept { last, .. }) = kept.filter(|kept| kept.last.head == *head) else {
+            return Ok(None);
+        };
+        match Seen::of(place.home()?, &conversation).holds(&last) {
+            Ok(()) => Ok(Some(RestsOn::Whole)),
+            Err(Lost::Compacted) => Ok(Some(RestsOn::Summary)),
+            Err(Lost::Unseen) => Ok(Some(RestsOn::Part)),
+            Err(Lost::Unread(error)) => Err(Refusal::of(error)),
+        }
     }
 
     /// The marks of each part of the text of `pr`, as it is printed first and again.
@@ -625,6 +654,7 @@ impl SeatArgs {
                 keeps: None,
                 words: told(&words),
                 head: read,
+                kinds: Vec::new(),
             }));
         }
         // A conversation without an earlier look has nothing that a change since its member's verdict could rest on.
@@ -672,6 +702,7 @@ impl SeatArgs {
             keeps: None,
             words: Vec::new(),
             head: read.clone(),
+            kinds: text.kinds().to_vec(),
         });
         if let Some((_, look, rests)) = given {
             let look = Look {
@@ -685,6 +716,7 @@ impl SeatArgs {
                         keeps,
                         words: Vec::new(),
                         head: read,
+                        kinds: text.kinds().to_vec(),
                     });
                 }
                 Reads::Member { .. } => {
@@ -716,12 +748,19 @@ impl SeatArgs {
         let mut out = Vec::new();
         let by = Reads::Chat(copies);
         let gave = SeatArgs::tells((place, store), &mut out, (taken, owed), by)?;
-        let Some(Gave { keeps, words, head }) = gave else {
+        let Some(Gave {
+            keeps,
+            words,
+            head,
+            kinds,
+        }) = gave
+        else {
             return Ok(Prints {
                 calls: Vec::new(),
                 keeps: None,
                 words: Vec::new(),
                 head: None,
+                kinds: Vec::new(),
             });
         };
         let shown = |command: String, out: Vec<u8>| {
@@ -735,6 +774,7 @@ impl SeatArgs {
                 keeps,
                 words,
                 head,
+                kinds,
             });
         };
         let forms = Forms::of(place, store, None)?;
@@ -750,6 +790,7 @@ impl SeatArgs {
             keeps,
             words,
             head,
+            kinds,
         })
     }
 }

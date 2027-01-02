@@ -212,6 +212,31 @@ pub enum Scope {
     Since,
 }
 
+/// What a verdict rests on, by what its reviewer's conversation held of the change as the verdict was given.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum RestsOn {
+    /// All that was laid or printed there of the change.
+    Whole,
+    /// A summary: the conversation was shortened behind the change.
+    Summary,
+    /// A part of it: the rest never stood whole there.
+    Part,
+}
+
+impl RestsOn {
+    /// What stands behind a decision that rests on this; nothing where that is the whole change.
+    pub fn said(self) -> &'static str {
+        match self {
+            RestsOn::Whole => "",
+            RestsOn::Summary => {
+                ", from a summary: the chat was shortened behind the change"
+            }
+            RestsOn::Part => ", with a part of the change unread",
+        }
+    }
+}
+
 /// Whether a finding goes out to the coworker whose request it is about, as its reviewer says.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -1712,6 +1737,9 @@ pub struct Verdict {
     /// The rounds of the review, for one that was asked in rounds.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub rounds: Vec<ReviewRound>,
+    /// What it rests on; none where no conversation tells, as for an older one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rests_on: Option<RestsOn>,
 }
 
 /// One round of a review: from the answer to the one before it, or the take of the review, to its own.
@@ -1797,6 +1825,11 @@ impl Verdict {
             Some(_) => ", beside the seats",
             None => "",
         }
+    }
+
+    /// The same of what it rests on.
+    pub fn basis(&self) -> &'static str {
+        self.rests_on.map_or("", RestsOn::said)
     }
 
     /// What stands behind it among the verdicts on a PR: the push it was given on, where it was not given on the PR.

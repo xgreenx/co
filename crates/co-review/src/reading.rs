@@ -197,6 +197,16 @@ const NO_TEXT: [&str; 35] = [
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Reading {
     parts: Vec<String>,
+    kinds: Vec<Kind>,
+}
+
+/// What a text has of one kind, such as the callers of a change.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Kind {
+    /// The title it stands under.
+    pub title: String,
+    /// How many bytes it takes.
+    pub bytes: usize,
 }
 
 /// What a text is of.
@@ -264,6 +274,8 @@ struct Parts {
     most: usize,
     /// The head of the section, until its first text stands behind it.
     head: String,
+    /// What each section has of them.
+    kinds: Vec<Kind>,
 }
 
 impl Parts {
@@ -274,6 +286,7 @@ impl Parts {
             last: String::new(),
             most,
             head: String::new(),
+            kinds: Vec::new(),
         }
     }
 
@@ -287,12 +300,19 @@ impl Parts {
     /// Begins `section`.
     fn begin(&mut self, section: Section) {
         self.head = format!("\n## {section}\n\n");
+        self.kinds.push(Kind {
+            title: section.to_string(),
+            bytes: 0,
+        });
     }
 
     /// Adds `text` to the last part.
     fn put(&mut self, text: &str) {
         self.last += &mem::take(&mut self.head);
         self.last += text;
+        if let Some(kind) = self.kinds.last_mut() {
+            kind.bytes += text.len();
+        }
     }
 
     /// Whether the last part takes `bytes` more.
@@ -652,9 +672,16 @@ impl Reading {
                 beside.left_out
             ));
         }
+        let kinds = mem::take(&mut parts.kinds);
         Reading {
             parts: parts.done(),
+            kinds,
         }
+    }
+
+    /// What it has of each kind, in the order they are read.
+    pub fn kinds(&self) -> &[Kind] {
+        &self.kinds
     }
 
     /// Its parts, in the order they are read.
@@ -674,7 +701,10 @@ impl Reading {
         }
         let mut parts = parts.or_fewer(filled);
         parts.close();
-        Reading { parts: parts.whole }
+        Reading {
+            parts: parts.whole,
+            kinds: self.kinds,
+        }
     }
 
     /// The part `number`, from 1, of the text that lies in `folder`; none where it has none such.

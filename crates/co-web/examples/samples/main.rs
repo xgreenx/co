@@ -739,6 +739,7 @@ impl Company {
             act: None,
             taken: None,
             rounds: Vec::new(),
+            rests_on: None,
         };
         self.log(
             task,

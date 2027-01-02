@@ -16,7 +16,7 @@ mod backwards;
 pub mod call;
 pub mod calls;
 mod content;
-mod context;
+pub mod context;
 pub mod conversation;
 pub mod course;
 pub mod cuts;

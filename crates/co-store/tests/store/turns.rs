@@ -180,6 +180,7 @@ impl On<'_> {
             act: None,
             taken: None,
             rounds: Vec::new(),
+            rests_on: None,
         }
     }
 }
@@ -385,6 +386,7 @@ impl Case {
             act: None,
             taken: None,
             rounds: Vec::new(),
+            rests_on: None,
         }
     }
 

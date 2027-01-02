@@ -149,6 +149,8 @@ pub struct LastVerdict {
     pub own: bool,
     /// The push it was given on, in words; empty where it was given on the pull request.
     pub given_on: String,
+    /// What stands behind its decision of what it rests on; empty where that is the whole change.
+    pub basis: &'static str,
 }
 
 impl LastVerdict {
@@ -1058,6 +1060,7 @@ impl LastVerdict {
                     replaced,
                     own: voice.is_authors(author),
                     given_on: verdict.given_on(),
+                    basis: verdict.basis(),
                 },
             );
         }
@@ -1629,6 +1632,7 @@ impl fmt::Display for Reviews<'_> {
                 given_on,
                 back,
                 replaced,
+                basis,
                 ..
             } = verdict;
             let (role, sha) = (called(role.as_str()), sha.as_ref());
@@ -1646,11 +1650,11 @@ impl fmt::Display for Reviews<'_> {
                 )?,
                 (None, true) => writeln!(
                     f,
-                    "- {role} {by}: {decision} at this head{claims}{place}{given_on}{back}"
+                    "- {role} {by}: {decision} at this head{claims}{place}{basis}{given_on}{back}"
                 )?,
                 (None, false) => writeln!(
                     f,
-                    "- {role} {by}: {decision} at {short}, not this head{claims}{place}{given_on}{back}"
+                    "- {role} {by}: {decision} at {short}, not this head{claims}{place}{basis}{given_on}{back}"
                 )?,
             }
         }

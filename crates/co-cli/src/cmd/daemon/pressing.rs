@@ -139,7 +139,10 @@ use co_store::{
         Settings,
         SettingsSet,
     },
-    store::Store,
+    store::{
+        ReadStore,
+        Store,
+    },
     task::Tasks as _,
 };
 use co_watch::{
@@ -282,6 +285,11 @@ impl LiveLooks {
     /// The settings for one look.
     pub fn settings(&self) -> Arc<SettingsSet> {
         self.settings.now()
+    }
+
+    /// The tasks and the staff log.
+    pub(crate) fn reading(&self) -> &ReadStore {
+        self.store.reading()
     }
 
     /// How far the rows are; none before the daemon made its reads of them.

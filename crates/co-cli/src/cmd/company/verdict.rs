@@ -25,6 +25,7 @@ use co_core::{
     PullRequestRef,
     Refusal,
     Repo,
+    RestsOn,
     ReviewRound,
     Ruling,
     Sha,
@@ -858,6 +859,25 @@ impl Given {
         reads.collect()
     }
 
+    /// What its reviewer's conversation holds of `pr` at the judged commit; none where that is not known, as for a verdict that a
+    /// member records for another.
+    fn rests_on(
+        &self,
+        (place, store): (&crate::Company<'_>, &Store),
+        pr: Option<&PullRequestRef>,
+    ) -> Option<RestsOn> {
+        let (pr, sha) = pr.zip(self.said.sha.as_ref())?;
+        if self.said.on_behalf.is_some() {
+            return None;
+        }
+        // Whoever is no standing member has no forms.
+        let forms = Forms::of(place, store, None).ok()?;
+        forms.rests_on(place, pr, sha).unwrap_or_else(|error| {
+            tracing::warn!(%error, %pr, "what a verdict rests on is not known");
+            None
+        })
+    }
+
     /// Records the verdict through `store` as `place`'s session, reading GitHub through `reads`, and prints what it
     /// recorded. On a linked PR it prints the thread, then sends the round's findings back to the developer once every
     /// seat has answered the head, or tells the team lead the approvals are complete, and names whom the writer wakes.
@@ -989,6 +1009,7 @@ impl Given {
         let clone = clone.as_ref().map(AtHand::checkout).or(here.as_ref());
         let taken = self.taken(place);
         let reading = self.reading(place, taken);
+        let rests_on = self.rests_on((place, store), pr);
         let judgment = Judgment {
             task_id: self.id.as_str(),
             subject: &self.subject,
@@ -1007,6 +1028,7 @@ impl Given {
             clone,
             taken,
             rounds: &self.rounds,
+            rests_on,
             reading: &reading,
             tasks: None,
         };
@@ -1204,6 +1226,24 @@ impl Given {
                 post.tell(lead, critical, Kind::Prompt),
                 format!("the word to {lead} why {change} is critical"),
             );
+        }
+        if rests_on == Some(RestsOn::Summary) {
+            post.out.print(format_args!(
+                "This chat was shortened after the change was laid in it, and the verdict says so: it rests on a summary. Where you \
+                 judged by that alone, read the place with `co code` and give the verdict again.\n"
+            ))?;
+            let lead = task.lead(&gone).unwrap_or(MANAGER);
+            if lead != member {
+                let text = format!(
+                    "{}: {} gave {} on {change} from a summary: the chat was shortened after the change was laid in it. The verdict \
+                     stands, and says so wherever it is shown.",
+                    task.id, recorded.body.role, recorded.body.decision,
+                );
+                Post::landed(
+                    post.tell(lead, text, Kind::Notice),
+                    format!("the word to {lead} that {change} was judged from a summary"),
+                );
+            }
         }
         let round = written.round(&mut co, &mut post).map(|left| {
             if left == Leaves::More {
