@@ -940,7 +940,8 @@ impl Company<'_> {
             }
             self.append(write, id, split.into(), None)?;
         }
-        let worded: Vec<DecisionId> = words.iter().map(|word| word.order).collect();
+        let mut worded: Vec<DecisionId> = words.iter().map(|word| word.order).collect();
+        worded.dedup();
         if !words.is_empty() {
             let lines: Vec<_> = words.iter().map(WordGiven::line).collect();
             write.add_rows(&lines, "what will be otherwise than an order says")?;

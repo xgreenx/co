@@ -8,3 +8,5 @@
   - A request can't be approved or merged while a difference of its row doesn't go ahead.
   - `co next` names the orders without a place for each sentence to a manager, and the resting rows to their lead. The chat of a task
     lists the sentences that got no work.
+  - A difference that a write of several rows names, `--otherwise d1`, stays on the rows that it stands on. One that stands on none
+    of them is refused.
