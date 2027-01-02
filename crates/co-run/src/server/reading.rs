@@ -12,7 +12,10 @@ use std::{
         self,
         File,
     },
-    io,
+    io::{
+        self,
+        Read as _,
+    },
     path::PathBuf,
     process::Command,
 };
@@ -22,7 +25,10 @@ use co_core::{
     Repo,
     Sha,
 };
-use co_sys::PlainFile as _;
+use co_sys::{
+    OwnFolder as _,
+    PlainFile as _,
+};
 use sha2::{
     Digest as _,
     Sha256,
@@ -42,8 +48,11 @@ use super::{
     },
 };
 use crate::away::{
+    CODE,
+    CodeName,
     Fate,
     NOT_THERE,
+    Packing,
     Reading,
 };
 
@@ -78,15 +87,44 @@ impl Answer {
         Ok(Fate::Ended(0))
     }
 
-    /// Lets it go.
-    pub(crate) fn is_let_go(&self) -> Result<Fate, ServerError> {
-        let gone = fs::remove_file(&self.0).if_there();
-        gone.map_err(ServerError::at(&self.0))?;
+    /// The folder of the files that its build laid beside it.
+    fn code(&self) -> PathBuf {
+        self.0.with_added_extension(CODE)
+    }
+
+    /// Writes those of the files `names` beside it that are there to `caller`, and nothing else.
+    pub(crate) fn code_goes_to(
+        &self,
+        names: &[CodeName],
+        caller: &mut File,
+    ) -> Result<Fate, ServerError> {
+        let mut packing = Packing::to(caller);
+        for name in names {
+            let path = self.code().join(name.as_str());
+            // A link in its place is none.
+            let Some(mut file) = path.open_plain().ok().flatten() else {
+                continue;
+            };
+            let mut bytes = Vec::new();
+            file.read_to_end(&mut bytes)
+                .map_err(ServerError::at(&path))?;
+            packing.add(name, &bytes).map_err(ServerError::Caller)?;
+        }
+        packing.ends().map_err(ServerError::Caller)?;
         Ok(Fate::Ended(0))
     }
 
-    /// Takes what the build in `place` made, under its own name only once it is whole. A build that left none, or a link in
-    /// its place, has no answer.
+    /// Lets it go, with the files beside it.
+    pub(crate) fn is_let_go(&self) -> Result<Fate, ServerError> {
+        let gone = fs::remove_file(&self.0).if_there();
+        gone.map_err(ServerError::at(&self.0))?;
+        let code = self.code();
+        code.remove_own().map_err(ServerError::at(&code))?;
+        Ok(Fate::Ended(0))
+    }
+
+    /// Takes what the build in `place` made, under its own name only once it is whole and the files that go with it stand
+    /// beside it. A build that left none, or a link in its place, has no answer.
     pub(crate) fn keeps(&self, place: &Place) -> Result<(), ServerError> {
         let made = place.made.join(ANSWER);
         let Some(mut answer) = made.open_plain().ok().flatten() else {
@@ -97,6 +135,12 @@ impl Answer {
             fs::create_dir_all(folder)?;
             let mut new = NamedTempFile::new_in(folder)?;
             io::copy(&mut answer, &mut new)?;
+            let (laid, code) = (made.with_extension(CODE), self.code());
+            code.remove_own()?;
+            // A link in the place of the folder is none.
+            if laid.symlink_metadata().is_ok_and(|about| about.is_dir()) {
+                fs::rename(&laid, &code)?;
+            }
             new.persist(&self.0)?;
             Ok(())
         };
@@ -178,6 +222,8 @@ impl Fence<'_> {
         let made = self.place.made.join(ANSWER);
         let gone = fs::remove_file(&made).if_there();
         gone.map_err(ServerError::at(&made))?;
+        let code = made.with_extension(CODE);
+        code.remove_own().map_err(ServerError::at(&code))?;
         let (inside, at) = (fixed.join("build"), fixed.join(clippy.trim()));
         let path = [home.join(".cargo/bin")]
             .into_iter()

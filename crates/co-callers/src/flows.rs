@@ -40,6 +40,7 @@ use std::{
     },
     io::{
         self,
+        ErrorKind,
         Read as _,
     },
     path::{
@@ -92,7 +93,8 @@ pub(crate) struct FlowName(String);
 pub(crate) struct NoFlowName(String);
 
 impl FlowName {
-    fn of(bytes: &[u8]) -> FlowName {
+    /// That of the file of these bytes, in the form of this version.
+    pub(crate) fn of(bytes: &[u8]) -> FlowName {
         let digest = hex::encode(Sha256::digest(bytes));
         FlowName(format!("{digest}.{ENDING}-{FORM}"))
     }
@@ -153,6 +155,11 @@ impl Staging {
         Ok(Staging { folder, room })
     }
 
+    /// That of an index in `folder`, which stands.
+    pub(crate) fn at(folder: PathBuf, room: u64) -> Staging {
+        Staging { folder, room }
+    }
+
     pub(crate) fn into_folder(self) -> PathBuf {
         self.folder
     }
@@ -182,21 +189,30 @@ impl Staging {
         }
         let mut bytes = Vec::new();
         file.take(most + 1).read_to_end(&mut bytes)?;
-        let size = bytes.len() as u64;
-        if size > most {
+        if bytes.len() as u64 > most {
             return Err(NotLaid::TooMuch(most >> 20));
         }
         if digest(&bytes) != told {
             return Err(NotLaid::Another);
         }
-        CrateFacts::checked(&bytes).map_err(NotLaid::Bad)?;
-        let name = FlowName::of(&bytes);
+        Ok(CodeIn::File(self.keep(&bytes)?))
+    }
+
+    /// Lays these bytes, which other people's code may have written, once they are a crate's code.
+    pub(crate) fn keep(&mut self, bytes: &[u8]) -> Result<FlowName, NotLaid> {
+        let size = bytes.len() as u64;
+        let most = MOST.min(self.room);
+        if size > most {
+            return Err(NotLaid::TooMuch(most >> 20));
+        }
+        CrateFacts::checked(bytes).map_err(NotLaid::Bad)?;
+        let name = FlowName::of(bytes);
         let path = self.folder.join(&name.0);
         if !path.try_exists()? {
-            path.replace_synced(&bytes)?;
+            path.replace_synced(bytes)?;
             self.room -= size;
         }
-        Ok(CodeIn::File(name))
+        Ok(name)
     }
 }
 
@@ -244,12 +260,26 @@ impl Index {
         };
         let moved = folder
             .remove_own()
-            .and_then(|()| fs::rename(staged.folder(), folder));
+            .and_then(|()| self.move_code(staged.folder(), folder));
         if let Err(error) = moved {
             tracing::warn!(folder = %folder.display(), %error, "the code of no crate is handed on");
             let why = format!("its file is not handed on: {error}");
             let lost = self.flow_names().into_iter();
             self.lose(&lost.map(|name| (name, why.clone())).collect());
+        }
+    }
+
+    /// Moves those files from one folder to another, which may be a mount of its own.
+    fn move_code(&self, from: &Path, to: &Path) -> io::Result<()> {
+        match fs::rename(from, to) {
+            Err(error) if error.kind() == ErrorKind::CrossesDevices => {
+                to.make_own()?;
+                for name in self.flow_names() {
+                    fs::copy(from.join(&name.0), to.join(&name.0))?;
+                }
+                Ok(())
+            }
+            moved => moved,
         }
     }
 
@@ -275,7 +305,7 @@ impl Index {
 
 /// Why the file of a crate's code is not laid.
 #[derive(Debug, thiserror::Error)]
-enum NotLaid {
+pub(crate) enum NotLaid {
     #[error("its file is gone")]
     Gone,
     #[error("its file is that of another build")]

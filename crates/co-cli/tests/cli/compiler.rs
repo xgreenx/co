@@ -716,12 +716,9 @@ fn a_repository_that_a_task_alone_names_is_read_as_other_people_s() -> Outcome {
     Ok(())
 }
 
-/// Breaks: lose the code of an index's functions as the folder of its build gets its own name again, goes, or is built in once
-/// more before a shelf keeps the index; or leave files that no index has.
-#[test]
-fn the_code_of_functions_comes_to_the_shelf() -> Outcome {
-    let world = tempfile::tempdir()?;
-    let clone = world.path().join("station");
+/// A clone below `world` of a package with one function, and its commit.
+fn a_station(world: &Path) -> Outcome<(PathBuf, Sha)> {
+    let clone = world.join("station");
     fs::create_dir_all(clone.join("src"))?;
     clone.init("main");
     let package = "name = \"station\"\nversion = \"0.1.0\"\n";
@@ -731,6 +728,50 @@ fn the_code_of_functions_comes_to_the_shelf() -> Outcome {
     fs::write(clone.join("Cargo.lock"), lock)?;
     fs::write(clone.join("src/lib.rs"), "pub fn depart() {}\n")?;
     let commit: Sha = clone.commit_all("a train").parse()?;
+    Ok((clone, commit))
+}
+
+/// Breaks: leave the code of functions in the folder of the build where the index answers another machine, or out of the answer.
+#[test]
+fn the_code_of_functions_lies_beside_an_answer() -> Outcome {
+    let world = tempfile::tempdir()?;
+    let (clone, commit) = a_station(world.path())?;
+    let (build, answer) = (world.path().join("build"), world.path().join("answer"));
+    fs::create_dir(&build)?;
+    let made = Command::new(env!("CARGO_BIN_EXE_co"))
+        .args(["callers", "make"])
+        .arg(&build)
+        .arg(commit.as_str())
+        .arg(&answer)
+        .args(["--in-a-fence", "--functions"])
+        .args(["--answers", &format!("acme/station@{commit}")])
+        .current_dir(&clone)
+        .env("CO_CLIPPY", TESTED)
+        .output()?;
+    let said = String::from_utf8_lossy(&made.stderr);
+    assert!(made.status.success(), "{said}");
+    let mut answered = String::new();
+    GzDecoder::new(File::open(&answer)?).read_to_string(&mut answered)?;
+    let laid = fs::read_dir(answer.with_extension("flows"))?;
+    let mut count = 0;
+    for one in laid {
+        let name = one?.file_name().to_string_lossy().into_owned();
+        assert!(
+            answered.contains(&format!("{{\"file\":\"{name}\"}}")),
+            "{answered}"
+        );
+        count += 1;
+    }
+    assert!(count > 0, "{answered}");
+    Ok(())
+}
+
+/// Breaks: lose the code of an index's functions as the folder of its build gets its own name again, goes, or is built in once
+/// more before a shelf keeps the index; or leave files that no index has.
+#[test]
+fn the_code_of_functions_comes_to_the_shelf() -> Outcome {
+    let world = tempfile::tempdir()?;
+    let (clone, commit) = a_station(world.path())?;
     // The system has no sandbox of its own everywhere. Cargo starts the same program for each crate.
     let program = world.path().join("co");
     let does = format!(

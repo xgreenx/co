@@ -89,6 +89,7 @@ impl Asked {
                 tree,
                 maker: MAKER.to_owned(),
                 features: ["dim".parse()?].into(),
+                functions: false,
                 lent: BTreeSet::new(),
                 target: "x86_64-unknown-linux-gnu".to_owned(),
             },
@@ -212,6 +213,13 @@ fn an_answer_to_another_question_is_not_read() -> Outcome {
             "other features",
             Question {
                 features: BTreeSet::new(),
+                ..own()
+            },
+        ),
+        (
+            "the code of functions",
+            Question {
+                functions: true,
                 ..own()
             },
         ),
@@ -356,6 +364,24 @@ fn each_file_of_an_answer_is_a_regular_one_of_the_commit() -> Outcome {
             .told(item, &item.replace("src/lamp.rs", out))?
             .is_err()
     );
+    Ok(())
+}
+
+/// Breaks: read an answer without the code of functions that was asked for, or one whose crate begins in no file of the commit.
+#[test]
+fn an_answer_holds_the_code_of_functions_that_was_asked_for() -> Outcome {
+    let mut asked = Asked::new()?;
+    asked.question.functions = true;
+    let flows = r#""flows":[{"name":"lamp","package":"lamp","root":"src/lamp.rs","with_tests":false,
+        "code":{"none":"no reason"}}],"gaps""#;
+    let without = asked
+        .told("\"gaps\"", "\"gaps\"")?
+        .expect_err("none is there");
+    assert!(without.contains("the code of its functions"), "{without}");
+    assert!(asked.told("\"gaps\"", flows)?.is_ok());
+    let astray = flows.replace("src/lamp.rs", "gone.rs");
+    let astray = asked.told("\"gaps\"", &astray)?.expect_err("no such file");
+    assert!(astray.contains("no regular file"), "{astray}");
     Ok(())
 }
 

@@ -2,6 +2,7 @@
 //! gets there. The machine is the real one behind a stand-in for ssh.
 
 use std::{
+    collections::BTreeMap,
     fs::{
         self,
         File,
@@ -215,6 +216,39 @@ fn a_link_in_the_place_of_an_answer_is_none() -> Outcome {
     own.script("#!/bin/bash\nln -s /etc/hosts \"$5\"\n")?;
     there.reads("main", &[])??;
     assert_eq!(there.given(&[])?, Ok(None));
+    Ok(())
+}
+
+/// Breaks: give what a link stands for, or the files beside another answer; give more bytes than were asked for; let a name lead
+/// elsewhere; or leave the files there when the answer goes.
+#[test]
+fn the_files_beside_an_answer_come_by_their_names() -> Outcome {
+    let there = There::of(SETTINGS, ("a.txt", b"a\n"))?;
+    let own = there.world.server.program.join("co");
+    let [one, linked, absent] =
+        ["0", "1", "2"].map(|sign| format!("{}.flow-1", sign.repeat(64)));
+    own.script(&format!(
+        "#!/bin/bash\ntouch \"$5\"\n[ ! -e \"$5.flows\" ] || exit 1\n[[ \"$*\" != *1h* ]] || exit 0\n\
+         mkdir \"$5.flows\"\ncd \"$5.flows\"\nprintf a > {one}\nln -s /etc/hosts {linked}\n"
+    ))?;
+    let on = (&System::default() as &dyn CommandRunner, None);
+    let given = |words: &[&str], names: &[&String], most| {
+        let names: Vec<String> = names.iter().map(|name| (*name).clone()).collect();
+        there.asked(on, ("main", words), |reads, wanted| {
+            reads.code(wanted, &names, most)
+        })
+    };
+    there.reads("main", &[])??;
+    let all = [&one, &linked, &absent];
+    let first = BTreeMap::from([(one.clone(), b"a".to_vec())]);
+    assert_eq!(given(&[], &all, 1)?, Ok(first));
+    assert!(given(&[], &all, 0)?.is_err());
+    assert!(given(&[], &[&"../answer".to_owned()], MOST)?.is_err());
+
+    there.reads("main", &["--part=1h"])??;
+    assert_eq!(given(&["--part=1h"], &all, MOST)?, Ok(BTreeMap::new()));
+    there.asked(on, ("main", &[]), |reads, wanted| reads.forgets(wanted))??;
+    assert_eq!(given(&[], &all, MOST)?, Ok(BTreeMap::new()));
     Ok(())
 }
 

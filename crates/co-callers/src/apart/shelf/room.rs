@@ -6,6 +6,7 @@ use std::{
         BTreeMap,
         BTreeSet,
     },
+    env,
     fs,
     io::ErrorKind,
     path::{
@@ -34,7 +35,11 @@ use super::{
 };
 use crate::{
     Index,
-    flows::FlowName,
+    flows::{
+        FlowName,
+        NotLaid,
+        Staging,
+    },
 };
 
 /// The folder of a shelf's room, below that of the shelf.
@@ -64,6 +69,16 @@ impl Shelf {
             folder,
             lock: FileLock::open(&path).map_err(failed(&path))?,
         })
+    }
+
+    /// Lays the file `name` of its room in `folder` too; false where it has none to lay there.
+    pub(crate) fn lends(&self, name: &FlowName, folder: &Path) -> bool {
+        let name = name.to_string();
+        let (from, to) = (self.code.join(&name), folder.join(&name));
+        fs::hard_link(&from, &to)
+            // On another disk, or one without links.
+            .or_else(|_| to.replace_with(&fs::read(&from)?))
+            .is_ok()
     }
 
     /// Its room, where there are files to bring.
@@ -129,6 +144,62 @@ impl Shelf {
         }
         drop(room);
         Ok(())
+    }
+}
+
+impl Index {
+    /// The index that another machine made, with the files of its crates' code: those that `shelf` holds, and of the others,
+    /// by their names, what `asks` gives in no more than so many bytes. A crate whose file is not among them, or is not what
+    /// its name says, has no code, and the index says why. Where `asks` fails another try may give all.
+    pub fn bringing<E: From<ShelfError>>(
+        mut self,
+        shelf: &Shelf,
+        asks: impl FnOnce(&[String], u64) -> Result<BTreeMap<String, Vec<u8>>, E>,
+    ) -> Result<Index, E> {
+        let names = self.flow_names();
+        if names.is_empty() {
+            return Ok(self);
+        }
+        let folder = tempfile::tempdir().map_err(failed(&env::temp_dir()))?;
+        let mut lacking = names;
+        lacking.retain(|name| !shelf.lends(name, folder.path()));
+        let room = shelf.read_by().limits.facts();
+        let came = match lacking.is_empty() {
+            true => BTreeMap::new(),
+            false => {
+                let asked: Vec<String> =
+                    lacking.iter().map(FlowName::to_string).collect();
+                asks(&asked, room)?
+            }
+        };
+        let mut staging = Staging::at(folder.path().to_owned(), room);
+        let mut lost = BTreeMap::new();
+        for name in lacking {
+            if let Err(why) = name.brought(came.get(&name.to_string()), &mut staging) {
+                lost.insert(name, why.to_string());
+            }
+        }
+        if !lost.is_empty() {
+            tracing::warn!(commit = %self.commit, lost = lost.len(), "the code of crates did not come");
+        }
+        self.lose(&lost);
+        Ok(self.laid_in(folder.keep()))
+    }
+}
+
+impl FlowName {
+    /// Lays the file that it names, whose bytes `came` from another machine.
+    fn brought(
+        &self,
+        came: Option<&Vec<u8>>,
+        staging: &mut Staging,
+    ) -> Result<(), NotLaid> {
+        let bytes = came.ok_or(NotLaid::Gone)?;
+        // One of another form has another name too.
+        if FlowName::of(bytes) != *self {
+            return Err(NotLaid::Another);
+        }
+        staging.keep(bytes).map(drop)
     }
 }
 

@@ -8,6 +8,7 @@ use std::{
         self,
         Permissions,
     },
+    io::Write as _,
     os::unix::fs::PermissionsExt as _,
     path::{
         Path,
@@ -26,6 +27,7 @@ use co_callers::{
     MAKER,
     Question,
     ReadBy,
+    Shelf,
 };
 use co_cli::cmd::daemon::compiler::{
     OwnCompiler,
@@ -37,6 +39,11 @@ use co_cli::cmd::daemon::compiler::{
 use co_core::{
     Repo,
     Sha,
+};
+use co_facts::flow::{
+    Draft,
+    ENDING,
+    FORM,
 };
 use co_fixtures::github::Repo as _;
 use co_github::{
@@ -51,6 +58,14 @@ use co_watch::callersindex::{
     Place,
     ToRead,
     Unmade,
+};
+use flate2::{
+    Compression,
+    write::GzEncoder,
+};
+use sha2::{
+    Digest as _,
+    Sha256,
 };
 use tempfile::TempDir;
 
@@ -93,6 +108,9 @@ case $order in
     [ ! -e "$at/lacking" ] || { echo 'refused: it is full'; exit 2; }
     touch "$at/read"
     echo begins ;;
+  *'"asks":{"code"'*)
+    echo "$order" > "$at/asked"
+    cat "$at/code" ;;
 esac
 "#;
 
@@ -154,6 +172,29 @@ impl World {
         Ok(Index::read(text.as_bytes())?)
     }
 
+    /// The same with these files of its crates' code.
+    fn with_code(&self, names: &[&str]) -> Outcome<Index> {
+        let text = String::from_utf8(self.index()?.written()?)?;
+        let crates = names.iter().enumerate().map(|(at, name)| {
+            format!(
+                r#"{{"name":"c{at}","package":"c{at}","root":"src/lib.rs","with_tests":false,"code":{{"file":"{name}"}}}}"#
+            )
+        });
+        let crates = crates.collect::<Vec<_>>().join(",");
+        let text = text.replacen('{', &format!("{{\"flows\":[{crates}],"), 1);
+        Ok(Index::read(text.as_bytes())?)
+    }
+
+    /// Has the other machine give these files of code, whatever it is asked for.
+    fn gives(&self, files: &[(&str, &[u8])]) -> Outcome {
+        let mut packed = GzEncoder::new(Vec::new(), Compression::fast());
+        for (name, bytes) in files {
+            writeln!(packed, "{name} {}", bytes.len())?;
+            packed.write_all(bytes)?;
+        }
+        Ok(fs::write(self.at("server/code"), packed.finish()?)?)
+    }
+
     /// Has the other machine answer this of the commit once it read it.
     fn answers(&self, answered: &Answered) -> Outcome {
         self.answers_of("HEAD^{tree}", answered)
@@ -167,12 +208,19 @@ impl World {
             tree: self.clone.run(&["rev-parse", tree]).parse()?,
             maker: MAKER.to_owned(),
             features: BTreeSet::new(),
+            functions: self.asks_for_code(),
             lent: BTreeSet::new(),
             target: TARGET.to_owned(),
         };
         let mut packed = Vec::new();
         question.answer(answered, &mut packed)?;
         Ok(fs::write(self.at("server/answer"), packed)?)
+    }
+
+    /// Whether the settings ask for the code of functions.
+    fn asks_for_code(&self) -> bool {
+        let compiles = fs::read_to_string(self.at("build/compiles.toml"));
+        compiles.is_ok_and(|text| text.starts_with("functions"))
     }
 
     fn calls(folder: &Path) -> Calls {
@@ -202,6 +250,7 @@ impl World {
             calls: |folder, _| Ok(World::calls(folder)),
             github: format!("file://{}", self.at("github").display()),
             searched: self.at("searched"),
+            state: self.at("state"),
             building: Mutex::default(),
             under_way: Mutex::default(),
         })
@@ -228,6 +277,13 @@ impl World {
         let orders = fs::read_to_string(self.at("server/orders"));
         orders.map_or(0, |orders| orders.lines().count())
     }
+}
+
+/// The name of a file of a crate's code with these bytes.
+fn name_of(bytes: &[u8]) -> String {
+    let digest = Sha256::digest(bytes);
+    let digest: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
+    format!("{digest}.{ENDING}-{FORM}")
 }
 
 /// What the build on this machine says.
@@ -303,6 +359,79 @@ fn what_the_other_machine_does_not_read_is_not_built_here() -> Outcome {
         matches!(&other, Err(Unmade::ForNow(why)) if why.contains("other files were read")),
         "{other:?}"
     );
+    Ok(())
+}
+
+/// Breaks: build a repository here because the code of its functions is asked for; ask for a file that lies here; keep one that
+/// is not what its name says, or no code; lose the index where one is missing; or keep it without what another try may give.
+#[test]
+fn the_code_of_functions_comes_from_the_other_machine() -> Outcome {
+    let world = World::new()?;
+    let compiler = world.compiler(false)?;
+    fs::write(
+        world.at("build/compiles.toml"),
+        "functions = [\"acme/station\"]\n",
+    )?;
+    let by = World::settings(&compiler, "acme/station")?;
+    assert!(by.functions);
+    assert_eq!(by.target.as_deref(), Some(TARGET));
+    let code = |name: &str| Draft::new(name.to_owned()).written();
+    let (one, two) = (code("one")?, code("two")?);
+    let [of_one, of_two, of_none] = [&*one, &*two, b"no code"].map(name_of);
+    let shelf = Shelf::of(&world.at("state"), &"acme/station".parse()?);
+    let keeps = |names: &[&str]| -> Outcome<String> {
+        world.answers(&Answered::Index(world.with_code(names)?))?;
+        let made = world.made(&compiler, (Place::Main, &by))?;
+        let made = made.map_err(|why| why.to_string())?;
+        shelf.keep(&made, None)?;
+        Ok(String::from_utf8(made.written()?)?)
+    };
+    let asked = || fs::read_to_string(world.at("server/asked"));
+    let room = world.at("state/indexes/acme/station/flows");
+
+    world.gives(&[(&of_one, &one)])?;
+    assert!(keeps(&[&of_one])?.contains(&of_one));
+    assert_eq!(fs::read(room.join(&of_one))?, one);
+    assert!(asked()?.contains(&of_one));
+
+    let absent = name_of(b"absent");
+    let other = name_of(b"other");
+    world.gives(&[(&of_two, &two), (&of_none, b"no code"), (&other, &one)])?;
+    let told = keeps(&[&of_one, &of_two, &of_none, &other, &absent])?;
+    assert!(!asked()?.contains(&of_one) && asked()?.contains(&of_two));
+    for name in [&of_one, &of_two] {
+        assert!(
+            told.contains(name.as_str()) && room.join(name).is_file(),
+            "{told}"
+        );
+    }
+    for name in [&of_none, &other, &absent] {
+        assert!(
+            !told.contains(name.as_str()) && !room.join(name).exists(),
+            "{told}"
+        );
+    }
+    for why in [
+        "its file is not read: ",
+        "that of another build",
+        "its file is gone",
+    ] {
+        assert!(told.contains(why), "{why}: {told}");
+    }
+
+    fs::remove_file(world.at("server/code"))?;
+    world.answers(&Answered::Index(world.with_code(&[&of_two, &absent])?))?;
+    let silent = world.made(&compiler, (Place::Main, &by))?;
+    assert!(matches!(silent, Err(Unmade::ForNow(_))), "{silent:?}");
+    world.answers(&Answered::Index(world.index()?))?;
+    let without = world.made(&compiler, (Place::Main, &by))?;
+    assert!(
+        matches!(&without, Err(Unmade::ForNow(why)) if why.contains("lacks the code of its functions")),
+        "{without:?}"
+    );
+    fs::remove_file(world.at("server/asked"))?;
+    assert!(keeps(&[&of_one, &of_two])?.contains(&of_one));
+    assert!(!world.at("server/asked").exists(), "all of it lies here");
     Ok(())
 }
 
