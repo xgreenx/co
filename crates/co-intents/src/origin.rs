@@ -108,11 +108,11 @@ struct Frame {
 
 /// What is looked at.
 #[derive(Clone, PartialEq, Eq, Hash)]
-enum Look {
+enum Look<'f> {
     /// A place as it is at a spot, in a frame.
-    Place(usize, Spot, Place),
+    Place(usize, Spot, Place<&'f str>),
     /// All that a field is given, with the steps from there on.
-    Field(String, Vec<Step>),
+    Field(&'f str, Vec<Step<&'f str>>),
 }
 
 /// One question.
@@ -123,11 +123,11 @@ pub(crate) struct Origin<'p, 'f> {
     frames: Vec<Frame>,
     known: HashMap<(usize, Given), usize>,
     /// What is being looked at, each with its number in the row, so that a way back to it ends.
-    open: HashMap<Look, usize>,
+    open: HashMap<Look<'f>, usize>,
     /// The first in that row to which a way has led back.
     back: usize,
     /// What was looked at, where no way led back to something still open.
-    done: HashMap<Look, Made>,
+    done: HashMap<Look<'f>, Made>,
     steps: usize,
 }
 
@@ -151,14 +151,14 @@ impl<'p, 'f> Origin<'p, 'f> {
     }
 
     /// Whether `value`, as it is at `spot`, comes from the source.
-    pub(crate) fn of(mut self, spot: Spot, value: &Value) -> Truth {
+    pub(crate) fn of(mut self, spot: Spot, value: &Value<&'f str>) -> Truth {
         let frame = self.frame(spot.body, Given::ByAll, 0);
         self.value(frame, spot, value, &[])
             .unwrap_or_else(|| Truth::unknown("it is made of itself alone"))
     }
 
     /// Looks at something once, and not again inside of itself.
-    fn once(&mut self, look: Look, how: impl FnOnce(&mut Self) -> Made) -> Made {
+    fn once(&mut self, look: Look<'f>, how: impl FnOnce(&mut Self) -> Made) -> Made {
         if let Some(made) = self.done.get(&look) {
             return made.clone();
         }
@@ -196,7 +196,13 @@ impl<'p, 'f> Origin<'p, 'f> {
     }
 
     /// `steps` into `value`.
-    fn value(&mut self, frame: usize, at: Spot, value: &Value, steps: &[Step]) -> Made {
+    fn value(
+        &mut self,
+        frame: usize,
+        at: Spot,
+        value: &Value<&'f str>,
+        steps: &[Step<&'f str>],
+    ) -> Made {
         match value {
             Value::Place(place) => {
                 let steps = [&place.steps, steps].concat();
@@ -206,7 +212,7 @@ impl<'p, 'f> Origin<'p, 'f> {
             Value::Fixed(text) => {
                 Some(Truth::DoesNotHold(format!("it is the fixed value {text}")))
             }
-            Value::Function(path) if self.source.calls.contains(path.as_str()) => {
+            Value::Function(path) if self.source.calls.contains(path) => {
                 Some(Truth::Holds)
             }
             Value::Function(path) => match self.program.body(at.body, path) {
@@ -217,8 +223,8 @@ impl<'p, 'f> Origin<'p, 'f> {
         }
     }
 
-    fn place(&mut self, frame: usize, at: Spot, place: Place) -> Made {
-        let from_field = |step: &Step| matches!(step, Step::Field(path) if self.source.fields.contains(path.as_str()));
+    fn place(&mut self, frame: usize, at: Spot, place: Place<&'f str>) -> Made {
+        let from_field = |step: &Step<&str>| matches!(step, Step::Field(path) if self.source.fields.contains(path));
         if place.steps.iter().any(from_field) {
             return Some(Truth::Holds);
         }
@@ -247,36 +253,36 @@ impl<'p, 'f> Origin<'p, 'f> {
     }
 
     /// What a field is given in all places that set it, whatever holds it.
-    fn set(&mut self, field: &str, rest: &[Step], far: usize) -> Made {
+    fn set(&mut self, field: &'f str, rest: &[Step<&'f str>], far: usize) -> Made {
         let name = short(field);
         if far > FAR {
             return Some(Truth::unknown(format!("{name} is set too far from here")));
         }
-        let look = Look::Field(field.to_owned(), rest.to_vec());
+        let look = Look::Field(field, rest.to_vec());
         self.once(look, |walk| {
             let program = walk.program;
             let (of, last) = field.rsplit_once("::")?;
             let at = last.parse().ok().or_else(|| {
-                let fields = &program.type_of(of)?.fields;
-                fields.iter().position(|field| field.name == last)
+                let fields = program.fields_of(of);
+                fields.iter().position(|field| *field == last)
             })?;
             let mut all = Vec::new();
             for spot in program.makers(of) {
-                let value = program.write(*spot)?.of.get(at)?;
+                let value = program.write(spot)?.of.get(at)?;
                 let frame = walk.frame(spot.body, Given::ByAll, far);
-                all.push((*spot, walk.value(frame, *spot, value, rest)));
+                all.push((spot, walk.value(frame, spot, value, rest)));
             }
             for spot in program.setters(field) {
                 let frame = walk.frame(spot.body, Given::ByAll, far);
-                let made = match program.write(*spot) {
-                    Some(write) => walk.assigned(frame, *spot, write, rest),
-                    None => walk.answered(frame, *spot, program.call(*spot)?, rest),
+                let made = match program.write(spot) {
+                    Some(write) => walk.assigned(frame, spot, write, rest),
+                    None => walk.answered(frame, spot, program.call(spot)?, rest),
                 };
-                all.push((*spot, made));
+                all.push((spot, made));
             }
             for spot in program.lenders(field) {
-                let may = format!("{name} may change at {}", program.told(*spot));
-                all.push((*spot, Some(Truth::NotKnown(may))));
+                let may = format!("{name} may change at {}", program.told(spot));
+                all.push((spot, Some(Truth::NotKnown(may))));
             }
             walk.agreed(&name, all)
         })
@@ -315,7 +321,7 @@ impl<'p, 'f> Origin<'p, 'f> {
     }
 
     /// What the writes give `place` that reach `at`.
-    fn written(&mut self, frame: usize, at: Spot, place: &Place) -> Made {
+    fn written(&mut self, frame: usize, at: Spot, place: &Place<&'f str>) -> Made {
         let code = self.code(frame);
         let reaching = Reaching::of(code, at, place);
         let unset = reaching.whole.is_empty() && !reaching.from_start;
@@ -361,7 +367,7 @@ impl<'p, 'f> Origin<'p, 'f> {
     }
 
     /// What one write gives `place`.
-    fn write(&mut self, frame: usize, spot: Spot, place: &Place) -> Made {
+    fn write(&mut self, frame: usize, spot: Spot, place: &Place<&'f str>) -> Made {
         let program = self.program;
         match program.write(spot) {
             Some(write) => {
@@ -380,11 +386,15 @@ impl<'p, 'f> Origin<'p, 'f> {
         &mut self,
         frame: usize,
         spot: Spot,
-        write: &'f Write,
-        rest: &[Step],
+        write: &'p Write<&'f str>,
+        rest: &[Step<&'f str>],
     ) -> Made {
         match (&write.makes, rest) {
-            (Makes::Same | Makes::Borrow, _) => self.any(frame, spot, &write.of, rest),
+            // What a borrow points to is what was borrowed.
+            (Makes::Borrow, [Step::Behind, rest @ ..])
+            | (Makes::Same | Makes::Borrow, rest) => {
+                self.any(frame, spot, &write.of, rest)
+            }
             (Makes::Untold, _) => {
                 Some(Truth::unknown("the facts do not tell how it is made"))
             }
@@ -411,7 +421,7 @@ impl<'p, 'f> Origin<'p, 'f> {
     }
 
     /// Which of the values that make `made` the steps lead to.
-    fn part<'s>(&self, made: &str, steps: &'s [Step]) -> Part<'s> {
+    fn part<'s>(&self, made: &str, steps: &'s [Step<&'f str>]) -> Part<'s, 'f> {
         let (variant, steps) = match steps {
             [Step::Variant(name), rest @ ..] => (Some(name), rest),
             steps => (None, steps),
@@ -429,8 +439,8 @@ impl<'p, 'f> Origin<'p, 'f> {
             return Part::Whole;
         }
         let named = || {
-            let fields = &self.program.type_of(made)?.fields;
-            fields.iter().position(|field| field.name == name)
+            let fields = self.program.fields_of(made);
+            fields.iter().position(|field| *field == name)
         };
         name.parse()
             .ok()
@@ -439,7 +449,13 @@ impl<'p, 'f> Origin<'p, 'f> {
     }
 
     /// Whether one of several values comes from the source.
-    fn any(&mut self, frame: usize, at: Spot, of: &[Value], steps: &[Step]) -> Made {
+    fn any(
+        &mut self,
+        frame: usize,
+        at: Spot,
+        of: &[Value<&'f str>],
+        steps: &[Step<&'f str>],
+    ) -> Made {
         let mut any = None;
         for value in of {
             any = or(any, self.value(frame, at, value, steps));
@@ -455,17 +471,15 @@ impl<'p, 'f> Origin<'p, 'f> {
         &mut self,
         frame: usize,
         spot: Spot,
-        call: &'f Call,
-        rest: &[Step],
+        call: &'p Call<&'f str>,
+        rest: &[Step<&'f str>],
     ) -> Made {
-        if self.source.calls.contains(call.to.as_str())
-            || self.source.calls.contains(call.real.as_str())
-        {
+        if self.source.calls.contains(call.to) || self.source.calls.contains(call.real) {
             return Some(Truth::Holds);
         }
-        let name = short(&call.real);
-        let bodies = self.program.bodies_of(&call.real);
-        if let Some(body) = self.program.body(spot.body, &call.real)
+        let name = short(call.real);
+        let bodies = self.program.bodies_of(call.real);
+        if let Some(body) = self.program.body(spot.body, call.real)
             && !call.dynamic
         {
             let far = self.frames[frame].far;
@@ -478,7 +492,7 @@ impl<'p, 'f> Origin<'p, 'f> {
             };
         }
         let given = self.any(frame, spot, &call.args, &[]);
-        if given.is_none() && is_language(&call.real) {
+        if given.is_none() && is_language(call.real) {
             return None;
         }
         let given = given.unwrap_or(Truth::NO);
@@ -500,9 +514,9 @@ impl<'p, 'f> Origin<'p, 'f> {
                     "it is read from {}, which is set elsewhere",
                     short(field)
                 ))
-            } else if is_cell(&call.real) {
+            } else if is_cell(call.real) {
                 Some("it lies in a cell or a lock, which others may fill".to_owned())
-            } else if is_language(&call.real) {
+            } else if is_language(call.real) {
                 None
             } else {
                 Some(format!("{name} makes it, in a crate that was not read"))
@@ -511,17 +525,23 @@ impl<'p, 'f> Origin<'p, 'f> {
     }
 
     /// What a call may put into a value that is lent to it as its argument `lent`.
-    fn changed(&mut self, frame: usize, spot: Spot, call: &'f Call, lent: usize) -> Made {
+    fn changed(
+        &mut self,
+        frame: usize,
+        spot: Spot,
+        call: &'p Call<&'f str>,
+        lent: usize,
+    ) -> Made {
         let mut made = None;
         for (at, arg) in call.args.iter().enumerate() {
             if at != lent {
                 made = or(made, self.value(frame, spot, arg, &[]));
             }
         }
-        if is_language(&call.real) {
+        if is_language(call.real) {
             return made;
         }
-        let may = Truth::unknown(format!("{} may change it", short(&call.real)));
+        let may = Truth::unknown(format!("{} may change it", short(call.real)));
         or(made, Some(may))
     }
 
@@ -531,7 +551,7 @@ impl<'p, 'f> Origin<'p, 'f> {
         frame: usize,
         body: usize,
         given: Given,
-        rest: &[Step],
+        rest: &[Step<&'f str>],
     ) -> Made {
         let far = self.frames[frame].far + 1;
         if far > FAR {
@@ -541,7 +561,7 @@ impl<'p, 'f> Origin<'p, 'f> {
         let blocks = self.program.bodies[body].blocks();
         let mut made = None;
         for (block, one) in blocks.iter().enumerate() {
-            if matches!(one.end, End::Return {}) {
+            if matches!(one.end, End::Return) {
                 let at = Spot {
                     body,
                     block,
@@ -559,7 +579,7 @@ impl<'p, 'f> Origin<'p, 'f> {
     }
 
     /// What a body is given as `place`.
-    fn argument(&mut self, frame: usize, place: &Place) -> Made {
+    fn argument(&mut self, frame: usize, place: &Place<&'f str>) -> Made {
         let code = self.code(frame);
         let Frame { body, given, far } = self.frames[frame];
         let Place { local, steps } = place;
@@ -595,11 +615,11 @@ impl<'p, 'f> Origin<'p, 'f> {
         }
     }
 
-    fn from_callers(&mut self, frame: usize, place: &Place) -> Truth {
+    fn from_callers(&mut self, frame: usize, place: &Place<&'f str>) -> Truth {
         let program = self.program;
         let code = self.code(frame);
         let far = self.frames[frame].far + 1;
-        let path = &code.facts.path;
+        let path = code.facts.path;
         let (name, as_what) = (short(path), code.given(place.local));
         let gives = format!("the caller of {name} gives it as {as_what}");
         if far > FAR {
@@ -608,13 +628,13 @@ impl<'p, 'f> Origin<'p, 'f> {
         let mut made = None;
         for caller in program.callers(path) {
             let Some(arg) = program
-                .call(*caller)
+                .call(caller)
                 .and_then(|call| call.args.get(place.local - 1))
             else {
                 continue;
             };
             let up = self.frame(caller.body, Given::ByAll, far);
-            let one = self.value(up, *caller, arg, &place.steps);
+            let one = self.value(up, caller, arg, &place.steps);
             let one = one.map(|one| match one {
                 Truth::DoesNotHold(why) => {
                     let why = if why.is_empty() {
@@ -624,7 +644,7 @@ impl<'p, 'f> Origin<'p, 'f> {
                     };
                     Truth::DoesNotHold(format!(
                         "{gives}, at {}{why}",
-                        program.told(*caller)
+                        program.told(caller)
                     ))
                 }
                 told => told,
@@ -641,9 +661,9 @@ impl<'p, 'f> Origin<'p, 'f> {
 }
 
 /// What steps into a struct or a variant lead to.
-enum Part<'s> {
+enum Part<'s, 'f> {
     /// This one of its values, and the steps that are left.
-    At(usize, &'s [Step]),
+    At(usize, &'s [Step<&'f str>]),
     /// A variant that it is not.
     Another,
     /// Something that the facts do not tell apart.
@@ -651,7 +671,7 @@ enum Part<'s> {
 }
 
 /// Whether one of the places is a part of the other.
-fn meet(one: &Place, other: &Place) -> bool {
+fn meet(one: &Place<&str>, other: &Place<&str>) -> bool {
     one.local == other.local
         && one
             .steps
@@ -671,7 +691,7 @@ struct Reaching {
 }
 
 impl Reaching {
-    fn of(code: &Code<'_>, at: Spot, place: &Place) -> Self {
+    fn of(code: &Code<'_>, at: Spot, place: &Place<&str>) -> Self {
         let mut reaching = Self {
             whole: BTreeSet::new(),
             parts: BTreeSet::new(),
@@ -706,7 +726,7 @@ impl Reaching {
     }
 
     /// Takes the writes of a block before `end`, and tells whether one gives the place whole.
-    fn in_block(&mut self, code: &Code<'_>, end: Spot, place: &Place) -> bool {
+    fn in_block(&mut self, code: &Code<'_>, end: Spot, place: &Place<&str>) -> bool {
         let writes = &code.blocks()[end.block].writes[..end.at];
         writes
             .iter()
@@ -715,7 +735,7 @@ impl Reaching {
             .any(|(at, write)| self.takes(Spot { at, ..end }, &write.to, place))
     }
 
-    fn takes(&mut self, spot: Spot, to: &Place, place: &Place) -> bool {
+    fn takes(&mut self, spot: Spot, to: &Place<&str>, place: &Place<&str>) -> bool {
         if !meet(to, place) {
             return false;
         }

@@ -17,12 +17,14 @@ use co_intents::{
     Check,
     CrateFacts,
     Program,
+    facts::Unseen,
 };
 
 const USAGE: &str = "\
 co-intents <folder of facts> <file of checks>
 
 Prints for each check the places that it is about: it holds there, it does not, or it is not known, and why.
+Behind them stands the code that the facts do not tell of, each with the reason.
 It ends with 0 where all hold, with 1 where one does not hold, is not known or has no place, and with 2 where the
 facts or the checks cannot be read or a check names something that the code has not.
 ";
@@ -62,6 +64,11 @@ fn answer(facts: &OsString, checks: &OsString) -> Result<ExitCode, Box<dyn Error
                 writeln!(out, "REFUSED, {why}\n")?;
             }
         }
+    }
+    let unseen = Unseen::of(&facts);
+    writeln!(out, "not seen: {} places", unseen.len())?;
+    for one in unseen {
+        writeln!(out, "  {one}")?;
     }
     Ok(ExitCode::from(code))
 }

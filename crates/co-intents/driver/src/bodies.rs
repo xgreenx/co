@@ -1,0 +1,444 @@
+//! Reads the code of a crate's functions and closures, and its types.
+
+use std::{
+    collections::HashMap,
+    mem,
+};
+
+use co_intents::facts::{
+    Block,
+    Body,
+    Call,
+    Draft,
+    End,
+    Inside,
+    Local,
+    Makes,
+    Name,
+    Place,
+    Step,
+    Type,
+    Value,
+    Variant,
+    Write,
+};
+use rustc_hir::{
+    def::DefKind,
+    def_id::{
+        DefId,
+        LocalDefId,
+    },
+};
+use rustc_middle::{
+    mir::{
+        self,
+        AggregateKind,
+        Const,
+        Operand,
+        ProjectionElem,
+        Rvalue,
+        StatementKind,
+        TerminatorKind,
+        VarDebugInfoContents,
+    },
+    ty::{
+        self,
+        AdtDef,
+        Instance,
+        InstanceKind,
+        TyCtxt,
+        TypingEnv,
+        VariantDef,
+        print::{
+            with_no_trimmed_paths,
+            with_no_visible_paths,
+            with_resolve_crate_name,
+        },
+    },
+};
+use rustc_span::{
+    Span,
+    hygiene::{
+        ExpnKind,
+        MacroKind,
+    },
+};
+
+/// How many letters of a constant are kept.
+const SHOWN: usize = 300;
+
+/// A crate on its way into facts.
+pub(crate) struct Reader<'tcx> {
+    pub(crate) tcx: TyCtxt<'tcx>,
+    pub(crate) draft: Draft,
+    /// The enums of others that the code branches by.
+    foreign: HashMap<DefId, AdtDef<'tcx>>,
+}
+
+impl<'tcx> Reader<'tcx> {
+    pub(crate) fn new(tcx: TyCtxt<'tcx>, draft: Draft) -> Self {
+        Self {
+            tcx,
+            draft,
+            foreign: HashMap::new(),
+        }
+    }
+
+    fn path(&mut self, id: DefId) -> Name {
+        let path = self.path_of(id);
+        self.draft.name(path)
+    }
+
+    fn path_of(&self, id: DefId) -> String {
+        with_resolve_crate_name!(with_no_visible_paths!(with_no_trimmed_paths!(
+            self.tcx.def_path_str(id)
+        )))
+    }
+
+    /// The file of a span, its first and its last line. What a macro makes stands where the macro is called.
+    pub(crate) fn lines(&self, span: Span) -> (String, u32, u32) {
+        let span = span.source_callsite();
+        let map = self.tcx.sess.source_map();
+        let (first, last) = (
+            map.lookup_char_pos(span.lo()),
+            map.lookup_char_pos(span.hi()),
+        );
+        let line = |line: usize| u32::try_from(line).unwrap_or(u32::MAX);
+        (
+            first.file.name.prefer_local_unconditionally().to_string(),
+            line(first.line),
+            line(last.line),
+        )
+    }
+
+    fn line(&self, span: Span) -> u32 {
+        self.lines(span).1
+    }
+
+    /// Takes in the code of each function and closure.
+    pub(crate) fn bodies(&mut self) {
+        for id in self.tcx.hir_body_owners() {
+            if matches!(
+                self.tcx.def_kind(id),
+                DefKind::Fn
+                    | DefKind::AssocFn
+                    | DefKind::Closure
+                    | DefKind::SyntheticCoroutineBody
+            ) {
+                let body = self.body(id);
+                self.draft.bodies.push(body);
+            }
+        }
+    }
+
+    fn body(&mut self, id: LocalDefId) -> (Body<Name>, Inside<Name>) {
+        let tcx = self.tcx;
+        let steal = tcx.mir_drops_elaborated_and_const_checked(id);
+        // Whoever optimised it already took it.
+        let (kept, optimised);
+        let body: &mir::Body<'tcx> = if steal.is_stolen() {
+            optimised = tcx.optimized_mir(id);
+            optimised
+        } else {
+            kept = steal.borrow();
+            &kept
+        };
+        let mut item = id.to_def_id();
+        while tcx.is_typeck_child(item) {
+            item = tcx.parent(item);
+        }
+        let of_trait = tcx
+            .opt_associated_item(item)
+            .and_then(|one| one.trait_item_def_id())
+            .filter(|of| *of != item);
+        let (file, line, _) = self.lines(body.span);
+        let written_by = written_by(body.span);
+        let head = Body {
+            path: self.path(id.to_def_id()),
+            item: self.path(item),
+            file: self.draft.name(file),
+            line,
+            args: body.arg_count,
+            implements: of_trait.map(|of| self.path(of)),
+            written_by: written_by.map(|by| self.draft.name(by)),
+        };
+        let mut locals: Vec<_> = body
+            .local_decls
+            .iter()
+            .map(|one| Local {
+                name: None,
+                may_change: matches!(one.ty.kind(), ty::Ref(_, _, how) if how.is_mut()),
+            })
+            .collect();
+        for one in &body.var_debug_info {
+            if let VarDebugInfoContents::Place(place) = one.value
+                && place.projection.is_empty()
+                && let Some(local) = locals.get_mut(place.local.as_usize())
+            {
+                local.name = Some(self.draft.name(one.name.to_string()));
+            }
+        }
+        let blocks = body.basic_blocks.iter();
+        let blocks = blocks.map(|one| self.block(id, body, one)).collect();
+        (head, Inside { locals, blocks })
+    }
+
+    fn block(
+        &mut self,
+        id: LocalDefId,
+        body: &mir::Body<'tcx>,
+        block: &mir::BasicBlockData<'tcx>,
+    ) -> Block<Name> {
+        // What unwinds is no way out that a caller reads.
+        if block.is_cleanup {
+            return Block {
+                writes: Vec::new(),
+                end: End::Dead,
+            };
+        }
+        let writes = block.statements.iter().filter_map(|one| match &one.kind {
+            StatementKind::Assign(both) => {
+                let (makes, of) = self.made(body, &both.1);
+                Some(Write {
+                    to: self.place(body, &both.0),
+                    makes,
+                    of,
+                    line: self.line(one.source_info.span),
+                })
+            }
+            _ => None,
+        });
+        let writes = writes.collect();
+        let end = block.terminator();
+        let line = self.line(end.source_info.span);
+        let end = match &end.kind {
+            TerminatorKind::Call {
+                func,
+                args,
+                destination,
+                target,
+                ..
+            } => {
+                let (to, real, dynamic) = self.called(id, func.ty(body, self.tcx));
+                End::Call(Call {
+                    to: self.draft.name(to),
+                    real: self.draft.name(real),
+                    dynamic,
+                    args: args.iter().map(|one| self.value(body, &one.node)).collect(),
+                    result: self.place(body, destination),
+                    next: target.map(|at| at.as_usize()),
+                    line,
+                })
+            }
+            TerminatorKind::SwitchInt { discr, targets } => End::Switch {
+                on: self.value(body, discr),
+                values: targets
+                    .iter()
+                    .map(|(value, at)| {
+                        (self.draft.name(value.to_string()), at.as_usize())
+                    })
+                    .collect(),
+                other: targets.otherwise().as_usize(),
+            },
+            TerminatorKind::Drop { place, target, .. } => End::Drop {
+                of: self.place(body, place),
+                next: target.as_usize(),
+                line,
+            },
+            TerminatorKind::Return => End::Return,
+            TerminatorKind::Goto { target, .. }
+            | TerminatorKind::Assert { target, .. }
+            | TerminatorKind::FalseUnwind {
+                real_target: target,
+                ..
+            }
+            | TerminatorKind::FalseEdge {
+                real_target: target,
+                ..
+            }
+            | TerminatorKind::Yield { resume: target, .. } => End::Go(target.as_usize()),
+            _ => End::Dead,
+        };
+        Block { writes, end }
+    }
+
+    /// The function that a call names, the one that runs, and whether only the running program knows that one.
+    fn called(&self, by: LocalDefId, of: ty::Ty<'tcx>) -> (String, String, bool) {
+        let ty::FnDef(id, generics) = of.kind() else {
+            return (String::new(), String::new(), true);
+        };
+        let tcx = self.tcx;
+        let to = self.path_of(*id);
+        let generics = tcx.erase_and_anonymize_regions(generics.skip_binder());
+        let env = TypingEnv::post_analysis(tcx, by.to_def_id());
+        match Instance::try_resolve(tcx, env, *id, generics) {
+            Ok(Some(found)) => {
+                let dynamic = matches!(found.def, InstanceKind::Virtual(..));
+                (to, self.path_of(found.def_id()), dynamic)
+            }
+            _ => (to.clone(), to, true),
+        }
+    }
+
+    fn place(&mut self, body: &mir::Body<'tcx>, place: &mir::Place<'tcx>) -> Place<Name> {
+        let mut steps = Vec::new();
+        for (base, step) in place.iter_projections() {
+            let step = match step {
+                ProjectionElem::Deref => Step::Behind,
+                ProjectionElem::Downcast(Some(name), _) => {
+                    Step::Variant(self.draft.name(name.to_string()))
+                }
+                ProjectionElem::Field(at, _) => {
+                    let of = base.ty(body, self.tcx);
+                    let ty::Adt(adt, _) = of.ty.kind() else {
+                        steps.push(Step::Part(at.index()));
+                        continue;
+                    };
+                    let variant = match of.variant_index {
+                        Some(at) => adt.variant(at),
+                        None if adt.is_enum() => continue,
+                        None => adt.non_enum_variant(),
+                    };
+                    let name = variant.fields[at].name;
+                    let path = format!("{}::{name}", self.path_of(variant.def_id));
+                    Step::Field(self.draft.name(path))
+                }
+                _ => continue,
+            };
+            steps.push(step);
+        }
+        Place {
+            local: place.local.as_usize(),
+            steps,
+        }
+    }
+
+    fn value(&mut self, body: &mir::Body<'tcx>, value: &Operand<'tcx>) -> Value<Name> {
+        match value {
+            Operand::Copy(place) | Operand::Move(place) => {
+                Value::Place(self.place(body, place))
+            }
+            Operand::Constant(one) => self.constant(one.const_),
+            _ => Value::Untold,
+        }
+    }
+
+    fn constant(&mut self, value: Const<'tcx>) -> Value<Name> {
+        if let ty::FnDef(id, _) = value.ty().kind() {
+            return Value::Function(self.path(*id));
+        }
+        let text = with_no_trimmed_paths!(value.to_string());
+        Value::Fixed(self.draft.name(text.chars().take(SHOWN).collect()))
+    }
+
+    fn made(
+        &mut self,
+        body: &mir::Body<'tcx>,
+        value: &Rvalue<'tcx>,
+    ) -> (Makes<Name>, Vec<Value<Name>>) {
+        match value {
+            Rvalue::Use(one, ..) | Rvalue::Cast(_, one, _) => {
+                (Makes::Same, vec![self.value(body, one)])
+            }
+            Rvalue::Repeat(one, _) | Rvalue::UnaryOp(_, one) => {
+                (Makes::Computed, vec![self.value(body, one)])
+            }
+            Rvalue::Ref(_, _, place) | Rvalue::RawPtr(_, place) => {
+                (Makes::Borrow, vec![Value::Place(self.place(body, place))])
+            }
+            Rvalue::BinaryOp(_, two) => {
+                let two = [&two.0, &two.1].map(|one| self.value(body, one));
+                (Makes::Computed, two.into())
+            }
+            Rvalue::Discriminant(place) => {
+                let makes = match place.ty(body, self.tcx).ty.kind() {
+                    ty::Adt(adt, _) => {
+                        if !adt.did().is_local() {
+                            self.foreign.insert(adt.did(), *adt);
+                        }
+                        Makes::VariantOf(self.path(adt.did()))
+                    }
+                    // Which step of its own a coroutine is at.
+                    _ => Makes::Computed,
+                };
+                (makes, vec![Value::Place(self.place(body, place))])
+            }
+            Rvalue::Aggregate(kind, parts) => {
+                let makes = match &**kind {
+                    AggregateKind::Adt(id, at, ..) => {
+                        let adt = self.tcx.adt_def(*id);
+                        let mut path = self.path_of(*id);
+                        if adt.is_enum() {
+                            path = format!("{path}::{}", adt.variant(*at).name);
+                        }
+                        Makes::Made(self.draft.name(path))
+                    }
+                    AggregateKind::Closure(id, _) | AggregateKind::Coroutine(id, _) => {
+                        Makes::Closure(self.path(*id))
+                    }
+                    _ => Makes::Tuple,
+                };
+                (
+                    makes,
+                    parts.iter().map(|one| self.value(body, one)).collect(),
+                )
+            }
+            _ => (Makes::Untold, Vec::new()),
+        }
+    }
+
+    /// Takes in the crate's structs and enums, and the enums of others that its code branches by.
+    pub(crate) fn types(&mut self) {
+        let tcx = self.tcx;
+        for id in tcx.hir_crate_items(()).definitions() {
+            if matches!(tcx.def_kind(id), DefKind::Struct | DefKind::Enum) {
+                self.of_type(tcx.adt_def(id));
+            }
+        }
+        let mut foreign: Vec<_> = mem::take(&mut self.foreign).into_values().collect();
+        foreign.sort_by_key(|adt| self.path_of(adt.did()));
+        for adt in foreign {
+            self.of_type(adt);
+        }
+    }
+
+    fn fields(&mut self, of: &VariantDef) -> Vec<Name> {
+        let names = of.fields.iter().map(|one| one.name.to_string());
+        names.map(|name| self.draft.name(name)).collect()
+    }
+
+    fn of_type(&mut self, adt: AdtDef<'tcx>) {
+        let own = match adt.is_struct() {
+            true => self.fields(adt.non_enum_variant()),
+            false => Vec::new(),
+        };
+        let mut variants = Vec::new();
+        if adt.is_enum() {
+            for (at, number) in adt.discriminants(self.tcx) {
+                let of = adt.variant(at);
+                variants.push(Variant {
+                    fields: self.fields(of),
+                    number: self.draft.name(number.val.to_string()),
+                    name: self.draft.name(of.name.to_string()),
+                });
+            }
+        }
+        let path = self.path(adt.did());
+        self.draft.types.push(Type {
+            path,
+            variants,
+            fields: own,
+        });
+    }
+}
+
+/// The macro that wrote what stands at `span`, none where a person did.
+fn written_by(span: Span) -> Option<String> {
+    let by = span.ctxt().outer_expn_data();
+    match by.kind {
+        ExpnKind::Macro(MacroKind::Derive, name) => Some(format!("derive({name})")),
+        ExpnKind::Macro(MacroKind::Attr, name) => Some(format!("#[{name}]")),
+        ExpnKind::Macro(MacroKind::Bang, name) => Some(format!("{name}!")),
+        ExpnKind::Root | ExpnKind::AstPass(_) | ExpnKind::Desugaring(_) => None,
+    }
+}

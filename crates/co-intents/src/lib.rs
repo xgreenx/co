@@ -20,7 +20,7 @@
 )]
 
 mod answer;
-mod facts;
+pub mod facts;
 mod names;
 mod order;
 mod origin;
