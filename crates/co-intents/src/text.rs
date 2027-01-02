@@ -2,6 +2,8 @@
 
 use crate::{
     cases::Case,
+    compared::Sides,
+    facts::Misfit,
     fate::Fate,
     names::near,
     truth::Asked,
@@ -129,6 +131,8 @@ pub(crate) enum Find {
     Matches(Name),
     /// The function itself.
     Functions(Name),
+    /// Where the language itself may end the program, for this reason where one is given.
+    Crashes(Option<Misfit>),
 }
 
 /// A line `where` or `must`: conditions of which one has to hold.
@@ -170,6 +174,8 @@ pub(crate) enum Ask {
     Changed,
     /// What is given there as this argument or field is made of that.
     Given(Name, From),
+    /// What is given there as this argument or field was looked at, or stands so to that.
+    Compared(Name, Option<(Sides, From)>),
     /// The function ends there with a failure.
     Error,
     Result(Fate),
@@ -288,10 +294,14 @@ impl Ask {
     /// What it asks that the places of `find` do not have.
     fn unfit(&self, find: &Find) -> Option<Wrong> {
         let (asked, of, fits) = match self {
-            Self::Given(..) => (
+            Self::Given(..) | Self::Compared(..) => (
                 "arg",
-                "call of`, `make of` and `set of",
-                matches!(find, Find::Steps(step) if step.does != Does::Read),
+                "call of`, `make of`, `set of` and `crash",
+                match find {
+                    Find::Steps(step) => step.does != Does::Read,
+                    Find::Crashes(_) => true,
+                    Find::WaysOut(_) | Find::Matches(_) | Find::Functions(_) => false,
+                },
             ),
             Self::Error => ("an error", "way out of", matches!(find, Find::WaysOut(_))),
             Self::Result(fate) => (
@@ -489,18 +499,21 @@ impl<'t> Words<'t> {
     }
 
     fn find(&mut self) -> Result<Find, Misread> {
-        let expected =
-            "`call of`, `make of`, `set of`, `read of`, `way out of`, `match on` or `fn`";
+        let expected = "`call of`, `make of`, `set of`, `read of`, `way out of`, `match on`, `crash` or `fn`";
         let first = self.want(expected)?;
         if let Some(step) = self.steps_by(&first) {
             return Ok(Find::Steps(step?));
+        }
+        if first.said == "crash" {
+            return self.crash();
         }
         let (rest, find): (_, fn(Name) -> Find) = match first.said.as_str() {
             "way" => (Some("out of"), Find::WaysOut),
             "match" => (Some("on"), Find::Matches),
             "fn" => (None, Find::Functions),
             _ => {
-                let words = ["call", "make", "set", "read", "way", "match", "fn"];
+                let words =
+                    ["call", "make", "set", "read", "way", "match", "crash", "fn"];
                 return Err(first.unexpected(expected, &words));
             }
         };
@@ -508,6 +521,56 @@ impl<'t> Words<'t> {
             self.all(rest, expected)?;
         }
         Ok(find(self.named()?))
+    }
+
+    /// The crashes of one kind, or all.
+    fn crash(&mut self) -> Result<Find, Misread> {
+        if !self.takes("of") {
+            return Ok(Find::Crashes(None));
+        }
+        let expected = "`index`, `slice`, `division` or `overflow`";
+        let kind = self.want(expected)?;
+        let by = match kind.said.as_str() {
+            "index" => Misfit::Index,
+            "slice" => Misfit::Slice,
+            "division" => Misfit::Division,
+            "overflow" => Misfit::Overflow,
+            _ => {
+                let words = ["index", "slice", "division", "overflow"];
+                return Err(kind.unexpected(expected, &words));
+            }
+        };
+        Ok(Find::Crashes(Some(by)))
+    }
+
+    /// What is asked of an argument.
+    fn given(&mut self, which: Name) -> Result<Ask, Misread> {
+        let expected =
+            "`from`, `compared`, `less than`, `at most`, `more than` or `at least`";
+        let first = self.want(expected)?;
+        let (second, sides) = match first.said.as_str() {
+            "from" => return Ok(Ask::Given(which, self.from()?)),
+            "compared" => return Ok(Ask::Compared(which, None)),
+            "less" => ("than", Sides::LESS),
+            "more" => ("than", Sides::MORE),
+            "at" if self.takes("most") => ("", Sides::AT_MOST),
+            "at" => ("least", Sides::AT_LEAST),
+            _ => {
+                let words = ["from", "compared", "less", "more"];
+                return Err(first.unexpected(expected, &words));
+            }
+        };
+        if !second.is_empty() {
+            self.all(second, expected)?;
+        }
+        let limit = self.from()?;
+        match &limit {
+            From::Step(step) if matches!(step.does, Does::Make | Does::Set) => {
+                let expected = "`call of`, `read of`, `const` or `a fixed value`";
+                Err(step.name.unexpected(expected, &[]))
+            }
+            _ => Ok(Ask::Compared(which, Some((sides, limit)))),
+        }
     }
 
     /// One condition, or several with `or` between them.
@@ -566,8 +629,7 @@ impl<'t> Words<'t> {
             }
             "arg" => {
                 let which = self.want("its name or its number from 1")?;
-                self.all("from", "`from`")?;
-                Ask::Given(which, self.from()?)
+                self.given(which)?
             }
             "an" => {
                 self.all("error", "`error`")?;

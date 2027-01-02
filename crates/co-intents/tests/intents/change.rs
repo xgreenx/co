@@ -319,3 +319,21 @@ fn a_list_of_a_change_ends_by_what_differs() {
     assert_eq!(ends(&after, &all_touched()), Outcome::Yes);
     assert_eq!(ends(&before, &Touched::default()), Outcome::Open);
 }
+
+/// Breaks: leave out a crash that went from a line which the change left alone.
+#[test]
+fn a_crash_that_another_line_mended_is_told() {
+    let text = "pub type By = u8;\npub fn part(of: &[u8], at: usize, by: By) -> u8 {\n    of[at] / by\n}\n";
+    let before = [facts("shop", text)];
+    let after = [facts(
+        "shop",
+        &text.replace("= u8;", "= std::num::NonZeroU8;"),
+    )];
+    let touched = touched(&[(1..2, 1..2)]);
+    let answer = since("check it\nfind crash", &before, &after, &touched);
+    assert_eq!(
+        (answer.differs(), answer.compared().same),
+        (vec![("part", 3, "yes", "-")], 1),
+        "{answer}"
+    );
+}

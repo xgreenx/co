@@ -174,7 +174,7 @@ pub(crate) struct Stood<'f> {
     pub(crate) line: u32,
     /// The path of the function that it stands in.
     pub(crate) item: &'f str,
-    /// The path of what it calls, makes or sets; empty where it does something else.
+    /// The path of what it calls, makes or sets, or the word for what ends the program; empty where it does something else.
     pub(crate) does: &'f str,
     /// The first file of its crate.
     pub(crate) root: &'f str,

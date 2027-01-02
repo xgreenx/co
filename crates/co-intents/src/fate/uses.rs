@@ -192,7 +192,9 @@ impl<'f> Walk<'_, 'f> {
                 Use::Nothing
             }
             Makes::VariantOf(_) => Use::Look(format!("looked at, {at}")),
-            Makes::Computed => self.put(&lies.said(), spot, &write.to, Vec::new()),
+            Makes::Compared { .. } | Makes::Not | Makes::Computed => {
+                self.put(&lies.said(), spot, &write.to, Vec::new())
+            }
             Makes::Closure(_) => lies.open(format!("a closure takes it, {at}")),
             Makes::Untold => lies.open(format!("what is made of it is not told, {at}")),
         }

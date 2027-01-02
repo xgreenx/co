@@ -38,6 +38,7 @@ mod bound;
 mod cases;
 mod change;
 mod closures;
+mod compared;
 mod deeds;
 pub mod facts;
 mod fate;
@@ -57,6 +58,7 @@ pub use answer::{
     Meant,
     NotRead,
     Outcome,
+    Remark,
     Shown,
     Told,
 };
