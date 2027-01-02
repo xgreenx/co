@@ -164,7 +164,7 @@ impl Workplace {
     }
 
     /// The absolute path `text` writes, `~` and `$HOME` being `home`; none for any other text.
-    fn path(text: &str, home: &Home) -> Option<PathBuf> {
+    pub(crate) fn path(text: &str, home: &Home) -> Option<PathBuf> {
         let under = ["~/", "$HOME/", "${HOME}/"]
             .iter()
             .find_map(|prefix| text.strip_prefix(prefix));
