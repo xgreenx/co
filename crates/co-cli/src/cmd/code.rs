@@ -2195,7 +2195,12 @@ impl Found {
                 all.len()
             )
             .ok();
-            self.items.extend(whole);
+            for (item, one) in all.iter().zip(whole) {
+                if !self.named.contains(item) {
+                    self.named.push(item.clone());
+                    self.items.push(one);
+                }
+            }
             return Ok(());
         }
         let head = format!(

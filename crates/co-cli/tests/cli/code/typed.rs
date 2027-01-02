@@ -81,6 +81,8 @@ fn a_name_typed_as_code_is_answered_like_a_name() -> Outcome {
         "self.stop(",
         "type of stop",
         "stop(|one| one)",
+        "Kept::stop is gone",
+        "Kept::stop|no such words",
     ] {
         let told = world.code(&[typed])?.stdout;
         assert!(told.contains("holds no `"), "{typed}: {told}");
@@ -140,6 +142,15 @@ fn of_types_of_one_name_the_one_with_the_part_is_told() -> Outcome {
         none.contains("Others whose names end with `Kind`"),
         "{none}"
     );
+    // Both have a part, so each side of the choice means the two.
+    let both = World::with(
+        "enum Kind {\n    Push,\n}\nmod git {\n    enum Kind {\n        Push,\n    }\n}\n",
+    )?;
+    both.keeps(&[of("cart::Kind", [1, 1, 3]), of("git::Kind", [5, 5, 7])])?;
+    let told = both.code(&["Kind::Push|Kind::Push =>"])?.stdout;
+    for head in ["\n## `cart::Kind`, type\n", "\n## `git::Kind`, type\n"] {
+        assert_eq!(told.matches(head).count(), 1, "{told}");
+    }
     Ok(())
 }
 

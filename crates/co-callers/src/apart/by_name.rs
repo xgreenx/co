@@ -423,6 +423,8 @@ impl Index {
         files: Option<&BTreeSet<String>>,
     ) -> Option<Nearest> {
         let path = Written::of(word).map_or(word, |written| written.name);
+        // A sentence may begin with a path.
+        Written::name_in(path).filter(|(_, behind)| behind.is_empty())?;
         let (of, name) = path.rsplit_once("::")?;
         let owner = self.meant(&format!("{of}::"), files);
         if !owner.is_item() {
