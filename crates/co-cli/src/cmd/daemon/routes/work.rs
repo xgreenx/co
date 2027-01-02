@@ -6,7 +6,10 @@ use std::sync::{
     atomic::AtomicUsize,
 };
 
-use co_core::company::REPOSITORY;
+use co_core::{
+    Env,
+    company::REPOSITORY,
+};
 use co_github::GitHub;
 use co_ledger::decisions::KeptLedger;
 use co_messages::answer::Served;
@@ -77,8 +80,13 @@ use crate::cmd::{
         fresh::Freshness,
         moving::OwnMoves,
         news::News,
+        opening::{
+            Reader,
+            TakesReviews,
+        },
         pieces::Pieces,
         questions::Questions,
+        relaying::Relaying,
         rests::Rests,
         starts::Starts,
         states::{
@@ -100,6 +108,21 @@ impl Common<'_> {
             standings: Arc::clone(&self.standings),
             settled: SettledStates(home.state_dir(id).join("merged")),
             movers: Arc::new(self.merge_looks.clone()),
+        }
+    }
+
+    /// Opens reviews as their readers would take them.
+    pub(crate) fn takes_reviews(&self) -> TakesReviews {
+        TakesReviews {
+            seats: self.seat_takes(),
+            runs: self.runs_told(),
+            reader: Reader {
+                store: Arc::clone(&self.daemon.store),
+                build: self.daemon.build.clone(),
+                env: Env::current(),
+                copies: self.daemon.mirrors(CopyUse::Callers),
+            },
+            seat: self.own_seat.clone(),
         }
     }
 
@@ -222,6 +245,17 @@ impl Common<'_> {
             next: self.next.clone(),
             pulls: self.crowd.pulls.clone(),
         };
+        let relaying = Relaying {
+            store: Arc::clone(&self.daemon.store),
+            settings: self.daemon.settings.clone(),
+            identify: identify.clone(),
+            home: self.daemon.home.clone(),
+            processes: ChatProcesses {
+                hearing: self.hearing.clone(),
+                home: self.daemon.home.clone(),
+            },
+            opens: Box::new(self.takes_reviews()),
+        };
         let nexts = self.nexts();
         let givens = Givens {
             records: Records::of(home, id),
@@ -320,6 +354,7 @@ impl Common<'_> {
             Arc::new(self.chats()),
             Arc::new(rests),
             Arc::new(freshness),
+            Arc::new(relaying),
             Arc::new(pieces),
             Arc::new(self.unanswered()),
             Arc::new(news),

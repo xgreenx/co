@@ -146,6 +146,7 @@ impl Change {
             known: given.beside.known.clone(),
             parts: Vec::new(),
             words: [].into(),
+            given: None,
         }
     }
 

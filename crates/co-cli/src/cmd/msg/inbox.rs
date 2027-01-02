@@ -39,6 +39,7 @@ use co_messages::{
 use co_review::fresh::{
     FreshAsk,
     FreshRoute,
+    RelaidRoute,
     Shortened,
     ShortenedRoute,
     ShortensRoute,
@@ -49,6 +50,7 @@ use std::{
     io::Write,
     path::Path,
     process::ExitCode,
+    time::Duration,
 };
 
 /// What an inbox read through a filter ends with.
@@ -254,6 +256,31 @@ impl ShortenedArgs {
             refused,
         };
         ask::<ShortenedRoute>(mail.daemon, &done, ANSWER)?;
+        Ok(ExitCode::SUCCESS)
+    }
+}
+
+/// How long the daemon may take to print a review. The conversation waits for it between two steps.
+const RELAID: Duration = Duration::from_secs(90);
+
+/// `co msg relaid`.
+#[derive(Debug, Args)]
+pub struct RelaidArgs {
+    /// The caller's conversation.
+    pub conversation: String,
+}
+
+impl RelaidArgs {
+    /// How it meets the caller's queue.
+    pub fn queue(&self) -> QueueCheck {
+        QueueCheck::Read
+    }
+
+    /// Runs it, to the exit code it ends with.
+    pub fn run(self, mail: &mut Mail<'_>) -> Result<ExitCode, Refusal> {
+        let relaid = ask::<RelaidRoute>(mail.daemon, &self.conversation, RELAID)?;
+        let line = serde_json::to_string(&relaid).map_err(Refusal::of)?;
+        mail.out.print(format_args!("{line}\n"))?;
         Ok(ExitCode::SUCCESS)
     }
 }
