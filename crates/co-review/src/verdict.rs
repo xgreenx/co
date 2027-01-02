@@ -136,8 +136,6 @@ pub struct Judgment<'a> {
     pub taken: Option<At>,
     /// The rounds of the review; empty for one that was not asked in rounds.
     pub rounds: &'a [ReviewRound],
-    /// Whether its reviewer's conversation was shortened behind the change.
-    pub from_summary: bool,
     /// Who has a seat of the change now.
     pub reading: &'a [HasSeat],
     /// Every task, where the caller has read them; with none the write reads them.
@@ -962,7 +960,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             },
             taken: asked.taken,
             rounds: asked.rounds.to_vec(),
-            from_summary: asked.from_summary,
+            from_summary: false,
         };
         let text = text.unwrap_or_else(|| asked.note.to_owned());
         self.append(write, task_id, body.into(), Some(&text))

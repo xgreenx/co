@@ -104,6 +104,7 @@ use crate::{
             seen::{
                 Lost,
                 Seen,
+                SeenPart,
             },
         },
         msg::{
@@ -209,6 +210,8 @@ struct Earlier {
     kept: Option<PathBuf>,
     /// The last look that it has whole.
     look: Option<Look>,
+    /// Every look that it was given, in their order.
+    looks: Vec<Look>,
     /// That the whole is told though there was a look, and why; else empty.
     lost: String,
     /// Whether the commit was printed to this conversation, and nothing compacted it since. Outside of one nothing tells who read
@@ -219,16 +222,18 @@ struct Earlier {
 }
 
 impl Earlier {
-    /// Of `pr`, which is at `head` now.
+    /// Of `pr`, which is at `head` now. Of a conversation that is compacted now, the marks `stays` name the parts that it keeps.
     fn of(
         place: &Company<'_>,
         forms: &Forms<'_>,
         (pr, head): (&PullRequestRef, &Sha),
+        stays: Option<&BTreeSet<String>>,
     ) -> Result<Earlier, Refusal> {
         let conversation = Conversation::of_env(place.env());
         let mut earlier = Earlier {
             kept: None,
             look: None,
+            looks: Vec::new(),
             lost: String::new(),
             printed: conversation.is_none(),
             aside: false,
@@ -237,16 +242,24 @@ impl Earlier {
             return Ok(earlier);
         };
         let kept = Kept::read(earlier.kept.insert(forms.kept(pr, &conversation)?));
-        let Some(Kept { before, last }) = kept else {
+        let Some(Kept { looks }) = kept else {
             return Ok(earlier);
         };
-        let printed = last.head == *head;
+        earlier.looks = looks;
+        if let Some(stays) = stays {
+            let mut newest = earlier.looks.iter().rev();
+            earlier.look = newest
+                .find(|look| SeenPart::stand(stays, &look.parts))
+                .cloned();
+            return Ok(earlier);
+        }
+        let printed = earlier.looks.last().is_some_and(|last| last.head == *head);
         earlier.printed = printed;
         let seen = Seen::of(place.home()?, &conversation);
-        for look in [Some(last), before].into_iter().flatten() {
-            match seen.holds(&look) {
+        for look in earlier.looks.iter().rev() {
+            match seen.holds(look) {
                 Ok(()) => {
-                    earlier.look = Some(look);
+                    earlier.look = Some(look.clone());
                     earlier.lost.clear();
                     earlier.printed = printed;
                     break;
@@ -275,12 +288,15 @@ impl Earlier {
     /// The earlier one stays beside one that was asked for whole: a subagent may read that, of which its session has nothing.
     fn keeps(self, look: Look, rests: bool) -> Option<Keeps> {
         let path = self.kept?;
-        let before = self.look.filter(|_| rests || self.aside);
-        let last = match &before {
+        let mut looks = match self.look.is_some() && (rests || self.aside) {
+            true => self.looks,
+            false => Vec::new(),
+        };
+        looks.push(match &self.look {
             Some(before) if rests => look.resting_on(before),
             _ => look,
-        };
-        let kept = Kept { before, last };
+        });
+        let kept = Kept { looks };
         Some(Keeps { path, kept })
     }
 }
@@ -308,8 +324,11 @@ enum Reads<'c> {
         callers: Option<WholeSteps>,
     },
     /// A chat that it is laid into afterwards, which may fail. The daemon prints it, which alone writes to the copies that readers
-    /// open.
-    Chat(&'c Mirrors),
+    /// open. Where the chat is compacted now, `stays` has the marks of the parts of reviews that it keeps.
+    Chat {
+        copies: &'c Mirrors,
+        stays: Option<&'c BTreeSet<String>>,
+    },
 }
 
 /// How a reader comes to all else that the repository holds at the commit under review.
@@ -347,6 +366,8 @@ struct Gave {
     words: Vec<String>,
     /// The commit under review; none where `co code` can't read it.
     head: Option<Sha>,
+    /// Whether it tells only what is new to who has the look before.
+    rests: bool,
 }
 
 /// What a take prints for a chat.
@@ -359,6 +380,8 @@ pub(crate) struct Prints {
     pub(crate) words: Vec<String>,
     /// The commit of the pull request that they are about; none where `co code` can't read it.
     pub(crate) head: Option<Sha>,
+    /// Whether they tell only what is new to a chat that has the look before.
+    pub(crate) rests: bool,
 }
 
 impl Written {
@@ -413,9 +436,9 @@ impl Forms<'_> {
         })
     }
 
-    /// Whether the conversation that asks was shortened behind what it was given of `pr` at `head`, and holds no such look whole
-    /// any more. Not outside of a conversation, nor in one that was given nothing of that commit.
-    pub(crate) fn is_from_summary(
+    /// Whether the conversation that asks was compacted behind what it was given of `pr`, and holds no look at `head` whole any
+    /// more. Not outside of a conversation, nor in one that was given nothing of `pr`.
+    pub(crate) fn is_lost(
         &self,
         place: &Company<'_>,
         pr: &PullRequestRef,
@@ -424,19 +447,16 @@ impl Forms<'_> {
         let Some(conversation) = Conversation::of_env(place.env()) else {
             return Ok(false);
         };
-        let Some(Kept { before, last }) = Kept::read(&self.kept(pr, &conversation)?)
-        else {
+        let Some(Kept { looks }) = Kept::read(&self.kept(pr, &conversation)?) else {
             return Ok(false);
         };
         let seen = Seen::of(place.home()?, &conversation);
         let mut is_compacted = false;
         // The last one may have been for a subagent, whose conversation this is not.
-        for look in [Some(last), before].into_iter().flatten() {
-            if look.head != *head {
-                continue;
-            }
-            match seen.holds(&look) {
-                Ok(()) => return Ok(false),
+        for look in looks.iter().rev() {
+            match seen.holds(look) {
+                Ok(()) if look.head == *head => return Ok(false),
+                Ok(()) => {}
                 Err(Lost::Compacted) => is_compacted = true,
                 Err(Lost::Unseen) => {}
                 Err(Lost::Unread(error)) => return Err(Refusal::of(error)),
@@ -507,7 +527,7 @@ impl SeatArgs {
     ) -> Result<Option<Gave>, Refusal> {
         let (whole, callers) = match by {
             Reads::Member { whole, callers } => (whole || callers.is_some(), callers),
-            Reads::Chat(_) => (false, None),
+            Reads::Chat { .. } => (false, None),
         };
         let Taken {
             change,
@@ -569,7 +589,7 @@ impl SeatArgs {
         let head = pull.head_sha.clone();
         let commits: Vec<&Sha> = [&head].into_iter().chain(&pull.base_sha).collect();
         // A review is printed within seconds of its push, before the copy follows it. The change is read there then, too.
-        if let Reads::Chat(copies) = by
+        if let Reads::Chat { copies, .. } = by
             && copy.is_some()
             && !holds(&commits)
         {
@@ -627,7 +647,7 @@ impl SeatArgs {
         });
         let told = |words: &Option<Latest>| match (by, words) {
             // It lies there only once the daemon has laid it.
-            (Reads::Chat(_), Some(words)) => {
+            (Reads::Chat { .. }, Some(words)) => {
                 words.headings().map(str::to_owned).collect()
             }
             (Reads::Member { .. }, Some(words)) => {
@@ -639,14 +659,18 @@ impl SeatArgs {
         let facts = StateArgs::facts(place, pr, &pull.head_sha).unwrap_or_default();
         let folder = forms.text(pr);
         let first = Reading::part(&folder, NonZeroUsize::MIN).map_err(Refusal::of)?;
+        let stays = match by {
+            Reads::Chat { stays, .. } => stays,
+            Reads::Member { .. } => None,
+        };
         let earlier = Earlier {
             aside: whole,
-            ..Earlier::of(place, &forms, (pr, form.head()))?
+            ..Earlier::of(place, &forms, (pr, form.head()), stays)?
         };
         let has = match by {
             Reads::Member { .. } => earlier.printed,
             // What was printed for a chat may never have been laid there.
-            Reads::Chat(_) => earlier.holds(form.head()),
+            Reads::Chat { .. } => earlier.holds(form.head()),
         };
         if form.again && first.is_some() && !whole && has {
             let last = form.behind(pr, &code)?;
@@ -657,6 +681,7 @@ impl SeatArgs {
                 keeps: None,
                 words: told(&words),
                 head: read,
+                rests: true,
             }));
         }
         // A conversation without an earlier look has nothing that a change since its member's verdict could rest on.
@@ -704,6 +729,7 @@ impl SeatArgs {
             keeps: None,
             words: Vec::new(),
             head: read.clone(),
+            rests: false,
         });
         if let Some((_, look, rests)) = given {
             let look = Look {
@@ -712,11 +738,12 @@ impl SeatArgs {
             };
             let keeps = earlier.keeps(look, rests);
             match by {
-                Reads::Chat(_) => {
+                Reads::Chat { .. } => {
                     gave = Some(Gave {
                         keeps,
                         words: Vec::new(),
                         head: read,
+                        rests,
                     });
                 }
                 Reads::Member { .. } => {
@@ -733,11 +760,12 @@ impl SeatArgs {
     }
 
     /// What `co pr take` and `co change take` print to the member of `place`, who has the review `taken` and the asks `owed` at
-    /// it, for a chat that it is laid into. The commits under review come into the one of `copies` that readers open.
+    /// it, for a chat that it is laid into. The commits under review come into the one of `copies` that readers open. Where the
+    /// chat is compacted now, `stays` has the marks of the parts of reviews that it keeps.
     pub(crate) fn opened(
         (place, store): (&Company<'_>, &Store),
         (taken, owed): (Taken, &str),
-        copies: &Mirrors,
+        (copies, stays): (&Mirrors, Option<&BTreeSet<String>>),
     ) -> Result<Prints, Refusal> {
         let change = taken.change.clone();
         let kind = match &change {
@@ -746,14 +774,21 @@ impl SeatArgs {
         };
         let command = format!("co {kind} take {change}");
         let mut out = Vec::new();
-        let by = Reads::Chat(copies);
+        let by = Reads::Chat { copies, stays };
         let gave = SeatArgs::tells((place, store), &mut out, (taken, owed), by)?;
-        let Some(Gave { keeps, words, head }) = gave else {
+        let Some(Gave {
+            keeps,
+            words,
+            head,
+            rests,
+        }) = gave
+        else {
             return Ok(Prints {
                 calls: Vec::new(),
                 keeps: None,
                 words: Vec::new(),
                 head: None,
+                rests: false,
             });
         };
         let shown = |command: String, out: Vec<u8>| {
@@ -767,6 +802,7 @@ impl SeatArgs {
                 keeps,
                 words,
                 head,
+                rests,
             });
         };
         let forms = Forms::of(place, store, None)?;
@@ -782,6 +818,7 @@ impl SeatArgs {
             keeps,
             words,
             head,
+            rests,
         })
     }
 }

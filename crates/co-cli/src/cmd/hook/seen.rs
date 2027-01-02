@@ -1,6 +1,7 @@
 //! Which parts of a review a conversation has: `co hook post` writes down each that stood whole in what a command answered it.
 
 use std::{
+    cell::LazyCell,
     collections::BTreeSet,
     fs::{
         self,
@@ -22,6 +23,10 @@ use co_review::kept::{
     mark,
 };
 use co_session::{
+    in_view::{
+        InView,
+        ToolAnswer,
+    },
     session::{
         SessionId,
         Thread,
@@ -70,6 +75,17 @@ impl SeenPart {
         });
         let last: Option<Vec<u64>> = last.collect();
         last?.into_iter().min()
+    }
+
+    /// Whether each of `parts`, by its marks, is one of `marks`.
+    pub(crate) fn stand(marks: &BTreeSet<String>, parts: &[BTreeSet<String>]) -> bool {
+        !parts.is_empty() && parts.iter().all(|part| !part.is_disjoint(marks))
+    }
+
+    /// The marks of the parts of reviews that stand whole in `answers`.
+    pub(crate) fn marks_of(answers: &[ToolAnswer]) -> BTreeSet<String> {
+        let texts = answers.iter().map(|answer| &answer.text);
+        texts.flat_map(|text| SeenPart::marks(text)).collect()
     }
 }
 
@@ -181,12 +197,51 @@ impl Seen {
     /// Whether the conversation has all of `look` still: each part stood whole in it, and nothing compacted it since the
     /// first of them.
     pub(crate) fn holds(&self, look: &Look) -> Result<(), Lost> {
-        let first =
-            SeenPart::first_of(&self.parts()?, &look.parts).ok_or(Lost::Unseen)?;
-        match self.compacted(first)? {
-            true => Err(Lost::Compacted),
-            false => Ok(()),
+        let first = SeenPart::first_of(&self.parts()?, &look.parts);
+        if let Some(first) = first
+            && !self.compacted(first)?
+        {
+            return Ok(());
         }
+        let view = self.in_view();
+        if SeenPart::stand(&SeenPart::marks_of(&view.answers), &look.parts) {
+            return Ok(());
+        }
+        // One that was laid behind a compaction was never written down, and the next one takes it all the same.
+        Err(match first.is_some() || view.is_compacted {
+            true => Lost::Compacted,
+            false => Lost::Unseen,
+        })
+    }
+
+    /// What its transcript shows behind the last compaction: what that kept, or was laid behind it, nobody writes down. Nothing
+    /// where it does not read.
+    fn in_view(&self) -> InView {
+        let view = self
+            .transcript()
+            .and_then(|transcript| transcript.in_view());
+        view.unwrap_or_else(|error| {
+            tracing::debug!(%error, "what a conversation has in view does not read");
+            InView::default()
+        })
+    }
+
+    /// Those of `looks`, each with the marks of its parts, that the conversation has: [`Seen::still`], or in view by its
+    /// transcript.
+    pub(crate) fn in_sight<T>(
+        &self,
+        looks: Vec<(Vec<BTreeSet<String>>, T)>,
+    ) -> Result<Vec<T>, Lost> {
+        let numbered = looks.iter().enumerate();
+        let numbered = numbered.map(|(nth, (parts, _))| (parts.clone(), nth));
+        let still: BTreeSet<usize> =
+            self.still(numbered.collect())?.into_iter().collect();
+        let view = LazyCell::new(|| SeenPart::marks_of(&self.in_view().answers));
+        let looks = looks.into_iter().enumerate();
+        let has = looks.filter(|(nth, (parts, _))| {
+            still.contains(nth) || SeenPart::stand(&view, parts)
+        });
+        Ok(has.map(|(_, (_, look))| look).collect())
     }
 
     /// Those of `looks`, each with the marks of its parts, that the conversation has still.

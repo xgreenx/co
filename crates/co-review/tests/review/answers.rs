@@ -725,7 +725,6 @@ impl Case {
             clone: None,
             taken: None,
             rounds: &[],
-            from_summary: false,
             reading: &[],
             tasks: None,
         };

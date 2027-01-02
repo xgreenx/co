@@ -210,11 +210,31 @@ impl Look {
 
 /// The looks of one conversation at one request, in a file.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "Written")]
 pub struct Kept {
-    /// The last one of which all was read when `last` was printed.
-    pub before: Option<Look>,
-    /// The last one that was printed. Some of its parts may not be read.
-    pub last: Look,
+    /// Each in the order in which it was printed. Some parts of one may not be read, or be compacted away.
+    pub looks: Vec<Look>,
+}
+
+/// The file, also as it was written before it held more than two looks.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Written {
+    All { looks: Vec<Look> },
+    Two { before: Option<Look>, last: Look },
+}
+
+impl From<Written> for Kept {
+    fn from(written: Written) -> Kept {
+        Kept {
+            looks: match written {
+                Written::All { looks } => looks,
+                Written::Two { before, last } => {
+                    before.into_iter().chain([last]).collect()
+                }
+            },
+        }
+    }
 }
 
 impl Kept {

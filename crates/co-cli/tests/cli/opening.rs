@@ -2,26 +2,38 @@
 //! a chat before what opens the chat's action.
 
 use std::{
+    collections::BTreeSet,
     error::Error,
     fs,
     process,
     slice,
     sync::{
         Arc,
+        Mutex,
         atomic::{
             AtomicUsize,
             Ordering,
         },
     },
+    thread,
 };
 
-use co_cli::cmd::daemon::opening::{
-    OwnSeat,
-    Reader,
-    TakesReviews,
-    WithOwnSeat,
-    WithRules,
-    WithSize,
+use co_cli::cmd::{
+    daemon::{
+        opening::{
+            OwnSeat,
+            Reader,
+            TakesReviews,
+            WithOwnSeat,
+            WithRules,
+            WithSize,
+        },
+        relaying::{
+            LaysAgain,
+            Relaying,
+        },
+    },
+    hook::long::Whole,
 };
 use co_core::{
     At,
@@ -40,6 +52,8 @@ use co_core::{
     Taken,
     daemon::{
         Caller,
+        Handler as _,
+        Reply,
         Request,
         Route as _,
     },
@@ -78,9 +92,16 @@ use co_messages::{
         Runs,
     },
 };
-use co_review::state::{
-    Remembered,
-    StateRoute,
+use co_review::{
+    fresh::{
+        Relaid,
+        RelaidRoute,
+    },
+    kept::mark,
+    state::{
+        Remembered,
+        StateRoute,
+    },
 };
 use co_session::shown::ShownCall;
 use co_store::{
@@ -105,6 +126,7 @@ use co_watch::conversations::exchange::{
     Opens,
 };
 use serde::de::IgnoredAny;
+use serde_json::value::to_raw_value;
 
 use crate::{
     exchanged::{
@@ -113,6 +135,7 @@ use crate::{
         DEV,
         Outcome,
         RUNS,
+        Runs as Seated,
     },
     hearing::Company,
     pr::copies_of,
@@ -177,6 +200,145 @@ fn the_daemon_asks_as_a_member_only_while_it_runs_their_command()
     });
     assert!(named.asking(&own).is_err());
     assert_eq!(named.conversation(&own, &roster), None);
+    Ok(())
+}
+
+/// Two chats are opened at once. Break: let the second one sit down beside the first, and the daemon asks as the wrong member.
+#[test]
+fn one_member_has_the_daemons_seat_at_a_time() -> Outcome {
+    let seat = OwnSeat::default();
+    let asking = Asking {
+        name: "dry-peer".parse()?,
+        member: "local_peer".parse()?,
+        session: "local_peer".parse()?,
+    };
+    let sits = AtomicUsize::new(0);
+    thread::scope(|scope| {
+        for _ in 0..4 {
+            scope.spawn(|| {
+                seat.during(asking.clone(), "c-1".to_owned(), || {
+                    assert_eq!(sits.fetch_add(1, Ordering::SeqCst), 0);
+                    thread::yield_now();
+                    sits.fetch_sub(1, Ordering::SeqCst);
+                });
+            });
+        }
+    });
+    Ok(())
+}
+
+/// Prints a review of `size` characters, and what is new to a chat that keeps a look at it; what each ask kept.
+#[derive(Clone, Default)]
+struct Prints {
+    size: usize,
+    asked: Arc<Mutex<Vec<BTreeSet<String>>>>,
+}
+
+impl LaysAgain for Prints {
+    fn lays_again(
+        &self,
+        _: Came<'_>,
+        stays: &BTreeSet<String>,
+    ) -> Result<(Vec<ShownCall>, bool), Refusal> {
+        self.asked.lock().expect("no panic").push(stays.clone());
+        let printed = match stays.is_empty() {
+            true => "w".repeat(self.size),
+            false => "what is new".to_owned(),
+        };
+        let command = "co pr take".to_owned();
+        Ok((vec![ShownCall { command, printed }], !stays.is_empty()))
+    }
+}
+
+/// A reviewer's conversation is compacted. Breaks: give nothing for an open review, or something for another conversation or a
+/// review that is over; keep a start without a look, or one that leaves no room, which is compacted again at once; take what
+/// the model read after its first answer for the start; or lay a review that has no room and not say what to run.
+#[test]
+fn a_compacted_conversation_gets_its_open_review_again() -> Outcome {
+    let case = Case::open()?;
+    let action = Action::review("developer", pull(URL).into());
+    let look = serde_json::to_string(&Whole("the change\n".to_owned()).to_string())?;
+    let laid = format!(
+        r#"{{"type":"user","message":{{"content":[{{"type":"tool_result","tool_use_id":"toolu_1n0","content":{look}}}]}}}}"#
+    );
+    // What another command printed is no part of a review.
+    let other = laid.replace(&look, "\"a list\"").replace("1n0", "1n1");
+    let relaid = |size: usize, conversation: &str| -> Outcome<_> {
+        let prints = Prints {
+            size,
+            ..Prints::default()
+        };
+        let build = Build::at(case.folder.suite().root().join("settings"));
+        let relaying = Relaying {
+            store: Arc::clone(case.folder.shared()),
+            settings: Settings::of(&build)?,
+            identify: Arc::new(Seated),
+            home: Home::at(case.home.path()),
+            processes: case.chats().processes,
+            opens: Box::new(prints.clone()),
+        };
+        let caller = Caller {
+            pid: 1,
+            pid_version: 1,
+        };
+        let ask = to_raw_value(&conversation)?;
+        let answer = match relaying.handle(&caller, RelaidRoute::NAME, &ask) {
+            Reply::Answer(answer) => answer,
+            Reply::Refused(why) => return Err(why.into()),
+        };
+        let relaid: Option<Relaid> = serde_json::from_str(answer.get())?;
+        let asked = prints.asked.lock().expect("no panic").clone();
+        Ok((relaid, asked))
+    };
+    case.runs()?;
+    case.holds(&format!("{laid}\n{}", Case::call(60_000)))?;
+    assert_eq!(relaid(10, RUNS)?.0, None, "no review is open in it");
+    case.logs(Change::Holds(Holds {
+        at: BEGAN.parse()?,
+        session: DEV.to_owned(),
+        conversation: RUNS.to_owned(),
+        actions: vec![action],
+        begun: true,
+        given: Vec::new(),
+    }))?;
+    case.has_seats_of(&pull(URL).into(), PEER, &[TOOK.parse()?])?;
+    assert_eq!(relaid(10, "another")?.0, None);
+
+    let start = BTreeSet::from([mark("the change\n")]);
+    let (kept, asked) = relaid(10, RUNS)?;
+    let kept = kept.ok_or("a review")?;
+    assert_eq!(kept.keeps.as_deref(), Some("toolu_1n0"));
+    assert_eq!(kept.calls[0].printed, "what is new");
+    assert!(
+        kept.says.contains("stands before the summary still"),
+        "{}",
+        kept.says
+    );
+    assert_eq!(asked, slice::from_ref(&start));
+
+    let whole = |lines: &str| -> Outcome {
+        case.holds(lines)?;
+        let (relaid, asked) = relaid(10, RUNS)?;
+        let relaid = relaid.ok_or("a review")?;
+        assert_eq!(relaid.keeps, None, "{lines}");
+        assert_eq!(relaid.calls[0].printed, "w".repeat(10), "{lines}");
+        assert!(
+            relaid.says.contains("stands whole behind this"),
+            "{}",
+            relaid.says
+        );
+        assert_eq!(asked.last(), Some(&BTreeSet::new()));
+        Ok(())
+    };
+    whole(&format!("{laid}\n{}", Case::call(390_000)))?;
+    whole(&format!("{other}\n{}", Case::call(60_000)))?;
+    whole(&format!("{}{laid}\n", Case::call(60_000)))?;
+
+    let (none, _) = relaid(4_000_000, RUNS)?;
+    let none = none.ok_or("a review")?;
+    assert_eq!((none.keeps, none.calls), (None, Vec::new()));
+    let run = format!("Run `co pr take {URL}` before your next step");
+    assert!(none.says.contains(&run), "{}", none.says);
     Ok(())
 }
 
