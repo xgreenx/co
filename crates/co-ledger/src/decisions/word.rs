@@ -31,8 +31,8 @@ use co_store::{
     Plan,
     Row as PlanRow,
     difference::{
+        DifferenceStand,
         DifferenceState,
-        DifferenceStates,
     },
     order::Subtask,
     spec::FeatureName,
@@ -49,6 +49,7 @@ use serde::{
 use thiserror::Error;
 
 use super::{
+    Before,
     Clean as _,
     Decision,
     Hold,
@@ -59,6 +60,7 @@ use super::{
     Reach,
     Reader,
     Row,
+    RowWork,
     Texts,
     message::{
         Kept,
@@ -161,6 +163,9 @@ pub struct Difference {
     /// Whether it is a wish that gets no work, which stands on no row.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub not_built: bool,
+    /// The older decision that is said to settle it in the place of a question.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by: Option<Before>,
 }
 
 impl fmt::Display for Difference {
@@ -170,7 +175,11 @@ impl fmt::Display for Difference {
             On::Sentence(sentence) => format!("\"{}\"", sentence.one_line()),
             On::Feature(feature) => feature.to_string(),
         };
-        write!(f, "{}, {on}: {proposed}{WHY}{why}", self.id)
+        write!(f, "{}, {on}: {proposed}{WHY}{why}", self.id)?;
+        match &self.by {
+            Some(before) => write!(f, "; by {before}"),
+            None => Ok(()),
+        }
     }
 }
 
@@ -421,6 +430,11 @@ pub enum SaysError {
          feature>: <what comes instead>{WHY}<why>`"
     )]
     Otherwise(String),
+    /// It names no older decision with its words.
+    #[error(
+        "`{0}` names no older decision: write `P-0001=<the owner's words there>; fits: <why they fit>`"
+    )]
+    Before(String),
 }
 
 impl Refuses for SaysError {}
@@ -457,11 +471,51 @@ impl fmt::Display for Numbers {
 pub struct NotBuilt {
     number: usize,
     why: String,
+    by: Option<Before>,
+}
+
+/// Sentences that are settled, as a command takes them: `1,3` by the line of their decision, `1,3=P-0001: <its words>; fits: <why>`
+/// by an older one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Settled {
+    numbers: Numbers,
+    by: Option<Before>,
+}
+
+impl fmt::Display for Settled {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.numbers.fmt(f)?;
+        match &self.by {
+            Some(before) => write!(f, "={}", before.to_string().replacen('=', ": ", 1)),
+            None => Ok(()),
+        }
+    }
+}
+
+impl FromStr for Settled {
+    type Err = SaysError;
+
+    fn from_str(text: &str) -> Result<Settled, SaysError> {
+        let (numbers, by) = match text.split_once('=') {
+            Some((numbers, by)) => (numbers, Some(by)),
+            None => (text, None),
+        };
+        // The numbers took the `=`, so a colon stands behind the decision.
+        let by = by.map(|by| by.replacen(':', "=", 1).parse()).transpose()?;
+        Ok(Settled {
+            numbers: numbers.parse()?,
+            by,
+        })
+    }
 }
 
 impl fmt::Display for NotBuilt {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}: {}", self.number, self.why)
+        write!(f, "{}: {}", self.number, self.why)?;
+        match &self.by {
+            Some(before) => write!(f, "; by {before}"),
+            None => Ok(()),
+        }
     }
 }
 
@@ -470,12 +524,13 @@ impl FromStr for NotBuilt {
 
     fn from_str(text: &str) -> Result<NotBuilt, SaysError> {
         let wrong = || SaysError::NotBuilt(text.to_owned());
+        let (text, by) = Before::behind(text)?;
         let (number, why) = text.split_once(':').ok_or_else(wrong)?;
         let number = number.trim().parse().map_err(|_| wrong())?;
         let why = why.one_line();
         match why.is_empty() {
             true => Err(wrong()),
-            false => Ok(NotBuilt { number, why }),
+            false => Ok(NotBuilt { number, why, by }),
         }
     }
 }
@@ -525,7 +580,11 @@ enum OtherwiseWhat {
     /// One that stands already, by its number.
     Again(usize),
     /// A new one, from a sentence by its number or from a feature.
-    New { on: String, instead: Instead },
+    New {
+        on: String,
+        instead: Instead,
+        by: Option<Before>,
+    },
 }
 
 impl fmt::Display for Otherwise {
@@ -539,7 +598,14 @@ impl fmt::Display for Otherwise {
             OtherwiseWhat::New {
                 on,
                 instead: Instead { proposed, why },
-            } => write!(f, "{on}: {proposed}{WHY}{why}"),
+                by,
+            } => {
+                write!(f, "{on}: {proposed}{WHY}{why}")?;
+                match by {
+                    Some(before) => write!(f, "; by {before}"),
+                    None => Ok(()),
+                }
+            }
         }
     }
 }
@@ -561,6 +627,7 @@ impl FromStr for Otherwise {
                 what: OtherwiseWhat::Again(named.number),
             });
         }
+        let (rest, by) = Before::behind(rest)?;
         let new = || {
             let (on, said) = rest.split_once(':')?;
             let (proposed, why) = said.split_once(WHY)?;
@@ -569,6 +636,7 @@ impl FromStr for Otherwise {
             whole.then_some(OtherwiseWhat::New {
                 on,
                 instead: Instead { proposed, why },
+                by,
             })
         };
         let what = new().ok_or_else(|| SaysError::Otherwise(text.to_owned()))?;
@@ -579,8 +647,8 @@ impl FromStr for Otherwise {
 /// A word on an order as a command gives it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Says {
-    /// The sentences that the line of the decision holds.
-    pub settled: Numbers,
+    /// The sentences that the line of the decision holds, or an older decision that is named.
+    pub settled: Vec<Settled>,
     /// Those that ask for nothing.
     pub no_wish: Numbers,
     /// The wishes that get no work.
@@ -665,12 +733,14 @@ pub struct OpenSentence<'w> {
     pub text: &'w str,
     /// Whether somebody said that a further decision takes it.
     pub follows: bool,
+    /// The difference that gave it its place, where an older decision is said to settle it and does not yet or no more.
+    pub unsettled: Option<DifferenceId>,
 }
 
 /// The plans on whose rows some differences can stand: those of the open tasks, and of each other task that one of the
 /// differences names, where nothing is left to do.
 #[derive(Clone, Debug, Default)]
-pub struct DifferencePlans(Vec<(TaskId, bool, Arc<Plan>)>);
+pub struct DifferencePlans(Vec<(Arc<Task>, TaskId, Arc<Plan>)>);
 
 impl DifferencePlans {
     /// Those that `plan` reads of `tasks`, for `differences` of `ledger`.
@@ -692,7 +762,7 @@ impl DifferencePlans {
         for task in tasks {
             let id: TaskId = task.id.parse().map_err(Refusal::of)?;
             if task.open() || named.contains(&id) {
-                plans.push((id, task.open(), plan(&task.id).map_err(Refusal::of)?));
+                plans.push((Arc::clone(task), id, plan(&task.id).map_err(Refusal::of)?));
             }
         }
         Ok(DifferencePlans(plans))
@@ -700,14 +770,22 @@ impl DifferencePlans {
 
     /// Whether `task` is one of the open ones.
     pub fn is_open(&self, task: &TaskId) -> bool {
-        self.0.iter().any(|(id, open, _)| *open && id == task)
+        self.0.iter().any(|(one, id, _)| one.open() && id == task)
     }
 
     /// Each row, with whether something of it is left to do.
     fn rows(&self) -> impl Iterator<Item = (RowText, bool)> {
-        self.0.iter().flat_map(|(task, open, plan)| {
+        self.works().map(|(row, open)| (row.text, open))
+    }
+
+    /// The same, each row with its repositories.
+    pub(crate) fn works(&self) -> impl Iterator<Item = (RowWork, bool)> {
+        self.0.iter().flat_map(|(task, id, plan)| {
             let rows = plan.every().iter();
-            rows.map(move |row| (RowText::of(task, row), *open && row.open()))
+            rows.map(move |row| {
+                let open = task.open() && row.open();
+                (RowWork::of(id, task, row), open)
+            })
         })
     }
 }
@@ -797,7 +875,8 @@ impl Ledger {
         }
     }
 
-    /// Whether `reader` may have `difference`: their own text of the message holds the words that it is from.
+    /// Whether `reader` may have `difference`: their own texts of the messages hold the words that it is from, and those of the
+    /// older decision that is said to settle it.
     pub fn shows_difference(
         &self,
         difference: &Difference,
@@ -822,10 +901,17 @@ impl Ledger {
             let Some((order, words)) = self.recorded(id.order).zip(words) else {
                 return true;
             };
-            let texts = texts
-                .entry(id.order)
-                .or_insert_with(|| self.texts(order, tasks, reader));
-            texts.kept_by.is_some() || found(&texts.text, words).is_none()
+            let mut lacks = |decision: &Decision, words: &str| {
+                let texts = texts
+                    .entry(decision.id)
+                    .or_insert_with(|| self.texts(decision, tasks, reader));
+                texts.kept_by.is_some() || found(&texts.text, words).is_none()
+            };
+            let older = self.difference(*id).and_then(|one| {
+                let before = one.by.as_ref()?;
+                Some((self.recorded(before.decision)?, before.words.as_str()))
+            });
+            lacks(order, words) || older.is_some_and(|(older, words)| lacks(older, words))
         };
         differences.into_iter().filter(is_hidden).collect()
     }
@@ -895,13 +981,14 @@ impl Ledger {
     }
 
     /// The sentences of `typed`, the words that `order` stands on, that have no place, with those that a further decision
-    /// takes. A place covers what was left of its sentence when it was given. `given` counts as said already. A wish that the owner wants built after all has lost its place.
+    /// takes. A place covers what was left of its sentence when it was given. `given` counts as said already, and `stands` tells how
+    /// each difference stands. A wish that the owner wants built after all has lost its place.
     pub fn open_sentences<'w>(
         &self,
         order: &Decision,
         typed: &'w str,
         given: &[Placed],
-        states: &DifferenceStates,
+        stands: impl Fn(DifferenceId) -> DifferenceStand,
     ) -> Vec<OpenSentence<'w>> {
         let mut places = self.places(order);
         places.extend(
@@ -913,20 +1000,28 @@ impl Ledger {
         open.filter_map(|(sentence, text)| {
             let placed = places.get(&sentence.text.one_line());
             let covers = placed.filter(|placed| placed.covers(text));
-            let follows = match covers.map(|placed| placed.place) {
-                None => false,
+            let (follows, unsettled) = match covers.map(|placed| placed.place) {
+                None => (false, None),
                 Some(Place::Settled | Place::NoWish) => return None,
-                Some(Place::NotBuilt(id)) => match states.of(id) {
-                    DifferenceState::Refused => false,
-                    _ => return None,
-                },
-                Some(Place::Follows) => true,
+                Some(Place::NotBuilt(id)) => {
+                    let stand = stands(id);
+                    let by_older =
+                        self.difference(id).is_some_and(|one| one.by.is_some());
+                    match stand {
+                        DifferenceStand::Asked(DifferenceState::Refused) => (false, None),
+                        // An older decision gives a place only once it goes ahead. A wish without work holds no row while the owner is asked.
+                        _ if by_older && !stand.goes_ahead() => (false, Some(id)),
+                        _ => return None,
+                    }
+                }
+                Some(Place::Follows) => (true, None),
             };
             Some(OpenSentence {
                 number: sentence.number,
                 whole: sentence.text,
                 text,
                 follows,
+                unsettled,
             })
         })
         .collect()
@@ -1042,11 +1137,21 @@ impl Ledger {
         difference: &Difference,
         plans: &DifferencePlans,
     ) -> Vec<Subtask> {
+        let rows = self.touched_works(difference, plans).into_iter();
+        rows.map(|row| row.text.row).collect()
+    }
+
+    /// The same, each row with its text and its repositories.
+    pub fn touched_works(
+        &self,
+        difference: &Difference,
+        plans: &DifferencePlans,
+    ) -> Vec<RowWork> {
         let features = self.features_of(difference);
-        let rows = plans
-            .rows()
-            .filter(|(row, open)| *open && self.is_named_on(difference, &features, row));
-        rows.map(|(row, _)| row.row).collect()
+        let rows = plans.works().filter(|(row, open)| {
+            *open && self.is_named_on(difference, &features, &row.text)
+        });
+        rows.map(|(row, _)| row).collect()
     }
 
     /// The words that the owner typed behind `order`, for `reader`.
@@ -1073,18 +1178,21 @@ impl Ledger {
     ) -> Vec<Kept> {
         let anybody = Reader::anybody(closed);
         let order = self.recorded(difference.id.order);
-        let Some((order, words)) = order.zip(self.words_behind(difference)) else {
-            return Vec::new();
-        };
-        let marked = self.message_of(order).into_iter().flat_map(|message| {
-            anybody
-                .hidden(&message.kept)
-                .filter(|kept| message.without(words, &[*kept]) != words)
+        let older = difference.by.as_ref().and_then(|before| {
+            Some((self.recorded(before.decision)?, before.words.as_str()))
         });
-        let kept_by = self.texts(order, tasks, &anybody).kept_by;
-        let of: BTreeSet<TaskId> = marked
-            .map(|kept| kept.task.clone())
-            .chain(kept_by)
+        let behind = order.zip(self.words_behind(difference)).into_iter();
+        let of: BTreeSet<TaskId> = behind
+            .chain(older)
+            .flat_map(|(decision, words)| {
+                let marked = self.message_of(decision).into_iter().flat_map(|message| {
+                    let hidden = anybody.hidden(&message.kept);
+                    hidden.filter(|kept| message.without(words, &[*kept]) != words)
+                });
+                let mut of: Vec<TaskId> = marked.map(|kept| kept.task.clone()).collect();
+                of.extend(self.texts(decision, tasks, &anybody).kept_by);
+                of
+            })
             .collect();
         of.into_iter()
             .map(|task| Kept {
@@ -1202,11 +1310,12 @@ impl Ledger {
             })
         };
         let mut places = Vec::new();
-        for (Numbers(numbers), place) in [
-            (&says.settled, Place::Settled),
+        let by_its_line = says.settled.iter().filter(|one| one.by.is_none());
+        let by_its_line = by_its_line.map(|one| (&one.numbers, Place::Settled));
+        for (Numbers(numbers), place) in by_its_line.chain([
             (&says.no_wish, Place::NoWish),
             (&says.follows, Place::Follows),
-        ] {
+        ]) {
             for number in numbers {
                 places.push(placed(*number, place)?);
             }
@@ -1221,18 +1330,33 @@ impl Ledger {
             }
         };
         let mut otherwise: Vec<Difference> = Vec::new();
-        for NotBuilt { number, why } in &says.not_built {
+        // What an older decision settles waits for a second person, as each difference that names one does.
+        let by_older = says.settled.iter().filter_map(|Settled { numbers, by }| {
+            let by = by.as_ref()?;
+            let instead = Instead {
+                proposed: format!("{} settles it", by.decision),
+                why: by.fits.clone(),
+            };
+            let numbers = numbers.0.iter();
+            Some(numbers.map(move |number| (*number, instead.clone(), Some(by))))
+        });
+        let not_built = says.not_built.iter().map(|NotBuilt { number, why, by }| {
+            let instead = Instead {
+                proposed: NO_WORK.to_owned(),
+                why: why.clone(),
+            };
+            (*number, instead, by.as_ref())
+        });
+        for (number, instead, by) in by_older.flatten().chain(not_built) {
             let id = id();
-            let placed = placed(*number, Place::NotBuilt(id))?;
+            let placed = placed(number, Place::NotBuilt(id))?;
             otherwise.push(Difference {
                 id,
                 on: On::Sentence(placed.sentence.clone()),
-                instead: Instead {
-                    proposed: NO_WORK.to_owned(),
-                    why: why.clone(),
-                },
+                instead,
                 rows: Vec::new(),
                 not_built: true,
+                by: by.cloned(),
             });
             places.push(placed);
         }
@@ -1244,7 +1368,7 @@ impl Ledger {
                 OtherwiseWhat::Again(number) => {
                     again.push(self.numbered(order.id, *number)?.id);
                 }
-                OtherwiseWhat::New { on, instead } => {
+                OtherwiseWhat::New { on, instead, by } => {
                     let on = match on.parse() {
                         Ok(number) => On::Sentence(sentence(number)?),
                         Err(_) => On::Feature(order.feature_named(on)?),
@@ -1255,6 +1379,7 @@ impl Ledger {
                         on,
                         instead: instead.clone(),
                         not_built: false,
+                        by: by.clone(),
                     });
                 }
             }
@@ -1301,7 +1426,9 @@ impl Ledger {
                 "{both} is both named and dropped: it is one of them"
             )));
         }
-        if nothing && !(otherwise.is_empty() && again.is_empty()) {
+        // What older words of the owner's are said to settle is no difference beside them.
+        let is_other = |one: &Difference| !(one.not_built && one.by.is_some());
+        if nothing && (otherwise.iter().any(is_other) || !again.is_empty()) {
             return Err(Refusal::new(format!(
                 "`{NOTHING}` stands alone: this names a difference too"
             )));
@@ -1331,8 +1458,9 @@ impl Ledger {
                 order.id
             )));
         }
-        for Difference { instead, .. } in &otherwise {
-            approvals.clean(&format!("{}\n{}", instead.proposed, instead.why))?;
+        for Difference { instead, by, .. } in &otherwise {
+            let fits = by.as_ref().map_or("", |before| &before.fits);
+            approvals.clean(&format!("{}\n{}\n{fits}", instead.proposed, instead.why))?;
         }
         Ok(WordGiven {
             order: order.id,

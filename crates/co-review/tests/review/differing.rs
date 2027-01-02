@@ -22,6 +22,7 @@ use co_fixtures::tasks::{
 use co_ledger::decisions::{
     Difference,
     DifferenceState,
+    Fits,
     On,
     Place as SentencePlace,
     Placed,
@@ -117,6 +118,7 @@ impl Case {
             },
             rows: Vec::new(),
             not_built: false,
+            by: None,
         };
         self.word(|word| WordGiven {
             otherwise: vec![count],
@@ -451,6 +453,7 @@ fn the_word_says_nothing_of_a_row_that_nobody_spoke_of() -> Outcome {
         },
         rows: Vec::new(),
         not_built: true,
+        by: None,
     };
     case.word(|word| WordGiven {
         otherwise: vec![wish],
@@ -576,5 +579,87 @@ fn a_change_without_a_request_waits_for_the_owner_s_yes_too() -> Outcome {
     shop.desk.questions.4.replace(agreed);
     assert_eq!(weighs()?, "");
     shop.clears("team-lead", change)?;
+    Ok(())
+}
+
+impl Case {
+    /// The older decision P-0003 is said to settle the count, for `level` in the log's form.
+    fn counts_by_older(&self, level: &str) -> Outcome {
+        self.counts()?;
+        let log = fs::read_to_string(self.log())?;
+        let older = format!(
+            "{{\"v\":1,\"kind\":\"added\",\"id\":\"P-0003\",\"at\":\"2026-11-01T10:00:00+00:00\",\"said\":\"2026-11-01\",\
+             \"words\":\"A count will do.\",\"settles\":\"counts\",\"task\":\"\",\"source\":\"chat:1\",\"supersedes\":\"\",\
+             \"reach\":{{\"level\":{level},\"ends\":\"replaced\"}}}}\n"
+        );
+        let count: serde_json::Value =
+            serde_json::from_str(log.lines().last().ok_or("the word")?)?;
+        let by = "{\"decision\":\"P-0003\",\"words\":\"A count will do\",\"fits\":\"the same marks\"}";
+        let mut count = count;
+        count["otherwise"][0]["by"] = serde_json::from_str(by)?;
+        let held: String = log
+            .lines()
+            .rev()
+            .skip(1)
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .map(|line| format!("{line}\n"))
+            .collect();
+        Ok(fs::write(self.log(), format!("{held}{older}{count}\n"))?)
+    }
+
+    /// A second person says that P-0003 fits.
+    fn confirmed(&self) -> Outcome {
+        let fits = Fits {
+            difference: d1()?,
+            decision: "P-0003".parse()?,
+            doubt: None,
+            by: "dry-manager".to_owned(),
+            at: "2026-12-01T12:00:00+00:00".parse()?,
+        };
+        let log = fs::read_to_string(self.log())?;
+        Ok(fs::write(self.log(), log + &fits.line().line()? + "\n")?)
+    }
+}
+
+/// Breaks: let a request in before the second person spoke, or keep one that an older decision settles; call the lead for the second
+/// person's answer; or let a request of another repository in by it.
+#[test]
+fn a_request_goes_in_by_an_older_decision_that_covers_its_repository() -> Outcome {
+    let built = |level: &str| -> Outcome<Case> {
+        let mut case = Case::of_points()?;
+        case.github = merge::github();
+        case.push(HEAD, ONE);
+        case.desk = case.desk.approved(URL)?.later().asking_word();
+        case.counts_by_older(level)?;
+        case.link("developer", Some(&AS_ASKED))?;
+        Ok(case)
+    };
+    let case = built("\"company\"")?;
+    let of_d1 = |case: &Case| -> Outcome<Option<Stop>> {
+        let mut stops = case.stops()?.into_iter();
+        Ok(stops.find(|stop| stop.why.contains("P-0001/d1")))
+    };
+    let waits = of_d1(&case)?.ok_or("it goes in")?;
+    assert!(
+        waits.why.contains("waits for a second person"),
+        "{}",
+        waits.why
+    );
+    assert!(waits.mover() != Mover::Lead, "somebody else answers");
+    case.confirmed()?;
+    assert!(of_d1(&case)?.is_none(), "it is settled");
+    assert_eq!(case.asked(), 0, "the owner is not asked again");
+
+    let elsewhere = built("{\"repository\":\"ada/other\"}")?;
+    elsewhere.confirmed()?;
+    let waits = of_d1(&elsewhere)?.ok_or("it goes in")?;
+    assert!(
+        waits.why.contains("does not settle P-0001/d1 here"),
+        "{}",
+        waits.why
+    );
+    assert!(waits.mover() == Mover::Lead);
     Ok(())
 }

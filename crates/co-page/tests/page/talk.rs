@@ -14,7 +14,9 @@ use co_core::{
     Body,
     Build,
     DecisionId,
+    DifferenceId,
     Finished,
+    Instead,
     Late,
     MemberName,
     PrRow,
@@ -44,11 +46,15 @@ use co_fixtures::{
 use co_ledger::{
     Signature,
     decisions::{
+        Difference,
         Draft,
+        Fits,
         Kept,
         KeptLedger,
         Ledger,
         Message,
+        On,
+        OwnerAsked,
         Place,
         Placed,
         RowName,
@@ -778,6 +784,70 @@ fn a_decision_names_the_sentences_that_get_no_work() {
         without,
         [("Yes, red.", NoWork::Settled), ("Thanks.", NoWork::NoWish)]
     );
+}
+
+/// Breaks: leave out of a task's chat what older words settled, either of both texts, the question before the older one or who
+/// confirmed it.
+#[test]
+fn a_decision_shows_what_older_words_settle() {
+    let said = Said::open();
+    let intake = saying("2026-12-17T09:30Z", "Yes, red.");
+    said.page.write("T-0001", "intake.md", &intake);
+    let older = Draft {
+        said: "2026-12-16T09:30Z".parse().expect("a time"),
+        words: "Dark red will do.".to_owned(),
+        question: Some(OwnerAsked {
+            item: None,
+            task: None,
+            text: "May it be dark?".to_owned(),
+            kept: Vec::new(),
+        }),
+        source: "chat:1".parse().expect("a source"),
+        ..cart()
+    };
+    said.page.says([cart(), older]);
+    let id: DifferenceId = "P-0001/d1".parse().expect("a difference");
+    said.page.word(WordGiven {
+        otherwise: vec![Difference {
+            id,
+            on: On::Sentence("Yes, red.".to_owned()),
+            instead: Instead {
+                proposed: "dark red".to_owned(),
+                why: "the light one is out".to_owned(),
+            },
+            rows: Vec::new(),
+            not_built: false,
+            by: Some(
+                "P-0002=Dark red will do; fits: the same cart"
+                    .parse()
+                    .expect("one"),
+            ),
+        }],
+        ..no_word()
+    });
+    said.page.fits(&Fits {
+        difference: id,
+        decision: "P-0002".parse().expect("a decision"),
+        doubt: None,
+        by: "dry-manager".to_owned(),
+        at: no_word().at,
+    });
+
+    let talk = said.of("T-0001");
+    let settled = talk.entries.iter().find_map(|entry| match &entry.what {
+        What::Said { settled, .. } => settled.iter().find(|one| !one.by_older.is_empty()),
+        _ => None,
+    });
+    let [one] = &settled.expect("the order").by_older[..] else {
+        panic!("one difference")
+    };
+    assert_eq!(
+        [&one.newer, &one.instead, &one.words, &one.fits].map(|line| line.as_str()),
+        ["Yes, red.", "dark red", "Dark red will do", "the same cart"]
+    );
+    let question = one.question.as_ref().map(|line| line.as_str());
+    assert_eq!(question, Some("May it be dark?"));
+    assert!(one.by.is_some() && one.doubt.is_none());
 }
 
 /// Break: show a decision that was replaced as one that holds, or one whose replacement the page may not show.

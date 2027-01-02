@@ -20,24 +20,25 @@ use co_core::{
     PointId,
     PointSays,
     Refusal,
+    Repo,
     SaidPoint,
     TaskId,
     company::OWNER,
 };
 use co_ledger::decisions::{
     Difference,
-    DifferenceState,
+    DifferenceStand,
     Ledger,
     OrderWords,
     Reader,
-    RowText,
+    RowWork,
 };
 use co_store::{
     Comes,
     Mover,
     WordLack,
-    difference::DifferenceStates,
     order::Subtask,
+    raised::TaskQuestions,
     store::ReadStore,
     task::{
         Of,
@@ -57,8 +58,10 @@ use crate::{
 #[derive(Clone, Debug)]
 struct Standing {
     given: Given,
-    /// The first row that it stands on.
+    /// The row that it stands on.
     row: Subtask,
+    /// How it stands there; none where nobody told how it stands with the owner.
+    stand: Option<DifferenceStand>,
 }
 
 /// A difference with the points of its order that it is about.
@@ -66,6 +69,12 @@ struct Standing {
 struct Given {
     difference: Difference,
     points: Vec<PointId>,
+}
+
+impl Standing {
+    fn goes_ahead(&self) -> bool {
+        self.stand.is_some_and(DifferenceStand::goes_ahead)
+    }
 }
 
 impl Given {
@@ -84,8 +93,8 @@ pub(crate) struct Differences {
     standing: Vec<Standing>,
     /// The others from the orders behind these rows, which a word dropped there or which stand on other rows.
     others: Vec<Given>,
-    /// How each stands with the owner; none where nobody told.
-    told: Option<DifferenceStates>,
+    /// How each wish without work stands, for these rows too; none where nobody told how it stands with the owner.
+    wishes: BTreeMap<DifferenceId, Option<DifferenceStand>>,
     /// The orders behind the rows on which a word was given.
     pub(crate) worded: BTreeSet<DecisionId>,
     /// Those of them whose words say nothing of one of the rows.
@@ -96,7 +105,10 @@ impl Differences {
     /// These, with those of other rows.
     fn and(mut self, other: Differences) -> Differences {
         for one in other.standing {
-            if !self.has(one.given.difference.id) {
+            let id = one.given.difference.id;
+            let is_same =
+                |held: &Standing| held.given.difference.id == id && held.row == one.row;
+            if !self.standing.iter().any(is_same) {
                 self.standing.push(one);
             }
         }
@@ -107,7 +119,7 @@ impl Differences {
             }
         }
         self.asks |= other.asks;
-        self.told = self.told.or(other.told);
+        self.wishes.extend(other.wishes);
         self.worded.extend(other.worded);
         self.silent.extend(other.silent);
         self.without_doubles()
@@ -160,35 +172,35 @@ impl Differences {
         self.asks && !self.has(id)
     }
 
-    /// How `id` stands with the owner; none where nobody told.
-    fn told(&self, id: DifferenceId) -> Option<DifferenceState> {
-        self.told.as_ref().map(|states| states.of(id))
+    /// How `id` stands on the rows, where it stands on one and somebody told: as on the first where it does not go ahead, since a
+    /// request of them all waits for that one.
+    pub(crate) fn stand(&self, id: DifferenceId) -> Option<DifferenceStand> {
+        let on = || {
+            let standing = self.standing.iter();
+            standing.filter(move |one| one.given.difference.id == id)
+        };
+        let waiting = on().find(|one| !one.goes_ahead());
+        waiting.or_else(|| on().next())?.stand
     }
 
-    /// How `id` stands with the owner, where it stands on one of the rows and somebody told.
-    pub(crate) fn state(&self, id: DifferenceId) -> Option<DifferenceState> {
-        self.told(id).filter(|_| self.has(id))
-    }
-
-    /// Those about `point` to which the owner agreed.
+    /// Those about `point` that go ahead on each of the rows.
     pub(crate) fn agreed(&self, point: PointId) -> Vec<DifferenceId> {
-        self.standing
-            .iter()
-            .filter(|one| one.given.points.contains(&point))
-            .map(|one| one.given.difference.id)
-            .filter(|id| DifferenceState::goes_ahead(self.told(*id)))
-            .collect()
+        let about = self.standing.iter();
+        let about = about.filter(|one| one.given.points.contains(&point));
+        let ids: BTreeSet<DifferenceId> =
+            about.map(|one| one.given.difference.id).collect();
+        let goes_ahead =
+            |id: &DifferenceId| self.stand(*id).is_some_and(DifferenceStand::goes_ahead);
+        ids.into_iter().filter(goes_ahead).collect()
     }
 
-    /// Why a request of the rows is not approved yet, and who moves; none where the owner agreed to each.
+    /// Why a request of the rows is not approved yet, and who moves; none where each goes ahead.
     pub(crate) fn waits(&self) -> Option<PointsWait> {
-        let standing = self.standing.iter().map(|one| {
+        let standing = self.standing.iter().filter(|one| !one.goes_ahead());
+        let open = standing.map(|one| {
             let id = one.given.difference.id;
-            (id, self.told(id), &one.row)
+            (WordLack::Difference(id, one.stand), &one.row)
         });
-        let open = standing
-            .filter(|(_, state, _)| !DifferenceState::goes_ahead(*state))
-            .map(|(id, state, row)| (WordLack::Difference(id, state), row));
         let open: Vec<(WordLack, &Subtask)> = open.collect();
         if open.is_empty() {
             return None;
@@ -199,7 +211,7 @@ impl Differences {
             .collect();
         Some(PointsWait {
             why: whys.join("; "),
-            by: match open.iter().all(|(lack, _)| lack.is_the_owners()) {
+            by: match open.iter().all(|(lack, _)| lack.is_asked()) {
                 true => Mover::Nobody(Comes::Answer),
                 // Only the lead of the rows gives a word on them.
                 false => Mover::Lead,
@@ -222,7 +234,7 @@ impl fmt::Display for Again {
         let stand: Vec<String> = self.stand.iter().map(ToString::to_string).collect();
         write!(
             f,
-            "{}: {OWNER} is not asked about your `changed` yet, since {OWNER} agreed to {} on that order before. Say once more \
+            "{}: {OWNER} is not asked about your `changed` yet, since {} on that order goes ahead already. Say once more \
              whether yours is the same",
             self.point,
             stand.join(" and ")
@@ -251,7 +263,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             task: task.clone(),
             row: row.to_owned(),
         });
-        let found = self.differences_of(&rows.collect())?.into_iter();
+        let found = self.differences_of(&rows.collect(), None)?.into_iter();
         Ok(found.map(|(row, on)| (row.row, on)).collect())
     }
 
@@ -276,7 +288,9 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                 row: row.clone(),
             }));
         }
-        Ok(self.together(self.differences_of(&rows)?.into_values()))
+        let name = pr.name();
+        let repo = name.pull_request().map(|pr| &pr.repo);
+        Ok(self.together(self.differences_of(&rows, repo)?.into_values()))
     }
 
     fn together(&self, rows: impl Iterator<Item = Differences>) -> Differences {
@@ -288,10 +302,11 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
     }
 
     /// The differences on each of `rows`, as they stand now. The log is read once, and the daemon is asked once, only where
-    /// there is one.
+    /// there is one. An older decision has to cover `repo` too, that of a request of the rows.
     fn differences_of(
         &self,
         rows: &BTreeSet<Subtask>,
+        repo: Option<&Repo>,
     ) -> Result<BTreeMap<Subtask, Differences>, CompanyError> {
         let asks = self.config.routing.asks_word;
         let mut found = BTreeMap::new();
@@ -299,42 +314,54 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             return Ok(found);
         }
         let store = self.store.as_ref();
-        let words = OrderWords::read(asks, store, store.now())?;
+        let words = OrderWords::read(asks, self.build, store, store.now())?;
+        let plans = rows.iter().map(|row| &row.task).collect::<BTreeSet<_>>();
+        let plans = plans.into_iter().map(|task| {
+            Ok((task, store.load(task.as_str())?, store.plan(task.as_str())?))
+        });
+        let plans: Vec<_> = plans.collect::<Result<_, CompanyError>>()?;
+        let works = plans.iter().flat_map(|(id, task, plan)| {
+            let all = plan.every().iter();
+            all.map(|row| RowWork::of(id, task, row).and(repo))
+        });
+        let works: Vec<RowWork> =
+            works.filter(|work| rows.contains(&work.text.row)).collect();
+        let is_asked = |work: &RowWork| {
+            !words.standing(&work.text).is_empty()
+                || words.given_behind(&work.text).any(|one| one.not_built)
+        };
+        let told = match works.iter().any(is_asked) {
+            true => {
+                let tasks: Vec<TaskId> =
+                    plans.iter().map(|(id, ..)| (*id).clone()).collect();
+                self.questions.of(&tasks)?
+            }
+            false => TaskQuestions::default(),
+        };
+        let states = told.differences();
         let given = |difference: &Difference| Given {
             difference: difference.clone(),
             points: words.points_about(difference),
         };
-        let tasks: BTreeSet<&TaskId> = rows.iter().map(|row| &row.task).collect();
-        let tasks: Vec<TaskId> = tasks.into_iter().cloned().collect();
-        for task in &tasks {
-            let plan = store.plan(task.as_str())?;
-            let texts = plan.every().iter().map(|row| RowText::of(task, row));
-            for row in texts.filter(|text| rows.contains(&text.row)) {
-                let standing = words.standing(&row).into_iter();
-                let standing = standing.map(|difference| Standing {
-                    given: given(difference),
-                    row: row.row.clone(),
-                });
-                let on = Differences {
-                    asks,
-                    standing: standing.collect(),
-                    others: words.given_behind(&row).map(given).collect(),
-                    told: None,
-                    worded: words.worded(&row).into_iter().collect(),
-                    silent: words.silent_on(&row).into_iter().collect(),
-                };
-                found.insert(row.row, on.without_doubles());
-            }
-        }
-        let is_asked = |on: &Differences| {
-            !on.standing.is_empty()
-                || on.others.iter().any(|one| one.difference.not_built)
-        };
-        if found.values().any(is_asked) {
-            let told = self.questions.of(&tasks)?;
-            for on in found.values_mut() {
-                on.told = told.differences().cloned();
-            }
+        for work in works {
+            let standing = words.standing(&work.text).into_iter();
+            let standing = standing.map(|difference| Standing {
+                given: given(difference),
+                row: work.text.row.clone(),
+                stand: words.stand(difference, &work, states),
+            });
+            let wishes = words.given_behind(&work.text).filter(|one| one.not_built);
+            let on = Differences {
+                asks,
+                standing: standing.collect(),
+                others: words.given_behind(&work.text).map(given).collect(),
+                wishes: wishes
+                    .map(|one| (one.id, words.stand(one, &work, states)))
+                    .collect(),
+                worded: words.worded(&work.text).into_iter().collect(),
+                silent: words.silent_on(&work.text).into_iter().collect(),
+            };
+            found.insert(work.text.row, on.without_doubles());
         }
         Ok(found)
     }
@@ -368,27 +395,31 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let closed = self.build.closed_tasks().map_err(Refusal::of)?;
         let reader = Reader::member(store, &self.session, closed);
         let ledger = Ledger::of(store)?;
-        let told = |one: &Difference| {
-            let state = on.told(one.id).map_or_else(
+        let told = |one: &Difference, stand: Option<DifferenceStand>| {
+            let stand = stand.map_or_else(
                 || format!("how it stands with {OWNER} is not known"),
-                |state| state.to_string(),
+                |stand| stand.to_string(),
             );
             format!(
-                "\n- {}. {state}",
+                "\n- {}. {stand}",
                 ledger.difference_for(one, store, &reader)
             )
         };
         let lines = on.worded.iter().map(|order| {
+            let mut shown = BTreeSet::new();
             let standing = on.standing.iter().map(|one| &one.given.difference);
             let differs: String = standing
-                .filter(|one| one.id.order == *order)
-                .map(told)
+                .filter(|one| one.id.order == *order && shown.insert(one.id))
+                .map(|one| told(one, on.stand(one.id)))
                 .collect();
-            let others = on.others.iter().map(|one| &one.difference);
-            let not_built: String = others
-                .filter(|one| one.id.order == *order && one.not_built)
-                .map(told)
-                .collect();
+            let wishes = on.others.iter().map(|one| &one.difference);
+            let wishes = wishes.filter(|one| one.id.order == *order && one.not_built);
+            let wishes = |by_older: bool| -> String {
+                let wishes = wishes.clone().filter(|one| one.by.is_some() == by_older);
+                let stand = |one: &Difference| on.wishes.get(&one.id).copied().flatten();
+                wishes.map(|one| told(one, stand(one))).collect()
+            };
+            let (not_built, settled) = (wishes(false), wishes(true));
             let says = match differs.is_empty() {
                 false => format!(":{differs}"),
                 true if on.silent.contains(order) => {
@@ -400,7 +431,13 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                 true => String::new(),
                 false => format!("\nNo row builds these of it:{not_built}"),
             };
-            format!("The word on {order}, given beside yours{says}{without}\n")
+            let older = match settled.is_empty() {
+                true => String::new(),
+                false => {
+                    format!("\nOlder words are said to answer these of it:{settled}")
+                }
+            };
+            format!("The word on {order}, given beside yours{says}{without}{older}\n")
         });
         Ok(lines.collect())
     }

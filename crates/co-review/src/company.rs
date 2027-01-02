@@ -941,12 +941,12 @@ impl Company<'_> {
         }
         let mut worded: Vec<DecisionId> = words.iter().map(|word| word.order).collect();
         worded.dedup();
+        let differs = words.iter().flat_map(|word| &word.otherwise);
+        let differs: Vec<DifferenceId> = differs.map(|one| one.id).collect();
         if !words.is_empty() {
             let lines: Vec<_> = words.iter().map(WordGiven::line).collect();
             write.add_rows(&lines, "what will be otherwise than an order says")?;
-            let new = words.iter().flat_map(|word| &word.otherwise);
-            let new: Vec<DifferenceId> = new.map(|one| one.id).collect();
-            self.can_ask(write, &new, None)?;
+            self.can_ask(write, &differs, None)?;
         }
         if rewrite.file == HandFile::Plan {
             self.tells_opened(write, rewrite.task_id, (&before, &after))?;
@@ -964,6 +964,7 @@ impl Company<'_> {
             lost,
             audits: Vec::new(),
             worded,
+            differs,
         })
     }
 

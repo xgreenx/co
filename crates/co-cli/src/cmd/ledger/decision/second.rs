@@ -1,0 +1,90 @@
+//! What a second person reads before they say whether an older decision of the owner's settles a difference.
+
+use std::fmt;
+
+use co_core::company::OWNER;
+use co_ledger::decisions::{
+    Case,
+    Decision,
+    Quoted as Place,
+    Texts,
+};
+
+use crate::cmd::word::Quoted;
+
+/// The texts of a difference that an older decision is said to settle, each in whole, with the commands that answer.
+pub(crate) struct CaseTold<'c, 'l>(pub(crate) &'c Case<'l>);
+
+impl CaseTold<'_, '_> {
+    /// `decision`'s words in whole as `texts` has them, with the question that they answer.
+    fn words(
+        f: &mut fmt::Formatter<'_>,
+        decision: &Decision,
+        texts: &Texts,
+    ) -> fmt::Result {
+        if let Some(question) = &texts.question {
+            writeln!(f, "What we asked, not {OWNER}'s words:")?;
+            write!(f, "{}", Quoted(question))?;
+        }
+        writeln!(f, "{OWNER} in {}, {}:", decision.id, decision.said.short())?;
+        write!(f, "{}", Quoted(&texts.text))?;
+        match &texts.kept_by {
+            Some(_) => writeln!(f, "{texts}"),
+            None => Ok(()),
+        }
+    }
+}
+
+impl fmt::Display for CaseTold<'_, '_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Case {
+            difference,
+            before,
+            older,
+            order,
+            older_texts,
+            order_texts,
+            quoted,
+            later,
+        } = self.0;
+        let id = difference.id;
+        writeln!(
+            f,
+            "{id} waits for your word: do older words of {OWNER}'s settle it, so that {OWNER} is not asked again?\n{difference}\n\n\
+             The newer words, in whole."
+        )?;
+        Self::words(f, order, order_texts)?;
+        writeln!(f, "\nThe older ones, in whole.")?;
+        // A word from the page holds its question in its own sentence.
+        if older_texts.question.is_none() && older.word.is_none() {
+            writeln!(
+                f,
+                "No question of ours is kept with them: where they only answer one, as a yes does, that is a doubt."
+            )?;
+        }
+        Self::words(f, older, older_texts)?;
+        if *quoted == Some(Place::Beside) {
+            writeln!(
+                f,
+                "“{}” stands there in no decision's own words.",
+                before.words
+            )?;
+        }
+        if !later.is_empty() {
+            writeln!(
+                f,
+                "\nLater words nearest to the subject. One that speaks against the older ones is a doubt, also where nobody recorded that \
+                 it replaces them."
+            )?;
+        }
+        for (one, texts) in later {
+            writeln!(f, "{}, {}:", one.id, one.said.short())?;
+            write!(f, "{}", Quoted(&texts.words))?;
+        }
+        writeln!(
+            f,
+            "\nThey fit, for the same subject and the same work: `co decision confirm {id}`. In doubt: `co decision confirm {id} \
+             --doubt \"<why>\"`, and {OWNER} is asked."
+        )
+    }
+}

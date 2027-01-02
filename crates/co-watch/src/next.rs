@@ -12,6 +12,7 @@ use co_core::{
     At,
     Beginning as _,
     Body,
+    Build,
     ChangeName,
     CompanyRoles,
     DecisionId,
@@ -36,11 +37,16 @@ use co_github::{
 use co_ledger::{
     decisions::{
         Because,
+        Difference,
+        DifferencePlans,
+        DifferenceStates,
         KeptLedger,
         Ledger,
         Mark,
+        Moment,
         OrderWords,
         Saying,
+        Scales,
         Source,
     },
     notes::{
@@ -205,6 +211,7 @@ impl Answer<NextRoute> for Nexts {
             store: &self.store,
             staff: Some(&self.staff),
             limits: &set.limits,
+            build: &set.build,
             asks_word: set.config.routing.asks_word,
             told: Some(told.by(&set.config)),
             movers: Some(&*self.movers),
@@ -608,6 +615,9 @@ pub struct Next {
     /// Those it confirms as the second person: as the lead what a manager said, as a manager what the lead said.
     #[serde(default)]
     pub unconfirmed: Vec<Unconfirmed>,
+    /// The differences from orders that an older decision of the owner's is said to settle, which it confirms as the second person.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub older: Vec<DifferenceId>,
     /// The owner's lines said to hold no decision that it confirms as the second person.
     #[serde(default)]
     pub marked: Vec<Marked>,
@@ -824,6 +834,9 @@ pub enum NextError {
     /// The store did not read.
     #[error(transparent)]
     Store(#[from] StoreError),
+    /// Who confirms an older decision did not read.
+    #[error("the second person of an older decision: {0}")]
+    Older(Refusal),
     /// The staff's roster did not read.
     #[error(transparent)]
     Roster(#[from] RosterError),
@@ -848,6 +861,8 @@ pub struct Reads<'r> {
     pub staff: Option<&'r KeptStaff>,
     /// What the members never take, which says who is off.
     pub limits: &'r StaffLimits,
+    /// The settings' folder: the projects, and the tasks whose texts stay with their members.
+    pub build: &'r Build,
     /// Whether the company's settings ask for a word on the owner's orders.
     pub asks_word: bool,
     /// What GitHub last told of the open requests, with the settings that tell which reviews each needs.
@@ -952,6 +967,54 @@ impl Reads<'_> {
             }
         }
         Ok(())
+    }
+
+    /// The differences that wait for `member` as the second person, where the owner's answers are `states`.
+    fn older(
+        &self,
+        tasks: &[Arc<Task>],
+        member: &str,
+        states: &DifferenceStates,
+    ) -> Result<Vec<DifferenceId>, NextError> {
+        let Some(ledger) = self.ledger.filter(|_| self.asks_word) else {
+            return Ok(Vec::new());
+        };
+        let waiting = ledger.unconfirmed_differences().into_iter();
+        let waiting: Vec<&Difference> =
+            waiting.filter_map(|id| ledger.difference(id)).collect();
+        if waiting.is_empty() {
+            return Ok(Vec::new());
+        }
+        let plans = DifferencePlans::of(
+            ledger,
+            tasks,
+            |id| self.store.plan(id),
+            waiting.iter().copied(),
+        )
+        .map_err(NextError::Older)?;
+        let projects = OrderWords::<Ledger, ReadStore>::projects(self.build);
+        let moment = Moment::at(self.store, self.store.now().utc_day());
+        let scales = Scales {
+            ledger,
+            moment: &moment,
+            projects: &projects,
+        };
+        let mut mine = Vec::new();
+        for one in waiting {
+            let rows = ledger.touched_works(one, &plans);
+            if !scales.is_unconfirmed(one, &rows, states)
+                || !ledger.is_needed(one, &plans, &moment)
+            {
+                continue;
+            }
+            let seconds = scales
+                .seconds(one, &rows, self.store, self.build)
+                .map_err(NextError::Older)?;
+            if seconds.iter().any(|second| second == member) {
+                mine.push(one.id);
+            }
+        }
+        Ok(mine)
     }
 
     /// The decisions of `task` that ask for nothing to be built and wait for `second` to confirm them.
@@ -1063,10 +1126,14 @@ impl Next {
         let none = Ledger::default();
         let words = reads.ledger.map(|ledger| {
             let ledger = if reads.asks_word { ledger } else { &none };
-            OrderWords::of(ledger, reads.store, reads.store.now())
+            let projects = OrderWords::<Ledger, ReadStore>::projects(reads.build);
+            OrderWords::of(ledger, projects, reads.store, reads.store.now())
         });
         if let Some(words) = &words {
             (next.own, next.resting) = around.own(&tasks, member, &questions, words)?;
+            if let Some(states) = questions.differences() {
+                next.older = reads.older(&tasks, member, states)?;
+            }
             if let Some(states) = questions.differences().filter(|_| manager) {
                 let open = words.open_orders(states).into_iter();
                 let unplaced = open.map(|(order, sentences)| Unplaced {
@@ -1212,6 +1279,7 @@ impl fmt::Display for Next {
             && self.unbuilt.is_empty()
             && self.unsaid.is_empty()
             && self.unconfirmed.is_empty()
+            && self.older.is_empty()
             && self.marked.is_empty()
             && self.undecided.is_empty();
         let none = none
@@ -1270,6 +1338,14 @@ impl fmt::Display for Next {
         }
         for unconfirmed in &self.unconfirmed {
             writeln!(f, "confirm: {unconfirmed}")?;
+        }
+        for id in &self.older {
+            writeln!(
+                f,
+                "confirm: {id}: an older decision is said to settle it: `co decision show {} --said` prints the texts, \
+                 `co decision confirm {id}` answers",
+                id.order
+            )?;
         }
         for unplaced in &self.unplaced {
             writeln!(f, "no place: {unplaced}")?;

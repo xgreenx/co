@@ -19,6 +19,7 @@ use co_core::{
     Build,
     Clock,
     DecisionId,
+    DifferenceId,
     Late,
     MemberName,
     Presence,
@@ -392,6 +393,36 @@ pub struct Settled {
     /// asks for nothing. Those that the page may not show are left out.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub without_work: Vec<WithoutWork>,
+    /// What is done otherwise than it says, or gets no work, by older words of the owner's, for the owner to look at. Those that the
+    /// page may not show are left out.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub by_older: Vec<ByOlder>,
+}
+
+/// An older decision that is said to settle a difference, in the place of a question to the owner.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ByOlder {
+    /// The difference.
+    pub id: DifferenceId,
+    /// The owner's newer words that it is from.
+    pub newer: Line,
+    /// What comes instead.
+    pub instead: Line,
+    /// The older decision.
+    pub decision: DecisionId,
+    /// The owner's words there.
+    pub words: Line,
+    /// What we had asked before those.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub question: Option<Line>,
+    /// Why they fit, as whoever gave the difference says.
+    pub fits: Line,
+    /// Who said as the second person whether they do; none while nobody did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by: Option<Line>,
+    /// Why that one doubts it, so that the owner is asked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub doubt: Option<Line>,
 }
 
 /// A sentence of the owner's that gets no work of its own.
@@ -1028,10 +1059,41 @@ impl Judge<'_> {
                     text: self.reader.line(&decision.settles, &repos),
                     replaced_by: by.map(|by| by.id),
                     without_work: self.without_work(ledger.placed(decision.id), &repos),
+                    by_older: self.by_older(decision.id, ledger, &repos),
                 });
             }
         }
         Some(settled)
+    }
+
+    /// The differences from `order`, a decision in `repos`, that an older decision is said to settle.
+    fn by_older(
+        &self,
+        order: DecisionId,
+        ledger: &Ledger,
+        repos: &[Repo],
+    ) -> Vec<ByOlder> {
+        let shown = ledger.differences(order).filter_map(|one| {
+            let before = one.by.as_ref()?;
+            let older = ledger.recorded(before.decision)?;
+            let of_older = self.reader.repos_of(older, self.places)?;
+            let line = |text: &str| self.reader.line(text, repos);
+            let older_line = |text: &str| self.reader.line(text, &of_older);
+            let fits = ledger.fits_of(one.id);
+            let question = older.question.as_ref();
+            Some(ByOlder {
+                id: one.id,
+                newer: line(ledger.words_behind(one)?)?,
+                instead: line(&one.instead.proposed)?,
+                decision: before.decision,
+                words: older_line(&before.words)?,
+                question: question.and_then(|asked| older_line(&asked.text)),
+                fits: line(&before.fits)?,
+                by: fits.and_then(|fits| line(&fits.by)),
+                doubt: fits.and_then(|fits| line(fits.doubt.as_ref()?)),
+            })
+        });
+        shown.collect()
     }
 
     /// Those of `placed`, sentences of a decision in `repos`, that get no work.

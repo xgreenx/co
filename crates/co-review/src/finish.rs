@@ -668,7 +668,7 @@ impl Company<'_> {
                 .into());
             }
             let tasks = write.tasks()?.tasks;
-            let word = OrderWords::read(self.config.routing.asks_word, write, write.now())?;
+            let word = OrderWords::read(self.config.routing.asks_word, self.build, write, write.now())?;
             let before = Waits::of(&tasks, |id| write.plan(id), &told, &word)?;
             let own = task.member_of(&self.session).unwrap_or(&self.session.id);
             let by = task.name_of(own, &staff).to_owned();
@@ -786,6 +786,7 @@ impl Company<'_> {
             lost: Vec::new(),
             audits: Vec::new(),
             worded: Vec::new(),
+            differs: Vec::new(),
         };
         let of = Subtask {
             task: task_id.clone(),
@@ -798,7 +799,12 @@ impl Company<'_> {
         let (results, parts) = (finished.results.clone(), finished.parts.clone());
         let task = self.append(write, task_id.as_str(), finished.into(), None)?;
         self.print_decisions(write, task_id.as_str())?;
-        let word = OrderWords::read(self.config.routing.asks_word, write, write.now())?;
+        let word = OrderWords::read(
+            self.config.routing.asks_word,
+            self.build,
+            write,
+            write.now(),
+        )?;
         let after = Waits::of(
             &write.tasks()?.tasks,
             |id| write.plan(id),

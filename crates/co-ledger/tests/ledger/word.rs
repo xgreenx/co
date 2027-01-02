@@ -21,6 +21,7 @@ use co_ledger::{
     decisions::{
         Decision,
         DifferencePlans,
+        DifferenceStand,
         DifferenceState,
         DifferenceStates,
         Draft,
@@ -59,19 +60,19 @@ use co_store::{
 
 use crate::decisions::approvals;
 
-type Outcome<T = ()> = Result<T, Box<dyn Error>>;
+pub(crate) type Outcome<T = ()> = Result<T, Box<dyn Error>>;
 
-const TASK: &str = "T-0001";
+pub(crate) const TASK: &str = "T-0001";
 const PLAN: &str = "| task | owner | feature | what | gives | state |\n|---|---|---|---|---|---|\n\
                     | Tea | free (developer) | Tea | pours it | tea | open |\n\
                     | Pot | free (developer) | Tea | holds it | a pot | open |\n\
                     | Cake | free (developer) | Cake | bakes it | cake | open |\n";
 
 /// A company with T-0001, whose rows are [`PLAN`], and T-0008, whose texts stay with its members.
-struct Shop(TaskFolder);
+pub(crate) struct Shop(pub(crate) TaskFolder);
 
 /// The message `n` with `text`.
-fn message(n: u32, text: &str) -> Outcome<Message> {
+pub(crate) fn message(n: u32, text: &str) -> Outcome<Message> {
     Ok(Message {
         id: format!("0a1b2c3d-0000-4000-8000-{n:012}").parse()?,
         session: "5e6f7a8b-9c0d-4e1f-8a2b-3c4d5e6f7a8b".to_owned(),
@@ -82,7 +83,7 @@ fn message(n: u32, text: &str) -> Outcome<Message> {
 }
 
 impl Shop {
-    fn open() -> Outcome<Shop> {
+    pub(crate) fn open() -> Outcome<Shop> {
         let folder = TaskFolder::open();
         folder.staffed();
         folder.create_up_to("T-0008", "Sealed", &session("local_keeper"));
@@ -91,12 +92,12 @@ impl Shop {
         Ok(shop)
     }
 
-    fn plans(&self, text: &str) -> Outcome {
+    pub(crate) fn plans(&self, text: &str) -> Outcome {
         Ok(fs::write(self.0.root().join(TASK).join("plan.md"), text)?)
     }
 
     /// Records an order of `task` on all of `message` for the features of `parts`, each with its words.
-    fn order(
+    pub(crate) fn order(
         &self,
         task: &str,
         message: &Message,
@@ -140,12 +141,17 @@ impl Shop {
         Ok(decision.id)
     }
 
-    fn ledger(&self) -> Outcome<Ledger> {
+    pub(crate) fn ledger(&self) -> Outcome<Ledger> {
         Ok(Ledger::of(self.0.store())?)
     }
 
     /// Records `says` on `order`, for the rows of T-0001 named `rows`.
-    fn says(&self, order: DecisionId, says: &Says, rows: &[&str]) -> Outcome<WordGiven> {
+    pub(crate) fn says(
+        &self,
+        order: DecisionId,
+        says: &Says,
+        rows: &[&str],
+    ) -> Outcome<WordGiven> {
         self.says_beside(order, says, rows, &[])
     }
 
@@ -196,21 +202,26 @@ impl Shop {
     }
 
     /// Why `says` is refused on `order` for `rows`.
-    fn refused(&self, order: DecisionId, says: &Says, rows: &[&str]) -> Outcome<String> {
+    pub(crate) fn refused(
+        &self,
+        order: DecisionId,
+        says: &Says,
+        rows: &[&str],
+    ) -> Outcome<String> {
         match self.says(order, says, rows) {
             Ok(word) => Err(format!("it stands: {word:?}").into()),
             Err(why) => Ok(why.to_string()),
         }
     }
 
-    fn row(&self, id: &str) -> Outcome<RowText> {
+    pub(crate) fn row(&self, id: &str) -> Outcome<RowText> {
         let plan = self.0.store().plan(TASK)?;
         let row = plan.every().iter().find(|row| row.id() == id);
         Ok(RowText::of(&TASK.parse()?, row.ok_or("no such row")?))
     }
 
     /// The sentences of `order` without a place, each as `<number> <words>`, with `…` behind one that a further decision takes.
-    fn open_of(
+    pub(crate) fn open_of(
         &self,
         order: DecisionId,
         states: &DifferenceStates,
@@ -218,7 +229,9 @@ impl Shop {
         let ledger = self.ledger()?;
         let held = ledger.recorded(order).ok_or("no order")?;
         let typed = ledger.typed(held, self.0.store())?;
-        let open = ledger.open_sentences(held, &typed, &[], states);
+        let open = ledger.open_sentences(held, &typed, &[], |id| {
+            DifferenceStand::Asked(states.of(id))
+        });
         let lines = open.iter().map(|one| {
             let follows = if one.follows { "…" } else { "" };
             format!("{} {}{follows}", one.number, one.text)
@@ -256,13 +269,13 @@ impl Shop {
     }
 
     /// What `row` lacks where the differences stand as `states` tells.
-    fn lacks(
+    pub(crate) fn lacks(
         &self,
         row: &str,
         states: Option<&DifferenceStates>,
     ) -> Outcome<Vec<WordLack>> {
         let store = self.0.store();
-        let words = OrderWords::read(true, store, store.now())?;
+        let words = OrderWords::read(true, self.0.build(), store, store.now())?;
         let mut lacks = words.lacks(TASK, &*store.plan(TASK)?, states);
         Ok(lacks.remove(row).unwrap_or_default())
     }
@@ -275,7 +288,7 @@ impl Shop {
     }
 }
 
-fn otherwise(what: &[&str]) -> Outcome<Says> {
+pub(crate) fn otherwise(what: &[&str]) -> Outcome<Says> {
     Ok(Says {
         otherwise: what
             .iter()
@@ -310,7 +323,7 @@ fn what_the_features_leave_needs_a_place() -> Outcome {
         ["1 not today.", "2 Be kind.", "4 Be kind."]
     );
     let says = Says {
-        settled: "1".parse()?,
+        settled: vec!["1".parse()?],
         no_wish: "2".parse()?,
         ..Says::default()
     };
@@ -552,7 +565,7 @@ fn a_question_is_needed_while_something_rests_on_it() -> Outcome {
     );
     for says in [
         Says {
-            settled: "3".parse()?,
+            settled: vec!["3".parse()?],
             ..Says::default()
         },
         Says {
@@ -644,7 +657,7 @@ fn a_row_lacks_what_its_order_leaves_open() -> Outcome {
         "it is still to come"
     );
     let settled = Says {
-        settled: "3".parse()?,
+        settled: vec!["3".parse()?],
         ..Says::default()
     };
     shop.says(order, &settled, &[])?;
@@ -660,7 +673,13 @@ fn a_row_lacks_what_its_order_leaves_open() -> Outcome {
         DifferenceState::Refused,
     ] {
         let lacks = shop.lacks("Tea", Some(&stands(state)))?;
-        assert_eq!(lacks, [WordLack::Difference(d1, Some(state))]);
+        assert_eq!(
+            lacks,
+            [WordLack::Difference(
+                d1,
+                Some(DifferenceStand::Asked(state))
+            )]
+        );
         assert!(shop.lacks("Cake", Some(&stands(state)))?.is_empty());
     }
     let agreed = stands(DifferenceState::Agreed);
@@ -735,6 +754,7 @@ fn marked_words_stay_with_their_members_wherever_a_word_tells_them() -> Outcome 
         whole: "Hide the key.",
         text: "the key",
         follows: false,
+        unsettled: None,
     };
     for (key, shows) in [("keeper", true), ("developer", false)] {
         let session = session(&format!("local_{key}"));

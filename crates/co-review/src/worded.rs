@@ -18,9 +18,11 @@ use co_ledger::{
         DifferencePlans,
         Ledger,
         Moment,
+        OrderWords,
         Reader,
         RowText,
         Says,
+        Scales,
         WordFor,
         WordGiven,
         WordOn,
@@ -108,8 +110,7 @@ impl Asking<'_> {
         differences: impl IntoIterator<Item = &'d Difference>,
     ) -> Result<(), Refusal> {
         for difference in differences {
-            let words = self.ledger.words_behind(difference).unwrap_or_default();
-            Differ::check(self.about(difference)?, difference, words)?;
+            Differ::check(self.about(difference)?, difference, self.ledger)?;
         }
         Ok(())
     }
@@ -186,7 +187,8 @@ impl PlanChange<'_> {
 }
 
 impl Company<'_> {
-    /// Refused where no question can put one of `differences`, which are in `write`, to the owner.
+    /// Refused where no question can put one of `differences`, which are in `write`, to the owner, or where an older decision that
+    /// one names cannot stand in the place of the question.
     pub fn can_ask(
         &self,
         write: &Write<'_>,
@@ -213,6 +215,17 @@ impl Company<'_> {
             plans: &plans,
             task,
         };
+        let projects = OrderWords::<Ledger, Write<'_>>::projects(self.build);
+        let scales = Scales {
+            ledger: &ledger,
+            moment: &Moment::at(write, write.now().utc_day()),
+            projects: &projects,
+        };
+        for one in &held {
+            if let Some(before) = &one.by {
+                scales.check(one, before, &ledger.touched_works(one, &plans))?;
+            }
+        }
         Ok(asking.check(held)?)
     }
 

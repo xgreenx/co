@@ -35,6 +35,7 @@ use co_core::{
     Clock as _,
     Config,
     Decision,
+    DifferenceId,
     Instead,
     MergesWithoutOwner,
     Message,
@@ -411,6 +412,7 @@ impl Desk {
             store: self.folder.store(),
             staff: None,
             limits: &self.limits,
+            build: self.folder.build(),
             asks_word: true,
             told: told.map(|told| told.by(&self.config)),
             movers: None,
@@ -1247,6 +1249,71 @@ fn an_order_without_its_word_is_the_managers_and_its_row_the_leads() {
     assert_eq!((other.unworded, other.unplaced), (Vec::new(), Vec::new()));
 }
 
+/// Breaks: leave out a difference that waits for a second person; name it to whoever gave it or to another; or keep it once that one
+/// spoke.
+#[test]
+fn a_second_person_sees_the_older_decision_that_waits_for_them() {
+    let desk = Desk::open();
+    let log = desk.folder.root().join("decisions");
+    fs::create_dir_all(&log).expect("the ledger's folder");
+    let added = |id: &str, said: &str, words: &str, reach: &str| {
+        format!(
+            "{{\"v\":1,\"kind\":\"added\",\"id\":\"{id}\",\"at\":\"{AT}\",\"said\":\"{said}\",\"words\":\"{words}\",\
+             \"settles\":\"s\",\"task\":\"{}\",\"source\":\"chat:1\",\"supersedes\":\"\",\
+             \"reach\":{{\"level\":\"company\",\"ends\":\"replaced\"}}{reach}}}\n",
+            desk.task
+        )
+    };
+    let wanted = format!(",\"wanted\":{{\"features\":[\"{}/Talk\"]}}", desk.task);
+    let id: DifferenceId = "P-0002/d1".parse().expect("a difference");
+    let word = WordGiven {
+        order: id.order,
+        places: Vec::new(),
+        otherwise: vec![Difference {
+            id,
+            on: On::Sentence("Open them.".to_owned()),
+            instead: Instead {
+                proposed: "a list".to_owned(),
+                why: "they are many".to_owned(),
+            },
+            rows: Vec::new(),
+            not_built: false,
+            by: Some("P-0001=Lists will do; fits: the same".parse().expect("one")),
+        }],
+        again: Vec::new(),
+        dropped: Vec::new(),
+        rows: Vec::new(),
+        by: "dry-team-lead".to_owned(),
+        at: AT.parse().expect("a time"),
+    };
+    let lines = [
+        added("P-0001", "2026-11-01", "Lists will do.", ""),
+        added("P-0002", "2026-12-17", "Open them.", &wanted),
+        word.line().line().expect("a line") + "\n",
+    ];
+    fs::write(log.join("events.jsonl"), lines.concat()).expect("the ledger");
+    let next = |key: &str| desk.next(key, None, &mut NoCarry).expect("the moves");
+    assert_eq!(next("manager").older, [id]);
+    assert!(
+        next("manager")
+            .to_string()
+            .contains("`co decision confirm P-0002/d1`")
+    );
+    for key in ["team-lead", "developer"] {
+        assert_eq!(next(key).older, [], "{key}");
+    }
+    let fits = Fits {
+        difference: id,
+        decision: "P-0001".parse().expect("a decision"),
+        doubt: None,
+        by: "dry-manager".to_owned(),
+        at: AT.parse().expect("a time"),
+    };
+    let said = fits.line().line().expect("a line") + "\n";
+    fs::write(log.join("events.jsonl"), lines.concat() + &said).expect("the ledger");
+    assert_eq!(next("manager").older, []);
+}
+
 /// Break: leave out a row with a request whose difference from an order nobody has put to the owner yet.
 #[test]
 fn a_member_sees_the_row_that_rests_for_a_difference_nobody_asked_about() {
@@ -1282,6 +1349,7 @@ fn a_member_sees_the_row_that_rests_for_a_difference_nobody_asked_about() {
             },
             rows: vec![room.clone()],
             not_built: false,
+            by: None,
         }],
         again: Vec::new(),
         dropped: Vec::new(),
@@ -2080,6 +2148,7 @@ fn only_the_queues_asks_and_owed_answers_print() {
         store: desk.folder.store(),
         staff: None,
         limits: &StaffLimits::default(),
+        build: desk.folder.build(),
         asks_word: false,
         told: None,
         movers: None,
@@ -4299,6 +4368,7 @@ fn developer_next_reads_no_plan_and_carries_the_hold() {
         store: desk.folder.store(),
         staff: Some(&staff),
         limits: &StaffLimits::default(),
+        build: desk.folder.build(),
         asks_word: false,
         told: None,
         movers: None,

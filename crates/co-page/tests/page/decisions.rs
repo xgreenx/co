@@ -16,6 +16,7 @@ use co_core::{
 use co_ledger::decisions::{
     Draft,
     Ends,
+    Fits,
     KeptLedger,
     Ledger,
     Level,
@@ -98,6 +99,15 @@ impl Page {
         let log = folder.join(CURRENT);
         let text = fs::read_to_string(&log).expect("the log");
         let line = word.line().line().expect("a line");
+        fs::write(log, format!("{text}{line}\n")).expect("the log");
+    }
+
+    /// The log holds `fits` too.
+    pub(crate) fn fits(&self, fits: &Fits) {
+        let folder = self.home.path().join("tasks").join(DecisionLine::FOLDER);
+        let log = folder.join(CURRENT);
+        let text = fs::read_to_string(&log).expect("the log");
+        let line = fits.line().line().expect("a line");
         fs::write(log, format!("{text}{line}\n")).expect("the log");
     }
 

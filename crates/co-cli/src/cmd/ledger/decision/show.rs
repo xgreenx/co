@@ -16,12 +16,18 @@ use co_ledger::decisions::{
     Ledger,
     Message,
     Moment,
+    OrderWords,
     Proof,
     Reader,
+    Scales,
     Texts,
 };
+use co_store::store::ReadStore;
 
-use super::WordTold;
+use super::{
+    WordTold,
+    second::CaseTold,
+};
 use crate::cmd::{
     daemon::chat::Chat,
     ledger::Office,
@@ -95,6 +101,36 @@ impl fmt::Display for Today {
 }
 
 impl DecisionShow {
+    /// The texts of each difference from it that an older decision is said to settle, for a second person, and what that one said.
+    fn cases(
+        &self,
+        ledger: &Ledger,
+        office: &Office<'_>,
+        reader: &Reader<'_>,
+    ) -> Result<String, Refusal> {
+        let moment = Moment::at(office.store, office.today());
+        let projects = OrderWords::<Ledger, ReadStore>::projects(office.build);
+        let scales = Scales {
+            ledger,
+            moment: &moment,
+            projects: &projects,
+        };
+        let by_older = ledger.differences(self.id).filter(|one| {
+            one.by.is_some() && ledger.shows_difference(one, office.store, reader)
+        });
+        let told = by_older.filter_map(|one| match ledger.fits_of(one.id) {
+            None => {
+                let case = ledger.case(one.id, &scales, reader)?;
+                Some(format!("\n{}", CaseTold(&case)))
+            }
+            Some(fits) => Some(match &fits.doubt {
+                None => format!("{}: {} confirmed it.\n", one.id, fits.by),
+                Some(doubt) => format!("{}: {} doubts it: {doubt}\n", one.id, fits.by),
+            }),
+        });
+        Ok(told.collect())
+    }
+
     /// The decision whole, and whether it holds at this moment.
     pub fn run(self, office: &Office<'_>) -> Result<String, Refusal> {
         let ledger = Ledger::of(office.store)?;
@@ -128,7 +164,7 @@ impl DecisionShow {
                 "A word on it was given: `co decision show {} --said` prints it.\n",
                 self.id
             ),
-            (false, true) => words.concat(),
+            (false, true) => words.concat() + &self.cases(&ledger, office, &reader)?,
         };
         Ok(format!("{whole}{said}"))
     }

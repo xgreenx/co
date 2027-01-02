@@ -583,6 +583,8 @@ pub struct Planned {
     pub audits: Vec<(String, PullRequestRef)>,
     /// The orders of the owner's on which a word came with it.
     pub worded: Vec<DecisionId>,
+    /// The differences that it gives first.
+    pub differs: Vec<DifferenceId>,
 }
 
 impl Planned {

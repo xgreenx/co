@@ -527,7 +527,12 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let told = self.questions_of(open.tasks())?;
         let plan = |id: &str| store.plan(id);
         let needs = self.offer_needs(store, &open);
-        let word = OrderWords::read(self.config.routing.asks_word, store, store.now())?;
+        let word = OrderWords::read(
+            self.config.routing.asks_word,
+            self.build,
+            store,
+            store.now(),
+        )?;
         let board = Board::of(self.crew(roster), open, plan, &told, &word)?;
         Ok(board.offering(needs).told(self.stages.stages()))
     }
@@ -543,7 +548,12 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
     ) -> Result<Board<'r>, CompanyError> {
         let needs = self.offer_needs(write, &open);
         let plan = |id: &str| write.plan(id);
-        let word = OrderWords::read(self.config.routing.asks_word, write, write.now())?;
+        let word = OrderWords::read(
+            self.config.routing.asks_word,
+            self.build,
+            write,
+            write.now(),
+        )?;
         let board = Board::of(self.crew(roster), open, plan, &known.questions, &word)?;
         Ok(board.offering(needs).told(known.stages))
     }

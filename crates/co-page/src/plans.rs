@@ -130,6 +130,7 @@ impl RowsNow {
         };
         let word = OrderWords::read(
             Routing::load(build).map_err(Refusal::of)?.asks_word,
+            build,
             store,
             store.now(),
         )

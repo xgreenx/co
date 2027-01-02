@@ -2421,6 +2421,7 @@ fn a_difference_from_an_order_is_asked_of_the_owner() -> Result<(), Box<dyn Erro
             },
             rows: vec![format!("{task}/Menu").parse()?],
             not_built: false,
+            by: None,
         })
     };
     let word =
@@ -2453,6 +2454,17 @@ fn a_difference_from_an_order_is_asked_of_the_owner() -> Result<(), Box<dyn Erro
             rows: Vec::new(),
             not_built: true,
             ..differs("P-0001/d4", "it gets no work")?
+        },
+        Difference {
+            by: Some("P-0002=a waiter may say it; fits: the same hall".parse()?),
+            ..differs("P-0001/d5", "a waiter says it twice")?
+        },
+        Difference {
+            on: On::Sentence("Sing.".to_owned()),
+            rows: Vec::new(),
+            not_built: true,
+            by: Some("P-0002=a waiter may say it; fits: the same hall".parse()?),
+            ..differs("P-0001/d6", "P-0002 settles it")?
         },
     ];
     let lines = [
@@ -2505,6 +2517,30 @@ fn a_difference_from_an_order_is_asked_of_the_owner() -> Result<(), Box<dyn Erro
     let word = Reply::Word { word: said.id };
     office.kitchen.act(LEAD, second, word)?;
     assert_eq!(stands("P-0001/d2"), DifferenceState::Refused);
+
+    for (id, says) in [
+        (
+            "P-0001/d5",
+            "hold here too (P-0001/d5), so: a waiter says it twice?",
+        ),
+        ("P-0001/d6", "settle this here too (P-0001/d6)?"),
+    ] {
+        asks(id)?;
+        let item = office.items().pop().ok_or("an item")?;
+        assert!(
+            item.what.starts_with("Does what you said on ") && item.what.ends_with(says),
+            "{}",
+            item.what
+        );
+        let details = item.details.as_ref().ok_or("its details")?;
+        assert!(
+            details
+                .why
+                .ends_with(" you had said: “a waiter may say it”"),
+            "{}",
+            details.why
+        );
+    }
 
     let third = asks("P-0001/d3")?;
     office.kitchen.act(LEAD, third, Reply::TakeBack)?;

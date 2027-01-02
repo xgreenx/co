@@ -913,6 +913,7 @@ impl Company<'_> {
                         )?)?;
                     let word = OrderWords::read(
                         co.config.routing.asks_word,
+                        co.build,
                         write,
                         write.now(),
                     )?;

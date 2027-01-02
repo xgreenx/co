@@ -407,6 +407,7 @@ fn a_row_in_work_waits_until_the_owner_agreed_to_its_difference() {
         },
         rows: Vec::new(),
         not_built: false,
+        by: None,
     };
     page.word(WordGiven {
         otherwise: vec![blue],
