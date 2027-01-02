@@ -85,6 +85,10 @@ use crate::{
         CompanyError,
     },
     findings::Findings,
+    keptanswers::{
+        AddKept as _,
+        KeptRow,
+    },
     lifts::Lifter,
     live::{
         Live,
@@ -128,6 +132,8 @@ pub struct Judgment<'a> {
     pub words: &'a [Word],
     /// The judgements of the author's answers that go into the record with the verdict ([`Company::weigh`]).
     pub judged: &'a [AnswerRow],
+    /// The same of its answers about kept checks.
+    pub kept: &'a [KeptRow],
     /// What it answers the words of the coworker who opened the request: a team lead reads each before it goes out.
     pub answers: &'a [WordAnswered],
     /// The clone a typed read since the reviewer's own last verdict is measured in.
@@ -477,6 +483,9 @@ impl Company<'_> {
             store.write(|write| {
                 let mut task = company.judge(write, asked, subject, decision)?;
                 write.add_answers(asked.task_id, asked.judged, "judged")?;
+                if !asked.kept.is_empty() {
+                    write.add_kept(asked.task_id, asked.kept, "judged")?;
+                }
                 for one in asked.answers {
                     task =
                         company.append(write, asked.task_id, one.clone().into(), None)?;

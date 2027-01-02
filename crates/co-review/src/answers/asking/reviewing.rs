@@ -238,7 +238,7 @@ impl Company<'_, Store> {
         at: AskedAt<'_>,
         on_behalf: Option<&str>,
     ) -> Result<Option<ToReview>, CompanyError> {
-        let (questions, unread) = Questions::of_approve(self.build)?;
+        let (questions, unread) = Questions::of_approve(self.build, Some(&at.pr.repo))?;
         if let Some(why) = unread {
             return Err(why.into());
         }
@@ -343,7 +343,7 @@ impl Company<'_, Store> {
         callers: &dyn Callers,
         on_behalf: Option<&str>,
     ) -> Result<Option<String>, CompanyError> {
-        let (questions, _) = Questions::of_approve(self.build)?;
+        let (questions, _) = Questions::of_approve(self.build, Some(&pr.reference.repo))?;
         let Some(questions) = questions else {
             return Ok(None);
         };
@@ -366,6 +366,7 @@ impl Company<'_, Store> {
             sha: &pr.head_sha,
             callers,
             linted: None,
+            kept: None,
         };
         let mut texts = HeadTexts::new(github, at);
         let Some(asker) = self.asker(&mut texts, &questions, on_behalf)? else {
@@ -420,7 +421,7 @@ impl Company<'_, Store> {
                 return Ok(String::new());
             }
         }
-        let head = self.head(texts.at, &[])?;
+        let head = self.head(texts.at, questions, (&[], &[]))?;
         Ok(ToRead {
             head: &head,
             questions,
@@ -501,6 +502,7 @@ impl Company<'_, Store> {
             sha,
             callers: &NoCallers,
             linted: None,
+            kept: None,
         };
         let mut texts = HeadTexts::new(github, at);
         let Some(asker) = self.asker(&mut texts, questions, asked.on_behalf)? else {

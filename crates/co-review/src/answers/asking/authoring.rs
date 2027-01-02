@@ -55,7 +55,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         at: AskedAt<'_>,
         rows: &[String],
     ) -> Result<ToAuthor, CompanyError> {
-        let Some(questions) = self.questions_asked()? else {
+        let Some(questions) = self.questions_asked(&at.pr.repo)? else {
             return Ok(ToAuthor::default());
         };
         if self.by_outsider(at)? {
@@ -74,9 +74,8 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             return Ok(ToAuthor::default());
         };
         let words = |place: &AskedPlace, question: &Question| {
-            let of_lint = question.set == SetName::lints();
-            let text = questions.words(of_lint, &question.question);
-            Asks::words(place, text.unwrap_or_default())
+            let text = questions.words(&question.set, &question.question);
+            Asks::words(place, &text.unwrap_or_default())
         };
         let answers = (1..)
             .zip(&head.points)
@@ -112,7 +111,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         rows: &[String],
         given: &GivenAnswers,
     ) -> Result<(), CompanyError> {
-        let Some(questions) = self.questions_asked()? else {
+        let Some(questions) = self.questions_asked(&at.pr.repo)? else {
             return Ok(());
         };
         let mut texts = HeadTexts::new(github, at).linking(rows);

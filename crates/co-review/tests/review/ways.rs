@@ -212,6 +212,7 @@ impl Case {
             sha: &self.head,
             callers: index,
             linted: None,
+            kept: None,
         };
         let co = self.desk.co("developer");
         Ok(co
@@ -329,7 +330,7 @@ fn a_draft_is_asked_about_its_ways_once_it_has_an_index() -> Outcome {
     let pr = case.github.prs.get(URL).ok_or("the request")?;
     let stays = |index: &dyn Callers| {
         let co = case.desk.co("developer");
-        co.stays_draft(&case.github, pr, index, None)
+        co.stays_draft(&case.github, pr, index, None, None)
     };
     let none = Index::awaited();
     let said = case.follow(&none, None)?;

@@ -48,6 +48,7 @@ pub mod hindsight;
 pub mod holds;
 pub mod joined;
 pub mod kept;
+pub mod keptanswers;
 pub mod known;
 pub mod lacks;
 pub mod last_look;

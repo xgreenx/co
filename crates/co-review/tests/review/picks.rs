@@ -154,6 +154,7 @@ impl Case {
             sha: &self.head,
             callers: &NoCallers,
             linted: None,
+            kept: None,
         };
         let asked = self.desk.co(key).ask_reviewer(&self.github, at, None)?;
         Ok(asked.ok_or("nothing")?.said)

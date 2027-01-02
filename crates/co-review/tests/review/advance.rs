@@ -247,6 +247,7 @@ fn a_linked_pr_waits_at_triage_for_the_routes_agreement_and_leaves_discovery_the
         typed: None,
         words: &[],
         judged: &[],
+        kept: &[],
         answers: &[],
         clone: None,
         taken: None,

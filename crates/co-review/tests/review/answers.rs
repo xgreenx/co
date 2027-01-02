@@ -8,6 +8,7 @@ use std::{
 };
 
 use co_core::{
+    Build,
     ChangeId,
     ChangeOpened,
     ChangeShown,
@@ -61,13 +62,18 @@ use co_github::{
     PR_FILES,
     RollupState,
 };
-use co_lints::Linted;
+use co_lints::{
+    Kept,
+    KeptRules,
+    Linted,
+};
 use co_review::{
     answers::{
         AskedAt,
         AskedTask,
         Callers,
         GivenAnswers,
+        Looked,
         NoCallers,
         ToReview,
         ToldAuthor,
@@ -366,6 +372,7 @@ pub(crate) struct Case {
     pub(crate) head: Sha,
     /// What the lints say of the head.
     pub(crate) linted: Option<Linted>,
+    pub(crate) kept: Option<Kept>,
     /// How often a verdict asked for that.
     pub(crate) looks: Cell<usize>,
     suite: Suite,
@@ -383,6 +390,7 @@ impl Case {
             nine: subject(URL),
             head: commit_id(HEAD),
             linted: None,
+            kept: None,
             looks: Cell::default(),
             suite,
         };
@@ -442,6 +450,7 @@ impl Case {
             sha: &self.head,
             callers,
             linted: self.linted.as_ref(),
+            kept: self.kept.as_ref(),
         };
         Ok(self.desk.co(key).ask_reviewer(&self.github, at, None)?)
     }
@@ -598,6 +607,24 @@ impl Case {
         Ok(())
     }
 
+    /// Its repository keeps the check `name` of this text and strength alone. Answers what it keeps.
+    pub(crate) fn keeps(
+        &self,
+        name: &str,
+        text: &str,
+        strength: &str,
+    ) -> Outcome<KeptRules> {
+        let build = self.suite.root().join("build");
+        let folder = build.join("intents").join(REPO);
+        std::fs::create_dir_all(&folder)?;
+        let head =
+            "because https://github.com/o/r/pull/3\nsaid no at 0a1b2c3 src/net.rs:4\n";
+        std::fs::write(folder.join(format!("{name}.txt")), format!("{head}{text}"))?;
+        let strengths = format!("[\"{REPO}\"]\n{name} = \"{strength}\"\n");
+        std::fs::write(build.join(KeptRules::FILE), strengths)?;
+        Ok(KeptRules::of(&Build::at(&build))?)
+    }
+
     /// The change at `head` adds `src/net.rs` with `lines`.
     pub(crate) fn push(&mut self, head: &str, lines: &[&str]) {
         self.head = commit_id(head);
@@ -659,6 +686,7 @@ impl Case {
             sha: &self.head,
             callers: &NoCallers,
             linted: self.linted.as_ref(),
+            kept: self.kept.as_ref(),
         };
         Ok(self.desk.co(key).ask_author(
             &self.github,
@@ -721,6 +749,7 @@ impl Case {
             typed: Some(typed),
             words: &[],
             judged: &[],
+            kept: &[],
             answers: &[],
             clone: None,
             taken: None,
@@ -730,12 +759,17 @@ impl Case {
         };
         let looks = || {
             self.looks.update(|looks| looks + 1);
-            self.linted.clone()
+            Looked {
+                linted: self.linted.clone(),
+                kept: self.kept.clone(),
+            }
         };
         let weighed = self.desk.co(key).weigh(&self.github, &judgment, looks)?;
-        if weighed.refused.is_none() && !weighed.judged.is_empty() {
+        let judges = !weighed.judged.is_empty() || !weighed.kept.is_empty();
+        if weighed.refused.is_none() && judges {
             self.desk.co(key).verdict(&Judgment {
                 judged: &weighed.judged,
+                kept: &weighed.kept,
                 ..judgment
             })?;
         }
@@ -843,7 +877,7 @@ fn a_pull_request_stays_a_draft_until_its_author_answered() -> Outcome {
         Ok(case
             .desk
             .co(key)
-            .stays_draft(&case.github, pr, &NoCallers, case.linted.as_ref())?
+            .stays_draft(&case.github, pr, &NoCallers, case.linted.as_ref(), None)?
             .unwrap_or_default())
     };
     let first = "1. src/net.rs:2 `http.get(first);` (site-read): silent, refusing";
@@ -870,6 +904,7 @@ fn a_pull_request_stays_a_draft_until_its_author_answered() -> Outcome {
         &other,
         &NoCallers,
         case.linted.as_ref(),
+        None,
     )?;
     let why = why.ok_or("a request of no task is held back")?;
     assert!(why.starts_with("no open task links https://"), "{why}");
@@ -1346,6 +1381,7 @@ fn a_pull_request_stays_a_draft_until_each_row_s_builder_said_how_to_see_it_live
             pr,
             &NoCallers,
             case.linted.as_ref(),
+            None,
         )
     };
     let say = |key: &str, rows: &[&str], how: &str| -> Outcome {
@@ -1439,6 +1475,7 @@ fn nobody_is_asked_how_a_design_is_seen_live() -> Outcome {
             pr,
             &NoCallers,
             case.linted.as_ref(),
+            None,
         )
     };
     assert!(stays()?.is_some(), "its work is there");
@@ -1485,7 +1522,8 @@ fn a_change_from_outside_the_staff_waits_for_no_answer() -> Outcome {
             &case.github,
             pr,
             &NoCallers,
-            case.linted.as_ref()
+            case.linted.as_ref(),
+            None,
         )?,
         None
     );

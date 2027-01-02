@@ -162,7 +162,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                 task: task.id.parse().map_err(Refusal::of)?,
                 row: (*row).to_owned(),
             },
-            filled: lacks.is_none() && self.asks_authors()?,
+            filled: lacks.is_none() && self.asks_authors(Some(&pr.repo))?,
         }))
     }
 }
@@ -252,7 +252,7 @@ impl Company<'_> {
         task_id: &TaskId,
         pr: &PullRequestRef,
     ) -> Result<String, CompanyError> {
-        if !self.asks_authors()? {
+        if !self.asks_authors(Some(&pr.repo))? {
             return Ok(String::new());
         }
         let task = self.store.load(task_id.as_str())?;
@@ -267,7 +267,7 @@ impl Company<'_> {
         task_id: &TaskId,
         pr: &PullRequestRef,
     ) -> Result<(), CompanyError> {
-        if !self.asks_authors()? {
+        if !self.asks_authors(Some(&pr.repo))? {
             return Ok(());
         }
         let task = self.store.load(task_id.as_str())?;

@@ -64,6 +64,7 @@ impl Case {
             sha: &self.head,
             callers: &NoCallers,
             linted: None,
+            kept: None,
         }
     }
 

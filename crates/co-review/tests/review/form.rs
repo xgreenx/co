@@ -117,6 +117,7 @@ impl Case {
             head: &self.head,
             live: live.at(&self.head).ok_or("another head")?,
             linted: None,
+            kept: None,
             on_behalf: None,
         };
         let to_answer = asked.to_answer;

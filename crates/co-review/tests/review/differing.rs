@@ -74,6 +74,7 @@ use crate::{
     },
 };
 use co_review::{
+    answers::Looked,
     merge::Stop,
     verdict::Judgment,
 };
@@ -601,6 +602,7 @@ fn a_change_without_a_request_waits_for_the_owner_s_yes_too() -> Outcome {
         typed: None,
         words: &[],
         judged: &[],
+        kept: &[],
         answers: &[],
         clone: None,
         taken: None,
@@ -609,7 +611,10 @@ fn a_change_without_a_request_waits_for_the_owner_s_yes_too() -> Outcome {
         tasks: None,
     };
     let weighs = || -> Outcome<String> {
-        let weighed = shop.desk.co("peer").weigh(&github, &judgment, || None)?;
+        let weighed = shop
+            .desk
+            .co("peer")
+            .weigh(&github, &judgment, Looked::default)?;
         Ok(weighed
             .refused
             .map(|why| why.to_string())

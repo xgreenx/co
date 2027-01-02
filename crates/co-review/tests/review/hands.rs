@@ -487,8 +487,8 @@ fn a_line_of_another_log_names_nobody_else() -> Outcome {
     Ok(())
 }
 
-/// Breaks: ask the table for the lines of a task's current log alone; take a kind that no version writes; or let a member
-/// answer in a role that it does not hold.
+/// Breaks: ask the table for the lines of a task's current log alone; take a kind that no version writes; let a member
+/// answer in a role that it does not hold; or take a reason about a kept check by another member.
 #[test]
 fn each_log_of_a_task_has_its_own_kinds() -> Outcome {
     let case = Case::open()?;
@@ -504,6 +504,7 @@ fn each_log_of_a_task_has_its_own_kinds() -> Outcome {
     };
     let refused = r#""kind":"stricter","functions":[]"#;
     let asked = r#""kind":"review-asked","role":"security-auditor","questions":[]"#;
+    let reason = r#""kind":"answered","answers":[]"#;
     let later = r#""kind":"of-later""#;
     for (key, name, line, may) in [
         ("developer", "steps.jsonl", step("developer", done), true),
@@ -539,6 +540,24 @@ fn each_log_of_a_task_has_its_own_kinds() -> Outcome {
             "answers/o-r-7.jsonl",
             answer("manager", asked),
             true,
+        ),
+        (
+            "developer",
+            "kept-answers/o-r-7.jsonl",
+            answer("developer", reason),
+            true,
+        ),
+        (
+            "developer",
+            "kept-answers/o-r-7.jsonl",
+            answer("manager", reason),
+            false,
+        ),
+        (
+            "developer",
+            "kept-answers/o-r-7.jsonl",
+            answer("developer", later),
+            false,
         ),
         ("manager", "api-history.jsonl", "{}".to_owned(), false),
         (

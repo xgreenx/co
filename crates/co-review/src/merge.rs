@@ -1491,6 +1491,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                 sha,
                 callers: &NoCallers,
                 linted: None,
+                kept: None,
             };
             let unjudged = self.unjudged(github, at)?;
             stops.extend(unjudged.map(|waits| Stop {

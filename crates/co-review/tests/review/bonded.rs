@@ -154,6 +154,7 @@ impl Case {
             sha: &self.head,
             callers: &NoCallers,
             linted: None,
+            kept: None,
         };
         let co = self.desk.co("developer");
         Ok(co
@@ -211,7 +212,7 @@ impl Case {
         let pr = self.github.prs.get(URL).ok_or("the request")?;
         let co = self.desk.co("developer");
         Ok(co
-            .stays_draft(&self.github, pr, &NoCallers, None)?
+            .stays_draft(&self.github, pr, &NoCallers, None, None)?
             .unwrap_or_default())
     }
 }

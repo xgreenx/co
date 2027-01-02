@@ -514,7 +514,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         github: &impl GitHub,
         at: AskedAt<'_>,
     ) -> Result<Vec<Unfitting>, CompanyError> {
-        let (questions, _) = Questions::of_approve(self.build)?;
+        let (questions, _) = Questions::of_approve(self.build, Some(&at.pr.repo))?;
         let Some(asked) = questions.as_ref().and_then(Questions::bonds) else {
             return Ok(Vec::new());
         };

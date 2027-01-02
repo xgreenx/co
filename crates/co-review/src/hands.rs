@@ -91,6 +91,10 @@ use crate::{
         OWN_FILES,
     },
     company::Company,
+    keptanswers::{
+        KEPT_FILES,
+        KeptRow,
+    },
     opened::Opener,
     plan::HandFile,
     step::{
@@ -460,6 +464,13 @@ impl Giver<'_> {
         }
         if name.starts_with(OWN_FILES) {
             return self.may_answer(folder, path, line);
+        }
+        if name.starts_with(KEPT_FILES) {
+            let row: KeptRow = NotHanded::reads(path, line)?;
+            return match row.is_known() {
+                true => self.is(path, row.session()),
+                false => Err(NotHanded::unknown(path)),
+            };
         }
         if name.starts_with(THREADS) {
             return Ok(());

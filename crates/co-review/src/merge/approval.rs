@@ -265,6 +265,7 @@ impl Company<'_, Store> {
             sha,
             callers: &NoCallers,
             linted: None,
+            kept: None,
         };
         if let Some(waits) = self.unjudged(github, asked)? {
             return Err(no(waits.why));

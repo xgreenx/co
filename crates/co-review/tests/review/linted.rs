@@ -271,6 +271,7 @@ fn a_find_keeps_its_number_once_the_change_is_followed() -> Outcome {
         sha: &case.head,
         callers: &index,
         linted: case.linted.as_ref(),
+        kept: None,
     };
     let co = case.desk.co("developer");
     let after = co
@@ -368,7 +369,7 @@ impl Case {
     }
 
     /// Why the request stays a draft; none where nothing keeps it.
-    fn stays(&self) -> Outcome<Option<String>> {
+    pub(crate) fn stays(&self) -> Outcome<Option<String>> {
         let request = PullRequest {
             reference: pull(URL),
             head_sha: self.head.clone(),
@@ -383,6 +384,12 @@ impl Case {
             draft: true,
         };
         let co = self.desk.co("developer");
-        Ok(co.stays_draft(&self.github, &request, &NoCallers, self.linted.as_ref())?)
+        Ok(co.stays_draft(
+            &self.github,
+            &request,
+            &NoCallers,
+            self.linted.as_ref(),
+            self.kept.as_ref(),
+        )?)
     }
 }

@@ -60,6 +60,7 @@ mod asking;
 mod bonded;
 mod changed;
 mod given;
+pub(crate) mod kept;
 mod linted;
 mod pointed;
 mod traces;
@@ -70,6 +71,7 @@ pub use asking::{
     AskedAt,
     AskedTask,
     ByContent,
+    Looked,
     ToAuthor,
     ToReview,
     ToldAuthor,
@@ -110,6 +112,7 @@ pub use given::{
     GivenTrace,
     Own,
 };
+use kept::KeptHead;
 pub use linted::{
     CountsLints,
     LintCount,
@@ -175,6 +178,16 @@ impl SetName {
     /// The set asked once for each place that a lint finds: its questions have the lints' names.
     pub(crate) fn lints() -> SetName {
         SetName("lints".to_owned())
+    }
+
+    /// The set asked once for each place that a check which the repository keeps finds: its questions have the checks' names.
+    pub(crate) fn kept() -> SetName {
+        SetName("kept".to_owned())
+    }
+
+    /// Whether its questions are about what a program finds: a mend ends one, and only a reason in words answers it.
+    pub(crate) fn is_found(&self) -> bool {
+        [SetName::lints(), SetName::kept()].contains(self)
     }
 }
 
@@ -546,7 +559,7 @@ pub(crate) struct Question {
 impl Question {
     /// Whether a reviewer judges its answer.
     fn is_judged(&self) -> bool {
-        [SetName::calls(), SetName::lints(), SetName::points()].contains(&self.set)
+        self.set.is_found() || [SetName::calls(), SetName::points()].contains(&self.set)
     }
 }
 
@@ -648,6 +661,19 @@ enum Standing {
     Judged,
 }
 
+/// Names the files that hold a pull request's lines.
+pub(crate) trait OfRequest {
+    /// Its own file in `folder`, which ends with a slash.
+    fn file_in(&self, folder: &str) -> String;
+}
+
+impl OfRequest for PullRequestRef {
+    fn file_in(&self, folder: &str) -> String {
+        let repo = self.repo.as_str().replace('/', "-");
+        format!("{folder}{repo}-{}.jsonl", self.number)
+    }
+}
+
 /// The lines of one pull request, in the order they were written.
 #[derive(Clone, Debug)]
 struct AnswerLog(Vec<AnswerRow>);
@@ -655,11 +681,7 @@ struct AnswerLog(Vec<AnswerRow>);
 impl AnswerLog {
     /// The file of the lines on `pr` in its task's folder.
     fn file(pr: &PullRequestRef) -> String {
-        format!(
-            "answers/{}-{}.jsonl",
-            pr.repo.as_str().replace('/', "-"),
-            pr.number
-        )
+        pr.file_in(OWN_FILES)
     }
 
     /// The lines on `pr` in the folder of `task_id`, without a last line cut short: its own file's, else those of
@@ -887,6 +909,17 @@ impl AnswerLog {
         })
     }
 
+    /// When each place of [`AnswerLog::here`] was asked about at `sha` first: a later line has more, behind those before.
+    fn since(&self, sha: &Sha) -> Vec<At> {
+        let mut since = Vec::new();
+        for row in self.0.iter().filter(|row| row.sha == *sha) {
+            if let RowBody::Asked(asked) = &row.body {
+                since.resize(asked.points.len(), row.at);
+            }
+        }
+        since
+    }
+
     /// The same with how each question stands.
     fn at(&self, sha: &Sha) -> Option<AskedHead> {
         let asked = self.here(sha)?;
@@ -931,6 +964,7 @@ impl AnswerLog {
             moved: self.moved(asked),
             changed: self.changed(asked, sha),
             marked: self.stricter().is_some(),
+            kept: KeptHead::default(),
         })
     }
 
@@ -1018,6 +1052,8 @@ pub(crate) struct AskedHead {
     changed: Vec<ChangedPoint>,
     /// Whether the author said which functions got stricter.
     marked: bool,
+    /// What the checks say that the repository keeps.
+    kept: KeptHead,
 }
 
 impl AskedHead {
@@ -1031,7 +1067,7 @@ impl AskedHead {
 
     /// Whether `question` is past the limit.
     fn is_later(&self, question: &Question) -> bool {
-        question.set != SetName::lints() && self.later.contains(&question.question)
+        !question.set.is_found() && self.later.contains(&question.question)
     }
 
     /// The open questions about calls that are past the limit: no approve waits for them.

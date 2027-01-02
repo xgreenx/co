@@ -167,6 +167,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             sha,
             callers: &NoCallers,
             linted: None,
+            kept: None,
         };
         if let Some(waits) = self.unjudged(github, at)? {
             return Ok(Some(Lack::Review(format!("{}.", waits.why))));

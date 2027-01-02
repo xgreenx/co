@@ -3,9 +3,12 @@
 //! reviewer about the whole by its role. Both are asked about what the change reaches: the author about ways without a
 //! test, a reviewer about traces.
 
-use std::collections::{
-    BTreeSet,
-    HashSet,
+use std::{
+    borrow::Cow,
+    collections::{
+        BTreeSet,
+        HashSet,
+    },
 };
 
 use co_core::{
@@ -15,15 +18,19 @@ use co_core::{
     InScope,
     Positions,
     Refuses,
+    Repo,
     RoleKey,
     ScopeName,
     Switches,
     checked_text,
 };
 use co_lints::{
+    KeptError,
+    KeptRules,
     LintMode,
     LintRules,
     LintsError,
+    RepoChecks,
 };
 use indexmap::IndexSet;
 use serde::Deserialize;
@@ -35,6 +42,7 @@ use crate::{
         AskedPoint,
         SetName,
         TouchedLine,
+        kept::AsksKept as _,
     },
     outside::{
         ChangedFile,
@@ -282,6 +290,9 @@ pub enum QuestionsError {
     /// The settings of the lints.
     #[error(transparent)]
     Lints(#[from] LintsError),
+    /// The checks that the repositories keep.
+    #[error(transparent)]
+    Kept(#[from] KeptError),
     /// A file is missing or does not parse.
     #[error(transparent)]
     Config(#[from] ConfigError),
@@ -295,7 +306,7 @@ pub enum QuestionsError {
         /// The second.
         question: QuestionName,
     },
-    /// Two sets have one name, or a set has that of the calls, of the lints, of the ways, of the traces, of the bonds or
+    /// Two sets have one name, or a set has that of the calls, of the lints, of the kept checks, of the ways, of the traces, of the bonds or
     /// of the points.
     #[error("{QUESTIONS}: two sets are called {0}")]
     SameSet(SetName),
@@ -325,28 +336,56 @@ pub struct Questions {
     pub(crate) sets: Option<QuestionSets>,
     /// Those about what the lints find.
     pub(crate) lints: LintRules,
+    /// The checks that the repository of the change keeps.
+    pub(crate) kept: RepoChecks,
     scopes: Option<Scopes>,
 }
 
 impl Questions {
-    /// The settings of the build folder, each checked against the others; none where they ask nothing.
+    /// The settings of the build folder that hold for every repository, each checked against the others; none where they ask
+    /// nothing.
     pub fn of(build: &Build) -> Result<Option<Questions>, QuestionsError> {
+        Questions::beside(build, RepoChecks::default())
+    }
+
+    /// The same for a change of `repo`, with the checks that it keeps.
+    pub(crate) fn at(
+        build: &Build,
+        repo: &Repo,
+    ) -> Result<Option<Questions>, QuestionsError> {
+        Questions::beside(build, Questions::kept_in(build, Some(repo))?)
+    }
+
+    fn beside(
+        build: &Build,
+        kept: RepoChecks,
+    ) -> Result<Option<Questions>, QuestionsError> {
         let calls = OutsideCalls::of(build)?;
         let (sets, scopes) = QuestionSets::of(build, calls.as_ref())?;
-        Ok(Questions::on(calls, sets, scopes, LintRules::of(build)?))
+        let found = (LintRules::of(build)?, kept);
+        Ok(Questions::on(calls, sets, scopes, found))
+    }
+
+    fn kept_in(build: &Build, repo: Option<&Repo>) -> Result<RepoChecks, KeptError> {
+        let Some(repo) = repo else {
+            return Ok(RepoChecks::default());
+        };
+        let rules = KeptRules::of(build)?;
+        Ok(rules.of_repo(repo).cloned().unwrap_or_default())
     }
 
     /// The same for an approve or a merge, which wait for no set: sets that do not read are left out, with why.
     pub(crate) fn of_approve(
         build: &Build,
+        repo: Option<&Repo>,
     ) -> Result<(Option<Questions>, Option<QuestionsError>), QuestionsError> {
         let calls = OutsideCalls::of(build)?;
         let ((sets, scopes), unread) = match QuestionSets::of(build, calls.as_ref()) {
             Ok(read) => (read, None),
             Err(why) => ((None, None), Some(why)),
         };
-        let lints = LintRules::of(build)?;
-        Ok((Questions::on(calls, sets, scopes, lints), unread))
+        let found = (LintRules::of(build)?, Questions::kept_in(build, repo)?);
+        Ok((Questions::on(calls, sets, scopes, found), unread))
     }
 
     /// The settings that ask something.
@@ -354,7 +393,7 @@ impl Questions {
         calls: Option<OutsideCalls>,
         sets: Option<QuestionSets>,
         scopes: Option<Scopes>,
-        lints: LintRules,
+        (lints, kept): (LintRules, RepoChecks),
     ) -> Option<Questions> {
         let calls = calls.filter(|calls| calls.mode != Mode::Off);
         let of_reach = |sets: &QuestionSets| {
@@ -365,17 +404,24 @@ impl Questions {
                 || sets.uses.is_some()
         };
         let sets = sets.filter(|sets| !sets.set.is_empty() || of_reach(sets));
-        (calls.is_some() || sets.is_some() || lints.ask()).then_some(Questions {
+        let is_on =
+            calls.is_some() || sets.is_some() || lints.ask() || !kept.checks.is_empty();
+        is_on.then_some(Questions {
             calls,
             sets,
             lints,
+            kept,
             scopes,
         })
     }
 
     /// Whether an approve may have to wait for answers.
     pub(crate) fn held(&self) -> bool {
-        self.holds_calls() || self.lints.hold() || self.owner_points().is_some()
+        let mut kept = self.kept.checks.iter();
+        self.holds_calls()
+            || self.lints.hold()
+            || kept.any(|check| check.strength >= LintMode::Ask)
+            || self.owner_points().is_some()
     }
 
     fn holds_calls(&self) -> bool {
@@ -390,6 +436,10 @@ impl Questions {
             set if *set == SetName::calls() => self.holds_calls(),
             set if *set == SetName::lints() => {
                 self.lints.mode(name.as_str()) == LintMode::Ask
+            }
+            set if *set == SetName::kept() => {
+                let check = self.kept.check(name.as_str());
+                check.is_some_and(|check| check.strength >= LintMode::Ask)
             }
             set if *set == SetName::points() => self.owner_points().is_some(),
             _ => false,
@@ -442,11 +492,21 @@ impl Questions {
             .unwrap_or_default()
     }
 
-    /// The words of the question `name`, one about what a lint finds where it is `of_lint`.
-    pub(crate) fn words(&self, of_lint: bool, name: &QuestionName) -> Option<&str> {
-        match of_lint {
-            true => self.lints.question(name.as_str()),
-            false => self.text(name),
+    /// The words of the question `name` of `set`.
+    pub(crate) fn words(
+        &self,
+        set: &SetName,
+        name: &QuestionName,
+    ) -> Option<Cow<'_, str>> {
+        match set {
+            set if *set == SetName::lints() => {
+                self.lints.question(name.as_str()).map(Cow::Borrowed)
+            }
+            set if *set == SetName::kept() => {
+                let check = self.kept.check(name.as_str())?;
+                Some(Cow::Owned(check.words()))
+            }
+            _ => self.text(name).map(Cow::Borrowed),
         }
     }
 
@@ -665,6 +725,7 @@ impl QuestionSets {
         let mut sets = HashSet::from([
             SetName::calls(),
             SetName::lints(),
+            SetName::kept(),
             SetName::ways(),
             SetName::traces(),
             SetName::bonds(),

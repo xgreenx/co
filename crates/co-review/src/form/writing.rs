@@ -14,7 +14,10 @@ use co_github::{
     FileDiff,
     GitHub,
 };
-use co_lints::Linted;
+use co_lints::{
+    Kept,
+    Linted,
+};
 use co_store::{
     store::Store,
     task::Tasks as _,
@@ -54,6 +57,8 @@ pub struct FormAt<'r> {
     pub live: &'r AtHead,
     /// What the lints say of the change; none where nobody asked them.
     pub linted: Option<&'r Linted>,
+    /// What the checks say that its repository keeps; none where nobody asked them.
+    pub kept: Option<&'r Kept>,
     /// The position that the reviewer gives the review for; none for its own.
     pub on_behalf: Option<&'r str>,
 }
@@ -74,6 +79,7 @@ impl Company<'_, Store> {
             head,
             live,
             linted,
+            kept,
             on_behalf,
         } = at;
         let files = &live.files;
@@ -124,6 +130,7 @@ impl Company<'_, Store> {
             sha: head,
             callers: &NoCallers,
             linted,
+            kept,
         };
         let known = Known {
             to_answer,

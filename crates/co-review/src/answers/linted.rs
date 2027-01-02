@@ -158,9 +158,6 @@ impl LintCount {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct LintCounts(pub BTreeMap<String, LintCount>);
 
-/// How long a pull request counts after the last word about it.
-const COUNTED: SignedDuration = SignedDuration::from_hours(30 * 24);
-
 /// Counts what came of the lints' finds.
 pub trait CountsLints {
     /// The counts at `now`, over the pull requests of every task that somebody asked or answered about lately.
@@ -171,11 +168,42 @@ impl CountsLints for ReadStore {
     fn lint_counts(&self, now: Timestamp) -> Result<LintCounts, CompanyError> {
         let listing = self.tasks()?;
         let tasks = listing.tasks.iter().map(Arc::as_ref);
-        Ok(LintCounts::of(self, tasks, &(now - COUNTED).into())?)
+        Ok(LintCounts::of(
+            self,
+            tasks,
+            &(now - LintCounts::COUNTED).into(),
+        )?)
     }
 }
 
 impl LintCounts {
+    /// How long a pull request counts after the last word about it.
+    pub(crate) const COUNTED: SignedDuration = SignedDuration::from_hours(30 * 24);
+
+    /// Writes `counts`, a line each, below `head`.
+    pub(crate) fn table(
+        f: &mut fmt::Formatter<'_>,
+        head: &str,
+        counts: &BTreeMap<String, LintCount>,
+    ) -> fmt::Result {
+        let longest = counts.keys().map(String::len).max().unwrap_or_default();
+        let wide = longest.max(34);
+        writeln!(
+            f,
+            "{head:<wide$} {:>8} {:>9} {:>8}",
+            "mended", "why not", "open"
+        )?;
+        for (name, count) in counts {
+            let LintCount {
+                mended,
+                why_not,
+                open,
+            } = count;
+            writeln!(f, "{name:<wide$} {mended:>8} {why_not:>9} {open:>8}")?;
+        }
+        Ok(())
+    }
+
     /// Over the pull requests of `listed` on which somebody asked or answered since `since`.
     fn of<'t>(
         tasks: &(impl Tasks + ?Sized),
@@ -250,22 +278,6 @@ impl LintCounts {
 
 impl fmt::Display for LintCounts {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        writeln!(
-            f,
-            "{:<34} {:>8} {:>9} {:>8}",
-            "lint", "mended", "why not", "open"
-        )?;
-        for (
-            lint,
-            LintCount {
-                mended,
-                why_not,
-                open,
-            },
-        ) in &self.0
-        {
-            writeln!(f, "{lint:<34} {mended:>8} {why_not:>9} {open:>8}")?;
-        }
-        Ok(())
+        LintCounts::table(f, "lint", &self.0)
     }
 }

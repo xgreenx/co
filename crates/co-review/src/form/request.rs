@@ -279,14 +279,14 @@ impl AuthorAnswer {
     fn blank(put: &AuthorPut) -> AuthorAnswer {
         let set = &put.set;
         let empty = |fits: bool| fits.then(String::new);
-        let (lint, bond) = (*set == SetName::lints(), *set == SetName::bonds());
+        let (found, bond) = (set.is_found(), *set == SetName::bonds());
         AuthorAnswer {
             set: set.clone(),
             place: put.place,
             question: put.question.clone(),
             asks: put.asks.clone(),
-            shown: empty(!lint && !bond),
-            cannot: empty(lint),
+            shown: empty(!found && !bond),
+            cannot: empty(found),
             compared: empty(bond),
             changed: None,
             elsewhere: None,
@@ -311,7 +311,7 @@ impl AuthorAnswer {
         let is = |set: SetName| self.set == set;
         if is(SetName::points()) {
             UNBUILT
-        } else if is(SetName::lints()) {
+        } else if self.set.is_found() {
             "answer it in `cannot`: why it can't go wrong, in words"
         } else if is(SetName::bonds()) {
             "answer it in `compared`: what you compared, in words"

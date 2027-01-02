@@ -117,6 +117,7 @@ impl Company<'_> {
             sha: head,
             callers: &NoCallers,
             linted: None,
+            kept: None,
         };
         let mut texts = HeadTexts::new(github, at);
         let mut held = Vec::new();

@@ -10,7 +10,10 @@ use co_github::{
     GitHub,
     github::pull_request::PullRequest,
 };
-use co_lints::Linted;
+use co_lints::{
+    Kept,
+    Linted,
+};
 use co_store::{
     Row,
     store::ReadStore,
@@ -30,7 +33,6 @@ use super::{
 use crate::{
     answers::{
         Callers,
-        SetName,
         bonded::Sides,
     },
     company::{
@@ -65,7 +67,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         &self,
         repo: Option<&Repo>,
     ) -> Result<Option<AskedTask>, CompanyError> {
-        if !self.asks_authors()? {
+        if !self.asks_authors(repo)? {
             return Ok(None);
         }
         let listing = self.store.as_ref().tasks()?;
@@ -109,7 +111,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
 
     /// Why `pr` stays a draft: no open task links it, its author has questions at its head to answer, or nobody can tell
     /// how to see one of its rows live. None once each is answered, and for an author outside the staff; those past the
-    /// limit hold nothing back, and of what the lints find, `linted`, only what an approve waits for. `callers` tells what
+    /// limit hold nothing back, and of what the lints, `linted`, and the kept checks, `kept`, find only what an approve waits for. `callers` tells what
     /// the change reaches.
     pub fn stays_draft(
         &self,
@@ -117,11 +119,12 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         pr: &PullRequest,
         callers: &dyn Callers,
         linted: Option<&Linted>,
+        kept: Option<&Kept>,
     ) -> Result<Option<String>, CompanyError> {
-        let Some(questions) = self.questions_asked()? else {
+        let link = &pr.reference;
+        let Some(questions) = self.questions_asked(&link.repo)? else {
             return Ok(None);
         };
-        let link = &pr.reference;
         let listing = self.store.as_ref().tasks()?;
         let mut open = listing.tasks.iter().filter(|task| task.open());
         let Some(task) = open.find(|task| task.prs.contains_key(link)) else {
@@ -139,6 +142,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             sha: &pr.head_sha,
             callers,
             linted,
+            kept,
         };
         let head =
             self.head_now(&mut HeadTexts::new(github, at), &questions, Sides::Newest)?;
@@ -146,7 +150,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             let open = head.questions(|standing| *standing == Standing::Open);
             open.iter().any(|question| {
                 !head.is_later(question)
-                    && (question.set != SetName::lints()
+                    && (!question.set.is_found()
                         || questions.holds(&question.set, &question.question))
             })
         };

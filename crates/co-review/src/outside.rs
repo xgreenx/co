@@ -18,7 +18,10 @@ use co_core::{
     Switches,
     checked_text,
 };
-use co_lints::LintName;
+use co_lints::{
+    KeptName,
+    LintName,
+};
 use indexmap::IndexMap;
 use serde::{
     Deserialize,
@@ -66,6 +69,18 @@ pub struct QuestionName(String);
 checked_text!(QuestionName, is_name, String, |text| format!(
     "a question's name is lower-case words joined by `-`: {text:?}"
 ));
+
+impl From<&KeptName> for CallKind {
+    fn from(check: &KeptName) -> CallKind {
+        CallKind(check.as_str().to_owned())
+    }
+}
+
+impl From<&KeptName> for QuestionName {
+    fn from(check: &KeptName) -> QuestionName {
+        QuestionName(check.as_str().to_owned())
+    }
+}
 
 impl From<&LintName> for QuestionName {
     fn from(lint: &LintName) -> QuestionName {
