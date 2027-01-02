@@ -481,7 +481,7 @@ impl Proposal<'_> {
         let reviewed = |tasks: &Listing| {
             let changes = before.iter().filter_map(|action| action.act.change());
             let tasks = changes.filter_map(|change| tasks.task_of(&change.subject()));
-            tasks.map(|task| task.id.to_string()).collect()
+            tasks.map(|task| task.id.clone()).collect()
         };
         let reviewed: Vec<String> =
             match before.iter().any(|one| one.act.change().is_some()) {
