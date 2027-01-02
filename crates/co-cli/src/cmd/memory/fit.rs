@@ -16,11 +16,14 @@ use std::{
 use co_core::{
     Clock as _,
     Env,
+    GitDir,
     Home,
     Refusal,
+    Repo,
     RunError,
     System,
     SystemClock,
+    company::places,
 };
 use co_memory::{
     described::{
@@ -53,6 +56,7 @@ use crate::{
     Context,
     cmd::{
         daemon::described::Vectors,
+        hook::workplace::Workplace,
         msg::Print,
     },
 };
@@ -178,6 +182,13 @@ impl Helpers for Beside {
             Ok(places.collect())
         });
         found.collect()
+    }
+
+    fn repository(&self, path: &str) -> Option<Repo> {
+        let path = Workplace::path(path, &self.home)?;
+        // A file that is gone, or not yet there, would be beside those of its folder.
+        let there = path.ancestors().find(|path| path.exists())?;
+        GitDir::of(there)?.repository(places(), &self.home)
     }
 }
 
