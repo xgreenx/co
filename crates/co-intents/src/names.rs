@@ -321,7 +321,12 @@ pub(crate) fn passes(path: &str) -> bool {
     among(path, &PASSING)
 }
 
-/// What a function of the language leaves in what is lent to it.
+/// Whether this function of the language answers a failure only where what it is given first is one.
+pub(crate) fn fails_alike(path: &str) -> bool {
+    may_fail(path) || passes(path)
+}
+
+/// What a function leaves in what is lent to it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Leaves {
     /// All that it held.
@@ -335,6 +340,7 @@ pub(crate) enum Leaves {
 impl Leaves {
     pub(crate) fn of(path: &str) -> Self {
         match () {
+            () if !is_language(path) => Self::Untold,
             () if among(path, &KEEPING) => Self::All,
             () if among(path, &TAKING) => Self::Rest,
             () => Self::Untold,

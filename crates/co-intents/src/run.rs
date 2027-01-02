@@ -14,9 +14,11 @@ use crate::{
         Call,
         End,
         Makes,
+        Step,
         Value,
     },
     names::{
+        fails_alike,
         fits,
         is_language,
         short,
@@ -483,10 +485,12 @@ impl<'p, 'f> Run<'p, 'f> {
                 Err(why) => Truth::NotKnown(why),
             },
             Question::After(order, asked) => {
-                let ways = if self.fails_by(place, order) {
-                    Ways::no(|| "it is that step itself which failed".to_owned())
-                } else {
-                    order.before(place.spot)
+                let ways = match self.fails_by(place, order) {
+                    Truth::Holds => {
+                        Ways::no(|| "it is that step itself which failed".to_owned())
+                    }
+                    Truth::DoesNotHold(_) => order.before(place.spot),
+                    Truth::NotKnown(why) => Ways::open(move || why.clone()),
                 };
                 // Whoever it is handed to runs it later.
                 let ways = match place.kind {
@@ -562,12 +566,21 @@ impl<'p, 'f> Run<'p, 'f> {
     }
 
     /// Whether a `?` leaves there because one of the functions itself failed: that is no later step.
-    fn fails_by(&self, place: &Place<'f>, order: &Order<'_, 'f>) -> bool {
-        self.question_mark(place)
-            .and_then(|call| {
-                self.program.bodies[place.spot.body].asked(call.args.first()?)
-            })
-            .is_some_and(|call| order.is_one(call))
+    fn fails_by(&self, place: &Place<'f>, order: &Order<'_, 'f>) -> Truth {
+        let failed = self.question_mark(place).and_then(|call| call.args.first());
+        let code = &self.program.bodies[place.spot.body];
+        let asked = failed.map_or_else(Vec::new, |failed| code.asked(failed, order));
+        let itself =
+            |call: &Option<&Call<&str>>| call.is_some_and(|call| order.is_one(call));
+        if !asked.iter().any(|(call, _)| itself(call)) {
+            return Truth::NO;
+        }
+        match asked.iter().all(|(call, told)| *told && itself(call)) {
+            true => Truth::Holds,
+            false => Truth::NotKnown(
+                "it may be that step itself which failed, or another one".to_owned(),
+            ),
+        }
     }
 }
 
@@ -636,32 +649,52 @@ impl<'f> Code<'f> {
         false
     }
 
-    /// The call whose answer `value` is, looked at through what the language does with an answer on its way.
-    fn asked<'c>(&'c self, value: &'c Value<&'f str>) -> Option<&'c Call<&'f str>> {
-        let mut value = value;
-        for _ in self.blocks() {
+    /// The calls whose answers `value` may be, none for what no call answered, and whether each has come there as it was:
+    /// where a function on the way may make a failure of its own, that is not told.
+    fn asked<'c>(
+        &'c self,
+        value: &'c Value<&'f str>,
+        order: &Order<'_, 'f>,
+    ) -> Vec<(Option<&'c Call<&'f str>>, bool)> {
+        let (mut asked, mut seen) = (Vec::new(), BTreeSet::new());
+        let mut todo = vec![(value, true)];
+        while let Some((value, told)) = todo.pop() {
             let Value::Place(place) = value else {
-                return None;
+                asked.push((None, told));
+                continue;
             };
-            let mut writes = self
-                .writes()
-                .filter(|(_, _, write)| write.to.local == place.local)
-                .map(|(_, _, write)| (&write.makes, write.of.first()));
-            let mut calls = self
-                .calls()
-                .map(|(_, call)| call)
-                .filter(|call| call.result.local == place.local);
-            value = match (writes.next(), calls.next()) {
-                (Some((Makes::Same | Makes::Borrow, Some(of))), None) => of,
-                (None, Some(call)) if is_language(call.real) => call.args.first()?,
-                (None, Some(call)) => return Some(call),
-                (Some(_), _) | (None, None) => return None,
-            };
-            if writes.next().is_some() || calls.next().is_some() {
-                return None;
+            // What lies where a call succeeded is no failure of it.
+            let succeeded = place
+                .steps
+                .iter()
+                .any(|step| matches!(step, Step::Variant("Continue" | "Ok" | "Some")));
+            if succeeded || place.local <= self.facts.args {
+                asked.push((None, told));
+                continue;
+            }
+            if !seen.insert((place.local, told)) {
+                continue;
+            }
+            for (_, _, write) in self.writes() {
+                if write.to.local == place.local {
+                    let same = matches!(write.makes, Makes::Same | Makes::Borrow);
+                    todo.extend(write.of.iter().map(|of| (of, told && same)));
+                }
+            }
+            for (_, call) in self.calls() {
+                if call.result.local != place.local {
+                    continue;
+                }
+                if order.is_one(call) || !is_language(call.real) {
+                    asked.push((Some(call), told));
+                    continue;
+                }
+                let alike = told && fails_alike(call.real);
+                let given = call.args.iter().enumerate();
+                todo.extend(given.map(|(at, of)| (of, alike && at == 0)));
             }
         }
-        None
+        asked
     }
 }
 
