@@ -76,6 +76,10 @@ pub(crate) struct Held<'f> {
     pub(crate) runs: BTreeSet<&'f str>,
     /// The functions that are not the language's and answered something of it.
     pub(crate) answered: BTreeSet<&'f str>,
+    /// Whether it may be something that the body is given.
+    pub(crate) given: bool,
+    /// Those of `runs` that the value of a constant is made of.
+    pub(crate) kept: BTreeSet<&'f str>,
     /// Whether it may run others, which this body does not tell.
     pub(crate) untold: bool,
 }
@@ -368,7 +372,7 @@ impl<'f> Code<'f> {
         let mut seen = BTreeSet::from([first]);
         let mut todo = vec![first];
         while let Some(way) = todo.pop() {
-            held.untold |= !way.taken && (1..=self.facts.args).contains(&way.local);
+            held.given |= !way.taken && (1..=self.facts.args).contains(&way.local);
             let given = self.given_at(way.local).iter().map(|at| (*at, way.taken));
             let given: Vec<_> = given
                 .flat_map(|(at, taken)| {
@@ -389,7 +393,10 @@ impl<'f> Code<'f> {
                     Value::Fixed(_) => continue,
                     Value::Untold(of) => {
                         held.runs.extend(of);
-                        held.untold |= !taken;
+                        if !taken {
+                            held.kept.extend(of);
+                        }
+                        held.untold |= !taken && of.is_empty();
                         continue;
                     }
                 };
@@ -459,7 +466,9 @@ impl<'f> Code<'f> {
                 if !way.taken && ours {
                     held.answered.insert(call.real);
                 }
-                held.untold |= !way.taken && call.dynamic;
+                // Of what a body is given it makes an iterator: whoever calls the body sees what that runs.
+                let goes_on = names::fits("IntoIterator::into_iter", call.to);
+                held.untold |= !way.taken && call.dynamic && !goes_on;
                 (&call.args, ours)
             }
             (
@@ -555,6 +564,8 @@ pub struct Program<'f> {
     types: HashMap<&'f str, Type<&'f str>>,
     by_path: HashMap<&'f str, Vec<usize>>,
     elsewhere: OnceCell<HashMap<&'f str, Vec<usize>>>,
+    /// The bodies that may run a function which nothing in them names.
+    pub(crate) unnamed: OnceCell<BTreeSet<usize>>,
 }
 
 /// A crate among all.
@@ -573,6 +584,7 @@ impl<'f> Program<'f> {
             types: HashMap::new(),
             by_path: HashMap::new(),
             elsewhere: OnceCell::new(),
+            unnamed: OnceCell::new(),
         };
         for (home, of) in facts.iter().enumerate() {
             program.crates.push(Home {

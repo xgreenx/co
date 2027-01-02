@@ -96,7 +96,8 @@ impl Puts for Draft {
             result,
             types: Vec::new(),
             run: Vec::new(),
-            held_by: Vec::new(),
+            hidden: Vec::new(),
+            by: None,
             next: Some(1),
             line: 1,
         });
@@ -368,7 +369,8 @@ fn each_kind_of_the_facts_has_an_answer() {
         result: draft.place(1, false),
         types: Vec::new(),
         run: Vec::new(),
-        held_by: Vec::new(),
+        hidden: Vec::new(),
+        by: None,
         next: Some(1),
         line: 1,
     };

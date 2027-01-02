@@ -2573,6 +2573,650 @@ pub mod kept {
     }
 }
 
+/// Each way in which Rust runs a function that the code does not name there, one call further down.
+pub mod unnamed {
+    use super::*;
+    use std::{
+        any::Any,
+        cell::LazyCell,
+        collections::HashMap,
+        fmt,
+        ops::{
+            Add,
+            Deref,
+            Index,
+        },
+        pin::Pin,
+        rc::Rc,
+        sync::{
+            LazyLock,
+            Mutex,
+            Once,
+            mpsc::Receiver,
+        },
+        task::{
+            Context,
+            Waker,
+        },
+    };
+
+    pub fn step() {}
+
+    /// Runs somewhere, and is handed on nowhere.
+    pub fn apart() {}
+
+    pub fn then() {}
+
+    pub fn runs_apart() {
+        apart();
+    }
+
+    pub enum Task {
+        Run(fn()),
+        Rest,
+    }
+
+    pub trait Ours {
+        fn run_it(&self);
+    }
+
+    impl Ours for fn() {
+        fn run_it(&self) {
+            self();
+        }
+    }
+
+    type Boxed = Box<dyn Fn() + Send>;
+
+    pub struct Job {
+        run: fn(),
+        boxed: Boxed,
+        counted: Rc<dyn Fn()>,
+        all: Vec<Boxed>,
+        perhaps: Option<fn()>,
+        fixed: [fn(); 2],
+        pair: (u8, fn()),
+        task: Task,
+        named: HashMap<String, Boxed>,
+        locked: Mutex<Vec<Boxed>>,
+        sent: Receiver<Boxed>,
+        once: Once,
+        lazy: LazyLock<()>,
+        cell: Box<LazyCell<(), Boxed>>,
+        rows: Box<dyn Iterator<Item = ()>>,
+        any: Box<dyn Any>,
+        future: Pin<Box<dyn Future<Output = ()>>>,
+        ours: Box<dyn Ours>,
+    }
+
+    fn any(run: impl FnOnce()) {
+        run();
+    }
+
+    fn each_of(all: &[Boxed]) {
+        for one in all {
+            one();
+        }
+    }
+
+    pub fn job(sent: Receiver<Boxed>) -> Job {
+        Job {
+            run: step,
+            boxed: Box::new(step),
+            counted: Rc::new(step),
+            all: vec![Box::new(step)],
+            perhaps: Some(step),
+            fixed: [step, step],
+            pair: (1, step),
+            task: Task::Run(step),
+            named: HashMap::new(),
+            locked: Mutex::new(Vec::new()),
+            sent,
+            once: Once::new(),
+            lazy: LazyLock::new(step),
+            cell: Box::new(LazyCell::new(Box::new(step))),
+            rows: Box::new(std::iter::once(()).map(|()| step())),
+            any: Box::new(step as fn()),
+            future: Box::pin(async { step() }),
+            ours: Box::new(step as fn()),
+        }
+    }
+
+    impl Job {
+        fn pick(&self) -> fn() {
+            self.run
+        }
+
+        fn late_rows(&self) -> impl Iterator<Item = ()> {
+            let run = self.run;
+            [1, 2].into_iter().map(move |_| run())
+        }
+
+        fn go_field(&mut self) {
+            (self.run)();
+        }
+
+        pub fn by_field(&mut self) {
+            self.go_field();
+            then();
+        }
+
+        fn go_box(&mut self) {
+            (self.boxed)();
+        }
+
+        pub fn by_box(&mut self) {
+            self.go_box();
+            then();
+        }
+
+        fn go_counted(&mut self) {
+            (self.counted)();
+        }
+
+        pub fn by_counted(&mut self) {
+            self.go_counted();
+            then();
+        }
+
+        fn go_list(&mut self) {
+            for one in &self.all {
+                one();
+            }
+        }
+
+        pub fn by_list(&mut self) {
+            self.go_list();
+            then();
+        }
+
+        fn go_each(&mut self) {
+            self.all.iter().for_each(|one| one());
+        }
+
+        pub fn by_each(&mut self) {
+            self.go_each();
+            then();
+        }
+
+        fn go_option(&mut self) {
+            if let Some(run) = self.perhaps {
+                run();
+            }
+        }
+
+        pub fn by_option(&mut self) {
+            self.go_option();
+            then();
+        }
+
+        fn go_option_map(&mut self) {
+            self.perhaps.map(|run| run());
+        }
+
+        pub fn by_option_map(&mut self) {
+            self.go_option_map();
+            then();
+        }
+
+        fn go_array(&mut self) {
+            self.fixed[1]();
+        }
+
+        pub fn by_array(&mut self) {
+            self.go_array();
+            then();
+        }
+
+        fn go_tuple(&mut self) {
+            (self.pair.1)();
+        }
+
+        pub fn by_tuple(&mut self) {
+            self.go_tuple();
+            then();
+        }
+
+        fn go_enum(&mut self) {
+            if let Task::Run(run) = &self.task {
+                run();
+            }
+        }
+
+        pub fn by_enum(&mut self) {
+            self.go_enum();
+            then();
+        }
+
+        fn go_map(&mut self) {
+            if let Some(run) = self.named.get("a") {
+                run();
+            }
+        }
+
+        pub fn by_map(&mut self) {
+            self.go_map();
+            then();
+        }
+
+        fn go_lock(&mut self) {
+            for one in self.locked.lock().unwrap().iter() {
+                one();
+            }
+        }
+
+        pub fn by_lock(&mut self) {
+            self.go_lock();
+            then();
+        }
+
+        fn go_channel(&mut self) {
+            if let Ok(run) = self.sent.try_recv() {
+                run();
+            }
+        }
+
+        pub fn by_channel(&mut self) {
+            self.go_channel();
+            then();
+        }
+
+        fn go_answer(&mut self) {
+            self.pick()();
+        }
+
+        pub fn by_answer(&mut self) {
+            self.go_answer();
+            then();
+        }
+
+        fn go_handed(&mut self) {
+            any(self.run);
+        }
+
+        pub fn by_handed(&mut self) {
+            self.go_handed();
+            then();
+        }
+
+        fn go_handed_list(&mut self) {
+            each_of(&self.all);
+        }
+
+        pub fn by_handed_list(&mut self) {
+            self.go_handed_list();
+            then();
+        }
+
+        fn go_caught(&mut self) {
+            std::panic::catch_unwind(self.run).ok();
+        }
+
+        pub fn by_caught(&mut self) {
+            self.go_caught();
+            then();
+        }
+
+        fn go_once(&mut self) {
+            self.once.call_once(self.run);
+        }
+
+        pub fn by_once(&mut self) {
+            self.go_once();
+            then();
+        }
+
+        fn go_thread(&mut self) {
+            std::thread::spawn(self.run).join().ok();
+        }
+
+        pub fn by_thread(&mut self) {
+            self.go_thread();
+            then();
+        }
+
+        fn go_lazy(&mut self) {
+            let _ = *self.lazy;
+        }
+
+        pub fn by_lazy(&mut self) {
+            self.go_lazy();
+            then();
+        }
+
+        fn go_lazy_forced(&mut self) {
+            LazyLock::force(&self.lazy);
+        }
+
+        pub fn by_lazy_forced(&mut self) {
+            self.go_lazy_forced();
+            then();
+        }
+
+        fn go_lazy_cell(&mut self) {
+            let _ = **self.cell;
+        }
+
+        pub fn by_lazy_cell(&mut self) {
+            self.go_lazy_cell();
+            then();
+        }
+
+        fn go_iterator(&mut self) {
+            self.rows.next();
+        }
+
+        pub fn by_iterator(&mut self) {
+            self.go_iterator();
+            then();
+        }
+
+        fn go_iterator_consumed(&mut self) {
+            let _: Vec<()> = self.rows.by_ref().collect();
+        }
+
+        pub fn by_iterator_consumed(&mut self) {
+            self.go_iterator_consumed();
+            then();
+        }
+
+        fn go_adapter(&mut self) {
+            for _ in self.late_rows() {}
+        }
+
+        pub fn by_adapter(&mut self) {
+            self.go_adapter();
+            then();
+        }
+
+        fn go_any_type(&mut self) {
+            if let Some(run) = self.any.downcast_ref::<fn()>() {
+                run();
+            }
+        }
+
+        pub fn by_any_type(&mut self) {
+            self.go_any_type();
+            then();
+        }
+
+        fn go_future(&mut self) {
+            let mut cx = Context::from_waker(Waker::noop());
+            let _ = self.future.as_mut().poll(&mut cx);
+        }
+
+        pub fn by_future(&mut self) {
+            self.go_future();
+            then();
+        }
+
+        fn go_trait(&mut self) {
+            self.ours.run_it();
+        }
+
+        pub fn by_trait(&mut self) {
+            self.go_trait();
+            then();
+        }
+    }
+
+    /// What ends, compares, adds, shows or goes on by a field of its own.
+    pub struct Own(fn());
+
+    impl Drop for Own {
+        fn drop(&mut self) {
+            (self.0)();
+        }
+    }
+
+    pub struct Trait(fn());
+
+    impl Add for &Trait {
+        type Output = ();
+
+        fn add(self, _: Self) {
+            (self.0)();
+        }
+    }
+
+    impl Deref for Trait {
+        type Target = u8;
+
+        fn deref(&self) -> &u8 {
+            (self.0)();
+            &1
+        }
+    }
+
+    impl Index<u8> for Trait {
+        type Output = u8;
+
+        fn index(&self, _: u8) -> &u8 {
+            (self.0)();
+            &1
+        }
+    }
+
+    impl PartialEq for Trait {
+        fn eq(&self, _: &Self) -> bool {
+            (self.0)();
+            true
+        }
+    }
+
+    impl fmt::Display for Trait {
+        fn fmt(&self, _: &mut fmt::Formatter<'_>) -> fmt::Result {
+            (self.0)();
+            Ok(())
+        }
+    }
+
+    impl Iterator for Trait {
+        type Item = ();
+
+        fn next(&mut self) -> Option<()> {
+            (self.0)();
+            None
+        }
+    }
+
+    pub fn makes() -> (Own, Trait) {
+        (Own(step), Trait(step))
+    }
+
+    fn go_drop(one: Own) {
+        drop(one);
+    }
+
+    fn go_scope(one: Own) {
+        let _kept = one;
+    }
+
+    fn go_cleared(all: &mut Vec<Own>) {
+        all.clear();
+    }
+
+    fn go_add(one: &Trait) {
+        one + one;
+    }
+
+    fn go_any_add<T: Add + Copy>(one: T) {
+        let _ = one + one;
+    }
+
+    fn go_deref(one: &Trait) -> u8 {
+        **one
+    }
+
+    fn go_index(one: &Trait) -> u8 {
+        one[1]
+    }
+
+    fn go_equal(one: &Trait) -> bool {
+        one == one
+    }
+
+    fn go_contains(all: &[Trait], one: &Trait) -> bool {
+        all.contains(one)
+    }
+
+    fn go_shown(one: &Trait) -> String {
+        one.to_string()
+    }
+
+    fn go_next(one: Trait) {
+        for () in one {}
+    }
+
+    fn go_count(one: Trait) -> usize {
+        one.count()
+    }
+
+    fn go_any_next(one: impl Iterator) {
+        for _ in one {}
+    }
+
+    pub struct Kept<F>(F);
+
+    impl<F: Fn()> Kept<F> {
+        fn go(&self) {
+            (self.0)();
+        }
+
+        pub fn by_type(&self) {
+            self.go();
+            then();
+        }
+    }
+
+    pub fn keeps() {
+        Kept(step).by_type();
+    }
+
+    static TABLE: [fn(); 1] = [step];
+    static LAZY: LazyLock<()> = LazyLock::new(step);
+
+    thread_local! {
+        static LOCAL: () = step();
+    }
+
+    fn go_table() {
+        TABLE[0]();
+    }
+
+    fn go_static() {
+        LazyLock::force(&LAZY);
+    }
+
+    fn go_local() {
+        LOCAL.with(|()| ());
+    }
+
+    async fn awaits(run: &impl AsyncFn()) {
+        run().await;
+    }
+
+    fn go_async_closure() {
+        let mut cx = Context::from_waker(Waker::noop());
+        let _ = Box::pin(awaits(&async || step())).as_mut().poll(&mut cx);
+    }
+
+    pub fn by_async_closure() {
+        go_async_closure();
+        then();
+    }
+
+    pub fn by_drop(one: Own) {
+        go_drop(one);
+        then();
+    }
+
+    pub fn by_scope(one: Own) {
+        go_scope(one);
+        then();
+    }
+
+    pub fn by_cleared(all: &mut Vec<Own>) {
+        go_cleared(all);
+        then();
+    }
+
+    pub fn by_add(one: &Trait) {
+        go_add(one);
+        then();
+    }
+
+    pub fn by_any_add(one: &Trait) {
+        go_any_add(one);
+        then();
+    }
+
+    pub fn by_deref(one: &Trait) {
+        go_deref(one);
+        then();
+    }
+
+    pub fn by_index(one: &Trait) {
+        go_index(one);
+        then();
+    }
+
+    pub fn by_equal(one: &Trait) {
+        go_equal(one);
+        then();
+    }
+
+    pub fn by_contains(all: &[Trait], one: &Trait) {
+        go_contains(all, one);
+        then();
+    }
+
+    pub fn by_shown(one: &Trait) {
+        go_shown(one);
+        then();
+    }
+
+    pub fn by_next(one: Trait) {
+        go_next(one);
+        then();
+    }
+
+    pub fn by_count(one: Trait) {
+        go_count(one);
+        then();
+    }
+
+    pub fn by_any_next(one: Trait) {
+        go_any_next(one);
+        then();
+    }
+
+    pub fn by_table() {
+        go_table();
+        then();
+    }
+
+    pub fn by_static() {
+        go_static();
+        then();
+    }
+
+    pub fn by_local() {
+        go_local();
+        then();
+    }
+
+    fn plain(one: &str) -> usize {
+        one.len()
+    }
+
+    pub fn by_plain(one: &str) -> usize {
+        let long = plain(one);
+        then();
+        long
+    }
+}
+
 /// Where the same code is a program.
 pub fn main() {}
 

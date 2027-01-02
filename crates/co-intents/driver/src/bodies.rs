@@ -61,8 +61,10 @@ use rustc_middle::{
         CallerBoundsIterator as _,
         Instance,
         InstanceKind,
+        Interner as _,
         TyCtxt,
         TypingEnv,
+        Unnormalized,
         VariantDef,
         print::{
             with_no_trimmed_paths,
@@ -110,12 +112,106 @@ impl MayHold for ty::Ty<'_> {
     }
 }
 
+trait RunsLate {
+    /// Whether whoever has a value of this trait can run what somebody else put into it: a function, an iterator or a future.
+    fn runs_late(self, of: DefId) -> bool;
+}
+
+impl RunsLate for TyCtxt<'_> {
+    fn runs_late(self, of: DefId) -> bool {
+        let any = |of: DefId| {
+            self.item_name(of).as_str() == "Any" && self.crate_name(of.krate) == sym::core
+        };
+        self.supertrait_def_ids(of).any(|of| {
+            self.is_callable_trait(of)
+                || self.is_diagnostic_item(sym::Iterator, of)
+                || self.lang_items().future_trait() == Some(of)
+                || any(of)
+        })
+    }
+}
+
+trait OfAlias {
+    /// The definition of the type that the alias stands for.
+    fn of_alias(self) -> DefId;
+}
+
+impl OfAlias for ty::AliasTyKind<'_> {
+    fn of_alias(self) -> DefId {
+        match self {
+            ty::AliasTyKind::Projection { def_id } => def_id.into(),
+            ty::AliasTyKind::Inherent { def_id } => def_id.into(),
+            ty::AliasTyKind::Opaque { def_id } => def_id.into(),
+            ty::AliasTyKind::Free { def_id } => def_id.into(),
+        }
+    }
+}
+
 trait CanRun<'tcx> {
+    /// Whether something lies in a value of this type that runs a function which the type does not name.
+    fn hides(self, tcx: TyCtxt<'tcx>, within: DefId) -> bool;
+
     /// Whether whoever has a value of this type can run it, in the code of `within`.
     fn can_run(self, tcx: TyCtxt<'tcx>, within: DefId) -> bool;
 }
 
 impl<'tcx> CanRun<'tcx> for ty::Ty<'tcx> {
+    fn hides(self, tcx: TyCtxt<'tcx>, within: DefId) -> bool {
+        let bounds = tcx.param_env(within).caller_bounds();
+        let late = |bound: ty::Clause<'tcx>| {
+            let of = bound.as_trait_clause().map(|of| of.skip_binder());
+            of.filter(|of| tcx.runs_late(of.def_id()))
+                .map(|of| of.self_ty())
+        };
+        let late: HashSet<_> = bounds.all_clauses(tcx).iter().filter_map(late).collect();
+        // The compiler knows what a function of ours answers as `impl`.
+        let env = TypingEnv::post_analysis(tcx, within);
+        let told = tcx.try_normalize_erasing_regions(
+            env,
+            Unnormalized::new(tcx.erase_and_anonymize_regions(self)),
+        );
+        let (mut seen, mut todo) = (HashSet::new(), vec![told.unwrap_or(self)]);
+        while let Some(one) = todo.pop() {
+            if !seen.insert(one) {
+                continue;
+            }
+            let hides = match one.kind() {
+                ty::FnPtr(..) => true,
+                ty::Dynamic(of, ..) => {
+                    of.principal_def_id().is_some_and(|of| tcx.runs_late(of))
+                }
+                ty::Param(_) => late.contains(&one),
+                ty::Alias(_, of) => {
+                    let bounds = tcx.item_self_bounds(of.kind.of_alias()).skip_binder();
+                    let mut bounds =
+                        bounds.iter().filter_map(|one| one.as_trait_clause());
+                    late.contains(&one) || bounds.any(|of| tcx.runs_late(of.def_id()))
+                }
+                ty::Adt(_, of) => {
+                    todo.extend(of.types());
+                    false
+                }
+                ty::Tuple(parts) => {
+                    todo.extend(parts.iter());
+                    false
+                }
+                ty::Array(one, _)
+                | ty::Slice(one)
+                | ty::Ref(_, one, _)
+                | ty::RawPtr(one, _) => {
+                    todo.push(*one);
+                    false
+                }
+                // What a closure took from around it is seen where it is made.
+                _ => false,
+            };
+            if hides {
+                return true;
+            }
+        }
+        false
+    }
+
     fn can_run(self, tcx: TyCtxt<'tcx>, within: DefId) -> bool {
         let runs = |bound: ty::Clause<'tcx>| {
             let of = bound.as_trait_clause().map(|of| of.skip_binder());
@@ -137,13 +233,7 @@ impl<'tcx> CanRun<'tcx> for ty::Ty<'tcx> {
                 .is_some_and(|of| tcx.is_callable_trait(of)),
             ty::Param(_) => is_bound(),
             ty::Alias(_, of) => {
-                let id: DefId = match of.kind {
-                    ty::AliasTyKind::Projection { def_id } => def_id.into(),
-                    ty::AliasTyKind::Inherent { def_id } => def_id.into(),
-                    ty::AliasTyKind::Opaque { def_id } => def_id.into(),
-                    ty::AliasTyKind::Free { def_id } => def_id.into(),
-                };
-                let bounds = tcx.item_self_bounds(id).skip_binder();
+                let bounds = tcx.item_self_bounds(of.kind.of_alias()).skip_binder();
                 let mut bounds = bounds.iter().filter_map(|one| one.as_trait_clause());
                 is_bound() || bounds.any(|of| tcx.is_callable_trait(of.def_id()))
             }
@@ -474,12 +564,13 @@ impl<'tcx> Reader<'tcx> {
                     of.can_run(self.tcx, id.to_def_id())
                 });
                 let run = run.map(|(at, _)| at).collect();
-                let held_by = match func {
-                    Operand::Constant(one) if !matches!(of.kind(), ty::FnDef(..)) => {
-                        self.made_of(one, body.source.def_id())
-                    }
-                    _ => Vec::new(),
-                };
+                let hidden = args.iter().enumerate().filter(|(_, one)| {
+                    let of = one.node.ty(body, self.tcx);
+                    of.hides(self.tcx, id.to_def_id())
+                });
+                let hidden = hidden.map(|(at, _)| at).collect();
+                let by = !matches!(of.kind(), ty::FnDef(..));
+                let by = by.then(|| self.value(body, func));
                 End::Call(Call {
                     to,
                     real,
@@ -488,7 +579,8 @@ impl<'tcx> Reader<'tcx> {
                     result: self.place(body, destination),
                     types,
                     run,
-                    held_by,
+                    hidden,
+                    by,
                     next: target.map(|at| at.as_usize()),
                     line,
                 })
@@ -1010,7 +1102,8 @@ impl<'tcx> Visitor<'tcx> for Operands<'tcx> {
 
     fn visit_rvalue(&mut self, made: &Rvalue<'tcx>, at: mir::Location) {
         if let Rvalue::Aggregate(kind, _) = made
-            && let AggregateKind::Closure(id, _) = **kind
+            && let AggregateKind::Closure(id, _) | AggregateKind::CoroutineClosure(id, _) =
+                **kind
         {
             self.closures.push(id);
         }

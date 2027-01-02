@@ -251,7 +251,8 @@ impl<T> End<T> {
                 result: call.result.map(to),
                 types: call.types.iter().map(&mut *to).collect(),
                 run: call.run.clone(),
-                held_by: call.held_by.iter().map(&mut *to).collect(),
+                hidden: call.hidden.clone(),
+                by: call.by.as_ref().map(|by| by.map(to)),
                 next: call.next,
                 line: call.line,
             }),
@@ -297,8 +298,11 @@ pub struct Call<T> {
     /// The numbers of the arguments, from 0, that whoever has them can run: a closure, a function by its name or by a
     /// pointer, and what is bound by `Fn`, also behind a borrow or a box.
     pub run: Vec<usize>,
-    /// The constants and statics that hold the function which runs, where the code names them in place of a function.
-    pub held_by: Vec<T>,
+    /// The numbers of the arguments, from 0, in which something lies that runs a function which their type does not name: a
+    /// function pointer, or a function, an iterator or a future behind `dyn` or a type's parameter.
+    pub hidden: Vec<usize>,
+    /// What holds the function that runs, where the code names none.
+    pub by: Option<Value<T>>,
     /// The block that follows; none where it never comes back.
     pub next: Option<usize>,
     /// The line, from 1.
