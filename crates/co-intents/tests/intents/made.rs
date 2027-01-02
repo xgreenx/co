@@ -260,10 +260,8 @@ impl Asked {
     /// Adds a function that hands the value on, and answers its name.
     fn put(self, draft: &mut Draft, name: &str) {
         let (answer, value) = (draft.place(0, false), draft.place(1, false));
-        let given = Place {
-            steps: self.step.into_iter().collect(),
-            ..value.clone()
-        };
+        let mut given = value.clone();
+        given.steps.extend(self.step);
         let writes = Write {
             to: value,
             makes: self.makes,
@@ -343,7 +341,7 @@ fn each_kind_of_the_facts_has_an_answer() {
     let unread = Value::Function(draft.name("other::unread".to_owned()));
     for (at, (value, says)) in [
         (Value::Place(unset.clone()), Open),
-        (fixed.clone(), Not),
+        (fixed, Not),
         (path.clone(), Holds),
         (unread, Open),
         (Value::Untold, Open),

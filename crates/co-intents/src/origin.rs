@@ -74,6 +74,48 @@ enum Handed<'p, 'f> {
     Untold,
 }
 
+impl<'p, 'f: 'p> Handed<'p, 'f> {
+    /// What it makes of `given`, which the function `by` of the language gives it.
+    fn makes(self, by: &'f str, given: Ways<'p, 'f>) -> Ways<'p, 'f> {
+        let mut back = match self {
+            Self::Read(back) => back,
+            Self::Language(path) => {
+                let why =
+                    move || format!("{} answers what {} makes", short(by), short(path));
+                return match Answers::of(path, 1) {
+                    _ if is_cell(path) || is_outside(path) => Ways::open(why),
+                    Answers::All | Answers::First => given,
+                    Answers::Piece | Answers::PieceOfFirst | Answers::One => {
+                        given.one_piece(why)
+                    }
+                    Answers::Nothing | Answers::Untold => given.unsure(why),
+                };
+            }
+            Self::Untold => {
+                return Ways::open(move || {
+                    format!("the function that {} is handed is not told", short(by))
+                });
+            }
+        };
+        let mixed = back.lacks() && (back.may_hold() || back.is_open());
+        let given = match back.takes_a_piece() {
+            true => given.one_piece(move || {
+                format!("the closure of {} reads one piece", short(by))
+            }),
+            false => given,
+        };
+        if !back.take_given().is_empty() {
+            back.add(given);
+        }
+        match mixed {
+            true => back.unsure_all(move || {
+                format!("{} may answer what its closure makes", short(by))
+            }),
+            false => back,
+        }
+    }
+}
+
 /// Where a value may come from.
 #[derive(Debug, Default)]
 pub(crate) struct Source<'f> {
@@ -870,43 +912,8 @@ impl<'p, 'f> Origin<'p, 'f> {
         let real = asker.call.real;
         let mut all: Option<Ways<'p, 'f>> = None;
         for at in functions {
-            let one = match self.handed(asker.spot, &asker.call.args[*at]) {
-                Handed::Read(mut back) => {
-                    let mixed = back.lacks() && (back.may_hold() || back.is_open());
-                    let piece = back.takes_a_piece();
-                    if !back.take_given().is_empty() {
-                        let given = given.clone();
-                        back.add(match piece {
-                            true => given.one_piece(move || {
-                                format!("the closure of {} reads one piece", short(real))
-                            }),
-                            false => given,
-                        });
-                    }
-                    match mixed {
-                        true => back.unsure_all(move || {
-                            format!("{} may answer what its closure makes", short(real))
-                        }),
-                        false => back,
-                    }
-                }
-                Handed::Language(path) => {
-                    let why = move || {
-                        format!("{} answers what {} makes", short(real), short(path))
-                    };
-                    match Answers::of(path, 1) {
-                        _ if is_cell(path) || is_outside(path) => Ways::open(why),
-                        Answers::All | Answers::First => given.clone(),
-                        Answers::Piece | Answers::PieceOfFirst | Answers::One => {
-                            given.clone().one_piece(why)
-                        }
-                        Answers::Nothing | Answers::Untold => given.clone().unsure(why),
-                    }
-                }
-                Handed::Untold => Ways::open(move || {
-                    format!("the function that {} is handed is not told", short(real))
-                }),
-            };
+            let handed = self.handed(asker.spot, &asker.call.args[*at]);
+            let one = handed.makes(real, given.clone());
             all = Some(match all {
                 Some(all) => all.either(one, move || {
                     format!("{} answers one of several things", short(real))
