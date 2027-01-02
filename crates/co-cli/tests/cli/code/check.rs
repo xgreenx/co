@@ -244,6 +244,17 @@ impl Facts {
         Ok(facts)
     }
 
+    /// Has another machine compile for Linux from now on what the daemon reads by itself. This one goes on to compile the
+    /// commits that somebody points at.
+    fn read_for_linux(&self) -> Outcome {
+        self.shelf()?.keep_settings(&ReadBy {
+            functions: true,
+            target: Some("x86_64-unknown-linux-gnu".to_owned()),
+            ..ReadBy::default()
+        })?;
+        Ok(())
+    }
+
     fn shelf(&self) -> Outcome<Shelf> {
         Ok(Shelf::of(&self.0, &"acme/station".parse()?))
     }
@@ -828,6 +839,57 @@ fn a_change_is_told_by_the_places_that_differ() -> Outcome {
     let itself = world.check(NO, &["--since", "HEAD"])?;
     assert_eq!(itself.code, Some(2), "{itself}");
     assert!(itself.stderr.contains("no change lies between"), "{itself}");
+    Ok(())
+}
+
+/// Breaks: compare facts for one system with those for another where both commits have some for the same, be it once one of them
+/// was built; or do so without a word.
+#[test]
+fn both_ends_of_a_change_are_read_for_one_system() -> Outcome {
+    let (world, facts) = World::station()?;
+    facts.read_for_linux()?;
+    fs::write(world.clone.join("notes.txt"), "a note\n")?;
+    let head = world.clone.commit_all("a note");
+    // There `start` is left out.
+    let on_linux = Out {
+        words: &["stop"],
+        test: false,
+        stops: 0,
+        places: 1,
+    };
+    facts.keep(&head, false, Some(on_linux))?;
+    let since = ["--since", world.head.as_str()];
+    let apart = world.check(YES, &since)?;
+    let (base, short) = (world.head.parse::<Sha>()?, head.parse::<Sha>()?);
+    let said = format!(
+        " did\nthe facts of {} were compiled for this machine's system, those of {} for x86_64-unknown-linux-gnu: code for one of \
+         them alone counts as not read\n\n",
+        base.short_sha(),
+        short.short_sha()
+    );
+    assert!(apart.stdout.contains(&said), "{apart}");
+
+    facts.keep(&head, true, None)?;
+    let same = world.check(YES, &since)?;
+    assert_eq!(same.code, Some(0), "{same}");
+    assert!(same.stdout.contains(" did\n\n"), "{same}");
+    let said = "  0 new, 0 gone, 0 otherwise, 0 can't tell; 1 as before\n";
+    assert!(same.stdout.contains(said), "{same}");
+
+    // The start of the next change has facts for both, and its head none yet.
+    fs::write(world.clone.join("notes.txt"), "two notes\n")?;
+    world.clone.commit_all("two notes");
+    world.daemon(move |asked| {
+        if asked.waits {
+            let head = asked.pointed.head.as_str();
+            facts.keep(head, true, None).expect("its facts");
+        }
+        Pointing::Rests
+    });
+    let built = world.check(YES, &["--since", &head])?;
+    assert_eq!(built.code, Some(0), "{built}");
+    assert!(built.stdout.contains(" did\n\n"), "{built}");
+    assert!(built.stdout.contains(said), "{built}");
     Ok(())
 }
 

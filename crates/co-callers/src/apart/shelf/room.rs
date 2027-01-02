@@ -39,6 +39,7 @@ use super::{
 };
 use crate::{
     Asked,
+    CompiledFor,
     Index,
     flows::{
         CommitCode,
@@ -106,13 +107,27 @@ impl Shelf {
         (!names.is_empty()).then(|| self.room()).transpose()
     }
 
-    /// The code of the functions of `commit`, by the files that its index names; none where it has no index, or one that was made
-    /// without that code.
+    /// The system that its maker compiled for.
+    fn compiled_for(&self) -> CompiledFor {
+        self.read_by.compiled_for(&self.maker)
+    }
+
+    /// The code of the functions of `commit`, by the files that its index names; none where it has no index, one that was made
+    /// without that code, or one whose files all went or read as none.
     fn code(&self, commit: &Sha) -> Result<Option<CommitCode>, ShelfError> {
         let index = self.read(commit)?;
         Ok(index
             .and_then(|index| index.flows)
-            .map(|flows| CommitCode::read(flows, &self.code)))
+            .map(|flows| CommitCode::read(flows, &self.code, self.compiled_for()))
+            .filter(|code| !code.crates.is_empty()))
+    }
+
+    /// Whether `least` so much of the code of `commit` lies here.
+    fn has(&self, commit: &Sha, least: Held) -> Result<bool, ShelfError> {
+        match self.note(commit)?.filter(|note| !note.flows.is_empty()) {
+            Some(note) => Ok(self.held(&note)? >= least),
+            None => Ok(false),
+        }
     }
 
     /// How much of the code that `note` names can be read here.
@@ -303,6 +318,30 @@ impl CodeShelves {
         self.holding(commit, Held::Whole)
     }
 
+    /// All of the code of both commits, each compiled for the same system: for the first by the order of the shelves for which
+    /// both have it. None where there is no such system.
+    pub fn both(
+        &self,
+        [base, head]: [&Sha; 2],
+    ) -> Result<Option<[CommitCode; 2]>, ShelfError> {
+        let of_base: Vec<&Shelf> =
+            self.holders(base, Held::Whole).collect::<Result<_, _>>()?;
+        for shelf in self.holders(head, Held::Whole) {
+            let shelf = shelf?;
+            let system = shelf.compiled_for();
+            let same = of_base
+                .iter()
+                .find(|of_base| of_base.compiled_for() == system);
+            if let Some(same) = same
+                && let Some(before) = same.code(base)?
+                && let Some(now) = shelf.code(head)?
+            {
+                return Ok(Some([before, now]));
+            }
+        }
+        Ok(None)
+    }
+
     /// What is left of the code of `commit` itself, with the crates whose files went among the missing ones.
     pub fn part(&self, commit: &Sha) -> Result<Option<CommitCode>, ShelfError> {
         self.holding(commit, Held::Part)
@@ -346,18 +385,25 @@ impl CodeShelves {
         commit: &Sha,
         least: Held,
     ) -> Result<Option<CommitCode>, ShelfError> {
-        for shelf in &self.0 {
-            if let Some(note) = shelf.note(commit)?
-                && !note.flows.is_empty()
-                && shelf.held(&note)? >= least
-                && let Some(code) = shelf.code(commit)?
-                // A file may go, or read as none, after it was seen.
-                && !code.crates.is_empty()
-            {
+        for shelf in self.holders(commit, least) {
+            // A file may go, or read as none, after it was seen.
+            if let Some(code) = shelf?.code(commit)? {
                 return Ok(Some(code));
             }
         }
         Ok(None)
+    }
+
+    /// The shelves that hold at `least` so much of the code of `commit`.
+    fn holders(
+        &self,
+        commit: &Sha,
+        least: Held,
+    ) -> impl Iterator<Item = Result<&Shelf, ShelfError>> {
+        self.0.iter().filter_map(move |shelf| {
+            let has = shelf.has(commit, least);
+            has.map(|has| has.then_some(shelf)).transpose()
+        })
     }
 }
 

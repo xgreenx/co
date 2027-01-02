@@ -69,6 +69,47 @@ impl ReadBy {
         }
         format!("{MAKER}-{:016x}", hash.finish())
     }
+
+    /// What the program `maker` compiled for, of this version or of one before: what follows the [`MAKER`] tells how it was set.
+    pub(crate) fn compiled_for(&self, maker: &str) -> CompiledFor {
+        let set = |maker: &str| {
+            let digest = maker.split_once('-').map(|(_, digest)| digest);
+            digest.unwrap_or_default().to_owned()
+        };
+        let said = set(maker);
+        let here = ReadBy {
+            target: None,
+            ..self.clone()
+        };
+        match &self.target {
+            _ if said == set(&here.maker()) => CompiledFor::Here,
+            Some(target) if said == set(&self.maker()) => {
+                CompiledFor::Other(target.clone())
+            }
+            _ => CompiledFor::Before(said),
+        }
+    }
+}
+
+/// The system that the code of an index was compiled for. Code for another is not in it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CompiledFor {
+    /// That of this machine.
+    Here,
+    /// Another, as the compiler names it.
+    Other(String),
+    /// What the settings of that build said, which are not those of now, by their digest.
+    Before(String),
+}
+
+impl Display for CompiledFor {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        match self {
+            CompiledFor::Here => f.write_str("this machine's system"),
+            CompiledFor::Other(target) => f.write_str(target),
+            CompiledFor::Before(_) => f.write_str("the system of earlier settings"),
+        }
+    }
 }
 
 /// How much one build of an index may take.
