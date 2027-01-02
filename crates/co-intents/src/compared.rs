@@ -51,6 +51,7 @@ use std::{
     collections::{
         BTreeSet,
         HashMap,
+        HashSet,
     },
     rc::Rc,
 };
@@ -212,11 +213,9 @@ impl<'p, 'f> Compared<'p, 'f> {
                 Ways::open(|| "the facts do not tell what it is given".to_owned())
             }
         };
-        let mut seen = BTreeSet::new();
-        let mut asked: HashMap<Item<'f>, usize> = HashMap::new();
+        let mut asked = HashSet::new();
         while let Some(item) = todo.pop() {
-            let next = asked.len();
-            if !seen.insert(*asked.entry(item.clone()).or_insert(next)) {
+            if !asked.insert(item.clone()) {
                 continue;
             }
             self.bound
