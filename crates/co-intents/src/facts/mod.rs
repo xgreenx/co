@@ -250,6 +250,7 @@ impl<T> End<T> {
                 args: call.args.iter().map(|one| one.map(to)).collect(),
                 result: call.result.map(to),
                 types: call.types.iter().map(&mut *to).collect(),
+                run: call.run.clone(),
                 next: call.next,
                 line: call.line,
             }),
@@ -292,6 +293,9 @@ pub struct Call<T> {
     /// Of a call into another crate, the structs and enums of ours in what it is given, in what it answers and in what it
     /// is called for; an empty one stands for a type that the code does not name, as behind `dyn`.
     pub types: Vec<T>,
+    /// The numbers of the arguments, from 0, that whoever has them can run: a closure, a function by its name or by a
+    /// pointer, and what is bound by `Fn`, also behind a borrow or a box.
+    pub run: Vec<usize>,
     /// The block that follows; none where it never comes back.
     pub next: Option<usize>,
     /// The line, from 1.

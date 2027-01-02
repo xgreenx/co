@@ -95,6 +95,7 @@ impl Puts for Draft {
             args: arg.into_iter().collect(),
             result,
             types: Vec::new(),
+            run: Vec::new(),
             next: Some(1),
             line: 1,
         });

@@ -29,7 +29,7 @@ use std::{
 use thiserror::Error;
 
 /// The number of the form: another one is not read.
-const FORM: u32 = 2;
+const FORM: u32 = 3;
 
 /// Why a folder of facts is not read.
 #[derive(Debug, Error)]

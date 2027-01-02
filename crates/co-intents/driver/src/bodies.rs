@@ -43,6 +43,10 @@ use rustc_middle::{
         self,
         AggregateKind,
         Const,
+        ConstOperand,
+        CopyNonOverlapping,
+        InlineAsmOperand,
+        NonDivergingIntrinsic,
         Operand,
         ProjectionElem,
         Rvalue,
@@ -54,6 +58,7 @@ use rustc_middle::{
     ty::{
         self,
         AdtDef,
+        CallerBoundsIterator as _,
         Instance,
         InstanceKind,
         TyCtxt,
@@ -72,6 +77,7 @@ use rustc_span::{
         ExpnKind,
         MacroKind,
     },
+    sym,
 };
 
 /// How many letters of a constant are kept.
@@ -104,6 +110,57 @@ impl MayHold for ty::Ty<'_> {
     }
 }
 
+trait CanRun<'tcx> {
+    /// Whether whoever has a value of this type can run it, in the code of `within`.
+    fn can_run(self, tcx: TyCtxt<'tcx>, within: LocalDefId) -> bool;
+}
+
+impl<'tcx> CanRun<'tcx> for ty::Ty<'tcx> {
+    fn can_run(self, tcx: TyCtxt<'tcx>, within: LocalDefId) -> bool {
+        let runs = |bound: ty::Clause<'tcx>| {
+            let of = bound.as_trait_clause().map(|of| of.skip_binder());
+            of.is_some_and(|of| {
+                tcx.is_callable_trait(of.def_id()) && of.self_ty() == self
+            })
+        };
+        let is_bound = || {
+            let bounds = tcx.param_env(within).caller_bounds();
+            bounds.all_clauses(tcx).iter().any(runs)
+        };
+        match self.kind() {
+            ty::Closure(..)
+            | ty::CoroutineClosure(..)
+            | ty::FnDef(..)
+            | ty::FnPtr(..) => true,
+            ty::Dynamic(of, ..) => of
+                .principal_def_id()
+                .is_some_and(|of| tcx.is_callable_trait(of)),
+            ty::Param(_) => is_bound(),
+            ty::Alias(_, of) => {
+                let id: DefId = match of.kind {
+                    ty::AliasTyKind::Projection { def_id } => def_id.into(),
+                    ty::AliasTyKind::Inherent { def_id } => def_id.into(),
+                    ty::AliasTyKind::Opaque { def_id } => def_id.into(),
+                    ty::AliasTyKind::Free { def_id } => def_id.into(),
+                };
+                let bounds = tcx.item_self_bounds(id).skip_binder();
+                let mut bounds = bounds.iter().filter_map(|one| one.as_trait_clause());
+                is_bound() || bounds.any(|of| tcx.is_callable_trait(of.def_id()))
+            }
+            ty::Ref(_, of, _) => of.can_run(tcx, within),
+            ty::Adt(adt, of)
+                if adt.is_box()
+                    || [sym::Rc, sym::Arc]
+                        .iter()
+                        .any(|name| tcx.is_diagnostic_item(*name, adt.did())) =>
+            {
+                of.type_at(0).can_run(tcx, within)
+            }
+            _ => false,
+        }
+    }
+}
+
 trait IsConstant {
     /// Whether it is a constant or a static with a name.
     fn is_constant(self, id: LocalDefId) -> bool;
@@ -130,6 +187,8 @@ pub(crate) struct Reader<'tcx> {
     paths: HashMap<DefId, Name>,
     /// The paths of fields, each by its struct or variant and its number.
     fields: HashMap<(DefId, FieldIdx), Name>,
+    /// Whether constants and statics are made without a function that is not the language's.
+    plain: HashMap<DefId, bool>,
     /// What runs where a value of a type ends.
     drops: HashMap<ty::Ty<'tcx>, Vec<Name>>,
 }
@@ -144,6 +203,7 @@ impl<'tcx> Reader<'tcx> {
             foreign: HashMap::new(),
             paths: HashMap::new(),
             fields: HashMap::new(),
+            plain: HashMap::new(),
             drops: HashMap::new(),
         }
     }
@@ -333,21 +393,54 @@ impl<'tcx> Reader<'tcx> {
                 end: End::Dead,
             };
         }
-        let writes = block.statements.iter().filter_map(|one| match &one.kind {
-            StatementKind::Assign(both) => {
-                let (makes, of) = self.made(body, &both.1);
-                Some(Write {
-                    to: self.place(body, &both.0),
-                    makes,
-                    of,
-                    line: self.line(one.source_info.span),
-                })
-            }
-            _ => None,
+        let writes = block.statements.iter().filter_map(|one| {
+            let (to, (makes, of)) = match &one.kind {
+                StatementKind::Assign(both) => {
+                    (self.place(body, &both.0), self.made(body, &both.1))
+                }
+                StatementKind::SetDiscriminant { place, .. } => {
+                    (self.place(body, place), (Makes::Untold, Vec::new()))
+                }
+                StatementKind::Intrinsic(does) => match &**does {
+                    NonDivergingIntrinsic::CopyNonOverlapping(CopyNonOverlapping {
+                        dst: Operand::Copy(to) | Operand::Move(to),
+                        ..
+                    }) => {
+                        let mut to = self.place(body, to);
+                        to.steps.push(Step::Behind);
+                        (to, (Makes::Untold, Vec::new()))
+                    }
+                    // A pointer that is fixed leads to no place of this code.
+                    NonDivergingIntrinsic::CopyNonOverlapping(_)
+                    | NonDivergingIntrinsic::Assume(_) => return None,
+                },
+                // None of them changes a value.
+                StatementKind::FakeRead(_)
+                | StatementKind::StorageLive(_)
+                | StatementKind::StorageDead(_)
+                | StatementKind::PlaceMention(_)
+                | StatementKind::AscribeUserType(..)
+                | StatementKind::Coverage(_)
+                | StatementKind::ConstEvalCounter
+                | StatementKind::Nop
+                | StatementKind::BackwardIncompatibleDropHint { .. } => return None,
+            };
+            Some(Write {
+                to,
+                makes,
+                of,
+                line: self.line(one.source_info.span),
+            })
         });
-        let writes = writes.collect();
+        let mut writes: Vec<_> = writes.collect();
         let end = block.terminator();
         let line = self.line(end.source_info.span);
+        let untold = |to| Write {
+            to,
+            makes: Makes::Untold,
+            of: Vec::new(),
+            line,
+        };
         let end = match &end.kind {
             TerminatorKind::Call {
                 func,
@@ -369,6 +462,11 @@ impl<'tcx> Reader<'tcx> {
                     }
                     _ => Vec::new(),
                 };
+                let run = args.iter().enumerate().filter(|(_, one)| {
+                    let of = one.node.ty(body, self.tcx);
+                    of.can_run(self.tcx, id)
+                });
+                let run = run.map(|(at, _)| at).collect();
                 End::Call(Call {
                     to,
                     real,
@@ -376,6 +474,7 @@ impl<'tcx> Reader<'tcx> {
                     args: args.iter().map(|one| self.value(body, &one.node)).collect(),
                     result: self.place(body, destination),
                     types,
+                    run,
                     next: target.map(|at| at.as_usize()),
                     line,
                 })
@@ -398,7 +497,6 @@ impl<'tcx> Reader<'tcx> {
             },
             TerminatorKind::Return => End::Return,
             TerminatorKind::Goto { target, .. }
-            | TerminatorKind::Assert { target, .. }
             | TerminatorKind::FalseUnwind {
                 real_target: target,
                 ..
@@ -407,8 +505,51 @@ impl<'tcx> Reader<'tcx> {
                 real_target: target,
                 ..
             }
-            | TerminatorKind::Yield { resume: target, .. } => End::Go(target.as_usize()),
-            _ => End::Dead,
+            | TerminatorKind::Assert { target, .. } => End::Go(target.as_usize()),
+            TerminatorKind::Yield {
+                resume, resume_arg, ..
+            } => {
+                writes.push(untold(self.place(body, resume_arg)));
+                End::Go(resume.as_usize())
+            }
+            TerminatorKind::InlineAsm {
+                operands, targets, ..
+            } => {
+                let written = operands.iter().filter_map(|one| match one {
+                    InlineAsmOperand::Out { place, .. } => place.as_ref(),
+                    InlineAsmOperand::InOut { out_place, .. } => out_place.as_ref(),
+                    InlineAsmOperand::In { .. }
+                    | InlineAsmOperand::Const { .. }
+                    | InlineAsmOperand::SymFn { .. }
+                    | InlineAsmOperand::SymStatic { .. }
+                    | InlineAsmOperand::Label { .. } => None,
+                });
+                writes.extend(written.map(|to| untold(self.place(body, to))));
+                match &**targets {
+                    [] => End::Dead,
+                    [one] => End::Go(one.as_usize()),
+                    [one, others @ ..] => End::Switch {
+                        on: Value::Untold,
+                        values: others
+                            .iter()
+                            .map(|to| (self.draft.name(String::new()), to.as_usize()))
+                            .collect(),
+                        other: one.as_usize(),
+                    },
+                }
+            }
+            // What the function that runs in this one's place answers is what this one answers.
+            TerminatorKind::TailCall { .. } => {
+                writes.push(untold(Place {
+                    local: 0,
+                    steps: Vec::new(),
+                }));
+                End::Return
+            }
+            TerminatorKind::UnwindResume
+            | TerminatorKind::UnwindTerminate(_)
+            | TerminatorKind::Unreachable
+            | TerminatorKind::CoroutineDrop => End::Dead,
         };
         Block { writes, end }
     }
@@ -527,7 +668,14 @@ impl<'tcx> Reader<'tcx> {
                 ProjectionElem::Index(_)
                 | ProjectionElem::ConstantIndex { .. }
                 | ProjectionElem::Subslice { .. } => Step::Element,
-                _ => continue,
+                // What a future keeps lies in the one of its states that it belongs to.
+                ProjectionElem::Downcast(None, state) => {
+                    Step::Variant(self.draft.name(state.as_usize().to_string()))
+                }
+                // The same value by another type.
+                ProjectionElem::OpaqueCast(_)
+                | ProjectionElem::UnwrapUnsafeBinder(_)
+                | ProjectionElem::PhantomDeref => continue,
             };
             steps.push(step);
         }
@@ -542,14 +690,82 @@ impl<'tcx> Reader<'tcx> {
             Operand::Copy(place) | Operand::Move(place) => {
                 Value::Place(self.place(body, place))
             }
-            Operand::Constant(one) => self.constant(one.const_),
-            _ => Value::Untold,
+            Operand::Constant(one) => self.constant(one, body.source.def_id()),
+            Operand::RuntimeChecks(_) => Value::Untold,
         }
     }
 
-    fn constant(&mut self, value: Const<'tcx>) -> Value<Name> {
+    /// Whether all that a constant is made of is fixed, where it stands in the code of `within`.
+    fn is_fixed(&mut self, one: &ConstOperand<'tcx>, within: DefId) -> bool {
+        let tcx = self.tcx;
+        let env = TypingEnv::post_analysis(tcx, within);
+        let of = one.const_.ty();
+        // Others may fill what changes inside, such as a lock.
+        let changes =
+            |behind: ty::Ty<'tcx>| of.is_mutable_ptr() || !behind.is_freeze(tcx, env);
+        if of.builtin_deref(true).is_some_and(changes) {
+            return false;
+        }
+        if let Some(of) = one.check_static_ptr(tcx) {
+            return self.is_plain(of);
+        }
+        match one.const_ {
+            Const::Val(..) => true,
+            Const::Ty(_, of) => of.try_to_value().is_some(),
+            Const::Unevaluated(of, _) => {
+                if let Some(at) = of.promoted {
+                    return self.is_plain_body(&tcx.promoted_mir(of.def)[at], within);
+                }
+                let generics = tcx.erase_and_anonymize_regions(of.args);
+                match Instance::try_resolve(tcx, env, of.def, generics) {
+                    Ok(Some(found)) => self.is_plain(found.def_id()),
+                    _ => false,
+                }
+            }
+        }
+    }
+
+    fn is_plain(&mut self, id: DefId) -> bool {
+        if let Some(known) = self.plain.get(&id) {
+            return *known;
+        }
+        let is_static = matches!(self.tcx.def_kind(id), DefKind::Static { .. });
+        // Statics may name one another. What makes one of another crate, or of C, is not told.
+        self.plain.insert(id, true);
+        // Of a number or a text that stands there as it is, a crate keeps no code.
+        let plain = self.is_language(id)
+            || (!is_static && self.tcx.is_trivial_const(id))
+            || ((id.is_local() || !is_static)
+                && !self.tcx.is_foreign_item(id)
+                && self.is_plain_body(self.tcx.mir_for_ctfe(id), id));
+        self.plain.insert(id, plain);
+        plain
+    }
+
+    fn is_plain_body(&mut self, body: &mir::Body<'tcx>, within: DefId) -> bool {
+        let tcx = self.tcx;
+        let calls = body.basic_blocks.iter().filter(|block| !block.is_cleanup);
+        let mut calls = calls.filter_map(|block| match &block.terminator().kind {
+            TerminatorKind::Call { func, .. } => Some(func.ty(body, tcx)),
+            _ => None,
+        });
+        let told = calls.all(|of| {
+            matches!(of.kind(), ty::FnDef(id, _)
+                if self.is_language(*id) || tcx.is_constructor(*id))
+        });
+        let mut all = Operands(Vec::new());
+        all.visit_body(body);
+        let mut values = all.0.iter().filter(|one| !one.const_.ty().is_fn());
+        told && values.all(|one| self.is_fixed(one, within))
+    }
+
+    fn constant(&mut self, one: &ConstOperand<'tcx>, within: DefId) -> Value<Name> {
+        let value = one.const_;
         if let ty::FnDef(id, _) = value.ty().kind() {
             return Value::Function(self.path(*id));
+        }
+        if !self.is_fixed(one, within) {
+            return Value::Untold;
         }
         let text = match value {
             // The compiler drew it out of the function: what it is made of says more than its name.
@@ -572,12 +788,16 @@ impl<'tcx> Reader<'tcx> {
         value: &Rvalue<'tcx>,
     ) -> (Makes<Name>, Vec<Value<Name>>) {
         match value {
-            Rvalue::Use(one, ..) | Rvalue::Cast(_, one, _) => {
+            Rvalue::Use(one, ..)
+            | Rvalue::Cast(_, one, _)
+            | Rvalue::WrapUnsafeBinder(one, _) => {
                 (Makes::Same, vec![self.value(body, one)])
             }
-            Rvalue::Repeat(one, _) | Rvalue::UnaryOp(_, one) => {
-                (Makes::Computed, vec![self.value(body, one)])
+            Rvalue::CopyForDeref(place) | Rvalue::Reborrow(_, _, place) => {
+                (Makes::Same, vec![Value::Place(self.place(body, place))])
             }
+            Rvalue::UnaryOp(_, one) => (Makes::Computed, vec![self.value(body, one)]),
+            Rvalue::Repeat(one, _) => (Makes::Tuple, vec![self.value(body, one)]),
             Rvalue::Ref(_, _, place) | Rvalue::RawPtr(_, place) => {
                 (Makes::Borrow, vec![Value::Place(self.place(body, place))])
             }
@@ -599,6 +819,8 @@ impl<'tcx> Reader<'tcx> {
                 (makes, vec![Value::Place(self.place(body, place))])
             }
             Rvalue::Aggregate(kind, parts) => {
+                let mut parts: Vec<_> =
+                    parts.iter().map(|one| self.value(body, one)).collect();
                 let makes = match &**kind {
                     AggregateKind::Adt(id, at, ..) => {
                         let adt = self.tcx.adt_def(*id);
@@ -608,17 +830,21 @@ impl<'tcx> Reader<'tcx> {
                             self.path(*id)
                         })
                     }
-                    AggregateKind::Closure(id, _) | AggregateKind::Coroutine(id, _) => {
+                    AggregateKind::Closure(id, _)
+                    | AggregateKind::Coroutine(id, _)
+                    | AggregateKind::CoroutineClosure(id, _) => {
                         Makes::Closure(self.path(*id))
                     }
-                    _ => Makes::Tuple,
+                    // Behind the pointer stands how long it is.
+                    AggregateKind::RawPtr(..) => {
+                        parts.truncate(1);
+                        Makes::Same
+                    }
+                    AggregateKind::Array(_) | AggregateKind::Tuple => Makes::Tuple,
                 };
-                (
-                    makes,
-                    parts.iter().map(|one| self.value(body, one)).collect(),
-                )
+                (makes, parts)
             }
-            _ => (Makes::Untold, Vec::new()),
+            Rvalue::ThreadLocalRef(_) => (Makes::Untold, Vec::new()),
         }
     }
 
@@ -667,11 +893,20 @@ impl<'tcx> Reader<'tcx> {
     }
 }
 
+/// The constants in a body.
+struct Operands<'tcx>(Vec<ConstOperand<'tcx>>);
+
+impl<'tcx> Visitor<'tcx> for Operands<'tcx> {
+    fn visit_const_operand(&mut self, one: &ConstOperand<'tcx>, _: mir::Location) {
+        self.0.push(*one);
+    }
+}
+
 /// The constants in a body, as the compiler prints them.
 struct Constants<'a>(&'a mut Vec<String>);
 
 impl<'tcx> Visitor<'tcx> for Constants<'_> {
-    fn visit_const_operand(&mut self, one: &mir::ConstOperand<'tcx>, _: mir::Location) {
+    fn visit_const_operand(&mut self, one: &ConstOperand<'tcx>, _: mir::Location) {
         self.0.push(with_no_trimmed_paths!(one.const_.to_string()));
     }
 }
