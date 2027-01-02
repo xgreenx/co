@@ -74,8 +74,12 @@ pub(crate) fn short(path: &str) -> String {
 pub(crate) fn is_language(path: &str) -> bool {
     let first = |path: &str| {
         let path = path.trim_start_matches('&').trim_start_matches("mut ");
-        LANGUAGE.contains(&path.split("::").next().unwrap_or(path))
+        let rest = LANGUAGE.iter().find_map(|name| path.strip_prefix(name));
+        rest.is_some_and(|rest| rest.is_empty() || rest.starts_with("::"))
     };
+    if !path.starts_with('<') {
+        return first(path);
+    }
     let Some((inner, _)) = path.strip_prefix('<').and_then(|front| cut(front, ">"))
     else {
         return first(path);

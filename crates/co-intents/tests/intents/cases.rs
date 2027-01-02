@@ -481,6 +481,27 @@ pub mod mixed {
     }
 }
 
+/// A box stands for what it holds, a box among them, so its function seems to call itself ever deeper.
+pub mod boxes {
+    use super::*;
+
+    pub trait Writes {
+        fn word(&self) -> String;
+        fn write_to(&self, store: &Store);
+    }
+
+    impl<T: Writes> Writes for Box<T> {
+        fn word(&self) -> String {
+            (**self).word()
+        }
+
+        fn write_to(&self, store: &Store) {
+            store.write(&self.word()).ok();
+            (**self).write_to(store);
+        }
+    }
+}
+
 #[cfg(windows)]
 pub mod elsewhere;
 

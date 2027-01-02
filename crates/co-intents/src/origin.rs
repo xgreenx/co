@@ -71,6 +71,25 @@ struct Frame {
     given: Given,
 }
 
+impl<'f> Place<&'f str> {
+    /// The same place, where a step into a field that comes again counts once: a type that holds itself is taken for one
+    /// at each depth, or a way into it would have no end.
+    fn without_rounds(mut self) -> Self {
+        let mut at = 0;
+        while let Some(step) = self.steps.get(at) {
+            let again = match step {
+                Step::Field(_) => self.steps.iter().rposition(|other| other == step),
+                _ => None,
+            };
+            if let Some(last) = again {
+                self.steps.drain(at..last);
+            }
+            at += 1;
+        }
+        self
+    }
+}
+
 /// What has a set of ways.
 #[derive(Clone, PartialEq, Eq, Hash)]
 enum Look<'f> {
@@ -198,9 +217,11 @@ impl<'p, 'f> Origin<'p, 'f> {
     ) -> Ways<'p, 'f> {
         match value {
             Value::Place(place) => {
-                let steps = [&place.steps, steps].concat();
-                let local = place.local;
-                self.place(frame, at, Place { local, steps })
+                let place = Place {
+                    local: place.local,
+                    steps: [&place.steps, steps].concat(),
+                };
+                self.place(frame, at, place.without_rounds())
             }
             Value::Fixed(text) => {
                 Ways::no(move || format!("it is the fixed value {text}"))
@@ -658,7 +679,7 @@ impl<'p, 'f> Origin<'p, 'f> {
                 format!("{}, which nothing here calls", to())
             }));
         }
-        for caller in callers {
+        for &caller in callers {
             let args = program.call(caller).map_or(&[][..], |call| &call.args);
             let Some(arg) = args.get(place.local - 1) else {
                 continue;

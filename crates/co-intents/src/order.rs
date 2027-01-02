@@ -72,7 +72,8 @@ impl<'p, 'f> Order<'p, 'f> {
         while let Some(path) = todo.pop() {
             let traits: Vec<&str> = program
                 .bodies_of(path)
-                .into_iter()
+                .iter()
+                .copied()
                 .filter_map(|one| program.bodies[one].facts.implements)
                 .collect();
             let through = traits.iter().flat_map(|of| program.callers(of));
@@ -86,7 +87,8 @@ impl<'p, 'f> Order<'p, 'f> {
                 .collect();
             let made = program
                 .bodies_of(path)
-                .into_iter()
+                .iter()
+                .copied()
                 .filter(|one| program.bodies[*one].is_closure())
                 .filter_map(|one| program.maker(one));
             self.handed |= !handed.is_empty();
@@ -210,7 +212,7 @@ impl<'p, 'f> Order<'p, 'f> {
             if let Some(why) = unseen {
                 all.add(Ways::open(move || why.clone()));
             }
-            for run in runs {
+            for &run in runs {
                 // A closure runs later than it is made: what runs in between is not told.
                 let later = closure && self.here(run).1 && self.is_run_in(run.body);
                 if later {

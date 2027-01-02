@@ -228,7 +228,7 @@ impl<'p, 'f> Run<'p, 'f> {
                 let own = self.named(name, program.own(), "function of ours")?;
                 let bodies = own.into_iter().flat_map(|path| program.bodies_of(path));
                 bodies
-                    .flat_map(|body| program.ways_out(body))
+                    .flat_map(|body| program.ways_out(*body))
                     .map(|spot| Place {
                         spot,
                         kind: Kind::Out,
@@ -262,8 +262,8 @@ impl<'p, 'f> Run<'p, 'f> {
                 put(spot, Kind::Handed);
             }
             // The facts name a type's function that is handed on by its trait alone.
-            let bodies = program.bodies_of(path).into_iter();
-            let traits = bodies.filter_map(|body| program.bodies[body].facts.implements);
+            let bodies = program.bodies_of(path).iter();
+            let traits = bodies.filter_map(|body| program.bodies[*body].facts.implements);
             for of in traits {
                 let called = program.callers(of).into_iter();
                 let maybe = called
@@ -405,7 +405,7 @@ impl<'p, 'f> Run<'p, 'f> {
                     .among(program.own(), "function of ours")
                     .unwrap_or_default();
                 let bodies = paths.into_iter().flat_map(|path| program.bodies_of(path));
-                let given = bodies.flat_map(|body| program.bodies[body].all_given());
+                let given = bodies.flat_map(|body| program.bodies[*body].all_given());
                 (given.map(str::to_owned).collect(), "argument")
             }
             Find::Makes(of) => {
@@ -479,7 +479,7 @@ impl<'p, 'f> Run<'p, 'f> {
                     .into_iter()
                     .flat_map(|path| program.bodies_of(path));
                 let mut at =
-                    bodies.filter_map(|body| program.bodies[body].position(&which.said));
+                    bodies.filter_map(|body| program.bodies[*body].position(&which.said));
                 (call.map_or(&[], |call| &call.args), at.next())
             }
             Kind::Made(path) => {

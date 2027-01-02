@@ -40,6 +40,7 @@ fn every_caller_gives_a_function_what_another_one_answers() {
             ("from_same", Holds),
             ("from_chosen", Open),
             ("from_borrowed", Holds),
+            ("write_to", Open),
         ])
     );
 }
