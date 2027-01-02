@@ -1,6 +1,8 @@
 //! Where a body branches by a value, and what each way out of the branch says of it.
 
 use super::{
+    AnyElement as _,
+    Change,
     Copied,
     sides::{
         Limit,
@@ -20,8 +22,10 @@ use crate::{
         Value,
     },
     names::{
+        asks,
         fits,
         is_language,
+        last,
         short,
     },
     program::{
@@ -72,6 +76,10 @@ pub(crate) struct MadeOf<'f> {
     several: bool,
     /// Whether a comparison or a closure decided something on the way.
     decided: bool,
+    /// Whether something was calculated on the way, so that it may be bound by that.
+    pub(crate) calculated: bool,
+    /// Whether the smaller or the larger of two is a part of it, or what a range gives.
+    pub(crate) held: bool,
 }
 
 impl MadeOf<'_> {
@@ -95,11 +103,68 @@ enum By<'p, 'f> {
         at: Spot,
         turned: bool,
     },
-    /// The value that lies in a place.
-    Value(Copied<'f>),
+    /// The value that lies in a place, or in what that is a plain copy of.
+    Value(Vec<Copied<'f>>),
     /// Which variant of an enum lies there.
-    Variant(Copied<'f>),
+    Variant(Vec<Copied<'f>>),
     Untold,
+}
+
+/// The functions that calculate, where the code does not do so by itself: a borrowed number is added by a call.
+const CALCULATES: [&str; 20] = [
+    "Add::add",
+    "AddAssign::add_assign",
+    "Sub::sub",
+    "SubAssign::sub_assign",
+    "Mul::mul",
+    "MulAssign::mul_assign",
+    "Div::div",
+    "DivAssign::div_assign",
+    "Rem::rem",
+    "RemAssign::rem_assign",
+    "Neg::neg",
+    "BitAnd::bitand",
+    "BitAndAssign::bitand_assign",
+    "BitOr::bitor",
+    "BitXor::bitxor",
+    "Shl::shl",
+    "ShlAssign::shl_assign",
+    "Shr::shr",
+    "ShrAssign::shr_assign",
+    "Iterator::sum",
+];
+
+/// The functions that answer one of those that they are given.
+pub(crate) const HOLDS: [&str; 5] =
+    ["Ord::min", "Ord::max", "Ord::clamp", "cmp::min", "cmp::max"];
+
+/// Whether what was copied is the value that is asked about.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum IsIt {
+    Yes,
+    No,
+    /// It may be, as one element of a list may be the one that is asked about.
+    Perhaps,
+}
+
+/// What happens to a place between two spots.
+enum Between {
+    Nothing,
+    /// It is given another value.
+    Another,
+    Perhaps,
+    /// More than one way leads from the one to the other, or none does.
+    Untold,
+}
+
+/// A range that a loop goes through.
+struct Ranged<'p, 'f> {
+    /// Where it is made.
+    spot: Spot,
+    start: &'p Value<&'f str>,
+    end: Option<&'p Value<&'f str>>,
+    /// Whether it gives its end too.
+    with_end: bool,
 }
 
 /// The branches of all bodies, as they are asked about.
@@ -116,13 +181,14 @@ impl<'p, 'f> Looks<'p, 'f> {
         }
     }
 
-    /// What each way out of a branch of `body` says of `place`, which may be another value behind each of `changes`.
+    /// What each way out of a branch of `body` says of `place`, which may be another value behind each of `changes`, as may be
+    /// each of the `sources` that it is a copy of.
     pub(crate) fn turns(
         &self,
         body: usize,
-        place: &Place<&'f str>,
+        (place, changes): (&Place<&'f str>, &[(Spot, Change)]),
         limit: Option<&Limit<'f>>,
-        changes: &[Spot],
+        sources: &[(Copied<'f>, Vec<(Spot, Change)>)],
     ) -> HashMap<(usize, usize), Look> {
         let code = &self.program.bodies[body];
         let mut turns = HashMap::new();
@@ -134,6 +200,7 @@ impl<'p, 'f> Looks<'p, 'f> {
                 place,
                 limit,
                 changes,
+                sources,
                 end: code.end_of(body, block),
             };
             let by = self.by(asked.end, on);
@@ -189,8 +256,14 @@ impl<'p, 'f> Looks<'p, 'f> {
                     false => all.without(yes),
                 };
                 for (which, (value, behind)) in two.iter().enumerate() {
-                    if !self.is_it(asked, value, *behind, *at) {
-                        continue;
+                    match self.is_it(asked, value, *behind, *at) {
+                        IsIt::Yes => {}
+                        IsIt::No => continue,
+                        IsIt::Perhaps => {
+                            return told(
+                                "another element, or an earlier value, may be looked at",
+                            )
+                        }
                     }
                     let Some(limit) = asked.limit else {
                         return Some(Look::Looked(Sides::ANY));
@@ -209,34 +282,40 @@ impl<'p, 'f> Looks<'p, 'f> {
                     false => None,
                 }
             }
-            By::Value(copied) if asked.is_same(program, copied) => {
-                let sides = match (number, asked.limit) {
-                    (Some(number), Some(limit)) => limit.stands_number(program, number),
-                    _ => return Some(Look::Looked(Sides::ANY)),
-                };
-                match sides == Sides::ANY {
-                    true => told("it is one number there"),
-                    false => Some(Look::Looked(sides)),
+            By::Value(copies) => match asked.is_it(program, copies) {
+                IsIt::Yes => {
+                    let sides = match (number, asked.limit) {
+                        (Some(number), Some(limit)) => {
+                            limit.stands_number(program, number)
+                        }
+                        _ => return Some(Look::Looked(Sides::ANY)),
+                    };
+                    match sides == Sides::ANY {
+                        true => told("it is one number there"),
+                        false => Some(Look::Looked(sides)),
+                    }
                 }
-            }
-            By::Variant(copied) if asked.is_same(program, copied) => {
-                Some(Look::Looked(Sides::ANY))
-            }
-            By::Value(Copied { place, .. }) => {
-                match self.made_from(body, place).meets(asked.place) {
-                    true => told(derived),
-                    false => None,
+                IsIt::Perhaps => told(derived),
+                IsIt::No => {
+                    let place = &copies.last()?.place;
+                    let of = self.made_from(body, place);
+                    of.meets(asked.place).then(|| told(derived))?
                 }
-            }
-            By::Variant(Copied { place, .. }) => {
-                let of = self.made_from(body, place);
-                let depth = asked.place.steps.len();
-                let is_part = place.meets(asked.place) && place.steps.len() >= depth;
-                match is_part || (of.decided && of.meets(asked.place)) {
-                    true => told(derived),
-                    false => None,
+            },
+            By::Variant(copies) => match asked.is_it(program, copies) {
+                IsIt::Yes => Some(Look::Looked(Sides::ANY)),
+                IsIt::Perhaps => told(derived),
+                IsIt::No => {
+                    let place = &copies.last()?.place;
+                    let of = self.made_from(body, place);
+                    let depth = asked.place.steps.len();
+                    let is_part = place.meets(asked.place) && place.steps.len() >= depth;
+                    // That a case is there says nothing of what lies in it.
+                    let is_of = of.meets(asked.place)
+                        && (of.decided || !place.meets(asked.place));
+                    (is_part || is_of).then(|| told(derived))?
                 }
-            }
+            },
             By::Untold => None,
         }
     }
@@ -248,14 +327,12 @@ impl<'p, 'f> Looks<'p, 'f> {
         value: &Value<&'f str>,
         behind: bool,
         at: Spot,
-    ) -> bool {
+    ) -> IsIt {
         let Value::Place(place) = value else {
-            return false;
+            return IsIt::No;
         };
-        asked.is_same(
-            self.program,
-            &self.program.copied_from(at, place.behind(behind)),
-        )
+        let copies = self.program.copies(at, place.behind(behind));
+        asked.is_it(self.program, &copies)
     }
 
     /// What the branch at the end of a block is by.
@@ -268,13 +345,12 @@ impl<'p, 'f> Looks<'p, 'f> {
             let Value::Place(place) = on else {
                 return By::Untold;
             };
-            let copied = program.copied_from(at, place.clone());
-            let is_whole = copied.place.steps.is_empty();
-            let defined = is_whole
-                .then(|| program.defined(copied.read, copied.place.local))
-                .flatten();
+            let copies = program.copies(at, place.clone());
+            let whole = copies.last().filter(|last| last.place.steps.is_empty());
+            let defined =
+                whole.and_then(|one| program.defined(one.read, one.place.local));
             let Some(spot) = defined else {
-                return By::Value(copied);
+                return By::Value(copies);
             };
             let (makes, of) = match (program.write(spot), program.call(spot)) {
                 (Some(write), _) => (&write.makes, write.of.as_slice()),
@@ -288,7 +364,7 @@ impl<'p, 'f> Looks<'p, 'f> {
                             at: spot,
                             turned,
                         },
-                        _ => By::Value(copied),
+                        _ => By::Value(copies),
                     };
                 }
                 (None, None) => return By::Untold,
@@ -305,9 +381,9 @@ impl<'p, 'f> Looks<'p, 'f> {
                     };
                 }
                 (Makes::VariantOf(_), [Value::Place(of)]) => {
-                    return By::Variant(program.copied_from(spot, of.clone()));
+                    return By::Variant(program.copies(spot, of.clone()));
                 }
-                _ => return By::Value(copied),
+                _ => return By::Value(copies),
             }
         }
         By::Untold
@@ -330,7 +406,9 @@ impl<'p, 'f> Looks<'p, 'f> {
                 }
                 _ => false,
             }),
-            By::Value(copied) | By::Variant(copied) => often(&copied.place),
+            By::Value(copies) | By::Variant(copies) => {
+                copies.last().is_some_and(|last| often(&last.place))
+            }
             By::Untold => false,
         };
         kept.then(|| {
@@ -416,8 +494,14 @@ impl<'p, 'f> Looks<'p, 'f> {
         all
     }
 
-    /// Where a body branches by one of the things that something is worked out of.
-    pub(crate) fn any_at(&self, body: usize, of: &MadeOf<'f>) -> Option<Spot> {
+    /// Where a body branches by one of the things that what is made at a spot is worked out of.
+    pub(crate) fn any_at(&self, made: Spot, of: &MadeOf<'f>) -> Option<Spot> {
+        let body = made.body;
+        let to = self.program.to(made);
+        // That a case is there says nothing of what lies in it.
+        let lies_in = |place: &Place<&'f str>| {
+            of.meets(place) || to.is_some_and(|to| to.meets(place))
+        };
         let code = &self.program.bodies[body];
         let ends = code.blocks().iter().enumerate();
         let mut ends = ends.filter_map(|(block, one)| match &one.end {
@@ -430,10 +514,15 @@ impl<'p, 'f> Looks<'p, 'f> {
                 let mut two = two.iter().map(|(value, _)| self.made_of_one(body, value));
                 two.any(|one| meets(&one))
             }
-            By::Value(Copied { place, .. }) => meets(&self.made_from(body, &place)),
-            By::Variant(Copied { place, .. }) => {
-                let one = self.made_from(body, &place);
-                one.decided && meets(&one)
+            By::Value(copies) => {
+                let last = copies.last();
+                last.is_some_and(|last| meets(&self.made_from(body, &last.place)))
+            }
+            By::Variant(copies) => {
+                copies.last().is_some_and(|Copied { place, .. }| {
+                    let one = self.made_from(body, place);
+                    (one.decided || !lies_in(place)) && meets(&one)
+                })
             }
             By::Untold => false,
         })
@@ -450,7 +539,10 @@ impl<'p, 'f> Looks<'p, 'f> {
         let writes = code.writes().map(|(_, _, write)| write);
         let mut writes =
             writes.filter(|write| matches!(write.makes, Makes::Compared { .. }));
-        let mut calls = code.calls().filter(|(_, call)| call.decides());
+        // What tells how something ended may tell whether the value fits.
+        let mut calls = code
+            .calls()
+            .filter(|(_, call)| call.decides() || code.locals()[call.result.local].tells);
         writes.any(|write| meets(&write.of)) || calls.any(|(_, call)| meets(&call.args))
     }
 
@@ -485,11 +577,14 @@ impl<'p, 'f> Looks<'p, 'f> {
         let Value::Place(place) = value else {
             return limit.stands(program, value);
         };
-        let Copied { place, read, .. } = program.copied_from(spot, place.behind(behind));
-        if limit.lies_in(&place) {
+        let copies = program.copies(spot, place.behind(behind));
+        if copies.iter().any(|one| limit.lies_in(&one.place)) {
             return Stands::So(Sides::SAME);
         }
-        let Some(made) = program.defined(read, place.local) else {
+        let Some(Copied { place, read, .. }) = copies.last() else {
+            return Stands::Untold;
+        };
+        let Some(made) = program.defined(*read, place.local) else {
             return Stands::Untold;
         };
         match (program.write(made), place.steps.as_slice()) {
@@ -509,6 +604,105 @@ impl<'p, 'f> Looks<'p, 'f> {
             }
             (None, _) => Stands::Untold,
         }
+    }
+
+    /// How what the next turn of a loop gives stands to the limit, where the loop goes through a range.
+    pub(crate) fn counted(
+        &self,
+        spot: Spot,
+        call: &Call<&'f str>,
+        limit: &Limit<'f>,
+    ) -> Sides {
+        let Some(range) = self.range_of(spot, call) else {
+            return Sides::ANY;
+        };
+        let by = |value, within: Sides| match self.stands(range.spot, value, limit) {
+            Stands::So(other) => within.through(other),
+            Stands::Untold => Sides::ANY,
+        };
+        let below = if range.with_end {
+            Sides::AT_MOST
+        } else {
+            Sides::LESS
+        };
+        let below = range.end.map_or(Sides::ANY, |end| by(end, below));
+        below.and(by(range.start, Sides::AT_LEAST))
+    }
+
+    /// The range that a call takes the next number of; none where something else may have been done with it.
+    fn range_of(&self, spot: Spot, call: &Call<&'f str>) -> Option<Ranged<'p, 'f>> {
+        let program = self.program;
+        let code = &program.bodies[spot.body];
+        let is_next = |call: &Call<&str>| {
+            fits("Iterator::next", call.to)
+                && is_language(call.real)
+                && call.types.is_empty()
+        };
+        let [Value::Place(lent)] = call.args.as_slice() else {
+            return None;
+        };
+        let taken = code.borrowed(&lent.behind(true))?;
+        if !is_next(call) || !taken.steps.is_empty() {
+            return None;
+        }
+        let mut lent = code.lent().iter();
+        let is_taken_alone = lent.all(|lent| {
+            let end = code.end_of(spot.body, lent.block);
+            lent.place.local != taken.local || program.call(end).is_some_and(is_next)
+        });
+        let [(block, at)] = code.given_at(taken.local) else {
+            return None;
+        };
+        let mut made = Spot {
+            block: *block,
+            at: *at,
+            ..spot
+        };
+        // Each local is written once here, so a way through more of them than there are leads in a circle.
+        for _ in code.locals().iter().filter(|_| is_taken_alone) {
+            let of = match (program.write(made), program.call(made)) {
+                (Some(write), _) => match (&write.makes, write.of.as_slice()) {
+                    (Makes::Made(path), [start, end @ ..]) if path.is_range() => {
+                        return Some(Ranged {
+                            spot: made,
+                            start,
+                            end: end.first(),
+                            with_end: false,
+                        });
+                    }
+                    (Makes::Same, [of]) => of,
+                    _ => return None,
+                },
+                (None, Some(call)) if !is_language(call.real) => return None,
+                (None, Some(call)) => match call.args.as_slice() {
+                    [start, end] if fits("RangeInclusive::new", call.real) => {
+                        return Some(Ranged {
+                            spot: made,
+                            start,
+                            end: Some(end),
+                            with_end: true,
+                        });
+                    }
+                    [of] if ["IntoIterator::into_iter", "Iterator::rev"]
+                        .iter()
+                        .any(|name| fits(name, call.to)) =>
+                    {
+                        of
+                    }
+                    _ => return None,
+                },
+                (None, None) => return None,
+            };
+            let Value::Place(of) = of else {
+                return None;
+            };
+            let from = program.copied_from(made, of.clone());
+            if !from.place.steps.is_empty() {
+                return None;
+            }
+            made = program.defined(from.read, from.place.local)?;
+        }
+        None
     }
 
     /// How the answer of a call stands to the limit that holds its answer within one that it is given.
@@ -543,38 +737,92 @@ struct Asked<'a, 'f> {
     place: &'a Place<&'f str>,
     limit: Option<&'a Limit<'f>>,
     /// Where the value may become another one.
-    changes: &'a [Spot],
+    changes: &'a [(Spot, Change)],
+    /// The places that it is a copy of, each with where that may become another one.
+    sources: &'a [(Copied<'f>, Vec<(Spot, Change)>)],
     /// The end of the block that branches.
     end: Spot,
 }
 
 impl<'f> Asked<'_, 'f> {
-    /// Whether what was copied is the value that is asked about, and is the same still at the branch.
-    fn is_same(&self, program: &Program<'f>, copied: &Copied<'f>) -> bool {
-        copied.place == *self.place
-            && (copied.lasts
-                || self.is_unchanged(&program.bodies[copied.read.body], copied))
+    /// Whether a value is the one that is asked about, and is so still at the branch, by what it is a copy of.
+    fn is_it(&self, program: &Program<'f>, copies: &[Copied<'f>]) -> IsIt {
+        let mut is_it = IsIt::No;
+        for copied in copies {
+            let code = &program.bodies[copied.read.body];
+            if copied.place == *self.place {
+                let stays = || {
+                    let between = code.between((copied.read, self.end), self.changes);
+                    matches!(between, Between::Nothing)
+                };
+                let is_one = !self.place.is_any_element();
+                match is_one && (copied.lasts || stays()) {
+                    true => return IsIt::Yes,
+                    false => is_it = IsIt::Perhaps,
+                }
+            }
+            for (source, changes) in self.sources {
+                if copied.place != source.place {
+                    continue;
+                }
+                let own = match copied.place.is_any_element() {
+                    true => IsIt::Perhaps,
+                    false if copied.lasts => IsIt::Yes,
+                    false => code.is_same_at(source.read, copied.read, changes),
+                };
+                match own {
+                    IsIt::Yes => return IsIt::Yes,
+                    IsIt::Perhaps => is_it = IsIt::Perhaps,
+                    IsIt::No => {}
+                }
+            }
+        }
+        is_it
+    }
+}
+
+impl Code<'_> {
+    /// Whether what lies in a place at one spot is what lies there at another one, whichever of them comes first.
+    fn is_same_at(&self, one: Spot, other: Spot, changes: &[(Spot, Change)]) -> IsIt {
+        let between = match self.between((one, other), changes) {
+            Between::Untold => self.between((other, one), changes),
+            between => between,
+        };
+        match between {
+            Between::Nothing => IsIt::Yes,
+            Between::Another => IsIt::No,
+            Between::Perhaps | Between::Untold => IsIt::Perhaps,
+        }
     }
 
-    /// Whether one way alone leads from where it was read to the branch, and nothing on it may change the value.
-    fn is_unchanged(&self, code: &Code<'f>, copied: &Copied<'f>) -> bool {
-        let Copied { read, .. } = copied;
-        let mut block = self.end.block;
-        for _ in code.blocks() {
-            let first = if block == read.block { read.at } else { 0 };
-            let mut here = self.changes.iter().filter(|at| at.block == block);
-            if here.any(|at| at.at >= first) {
-                return false;
+    /// What happens to a place on the one way from a spot to another, by where it changes.
+    fn between(&self, (from, to): (Spot, Spot), changes: &[(Spot, Change)]) -> Between {
+        let (mut block, mut perhaps) = (to.block, false);
+        for _ in self.blocks() {
+            let is_first = block == from.block && (block != to.block || from.at <= to.at);
+            let here = changes.iter().filter(|(at, _)| {
+                at.block == block
+                    && (block != to.block || at.at < to.at)
+                    && (!is_first || at.at >= from.at)
+            });
+            for (_, change) in here {
+                match change {
+                    Change::Made => return Between::Another,
+                    Change::Perhaps => perhaps = true,
+                }
             }
-            if block == read.block {
-                return true;
+            if is_first {
+                return match perhaps {
+                    true => Between::Perhaps,
+                    false => Between::Nothing,
+                };
             }
-            let [before] = code.before(block) else {
-                return false;
+            let [before] = self.before(block) else {
+                return Between::Untold;
             };
             block = *before;
         }
-        false
+        Between::Untold
     }
 }
 
@@ -597,6 +845,8 @@ impl<'f> MadeOf<'f> {
         self.called |= other.called;
         self.several |= other.several;
         self.decided |= other.decided;
+        self.calculated |= other.calculated;
+        self.held |= other.held;
         if self.untold.is_none() {
             self.untold.clone_from(&other.untold);
         }
@@ -618,6 +868,8 @@ impl<'f> MadeOf<'f> {
         let values = match (block.writes.get(at), &block.end) {
             (Some(write), _) => {
                 self.decided |= matches!(write.makes, Makes::Compared { .. });
+                self.calculated |= write.makes == Makes::Computed;
+                self.held |= matches!(write.makes, Makes::Made(path) if path.is_range());
                 if write.makes == Makes::Untold {
                     self.untold = Some("the facts do not tell how it is made".to_owned());
                 }
@@ -639,7 +891,16 @@ impl<'f> MadeOf<'f> {
         let alone = call.args.is_empty() && !fits("mem::size_of", call.to);
         self.called |= alone || rules.cell || rules.outside;
         self.decided |= call.decides() || !call.run.is_empty();
-        if call.dynamic || !is_language(call.real) || !call.run.is_empty() {
+        let named = |names: &[&str]| names.iter().any(|name| fits(name, call.to));
+        let of_numbers = call.real.split("::").nth(1) == Some("num");
+        self.calculated |= of_numbers || named(&CALCULATES);
+        self.held |= named(&HOLDS) || fits("RangeInclusive::new", call.real);
+        // A conversion may run what a type of ours has for that.
+        let ours = asks(call.real).is_none()
+            && call.types.iter().any(|of| {
+                of.is_empty() || program.run_by_others(of, call).next().is_some()
+            });
+        if call.dynamic || !is_language(call.real) || !call.run.is_empty() || ours {
             let name = if call.real.is_empty() {
                 "a function that was handed on".to_owned()
             } else {
@@ -647,6 +908,17 @@ impl<'f> MadeOf<'f> {
             };
             self.untold.get_or_insert(format!("{name} makes it"));
         }
+    }
+}
+
+trait IsRange {
+    /// Whether it names a range that ends before its end, by a path.
+    fn is_range(&self) -> bool;
+}
+
+impl IsRange for &str {
+    fn is_range(&self) -> bool {
+        is_language(self) && ["Range", "RangeFrom"].contains(&last(self))
     }
 }
 

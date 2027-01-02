@@ -259,6 +259,19 @@ fn what_one_end_does_not_tell_is_said() {
         "{answer}"
     );
     assert_eq!(answer.outcome(), Outcome::Open);
+    let listed = since(
+        "check it\nfind call of Store::write",
+        &before,
+        &both,
+        &touched,
+    );
+    assert!(
+        listed
+            .differs()
+            .iter()
+            .all(|(_, _, was, _)| *was == "not read")
+    );
+    assert_eq!(listed.outcome(), Outcome::Open, "{listed}");
     let gone = since(GUARDED, &both, &before, &touched);
     assert!(
         gone.differs().iter().all(|(.., is)| *is == "not read"),

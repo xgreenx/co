@@ -238,7 +238,8 @@ impl Answer {
             && self.elsewhere.is_empty();
         match differs.is_empty() {
             _ if !self.finished => Outcome::Unfinished,
-            is_empty if self.lists => match is_empty {
+            // A place that nothing tells of is no change that was found.
+            _ if self.lists => match differs.iter().all(Differs::is_open) {
                 true => Outcome::Open,
                 false => Outcome::Yes,
             },

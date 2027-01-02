@@ -1,9 +1,6 @@
 //! What the tests of comparisons and of crashes ask about. Nothing here runs.
 
-use std::{
-    ops::ControlFlow,
-    time::Duration,
-};
+use std::time::Duration;
 
 pub const MOST: usize = 4096;
 pub const LEAST: usize = 16;
@@ -37,6 +34,32 @@ pub fn wait(time: Duration) {
 }
 pub fn weigh(weight: f64) {
     let _ = weight;
+}
+pub fn take_letter(letter: char) {
+    let _ = letter;
+}
+pub fn take_text(text: &str) {
+    let _ = text;
+}
+macro_rules! long {
+    ($end:literal) => {
+        concat!(
+            "0123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789",
+            "0123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789",
+            "0123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789",
+            "0123456789",
+            $end
+        )
+    };
+}
+pub const LONG: &str = long!("one");
+pub const LONG_TOO: &str = long!("other");
+
+pub struct Pages(pub usize);
+impl From<Pages> for usize {
+    fn from(pages: Pages) -> usize {
+        pages.0 * 4096
+    }
 }
 pub fn limit() -> usize {
     7
@@ -138,11 +161,58 @@ pub mod bounded {
             take(*length);
         }
     }
+    pub fn by_range() {
+        for length in 0..MOST {
+            take(length);
+        }
+    }
+    pub fn by_range_with_its_end() {
+        for length in (0..=MOST).rev() {
+            take(length);
+        }
+    }
+    pub fn by_copy_of_an_element(all: &[usize], at: usize) {
+        let length = all[at];
+        if length > MOST {
+            return;
+        }
+        take(length);
+    }
+    pub fn copied_then_compared(head: &mut Head) {
+        let length = head.length;
+        if length > MOST {
+            return;
+        }
+        take(length);
+    }
+    pub fn changed_behind_the_copy(head: &mut Head, other: usize) {
+        let length = head.length;
+        head.length = other;
+        if length > MOST {
+            return;
+        }
+        take(length);
+    }
+    pub fn copied_and_its_source_compared(head: &mut Head) {
+        let length = head.length;
+        if head.length > MOST {
+            return;
+        }
+        take(length);
+    }
 }
 
 pub mod unbounded {
     use super::*;
 
+    pub fn source_changed_before_the_look(head: &mut Head, other: usize) {
+        let length = head.length;
+        head.length = other;
+        if head.length > MOST {
+            return;
+        }
+        take(length);
+    }
     pub fn never(length: usize) {
         take(length);
     }
@@ -186,13 +256,6 @@ pub mod unbounded {
         if let Some(length) = all.iter().copied().next() {
             take(length);
         }
-    }
-    pub fn counted(all: &[usize]) {
-        let mut length = 0;
-        for _ in all {
-            length += 1;
-        }
-        take(length);
     }
     pub fn looks_up(all: &[usize], length: usize) {
         if all[length] <= MOST {
@@ -285,6 +348,98 @@ pub mod untold {
     pub async fn in_async(length: usize) {
         take(length);
     }
+    pub fn counted(all: &[usize]) {
+        let mut length = 0;
+        for _ in all {
+            length += 1;
+        }
+        take(length);
+    }
+    pub fn another_element(all: &[usize], one: usize, other: usize) {
+        if all[one] <= MOST {
+            take(all[other]);
+        }
+    }
+    pub fn another_of_array(all: &[usize; 2]) {
+        if all[0] <= MOST {
+            take(all[1]);
+        }
+    }
+    pub fn the_next_element(all: &[usize], mut at: usize) {
+        while all[at] <= MOST {
+            at += 1;
+            take(all[at]);
+        }
+    }
+    pub fn field_of_another(all: &[Head], one: usize, other: usize) {
+        if all[one].length <= MOST {
+            take(all[other].length);
+        }
+    }
+    pub fn first_and_last(all: &[usize]) {
+        if let [first, .., last] = all
+            && *first <= MOST
+        {
+            take(*last);
+        }
+    }
+    pub fn by_our_conversion(pages: Pages) {
+        if pages.0 > MOST {
+            return;
+        }
+        take(pages.into());
+    }
+    pub fn by_what_is_left(length: usize) -> Option<()> {
+        MOST.checked_sub(length)?;
+        take(length);
+        None
+    }
+    pub fn by_what_is_left_or_the_end(length: usize) {
+        let _ = MOST.checked_sub(length).unwrap();
+        take(length);
+    }
+    pub fn by_a_smaller_type(length: usize) -> Option<()> {
+        u16::try_from(length).ok()?;
+        take(length);
+        None
+    }
+    pub fn by_being_in_a_range(length: usize) -> Option<()> {
+        (1..=MOST).contains(&length).then_some(())?;
+        take(length);
+        None
+    }
+    fn left(length: usize) -> Option<usize> {
+        MOST.checked_sub(length)
+    }
+    pub fn by_what_our_function_has_left(length: usize) -> Option<()> {
+        left(length)?;
+        take(length);
+        None
+    }
+    fn ends(length: usize) {
+        left(length).unwrap();
+    }
+    pub fn by_a_function_that_may_end(length: usize) {
+        ends(length);
+        take(length);
+    }
+    pub fn by_range_to_another(most: usize) {
+        for length in 0..most {
+            take(length);
+        }
+    }
+    pub fn by_remainder(length: usize) {
+        take(length % MOST);
+    }
+    pub fn by_its_last_bits(length: usize) {
+        take(length & 15);
+    }
+    pub fn half_of_the_smaller(length: usize) {
+        take(length.min(MOST) / 2);
+    }
+    pub fn one_below_the_smaller(length: usize) {
+        take(length.min(MOST).saturating_sub(1));
+    }
     pub fn by_then(length: usize) -> Option<()> {
         (length <= MOST).then_some(())?;
         take(length);
@@ -299,6 +454,22 @@ pub mod others {
         if length <= 100 {
             take_small(length as u32);
         }
+    }
+    pub fn letter_cut(letter: char) {
+        if letter as u8 <= 127 {
+            take_letter(letter);
+        }
+    }
+    pub fn letter_whole(letter: char) {
+        if letter as u32 <= 127 {
+            take_letter(letter);
+        }
+    }
+    pub fn text_that_begins_alike() {
+        take_text(LONG);
+    }
+    pub fn field_itself(limits: &Limits) {
+        take(limits.most);
     }
     pub fn head_by_kind(head: &Head) {
         match head.kind {
@@ -365,6 +536,23 @@ pub mod crashes {
         }
         sum
     }
+    pub fn index_of_range(list: &[u8]) -> u8 {
+        let mut sum = 0;
+        for at in 0..list.len() {
+            sum ^= list[at];
+        }
+        sum
+    }
+    pub fn index_past_range(list: &[u8]) -> u8 {
+        let mut sum = 0;
+        for at in 0..=list.len() {
+            sum ^= list[at];
+        }
+        sum
+    }
+    pub fn index_of_remainder(list: &[u8], at: usize) -> u8 {
+        list[at % list.len()]
+    }
     pub fn set_in_vec(list: &mut Vec<u8>, at: usize) {
         list[at] = 1;
     }
@@ -388,6 +576,19 @@ pub mod crashes {
     }
     pub fn adds(one: u32, other: u32) -> u32 {
         one + other
+    }
+    pub fn divides_borrowed(all: &[u32], by: u32) -> u32 {
+        all.iter().fold(0, |sum, one| sum ^ (one / by))
+    }
+    pub fn divides_time(all: super::Duration, by: u32) -> super::Duration {
+        all / by
+    }
+    pub fn halves_borrowed(all: &u32) -> u32 {
+        all / 2
+    }
+    pub fn adds_borrowed(mut sum: u32, other: &u32) -> u32 {
+        sum += other;
+        sum
     }
     pub fn adds_fixed() -> usize {
         64 * 1024 * 1024
@@ -431,7 +632,4 @@ pub fn answers_turned(done: bool) -> bool {
 }
 pub fn answers_compared(one: u32) -> bool {
     one < 3
-}
-pub fn flow(one: u32) -> ControlFlow<u32> {
-    ControlFlow::Break(one)
 }

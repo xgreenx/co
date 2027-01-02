@@ -103,11 +103,14 @@ runs the function. A value of which only a part is from there is a no for `not`,
 A value is compared where an `if`, a guard or a `match` is by it, or by a plain copy of it in a type that has room for
 it. A fixed value, the limit itself, `min`, `max` and `clamp` say as much as a branch does. It is a no where a way brings
 a value that nothing bounds, up to a function that nobody calls. It is not known where a part of it is compared, something
-that is worked out of it, or it in a function that is given it, and where it may have changed since. That a value was
-compared does not say that the limit is the right one.
+that is worked out of it, or it in a function that is given it, and where it may have changed since. A limit is not known
+either where the value is calculated, as `n % 8`. What a loop over `0..n` gives is less than `n`. Two elements of one list
+are not told apart: a look at `all[i]` counts for a copy of it alone, as `let one = all[i]`. That a value was compared does
+not say that the limit is the right one.
 
 A `crash` has values of its own for `arg`: `index` and `length`, `range`, `divisor` and `number`, `left` and `right`. One
-that the code alone shows to fit is no place, such as a division by 2. What `unwrap`, `expect` and `panic!` do are calls.
+that the code alone shows to fit is no place, such as a division by 2. A borrowed number that is divided or added counts
+too, and a `Duration` that is divided. What `unwrap`, `expect` and `panic!` do are calls.
 
 An answer is followed into a tuple, a struct and a variant, and into functions of ours. A borrow of it, a copy and what
 `is_ok`, `==` and their like say of it have to be looked at on each way too; one on which a log line is switched off is a

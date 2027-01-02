@@ -25,6 +25,7 @@ use crate::{
     names::{
         fits,
         is_language,
+        proves,
         short,
     },
     origin::{
@@ -40,6 +41,7 @@ use crate::{
     truth::Ways,
 };
 use looks::{
+    HOLDS,
     Look,
     Looks,
     MadeOf,
@@ -155,7 +157,8 @@ struct Item<'f> {
 }
 
 /// What can happen to a value in a block.
-enum Change {
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Change {
     /// It is given something as a whole.
     Made,
     /// A part of it is, or whoever has a borrow of it may change it.
@@ -291,21 +294,28 @@ impl<'p, 'f> Compared<'p, 'f> {
     }
 
     fn item(&self, item: &Item<'f>, todo: &mut Vec<Item<'f>>) -> Ways<'p, 'f> {
-        let program = self.program;
-        let Copied { place, read, lasts } =
-            program.copied_from(item.spot, item.place.clone());
-        // What may change is asked for as it was where it was read.
-        let at = if lasts { item.spot } else { read };
+        let links = self.program.copies(item.spot, item.place.clone());
+        let is_limit = match &self.wanted {
+            Wanted::Looked { .. } => false,
+            Wanted::Stands(_, limit) => links.iter().any(|one| limit.lies_in(&one.place)),
+        };
+        // What may change is asked for by the copy of it, and what it was before that by the write that made the copy.
+        let place = links.iter().rev().find(|one| one.is_settled());
+        let place = place.map_or_else(|| item.place.clone(), |one| one.place.clone());
+        let at = item.spot;
         let changes = self.changes(at.body, &place);
         let mut all = Ways::default();
         for came in &self.entered(at.body, &place)[at.block] {
             let mut came = came.clone();
             for (spot, change) in &changes {
                 if spot.block == at.block && spot.at < at.at {
-                    came = self.changed(came, *spot, change);
+                    came = self.changed(came, *spot, *change);
                 }
             }
             came.sides = came.sides.and(item.sides);
+            if is_limit {
+                came.sides = came.sides.and(Sides::SAME);
+            }
             if self.is_met(&came) {
                 all.add(Ways::yes(|| "each way to it says so".to_owned()));
                 continue;
@@ -368,7 +378,7 @@ impl<'p, 'f> Compared<'p, 'f> {
         changes
     }
 
-    fn changed(&self, came: Came, spot: Spot, change: &Change) -> Came {
+    fn changed(&self, came: Came, spot: Spot, change: Change) -> Came {
         match change {
             Change::Made => Came::since(Since::Made(spot)),
             Change::Perhaps => {
@@ -392,8 +402,18 @@ impl<'p, 'f> Compared<'p, 'f> {
             Wanted::Looked { .. } => None,
             Wanted::Stands(_, limit) => Some(limit),
         };
-        let spots: Vec<Spot> = changes.iter().map(|(spot, _)| *spot).collect();
-        let turns = self.looks.turns(body, place, limit, &spots);
+        let start = Spot {
+            body,
+            block: 0,
+            at: 0,
+        };
+        let links = self.program.copies(start, place.clone()).into_iter();
+        let sources = links.skip(1).map(|one| {
+            let changes = self.changes(body, &one.place);
+            (one, changes)
+        });
+        let sources: Vec<_> = sources.collect();
+        let turns = self.looks.turns(body, (place, &changes), limit, &sources);
         let mut all = vec![BTreeSet::new(); code.blocks().len()];
         let first = Came::since(Since::Start);
         all[0].insert(first.clone());
@@ -401,13 +421,14 @@ impl<'p, 'f> Compared<'p, 'f> {
         while let Some((block, mut came)) = todo.pop() {
             let here = changes.iter().filter(|(spot, _)| spot.block == block);
             let end = code.blocks()[block].writes.len();
-            let (writes, call): (Vec<_>, Vec<_>) = here.partition(|(at, _)| at.at < end);
+            let (writes, call): (Vec<(Spot, Change)>, Vec<_>) =
+                here.copied().partition(|(at, _)| at.at < end);
             for (spot, change) in writes {
-                came = self.changed(came, *spot, change);
+                came = self.changed(came, spot, change);
             }
             came = self.past_call(body, block, place, came);
             for (spot, change) in call {
-                came = self.changed(came, *spot, change);
+                came = self.changed(came, spot, change);
             }
             if !turns.is_empty()
                 && let Some(why) = self.looks.keeps(body, block)
@@ -446,10 +467,23 @@ impl<'p, 'f> Compared<'p, 'f> {
         let End::Call(call) = &code.blocks()[block].end else {
             return came;
         };
-        if is_language(call.real) && !call.dynamic {
-            return came;
-        }
         let spot = code.end_of(body, block);
+        if is_language(call.real) && !call.dynamic {
+            let of = call.args.first().filter(|_| proves(call.real).is_some());
+            let Some(Value::Place(of)) = of else {
+                return came;
+            };
+            // What lies in the case is no look at it, what the case was worked out of is one.
+            let is_by = !of.meets(place)
+                && self.looks.is_of(body, &Value::Place(of.clone()), place);
+            return match is_by {
+                true => {
+                    let (name, at) = (short(call.real), self.program.told(spot));
+                    came.opened(&format!("{name} may end the program by it, {at}").into())
+                }
+                false => came,
+            };
+        }
         call.args.iter().enumerate().fold(came, |came, (at, arg)| {
             match &*self.looked_at_in(spot, call, at, (arg, place)) {
                 Inside::Nothing => came,
@@ -678,7 +712,8 @@ impl<'p, 'f> Compared<'p, 'f> {
             },
             _ => {}
         }
-        let of = self.looks.made_of(spot.body, &write.of);
+        let mut of = self.looks.made_of(spot.body, &write.of);
+        of.calculated |= write.makes == Makes::Computed;
         self.worked_out(spot, &of)
     }
 
@@ -695,27 +730,31 @@ impl<'p, 'f> Compared<'p, 'f> {
             let own = match rest {
                 [] if limit.is_answer(call) => Sides::SAME,
                 [] => self.looks.held(spot, call, limit),
-                _ => Sides::ANY,
+                _ => self.looks.counted(spot, call, limit),
             };
             if own.and(sides).is_within(*asked) {
                 let made = short(call.real);
                 return Ways::yes(move || format!("{made} makes it so"));
             }
         }
-        let holds = ["Ord::min", "Ord::max", "Ord::clamp", "cmp::min", "cmp::max"];
-        let holds = holds.iter().any(|name| fits(name, call.to));
+        let holds = HOLDS.iter().any(|name| fits(name, call.to));
         if holds && rest.is_empty() && matches!(self.wanted, Wanted::Looked { .. }) {
             return Ways::yes(|| "it is the smaller or the larger of two".to_owned());
         }
-        // A number in a larger type is the same number.
+        // A number in a larger type is the same number, and what a type of ours makes of it may be another one.
         let copies = ["Clone::clone", "From::from", "Into::into"];
         let copies = copies.iter().any(|name| fits(name, call.to));
-        if let ([arg], true) = (call.args.as_slice(), copies && is_language(call.real)) {
+        let copies = copies && is_language(call.real) && call.types.is_empty();
+        if let ([arg], true) = (call.args.as_slice(), copies) {
             let behind = fits("Clone::clone", call.to).then_some(Step::Behind);
             let rest: Vec<_> = behind.into_iter().chain(rest.iter().cloned()).collect();
             return self.part_of(spot, arg, (&rest, sides), todo);
         }
-        let of = self.looks.answer_of(spot.body, call);
+        // The smaller of two that nothing bounds is as free as they are.
+        let of = match holds && rest.is_empty() {
+            true => self.looks.made_of(spot.body, &call.args),
+            false => self.looks.answer_of(spot.body, call),
+        };
         self.worked_out(spot, &of)
     }
 
@@ -741,13 +780,22 @@ impl<'p, 'f> Compared<'p, 'f> {
                 }
             };
         }
+        let is_bound = match self.wanted {
+            Wanted::Looked { .. } => of.held,
+            Wanted::Stands(..) => of.held || of.calculated,
+        };
+        if is_bound {
+            return Ways::open(move || {
+                format!("it is worked out at {at}, and what it comes to is not told")
+            });
+        }
         let (callers, unseen) = program.runs_of(spot.body);
         if of.given && (unseen.is_some() || !callers.is_empty()) {
             return Ways::open(move || {
                 format!("it is worked out at {at} of what its function is given")
             });
         }
-        if let Some(look) = self.looks.any_at(spot.body, of) {
+        if let Some(look) = self.looks.any_at(spot, of) {
             let look = program.told(look);
             return Ways::open(move || {
                 format!("it is worked out at {at} of something that is looked at, {look}")
@@ -773,7 +821,7 @@ impl<'f> Code<'f> {
     }
 }
 
-/// What a place is a plain copy of.
+/// A place that holds the same value as another one that is a plain copy of it, or that other one itself.
 pub(crate) struct Copied<'f> {
     pub(crate) place: Place<&'f str>,
     /// The last spot at which that is known to be the same.
@@ -782,31 +830,62 @@ pub(crate) struct Copied<'f> {
     pub(crate) lasts: bool,
 }
 
+impl Copied<'_> {
+    /// Whether it holds one value as long as its function runs: which element of a list is meant is not told.
+    fn is_settled(&self) -> bool {
+        self.lasts && !self.place.is_any_element()
+    }
+}
+
+trait AnyElement {
+    /// Whether it may be one element of a list as well as another.
+    fn is_any_element(&self) -> bool;
+}
+
+impl AnyElement for Place<&str> {
+    fn is_any_element(&self) -> bool {
+        self.steps.contains(&Step::Element)
+    }
+}
+
 impl<'f> Program<'f> {
-    /// The place that `place` at `spot` is a plain copy of, and where it was read.
-    pub(crate) fn copied_from(
-        &self,
-        spot: Spot,
-        mut place: Place<&'f str>,
-    ) -> Copied<'f> {
+    /// `place` at `spot`, then what that is a plain copy of, and so on, as far as each stays what it is.
+    pub(crate) fn copies(&self, spot: Spot, place: Place<&'f str>) -> Vec<Copied<'f>> {
         let code = &self.bodies[spot.body];
-        let (mut at, mut read) = (spot, spot);
+        let first = Copied {
+            lasts: code.lasts(&place),
+            place,
+            read: spot,
+        };
+        let (mut all, mut at) = (vec![first], spot);
         // Each local is written once here, so a way through more of them than there are leads in a circle.
         for _ in code.locals() {
-            let Some((written, from)) = self.copy(at, &place) else {
+            let Some(last) = all.last().filter(|last| last.lasts) else {
+                break;
+            };
+            let Some((written, place)) = self.copy(at, &last.place) else {
                 break;
             };
             // What a borrow leads to stays as it is while somebody has the borrow, and may change once a copy was made of it.
-            if !(place.steps.first() == Some(&Step::Behind) && code.lasts(&place)) {
-                read = written;
-            }
-            (at, place) = (written, from);
+            let read = match last.place.steps.first() {
+                Some(Step::Behind) => last.read,
+                _ => written,
+            };
+            let lasts = code.lasts(&place);
+            all.push(Copied { place, read, lasts });
+            at = written;
         }
-        Copied {
-            lasts: code.lasts(&place),
+        all
+    }
+
+    /// The last one of [`Program::copies`].
+    pub(crate) fn copied_from(&self, spot: Spot, place: Place<&'f str>) -> Copied<'f> {
+        let last = self.copies(spot, place.clone()).pop();
+        last.unwrap_or(Copied {
             place,
-            read,
-        }
+            read: spot,
+            lasts: false,
+        })
     }
 
     /// The write that makes `place` a copy of another one, and that one.

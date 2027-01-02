@@ -98,6 +98,25 @@ const SHOWN: usize = 300;
 /// The crates of the language.
 const LANGUAGE: [&str; 3] = ["alloc", "core", "std"];
 
+/// The traits by which the language calculates, and what may not fit there.
+const CALCULATES: [(LangItem, Misfit); 15] = [
+    (LangItem::Add, Misfit::Overflow),
+    (LangItem::AddAssign, Misfit::Overflow),
+    (LangItem::Sub, Misfit::Overflow),
+    (LangItem::SubAssign, Misfit::Overflow),
+    (LangItem::Mul, Misfit::Overflow),
+    (LangItem::MulAssign, Misfit::Overflow),
+    (LangItem::Neg, Misfit::Overflow),
+    (LangItem::Shl, Misfit::Overflow),
+    (LangItem::ShlAssign, Misfit::Overflow),
+    (LangItem::Shr, Misfit::Overflow),
+    (LangItem::ShrAssign, Misfit::Overflow),
+    (LangItem::Div, Misfit::Division),
+    (LangItem::DivAssign, Misfit::Division),
+    (LangItem::Rem, Misfit::Division),
+    (LangItem::RemAssign, Misfit::Division),
+];
+
 trait MayHold {
     /// Whether a value of this type may hold a borrow.
     fn may_hold(self) -> bool;
@@ -348,7 +367,9 @@ impl<'tcx> HasRoom<'tcx> for ty::Ty<'tcx> {
         if self.is_floating_point() || to.is_floating_point() {
             return self == to;
         }
-        if !self.is_integral() || !to.is_integral() {
+        // A letter is a number without a sign.
+        let is_number = |of: Self| of.is_integral() || of.is_char();
+        if !is_number(self) || !is_number(to) {
             return true;
         }
         let (own, other) = (self.primitive_size(tcx), to.primitive_size(tcx));
@@ -767,7 +788,8 @@ impl<'tcx> Reader<'tcx> {
         let tcx = self.tcx;
         let (cond, msg) = match &block.terminator().kind {
             TerminatorKind::Call { func, args, .. } => {
-                return self.indexes(body, func, args);
+                let index = self.indexes(body, func, args);
+                return index.or_else(|| self.calculates(body, func, args, looks));
             }
             TerminatorKind::Assert { cond, msg, .. } => (cond, msg),
             _ => return None,
@@ -877,6 +899,70 @@ impl<'tcx> Reader<'tcx> {
             _ => Misfit::Index,
         };
         Some((by, vec![self.value(body, &at.node)]))
+    }
+
+    /// The same of a call by which the language calculates with a borrowed number, or divides a `Duration`.
+    fn calculates(
+        &mut self,
+        body: &mir::Body<'tcx>,
+        func: &Operand<'tcx>,
+        args: &[Spanned<Operand<'tcx>>],
+        looks: &Looks<'tcx>,
+    ) -> Option<(Misfit, Vec<Value<Name>>)> {
+        let tcx = self.tcx;
+        let ty::FnDef(id, _) = func.ty(body, tcx).kind() else {
+            return None;
+        };
+        let of = tcx.trait_of_assoc(*id)?;
+        let mut all = CALCULATES.iter();
+        let (item, by) = all.find(|(item, _)| tcx.is_lang_item(of, *item))?;
+        let bare = |one: &Spanned<Operand<'tcx>>| one.node.ty(body, tcx).peel_refs();
+        let is_time = |of: ty::Ty<'tcx>| {
+            let adt = of.ty_adt_def().map(|adt| adt.did());
+            adt.is_some_and(|did| {
+                self.is_language(did) && tcx.item_name(did).as_str() == "Duration"
+            })
+        };
+        let numbers = args.iter().all(|one| bare(one).is_integral());
+        let divides = *by == Misfit::Division;
+        let time = divides
+            && matches!(args, [one, by] if is_time(bare(one)) && bare(by).is_integral());
+        if !numbers && !time {
+            return None;
+        }
+        let worth = |one: &Spanned<Operand<'tcx>>| looks.worth(&one.node, body, tcx);
+        let of = match args {
+            [_, by] if divides && worth(by).is_some_and(|by| by != 0) => return None,
+            [one, by] if divides => vec![by, one],
+            [one, by] => {
+                let shifts = [
+                    LangItem::Shl,
+                    LangItem::ShlAssign,
+                    LangItem::Shr,
+                    LangItem::ShrAssign,
+                ];
+                let bits = bare(one).primitive_size(tcx).bits();
+                if shifts.contains(item)
+                    && worth(by).is_some_and(|by| by < u128::from(bits))
+                {
+                    return None;
+                }
+                vec![one, by]
+            }
+            // The opposite of a number without a sign is none that the language has.
+            [one] => vec![one],
+            _ => return None,
+        };
+        let of = of.into_iter().map(|one| {
+            let mut value = self.value(body, &one.node);
+            let mut ty = one.node.ty(body, tcx);
+            while let (Value::Place(place), ty::Ref(_, to, _)) = (&mut value, ty.kind()) {
+                place.steps.push(Step::Behind);
+                ty = *to;
+            }
+            value
+        });
+        Some((*by, of.collect()))
     }
 
     fn block(

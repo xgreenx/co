@@ -11,6 +11,7 @@ use crate::{
     program::Program,
     text::Does,
 };
+use co_facts::flow::CUT;
 use std::{
     cmp::Ordering,
     collections::BTreeSet,
@@ -161,6 +162,10 @@ impl<'f> Limit<'f> {
         };
         let mut all = consts.iter().map(|path| program.worth(path));
         if all.clone().any(|worth| worth == Some(text)) {
+            // Of a long one the beginning alone is known.
+            if text.ends_with(CUT) {
+                return Stands::Untold;
+            }
             return Stands::So(Sides::SAME);
         }
         let order = |worth: Option<&str>| Some(number(text)?.cmp(&number(worth?)?));
