@@ -208,6 +208,7 @@ pub use state::StateArgs;
 pub use step::StepArgs;
 pub use summary::SummaryArgs;
 pub use tag::TagArgs;
+pub(crate) use take::OpenedRow;
 pub use take::TakeArgs;
 pub use theirs::{
     LetsIn,

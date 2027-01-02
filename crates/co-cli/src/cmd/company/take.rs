@@ -400,14 +400,23 @@ impl Command for TakeArgs {
     }
 }
 
+/// A take as it opens a row in a chat.
+pub(crate) struct OpenedRow {
+    /// The command, with what it prints of all the rows of the piece.
+    pub(crate) call: ShownCall,
+    /// The open requests of these.
+    pub(crate) requests: Vec<PullRequestRef>,
+    /// The command that prints the code of their files; none where the member has no clone with them.
+    pub(crate) code: Option<RowCode>,
+}
+
 impl TakeArgs {
-    /// `co take` of the row `of`, which the member of `place` has already, with what it prints of all the rows of its piece, for a
-    /// chat that it is laid into, the open requests of these, and the command that prints the code of their files. It only
-    /// reads. None where the member has it no more, or where it goes on in another conversation.
+    /// `co take` of the row `of`, which the member of `place` has already, for a chat that it is laid into. It only reads. None
+    /// where the member has it no more, or where it goes on in another conversation.
     pub(crate) fn opened(
         (place, store): (&Company<'_>, &Store),
         of: &Subtask,
-    ) -> Result<Option<(ShownCall, Vec<PullRequestRef>, Option<RowCode>)>, Refusal> {
+    ) -> Result<Option<OpenedRow>, Refusal> {
         let co = place.acting(store)?;
         let Some(took) = co.at_home(&of.task, &of.row)? else {
             return Ok(None);
@@ -429,7 +438,11 @@ impl TakeArgs {
         };
         let requests = took.requests().into_iter();
         let requests = requests.filter_map(|change| change.pull_request().cloned());
-        Ok(Some((call, requests.collect(), told.code(&co)?)))
+        Ok(Some(OpenedRow {
+            call,
+            requests: requests.collect(),
+            code: told.code(&co)?,
+        }))
     }
 
     /// Writes down that the conversation of `place` was given the piece of the row `of`, once it holds what opens that.
