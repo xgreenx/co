@@ -121,7 +121,7 @@ mod away;
 #[cfg(target_os = "macos")]
 pub(crate) mod sandbox;
 
-type Outcome<T = ()> = Result<T, Box<dyn Error>>;
+type Outcome = Result<(), Box<dyn Error>>;
 
 /// The clippy that compiles in these tests: the one that they are built with, else what `cargo build --release` makes in its
 /// folder.
@@ -716,9 +716,12 @@ fn a_repository_that_a_task_alone_names_is_read_as_other_people_s() -> Outcome {
     Ok(())
 }
 
-/// A clone below `world` of a package with one function, and its commit.
-fn a_station(world: &Path) -> Outcome<(PathBuf, Sha)> {
-    let clone = world.join("station");
+/// Breaks: lose the code of an index's functions as the folder of its build gets its own name again, goes, or is built in once
+/// more before a shelf keeps the index; or leave files that no index has.
+#[test]
+fn the_code_of_functions_comes_to_the_shelf() -> Outcome {
+    let world = tempfile::tempdir()?;
+    let clone = world.path().join("station");
     fs::create_dir_all(clone.join("src"))?;
     clone.init("main");
     let package = "name = \"station\"\nversion = \"0.1.0\"\n";
@@ -728,50 +731,6 @@ fn a_station(world: &Path) -> Outcome<(PathBuf, Sha)> {
     fs::write(clone.join("Cargo.lock"), lock)?;
     fs::write(clone.join("src/lib.rs"), "pub fn depart() {}\n")?;
     let commit: Sha = clone.commit_all("a train").parse()?;
-    Ok((clone, commit))
-}
-
-/// Breaks: leave the code of functions in the folder of the build where the index answers another machine, or out of the answer.
-#[test]
-fn the_code_of_functions_lies_beside_an_answer() -> Outcome {
-    let world = tempfile::tempdir()?;
-    let (clone, commit) = a_station(world.path())?;
-    let (build, answer) = (world.path().join("build"), world.path().join("answer"));
-    fs::create_dir(&build)?;
-    let made = Command::new(env!("CARGO_BIN_EXE_co"))
-        .args(["callers", "make"])
-        .arg(&build)
-        .arg(commit.as_str())
-        .arg(&answer)
-        .args(["--in-a-fence", "--functions"])
-        .args(["--answers", &format!("acme/station@{commit}")])
-        .current_dir(&clone)
-        .env("CO_CLIPPY", TESTED)
-        .output()?;
-    let said = String::from_utf8_lossy(&made.stderr);
-    assert!(made.status.success(), "{said}");
-    let mut answered = String::new();
-    GzDecoder::new(File::open(&answer)?).read_to_string(&mut answered)?;
-    let laid = fs::read_dir(answer.with_extension("flows"))?;
-    let mut count = 0;
-    for one in laid {
-        let name = one?.file_name().to_string_lossy().into_owned();
-        assert!(
-            answered.contains(&format!("{{\"file\":\"{name}\"}}")),
-            "{answered}"
-        );
-        count += 1;
-    }
-    assert!(count > 0, "{answered}");
-    Ok(())
-}
-
-/// Breaks: lose the code of an index's functions as the folder of its build gets its own name again, goes, or is built in once
-/// more before a shelf keeps the index; or leave files that no index has.
-#[test]
-fn the_code_of_functions_comes_to_the_shelf() -> Outcome {
-    let world = tempfile::tempdir()?;
-    let (clone, commit) = a_station(world.path())?;
     // The system has no sandbox of its own everywhere. Cargo starts the same program for each crate.
     let program = world.path().join("co");
     let does = format!(
@@ -1994,7 +1953,7 @@ fn a_build_is_told_its_features_and_its_limits() -> Outcome {
 /// Whoever starts a build names the fence that stands around it already, as a run on a machine without macOS does. Breaks: put
 /// a second one inside; pass over a folder that the build is to find; take a word for the compiler from the caller or the
 /// project; where the system has no fence, compile without that word; or answer another machine by the commit that this one
-/// knows, without the tree that was read, or where the build failed.
+/// knows, without the tree that was read or the code of functions that it asks for, or where the build failed.
 #[test]
 fn a_build_in_its_caller_s_fence_gets_no_other() -> Outcome {
     let world = tempfile::tempdir()?;
@@ -2059,7 +2018,7 @@ fn a_build_in_its_caller_s_fence_gets_no_other() -> Outcome {
     let index = fs::read_to_string(made.with_extension("index"))?;
     assert!(index.contains("depart"), "{index}");
     assert!(!index.contains("was not read"), "{index}");
-    let made_it = make(&["--in-a-fence", &answers])?;
+    let made_it = make(&["--in-a-fence", "--functions", &answers])?;
     assert!(made_it.success(), "{made_it}");
     let mut answer = String::new();
     GzDecoder::new(File::open(&came)?).read_to_string(&mut answer)?;
@@ -2068,6 +2027,14 @@ fn a_build_in_its_caller_s_fence_gets_no_other() -> Outcome {
         "{answer}"
     );
     assert!(!answer.contains(&commit), "{answer}");
+    let laid = fs::read_dir(came.with_extension("flows"))?;
+    let laid = laid.map(|one| Ok(one?.file_name().to_string_lossy().into_owned()));
+    let laid: Vec<String> = laid.collect::<io::Result<_>>()?;
+    let is_named = |name: &String| answer.contains(&format!("{{\"file\":\"{name}\"}}"));
+    assert!(
+        !laid.is_empty() && laid.iter().all(is_named),
+        "{laid:?}: {answer}"
+    );
     let tree = clone.run(&["rev-parse", "HEAD^{tree}"]);
     assert!(answer.contains(&format!("\"tree\":\"{tree}\"")), "{answer}");
     Ok(())
