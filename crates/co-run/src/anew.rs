@@ -93,6 +93,15 @@ impl Builds {
         deciding
     }
 
+    /// Whether a command of these `deciding` words names the folder that it builds into. No list tells what lies there: other
+    /// commands build into it too, and it can be emptied.
+    pub(crate) fn names_output(deciding: &[&str]) -> bool {
+        let names = ["target-dir", "CARGO_TARGET_DIR"];
+        deciding
+            .iter()
+            .any(|word| names.iter().any(|name| word.contains(name)))
+    }
+
     /// The packages of others that the build `named` compiled, as its log at `log` has it, where one of that name was there
     /// before; and has it be there for the next.
     pub(crate) fn compiled_anew(
