@@ -81,6 +81,61 @@ fn a_whole_file_is_read() -> Result<(), NoFacts> {
     Ok(())
 }
 
+/// Breaks: lose a value of a write, or read them in another order, by how many there are.
+#[test]
+fn a_write_keeps_each_of_its_values() -> Result<(), NoFacts> {
+    let mut draft = Draft::new("shop".to_owned());
+    let path = draft.name("shop::fill".to_owned());
+    let all = ["tea", "milk", "sugar"];
+    let values = all.map(|text| Value::Fixed(draft.name(text.to_owned())));
+    let writes = (0..=all.len()).map(|many| Write {
+        to: Place {
+            local: 0,
+            steps: Vec::new(),
+        },
+        makes: Makes::Tuple,
+        of: values[..many].to_vec().into(),
+        line: 4,
+    });
+    let inside = Inside {
+        locals: vec![Local {
+            name: None,
+            may_change: false,
+            holds: false,
+            lends: false,
+            tells: false,
+        }],
+        blocks: vec![Block {
+            writes: writes.collect(),
+            end: End::Return,
+        }],
+        crashes: Vec::new(),
+    };
+    let body = Body {
+        path,
+        item: path,
+        kind: Kind::Function,
+        file: path,
+        line: 3,
+        args: 0,
+        implements: None,
+        of_type: None,
+        written_by: None,
+    };
+    draft.bodies.push((body, inside));
+    let facts = CrateFacts::checked(&draft.written().expect("it is written"))?;
+    let inside = facts.inside(0);
+    for (many, write) in inside.blocks[0].writes.iter().enumerate() {
+        let read = write.of.iter().map(|value| match value {
+            Value::Fixed(text) => *text,
+            other => panic!("{other:?}"),
+        });
+        assert_eq!(read.collect::<Vec<_>>(), all[..many]);
+    }
+    assert_eq!(inside.blocks[0].writes.len(), all.len() + 1);
+    Ok(())
+}
+
 /// Breaks: let a file pass whose digest is right and which names a local, a block or an argument that the function has not:
 /// whoever follows it would end.
 #[test]
