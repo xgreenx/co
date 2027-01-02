@@ -3,7 +3,10 @@
 use std::{
     fs,
     io,
-    path::PathBuf,
+    path::{
+        Path,
+        PathBuf,
+    },
 };
 
 use co_core::{
@@ -27,7 +30,7 @@ use crate::{
 
 impl Finished<'_> {
     /// Ends each folder of a test whose process is gone and that no other uses.
-    pub(crate) fn end_tests(&self, notes: &mut Notes, log: Option<&RunLog>) {
+    pub(super) fn end_tests(&self, notes: &mut Notes, log: Option<&RunLog>) {
         let Some(beside) = &self.rules.tests else {
             return;
         };
@@ -64,7 +67,7 @@ impl Finished<'_> {
     }
 
     /// The folders of tests directly in `beside`, each with the process that made it. One that does not read is another user's.
-    fn of_tests(beside: &PathBuf) -> io::Result<Vec<(PathBuf, u32)>> {
+    fn of_tests(beside: &Path) -> io::Result<Vec<(PathBuf, u32)>> {
         let Some(beside) = fs::canonicalize(beside).if_there()? else {
             return Ok(Vec::new());
         };

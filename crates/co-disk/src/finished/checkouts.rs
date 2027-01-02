@@ -103,12 +103,14 @@ impl OfRepository<'_> {
         let git = checkouts.parent()?;
         let named = checkouts.file_name() == Some(OsStr::new("checkouts"))
             && git.file_name() == Some(OsStr::new("git"));
+        if !named {
+            return None;
+        }
         Some(OfRepository {
             folder,
             fetched: git.join("db").join(folder.file_name()?),
             cargo_home: git.parent()?,
         })
-        .filter(|_| named)
     }
 }
 
