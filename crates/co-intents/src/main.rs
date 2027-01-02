@@ -1,6 +1,7 @@
 //! `co-intents`: runs the checks of a file over a folder of facts.
 
 use std::{
+    collections::BTreeMap,
     env,
     error::Error,
     ffi::OsString,
@@ -17,15 +18,23 @@ use co_intents::{
     Check,
     CrateFacts,
     Program,
+    facts::{
+        Unseen,
+        Why,
+    },
 };
 
 const USAGE: &str = "\
 co-intents <folder of facts> <file of checks>
 
 Prints for each check the places that it is about: it holds there, it does not, or it is not known, and why.
+Behind them stands the code that the facts do not tell of, each with the reason.
 It ends with 0 where all hold, with 1 where one does not hold, is not known or has no place, and with 2 where the
 facts or the checks cannot be read or a check names something that the code has not.
 ";
+
+/// How many places that were not seen for one reason are printed.
+const SHOWN: usize = 3;
 
 fn main() -> ExitCode {
     let words: Vec<_> = env::args_os().skip(1).collect();
@@ -61,6 +70,20 @@ fn answer(facts: &OsString, checks: &OsString) -> Result<ExitCode, Box<dyn Error
                 code = 2;
                 writeln!(out, "REFUSED, {why}\n")?;
             }
+        }
+    }
+    let mut unseen: BTreeMap<Why, Vec<Unseen>> = BTreeMap::new();
+    for one in Unseen::of(&facts) {
+        unseen.entry(one.why.clone()).or_default().push(one);
+    }
+    writeln!(out, "not seen:")?;
+    for (why, places) in unseen {
+        writeln!(out, "  {why}: {} places", places.len())?;
+        for one in places.iter().take(SHOWN) {
+            writeln!(out, "    {one}")?;
+        }
+        if let Some(more @ 1..) = places.len().checked_sub(SHOWN) {
+            writeln!(out, "    and {more} more")?;
         }
     }
     Ok(ExitCode::from(code))

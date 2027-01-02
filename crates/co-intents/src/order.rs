@@ -72,13 +72,13 @@ impl<'p, 'f> Order<'p, 'f> {
         while let Some(path) = todo.pop() {
             let traits: Vec<&str> = program
                 .bodies_of(path)
-                .iter()
-                .filter_map(|one| program.bodies[*one].facts.implements.as_deref())
+                .into_iter()
+                .filter_map(|one| program.bodies[one].facts.implements)
                 .collect();
             let through = traits.iter().flat_map(|of| program.callers(of));
             let through = through
-                .filter(|spot| program.call(**spot).is_some_and(|call| call.dynamic));
-            let handed: Vec<&Spot> = traits
+                .filter(|spot| program.call(*spot).is_some_and(|call| call.dynamic));
+            let handed: Vec<Spot> = traits
                 .iter()
                 .copied()
                 .chain([path])
@@ -86,16 +86,15 @@ impl<'p, 'f> Order<'p, 'f> {
                 .collect();
             let made = program
                 .bodies_of(path)
-                .iter()
-                .filter(|one| program.bodies[**one].is_closure())
-                .filter_map(|one| program.maker(*one));
+                .into_iter()
+                .filter(|one| program.bodies[*one].is_closure())
+                .filter_map(|one| program.maker(one));
             self.handed |= !handed.is_empty();
             let by: BTreeSet<usize> = program
                 .callers(path)
-                .iter()
+                .into_iter()
                 .chain(handed)
                 .chain(through)
-                .copied()
                 .chain(made)
                 .map(|spot| spot.body)
                 .collect();
@@ -103,8 +102,8 @@ impl<'p, 'f> Order<'p, 'f> {
             for body in by {
                 let code = &program.bodies[body];
                 self.handed |= code.is_closure();
-                if seen.insert(&code.facts.path) {
-                    todo.push(&code.facts.path);
+                if seen.insert(code.facts.path) {
+                    todo.push(code.facts.path);
                 }
             }
         }
@@ -118,7 +117,7 @@ impl<'p, 'f> Order<'p, 'f> {
             .blocks()
             .iter()
             .zip(free)
-            .filter(|(block, _)| matches!(block.end, End::Return {}));
+            .filter(|(block, _)| matches!(block.end, End::Return));
         let mut any = false;
         ends.all(|(_, free)| {
             any = true;
@@ -135,21 +134,21 @@ impl<'p, 'f> Order<'p, 'f> {
             .collect()
     }
 
-    fn does_run(&self, body: usize, call: &Call) -> bool {
-        let known = || self.program.body(body, &call.real);
+    fn does_run(&self, body: usize, call: &Call<&str>) -> bool {
+        let known = || self.program.body(body, call.real);
         self.is_one(call)
             || (!call.dynamic && known().is_some_and(|one| self.always.contains(&one)))
     }
 
     /// Whether the call is of one of them.
-    pub(crate) fn is_one(&self, call: &Call) -> bool {
-        self.of.contains(call.to.as_str()) || self.of.contains(call.real.as_str())
+    pub(crate) fn is_one(&self, call: &Call<&str>) -> bool {
+        self.of.contains(call.to) || self.of.contains(call.real)
     }
 
     /// How a call may run one of them without saying so.
-    fn may_run(&self, body: usize, call: &Call) -> Option<String> {
+    fn may_run(&self, body: usize, call: &Call<&str>) -> Option<String> {
         let program = self.program;
-        let name = short(&call.real);
+        let name = short(call.real);
         let may = |path: &str| {
             self.of.contains(path)
                 || program
@@ -162,12 +161,11 @@ impl<'p, 'f> Order<'p, 'f> {
                 .handed
                 .then(|| "a function that was handed on runs there".to_owned());
         }
-        if may(&call.real) {
+        if may(call.real) {
             return Some(format!("{name} runs it in some cases"));
         }
-        let behind_trait = program.implementing(&call.to).iter().any(|one| {
-            self.may.contains(one)
-                || self.of.contains(program.bodies[*one].facts.path.as_str())
+        let behind_trait = program.implementing(call.to).into_iter().any(|one| {
+            self.may.contains(&one) || self.of.contains(program.bodies[one].facts.path)
         });
         if call.dynamic && behind_trait {
             return Some(format!(
@@ -190,7 +188,7 @@ impl<'p, 'f> Order<'p, 'f> {
 
     /// What the ways to `spot` say of whether one of them ran before: in its function, and where that leaves it open, in
     /// whatever runs the function, each place once.
-    pub(crate) fn before(&self, spot: Spot) -> Ways<'p> {
+    pub(crate) fn before(&self, spot: Spot) -> Ways<'p, 'f> {
         let program = self.program;
         let mut all = Ways::default();
         let mut seen = BTreeSet::from([spot]);
@@ -201,7 +199,7 @@ impl<'p, 'f> Order<'p, 'f> {
             if !goes_on {
                 continue;
             }
-            let path = &program.bodies[spot.body].facts.path;
+            let path = program.bodies[spot.body].facts.path;
             let closure = program.bodies[spot.body].is_closure();
             let (runs, unseen) = program.runs_of(spot.body);
             if runs.is_empty() && unseen.is_none() {
@@ -237,7 +235,7 @@ impl<'p, 'f> Order<'p, 'f> {
     }
 
     /// What the ways from the start of its function to `spot` say, and whether one of them says nothing.
-    fn here(&self, spot: Spot) -> (Ways<'p>, bool) {
+    fn here(&self, spot: Spot) -> (Ways<'p, 'f>, bool) {
         let code = &self.program.bodies[spot.body];
         let steps = self.steps(spot.body);
         let leads = |block: &usize| code.behind(*block)[spot.block];

@@ -37,6 +37,9 @@ fn every_caller_gives_a_function_what_another_one_answers() {
             ("sixth", Holds),
             ("again", Holds),
             ("from_left", Not),
+            ("from_same", Holds),
+            ("from_chosen", Open),
+            ("from_borrowed", Holds),
         ])
     );
 }
@@ -103,5 +106,16 @@ fn an_answer_holds_what_flows_into_it_alone() {
               must not arg path from call of Home::path"
         ),
         told([("from_left", Holds)])
+    );
+}
+
+#[test]
+fn a_field_of_a_variant_is_named() {
+    assert_eq!(
+        says(
+            "find make of Event::Sent\nwhere not in Event::clone\n\
+             must field to from call of Home::path"
+        ),
+        told([("to_home", Holds), ("by_home", Not)])
     );
 }

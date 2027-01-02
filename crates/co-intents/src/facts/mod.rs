@@ -1,0 +1,409 @@
+//! What the compiler says of a crate: the functions' code, the types, and what it left out. `T` is a text: a [`Name`] as
+//! the facts are stored, and the text itself as they are read.
+
+mod draft;
+mod index;
+mod stored;
+mod unseen;
+
+pub use draft::Draft;
+pub(crate) use index::{
+    Index,
+    Lists,
+};
+pub use stored::{
+    CrateFacts,
+    Name,
+    Unread,
+};
+pub use unseen::{
+    Unseen,
+    Why,
+};
+
+use serde::{
+    Deserialize,
+    Serialize,
+};
+
+/// A place in the code: a write of a block, or the block's end, which comes behind its writes.
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
+pub struct Spot {
+    /// The number of the body.
+    pub body: usize,
+    /// The number of its block.
+    pub block: usize,
+    /// The number of the write there; how many there are, for the end.
+    pub at: usize,
+}
+
+/// A struct, or an enum with its variants.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Type<T> {
+    /// Its path from its crate's name on.
+    pub path: T,
+    /// The variants of an enum.
+    pub variants: Vec<Variant<T>>,
+    /// The fields of a struct.
+    pub fields: Vec<T>,
+}
+
+impl<T> Type<T> {
+    pub(crate) fn map<U>(&self, to: &mut impl FnMut(&T) -> U) -> Type<U> {
+        let variants = self.variants.iter().map(|one| Variant {
+            number: to(&one.number),
+            name: to(&one.name),
+            fields: one.fields.iter().map(&mut *to).collect(),
+        });
+        Type {
+            variants: variants.collect(),
+            path: to(&self.path),
+            fields: self.fields.iter().map(to).collect(),
+        }
+    }
+}
+
+/// A variant of an enum.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Variant<T> {
+    /// What stands for it where the code branches.
+    pub number: T,
+    /// Its name.
+    pub name: T,
+    /// The names of its fields, a number where they have none.
+    pub fields: Vec<T>,
+}
+
+/// What is known of a function or of a closure before its code is looked at.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Body<T> {
+    /// Its path. Several bodies may have one.
+    pub path: T,
+    /// The function that it stands in; its own path unless it is a closure.
+    pub item: T,
+    /// The file, as the compiler was given it.
+    pub file: T,
+    /// Its first line, from 1.
+    pub line: u32,
+    /// How many of its locals, from the second on, are what it is given.
+    pub args: usize,
+    /// The trait's function that it is.
+    pub implements: Option<T>,
+    /// The macro that wrote it, such as `derive(Clone)` or `vec!`.
+    pub written_by: Option<T>,
+}
+
+impl<T> Body<T> {
+    pub(crate) fn map<U>(&self, mut to: impl FnMut(&T) -> U) -> Body<U> {
+        Body {
+            path: to(&self.path),
+            item: to(&self.item),
+            file: to(&self.file),
+            line: self.line,
+            args: self.args,
+            implements: self.implements.as_ref().map(&mut to),
+            written_by: self.written_by.as_ref().map(&mut to),
+        }
+    }
+}
+
+/// The code of a body.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Inside<T> {
+    /// The first is what it gives back.
+    pub locals: Vec<Local<T>>,
+    /// The first runs first.
+    pub blocks: Vec<Block<T>>,
+}
+
+impl<T> Inside<T> {
+    pub(crate) fn map<U>(&self, to: &mut impl FnMut(&T) -> U) -> Inside<U> {
+        let locals = self.locals.iter().map(|one| Local {
+            name: one.name.as_ref().map(&mut *to),
+            may_change: one.may_change,
+        });
+        Inside {
+            locals: locals.collect(),
+            blocks: self.blocks.iter().map(|one| one.map(to)).collect(),
+        }
+    }
+}
+
+/// A variable, or a value on its way.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Local<T> {
+    /// A variable's name.
+    pub name: Option<T>,
+    /// Whether it is a borrow through which its value may change.
+    pub may_change: bool,
+}
+
+/// Writes that follow one another, and where the code goes then.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Block<T> {
+    /// They.
+    pub writes: Vec<Write<T>>,
+    /// Where it goes.
+    pub end: End<T>,
+}
+
+impl<T> Block<T> {
+    fn map<U>(&self, to: &mut impl FnMut(&T) -> U) -> Block<U> {
+        Block {
+            writes: self.writes.iter().map(|one| one.map(to)).collect(),
+            end: self.end.map(to),
+        }
+    }
+}
+
+/// A place that is given something.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Write<T> {
+    /// The place.
+    pub to: Place<T>,
+    /// What is done with the values.
+    pub makes: Makes<T>,
+    /// The values.
+    pub of: Vec<Value<T>>,
+    /// The line, from 1.
+    pub line: u32,
+}
+
+impl<T> Write<T> {
+    fn map<U>(&self, to: &mut impl FnMut(&T) -> U) -> Write<U> {
+        Write {
+            to: self.to.map(to),
+            makes: self.makes.map(to),
+            of: self.of.iter().map(|one| one.map(to)).collect(),
+            line: self.line,
+        }
+    }
+}
+
+/// How a block ends.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub enum End<T> {
+    /// By a call.
+    Call(Call<T>),
+    /// By a branch.
+    Switch {
+        /// What decides.
+        on: Value<T>,
+        /// Each number with the block that it leads to.
+        values: Vec<(T, usize)>,
+        /// The block for any other.
+        other: usize,
+    },
+    /// By the end of a value's life.
+    Drop {
+        /// Where the value lies.
+        of: Place<T>,
+        /// The block that follows.
+        next: usize,
+        /// The line, from 1.
+        line: u32,
+    },
+    /// In another block.
+    Go(usize),
+    /// The body gives back its first local.
+    Return,
+    /// Nothing follows that a caller sees.
+    Dead,
+}
+
+impl<T> End<T> {
+    fn map<U>(&self, to: &mut impl FnMut(&T) -> U) -> End<U> {
+        match self {
+            Self::Call(call) => End::Call(Call {
+                to: to(&call.to),
+                real: to(&call.real),
+                dynamic: call.dynamic,
+                args: call.args.iter().map(|one| one.map(to)).collect(),
+                result: call.result.map(to),
+                next: call.next,
+                line: call.line,
+            }),
+            Self::Switch { on, values, other } => End::Switch {
+                on: on.map(to),
+                values: values.iter().map(|(one, at)| (to(one), *at)).collect(),
+                other: *other,
+            },
+            Self::Drop { of, next, line } => End::Drop {
+                of: of.map(to),
+                next: *next,
+                line: *line,
+            },
+            Self::Go(next) => End::Go(*next),
+            Self::Return => End::Return,
+            Self::Dead => End::Dead,
+        }
+    }
+}
+
+/// A call.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Call<T> {
+    /// The function that the code names; empty where it runs one that it was handed.
+    pub to: T,
+    /// The one that runs, where the compiler knows it: of a trait's function that of the type.
+    pub real: T,
+    /// Whether only the running program knows which one runs.
+    pub dynamic: bool,
+    /// What it is given.
+    pub args: Vec<Value<T>>,
+    /// Where its answer goes.
+    pub result: Place<T>,
+    /// The block that follows; none where it never comes back.
+    pub next: Option<usize>,
+    /// The line, from 1.
+    pub line: u32,
+}
+
+/// What an assignment does with the values that it is given.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Makes<T> {
+    /// The value itself, or the same in another type.
+    Same,
+    /// A borrow.
+    Borrow,
+    /// A struct, or an enum's variant, by its path.
+    Made(T),
+    /// A closure with what it takes from around it, by the path of its code.
+    Closure(T),
+    /// Several values side by side.
+    Tuple,
+    /// The number of the variant that a value of this enum is.
+    VariantOf(T),
+    /// A value worked out of those given.
+    Computed,
+    /// What the compiler's facts do not tell.
+    Untold,
+}
+
+impl<T> Makes<T> {
+    fn map<U>(&self, to: &mut impl FnMut(&T) -> U) -> Makes<U> {
+        match self {
+            Self::Same => Makes::Same,
+            Self::Borrow => Makes::Borrow,
+            Self::Made(path) => Makes::Made(to(path)),
+            Self::Closure(path) => Makes::Closure(to(path)),
+            Self::Tuple => Makes::Tuple,
+            Self::VariantOf(path) => Makes::VariantOf(to(path)),
+            Self::Computed => Makes::Computed,
+            Self::Untold => Makes::Untold,
+        }
+    }
+}
+
+/// Something that the code reads.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub enum Value<T> {
+    /// What lies in a place.
+    Place(Place<T>),
+    /// A constant, as the compiler prints it.
+    Fixed(T),
+    /// A function as a value.
+    Function(T),
+    /// What the compiler's facts do not tell.
+    Untold,
+}
+
+impl<T> Value<T> {
+    fn map<U>(&self, to: &mut impl FnMut(&T) -> U) -> Value<U> {
+        match self {
+            Self::Place(place) => Value::Place(place.map(to)),
+            Self::Fixed(text) => Value::Fixed(to(text)),
+            Self::Function(path) => Value::Function(to(path)),
+            Self::Untold => Value::Untold,
+        }
+    }
+}
+
+/// A local, or a part of it.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub struct Place<T> {
+    /// The local's number.
+    pub local: usize,
+    /// The way from it to the part.
+    pub steps: Vec<Step<T>>,
+}
+
+impl<T> Place<T> {
+    fn map<U>(&self, to: &mut impl FnMut(&T) -> U) -> Place<U> {
+        let steps = self.steps.iter().map(|one| match one {
+            Step::Behind => Step::Behind,
+            Step::Variant(name) => Step::Variant(to(name)),
+            Step::Field(path) => Step::Field(to(path)),
+            Step::Part(at) => Step::Part(*at),
+        });
+        Place {
+            local: self.local,
+            steps: steps.collect(),
+        }
+    }
+
+    /// Whether one of the places is a part of the other.
+    pub(crate) fn meets(&self, other: &Self) -> bool
+    where
+        T: PartialEq,
+    {
+        let mut both = self.steps.iter().zip(&other.steps);
+        self.local == other.local && both.all(|(one, two)| one == two)
+    }
+
+    /// The field that it is, or that it lies in.
+    pub(crate) fn field(&self) -> Option<&T> {
+        self.steps.iter().rev().find_map(|step| match step {
+            Step::Field(path) => Some(path),
+            Step::Behind | Step::Variant(_) | Step::Part(_) => None,
+        })
+    }
+}
+
+/// A step from a value into a part of it.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub enum Step<T> {
+    /// What the borrow or the pointer points to.
+    Behind,
+    /// It is this variant.
+    Variant(T),
+    /// The field with this path: its type, its variant where that is an enum, and its name.
+    Field(T),
+    /// A part of a tuple, or what a closure took from around it.
+    Part(usize),
+}
+
+/// What stands in a file and the compiler left out of the crate.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct LeftOut<T> {
+    /// The file, as the compiler was given it.
+    pub file: T,
+    /// Its first line, from 1.
+    pub line: u32,
+    /// Its last line.
+    pub last: u32,
+    /// Its name; none of a statement or of an `impl`.
+    pub name: Option<T>,
+    /// The condition that does not hold, as it is written.
+    pub needs: T,
+    /// Whether it is there for tests alone.
+    pub test: bool,
+    /// For a module in files of its own their path, without the `.rs` or the `/` behind it.
+    pub module: Option<T>,
+}
+
+impl<T> LeftOut<T> {
+    pub(crate) fn map<U>(&self, to: &mut impl FnMut(&T) -> U) -> LeftOut<U> {
+        LeftOut {
+            file: to(&self.file),
+            line: self.line,
+            last: self.last,
+            name: self.name.as_ref().map(&mut *to),
+            needs: to(&self.needs),
+            test: self.test,
+            module: self.module.as_ref().map(to),
+        }
+    }
+}

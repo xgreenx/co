@@ -60,7 +60,7 @@ fn the_same_check_has_the_same_answer() {
 #[test]
 fn two_bodies_with_one_path_both_count() {
     let folder = facts();
-    lay(folder.path(), "twin.json");
+    lay(folder.path(), "twin.facts");
     let check = "check it\nfind call of Store::write\nwhere in from_path\n\
                  must arg path from call of Home::path";
     let (code, out, _) = called(folder.path(), check);
@@ -83,11 +83,58 @@ fn a_folder_without_facts_is_refused() {
     );
     assert_eq!(called(folder.path(), check), empty);
 
-    fs::write(folder.path().join("a.json"), "{}").expect("a file");
+    fs::write(folder.path().join("a.facts"), "").expect("a file");
     let (code, _, err) = called(folder.path(), check);
     assert_eq!(code, Some(2));
     assert!(
-        err.starts_with(&format!("{shown}/a.json holds no facts: ")),
+        err.starts_with(&format!("{shown}/a.facts holds no facts: ")),
         "{err}"
+    );
+}
+
+/// What `co-intents` says of facts whose bytes `change` has changed.
+fn refused(change: impl FnOnce(&mut Vec<u8>)) -> String {
+    let folder = facts();
+    let file = folder.path().join("cases.facts");
+    let mut bytes = fs::read(&file).expect("the facts");
+    change(&mut bytes);
+    fs::write(&file, bytes).expect("the facts");
+    let check = "check it\nfind make of Record\nmust in act";
+    let (code, out, err) = called(folder.path(), check);
+    assert_eq!((code, out.as_str()), (Some(2), ""));
+    err.replace(&folder.path().display().to_string(), "")
+}
+
+#[test]
+fn damaged_facts_are_refused() {
+    let err = refused(|bytes| {
+        let last = bytes.last_mut().expect("a byte");
+        *last = !*last;
+    });
+    assert_eq!(err, "/cases.facts is damaged: have it made anew\n");
+}
+
+#[test]
+fn facts_of_another_form_are_refused() {
+    let err = refused(|bytes| bytes[0] = 99);
+    assert_eq!(
+        err,
+        "/cases.facts holds facts of form 99, and this program reads form 1: have them made anew\n"
+    );
+}
+
+#[test]
+fn what_was_not_seen_is_named_with_the_reason() {
+    let folder = facts();
+    let check = "check it\nfind make of Record\nmust not in act";
+    let (_, out, _) = called(folder.path(), check);
+    let (_, unseen) = out.split_once("not seen:\n").expect("what was not seen");
+    assert_eq!(
+        unseen,
+        "\x20 for tests, measurements or examples: 1 places\n\
+         \x20   cases.rs:493-496 tests\n\
+         \x20 needs #[cfg(windows)]: 2 places\n\
+         \x20   cases.rs:483-483 elsewhere\n\
+         \x20   cases.rs:487-487\n"
     );
 }

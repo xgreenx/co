@@ -1,6 +1,11 @@
 //! Yes, no, or not known: of a place, and of each way that leads to it.
 
-use std::rc::Rc;
+use crate::facts::Place;
+use std::{
+    collections::BTreeSet,
+    mem,
+    rc::Rc,
+};
 
 /// Whether something holds at a place.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -82,13 +87,15 @@ impl<'w> Why<'w> {
 /// What the ways to one place say together: for each of yes, no and not known, what the first way said that says it.
 /// Ways are only ever added.
 #[derive(Clone, Default)]
-pub(crate) struct Ways<'w> {
+pub(crate) struct Ways<'w, 'f> {
     yes: Option<Why<'w>>,
     no: Option<Why<'w>>,
     open: Option<Why<'w>>,
+    /// What the ways hang on that take it from what their function is given.
+    given: BTreeSet<Place<&'f str>>,
 }
 
-impl<'w> Ways<'w> {
+impl<'w, 'f> Ways<'w, 'f> {
     pub(crate) fn yes(why: impl Fn() -> String + 'w) -> Self {
         Self {
             yes: Why::new(why),
@@ -118,6 +125,19 @@ impl<'w> Ways<'w> {
         }
     }
 
+    /// A way that takes it from what the function is given as this place.
+    pub(crate) fn given(place: Place<&'f str>) -> Self {
+        Self {
+            given: BTreeSet::from([place]),
+            ..Self::default()
+        }
+    }
+
+    /// Takes out what the ways hang on that their function is given.
+    pub(crate) fn take_given(&mut self) -> BTreeSet<Place<&'f str>> {
+        mem::take(&mut self.given)
+    }
+
     /// Adds the ways of another, and tells whether one says what none said yet.
     pub(crate) fn add(&mut self, other: Self) -> bool {
         let pairs = [
@@ -132,7 +152,9 @@ impl<'w> Ways<'w> {
                 new = true;
             }
         }
-        new
+        let given = self.given.len();
+        self.given.extend(other.given);
+        new || self.given.len() > given
     }
 
     /// Whether the ways say all that ways can say.
@@ -142,17 +164,29 @@ impl<'w> Ways<'w> {
 
     /// Whether every way so far says yes: what is made of this and more is from there, whatever the rest is.
     pub(crate) fn settled(&self) -> bool {
-        self.yes.is_some() && self.no.is_none() && self.open.is_none()
+        self.yes.is_some()
+            && self.no.is_none()
+            && self.open.is_none()
+            && self.given.is_empty()
     }
 
     /// The ways of what is made of both: one part that is from there is enough, and it is not where neither is.
     pub(crate) fn beside(self, other: Self) -> Self {
-        let any =
-            |one: &Self| one.yes.is_some() || one.no.is_some() || one.open.is_some();
-        let not_yes = |one: &Self| one.no.is_some() || one.open.is_some();
-        let (mine, theirs) = (any(&self), any(&other));
-        let (my_rest, their_rest) = (not_yes(&self), not_yes(&other));
+        let rest =
+            |one: &Self| one.no.is_some() || one.open.is_some() || !one.given.is_empty();
+        let (my_rest, their_rest) = (rest(&self), rest(&other));
+        let (mine, theirs) = (
+            my_rest || self.yes.is_some(),
+            their_rest || other.yes.is_some(),
+        );
         let no = self.no.zip(other.no);
+        let mut given = BTreeSet::new();
+        if their_rest {
+            given.extend(self.given);
+        }
+        if my_rest {
+            given.extend(other.given);
+        }
         Self {
             yes: self.yes.filter(|_| theirs).or(other.yes.filter(|_| mine)),
             no: no.map(|(one, other)| if one.0.is_some() { one } else { other }),
@@ -160,6 +194,20 @@ impl<'w> Ways<'w> {
                 .open
                 .filter(|_| their_rest)
                 .or(other.open.filter(|_| my_rest)),
+            given,
+        }
+    }
+
+    /// The ways of what is either of both or made of both: known only where the two agree.
+    pub(crate) fn either(self, other: Self, why: impl Fn() -> String + 'w) -> Self {
+        let apart = (self.yes.is_some() && other.no.is_some())
+            || (self.no.is_some() && other.yes.is_some());
+        let open = self.open.or(other.open);
+        Self {
+            yes: self.yes.zip(other.yes).map(|(one, _)| one),
+            no: self.no.zip(other.no).map(|(one, _)| one),
+            open: open.or_else(|| apart.then(|| Why::new(why)).flatten()),
+            given: self.given.into_iter().chain(other.given).collect(),
         }
     }
 
@@ -185,11 +233,12 @@ impl<'w> Ways<'w> {
             yes: self.yes.map(tell),
             no: self.no.map(tell),
             open: self.open.map(tell),
+            given: self.given,
         }
     }
 
     pub(crate) fn read(self, asked: Asked) -> Truth {
-        let Self { yes, no, open } = self;
+        let Self { yes, no, open, .. } = self;
         let not = |why: Why<'_>| Truth::DoesNotHold(why.written());
         let open = open.map(|why| Truth::NotKnown(why.written()));
         match asked {

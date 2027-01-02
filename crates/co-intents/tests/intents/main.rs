@@ -1,7 +1,7 @@
 //! Checks as they are written and run, over the compiler's facts of `cases.rs`.
 //!
-//! `cases.json` is what the program that writes the facts says of `cases.rs`, compiled as a library called `cases` in
-//! edition 2024. Whoever changes `cases.rs` has it written anew.
+//! `cases.hex` is what the program that writes the facts says of `cases.rs`, compiled as a library called `cases` in
+//! edition 2024. Whoever changes `cases.rs` has it written anew, as `driver/README.md` says.
 
 mod language;
 mod order;
@@ -27,13 +27,18 @@ use tempfile::TempDir;
 /// A folder that holds the facts of `cases.rs`.
 fn facts() -> TempDir {
     let folder = TempDir::new().expect("a folder");
-    lay(folder.path(), "cases.json");
+    lay(folder.path(), "cases.facts");
     folder
 }
 
 /// Writes the facts of `cases.rs` into a file of `folder`.
 fn lay(folder: &Path, file: &str) {
-    fs::write(folder.join(file), include_str!("cases.json")).expect("the facts");
+    let digits = include_str!("cases.hex").lines().flat_map(str::bytes);
+    let digits: Vec<u8> = digits
+        .map(|digit| char::from(digit).to_digit(16).expect("a digit") as u8)
+        .collect();
+    let bytes: Vec<u8> = digits.chunks(2).map(|two| two[0] * 16 + two[1]).collect();
+    fs::write(folder.join(file), bytes).expect("the facts");
 }
 
 /// What the one check of `text` finds.

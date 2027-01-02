@@ -10,7 +10,6 @@ use crate::{
         Call,
         End,
         Makes,
-        Step,
         Value,
     },
     names::{
@@ -138,7 +137,7 @@ struct Run<'p, 'f> {
 
 impl Check {
     /// What the check finds in the code.
-    pub fn run(&self, program: &Program<'_>) -> Result<Answer, Refused> {
+    pub fn run<'f>(&self, program: &Program<'f>) -> Result<Answer, Refused> {
         let mut run = Run {
             program,
             meant: Vec::new(),
@@ -164,7 +163,7 @@ impl Check {
         found.sort();
         Ok(Answer {
             check: self.name.clone(),
-            crates: program.crates().iter().map(|&one| one.to_owned()).collect(),
+            crates: program.crates().into_iter().map(str::to_owned).collect(),
             meant: run.meant,
             places: found,
             left,
@@ -184,9 +183,9 @@ impl<'p, 'f> Run<'p, 'f> {
             _ => truth,
         };
         Found {
-            file: code.file.clone(),
+            file: code.file.to_owned(),
             line: self.program.line(place.spot).unwrap_or(code.line),
-            function: short(&code.item),
+            function: short(code.item),
             truth,
         }
     }
@@ -218,8 +217,8 @@ impl<'p, 'f> Run<'p, 'f> {
             Find::Makes(name) => {
                 let made = self.named(name, program.made(), "type that is made")?;
                 let places = made.into_iter().flat_map(|path| {
-                    program.makers(path).iter().map(move |spot| Place {
-                        spot: *spot,
+                    program.makers(path).into_iter().map(move |spot| Place {
+                        spot,
                         kind: Kind::Made(path),
                     })
                 });
@@ -229,7 +228,7 @@ impl<'p, 'f> Run<'p, 'f> {
                 let own = self.named(name, program.own(), "function of ours")?;
                 let bodies = own.into_iter().flat_map(|path| program.bodies_of(path));
                 bodies
-                    .flat_map(|body| program.ways_out(*body))
+                    .flat_map(|body| program.ways_out(body))
                     .map(|spot| Place {
                         spot,
                         kind: Kind::Out,
@@ -250,8 +249,8 @@ impl<'p, 'f> Run<'p, 'f> {
     fn calls(&self, paths: &BTreeSet<&'f str>) -> Vec<Place<'f>> {
         let program = self.program;
         let mut places = BTreeMap::new();
-        let mut put = |spot: &Spot, kind: Kind<'f>| {
-            places.entry(*spot).or_insert(kind);
+        let mut put = |spot: Spot, kind: Kind<'f>| {
+            places.entry(spot).or_insert(kind);
         };
         for path in paths {
             for spot in program.callers(path) {
@@ -263,15 +262,14 @@ impl<'p, 'f> Run<'p, 'f> {
                 put(spot, Kind::Handed);
             }
             // The facts name a type's function that is handed on by its trait alone.
-            let bodies = program.bodies_of(path).iter();
-            let traits = bodies
-                .filter_map(|body| program.bodies[*body].facts.implements.as_deref());
+            let bodies = program.bodies_of(path).into_iter();
+            let traits = bodies.filter_map(|body| program.bodies[body].facts.implements);
             for of in traits {
-                let called = program.callers(of).iter();
+                let called = program.callers(of).into_iter();
                 let maybe = called
-                    .filter(|spot| program.call(**spot).is_some_and(|call| call.dynamic));
+                    .filter(|spot| program.call(*spot).is_some_and(|call| call.dynamic));
                 maybe.for_each(|spot| put(spot, Kind::Maybe(path)));
-                let handed = program.handed(of).iter();
+                let handed = program.handed(of).into_iter();
                 handed.for_each(|spot| put(spot, Kind::Handed));
             }
         }
@@ -288,7 +286,13 @@ impl<'p, 'f> Run<'p, 'f> {
             return Vec::new();
         };
         let mut places = Vec::new();
-        for (body, code) in program.bodies.iter().enumerate() {
+        let asked: BTreeSet<_> = program
+            .asked(path)
+            .into_iter()
+            .map(|spot| spot.body)
+            .collect();
+        for body in asked {
+            let code = &program.bodies[body];
             let mut matches: BTreeMap<_, (Spot, Branches<'f>)> = BTreeMap::new();
             for (block, at, write) in code.writes() {
                 let (Makes::VariantOf(one), [Value::Place(value)]) =
@@ -304,13 +308,12 @@ impl<'p, 'f> Run<'p, 'f> {
                 else {
                     continue;
                 };
-                if one != path || *on != write.to {
+                if *one != path || *on != write.to {
                     continue;
                 }
                 let (_, branches) =
                     matches.entry((write.line, value)).or_insert_with(|| {
-                        let all =
-                            of.variants.iter().map(|one| one.name.as_str()).collect();
+                        let all = of.variants.iter().map(|one| one.name).collect();
                         let branches = Branches {
                             all,
                             named: BTreeSet::new(),
@@ -322,8 +325,8 @@ impl<'p, 'f> Run<'p, 'f> {
                     .variants
                     .iter()
                     .filter(|one| values.iter().any(|(number, _)| *number == one.number));
-                branches.named.extend(named.map(|one| one.name.as_str()));
-                branches.rest |= !matches!(code.blocks()[*other].end, End::Dead {});
+                branches.named.extend(named.map(|one| one.name));
+                branches.rest |= !matches!(code.blocks()[*other].end, End::Dead);
             }
             places.extend(matches.into_values().map(|(spot, branches)| Place {
                 spot,
@@ -402,14 +405,13 @@ impl<'p, 'f> Run<'p, 'f> {
                     .among(program.own(), "function of ours")
                     .unwrap_or_default();
                 let bodies = paths.into_iter().flat_map(|path| program.bodies_of(path));
-                let given = bodies.flat_map(|body| program.bodies[*body].all_given());
+                let given = bodies.flat_map(|body| program.bodies[body].all_given());
                 (given.map(str::to_owned).collect(), "argument")
             }
             Find::Makes(of) => {
                 let paths = of.among(program.made(), "type").unwrap_or_default();
-                let types = paths.into_iter().filter_map(|path| program.type_of(path));
-                let fields = types.flat_map(|of| &of.fields);
-                (fields.map(|field| field.name.clone()).collect(), "field")
+                let fields = paths.into_iter().flat_map(|path| program.fields_of(path));
+                (fields.map(|&field| field.to_owned()).collect(), "field")
             }
             Find::WaysOut(_) | Find::Matches(_) => return Ok(()),
         };
@@ -436,9 +438,7 @@ impl<'p, 'f> Run<'p, 'f> {
                 let holds = asks.iter().map(|ask| self.holds(place, ask));
                 holds.fold(Truth::NO, Truth::or)
             }
-            Question::In(functions) => {
-                Truth::of(functions.contains(code.facts.item.as_str()))
-            }
+            Question::In(functions) => Truth::of(functions.contains(code.facts.item)),
             Question::Given(which, origin, asked) => match self.given(place, which) {
                 Ok(value) => origin.borrow_mut().of(place.spot, value).read(*asked),
                 Err(why) => Truth::NotKnown(why),
@@ -466,21 +466,25 @@ impl<'p, 'f> Run<'p, 'f> {
     }
 
     /// The value that a place gives as `which`.
-    fn given(&self, place: &Place<'f>, which: &Name) -> Result<&'f Value, String> {
+    fn given(
+        &self,
+        place: &Place<'f>,
+        which: &Name,
+    ) -> Result<&'p Value<&'f str>, String> {
         let program = self.program;
-        let (values, named): (&'f [Value], Option<usize>) = match place.kind {
+        let (values, named): (&'p [Value<&'f str>], Option<usize>) = match place.kind {
             Kind::Call(path) | Kind::Maybe(path) => {
                 let call = program.call(place.spot);
-                let bodies = [path, call.map_or("", |call| call.real.as_str())]
+                let bodies = [path, call.map_or("", |call| call.real)]
                     .into_iter()
                     .flat_map(|path| program.bodies_of(path));
                 let mut at =
-                    bodies.filter_map(|body| program.bodies[*body].position(&which.said));
+                    bodies.filter_map(|body| program.bodies[body].position(&which.said));
                 (call.map_or(&[], |call| &call.args), at.next())
             }
             Kind::Made(path) => {
-                let fields = program.type_of(path).map_or(&[][..], |of| &of.fields);
-                let at = fields.iter().position(|field| field.name == which.said);
+                let fields = program.fields_of(path);
+                let at = fields.iter().position(|field| *field == which.said);
                 let write = program.write(place.spot);
                 (write.map_or(&[], |write| &write.of), at)
             }
@@ -502,13 +506,13 @@ impl<'p, 'f> Run<'p, 'f> {
     }
 
     /// The call by which a `?` leaves there.
-    fn question_mark(&self, place: &Place<'f>) -> Option<&'f Call> {
+    fn question_mark(&self, place: &Place<'f>) -> Option<&'p Call<&'f str>> {
         let program = self.program;
         if program.write(place.spot).is_some() {
             return None;
         }
         let call = program.call(place.spot)?;
-        fits("FromResidual::from_residual", &call.to).then_some(call)
+        fits("FromResidual::from_residual", call.to).then_some(call)
     }
 
     /// Whether a `?` leaves there because one of the functions itself failed: that is no later step.
@@ -561,15 +565,15 @@ impl Branches<'_> {
 
 impl<'f> Code<'f> {
     /// The names of what it is given.
-    fn all_given(&self) -> impl Iterator<Item = &'f str> {
-        let given = self.facts.locals.iter().skip(1).take(self.facts.args);
-        given.filter_map(|local| local.0.as_deref())
+    fn all_given(&self) -> impl Iterator<Item = &'f str> + use<'_, 'f> {
+        let given = self.locals().iter().skip(1).take(self.facts.args);
+        given.filter_map(|local| local.name)
     }
 
     /// Where among what it is given stands the one with this name.
     fn position(&self, name: &str) -> Option<usize> {
-        let mut given = self.facts.locals.iter().skip(1).take(self.facts.args);
-        given.position(|local| local.0.as_deref() == Some(name))
+        let mut given = self.locals().iter().skip(1).take(self.facts.args);
+        given.position(|local| local.name == Some(name))
     }
 
     /// Whether the way to `block` comes out of a loop and from nowhere else.
@@ -587,7 +591,7 @@ impl<'f> Code<'f> {
     }
 
     /// The call whose answer `value` is, looked at through what the language does with an answer on its way.
-    fn asked(&self, value: &'f Value) -> Option<&'f Call> {
+    fn asked<'c>(&'c self, value: &'c Value<&'f str>) -> Option<&'c Call<&'f str>> {
         let mut value = value;
         for _ in self.blocks() {
             let Value::Place(place) = value else {
@@ -603,7 +607,7 @@ impl<'f> Code<'f> {
                 .filter(|call| call.result.local == place.local);
             value = match (writes.next(), calls.next()) {
                 (Some((Makes::Same | Makes::Borrow, Some(of))), None) => of,
-                (None, Some(call)) if is_language(&call.real) => call.args.first()?,
+                (None, Some(call)) if is_language(call.real) => call.args.first()?,
                 (None, Some(call)) => return Some(call),
                 _ => return None,
             };
@@ -633,24 +637,6 @@ impl<'f> Program<'f> {
         writes
             .chain(calls)
             .filter(|spot| live[spot.block])
-            .collect()
-    }
-
-    /// The fields that are read somewhere.
-    fn fields(&self) -> BTreeSet<&'f str> {
-        let values = self.bodies.iter().flat_map(|code| {
-            let written = code.writes().flat_map(|(_, _, write)| &write.of);
-            written.chain(code.calls().flat_map(|(_, call)| &call.args))
-        });
-        let steps = values.flat_map(|value| match value {
-            Value::Place(place) => place.steps.as_slice(),
-            _ => &[],
-        });
-        steps
-            .filter_map(|step| match step {
-                Step::Field(path) => Some(path.as_str()),
-                Step::Variant(_) | Step::Part(_) => None,
-            })
             .collect()
     }
 }

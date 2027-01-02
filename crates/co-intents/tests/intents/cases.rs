@@ -1,4 +1,4 @@
-//! Code that the tests' checks are asked of. `cases.json` holds the compiler's facts of it.
+//! Code that the tests' checks are asked of. `cases.hex` holds the compiler's facts of it.
 
 use std::cell::RefCell;
 
@@ -428,4 +428,71 @@ pub mod ways {
         store.write(&holder.left()).ok();
         holder.path
     }
+}
+
+#[derive(Clone)]
+pub enum Event {
+    Sent { to: String, by: String },
+    Lost,
+}
+
+/// Each makes an `Event::Sent`.
+pub mod events {
+    use super::*;
+
+    pub fn to_home(home: &Home) -> Event {
+        Event::Sent {
+            to: home.path(),
+            by: "me".to_owned(),
+        }
+    }
+
+    pub fn by_home(home: &Home) -> Event {
+        Event::Sent {
+            to: "me".to_owned(),
+            by: home.path(),
+        }
+    }
+}
+
+/// A function that answers one of the things it is given, and a write through a borrow.
+pub mod mixed {
+    use super::*;
+
+    fn chosen(first: bool, one: String, other: String) -> String {
+        if first { one } else { other }
+    }
+
+    pub fn from_same(store: &Store, home: &Home, first: bool) {
+        store.write(&chosen(first, home.path(), home.path())).ok();
+    }
+
+    pub fn from_chosen(store: &Store, home: &Home, first: bool) {
+        store
+            .write(&chosen(first, home.path(), "/tmp".to_owned()))
+            .ok();
+    }
+
+    pub fn from_borrowed(store: &Store, home: &Home) {
+        let mut path = "/tmp".to_owned();
+        let lent = &mut path;
+        *lent = home.path();
+        store.write(&path).ok();
+    }
+}
+
+#[cfg(windows)]
+pub mod elsewhere;
+
+pub fn on_this_system() -> u32 {
+    #[cfg(windows)]
+    return 1;
+    #[cfg(not(windows))]
+    0
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn it_works() {}
 }
