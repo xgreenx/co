@@ -731,13 +731,13 @@ fn the_code_of_functions_comes_to_the_shelf() -> Outcome {
     fs::write(clone.join("Cargo.lock"), lock)?;
     fs::write(clone.join("src/lib.rs"), "pub fn depart() {}\n")?;
     let commit: Sha = clone.commit_all("a train").parse()?;
-    // The system has no sandbox of its own everywhere.
+    // The system has no sandbox of its own everywhere. Cargo starts the same program for each crate.
     let program = world.path().join("co");
-    let co = env!("CARGO_BIN_EXE_co");
-    fs::write(
-        &program,
-        format!("#!/bin/sh\nexec '{co}' \"$@\" --in-a-fence\n"),
-    )?;
+    let does = format!(
+        "#!/bin/sh\n[ \"$1\" = callers ] && set -- \"$@\" --in-a-fence\nexec '{}' \"$@\"\n",
+        env!("CARGO_BIN_EXE_co")
+    );
+    fs::write(&program, does)?;
     fs::set_permissions(&program, Permissions::from_mode(0o755))?;
     let mut env = Env::current();
     env.0.insert("CO_CLIPPY".into(), TESTED.into());
