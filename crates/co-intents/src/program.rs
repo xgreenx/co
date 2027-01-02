@@ -297,6 +297,34 @@ impl<'f> Program<'f> {
         self.spots(path, |index| &index.callers)
     }
 
+    /// Where a body is run: its calls, also those by its trait, or where its closure is made; and why there may be more.
+    pub(crate) fn runs_of(&self, body: usize) -> (BTreeSet<Spot>, Option<String>) {
+        let facts = &self.bodies[body].facts;
+        if self.bodies[body].is_closure() {
+            let made: BTreeSet<Spot> = self.maker(body).into_iter().collect();
+            let unseen = made
+                .is_empty()
+                .then(|| "where its closure is made is not told");
+            return (made, unseen.map(str::to_owned));
+        }
+        let mut runs: BTreeSet<Spot> = self.callers(facts.path).into_iter().collect();
+        let mut handed = self.handed(facts.path).first().copied();
+        if let Some(of) = facts.implements {
+            let dynamic = |spot: &Spot| self.call(*spot).is_some_and(|call| call.dynamic);
+            runs.extend(self.callers(of).into_iter().filter(dynamic));
+            handed = handed.or_else(|| self.handed(of).first().copied());
+        }
+        let name = names::short(facts.path);
+        let unseen = match handed {
+            Some(spot) => Some(format!("{name} is handed on at {}", self.told(spot))),
+            None if facts.implements.is_some() && runs.is_empty() => Some(format!(
+                "{name} is a trait's function, which other code runs"
+            )),
+            None => None,
+        };
+        (runs, unseen)
+    }
+
     /// Where a function is handed on as a value.
     pub(crate) fn handed(&self, path: &str) -> Vec<Spot> {
         self.spots(path, |index| &index.handed)

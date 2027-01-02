@@ -22,14 +22,15 @@
 //! | Asked | It holds where |
 //! |---|---|
 //! | `in F` | the place stands in the function |
-//! | `arg A from call of F`, `arg A from field T::f` | the argument or the field `A`, by its name or its number from 1, is made of that on every way; what goes into a value on the way to it counts. With `not`: on no way |
-//! | `after call of F` | `F` ran before on every way, in the function or in all its callers. That it ran, not how it ended |
-//! | `maybe after call of F` | `F` may have run before in the same function; its callers are not asked |
+//! | `arg A from call of F`, `arg A from field T::f` | the argument or the field `A`, by its name or its number from 1, is made of that on every way; what goes into a value on the way to it counts |
+//! | `after call of F` | `F` ran before on every way, in the function or in whatever calls it. That it ran, not how it ended |
+//! | `maybe after call of F` | `F` ran before on some way |
 //! | `by ?` | a `?` leaves the function there |
 //! | `out of a loop` | the way out comes from inside a loop |
 //! | `names every variant` | no variant is left to the rest |
 //!
-//! `not` stands before one of them and `or` between them. What the facts do not tell is never counted as a yes or a no.
+//! `not` stands before one of them: of a value and of what ran before it asks that it is so on no way. `or` stands between
+//! them. What the facts do not tell is never counted as a yes or a no.
 //! They hold no test and no code that a `cfg` leaves out, and they do not show what a shared cell or lock was given.
 
 #![deny(dead_code)]

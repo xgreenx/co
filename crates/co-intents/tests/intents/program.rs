@@ -132,8 +132,8 @@ fn what_was_not_seen_is_named_with_the_reason() {
     assert_eq!(
         unseen,
         "3 places\n\
-         \x20 cases.rs:402-402 elsewhere, needs #[cfg(windows)]\n\
-         \x20 cases.rs:406-406, needs #[cfg(windows)]\n\
-         \x20 cases.rs:412-415 tests, for tests, measurements or examples\n"
+         \x20 cases.rs:459-459 elsewhere, needs #[cfg(windows)]\n\
+         \x20 cases.rs:463-463, needs #[cfg(windows)]\n\
+         \x20 cases.rs:469-472 tests, for tests, measurements or examples\n"
     );
 }

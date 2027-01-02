@@ -11,6 +11,8 @@ cargo build --release
 ```toml
 # A cargo settings file, given by `cargo check --workspace --config <file>`.
 [build]
+# A cache of compiled crates answers in the driver's place, and no facts are written.
+rustc-wrapper = ""
 rustc-workspace-wrapper = "<this folder>/target/release/co-intents-driver"
 target-dir = "<a folder of its own>"
 [env]
@@ -23,9 +25,10 @@ CO_INTENTS_FACTS = "<the folder for the facts>"
   gone.
 - **Tests** are read by `cargo check --workspace --all-targets`.
 
-`../tests/intents/cases.facts` holds the facts of `../tests/intents/cases.rs`. In that folder:
+`../tests/intents/cases.hex` holds the facts of `../tests/intents/cases.rs` in hexadecimal digits. In that folder:
 
 ```sh
-CO_INTENTS_FACTS=<folder> co-intents-driver rustc --crate-name cases --crate-type lib --edition 2024 \
+CARGO_PKG_NAME=cases CO_INTENTS_FACTS=<folder> co-intents-driver rustc --crate-name cases --crate-type lib --edition 2024 \
   --emit metadata --out-dir <folder> cases.rs
+xxd -p -c 60 <folder>/*.facts > cases.hex
 ```
