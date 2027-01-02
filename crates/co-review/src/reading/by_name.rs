@@ -282,32 +282,7 @@ impl<'a> ByName<'a> {
         };
         telling.shown.above = above;
         self.keeps_for_the_rest(&mut telling);
-        let mut stands = Vec::new();
-        // What two of them hold stands once, and takes room once.
-        let mut chosen = Shown::of(&[]);
-        chosen.above = above;
-        for wanted in self.items {
-            let left = telling.left.checked_sub(self.size(wanted, &chosen));
-            if left.is_some() {
-                for own in &wanted.around.reaches.changed {
-                    for line in Piece::lines_of(&own.body) {
-                        chosen.lines.add(&own.at.file, line);
-                    }
-                }
-            }
-            telling.left = left.unwrap_or(telling.left);
-            stands.push(match left {
-                Some(_) => Stands::Whole,
-                None => Stands::Later,
-            });
-        }
-        let is_none = stands.iter().all(|one| matches!(one, Stands::Later));
-        if let (true, Some(wanted), Some(first)) =
-            (is_none, self.items.first(), stands.first_mut())
-        {
-            *first = Stands::UpTo(self.cut(wanted, telling.left), telling.left);
-            telling.left = 0;
-        }
+        let stands = self.stands(&mut telling);
         let count = stands.len();
         let text = (1..)
             .zip(self.items.iter().zip(&stands))
@@ -327,6 +302,35 @@ impl<'a> ByName<'a> {
                 ..printing
             },
         }
+    }
+
+    /// How each of the items stands, in their order, with the room for its own code taken.
+    fn stands(&self, telling: &mut Telling<'_>) -> Vec<Stands> {
+        // What two of them hold stands once, and takes room once.
+        let mut chosen = Shown::of(&[]);
+        chosen.above = telling.above;
+        let mut stands = Vec::new();
+        for wanted in self.items {
+            let Some(left) = telling.left.checked_sub(self.size(wanted, &chosen)) else {
+                stands.push(Stands::Later);
+                continue;
+            };
+            telling.left = left;
+            stands.push(Stands::Whole);
+            for own in &wanted.around.reaches.changed {
+                for line in Piece::lines_of(&own.body) {
+                    chosen.lines.add(&own.at.file, line);
+                }
+            }
+        }
+        let is_none = stands.iter().all(|one| matches!(one, Stands::Later));
+        if let (true, Some(wanted), Some(first)) =
+            (is_none, self.items.first(), stands.first_mut())
+        {
+            *first = Stands::UpTo(self.cut(wanted, telling.left), telling.left);
+            telling.left = 0;
+        }
+        stands
     }
 
     /// The bytes that the own code of `wanted` takes with its heads.
