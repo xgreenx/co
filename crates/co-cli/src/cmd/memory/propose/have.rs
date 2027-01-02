@@ -2,12 +2,10 @@
 //! decision that the note rests on.
 
 use co_core::{
+    Beginning as _,
     ClosedTasks,
+    OneLine as _,
     Refusal,
-    text::{
-        Beginning as _,
-        OneLine as _,
-    },
 };
 use co_ledger::{
     decisions::{
