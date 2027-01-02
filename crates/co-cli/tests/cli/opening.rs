@@ -267,7 +267,8 @@ impl LaysAgain for Prints {
 
 /// A reviewer's conversation is compacted. Breaks: give nothing for an open review, or something for another conversation or a
 /// review that is over; keep a start without a look, or one that leaves no room, which is compacted again at once; take what
-/// the model read after its first answer for the start; or lay a review that has no room and not say what to run.
+/// the model read after its first answer for the start; lay a review that has no room and not say what to run; or measure a
+/// conversation of a review by the size of work.
 #[test]
 fn a_compacted_conversation_gets_its_open_review_again() -> Outcome {
     let case = Case::open()?;
@@ -282,7 +283,7 @@ fn a_compacted_conversation_gets_its_open_review_again() -> Outcome {
         change: pull(URL).into(),
         said: "yours".to_owned(),
         reads: Scope::Whole,
-        action: Some(action),
+        action: Some(action.clone()),
         moves: false,
     };
     let asks =
@@ -347,7 +348,8 @@ fn a_compacted_conversation_gets_its_open_review_again() -> Outcome {
         assert_eq!(asked.last(), Some(&BTreeSet::new()));
         Ok(())
     };
-    whole(&format!("{laid}\n{}", Case::call(390_000)))?;
+    let long = format!("{laid}\n{}", Case::call(390_000));
+    whole(&long)?;
     whole(&format!("{other}\n{}", Case::call(60_000)))?;
     whole(&format!("{}{laid}\n", Case::call(60_000)))?;
 
@@ -360,6 +362,16 @@ fn a_compacted_conversation_gets_its_open_review_again() -> Outcome {
     assert_eq!(unread.calls, Vec::new());
     let run = format!("Run `co pr take {URL}` before your next step");
     assert!(unread.says.contains(&run), "{}", unread.says);
+
+    case.begins_for(&action)?;
+    case.holds(&long)?;
+    let (kept, _) = relaid(10, RUNS)?;
+    let keeps = kept.ok_or("a review")?.keeps;
+    assert_eq!(
+        keeps.as_deref(),
+        Some("toolu_1n0"),
+        "a review has more room"
+    );
     Ok(())
 }
 
