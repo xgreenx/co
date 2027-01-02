@@ -98,6 +98,10 @@ pub(crate) struct Origin<'p, 'f> {
     /// The look that is worked out.
     now: Option<usize>,
     todo: Vec<usize>,
+    /// Whether a look waits in `todo`.
+    waits: Vec<bool>,
+    /// Whether a place is put together in its own body.
+    near: HashMap<(Spot, Place), bool>,
 }
 
 impl<'p, 'f> Origin<'p, 'f> {
@@ -113,6 +117,8 @@ impl<'p, 'f> Origin<'p, 'f> {
             rests: Vec::new(),
             now: None,
             todo: Vec::new(),
+            waits: Vec::new(),
+            near: HashMap::new(),
         }
     }
 
@@ -128,9 +134,15 @@ impl<'p, 'f> Origin<'p, 'f> {
         self.value(frame, spot, value, &[]);
         while let Some(number) = self.todo.pop() {
             self.now = Some(number);
+            self.waits[number] = false;
             let new = self.work(self.looks[number].clone());
             if self.ways[number].add(new) {
-                self.todo.extend(&self.rests[number]);
+                for rest in &self.rests[number] {
+                    if !self.waits[*rest] {
+                        self.waits[*rest] = true;
+                        self.todo.push(*rest);
+                    }
+                }
             }
         }
         self.now = None;
@@ -150,6 +162,7 @@ impl<'p, 'f> Origin<'p, 'f> {
             self.looks.push(look);
             self.ways.push(Ways::default());
             self.rests.push(BTreeSet::new());
+            self.waits.push(true);
             self.todo.push(self.looks.len() - 1);
             self.looks.len() - 1
         });
@@ -199,19 +212,25 @@ impl<'p, 'f> Origin<'p, 'f> {
             return Ways::yes(format!("it is read from {}", short(field)));
         }
         let ours = fields.clone().find(|(_, path)| !is_language(path));
-        if let Some((step, field)) = ours
-            && !self.is_made_near(frame, at, &place, step)
-        {
-            let look = Look::Field(field.clone(), place.steps[step + 1..].to_vec());
-            return self.look(look);
+        if let Some((step, field)) = ours {
+            let key = (at, place.clone());
+            let near = match self.near.get(&key) {
+                Some(near) => *near,
+                None => self.is_made_near(at, &place, step),
+            };
+            self.near.insert(key, near);
+            if !near {
+                let rest = place.steps[step + 1..].to_vec();
+                return self.look(Look::Field(field.clone(), rest));
+            }
         }
         self.look(Look::Place(frame, at, place))
     }
 
     /// Whether all that `place` holds at its step `step` is put together in this body, so that no other value of the same
     /// type has to be asked.
-    fn is_made_near(&self, frame: usize, at: Spot, place: &Place, step: usize) -> bool {
-        let code = self.code(frame);
+    fn is_made_near(&self, at: Spot, place: &Place, step: usize) -> bool {
+        let code = &self.program.bodies[at.body];
         let reaching = Reaching::of(code, at, place);
         let near = |spot: &Spot| match self.program.write(*spot) {
             Some(write) => {
@@ -571,17 +590,14 @@ impl<'f> Code<'f> {
         at: Spot,
         place: &Place,
     ) -> impl Iterator<Item = (Spot, &'f Call, usize)> {
-        self.calls().filter_map(move |(block, call)| {
-            let lent = call
-                .args
-                .iter()
-                .position(|arg| self.lent(arg).is_some_and(|lent| lent.meets(place)))?;
+        let lent = self.lent().iter().filter(|lent| lent.place.meets(place));
+        lent.filter_map(move |lent| {
             let spot = Spot {
                 body: at.body,
-                block,
-                at: self.blocks()[block].writes.len(),
+                block: lent.block,
+                at: self.blocks()[lent.block].writes.len(),
             };
-            self.behind(block)[at.block].then_some((spot, call, lent))
+            self.behind(lent.block)[at.block].then_some((spot, lent.call, lent.arg))
         })
     }
 }

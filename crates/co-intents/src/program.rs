@@ -58,6 +58,15 @@ pub(crate) struct Code<'f> {
     /// The number of its crate.
     home: usize,
     before: OnceCell<Vec<Vec<usize>>>,
+    lent: OnceCell<Vec<Lent<'f>>>,
+}
+
+/// What a call may change through its argument `arg`.
+pub(crate) struct Lent<'f> {
+    pub(crate) block: usize,
+    pub(crate) call: &'f Call,
+    pub(crate) arg: usize,
+    pub(crate) place: &'f Place,
 }
 
 impl<'f> Code<'f> {
@@ -159,37 +168,58 @@ impl<'f> Code<'f> {
             .unwrap_or_else(|| format!("its argument {local}"))
     }
 
-    /// What `place` is a part of, where it is a borrow that may change it.
-    pub(crate) fn lent(&self, value: &Value) -> Option<Place> {
-        let Value::Place(place) = value else {
-            return None;
-        };
-        let mut place = place.clone();
+    /// What its calls are lent to change.
+    pub(crate) fn lent(&self) -> &[Lent<'f>] {
+        self.lent.get_or_init(|| self.all_lent())
+    }
+
+    fn all_lent(&self) -> Vec<Lent<'f>> {
         let changes = |place: &Place| {
             place.steps.is_empty() && self.facts.locals[place.local].1.starts_with("&mut")
         };
-        if !changes(&place) {
-            return None;
-        }
-        // Each borrow is written once, so a second look at one ends the way.
-        for _ in 0..self.facts.locals.len() {
-            let Some(from) = self.writes().find_map(|(_, _, write)| {
-                let whole = write.to == place;
-                match (&write.makes, write.of.as_slice()) {
-                    (Makes::Borrow | Makes::Same, [Value::Place(from)]) if whole => {
-                        Some(from)
-                    }
-                    _ => None,
-                }
-            }) else {
-                return (place.local <= self.facts.args).then_some(place);
-            };
-            if !changes(from) {
-                return Some(from.clone());
+        let mut borrowed: HashMap<usize, &'f Place> = HashMap::new();
+        for (_, _, write) in self.writes() {
+            if let (Makes::Borrow | Makes::Same, [Value::Place(from)]) =
+                (&write.makes, write.of.as_slice())
+                && changes(&write.to)
+            {
+                borrowed.entry(write.to.local).or_insert(from);
             }
-            place = from.clone();
         }
-        None
+        let of = |arg: &'f Value| {
+            let Value::Place(place) = arg else {
+                return None;
+            };
+            let mut place = place;
+            // Each borrow is written once, so a second look at one ends the way.
+            for _ in 0..=borrowed.len() {
+                if !changes(place) {
+                    return Some(place);
+                }
+                match borrowed.get(&place.local) {
+                    Some(from) => place = from,
+                    None => return (place.local <= self.facts.args).then_some(place),
+                }
+            }
+            None
+        };
+        let args = self.calls().flat_map(|(block, call)| {
+            let args = call.args.iter().enumerate();
+            args.map(move |(arg, value)| (block, call, arg, value))
+        });
+        let args = args.filter(
+            |(_, _, _, value)| matches!(value, Value::Place(place) if changes(place)),
+        );
+        args.filter_map(|(block, call, arg, value)| {
+            let place = of(value)?;
+            Some(Lent {
+                block,
+                call,
+                arg,
+                place,
+            })
+        })
+        .collect()
     }
 }
 
@@ -307,6 +337,7 @@ impl<'f> Program<'f> {
             facts: body,
             home,
             before: OnceCell::new(),
+            lent: OnceCell::new(),
         });
     }
 
