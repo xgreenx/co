@@ -279,6 +279,14 @@ by = "manager"
 switch = { file = "memory.toml", key = "describes" }
 
 [[feature]]
+name = "only notes among the memories found"
+does = "what is found beside a member's step comes from the members' notes alone, and a note goes with the decision that it rests on"
+why = "a new company has few notes, and its decisions and texts are all that there is to find"
+needs = "enough notes that hold what the members look for"
+by = "manager"
+switch = { file = "memory.toml", key = "looks.clean" }
+
+[[feature]]
 name = "memories found by situations"
 does = "the words of a member's step are held against the situations of each text, and a small model sifts the nearest twenty"
 why = "it costs money at each step of a member for whom the looks are on"

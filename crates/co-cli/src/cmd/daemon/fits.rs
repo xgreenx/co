@@ -64,12 +64,20 @@ pub struct Fits<C> {
 }
 
 impl<C> Fits<C> {
-    /// The texts that `member` may read at `now` and that are for it, the oldest first, so that the parts that models read stay the
-    /// same from look to look.
-    fn texts(&self, member: &str, now: Timestamp) -> Result<Vec<Text>, Refusal> {
+    /// The texts that `looks` search for `member`, which it may read at `now` and which are for it, the oldest first, so that the
+    /// parts that models read stay the same from look to look.
+    fn texts(
+        &self,
+        looks: &LooksToml,
+        member: &str,
+        now: Timestamp,
+    ) -> Result<Vec<Text>, Refusal> {
         let memories = &self.nearby.memories;
         let rights = memories.rights(&[member.to_owned()])?;
-        let mut texts = memories.texts(now)?;
+        let mut texts = match looks.clean() {
+            true => memories.standing_notes(now)?,
+            false => memories.texts(now)?,
+        };
         texts.retain(|text| rights.may_read(text) && rights.is_for(text));
         texts.sort_by_key(|text| (text.task.is_some(), text.from.map(Timestamp::from)));
         Ok(texts)
@@ -192,7 +200,7 @@ impl<C: Clock + Send + Sync> Finder for Fits<C> {
         }
         let member = step.who.member.as_str();
         let described = self.nearby.descriptions()?;
-        let texts = self.texts(member, now)?;
+        let texts = self.texts(&looks, member, now)?;
         let without = self.without(step, &texts, now);
         let texts = texts.into_iter().map(|text| {
             let known = described.of(&text).cloned();
@@ -250,7 +258,11 @@ impl<C: Clock + Send + Sync> Finder for Fits<C> {
         }
         let texts = match bears.is_empty() {
             true => Vec::new(),
-            false => self.texts(step.who.member.as_str(), now)?,
+            false => {
+                let looks = LooksToml::of(&self.nearby.memories.build);
+                let looks = looks.map_err(Refusal::of)?;
+                self.texts(&looks, step.who.member.as_str(), now)?
+            }
         };
         let mut memories = Vec::new();
         report.sentences.clear();

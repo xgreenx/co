@@ -413,7 +413,7 @@ fn a_moment_that_knows_the_tasks_opens_no_log_of_theirs() -> Outcome {
     Ok(())
 }
 
-/// Break: end a task's decision with its rows, or compare the last day with `<=`.
+/// Break: end a task's decision with its rows; compare the last day with `<=`; or take one that is only done for overturned.
 #[test]
 fn the_task_the_day_and_the_one_act_end_a_decision() -> Outcome {
     let mut office = Office::open()?;
@@ -430,6 +430,10 @@ fn the_task_the_day_and_the_one_act_end_a_decision() -> Outcome {
         Hold::Over(Over::Past(last))
     );
     assert_eq!(office.hold(&used, TODAY)?, Hold::Over(Over::Used));
+    for done in [Over::Used, Over::Rows, Over::Task] {
+        assert!(!done.is_overturned(), "{done}");
+    }
+    assert!(Over::Past(last).is_overturned());
     Ok(())
 }
 

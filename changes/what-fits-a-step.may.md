@@ -6,6 +6,8 @@
   - `sentences = true` has a small model say in sentences what the member is doing and comes to next, and looks for the texts whose
     situations are nearest to these. Three more questions leave those that change the work. It needs `describes = true` too.
   - `reader = true` has three small models read the short form of every text.
+  - `clean = true` has the looks search the members' notes alone, and no decision, text of the company or skill. A note whose source
+    is a decision is found no more once that is replaced, ended by hand or past its last day.
   - `dollars_a_day` is the most that the looks of a UTC day may cost; without it none begins. A look that is cut off counts as all
     that it might have cost.
   - `writer = "<model>"` names the model that reads what the ways named, six texts at the most, and keeps what bears, or nothing.

@@ -45,6 +45,7 @@ use co_ledger::{
         AnyOf,
         Line as NoteLine,
         Notes,
+        Source,
         Standing,
     },
 };
@@ -140,11 +141,7 @@ impl Memories {
             })
             .collect();
 
-        let (notes, unread) = Notes::readable(&NoteLine::log_text(&*self.store)?);
-        for error in unread {
-            tracing::warn!(%error, "a note did not read");
-        }
-        texts.extend(notes.live().map(Remembered::remembered));
+        texts.extend(self.notes()?.live().map(Remembered::remembered));
 
         let rulings = self.build.decisions_md();
         let rulings = fs::read_to_string(&rulings)
@@ -159,6 +156,32 @@ impl Memories {
         texts.extend(parts.map(|part| part.in_file(&checkout)));
         texts.extend(self.skills());
         Ok(texts)
+    }
+
+    /// Each live note, but those whose source is a decision that is overturned at `now`.
+    pub fn standing_notes(&self, now: Timestamp) -> Result<Vec<Text>, Refusal> {
+        let ledger = self.ledger.read().map_err(Refusal::from)?.ledger;
+        let moment = Moment::at(&*self.store, now.utc_day());
+        let is_overturned = |note: &Standing| {
+            let Source::Decision { id } = &note.note.form.source else {
+                return false;
+            };
+            let decision = ledger.recorded(*id);
+            let hold = decision.map(|decision| ledger.hold(decision, &moment));
+            matches!(hold, Some(Hold::Over(over)) if over.is_overturned())
+        };
+        let notes = self.notes()?;
+        let standing = notes.live().filter(|note| !is_overturned(note));
+        Ok(standing.map(Remembered::remembered).collect())
+    }
+
+    /// The notes that read.
+    fn notes(&self) -> Result<Notes, Refusal> {
+        let (notes, unread) = Notes::readable(&NoteLine::log_text(&*self.store)?);
+        for error in unread {
+            tracing::warn!(%error, "a note did not read");
+        }
+        Ok(notes)
     }
 
     /// The sections of the skills in the checkout and of those in the home, which are named by their whole path.
