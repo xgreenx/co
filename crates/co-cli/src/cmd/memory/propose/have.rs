@@ -4,9 +4,16 @@
 use co_core::{
     ClosedTasks,
     Refusal,
+    text::{
+        Beginning as _,
+        OneLine as _,
+    },
 };
 use co_ledger::{
-    decisions::Ledger,
+    decisions::{
+        Ledger,
+        Reader,
+    },
     notes::{
         Notes,
         Source,
@@ -14,7 +21,10 @@ use co_ledger::{
     },
 };
 use co_memory::search::Bm25;
-use co_reader::Opened;
+use co_reader::{
+    Opened,
+    Screen,
+};
 use co_roles::roles::Catalog;
 use co_store::store::ReadStore;
 
@@ -22,6 +32,7 @@ use super::{
     NEAREST,
     Reads,
     ToldLines,
+    witness::SHOWN,
 };
 use crate::Company;
 
@@ -38,20 +49,40 @@ pub(crate) struct Have<'h, 'c> {
 }
 
 impl Have<'_, '_> {
-    /// The decision that `standing` rests on. What a note says of it is no double of it: the note brings it when it matters.
-    pub(crate) fn source(&self, standing: &Standing) -> Result<Option<Opened>, Refusal> {
+    /// The decision that `standing` rests on, with all of the owner's words that `screen` lets through, up to [`SHOWN`]. What a
+    /// note says of it is no double of it: the note brings it when it matters.
+    pub(crate) fn source(
+        &self,
+        standing: &Standing,
+        screen: &Screen<'_>,
+    ) -> Result<Option<Opened>, Refusal> {
         let Source::Decision { id } = &standing.note.form.source else {
             return Ok(None);
         };
         let ledger = Ledger::of(self.store)?;
         let newest = ledger.newest();
-        let decision = newest.iter().find(|decision| decision.id == *id);
-        Ok(decision.map(|decision| Opened {
+        let Some(decision) = newest.iter().find(|decision| decision.id == *id) else {
+            return Ok(None);
+        };
+        let text = match decision.kept_by(self.closed) {
+            Some(task) => format!("(left out: it stays with the members of {task})"),
+            None => {
+                let words = ledger.words(decision, &Reader::anybody(self.closed.clone()));
+                let (words, settles) = (words.one_line(), decision.settles.one_line());
+                // Looked through before the cut, which could leave half a credential.
+                let left_out = screen.left_out(&format!("{words}\n{settles}"));
+                left_out.unwrap_or_else(|| {
+                    format!(
+                        "said {}: \"{}\" Settles: {settles}",
+                        decision.said,
+                        words.beginning(SHOWN)
+                    )
+                })
+            }
+        };
+        Ok(Some(Opened {
             place: format!("source {id}"),
-            text: decision.kept_by(self.closed).map_or_else(
-                || decision.line(),
-                |task| format!("(left out: it stays with the members of {task})"),
-            ),
+            text,
         }))
     }
 
