@@ -218,7 +218,7 @@ impl Company<'_> {
 
     /// The words on the owner's orders that `rewrite`, which makes `after` of the plan `before`, gives for its rows: one on
     /// each order behind a row that nobody took and that is new, or says otherwise what it does, what it gives or what it
-    /// builds. Refused, with the owner's words, where one is missing.
+    /// builds, a difference that stands already on its own rows alone. Refused, with the owner's words, where one is missing.
     pub(crate) fn words_on_rows(
         &self,
         write: &Write<'_>,
@@ -276,7 +276,7 @@ impl Company<'_> {
                 by: &by,
                 at: write.now().into(),
             };
-            given.push(ledger.word(
+            let word = ledger.word(
                 WordOn {
                     order,
                     typed: &typed,
@@ -285,7 +285,8 @@ impl Company<'_> {
                 &says,
                 signature,
                 &self.config.approvals,
-            )?);
+            )?;
+            given.extend(word.by_row(&ledger)?);
         }
         Ok(given)
     }

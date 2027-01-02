@@ -582,7 +582,7 @@ impl Questions {
     }
 
     /// The questions of `tasks`, the ended ones too, in the order asked. One that ended with an item is open while that
-    /// is on the owner's list.
+    /// is on the owner's list. How the differences stand is told of all, whatever `tasks` names: an order reaches over tasks.
     pub fn of(&self, tasks: &[TaskId]) -> TaskQuestions {
         let open = self
             .open
@@ -611,7 +611,9 @@ impl Questions {
             .into_iter()
             .map(|(_, task, raised)| (task.clone(), raised))
             .collect();
+        let differences = self.on_difference.keys();
         told.answered(answers)
+            .with_differences(differences.map(|id| (*id, self.stands(*id))).collect())
     }
 
     /// The open questions, in the order asked.

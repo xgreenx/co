@@ -4,8 +4,8 @@ use std::process::ExitCode;
 
 use clap::Args;
 use co_core::{
-    AnsweredPoint,
     Refusal,
+    SaidPoint,
     TaskId,
 };
 use co_messages::queue::QueueCheck;
@@ -26,9 +26,10 @@ pub struct PointArgs {
     id: TaskId,
     /// The row's short name, the first word of its first cell.
     row: String,
-    /// The point and its answer: `P-0001.2=as asked`, `P-0001.2=changed: <what>; why: <why>` or `P-0001.2=in <row>: <why>`.
+    /// The point and its answer: `P-0001.2=as asked`, `P-0001.2=changed: <what>; why: <why>`, `P-0001.2=in <row>: <why>`, or
+    /// `P-0001.2=agreed d1` where it is that difference from the order.
     #[arg(required = true, value_name = "point=answer")]
-    points: Vec<AnsweredPoint>,
+    points: Vec<SaidPoint>,
 }
 
 impl Command for PointArgs {
@@ -50,13 +51,14 @@ impl Command for PointArgs {
         let store = place.store(&checked)?;
         let mut co = place.acting(store)?;
         let words: Vec<&str> = row.split_whitespace().collect();
+        let points = co.answers_named(&id, &words, &points)?;
         let said = co.answer_points(&id, &words, &points)?;
         let row = &said.row;
         for point in &points {
             ctx.out.print(format_args!("{id}/{row}: {point}\n"))?;
         }
         ctx.out.print(&said)?;
-        ctx.out.print(co.put_points(&id, row, place)?)?;
+        ctx.out.print(co.put_points(&id, row, place, true)?)?;
         Ok(ExitCode::SUCCESS)
     }
 }

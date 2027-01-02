@@ -27,6 +27,8 @@ const AS_ASKED: &str = "as asked";
 const CHANGED: &str = "changed: ";
 /// What stands between what is built instead and why.
 const WHY: &str = "; why: ";
+/// How the answer that a point is built as a difference from the owner's order says begins, before its number.
+const AGREED: &str = "agreed d";
 /// How the answer that another row builds a point begins.
 const IN: &str = "in ";
 
@@ -208,6 +210,57 @@ pub struct AnsweredPoint {
     pub point: PointId,
     /// The answer.
     pub answer: PointAnswer,
+}
+
+/// What whoever builds a row says of a point, as a command takes it: an answer in words of its own, or that it is a difference
+/// from the owner's order which stands already.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PointSays {
+    /// This.
+    Answer(PointAnswer),
+    /// The difference of this number from the point's decision.
+    Agreed(usize),
+}
+
+/// A point and what is said of it: `P-0001.2=agreed d1`, or as [`AnsweredPoint`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SaidPoint {
+    /// The point.
+    pub point: PointId,
+    /// What is said of it.
+    pub says: PointSays,
+}
+
+impl fmt::Display for SaidPoint {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match &self.says {
+            PointSays::Answer(answer) => write!(f, "{}={answer}", self.point),
+            PointSays::Agreed(number) => write!(f, "{}={AGREED}{number}", self.point),
+        }
+    }
+}
+
+impl FromStr for SaidPoint {
+    type Err = AnsweredPointError;
+
+    fn from_str(text: &str) -> Result<SaidPoint, AnsweredPointError> {
+        let agreed = || {
+            let (point, says) = text.split_once('=')?;
+            let number: usize = says.trim().strip_prefix(AGREED)?.parse().ok()?;
+            Some((point.trim(), number)).filter(|(_, number)| *number > 0)
+        };
+        if let Some((point, number)) = agreed() {
+            return Ok(SaidPoint {
+                point: point.parse()?,
+                says: PointSays::Agreed(number),
+            });
+        }
+        let AnsweredPoint { point, answer } = text.parse()?;
+        Ok(SaidPoint {
+            point,
+            says: PointSays::Answer(answer),
+        })
+    }
 }
 
 /// A text that is no point with its answer.

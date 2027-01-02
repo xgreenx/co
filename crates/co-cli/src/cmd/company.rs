@@ -803,6 +803,8 @@ impl Post<'_, '_> {
             let rows = [&taken.row].into_iter().chain(&taken.joined).map(Row::id);
             self.place.given_rows(co.store, member, task, rows);
             self.puts_points(co, task, taken.row.id())?;
+            // Its member answered the points by themself already, with the link.
+            self.out.print(co.word_told(task, [taken.row.id()])?)?;
             self.taken(co, taken, taken.task.member_id(&co.session.id))?;
         }
         Ok(())
@@ -816,7 +818,7 @@ impl Post<'_, '_> {
         task: &TaskId,
         row: &str,
     ) -> Result<(), Refusal> {
-        match co.put_points(task, row, self.place) {
+        match co.put_points(task, row, self.place, false) {
             Ok(put) => self.out.print(put),
             Err(why) => self.out.print(format_args!(
                 "{task}/{row}: the owner was not asked about what it changes ({why}). It rests until `co point {task} {row} \

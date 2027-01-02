@@ -567,6 +567,8 @@ impl Told<'_> {
                     out.print(format_args!("- {agreed}\n"))?;
                 }
             }
+            // Its member answered the points by themself already, here or as the design was written.
+            out.print(co.word_told(id, [row.row.as_str()])?)?;
             if let Some(by_hand) = by_hand {
                 out.print(format_args!("{by_hand}\n"))?;
             }

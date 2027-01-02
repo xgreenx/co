@@ -17,6 +17,7 @@ use co_core::{
     TaskId,
 };
 use co_github::GitHub;
+use co_ledger::decisions::OrderWords;
 use co_store::{
     NewCell,
     OwnerCell,
@@ -354,7 +355,8 @@ impl Company<'_> {
             // It ends first: the plan has to read as `co plan` wrote it for that.
             if large.open() {
                 let tasks = write.tasks()?.tasks;
-                let waits = Waits::of(&tasks, |id| write.plan(id), &told)?;
+                let word = OrderWords::read(self.config.routing.asks_word, write, write.now())?;
+                let waits = Waits::of(&tasks, |id| write.plan(id), &told, &word)?;
                 let staff = self.staff()?;
                 let own = task.member_of(&self.session).unwrap_or(&self.session.id);
                 let by = task.name_of(own, &staff).to_owned();

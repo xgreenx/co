@@ -10,8 +10,10 @@ use std::{
 };
 
 use co_core::{
+    Build,
     FeatureSaid,
     Finished,
+    Instead,
     Orbit,
     PrRow,
     PullRequestRef,
@@ -21,6 +23,13 @@ use co_core::{
 use co_fixtures::tasks::{
     linked,
     step,
+};
+use co_ledger::decisions::{
+    Difference,
+    Draft,
+    On,
+    Wanted,
+    WordGiven,
 };
 use co_page::{
     OneTask,
@@ -43,7 +52,10 @@ use co_store::{
         RaisedId,
         Stands,
     },
-    spec::FeatureState,
+    spec::{
+        FeatureName,
+        FeatureState,
+    },
     task::Step,
 };
 
@@ -53,6 +65,10 @@ use crate::{
         at,
         created,
         taken,
+    },
+    decisions::{
+        cart,
+        no_word,
     },
     tasks::{
         plan,
@@ -78,6 +94,7 @@ impl Page {
         let route = TaskPlan {
             store: Arc::clone(self.store().reading()),
             questions: self.questions.clone(),
+            build: Build::at(self.home.path().join("build")),
             staff: Arc::clone(&self.days.staff),
             screens: Arc::clone(&self.days.screens),
         };
@@ -362,6 +379,44 @@ fn a_row_is_begun_once_all_it_waits_for_has_come() {
     assert_eq!(states("T-0002"), [waiting, waiting, waiting, waiting, done]);
     let refused = page.rows("T-0004").expect_err("its own plan");
     assert!(refused.contains("cannot be read"), "{refused}");
+}
+
+/// Breaks: show a taken row that waits for the owner's word on a difference as one in work; or one that waits while the settings ask for
+/// no word.
+#[test]
+fn a_row_in_work_waits_until_the_owner_agreed_to_its_difference() {
+    let page = Page::open();
+    let table = "| task | owner | feature | state |\n|---|---|---|---|\n\
+                 | Cart | dev-1 (took; was free (developer)) | Paint | open |\n";
+    page.write("T-0001", "plan.md", table);
+    let paint = FeatureName {
+        task: Some("T-0001".parse().expect("a task")),
+        name: "Paint".to_owned(),
+    };
+    page.says([Draft {
+        owes_word: true,
+        wanted: Some(Wanted::Features(vec![paint.clone()])),
+        ..cart()
+    }]);
+    let blue = Difference {
+        id: "P-0001/d1".parse().expect("a difference"),
+        on: On::Feature(paint),
+        instead: Instead {
+            proposed: "blue".to_owned(),
+            why: "red is out".to_owned(),
+        },
+        rows: Vec::new(),
+        not_built: false,
+    };
+    page.word(WordGiven {
+        otherwise: vec![blue],
+        ..no_word()
+    });
+    let state = || page.rows("T-0001").expect("the rows")[0].state;
+
+    assert_eq!(state(), Progress::Held, "it is switched off");
+    page.asks_word();
+    assert_eq!(state(), Progress::Waiting);
 }
 
 /// Break: leave out the place of a row, or show the one that a closed row had.

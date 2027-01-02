@@ -11,6 +11,7 @@ use co_core::{
     StaffLimits,
     daemon::Route,
 };
+use co_ledger::decisions::OrderWords;
 use co_store::{
     Label,
     OwnerCell,
@@ -190,7 +191,8 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let roster = store.roster()?;
         let needs = self.offer_needs(store, &open);
         let plan = |id: &str| Ok(Arc::new(Plan::from(snapshot.planned(id)?.as_str())));
-        let board = Board::of(self.crew(&roster), open, plan, &told)?
+        let word = OrderWords::read(self.config.routing.asks_word, store, store.now())?;
+        let board = Board::of(self.crew(&roster), open, plan, &told, &word)?
             .offering(needs)
             .told(self.stages.stages());
         let mut rows =

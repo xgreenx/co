@@ -48,6 +48,7 @@ use co_fixtures::{
         session,
     },
 };
+use co_ledger::decisions::OrderWords;
 use co_messages::{
     answer::{
         Answer as Answers,
@@ -434,7 +435,9 @@ impl Case {
         let tasks = reading.tasks().expect("the tasks").tasks;
         let id: TaskId = self.task.parse().expect("an id");
         let questions = (*self.duty.room).of(&[id]).expect("its questions");
-        let waits = Waits::of(&tasks, |id| reading.plan(id), &questions);
+        let word =
+            OrderWords::read(true, &**reading, reading.now()).expect("the decisions");
+        let waits = Waits::of(&tasks, |id| reading.plan(id), &questions, &word);
         let waits = waits.expect("the plans");
         let rows = waits.rows(&self.task).iter();
         rows.map(|row| format!("{} {}", row.id(), waits.state(&self.task, row)))

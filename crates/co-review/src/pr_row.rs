@@ -21,6 +21,7 @@ use co_core::{
     TEAM_LEAD,
     TaskId,
 };
+use co_ledger::decisions::OrderWords;
 use co_store::{
     OwnerCell,
     Plan,
@@ -905,8 +906,18 @@ impl Company<'_> {
             let begun = match roster.by_session(&co.session.id).filter(|_| begins) {
                 Some(member) => {
                     let listing = write.tasks()?;
-                    let told = asked.for_tasks(write.question_tasks(&listing.tasks)?)?;
-                    let waits = Waits::of(&listing.tasks, |id| write.plan(id), &told)?;
+                    let told =
+                        asked.for_tasks(write.question_tasks(
+                            &listing.tasks,
+                            co.config.routing.asks_word,
+                        )?)?;
+                    let word = OrderWords::read(
+                        co.config.routing.asks_word,
+                        write,
+                        write.now(),
+                    )?;
+                    let waits =
+                        Waits::of(&listing.tasks, |id| write.plan(id), &told, &word)?;
                     let taking = Taking {
                         member,
                         limits: &limits,
