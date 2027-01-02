@@ -40,8 +40,7 @@ pub(crate) struct Ran {
 impl<'f> Program<'f> {
     /// Where the closure with this body runs, as far as the function that makes it tells.
     pub(crate) fn ran(&self, closure: usize) -> &Ran {
-        let ran = &self.bodies[closure].ran;
-        ran.get_or_init(|| self.all_ran(closure))
+        self.bodies[closure].ran_by(|| self.all_ran(closure))
     }
 
     fn all_ran(&self, closure: usize) -> Ran {

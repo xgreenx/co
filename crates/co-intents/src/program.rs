@@ -24,7 +24,10 @@ use crate::{
         Variant,
         Write,
     },
-    names,
+    names::{
+        self,
+        Rules,
+    },
 };
 use std::{
     cell::{
@@ -63,12 +66,47 @@ pub(crate) struct Code<'f> {
     of: &'f CrateFacts,
     /// Its number in the crate.
     number: usize,
+    kept: OnceCell<Box<Kept<'f>>>,
+}
+
+/// A list for each of some numbers from 0, all in one.
+struct Groups<T> {
+    /// Where each list ends.
+    ends: Vec<usize>,
+    all: Vec<T>,
+}
+
+impl<T> Groups<T> {
+    /// The lists of `count` numbers, each with what stands beside its number, in that order.
+    fn new(count: usize, mut of: Vec<(usize, T)>) -> Self {
+        of.sort_by_key(|(number, _)| *number);
+        let mut ends = Vec::with_capacity(count);
+        let mut end = 0;
+        for number in 0..count {
+            end += of[end..].iter().take_while(|(of, _)| *of == number).count();
+            ends.push(end);
+        }
+        Self {
+            ends,
+            all: of.into_iter().map(|(_, one)| one).collect(),
+        }
+    }
+
+    fn of(&self, number: usize) -> &[T] {
+        let start = number.checked_sub(1).map_or(0, |before| self.ends[before]);
+        &self.all[start..self.ends[number]]
+    }
+}
+
+/// What is worked out of a body once it is asked about.
+#[derive(Default)]
+struct Kept<'f> {
     inside: OnceCell<Inside<&'f str>>,
-    before: OnceCell<Vec<Vec<usize>>>,
+    before: OnceCell<Groups<usize>>,
     lent: OnceCell<Vec<Lent<'f>>>,
     borrowed: OnceCell<HashMap<usize, Place<&'f str>>>,
     once: OnceCell<Vec<Option<(usize, usize)>>>,
-    given: OnceCell<Vec<Vec<(usize, usize)>>>,
+    given: OnceCell<Groups<(usize, usize)>>,
     /// The calls that are lent a local.
     put: OnceCell<HashMap<usize, BTreeSet<usize>>>,
     perhaps: OnceCell<HashMap<usize, Vec<Perhaps<'f>>>>,
@@ -77,8 +115,8 @@ pub(crate) struct Code<'f> {
     /// What may lie in each local that was asked about.
     held: RefCell<HashMap<usize, Rc<Held<'f>>>>,
     runs: OnceCell<(BTreeSet<Spot>, Option<String>)>,
-    uses: OnceCell<Vec<Vec<Used>>>,
-    pub(crate) ran: OnceCell<Ran>,
+    uses: OnceCell<Groups<Used>>,
+    ran: OnceCell<Ran>,
 }
 
 /// How a body uses what lies in a local.
@@ -167,8 +205,14 @@ impl<'f> Code<'f> {
         self.home
     }
 
+    fn kept(&self) -> &Kept<'f> {
+        self.kept.get_or_init(Box::default)
+    }
+
     fn inside(&self) -> &Inside<&'f str> {
-        self.inside.get_or_init(|| self.of.inside(self.number))
+        self.kept()
+            .inside
+            .get_or_init(|| self.of.inside(self.number))
     }
 
     pub(crate) fn blocks(&self) -> &[Block<&'f str>] {
@@ -193,18 +237,19 @@ impl<'f> Code<'f> {
 
     /// The blocks that go to `block`.
     pub(crate) fn before(&self, block: usize) -> &[usize] {
-        &self.before.get_or_init(|| self.all_before())[block]
+        self.kept()
+            .before
+            .get_or_init(|| self.all_before())
+            .of(block)
     }
 
-    fn all_before(&self) -> Vec<Vec<usize>> {
-        let mut before = vec![Vec::new(); self.blocks().len()];
-        for from in 0..before.len() {
+    fn all_before(&self) -> Groups<usize> {
+        let count = self.blocks().len();
+        let ways = (0..count).flat_map(|from| {
             let next: BTreeSet<usize> = self.next(from).into_iter().collect();
-            for to in next {
-                before[to].push(from);
-            }
-        }
-        before
+            next.into_iter().map(move |to| (to, from))
+        });
+        Groups::new(count, ways.collect())
     }
 
     /// The blocks that run from the start of `from` on, `from` among them, where the way ends behind each of `stops`.
@@ -253,11 +298,11 @@ impl<'f> Code<'f> {
 
     /// Where a local or a part of it is used.
     pub(crate) fn uses(&self, local: usize) -> &[Used] {
-        let uses = self.uses.get_or_init(|| {
-            let mut uses = vec![Vec::new(); self.locals().len()];
+        let uses = self.kept().uses.get_or_init(|| {
+            let mut uses = Vec::new();
             let mut put = |value: &Value<&str>, used: Used| {
                 if let Value::Place(place) = value {
-                    uses[place.local].push(used);
+                    uses.push((place.local, used));
                 }
             };
             for (block, one) in self.blocks().iter().enumerate() {
@@ -282,9 +327,14 @@ impl<'f> Code<'f> {
                     End::Drop { .. } | End::Go(_) | End::Return | End::Dead => {}
                 }
             }
-            uses
+            Groups::new(self.locals().len(), uses)
         });
-        &uses[local]
+        uses.of(local)
+    }
+
+    /// Where this closure runs, which is worked out by `make` once.
+    pub(crate) fn ran_by(&self, make: impl FnOnce() -> Ran) -> &Ran {
+        self.kept().ran.get_or_init(make)
     }
 
     /// The end of a block of this body, which has this number.
@@ -337,7 +387,7 @@ impl<'f> Code<'f> {
     /// Behind which block and place there a local has the one value that it ever has; none where it is written more than
     /// once, in parts, or lent to be changed.
     pub(crate) fn written_once(&self, local: usize) -> Option<(usize, usize)> {
-        self.once.get_or_init(|| self.all_once())[local]
+        self.kept().once.get_or_init(|| self.all_once())[local]
     }
 
     fn all_once(&self) -> Vec<Option<(usize, usize)>> {
@@ -365,7 +415,12 @@ impl<'f> Code<'f> {
         {
             times[to.local] += 2;
         }
-        for local in self.perhaps.get_or_init(|| self.all_perhaps()).keys() {
+        for local in self
+            .kept()
+            .perhaps
+            .get_or_init(|| self.all_perhaps())
+            .keys()
+        {
             times[*local] += 2;
         }
         for (times, once) in times.iter().zip(&mut once) {
@@ -378,7 +433,7 @@ impl<'f> Code<'f> {
 
     /// What its calls are lent to change.
     pub(crate) fn lent(&self) -> &[Lent<'f>] {
-        self.lent.get_or_init(|| self.all_lent())
+        self.kept().lent.get_or_init(|| self.all_lent())
     }
 
     fn all_lent(&self) -> Vec<Lent<'f>> {
@@ -420,22 +475,22 @@ impl<'f> Code<'f> {
 
     /// Where each local is given something, by block and place there.
     pub(crate) fn given_at(&self, local: usize) -> &[(usize, usize)] {
-        let all = self.given.get_or_init(|| {
-            let mut all = vec![Vec::new(); self.locals().len()];
-            for (block, at, write) in self.writes() {
-                all[write.to.local].push((block, at));
-            }
-            for (block, call) in self.calls() {
-                all[call.result.local].push((block, self.blocks()[block].writes.len()));
-            }
-            all
+        let all = self.kept().given.get_or_init(|| {
+            let writes = self
+                .writes()
+                .map(|(block, at, write)| (write.to.local, (block, at)));
+            let calls = self.calls().map(|(block, call)| {
+                let at = self.blocks()[block].writes.len();
+                (call.result.local, (block, at))
+            });
+            Groups::new(self.locals().len(), writes.chain(calls).collect())
         });
-        &all[local]
+        all.of(local)
     }
 
     /// What the calls are given beside a local that is lent to them: it may lie in that local then.
     fn put_into(&self, local: usize) -> impl Iterator<Item = &Value<&'f str>> {
-        let put = self.put.get_or_init(|| {
+        let put = self.kept().put.get_or_init(|| {
             let mut put: HashMap<usize, BTreeSet<usize>> = HashMap::new();
             for lent in self.lent() {
                 put.entry(lent.place.local).or_default().insert(lent.block);
@@ -474,11 +529,14 @@ impl<'f> Code<'f> {
 
     /// What may lie in a local, through all that it is given.
     pub(crate) fn held(&self, local: usize) -> Rc<Held<'f>> {
-        if let Some(held) = self.held.borrow().get(&local) {
+        if let Some(held) = self.kept().held.borrow().get(&local) {
             return Rc::clone(held);
         }
         let held = Rc::new(self.all_held(local));
-        self.held.borrow_mut().insert(local, Rc::clone(&held));
+        self.kept()
+            .held
+            .borrow_mut()
+            .insert(local, Rc::clone(&held));
         held
     }
 
@@ -585,7 +643,7 @@ impl<'f> Code<'f> {
     /// Where this local or a part of it may be changed through a borrow that leads to several places or came out of a call,
     /// and what.
     pub(crate) fn perhaps(&self, local: usize) -> &[Perhaps<'f>] {
-        let all = self.perhaps.get_or_init(|| self.all_perhaps());
+        let all = self.kept().perhaps.get_or_init(|| self.all_perhaps());
         all.get(&local).map_or(&[], Vec::as_slice)
     }
 
@@ -683,7 +741,7 @@ impl<'f> Code<'f> {
 
     /// Whether the call at the end of a block runs a function of ours, as far as its name tells.
     fn is_ours(&self, block: usize) -> bool {
-        let all = self.ours.get_or_init(|| {
+        let all = self.kept().ours.get_or_init(|| {
             let blocks = self.blocks().iter();
             let ours = blocks.map(|block| match &block.end {
                 End::Call(call) => !names::is_language(call.real),
@@ -700,7 +758,7 @@ impl<'f> Code<'f> {
 
     /// What each borrow in this body that may change something borrows, where that is one place.
     fn borrows(&self) -> &HashMap<usize, Place<&'f str>> {
-        self.borrowed.get_or_init(|| self.all_borrows())
+        self.kept().borrowed.get_or_init(|| self.all_borrows())
     }
 
     fn all_borrows(&self) -> HashMap<usize, Place<&'f str>> {
@@ -748,6 +806,8 @@ pub struct Program<'f> {
     by_path: HashMap<&'f str, Vec<usize>>,
     elsewhere: OnceCell<HashMap<&'f str, Vec<usize>>>,
     named: OnceCell<Named<'f>>,
+    /// What the rules say of each function that was asked about.
+    rules: RefCell<HashMap<&'f str, Rules>>,
     functions: OnceCell<BTreeSet<&'f str>>,
     own: OnceCell<BTreeSet<&'f str>>,
 }
@@ -815,6 +875,7 @@ impl<'f> Program<'f> {
             by_path: HashMap::new(),
             elsewhere: OnceCell::new(),
             named: OnceCell::new(),
+            rules: RefCell::new(HashMap::new()),
             functions: OnceCell::new(),
             own: OnceCell::new(),
         };
@@ -828,19 +889,7 @@ impl<'f> Program<'f> {
                 home,
                 of,
                 number,
-                inside: OnceCell::new(),
-                before: OnceCell::new(),
-                lent: OnceCell::new(),
-                borrowed: OnceCell::new(),
-                given: OnceCell::new(),
-                put: OnceCell::new(),
-                perhaps: OnceCell::new(),
-                ours: OnceCell::new(),
-                held: RefCell::new(HashMap::new()),
-                once: OnceCell::new(),
-                runs: OnceCell::new(),
-                uses: OnceCell::new(),
-                ran: OnceCell::new(),
+                kept: OnceCell::new(),
             });
             program.bodies.extend(codes);
             let types = of.types().map(|one| (one.path, one));
@@ -938,6 +987,12 @@ impl<'f> Program<'f> {
         }
     }
 
+    /// What the rules of the language say of a function.
+    pub(crate) fn rules(&self, path: &'f str) -> Rules {
+        let mut all = self.rules.borrow_mut();
+        *all.entry(path).or_insert_with(|| Rules::of(path))
+    }
+
     /// The bodies with this path: a library and its program may share one, and so do functions that a macro writes.
     pub(crate) fn bodies_of(&self, path: &str) -> &[usize] {
         self.by_path.get(path).map_or(&[], Vec::as_slice)
@@ -1028,7 +1083,7 @@ impl<'f> Program<'f> {
 
     /// Where a body is run: its calls, also those by its trait, or where its closure is made; and why there may be more.
     pub(crate) fn runs_of(&self, body: usize) -> &(BTreeSet<Spot>, Option<String>) {
-        let runs = &self.bodies[body].runs;
+        let runs = &self.bodies[body].kept().runs;
         runs.get_or_init(|| self.all_runs_of(body))
     }
 

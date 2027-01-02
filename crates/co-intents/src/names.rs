@@ -60,7 +60,7 @@ fn names(path: &str) -> Vec<&str> {
 }
 
 /// The ways to call one path: `<T as Tr>::m` and `a::<impl Tr for T>::m` are both `T::m` and `Tr::m`.
-pub(crate) fn called(path: &str) -> Vec<Vec<&str>> {
+fn called(path: &str) -> Vec<Vec<&str>> {
     let (front, by) = match path.strip_prefix('<') {
         Some(inner) => (inner, " as "),
         None => match path.split_once("<impl ") {
@@ -102,7 +102,7 @@ pub(crate) fn unmarked(path: &str) -> String {
 }
 
 /// Whether a path is of what the language reads from outside of the program.
-pub(crate) fn is_outside(path: &str) -> bool {
+fn is_outside(path: &str) -> bool {
     called(path).iter().any(|names| match names.as_slice() {
         ["std", "path", "Path", name] => OF_PATHS.contains(name),
         ["std", part, ..] => OUTSIDE.contains(part),
@@ -247,7 +247,7 @@ pub(crate) enum Answers {
 }
 
 impl Answers {
-    pub(crate) fn of(path: &str) -> Self {
+    fn of(path: &str) -> Self {
         let rules = [
             (&BEGINNING[..], Self::Nothing),
             (&CHOOSING, Self::One),
@@ -276,7 +276,7 @@ pub(crate) enum Runs {
 }
 
 impl Runs {
-    pub(crate) fn of(path: &str) -> Self {
+    fn of(path: &str) -> Self {
         let rules = [
             (&MAKING[..], Self::Makes),
             (&FALLING_BACK, Self::FallsBack),
@@ -289,6 +289,7 @@ impl Runs {
 }
 
 /// Where the thing lies that a function of `Option` or `Result` goes on with.
+#[derive(Clone, Copy, Debug)]
 pub(crate) struct Inside {
     /// Whether it is given a borrow.
     pub(crate) behind: bool,
@@ -301,7 +302,7 @@ pub(crate) struct Inside {
 }
 
 /// What this function of the language goes on with, where it is one of `Option` or `Result` and that succeeds.
-pub(crate) fn looks_in(path: &str) -> Option<Inside> {
+fn looks_in(path: &str) -> Option<Inside> {
     let behind = among(path, &LOOKING_BEHIND);
     if !behind && !among(path, &LOOKING_IN) {
         return None;
@@ -320,12 +321,12 @@ pub(crate) fn looks_in(path: &str) -> Option<Inside> {
 }
 
 /// Whether what this function of the language answers may hold something else where it fails.
-pub(crate) fn may_fail(path: &str) -> bool {
+fn may_fail(path: &str) -> bool {
     among(path, &FAILING)
 }
 
 /// Whether this function of the language answers the future that it is given, or what that one makes.
-pub(crate) fn passes(path: &str) -> bool {
+fn passes(path: &str) -> bool {
     among(path, &PASSING)
 }
 
@@ -341,7 +342,7 @@ pub(crate) enum Leaves {
 }
 
 impl Leaves {
-    pub(crate) fn of(path: &str) -> Self {
+    fn of(path: &str) -> Self {
         match () {
             () if among(path, &KEEPING) => Self::All,
             () if among(path, &TAKING) => Self::Rest,
@@ -610,6 +611,53 @@ impl Keeps {
             () if among(path, &KEEPING_FAILURE) => Self::All,
             () if Passes::of(path) != Passes::Not => Self::All,
             () => Self::Untold,
+        }
+    }
+}
+
+/// Where the language keeps what changes behind a shared borrow.
+const CELLS: [[&str; 2]; 4] = [
+    ["core", "cell"],
+    ["core", "sync"],
+    ["std", "sync"],
+    ["std", "thread"],
+];
+
+fn is_cell(path: &str) -> bool {
+    let ways = called(path);
+    ways.iter()
+        .any(|names| CELLS.iter().any(|cells| names.starts_with(cells)))
+}
+
+/// What the rules of the language say of a function, by its path alone.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Rules {
+    /// Whether it is of the language.
+    pub(crate) language: bool,
+    /// Whether it reads from outside of the program.
+    pub(crate) outside: bool,
+    /// Whether it is of a cell or a lock.
+    pub(crate) cell: bool,
+    pub(crate) answers: Answers,
+    pub(crate) runs: Runs,
+    pub(crate) leaves: Leaves,
+    pub(crate) inside: Option<Inside>,
+    pub(crate) may_fail: bool,
+    pub(crate) passes: bool,
+}
+
+impl Rules {
+    pub(crate) fn of(path: &str) -> Self {
+        Self {
+            language: is_language(path),
+            outside: is_outside(path),
+            cell: is_cell(path),
+            answers: Answers::of(path),
+            runs: Runs::of(path),
+            leaves: Leaves::of(path),
+            inside: looks_in(path),
+            may_fail: may_fail(path),
+            passes: passes(path),
         }
     }
 }

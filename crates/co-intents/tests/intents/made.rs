@@ -12,6 +12,8 @@ use super::{
     told,
 };
 use co_intents::{
+    Answer,
+    Bound,
     Check,
     CrateFacts,
     Program,
@@ -119,8 +121,8 @@ impl Puts for Draft {
     }
 }
 
-/// What a check says of each function of these crates, and whether it says that tests were read.
-fn says(drafts: Vec<Draft>, check: &str) -> (Vec<(String, Says)>, bool) {
+/// What the one check of `check` finds in the crates of these drafts, within a bound.
+fn answer(drafts: Vec<Draft>, check: &str, bound: Bound) -> Answer {
     let folder = TempDir::new().expect("a folder");
     for (at, draft) in drafts.into_iter().enumerate() {
         let bytes = draft.written().expect("facts");
@@ -129,7 +131,12 @@ fn says(drafts: Vec<Draft>, check: &str) -> (Vec<(String, Says)>, bool) {
     let facts = CrateFacts::read(folder.path()).expect("facts");
     let program = Program::new(&facts);
     let checks = Check::read(check).expect("a check");
-    let answer = checks[0].run(&program).expect("an answer");
+    checks[0].run_within(&program, bound).expect("an answer")
+}
+
+/// What a check says of each function of these crates, and whether it says that tests were read.
+fn says(drafts: Vec<Draft>, check: &str) -> (Vec<(String, Says)>, bool) {
+    let answer = answer(drafts, check, Bound::default());
     let places = answer.places.into_iter().map(|place| {
         let says = match place.truth {
             Truth::Holds => Holds,
@@ -440,33 +447,67 @@ fn a_program_is_told_apart_from_its_library() {
     );
 }
 
-/// Each function answers what the next one does, and the last one answers what is asked for.
-#[test]
-fn a_value_that_is_made_in_too_many_steps_is_not_known() {
-    let check = "check it\nfind make of Written\nmust arg 1 from call of path";
-    let made_in = |steps: usize| {
-        let mut draft = draft(false);
-        let answer = draft.place(0, false);
-        for step in 0..steps {
-            let next = match step + 1 == steps {
-                true => "path".to_owned(),
-                false => format!("step{}", step + 1),
-            };
-            let call = (next.as_str(), None, answer.clone());
-            draft.function(&format!("step{step}"), Vec::new(), call, Vec::new());
-        }
-        let made = draft.place(1, false);
-        let write = Write {
-            to: answer,
-            makes: Makes::Made(draft.name("made::Written".to_owned())),
-            of: vec![Value::Place(made.clone())],
-            line: 1,
+/// A program in which each of so many functions answers what the next one does and the last one what `path` answers, and
+/// `writes` makes something of what the first one answers.
+fn made_in(steps: usize) -> Draft {
+    let mut draft = draft(false);
+    let answer = draft.place(0, false);
+    for step in 0..steps {
+        let next = match step + 1 == steps {
+            true => "path".to_owned(),
+            false => format!("step{}", step + 1),
         };
-        draft.function("writes", Vec::new(), ("step0", None, made), vec![write]);
-        says(vec![draft], check).0
+        let call = (next.as_str(), None, answer.clone());
+        draft.function(&format!("step{step}"), Vec::new(), call, Vec::new());
+    }
+    let made = draft.place(1, false);
+    let write = Write {
+        to: answer,
+        makes: Makes::Made(draft.name("made::Written".to_owned())),
+        of: vec![Value::Place(made.clone())],
+        line: 1,
     };
-    assert_eq!(made_in(1_000), told([("writes", Holds)]));
-    assert_eq!(made_in(21_000), told([("writes", Open)]));
+    draft.function("writes", Vec::new(), ("step0", None, made), vec![write]);
+    draft
+}
+
+#[test]
+fn a_value_is_followed_through_many_functions() {
+    let check = "check it\nfind make of Written\nmust arg 1 from call of path";
+    assert_eq!(
+        says(vec![made_in(21_000)], check).0,
+        told([("writes", Holds)])
+    );
+}
+
+/// The first place takes all that the check may take. The second one would be a plain no, and nobody looked at it.
+#[test]
+fn a_place_behind_the_bound_is_no_yes_and_no_no() {
+    let program = || {
+        let mut draft = made_in(1_000);
+        let write = Write {
+            to: draft.place(0, false),
+            makes: Makes::Made(draft.name("made::Written".to_owned())),
+            of: vec![Value::Fixed(draft.name("7".to_owned()))],
+            line: 2,
+        };
+        let call = ("other", None, draft.place(1, false));
+        draft.function("writes_fixed", Vec::new(), call, vec![write]);
+        vec![draft]
+    };
+    let check = "check it\nfind make of Written\nmust arg 1 from call of path";
+    assert_eq!(
+        says(program(), check).0,
+        told([("writes", Holds), ("writes_fixed", Not)])
+    );
+    let bound = Bound {
+        steps: 100,
+        ..Bound::default()
+    };
+    let ended = answer(program(), check, bound);
+    assert_eq!(ended.counted(), (0, 0, 2), "{ended}");
+    let told = ended.to_string();
+    assert_eq!(told.matches("ended at its bound").count(), 2, "{told}");
 }
 
 /// Functions that each run the next one, far more than a look at all of them for each could take.
