@@ -68,7 +68,7 @@ pub(crate) enum Thing<'p, 'f> {
 /// A function that a call is handed.
 enum Handed<'p, 'f> {
     /// One that was read, and what it gives back.
-    Read(Ways<'p, 'f>),
+    Read(Box<Ways<'p, 'f>>),
     /// One of the language.
     Language(&'f str, Rules),
     /// It is not told which one.
@@ -79,7 +79,7 @@ impl<'p, 'f: 'p> Handed<'p, 'f> {
     /// What it makes of `given`, which the function `by` of the language gives it.
     fn makes(self, by: &'f str, given: Ways<'p, 'f>) -> Ways<'p, 'f> {
         let mut back = match self {
-            Self::Read(back) => back,
+            Self::Read(back) => *back,
             Self::Language(path, rules) => {
                 let why =
                     move || format!("{} answers what {} makes", short(by), short(path));
@@ -1164,13 +1164,15 @@ impl<'p, 'f> Origin<'p, 'f> {
             return Handed::Untold;
         };
         if self.source.calls.contains(path) {
-            return Handed::Read(Ways::yes(move || format!("{} makes it", short(path))));
+            return Handed::Read(Box::new(Ways::yes(move || {
+                format!("{} makes it", short(path))
+            })));
         }
         match self.program.body(at.body, path) {
             Some(body) if self.program.bodies[body].facts.kind == Kind::Async => {
                 Handed::Untold
             }
-            Some(body) => Handed::Read(self.given_back(body, &[])),
+            Some(body) => Handed::Read(Box::new(self.given_back(body, &[]))),
             None if is_language(path) => Handed::Language(path, self.program.rules(path)),
             None => Handed::Untold,
         }

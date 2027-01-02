@@ -208,6 +208,45 @@ impl<'p, 'f, Q: Asks<'p, 'f>> Above<'p, 'f, Q> {
             .take(1 + self.program.bodies[body].blocks().len() / 64);
     }
 
+    /// What is said where this start is run, and from where the ways go on that say nothing there; none where the bound ends it.
+    fn leading_to(&self, start: Start) -> Option<(Said<'p, 'f>, Vec<(Start, Goes)>)> {
+        let Start { body, failing } = start;
+        let mut said = Said::default();
+        let mut onward = Vec::new();
+        let up = self.asks.up(body);
+        if let Some(why) = up.open.clone() {
+            said.ways.add(Ways::open(move || why.clone()));
+        }
+        if up.places.is_empty() && up.perhaps.is_empty() && up.open.is_none() {
+            said.top = Some(body);
+        }
+        let sure = up.places.iter().map(|place| (*place, None));
+        let perhaps = up.perhaps.iter().map(|&spot| {
+            let by = ByTrait { spot, body };
+            (spot, Some(by))
+        });
+        for (place, by) in sure.chain(perhaps) {
+            self.take_for(place.body);
+            if self.bound.is_over() {
+                return None;
+            }
+            let again = up.each.then(|| self.asks.again(place)).flatten();
+            said.ways
+                .add(again.map(Ways::of_other_runs).unwrap_or_default());
+            let (ways, goes_on) = match failing {
+                true => self.asks.failing(place),
+                false => self.asks.here(place),
+            };
+            said.ways.add(match by {
+                Some(by) => ways.perhaps(by.why(self.program)),
+                None => ways,
+            });
+            let goes = goes_on.from(place.body);
+            onward.extend(goes.map(|(over, on)| (over, Goes { on, by })));
+        }
+        Some((said, onward))
+    }
+
     /// Finds what the ways up to this start say, and of each function on them; false where the bound ends it.
     fn work_out(&self, first: Start) -> bool {
         let mut known = self.known.borrow_mut();
@@ -217,49 +256,20 @@ impl<'p, 'f, Q: Asks<'p, 'f>> Above<'p, 'f, Q> {
         let mut order = vec![first];
         let mut at = 0;
         while let Some(&start) = order.get(at) {
-            let Start { body, failing } = start;
             at += 1;
-            let mut said = Said::default();
-            let up = self.asks.up(body);
-            if let Some(why) = up.open.clone() {
-                said.ways.add(Ways::open(move || why.clone()));
-            }
-            if up.places.is_empty() && up.perhaps.is_empty() && up.open.is_none() {
-                said.top = Some(body);
-            }
-            let sure = up.places.iter().map(|place| (*place, None));
-            let perhaps = up.perhaps.iter().map(|&spot| {
-                let by = ByTrait { spot, body };
-                (spot, Some(by))
-            });
-            for (place, by) in sure.chain(perhaps) {
-                self.take_for(place.body);
-                if self.bound.is_over() {
-                    return false;
+            let Some((mut said, onward)) = self.leading_to(start) else {
+                return false;
+            };
+            for (over, goes) in onward {
+                if let Some(known) = known.get(&over) {
+                    said.take(known.up_to(&goes, self.program));
+                    continue;
                 }
-                let again = up.each.then(|| self.asks.again(place)).flatten();
-                said.ways
-                    .add(again.map(Ways::of_other_runs).unwrap_or_default());
-                let (ways, goes_on) = match failing {
-                    true => self.asks.failing(place),
-                    false => self.asks.here(place),
-                };
-                said.ways.add(match by {
-                    Some(by) => ways.perhaps(by.why(self.program)),
-                    None => ways,
+                below.entry(over).or_default().push((start, goes));
+                new.entry(over).or_insert_with(|| {
+                    order.push(over);
+                    Said::default()
                 });
-                for (over, on) in goes_on.from(place.body) {
-                    let goes = Goes { on, by };
-                    if let Some(known) = known.get(&over) {
-                        said.take(known.up_to(&goes, self.program));
-                        continue;
-                    }
-                    below.entry(over).or_default().push((start, goes));
-                    new.entry(over).or_insert_with(|| {
-                        order.push(over);
-                        Said::default()
-                    });
-                }
             }
             new.insert(start, said);
         }
