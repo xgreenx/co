@@ -361,7 +361,8 @@ impl Opens for TakesReviews {
 }
 
 /// Opens an action as `opens` does, behind the texts that the rules of `triggers.toml` say at it, which its member would read
-/// first: for a review those that its calls fire, for a row those that it does, whose lines without a text stand behind its take.
+/// first: for a review those that its calls fire, for a row those that it does. A rule with a text brings that alone, as its line is
+/// the head of it in a hook; the line of one without stands behind the take.
 pub struct WithRules<O> {
     /// What opens the action.
     pub opens: O,
@@ -393,12 +394,13 @@ impl<O> WithRules<O> {
         let reads = match &came.action.act {
             Act::Work(at) => {
                 let plan = store.plan(at.task.as_str()).map_err(Refusal::of)?;
-                let rows = plan.rows();
-                let Some(row) = rows.iter().find(|row| row.id() == at.row) else {
-                    return Ok(rules);
-                };
-                let task = store.load(at.task.as_str()).map_err(Refusal::of)?;
-                let said: Vec<Said<'_>> = table.said_at_row(row, &task.repos).collect();
+                let task = store.shared(at.task.as_str()).map_err(Refusal::of)?;
+                let mut piece = task.piece_of(&at.row);
+                piece.insert(&at.row);
+                let rows = plan.every().iter().filter(|row| piece.contains(row.id()));
+                let said: Vec<Said<'_>> = rows
+                    .flat_map(|row| table.said_at_row(row, &task.repos))
+                    .collect();
                 if let Some(take) = calls.first_mut() {
                     for said in lines.untold(&conversation, said.iter().cloned()) {
                         take.printed.push_str(&format!("\n{}\n", said.line));

@@ -276,6 +276,65 @@ fn a_row_whose_texts_stay_with_its_members_is_written_without_a_design() {
     assert!(told.contains("read one by hand"), "{told}");
 }
 
+/// Breaks: say nothing of such a row that the whole plan brings; say it again at each later write; or leave it out at the take,
+/// whose member then builds without a design.
+#[test]
+fn a_row_whose_texts_stay_says_at_the_plan_and_the_take_that_its_design_is_read_by_hand()
+{
+    const SAID: &str = "read one by hand";
+    let desk = TwoRows::designing();
+    desk.0.closes_its_task();
+    let before = desk.0.plan();
+    let large = before.replacen("| 3 |", "| 13 |", 1);
+    assert_ne!(before, large);
+    let writes = |base: &str, text: &str| {
+        let base = desk.0.saved("base.md", base);
+        let body = desk.0.saved("body.md", text);
+        let task = desk.0.task();
+        let line = [
+            "plan",
+            task,
+            "plan.md",
+            "--base-file",
+            &base,
+            "--body-file",
+            &body,
+        ];
+        desk.0.runs("team-lead", &line).expect("written")
+    };
+    let told = writes(&before, &large);
+    assert!(told.contains("/Fee gets no design by `co`"), "{told}");
+    assert!(told.contains(SAID), "{told}");
+    let again = large.replace("**Page", "**Page ");
+    assert!(!writes(&large, &again).contains(SAID));
+    desk.0.hired("dev-9");
+    let took = desk.0.runs("dev-9", &["take", desk.0.task(), "Fee"]);
+    let took = took.expect("a take");
+    assert!(took.contains(SAID), "{took}");
+}
+
+/// Breaks: leave the open design of a row without its auditor once the row names money; call one for a format alone; or name the
+/// seat twice.
+#[test]
+fn a_risk_named_later_has_an_auditor_read_the_open_design() {
+    const DESIGN: &str = "https://github.com/acme/designs/pull/7";
+    let desk = TwoRows::designing();
+    desk.0.designed(DESIGN, "Page");
+    let row = format!("{}/Page", desk.0.task());
+    let told = |risk: &str| {
+        let line = ["plan", "row", &row, "--set", "points=13", "--set", risk];
+        desk.0.runs("team-lead", &line).expect("written")
+    };
+    let seat = "has a seat for a security auditor too now";
+    assert!(!told("risk=shared format").contains(seat));
+    let first = told("risk=money, shared format");
+    assert!(
+        first.contains(&format!("{DESIGN}, the design of {row}, {seat}")),
+        "{first}"
+    );
+    assert!(!told("risk=money").contains(seat), "it has one");
+}
+
 /// Breaks: ask for a second design of a row whose design is open, or merged; or write the row before a role is refused there.
 #[test]
 fn a_row_with_a_design_is_asked_for_no_other() {

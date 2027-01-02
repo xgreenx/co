@@ -37,6 +37,7 @@ mod resolve;
 mod rounds;
 mod route;
 mod row_code;
+mod row_lines;
 mod says;
 pub(crate) mod seat;
 pub(crate) mod shape;

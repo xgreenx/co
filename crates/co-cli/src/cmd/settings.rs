@@ -750,7 +750,6 @@ impl Setting {
             | Setting::Lints
             | Setting::Memory
             | Setting::Names
-            | Setting::Notes
             | Setting::Outside
             | Setting::Projects
             | Setting::Questions
@@ -775,6 +774,7 @@ impl Setting {
             | Setting::Docker
             | Setting::Issues
             | Setting::Limits
+            | Setting::Notes
             | Setting::Page
             | Setting::Prices
             | Setting::Reader

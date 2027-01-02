@@ -70,6 +70,31 @@ fn a_take_prints_the_asks_that_were_read_at_its_row_and_not_answered() {
     assert!(ran.out.contains(&told), "{}", ran.out);
 }
 
+/// Breaks: keep silent of a rule at the row where the member types the take; say it again in a conversation that holds it; or mark one
+/// whose text it did not bring.
+#[test]
+fn a_typed_take_says_the_lines_of_its_row_once() {
+    let desk = Desk::new();
+    desk.hired("dev-9");
+    desk.plans(PLAN);
+    let triggers = desk.build.join("triggers.toml");
+    fs::remove_file(&triggers).expect("the link to it");
+    let rule = "[[rule]]\nname = \"site\"\nwhen = [{ row = \"ada/company\" }]\n\
+                say = { live = true, line = \"Keep the tour true.\" }\n";
+    fs::write(&triggers, rule).expect("the rules");
+    let desk = Desk {
+        conversation: Some("c-1".to_owned()),
+        ..desk
+    };
+    let task = desk.task().to_owned();
+    let takes = || {
+        let told = desk.runs("dev-9", &["take", &task, "A"]);
+        told.expect("a take")
+    };
+    assert!(takes().contains("\nKeep the tour true.\n"));
+    assert!(!takes().contains("Keep the tour true."));
+}
+
 /// Break: hand over a part of a design without the design.
 #[test]
 fn a_take_shows_the_design_that_its_row_came_from() {

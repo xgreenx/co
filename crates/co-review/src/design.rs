@@ -5,6 +5,7 @@ use std::fmt;
 
 use co_core::{
     ARCHITECT,
+    ChangeName,
     DEVELOPER,
     Designs,
     Group,
@@ -380,6 +381,36 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
 }
 
 impl Company<'_> {
+    /// Has a security auditor read the open design of `row`, whose risk asks for one since: that design, where it had no such
+    /// seat.
+    pub fn audits_design(
+        &mut self,
+        row: &Subtask,
+    ) -> Result<Option<PullRequestRef>, CompanyError> {
+        let group: Group = vec![SECURITY_AUDITOR.to_owned()];
+        let store = self.store;
+        store.write(|write| {
+            let task = write.load(row.task.as_str())?;
+            let open = task.open_requests_of(&row.row, Of::Design).next();
+            let Some(pr) = open.and_then(ChangeName::pull_request) else {
+                return Ok(None);
+            };
+            if task.design_seats(pr).contains(&&group) || !self.config.roles.gives(&group)
+            {
+                return Ok(None);
+            }
+            let seat = PrTagged {
+                url: pr.clone().into(),
+                importance: Designs::seat(SECURITY_AUDITOR),
+                groups: vec![group.clone()],
+                holds: ScopePlaces::default(),
+                without: task.design_without(pr).into_iter().collect(),
+            };
+            self.append(write, row.task.as_str(), seat.into(), None)?;
+            Ok(Some(pr.clone()))
+        })
+    }
+
     /// Links `pr`, the draft request of `design`, to its row, and names each role that reads it, in one write.
     pub fn opens_design(
         &mut self,

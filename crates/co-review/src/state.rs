@@ -80,6 +80,7 @@ use co_store::{
         Task,
         Tasks,
         Turn,
+        UnfitError,
         Voice,
     },
 };
@@ -295,7 +296,7 @@ impl State {
         github: &impl GitHub,
         table: &MergeTable,
         approvals: &dyn Approvals,
-    ) -> Result<Option<&str>, GitHubError> {
+    ) -> Result<Option<&str>, UnfitError> {
         let Some(moves) = self.approved.said.version(table, &self.standing.pr.repo)
         else {
             return Ok(None);

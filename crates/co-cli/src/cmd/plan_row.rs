@@ -29,7 +29,10 @@ use co_review::{
 use co_store::{
     NewCell,
     RISK,
-    large_row::LargeRow,
+    large_row::{
+        LargeRow,
+        ReadByHand,
+    },
     order::Subtask,
     steps::{
         GivenSteps,
@@ -299,12 +302,23 @@ impl PlanRowArgs {
         task: &Task,
         held: &str,
     ) -> Result<bool, Refusal> {
-        let by_hand = limits.designs_first && !limits.designs_first_in(&task.id);
-        if !by_hand || !self.is_sized() {
+        if !self.is_sized() {
             return Ok(false);
         }
         let row = self.write_of(None).row_over(held)?;
-        Ok(LargeRow::of(task, &row).is_some())
+        let by_hand = ReadByHand::of(limits, task, &row).is_some();
+        Ok(by_hand && row.taker().is_none())
+    }
+
+    /// Whether the row, written over the plan `held`, names something now that a security auditor reads.
+    pub(crate) fn is_audited(&self, held: &str) -> Result<bool, Refusal> {
+        let names = |cell: &NewCell| cell.heading.eq_ignore_ascii_case(RISK);
+        if !self.cells.iter().any(names) {
+            return Ok(false);
+        }
+        let risk = self.write_of(None).row_over(held)?.risk;
+        let risk = risk.map_err(Refusal::of)?;
+        Ok(risk.is_some_and(|risk| risk.is_audited()))
     }
 
     /// Writes the row through `co`: its task, and what was written.

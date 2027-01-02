@@ -120,15 +120,12 @@ impl Listing {
         self.iter().any(Task::asks_owner_of_any)
     }
 
-    /// The task that links a PR or holds verdicts on `subject`: the first open one, else the first closed one, since a
-    /// PR only closed tasks hold may link to a new task.
+    /// The task that links a PR or holds verdicts on `subject`: the first open one, else the one that closed last, since
+    /// a PR only closed tasks hold may link to a new task.
     pub fn task_of(&self, subject: &Subject) -> Option<&Task> {
-        let mut holding = self.iter().filter(|task| task.holds(subject));
-        let first = holding.next()?;
-        if first.open() {
-            return Some(first);
-        }
-        Some(holding.find(|task| task.open()).unwrap_or(first))
+        let holding = || self.iter().filter(|task| task.holds(subject));
+        let open = holding().find(|task| task.open());
+        open.or_else(|| Task::last_closed(holding()))
     }
 
     /// The files of `change` that its merge at `head` waits for no lint at, with these lints.

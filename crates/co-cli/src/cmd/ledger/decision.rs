@@ -50,6 +50,7 @@ use co_ledger::{
         Cuts as _,
         Decision,
         Draft,
+        EntryId,
         Kept,
         Ledger,
         Level,
@@ -460,7 +461,7 @@ pub struct Recorded {
     pub released: Vec<Released>,
     /// The shown notes that rest on the decision it replaces, which went back to their reader.
     pub rechecked: Vec<NoteId>,
-    /// The other shown notes nearest to it by their words, best first, each with its text on one line.
+    /// The other live notes nearest to it by their words, best first, each with its text on one line.
     pub near: Vec<(NoteId, String)>,
     /// The task its new features went to, with the files written there.
     pub planned: Option<(TaskId, Vec<Planned>)>,
@@ -879,6 +880,7 @@ impl DecisionAdd {
             let kept = given.message.as_ref().and_then(|message| ledger.keep(message));
             write.add_rows(&Vec::from_iter(kept.into_iter().chain([line])), "decision")?;
             office.end_marked(write, &before)?;
+            office.hide_cited(write, given.message.iter().map(|message| &message.id))?;
             let notes = Notes::legible(write)?;
             let mut rechecked = Vec::new();
             if let Some(old) = decision.supersedes {
@@ -1059,6 +1061,58 @@ impl DecisionEnd {
 }
 
 impl Pen<'_> {
+    /// Puts the marks of each of `messages` into the lines that its decisions cite, for who reads the intake that holds them: a
+    /// line that was written before a mark has the words still.
+    fn hide_cited<'m>(
+        &self,
+        write: &mut Write<'_>,
+        messages: impl IntoIterator<Item = &'m EntryId>,
+    ) -> Result<(), Refusal> {
+        let closed = self.build.closed_tasks().map_err(Refusal::of)?;
+        let ledger = Ledger::of(write)?;
+        for id in messages {
+            for decision in ledger.on_message(id) {
+                let of = decision.source.task();
+                let of = of.and_then(|task| task.parse::<TaskId>().ok());
+                let Some((task, message)) = of.zip(ledger.message_of(decision)) else {
+                    continue;
+                };
+                let intake = write.text(task.as_str(), TaskFile::Intake)?;
+                let cites = |saying: &Saying| {
+                    decisions::Source::intake(task.as_str(), saying.number).as_ref()
+                        == Some(&decision.source)
+                };
+                let Some(saying) = Saying::all(&intake).into_iter().find(cites) else {
+                    continue;
+                };
+                let reader = Reader::members(&task, closed.clone());
+                let shown = message.line_for(&saying.words, &reader);
+                if shown == saying.words.one_line() {
+                    continue;
+                }
+                let line = match saying.line.contains(&saying.words) {
+                    true => saying.line.replacen(&saying.words, &shown, 1),
+                    // The line writes its quotes in another way than they were said.
+                    false => message.line_for(&saying.line, &reader),
+                };
+                let lines = intake.split_inclusive('\n').zip(1..);
+                let text: String = lines
+                    .map(|(held, number)| match number == saying.number {
+                        true => held.replacen(&saying.line, &line, 1),
+                        false => held.to_owned(),
+                    })
+                    .collect();
+                write.replace(
+                    task.as_str(),
+                    TaskFile::Intake,
+                    |_| Ok::<_, StoreError>(text),
+                    TaskFile::Intake.name(),
+                )?;
+            }
+        }
+        Ok(())
+    }
+
     /// Ends each note the judge made of words that `before` held and that this write marked as a closed task's.
     fn end_marked(&self, write: &mut Write<'_>, before: &Ledger) -> Result<(), Refusal> {
         let after = Ledger::of(write)?;

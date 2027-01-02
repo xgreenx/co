@@ -741,14 +741,23 @@ impl Task {
         tagged.flat_map(|by| by.values().flatten()).collect()
     }
 
-    /// Whether the member of `session` recorded a verdict of its own on the open design of `row`, as who hands it in does.
+    /// Whether the member of `session` handed in the open design of `row`, by a verdict of its own, and no reader asked for
+    /// changes since.
     pub fn has_handed_in(&self, row: &str, session: &str) -> bool {
         self.open_requests_of(row, Of::Design).any(|design| {
             let thread = self.thread(&design.subject());
-            thread.iter().any(|entry| {
-                entry.verdict().is_some()
-                    && self.member_id(&entry.event.session) == session
-            })
+            let mut given = thread
+                .iter()
+                .rev()
+                .filter(|entry| entry.verdict().is_some());
+            // From the newest one back: its own ends the search, and a reader's `changes` before it gives it work again.
+            let last = given.find(|entry| {
+                self.member_id(&entry.event.session) == session
+                    || entry
+                        .verdict()
+                        .is_some_and(|one| one.decision == Decision::Changes)
+            });
+            last.is_some_and(|last| self.member_id(&last.event.session) == session)
         })
     }
 

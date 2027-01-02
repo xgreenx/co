@@ -3,6 +3,7 @@
 use std::fs;
 
 use co_core::{
+    Decision,
     Group,
     PrLinked,
     PrRow,
@@ -12,6 +13,7 @@ use co_core::{
     ScopePlaces,
     TakeSaid,
     Taken,
+    Verdict,
 };
 use co_fixtures::{
     assert_alike,
@@ -22,6 +24,7 @@ use co_fixtures::{
         REPO,
         commit_id,
         pull,
+        verdict_of,
     },
 };
 use co_ledger::decisions::{
@@ -394,6 +397,39 @@ fn no_work_of_a_row_is_in_its_design() -> Outcome {
     let merged = task.merged_rows(None);
     let merged: Vec<_> = merged["Menu"].iter().map(|(pr, _)| *pr).collect();
     assert_eq!(merged, [&pull(CODE).into()]);
+    Ok(())
+}
+
+/// Breaks: have the writer's chat at rest once a reader sent the design back; or keep it at work once the writer handed it in again.
+#[test]
+fn a_writer_rests_until_a_reader_sends_the_design_back() -> Outcome {
+    let desk = desk()?;
+    let mut lead = desk.co("team-lead");
+    let design = lead.design(&desk.row("Menu")?, Asked::default())?;
+    lead.opens_design(&design, &pull(DRAFT))?;
+    let handed_in = || -> Outcome<bool> {
+        let task = desk.store().load(&desk.task)?;
+        Ok(task.has_handed_in("Menu", "local_architect"))
+    };
+    assert!(!handed_in()?);
+    for (key, role, decision, rests) in [
+        ("architect", "architect", Decision::Approve, true),
+        ("developer", "developer", Decision::Approve, true),
+        (
+            "security-auditor",
+            "security-auditor",
+            Decision::Changes,
+            false,
+        ),
+        ("architect", "architect", Decision::Approve, true),
+    ] {
+        let verdict = Verdict {
+            subject: pull(DRAFT).into(),
+            ..verdict_of(role, decision)
+        };
+        desk.write_as(key, verdict)?;
+        assert_eq!(handed_in()?, rests, "{key}: {decision:?}");
+    }
     Ok(())
 }
 

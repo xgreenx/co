@@ -422,6 +422,7 @@ impl DecisionTie {
             }
             write.add_rows(&lines, "messages behind decisions")?;
             office.end_marked(write, &ledger)?;
+            office.hide_cited(write, answers.iter().map(|(one, _)| &one.id))?;
             let on = answers
                 .iter()
                 .flat_map(|(one, _)| ledger.on_message(&one.id));

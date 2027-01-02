@@ -70,6 +70,7 @@ use co_store::{
         self,
         called,
     },
+    large_row::ReadByHand,
     order::Subtask,
     raised::{
         Answer,
@@ -92,6 +93,7 @@ use super::{
     Post,
     own_words::ToldOnce,
     row_code::RowCode,
+    row_lines::RowLines,
 };
 use crate::{
     Checked,
@@ -384,6 +386,11 @@ impl Command for TakeArgs {
         };
         let (own_words, _) = told.prints(&co, out)?;
         own_words.is_told();
+        let rows = [row].into_iter().chain(&took.joined);
+        let role = roster.by_session(&co.session.id);
+        let lines = RowLines::of(place, task, (role, rows));
+        lines.print(out)?;
+        lines.are_told();
         // They come as a message.
         if let Err(why) =
             ask::<DecisionsRoute>(place.daemon()?, &DecisionsAsk::New, ANSWER)
@@ -521,6 +528,7 @@ impl Told<'_> {
             changes: &changes,
             open: &open,
         })?;
+        let limits = place.build().limits().map_err(Refusal::of)?;
         for row in [row].into_iter().chain(&took.joined) {
             for before in row.rows_before(id) {
                 // The row is taken, whatever the plan of the one before is.
@@ -540,6 +548,7 @@ impl Told<'_> {
                     row.id()
                 ))?;
             }
+            let by_hand = ReadByHand::of(&limits, task, row);
             let row = Subtask {
                 task: id.clone(),
                 row: row.id().to_owned(),
@@ -553,6 +562,9 @@ impl Told<'_> {
                 if !now.contains(&agreed.said.answered.point) {
                     out.print(format_args!("- {agreed}\n"))?;
                 }
+            }
+            if let Some(by_hand) = by_hand {
+                out.print(format_args!("{by_hand}\n"))?;
             }
             if let Some(design) = task.design_behind(&row.row) {
                 let task = id.as_str();

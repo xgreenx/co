@@ -125,6 +125,7 @@ use co_store::{
         TaskFile,
         Tasks,
         Telling,
+        UnfitError,
     },
     worked_on::WorkedOn,
 };
@@ -314,6 +315,9 @@ pub enum CompanyError {
     /// GitHub did not answer.
     #[error(transparent)]
     GitHub(#[from] GitHubError),
+    /// Nobody can tell whether a fact of a version fails.
+    #[error(transparent)]
+    Unfit(#[from] UnfitError),
     /// The settings of the questions a change is asked do not read.
     #[error(transparent)]
     Questions(#[from] QuestionsError),

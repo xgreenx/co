@@ -582,6 +582,7 @@ fn words_marked_later_leave_every_text_of_an_earlier_decision() {
         printed(&["decision", "list", "--for", "company"]),
         shop.shown("developer", "P-0001"),
         page(),
+        shop.folder.file("T-0001", "intake.md"),
     ] {
         assert!(!text.contains("clock"), "{text}");
     }
@@ -981,6 +982,40 @@ fn a_second_answer_marks_words_of_a_message_that_is_kept() {
     assert!(second.out.starts_with("1 messages"), "{}", second.out);
     let shown = shop.shown("developer", "P-0001");
     assert!(!shown.contains("clock"), "{shown}");
+}
+
+/// A message is marked by a tie after the line that its decision cites was written. Breaks: leave the words in that line; change
+/// another one; or move a line, and a decision cites the next.
+#[test]
+fn a_mark_reaches_the_line_that_an_older_decision_cites() {
+    let shop = Shop::open();
+    let safe = "The safe is\nbehind the clock.";
+    let door = "The door\nhas no lock.";
+    let text = format!("Sell tea in the shop.\n{safe}\n{door}");
+    shop.typed(CLAUDE, &[(1, "2026-12-17T10:00:00.000Z", &text)]);
+    let first = shop.add(&id(1), &["--keep", "none"]);
+    assert_eq!(first.code, Some(0), "{}", first.err);
+    let intake = || shop.folder.file("T-0001", "intake.md");
+    let before = intake();
+    assert!(before.contains("behind the clock"), "{before}");
+
+    let keep = format!("T-0008={safe}");
+    let second = shop.add("Sell tea in the shop.", &["--keep", &keep]);
+    assert_eq!(second.code, Some(0), "{}", second.err);
+    let after = intake();
+    assert!(!after.contains("clock"), "{after}");
+    let lines = after.lines().zip(before.lines());
+    let changed = lines.filter(|(after, before)| after != before);
+    assert_eq!(changed.count(), 1, "{after}");
+    assert!(after.contains("Sell tea in the shop. [left out"), "{after}");
+    assert!(after.contains("The door has no lock."), "{after}");
+
+    let keep = format!("T-0008={door}");
+    let third = shop.add("Sell tea in the shop.", &["--keep", &keep]);
+    assert_eq!(third.code, Some(0), "{}", third.err);
+    let last = intake();
+    assert!(!last.contains("lock") && !last.contains("clock"), "{last}");
+    assert!(last.contains("Sell tea in the shop. [left out"), "{last}");
 }
 
 /// The line of a kept message names the conversation that the owner typed it in. Break: have the daemon take that for who

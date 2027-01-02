@@ -247,15 +247,18 @@ impl Lines {
         self.files(conversation, said)
     }
 
-    /// The line of each rule without a file among `said` that `conversation` was not told yet.
+    /// The line of each rule without a file among `said` that `conversation` was not told yet, once a rule.
     pub fn untold<'t>(
         &self,
         conversation: &Conversation,
         said: impl IntoIterator<Item = Said<'t>>,
     ) -> Vec<Said<'t>> {
+        let mut rules = BTreeSet::new();
         said.into_iter()
             .filter(|said| {
-                said.files.is_empty() && !self.is_marked(conversation, said.rule)
+                said.files.is_empty()
+                    && !self.is_marked(conversation, said.rule)
+                    && rules.insert(said.rule)
             })
             .collect()
     }
