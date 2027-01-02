@@ -424,7 +424,7 @@ const TIMED: &[Timed] = &[
         start: |starting| starting.trials(),
     },
     Timed {
-        names: &["unjudged-notes"],
+        names: &["unjudged-notes", "unread-rows"],
         start: |starting| starting.unjudged(),
     },
     Timed {

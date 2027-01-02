@@ -274,8 +274,26 @@ fn each_path_stands_in_the_repository_named_before_it() {
         " a.rs, ai-site b.rs, ai-site docs/c.md, bakery d.rs, shop src/**"
     );
     assert_eq!(
+        paths(&two, "AI-Site: `docs/`, `src/deep/`"),
+        "ai-site docs, ai-site src/deep",
+        "folders"
+    );
+    assert_eq!(
         paths(&two[..1], "`a.rs`; bakery: `b.rs`"),
         "ai-site a.rs, ai-site b.rs"
+    );
+    assert_eq!(
+        paths(
+            &two[..1],
+            "`.env`, `.gitmodules`, `app/.env`, `.env.test`, `a.spec.ts`"
+        ),
+        "ai-site .env, ai-site .gitmodules, ai-site app/.env, ai-site .env.test, ai-site a.spec.ts",
+        "files that begin with a dot"
+    );
+    assert_eq!(
+        paths(&two[..1], "`*.md`, `a*.spec.ts`, `src/*.rs`"),
+        "ai-site *.md, ai-site a*.spec.ts, ai-site src/*.rs",
+        "patterns"
     );
 }
 

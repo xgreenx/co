@@ -826,6 +826,7 @@ fn a_decision_shows_what_older_words_settle() {
             },
             rows: Vec::new(),
             not_built,
+            finding: None,
             by: Some(
                 format!("{by}=Dark red will do; fits: the same cart")
                     .parse()

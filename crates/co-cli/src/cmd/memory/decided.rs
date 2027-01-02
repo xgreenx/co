@@ -37,8 +37,8 @@ use co_reader::{
     Decided,
     DecidedToml,
     Draft,
-    Judge,
     Opened,
+    PlainCall,
     ReadError,
     ReaderToml,
     Reuse,
@@ -237,7 +237,7 @@ impl Judging<'_, '_> {
     /// What the model says of `decided`, its price counted by `co usage`.
     fn asked(&self, decided: &Decided) -> Result<(Reuse, f64), Unanswered> {
         let home = self.company.home()?;
-        let judge = Judge {
+        let call = PlainCall {
             runner: &System::default(),
             program: home.claude(),
             model: &self.config.model,
@@ -245,7 +245,7 @@ impl Judging<'_, '_> {
             env: self.company.env().clone(),
             folder: home.path().to_owned(),
         };
-        let judged = judge.judge(decided);
+        let judged = call.judge(decided);
         let spent: Option<&Tokens> = match &judged {
             Ok((_, spent)) => Some(spent),
             Err(error) => error.spent(),

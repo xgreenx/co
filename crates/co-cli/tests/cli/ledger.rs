@@ -3216,6 +3216,7 @@ fn a_second_person_hears_what_the_owner_has_and_no_closed_task() -> Outcome {
             },
             rows: Vec::new(),
             not_built: false,
+            finding: None,
             by: Some(by.parse()?),
         })
     };
@@ -3228,6 +3229,8 @@ fn a_second_person_hears_what_the_owner_has_and_no_closed_task() -> Outcome {
             differs(asked, "a table", "P-0001=Lists will do; fits: it is one")?,
         ],
         again: Vec::new(),
+        same: Vec::new(),
+        met: Vec::new(),
         dropped: Vec::new(),
         rows: Vec::new(),
         by: "manager".to_owned(),

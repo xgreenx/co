@@ -1,37 +1,23 @@
 //! Whether somebody can use a decision of the owner's again: one plain call to a model, without a tool and without the
 //! prompt cache, which no second call would read.
 
-use std::{
-    borrow::Cow,
-    path::PathBuf,
-    time::Duration,
-};
+use std::borrow::Cow;
 
-use co_core::{
-    Command,
-    CommandRunner,
-    Env,
-    company::OWNER,
-};
-use co_usage::{
-    Headless,
-    HeadlessEnd,
-    SignedIn as _,
-    Tokens,
-    Uncached as _,
-};
+use co_usage::Tokens;
 use serde::{
     Deserialize,
     Serialize,
 };
 
-use crate::session::{
-    Bare as _,
-    Bounds,
-    Given as _,
-    Opened,
-    ReadError,
-    input,
+use crate::{
+    plain::{
+        Asks,
+        PlainCall,
+    },
+    session::{
+        Opened,
+        ReadError,
+    },
 };
 
 /// The call's whole system prompt, the owner's name written `{owner}`.
@@ -40,9 +26,6 @@ const PROMPT: &str = include_str!("decided.md");
 const SCHEMA: &str = include_str!("decided.json");
 /// The reason of a no in it that holds only where something was built.
 const BUILT: &str = r#""built", "#;
-/// How long a call may take.
-const DEADLINE: Duration = Duration::from_secs(150);
-
 /// A feature that a decision asked for.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct AskedFeature {
@@ -122,22 +105,6 @@ struct Answer {
     repositories: Vec<String>,
 }
 
-/// Calls the model.
-pub struct Judge<'r> {
-    /// What runs `claude`.
-    pub runner: &'r dyn CommandRunner,
-    /// The program to run, `Home::claude`.
-    pub program: PathBuf,
-    /// The model, by its id in a model call.
-    pub model: &'r str,
-    /// The most a call may cost, in dollars at list price.
-    pub dollars: f64,
-    /// The caller's environment, of which the call keeps its PATH, its home and its user.
-    pub env: Env,
-    /// The folder it runs in, which it has no tool to read.
-    pub folder: PathBuf,
-}
-
 impl Decided {
     /// The schema of its answer: `built` is one only where a feature was.
     fn schema(&self) -> Cow<'static, str> {
@@ -182,40 +149,15 @@ impl Decided {
     }
 }
 
-impl Judge<'_> {
+impl PlainCall<'_> {
     /// Whether somebody can use `decided` again, and what the call cost.
     pub fn judge(&self, decided: &Decided) -> Result<(Reuse, Tokens), ReadError> {
-        let dollars = self.dollars.to_string();
-        let prompt = PROMPT.replace("{owner}", &OWNER);
-        let schema = decided.schema();
-        let bounds = Bounds {
-            schema: &schema,
-            dollars: Some(&dollars),
-            looks: None,
-            blocks: false,
-        };
-        let material = input(decided).map_err(|source| ReadError::Json {
+        let asks = Asks {
+            prompt: PROMPT,
+            schema: &decided.schema(),
             what: "decision",
-            source,
-        })?;
-        let session = Headless {
-            program: &self.program,
-            model: self.model,
-            prompt: prompt.as_str().into(),
-            tools: "",
         };
-        let argv = session.argv(&[&["--effort", "low"], &bounds.flags()[..]].concat());
-        let command = Command::new(argv, DEADLINE)
-            .env(self.env.bare().signed_in().uncached())
-            .cwd(&self.folder)
-            .input(material);
-        let done = self.runner.run(&command)?;
-        let Ok(ending) = serde_json::from_slice::<HeadlessEnd<Answer>>(&done.stdout)
-        else {
-            done.checked()?;
-            return Err(ReadError::Silent);
-        };
-        let (answer, spent) = ending.given()?;
+        let (answer, spent) = self.ask(&asks, decided)?;
         match decided.reuse(answer) {
             Ok(reuse) => Ok((reuse, spent)),
             Err(why) => Err(ReadError::Askew { why, spent }),

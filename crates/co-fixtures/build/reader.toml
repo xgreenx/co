@@ -12,6 +12,16 @@ dollars_a_day = 10.0
 from = "2026-12-22T00:00:00Z"
 dollars = 0.1
 
+# A row of a plan is held against the owner's words before anybody takes it, by one call without a tool, where it has `points` or
+# more, or names a path whose changes a security auditor reviews or one of `seen`, which users see. `dollars` is the most one
+# reading may cost, out of `dollars_a_day`. Without this table none is read.
+[order]
+dollars = 0.1
+points = 8
+
+[order.seen]
+"acme/site" = ["web/**"]
+
 [repositories]
 "ada/company" = "ada/company"
 "acme/site" = "acme/site"

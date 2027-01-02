@@ -65,3 +65,25 @@ fn a_text_that_is_no_glob_is_refused_before_a_path_is_asked_for() {
         assert!(Globs::new(vec![glob.to_owned()]).is_err(), "{glob}");
     }
 }
+
+/// Breaks: read a folder as a file, so that a row that names one passes by; or let one reach into a folder beside its own.
+#[test]
+fn a_folder_reaches_what_a_glob_can_hold_below_it() {
+    for (glob, folder, reaches) in [
+        ("build/approvals.toml", "build", true),
+        ("build/approvals.toml", "build/", true),
+        ("build/approvals.toml", "build/approvals.toml", true),
+        ("build/approvals.toml", "build/approvals.toml/deep", false),
+        ("build/approvals.toml", "docs", false),
+        ("src/till/**", "src", true),
+        ("src/till/**", "src/till/drawer", true),
+        ("src/till/**", "src/menu", false),
+        ("crates/*/src/key.rs", "crates/ada", true),
+        ("crates/*/src/key.rs", "crates/ada/tests", false),
+        ("**/keys.rs", "anywhere", true),
+        ("{a/b,c}/d", "x", true),
+    ] {
+        let globs = Globs::new(vec![glob.to_owned()]).expect("a glob");
+        assert_eq!(globs.reach(folder), reaches, "{glob} {folder}");
+    }
+}

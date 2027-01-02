@@ -5,6 +5,22 @@ use std::{
     process::ExitCode,
 };
 
+use co_core::{
+    Build,
+    Config,
+};
+use co_ledger::decisions::{
+    Claim,
+    HeldRow,
+    Ledger,
+    RowText,
+};
+use co_store::{
+    WordLack,
+    order::Subtask,
+    task::Tasks as _,
+};
+
 use crate::company::Desk;
 
 const SPEC: &str = "## Chat\n\n| name | feature | state |\n|---|---|---|\n| Talk | A task has a chat. |  |\n\
@@ -255,12 +271,7 @@ fn more_work_of_an_order_names_what_stands() {
         .expect("P-0001 alone is behind it");
     desk.adds("Talk to me. Show the pages.", "Talk", &differs)
         .expect("it is recorded");
-    let file = tempfile::NamedTempFile::new().expect("a file");
-    let text = format!(
-        "task = \"{}\"\n[[feature]]\narea = \"Chat\"\nname = \"Pages\"\nfeature = \"Pages open in place.\"\nrow = \"Door\"\n",
-        desk.0.task()
-    );
-    fs::write(&file, text).expect("the features");
+    let file = desk.pages();
     let path = file.path().display().to_string();
     let work = |word: &str| {
         let line = [
@@ -554,4 +565,235 @@ fn a_second_person_reads_both_texts_and_answers() {
     ] {
         assert!(told.contains(text), "{text}: {told}");
     }
+}
+
+impl Worded {
+    /// A file with a new feature for `--features`, Pages, that Door builds.
+    fn pages(&self) -> tempfile::NamedTempFile {
+        let file = tempfile::NamedTempFile::new().expect("a file");
+        let text = format!(
+            "task = \"{}\"\n[[feature]]\narea = \"Chat\"\nname = \"Pages\"\nfeature = \"Pages open in place.\"\nrow = \"Door\"\n",
+            self.0.task()
+        );
+        fs::write(&file, text).expect("the features");
+        file
+    }
+
+    /// A reader found of `row`, as it stands now, that it comes `otherwise` than the owner's `sentence` in P-0001.
+    fn found(&self, row: &str, sentence: &str, otherwise: &str) {
+        self.found_in((self.0.task(), row), sentence, otherwise);
+    }
+
+    /// The same of `row` of `task`.
+    fn found_in(&self, (task, row): (&str, &str), sentence: &str, otherwise: &str) {
+        let store = self.0.store();
+        let ledger = Ledger::of(store).expect("the ledger");
+        let order = ledger.recorded("P-0001".parse().expect("an id"));
+        let order = order.expect("the order");
+        let plan = store.plan(task).expect("the plan");
+        let row = plan.one_row(row).expect("the row");
+        let claim = Claim {
+            sentence: sentence.to_owned(),
+            otherwise: otherwise.to_owned(),
+        };
+        let config = Config::load(&Build::compiled()).expect("the settings");
+        let read = ledger.compared(
+            HeldRow {
+                order,
+                typed: &ledger.typed(order, store).expect("the words"),
+                row: RowText::of(&task.parse().expect("a task"), &row),
+                claims: Ok(&[claim]),
+                at: "2026-11-26T12:00:00+00:00".parse().expect("a moment"),
+            },
+            &config.approvals,
+        );
+        store
+            .write(|write| write.add_rows(&[read.line()], "read"))
+            .expect("a line of the log");
+    }
+}
+
+/// Breaks: take the word on a finding for the row's own; free the row by it; take it from who does not lead the row; let its writer confirm
+/// it; show no finding, or no command; or ask nobody after a doubt.
+#[test]
+fn a_second_person_answers_a_finding_that_is_called_none() {
+    let desk = Worded::new();
+    desk.ordered();
+    desk.opens("Door", &["--set", "points=8", "--otherwise", "nothing"])
+        .expect("it is said");
+    desk.found("Door", "Talk to me.", "it opens a door");
+    let same = ["word", "P-0001", "--same", "f1: one talks at the door"];
+    let refused = desk.decides("developer", &same).expect_err("no lead");
+    assert!(refused.contains("lead"), "{refused}");
+    let told = desk.decides("team-lead", &same).expect("the lead's word");
+    for text in [
+        "P-0001/f1, \"Talk to me.\": it opens a door\n",
+        "no difference, says dry-team-lead: one talks at the door\n",
+        "P-0001/f1: it waits for a second person, ",
+        "`co decision confirm P-0001/f1`\n",
+    ] {
+        assert!(told.contains(text), "{text}: {told}");
+    }
+
+    let refused = desk
+        .decides("team-lead", &["confirm", "P-0001/f1"])
+        .expect_err("their own word");
+    assert!(refused.contains("your own word"), "{refused}");
+    let refused = desk
+        .decides("developer", &["confirm", "P-0001/f1"])
+        .expect_err("no second person");
+    assert!(refused.contains("waits for another"), "{refused}");
+    let shown = desk
+        .decides("manager", &["show", "P-0001", "--said"])
+        .expect("it shows");
+    for text in [
+        "What a separate reader found on ",
+        "it opens a door",
+        "one talks at the door",
+        "`co decision confirm P-0001/f1 --doubt",
+    ] {
+        assert!(shown.contains(text), "{text}: {shown}");
+    }
+    let doubt = ["confirm", "P-0001/f1", "--doubt", "a door is no talk"];
+    let told = desk.decides("manager", &doubt).expect("a doubt");
+    for text in ["P-0001/f1: in doubt, so ", "is not asked yet: "] {
+        assert!(told.contains(text), "{text}: {told}");
+    }
+    let refused = desk
+        .decides("manager", &["confirm", "P-0001/f1"])
+        .expect_err("it has its answer");
+    assert!(refused.contains("has its answer already"), "{refused}");
+}
+
+/// Breaks: ask for a second person where the finding is given as a difference; call none where another difference is said to say it; or
+/// keep the confirmed finding open.
+#[test]
+fn a_finding_ends_as_a_difference_or_by_a_confirmation() {
+    let desk = Worded::new();
+    desk.ordered();
+    desk.opens("Door", &["--set", "points=8", "--otherwise", "nothing"])
+        .expect("it is said");
+    for otherwise in ["it opens a door", "it rings"] {
+        desk.found("Door", "Talk to me.", otherwise);
+    }
+    let differs = [
+        "word",
+        "P-0001",
+        "--otherwise",
+        "f1: a door stands for the talk; why: it is quicker",
+        "--same",
+        "f2: a bell calls one to talk",
+    ];
+    let told = desk.decides("team-lead", &differs).expect("both answers");
+    assert!(
+        told.contains("a door stands for the talk")
+            && told.contains("P-0001/f2: it waits"),
+        "{told}"
+    );
+    assert!(!told.contains("P-0001/f1: it waits"), "{told}");
+    let told = desk
+        .decides("manager", &["confirm", "P-0001/f2"])
+        .expect("the second person");
+    assert_eq!(told, "P-0001/f2: confirmed: it is no difference\n");
+
+    desk.found("Door", "Talk to me.", "it knocks");
+    let met = ["word", "P-0001", "--otherwise", "f3: d1"];
+    let told = desk.decides("team-lead", &met).expect("the lead's word");
+    for text in [
+        "P-0001/f3: it waits for a second person, ",
+        "a difference says it already, says dry-team-lead: ",
+        "a door stands for the talk",
+    ] {
+        assert!(told.contains(text), "{text}: {told}");
+    }
+    let told = desk
+        .decides("manager", &["confirm", "P-0001/f3"])
+        .expect("the second person");
+    assert_eq!(
+        told,
+        "P-0001/f3: confirmed: it is what P-0001/d1 says already\n"
+    );
+}
+
+/// A plan of another task, whose row Hall builds the chat of the first.
+const BESIDE: &str = "| task | owner | files | feature | what | gives | points | state |\n|---|---|---|---|---|---|---|---|\n\
+                      | Hall | free (developer) | `b.rs` | T-0001/Talk | echoes | a hall | 8 | open |\n";
+
+/// Breaks: let who leads the order's task answer, by another command than `word`, for a row that somebody else leads.
+#[test]
+fn a_finding_is_answered_by_who_leads_its_row_alone() {
+    let desk = Worded::new();
+    desk.ordered();
+    desk.opens("Door", &["--otherwise", "nothing"])
+        .expect("it is said");
+    desk.0.beside("T-0002", BESIDE);
+    desk.found_in(("T-0002", "Hall"), "Talk to me.", "it echoes");
+    let file = desk.pages();
+    let path = file.path().display().to_string();
+    let before = (desk.0.decisions(), desk.0.plan());
+    let work = [
+        "work",
+        "P-0001",
+        "--feature",
+        "Talk",
+        "--features",
+        &path,
+        "--asked",
+        "Pages=Open the pictures.",
+        "--otherwise",
+        "nothing",
+        "--same",
+        "f1: an echo talks",
+    ];
+    let refused = desk.decides("team-lead", &work).expect_err("no lead there");
+    assert!(refused.contains("lead"), "{refused}");
+    let refused = desk
+        .opens("Gate", &["--otherwise", "f1: it rings; why: it is quicker"])
+        .expect_err("another plan");
+    assert!(refused.contains("is no row of this plan"), "{refused}");
+    assert_eq!((desk.0.decisions(), desk.0.plan()), before);
+}
+
+/// Breaks: print a command that its reader cannot run, since the order is another task's.
+#[test]
+fn the_command_of_a_finding_names_its_row() {
+    let desk = Worded::new();
+    desk.ordered();
+    desk.opens("Door", &["--set", "points=8", "--otherwise", "nothing"])
+        .expect("it is said");
+    desk.found("Door", "Talk to me.", "it opens a door");
+    let door: Subtask = Subtask {
+        task: desk.0.task().parse().expect("a task"),
+        row: "Door".to_owned(),
+    };
+    let id = "P-0001/f1".parse().expect("a finding");
+    let told = WordLack::Finding(id).told(&door).to_string();
+    let row = format!("`co decision word P-0001 --row {door} --otherwise \"f1: ");
+    assert!(told.contains(&row), "{told}");
+    let line = [
+        "word",
+        "P-0001",
+        "--row",
+        &door.to_string(),
+        "--otherwise",
+        "f1: a door stands for the talk; why: it is quicker",
+    ];
+    let told = desk.decides("team-lead", &line).expect("it runs");
+    assert!(told.contains("P-0001/d1"), "{told}");
+}
+
+/// Breaks: store a doubt that no question can put to the owner, so that the row rests for an answer nobody is asked for.
+#[test]
+fn a_doubt_that_no_question_holds_is_refused() {
+    let desk = Worded::new();
+    desk.ordered();
+    desk.opens("Door", &["--set", "points=8", "--otherwise", "nothing"])
+        .expect("it is said");
+    desk.found("Door", "Talk to me.", &"it opens a door ".repeat(2000));
+    let same = ["word", "P-0001", "--same", "f1: one talks at the door"];
+    desk.decides("team-lead", &same).expect("the lead's word");
+    let before = desk.0.decisions();
+    let doubt = ["confirm", "P-0001/f1", "--doubt", "a door is no talk"];
+    desk.decides("manager", &doubt).expect_err("it is too long");
+    assert_eq!(desk.0.decisions(), before);
 }

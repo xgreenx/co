@@ -247,6 +247,8 @@ impl Next {
                 let all = |is: fn(&WordLack) -> bool| lacks.iter().all(is);
                 let says = if all(WordLack::is_the_owners) {
                     "waits for your answer on what it does otherwise than you said"
+                } else if lacks.iter().any(WordLack::is_read_first) {
+                    "waits until a second reader has held it against your words"
                 } else if all(WordLack::is_asked) {
                     "waits until a second person has said whether older words of yours settle what it does otherwise"
                 } else {

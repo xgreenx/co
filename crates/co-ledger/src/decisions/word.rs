@@ -19,6 +19,7 @@ use co_core::{
     ClosedTasks,
     DecisionId,
     DifferenceId,
+    FindingId,
     Instead,
     OneLine as _,
     PointId,
@@ -53,13 +54,16 @@ use super::{
     Before,
     Clean as _,
     Decision,
+    Explained,
     Hold,
     Ledger,
     Level,
     Line,
+    Met,
     Moment,
     Reach,
     Reader,
+    Reply,
     Row,
     RowWork,
     Texts,
@@ -167,6 +171,9 @@ pub struct Difference {
     /// The older decision that is said to settle it in the place of a question.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub by: Option<Before>,
+    /// The reader's finding in whose place it stands.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub finding: Option<FindingId>,
 }
 
 impl fmt::Display for Difference {
@@ -239,6 +246,12 @@ pub struct WordGiven {
     /// Those that stand on its rows no more.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub dropped: Vec<DifferenceId>,
+    /// The reader's findings that it calls no difference.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub same: Vec<Explained>,
+    /// The findings that a difference which stood there already answers.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub met: Vec<Met>,
     /// The rows that it was given for; none for one on the order itself.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub rows: Vec<RowText>,
@@ -249,6 +262,39 @@ pub struct WordGiven {
 }
 
 impl WordGiven {
+    /// The findings that it answers: by a difference given in their place, as no difference, and by one that stood there already.
+    pub fn answered(&self) -> impl Iterator<Item = FindingId> {
+        let given = self.otherwise.iter().filter_map(|one| one.finding);
+        given.chain(self.replies().map(|(finding, _)| finding))
+    }
+
+    /// The findings that it answers without a difference in their place, each with what it says of it.
+    pub fn replies(&self) -> impl Iterator<Item = (FindingId, Reply<'_>)> {
+        let same = self.same.iter();
+        let same = same.map(|one| (one.finding, Reply::Same(&one.why)));
+        let met = self.met.iter();
+        same.chain(met.map(|one| (one.finding, Reply::Met(one.difference))))
+    }
+
+    /// A word on `order` that says nothing yet.
+    pub(crate) fn on(
+        order: DecisionId,
+        Signature { by, at }: Signature<'_>,
+    ) -> WordGiven {
+        WordGiven {
+            order,
+            places: Vec::new(),
+            otherwise: Vec::new(),
+            again: Vec::new(),
+            dropped: Vec::new(),
+            same: Vec::new(),
+            met: Vec::new(),
+            rows: Vec::new(),
+            by: by.to_owned(),
+            at,
+        }
+    }
+
     /// The line of the log that records it.
     pub fn line(&self) -> Line {
         Line {
@@ -288,6 +334,8 @@ impl WordGiven {
             otherwise: Vec::new(),
             again: on_row(&self.again),
             dropped: on_row(&self.dropped),
+            same: Vec::new(),
+            met: Vec::new(),
             rows: vec![row.clone()],
             ..self.clone()
         }
@@ -328,11 +376,13 @@ impl WordGiven {
         if let Some(first) = words.first_mut() {
             first.places = self.places;
             first.otherwise = self.otherwise;
+            first.same = self.same;
+            first.met = self.met;
         }
         Ok(words)
     }
 
-    fn is_for(&self, row: &Subtask) -> bool {
+    pub(crate) fn is_for(&self, row: &Subtask) -> bool {
         self.rows.iter().any(|given| given.row == *row)
     }
 }
@@ -429,8 +479,8 @@ pub enum SaysError {
     Named(String),
     /// It is no difference.
     #[error(
-        "`{0}` says not what will be otherwise: write `{NOTHING}`, `d1` for one that stands, or `<number of the sentence, or \
-         feature>: <what comes instead>{WHY}<why>`"
+        "`{0}` says not what will be otherwise: write `{NOTHING}`, `d1` for one that stands, `f1: d1` where that says what the reader found, or \
+         `<number of the sentence, or feature>: <what comes instead>{WHY}<why>`"
     )]
     Otherwise(String),
     /// It names no older decision with its words.
@@ -438,6 +488,11 @@ pub enum SaysError {
         "`{0}` names no older decision: write `P-0001=<the owner's words there>; fits: <why they fit>`"
     )]
     Before(String),
+    /// It answers no finding.
+    #[error(
+        "`{0}` answers no finding: write `f1: <why it is no difference>`, or with its order `P-0001/f1: …`"
+    )]
+    Explains(String),
 }
 
 impl Refuses for SaysError {}
@@ -550,13 +605,48 @@ impl FromStr for Named {
 
     fn from_str(text: &str) -> Result<Named, SaysError> {
         let (order, rest) = of_order(text);
-        let number = rest
-            .strip_prefix('d')
-            .and_then(|number| number.parse().ok());
-        match number {
-            Some(number) if number > 0 => Ok(Named { order, number }),
-            _ => Err(SaysError::Named(text.to_owned())),
+        match numbered('d', rest) {
+            Some(number) => Ok(Named { order, number }),
+            None => Err(SaysError::Named(text.to_owned())),
         }
+    }
+}
+
+/// The number behind `mark` in `text`, which holds nothing else: `d1`.
+fn numbered(mark: char, text: &str) -> Option<usize> {
+    let number = text.trim().strip_prefix(mark)?.parse().ok()?;
+    (number > 0).then_some(number)
+}
+
+/// That a finding of the reader's is no difference, as a command takes it: `f1: <why>`, or with its order `P-0001/f1: <why>`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Explains {
+    order: Option<DecisionId>,
+    pub(crate) number: usize,
+    pub(crate) why: String,
+}
+
+impl fmt::Display for Explains {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if let Some(order) = self.order {
+            write!(f, "{order}/")?;
+        }
+        write!(f, "f{}: {}", self.number, self.why)
+    }
+}
+
+impl FromStr for Explains {
+    type Err = SaysError;
+
+    fn from_str(text: &str) -> Result<Explains, SaysError> {
+        let (order, rest) = of_order(text);
+        let read = || {
+            let (number, why) = rest.split_once(':')?;
+            let why = why.one_line();
+            let number = numbered('f', number)?;
+            (!why.is_empty()).then_some(Explains { order, number, why })
+        };
+        read().ok_or_else(|| SaysError::Explains(text.to_owned()))
     }
 }
 
@@ -582,6 +672,13 @@ enum OtherwiseWhat {
     Nothing,
     /// One that stands already, by its number.
     Again(usize),
+    /// That one which stands already, by its number, says what the reader found.
+    Meets {
+        /// The finding, by its number.
+        finding: usize,
+        /// The difference, by its number.
+        difference: usize,
+    },
     /// A new one, from a sentence by its number or from a feature.
     New {
         on: String,
@@ -598,6 +695,10 @@ impl fmt::Display for Otherwise {
         match &self.what {
             OtherwiseWhat::Nothing => f.write_str(NOTHING),
             OtherwiseWhat::Again(number) => write!(f, "d{number}"),
+            OtherwiseWhat::Meets {
+                finding,
+                difference,
+            } => write!(f, "f{finding}: d{difference}"),
             OtherwiseWhat::New {
                 on,
                 instead: Instead { proposed, why },
@@ -629,6 +730,16 @@ impl FromStr for Otherwise {
                 order,
                 what: OtherwiseWhat::Again(named.number),
             });
+        }
+        let meets = || {
+            let (finding, difference) = rest.split_once(':')?;
+            Some(OtherwiseWhat::Meets {
+                finding: numbered('f', finding)?,
+                difference: numbered('d', difference)?,
+            })
+        };
+        if let Some(what) = meets() {
+            return Ok(Otherwise { order, what });
         }
         let (rest, by) = Before::behind(rest)?;
         let new = || {
@@ -662,6 +773,8 @@ pub struct Says {
     pub otherwise: Vec<Otherwise>,
     /// The differences that stand on the rows no more.
     pub dropped: Vec<Named>,
+    /// The reader's findings that are no difference.
+    pub same: Vec<Explains>,
 }
 
 impl Says {
@@ -685,7 +798,8 @@ impl Says {
             .otherwise
             .iter()
             .filter_map(|one| one.order)
-            .chain(self.dropped.iter().filter_map(|one| one.order));
+            .chain(self.dropped.iter().filter_map(|one| one.order))
+            .chain(self.same.iter().filter_map(|one| one.order));
         let named: BTreeSet<DecisionId> = named.collect();
         if let Some(stray) = named.iter().find(|named| !among.contains(named)) {
             return Err(Refusal::new(format!(
@@ -698,7 +812,8 @@ impl Says {
             .otherwise
             .iter()
             .any(|one| one.order.is_none() && one.what != OtherwiseWhat::Nothing)
-            || self.dropped.iter().any(|one| one.order.is_none());
+            || self.dropped.iter().any(|one| one.order.is_none())
+            || self.same.iter().any(|one| one.order.is_none());
         if bare && !only {
             let among: Vec<String> = among.iter().map(ToString::to_string).collect();
             return Err(Refusal::new(format!(
@@ -719,6 +834,12 @@ impl Says {
                 .iter()
                 .filter(|one| is_on(one.order))
                 .copied()
+                .collect(),
+            same: self
+                .same
+                .iter()
+                .filter(|one| is_on(one.order))
+                .cloned()
                 .collect(),
             ..self.clone()
         })
@@ -879,7 +1000,7 @@ impl Ledger {
     }
 
     /// Whether `reader` may have `difference`: their own texts of the messages hold the words that it is from, and those of the
-    /// older decision that is said to settle it.
+    /// older decision that is said to settle it. One in the place of a finding is theirs where that is.
     pub fn shows_difference(
         &self,
         difference: &Difference,
@@ -900,6 +1021,14 @@ impl Ledger {
     ) -> BTreeSet<DifferenceId> {
         let mut texts: BTreeMap<DecisionId, Texts> = BTreeMap::new();
         let is_hidden = |id: &DifferenceId| {
+            // In the place of a finding it says what the row's plan does.
+            let of_finding = self.difference(*id).and_then(|one| one.finding);
+            if of_finding.is_some_and(|finding| {
+                let found = self.finding(finding);
+                found.is_none_or(|(_, one)| !self.shows_finding(one, tasks, reader))
+            }) {
+                return true;
+            }
             let words = self.difference(*id).and_then(|one| self.words_behind(one));
             let Some((order, words)) = self.recorded(id.order).zip(words) else {
                 return true;
@@ -1182,7 +1311,7 @@ impl Ledger {
     }
 
     /// Whether the difference `id` is there and stands on `row`.
-    fn has_on(&self, id: DifferenceId, row: &RowText) -> bool {
+    pub(crate) fn has_on(&self, id: DifferenceId, row: &RowText) -> bool {
         self.difference(id).is_some_and(|one| self.is_on(one, row))
     }
 
@@ -1251,7 +1380,8 @@ impl Ledger {
         }
     }
 
-    /// The marks on `text`, which tells of `difference`, for each task of `closed` with whose members the words that it is from stay.
+    /// The marks on `text`, which tells of `difference`, for each task of `closed` with whose members the words that it is from stay, or
+    /// the finding in whose place it is.
     pub fn kept_about(
         &self,
         difference: &Difference,
@@ -1265,6 +1395,8 @@ impl Ledger {
             Some((self.recorded(before.decision)?, before.words.as_str()))
         });
         let behind = order.zip(self.words_behind(difference)).into_iter();
+        let found = difference.finding.and_then(|id| self.finding(id));
+        let found = found.map(|(read, _)| read.row.row.task.as_str());
         let of: BTreeSet<TaskId> = behind
             .chain(older)
             .flat_map(|(decision, words)| {
@@ -1276,6 +1408,7 @@ impl Ledger {
                 of.extend(self.texts(decision, tasks, &anybody).kept_by);
                 of
             })
+            .chain(anybody.kept_from(found))
             .collect();
         of.into_iter()
             .map(|task| Kept {
@@ -1462,10 +1595,12 @@ impl Ledger {
                 rows: Vec::new(),
                 not_built: true,
                 by: by.cloned(),
+                finding: None,
             });
             places.push(placed);
         }
         let mut again = Vec::new();
+        let mut met = Vec::new();
         let mut nothing = false;
         for Otherwise { what, .. } in &says.otherwise {
             match what {
@@ -1473,7 +1608,32 @@ impl Ledger {
                 OtherwiseWhat::Again(number) => {
                     again.push(self.numbered(order.id, *number)?.id);
                 }
+                OtherwiseWhat::Meets {
+                    finding,
+                    difference,
+                } => {
+                    let finding = FindingId {
+                        order: order.id,
+                        number: *finding,
+                    };
+                    let one = self.meets((finding, *difference), part.rows())?;
+                    met.push(one);
+                    // It stays on the rows that this names.
+                    if !part.rows().is_empty() && !again.contains(&one.difference) {
+                        again.push(one.difference);
+                    }
+                }
                 OtherwiseWhat::New { on, instead, by } => {
+                    if let Some(number) = numbered('f', on) {
+                        let order = order.id;
+                        let finding = FindingId { order, number };
+                        let (read, finding) = self.open_finding(finding)?;
+                        otherwise.push(Difference {
+                            by: by.clone(),
+                            ..finding.as_difference(id(), instead.clone(), &read.row.row)
+                        });
+                        continue;
+                    }
                     let on = match on.parse() {
                         Ok(number) => On::Sentence(sentence(number)?),
                         Err(_) => On::Feature(order.feature_named(on)?),
@@ -1485,6 +1645,7 @@ impl Ledger {
                         instead: instead.clone(),
                         not_built: false,
                         by: by.clone(),
+                        finding: None,
                     });
                 }
             }
@@ -1559,7 +1720,8 @@ impl Ledger {
         }
         // What older words of the owner's are said to settle is no difference beside them.
         let is_other = |one: &Difference| !(one.not_built && one.by.is_some());
-        if nothing && (otherwise.iter().any(is_other) || !again.is_empty()) {
+        let names_one = !again.is_empty() || !met.is_empty();
+        if nothing && (otherwise.iter().any(is_other) || names_one) {
             return Err(Refusal::new(format!(
                 "`{NOTHING}` stands alone: this names a difference too"
             )));
@@ -1593,19 +1755,29 @@ impl Ledger {
             let fits = by.as_ref().map_or("", |before| &before.fits);
             approvals.clean(&format!("{}\n{}\n{fits}", instead.proposed, instead.why))?;
         }
+        let same = says.same.iter().map(|one| {
+            approvals.clean(&one.why)?;
+            self.explains(order.id, one)
+        });
+        let same = same.collect::<Result<Vec<_>, Refusal>>()?;
         Ok(WordGiven {
-            order: order.id,
             places,
             otherwise,
             again,
             dropped,
+            same,
+            met,
             rows: part.rows().to_vec(),
-            by: by.to_owned(),
-            at,
+            ..WordGiven::on(order.id, Signature { by, at })
         })
     }
 
-    fn numbered(&self, order: DecisionId, number: usize) -> Result<&Difference, Refusal> {
+    /// The difference `number` from `order`.
+    pub(crate) fn numbered(
+        &self,
+        order: DecisionId,
+        number: usize,
+    ) -> Result<&Difference, Refusal> {
         let id = DifferenceId { order, number };
         self.difference(id)
             .ok_or_else(|| Refusal::new(format!("nobody gave a difference {id}")))
