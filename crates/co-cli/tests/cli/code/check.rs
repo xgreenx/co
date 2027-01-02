@@ -452,7 +452,7 @@ fn an_answer_that_is_too_large_gives_the_essential() -> Outcome {
         200
     );
     assert!(
-        less.stdout.contains("Left out: the code around each no"),
+        less.stdout.contains("Left out: the code of each place"),
         "{less}"
     );
     assert!(!less.stdout.contains("fn start() {"), "{less}");
@@ -716,9 +716,22 @@ fn the_words_hold_an_example_of_each_question() -> Outcome {
     let examples = WORDS.split("```text\n").skip(1);
     let examples: Vec<&str> =
         examples.filter_map(|one| one.split("```").next()).collect();
-    assert_eq!(examples.len(), 6);
+    assert_eq!(examples.len(), 7);
     for one in examples {
         assert_eq!(Check::read(one)?.len(), 1, "{one}");
     }
+    Ok(())
+}
+
+/// Breaks: refuse a check without `must`; show no code of a listed place, or more than its line; or end with 0 where there is none.
+#[test]
+fn a_check_without_a_requirement_lists_places_with_their_line() -> Outcome {
+    let (world, _) = World::station()?;
+    let list = world.check("check it\nfind  call of stop\n", &[])?;
+    assert_eq!(list.code, Some(0), "{list}");
+    let said = "  place       src/main.rs:4  start\n    >     4 |     stop();\n  1 place, 0 can't tell\n";
+    assert!(list.stdout.contains(said), "{list}");
+    let none = world.check("check it\nfind  call of stop\nwhere in warm\n", &[])?;
+    assert_eq!(none.code, Some(3), "{none}");
     Ok(())
 }

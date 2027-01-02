@@ -46,7 +46,6 @@ use co_intents::{
     Outcome,
     Program,
     Shown,
-    Truth,
     Unseen,
     WORDS,
     Why,
@@ -108,7 +107,7 @@ It reads checks on standard input, and `co check --words` prints their language 
 It answers by the nearest commit at or before the clone's last one whose facts a build left. Rust files that read otherwise in \
 the folder are named as not read.
 
-It ends with 0 where all hold; with 1 where one does not hold; with 2 where a check does not run; and with 3 where none fails and \
+A check without `must` lists its places. It ends with 0 where all hold, or such a list has a place; with 1 where one does not hold; with 2 where a check does not run; and with 3 where none fails and \
 something is not known, nothing is meant, or code that serves was not read.")]
 pub struct CheckArgs {
     /// Ask about this commit, branch or tag of the clone, or of another repository as `<owner>/<name>@<commit or branch>`. One
@@ -540,23 +539,28 @@ impl Subject {
         }
     }
 
-    /// The code around each place of `answers` at which a check does not hold, by file and line, as it was read.
+    /// The code around each place of `answers` at which a check does not hold, and the line of each that is only listed, by file
+    /// and line, as it was read.
     fn shown(
         &self,
         answers: &[Result<Answer, String>],
     ) -> Result<BTreeMap<(String, u32), String>, Refusal> {
-        let places = answers.iter().flatten().flat_map(|answer| &answer.places);
-        let noes = places.filter(|place| matches!(place.truth, Truth::DoesNotHold(_)));
-        let noes: BTreeSet<(&str, u32)> = noes
-            .map(|place| (place.file.as_str(), place.line))
-            .collect();
-        if noes.is_empty() {
+        // Of a place that is only listed its own line is enough.
+        let mut wanted: BTreeMap<(&str, u32), u32> = BTreeMap::new();
+        for answer in answers.iter().flatten() {
+            let around = if answer.lists { 0 } else { AROUND };
+            for place in answer.places.iter().filter(|one| answer.shows_code(one)) {
+                let most = wanted.entry((&place.file, place.line)).or_default();
+                *most = around.max(*most);
+            }
+        }
+        if wanted.is_empty() {
             return Ok(BTreeMap::new());
         }
         let runner = SteadyGit::default();
         let lent = LentRepo::empty(&runner, GIT).map_err(Refusal::of)?;
         let (lent, _) = lent.borrows_of(self.code.folder()).map_err(Refusal::of)?;
-        let files: BTreeSet<&str> = noes.iter().map(|(file, _)| *file).collect();
+        let files: BTreeSet<&str> = wanted.keys().map(|(file, _)| *file).collect();
         let files: Vec<(&Sha, &str)> = files
             .into_iter()
             .map(|file| (&self.read_at, file))
@@ -570,7 +574,7 @@ impl Subject {
         let differ: BTreeSet<&str> =
             self.differ.iter().map(|one| one.file.as_str()).collect();
         let mut shown = BTreeMap::new();
-        for (file, line) in noes {
+        for ((file, line), around) in wanted {
             let Some(text) = texts.get(file) else {
                 continue;
             };
@@ -578,11 +582,11 @@ impl Subject {
             if differ.contains(file) {
                 code += "      this file reads otherwise in the folder now\n";
             }
-            let first = line.saturating_sub(AROUND).max(1);
+            let first = line.saturating_sub(around).max(1);
             let lines = (1..).zip(text.lines());
             let lines = lines
                 .skip_while(|(number, _)| *number < first)
-                .take_while(|(number, _)| *number <= line.saturating_add(AROUND));
+                .take_while(|(number, _)| *number <= line.saturating_add(around));
             for (number, one) in lines {
                 let mark = if number == line { '>' } else { ' ' };
                 writeln!(code, "    {mark} {number:>5} | {one}").ok();
@@ -634,7 +638,7 @@ impl Subject {
     }
 
     /// The text of `answers` in at most `most` bytes. Where it takes more, first the lists that flags of `args` ask for are left
-    /// out, and then the code around each no; or why it is too much even so.
+    /// out, and then the code of each place; or why it is too much even so.
     fn text(
         &self,
         answers: &[Result<Answer, String>],
@@ -697,7 +701,7 @@ impl Subject {
         if text.len() > most {
             writeln!(
                 left_out,
-                "Left out: the code around each no, since {most} bytes are shown. `co code <file>:<line>` prints that of one."
+                "Left out: the code of each place, since {most} bytes are shown. `co code <file>:<line>` prints that of one."
             )
             .ok();
             text = written(false, &|_| None) + &left_out;

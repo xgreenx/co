@@ -25,6 +25,8 @@ const FILES: usize = 3;
 pub struct Answer {
     /// The check's name.
     pub check: String,
+    /// Whether it asks nothing of its places and only lists them: each holds.
+    pub lists: bool,
     /// The crates that were read.
     pub crates: Vec<String>,
     /// What each name in the check stands for.
@@ -89,7 +91,7 @@ pub struct Found {
 /// What an answer comes to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Outcome {
-    /// It holds at each place.
+    /// It holds at each place, or a check that only lists its places has one.
     Yes,
     /// It does not hold at one.
     No,
@@ -170,6 +172,7 @@ impl Answer {
     pub fn outcome(&self) -> Outcome {
         match self.counted() {
             _ if !self.finished => Outcome::Unfinished,
+            (1.., ..) if self.lists => Outcome::Yes,
             (_, 1.., _) => Outcome::No,
             (1.., 0, 0)
                 if self.unless() == (0, 0)
@@ -191,7 +194,16 @@ impl Answer {
         }
     }
 
-    /// The same, with `code` below each place at which it does not hold.
+    /// Whether the code at this place belongs below it: where the check does not hold, and where it only lists its places.
+    pub fn shows_code(&self, place: &Found) -> bool {
+        match place.truth {
+            Truth::DoesNotHold(_) => true,
+            Truth::Holds => self.lists,
+            _ => false,
+        }
+    }
+
+    /// The same, with `code` below each place of which [`Answer::shows_code`].
     pub fn told_with<'a>(
         &'a self,
         shown: Shown,
@@ -236,7 +248,7 @@ impl Told<'_> {
                 write!(f, ": {why}")?;
             }
             writeln!(f)?;
-            if matches!(place.truth, Truth::DoesNotHold(_)) {
+            if self.answer.shows_code(place) {
                 f.write_str(&(self.code)(place).unwrap_or_default())?;
             }
         }
@@ -360,8 +372,9 @@ impl fmt::Display for Told<'_> {
             Truth::NotKnown(why) => Some(why),
             _ => None,
         })?;
-        if self.shown.yes {
-            self.list(f, "yes", usize::MAX, |truth| match truth {
+        if self.shown.yes || answer.lists {
+            let word = if answer.lists { "place" } else { "yes" };
+            self.list(f, word, usize::MAX, |truth| match truth {
                 Truth::Holds => Some(""),
                 _ => None,
             })?;
@@ -371,7 +384,13 @@ impl fmt::Display for Told<'_> {
         let (yes_unless, no_unless) = answer.unless();
         let said = yes + no + open + yes_unless + no_unless;
         let all = said + answer.left;
-        write!(f, "  {no} no, {yes} yes, {open} can't tell")?;
+        match answer.lists {
+            true => {
+                let plural = if yes == 1 { "" } else { "s" };
+                write!(f, "  {yes} place{plural}, {open} can't tell")?;
+            }
+            false => write!(f, "  {no} no, {yes} yes, {open} can't tell")?,
+        }
         if yes_unless + no_unless > 0 {
             write!(
                 f,

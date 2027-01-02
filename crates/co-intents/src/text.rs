@@ -43,9 +43,6 @@ pub enum Wrong {
     /// The check has two lines `find`.
     #[error("the check has a line `find` already")]
     Again,
-    /// The check has no line `must`.
-    #[error("the check has no line `must`: what has to hold there?")]
-    Aimless,
     /// Only a call gives a case.
     #[error("only a call gives a case: `after call of F gave Ok`")]
     Caseless,
@@ -89,7 +86,7 @@ pub struct Check {
     pub(crate) find: Find,
     /// What holds at the places that it is about.
     pub(crate) only: Vec<Line>,
-    /// What has to hold there.
+    /// What has to hold there; empty where it only lists them.
     pub(crate) must: Vec<Line>,
 }
 
@@ -252,9 +249,6 @@ impl Draft {
         let Some(find) = self.find else {
             return Err(self.check.wrong(Wrong::Placeless));
         };
-        if self.must.is_empty() {
-            return Err(self.check.wrong(Wrong::Aimless));
-        }
         for one in self
             .only
             .iter()

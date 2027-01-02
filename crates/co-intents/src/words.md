@@ -36,11 +36,18 @@ check a started program gets an environment that we made
 find  call of run::Command::env
 must  arg env from call of Env::*
 ```
+Which places there are, without a line `must`:
+```text
+check where the code deletes a file
+find  call of fs::remove_file
+where not in a loop
+```
 
 What it can't tell: the order of steps inside async code, whether two calls are about the same thing, whether a value or a text is right, and anything of TypeScript or Solidity.
 
-A check has one line `find`, any number of lines `where`, which all have to hold for a place that is meant, and one or
-more lines `must`. A name is the end of a path, `*` in it stands for any one name, and a name that the code has not is
+A check has one line `find`, any number of lines `where`, which all have to hold for a place that is meant, and any number
+of lines `must`. Without one it lists the places with their code, and ends with 0 where there is one and with 3 where there
+is none. A name is the end of a path, `*` in it stands for any one name, and a name that the code has not is
 refused. A step is `call of F`, `make of T`, `set of T.f` or `read of T.f`, the same wherever it stands.
 
 | Places | |

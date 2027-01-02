@@ -54,10 +54,6 @@ fn a_check_without_its_lines_is_refused() {
         misread("check it\nmust in b"),
         "line 1, column 1: the check has no line `find`: which places is it about?"
     );
-    assert_eq!(
-        misread("check it\nfind call of a"),
-        "line 1, column 1: the check has no line `must`: what has to hold there?"
-    );
 }
 
 /// Asked of a call it could only be answered with a no that means nothing.

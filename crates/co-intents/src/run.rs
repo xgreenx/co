@@ -284,6 +284,25 @@ enum Says {
     Unclear(String),
 }
 
+impl Says {
+    /// What a check without a requirement says of a place that its lines `where` fit so: it is one, unless that is not known.
+    fn listed(place: &Place<'_>, meant: &[Fit]) -> Self {
+        let mut partly = meant.iter().filter(|fit| !fit.fits());
+        let first = partly.next();
+        // Where two lines fit some ways each, it may be that none fits both.
+        let unclear = partly.next().or(first.filter(|fit| !fit.yes));
+        if let Some(fit) = unclear {
+            let hangs = fit.unless.as_ref().map(|unless| &unless.why);
+            let why = fit.open.as_ref().or(hangs).or(fit.no.as_ref());
+            return Self::Unclear(why.cloned().unwrap_or_default());
+        }
+        // A function that is handed on counts as called.
+        let unsure = place.kind.unsure();
+        let unsure = unsure.filter(|_| !matches!(place.kind, Kind::Handed));
+        Self::Is(unsure.map_or(Truth::Holds, |why| Truth::NotKnown(why.to_owned())))
+    }
+}
+
 impl Check {
     /// What the check finds in the code.
     pub fn run<'f>(&self, program: &Program<'f>) -> Result<Answer, Refused> {
@@ -342,6 +361,7 @@ impl Check {
         unclear.sort_by_key(|(_, of)| usize::MAX - of.len());
         Ok(Answer {
             check: self.name.clone(),
+            lists: self.must.is_empty(),
             crates: program.crates().into_iter().map(str::to_owned).collect(),
             by_order: run.by_order(&self.must),
             not_read: run.not_read(found.iter().any(|one| one.truth == Truth::Holds)),
@@ -371,6 +391,9 @@ impl<'p, 'f> Run<'p, 'f> {
                 return Says::NotMeant;
             }
             meant.push(fit);
+        }
+        if must.is_empty() {
+            return Says::listed(place, &meant);
         }
         let must: Vec<_> = must.iter().map(|line| self.line(place, line)).collect();
         if must.iter().all(Fit::fits) {
