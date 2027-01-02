@@ -1,6 +1,7 @@
 //! The files that `co code` reads: those of a folder as they stand, or those of a commit.
 
 use std::{
+    borrow::Cow,
     collections::{
         BTreeMap,
         BTreeSet,
@@ -369,6 +370,10 @@ pub(crate) trait Typed {
     /// name is followed, one in the clone too. The last name, a file's or a folder's, stays as typed, but where it is itself the
     /// link that leads into the clone: then it is followed as well.
     fn below(&self, top: &Path) -> Option<String>;
+
+    /// The whole path of one that begins at the root or climbs out of the folder `from`; none for any other. One that climbs
+    /// past folders alone, such as `../styles`, has to be there: a text may look so.
+    fn whole(&self, from: &Path) -> Option<PathBuf>;
 }
 
 impl Typed for Path {
@@ -383,6 +388,25 @@ impl Typed for Path {
                 below(&folder.join(self.file_name()?))
             })
             .or_else(|| below(&self.canonicalize().ok()?))
+    }
+
+    fn whole(&self, from: &Path) -> Option<PathBuf> {
+        match self.components().next()? {
+            Component::RootDir => Some(self.to_owned()),
+            Component::ParentDir => {
+                let typed = from.join(self);
+                // A pattern and a file that is gone lie below the last folder that is there.
+                let there = typed.ancestors().find(|path| path.exists())?;
+                if there != typed && there.file_name().is_none() {
+                    return None;
+                }
+                let rest = typed.strip_prefix(there).ok()?;
+                // Joined with nothing a path gets a `/` at its end.
+                let there = there.canonicalize().ok()?;
+                Some(there.components().chain(rest.components()).collect())
+            }
+            _ => None,
+        }
     }
 }
 
@@ -480,16 +504,6 @@ impl<'t> Source<'t> {
         // Typed at the top both are the same, and git is asked once.
         let top = Source::plain(Path::new(path)).filter(|top| near.as_ref() != Some(top));
         near.into_iter().chain(top)
-    }
-
-    /// Reads at once whatever each path of `asked` may name in its folder; each is a file with code.
-    pub(crate) fn reads(&mut self, asked: &[(&str, &Path)]) -> Result<(), Refusal> {
-        let places = asked
-            .iter()
-            .flat_map(|(path, from)| self.places(path, from));
-        let places: BTreeSet<String> = places.collect();
-        self.texts(places.iter().map(String::as_str).collect())?;
-        Ok(())
     }
 
     /// The file that `path` names, as somebody types it in the folder `from`, else at the top; none where there is none.
@@ -986,11 +1000,19 @@ impl<'t> Source<'t> {
             Err(error) if is_names => return unread(error.to_string()),
             done => done.map_err(Refusal::of)?,
         };
+        let mut refused = String::from_utf8_lossy(&done.stderr);
+        // It also tells of each folder that it may not open, which holds no file that it tracks where those all read.
+        if of.contains(&"--untracked") && !refused.is_empty() {
+            let tracked = self.grep(sought, &[], paths, at)?;
+            if tracked.unread.is_some() {
+                return Ok(tracked);
+            }
+            refused = Cow::Borrowed("");
+        }
         // It exits 1 where no line holds any of them.
-        if done.code == Some(1) && done.stderr.is_empty() {
+        if done.code == Some(1) && refused.is_empty() {
             return Ok(Lines::default());
         }
-        let refused = String::from_utf8_lossy(&done.stderr);
         if is_choice && Choice::UNREAD.is_in(&refused) {
             return unread(refused.trim().to_owned());
         }

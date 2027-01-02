@@ -74,6 +74,7 @@ use co_watch::unjudged::{
     Reading,
     ReadsNotes as _,
 };
+use serde::Deserialize;
 use tempfile::TempDir;
 
 use crate::ran::short_home;
@@ -441,10 +442,25 @@ fn a_note_that_passes_goes_live_and_one_that_does_not_ends_with_the_reason() -> 
     Ok(())
 }
 
-/// The reader sees the decision a note rests on. A note on one that stays with a closed task's members is turned away before any
-/// session reads it. Break: hand it to the reader.
+/// What the reader is given of a note, as far as the tests read it.
+#[derive(Deserialize)]
+struct Given {
+    have: Vec<Opened>,
+    opened: Vec<Opened>,
+}
+
+/// One text of it.
+#[derive(Deserialize)]
+struct Opened {
+    text: String,
+}
+
+/// The reader sees the decision a note rests on with all of the owner's words, and not among what we have already. A note on one
+/// that stays with a closed task's members is turned away before any session reads it. Break: hand it to the reader; or show it
+/// the first line of the words alone.
 #[test]
 fn a_closed_tasks_decision_stays_out_of_the_reader_s_prompt() -> Outcome {
+    const LAST: &str = "attic stays open";
     let desk = Desk::open()?;
     fs::create_dir_all(desk.folder("tasks/decisions"))?;
     for (task, shown) in [("", true), ("T-0008", false)] {
@@ -452,7 +468,7 @@ fn a_closed_tasks_decision_stays_out_of_the_reader_s_prompt() -> Outcome {
             id: "P-0001".parse()?,
             at: AT.parse()?,
             said: "2026-12-20".parse()?,
-            words: "w".to_owned(),
+            words: format!("{}\nbut the {LAST}", "Ask the cook first. ".repeat(20)),
             settles: "the cellar key".to_owned(),
             task: Some(task.to_owned()).filter(|task| !task.is_empty()),
             source: "chat:1".parse()?,
@@ -484,6 +500,18 @@ fn a_closed_tasks_decision_stays_out_of_the_reader_s_prompt() -> Outcome {
         assert_eq!(done.status.code(), Some(0), "{done:?}");
         let asked = fs::read_to_string(desk.folder("home/asked")).unwrap_or_default();
         assert_eq!(asked.contains("the cellar key"), shown, "{asked}");
+        if shown {
+            let asked: Given = serde_json::from_str(&asked)?;
+            let told = |parts: &[Opened]| {
+                parts
+                    .iter()
+                    .any(|part| part.text.contains("the cellar key"))
+            };
+            assert!(told(&asked.opened), "its source is there to judge it by");
+            let whole = asked.opened.iter().any(|part| part.text.contains(LAST));
+            assert!(whole, "the owner's words are there to their end");
+            assert!(!told(&asked.have), "its own source is no double of it");
+        }
         assert_eq!(desk.note()?.0 == State::Live, shown);
         if shown {
             fs::remove_file(desk.folder("home/asked"))?;

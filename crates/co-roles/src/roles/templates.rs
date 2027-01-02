@@ -58,12 +58,15 @@ impl Part {
             "take",
             "idle",
             "stop",
+            "code",
         ],
     };
     /// The card of a member whose role is a company brief.
     pub const CONTRACTOR: Part = Part {
         path: "card/contractor.md",
-        blanks: &["name", "role", "read", "run", "skills", "idle", "stop"],
+        blanks: &[
+            "name", "role", "read", "run", "skills", "idle", "stop", "code",
+        ],
     };
     /// How the member reads its role card.
     pub const READ: Part = Part {
@@ -133,6 +136,11 @@ impl Part {
     /// What a member keeps of what it learned, where and how. Only a company whose prompts name `$keep` has it.
     pub const KEEP: Part = Part {
         path: "shared/keep.md",
+        blanks: &[],
+    };
+    /// How a member reads code with `co code`. Only a company whose cards name `$code` has it.
+    pub const CODE: Part = Part {
+        path: "shared/code.md",
         blanks: &[],
     };
     /// The team lead's pass after every position's verdict at a head.
@@ -229,6 +237,12 @@ impl Templates {
             .transpose()
     }
 
+    /// Whether the card `part` has a place for [`Part::CODE`].
+    pub fn names_code(&self, part: Part) -> bool {
+        self.read(part.path)
+            .is_ok_and(|text| Template(&text).holds("code"))
+    }
+
     /// What the role `key` looks for in a review, `brief/lens/<key>.md`; no text for a role without the file.
     pub fn lens(&self, key: &str) -> Result<String, PersonalityError> {
         let path = self.0.join("brief").join("lens").join(format!("{key}.md"));
@@ -257,8 +271,11 @@ impl Templates {
 
     /// Why a part cannot be filled in: its file is missing, or has a blank co does not know.
     pub fn check(&self) -> Vec<String> {
+        let cards = [Part::STANDING, Part::CONTRACTOR];
+        let code = cards.into_iter().any(|card| self.names_code(card));
         Part::ALL
             .iter()
+            .chain(code.then_some(&Part::CODE))
             .filter_map(|part| {
                 let values: Vec<(&str, &str)> =
                     part.blanks.iter().map(|blank| (*blank, "")).collect();

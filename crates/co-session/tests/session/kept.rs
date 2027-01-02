@@ -105,6 +105,12 @@ impl Read {
             },
             Fields::said("wake", Shape::text(&wake.to_string()), T, None),
             Fields::said(
+                "compacted",
+                Shape::text("<local-command-stdout>Compacted </local-command-stdout>"),
+                T,
+                None,
+            ),
+            Fields::said(
                 "result",
                 Shape::List(vec![Shape::block("tool_result", Shape::Absent)]),
                 T,

@@ -45,8 +45,8 @@ use crate::cmd::hook::heard::{
 
 /// Stands in the command that proposes a note, whose text holds every line the note quotes.
 const PROPOSES: &str = "memory propose";
-/// The most characters shown of one text of a step.
-const SHOWN: usize = 1_500;
+/// The most characters shown of one text that is opened beside a note.
+pub(crate) const SHOWN: usize = 1_500;
 /// The most characters shown of a command on one line.
 const COMMAND: usize = 160;
 

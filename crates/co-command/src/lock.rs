@@ -34,7 +34,6 @@ use co_core::{
     IfThere as _,
     OfPath as _,
     Replace as _,
-    SANDBOX,
 };
 use co_store::hooks::ReplaceAs as _;
 use regex::{
@@ -1116,18 +1115,6 @@ impl LockFolder {
     /// The script that starts a line, which Claude Code's `CLAUDE_CODE_SHELL_PREFIX` names.
     pub fn script(&self) -> PathBuf {
         self.folder.join("run")
-    }
-
-    /// The words that start `argv` under the whole lock, whoever asks: `argv` itself where this process runs under either lock
-    /// already, as a sign then does not read. macOS starts no second one, and `argv` reads there what the process itself may.
-    /// A lock whose files are not laid is an error.
-    pub fn holding(&self, argv: Vec<String>) -> io::Result<Vec<String>> {
-        if self.holds_this()? {
-            return Ok(argv);
-        }
-        let profile = self.folder.join(PROFILE).display().to_string();
-        let lead = [SANDBOX.to_owned(), "-f".to_owned(), profile];
-        Ok(lead.into_iter().chain(argv).collect())
     }
 
     /// Each file co lays there for `lock`, in its order: its name, its text and its mode. Who starts under the profile of
