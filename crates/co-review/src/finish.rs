@@ -13,6 +13,7 @@ use std::{
 };
 
 use co_core::{
+    AsksBy,
     At,
     Body,
     DecisionId,
@@ -23,6 +24,7 @@ use co_core::{
     PrState,
     PullRequestRef,
     Refusal,
+    RowEnd as RowEndToml,
     TEAM_LEAD,
     TaskId,
 };
@@ -64,8 +66,10 @@ use crate::{
         Work,
     },
     plan::{
+        Ended,
         HandFile,
         Planned,
+        Question,
     },
 };
 
@@ -175,6 +179,8 @@ pub(crate) struct RowEnd<'e> {
     pub(crate) by: &'e str,
     /// What the task's log keeps of it.
     pub(crate) finished: Finished,
+    /// Whether its merges end it, which each of its owners hears; else who ends it alone reads what is asked.
+    pub(crate) merged: bool,
     /// What the rows waited for before.
     pub(crate) before: &'e Waits,
     /// The open questions, read before the write.
@@ -203,6 +209,8 @@ pub struct Closed {
     pub named: Vec<PullRequestRef>,
     /// The open questions read before the write, kept for post-finish checks.
     pub questions: TaskQuestions,
+    /// What each member hears whose row it is; nobody hears of one that was given up.
+    pub ended: Vec<Ended>,
 }
 
 /// What `co finish` came to.
@@ -721,11 +729,13 @@ impl Company<'_> {
                 parts,
                 met,
                 beside: None,
+                asked: Vec::new(),
             };
             let end = RowEnd {
                 row,
                 by: &by,
                 finished,
+                merged: false,
                 before: &before,
                 questions: told.clone(),
             };
@@ -754,7 +764,8 @@ impl Company<'_> {
         let RowEnd {
             row,
             by,
-            finished,
+            mut finished,
+            merged,
             before,
             questions,
         } = end;
@@ -762,6 +773,22 @@ impl Company<'_> {
         let state = if given_up { "dropped" } else { "done" };
         let (held, now) = self.write_state(write, task_id, &row, state)?;
         self.end_built(write, task_id, by, (&held, &now))?;
+        let planned = Planned {
+            file: HandFile::Plan,
+            before: held,
+            after: now,
+            took_over: None,
+            owes: Vec::new(),
+            lost: Vec::new(),
+        };
+        let of = Subtask {
+            task: task_id.clone(),
+            row: row.id().to_owned(),
+        };
+        let told = write.load(task_id.as_str())?;
+        let taken = told.take_of(&row).map(|take| take.at);
+        let ended = self.asks_at_end(&told, (of, taken), merged, &planned)?;
+        finished.asked = ended.iter().filter_map(Ended::asked).collect();
         let (results, parts) = (finished.results.clone(), finished.parts.clone());
         let task = self.append(write, task_id.as_str(), finished.into(), None)?;
         self.print_decisions(write, task_id.as_str())?;
@@ -774,14 +801,7 @@ impl Company<'_> {
         };
         let others = if given_up { kept.left() } else { kept.opened() };
         Ok(Closed {
-            planned: Planned {
-                file: HandFile::Plan,
-                before: held,
-                after: now,
-                took_over: None,
-                owes: Vec::new(),
-                lost: Vec::new(),
-            },
+            planned,
             task,
             row,
             results,
@@ -790,7 +810,54 @@ impl Company<'_> {
             others,
             named: Vec::new(),
             questions,
+            ended,
         })
+    }
+
+    /// What each member hears whose row `of` of `task`, last taken at `taken`, ended, as `planned` has it, by its merges where
+    /// `merged` says so. Those for whom `[row_end]` is on are asked in their way, once for each row, where the question reaches them.
+    fn asks_at_end(
+        &self,
+        task: &Task,
+        (of, taken): (Subtask, Option<At>),
+        merged: bool,
+        planned: &Planned,
+    ) -> Result<Vec<Ended>, CompanyError> {
+        let roster = self.staff()?;
+        let mut ended = planned.ended(&roster);
+        // A row ends whatever the settings are.
+        let asks = RowEndToml::of(self.build).unwrap_or_else(|error| {
+            tracing::warn!(%error, "whom the end of a row asks is not known, so its members read the line on a note");
+            RowEndToml::default()
+        });
+        let own = self.member_of(task, &roster).unwrap_or(&self.session.id);
+        let asked_before = task.events.iter().any(|event| {
+            matches!(&event.body, Body::Finished(end) if end.row == of.row && !end.asked.is_empty())
+        });
+        for one in &mut ended {
+            let member = roster.by_session(&one.member);
+            let way = member.and_then(|it| asks.way(&it.name));
+            let Some(way) = way.filter(|_| merged || one.member == own) else {
+                continue;
+            };
+            one.question = match way {
+                _ if asked_before => Question::Nothing,
+                AsksBy::Sentence => Question::Sentence(of.clone()),
+                AsksBy::Drafts => {
+                    let summary = task.summaries.get(&of.row);
+                    // Another chat that was lent the conversation may have written it. One from before the take tells of other work.
+                    let own = summary.filter(|summary| {
+                        summary.by == one.member
+                            || taken.is_some_and(|taken| summary.at >= taken)
+                    });
+                    match own.map(|summary| summary.tried()).unwrap_or_default() {
+                        none if none.is_empty() => Question::Nothing,
+                        drafts => Question::Drafts(of.clone(), drafts),
+                    }
+                }
+            };
+        }
+        Ok(ended)
     }
 
     /// Writes `state` into the plan's cell of `row`. Answers the plan before and after.

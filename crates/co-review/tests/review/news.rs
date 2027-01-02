@@ -132,12 +132,8 @@ fn step(name: &str) -> StepTaken {
 fn finished(row: &str, dropped: Option<&str>) -> Finished {
     Finished {
         row: row.to_owned(),
-        results: Vec::new(),
         dropped: dropped.map(str::to_owned),
-        seen: None,
-        parts: Vec::new(),
-        met: Vec::new(),
-        beside: None,
+        ..Finished::default()
     }
 }
 

@@ -183,7 +183,7 @@ fn done_records_each_member_who_has_not_said_what_it_learned() -> Outcome {
             desk.co("manager").step(&desk.task, step, "")?;
         }
         for key in said {
-            desk.co(key).learned(&desk.task, Learned { note: None })?;
+            desk.co(key).learned(&desk.task, Learned::default())?;
         }
         let task = desk.co("manager").step(&desk.task, Step::Done, "")?;
         let owed: Vec<String> = owed.iter().map(|key| format!("local_{key}")).collect();

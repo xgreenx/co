@@ -213,12 +213,8 @@ impl Asks {
     fn ends(&self, member: &str, dropped: Option<&str>) {
         let finished = Finished {
             row: "Menu".into(),
-            results: Vec::new(),
             dropped: dropped.map(str::to_owned),
-            seen: None,
-            parts: Vec::new(),
-            met: Vec::new(),
-            beside: None,
+            ..Finished::default()
         };
         self.writes(member, finished);
     }

@@ -11,8 +11,10 @@ use candle_core::{
     Tensor,
 };
 use co_core::{
+    AsksBy,
     Build,
     Home,
+    RowEnd,
 };
 use co_memory::{
     Backend,
@@ -77,6 +79,41 @@ fn a_company_names_the_model_that_finds_its_notes() -> Result<(), Box<dyn Error>
     ))?;
     let refused = unsaid.1.expect_err("no word on the pooling").to_string();
     assert!(refused.contains("pooling"), "{refused}");
+    Ok(())
+}
+
+/// Breaks: ask somebody where the file says nothing; let `all` win over a name; or ask one member in both ways.
+#[test]
+fn the_end_of_a_row_asks_each_member_in_one_way() -> Result<(), Box<dyn Error>> {
+    let folder = tempfile::tempdir()?;
+    let build = Build::at(folder.path());
+    let ways = |table: &str| -> Result<[Option<AsksBy>; 3], Box<dyn Error>> {
+        let text = format!("only_way = true\n{table}");
+        fs::write(folder.path().join("memory.toml"), text)?;
+        MemoryToml::of(&build)?;
+        let asks = RowEnd::of(&build)?;
+        Ok(["ada", "bo", "cy"].map(|name| asks.way(name)))
+    };
+    let (sentence, drafts) = (Some(AsksBy::Sentence), Some(AsksBy::Drafts));
+    assert_eq!(RowEnd::of(&build)?, RowEnd::default(), "no file");
+    assert_eq!(ways("")?, [None; 3]);
+    assert_eq!(ways("[row_end]\nasks = \"nobody\"\n")?, [None; 3]);
+    assert_eq!(
+        ways("[row_end]\nasks = [\"ada\"]\ndrafts = [\"bo\"]\n")?,
+        [sentence, drafts, None]
+    );
+    assert_eq!(
+        ways("[row_end]\nasks = \"all\"\ndrafts = [\"bo\"]\n")?,
+        [sentence, drafts, sentence]
+    );
+    for wrong in [
+        "[row_end]\nasks = [\"ada\"]\ndrafts = [\"ada\"]\n",
+        "[row_end]\nasks = \"all\"\ndrafts = \"all\"\n",
+        "[row_end]\nasks = \"some\"\n",
+        "[row_end]\nask = \"all\"\n",
+    ] {
+        assert!(ways(wrong).is_err(), "{wrong}");
+    }
     Ok(())
 }
 
