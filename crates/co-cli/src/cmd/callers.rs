@@ -224,6 +224,9 @@ pub struct MakeArgs {
     /// A feature that is on beside those that cargo has on by itself: its name, or `<package>/<name>`.
     #[arg(long)]
     feature: Vec<Feature>,
+    /// Whether it leaves the code of its functions too, in the folder `flows` below that of the build.
+    #[arg(long, conflicts_with = "answers")]
+    functions: bool,
     /// How long one language's part of the code may take, such as `30m`.
     #[arg(long, value_parser = part, default_value = "30m")]
     part: Duration,
@@ -661,6 +664,7 @@ impl MakeArgs {
         let read_by = ReadBy {
             features: self.feature.iter().cloned().collect(),
             limits,
+            functions: self.functions,
             target: None,
         };
         let no_home = || refused(Path::new("the home folder"));

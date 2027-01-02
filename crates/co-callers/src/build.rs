@@ -324,8 +324,8 @@ impl Index {
             .collect();
         index.tests = Some(tests);
         index.remarks = compiled.remarks();
-        index.flows = Some(compiled.flows.clone());
         index.staged = compiled.staged.clone();
+        index.flows = index.staged.is_some().then(|| compiled.flows.clone());
         Ok(match compiled.others {
             true => index.cut(),
             false => index,

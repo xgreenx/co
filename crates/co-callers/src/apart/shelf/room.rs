@@ -53,7 +53,7 @@ pub(crate) struct Room {
 
 impl Shelf {
     /// Its room, once nobody else has it.
-    pub(crate) fn room(&self) -> Result<Room, ShelfError> {
+    fn room(&self) -> Result<Room, ShelfError> {
         let folder = self.folder.join(ROOM);
         folder.make_own().map_err(failed(&folder))?;
         let path = folder.join(LOCK);
@@ -61,6 +61,14 @@ impl Shelf {
             folder,
             lock: FileLock::open(&path).map_err(failed(&path))?,
         })
+    }
+
+    /// Its room, where there are files to bring.
+    pub(crate) fn room_for(
+        &self,
+        names: &BTreeSet<FlowName>,
+    ) -> Result<Option<Room>, ShelfError> {
+        (!names.is_empty()).then(|| self.room()).transpose()
     }
 
     /// Lets go of each file in its room that none of its commits names, by whichever version, and where the others take more

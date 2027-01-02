@@ -1316,8 +1316,8 @@ pub(crate) struct SoFar {
     left: Left,
     /// How many bytes of facts it may still read.
     room: u64,
-    /// Where it lays the code of functions.
-    staging: Staging,
+    /// Where it lays the code of functions; none where that is not asked for.
+    staging: Option<Staging>,
     /// The features of the settings that no package has yet.
     unknown: BTreeSet<Feature>,
     /// The incremental folders that the next build takes up.
@@ -1490,7 +1490,11 @@ impl Build<'_> {
             done: BTreeSet::new(),
             left: Left::default(),
             room: self.read_by.limits.facts(),
-            staging: Staging::fresh(self.folder, self.read_by.limits.facts())
+            staging: self
+                .read_by
+                .functions
+                .then(|| Staging::fresh(self.folder, self.read_by.limits.facts()))
+                .transpose()
                 .map_err(io_at(self.folder))?,
             unknown: self.read_by.features.clone(),
             kept: Kept::default(),
@@ -1564,7 +1568,7 @@ impl Build<'_> {
             fs::remove_file(&again).map_err(io_at(&again))?;
         }
         let mut compiled = so_far.compiled;
-        compiled.staged = Some(so_far.staging.folder().to_owned());
+        compiled.staged = so_far.staging.map(Staging::into_folder);
         if !so_far.passed_over {
             compiled.unknown = so_far.unknown;
         }
@@ -1929,7 +1933,7 @@ impl Build<'_> {
             }
         }
         for message in messages {
-            self.take(message, &workspace, &mut read, &mut so_far.staging)?;
+            self.take(message, &workspace, &mut read, so_far.staging.as_mut())?;
         }
         // The next build compiles it both ways again, whichever is taken.
         so_far.kept.folders.append(&mut read.kept.folders);
@@ -1979,7 +1983,7 @@ impl Build<'_> {
         message: Message,
         workspace: &Workspace,
         read: &mut Read,
-        staging: &mut Staging,
+        staging: Option<&mut Staging>,
     ) -> Result<(), CompileError> {
         let Some(id) = message.package_id else {
             return Ok(());
@@ -2053,14 +2057,16 @@ impl Build<'_> {
             read.compiled.unread.insert(root.to_owned(), why);
             return Ok(());
         }
-        let code = file.with_extension(flow::ENDING).open_below(self.folder);
-        read.compiled.flows.push(CrateFlow {
-            name: name.clone(),
-            package: package.clone(),
-            root: root.to_owned(),
-            with_tests: facts.with_tests,
-            code: staging.lay(&facts, code),
-        });
+        if let Some(staging) = staging {
+            let code = file.with_extension(flow::ENDING).open_below(self.folder);
+            read.compiled.flows.push(CrateFlow {
+                name: name.clone(),
+                package: package.clone(),
+                root: root.to_owned(),
+                with_tests: facts.with_tests,
+                code: staging.lay(&facts, code),
+            });
+        }
         workspace.keeps_ours(&mut facts);
         // What a build script writes stands in no file of the repository.
         let items = mem::take(&mut facts.items);
@@ -2237,7 +2243,6 @@ impl Build<'_> {
             (WRAPPER, program.as_os_str().to_owned()),
             (CLIPPY, clippy.as_os_str().to_owned()),
             (co_facts::MAKER, co_facts::CODE.into()),
-            (flow::ASKED, "1".into()),
             // Of a changed crate only what the change reaches is read again.
             ("CARGO_INCREMENTAL", "1".into()),
             ("CARGO_PROFILE_DEV_DEBUG", "0".into()),
@@ -2245,6 +2250,11 @@ impl Build<'_> {
             ("CARGO_TERM_COLOR", "never".into()),
         ] {
             env.0.insert(name.into(), value);
+        }
+        // What this process was started with says nothing of it.
+        env.0.remove(OsStr::new(flow::ASKED));
+        if self.read_by.functions {
+            env.0.insert(flow::ASKED.into(), "1".into());
         }
         if fenced.is_none() || self.whose.wall() == Wall::Callers {
             // A cache of whole crates, which a machine may name for every build, refuses incremental ones. Only our own fence

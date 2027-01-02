@@ -11,11 +11,13 @@ use std::{
         Path,
         PathBuf,
     },
+    sync::LazyLock,
 };
 
 use co_callers::{
     Build,
     Index,
+    ReadBy,
     Shelf,
 };
 use co_core::{
@@ -70,9 +72,38 @@ fn shop() -> Outcome<Program> {
     ])
 }
 
+/// How a repository is read whose functions' code is kept.
+static KEPT: LazyLock<ReadBy> = LazyLock::new(|| ReadBy {
+    functions: true,
+    ..ReadBy::default()
+});
+
+trait Keeps {
+    /// The index of `commit` with the code of its functions, as the process that makes it hands it on.
+    fn keeping(&self, commit: &Sha) -> Outcome<Index>;
+
+    /// That of the files as they are now.
+    fn kept_now(&self) -> Outcome<Index>;
+}
+
+impl Keeps for Program {
+    fn keeping(&self, commit: &Sha) -> Outcome<Index> {
+        let build = Build {
+            read_by: &KEPT,
+            ..self.build()
+        };
+        let index = build.index(commit, &System::default())?;
+        Ok(Index::read(index.written()?.as_slice())?)
+    }
+
+    fn kept_now(&self) -> Outcome<Index> {
+        self.keeping(&self.path().commit_all("the program").parse()?)
+    }
+}
+
 /// A shelf, and its room.
 struct Kept {
-    _state: TempDir,
+    state: TempDir,
     shelf: Shelf,
     room: PathBuf,
 }
@@ -83,7 +114,7 @@ impl Kept {
         Ok(Kept {
             shelf: Shelf::of(state.path(), &"a/shop".parse()?),
             room: state.path().join("indexes/a/shop/flows"),
-            _state: state,
+            state,
         })
     }
 
@@ -194,19 +225,19 @@ fn an_async_function_is_told_as_it_is_written() -> Outcome {
     let steps = ["cup::grind", "cup::boil", "pot::pour"];
     let program = shop()?;
     let kept = Kept::new()?;
-    let first = program.indexed()?;
+    let first = program.kept_now()?;
     kept.shelf.keep(&first, None)?;
     let cup = ("cup".to_owned(), false);
     let name = first.named()?[&cup].clone()?;
     assert_eq!(brewed(&kept.room, &name)?, steps);
 
     program.write("cup/src/lib.rs", &format!("{CUP}pub fn rinse() {{}}\n"))?;
-    let taken_up = program.indexed()?;
+    let taken_up = program.kept_now()?;
     let taken_up = taken_up.named()?[&cup].clone()?;
     assert_ne!(taken_up, name);
     let anew = shop()?;
     anew.write("cup/src/lib.rs", &format!("{CUP}pub fn rinse() {{}}\n"))?;
-    assert_eq!(anew.indexed()?.named()?[&cup].clone()?, taken_up);
+    assert_eq!(anew.kept_now()?.named()?[&cup].clone()?, taken_up);
     Ok(())
 }
 
@@ -216,11 +247,11 @@ fn an_async_function_is_told_as_it_is_written() -> Outcome {
 fn a_file_stays_as_long_as_a_commit_names_it() -> Outcome {
     let program = shop()?;
     let kept = Kept::new()?;
-    let first = program.indexed()?;
+    let first = program.kept_now()?;
     kept.shelf.keep(&first, None)?;
     let of_first = kept.files()?;
     program.write("cup/src/lib.rs", &format!("{CUP}pub fn rinse() {{}}\n"))?;
-    let second = program.indexed()?;
+    let second = program.kept_now()?;
     kept.shelf.keep(&second, None)?;
     let both = kept.files()?;
     let names = |index: &Index| -> Outcome<BTreeSet<String>> {
@@ -247,11 +278,11 @@ fn a_file_stays_as_long_as_a_commit_names_it() -> Outcome {
 fn the_oldest_commit_s_files_go_first_for_room() -> Outcome {
     let program = shop()?;
     let kept = Kept::new()?;
-    let first = program.indexed()?;
+    let first = program.kept_now()?;
     kept.shelf.keep(&first, None)?;
     let of_first = kept.files()?;
     program.write("cup/src/lib.rs", &format!("{CUP}pub fn rinse() {{}}\n"))?;
-    let second = program.indexed()?;
+    let second = program.kept_now()?;
     kept.shelf.keep(&second, None)?;
     let of_second: BTreeSet<String> = second.named()?.into_values().flatten().collect();
     let big = of_first.difference(&of_second).next().ok_or("no file")?;
@@ -288,7 +319,7 @@ impl FileOf for Shelf {
 fn files_go_with_their_index_from_shelf_to_shelf() -> Outcome {
     let program = shop()?;
     let kept = Kept::new()?;
-    let index = program.indexed()?;
+    let index = program.kept_now()?;
     kept.shelf.keep(&index, None)?;
     let pointed = kept.shelf.pointed();
     assert!(pointed.takes(&kept.shelf, index.commit(), Timestamp::now())?);
@@ -296,7 +327,7 @@ fn files_go_with_their_index_from_shelf_to_shelf() -> Outcome {
     assert_eq!(shelf.join("pointed/flows").flow_files()?, kept.files()?);
 
     let stranger_s = kept.shelf.stranger_s(7);
-    stranger_s.keep(&program.index_of(index.commit())?, None)?;
+    stranger_s.keep(&program.keeping(index.commit())?, None)?;
     let theirs = shelf.join("strangers/7");
     fs::write(theirs.join("left"), "")?;
     let open = [(7, index.commit().clone())].into();
@@ -333,6 +364,7 @@ fn a_build_goes_on_without_the_code_of_a_crate() -> Outcome {
         clippy_that(changes, &clippy)?;
         let build = Build {
             clippy: &clippy,
+            read_by: &KEPT,
             ..program.build()
         };
         let index = build.index(&commit, &System::default())?;
@@ -344,5 +376,28 @@ fn a_build_goes_on_without_the_code_of_a_crate() -> Outcome {
         let told = String::from_utf8(index.written()?)?;
         assert!(told.contains("brew"), "{why}");
     }
+    Ok(())
+}
+
+/// Breaks: write the code of functions where nobody asked, which doubles the time of a build after a change; or take an index
+/// without it for one that has it, once somebody asks.
+#[test]
+fn the_code_is_written_where_the_settings_ask_alone() -> Outcome {
+    let program = shop()?;
+    let kept = Kept::new()?;
+    let index = program.indexed()?;
+    assert!(!String::from_utf8(index.written()?)?.contains("\"flows\""));
+    kept.shelf.keep(&index, None)?;
+    assert!(!kept.room.exists());
+
+    let state = kept.state.path();
+    let now = Timestamp::UNIX_EPOCH;
+    assert!(!kept.shelf.is_due(index.commit(), None, now)?);
+    kept.shelf.keep_settings(&KEPT)?;
+    let asked = Shelf::of(state, &"a/shop".parse()?);
+    assert!(asked.is_due(index.commit(), None, now)?);
+    asked.keep(&program.keeping(index.commit())?, None)?;
+    assert!(!kept.files()?.is_empty());
+    assert!(!asked.is_due(index.commit(), None, now)?);
     Ok(())
 }

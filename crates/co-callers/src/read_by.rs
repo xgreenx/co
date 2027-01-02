@@ -18,6 +18,7 @@ use std::{
         Hash as _,
         Hasher as _,
     },
+    ops::Not,
     str::FromStr,
     time::Duration,
 };
@@ -26,6 +27,7 @@ use std::{
 pub static USUAL: ReadBy = ReadBy {
     features: BTreeSet::new(),
     limits: Limits::USUAL,
+    functions: false,
     target: None,
 };
 
@@ -38,21 +40,29 @@ pub struct ReadBy {
     /// How much one build may take.
     #[serde(default)]
     pub limits: Limits,
+    /// Whether the code of its functions is kept beside the index, for the checks that follow a value or the order of calls. A
+    /// build after a change takes about twice as long then.
+    #[serde(default, skip_serializing_if = "Not::not")]
+    pub functions: bool,
     /// The system that another machine compiles it for, as the compiler names it; none where this one does, for its own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub target: Option<String>,
 }
 
 impl ReadBy {
-    /// The [`MAKER`] of an index that is read so: another set of features tells of other code, and so does another system.
+    /// The [`MAKER`] of an index that is read so: another set of features tells of other code, and so does another system. One
+    /// without the code of functions is made anew where that is asked for.
     pub(crate) fn maker(&self) -> String {
-        if self.features.is_empty() && self.target.is_none() {
+        if self.features.is_empty() && self.target.is_none() && !self.functions {
             return MAKER.to_owned();
         }
         let mut hash = DefaultHasher::new();
         if let Some(target) = &self.target {
             // No feature's name holds a blank.
             format!("for {target}").hash(&mut hash);
+        }
+        if self.functions {
+            "with functions".hash(&mut hash);
         }
         for feature in &self.features {
             feature.to_string().hash(&mut hash);

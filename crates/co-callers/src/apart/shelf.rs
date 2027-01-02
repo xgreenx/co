@@ -540,8 +540,10 @@ impl Shelf {
             path.pack(&serde_json::to_vec(remarks).map_err(garbled(&path))?)?;
         }
         // Nobody lets a file go between its coming and the index that names it.
-        let room = self.room()?;
-        room.take_laid(index)?;
+        let room = self.room_for(&index.flow_names())?;
+        if let Some(room) = &room {
+            room.take_laid(index)?;
+        }
         let written = self.write((index.commit(), base), reading, Some(index));
         drop(room);
         written
@@ -596,9 +598,10 @@ impl Shelf {
             return Ok(false);
         }
         self.folder.make_own().map_err(failed(&self.folder))?;
-        let room = self.room()?;
-        if let Some(note) = own.note(commit)? {
-            room.take_from(own, &note.flows)?;
+        let names = own.note(commit)?.map(|note| note.flows).unwrap_or_default();
+        let room = self.room_for(&names)?;
+        if let Some(room) = &room {
+            room.take_from(own, &names)?;
         }
         // Whoever finds the index looks for the list beside it.
         for place in [Shelf::path_of_tests, Shelf::path] {

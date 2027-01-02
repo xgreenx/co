@@ -591,11 +591,12 @@ impl OwnCompiler {
             .collect()
     }
 
-    /// Those that turn its features on.
+    /// Those that turn its features on, and have it keep the code of its functions.
     fn features(by: &ReadBy) -> impl Iterator<Item = String> {
         by.features
             .iter()
             .map(|feature| format!("--feature={feature}"))
+            .chain(by.functions.then(|| "--functions".to_owned()))
     }
 
     /// What the folder of `place` is called.

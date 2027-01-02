@@ -145,8 +145,8 @@ impl Staging {
         Ok(Staging { folder, room })
     }
 
-    pub(crate) fn folder(&self) -> &Path {
-        &self.folder
+    pub(crate) fn into_folder(self) -> PathBuf {
+        self.folder
     }
 
     /// Lays the code of the crate of these `facts`, whose clippy wrote it to `file`, and tells where it lies. Code of other

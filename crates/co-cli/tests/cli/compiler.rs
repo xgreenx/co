@@ -1805,7 +1805,7 @@ fn the_table_says_how_each_repository_is_read() -> Outcome {
     };
     assert_eq!(compiler.settings(&repos)[&one], USUAL);
     let told = says(
-        "[features]\n\"acme/one\" = [\"more\", \"a/rest\"]\n[limits]\npart = \"1h\"\nfacts_mb = 512\n",
+        "functions = [\"acme/one\"]\n[features]\n\"acme/one\" = [\"more\", \"a/rest\"]\n[limits]\npart = \"1h\"\nfacts_mb = 512\n",
     )?;
     let limits = Limits {
         part: Duration::from_secs(60 * 60),
@@ -1817,6 +1817,7 @@ fn the_table_says_how_each_repository_is_read() -> Outcome {
         ReadBy {
             features,
             limits,
+            functions: true,
             target: None
         }
     );
@@ -1826,6 +1827,7 @@ fn the_table_says_how_each_repository_is_read() -> Outcome {
         ReadBy {
             features,
             limits,
+            functions: false,
             target: None
         }
     );
@@ -1842,6 +1844,7 @@ fn the_table_says_how_each_repository_is_read() -> Outcome {
         "[limits]\npart = \"25h\"\n",
         "[limits]\nfacts_mb = 0\n",
         "[features]\n\"acme/one\" = [\"--all\"]\n",
+        "functions = [\"acme\"]\n",
         "[features]\nacme = [\"more\"]\n",
     ] {
         assert!(says(wrong)?.is_empty(), "{wrong}");
@@ -1870,11 +1873,13 @@ fn a_build_is_told_its_features_and_its_limits() -> Outcome {
             part: Duration::from_secs(90 * 60),
             facts_mb: 512,
         },
+        functions: true,
         target: None,
     };
     let at = Place::Request(7);
     let made = compiler.index(&repo, at, world.path(), ToRead::of(&commit, &read_by));
-    let words = "--feature=more --feature=a/rest --part=1h 30m --facts-mb=512";
+    let words =
+        "--feature=more --feature=a/rest --functions --part=1h 30m --facts-mb=512";
     let told = made.expect_err("no commit").to_string();
     assert_eq!(told, words);
     Ok(())
