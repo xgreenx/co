@@ -44,7 +44,6 @@ use co_ledger::{
         Otherwise,
         People,
         Reader,
-        Reply,
         RowText,
         Says,
         Scales,
@@ -224,8 +223,6 @@ impl WordTold {
             otherwise,
             again,
             dropped,
-            same,
-            met,
             rows,
             ..
         } = given;
@@ -245,16 +242,15 @@ impl WordTold {
             .map(|one| ledger.difference_for(one, tasks, reader));
         let again = again.iter().map(|id| format!("{id} stands there too"));
         let dropped = dropped.iter().map(|id| format!("{id} is dropped there"));
-        let replied = same.iter().map(|one| one.finding);
-        let replied = replied.chain(met.iter().map(|one| one.finding));
-        let found = replied.clone().filter_map(|id| ledger.finding(id));
+        let replied: Vec<FindingId> = given.replies().map(|(id, _)| id).collect();
+        let found = replied.iter().filter_map(|id| ledger.finding(*id));
         let found = found.map(|(_, finding)| ledger.finding_for(finding, tasks, reader));
         let lines = otherwise.chain(again).chain(dropped).chain(found);
         let lines: String = lines.map(|line| format!("- {line}\n")).collect();
         WordTold {
             text: format!("The word on {order} stands{on}{with}.\n{lines}"),
             new,
-            replied: replied.collect(),
+            replied,
         }
     }
 }
@@ -373,16 +369,11 @@ impl Pen<'_> {
                 self.leads(Some(&read.row.row.task))?;
             }
         }
-        let same = word.same.iter();
-        let same = same.map(|one| (one.finding, Reply::Same(&one.why)));
-        let met = word.met.iter();
-        let met = met.map(|one| (one.finding, Reply::Met(one.difference)));
-        let replies: Vec<(FindingId, Reply<'_>)> = same.chain(met).collect();
-        if replies.is_empty() {
+        if word.replies().next().is_none() {
             return Ok(());
         }
         let people = People::load(self.office.store, self.build)?;
-        for (id, reply) in replies {
+        for (id, reply) in word.replies() {
             let Some((_, finding)) = ledger.finding(id) else {
                 continue;
             };

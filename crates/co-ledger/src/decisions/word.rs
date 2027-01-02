@@ -63,6 +63,7 @@ use super::{
     Moment,
     Reach,
     Reader,
+    Reply,
     Row,
     RowWork,
     Texts,
@@ -261,12 +262,18 @@ pub struct WordGiven {
 }
 
 impl WordGiven {
-    /// The findings that it answers: by a difference given in their place, by one that stood there already, and as no difference.
+    /// The findings that it answers: by a difference given in their place, as no difference, and by one that stood there already.
     pub fn answered(&self) -> impl Iterator<Item = FindingId> {
         let given = self.otherwise.iter().filter_map(|one| one.finding);
-        let met = self.met.iter().map(|one| one.finding);
-        let same = self.same.iter().map(|one| one.finding);
-        given.chain(met).chain(same)
+        given.chain(self.replies().map(|(finding, _)| finding))
+    }
+
+    /// The findings that it answers without a difference in their place, each with what it says of it.
+    pub fn replies(&self) -> impl Iterator<Item = (FindingId, Reply<'_>)> {
+        let same = self.same.iter();
+        let same = same.map(|one| (one.finding, Reply::Same(&one.why)));
+        let met = self.met.iter();
+        same.chain(met.map(|one| (one.finding, Reply::Met(one.difference))))
     }
 
     /// A word on `order` that says nothing yet.

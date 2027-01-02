@@ -269,11 +269,8 @@ impl Ledger {
     pub fn reply(&self, finding: FindingId) -> Option<(Reply<'_>, &str)> {
         let words = self.words_on(finding.order);
         let given = words.flat_map(|word| {
-            let same = word.same.iter().filter(move |one| one.finding == finding);
-            let same = same.map(|one| Reply::Same(&one.why));
-            let met = word.met.iter().filter(move |one| one.finding == finding);
-            let met = met.map(|one| Reply::Met(one.difference));
-            same.chain(met).map(|reply| (reply, word.by.as_str()))
+            let replies = word.replies().filter(move |(id, _)| *id == finding);
+            replies.map(|(_, reply)| (reply, word.by.as_str()))
         });
         given.last()
     }
@@ -296,10 +293,8 @@ impl Ledger {
 
     /// The findings whose last word waits for a second person, each with the task of its row.
     pub fn unseconded(&self) -> BTreeMap<FindingId, &TaskId> {
-        let said = self.given.iter().flat_map(|word| {
-            let same = word.same.iter().map(|one| one.finding);
-            same.chain(word.met.iter().map(|one| one.finding))
-        });
+        let said = self.given.iter().flat_map(WordGiven::replies);
+        let said = said.map(|(id, _)| id);
         let open = said.filter(|id| self.seconded(*id).is_none());
         open.filter_map(|id| {
             let (read, _) = self.finding(id)?;
