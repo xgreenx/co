@@ -480,6 +480,47 @@ fn a_value_is_followed_through_many_functions() {
     );
 }
 
+/// A function that answers itself, and two that answer each other.
+#[test]
+fn functions_that_answer_one_another_lead_to_no_answer() {
+    let mut draft = draft(false);
+    let answers = [
+        ("round", "round"),
+        ("one", "other_one"),
+        ("other_one", "one"),
+    ];
+    for (name, answer) in answers {
+        let of = |draft: &mut Draft, path: &str| {
+            vec![Value::Function(draft.name(format!("made::{path}")))]
+        };
+        let back = Write {
+            to: draft.place(0, false),
+            makes: Makes::Same,
+            of: of(&mut draft, answer),
+            line: 1,
+        };
+        let made = Write {
+            to: draft.place(0, false),
+            makes: Makes::Made(draft.name("made::Written".to_owned())),
+            of: of(&mut draft, name),
+            line: 2,
+        };
+        let call = ("path", None, draft.place(1, false));
+        draft.function(name, vec![back], call, Vec::new());
+        let call = ("path", None, draft.place(1, false));
+        draft.function(&format!("writes_{name}"), Vec::new(), call, vec![made]);
+    }
+    let check = "check it\nfind make of Written\nmust arg 1 from call of path";
+    assert_eq!(
+        says(vec![draft], check).0,
+        told([
+            ("writes_round", Open),
+            ("writes_one", Open),
+            ("writes_other_one", Open)
+        ])
+    );
+}
+
 /// The first place takes all that the check may take. The second one would be a plain no, and nobody looked at it.
 #[test]
 fn a_place_behind_the_bound_is_no_yes_and_no_no() {

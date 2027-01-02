@@ -27,20 +27,20 @@ pub(crate) struct Up {
     pub(crate) places: BTreeSet<Spot>,
     /// Why there may be more that is not seen.
     pub(crate) open: Option<String>,
-    /// Whether nothing above can settle it, so that no place is looked at.
-    pub(crate) ends: bool,
     /// What is not known, in place of a no, where nothing leads further up: a closure may run later than it is made.
     pub(crate) late: Option<String>,
 }
 
-/// What a question asks about the ways up to a place. Each has the same answer whenever it is asked about the same.
-pub(crate) struct Asks<Here, On, Top> {
+/// A question about the ways up to a place. Each of these has the same answer whenever it is asked about the same.
+pub(crate) trait Asks<'p, 'f> {
     /// What the ways inside of a spot's own function say, and whether one of them says nothing and goes on above.
-    pub(crate) here: Here,
+    fn here(&self, spot: Spot) -> (Ways<'p, 'f>, bool);
+
     /// Where the ways go on from the start of a function.
-    pub(crate) up: On,
+    fn up(&self, body: usize) -> Rc<Up>;
+
     /// Why it is a no where nothing leads to a function.
-    pub(crate) top: Top,
+    fn top(&self, body: usize) -> String;
 }
 
 /// What the ways up to the start of a function say.
@@ -58,15 +58,17 @@ struct Edge {
 }
 
 /// The ways up from the functions of a program, for one question.
-pub(crate) struct Above<'p, 'f> {
+pub(crate) struct Above<'p, 'f, Q> {
+    asks: Q,
     program: &'p Program<'f>,
     bound: Rc<Left>,
     known: RefCell<HashMap<usize, Said<'p, 'f>>>,
 }
 
-impl<'p, 'f> Above<'p, 'f> {
-    pub(crate) fn new(program: &'p Program<'f>, bound: Rc<Left>) -> Self {
+impl<'p, 'f, Q: Asks<'p, 'f>> Above<'p, 'f, Q> {
+    pub(crate) fn new(program: &'p Program<'f>, bound: Rc<Left>, asks: Q) -> Self {
         Self {
+            asks,
             program,
             bound,
             known: RefCell::new(HashMap::new()),
@@ -74,34 +76,25 @@ impl<'p, 'f> Above<'p, 'f> {
     }
 
     /// What all ways to `spot` say.
-    pub(crate) fn ways<Here, On, Top>(
-        &self,
-        spot: Spot,
-        asks: &Asks<Here, On, Top>,
-    ) -> Ways<'p, 'f>
-    where
-        Here: Fn(Spot) -> (Ways<'p, 'f>, bool),
-        On: Fn(usize) -> Rc<Up>,
-        Top: Fn(usize) -> String,
-    {
+    pub(crate) fn ways(&self, spot: Spot) -> Ways<'p, 'f> {
         let cut = || Ways::open(|| Left::WHY.to_owned());
         self.take_for(spot.body);
         if self.bound.is_over() {
             return cut();
         }
-        let (mut ways, goes_on) = (asks.here)(spot);
+        let (mut ways, goes_on) = self.asks.here(spot);
         if !goes_on {
             return ways;
         }
         let known = self.known.borrow().contains_key(&spot.body);
-        if !known && !self.work_out(spot.body, asks) {
+        if !known && !self.work_out(spot.body) {
             ways.add(cut());
             return ways;
         }
         if let Some(said) = self.known.borrow().get(&spot.body) {
             ways.add(said.ways.clone());
             if let Some(top) = said.top {
-                let why = (asks.top)(top);
+                let why = self.asks.top(top);
                 ways.add(Ways::no(move || why.clone()));
             }
         }
@@ -115,11 +108,7 @@ impl<'p, 'f> Above<'p, 'f> {
     }
 
     /// Finds what the ways up to the start of `body` say, and of each function on them; false where the bound ends it.
-    fn work_out<Here, On, Top>(&self, body: usize, asks: &Asks<Here, On, Top>) -> bool
-    where
-        Here: Fn(Spot) -> (Ways<'p, 'f>, bool),
-        On: Fn(usize) -> Rc<Up>,
-    {
+    fn work_out(&self, body: usize) -> bool {
         let mut known = self.known.borrow_mut();
         let mut new = HashMap::from([(body, Said::default())]);
         // For each function those from which a way goes on through it.
@@ -129,20 +118,19 @@ impl<'p, 'f> Above<'p, 'f> {
         while let Some(&body) = order.get(at) {
             at += 1;
             let mut said = Said::default();
-            let up = (asks.up)(body);
+            let up = self.asks.up(body);
             if let Some(why) = up.open.clone() {
                 said.ways.add(Ways::open(move || why.clone()));
             }
-            if up.places.is_empty() && up.open.is_none() && !up.ends {
+            if up.places.is_empty() && up.open.is_none() {
                 said.top = Some(body);
             }
-            let places = up.places.iter().filter(|_| !up.ends);
-            for &place in places {
+            for &place in &up.places {
                 self.take_for(place.body);
                 if self.bound.is_over() {
                     return false;
                 }
-                let (ways, goes_on) = (asks.here)(place);
+                let (ways, goes_on) = self.asks.here(place);
                 said.ways.add(ways);
                 if !goes_on {
                     continue;
