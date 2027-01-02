@@ -254,6 +254,16 @@ pub enum ConfigError {
         /// Why one alone counts.
         why: &'static str,
     },
+    /// A whole that has no room for one of its parts.
+    #[error(
+        "{place} is less than {part}, so nothing would ever begin: raise it, or take it out"
+    )]
+    Short {
+        /// The file and the setting.
+        place: String,
+        /// The setting of one part.
+        part: &'static str,
+    },
     /// A regular expression that does not compile.
     #[error("{place}: {source}")]
     Pattern {

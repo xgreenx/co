@@ -128,6 +128,8 @@ pub struct Wrong {
     pub field: Field,
     /// What is wrong.
     pub why: String,
+    /// The line as the writer wrote it, where several have its name.
+    pub wrote: Option<String>,
 }
 
 /// The form's lines as written.
@@ -256,17 +258,21 @@ impl Field {
         Wrong {
             field: self,
             why: why.into(),
+            wrote: None,
         }
     }
 }
 
 impl fmt::Display for Wrong {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let Wrong { field, why } = self;
+        let Wrong { field, why, wrote } = self;
+        write!(f, "{}: {why}", field.name())?;
+        if let Some(wrote) = wrote {
+            write!(f, "\n  you wrote: {}: {wrote}", field.name())?;
+        }
         write!(
             f,
-            "{}: {why}\n  right would be: {}: {}",
-            field.name(),
+            "\n  right would be: {}: {}",
             field.name(),
             field.example()
         )
@@ -538,7 +544,7 @@ impl Answers {
         }
         match self.proved()? {
             (_, "") => {
-                Err(Field::Proof
+                Err(Field::Quote
                     .wrong("copy the words that stand there behind the place"))
             }
             (_, words) => Ok(words),
@@ -549,6 +555,31 @@ impl Answers {
     pub fn names_place(&self) -> bool {
         let is_place = |shows: &Shows<'_>| matches!(shows, Shows::At(..));
         self.first(Field::Source).is_some() || self.proofs().iter().any(is_place)
+    }
+
+    /// What is wrong with `field`'s answer, because of `why`, under the line that the writer gave it in.
+    pub fn wrong(&self, field: Field, why: String) -> Wrong {
+        let given = self.given_in(field);
+        let is_proved = matches!(field, Field::Source | Field::Quote);
+        let wrote = match given == Field::Proof && is_proved {
+            true => self.proving(),
+            false => None,
+        };
+        Wrong {
+            wrote: wrote.map(str::to_owned),
+            ..given.wrong(why)
+        }
+    }
+
+    /// The `proof` line that [`Answers::proved`] takes for the source.
+    fn proving(&self) -> Option<&str> {
+        let rank = |line: &&str| match Shows::of(line) {
+            Shows::At(Said::Session, _) => 1,
+            Shows::At(..) => 0,
+            Shows::Told(_) => 2,
+        };
+        let lines = self.of(Field::Proof).filter(|line| !line.is_empty());
+        lines.min_by_key(rank)
     }
 
     /// The line that the writer gave `field`'s answer in: `proof` and `for` stand for several fields.
