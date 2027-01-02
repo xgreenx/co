@@ -3166,7 +3166,7 @@ impl Daemon for Stands {
 }
 
 /// Breaks: call a second person for a difference that the owner has the question on, or take their word for it; or print one that the
-/// owner said no to with the older words of a closed task to who is not its member.
+/// owner said no to with the older words of a closed task, or a later decision of that task, to who is not its member.
 #[test]
 fn a_second_person_hears_what_the_owner_has_and_no_closed_task() -> Outcome {
     let desk = Desk::open();
@@ -3192,6 +3192,8 @@ fn a_second_person_hears_what_the_owner_has_and_no_closed_task() -> Outcome {
         reach("task", Some("all"), "task"),
     )?;
     rule("Open them.", &desk.task, reach("task", Some("all"), "task"))?;
+    let later = "No lists for the cellar key.";
+    rule(later, "T-0008", reach("task", Some("all"), "task"))?;
     // The older ones are from before the order, and a line of the store holds their words.
     let log = desk.folder.root().join("decisions").join("events.jsonl");
     let held = fs::read_to_string(&log)?;
@@ -3249,6 +3251,7 @@ fn a_second_person_hears_what_the_owner_has_and_no_closed_task() -> Outcome {
     for text in [
         "P-0003/d1 waits for your word",
         "P-0003/d2: it stays with those who may read",
+        "P-0004, 2026-11-26: it stays with the members of T-0008.",
         "P-0003/d3: no second person is asked, as it waits for",
     ] {
         assert!(shown.contains(text), "{text}: {shown}");
@@ -3265,6 +3268,10 @@ fn a_second_person_hears_what_the_owner_has_and_no_closed_task() -> Outcome {
         why.contains("P-0003/d3 waits for no second person"),
         "{why}"
     );
+    let why = confirm(waits).expect_err("a later one is hidden");
+    assert!(why.to_string().contains("nobody is left"), "{why}");
+    lines.retain(|line| !line.contains(later));
+    fs::write(&log, lines.join("\n") + "\n")?;
     assert!(confirm(waits)?.contains("P-0001 settles it"));
     Ok(())
 }

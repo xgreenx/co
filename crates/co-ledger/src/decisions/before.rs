@@ -153,7 +153,7 @@ impl Fits {
 pub struct RowWork {
     /// Its text.
     pub text: RowText,
-    /// The repositories that it works in, and those of its requests.
+    /// The repositories that it works in, and those of its requests but of a design, which holds none of its work.
     pub repos: Vec<Repo>,
 }
 
@@ -161,7 +161,7 @@ impl RowWork {
     /// That of `row` of `task`, which is `id`.
     pub fn of(id: &TaskId, task: &Task, row: &PlanRow) -> RowWork {
         let mut repos = task.works_in(row);
-        let requests = task.requests_of(row.id(), Of::Any);
+        let requests = task.requests_of(row.id(), Of::Work);
         for request in requests.filter_map(|change| task.shown_by(change)) {
             if !repos.contains(&request.repo) {
                 repos.push(request.repo.clone());

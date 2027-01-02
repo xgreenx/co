@@ -130,6 +130,8 @@ use co_ledger::decisions::{
     Ledger,
     Mark,
     On,
+    Place,
+    Placed,
     WordGiven,
 };
 use co_messages::{
@@ -1232,6 +1234,7 @@ fn an_order_without_its_word_is_the_managers_and_its_row_the_leads() {
     let unplaced = Unplaced {
         order: "P-0001".parse().expect("a decision"),
         sentences: vec![1, 2],
+        unconfirmed: Vec::new(),
     };
     assert_eq!(manager.unplaced, [unplaced]);
     assert!(
@@ -1252,7 +1255,7 @@ fn an_order_without_its_word_is_the_managers_and_its_row_the_leads() {
     assert_eq!((other.unworded, other.unplaced), (Vec::new(), Vec::new()));
 }
 
-/// Breaks: leave out a difference that waits for a second person; name it to whoever gave it or to another; keep it once that one
+/// Breaks: leave out a difference that waits for a second person, or ask for another place for its sentence meanwhile; name it to whoever gave it or to another; keep it once that one
 /// spoke; say to nobody that none is left for it; or refuse everything for a difference whose order names a task that does not read.
 #[test]
 fn a_second_person_sees_the_older_decision_that_waits_for_them() {
@@ -1289,6 +1292,36 @@ fn a_second_person_sees_the_older_decision_that_waits_for_them() {
         by: "dry-team-lead".to_owned(),
         at: AT.parse().expect("a time"),
     };
+    let unplaced = |log_text: String| {
+        fs::write(log.join("events.jsonl"), log_text).expect("the ledger");
+        let next = desk.next("manager", None, &mut NoCarry);
+        next.expect("the moves").unplaced
+    };
+    let mut wish = word.clone();
+    wish.places = vec![Placed {
+        sentence: "Open them.".to_owned(),
+        place: Place::NotBuilt(id),
+        left: vec!["Open them.".to_owned()],
+    }];
+    wish.otherwise[0].not_built = true;
+    let owing = format!("{wanted},\"owes_word\":true");
+    let of_wish = [
+        added("P-0001", "2026-11-01", "Lists will do.", ""),
+        added("P-0002", "2026-12-17", "Open them. Be kind.", &owing),
+        wish.line().line().expect("a line") + "\n",
+    ];
+    let [open] = &unplaced(of_wish.concat())[..] else {
+        panic!("one order")
+    };
+    assert_eq!(
+        (&open.sentences[..], &open.unconfirmed[..]),
+        (&[2][..], &[id][..])
+    );
+    assert!(
+        open.to_string()
+            .contains("; P-0002/d1 waits for a second person"),
+        "{open}"
+    );
     let lines = [
         added("P-0001", "2026-11-01", "Lists will do.", ""),
         added("P-0002", "2026-12-17", "Open them.", &wanted),

@@ -423,20 +423,39 @@ impl fmt::Display for Unsaid {
 pub struct Unplaced {
     /// The order.
     pub order: DecisionId,
-    /// The numbers of the sentences.
+    /// The numbers of the sentences that somebody has to give a place.
     pub sentences: Vec<usize>,
+    /// The differences that get their sentences a place once a second person confirms the older decision behind each.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unconfirmed: Vec<DifferenceId>,
 }
 
 impl fmt::Display for Unplaced {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let Unplaced { order, sentences } = self;
-        let numbers: Vec<String> = sentences.iter().map(ToString::to_string).collect();
-        write!(
-            f,
-            "{order}, sentences {}: `co decision word {order}` with `--settled`, `--no-wish` or `--not-built`, or a feature that \
-             builds them by `co decision work`. `co decision show {order}` has the words",
-            numbers.join(", ")
-        )
+        let Unplaced {
+            order,
+            sentences,
+            unconfirmed,
+        } = self;
+        write!(f, "{order}")?;
+        if !sentences.is_empty() {
+            let numbers: Vec<String> =
+                sentences.iter().map(ToString::to_string).collect();
+            write!(
+                f,
+                ", sentences {}: `co decision word {order}` with `--settled`, `--no-wish` or `--not-built`, or a feature that \
+                 builds them by `co decision work`. `co decision show {order}` has the words",
+                numbers.join(", ")
+            )?;
+        }
+        for id in unconfirmed {
+            write!(
+                f,
+                "; {id} waits for a second person, who says whether older words settle its sentence: give that one no other \
+                 place meanwhile"
+            )?;
+        }
+        Ok(())
     }
 }
 
@@ -1155,9 +1174,10 @@ impl Next {
             }
             if let Some(states) = questions.differences().filter(|_| manager) {
                 let open = words.open_orders(states).into_iter();
-                let unplaced = open.map(|(order, sentences)| Unplaced {
-                    order: order.id,
-                    sentences,
+                let unplaced = open.map(|open| Unplaced {
+                    order: open.order.id,
+                    sentences: open.sentences,
+                    unconfirmed: open.unconfirmed,
                 });
                 next.unplaced = unplaced.collect();
             }

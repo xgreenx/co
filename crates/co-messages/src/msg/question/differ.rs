@@ -95,10 +95,18 @@ impl Differ {
             ),
         };
         TooLong::check(&said).map_err(|_| {
-            Refusal::new(format!(
-                "the owner's words that {id} is from are too long for one question, and co cuts none of them: say it on the number \
-                 of a sentence, and where that is too long by itself, ask for its part as a feature's words"
-            ))
+            let newer = TooLong::check(&format!("You said: “{}”", words.trim()));
+            match older.filter(|_| newer.is_ok()) {
+                Some((_, before)) => Refusal::new(format!(
+                    "the words of {} behind {id} are too long for one question beside the newer ones, and co cuts none of them: \
+                     quote a shorter part of them",
+                    before.decision
+                )),
+                None => Refusal::new(format!(
+                    "the owner's words that {id} is from are too long for one question, and co cuts none of them: say it on the \
+                     number of a sentence, and where that is too long by itself, ask for its part as a feature's words"
+                )),
+            }
         })?;
         let proposed = instead.proposed.trim().trim_end_matches('.');
         let (what, yes, no) = match (difference.not_built, older) {

@@ -45,6 +45,17 @@ use crate::{
     projects::Projects,
 };
 
+/// An order that owes a word and has a sentence without a place.
+#[derive(Clone, Debug)]
+pub struct OpenOrder<'o> {
+    /// The order.
+    pub order: &'o Decision,
+    /// The numbers of the sentences that somebody has to give a place.
+    pub sentences: Vec<usize>,
+    /// The differences that get their sentences a place once a second person confirms the older decision behind each.
+    pub unconfirmed: Vec<DifferenceId>,
+}
+
 /// The word on the orders of a ledger, at a moment.
 pub struct OrderWords<'t, L, T: Tasks + ?Sized> {
     ledger: L,
@@ -193,16 +204,23 @@ impl<'t, L: Borrow<Ledger>, T: Tasks + ?Sized> OrderWords<'t, L, T> {
         Ok((numbers, unsettled))
     }
 
-    /// Each order that owes a word and has a sentence without a place, with the numbers of these sentences.
-    pub fn open_orders(&self, states: &DifferenceStates) -> Vec<(&Decision, Vec<usize>)> {
+    /// Each order that owes a word and has a sentence without a place.
+    pub fn open_orders(&self, states: &DifferenceStates) -> Vec<OpenOrder<'_>> {
         let owing = self.holding().into_iter().filter(|order| order.owes_word);
         let open = owing.filter_map(|order| {
-            let numbers = self
+            let (mut sentences, mut waiting) = self
                 .sentences(order, states)
-                .map(|(numbers, _)| numbers)
                 .inspect_err(|error| tracing::warn!(order = %order.id, %error, "the words of an order do not read"))
                 .unwrap_or_default();
-            (!numbers.is_empty()).then_some((order, numbers))
+            waiting.retain(|(_, _, stand)| *stand == DifferenceStand::Unconfirmed);
+            sentences.retain(|number| waiting.iter().all(|(one, _, _)| one != number));
+            let unconfirmed: Vec<_> = waiting.into_iter().map(|(_, id, _)| id).collect();
+            let is_open = !sentences.is_empty() || !unconfirmed.is_empty();
+            is_open.then_some(OpenOrder {
+                order,
+                sentences,
+                unconfirmed,
+            })
         });
         open.collect()
     }

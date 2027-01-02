@@ -105,8 +105,11 @@ impl fmt::Display for CaseTold<'_, '_> {
             )?;
         }
         for (one, texts) in later {
-            writeln!(f, "{}, {}:", one.id, one.said.short())?;
-            write!(f, "{}", Quoted(&texts.words))?;
+            write!(f, "{}, {}:", one.id, one.said.short())?;
+            match &texts.kept_by {
+                Some(task) => writeln!(f, " it stays with the members of {task}.")?,
+                None => write!(f, "\n{}", Quoted(&texts.words))?,
+            }
         }
         writeln!(
             f,

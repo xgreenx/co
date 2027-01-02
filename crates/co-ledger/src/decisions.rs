@@ -54,7 +54,10 @@ pub use kept::{
     KeptLedger,
     ReadLedger,
 };
-pub use lacking::OrderWords;
+pub use lacking::{
+    OpenOrder,
+    OrderWords,
+};
 pub use message::{
     Cuts,
     EntryId,

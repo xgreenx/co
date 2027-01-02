@@ -2474,6 +2474,16 @@ fn a_difference_from_an_order_is_asked_of_the_owner() -> Result<(), Box<dyn Erro
             by: Some("P-0002=a waiter may say it; fits: the same hall".parse()?),
             ..differs("P-0001/d7", "a waiter sings it")?
         },
+        Difference {
+            by: Some(
+                format!(
+                    "P-0002={}; fits: the same hall",
+                    "it may be sung ".repeat(30)
+                )
+                .parse()?,
+            ),
+            ..differs("P-0001/d8", "a choir sings it")?
+        },
     ];
     let lines = [
         order("P-0001", task.as_str())?.log_line(),
@@ -2549,6 +2559,12 @@ fn a_difference_from_an_order_is_asked_of_the_owner() -> Result<(), Box<dyn Erro
             details.why
         );
     }
+
+    let long = asks("P-0001/d8").expect_err("the older words are too long");
+    assert!(
+        long.contains("the words of P-0002 behind P-0001/d8 are too long"),
+        "{long}"
+    );
 
     let newer = Decision {
         supersedes: Some("P-0002".parse()?),
