@@ -31,6 +31,14 @@ struct Answered {
     message: Option<Message>,
 }
 
+impl Answered {
+    /// What the model read; none for an answer that Claude Code wrote itself, such as that of a failed call, whose usage is 0.
+    fn read(&self) -> Option<u64> {
+        let read = self.message.as_ref()?.usage.read();
+        (read > 0).then_some(read)
+    }
+}
+
 #[derive(Deserialize)]
 struct Message {
     usage: Usage,
@@ -95,19 +103,14 @@ impl Transcript {
         let end = file.metadata()?.len();
         let mut lines = Backwards::<Answered>::before(file, end, &KINDS)?;
         while let Some(answered) = lines.next() {
-            let Answered {
-                is_sidechain,
-                subtype,
-                message,
-                ..
-            } = answered?;
-            let is_compacted = subtype.as_deref() == Some(COMPACTED);
-            if is_sidechain || !is_compacted && message.is_none() {
+            let answered = answered?;
+            let is_compacted = answered.subtype.as_deref() == Some(COMPACTED);
+            let read = answered.read().filter(|_| !is_compacted);
+            if answered.is_sidechain || !is_compacted && read.is_none() {
                 continue;
             }
-            let read = message.filter(|_| !is_compacted);
             return Ok(ContextSize {
-                read: read.map(|message| message.usage.read()),
+                read,
                 since: end.saturating_sub(lines.at()),
             });
         }
@@ -123,20 +126,15 @@ impl Transcript {
         let end = file.metadata()?.len();
         let mut is_compacted = false;
         for answered in Backwards::<Answered>::before(file, end, &KINDS)? {
-            let Answered {
-                is_sidechain,
-                timestamp: at,
-                subtype,
-                message,
-            } = answered?;
-            if is_sidechain {
+            let answered = answered?;
+            if answered.is_sidechain {
                 continue;
             }
-            is_compacted |= subtype.as_deref() == Some(COMPACTED);
-            if let Some(message) = message {
+            is_compacted |= answered.subtype.as_deref() == Some(COMPACTED);
+            if let Some(tokens) = answered.read() {
                 return Ok(Some(Call {
-                    tokens: message.usage.read(),
-                    at,
+                    tokens,
+                    at: answered.timestamp,
                     is_compacted,
                 }));
             }

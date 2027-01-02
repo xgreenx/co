@@ -732,7 +732,7 @@ impl Case {
                 }
                 (MovesRoute::NAME, _, _) => Answer::of(&Moves::default()),
                 (FreshRoute::NAME, Some(Written::Fresh(asked)), _) if !asked.clears => Answer::of(&taken.1.lock().expect("the queue").due),
-                (ReviewsRoute::NAME, Some(Written::Conversation(asked)), _) => Answer::of(&(taken.1.lock().expect("the queue").reviews.as_ref() == Some(asked))),
+                (ReviewsRoute::NAME, Some(Written::Conversation(asked)), _) => Answer::of(&(taken.1.lock().expect("the queue").reviews == Some(asked))),
                 (BehindRoute::NAME, _, _) => Answer::of(&taken.1.lock().expect("the queue").behind),
                 (ActionRoute::NAME, Some(Written::Held(Which::Own(conversation))), _) => {
                     let about = format!("developer/ask/{conversation}");
