@@ -342,7 +342,7 @@ impl<'p, 'f> Origin<'p, 'f> {
             let Some(lent) = call
                 .args
                 .iter()
-                .position(|arg| code.lent(arg).is_some_and(|lent| meet(&lent, place)))
+                .position(|arg| code.lent(arg).is_some_and(|lent| lent.meets(place)))
             else {
                 continue;
             };
@@ -650,16 +650,6 @@ enum Part<'s> {
     Whole,
 }
 
-/// Whether one of the places is a part of the other.
-fn meet(one: &Place, other: &Place) -> bool {
-    one.local == other.local
-        && one
-            .steps
-            .iter()
-            .zip(&other.steps)
-            .all(|(one, two)| one == two)
-}
-
 /// The writes to a place that a spot may still see.
 struct Reaching {
     /// Those that give it whole.
@@ -716,7 +706,7 @@ impl Reaching {
     }
 
     fn takes(&mut self, spot: Spot, to: &Place, place: &Place) -> bool {
-        if !meet(to, place) {
+        if !to.meets(place) {
             return false;
         }
         let whole = to.steps.len() <= place.steps.len();

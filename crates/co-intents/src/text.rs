@@ -38,6 +38,11 @@ pub enum Wrong {
     /// The check has no line `must`.
     #[error("the check has no line `must`: what has to hold there?")]
     Aimless,
+    /// `not after`, which would hold where it ran on some ways.
+    #[error(
+        "`not after` is not asked: `not maybe after call of` holds where it ran on no way"
+    )]
+    SomeWays,
     /// It is asked of a place that has no such thing.
     #[error("`{asked}` is asked of `{of}` alone")]
     Unfit {
@@ -362,7 +367,10 @@ impl<'t> Words<'t> {
                         `by ?`, `out of a loop` or `names every variant`";
         let first = self.want(expected)?;
         Ok(match first.said.as_str() {
-            "not" => Ask::Not(Box::new(self.ask()?)),
+            "not" => match self.ask()? {
+                Ask::After(_) => return Err(first.wrong(Wrong::SomeWays)),
+                ask => Ask::Not(Box::new(ask)),
+            },
             "in" => Ask::In(self.named()?),
             "arg" | "field" => {
                 let which = self.want("its name or its number from 1")?;

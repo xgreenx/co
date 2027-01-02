@@ -263,12 +263,17 @@ impl<'p, 'f> Run<'p, 'f> {
                 put(spot, Kind::Handed);
             }
             for body in program.bodies_of(path) {
-                let of = program.bodies[*body].facts.implements.as_deref();
-                let through = of.map_or(&[][..], |of| program.callers(of));
-                for spot in through {
+                let Some(of) = &program.bodies[*body].facts.implements else {
+                    continue;
+                };
+                for spot in program.callers(of) {
                     if program.call(*spot).is_some_and(|call| call.dynamic) {
                         put(spot, Kind::Maybe(path));
                     }
+                }
+                // The facts name a type's function that is handed on by its trait alone.
+                for spot in program.handed(of) {
+                    put(spot, Kind::Handed);
                 }
             }
         }

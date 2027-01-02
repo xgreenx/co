@@ -33,6 +33,16 @@ pub(crate) struct Spot {
 }
 
 impl Place {
+    /// Whether one of the places is a part of the other.
+    pub(crate) fn meets(&self, other: &Self) -> bool {
+        self.local == other.local
+            && self
+                .steps
+                .iter()
+                .zip(&other.steps)
+                .all(|(one, two)| one == two)
+    }
+
     /// The field that it is, or that it lies in.
     fn field(&self) -> Option<&str> {
         self.steps.iter().rev().find_map(|step| match step {
@@ -182,19 +192,38 @@ impl<'f> Code<'f> {
     }
 }
 
+/// What stands under each path, in the order of the facts.
+struct Index<'f, V>(HashMap<&'f str, Vec<V>>);
+
+impl<V> Default for Index<'_, V> {
+    fn default() -> Self {
+        Self(HashMap::new())
+    }
+}
+
+impl<'f, V> Index<'f, V> {
+    fn put(&mut self, path: &'f str, value: V) {
+        self.0.entry(path).or_default().push(value);
+    }
+
+    fn at(&self, path: &str) -> &[V] {
+        self.0.get(path).map_or(&[], Vec::as_slice)
+    }
+}
+
 /// All crates that were read.
 pub struct Program<'f> {
     crates: Vec<&'f str>,
     pub(crate) bodies: Vec<Code<'f>>,
-    by_path: HashMap<&'f str, Vec<usize>>,
-    callers: HashMap<&'f str, Vec<Spot>>,
-    handed: HashMap<&'f str, Vec<Spot>>,
-    makers: HashMap<&'f str, Vec<Spot>>,
+    by_path: Index<'f, usize>,
+    callers: Index<'f, Spot>,
+    handed: Index<'f, Spot>,
+    makers: Index<'f, Spot>,
     /// Where a field is given something by itself, and where it is lent to be changed.
-    setters: HashMap<&'f str, Vec<Spot>>,
-    lenders: HashMap<&'f str, Vec<Spot>>,
+    setters: Index<'f, Spot>,
+    lenders: Index<'f, Spot>,
     closures: HashMap<(usize, &'f str), Vec<Spot>>,
-    implementing: HashMap<&'f str, Vec<usize>>,
+    implementing: Index<'f, usize>,
     types: HashMap<&'f str, &'f Type>,
 }
 
@@ -204,14 +233,14 @@ impl<'f> Program<'f> {
         let mut program = Self {
             crates: facts.iter().map(|one| one.name.as_str()).collect(),
             bodies: Vec::new(),
-            by_path: HashMap::new(),
-            callers: HashMap::new(),
-            handed: HashMap::new(),
-            makers: HashMap::new(),
-            setters: HashMap::new(),
-            lenders: HashMap::new(),
+            by_path: Index::default(),
+            callers: Index::default(),
+            handed: Index::default(),
+            makers: Index::default(),
+            setters: Index::default(),
+            lenders: Index::default(),
             closures: HashMap::new(),
-            implementing: HashMap::new(),
+            implementing: Index::default(),
             types: HashMap::new(),
         };
         program.crates.sort_unstable();
@@ -229,9 +258,9 @@ impl<'f> Program<'f> {
 
     fn take(&mut self, home: usize, body: &'f Body) {
         let number = self.bodies.len();
-        put(&mut self.by_path, &body.path, number);
+        self.by_path.put(&body.path, number);
         if let Some(of) = &body.implements {
-            put(&mut self.implementing, of, number);
+            self.implementing.put(of, number);
         }
         for (block, one) in body.blocks.iter().enumerate() {
             let spot = |at| Spot {
@@ -241,7 +270,7 @@ impl<'f> Program<'f> {
             };
             for (at, write) in one.writes.iter().enumerate() {
                 match &write.makes {
-                    Makes::Made(path) => put(&mut self.makers, path, spot(at)),
+                    Makes::Made(path) => self.makers.put(path, spot(at)),
                     Makes::Closure(path) => {
                         let made = self.closures.entry((home, path)).or_default();
                         made.push(spot(at));
@@ -249,7 +278,7 @@ impl<'f> Program<'f> {
                     _ => {}
                 }
                 if let Some(field) = write.to.field() {
-                    put(&mut self.setters, field, spot(at));
+                    self.setters.put(field, spot(at));
                 }
                 let lends = write.makes == Makes::Borrow
                     && body.locals[write.to.local].1.starts_with("&mut");
@@ -257,18 +286,18 @@ impl<'f> Program<'f> {
                     && lends
                     && let Some(field) = of.field()
                 {
-                    put(&mut self.lenders, field, spot(at));
+                    self.lenders.put(field, spot(at));
                 }
                 self.hand(&write.of, spot(at));
             }
             if let End::Call(call) = &one.end {
                 let end = spot(one.writes.len());
-                put(&mut self.callers, &call.to, end);
+                self.callers.put(&call.to, end);
                 if call.real != call.to {
-                    put(&mut self.callers, &call.real, end);
+                    self.callers.put(&call.real, end);
                 }
                 if let Some(field) = call.result.field() {
-                    put(&mut self.setters, field, end);
+                    self.setters.put(field, end);
                 }
                 self.hand(&call.args, end);
             }
@@ -283,7 +312,7 @@ impl<'f> Program<'f> {
     fn hand(&mut self, values: &'f [Value], spot: Spot) {
         for value in values {
             if let Value::Function(path) = value {
-                put(&mut self.handed, path, spot);
+                self.handed.put(path, spot);
             }
         }
     }
@@ -306,32 +335,32 @@ impl<'f> Program<'f> {
 
     /// The bodies with this path: a library and its program may share one, and so do functions that a macro writes.
     pub(crate) fn bodies_of(&self, path: &str) -> &[usize] {
-        self.by_path.get(path).map_or(&[], Vec::as_slice)
+        self.by_path.at(path)
     }
 
     /// Where a function is called, by its own path or as the trait's function that it is.
     pub(crate) fn callers(&self, path: &str) -> &[Spot] {
-        self.callers.get(path).map_or(&[], Vec::as_slice)
+        self.callers.at(path)
     }
 
     /// Where a function is handed on as a value.
     pub(crate) fn handed(&self, path: &str) -> &[Spot] {
-        self.handed.get(path).map_or(&[], Vec::as_slice)
+        self.handed.at(path)
     }
 
     /// Where a struct or a variant is made.
     pub(crate) fn makers(&self, path: &str) -> &[Spot] {
-        self.makers.get(path).map_or(&[], Vec::as_slice)
+        self.makers.at(path)
     }
 
     /// Where a field is given something by itself.
     pub(crate) fn setters(&self, field: &str) -> &[Spot] {
-        self.setters.get(field).map_or(&[], Vec::as_slice)
+        self.setters.at(field)
     }
 
     /// Where a field is lent to be changed.
     pub(crate) fn lenders(&self, field: &str) -> &[Spot] {
-        self.lenders.get(field).map_or(&[], Vec::as_slice)
+        self.lenders.at(field)
     }
 
     /// Where the closure with this body is made; none where several have its path.
@@ -346,7 +375,7 @@ impl<'f> Program<'f> {
 
     /// Our functions that a call of this trait's function may run.
     pub(crate) fn implementing(&self, of: &str) -> &[usize] {
-        self.implementing.get(of).map_or(&[], Vec::as_slice)
+        self.implementing.at(of)
     }
 
     pub(crate) fn type_of(&self, path: &str) -> Option<&'f Type> {
@@ -384,8 +413,8 @@ impl<'f> Program<'f> {
     pub(crate) fn functions(&self) -> BTreeSet<&'f str> {
         self.own()
             .into_iter()
-            .chain(self.callers.keys().copied())
-            .chain(self.handed.keys().copied())
+            .chain(self.callers.0.keys().copied())
+            .chain(self.handed.0.keys().copied())
             .filter(|path| !path.is_empty())
             .collect()
     }
@@ -397,12 +426,12 @@ impl<'f> Program<'f> {
                 .iter()
                 .any(|one| !self.bodies[*one].is_closure())
         };
-        self.by_path.keys().copied().filter(item).collect()
+        self.by_path.0.keys().copied().filter(item).collect()
     }
 
     /// The structs and variants that are made somewhere.
     pub(crate) fn made(&self) -> BTreeSet<&'f str> {
-        self.makers.keys().copied().collect()
+        self.makers.0.keys().copied().collect()
     }
 
     /// The enums whose variants are known.
@@ -410,8 +439,4 @@ impl<'f> Program<'f> {
         let of = self.types.iter().filter(|(_, of)| !of.variants.is_empty());
         of.map(|(path, _)| *path).collect()
     }
-}
-
-fn put<'f, V>(into: &mut HashMap<&'f str, Vec<V>>, key: &'f str, value: V) {
-    into.entry(key).or_default().push(value);
 }
