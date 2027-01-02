@@ -23,7 +23,7 @@ use std::fs;
 use tempfile::TempDir;
 
 /// What the check of these lines finds in `small.rs` with the groups of `list`, or why it does not run.
-pub(super) fn run(list: &str, lines: &str) -> Result<Answer, String> {
+pub fn run(list: &str, lines: &str) -> Result<Answer, String> {
     let folder = TempDir::new().expect("a folder");
     fs::write(folder.path().join("small.flow"), &*SMALL).expect("the facts");
     let facts = CrateFacts::read(folder.path()).expect("facts");
@@ -34,7 +34,7 @@ pub(super) fn run(list: &str, lines: &str) -> Result<Answer, String> {
     answer.map_err(|why| why.to_string())
 }
 
-pub(super) fn says(list: &str, lines: &str) -> Vec<(String, Says)> {
+pub fn says(list: &str, lines: &str) -> Vec<(String, Says)> {
     says_of(run(list, lines).expect("an answer"))
 }
 
