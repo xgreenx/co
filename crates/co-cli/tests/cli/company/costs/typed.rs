@@ -501,6 +501,7 @@ pub(super) const UNMEASURED: &[&str] = &[
     "hook brought",
     "hook triggers",
     "init",
+    "kept-checks",
     "lock",
     "look fails",
     "look later",

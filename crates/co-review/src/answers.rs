@@ -71,6 +71,7 @@ pub use asking::{
     AskedAt,
     AskedTask,
     ByContent,
+    CodeChecks,
     Looked,
     ToAuthor,
     ToReview,
@@ -627,7 +628,7 @@ impl fmt::Display for Grounds {
 
 /// How the reviewer judged one answer.
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
-struct Judged {
+pub(crate) struct Judged {
     #[serde(flatten)]
     of: Question,
     judgement: Judgement,

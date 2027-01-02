@@ -82,6 +82,7 @@ use co_lints::{
 use co_messages::queue::QueueCheck;
 use co_review::answers::{
     Callers,
+    CodeChecks,
     NoCallers,
 };
 use co_store::roster::Session;
@@ -930,8 +931,9 @@ impl RealGh<'_> {
                 let followed = InClone::at(self.company, &cwd);
                 let callers: &dyn Callers =
                     followed.as_ref().map_or(&NoCallers, |clone| clone);
-                let why =
-                    co.stays_draft(&github, &pr, callers, linted, self.kept(&pr)?)?;
+                let kept = self.kept(&pr)?;
+                let checks = CodeChecks { linted, kept };
+                let why = co.stays_draft(&github, &pr, callers, checks)?;
                 Ok(why.map(|why| format!("{} stays a draft: {why}", pr.reference)))
             }
         }

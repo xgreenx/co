@@ -63,7 +63,7 @@ impl Company<'_> {
     }
 
     /// What they say of `pr` for its reader to post, where it is not known to be ours; none where there is nothing.
-    pub(super) fn kept_outside(
+    pub(crate) fn kept_outside(
         &self,
         pr: &PullRequest,
     ) -> Result<Option<String>, Refusal> {

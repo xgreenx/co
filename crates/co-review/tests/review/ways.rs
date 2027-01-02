@@ -31,6 +31,7 @@ use co_fixtures::tasks::{
 use co_review::answers::{
     AskedAt,
     Callers,
+    CodeChecks,
     GivenAnswers,
 };
 
@@ -330,7 +331,7 @@ fn a_draft_is_asked_about_its_ways_once_it_has_an_index() -> Outcome {
     let pr = case.github.prs.get(URL).ok_or("the request")?;
     let stays = |index: &dyn Callers| {
         let co = case.desk.co("developer");
-        co.stays_draft(&case.github, pr, index, None, None)
+        co.stays_draft(&case.github, pr, index, CodeChecks::default())
     };
     let none = Index::awaited();
     let said = case.follow(&none, None)?;

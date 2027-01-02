@@ -72,6 +72,7 @@ use co_review::{
         AskedAt,
         AskedTask,
         Callers,
+        CodeChecks,
         GivenAnswers,
         Looked,
         NoCallers,
@@ -379,6 +380,14 @@ pub(crate) struct Case {
 }
 
 impl Case {
+    /// What the lints found in the change, which no kept check read.
+    fn lints(&self) -> CodeChecks<'_> {
+        CodeChecks {
+            linted: self.linted.as_ref(),
+            kept: None,
+        }
+    }
+
     pub(crate) fn open(mode: &str) -> Outcome<Case> {
         let suite = Suite::open()?;
         let settings = SETTINGS.replace("MODE", mode);
@@ -877,7 +886,7 @@ fn a_pull_request_stays_a_draft_until_its_author_answered() -> Outcome {
         Ok(case
             .desk
             .co(key)
-            .stays_draft(&case.github, pr, &NoCallers, case.linted.as_ref(), None)?
+            .stays_draft(&case.github, pr, &NoCallers, case.lints())?
             .unwrap_or_default())
     };
     let first = "1. src/net.rs:2 `http.get(first);` (site-read): silent, refusing";
@@ -903,8 +912,7 @@ fn a_pull_request_stays_a_draft_until_its_author_answered() -> Outcome {
         &case.github,
         &other,
         &NoCallers,
-        case.linted.as_ref(),
-        None,
+        case.lints(),
     )?;
     let why = why.ok_or("a request of no task is held back")?;
     assert!(why.starts_with("no open task links https://"), "{why}");
@@ -1376,13 +1384,9 @@ fn a_pull_request_stays_a_draft_until_each_row_s_builder_said_how_to_see_it_live
     };
     let pr = case.github.prs.get(URL).ok_or("the request")?;
     let stays = || {
-        case.desk.co("developer").stays_draft(
-            &case.github,
-            pr,
-            &NoCallers,
-            case.linted.as_ref(),
-            None,
-        )
+        case.desk
+            .co("developer")
+            .stays_draft(&case.github, pr, &NoCallers, case.lints())
     };
     let say = |key: &str, rows: &[&str], how: &str| -> Outcome {
         let words = LookWords {
@@ -1470,13 +1474,9 @@ fn nobody_is_asked_how_a_design_is_seen_live() -> Outcome {
     case.desk.write_as("local_developer", of_row)?;
     let pr = case.github.prs.get(URL).ok_or("the request")?;
     let stays = || {
-        case.desk.co("developer").stays_draft(
-            &case.github,
-            pr,
-            &NoCallers,
-            case.linted.as_ref(),
-            None,
-        )
+        case.desk
+            .co("developer")
+            .stays_draft(&case.github, pr, &NoCallers, case.lints())
     };
     assert!(stays()?.is_some(), "its work is there");
     let seat = PrTagged {
@@ -1522,8 +1522,7 @@ fn a_change_from_outside_the_staff_waits_for_no_answer() -> Outcome {
             &case.github,
             pr,
             &NoCallers,
-            case.linted.as_ref(),
-            None,
+            case.lints(),
         )?,
         None
     );

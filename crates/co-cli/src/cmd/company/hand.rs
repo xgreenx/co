@@ -41,6 +41,7 @@ use co_review::{
     answers::{
         AskedAt,
         Callers,
+        CodeChecks,
         NoCallers,
     },
     asked_row::AskedRow,
@@ -519,8 +520,11 @@ impl HandsIn<'_, '_> {
         let callers: &dyn Callers = followed.as_ref().map_or(&NoCallers, |clone| clone);
         let github = place.github()?.with_reserve();
         let read = &self.opened.read;
-        let (linted, kept) = (self.linted.as_ref(), self.kept.as_ref());
-        let waits = co.stays_draft(&github, read, callers, linted, kept)?;
+        let checks = CodeChecks {
+            linted: self.linted.as_ref(),
+            kept: self.kept.as_ref(),
+        };
+        let waits = co.stays_draft(&github, read, callers, checks)?;
         Ok(waits.is_none())
     }
 

@@ -32,6 +32,7 @@ use co_review::{
     answers::{
         AskedAt,
         AuthorsSides,
+        CodeChecks,
         Compares,
         GivenAnswers,
         NoCallers,
@@ -212,7 +213,7 @@ impl Case {
         let pr = self.github.prs.get(URL).ok_or("the request")?;
         let co = self.desk.co("developer");
         Ok(co
-            .stays_draft(&self.github, pr, &NoCallers, None, None)?
+            .stays_draft(&self.github, pr, &NoCallers, CodeChecks::default())?
             .unwrap_or_default())
     }
 }

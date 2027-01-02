@@ -145,7 +145,10 @@ mod reviewing;
 pub(crate) use authoring::AuthorPut;
 pub use authoring::ToAuthor;
 pub use by_content::ByContent;
-pub use early::AskedTask;
+pub use early::{
+    AskedTask,
+    CodeChecks,
+};
 pub(crate) use pick::Picked;
 use reviewing::Asker;
 pub use reviewing::ToReview;
@@ -1031,7 +1034,7 @@ impl Company<'_, Store> {
             if !reasons.is_empty() {
                 let row = self.kept_row(at, KeptBody::Answered { answers: reasons });
                 self.store.write(|write| {
-                    write.add_kept(at.task_id, &[row.clone()], "answered")
+                    write.add_kept(at.task_id, slice::from_ref(&row), "answered")
                 })?;
             }
             if !answers.is_empty() {

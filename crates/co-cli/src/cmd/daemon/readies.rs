@@ -34,7 +34,10 @@ use co_lints::{
     LintRules,
 };
 use co_review::{
-    answers::Callers,
+    answers::{
+        Callers,
+        CodeChecks,
+    },
     company::Company,
 };
 use co_run::Runs;
@@ -199,10 +202,8 @@ impl Marks for Readies {
         let of = of_all.of_repo(&read.reference.repo);
         let of = of.filter(|of| !of.checks.is_empty());
         let asks = of.and_then(|of| Some((of, LintAsk::of(&read)?)));
-        let kept = asks.map(|(of, ask)| Ok((of, self.kept.serve(ask)?)));
-        let kept = kept
-            .transpose()
-            .map_err(|error: LintError| Refusal::of(error))?;
+        let kept = asks.map(|(of, ask)| Ok::<_, LintError>((of, self.kept.serve(ask)?)));
+        let kept = kept.transpose().map_err(Refusal::of)?;
         match kept.as_ref().and_then(|(of, kept)| kept.stops(of)) {
             Some(Gap::NotYet(_)) => return Ok(Stands::Unbuilt),
             Some(gap) => return Ok(Stands::Held(gap.told(pr))),
@@ -217,7 +218,7 @@ impl Marks for Readies {
         let company = Company::watcher(&set.config, &set.build, &*self.store);
         let linted = linted.as_ref().filter(|_| rules.ask());
         let why = company
-            .stays_draft(&*self.github, &read, &followed, linted, kept)
+            .stays_draft(&*self.github, &read, &followed, CodeChecks { linted, kept })
             .map_err(Refusal::of)?;
         Ok(why.map_or(Stands::Free, Stands::Held))
     }

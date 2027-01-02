@@ -18,6 +18,7 @@ use co_lints::{
 use co_review::{
     answers::{
         AskedAt,
+        CodeChecks,
         CountsLints as _,
         LintCount,
         NoCallers,
@@ -388,8 +389,10 @@ impl Case {
             &self.github,
             &request,
             &NoCallers,
-            self.linted.as_ref(),
-            self.kept.as_ref(),
+            CodeChecks {
+                linted: self.linted.as_ref(),
+                kept: self.kept.as_ref(),
+            },
         )?)
     }
 }

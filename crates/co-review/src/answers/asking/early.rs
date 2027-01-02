@@ -41,6 +41,15 @@ use crate::{
     },
 };
 
+/// What `co` itself found in the code of a change.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct CodeChecks<'a> {
+    /// By its lints; none where their places are not asked about.
+    pub linted: Option<&'a Linted>,
+    /// By the checks that the repository keeps; none where it keeps none.
+    pub kept: Option<&'a Kept>,
+}
+
 /// The task that a member's pull request is for, before it is linked.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum AskedTask {
@@ -111,15 +120,14 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
 
     /// Why `pr` stays a draft: no open task links it, its author has questions at its head to answer, or nobody can tell
     /// how to see one of its rows live. None once each is answered, and for an author outside the staff; those past the
-    /// limit hold nothing back, and of what the lints, `linted`, and the kept checks, `kept`, find only what an approve waits for. `callers` tells what
-    /// the change reaches.
+    /// limit hold nothing back, and of what `checks` found only what an approve waits for. `callers` tells what the change
+    /// reaches.
     pub fn stays_draft(
         &self,
         github: &impl GitHub,
         pr: &PullRequest,
         callers: &dyn Callers,
-        linted: Option<&Linted>,
-        kept: Option<&Kept>,
+        checks: CodeChecks<'_>,
     ) -> Result<Option<String>, CompanyError> {
         let link = &pr.reference;
         let Some(questions) = self.questions_asked(&link.repo)? else {
@@ -141,8 +149,8 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             pr: link,
             sha: &pr.head_sha,
             callers,
-            linted,
-            kept,
+            linted: checks.linted,
+            kept: checks.kept,
         };
         let head =
             self.head_now(&mut HeadTexts::new(github, at), &questions, Sides::Newest)?;
