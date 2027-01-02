@@ -3,6 +3,7 @@
 use std::{
     fs,
     os::unix::fs::symlink,
+    slice,
 };
 
 use co_core::{
@@ -221,7 +222,7 @@ fn a_change_of_the_text_answers_no_finding_of_a_row_in_work() -> Outcome {
     let unread = WordLack::Unread(id.order);
     shop.owned_tea("free (developer)", "a.rs", 8, "pours it, slowly")?;
     shop.says(id.order, &otherwise(&["nothing"])?, &["Tea"])?;
-    assert_eq!(shop.tea_lacks()?, [unread.clone()]);
+    assert_eq!(shop.tea_lacks()?, slice::from_ref(&unread));
     shop.owned_tea(
         "dev-a (took; was free (developer))",
         "a.rs",

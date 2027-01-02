@@ -346,18 +346,13 @@ impl<'t, L: Borrow<Ledger>, T: Tasks + ?Sized> OrderWords<'t, L, T> {
                 if ledger.owes(order, row) {
                     lacks.push(WordLack::Word(order.id));
                 }
-                match self.found(order.id, row) {
-                    // What was found stays when the row is made smaller.
-                    Some(found) => lacks.extend(found),
-                    None => {
-                        if is_taken {
-                            lacks.extend(self.found_before(order.id, row));
-                        }
-                        if is_due() {
-                            lacks.push(WordLack::Unread(order.id));
-                        }
-                    }
-                }
+                // What was found stays when the row is made smaller.
+                let found = self.found(order.id, row);
+                lacks.extend(found.unwrap_or_else(|| {
+                    let before = is_taken.then(|| self.found_before(order.id, row));
+                    let unread = is_due().then_some(WordLack::Unread(order.id));
+                    before.into_iter().flatten().chain(unread).collect()
+                }));
             }
             let differs = ledger.standing_on(order.id, row).into_iter();
             let differs = differs
