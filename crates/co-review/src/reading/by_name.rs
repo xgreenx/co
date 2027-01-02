@@ -6,6 +6,7 @@ use std::{
         BTreeMap,
         BTreeSet,
     },
+    iter,
     ops::Range,
 };
 
@@ -199,7 +200,7 @@ impl<'a> ByName<'a> {
     pub fn essential(&self) -> String {
         let mut told = String::new();
         // A file is taken apart once, whatever number of these stand in it.
-        let mut files: BTreeMap<&str, Vec<Item>> = BTreeMap::new();
+        let mut files: BTreeMap<&str, (Vec<Item>, Vec<usize>)> = BTreeMap::new();
         for wanted in self.items {
             told += &wanted.head;
             for own in &wanted.around.reaches.changed {
@@ -207,19 +208,25 @@ impl<'a> ByName<'a> {
                 let text = self.texts.get(file).map_or("", String::as_str);
                 let number = |line: u32| usize::try_from(line).unwrap_or(usize::MAX);
                 let body = number(own.body.start)..number(own.body.end);
-                let size = |lines: &Range<usize>| -> usize {
-                    let lines = text.lines().skip(lines.start - 1).take(lines.len());
-                    lines.map(|line| line.len() + 1).sum()
-                };
-                let mut line = |name: &str, lines: &Range<usize>| {
-                    let place = format!("{file}:{}-{}", lines.start, lines.end - 1);
-                    told += &Item::line(name, &place, size(lines));
-                };
                 if body.is_empty() || body.start == 0 {
                     continue;
                 }
+                let (items, ends) = files.entry(file).or_insert_with(|| {
+                    // The bytes up to the end of each line.
+                    let ends = text.lines().scan(0, |end, line| {
+                        *end += line.len() + 1;
+                        Some(*end)
+                    });
+                    (Item::all(file, text), iter::once(0).chain(ends).collect())
+                });
+                let end = |line: usize| ends.get(line).or(ends.last()).copied();
+                let end = |line| end(line).unwrap_or_default();
+                let mut line = |name: &str, lines: &Range<usize>| {
+                    let place = format!("{file}:{}-{}", lines.start, lines.end - 1);
+                    let size = end(lines.end - 1) - end(lines.start - 1);
+                    told += &Item::line(name, &place, size);
+                };
                 line(&own.name, &body);
-                let items = files.entry(file).or_insert_with(|| Item::all(file, text));
                 let within = items.iter().filter(|item| {
                     body.start <= item.lines.start
                         && item.lines.end <= body.end

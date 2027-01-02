@@ -27,7 +27,11 @@ const TERRAFORM: &str = "provider \"aws\" {\n  region = \"eu\"\n}\n\n# Mail.\nre
 
 impl World {
     /// Writes `text` to `file` of the clone and commits it with `message`.
-    fn commits(&self, (file, text): (&str, &str), message: &str) -> Outcome<String> {
+    pub(crate) fn commits(
+        &self,
+        (file, text): (&str, &str),
+        message: &str,
+    ) -> Outcome<String> {
         let path = self.clone.join(file);
         fs::create_dir_all(path.parent().ok_or("a folder")?)?;
         fs::write(path, text)?;
@@ -280,39 +284,54 @@ fn a_history_tells_what_changed_there() -> Outcome {
     Ok(())
 }
 
-/// Breaks: end a long history without a word, or with a command that goes on elsewhere, as with an older file's name or lines; keep silent on a rename; or call the history of a clone all that has
-/// only the newer part.
+/// Breaks: leave out of a long history commits, lines of a message or changed lines, or pass over other ones than were asked for; keep
+/// silent on a rename; or call the history of a clone all that has only the newer part.
 #[test]
-fn a_history_that_is_cut_says_how_it_goes_on() -> Outcome {
+fn a_long_history_comes_whole() -> Outcome {
     let world = World::with(MAIN)?;
     let same = "The same.\n".repeat(20);
+    let long = "A long one. ".repeat(40);
     for nth in 0..25 {
         world.commits(
             ("count.md", &format!("{nth}\n{same}")),
             &format!("Count {nth}"),
         )?;
     }
+    let lines: String = (0..40).map(|nth| format!("Line {nth}. {long}\n")).collect();
+    let said: String = (0..20).map(|nth| format!("Said {nth}.\n")).collect();
+    world.commits(
+        ("count.md", &format!("24\n{same}{lines}")),
+        &format!("Many lines\n\n{said}"),
+    )?;
     fs::remove_file(world.clone.join("count.md"))?;
-    let moved = format!("Above it.\n24\n{same}");
+    let moved = format!("Above it.\n24\n{same}{lines}");
     world.commits(("moved.md", &moved), "Another name, and a line above")?;
     for what in ["moved.md", "moved.md:2"] {
-        let first = world.code(&["--history", what])?.stdout;
-        assert!(first.contains(": Count 24\n"), "{what}: {first}");
-        assert!(!first.contains("These are all"), "{what}: {first}");
-        let rest = world.types(&first, "Older ones: `")?.stdout;
-        assert!(rest.contains("These are all."), "{what}: {rest}");
-        let both = format!("{first}{rest}");
+        let told = world.code(&["--history", what])?.stdout;
+        assert!(told.contains("These are all."), "{what}: {told}");
         let is_file = what == "moved.md";
         assert_eq!(
-            both.contains("    rename from count.md\n"),
+            told.contains("    rename from count.md\n"),
             is_file,
-            "{both}"
+            "{told}"
         );
         for nth in 0..25 {
-            let told = both.matches(&format!(": Count {nth}\n")).count();
-            assert_eq!(told, 1, "{what}, {nth}: {both}");
+            let count = told.matches(&format!(": Count {nth}\n")).count();
+            assert_eq!(count, 1, "{what}, {nth}: {told}");
+        }
+        if is_file {
+            assert!(told.contains("    Said 19.\n"), "{told}");
+            let last = format!("    +Line 39. {long}\n");
+            assert!(told.contains(&last), "{told}");
         }
     }
+    let older = world
+        .code(&["--skip", "25", "--history", "moved.md"])?
+        .stdout;
+    assert!(
+        older.contains(": Count 1\n") && !older.contains(": Count 2\n"),
+        "{older}"
+    );
 
     let part = world.folder.path().join("part");
     let from = format!("file://{}", world.clone.display());
@@ -707,7 +726,7 @@ fn a_history_keeps_to_its_file_at_a_merge() -> Outcome {
     Ok(())
 }
 
-/// Breaks: let the words of a commit end it, or begin what it changed; hide one by them; or print a first line of any length.
+/// Breaks: let the words of a commit end it, or begin what it changed; or hide one by them.
 #[test]
 fn no_words_of_a_commit_forge_its_history() -> Outcome {
     let world = World::new()?;
@@ -715,7 +734,7 @@ fn no_words_of_a_commit_forge_its_history() -> Outcome {
     for (file, message) in [
         ("one.md", "One\u{1} rest".to_owned()),
         ("two.md", format!("Two\u{2}\n{forged}")),
-        ("three.md", format!("Three {}", "x".repeat(100_000))),
+        ("three.md", format!("Three {}", "x".repeat(1000))),
     ] {
         let text = format!("{file} one\n\u{1}{file} two\u{2}\n{file} three\n");
         world.commits((file, &text), &message)?;
@@ -725,7 +744,7 @@ fn no_words_of_a_commit_forge_its_history() -> Outcome {
         );
         assert!(told.contains(&lines), "{file}: {told}");
         assert!(!told.contains("  README.md:\n"), "{file}: {told}");
-        assert!(told.len() < 20_000 && told.contains(STOP), "{file}: {told}");
+        assert!(told.contains(STOP), "{file}: {told}");
     }
     Ok(())
 }

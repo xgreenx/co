@@ -91,8 +91,6 @@ const RESERVE: usize = 300;
 pub(crate) const CARRIES: &str = "CO_CARRIES";
 /// The tokens of a conversation that an answer leaves free, for what stands beside it and the reply.
 const FREE: usize = 30_000;
-/// The fewest characters that stand for two tokens in code with the numbers of its lines.
-const FOR_TWO: usize = 5;
 /// The most bytes of answers that one list for the mod holds: it reads 4 MiB of what a command prints.
 const READ: usize = 4_000_000;
 
@@ -419,7 +417,8 @@ impl Taker {
 
     /// Puts each answer that waits for its reader behind the output, where `roomy` holds one, else beside the call, in their
     /// order and as far as there is room. The others come with a later call, and nobody reads one behind a call whose turn `is_over`.
-    /// Of one that is longer than any call shows its two ends stand there, around the path of a file that holds all.
+    /// Of one that is longer than any call shows it stands there where its code is, else its two ends, with the path of a file that
+    /// holds all.
     pub(crate) fn takes(
         &mut self,
         is_over: bool,
@@ -448,10 +447,20 @@ impl Taker {
                 None => Put::Full,
             }
         };
-        let ends = |_: &Answer, whole: &str, path: &Path| {
+        let ends = |answer: &Answer, whole: &str, path: &Path| {
             let all = path.with_extension(WHOLE);
             Kept(&all).replace(whole.as_bytes())?;
-            Ok(vec![Long::ends(whole, &all)])
+            let essential = answer.essential.as_ref().map(|essential| {
+                format!(
+                    "{}\nAll of it has {} characters, more than a call shows, and stands in {}. So here stands where it is, without the \
+                     code: ask for what you need of it.\n\n{essential}",
+                    answer.begins.text,
+                    whole.chars().count(),
+                    all.display()
+                )
+            });
+            let cuts = essential.into_iter().chain([Long::ends(whole, &all)]);
+            Ok(cuts.collect())
         };
         let left = self.taken(put, ends).unwrap_or_else(|error| {
             tracing::warn!(%error, "co hook: an answer of co code stays where it waits");
@@ -615,9 +624,6 @@ struct Asks {
     /// The files of the answers that it put into the conversation and that no request carried yet.
     #[serde(default)]
     held: Vec<PathBuf>,
-    /// The characters of these.
-    #[serde(default)]
-    coming: usize,
     /// The tokens that the conversation holds without them.
     #[serde(default)]
     used: usize,
@@ -627,12 +633,33 @@ struct Asks {
 }
 
 impl Asks {
-    /// The characters that the conversation has room for.
-    fn room(&self) -> HookRoom {
-        self.window.map_or(HookRoom::endless(), |window| {
-            let left = window.saturating_sub(self.used + FREE);
-            HookRoom::of((left / 2 * FOR_TWO).saturating_sub(self.coming))
-        })
+    /// The tokens that the conversation has room for.
+    fn room(&self) -> usize {
+        self.window
+            .map_or(usize::MAX, |window| window.saturating_sub(self.used + FREE))
+    }
+}
+
+/// A text that a model reads.
+trait InTokens {
+    /// The most tokens that it takes: more than usual code does, and no fewer than one of random signs, which whoever wrote the code may
+    /// have chosen. A byte of a large letter, a digit, a mark or a sign outside ASCII counts as one, and small letters by two.
+    fn tokens_at_most(&self) -> usize;
+}
+
+impl InTokens for str {
+    fn tokens_at_most(&self) -> usize {
+        let runs = self.as_bytes().chunk_by(|one, next| {
+            one.is_ascii_lowercase() && next.is_ascii_lowercase()
+                || one.is_ascii_whitespace() && next.is_ascii_whitespace()
+        });
+        let tokens = runs.map(|run| match run {
+            // It goes with the word behind it.
+            b" " => 0,
+            [one, ..] if one.is_ascii_lowercase() => 1 + run.len() / 2,
+            _ => 1,
+        });
+        tokens.sum()
     }
 }
 
@@ -685,27 +712,52 @@ impl Answers {
 }
 
 impl Taker {
-    /// Takes all that wait for its reader, each whole, where the conversation has this `room`. One that is no longer than a command
-    /// shows goes in whatever is left: Claude Code then shortens the conversation as it would without it.
-    fn brings_all(mut self, mut room: HookRoom) -> io::Result<Vec<Brought>> {
+    /// The most tokens of those that the mod put into what its reader reads, and that no request carried yet.
+    fn coming(&self) -> io::Result<usize> {
+        let mut tokens = 0;
+        for file in &self.held {
+            let answer = Answers::read::<Answer>(file)?;
+            let own = answer.filter(|answer| match &answer.whose {
+                Whose::Owed(thread) => *thread == self.thread,
+                Whose::Ran(_) => false,
+            });
+            tokens += own.map_or(0, |answer| {
+                answer.begins.text.tokens_at_most() + answer.text.tokens_at_most()
+            });
+        }
+        Ok(tokens)
+    }
+
+    /// Takes all that wait for its reader, each whole, where the conversation has `room` for so many tokens. One that is no longer
+    /// than a command shows goes in whatever is left, as long as no other is on its way: Claude Code then shortens the conversation as
+    /// it would without it.
+    fn brings_all(mut self, room: usize) -> io::Result<Vec<Brought>> {
+        let coming = self.coming()?;
+        let mut left = room.saturating_sub(coming);
+        let mut is_coming = coming > 0;
         let mut texts = Vec::new();
         let mut printed = READ;
         let put = |answer: &str| {
             let text = format!("{HEAD}\n{answer}");
-            let has_room = room.take(&text) || text.len() <= Printed::MOST;
             let line = serde_json::to_string(&text).map_or(usize::MAX, |line| line.len());
-            match printed.checked_sub(line).filter(|_| has_room) {
-                Some(rest) => {
+            let fits = left.checked_sub(text.tokens_at_most());
+            let is_usual = text.len() <= Printed::MOST;
+            if line > READ || (fits.is_none() && !is_usual) {
+                return Put::TooLong;
+            }
+            match printed.checked_sub(line) {
+                Some(rest) if fits.is_some() || !is_coming => {
                     printed = rest;
+                    left = fits.unwrap_or_default();
+                    is_coming = true;
                     texts.push(text);
                     Put::In
                 }
-                // What the mod does not read now comes with the next call.
-                None if line <= READ && has_room => Put::Full,
-                None => Put::TooLong,
+                // It comes with the next call, once the model has read the others.
+                _ => Put::Full,
             }
         };
-        self.taken(put, |answer, whole, _| {
+        let waits = self.taken(put, |answer, whole, _| {
             let long = whole.chars().count();
             let essential = answer.essential.as_ref().map(|essential| {
                 format!(
@@ -720,6 +772,11 @@ impl Taker {
             );
             Ok(essential.into_iter().chain([error]).collect())
         })?;
+        if let Some(last) = texts.last_mut().filter(|_| waits > 0) {
+            *last += &format!(
+                "\nAnswers of `co code` without room beside these: {waits}. They come whole behind your next command."
+            );
+        }
         let files = self.brings.into_iter().map(|one| one.file);
         let brought = files.zip(texts);
         Ok(brought.map(|(file, text)| Brought { file, text }).collect())

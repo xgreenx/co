@@ -1458,8 +1458,8 @@ fn code_of_a_named_repository_is_read_in_any_folder() -> Outcome {
         "{both}"
     );
     let history = ran(elsewhere, &head, &["--history", "src/one.rs"])?;
-    let git = format!("`git -C {} show -s {}`", copy.display(), &head[..7]);
-    assert!(history.stdout.contains(&git), "{git}: {history}");
+    let lines = history.stdout.matches("    One more line.\n").count();
+    assert_eq!(lines, 14, "{history}");
     let short = ran(elsewhere, &head[..9], &["stop"])?;
     assert!(short.stdout.contains(STOP), "{short}");
     let whole = format!("The code of {head}");

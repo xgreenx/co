@@ -167,7 +167,7 @@ pub struct CodeArgs {
     /// also a folder is the folder with a `/` at its end. All that is asked for comes whole in one answer, whatever its size: a
     /// file as its text, a name of several places with the code of each. A name and a single line bring the places that call it.
     /// A text brings a line for each place, then the whole functions that hold it; in a file that is no code, such as
-    /// `Cargo.toml` or one of Terraform, the whole block. A repository without an index is read by git alone. Behind the code of
+    /// `Cargo.toml` or one of Terraform, the block around it, and of a long one the lines near. A repository without an index is read by git alone. Behind the code of
     /// a name stand the first of the other lines that hold it, such as those of a comment, a string or a manifest. A whole path,
     /// or one that begins with `..`, is read in the clone that holds it, here and in `--in` and `--history`; paths of several
     /// clones in one call are refused.
@@ -178,7 +178,7 @@ pub struct CodeArgs {
     /// may stand several times, beside names or alone, and `--in`, `--at` and `--text` hold for it too.
     #[arg(long, value_name = "what")]
     history: Vec<String>,
-    /// Pass over so many of the newest commits of a history: the line behind a long one names it.
+    /// Pass over so many of the newest commits of a history.
     #[arg(
         long,
         default_value_t = 0,
@@ -1778,12 +1778,14 @@ impl Indexed {
         told += &none;
         told += &others;
         told += &histories.text;
-        let essential = (told.len() > Printed::MOST / 2).then(|| {
+        // Only an answer that is brought into a conversation may find no room.
+        let may_lack = reader.is_some() && told.len() > Printed::MOST / 2;
+        let essential = may_lack.then(|| {
             let command = self.command(&[]);
             format!(
                 "{before}\n`{command} <file>:<from>-<to>` prints the code of a place.\n{places}{}{}",
                 code.essential(),
-                histories.text
+                histories.essential
             )
         });
         let look = has_look.then(|| of_items.look((&self.repo, &told), &code));
@@ -1921,6 +1923,9 @@ impl Found {
             all.len()
         )
         .ok();
+        // The text of a constant is read, and of all in one go.
+        let values = all.iter().filter(|item| item.what == What::Value);
+        source.texts(values.map(|item| &*item.at.file).collect())?;
         for item in all {
             let around = indexed.index.alone(item);
             let around = indexed.constant(source, (item, None), around)?;

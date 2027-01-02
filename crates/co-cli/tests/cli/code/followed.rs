@@ -333,8 +333,13 @@ impl<'w> Chat<'w> {
 
 /// A function of `long` bytes in `src/long.rs`.
 fn with_long(long: usize) -> Outcome<World> {
+    with_comment(&"x".repeat(long))
+}
+
+/// The same with this `text` in its comment.
+fn with_comment(text: &str) -> Outcome<World> {
     let world = World::new()?;
-    let text = format!("fn long() {{\n    // {}\n}}\n", "x".repeat(long));
+    let text = format!("fn long() {{\n    // {text}\n}}\n");
     fs::write(world.clone.join("src/long.rs"), text)?;
     world.keeps(&LONG)?;
     Ok(world)
@@ -881,5 +886,109 @@ fn a_hook_leaves_the_answers_to_the_mod_of_its_session() -> Outcome {
     within.runs(line)?;
     let told = within.behind(line, "", None)?.updated_tool_output.stdout;
     assert!(told.contains("still the same as above"), "{told}");
+    Ok(())
+}
+
+/// Breaks: reckon the room by the signs of usual code, so that one whose every sign is a token of its own goes in past the end of the
+/// conversation.
+#[test]
+fn a_text_of_many_tokens_needs_more_room() -> Outcome {
+    for (text, room) in [
+        ("aB3+".repeat(40_000), 160_000),
+        ("\u{4e02}".repeat(50_000), 150_000),
+    ] {
+        let world = with_comment(&text)?;
+        let chat = Chat {
+            carries: Asks::NAME,
+            ..Chat::open(&world)?
+        };
+        let line = "\"$CO\" code long";
+        for (window, is_whole) in [(room - 20_000, false), (room + 60_000, true)] {
+            chat.runs(line)?;
+            let told = chat.brings(line, Some("a1"), (&[], window))?;
+            assert_eq!(told.len(), 1);
+            assert_eq!(told[0].text.contains(&text), is_whole, "{window}");
+            chat.carried(std::slice::from_ref(&told[0].file))?;
+        }
+    }
+    Ok(())
+}
+
+/// Breaks: let each answer of usual length into a conversation without room, as many as one line asks for, or beside one that no
+/// request carried yet; keep silent that one waits; or never bring it.
+#[test]
+fn one_answer_alone_goes_past_the_room() -> Outcome {
+    let world = with_long(50_000)?;
+    let chat = Chat {
+        carries: Asks::NAME,
+        ..Chat::open(&world)?
+    };
+    let line = "\"$CO\" code long; \"$CO\" code stop";
+    chat.runs(line)?;
+    let first = chat.brings(line, Some("a1"), (&[], 0))?;
+    let [long] = &first[..] else {
+        return Err(format!("{} answers", first.len()).into());
+    };
+    assert!(long.text.contains(&"x".repeat(50_000)));
+    assert!(
+        long.text.contains("without room beside these: 1."),
+        "no word of the other"
+    );
+    let held = [long.file.clone()];
+    let none = chat.brings("ls", Some("a1"), (&held, 0))?;
+    assert!(none.is_empty());
+    chat.carried(&held)?;
+    let second = chat.brings("ls", Some("a1"), (&[], 0))?;
+    assert_eq!(second.len(), 1);
+    assert!(second[0].text.contains(STOP), "{}", second[0].text);
+    Ok(())
+}
+
+/// Breaks: show the two ends of an answer that no call shows where there is room to say where all of its code stands.
+#[test]
+fn an_answer_that_no_call_shows_names_its_places() -> Outcome {
+    let world = with_long(70_000)?;
+    let chat = Chat::open(&world)?;
+    let line = "\"$CO\" code long";
+    chat.runs(line)?;
+    let told = chat.behind(line, "", None)?.updated_tool_output.stdout;
+    assert!(
+        told.contains("\n- `long` src/long.rs:1-3, 70022 bytes"),
+        "{told}"
+    );
+    assert!(!told.contains("xxx"), "{told}");
+    let (_, file) = told
+        .split_once("and stands in ")
+        .ok_or("no word of the file")?;
+    let (file, _) = file.split_once(". So here").ok_or("no path")?;
+    assert!(fs::read_to_string(file)?.contains(&"x".repeat(70_000)));
+    Ok(())
+}
+
+/// Breaks: count a history whole where its answer has no room, or leave a commit out of what stands then.
+#[test]
+fn a_history_without_room_names_its_commits() -> Outcome {
+    let world = World::new()?;
+    world.commits(("src/long.rs", &"x".repeat(200_000)), "Make it long")?;
+    world.commits(("src/long.rs", "fn long() {}\n"), "Make it short")?;
+    let chat = Chat {
+        carries: Asks::NAME,
+        ..Chat::open(&world)?
+    };
+    // Typed in another folder, git needs the clone's.
+    let file = world.clone.join("src/long.rs");
+    let line = format!("cd / && \"$CO\" code --history {}", file.display());
+    chat.runs(&line)?;
+    let told = chat.brings(&line, Some("a1"), (&[], 60_000))?;
+    let told = &told[0].text;
+    assert!(told.contains(": Make it short\n"), "{told}");
+    assert!(told.contains(": Make it long\n"), "{told}");
+    let git = format!(
+        "`git -C {} show <commit>` prints one.",
+        world.clone.display()
+    );
+    assert!(told.contains(&git), "{git}: {told}");
+    assert!(told.contains("These are all."), "{told}");
+    assert!(!told.contains("xxx"));
     Ok(())
 }
