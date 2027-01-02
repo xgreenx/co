@@ -335,6 +335,26 @@ fn a_merge_for_two_rows_is_read_at_either() {
     assert_eq!((desk.mail(), desk.rows()), (vec![], vec![]));
 }
 
+/// Breaks: count a day of a row whose merges were all read; or one day of a row twice.
+#[test]
+fn a_row_counts_the_days_of_its_merges_that_nobody_read() {
+    const DAY: u32 = 24 * 3600;
+    let desk = Desk::open("2026-01-01T00:00:00Z");
+    let pull = |number: u32| format!("https://github.com/acme/shop/pull/{number}");
+    desk.said.page.merged_for(60, &pull(1), ["Oven", "Door"]);
+    desk.reads(&desk.newest());
+    for (second, number) in [(DAY + 60, 2), (DAY + 120, 3), (2 * DAY + 60, 4)] {
+        desk.said
+            .page
+            .merged_for(second, &pull(number), ["Oven", "Lamp"]);
+    }
+    assert_eq!(desk.mail(), unread(2));
+    assert_eq!(
+        desk.rows(),
+        [("Lamp".to_owned(), 2), ("Oven".to_owned(), 2)]
+    );
+}
+
 /// Breaks: take a place that is still to come, or one that is none.
 #[test]
 fn a_mark_stands_at_a_moment_that_has_passed() {

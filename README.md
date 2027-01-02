@@ -215,7 +215,7 @@ Each file of the settings, those it leaves out too, is explained in its example,
 | [`server.toml`](crates/co-fixtures/build/server.toml) | what the rented machine for builds and tests has; what each repository's runs need of it stands there too, and the runs there read it once `[usual]` is there. Your own machine carries out the `made` lines of it for `co run add --commit`, with or without `[usual]`, so they have to work on both. On either machine two runs that hold one `alone` never go side by side |
 | [`tests.toml`](crates/co-fixtures/build/tests.toml) | how each runner of tests tells how many ran, by its report or its last line, beside those that `co` [knows](crates/co-run/src/runners.toml) |
 | [`times.toml`](crates/co-fixtures/build/times.toml) | how long a row may take, by its points, and how long a call for a review waits |
-| [`triggers.toml`](crates/co-fixtures/build/triggers.toml) | the hints a session gets at a certain command or output |
+| [`triggers.toml`](crates/co-fixtures/build/triggers.toml) | the hints a session gets at a certain command or output, or as it begins a row of a repository. At a row, a rule with a `file` brings that text without its `line` |
 | [`shell.toml`](crates/co-fixtures/build/shell.toml) | whose containers get labels, where programs are looked for, and the folders macOS keeps from them |
 | [`sizes.toml`](crates/co-fixtures/build/sizes.toml) | the sizes of the company, `co staff size`: how many members of each role take work, and the others rest |
 | [`slack.toml`](crates/co-fixtures/build/slack.toml) | who may ask and give tasks through the company's application in Slack |

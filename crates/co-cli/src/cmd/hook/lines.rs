@@ -1,7 +1,7 @@
 //! The lines a conversation reads when it needs them: each rule of `build/triggers.toml` that says a line and
 //! is live adds it to the tool result or company message that fires it, once per conversation, again after a
 //! compaction; one result brings one line, the first in the table that was not said yet. A rule that names files says
-//! their texts after its line, whole. A turn whose last
+//! their texts after its line, whole; at a row it says them alone. A turn whose last
 //! words, in a conversation the owner reads, name a pull request without its link is told at the next prompt or tool
 //! result, each time.
 
@@ -247,15 +247,18 @@ impl Lines {
         self.files(conversation, said)
     }
 
-    /// The line of each rule without a file among `said` that `conversation` was not told yet.
+    /// The line of each rule without a file among `said` that `conversation` was not told yet, once a rule.
     pub fn untold<'t>(
         &self,
         conversation: &Conversation,
         said: impl IntoIterator<Item = Said<'t>>,
     ) -> Vec<Said<'t>> {
+        let mut rules = BTreeSet::new();
         said.into_iter()
             .filter(|said| {
-                said.files.is_empty() && !self.is_marked(conversation, said.rule)
+                said.files.is_empty()
+                    && !self.is_marked(conversation, said.rule)
+                    && rules.insert(said.rule)
             })
             .collect()
     }

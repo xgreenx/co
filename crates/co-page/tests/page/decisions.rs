@@ -247,6 +247,28 @@ fn a_task_has_those_recorded_in_it_and_those_that_hold_for_it() {
     assert_eq!(ids(&its), [recorded[1], recorded[0]]);
 }
 
+/// A decision names its rows beside its text. Break: show a row's name there that the page holds back everywhere else.
+#[test]
+fn a_decision_names_no_row_that_the_page_may_not_name() {
+    let page = Page::open();
+    let rows = ["Oven", "ada@example.org"];
+    let level = Level::Task {
+        task: "T-0001".parse().expect("a task"),
+        rows: rows.map(|row| row.parse().expect("a row")).into(),
+    };
+    page.says([Draft {
+        reach: Reach::of(level, Ends::Task).ok(),
+        ..cart()
+    }]);
+    let task = page.standing().remove(0);
+    let named: Vec<String> = task.lists.decisions[0]
+        .rows
+        .iter()
+        .map(ToString::to_string)
+        .collect();
+    assert_eq!(named, ["Oven"]);
+}
+
 /// Break: start the next piece at the last decision shown, leave `next` at one when nothing is left, or count a held
 /// decision among those of a piece.
 #[test]

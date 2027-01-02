@@ -1513,7 +1513,7 @@ impl Desk {
     }
 
     /// Records `events` by the developer.
-    fn records<const N: usize>(&self, events: [Body; N]) {
+    pub(crate) fn records<const N: usize>(&self, events: [Body; N]) {
         for body in events {
             let written = self.case.folder.append(
                 &self.case.task,

@@ -2692,6 +2692,32 @@ fn recall_answers_everybody_from_the_live_notes() -> Outcome {
         "N-0001 (manager) {disk}\n  source: D-004, docs/decisions.md\n\n{WRONG}\n"
     );
     assert_eq!(desk.recall(&["N-0001"], false)?, whole);
+    // Another live note speaks of it.
+    desk.folder.store().write(|write| {
+        let known = Notes::of(write)?;
+        let speaks = note("N-0001 holds on the spare disk too.", "df", &[]);
+        let speaks = speaks.checked(&desk.config.approvals)?;
+        let (standing, line) = known.add(speaks, "dev-1", None, now)?;
+        write.add_rows(&[line], "note")?;
+        let live = Moving {
+            to: Move::Live {
+                topic: None,
+                found: None,
+                text: None,
+            },
+            because: "read",
+        };
+        let by = Signature {
+            by: "reader-1",
+            at: now,
+        };
+        let known = Notes::of(write)?;
+        let approvals = &desk.config.approvals;
+        let (_, line) = known.move_to(standing.note.id, live, by, approvals)?;
+        write.add_rows(&[line], "note")?;
+        Ok::<_, Refusal>(())
+    })?;
+    assert_eq!(desk.recall(&["N-0001"], false)?, whole);
     let fewest = RecallArgs {
         terms: vec!["what may I clean, the disk is full".to_owned()],
         all: false,

@@ -59,6 +59,7 @@ fn planned(before: &str, after: &str) -> Planned {
         took_over: None,
         owes: Vec::new(),
         lost: Vec::new(),
+        audits: Vec::new(),
     }
 }
 

@@ -3616,7 +3616,6 @@ fn only_the_files_the_services_read_once_restart_them() {
             "lints.toml",
             "memory.toml",
             "names.toml",
-            "notes.toml",
             "outside.toml",
             "projects.toml",
             "questions.toml",

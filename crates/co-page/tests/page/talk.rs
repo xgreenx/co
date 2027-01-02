@@ -994,6 +994,40 @@ fn a_row_that_is_open_again_has_no_end() {
     );
 }
 
+/// Break: name the parts of a part too, and the old end of a row changes once one of its parts is split.
+#[test]
+fn a_split_row_names_its_own_parts_alone() {
+    let said = Said::open();
+    let page = &said.page;
+    let split = |second, of: &str, rows: [&str; 2], request: u32| {
+        let url = format!("https://github.com/acme/shop/pull/{request}");
+        let design = RowsDesigned {
+            rows: rows.map(str::to_owned).into(),
+            of: of.into(),
+            url: pull(&url),
+            commit: "c".repeat(40).parse().expect("a commit"),
+        };
+        page.log("T-0001", second, DEV, finished(of, Some("split")));
+        page.log("T-0001", second + 1, DEV, design.into());
+    };
+    split(10, "Oven", ["Door", "Lamp"], 3);
+    split(20, "Lamp", ["Bulb", "Cord"], 4);
+    let ends = said.of("T-0001").entries.into_iter();
+    let ends = ends.filter_map(|entry| match entry.what {
+        What::Ended { row, into, .. } => Some((
+            row.to_string(),
+            into.iter().map(ToString::to_string).collect::<Vec<_>>(),
+        )),
+        _ => None,
+    });
+    let of =
+        |row: &str, parts: [&str; 2]| (row.to_owned(), parts.map(str::to_owned).to_vec());
+    assert_eq!(
+        ends.collect::<Vec<_>>(),
+        [of("Lamp", ["Bulb", "Cord"]), of("Oven", ["Door", "Lamp"])]
+    );
+}
+
 /// Break: say that the page may not show the task, or ask nothing about it.
 #[test]
 fn a_held_task_is_refused_like_none() {
