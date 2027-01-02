@@ -14,7 +14,10 @@ use co_core::{
     StaffRow,
     TEAM_LEAD,
 };
-use co_ledger::notes::Notes;
+use co_ledger::notes::{
+    Notes,
+    Source,
+};
 use co_messages::{
     messages::record::Wake,
     msg::notices::WatcherSends,
@@ -133,6 +136,10 @@ impl<A: Attendance> Duty for Unjudged<A> {
         let notes = Notes::of(&*self.store)?;
         let waiting: Vec<(NoteId, String)> = notes
             .waiting()
+            // The daemon shows a message to who sent or got it, so its writer alone can have such a note read.
+            .filter(|standing| {
+                !matches!(standing.note.form.source, Source::Message { .. })
+            })
             .map(|standing| (standing.note.id, standing.note.by.clone()))
             .collect();
         let day_over = told
