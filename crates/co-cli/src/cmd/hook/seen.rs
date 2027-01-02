@@ -1,7 +1,7 @@
 //! Which parts of a review a conversation has: `co hook post` writes down each that stood whole in what a command answered it.
 
 use std::{
-    cell::LazyCell,
+    cell::OnceCell,
     collections::BTreeSet,
     fs::{
         self,
@@ -112,6 +112,17 @@ pub(crate) struct Seen {
     conversation: Conversation,
     /// Who of it, whose transcript tells of a compaction.
     thread: Thread,
+    /// What its transcript shows, read once.
+    shows: OnceCell<Shows>,
+}
+
+/// What the transcript of a conversation shows behind the last compaction.
+#[derive(Default)]
+struct Shows {
+    /// The marks of the parts of reviews that stand there whole.
+    marks: BTreeSet<String>,
+    /// Whether a compaction took what stood before.
+    is_compacted: bool,
 }
 
 impl Seen {
@@ -130,6 +141,7 @@ impl Seen {
             projects: home.claude_projects(),
             conversation: conversation.clone(),
             thread: thread.clone(),
+            shows: OnceCell::new(),
         }
     }
 
@@ -203,12 +215,12 @@ impl Seen {
         {
             return Ok(());
         }
-        let view = self.in_view();
-        if SeenPart::stand(&SeenPart::marks_of(&view.answers), &look.parts) {
+        let shows = self.shows();
+        if SeenPart::stand(&shows.marks, &look.parts) {
             return Ok(());
         }
         // One that was laid behind a compaction was never written down, and the next one takes it all the same.
-        Err(match first.is_some() || view.is_compacted {
+        Err(match first.is_some() || shows.is_compacted {
             true => Lost::Compacted,
             false => Lost::Unseen,
         })
@@ -216,13 +228,25 @@ impl Seen {
 
     /// What its transcript shows behind the last compaction: what that kept, or was laid behind it, nobody writes down. Nothing
     /// where it does not read.
-    fn in_view(&self) -> InView {
-        let view = self
-            .transcript()
-            .and_then(|transcript| transcript.in_view());
-        view.unwrap_or_else(|error| {
-            tracing::debug!(%error, "what a conversation has in view does not read");
-            InView::default()
+    fn shows(&self) -> &Shows {
+        self.shows.get_or_init(|| {
+            let view = self
+                .transcript()
+                .and_then(|transcript| transcript.in_view());
+            match view {
+                Ok(InView {
+                    answers,
+                    is_compacted,
+                    ..
+                }) => Shows {
+                    marks: SeenPart::marks_of(&answers),
+                    is_compacted,
+                },
+                Err(error) => {
+                    tracing::debug!(%error, "what a conversation has in view does not read");
+                    Shows::default()
+                }
+            }
         })
     }
 
@@ -236,10 +260,9 @@ impl Seen {
         let numbered = numbered.map(|(nth, (parts, _))| (parts.clone(), nth));
         let still: BTreeSet<usize> =
             self.still(numbered.collect())?.into_iter().collect();
-        let view = LazyCell::new(|| SeenPart::marks_of(&self.in_view().answers));
         let looks = looks.into_iter().enumerate();
         let has = looks.filter(|(nth, (parts, _))| {
-            still.contains(nth) || SeenPart::stand(&view, parts)
+            still.contains(nth) || SeenPart::stand(&self.shows().marks, parts)
         });
         Ok(has.map(|(_, (_, look))| look).collect())
     }
