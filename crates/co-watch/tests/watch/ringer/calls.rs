@@ -167,6 +167,7 @@ fn after_three_calls_in_vain_the_managers_hear_it_and_the_wake_runs() {
         member: member(PEER),
         since: Some(Bench::now()),
         why: Some(unheard(2, UP)),
+        beside: Vec::new(),
     };
     assert_eq!(*bench.notices.uncalled.lock().unwrap(), [told]);
 }
@@ -594,6 +595,38 @@ fn the_managers_hear_of_a_silent_chat_beside_one_that_gives_no_word() {
     );
 }
 
+/// Breaks: tell the managers of each closed chat though one act mends all; leave one of them unnamed; or tell of one more that
+/// closes while they know of the cause.
+#[test]
+fn one_notice_names_all_chats_that_nothing_calls() {
+    let mut staff = Bench::staff_of_peer();
+    for name in ["pal", "pip"] {
+        staff.sessions.insert(name.into(), format!("local_{name}"));
+    }
+    let bench = Bench::chat_down(staff, Doorbell::default(), &[UP]);
+    let mut state = resumed(&[PEER, "local_pal", "local_pip"]);
+    (state.chats, state.asks) = (state.resumed.clone(), true);
+    bench.starts_from(&state);
+    let silent = BTreeSet::from([UP.to_owned()]);
+    *bench.doorbell.silent.lock().unwrap() = silent;
+    let ringer = bench.ringer();
+    bench.mail.owes("pal", &[("M-200002", false)]);
+    bench.tick(&ringer);
+    bench.mail.owes("pip", &[("M-200003", false)]);
+    bench.tick(&ringer);
+    let told = bench.notices.uncalled.lock().unwrap();
+    let [told] = &told[..] else {
+        panic!("one notice: {told:?}")
+    };
+    assert!(matches!(told.why, Some(Unstarted::Silent { .. })));
+    let named: BTreeSet<&str> = [&told.member]
+        .into_iter()
+        .chain(&told.beside)
+        .map(|member| member.as_str())
+        .collect();
+    assert_eq!(named, [PEER, "local_pal"].into());
+}
+
 /// Break: give the calls back for one that was typed in last and passes none on, and lose them through the others.
 #[test]
 fn a_silent_chat_that_a_person_typed_in_gives_no_calls_back() {
@@ -695,6 +728,7 @@ fn a_chat_that_holds_another_conversation_than_the_member_s_is_not_called() {
                 opens: conversation(NEWER),
                 runs: conversation(CONVERSATION),
             }),
+            beside: Vec::new(),
         };
         assert_eq!(*bench.notices.uncalled.lock().unwrap(), [told], "once");
     }

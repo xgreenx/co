@@ -319,6 +319,9 @@ pub struct RingState {
     /// The processes that run whose mod does not say that it passes a ring on. No call goes through them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub silent: Vec<Silent>,
+    /// Whether the managers were told that none of the chats that run passes a call on, since that is so.
+    #[serde(default, skip_serializing_if = "Not::not")]
+    pub silence_told: bool,
     /// Whether each call that is counted went through a chat that said before that it passes one on. A state of a ringer that
     /// did not ask holds calls which nobody may have made.
     #[serde(default)]
