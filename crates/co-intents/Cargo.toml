@@ -23,6 +23,8 @@ bench = false
 [dependencies]
 co-facts.workspace = true
 indexmap.workspace = true
+# strsim: the names that are near one which the code has not.
+strsim.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]

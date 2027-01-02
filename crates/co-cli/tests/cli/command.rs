@@ -1318,6 +1318,7 @@ fn each_command_meets_the_queue_as_it_says() {
         (
             QueueCheck::Read,
             &[
+                "check --at HEAD --not-read",
                 "version back",
                 "msg inbox",
                 "msg list --with dev-2 word",

@@ -1,6 +1,7 @@
 //! A crate's facts as they are put together.
 
 use super::{
+    Beside,
     Body,
     Inside,
     LeftOut,
@@ -28,7 +29,7 @@ pub struct Draft {
     /// The files that the compiler read for it.
     pub files: Vec<Name>,
     /// The files of code in its package's folder.
-    pub around: Vec<Name>,
+    pub around: Vec<Beside<Name>>,
     /// What those that it read hold beside the crate.
     pub left_out: Vec<LeftOut<Name>>,
     /// Its structs and enums, and the enums of others that its code branches by.
@@ -95,7 +96,7 @@ impl Draft {
             text_ends,
             inside_ends,
             files: self.files.iter().map(&mut to).collect(),
-            around: self.around.iter().map(&mut to).collect(),
+            around: self.around.iter().map(|one| one.map(&mut to)).collect(),
             left_out: self.left_out.iter().map(|one| one.map(&mut to)).collect(),
             types: self.types.iter().map(|one| one.map(&mut to)).collect(),
             bodies: bodies.into_iter().map(|(body, _)| body).collect(),

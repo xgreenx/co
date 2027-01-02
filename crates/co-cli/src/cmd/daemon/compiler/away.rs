@@ -29,6 +29,8 @@ use co_callers::{
     NotRead,
     Question,
     ReadBy,
+    Shelf,
+    WithCode,
 };
 use co_command::names::Names;
 use co_core::{
@@ -91,6 +93,8 @@ pub struct AwayCompiler {
     pub github: String,
     /// The folder that keeps which commits the search passed.
     pub searched: PathBuf,
+    /// The folder below which the daemon keeps the indexes.
+    pub state: PathBuf,
     /// Held while the other machine builds the `co` of this version, so that whoever waits for it asks once it stands.
     pub building: Mutex<()>,
     /// The commits that are read now: whoever wants one of them too waits, and finds its answer.
@@ -104,11 +108,8 @@ impl AwayCompiler {
     /// Whether the other machine reads the commits of `repo`.
     fn goes(&self, repo: &Repo) -> Result<bool, Refusal> {
         let lanes = Lanes::if_there(&self.own.build)?;
-        // The files of its functions' code come back from no other machine.
-        let here = Machine::of(&self.own.build).map_err(Refusal::of)?;
         // Of a repository that stands on this computer alone GitHub tells nobody whether strangers read it.
         Ok(self.co.is_some()
-            && !here.keeps_functions(repo)
             && lanes.is_some_and(|lanes| lanes.reads(repo).is_some())
             && self.own.here.place(repo).is_none()
             && self.own.ours()?.holds(repo))
@@ -159,6 +160,7 @@ impl AwayCompiler {
             tree: tree.map_err(|error| Unmade::ForNow(error.to_string()))?,
             maker: MAKER.to_owned(),
             features: read.by.features.clone(),
+            functions: read.by.functions,
             lent: BTreeSet::new(),
             target: target.to_owned(),
         };
@@ -192,7 +194,8 @@ impl AwayCompiler {
         lacking
     }
 
-    /// What `reads_as` finds in the bytes that came. It refuses some that were kept there: the commit is read anew then, once.
+    /// What `reads_as` finds in the bytes that came, with the code of the functions. It refuses some that were kept there: the
+    /// commit is read anew then, once.
     fn answered(
         &self,
         (repo, place): (&Repo, Place),
@@ -228,22 +231,42 @@ impl AwayCompiler {
             words: &words,
         };
         if let Some(packed) = reads.given(&wanted, MOST_PACKED)? {
-            match reads_as(&packed) {
-                Ok(answered) => return Ok(answered),
+            let why = match reads_as(&packed) {
+                Ok(answered) => match self.with_code(answered, (&reads, &wanted))? {
+                    (answered, false) => return Ok(answered),
+                    (_, true) => "the code of a crate is not there as it says".to_owned(),
+                },
                 // The answer may be good.
                 Err(why @ NotRead::Git(_)) => return Err(why.into()),
-                Err(why) => {
-                    tracing::warn!(%repo, commit = %read.commit, %why, "the other machine reads a commit anew: its answer is refused");
-                    reads.forgets(&wanted)?;
-                }
-            }
+                Err(why) => why.to_string(),
+            };
+            tracing::warn!(%repo, commit = %read.commit, %why, "the other machine reads a commit anew: its answer is refused");
+            reads.forgets(&wanted)?;
         }
         reads.read(&wanted, || self.brings(co))?;
         let packed = reads.given(&wanted, MOST_PACKED)?;
         let packed = packed.ok_or_else(|| {
             Refusal::new("the other machine read it, and has no answer of it")
         })?;
-        Ok(reads_as(&packed)?)
+        // Another build would leave the same.
+        let (answered, _) = self.with_code(reads_as(&packed)?, (&reads, &wanted))?;
+        Ok(answered)
+    }
+
+    /// `answered` with the files of its functions' code, of which those alone come over that this machine has not, and whether
+    /// one of them was not there as the answer says.
+    fn with_code(
+        &self,
+        answered: Answered,
+        (reads, wanted): (&Reads<'_>, &Wanted<'_>),
+    ) -> Result<(Answered, bool), Refusal> {
+        let Answered::Index(index) = answered else {
+            return Ok((answered, false));
+        };
+        let shelf = Shelf::of(&self.state, wanted.of.repo);
+        let WithCode { index, is_astray } =
+            index.bringing(&shelf, |names, most| reads.code(wanted, names, most))?;
+        Ok((Answered::Index(index), is_astray))
     }
 
     /// Has the other machine build the program of this version, unless it stands there. No other commit's is built for a caller

@@ -250,7 +250,7 @@ impl Company<'_> {
 
     /// Whether a stranger's commit is in `pointed`, a change of `clone`. Where GitHub says it of neither end, it is built: the
     /// daemon reads each as other people's code.
-    fn is_outside(&self, pointed: &Pointed, clone: &Path) -> bool {
+    pub(crate) fn is_outside(&self, pointed: &Pointed, clone: &Path) -> bool {
         let Pointed { repo, base, head } = pointed;
         // One look tells of both ends.
         let look = OnceCell::new();
