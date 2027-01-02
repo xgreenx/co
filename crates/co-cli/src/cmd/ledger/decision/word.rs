@@ -2,12 +2,17 @@
 //! before the work; and the questions that put each difference to the owner.
 
 use std::{
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
     fmt,
     slice,
 };
 
 use clap::Args;
 use co_core::{
+    Build,
     DecisionId,
     DifferenceId,
     Refusal,
@@ -23,6 +28,7 @@ use co_ledger::{
     decisions::{
         Difference,
         DifferencePlans,
+        DifferenceStand,
         DifferenceState,
         DifferenceStates,
         Ledger,
@@ -32,20 +38,31 @@ use co_ledger::{
         NotBuilt,
         Numbers,
         OpenSentence,
+        OrderWords,
         Otherwise,
+        People,
         Reader,
         RowText,
         Says,
+        Scales,
         Sentence,
+        Settled,
         WordFor,
         WordGiven,
         WordOn,
     },
 };
-use co_messages::question::{
-    Differ,
-    DifferRoute,
-    StatesRoute,
+use co_messages::{
+    envelope::{
+        AnsweredBy,
+        Kind,
+        Outgoing,
+    },
+    question::{
+        Differ,
+        DifferRoute,
+        StatesRoute,
+    },
 };
 use co_review::worded::{
     Asking,
@@ -71,7 +88,8 @@ use crate::cmd::{
 #[derive(Args, Clone, Debug, Default, PartialEq, Eq)]
 pub struct OtherwiseFlags {
     /// What will be otherwise than the owner's words: `nothing`; or once for each, `<number of the sentence, or feature>:
-    /// <what comes instead>; why: <why>`, which goes to the owner; or `d1` for one that stands already. Where rows build
+    /// <what comes instead>; why: <why>`, which goes to the owner, or to a second person with `; by P-0001=<the owner's words
+    /// there>; fits: <why>` behind it, where an older decision settles it; or `d1` for one that stands already. Where rows build
     /// several orders, each behind its own: `P-0001/2: …`.
     #[arg(long, value_name = "WHAT")]
     pub otherwise: Vec<Otherwise>,
@@ -102,13 +120,15 @@ impl OtherwiseFlags {
 /// The places of an order's sentences, and what will be otherwise.
 #[derive(Args, Clone, Debug, Default, PartialEq, Eq)]
 pub struct WordFlags {
-    /// The sentences that the line of the decision holds, by their numbers: `1,3`.
+    /// The sentences that the line of the decision holds, by their numbers: `1,3`; or that an older decision settles:
+    /// `1,3=P-0001: <the owner's words there>; fits: <why>`, which a second person confirms before it counts.
     #[arg(long, value_name = "NUMBERS")]
-    pub settled: Option<Numbers>,
+    pub settled: Vec<Settled>,
     /// The sentences that ask for nothing: `2,5-8`.
     #[arg(long, value_name = "NUMBERS")]
     pub no_wish: Option<Numbers>,
-    /// A wish that gets no work, `4: <why>`, once for each: it goes to the owner.
+    /// A wish that gets no work, `4: <why>`, once for each: it goes to the owner, or to a second person where
+    /// `; by P-0001=<the owner's words there>; fits: <why>` behind it names an older decision that settles it.
     #[arg(long, value_name = "NUMBER: WHY")]
     pub not_built: Vec<NotBuilt>,
     /// The sentences that a further decision on the same message takes.
@@ -123,7 +143,7 @@ impl WordFlags {
     /// The word they give.
     pub fn says(&self) -> Says {
         Says {
-            settled: self.settled.clone().unwrap_or_default(),
+            settled: self.settled.clone(),
             no_wish: self.no_wish.clone().unwrap_or_default(),
             not_built: self.not_built.clone(),
             follows: self.follows.clone().unwrap_or_default(),
@@ -133,21 +153,23 @@ impl WordFlags {
 
     /// Each flag given, with its value.
     pub(crate) fn given(&self) -> Vec<(&'static str, String)> {
-        let numbers = [
-            ("settled", &self.settled),
-            ("no-wish", &self.no_wish),
-            ("follows", &self.follows),
-        ];
+        let numbers = [("no-wish", &self.no_wish), ("follows", &self.follows)];
         let numbers = numbers
             .into_iter()
             .filter_map(|(flag, given)| Some((flag, given.as_ref()?.to_string())));
+        let settled = self.settled.iter();
+        let settled = settled.map(|one| ("settled", one.to_string()));
         let wishes = self
             .not_built
             .iter()
             .map(|one| ("not-built", one.to_string()));
         let otherwise = self.otherwise.otherwise.iter();
         let otherwise = otherwise.map(|one| ("otherwise", one.to_string()));
-        numbers.chain(wishes).chain(otherwise).collect()
+        settled
+            .chain(numbers)
+            .chain(wishes)
+            .chain(otherwise)
+            .collect()
     }
 }
 
@@ -169,7 +191,11 @@ pub struct DecisionWord {
 
 /// What a word said of an order, a line each.
 #[derive(Debug)]
-pub struct WordTold(String);
+pub struct WordTold {
+    text: String,
+    /// The differences that it gave first.
+    pub(crate) new: Vec<DifferenceId>,
+}
 
 impl WordTold {
     /// That of `given`, a word on an order of `ledger`, for `reader`, who may not have the words of each difference.
@@ -198,6 +224,7 @@ impl WordTold {
             1 => ", with a place for 1 sentence".to_owned(),
             more => format!(", with a place for {more} sentences"),
         };
+        let new = otherwise.iter().map(|one| one.id).collect();
         let otherwise = otherwise
             .iter()
             .map(|one| ledger.difference_for(one, tasks, reader));
@@ -205,21 +232,29 @@ impl WordTold {
         let dropped = dropped.iter().map(|id| format!("{id} is dropped there"));
         let lines = otherwise.chain(again).chain(dropped);
         let lines: String = lines.map(|line| format!("- {line}\n")).collect();
-        WordTold(format!("The word on {order} stands{on}{with}.\n{lines}"))
+        WordTold {
+            text: format!("The word on {order} stands{on}{with}.\n{lines}"),
+            new,
+        }
     }
 }
 
 impl fmt::Display for WordTold {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
+        f.write_str(&self.text)
     }
 }
 
 impl DecisionWord {
     /// Records the word under the store lock, for a manager, the lead of the order's task, or of each row's: the word, or
-    /// none where nothing is said.
-    pub fn run(&self, office: &Pen<'_>) -> Result<Option<WordTold>, Refusal> {
+    /// none where nothing is said. `daemon` tells which differences the owner is asked about.
+    pub fn run(
+        &self,
+        office: &Pen<'_>,
+        daemon: Result<&dyn Daemon, Refusal>,
+    ) -> Result<Option<WordTold>, Refusal> {
         let says = self.word.says();
+        let told = office.told(self.id, daemon)?;
         office.store.write(|write| {
             let ledger = Ledger::of(write)?;
             let order = ledger.recorded(self.id).ok_or_else(|| {
@@ -268,7 +303,7 @@ impl DecisionWord {
                 [] => WordFor::Order { built: &[], plans: &plans },
                 rows => WordFor::Rows(rows),
             };
-            let word = office.worded(write, &ledger, WordOn { order, typed: &typed, part }, &says)?;
+            let word = office.worded(write, &ledger, WordOn { order, typed: &typed, part, told: told.as_ref() }, &says)?;
             let new: Vec<DifferenceId> =
                 word.otherwise.iter().map(|one| one.id).collect();
             company.can_ask(write, &new, self.task.as_ref())?;
@@ -284,6 +319,28 @@ impl Pen<'_> {
         Ok(Reader::member(self.office.store, self.session, closed))
     }
 
+    /// How the differences stand with the owner that a word on `order` is held against; none where there is none, or where `daemon`
+    /// does not tell.
+    pub(crate) fn told(
+        &self,
+        order: DecisionId,
+        daemon: Result<&dyn Daemon, Refusal>,
+    ) -> Result<Option<DifferenceStates>, Refusal> {
+        let ledger = Ledger::of(self.office.store)?;
+        let held = ledger.recorded(order);
+        let beside = held.map(|order| ledger.differences_beside(order));
+        let ids: Vec<DifferenceId> =
+            beside.into_iter().flatten().map(|one| one.id).collect();
+        if ids.is_empty() {
+            return Ok(None);
+        }
+        let told =
+            daemon.and_then(|daemon| Ok(ask::<StatesRoute>(daemon, &ids, ANSWER)?));
+        let told =
+            told.inspect_err(|error| tracing::warn!(%error, "how the differences stand"));
+        Ok(told.ok())
+    }
+
     /// Refused where `says` says something of an order that owes no word: it would be lost.
     pub(crate) fn says_nothing(&self, says: &WordFlags) -> Result<(), Refusal> {
         match says.says().is_empty() {
@@ -296,7 +353,7 @@ impl Pen<'_> {
     }
 
     /// The plans on whose rows the differences from `order` can stand; none read where it has none.
-    fn plans(
+    pub(crate) fn plans(
         &self,
         ledger: &Ledger,
         order: DecisionId,
@@ -358,7 +415,7 @@ impl Pen<'_> {
         // One sentence that asks for nothing is what the decision's line says.
         let is_plain = order.points().is_empty() && sentences.len() == 1;
         if is_plain && says.is_empty() {
-            says.settled = "1".parse().map_err(Refusal::of)?;
+            says.settled = vec!["1".parse().map_err(Refusal::of)?];
         } else if !says.says_otherwise() {
             return Err(Refusal::new(format!(
                 "say what will be otherwise than {OWNER}'s words: `--otherwise nothing`, or once for each `--otherwise \"<number \
@@ -377,13 +434,15 @@ impl Pen<'_> {
             order,
             typed: &typed,
             part,
+            told: None,
         };
         let word = self.worded(write, &ledger, on, &says)?;
         let open = ledger.open_sentences(
             order,
             &typed,
             &word.places,
-            &DifferenceStates::default(),
+            // What was just said has its place, and waits for its answer there.
+            |_| DifferenceStand::Settled,
         );
         let lacking = open.iter().filter(|one| !one.follows);
         let lacking: Vec<&OpenSentence<'_>> = lacking.collect();
@@ -396,7 +455,8 @@ impl Pen<'_> {
                 .collect();
             return Err(Refusal::new(format!(
                 "nothing is recorded: these words of {OWNER} have no place. A feature builds them, `--asked <feature>=<words>`; \
-                 the decision's line holds them, `--settled 1,3`; they ask for nothing, `--no-wish 2,5-8`; they get no work, \
+                 the decision's line holds them, `--settled 1,3`; an older decision settles them, `--settled \"1,3=P-…: <its \
+                 words>; fits: <why>\"`; they ask for nothing, `--no-wish 2,5-8`; they get no work, \
                  `--not-built \"4: <why>\"`; or a further decision on this message takes them, `--follows 6`.\n{}\n\nAll that \
                  {OWNER} typed there, by number:\n{}",
                 lacking.join("\n"),
@@ -409,10 +469,36 @@ impl Pen<'_> {
     }
 }
 
+/// The message that calls a second person for these differences. It holds none of their texts: whoever sends it may not have them all.
+struct Called<'i>(&'i [DifferenceId]);
+
+impl fmt::Display for Called<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let ids: Vec<String> = self.0.iter().map(ToString::to_string).collect();
+        let orders: BTreeSet<DecisionId> = self.0.iter().map(|id| id.order).collect();
+        let shows: Vec<String> = orders
+            .iter()
+            .map(|order| format!("`co decision show {order} --said`"))
+            .collect();
+        write!(
+            f,
+            "{}: do older words of {OWNER}'s settle this, so that {OWNER} is not asked again? Your word as the second person is \
+             missing.\n{} prints both texts in whole and the words nearest to the subject since then, with the command that answers \
+             each.\nOnce each is answered, take this message off your list: `co msg taken <its id>`.",
+            ids.join(", "),
+            shows.join(" and ")
+        )
+    }
+}
+
 /// The differences from some orders, each put to the owner who was not asked about it yet.
 pub(crate) struct PutDifferences<'p> {
     /// The store.
     pub(crate) store: &'p ReadStore,
+    /// The settings.
+    pub(crate) build: &'p Build,
+    /// Sends a message, and says who got it.
+    pub(crate) tell: &'p dyn Fn(&Outgoing) -> Result<String, Refusal>,
     /// What asks the owner, or why nobody does.
     pub(crate) daemon: Result<&'p dyn Daemon, Refusal>,
     /// An open task for the questions that have no other.
@@ -421,8 +507,14 @@ pub(crate) struct PutDifferences<'p> {
 
 impl PutDifferences<'_> {
     /// Puts each difference from `orders` that a row still holds: a line for each, with how it stands. One that was not put says
-    /// so, with the command that asks again.
-    pub(crate) fn put(&self, orders: &[DecisionId]) -> Result<String, Refusal> {
+    /// so, with the command that asks again. One that an older decision is said to settle goes to a second person in the place of
+    /// the owner, by one message for all of `new`, those that the caller's word gave first; to the owner where nobody is left, where
+    /// that one doubts it, and where the older decision settles it no more.
+    pub(crate) fn put(
+        &self,
+        orders: &[DecisionId],
+        new: &[DifferenceId],
+    ) -> Result<String, Refusal> {
         let ledger = Ledger::of(self.store)?;
         let all = orders.iter().flat_map(|order| ledger.differences(*order));
         let all: Vec<&Difference> = all.collect();
@@ -437,46 +529,92 @@ impl PutDifferences<'_> {
             all.iter().copied(),
         )?;
         let moment = Moment::at(self.store, self.store.now().utc_day());
+        let people = People::load(self.store, self.build)?;
         let ids: Vec<DifferenceId> = all.iter().map(|one| one.id).collect();
         let states = self
             .daemon()
             .and_then(|daemon| Ok(ask::<StatesRoute>(daemon, &ids, ANSWER)?));
+        // Where nobody tells, no question goes through either, and a second person is called all the same.
         let states = states
-            .inspect_err(|error| tracing::warn!(%error, "how the differences stand"))
-            .unwrap_or_default();
+            .inspect_err(|error| tracing::warn!(%error, "how the differences stand"));
+        let told = states.as_ref().ok();
+        let projects = OrderWords::<Ledger, ReadStore>::projects(self.build);
+        let scales = Scales {
+            ledger: &ledger,
+            moment: &moment,
+            projects: &projects,
+        };
         let asking = Asking {
             ledger: &ledger,
             plans: &plans,
             task: self.task,
         };
-        let lines = all.into_iter().map(|difference| {
+        let mut lines = String::new();
+        let mut calls: BTreeMap<String, Vec<DifferenceId>> = BTreeMap::new();
+        for difference in all {
             let id = difference.id;
-            match states.of(id) {
-                DifferenceState::NotAsked if !ledger.is_needed(difference, &plans, &moment) => {
-                    format!(
-                        "{id}: {OWNER} is not asked, as nothing rests on it now. `co decision word {}` asks once a row does\n",
-                        id.order
-                    )
+            let rows = ledger.touched_works(difference, &plans);
+            let state = told.map_or(DifferenceState::NotAsked, |told| told.of(id));
+            let asks = || match self.asks(&asking, difference, &moment) {
+                Ok(question) => format!("{OWNER} is asked, {question}"),
+                Err(error) => format!(
+                    "{OWNER} is not asked yet: {error}. `co decision word {}` asks again",
+                    id.order
+                ),
+            };
+            let line = match scales.stand(difference, &rows, state) {
+                stand if stand.goes_ahead() || stand.is_put() => stand.to_string(),
+                _ if !ledger.is_needed(difference, &plans, &moment) => format!(
+                    "{OWNER} is not asked, as nothing rests on it now. `co decision word {}` asks once a row does",
+                    id.order
+                ),
+                DifferenceStand::Unconfirmed => {
+                    let seconds = scales.seconds(difference, &rows, &people)?;
+                    let names: Vec<&str> = seconds
+                        .iter()
+                        .map(|one| people.directory.label(one))
+                        .collect();
+                    let waits = match names.is_empty() {
+                        true => format!("nobody is left to confirm it. {}", asks()),
+                        false => format!(
+                            "it waits for a second person, {}: `co decision confirm {id}`",
+                            names.join(" or ")
+                        ),
+                    };
+                    for second in seconds.into_iter().filter(|_| new.contains(&id)) {
+                        calls.entry(second).or_default().push(id);
+                    }
+                    waits
                 }
-                DifferenceState::NotAsked => match self.asks(&asking, difference) {
-                    Ok(question) => format!("{id}: {OWNER} is asked, {question}\n"),
-                    Err(error) => format!(
-                        "{id}: {OWNER} is not asked yet: {error}. `co decision word {}` asks again\n",
-                        id.order
-                    ),
-                },
-                state => format!("{id}: {state}\n"),
-            }
-        });
-        Ok(lines.collect())
+                _ => asks(),
+            };
+            lines.push_str(&format!("{id}: {line}\n"));
+        }
+        for (second, ids) in calls {
+            let ask = Outgoing {
+                address: second,
+                text: Called(&ids).to_string(),
+                kind: Kind::Ask(AnsweredBy::Words),
+                about: None,
+            };
+            lines.push_str(&match (self.tell)(&ask) {
+                Ok(sent) => format!("told: {sent}\n"),
+                Err(error) => format!(
+                    "not told: {}: {error}. `co next` of theirs lists it\n",
+                    ask.address
+                ),
+            });
+        }
+        Ok(lines)
     }
 
     fn asks(
         &self,
         asking: &Asking<'_>,
         difference: &Difference,
+        moment: &Moment<'_, impl Tasks + ?Sized>,
     ) -> Result<String, Refusal> {
-        asking.check(slice::from_ref(difference))?;
+        asking.check(slice::from_ref(difference), moment)?;
         let differ = Differ {
             difference: difference.id,
             about: asking.about(difference)?,

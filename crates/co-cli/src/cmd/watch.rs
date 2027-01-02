@@ -262,6 +262,7 @@ impl Company<'_> {
             store: self.reader()?,
             staff: None,
             limits: &limits,
+            build: self.build(),
             asks_word: routing.asks_word,
             told: None,
             conflicts: Some(&ConflictsTold::default()),

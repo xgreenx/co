@@ -1065,12 +1065,16 @@ impl Post<'_, '_> {
             self.out.print(Needs::of(&planned.before, &planned.after))?;
         }
         if !planned.worded.is_empty() {
+            let tell = |notice: &Outgoing| self.place.deliver(notice);
             let put = PutDifferences {
                 store: co.store.reading(),
+                build: co.build,
+                tell: &tell,
                 daemon: self.place.daemon(),
                 task: None,
             };
-            self.out.print(put.put(&planned.worded)?)?;
+            let put = put.put(&planned.worded, &planned.differs)?;
+            self.out.print(put)?;
         }
         for apart in co.apart(id, planned)? {
             self.out.print(apart)?;

@@ -9,6 +9,7 @@
 
 mod asked_for;
 mod asker;
+mod before;
 mod kept;
 mod lacking;
 mod message;
@@ -22,6 +23,7 @@ mod reader;
 mod recall;
 mod said;
 mod saying;
+mod second;
 mod source;
 mod spoken;
 mod tied;
@@ -35,7 +37,16 @@ pub use asker::{
     Asker,
     Work,
 };
+pub use before::{
+    Before,
+    Case,
+    Fits,
+    Quoted,
+    RowWork,
+    Scales,
+};
 pub use co_store::difference::{
+    DifferenceStand,
     DifferenceState,
     DifferenceStates,
 };
@@ -43,7 +54,10 @@ pub use kept::{
     KeptLedger,
     ReadLedger,
 };
-pub use lacking::OrderWords;
+pub use lacking::{
+    OpenOrder,
+    OrderWords,
+};
 pub use message::{
     Cuts,
     EntryId,
@@ -104,6 +118,7 @@ pub use said::{
     SaidError,
 };
 pub use saying::Saying;
+pub use second::People;
 pub use source::{
     Source,
     SourceError,
@@ -132,6 +147,7 @@ pub use word::{
     Says,
     SaysError,
     Sentence,
+    Settled,
     TypedFor,
     WordFor,
     WordGiven,
@@ -432,6 +448,8 @@ pub struct Ledger {
     untied: BTreeSet<DecisionId>,
     /// The words on orders, in the order given.
     given: Vec<WordGiven>,
+    /// What second persons said of older decisions that are to settle differences.
+    fits: Vec<Fits>,
 }
 
 /// A line of the decisions log.
@@ -526,6 +544,8 @@ enum Row {
     },
     /// The word on an order: places for its sentences, and what will be otherwise than it says.
     Said(Box<WordGiven>),
+    /// What a second person said of an older decision that is to settle a difference.
+    Fits(Fits),
     /// A kind this version does not know.
     #[serde(other)]
     Other,
@@ -682,6 +702,7 @@ impl FromStr for Ledger {
         let mut tied: BTreeMap<DecisionId, Tie> = BTreeMap::new();
         let mut untied: BTreeSet<DecisionId> = BTreeSet::new();
         let mut given = Vec::new();
+        let mut fits = Vec::new();
         let mut lines = 0;
         for Line { row, .. } in Line::rows(log)? {
             lines += 1;
@@ -782,6 +803,7 @@ impl FromStr for Ledger {
                     untied.insert(id);
                 }
                 Row::Said(word) => given.push(*word),
+                Row::Fits(said) => fits.push(said),
                 Row::Other => {
                     tracing::warn!(
                         row = lines,
@@ -836,6 +858,7 @@ impl FromStr for Ledger {
             tied,
             untied,
             given,
+            fits,
         })
     }
 }

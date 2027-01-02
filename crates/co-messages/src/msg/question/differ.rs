@@ -20,6 +20,7 @@ use co_ledger::decisions::{
     Difference,
     DifferencePlans,
     DifferenceStates,
+    Hold,
     Ledger,
     Moment,
     Reader,
@@ -28,7 +29,7 @@ use co_store::{
     raised::TaskQuestions,
     roster::Session,
     stamp::UtcDay as _,
-    task::Tasks as _,
+    task::Tasks,
 };
 
 use super::{
@@ -62,37 +63,71 @@ use crate::{
 };
 
 impl Differ {
-    /// Refused where no question about `about` can put `difference` to the owner, `words` being those that it is from: where they or what
-    /// comes instead are too long for one.
+    /// Refused where no question about `about` can put `difference` of `ledger`, as it stands at `moment`, to the owner: where the words that it is from, those
+    /// of an older decision or what comes instead are too long for one.
     pub fn check(
         about: About,
         difference: &Difference,
-        words: &str,
+        (ledger, moment): (&Ledger, &Moment<'_, impl Tasks + ?Sized>),
     ) -> Result<(), Refusal> {
-        Differ::asking(about, difference, words)?.whole()
+        Differ::asking(about, difference, (ledger, moment))?.whole()
     }
 
     fn asking(
         about: About,
         difference: &Difference,
-        words: &str,
+        (ledger, moment): (&Ledger, &Moment<'_, impl Tasks + ?Sized>),
     ) -> Result<Asking, Refusal> {
         let (id, instead) = (difference.id, &difference.instead);
-        let said = format!("You said: “{}”", words.trim());
+        let words = ledger.words_behind(difference).unwrap_or_default();
+        // A doubt whether an older decision holds here too is a question about that one, while it holds at all.
+        let older = difference.by.as_ref().and_then(|before| {
+            let older = ledger.recorded(before.decision)?;
+            let holds = ledger.hold(older, moment) == Hold::Holds;
+            holds.then(|| (older.said.day(), before))
+        });
+        let said = match older {
+            None => format!("You said: “{}”", words.trim()),
+            Some((day, before)) => format!(
+                "You said: “{}” On {day} you had said: “{}”",
+                words.trim(),
+                before.words.trim()
+            ),
+        };
         TooLong::check(&said).map_err(|_| {
-            Refusal::new(format!(
-                "the owner's words that {id} is from are too long for one question, and co cuts none of them: say it on the number \
-                 of a sentence, and where that is too long by itself, ask for its part as a feature's words"
-            ))
+            let newer = TooLong::check(&format!("You said: “{}”", words.trim()));
+            match older.filter(|_| newer.is_ok()) {
+                Some((_, before)) => Refusal::new(format!(
+                    "the words of {} behind {id} are too long for one question beside the newer ones, and co cuts none of them: \
+                     quote a shorter part of them",
+                    before.decision
+                )),
+                None => Refusal::new(format!(
+                    "the owner's words that {id} is from are too long for one question, and co cuts none of them: say it on the \
+                     number of a sentence, and where that is too long by itself, ask for its part as a feature's words"
+                )),
+            }
         })?;
         let proposed = instead.proposed.trim().trim_end_matches('.');
-        let (what, yes, no) = match difference.not_built {
-            true => (
+        let (what, yes, no) = match (difference.not_built, older) {
+            (true, Some((day, _))) => (
+                format!("Does what you said on {day} settle this here too ({id})?"),
+                "yes: it gets no work of its own.".to_owned(),
+                "no: it gets work.",
+            ),
+            (false, Some((day, _))) => (
+                format!(
+                    "Does what you said on {day} hold here too ({id}), so: {proposed}?"
+                ),
+                format!("yes: it is done as {id} says."),
+                "no: it is done as you said now.",
+            ),
+            (true, None) => (
                 format!("May this wish of yours stay without work ({id})?"),
                 "yes: it gets no work.".to_owned(),
                 "no: it gets work.",
             ),
-            false => (
+            (false, None) => (
                 format!("May it be done otherwise than you said ({id}), so: {proposed}?"),
                 // The answer is read by more members than the question.
                 format!("yes: it is done as {id} says."),
@@ -144,14 +179,13 @@ impl Answer<DifferRoute> for Questioning {
         }
         let ledger = Ledger::of(&*self.store)?;
         let found = ledger.difference(difference);
-        let Some((held, words)) =
-            found.and_then(|held| Some((held, ledger.words_behind(held)?)))
-        else {
+        let Some(held) = found.filter(|held| ledger.words_behind(held).is_some()) else {
             return Err(Refusal::new(format!(
                 "nobody gave a difference {difference}"
             )));
         };
-        let ask = Differ::asking(about, held, words)?;
+        let moment = Moment::at(&*self.store, self.sending.clock.now().utc_day());
+        let ask = Differ::asking(about, held, (&ledger, &moment))?;
         self.sending.check(&ask.texts())?;
         ask.whole()?;
         let ask = Asking {

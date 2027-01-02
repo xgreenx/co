@@ -10,6 +10,7 @@ use std::{
 };
 
 use co_core::{
+    Build,
     DecisionId,
     DifferenceId,
     PointId,
@@ -21,7 +22,7 @@ use co_store::{
     Plan,
     WordLack,
     difference::{
-        DifferenceState,
+        DifferenceStand,
         DifferenceStates,
     },
     stamp::UtcDay as _,
@@ -35,40 +36,72 @@ use super::{
     Hold,
     Ledger,
     Moment,
-    OpenSentence,
     RowText,
+    RowWork,
+    Scales,
 };
-use crate::log::LogError;
+use crate::{
+    log::LogError,
+    projects::Projects,
+};
+
+/// An order that owes a word and has a sentence without a place.
+#[derive(Clone, Debug)]
+pub struct OpenOrder<'o> {
+    /// The order.
+    pub order: &'o Decision,
+    /// The numbers of the sentences that somebody has to give a place.
+    pub sentences: Vec<usize>,
+    /// The differences that get their sentences a place once a second person confirms the older decision behind each.
+    pub unconfirmed: Vec<DifferenceId>,
+}
 
 /// The word on the orders of a ledger, at a moment.
 pub struct OrderWords<'t, L, T: Tasks + ?Sized> {
     ledger: L,
     moment: Moment<'t, T>,
-    /// Whether each order that was asked about has a sentence without a place.
-    open: RefCell<BTreeMap<DecisionId, bool>>,
+    projects: Projects,
+    /// What each order that was asked about lacks of places for its sentences.
+    open: RefCell<BTreeMap<DecisionId, Vec<WordLack>>>,
 }
 
 impl<'t, T: Tasks + ?Sized> OrderWords<'t, Ledger, T> {
     /// That of the orders which the log of `tasks` holds, at `now`; of none where the company's settings ask for no word, as
-    /// `asks_word` says: nothing rests then, and the log is not read.
+    /// `asks_word` says: nothing rests then, and the log is not read. Without a list of projects in `build` that reads, an older
+    /// decision for a project settles nothing.
     pub fn read(
         asks_word: bool,
+        build: &Build,
         tasks: &'t T,
         now: Timestamp,
     ) -> Result<OrderWords<'t, Ledger, T>, LogError> {
-        let ledger = match asks_word {
-            true => Ledger::of(tasks)?,
-            false => Ledger::default(),
+        let (ledger, projects) = match asks_word {
+            true => (Ledger::of(tasks)?, OrderWords::<Ledger, T>::projects(build)),
+            false => (Ledger::default(), Projects::default()),
         };
-        Ok(OrderWords::of(ledger, tasks, now))
+        Ok(OrderWords::of(ledger, projects, tasks, now))
+    }
+
+    /// The projects of `build`; none where the list does not read.
+    pub fn projects(build: &Build) -> Projects {
+        let projects = Projects::if_there(build).inspect_err(
+            |error| tracing::warn!(%error, "the projects do not read: no decision for one settles a difference"),
+        );
+        projects.ok().flatten().unwrap_or_default()
     }
 }
 
 impl<'t, L: Borrow<Ledger>, T: Tasks + ?Sized> OrderWords<'t, L, T> {
-    /// That of the orders of `ledger`, by `tasks` at `now`.
-    pub fn of(ledger: L, tasks: &'t T, now: Timestamp) -> OrderWords<'t, L, T> {
+    /// That of the orders of `ledger`, by `tasks` at `now`, `projects` naming the project of each repository.
+    pub fn of(
+        ledger: L,
+        projects: Projects,
+        tasks: &'t T,
+        now: Timestamp,
+    ) -> OrderWords<'t, L, T> {
         OrderWords {
             ledger,
+            projects,
             moment: Moment::at(tasks, now.utc_day()),
             open: RefCell::default(),
         }
@@ -96,48 +129,98 @@ impl<'t, L: Borrow<Ledger>, T: Tasks + ?Sized> OrderWords<'t, L, T> {
         !self.holding().is_empty()
     }
 
-    /// Whether a sentence of `order` has no place, one that a further decision takes included. Words that do not read have
-    /// none.
-    fn is_open(&self, order: &Decision, states: &DifferenceStates) -> bool {
+    fn scales(&self) -> Scales<'_, 't, T> {
+        Scales {
+            ledger: self.ledger.borrow(),
+            moment: &self.moment,
+            projects: &self.projects,
+        }
+    }
+
+    /// How `difference` stands on `row`, `states` being what the owner answered; none where nobody told that.
+    pub fn stand(
+        &self,
+        difference: &Difference,
+        row: &RowWork,
+        states: Option<&DifferenceStates>,
+    ) -> Option<DifferenceStand> {
+        let told = states?.of(difference.id);
+        let rows = std::slice::from_ref(row);
+        Some(self.scales().stand(difference, rows, told))
+    }
+
+    /// What `order` lacks of places for its sentences, one that a further decision takes included: each that an older decision
+    /// does not settle yet by its difference. Words that do not read have none.
+    fn open(&self, order: &Decision, states: &DifferenceStates) -> Vec<WordLack> {
         if let Some(open) = self.open.borrow().get(&order.id) {
-            return *open;
+            return open.clone();
         }
         let open = match self.sentences(order, states) {
-            Ok(open) => !open.is_empty(),
+            Ok((numbers, unsettled)) => {
+                let bare = numbers.len() > unsettled.len();
+                let bare = bare.then_some(WordLack::Place(order.id));
+                let unsettled = unsettled
+                    .into_iter()
+                    .map(|(_, id, stand)| WordLack::Sentence(id, stand));
+                bare.into_iter().chain(unsettled).collect()
+            }
             Err(error) => {
                 tracing::warn!(order = %order.id, %error, "the words of an order do not read: its rows rest");
-                true
+                vec![WordLack::Place(order.id)]
             }
         };
-        self.open.borrow_mut().insert(order.id, open);
+        self.open.borrow_mut().insert(order.id, open.clone());
         open
     }
 
+    /// The numbers of the sentences of `order` without a place, and those of them that an older decision does not settle yet, each
+    /// with its difference.
+    #[expect(clippy::type_complexity, reason = "both lists are read here alone")]
     fn sentences(
         &self,
         order: &Decision,
         states: &DifferenceStates,
-    ) -> Result<Vec<usize>, Refusal> {
+    ) -> Result<(Vec<usize>, Vec<(usize, DifferenceId, DifferenceStand)>), Refusal> {
         let ledger = self.ledger.borrow();
         let typed = ledger.typed(order, self.moment.tasks())?;
-        let open = ledger.open_sentences(order, &typed, &[], states);
-        let mut numbers: Vec<usize> = open
-            .iter()
-            .map(|OpenSentence { number, .. }| *number)
-            .collect();
+        let stands = |id: DifferenceId| {
+            let told = states.of(id);
+            let scales = self.scales();
+            ledger
+                .difference(id)
+                .map_or(DifferenceStand::Asked(told), |one| {
+                    scales.stand(one, &[], told)
+                })
+        };
+        let open = ledger.open_sentences(order, &typed, &[], stands);
+        let mut numbers: Vec<usize> = open.iter().map(|one| one.number).collect();
         numbers.dedup();
-        Ok(numbers)
+        let unsettled = open.iter().filter_map(|one| {
+            let id = one.unsettled?;
+            Some((one.number, id, stands(id)))
+        });
+        let mut unsettled: Vec<_> = unsettled.collect();
+        unsettled.dedup();
+        Ok((numbers, unsettled))
     }
 
-    /// Each order that owes a word and has a sentence without a place, with the numbers of these sentences.
-    pub fn open_orders(&self, states: &DifferenceStates) -> Vec<(&Decision, Vec<usize>)> {
+    /// Each order that owes a word and has a sentence without a place.
+    pub fn open_orders(&self, states: &DifferenceStates) -> Vec<OpenOrder<'_>> {
         let owing = self.holding().into_iter().filter(|order| order.owes_word);
         let open = owing.filter_map(|order| {
-            let numbers = self
+            let (mut sentences, mut waiting) = self
                 .sentences(order, states)
                 .inspect_err(|error| tracing::warn!(order = %order.id, %error, "the words of an order do not read"))
                 .unwrap_or_default();
-            (!numbers.is_empty()).then_some((order, numbers))
+            waiting.retain(|(_, _, stand)| *stand == DifferenceStand::Unconfirmed);
+            sentences.retain(|number| waiting.iter().all(|(one, _, _)| one != number));
+            let unconfirmed: Vec<_> = waiting.into_iter().map(|(_, id, _)| id).collect();
+            let is_open = !sentences.is_empty() || !unconfirmed.is_empty();
+            is_open.then_some(OpenOrder {
+                order,
+                sentences,
+                unconfirmed,
+            })
         });
         open.collect()
     }
@@ -180,37 +263,37 @@ impl<'t, L: Borrow<Ledger>, T: Tasks + ?Sized> OrderWords<'t, L, T> {
         self.ledger.borrow().points_about(difference)
     }
 
-    /// Every difference that was given from an order in place behind `row`, also one that does not stand on it.
+    /// Every difference that was given from an order in place behind `row`, also one that does not stand on it, but a wish whose
+    /// sentence has another place by now.
     pub fn given_behind(&self, row: &RowText) -> impl Iterator<Item = &Difference> {
         let ledger = self.ledger.borrow();
         let behind = ledger.behind(row, &self.moment).into_iter();
-        behind.flat_map(|order| ledger.differences(order.id))
+        let given = behind.flat_map(|order| ledger.differences(order.id));
+        given.filter(|one| !ledger.is_replaced(one))
     }
 
     fn of_row(
         &self,
-        row: &RowText,
+        work: &RowWork,
         orders: &[&Decision],
         states: Option<&DifferenceStates>,
     ) -> Vec<WordLack> {
+        let row = &work.text;
         let ledger = self.ledger.borrow();
         let untold = DifferenceStates::default();
         let mut lacks = Vec::new();
         for order in orders.iter().filter(|order| order.is_behind(row)) {
             if order.owes_word {
-                if self.is_open(order, states.unwrap_or(&untold)) {
-                    lacks.push(WordLack::Place(order.id));
-                }
+                lacks.extend(self.open(order, states.unwrap_or(&untold)));
                 if ledger.owes(order, row) {
                     lacks.push(WordLack::Word(order.id));
                 }
             }
-            let stands = |id: DifferenceId| states.map(|states| states.of(id));
             let differs = ledger.standing_on(order.id, row).into_iter();
             let differs = differs
-                .map(|one| (one.id, stands(one.id)))
-                .filter(|(_, state)| !DifferenceState::goes_ahead(*state));
-            lacks.extend(differs.map(|(id, state)| WordLack::Difference(id, state)));
+                .map(|one| (one.id, self.stand(one, work, states)))
+                .filter(|(_, stand)| !stand.is_some_and(DifferenceStand::goes_ahead));
+            lacks.extend(differs.map(|(id, stand)| WordLack::Difference(id, stand)));
         }
         lacks
     }
@@ -228,10 +311,19 @@ impl<L: Borrow<Ledger>, T: Tasks + ?Sized> OrderWord for OrderWords<'_, L, T> {
         else {
             return BTreeMap::new();
         };
+        // A task that does not read leaves its rows without repositories, which no older decision covers then.
+        let held = self.moment.tasks().shared(task.as_str());
+        let held = held.ok();
         let rows = plan.every().iter().filter(|row| row.open());
         rows.map(|row| {
-            let text = RowText::of(&task, row);
-            (row.id().to_owned(), self.of_row(&text, &orders, states))
+            let work = match &held {
+                Some(held) => RowWork::of(&task, held, row),
+                None => RowWork {
+                    text: RowText::of(&task, row),
+                    repos: Vec::new(),
+                },
+            };
+            (row.id().to_owned(), self.of_row(&work, &orders, states))
         })
         .filter(|(_, lacks)| !lacks.is_empty())
         .collect()

@@ -6,25 +6,40 @@ use clap::Args;
 use co_core::{
     Config,
     DecisionId,
+    DifferenceId,
     Refusal,
     company::OWNER,
+    daemon::{
+        Daemon,
+        ask,
+    },
 };
 use co_ledger::decisions::{
     Decision,
+    DifferenceState,
     EntryId,
+    Fits,
     Hold,
     Ledger,
     Message,
     Moment,
+    OrderWords,
     Proof,
     Reader,
+    Scales,
     Texts,
 };
+use co_messages::question::StatesRoute;
+use co_store::store::ReadStore;
 
-use super::WordTold;
+use super::{
+    WordTold,
+    second::CaseTold,
+};
 use crate::cmd::{
     daemon::chat::Chat,
     ledger::Office,
+    msg::ANSWER,
     word::Quoted,
 };
 
@@ -95,8 +110,77 @@ impl fmt::Display for Today {
 }
 
 impl DecisionShow {
+    /// The texts of each difference from it that an older decision is said to settle, for a second person, and what that one said.
+    fn cases(
+        &self,
+        ledger: &Ledger,
+        office: &Office<'_>,
+        reader: &Reader<'_>,
+        daemon: Result<&dyn Daemon, Refusal>,
+    ) -> Result<String, Refusal> {
+        let moment = Moment::at(office.store, office.today());
+        let projects = OrderWords::<Ledger, ReadStore>::projects(office.build);
+        let scales = Scales {
+            ledger,
+            moment: &moment,
+            projects: &projects,
+        };
+        let by_older = ledger.differences(self.id).filter(|one| {
+            one.by.is_some() && ledger.shows_difference(one, office.store, reader)
+        });
+        let waiting = ledger.unconfirmed_differences();
+        let (waiting, others): (Vec<_>, Vec<_>) =
+            by_older.partition(|one| waiting.contains(&one.id));
+        let mut told: Vec<String> = others
+            .iter()
+            .filter_map(|one| {
+                let Fits { by, doubt, .. } = ledger.fits_of(one.id)?;
+                Some(match doubt {
+                    None => format!("{}: {by} confirmed it.\n", one.id),
+                    Some(doubt) => format!("{}: {by} doubts it: {doubt}\n", one.id),
+                })
+            })
+            .collect();
+        if waiting.is_empty() {
+            return Ok(told.concat());
+        }
+        let ids: Vec<DifferenceId> =
+            ledger.differences(self.id).map(|one| one.id).collect();
+        let states = daemon
+            .and_then(|daemon| Ok(ask::<StatesRoute>(daemon, &ids, ANSWER)?))
+            .inspect_err(|error| tracing::warn!(%error, "how the differences stand"));
+        let states = states.ok();
+        let refused = states.as_ref().map(|told| {
+            let refused = ledger.refused(self.id, told).into_iter();
+            let shown =
+                refused.map(|one| ledger.difference_for(one, office.store, reader));
+            shown.collect::<Vec<String>>()
+        });
+        told.extend(waiting.iter().filter_map(|one| {
+            let state = states.as_ref().map(|told| told.of(one.id));
+            if let Some(state) = state.filter(|state| *state != DifferenceState::NotAsked)
+            {
+                return Some(format!(
+                    "{}: no second person is asked, as {state}.\n",
+                    one.id
+                ));
+            }
+            let case = ledger.case(one.id, &scales, reader)?;
+            let told = CaseTold {
+                case: &case,
+                refused: refused.as_deref(),
+            };
+            Some(format!("\n{told}"))
+        }));
+        Ok(told.concat())
+    }
+
     /// The decision whole, and whether it holds at this moment.
-    pub fn run(self, office: &Office<'_>) -> Result<String, Refusal> {
+    pub fn run(
+        self,
+        office: &Office<'_>,
+        daemon: Result<&dyn Daemon, Refusal>,
+    ) -> Result<String, Refusal> {
         let ledger = Ledger::of(office.store)?;
         let decision = ledger.recorded(self.id).ok_or_else(|| {
             Refusal::new(format!("{} is no decision of the ledger", self.id))
@@ -128,7 +212,9 @@ impl DecisionShow {
                 "A word on it was given: `co decision show {} --said` prints it.\n",
                 self.id
             ),
-            (false, true) => words.concat(),
+            (false, true) => {
+                words.concat() + &self.cases(&ledger, office, &reader, daemon)?
+            }
         };
         Ok(format!("{whole}{said}"))
     }
@@ -151,6 +237,8 @@ impl fmt::Display for Whole<'_> {
             words,
             text,
             kept_by,
+            // The mark stands in the texts themselves.
+            is_cut: _,
         } = self.texts;
         if let Some(question) = question {
             writeln!(f, "Asked by us:")?;

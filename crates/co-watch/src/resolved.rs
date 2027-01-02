@@ -445,8 +445,13 @@ impl Look {
             .collect();
         let questions = room.of(&open).map_err(ResolvedError::Questions)?;
         let needs: Vec<Need> = room.read(|mailroom| mailroom.needs().cloned().collect());
-        let word = OrderWords::read(set.config.routing.asks_word, store, store.now())
-            .map_err(Refusal::of)?;
+        let word = OrderWords::read(
+            set.config.routing.asks_word,
+            &set.build,
+            store,
+            store.now(),
+        )
+        .map_err(Refusal::of)?;
         let waits = Waits::with(&tasks, |id| store.plan(id), &questions, &word, &needs)?;
         let roster = store.roster()?;
         Ok(Look {
@@ -793,9 +798,9 @@ impl Look {
                 let Some(Rest { why, taker }) = is else {
                     continue;
                 };
-                // Where the owner's answer alone is missing, the lead gave their word already.
+                // Where the owner's answer or a second person's alone is missing, the lead gave their word already.
                 let lacks = self.waits.lacks(&task.id, row);
-                if lacks.is_some_and(|wait| wait.is_the_owners()) {
+                if lacks.is_some_and(|wait| wait.is_asked()) {
                     continue;
                 }
                 let list = if taker.is_some() {

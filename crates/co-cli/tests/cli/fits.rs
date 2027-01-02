@@ -47,6 +47,7 @@ use co_memory::{
         Descriptions,
         Holds,
         Text,
+        TextKind,
     },
     finder::{
         About,
@@ -251,14 +252,18 @@ fn printed(bears: Vec<Bears>) -> Outcome<Vec<u8>> {
     })?)
 }
 
-/// The program is given what its member may read and what is for it, and no word of it stands on the command line. Breaks: hand over
-/// what stays with a closed task's members, or what holds for a task of others; leave out how long a described text guides; or put the
-/// texts or the step into the arguments.
+/// The program is given the decisions and notes that its member may read and that are for it, and no word of them stands on the command
+/// line. Breaks: hand over a part of the company's own texts or of a skill, what stays with a closed task's members, or what holds for
+/// a task of others; leave out how long a described text guides; or put the texts or the step into the arguments.
 #[test]
 fn a_look_is_given_what_its_member_may_read() -> Outcome {
     let bakery = Bakery::open(10.0)?;
     let fits = bakery.fits();
+    bakery.write(".claude/skills/ovens/SKILL.md", "- Heat slowly.\n")?;
     let mut texts = fits.nearby.memories.texts(NOW.parse()?)?;
+    let rules = texts.iter().filter(|text| text.kind == TextKind::Rule);
+    let rules: Vec<&str> = rules.map(|text| text.id.as_str()).collect();
+    assert_eq!(rules, ["guide.md:3", ".claude/skills/ovens/SKILL.md:1"]);
     texts.retain(|text| text.id == "P-0001");
     let state = &fits.nearby.state;
     let mut described = Descriptions::open(state.join(Descriptions::FILE))?;
@@ -272,15 +277,15 @@ fn a_look_is_given_what_its_member_may_read() -> Outcome {
     let told = System::default().run_noted(&echo, |_| {})?;
     let look: Look = serde_json::from_slice(&told.stdout)?;
     let ids: Vec<&str> = look.texts.iter().map(|one| one.text.id.as_str()).collect();
-    assert_eq!(ids, ["guide.md:3", "P-0001"]);
+    assert_eq!(ids, ["P-0001"]);
     let holds: Vec<Option<Holds>> = look.texts.iter().map(|one| one.holds).collect();
-    assert_eq!(holds, [None, Some(Holds::Past)]);
-    assert_eq!(look.texts[1].when, ["Opening an oven"]);
+    assert_eq!(holds, [Some(Holds::Past)]);
+    assert_eq!(look.texts[0].when, ["Opening an oven"]);
     Ok(())
 }
 
 /// With `clean` a look finds live notes alone, and a note goes with the decision that it rests on, also where that is overturned while
-/// the look runs. Breaks: search a decision or a rule; find a note that waits, or one whose decision was replaced, was ended by hand or
+/// the look runs. Breaks: search a decision; find a note that waits, or one whose decision was replaced, was ended by hand or
 /// is past its last day; lose one whose decision only had its one act, or the judge's on one that is over and was not replaced; pay for
 /// a look over no note; bring one whose decision stays with a closed task's members to somebody else; or search the notes alone without
 /// the line.
@@ -348,7 +353,7 @@ fn a_clean_look_finds_the_notes_whose_decisions_stand() -> Outcome {
     assert_eq!(kept_by(&all)?.as_deref(), Some("T-0008"));
     let all = searched()?;
     assert!(!all.iter().any(|id| id == "N-0008"), "{all:?}");
-    for id in ["guide.md:3", "P-0001", "N-0002"] {
+    for id in ["P-0001", "N-0002"] {
         assert!(all.iter().any(|one| one == id), "{id}: {all:?}");
     }
     bakery.write(
@@ -385,11 +390,15 @@ fn a_clean_look_finds_the_notes_whose_decisions_stand() -> Outcome {
 }
 
 /// The member reads the store's words: the owner's own line, for whom they hold, then all, and the judge's sentence above them where the
-/// owner's words prove it. Breaks: take the question that the owner was asked for the proof; show what a model copied; show a text that was changed since, one that the member may not read, or none that
-/// is there.
+/// owner's words prove it. Breaks: take the question that the owner was asked for the proof; show what a model copied; show a text that was changed since, one that the member may not read, a part
+/// of the company's own texts, or none that is there.
 #[test]
 fn what_is_shown_comes_from_the_store() -> Outcome {
     let bakery = Bakery::open(10.0)?;
+    bakery.write(
+        "docs/decisions.md",
+        "# Rulings\n\n- **D-001** Sweep the floor at noon.\n",
+    )?;
     let fits = bakery.fits();
     let texts = fits.nearby.memories.texts(NOW.parse()?)?;
     let of = |id: &str| -> Outcome<&Text> {
@@ -403,7 +412,7 @@ fn what_is_shown_comes_from_the_store() -> Outcome {
             say: "Keep it shut.".to_owned(),
         })
     };
-    let swept = bears("guide.md:3", "sweep the floor")?;
+    let swept = bears("D-001", "sweep the floor")?;
     let changed = Bears {
         key: of("P-0001")?.key(),
         ..swept.clone()
@@ -419,8 +428,9 @@ fn what_is_shown_comes_from_the_store() -> Outcome {
         ),
         (bears("P-0001", "open the oven at nine")?, Some("\nAsked: ")),
         (bears("P-0001", "")?, Some(")\nAsked: ")),
-        (swept, Some("\n> - Sweep the floor at night.\n")),
+        (swept, Some("\n> - **D-001** Sweep the floor at noon.\n")),
         (changed, None),
+        (bears("guide.md:3", "sweep the floor")?, None),
         (bears("P-0002", "hide the dough")?, None),
         (bears("P-0003", "sweep on monday")?, None),
     ] {
@@ -441,15 +451,19 @@ fn what_is_shown_comes_from_the_store() -> Outcome {
             assert_eq!(memory.says.as_deref(), says);
             assert_eq!(found.report.sentences, [(id.clone(), sentence)]);
             assert!(!memory.text.contains("Keep it"), "{}", memory.text);
-            let is_rule = memory.kind == Kind::Rule;
-            assert_eq!(is_rule, id.starts_with("guide"));
-            // The member may stand in a folder with a guide of its own.
-            let shows = match is_rule {
-                true => format!(
+            assert_eq!(memory.kind, Kind::Decision);
+            // The member may stand in a folder with a file of this name of its own.
+            let shows = match id.as_str() {
+                "D-001" => format!(
                     "cat {}",
-                    bakery.0.path().canonicalize()?.join("guide.md").display()
+                    bakery
+                        .0
+                        .path()
+                        .canonicalize()?
+                        .join("docs/decisions.md")
+                        .display()
                 ),
-                false => format!("co decision show {id}"),
+                _ => format!("co decision show {id}"),
             };
             assert_eq!(memory.shows, shows);
         }
@@ -490,11 +504,16 @@ fn a_models_sentence_keeps_to_its_bounds() -> Outcome {
     let stored = "* Shut it by `oven off  --all && lights off` or `oven off --now`, see src/oven.rs:12 and \
                   (https://example.org/shop), by P-0007 and N-0008. 0x12ab pays, and git checkout main or `git add src`.";
     let bakery = Bakery::open(10.0)?;
-    bakery.write("guide.md", &format!("# The shop\n\n{stored}\n"))?;
+    let note = format!(
+        r#"{{"v":1,"kind":"added","id":"N-0001","at":"2026-12-03T10:00:00+00:00","by":"dev-1","task":"","text":"{stored}","needed":{{"kind":"topic","topic":"ovens","question":"Is it hot?"}},"without":{{"kind":"unshown","why":"nobody asked"}},"source":{{"kind":"ruling","id":"D-001"}}}}
+{{"v":1,"kind":"moved","id":"N-0001","at":"2026-12-03T11:00:00+00:00","by":"reader","to":{{"kind":"live"}},"because":"read"}}
+"#
+    );
+    bakery.write("tasks/notes/events.jsonl", &note)?;
     let fits = bakery.fits();
     let texts = fits.nearby.memories.texts(NOW.parse()?)?;
-    let rule = texts.iter().find(|text| text.id == "guide.md:3");
-    let key = rule.ok_or("no rule")?.key();
+    let note = texts.iter().find(|text| text.id == "N-0001");
+    let key = note.ok_or("no note")?.key();
     let long = "a".repeat(601);
     for (say, sentence) in [
         (
@@ -541,7 +560,7 @@ fn a_models_sentence_keeps_to_its_bounds() -> Outcome {
         ("By N-0009 it is shut.", Some(Sentence::Word)),
     ] {
         let kept = Bears {
-            id: "guide.md:3".to_owned(),
+            id: "N-0001".to_owned(),
             key: key.clone(),
             words: "see src/oven.rs".to_owned(),
             say: say.to_owned(),
@@ -563,7 +582,7 @@ fn a_models_sentence_keeps_to_its_bounds() -> Outcome {
         fs::remove_dir_all(bakery.0.path().join(".cache/co/found"))?;
         let read = reader.0;
         assert!(
-            read.contains(&format!("\n- rule guide.md:3: > {stored}\n")),
+            read.contains(&format!("\n- note N-0001: > {stored}\n")),
             "{read}"
         );
         assert!(read.ends_with(stored), "{say}: {read}");
@@ -605,22 +624,22 @@ fn a_look_knows_the_ones_before() -> Outcome {
     };
     assert_eq!(without()?, Vec::<String>::new());
     let text = fits.nearby.memories.texts(NOW.parse()?)?;
-    let rule = text
+    let decision = text
         .iter()
-        .find(|text| text.id == "guide.md:3")
-        .ok_or("no rule")?;
+        .find(|text| text.id == "P-0001")
+        .ok_or("no decision")?;
     let bears = Bears {
-        id: rule.id.clone(),
-        key: rule.key(),
+        id: decision.id.clone(),
+        key: decision.key(),
         words: String::new(),
         say: String::new(),
     };
     fits.found(&asked, &printed(vec![bears])?)?;
-    assert_eq!(without()?, ["guide.md:3 rests"]);
+    assert_eq!(without()?, ["P-0001 rests"]);
     let comes = Found {
         memories: vec![Memory {
-            id: "P-0001".to_owned(),
-            kind: Kind::Decision,
+            id: "N-0001".to_owned(),
+            kind: Kind::Note,
             says: None,
             text: String::new(),
             shows: String::new(),
@@ -630,7 +649,7 @@ fn a_look_knows_the_ones_before() -> Outcome {
     let waiting = Waiting::of(&fits.nearby.memories.home, &asked.conversation);
     waiting.begin(&asked)?;
     assert!(waiting.keep(&asked, comes, NOW.parse()?)?);
-    assert_eq!(without()?, ["P-0001 is there", "guide.md:3 rests"]);
+    assert_eq!(without()?, ["N-0001 is there", "P-0001 rests"]);
 
     bakery.write("build/memory.toml", "only_way = false\n")?;
     assert!(!fits.is_on());
@@ -690,7 +709,7 @@ echo "$all" >> "$HOME/argv"
 while [ "$1" != --system-prompt-file ]; do shift; done
 cat "$2" > "$HOME/system.$$"; cat > "$HOME/asked.$$"
 case "$all" in
-*'"found"'*) said='{"found":[{"n":1,"words":"The oven stays shut","do":"wait"}]}';;
+*'"found"'*) said='{"found":[{"n":0,"words":"The oven stays shut","do":"wait"}]}';;
 *) said='{"memories":[{"n":1,"touches":"oven","where":"it opens","worth":3,"proof":"Never before ten","say":"Wait."}]}';;
 esac
 grep -q 'oven stays shut' "$HOME/system.$$" "$HOME/asked.$$" || exit 1
@@ -712,7 +731,7 @@ printf '{"is_error":false,"result":"","total_cost_usd":0.01,"modelUsage":{"m":{"
     let counted = bakery.counted()?;
     assert_eq!(counted.len(), 2, "the reader's question and the judge's");
     assert_eq!((counted[1].0.as_str(), counted[1].1), ("strong-1", 7));
-    for word in ["shut", "floor", "oven"] {
+    for word in ["shut", "oven"] {
         assert!(!argv.contains(word), "{word}: {argv}");
     }
     assert!(argv.contains("--tools  --setting-sources"), "{argv}");

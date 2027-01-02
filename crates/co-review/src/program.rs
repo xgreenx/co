@@ -300,6 +300,7 @@ impl Company<'_> {
                 lost: Vec::new(),
                 audits: Vec::new(),
                 worded: Vec::new(),
+                differs: Vec::new(),
             })
         })
     }

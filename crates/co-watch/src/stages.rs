@@ -530,8 +530,10 @@ impl<G> StageReads<G> {
             .collect();
         let questions = self.room.of(&ids)?;
         let unread = |error: StoreError| Refusal::new(format!("stages.read: {error}"));
+        let set = self.settings.now();
         let word = OrderWords::read(
-            self.settings.now().config.routing.asks_word,
+            set.config.routing.asks_word,
+            &set.build,
             &*self.store,
             self.store.now(),
         )

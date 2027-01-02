@@ -14,7 +14,9 @@ use co_core::{
     Body,
     Build,
     DecisionId,
+    DifferenceId,
     Finished,
+    Instead,
     Late,
     MemberName,
     PrRow,
@@ -44,11 +46,15 @@ use co_fixtures::{
 use co_ledger::{
     Signature,
     decisions::{
+        Difference,
         Draft,
+        Fits,
         Kept,
         KeptLedger,
         Ledger,
         Message,
+        On,
+        OwnerAsked,
         Place,
         Placed,
         RowName,
@@ -123,6 +129,7 @@ use co_page::{
     place::PartOf,
     talk::{
         Ask,
+        ByOlder,
         End,
         Entry,
         LateRow,
@@ -778,6 +785,94 @@ fn a_decision_names_the_sentences_that_get_no_work() {
         without,
         [("Yes, red.", NoWork::Settled), ("Thanks.", NoWork::NoWish)]
     );
+}
+
+/// Breaks: leave out of a task's chat what older words settled, either of both texts, the question before the older one or who
+/// confirmed it; go on showing it once its sentence has another place; or show the words without a question that the page keeps.
+#[test]
+fn a_decision_shows_what_older_words_settle() {
+    let said = Said::open();
+    let intake = saying("2026-12-17T09:30Z", "Yes, red.");
+    said.page.write("T-0001", "intake.md", &intake);
+    let older = |asked_for: Option<&str>| Draft {
+        said: "2026-12-16T09:30Z".parse().expect("a time"),
+        words: "Dark red will do.".to_owned(),
+        question: Some(OwnerAsked {
+            item: None,
+            task: asked_for.map(|task| task.parse().expect("a task")),
+            text: "May it be dark?".to_owned(),
+            kept: Vec::new(),
+        }),
+        source: "chat:1".parse().expect("a source"),
+        ..cart()
+    };
+    said.page.says([cart(), older(None)]);
+    let id: DifferenceId = "P-0001/d1".parse().expect("a difference");
+    let word = |id: DifferenceId, by: &str, not_built: bool| WordGiven {
+        places: vec![Placed {
+            sentence: "Yes, red.".to_owned(),
+            place: match not_built {
+                true => Place::NotBuilt(id),
+                false => Place::NoWish,
+            },
+            left: vec!["Yes, red.".to_owned()],
+        }],
+        otherwise: vec![Difference {
+            id,
+            on: On::Sentence("Yes, red.".to_owned()),
+            instead: Instead {
+                proposed: "dark red".to_owned(),
+                why: "the light one is out".to_owned(),
+            },
+            rows: Vec::new(),
+            not_built,
+            by: Some(
+                format!("{by}=Dark red will do; fits: the same cart")
+                    .parse()
+                    .expect("one"),
+            ),
+        }],
+        ..no_word()
+    };
+    said.page.word(word(id, "P-0002", true));
+    let fits = Fits {
+        difference: id,
+        decision: "P-0002".parse().expect("a decision"),
+        doubt: None,
+        by: "dry-manager".to_owned(),
+        at: no_word().at,
+    };
+    said.page.fits(&fits);
+
+    let by_older = || -> Vec<ByOlder> {
+        let said = said.of("T-0001").entries.into_iter();
+        let settled = said.filter_map(|entry| match entry.what {
+            What::Said { settled, .. } => Some(settled),
+            _ => None,
+        });
+        settled.flatten().flat_map(|one| one.by_older).collect()
+    };
+    let shown = by_older();
+    let [one] = &shown[..] else {
+        panic!("one difference")
+    };
+    assert_eq!(
+        [&one.newer, &one.instead, &one.words, &one.fits].map(|line| line.as_str()),
+        ["Yes, red.", "dark red", "Dark red will do", "the same cart"]
+    );
+    let question = one.question.as_ref().map(|line| line.as_str());
+    assert_eq!(question, Some("May it be dark?"));
+    assert!(one.by.is_some() && one.doubt.is_none());
+
+    said.page.word(WordGiven {
+        otherwise: Vec::new(),
+        ..word(id, "P-0002", false)
+    });
+    assert_eq!(by_older(), [], "its sentence has another place");
+    said.page.says([older(Some("T-0008"))]);
+    let of_other = "P-0001/d2".parse().expect("a difference");
+    said.page.word(word(of_other, "P-0003", true));
+    assert_eq!(by_older(), [], "the page names no such task");
 }
 
 /// Break: show a decision that was replaced as one that holds, or one whose replacement the page may not show.

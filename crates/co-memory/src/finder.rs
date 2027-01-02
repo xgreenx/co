@@ -40,6 +40,8 @@ use serde::{
     Serialize,
 };
 
+use crate::described::TextKind;
+
 pub use fit::{
     Purse,
     Report,
@@ -294,17 +296,23 @@ pub enum Kind {
     Decision,
     /// A member's note or a lesson, which is a tip.
     Note,
-    /// A part of one of the company's own texts.
-    Rule,
 }
 
 impl Kind {
+    /// What a text of `kind` is to the reader of a look; none for a part of the company's own texts, which no look finds.
+    pub fn of(kind: TextKind) -> Option<Kind> {
+        match kind {
+            TextKind::Decision => Some(Kind::Decision),
+            TextKind::Note => Some(Kind::Note),
+            TextKind::Rule => None,
+        }
+    }
+
     /// The word for it.
     fn word(self) -> &'static str {
         match self {
             Kind::Decision => "decision",
             Kind::Note => "note",
-            Kind::Rule => "rule",
         }
     }
 
@@ -317,7 +325,6 @@ impl Kind {
             Kind::Note => {
                 "A note is a tip, no permission: the code and the owner's decisions win."
             }
-            Kind::Rule => "A rule holds where no decision says otherwise.",
         }
     }
 }

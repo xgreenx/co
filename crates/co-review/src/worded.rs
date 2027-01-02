@@ -18,9 +18,11 @@ use co_ledger::{
         DifferencePlans,
         Ledger,
         Moment,
+        OrderWords,
         Reader,
         RowText,
         Says,
+        Scales,
         WordFor,
         WordGiven,
         WordOn,
@@ -37,7 +39,7 @@ use co_store::{
     roster::Roster,
     stamp::UtcDay as _,
     store::Write,
-    task::Tasks as _,
+    task::Tasks,
 };
 
 use crate::{
@@ -106,10 +108,10 @@ impl Asking<'_> {
     pub fn check<'d>(
         &self,
         differences: impl IntoIterator<Item = &'d Difference>,
+        moment: &Moment<'_, impl Tasks + ?Sized>,
     ) -> Result<(), Refusal> {
         for difference in differences {
-            let words = self.ledger.words_behind(difference).unwrap_or_default();
-            Differ::check(self.about(difference)?, difference, words)?;
+            Differ::check(self.about(difference)?, difference, (self.ledger, moment))?;
         }
         Ok(())
     }
@@ -186,7 +188,8 @@ impl PlanChange<'_> {
 }
 
 impl Company<'_> {
-    /// Refused where no question can put one of `differences`, which are in `write`, to the owner.
+    /// Refused where no question can put one of `differences`, which are in `write`, to the owner, or where an older decision that
+    /// one names cannot stand in the place of the question.
     pub fn can_ask(
         &self,
         write: &Write<'_>,
@@ -213,7 +216,19 @@ impl Company<'_> {
             plans: &plans,
             task,
         };
-        Ok(asking.check(held)?)
+        let projects = OrderWords::<Ledger, Write<'_>>::projects(self.build);
+        let moment = Moment::at(write, write.now().utc_day());
+        let scales = Scales {
+            ledger: &ledger,
+            moment: &moment,
+            projects: &projects,
+        };
+        for one in &held {
+            if let Some(before) = &one.by {
+                scales.check(one, before, &ledger.touched_works(one, &plans))?;
+            }
+        }
+        Ok(asking.check(held, &moment)?)
     }
 
     /// The words on the owner's orders that `rewrite`, which makes `after` of the plan `before`, gives for its rows: one on
@@ -281,6 +296,7 @@ impl Company<'_> {
                     order,
                     typed: &typed,
                     part: WordFor::Rows(rows),
+                    told: None,
                 },
                 &says,
                 signature,
