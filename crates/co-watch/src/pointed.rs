@@ -17,6 +17,7 @@ use std::{
         ErrorKind,
         Read as _,
     },
+    os::unix::ffi::OsStrExt as _,
     path::{
         Path,
         PathBuf,
@@ -40,6 +41,7 @@ use co_callers::{
 use co_core::{
     Command,
     CommandRunner,
+    Env,
     IfThere as _,
     Repo,
     RunError,
@@ -330,8 +332,19 @@ impl Pointed {
         if SystemTime::from(now) < about.modified()? + 2 * PACKS {
             return Ok(());
         }
-        let folder = PlainFolder::below(members, &below.join(laid))?;
+        let laid_in = below.join(laid);
+        let folder = PlainFolder::below(members, &laid_in)?;
         for file in folder.names()? {
+            // Git writes a pack in this folder before it has its name.
+            if file == PACK
+                && let Ok(packs) = PlainFolder::below(members, &laid_in.join(PACK))
+            {
+                for half in packs.names()? {
+                    packs.remove(&half)?;
+                }
+                folder.remove_empty(&file)?;
+                continue;
+            }
             folder.remove(&file)?;
         }
         PlainFolder::below(members, below)?
@@ -414,6 +427,8 @@ impl Handed<'_> {
     }
 
     /// Hands it over from `clone`, below `members`: the files of its two commits, and nothing of the commits before them.
+    /// Nothing is written in `clone`, which may be a copy that the caller only reads: git has a folder of objects of its own
+    /// beside the pack, and borrows those of `clone`. What a clone with a part of the objects lacks is fetched into that folder.
     pub(crate) fn hand_over(
         &self,
         clone: &Path,
@@ -424,14 +439,33 @@ impl Handed<'_> {
         folder.make_own().map_err(failed(&folder))?;
         let laid = tempfile::Builder::new().prefix(LAID).tempdir_in(&folder);
         let laid = laid.map_err(failed(&folder))?;
+        let env = Env::current().real().for_repo();
+        let asks = [
+            "rev-parse",
+            "--path-format=absolute",
+            "--git-path",
+            "objects",
+        ];
+        let asks = Command::git(asks, PACKS).cwd(clone).env(env.clone());
+        let lent = runner.run(&asks)?.checked()?.stdout;
+        let lent = lent.strip_suffix(b"\n").unwrap_or(&lent);
+        let mut borrows = env;
+        borrows.0.extend([
+            ("GIT_OBJECT_DIRECTORY".into(), laid.path().into()),
+            (
+                "GIT_ALTERNATE_OBJECT_DIRECTORIES".into(),
+                OsStr::from_bytes(lent).to_owned(),
+            ),
+        ]);
         let commits = self.change.commits().map(Sha::as_str);
         let list = ["rev-list", "--objects", "--no-walk"].into_iter();
         let list = Command::git(list.chain(commits), PACKS).cwd(clone);
-        let objects = runner.run(&list)?.checked()?.stdout;
+        let objects = runner.run(&list.env(borrows.clone()))?.checked()?.stdout;
         let packed = laid.path().join(PACK);
         let packed = packed.to_string_lossy();
         let pack = Command::git(["pack-objects", "--quiet", &packed], PACKS);
-        let name = runner.run(&pack.cwd(clone).input(objects))?.checked()?;
+        let pack = pack.cwd(clone).env(borrows).input(objects);
+        let name = runner.run(&pack)?.checked()?;
         let name = String::from_utf8_lossy(&name.stdout);
         let made = laid.path().join(format!("{PACK}-{}.{PACK}", name.trim()));
         if fs::metadata(&made).map_err(failed(&made))?.len() > MOST {

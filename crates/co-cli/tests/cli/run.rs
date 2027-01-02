@@ -1955,20 +1955,39 @@ fn a_test_that_needs_what_is_not_here_waits_for_the_other_machine() {
     case.ended(4);
 }
 
-/// A `gh` that knows one open request, somebody's.
+/// A `gh` that knows open requests, somebody's.
 pub(crate) trait OpenRequest {
     /// Writes one that answers with request 7, which holds `commit`, from a fork or not. Each question about the open ones
     /// leaves a line in the file `gh.asked` beside it.
-    fn answers_open(&self, commit: &str, fork: bool) -> io::Result<()>;
+    fn answers_open(&self, commit: &str, fork: bool) -> io::Result<()> {
+        self.answers_each(&[(&[commit], fork)])
+    }
+
+    /// The same with a request for each of `requests`, from 7 on: the commits that it holds, and whether it is from a fork.
+    fn answers_each(&self, requests: &[(&[&str], bool)]) -> io::Result<()>;
 }
 
 impl OpenRequest for Path {
-    fn answers_open(&self, commit: &str, fork: bool) -> io::Result<()> {
+    fn answers_each(&self, requests: &[(&[&str], bool)]) -> io::Result<()> {
+        let request = |(number, (commits, fork)): (usize, &(&[&str], bool))| {
+            let commits = commits
+                .iter()
+                .map(|commit| format!(r#"{{"commit":{{"oid":"{commit}"}}}}"#));
+            let commits = commits.collect::<Vec<_>>().join(",");
+            format!(
+                r#"{{"number":{number},"title":"One","body":"","isDraft":false,
+                "createdAt":"2026-12-20T10:00:00Z","headRefName":"one","baseRefName":"main","isCrossRepository":{fork},
+                "author":{{"login":"somebody","__typename":"User"}},"additions":1,"deletions":0,"files":{{"nodes":[]}},
+                "commits":{{"nodes":[{commits}]}}}}"#
+            )
+        };
+        let nodes = (7..)
+            .zip(requests)
+            .map(request)
+            .collect::<Vec<_>>()
+            .join(",");
         let answer = format!(
-            r#"{{"data":{{"repository":{{"pullRequests":{{"nodes":[{{"number":7,"title":"One","body":"","isDraft":false,
-            "createdAt":"2026-12-20T10:00:00Z","headRefName":"one","baseRefName":"main","isCrossRepository":{fork},
-            "author":{{"login":"somebody","__typename":"User"}},"additions":1,"deletions":0,"files":{{"nodes":[]}},
-            "commits":{{"nodes":[{{"commit":{{"oid":"{commit}"}}}}]}}}}]}}}}}}}}"#
+            r#"{{"data":{{"repository":{{"pullRequests":{{"nodes":[{nodes}]}}}}}}}}"#
         );
         self.script(&format!(
             "#!/bin/sh\ncase \"$*\" in *isCrossRepository*) echo >> \"$0.asked\";; esac\ncat <<'END'\n{answer}\nEND\n"

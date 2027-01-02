@@ -459,14 +459,14 @@ impl Company<'_> {
                     base: built.clone(),
                     head: built.clone(),
                 };
-                let is_outside = || self.is_outside(&pointed, folder);
+                let made_by = || self.made_by(&pointed, folder);
                 let soon = |waits: Waits| {
                     none(format!(
                         "{waits}. The check itself is fine: ask it again then"
                     ))
                 };
-                match self.point((pointed.clone(), folder), true, is_outside)? {
-                    Some(Pointing::Rests) => {
+                match self.point((pointed.clone(), folder), true, made_by)? {
+                    Ok(Pointing::Rests) => {
                         let now = CodeShelves::of(shelves).map_err(Refusal::of)?;
                         if let Some(code) = now.whole(&built).map_err(Refusal::of)? {
                             return Ok(Ok((built, code)));
@@ -480,16 +480,16 @@ impl Company<'_> {
                         });
                         none(why.to_string())
                     }
-                    Some(Pointing::Soon) => return Ok(Err(soon(Waits::Soon))),
-                    Some(Pointing::UnderWay) => return Ok(Err(soon(Waits::UnderWay))),
-                    Some(Pointing::Behind(before)) => {
+                    Ok(Pointing::Soon) => return Ok(Err(soon(Waits::Soon))),
+                    Ok(Pointing::UnderWay) => return Ok(Err(soon(Waits::UnderWay))),
+                    Ok(Pointing::Behind(before)) => {
                         return Ok(Err(soon(Waits::Behind(before))));
                     }
-                    Some(Pointing::Outside) => none(format!(
+                    Ok(Pointing::Outside) => none(format!(
                         "{OUTSIDE}. The check itself is fine: ask it of the commit that the change starts from, with `--at <that \
                          commit>`, and read the change by hand"
                     )),
-                    None => soon(Waits::NoDaemon),
+                    Err(waits) => soon(waits),
                 }
             }
         };

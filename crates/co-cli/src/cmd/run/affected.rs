@@ -25,7 +25,10 @@ use co_watch::pointed::{
 
 use crate::{
     Company,
-    cmd::callers::Here,
+    cmd::callers::{
+        Here,
+        followed::MadeBy,
+    },
 };
 
 /// What a run is asked to keep to.
@@ -121,17 +124,17 @@ impl Choice {
                 base: base.clone(),
                 head: base.clone(),
             };
-            company.point((pointed, &files.clone), false, || false)
+            company.point((pointed, &files.clone), false, || MadeBy::Us)
         });
         match stands {
             Err(why) => why,
-            Ok(Some(Pointing::UnderWay)) => {
+            Ok(Ok(Pointing::UnderWay)) => {
                 Refusal::new(format!("{none}, and the daemon makes one now"))
             }
-            Ok(Some(Pointing::Behind(before))) => {
+            Ok(Ok(Pointing::Behind(before))) => {
                 Refusal::new(format!("{none}, and the daemon makes one {before}"))
             }
-            Ok(Some(Pointing::Soon | Pointing::Rests | Pointing::Outside) | None) => {
+            Ok(Ok(Pointing::Soon | Pointing::Rests | Pointing::Outside) | Err(_)) => {
                 Refusal::new(none)
             }
         }
