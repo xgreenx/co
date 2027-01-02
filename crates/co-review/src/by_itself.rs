@@ -288,21 +288,24 @@ impl Leaves {
             .any(|row| row.stops_merges && row.repo == *repo)
     }
 
-    /// Whether it is a check that is red at a commit which the request into `repo` with the checks `ci` holds, and that check
-    /// passed at the request's own head, on top of that commit. Waiting for the branch would keep a mend from the merge that
-    /// ends it. A check that runs after a merge alone never passed there, and one that runs the tests of the change alone may
-    /// pass without the one that fails.
-    fn is_passed_by(
+    /// Whether it is a red run that `pr`, which stands as `state` has it, mends: its description names that run, its head holds
+    /// the commit which the run tested, and the check that is red there passed at its head. Waiting for the branch would keep it
+    /// from the merge that ends the wait. A check that runs after a merge alone never passed there.
+    fn is_mended_by(
         &self,
         github: &impl GitHub,
-        (repo, ci): (&Repo, &Ci),
+        (pr, state): (&PullRequestRef, &State),
     ) -> Result<bool, GitHubError> {
-        let (check, commit) = match self {
-            Leaves::Red { gate, commit, .. } => (gate, commit),
-            Leaves::RedCheck { check, commit, .. } => (check, commit),
-            _ => return Ok(false),
+        let Leaves::Red {
+            run, commit, gate, ..
+        } = self
+        else {
+            return Ok(false);
         };
-        Ok(ci.has_passed(check) && github.contains(repo, commit, ci.head.as_str())?)
+        let ci = &state.standing.ci;
+        Ok(state.joins.mends(github, pr)?.as_ref() == Some(run)
+            && ci.has_passed(gate)
+            && github.contains(&pr.repo, commit, ci.head.as_str())?)
     }
 
     /// Whether it is of the branch the request goes into, not of the request.
@@ -461,9 +464,10 @@ impl Leaves {
     /// How it is cleared, where that says more than who does it.
     fn clears(&self) -> Option<&'static str> {
         match self {
-            Leaves::Red { .. } | Leaves::RedCheck { .. } => Some(
-                "a commit there that passes it clears it; a request that holds that commit and passes the same check merges, but \
-                 where runs.toml sets `stops_merges`",
+            Leaves::Red { .. } => Some(
+                "a run that passes there clears it; the request that mends it merges before that, once `co pr says <link> --mends \
+                 <run>` names that run, its branch holds that commit and it passed the same check, but where runs.toml sets \
+                 `stops_merges`",
             ),
             // Another line of its author's clears it.
             Leaves::NoWord => Some("its author clears it"),
@@ -483,6 +487,7 @@ impl Leaves {
             Leaves::Faulty(_) => Some(
                 "its author clears it, or a version of co that takes it, which merges it as it starts",
             ),
+            Leaves::RedCheck { .. } => Some("a commit there that passes it clears it"),
             Leaves::UnsaidChecks(_) => Some(
                 "a run on a push to that branch clears it: where the checks run on pull requests alone, have their workflow run on \
                  pushes there too, or name one that does in a [[main]] row of runs.toml",
@@ -1056,7 +1061,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         for why in red {
             // Where no job tests a request, none tests the branch.
             let untested = only_settings && matches!(why, Leaves::Unwatched(_));
-            if !untested && (waits || !why.is_passed_by(github, (&pr.repo, ci))?) {
+            if !untested && (waits || !why.is_mended_by(github, (pr, state))?) {
                 leaves.push(why);
             }
         }

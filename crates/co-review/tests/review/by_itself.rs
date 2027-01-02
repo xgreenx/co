@@ -261,10 +261,6 @@ impl Complete {
             notes: Vec::new(),
         };
         github.touched.insert(URL.to_owned(), touched);
-        // It forked off before the commit that the runs of the default branch tested.
-        github
-            .lacks
-            .insert([REPO, OLDER, HEAD].map(str::to_owned).into());
         let mains = MainRow::read(&format!(
             "[[main]]\nrepo = {REPO:?}\nrepair = \"30m\"\n\
              workflows = {{ \"ci.yml\" = \"ci\", \"macos.yml\" = \"macos\" }}\n"
@@ -606,8 +602,9 @@ fn a_line_left_to_a_person_is_ready_or_names_what_is_missing_first() -> Outcome 
     red_trunk.line()?.by_itself = None;
     let [red_why] = red("Tests on macOS", 7);
     let missing = Some(Hand::Missing(format!(
-        "{red_why} (a commit there that passes it clears it; a request that holds that commit and passes the same check merges, \
-         but where runs.toml sets `stops_merges`)"
+        "{red_why} (a run that passes there clears it; the request that mends it merges before that, once `co pr says <link> \
+         --mends <run>` names that run, its branch holds that commit and it passed the same check, but where runs.toml sets \
+         `stops_merges`)"
     )));
     assert_eq!(by_hand(&red_trunk)?, missing);
     let mut unreviewed = Complete::open()?;
@@ -1072,37 +1069,44 @@ fn a_red_default_branch_keeps_every_request_until_the_same_workflow_passes() -> 
     Ok(())
 }
 
-/// A request that mends the default branch holds its red commit, and the check that is red there passed on top of it. Breaks:
-/// let one through that forked off before; take a check that runs after a merge alone for one that passed; let it through
-/// while that check runs; let a mend of one workflow through while another is red; let it through where the commits don't read;
-/// or let it through where nothing merges onto a red branch but a named mend.
+/// A request that mends the default branch names the red run, holds its commit, and passed the check that is red there on top
+/// of it. Breaks: let one through that names no run or another one; let one through that forked off before; take a check that
+/// runs after a merge alone for one that passed; let it through while that check runs; let a mend of one workflow through while
+/// another is red; let it through where the commits don't read; or let it through where `stops_merges` is set.
 #[test]
-fn a_request_that_passed_on_top_of_the_red_commit_does_not_wait_for_the_branch() -> Outcome
-{
-    let request = |workflow: &str, holds: bool| -> Outcome<Complete> {
+fn only_the_request_that_names_the_red_run_merges_before_the_branch_passes() -> Outcome {
+    let request = |workflow: &str, named: Option<u32>| -> Outcome<Complete> {
         let mut request = Complete::open()?;
         request.passes("ci")?;
         // GitHub counts a skipped check as passed.
         request.ci()?.passed.push("macos".to_owned());
         request.pushes(workflow, vec![pushed(7, workflow, Conclusion::Failure)?]);
         request.runs_jobs(7, vec![job("Lints", true, Conclusion::Failure)]);
-        if holds {
-            let github = &mut request.github;
-            github.holds.append(&mut github.lacks);
-        }
+        let held = [REPO, OLDER, HEAD].map(str::to_owned).into();
+        request.github.holds.insert(held);
+        let text = request.github.issue_texts.get_mut(URL);
+        text.ok_or("PR 9's text")?.body = named.map(|run| {
+            format!("Why.\n\nMends: https://github.com/{REPO}/actions/runs/{run}\n")
+        });
         Ok(request)
     };
-    assert_eq!(request("ci.yml", true)?.leaves()?, Vec::<String>::new());
-    assert_eq!(request("ci.yml", false)?.leaves()?, red("Lints", 7));
-    assert_eq!(request("macos.yml", true)?.leaves()?, red("Lints", 7));
+    assert_eq!(request("ci.yml", Some(7))?.leaves()?, Vec::<String>::new());
+    assert_eq!(request("ci.yml", None)?.leaves()?, red("Lints", 7));
+    assert_eq!(request("ci.yml", Some(6))?.leaves()?, red("Lints", 7));
+    assert_eq!(request("macos.yml", Some(7))?.leaves()?, red("Lints", 7));
 
-    let mut running = request("ci.yml", true)?;
+    let mut before = request("ci.yml", Some(7))?;
+    let github = &mut before.github;
+    github.lacks.append(&mut github.holds);
+    assert_eq!(before.leaves()?, red("Lints", 7));
+
+    let mut running = request("ci.yml", Some(7))?;
     running.runs_its_checks()?;
     running.ci()?.checks.clear();
     let [waits] = red("Lints", 7);
     assert!(running.leaves()?.contains(&waits));
 
-    let mut beside = request("ci.yml", true)?;
+    let mut beside = request("ci.yml", Some(7))?;
     beside.pushes(
         "macos.yml",
         vec![pushed(8, "macos.yml", Conclusion::Failure)?],
@@ -1110,46 +1114,13 @@ fn a_request_that_passed_on_top_of_the_red_commit_does_not_wait_for_the_branch()
     beside.runs_jobs(8, vec![job("Tests on macOS", true, Conclusion::Failure)]);
     assert_eq!(beside.leaves()?, red("Tests on macOS", 8));
 
-    let mut unread = request("ci.yml", false)?;
-    unread.github.lacks.clear();
+    let mut unread = request("ci.yml", Some(7))?;
+    unread.github.holds.clear();
     assert!(unread.leaves().is_err());
 
-    let mut strict = request("ci.yml", true)?;
+    let mut strict = request("ci.yml", Some(7))?;
     strict.mains[0].stops_merges = true;
     assert_eq!(strict.leaves()?, red("Lints", 7));
-    Ok(())
-}
-
-/// A branch without a row goes by the checks that it requires, and a request gets past a red one in the same way. Break: ask
-/// for the commit in the one way alone.
-#[test]
-fn a_request_that_passed_the_red_required_check_does_not_wait_for_the_branch() -> Outcome
-{
-    let leaves = |holds: bool| -> Outcome<Vec<String>> {
-        let mut request = Complete::open()?;
-        request.mains.clear();
-        request.ci()?.base = TRUNK.to_owned();
-        request.passes("tests")?;
-        let failed = LastCheck {
-            name: "tests".to_owned(),
-            outcome: CheckOutcome::Failed,
-            commit: commit_id(OLDER),
-        };
-        let ended = BranchChecks {
-            last: vec![failed],
-            cut: None,
-        };
-        let asked = [REPO, TRUNK].map(str::to_owned);
-        request.github.branch_checks.insert(asked, ended);
-        if holds {
-            let github = &mut request.github;
-            github.holds.append(&mut github.lacks);
-        }
-        request.leaves()
-    };
-    assert_eq!(leaves(true)?, Vec::<String>::new());
-    let red = format!("{TRUNK} is red: the check \"tests\" failed at {OLDER}");
-    assert_eq!(leaves(false)?, [red]);
     Ok(())
 }
 
