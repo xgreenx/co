@@ -48,6 +48,10 @@ const HUMAN: &str = "human";
 /// How the words of an app's own command begin.
 const COMMAND: &str = "<command-";
 
+/// What Claude Code writes of a compaction, whole: the command as a person typed it, and the line that says it is done.
+static COMPACTION: LazyLock<Regex> = pattern!(
+    r"^(?:<command-name>/compact</command-name>\s*<command-message>compact</command-message>\s*<command-args>[^<]*</command-args>|<local-command-stdout>Compacted\b[^<]*</local-command-stdout>)$"
+);
 /// The app's notes inside a prompt: from the first opening tag to the last closing one, or to the end.
 static REMINDER: LazyLock<Regex> =
     pattern!(r"(?s)<system-reminder>(?:.*</system-reminder>|.*)");
@@ -342,6 +346,11 @@ impl Content<Block> {
         Summon::is(text, co)
     }
 
+    /// Whether the content is what Claude Code writes of a compaction, and nothing beside it.
+    fn compacts(&self) -> bool {
+        matches!(self, Self::Text(text) if COMPACTION.is_match(text.trim()))
+    }
+
     /// The words of the text blocks: their text outside the app's notes, folded.
     fn words(&self) -> String {
         Words(&self.text()).folded()
@@ -488,8 +497,8 @@ impl Line {
 }
 
 impl Asked<'_> {
-    /// The marker or the prompt the fields are; none for the app's context, the company's and the app's own prompts and
-    /// the watcher's wake. A marker or a prompt without its id or time is no entry.
+    /// The marker or the prompt the fields are; none for the app's context, the company's and the app's own prompts, the
+    /// watcher's wake and the lines of a compaction. A marker or a prompt without its id or time is no entry.
     fn said(&self, co: &str) -> Result<Option<Said>, Why> {
         if self.meta
             || self.compact
@@ -501,16 +510,16 @@ impl Asked<'_> {
         if !person && self.content.is_some_and(|content| content.summons(co)) {
             return Ok(None);
         }
+        let is_bare = self.own && self.origin.is_none() && !self.prompt_source;
+        if is_bare && self.content.is_some_and(Content::compacts) {
+            return Ok(None);
+        }
         let at = self
             .timestamp
             .and_then(Transcript::time)
             .ok_or(Why::NoEntry)?;
         let uuid = self.uuid.ok_or(Why::NoEntry)?.to_owned();
-        if self.own
-            && self.origin.is_none()
-            && !self.prompt_source
-            && self.content.is_some_and(Content::marks)
-        {
+        if is_bare && self.content.is_some_and(Content::marks) {
             return Ok(Some(Said::Cut(Cut { uuid, at })));
         }
         let words = match self.content {
