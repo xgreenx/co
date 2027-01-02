@@ -2,7 +2,8 @@
 //!
 //! Each place that a value goes through has a set of ways, which grows with what it is made from: a place that is written
 //! in two branches has the ways of both, an argument those of all callers, a field those of all places that set it. All
-//! sets start empty and grow until none does any more, so a loop or a recursion adds nothing of its own.
+//! sets start empty and grow until none does any more, so a loop or a recursion adds nothing of its own. What a set is made
+//! from is looked at first, and no further than it takes to settle it; where that grows later, the set is made anew.
 
 use crate::{
     facts::{
@@ -36,6 +37,8 @@ use std::{
 /// How many calls deep a function of ours is told apart by who calls it. Deeper down it has the arguments of all its
 /// callers.
 const APART: usize = 3;
+/// How many looks may be begun inside of one another; what comes deeper waits for its turn.
+const INSIDE: usize = 100;
 /// Where the language keeps what changes behind a shared borrow.
 const CELLS: [&str; 3] = ["core::cell::", "std::sync::", "core::sync::"];
 
@@ -101,6 +104,8 @@ pub(crate) struct Origin<'p, 'f> {
     /// The look that is worked out.
     now: Option<usize>,
     todo: Vec<usize>,
+    /// How many looks are begun and not ended.
+    begun: usize,
     /// Whether a look waits in `todo`.
     waits: Vec<bool>,
     /// Whether a place is put together in its own body.
@@ -120,6 +125,7 @@ impl<'p, 'f> Origin<'p, 'f> {
             rests: Vec::new(),
             now: None,
             todo: Vec::new(),
+            begun: 0,
             waits: Vec::new(),
             near: HashMap::new(),
         }
@@ -136,20 +142,27 @@ impl<'p, 'f> Origin<'p, 'f> {
         let frame = self.frame(spot.body, Given::Callers, 0);
         self.value(frame, spot, value, &[]);
         while let Some(number) = self.todo.pop() {
-            self.now = Some(number);
             self.waits[number] = false;
-            let new = self.work(self.looks[number].clone());
-            if self.ways[number].add(new) {
-                for rest in &self.rests[number] {
-                    if !self.waits[*rest] {
-                        self.waits[*rest] = true;
-                        self.todo.push(*rest);
-                    }
+            self.work_out(number);
+        }
+        self.value(frame, spot, value, &[])
+    }
+
+    /// Adds to a look what it is made from, and has those made from it wait for their turn where that is new.
+    fn work_out(&mut self, number: usize) {
+        let before = self.now.replace(number);
+        self.begun += 1;
+        let new = self.work(self.looks[number].clone());
+        self.begun -= 1;
+        self.now = before;
+        if self.ways[number].add(new) {
+            for rest in &self.rests[number] {
+                if !self.waits[*rest] {
+                    self.waits[*rest] = true;
+                    self.todo.push(*rest);
                 }
             }
         }
-        self.now = None;
-        self.value(frame, spot, value, &[])
     }
 
     fn work(&mut self, look: Look) -> Ways<'p> {
@@ -161,14 +174,23 @@ impl<'p, 'f> Origin<'p, 'f> {
 
     /// The ways that something has so far.
     fn look(&mut self, look: Look) -> Ways<'p> {
-        let number = *self.numbers.entry(look.clone()).or_insert_with(|| {
+        let number = if let Some(number) = self.numbers.get(&look) {
+            *number
+        } else {
+            let number = self.looks.len();
+            self.numbers.insert(look.clone(), number);
             self.looks.push(look);
             self.ways.push(Ways::default());
             self.rests.push(BTreeSet::new());
-            self.waits.push(true);
-            self.todo.push(self.looks.len() - 1);
-            self.looks.len() - 1
-        });
+            let waits = self.begun >= INSIDE;
+            self.waits.push(waits);
+            if waits {
+                self.todo.push(number);
+            } else {
+                self.work_out(number);
+            }
+            number
+        };
         self.rests[number].extend(self.now);
         self.ways[number].clone()
     }
@@ -213,6 +235,13 @@ impl<'p, 'f> Origin<'p, 'f> {
     }
 
     fn place(&mut self, frame: usize, at: Spot, place: Place) -> Ways<'p> {
+        // All that read a local which is written once see the same.
+        let once = self.program.bodies[at.body].written_once(place.local);
+        let at = once.map_or(at, |(block, write)| Spot {
+            block,
+            at: write,
+            ..at
+        });
         let fields = place.steps.iter().enumerate().rev();
         let fields = fields.filter_map(|(at, step)| match step {
             Step::Field(path) => Some((at, path)),
@@ -338,10 +367,16 @@ impl<'p, 'f> Origin<'p, 'f> {
             all = Ways::nothing();
         }
         for spot in reaching.parts {
+            if all.settled() {
+                return all;
+            }
             all = all.beside(self.write(frame, spot, place));
         }
         // What is given beside a borrow that may change the place may go into it.
         for (spot, call, lent) in lent {
+            if all.settled() {
+                return all;
+            }
             all = all.beside(self.changed(frame, spot, call, lent));
         }
         all
@@ -386,6 +421,7 @@ impl<'p, 'f> Origin<'p, 'f> {
             (Makes::Closure(path), _) => {
                 let taken = self.all(frame, spot, &write.of, &[]);
                 match self.program.body(spot.body, path) {
+                    _ if taken.settled() => taken,
                     Some(body) => {
                         taken.beside(self.given_back(body, Given::Runner, 0, &[]))
                     }
@@ -434,6 +470,9 @@ impl<'p, 'f> Origin<'p, 'f> {
     ) -> Ways<'p> {
         let mut all: Option<Ways<'p>> = None;
         for value in of {
+            if all.as_ref().is_some_and(Ways::settled) {
+                break;
+            }
             let one = self.value(frame, at, value, steps);
             all = Some(match all {
                 Some(all) => all.beside(one),

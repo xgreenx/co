@@ -59,6 +59,7 @@ pub(crate) struct Code<'f> {
     home: usize,
     before: OnceCell<Vec<Vec<usize>>>,
     lent: OnceCell<Vec<Lent<'f>>>,
+    once: OnceCell<Vec<Option<(usize, usize)>>>,
 }
 
 /// What a call may change through its argument `arg`.
@@ -166,6 +167,39 @@ impl<'f> Code<'f> {
             .get(local)
             .and_then(|local| local.0.clone())
             .unwrap_or_else(|| format!("its argument {local}"))
+    }
+
+    /// Behind which block and place there a local has the one value that it ever has; none where it is written more than
+    /// once, in parts, or lent to be changed.
+    pub(crate) fn written_once(&self, local: usize) -> Option<(usize, usize)> {
+        self.once.get_or_init(|| self.all_once())[local]
+    }
+
+    fn all_once(&self) -> Vec<Option<(usize, usize)>> {
+        let given = 1..=self.facts.args;
+        let mut times: Vec<usize> = (0..self.facts.locals.len())
+            .map(|local| usize::from(given.contains(&local)))
+            .collect();
+        let mut once = vec![Some((0, 0)); times.len()];
+        let writes = self
+            .writes()
+            .map(|(block, at, write)| (&write.to, (block, at + 1)));
+        let calls = self
+            .calls()
+            .filter_map(|(_, call)| Some((&call.result, (call.next?, 0))));
+        for (to, behind) in writes.chain(calls) {
+            times[to.local] += if to.steps.is_empty() { 1 } else { 2 };
+            once[to.local] = Some(behind);
+        }
+        for lent in self.lent() {
+            times[lent.place.local] += 2;
+        }
+        for (times, once) in times.iter().zip(&mut once) {
+            if *times != 1 {
+                *once = None;
+            }
+        }
+        once
     }
 
     /// What its calls are lent to change.
@@ -338,6 +372,7 @@ impl<'f> Program<'f> {
             home,
             before: OnceCell::new(),
             lent: OnceCell::new(),
+            once: OnceCell::new(),
         });
     }
 
