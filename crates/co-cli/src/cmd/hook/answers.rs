@@ -504,9 +504,12 @@ impl Taker {
                         break;
                     }
                 }
-                // The cut may have taken a part of the first lines too.
-                if !text.starts_with(&answer.begins.text) {
-                    answer.begins = Begins::default();
+                let begins = &answer.begins.text;
+                match text.strip_prefix(&**begins) {
+                    // It may come a second time, with its first lines before it.
+                    Some(behind) => text = behind.trim_start_matches('\n').to_owned(),
+                    // The cut has taken a part of the first lines too.
+                    None => answer.begins = Begins::default(),
                 }
                 (answer.look, answer.text, answer.essential) = (None, text, None);
             }
@@ -701,7 +704,7 @@ impl Taker {
             let essential = answer.essential.as_ref().map(|essential| {
                 format!(
                     "{}\nAll of it has {long} characters, more than this conversation has room for. So here stands where it is, \
-                     without the code: ask for what you need of it.\n{essential}",
+                     without the code: ask for what you need of it.\n\n{essential}",
                     answer.begins.text
                 )
             });

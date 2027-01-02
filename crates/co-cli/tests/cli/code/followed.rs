@@ -786,7 +786,7 @@ fn the_mod_of_a_session_brings_an_answer_of_any_length() -> Outcome {
 }
 
 /// Breaks: put an answer into a conversation that it ends, or leave out where its code stands; say nothing where that has no room
-/// either; refuse one of usual length near the end of a
+/// either; tell its first lines twice once it comes again; refuse one of usual length near the end of a
 /// conversation; give a subagent's to another; or take away a file that is no answer.
 #[test]
 fn the_mod_brings_no_answer_past_the_conversation() -> Outcome {
@@ -805,6 +805,9 @@ fn the_mod_brings_no_answer_past_the_conversation() -> Outcome {
     assert!(long.text.contains("without the code"), "{}", long.text);
     assert!(long.text.contains("\n- src/long.rs:1-3\n"), "{}", long.text);
     assert!(!long.text.contains("xxx"));
+    // No request carried it, so it comes again.
+    let anew = chat.brings("ls", Some("a1"), (&[], 100_000))?;
+    assert_eq!(anew[0].text, long.text);
     assert!(stop.text.contains(STOP), "{}", stop.text);
 
     let line = "\"$CO\" code stop";
@@ -819,7 +822,8 @@ fn the_mod_brings_no_answer_past_the_conversation() -> Outcome {
     fs::write(world.clone.join("src/main.rs"), text)?;
     let line = "\"$CO\" code needle";
     chat.runs(line)?;
-    let huge = chat.brings(line, Some("a1"), (&[], 100_000))?;
+    let held: Vec<PathBuf> = told.iter().map(|one| one.file.clone()).collect();
+    let huge = chat.brings(line, Some("a1"), (&held, 100_000))?;
     let huge = &huge[0].text;
     assert!(huge.contains("the output is too huge"), "{huge}");
     assert!(huge.len() < 400, "{huge}");
