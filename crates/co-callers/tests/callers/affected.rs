@@ -473,6 +473,16 @@ impl Base {
         self.affected_by(&self.head(change, true)?)
     }
 
+    /// Whether `head` has the index of the commit from now on.
+    fn takes(&self, head: &Sha) -> Outcome<bool> {
+        let asked = Asked {
+            clone: self.program.path(),
+            base: self.commit.clone(),
+            head: head.clone(),
+        };
+        Ok(self.shelf.keep_as_base(&asked, &System::default())?)
+    }
+
     /// The commit of `change`, with its list where it is `compiled`.
     fn head(&self, change: &Change<'_>, compiled: bool) -> Outcome<Sha> {
         let Change(file, old, new) = *change;
@@ -1829,20 +1839,12 @@ fn a_file_is_run_by_the_tests_that_read_it() -> Outcome {
 }
 
 /// Breaks: take the index of the base for a commit that changes or takes away a file that the compiler, a build script or code
-/// reads, moves a submodule or a link, or says how all is built; build one that changes a text that nobody reads; take a base
-/// that another try may give more of; or leave the list of the head at the base's commit.
+/// reads, moves a submodule, or says how all is built; or build one that changes a text that nobody reads.
 #[test]
 fn a_commit_has_the_index_of_its_base_where_no_build_reads_the_change() -> Outcome {
     let base = Base::of(&FILES)?;
     let clone = base.program.path();
-    let takes = |head: &Sha| -> Outcome<bool> {
-        let asked = Asked {
-            clone,
-            base: base.commit.clone(),
-            head: head.clone(),
-        };
-        Ok(base.shelf.keep_as_base(&asked, &System::default())?)
-    };
+    let takes = |head: &Sha| base.takes(head);
     for (file, is_taken) in [
         ("NOTES.md", true),
         ("kit/src/told.txt", false),
@@ -1869,18 +1871,30 @@ fn a_commit_has_the_index_of_its_base_where_no_build_reads_the_change() -> Outco
     let module = format!("160000,{},libraries/kit", base.commit);
     let moved = gone(&["update-index", "--add", "--cacheinfo", &module])?;
     assert!(!takes(&moved)?, "a submodule");
+    Ok(())
+}
 
-    let head = base.head(&Change("NOTES.md", "", "# more\n"), false)?;
-    assert!(takes(&head)?);
-    let next = base.head(&Change("NOTES.md", "", "# most\n"), false)?;
-    let picked = base
-        .shelf
-        .picked(clone, (&head, &next), &next, &System::default())?;
+/// Break: leave the list that a commit has of its base at the commit of that, so that a change is compared from there.
+#[test]
+fn the_list_that_a_commit_has_of_its_base_is_its_own() -> Outcome {
+    let base = Base::of(&FILES)?;
+    let of = |text| base.head(&Change("NOTES.md", "", text), false);
+    let (head, next) = (of("# more\n")?, of("# most\n")?);
+    assert!(base.takes(&head)?);
+    let (clone, runner) = (base.program.path(), System::default());
+    let picked = base.shelf.picked(clone, (&head, &next), &next, &runner)?;
     assert_eq!(picked.ok_or("a list")?.since, head);
+    Ok(())
+}
 
+/// Break: keep for a commit the index of a base that another try may give more of: nobody would try that commit again.
+#[test]
+fn a_commit_has_no_index_of_a_base_that_is_tried_again() -> Outcome {
+    let base = Base::of(&FILES)?;
+    let head = base.head(&Change("NOTES.md", "", "# more\n"), false)?;
     let again = Timestamp::now().checked_add(SignedDuration::from_hours(1))?;
     base.shelf.keep_until(&base.index, None, Some(again))?;
-    assert!(!takes(&next)?, "another try may give more of the base");
+    assert!(!base.takes(&head)?);
     Ok(())
 }
 
