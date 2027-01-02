@@ -32,6 +32,19 @@ use std::{
     },
 };
 
+/// What the language writes by `derive`, which makes nothing of its own.
+const DERIVED: [&str; 9] = [
+    "derive(Clone)",
+    "derive(Copy)",
+    "derive(Debug)",
+    "derive(Default)",
+    "derive(Eq)",
+    "derive(Hash)",
+    "derive(Ord)",
+    "derive(PartialEq)",
+    "derive(PartialOrd)",
+];
+
 /// A body with the ways between its blocks.
 pub(crate) struct Code<'f> {
     pub(crate) facts: Body<&'f str>,
@@ -597,27 +610,27 @@ impl<'f> Program<'f> {
         self.spots(path, |index| &index.ends)
     }
 
-    /// Where another crate's function is given something of a type, or of any where that is empty.
+    /// Where another crate's function is given something of a type, or of one that is not told where that is empty.
     pub(crate) fn taken(&self, of: &str) -> Vec<Spot> {
-        if !of.is_empty() {
-            let mut taken = self.spots(of, |index| &index.taken);
-            taken.extend(self.spots("", |index| &index.taken));
-            return taken;
-        }
+        self.spots(of, |index| &index.taken)
+    }
+
+    /// Where another crate's function is given something of any type.
+    pub(crate) fn all_taken(&self) -> Vec<Spot> {
         let all = self.texts(|index| index.taken.names()).into_iter();
         all.flat_map(|of| self.spots(of, |index| &index.taken))
             .collect()
     }
 
     /// The functions that a type has by a trait of code which was not read, and which that code may run: all but the end of
-    /// its values and what a derive wrote, which makes nothing of its own.
+    /// its values and what the language wrote by `derive`.
     pub(crate) fn run_by_others(&self, of: &str) -> &[usize] {
         let all = self.elsewhere.get_or_init(|| {
             let mut all: HashMap<&'f str, Vec<usize>> = HashMap::new();
             for (number, body) in self.bodies.iter().enumerate() {
                 let facts = &body.facts;
-                if let (Some(of), Some(by), None) =
-                    (facts.of_type, facts.implements, facts.written_by)
+                if let (Some(of), Some(by)) = (facts.of_type, facts.implements)
+                    && !facts.written_by.is_some_and(|by| DERIVED.contains(&by))
                     && !body.is_closure()
                     && !self.is_read(by)
                     && !names::fits("Drop::drop", by)
@@ -635,8 +648,12 @@ impl<'f> Program<'f> {
         let mut bodies = self.bodies_of(path).iter();
         bodies.any(|body| {
             let facts = &self.bodies[*body].facts;
-            let of = facts.implements.filter(|by| !self.is_read(by));
-            of.is_some() && facts.of_type.is_some_and(|of| !self.taken(of).is_empty())
+            let by = facts.implements.filter(|by| !self.is_read(by));
+            by.is_some()
+                && facts.of_type.is_some_and(|of| match of {
+                    "" => !self.all_taken().is_empty(),
+                    of => !self.taken(of).is_empty() || !self.taken("").is_empty(),
+                })
         })
     }
 

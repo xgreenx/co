@@ -818,6 +818,25 @@ pub mod own {
         store.write(&path).ok();
     }
 
+    macro_rules! made {
+        ($name:ident) => {
+            pub struct $name(pub String);
+
+            impl From<$name> for String {
+                fn from(_: $name) -> Self {
+                    "/tmp".to_owned()
+                }
+            }
+        };
+    }
+
+    made!(Made);
+
+    pub fn from_a_macro(store: &Store, home: &Home) {
+        let path: String = Made(home.path()).into();
+        store.write(&path).ok();
+    }
+
     pub fn from_plain(store: &Store, home: &Home) {
         let plain = Some(Plain(home.path())).unwrap();
         store.write(&plain.0).ok();

@@ -83,6 +83,7 @@ fn every_caller_gives_a_function_what_another_one_answers() {
             ("from_text", Open),
             ("from_format", Open),
             ("from_conversion", Open),
+            ("from_a_macro", Open),
             ("from_plain", Holds),
             ("from_str", Open),
             ("from_wrapped", Open),
