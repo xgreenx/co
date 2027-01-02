@@ -819,7 +819,7 @@ impl Turn {
                 ))
             }
             Stays::Cut(limit) => End::Cut(limit),
-            Stays::Here(_) | Stays::Amiss(_) => End::Unstarted(
+            Stays::Here(_) | Stays::Private(_) | Stays::Amiss(_) => End::Unstarted(
                 "the other machine does not take it, and its output says why".to_owned(),
             ),
         }

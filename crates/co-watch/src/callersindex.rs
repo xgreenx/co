@@ -295,9 +295,11 @@ impl From<Stays> for Unmade {
         match why {
             Stays::Lost(_) | Stays::Shut(_) => Unmade::Lost(why.to_string()),
             // The commit may be the cause, which a good reading of another says nothing of.
-            Stays::Here(_) | Stays::Amiss(_) | Stays::Unsigned(_) | Stays::Cut(_) => {
-                Unmade::ForNow(why.to_string())
-            }
+            Stays::Here(_)
+            | Stays::Private(_)
+            | Stays::Amiss(_)
+            | Stays::Unsigned(_)
+            | Stays::Cut(_) => Unmade::ForNow(why.to_string()),
         }
     }
 }

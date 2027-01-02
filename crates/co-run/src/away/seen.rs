@@ -328,7 +328,9 @@ impl GitHub<'_> {
     ) -> Result<(BTreeMap<String, Sha>, bool), Stays> {
         let (from, mut asked, private) = self.named(repo)?;
         if private && !privately {
-            return Err(Stays::here("GitHub shows its repository to no stranger"));
+            return Err(Stays::Private(
+                "GitHub shows its repository to no stranger".to_owned(),
+            ));
         }
         if private {
             asked = git.signed_in(Path::new("/"), &["ls-remote", &from], NAMES)?;
@@ -345,13 +347,15 @@ impl GitHub<'_> {
                     let why: String = why.chars().take(200).collect();
                     return Err(Stays::Unsigned(why));
                 }
-                return Err(Stays::here(
-                    "git has no sign-in for https at GitHub on this machine, and its repository is private",
+                return Err(Stays::Private(
+                    "git has no sign-in for https at GitHub on this machine, and its repository is private"
+                        .to_owned(),
                 ));
             }
             if UNREAD.iter().any(|unread| unread.is_in(&said)) {
-                return Err(Stays::here(
-                    "this machine's sign-in to GitHub does not read its repository",
+                return Err(Stays::Private(
+                    "this machine's sign-in to GitHub does not read its repository"
+                        .to_owned(),
                 ));
             }
         }

@@ -133,11 +133,16 @@ impl<G: GitHub> Whose<'_, G> {
         if let Some(one) = theirs.iter().find(lists) {
             return Ok(Some(Stranger::Request(one.pr.clone())));
         }
+        let not_known = |why: Stays| {
+            Refusal::new(format!(
+                "it is not known whose the commits are: {why}. Ask again in a minute, or once that is mended"
+            ))
+        };
         let numbers = match look.requests(own) {
-            Err(why @ Stays::Shut(_)) => return Err(Refusal::of(why)),
-            // No stranger has a fork of what GitHub shows to none.
-            Err(_) => return Ok(None),
             Ok(numbers) => numbers,
+            // No stranger has a fork of what GitHub shows to none.
+            Err(why) if why.is_private() => return Ok(None),
+            Err(why) => return Err(not_known(why)),
         };
         let headed: Vec<PullRequestRef> = numbers
             .into_iter()
@@ -151,7 +156,9 @@ impl<G: GitHub> Whose<'_, G> {
         {
             return Ok(Some(Stranger::Request(pr)));
         }
-        let left = look.unclaimed(&self.files.clone, commit, own)?;
+        let left = look
+            .unclaimed(&self.files.clone, commit, own)
+            .map_err(not_known)?;
         if left.is_empty() {
             return Ok(None);
         }

@@ -746,7 +746,7 @@ fn a_hidden_repository_never_goes_and_a_lost_network_passes() -> Outcome {
     let hidden = said(
         "fatal: could not read Username for 'https://github.com': terminal prompts disabled",
     )?;
-    assert!(matches!(hidden, Err(Stays::Here(why)) if why.contains("no stranger")));
+    assert!(matches!(hidden, Err(Stays::Private(why)) if why.contains("no stranger")));
     let lost =
         said("fatal: unable to access 'https://github.com/': Could not resolve host")?;
     assert!(matches!(lost, Err(Stays::Shut(why)) if why.contains("does not answer")));
@@ -1470,7 +1470,7 @@ fn a_private_repository_goes_to_our_machine_and_nowhere_else() -> Outcome {
         },
     ] {
         let stays = asks(&bench, &shown)?;
-        assert!(matches!(stays, Err(Stays::Here(why)) if why.contains("no stranger")));
+        assert!(matches!(stays, Err(Stays::Private(why)) if why.contains("no stranger")));
     }
 
     for (said, reason) in [
@@ -1491,7 +1491,7 @@ fn a_private_repository_goes_to_our_machine_and_nowhere_else() -> Outcome {
             away.job(&unread, added, None)
         })?;
         assert!(
-            matches!(&stays, Err(Stays::Here(why)) if why.contains(reason)),
+            matches!(&stays, Err(Stays::Private(why)) if why.contains(reason)),
             "{stays:?}"
         );
     }
