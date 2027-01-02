@@ -50,6 +50,7 @@ use crate::{
         Rewrite,
     },
     split::SplitAnswer,
+    worded::WordAnswer,
 };
 
 /// The heading below which `rows.md` says why no other split is faster.
@@ -326,6 +327,7 @@ impl Company<'_> {
         &mut self,
         of: &Subtask,
         design: &MergedDesign,
+        word: WordAnswer<'_>,
     ) -> Result<Designed, CompanyError> {
         let rows: DesignRows = design.rows.parse().map_err(|why| {
             Refusal::new(format!("the `rows.md` of {}: {why}", design.pr))
@@ -397,6 +399,7 @@ impl Company<'_> {
                 base: None,
                 same: &[],
                 split: SplitAnswer::Given(&rows.split),
+                word,
                 steps: &steps,
             };
             let mut planned = self.written(write, &rewrite, Some(known.clone()))?;

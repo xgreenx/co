@@ -577,6 +577,7 @@ trait Questions {
 impl Questions for Room {
     fn asked_at(&self, asking: Asking, at: Timestamp) -> Placed {
         let question = Question {
+            difference: None,
             id: "Q-0001".parse().expect("an id"),
             at: at.into(),
             asker: "local_dev-2".to_owned(),

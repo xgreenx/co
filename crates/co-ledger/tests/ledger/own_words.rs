@@ -104,6 +104,7 @@ impl Shop {
             task: Some(task.to_owned()),
             source: "chat:1".parse()?,
             supersedes: None,
+            owes_word: false,
             reach: Some(reach),
             keeps: None,
             wanted: None,

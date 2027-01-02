@@ -10,6 +10,7 @@ use co_core::{
     Refusal,
     SystemClock,
     WATCHER,
+    company::OWNER,
 };
 use co_ledger::{
     Signature,
@@ -77,6 +78,8 @@ impl Decides for LedgerDecides {
             settles,
             put,
             replaces,
+            chosen,
+            difference,
             said,
         } = *answer;
         let words = said.quote()?;
@@ -87,16 +90,33 @@ impl Decides for LedgerDecides {
             }
             let set = self.settings.now();
             let approvals = &set.config.approvals;
-            let question = put.map(|put| OwnerAsked {
-                item: Some(put.n),
-                task: put.task.clone(),
-                text: approvals.cut(&put.text),
-                kept: Vec::new(),
+            let closed = self.build.closed_tasks().map_err(Refusal::of)?;
+            let difference = difference.and_then(|id| ledger.difference(id));
+            let kept = |text: &str| {
+                difference.map_or_else(Vec::new, |one| {
+                    ledger.kept_about(one, text, &*write, closed.clone())
+                })
+            };
+            let question = put.map(|put| {
+                let text = approvals.cut(&put.text);
+                OwnerAsked {
+                    item: Some(put.n),
+                    task: put.task.clone(),
+                    kept: kept(&text),
+                    text,
+                }
             });
+            // In the owner's own words it repeats the question, which stays with the members of a closed task.
+            let settles = match difference {
+                Some(one) if !chosen && !kept(settles).is_empty() => {
+                    format!("{OWNER} answered on {} in words of their own", one.id)
+                }
+                _ => settles.to_owned(),
+            };
             let draft = Draft {
                 said: said.at.into(),
                 words: words.to_owned(),
-                settles: settles.to_owned(),
+                settles,
                 task: Some(about.task.to_string()),
                 source: said.id.into(),
                 // One that was replaced since then is replaced already; the answer stands all the same.
@@ -111,6 +131,8 @@ impl Decides for LedgerDecides {
                 question,
                 keeps: None,
                 wanted: Some(Wanted::Unsaid),
+                // What was offered is known to the word that asked it.
+                owes_word: set.config.routing.asks_word && !chosen,
             };
             let checked = draft.checked(approvals, &*write)?;
             let now: At = SystemClock.now().into();

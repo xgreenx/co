@@ -192,6 +192,7 @@ fn decision(
         task: decision.task,
         source: decision.source,
         supersedes: decision.supersedes,
+        owes_word: false,
         reach: decision.reach,
         word: decision.word,
         message: decision.message,

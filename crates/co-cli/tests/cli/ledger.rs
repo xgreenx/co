@@ -47,6 +47,7 @@ use co_cli::cmd::{
             Recorded,
             Replaces,
             ToConfirm,
+            WordFlags,
             Worked,
         },
         gripes::{
@@ -556,6 +557,7 @@ fn decision(words: &str) -> DecisionAdd {
         feature: Some(Touches(Vec::new())),
         features: None,
         split_file: None,
+        says: WordFlags::default(),
         asked: Vec::new(),
     }
 }
@@ -819,6 +821,7 @@ fn a_decision_on_a_feature_no_row_builds_says_so() -> Outcome {
         feature: Some(format!("{}/Files", desk.task).parse()?),
         features: None,
         split_file: None,
+        says: WordFlags::default(),
         asked: Vec::new(),
     };
     let worked = desk.by("manager", |pen| work.run(pen, || MAIN.parse()))?;
@@ -855,6 +858,7 @@ fn a_tasks_lead_says_later_what_a_decision_builds() -> Outcome {
             feature: None,
             features: desk.asks_for(task, row)?.features,
             split_file: None,
+            says: WordFlags::default(),
             asked: Vec::new(),
         };
         Ok(desk.by(key, |pen| work.run(pen, || MAIN.parse())))
@@ -971,6 +975,7 @@ fn nothing_to_build_waits_for_a_second_person() -> Outcome {
         feature: Some(feature.parse().expect("features")),
         features: None,
         split_file: None,
+        says: WordFlags::default(),
         asked: Vec::new(),
     };
     desk.by("team-lead", |pen| work("none").run(pen, || MAIN.parse()))?;
@@ -1947,6 +1952,7 @@ fn recall_prints_the_decision_of_the_callers_task_first() -> Outcome {
             task: None,
             source: "chat:1".parse()?,
             supersedes: None,
+            owes_word: false,
             reach: Some(Reach::of(level, ends)?),
             word: None,
             message: None,
@@ -2809,6 +2815,7 @@ fn a_closed_tasks_decisions_stay_with_its_members() -> Outcome {
     };
     let shown = |key: &str, id: &str| {
         let show = DecisionShow {
+            said: false,
             id: id.parse().expect("an id"),
         };
         desk.by(key, |office| show.run(office))
@@ -3116,6 +3123,7 @@ fn what_anybody_may_read_waits_for_no_other_tasks_log() -> Outcome {
 
     assert!(desk.list(None)?.contains("ship A"));
     let show = DecisionShow {
+        said: false,
         id: "P-0001".parse()?,
     };
     let shown = desk.by("developer", |office| show.run(office))?;
@@ -3185,6 +3193,7 @@ fn a_decision_shows_whole() -> Outcome {
     desk.add("manager", decision("ship it\nbut only the board"))?;
     let show = || -> Result<String, Box<dyn Error>> {
         let show = DecisionShow {
+            said: false,
             id: "P-0001".parse()?,
         };
         Ok(desk.by("developer", |office| show.run(office))?)
@@ -3248,6 +3257,7 @@ fn a_decision_s_points_hold_the_owners_words_and_tell_what_none_takes_up() -> Ou
         feature: Some(format!("{task}/Files, {task}/Talk").parse()?),
         features: None,
         split_file: None,
+        says: WordFlags::default(),
         asked: vec!["Talk=Talk stays short.".parse()?],
     };
     let worked = desk.by("manager", |pen| work.run(pen, || MAIN.parse()))?;

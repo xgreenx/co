@@ -206,6 +206,7 @@ impl Desk {
                     .parse()
                     .expect("a source"),
                 supersedes: before.map(|id| id.parse::<DecisionId>().expect("an id")),
+                owes_word: false,
                 reach: None,
                 word: None,
                 message: None,

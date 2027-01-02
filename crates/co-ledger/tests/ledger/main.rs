@@ -14,3 +14,4 @@ mod reminders;
 mod sayings;
 mod settings;
 mod times;
+mod word;
