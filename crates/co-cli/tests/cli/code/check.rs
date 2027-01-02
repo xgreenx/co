@@ -10,8 +10,10 @@ use std::{
 
 use co_callers::{
     Index,
+    NoIndex,
     ReadBy,
     Shelf,
+    Why,
 };
 use co_core::{
     Home,
@@ -413,6 +415,25 @@ fn a_stranger_s_commit_is_not_built() -> Outcome {
     let id = StoreId::of(&world.folder.path().join("tasks"))?;
     let members = Home::at(world.folder.path()).members_dir(&id);
     assert!(!members.join("pointed").exists(), "nothing was handed over");
+    Ok(())
+}
+
+/// Break: print what a build of other people's code says with the signs in it that move what a terminal shows.
+#[test]
+fn what_a_build_said_moves_no_terminal() -> Outcome {
+    let (world, facts) = World::station()?;
+    fs::write(
+        world.clone.join("src/main.rs"),
+        format!("{STATION}// More.\n"),
+    )?;
+    let next = world.clone.commit_all("more");
+    let why = Why::Hindered("error: \u{1b}[2Jno `Rail`\u{202e}".to_owned());
+    let pointed = facts.shelf()?.pointed();
+    pointed.keep_none(&next.parse()?, None, NoIndex::Never(why))?;
+    let told = world.check(YES, &["--at", &next])?;
+    assert_eq!(told.code, Some(2), "{told}");
+    let said = "error: \\u{1b}[2Jno `Rail`\\u{202e}";
+    assert!(told.stderr.contains(said), "{told}");
     Ok(())
 }
 

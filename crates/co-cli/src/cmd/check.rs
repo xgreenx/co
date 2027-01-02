@@ -187,7 +187,7 @@ impl Command for CheckArgs {
     ) -> Result<ExitCode, Refusal> {
         let code = self.answer(ctx).unwrap_or_else(|refusal| {
             // Standard error may be closed; the exit code still tells the end.
-            writeln!(io::stderr(), "co: {refusal}").ok();
+            writeln!(io::stderr(), "co: {}", refusal.to_string().shown()).ok();
             Outcome::NOT_ASKED
         });
         Ok(ExitCode::from(code))
