@@ -847,25 +847,34 @@ impl<'f> Code<'f> {
                 first.entry(write.to.local).or_insert_with(|| from.clone());
             }
         }
-        let last = first.iter().filter_map(|(local, from)| {
-            let mut place = from.clone();
-            // Each borrow is written once, so a second look at one ends the way.
-            for _ in 0..=first.len() {
-                let Some(from) = first.get(&place.local) else {
-                    if self.leads_elsewhere(&place) {
-                        return None;
-                    }
+        let last = first
+            .iter()
+            .filter_map(|(local, from)| Some((*local, self.last_lent(from, &first)?)));
+        last.collect()
+    }
+
+    /// The place that a borrow of `from` borrows in the end, where that is one: `first` has what each borrow borrows by itself.
+    fn last_lent(
+        &self,
+        from: &Place<&'f str>,
+        first: &HashMap<usize, Place<&'f str>>,
+    ) -> Option<Place<&'f str>> {
+        let mut place = from.clone();
+        // Each borrow is written once, so a second look at one ends the way.
+        for _ in 0..=first.len() {
+            match first.get(&place.local) {
+                Some(from) => place = from.lending(&place.steps),
+                None if self.leads_elsewhere(&place) => return None,
+                None => {
                     // A borrow of what a borrow points to lends the same.
                     if place.steps == [Step::Behind] {
                         place.steps.clear();
                     }
-                    return Some((*local, place));
-                };
-                place = from.lending(&place.steps);
+                    return Some(place);
+                }
             }
-            None
-        });
-        last.collect()
+        }
+        None
     }
 
     /// Whether a borrow on the way to `place` is given another value, so that the place is not always the same.
