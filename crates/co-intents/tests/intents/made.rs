@@ -191,6 +191,41 @@ fn a_field_of_a_type_that_was_not_read_is_not_told_by_its_setters() {
     assert_eq!(says(vec![draft], check).0, told([("writes", Open)]));
 }
 
+/// A list of a crate that was not read may answer any one of what lies in it.
+#[test]
+fn one_piece_read_by_a_function_that_was_not_read_is_not_known() {
+    let mut draft = draft(false);
+    let (answer, list) = (draft.place(0, false), draft.place(1, false));
+    let first = draft.place(2, false);
+    let path = Value::Function(draft.name("made::path".to_owned()));
+    let fixed = Value::Fixed(draft.name("\"/tmp\"".to_owned()));
+    for (name, holds) in [
+        ("of_one", vec![path.clone()]),
+        ("of_two", vec![fixed, path]),
+    ] {
+        let lists = Write {
+            to: list.clone(),
+            makes: Makes::Tuple,
+            of: holds,
+            line: 1,
+        };
+        let writes = Write {
+            to: answer.clone(),
+            makes: Makes::Made(draft.name("made::Written".to_owned())),
+            of: vec![Value::Place(first.clone())],
+            line: 1,
+        };
+        let given = Some(Value::Place(list.clone()));
+        let call = ("first", given, first.clone());
+        draft.function(name, vec![lists], call, vec![writes]);
+    }
+    let check = "check it\nfind make of Written\nmust arg 1 from call of path";
+    assert_eq!(
+        says(vec![draft], check).0,
+        told([("of_one", Holds), ("of_two", Open)])
+    );
+}
+
 /// A library and its program share their names: what the program has is not what it calls in the library.
 #[test]
 fn a_program_is_told_apart_from_its_library() {

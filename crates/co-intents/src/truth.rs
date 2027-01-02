@@ -1,6 +1,9 @@
 //! Yes, no, or not known: of a place, and of each way that leads to it.
 
-use crate::facts::Place;
+use crate::facts::{
+    Place,
+    Step,
+};
 use std::{
     collections::BTreeSet,
     mem,
@@ -151,6 +154,12 @@ impl<'w, 'f> Ways<'w, 'f> {
     /// Whether one piece alone is read of what the function is given.
     pub(crate) fn is_picked(&self) -> bool {
         self.picked
+    }
+
+    /// Whether what the function gives back is one piece of what it is given.
+    pub(crate) fn takes_a_piece(&self) -> bool {
+        let mut steps = self.given.iter().flat_map(|place| &place.steps);
+        self.picked || steps.any(Step::is_piece)
     }
 
     pub(crate) fn open(why: impl Fn() -> String + 'w) -> Self {

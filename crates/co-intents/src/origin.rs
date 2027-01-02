@@ -741,17 +741,28 @@ impl<'p, 'f> Origin<'p, 'f> {
         }
         let mut given = match is_language(call.real) {
             true => self.language_answers(frame, spot, call),
-            false => self.all(frame, spot, &call.args, &[]),
+            false => self.pieces(frame, spot, call, &call.args),
         };
+        let args = call.args.iter();
+        let made: Vec<_> = args
+            .filter_map(|arg| self.closure_makes(spot, arg))
+            .collect();
+        if made.iter().any(Ways::takes_a_piece) {
+            given = match hands_on(call.real) {
+                true => self.pieces(frame, spot, call, &call.args),
+                false => given.one_piece(move || {
+                    format!("the closure of {} reads one piece", short(call.real))
+                }),
+            };
+        }
         // Which piece of it is read behind the call is told, but not which of them came from where.
-        let piece = |step: &Step<&str>| matches!(step, Step::Part(_) | Step::Element);
-        if rest.iter().any(piece) {
+        if rest.iter().any(Step::is_piece) {
             given = given.one_piece(move || {
                 format!("one piece of what {} answers is read", short(call.real))
             });
         }
         // Whether the answer is what is handed in or what the closure makes of it is the callee's to say.
-        if call.args.iter().any(|arg| self.makes_otherwise(spot, arg)) {
+        if made.iter().any(Ways::lacks) {
             given = given.unsure(move || {
                 format!("{} may answer what its closure makes", short(call.real))
             });
@@ -786,16 +797,19 @@ impl<'p, 'f> Origin<'p, 'f> {
         given.doubted(move || format!("{} makes it, {doubt}", short(call.real)))
     }
 
-    /// Whether `value` is a closure or a function of ours that gives back, on one of its ways, something else than what
-    /// it is handed or what comes from the source.
-    fn makes_otherwise(&mut self, at: Spot, value: &'p Value<&'f str>) -> bool {
+    /// What `value` gives back, where it is a closure or a function of ours.
+    fn closure_makes(
+        &mut self,
+        at: Spot,
+        value: &'p Value<&'f str>,
+    ) -> Option<Ways<'p, 'f>> {
         let path = match value {
             Value::Function(path) => Some(*path),
             Value::Place(place) => self.closure_in(at, place),
             Value::Fixed(_) | Value::Untold => None,
-        };
-        let body = path.and_then(|path| self.program.body(at.body, path));
-        body.is_some_and(|body| self.given_back(body, &[]).lacks())
+        }?;
+        let body = self.program.body(at.body, path)?;
+        Some(self.given_back(body, &[]))
     }
 
     /// Whether code that was not read may run a function of this type which gives back something else than what it is given,
