@@ -14,6 +14,7 @@ use std::{
             Ordering,
         },
     },
+    thread,
     time::Duration,
 };
 
@@ -25,6 +26,7 @@ use co_core::{
     Env,
     Home,
     MANAGER,
+    Pid,
     RunError,
     System,
 };
@@ -308,6 +310,49 @@ fn a_long_program_that_fails_waits_for_its_next_turn() {
 
     let heard = Failing::default().after(MANAGER, duty.tried(), at(NOON));
     assert!(heard.is_some(), "its first failure is told");
+}
+
+/// Breaks: leave a check's program running as the daemon ends, beside the run that the next daemon starts; keep its note; or take
+/// its end for a failure or for a run.
+#[test]
+fn a_program_that_a_daemon_leaves_is_ended_with_its_group() {
+    let checkout = Checkout::new();
+    checkout.program("walk", "sleep 600 & echo $! > child; echo $$ > own; wait");
+    let row = "[[check]]\nname = \"walk\"\nrun = \"walk\"\nevery = \"6h\"\nwithin = \"15m\"\nto = \"manager\"\n";
+    let state = tempfile::tempdir().expect("a state folder");
+    let running = OwnChecks::programs(state.path());
+    let mut duty = Checks::new(
+        checkout.load(row).expect("the check"),
+        checkout.root().to_owned(),
+        running.clone(),
+        Env::current(),
+        own(),
+    );
+    let pass = thread::spawn(move || {
+        let mut told = ChecksTold::default();
+        let tells = duty.pass(&mut told, at(NOON)).expect("a pass");
+        (tells, told, duty.tried().len())
+    });
+    let own = checkout.root().join("own");
+    // No event tells that the program wrote its line.
+    while fs::read_to_string(&own).unwrap_or_default().is_empty() {
+        thread::sleep(Duration::from_millis(20));
+    }
+    OwnChecks::programs(state.path()).end().expect("its end");
+    assert_eq!(
+        pass.join().expect("the pass"),
+        (Vec::new(), ChecksTold::default(), 0),
+        "it stays due, and no failure is told"
+    );
+    for file in ["own", "child"] {
+        let pid = fs::read_to_string(checkout.root().join(file)).expect("a pid");
+        let pid = Pid(pid.trim().parse().expect("a number"));
+        while pid.read().is_some() {
+            thread::sleep(Duration::from_millis(20));
+        }
+    }
+    let notes = fs::read_dir(state.path().join("check-programs")).expect("the notes");
+    assert_eq!(notes.count(), 0);
 }
 
 /// Docker's machine, which goes off while the first program runs.

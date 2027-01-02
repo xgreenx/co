@@ -17,7 +17,10 @@ use std::{
     },
     convert::Infallible,
     io,
-    path::PathBuf,
+    path::{
+        Path,
+        PathBuf,
+    },
     sync::Arc,
     time::Duration,
 };
@@ -27,6 +30,7 @@ use co_core::{
     CommandRunner,
     ConfigError,
     Env,
+    NotedPrograms,
     ProgramFile,
     RunError,
 };
@@ -507,6 +511,13 @@ pub struct OwnChecks {
     pub github: Arc<dyn GitHub + Send>,
 }
 
+impl OwnChecks {
+    /// The programs of the checks that run, as noted below the daemon's state folder `state`.
+    pub fn programs(state: &Path) -> NotedPrograms {
+        NotedPrograms::at(state.join("check-programs"))
+    }
+}
+
 /// What a run of a check came to.
 enum Found {
     /// What it says, empty for a run that tells nothing, and what is remembered of it.
@@ -696,6 +707,13 @@ impl<R: CommandRunner + Send + 'static> Duty for Checks<R> {
                 Ok(Found::Said(text, ran)) => Ok((text, ran)),
                 Err(error) => Err(error),
             };
+            if let Err(CheckError::Program(ProgramError::Run(RunError::Left {
+                ..
+            }))) = &ran
+            {
+                // The daemon ends: the check stays due, and the next daemon runs it.
+                break;
+            }
             tried.push(Tried {
                 key: TryKey::of("check", &check.name),
                 what: format!("the check `{}`", check.name),
