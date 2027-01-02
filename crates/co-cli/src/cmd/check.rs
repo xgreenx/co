@@ -7,7 +7,10 @@ use std::{
         BTreeSet,
     },
     env,
-    fmt::Write as _,
+    fmt::{
+        self,
+        Write as _,
+    },
     io::{
         self,
         IsTerminal as _,
@@ -64,7 +67,10 @@ use co_intents::{
 };
 use co_messages::queue::QueueCheck;
 use co_review::reading::Printed;
-use co_run::LentRepo;
+use co_run::{
+    Files,
+    LentRepo,
+};
 use co_watch::{
     checkcounts::{
         CheckRoute,
@@ -120,8 +126,9 @@ It reads checks on standard input, and `co check --words` prints their language 
 
 Steps that several checks name have one name in `intents/<owner>/<name>/groups.txt` of the company's build folder.
 
-It answers by the nearest commit at or before the clone's last one whose facts a build left. Rust files that read otherwise in \
-the folder are named as not read.
+It answers on the folder as it stands, with what is not committed or not pushed. Where Rust files changed since the last \
+facts, the daemon builds the folder first, and the call waits up to 100 seconds: ask once a piece of work stands, not at each \
+line. Where that build is not done by then, the last facts answer, and each changed file is named as not read.
 
 With `--since <commit>` a line `where changed` keeps to the functions that the change touched, and the code says how the \
 places end that differ. A check without `must` lists its places. It ends with 0 where all hold, or such a list has a place; with 1 where one does not hold; with 2 where a check does not run; and with 3 where none fails and \
@@ -157,10 +164,34 @@ struct Subject {
     /// The commit whose facts answer.
     read_at: Sha,
     facts: CommitCode,
+    read: Read,
     /// The Rust files that read otherwise than there.
     differ: Vec<Differs>,
     /// Where the change starts that is asked about.
     start: Option<Start>,
+}
+
+/// Which code the facts of a folder tell of.
+enum Read {
+    /// The folder as it stands.
+    Folder,
+    /// The nearest commit that has some; and why its own change has none, where it has one.
+    Nearest(Option<String>),
+}
+
+/// Facts, the commit whose they are, and which code of the folder that is.
+type Found = (Sha, CommitCode, Read);
+
+/// Why there are no facts of some code.
+enum NoFacts {
+    /// No build of this repository writes them.
+    NotAsked(Repo),
+    /// Its build is not done.
+    Waits(Waits),
+    /// A stranger wrote it.
+    Outside,
+    /// Its build ended without them.
+    Left(NoIndexWhy),
 }
 
 /// Where a change starts, and what it did from there on.
@@ -273,7 +304,7 @@ impl CheckArgs {
         Ok(Outcome::code_of_all(&codes))
     }
 
-    fn refused(why: impl std::fmt::Display) -> Refusal {
+    fn refused(why: impl fmt::Display) -> Refusal {
         Refusal::new(format!("co check: {why}"))
     }
 
@@ -347,33 +378,16 @@ impl CheckArgs {
         let shelves = [Some(daemon.clone()), Some(daemon.pointed()), own(&here)];
         let shelves: Vec<Shelf> = shelves.into_iter().flatten().collect();
         let found = match at {
-            Some(_) => {
-                match company.facts_at(&shelves, (code.repo(), &head), code.folder())? {
-                    Ok(found) => found,
-                    Err(why) => return Ok(Err(why)),
-                }
-            }
-            None => {
-                let shelves = CodeShelves::of(&shelves).map_err(Refusal::of)?;
-                let found = shelves
-                    .nearest(code.folder(), &head, &SteadyGit::default())
-                    .map_err(Refusal::of)?;
-                match found {
-                    Some(found) => found,
-                    None => {
-                        let (repo, short) = (code.repo(), head.short_sha());
-                        let why = match daemon.read_by().functions {
-                            true => format!(
-                                "no commit of {repo} at or before {short} has facts yet: `--at {head}` has the daemon build them"
-                            ),
-                            false => CheckArgs::not_asked_for(repo),
-                        };
-                        return Ok(Err(CheckArgs::refused(why)));
-                    }
-                }
-            }
+            Some(_) => company
+                .facts_at(&shelves, (code.repo(), &head), code.folder())?
+                .map(|(read_at, facts)| (read_at, facts, Read::Nearest(None)))
+                .map_err(|none| none.refusal(&head.short_sha())),
+            None => company.facts_here(&shelves, &code)?,
         };
-        let (read_at, facts) = found;
+        let (read_at, facts, read) = match found {
+            Ok(found) => found,
+            Err(why) => return Ok(Err(why)),
+        };
         let start = match &self.since {
             Some(since) => {
                 let since = Indexed::asked(since, &folder, company, own)?;
@@ -388,7 +402,7 @@ impl CheckArgs {
                         at,
                         facts: before,
                     }),
-                    Err(why) => return Ok(Err(why)),
+                    Err(none) => return Ok(Err(none.refusal(&at.short_sha()))),
                 }
             }
             None => None,
@@ -403,16 +417,41 @@ impl CheckArgs {
             head,
             read_at,
             facts,
+            read,
             differ,
             start,
         }))
     }
+}
 
-    fn not_asked_for(repo: &Repo) -> String {
-        format!(
-            "no build writes the facts of {repo}: the check itself is fine, and `functions` in the company's `compiles.toml` names \
-             the repositories that have them"
-        )
+impl fmt::Display for NoFacts {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            NoFacts::NotAsked(repo) => write!(
+                f,
+                "no build writes the facts of {repo}: the check itself is fine, and `functions` in the company's \
+                 `compiles.toml` names the repositories that have them"
+            ),
+            NoFacts::Waits(waits) => waits.fmt(f),
+            NoFacts::Outside => f.write_str(OUTSIDE),
+            NoFacts::Left(why) => why.fmt(f),
+        }
+    }
+}
+
+impl NoFacts {
+    /// Why a check of `code` does not run, and what to do next.
+    fn refusal(&self, code: &str) -> Refusal {
+        let next = match self {
+            NoFacts::NotAsked(_) => return CheckArgs::refused(self),
+            NoFacts::Waits(_) => ". The check itself is fine: ask it again then",
+            NoFacts::Outside => {
+                ". The check itself is fine: ask it of the commit that the change starts from, with `--at <that commit>`, and \
+                 read the change by hand"
+            }
+            NoFacts::Left(_) => "",
+        };
+        CheckArgs::refused(format!("no facts of {code}: {self}{next}"))
     }
 }
 
@@ -432,6 +471,48 @@ impl Company<'_> {
         }
     }
 
+    /// The facts of the folder of `code` as it stands: those of the nearest commit where no Rust file changed since, else those
+    /// that the daemon builds of it now. Where that leaves none, the nearest ones, with the reason; or why there are none at all.
+    fn facts_here(
+        &self,
+        shelves: &[Shelf],
+        code: &Indexed,
+    ) -> Result<Result<Found, Refusal>, Refusal> {
+        let (folder, repo) = (code.folder(), code.repo());
+        let nearest = CodeShelves::of(shelves)
+            .and_then(|all| all.nearest(folder, code.head(), &SteadyGit::default()))
+            .map_err(Refusal::of)?;
+        let nearest = match nearest {
+            Some((at, facts)) if Differs::since(&at, folder)?.is_empty() => {
+                return Ok(Ok((at, facts, Read::Nearest(None))));
+            }
+            nearest => nearest,
+        };
+        let built = match Company::are_asked_for(shelves) {
+            false => Ok(Err(NoFacts::NotAsked(repo.clone()))),
+            true => Files::commit_in(folder)
+                .map_err(Refusal::of)
+                .and_then(|commit| self.facts_at(shelves, (repo, &commit), folder)),
+        };
+        Ok(match (built, nearest) {
+            (Ok(Ok((at, facts))), _) => Ok((at, facts, Read::Folder)),
+            (Ok(Err(none)), Some((at, facts))) => {
+                Ok((at, facts, Read::Nearest(Some(none.to_string()))))
+            }
+            (Ok(Err(none)), None) => Err(none.refusal("this folder")),
+            (Err(error), Some((at, facts))) => {
+                Ok((at, facts, Read::Nearest(Some(error.to_string()))))
+            }
+            (Err(error), None) => Err(error),
+        })
+    }
+
+    /// Whether the builds of the daemon, whose shelf is the first of `shelves`, write facts.
+    fn are_asked_for(shelves: &[Shelf]) -> bool {
+        let daemon = shelves.first();
+        daemon.is_some_and(|daemon| daemon.read_by().functions)
+    }
+
     /// The facts of `commit` of `repo`, whose repository lies in `folder`, from the first of `shelves` that has all of them, else
     /// once the daemon built them. Where no build is to be had, those that are left of it; or why there are none.
     fn facts_at(
@@ -439,20 +520,14 @@ impl Company<'_> {
         shelves: &[Shelf],
         (repo, commit): (&Repo, &Sha),
         folder: &Path,
-    ) -> Result<Result<(Sha, CommitCode), Refusal>, Refusal> {
+    ) -> Result<Result<(Sha, CommitCode), NoFacts>, Refusal> {
         let at_first = CodeShelves::of(shelves).map_err(Refusal::of)?;
         let built = at_first.coded_as(commit).map_err(Refusal::of)?;
         if let Some(code) = at_first.whole(&built).map_err(Refusal::of)? {
             return Ok(Ok((built, code)));
         }
-        let none = |why: String| {
-            CheckArgs::refused(format!("no facts of {}: {why}", commit.short_sha()))
-        };
-        let asks = shelves
-            .first()
-            .is_some_and(|daemon| daemon.read_by().functions);
-        let why = match asks {
-            false => CheckArgs::refused(CheckArgs::not_asked_for(repo)),
+        let none = match Company::are_asked_for(shelves) {
+            false => NoFacts::NotAsked(repo.clone()),
             true => {
                 let pointed = Pointed {
                     repo: repo.clone(),
@@ -460,11 +535,6 @@ impl Company<'_> {
                     head: built.clone(),
                 };
                 let is_outside = || self.is_outside(&pointed, folder);
-                let soon = |waits: Waits| {
-                    none(format!(
-                        "{waits}. The check itself is fine: ask it again then"
-                    ))
-                };
                 match self.point((pointed.clone(), folder), true, is_outside)? {
                     Some(Pointing::Rests) => {
                         let now = CodeShelves::of(shelves).map_err(Refusal::of)?;
@@ -475,28 +545,28 @@ impl Company<'_> {
                         for shelf in shelves {
                             why = why.or(shelf.why(&built).map_err(Refusal::of)?);
                         }
-                        let why = why.unwrap_or_else(|| {
+                        NoFacts::Left(why.unwrap_or_else(|| {
                             NoIndexWhy::Hindered("its build left none".to_owned())
-                        });
-                        none(why.to_string())
+                        }))
                     }
-                    Some(Pointing::Soon) => return Ok(Err(soon(Waits::Soon))),
-                    Some(Pointing::UnderWay) => return Ok(Err(soon(Waits::UnderWay))),
+                    Some(Pointing::Soon) => {
+                        return Ok(Err(NoFacts::Waits(Waits::Soon)));
+                    }
+                    Some(Pointing::UnderWay) => {
+                        return Ok(Err(NoFacts::Waits(Waits::UnderWay)));
+                    }
                     Some(Pointing::Behind(before)) => {
-                        return Ok(Err(soon(Waits::Behind(before))));
+                        return Ok(Err(NoFacts::Waits(Waits::Behind(before))));
                     }
-                    Some(Pointing::Outside) => none(format!(
-                        "{OUTSIDE}. The check itself is fine: ask it of the commit that the change starts from, with `--at <that \
-                         commit>`, and read the change by hand"
-                    )),
-                    None => soon(Waits::NoDaemon),
+                    Some(Pointing::Outside) => NoFacts::Outside,
+                    None => NoFacts::Waits(Waits::NoDaemon),
                 }
             }
         };
         let left = CodeShelves::of(shelves)
             .and_then(|shelves| shelves.part(&built))
             .map_err(Refusal::of)?;
-        Ok(left.map(|code| (built, code)).ok_or(why))
+        Ok(left.map(|code| (built, code)).ok_or(none))
     }
 
     /// Has the daemon write down how these checks `ran`. One that does not answer changes nothing: they are missing in the count.
@@ -745,10 +815,24 @@ impl Subject {
             Some(_) => format!(
                 "{repo} at {head}, which changes no code since {read_at}, where it was read\n\n"
             ),
-            None => format!(
-                "{repo} at {head} and this folder, read at {read_at}; Rust files that differ from that: {}\n\n",
-                self.differ.len()
-            ),
+            None => {
+                let differ = self.differ.len();
+                let why = match &self.read {
+                    Read::Folder => {
+                        return format!(
+                            "{repo} at {head} and this folder, read as it stands; Rust files that changed since: {differ}\n\n"
+                        )
+                    }
+                    Read::Nearest(None) => String::new(),
+                    Read::Nearest(Some(why)) => format!(
+                        "the last facts answer, since there are none of this folder: {}\n",
+                        why.in_line()
+                    ),
+                };
+                format!(
+                    "{repo} at {head} and this folder, read at {read_at}; Rust files that differ from that: {differ}\n{why}\n"
+                )
+            }
         }
     }
 

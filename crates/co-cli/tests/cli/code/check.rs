@@ -641,6 +641,91 @@ fn a_commit_without_facts_is_built_first() -> Outcome {
     Ok(())
 }
 
+/// Breaks: read a folder by its last commit where files of it are not committed; call for a build where no Rust file changed, or
+/// for another one of the same files; or change the index, the branch or the files of the clone.
+#[test]
+fn what_is_not_committed_is_built_and_read() -> Outcome {
+    let (world, facts) = World::station()?;
+    let (tell, asks) = mpsc::channel();
+    world.daemon(move |asked| {
+        if asked.waits {
+            let head = asked.pointed.head.clone();
+            let more = Out {
+                words: &[],
+                test: false,
+                stops: 2,
+                places: 0,
+            };
+            facts
+                .keep(head.as_str(), true, Some(more))
+                .expect("its facts");
+            tell.send(head).ok();
+        }
+        Pointing::Rests
+    });
+    fs::write(world.clone.join("notes.txt"), "a note\n")?;
+    let same = world.check(NO, &[])?;
+    assert!(same.stdout.contains("1 no, 0 yes"), "{same}");
+    assert!(asks.try_recv().is_err(), "no Rust file changed");
+
+    let twice = STATION.replace("    stop();\n", "    stop();\n    stop();\n");
+    fs::write(world.clone.join("src/main.rs"), &twice)?;
+    let state = || -> Outcome<[String; 2]> {
+        let status = world.clone.git(&["status", "--porcelain", "--branch"])?;
+        Ok([status, world.clone.git(&["for-each-ref"])?])
+    };
+    let before = state()?;
+    let changed = world.check(NO, &[])?;
+    assert_eq!(changed.code, Some(1), "{changed}");
+    assert!(changed.stdout.contains("2 no, 0 yes"), "{changed}");
+    assert!(changed.stdout.contains("read as it stands"), "{changed}");
+    assert!(!changed.stdout.contains("not read: src"), "{changed}");
+    let built = asks.try_recv()?;
+    assert_ne!(built, world.head.parse()?);
+    let kept = world
+        .clone
+        .git(&["show", &format!("{built}:src/main.rs")])?;
+    assert_eq!(kept.trim(), twice.trim(), "the files as they stood");
+    let again = world.check(NO, &[])?;
+    assert_eq!((again.code, &again.stdout), (Some(1), &changed.stdout));
+    assert!(asks.try_recv().is_err(), "the same files were built again");
+    assert_eq!(state()?, before);
+
+    let next = world.clone.commit_all("twice");
+    let committed = world.check(NO, &[])?;
+    assert!(committed.stdout.contains("2 no, 0 yes"), "{committed}");
+    assert_eq!(asks.try_recv()?, next.parse()?, "the commit itself");
+    Ok(())
+}
+
+/// Breaks: give no answer, or one that names no reason, where the build of the folder is not done in time, is not to be had or
+/// left nothing; or say yes by the last facts where a changed file was not read.
+#[test]
+fn a_build_that_is_not_done_leaves_the_last_facts() -> Outcome {
+    let (world, _) = World::station()?;
+    let twice = STATION.replace("    stop();\n", "    stop();\n    stop();\n");
+    fs::write(world.clone.join("src/main.rs"), twice)?;
+    let mut stands = vec![Pointing::Rests, Pointing::UnderWay];
+    world.daemon(move |asked| match asked.waits {
+        true => stands.pop().unwrap_or(Pointing::Rests),
+        false => Pointing::Rests,
+    });
+    for why in ["the daemon builds it now", "its build left none"] {
+        let told = world.check(YES, &[])?;
+        assert_eq!(told.code, Some(3), "{told}");
+        let read_at = world.head.parse::<Sha>()?.short_sha().to_string();
+        for said in [
+            why,
+            "the last facts answer",
+            &format!("read at {read_at}"),
+            "not read: src/main.rs, changed since the facts were made",
+        ] {
+            assert!(told.stdout.contains(said), "{said}: {told}");
+        }
+    }
+    Ok(())
+}
+
 /// Breaks: build a head that touches no code, or miss what was built for it; or call for a build that the settings do not ask to write facts.
 #[test]
 fn a_head_without_code_answers_by_where_it_starts() -> Outcome {

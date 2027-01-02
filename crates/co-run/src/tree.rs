@@ -181,6 +181,38 @@ impl Files {
         Ok(tree.trim().parse()?)
     }
 
+    /// The files that stand in the checkout `clone` now as a commit: its last one where that holds the same, else one on top of
+    /// it that no branch names. The same files on the same commit are the same one each time.
+    pub fn commit_in(clone: &Path) -> Result<Sha, TreeError> {
+        let tree = Files::tree_in(clone)?;
+        let last = ["rev-parse", "HEAD^{commit}", "HEAD^{tree}"];
+        let last = Files::git(clone, None, &last)?;
+        let (last, its_tree) = last.trim().split_once('\n').unwrap_or_default();
+        let last: Sha = last.parse()?;
+        if its_tree == tree.as_str() {
+            return Ok(last);
+        }
+        let by = [
+            ("GIT_AUTHOR_NAME", "co"),
+            ("GIT_AUTHOR_EMAIL", "co@localhost"),
+            ("GIT_AUTHOR_DATE", "@0 +0000"),
+            ("GIT_COMMITTER_NAME", "co"),
+            ("GIT_COMMITTER_EMAIL", "co@localhost"),
+            ("GIT_COMMITTER_DATE", "@0 +0000"),
+        ]
+        .map(|(name, value)| (name, OsStr::new(value)));
+        let words = [
+            "commit-tree",
+            "--no-gpg-sign",
+            "-m",
+            "The files of a folder",
+            "-p",
+            last.as_str(),
+            tree.as_str(),
+        ];
+        Ok(Files::git_by(clone, &by, &words)?.trim().parse()?)
+    }
+
     /// The files of the clone `folder` is in, whose repository may stand below `home`.
     pub fn of(folder: &Path, home: &Home) -> Result<Files, TreeError> {
         let git =
@@ -400,9 +432,19 @@ impl Files {
         index: Option<&OsStr>,
         args: &[&str],
     ) -> Result<String, TreeError> {
+        let index = index.map(|index| ("GIT_INDEX_FILE", index));
+        Files::git_by(clone, index.as_slice(), args)
+    }
+
+    /// The same with `more` in git's environment.
+    fn git_by(
+        clone: &Path,
+        more: &[(&str, &OsStr)],
+        args: &[&str],
+    ) -> Result<String, TreeError> {
         let mut env = Env::current().real().for_repo();
-        if let Some(index) = index {
-            env.0.insert("GIT_INDEX_FILE".into(), index.to_owned());
+        for (name, value) in more {
+            env.0.insert(name.into(), (*value).to_owned());
         }
         let done = System::default()
             .run(&Command::git(args, DEADLINE).cwd(clone).env(env))?
