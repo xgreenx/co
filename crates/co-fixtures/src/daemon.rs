@@ -20,10 +20,13 @@ use std::{
     },
 };
 
-use co_core::daemon::{
-    Reply,
-    Request,
-    Socket,
+use co_core::{
+    TestFolder,
+    daemon::{
+        Reply,
+        Request,
+        Socket,
+    },
 };
 use nix::sys::socket::{
     AddressFamily,
@@ -48,10 +51,7 @@ pub struct Played {
 impl Played {
     /// A new folder, in which nothing listens yet.
     pub fn new() -> Played {
-        let folder = tempfile::Builder::new()
-            .prefix("co-")
-            .tempdir_in("/tmp")
-            .expect("a short folder");
+        let folder = TestFolder::open().expect("a short folder");
         Played { folder }
     }
 

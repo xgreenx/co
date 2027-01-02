@@ -210,6 +210,11 @@ impl Users {
         fs::canonicalize(&path).unwrap_or(path)
     }
 
+    /// Whether the process `pid` runs: each has its program open.
+    pub(crate) fn runs(&self, pid: u32) -> bool {
+        self.open.iter().any(|open| open.pid == pid)
+    }
+
     /// The first process that uses something in `folder`, this one aside, which holds its locks.
     pub(crate) fn process_in(&self, folder: &Path) -> Option<&Open> {
         self.open

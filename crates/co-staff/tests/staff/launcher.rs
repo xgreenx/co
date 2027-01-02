@@ -79,6 +79,7 @@ use co_core::{
     RunError,
     SharedRecord,
     StartLead,
+    TestFolder,
     daemon::Unanswered,
 };
 use co_fixtures::{
@@ -668,10 +669,7 @@ impl Place {
     fn new() -> Place {
         let root = tempfile::tempdir().expect("a temp folder");
         // A socket's path holds at most 104 bytes on macOS.
-        let sockets = tempfile::Builder::new()
-            .prefix("zv")
-            .tempdir_in("/tmp")
-            .expect("a sockets folder");
+        let sockets = TestFolder::open().expect("a sockets folder");
         let doorbell = Doorbell::at(sockets.path(), RING_TIMEOUT);
         for folder in ["work", "skills/plain-words/tools"] {
             fs::create_dir_all(root.path().join(folder)).expect("a folder");
