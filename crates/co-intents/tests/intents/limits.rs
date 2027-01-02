@@ -162,6 +162,23 @@ pub mod unbounded {
     pub fn read(text: &str) {
         take(text.parse().unwrap_or(0));
     }
+    pub fn found(all: &[usize]) {
+        if let Some(length) = all.iter().copied().next() {
+            take(length);
+        }
+    }
+    pub fn counted(all: &[usize]) {
+        let mut length = 0;
+        for _ in all {
+            length += 1;
+        }
+        take(length);
+    }
+    pub fn looks_up(all: &[usize], length: usize) {
+        if all[length] <= MOST {
+            take(length);
+        }
+    }
     fn inner(length: usize) {
         take(length);
     }
@@ -343,6 +360,13 @@ pub mod crashes {
     }
     pub fn turns(one: i32) -> i32 {
         -one
+    }
+    pub const ADDED: [usize; 1] = [super::LEAST + super::MOST];
+    pub fn part(all: &[u8], at: usize) -> usize {
+        ADDED[0] + usize::from(all[at])
+    }
+    pub fn rest_of(text: &str) -> &str {
+        &text["head".len()..]
     }
     pub fn gets(list: &[u8], at: usize) -> Option<u8> {
         list.get(at).copied()

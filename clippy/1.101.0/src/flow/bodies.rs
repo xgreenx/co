@@ -732,6 +732,8 @@ impl<'tcx> Reader<'tcx> {
         let blocks = blocks.map(|one| self.block(id, body, one, &looks));
         let blocks = blocks.collect();
         let all = body.basic_blocks.iter_enumerated();
+        // The compiler works a constant out, and refuses one that does not fit.
+        let all = all.filter(|_| kind != Kind::Constant);
         let crashes = all
             .filter(|(_, one)| !one.is_cleanup)
             .filter_map(|(at, one)| {
