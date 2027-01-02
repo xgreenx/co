@@ -28,10 +28,10 @@ impl Reader<'_> {
         let here = env::current_dir()?;
         // A folder outside the one that cargo starts the compiler in keeps its whole path, as its files do.
         let package = env::var_os("CARGO_MANIFEST_DIR").map(PathBuf::from);
-        let package = package.map(|all| match all.strip_prefix(&here) {
-            Ok(below) => below.to_owned(),
-            Err(_) => all,
-        });
+        let package = match package {
+            Some(all) => Some(all.below(&here)?.map(Path::to_owned).unwrap_or(all)),
+            None => None,
+        };
         let map = self.tcx.sess.source_map();
         let files: Vec<_> = map
             .files()
@@ -84,6 +84,25 @@ impl IsCode for SourceFile {
     fn is_code(&self) -> bool {
         let name = self.name.prefer_local_unconditionally().to_string();
         self.is_real_file() && Path::new(&name).extension() == Some("rs".as_ref())
+    }
+}
+
+trait Below {
+    /// The part of a path that follows `folder`, whichever links lead there. Links in that part stay, as cargo names files
+    /// by them.
+    fn below(&self, folder: &Path) -> io::Result<Option<&Path>>;
+}
+
+impl Below for Path {
+    fn below(&self, folder: &Path) -> io::Result<Option<&Path>> {
+        let folder = folder.canonicalize()?;
+        let mut below = None;
+        for above in self.ancestors() {
+            if above.canonicalize()? == folder {
+                below = self.strip_prefix(above).ok();
+            }
+        }
+        Ok(below)
     }
 }
 
