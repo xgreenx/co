@@ -84,6 +84,9 @@ use co_github::{
 use co_lints::{
     Answers,
     Gap,
+    Kept,
+    KeptRules,
+    KeptSaid,
     Lint,
     LintRules,
     Linted,
@@ -115,6 +118,8 @@ use co_watch::{
         BelowServed,
         HeadBuild,
         HeadLooks,
+        KeptRuns,
+        KeptServed,
         LintAsk,
         Linter,
         Lints,
@@ -626,18 +631,22 @@ impl Case {
         self.said_of((linter, head), Some(URL.parse().expect("a pull request")))
     }
 
+    fn ask(&self, head: &Sha, pr: Option<PullRequestRef>) -> LintAsk {
+        LintAsk {
+            repo: REPO.parse().expect("a repository"),
+            base: self.base.clone(),
+            head: head.clone(),
+            pr,
+        }
+    }
+
     /// The same, asked of the request `pr`; without one the ask names none.
     fn said_of(
         &self,
         (linter, head): (&Linter, &Sha),
         pr: Option<PullRequestRef>,
     ) -> Linted {
-        let ask = LintAsk {
-            repo: REPO.parse().expect("a repository"),
-            base: self.base.clone(),
-            head: head.clone(),
-            pr,
-        };
+        let ask = self.ask(head, pr);
         let served = LintsServed {
             linter: linter.clone(),
             reviewed: Arc::clone(&self.open) as Arc<dyn Reviewed>,
@@ -2773,4 +2782,51 @@ fn a_change_is_read_while_github_does_not_tell_where_a_request_began() {
     let stop = case.looks.stops(&pr.into(), &request, &none);
     assert!(matches!(stop, Some(Gap::NotYet(_))), "{stop:?}");
     assert!(again, "the request is read later");
+}
+
+/// Breaks: run a kept check on a change from outside, or say nothing of it; say that the checks of a repository which keeps
+/// none did not look; or take requests that are not read yet for none.
+#[test]
+fn a_kept_check_does_not_look_at_a_change_from_outside() {
+    let case = Case::new();
+    let head = case.push("onchain/program/src/next.rs", "pub fn next() {}\n");
+    let linter = case.linter();
+    let folder = linter.build.path().join("intents").join(REPO);
+    fs::create_dir_all(&folder).expect("a folder");
+    let check = "because a link\nsaid no at a place\ncheck it\nfind  call of old\nmust  in next\n";
+    fs::write(folder.join("calls-old.txt"), check).expect("a check");
+    let rules = KeptRules::of(&linter.build).expect("the checks");
+    assert_eq!(rules.repos().count(), 1);
+
+    let of_head = case.ask(&head, Some(URL.parse().expect("a pull request")));
+    let ask = |repo: &str| LintAsk {
+        repo: repo.parse().expect("a repository"),
+        ..of_head.clone()
+    };
+    let served = KeptServed {
+        linter,
+        reviewed: Arc::clone(&case.open) as Arc<dyn Reviewed>,
+        // Whoever starts the process gets its error for an answer.
+        runs: Arc::new(KeptRuns::by(Arc::new(Nobody), KeptRuns::TIME)),
+    };
+    let says = |repo: &str| served.serve(ask(repo)).expect("an answer");
+    let gap = |kept: &Kept| match kept.checks.as_slice() {
+        [one] => match &one.said {
+            KeptSaid::Not(gap) => gap.clone(),
+            KeptSaid::Looked(places) => panic!("it looked: {places:?}"),
+        },
+        other => panic!("one check: {other:?}"),
+    };
+
+    let read = case.open.0.lock().expect("the requests").take();
+    let unread = says(REPO);
+    assert!(matches!(gap(&unread), Gap::NotYet(_)), "{unread:?}");
+    assert_eq!(unread.origin, Origin::NotKnown);
+
+    *case.open.0.lock().expect("the requests") = read;
+    case.opened_outside();
+    let outside = says(REPO);
+    assert_eq!(outside.origin, Origin::Outside);
+    assert_eq!(gap(&outside), Gap::Tool(OUTSIDE.to_owned()));
+    assert!(says(UNREAD).checks.is_empty());
 }

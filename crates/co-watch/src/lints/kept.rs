@@ -582,6 +582,63 @@ impl KeptRuns {
         }
     }
 
+    /// The code of `commit`, or why there is none; no reason where it waits for its build.
+    fn end(
+        (shelves, shelf): (&CodeShelves, &Shelf),
+        commit: &Sha,
+    ) -> Result<Result<End, Option<String>>, ShelfError> {
+        // Of one that touches no code it is that of the commit that it starts from.
+        let commit = shelves.coded_as(commit)?;
+        if let Some(files) = shelves.files(&commit)? {
+            return Ok(Ok(End { commit, files }));
+        }
+        let why = shelf.why(&commit)?;
+        Ok(Err(why.map(|why| why.to_string())))
+    }
+
+    /// What each of the checks `of` the repository says of a change of ours from `start` to `last`, whose commits the clone
+    /// has and whose code lies on the shelf. Where none could look, the gap says why; no gap where the last commit waits for
+    /// its build.
+    pub fn looks(
+        &self,
+        (repo, of): (&Repo, &RepoChecks),
+        (clone, shelf): (&Path, &Shelf),
+        (start, last): (&Sha, &Sha),
+    ) -> Result<Result<Vec<KeptAnswer>, Option<Gap>>, LintError> {
+        let shelves = CodeShelves::of(slice::from_ref(shelf))?;
+        let by = (&shelves, shelf);
+        let head = match KeptRuns::end(by, last)? {
+            Ok(head) => head,
+            Err(why) => {
+                // What a change breaks is for its author to mend, whoever else can't build a head.
+                let gap = match shelf.fault(last, Some(start))? {
+                    Some(_) => Gap::Author,
+                    None => Gap::Tool,
+                };
+                return Ok(Err(why.map(gap)));
+            }
+        };
+        let base = match KeptRuns::end(by, start)? {
+            Ok(base) => base,
+            Err(why) => {
+                let why = why.unwrap_or_else(|| NO_BASE.to_owned());
+                return Ok(Err(Some(Gap::Base(why))));
+            }
+        };
+        if head.commit == base.commit {
+            // Nothing that a check reads differs.
+            let looked = of.checks.iter().map(|check| KeptAnswer {
+                name: check.name.clone(),
+                sum: check.sum(),
+                said: KeptSaid::Looked(Vec::new()),
+            });
+            return Ok(Ok(looked.collect()));
+        }
+        let answers = self.answers((repo, of), clone.to_owned(), (base, head));
+        Ok(answers
+            .map_err(|why| Some(Gap::Tool(format!("the process that runs it: {why}")))))
+    }
+
     /// What the checks `of` the repository say of the change between `base` and `head`, which the one at `clone` holds.
     fn answers(
         &self,
@@ -686,22 +743,6 @@ pub struct KeptServed {
     pub runs: Arc<KeptRuns>,
 }
 
-impl KeptServed {
-    /// The code of `commit`, or why there is none; no reason where it waits for its build.
-    fn end(
-        (shelves, shelf): (&CodeShelves, &Shelf),
-        commit: &Sha,
-    ) -> Result<Result<End, Option<String>>, ShelfError> {
-        // Of one that touches no code it is that of the commit that it starts from.
-        let commit = shelves.coded_as(commit)?;
-        if let Some(files) = shelves.files(&commit)? {
-            return Ok(Ok(End { commit, files }));
-        }
-        let why = shelf.why(&commit)?;
-        Ok(Err(why.map(|why| why.to_string())))
-    }
-}
-
 impl Serves for KeptServed {
     type Route = KeptRoute;
     type Error = LintError;
@@ -730,11 +771,13 @@ impl Serves for KeptServed {
             (clone.to_owned(), start.clone())
         })?;
         let shelf = Shelf::of(&self.linter.state, &ask.repo);
-        let shelves = CodeShelves::of(slice::from_ref(&shelf))?;
-        let by = (&shelves, &shelf);
-        let head = match KeptServed::end(by, &ask.head)? {
-            Ok(head) => head,
-            Err(Some(why)) => return not(origin, Gap::Tool(why)),
+        let here = (&*clone, &shelf);
+        let looked = self
+            .runs
+            .looks((&ask.repo, of), here, (&start, &ask.head))?;
+        let checks = match looked {
+            Ok(checks) => checks,
+            Err(Some(gap)) => return not(origin, gap),
             Err(None) => {
                 let gap = match HeadBuild::of(asked) {
                     HeadBuild::Soon => Gap::NotYet(NOT_YET.to_owned()),
@@ -748,38 +791,10 @@ impl Serves for KeptServed {
                 return not(origin, gap);
             }
         };
-        let base = match KeptServed::end(by, &start)? {
-            Ok(base) => base,
-            Err(why) => {
-                let why = why.unwrap_or_else(|| NO_BASE.to_owned());
-                return not(origin, Gap::Base(why));
-            }
-        };
-        let checks = match head.commit == base.commit {
-            // Nothing that a check reads differs.
-            true => {
-                let looked = of.checks.iter().map(|check| KeptAnswer {
-                    name: check.name.clone(),
-                    sum: check.sum(),
-                    said: KeptSaid::Looked(Vec::new()),
-                });
-                looked.collect()
-            }
-            false => {
-                let answers = self.runs.answers((&ask.repo, of), clone, (base, head));
-                match answers {
-                    Ok(answers) => answers,
-                    Err(why) => {
-                        let why = format!("the process that runs it: {why}");
-                        return not(origin, Gap::Tool(why));
-                    }
-                }
-            }
-        };
         Ok(Kept {
             origin,
             checks,
-            told: of.told.clone(),
+            told: of.told(),
         })
     }
 }
