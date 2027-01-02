@@ -411,6 +411,9 @@ pub enum NoLook {
     /// No way to find a memory is on.
     #[error("no way to find a memory is on")]
     Off,
+    /// There is no text to look through.
+    #[error("there is no text to look through")]
+    Empty,
     /// The looks of this day cost all that they may.
     #[error("the looks of today cost all that they may")]
     Spent,

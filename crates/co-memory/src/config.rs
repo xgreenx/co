@@ -45,6 +45,8 @@ pub struct MemoryToml {
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct LooksToml {
+    /// Whether the members' notes alone are searched, and of them none whose source is a decision that is overturned.
+    clean: bool,
     /// Whether the situations of the texts are held against what the member does.
     situations: bool,
     /// Whether a small model says in sentences what the member does and comes to next, for the situations to be held against.
@@ -62,6 +64,11 @@ impl LooksToml {
     pub fn of(build: &Build) -> Result<LooksToml, ConfigError> {
         let file = build.read_if_there::<MemoryToml>(FILE)?;
         Ok(file.map(|file| file.looks).unwrap_or_default())
+    }
+
+    /// Whether they search the members' notes alone.
+    pub fn clean(&self) -> bool {
+        self.clean
     }
 
     /// The ways that are on.
@@ -98,6 +105,7 @@ impl Switches for MemoryToml {
         vec![
             ("only_way".to_owned(), (*only_way).into()),
             ("describes".to_owned(), (*describes).into()),
+            ("looks.clean".to_owned(), looks.clean.into()),
             ("looks.situations".to_owned(), looks.situations.into()),
             ("looks.sentences".to_owned(), looks.sentences.into()),
             ("looks.reader".to_owned(), looks.reader.into()),
