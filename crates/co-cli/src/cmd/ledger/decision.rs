@@ -68,11 +68,7 @@ use co_ledger::{
     },
     notes::{
         self,
-        Move,
-        Moving,
         Notes,
-        Source,
-        State,
     },
 };
 use co_messages::{
@@ -892,23 +888,15 @@ impl DecisionAdd {
             }
             let mut rechecked = Vec::new();
             if let Some(old) = decision.supersedes {
-                let (by, why) = (office.caller()?, format!("{} replaces {old}", decision.id));
+                let by = office.caller()?;
                 let signature = Signature {
                     by: &by,
                     at: office.now,
                 };
-                let mut lines = Vec::new();
-                for standing in notes.resting_on(&Source::Decision { id: old }) {
-                    if standing.state == State::Live {
-                        let id = standing.note.id;
-                        let moving = Moving {
-                            to: Move::Waiting,
-                            because: &why,
-                        };
-                        lines.push(notes.move_to(id, moving, signature, &office.config.approvals)?.1);
-                        rechecked.push(id);
-                    }
-                }
+                let replaced = (old, decision.id);
+                let (lines, back) =
+                    notes.decision_replaced(replaced, signature, &office.config.approvals)?;
+                rechecked = back;
                 write.add_rows(&lines, "notes a decision touches")?;
             }
             let near = notes
@@ -1059,19 +1047,20 @@ impl DecisionEnd {
             office.managers("the decision ledger belongs")?;
             let ledger = Ledger::of(write)?;
             let approvals = &office.config.approvals;
-            let line = {
-                let by = office.caller()?;
-                ledger.end(
-                    self.id,
-                    &self.why,
-                    Signature {
-                        by: &by,
-                        at: office.now,
-                    },
-                    approvals,
-                )?
+            let by = office.caller()?;
+            let signature = Signature {
+                by: &by,
+                at: office.now,
             };
+            let line = ledger.end(self.id, &self.why, signature, approvals)?;
             write.add_rows(&[line], "decision ended")?;
+            // A note that was made once the decision was over stays.
+            if ledger.recorded(self.id).is_some_and(Decision::is_endless) {
+                let why = format!("{} is over: {}", self.id, self.why);
+                let lines =
+                    Notes::of(write)?.end_judged(self.id, &why, signature, approvals)?;
+                write.add_rows(&lines, "notes a decision touches")?;
+            }
             office.print_pages(write, ledger.recorded(self.id))?;
             Ok(format!("{} is over: {}\n", self.id, self.why))
         })

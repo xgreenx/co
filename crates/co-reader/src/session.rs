@@ -392,6 +392,14 @@ pub enum ReadError {
         /// What it cost.
         spent: Tokens,
     },
+    /// Its answer fits its schema and says nothing that holds together.
+    #[error("the answer does not hold together: {why}")]
+    Askew {
+        /// Why.
+        why: &'static str,
+        /// What it cost.
+        spent: Tokens,
+    },
 }
 
 impl ReadError {
@@ -400,7 +408,8 @@ impl ReadError {
         match self {
             ReadError::Unserved { spent }
             | ReadError::Unanswered { spent, .. }
-            | ReadError::Unproved { spent, .. } => Some(spent),
+            | ReadError::Unproved { spent, .. }
+            | ReadError::Askew { spent, .. } => Some(spent),
             ReadError::Json { .. } | ReadError::Run(_) | ReadError::Silent => None,
         }
     }
@@ -416,7 +425,8 @@ impl ReadError {
             ReadError::Json { .. }
             | ReadError::Unserved { .. }
             | ReadError::Silent
-            | ReadError::Unproved { .. } => false,
+            | ReadError::Unproved { .. }
+            | ReadError::Askew { .. } => false,
         }
     }
 
@@ -444,7 +454,8 @@ impl ReadError {
             }
             ReadError::Unserved { .. }
             | ReadError::Silent
-            | ReadError::Unproved { .. } => self.to_string(),
+            | ReadError::Unproved { .. }
+            | ReadError::Askew { .. } => self.to_string(),
         }
     }
 }

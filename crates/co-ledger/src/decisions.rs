@@ -124,6 +124,7 @@ use co_core::{
     At,
     ClosedTasks,
     DecisionId,
+    NoteId,
     OneLine as _,
     PointId,
     PullRequestRef,
@@ -353,6 +354,8 @@ pub struct Ledger {
     added: u32,
     /// The last line that recorded or sorted each decision.
     told: BTreeMap<DecisionId, Told>,
+    /// The last line that judged each decision.
+    judged: BTreeMap<DecisionId, u64>,
     lines: u64,
     /// Each decision that asks for nothing to be built and waits for a second person to confirm it: who said so, none
     /// where a line written before the recorder was kept says so.
@@ -431,6 +434,15 @@ enum Row {
         by: String,
         at: At,
     },
+    /// Whether somebody can use decision `id` again, as a model judged it once it was done: by `note`, or not, and why.
+    Judged {
+        id: DecisionId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        note: Option<NoteId>,
+        why: String,
+        by: String,
+        at: At,
+    },
     /// A message of the owner's, once, whatever stands on it. A later row for it says what of it stays with a task's members.
     Message(Message),
     /// That decision `id`, recorded from a copy, was found to stand on a message.
@@ -497,6 +509,13 @@ impl Decision {
             Some(Level::Repository(_) | Level::Project(_) | Level::Company) => None,
             None => self.task.as_deref(),
         }
+    }
+
+    /// Whether nothing but another decision ends it.
+    pub fn is_endless(&self) -> bool {
+        self.reach
+            .as_ref()
+            .is_some_and(|reach| *reach.ends() == Ends::Replaced)
     }
 
     /// Whether it was recorded in `task` or holds for it alone.
@@ -586,6 +605,7 @@ impl FromStr for Ledger {
         let mut every: BTreeMap<DecisionId, Decision> = BTreeMap::new();
         let mut ended: BTreeMap<DecisionId, String> = BTreeMap::new();
         let mut told: BTreeMap<DecisionId, Told> = BTreeMap::new();
+        let mut judged: BTreeMap<DecisionId, u64> = BTreeMap::new();
         let mut nothing: BTreeMap<DecisionId, Option<String>> = BTreeMap::new();
         let mut plain: BTreeMap<Source, Mark> = BTreeMap::new();
         let mut agreed: BTreeSet<Source> = BTreeSet::new();
@@ -665,6 +685,9 @@ impl FromStr for Ledger {
                 Row::Ended { id, why, .. } => {
                     ended.insert(id, why);
                 }
+                Row::Judged { id, .. } => {
+                    judged.insert(id, lines);
+                }
                 Row::Message(message) => {
                     messages.insert(message.id.clone(), message);
                 }
@@ -718,6 +741,7 @@ impl FromStr for Ledger {
             ended,
             added,
             told,
+            judged,
             lines,
             nothing,
             plain,
@@ -1269,6 +1293,54 @@ impl Ledger {
             return Hold::Unsorted;
         };
         moment.over(reach).map_or(Hold::Holds, Hold::Over)
+    }
+
+    /// The line that says last for whom `decision` holds, where it is done at `moment` and nobody judged it since that line. One
+    /// that holds until another replaces it is done as it is recorded, any other once it is over.
+    pub fn to_judge(
+        &self,
+        decision: &Decision,
+        moment: &Moment<'_, impl Tasks + ?Sized>,
+    ) -> Option<u64> {
+        let said = self.told.get(&decision.id)?.line;
+        if self
+            .judged
+            .get(&decision.id)
+            .is_some_and(|judged| *judged > said)
+        {
+            return None;
+        }
+        let is_endless = decision.is_endless();
+        let is_done = match self.hold(decision, moment) {
+            Hold::Holds => is_endless,
+            Hold::Over(Over::Replaced(_)) | Hold::Unsorted => false,
+            Hold::Over(_) => !is_endless,
+        };
+        is_done.then_some(said)
+    }
+
+    /// The line that says whether somebody can use decision `id` again, by `note` or not, and `why`. Refused when `why` holds
+    /// a credential.
+    pub fn judge(
+        &self,
+        id: DecisionId,
+        note: Option<NoteId>,
+        why: &str,
+        Signature { by, at }: Signature<'_>,
+        approvals: &Approvals,
+    ) -> Result<Line, Refusal> {
+        self.known(id)?;
+        approvals.clean(why)?;
+        Ok(Line {
+            v: Version,
+            row: Row::Judged {
+                id,
+                note,
+                why: why.one_line(),
+                by: by.to_owned(),
+                at,
+            },
+        })
     }
 
     /// Refused unless the decision `id` holds at `moment` for the whole of `task` and for nothing else.

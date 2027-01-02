@@ -21,8 +21,12 @@ const SWITCHES: [&str; 5] = [
     "CLAUDE_CODE_DISABLE_AUTO_MEMORY",
     "CLAUDE_CODE_DISABLE_CLAUDE_MDS",
     "CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS",
-    "FORCE_PROMPT_CACHING_5M",
+    SHORT_CACHE,
 ];
+/// The switch of the five-minute cache.
+const SHORT_CACHE: &str = "FORCE_PROMPT_CACHING_5M";
+/// The switch that writes and reads no prompt cache.
+const NO_CACHE: &str = "DISABLE_PROMPT_CACHING";
 
 /// A session's whole system prompt.
 #[derive(Clone, Copy, Debug)]
@@ -110,6 +114,20 @@ impl SignedIn for Env {
             };
             self.0.insert(name.into(), value);
         }
+        self
+    }
+}
+
+/// The environment of a claude whose prompt no second call reads, so that writing it to the cache would cost for nothing.
+pub trait Uncached {
+    /// Without the prompt cache.
+    fn uncached(self) -> Self;
+}
+
+impl Uncached for Env {
+    fn uncached(mut self) -> Env {
+        self.0.remove(OsStr::new(SHORT_CACHE));
+        self.0.insert(NO_CACHE.into(), "1".into());
         self
     }
 }

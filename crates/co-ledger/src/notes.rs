@@ -47,6 +47,7 @@ pub use showing::{
 use co_core::{
     Approvals,
     At,
+    DecisionId,
     NoteId,
     Refusal,
     blank,
@@ -74,6 +75,9 @@ use crate::{
     },
     signature::Signature,
 };
+
+/// Who writes the note of a decision that somebody can use again.
+pub const JUDGE: &str = "judge";
 
 /// A note as its row in the log holds it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -379,6 +383,55 @@ impl Notes {
             !matches!(standing.state, State::Ended(_))
                 && standing.note.form.source.same_place(source)
         })
+    }
+
+    /// The lines that end each note the judge made of the decision `id`, which says something else by now or nothing any more.
+    pub fn end_judged(
+        &self,
+        id: DecisionId,
+        because: &str,
+        signature: Signature<'_>,
+        approvals: &Approvals,
+    ) -> Result<Vec<Line>, Refusal> {
+        let source = Source::Decision { id };
+        let judged = self.resting_on(&source);
+        let judged = judged.filter(|standing| standing.note.by == JUDGE);
+        let end = |standing: &Standing| {
+            let to = Move::Ended {
+                why: Ending::Overturned,
+            };
+            let moving = Moving { to, because };
+            let moved = self.move_to(standing.note.id, moving, signature, approvals);
+            moved.map(|(_, line)| line)
+        };
+        judged.map(end).collect()
+    }
+
+    /// What the decision `new` does to the notes on `old`, which it replaces: the judge's end, for the new one is judged for
+    /// itself, and each live one of a member's goes back to its reader. The lines, and the notes that go back.
+    pub fn decision_replaced(
+        &self,
+        (old, new): (DecisionId, DecisionId),
+        signature: Signature<'_>,
+        approvals: &Approvals,
+    ) -> Result<(Vec<Line>, Vec<NoteId>), Refusal> {
+        let because = format!("{new} replaces {old}");
+        let mut lines = self.end_judged(old, &because, signature, approvals)?;
+        let mut back = Vec::new();
+        for standing in self.resting_on(&Source::Decision { id: old }) {
+            if standing.state == State::Live && standing.note.by != JUDGE {
+                let moving = Moving {
+                    to: Move::Waiting,
+                    because: &because,
+                };
+                lines.push(
+                    self.move_to(standing.note.id, moving, signature, approvals)?
+                        .1,
+                );
+                back.push(standing.note.id);
+            }
+        }
+        Ok((lines, back))
     }
 
     /// The note of `by` that says `form` already and is not over, wherever `form` was learned.

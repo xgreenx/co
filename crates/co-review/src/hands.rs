@@ -396,6 +396,7 @@ impl Hands {
             }
             ("staff", "held" | "lifted" | "rest" | "rest-end")
             | ("decisions", "wanted" | "confirmed" | "agreed") => Hands::Leads,
+            ("decisions", "judged") => Hands::Daemon,
             // Any other line of a decision holds the owner's words.
             ("staff" | "order" | "decisions", _) => Hands::Manager,
             _ => Hands::Daemon,

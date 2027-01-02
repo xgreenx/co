@@ -14,6 +14,7 @@ use co_core::{
     At,
     Build,
     Config,
+    DecisionId,
     NoteId,
     StaffLimits,
 };
@@ -23,6 +24,13 @@ use co_fixtures::settings::{
 };
 use co_ledger::{
     Signature,
+    decisions::{
+        Draft,
+        Ends,
+        Ledger,
+        Level,
+        Reach,
+    },
     notes::{
         Form,
         Move,
@@ -44,6 +52,7 @@ use co_store::{
     store::Store,
 };
 use co_watch::{
+    decided::JudgesDecisions,
     duty::{
         Duty as _,
         Passed,
@@ -76,6 +85,38 @@ impl ReadsNotes for Scripted {
         self.asked.lock().expect("the asks").push((id, writer));
         let says = self.says.lock().expect("the words").get(&id).cloned();
         says.unwrap_or_else(|| Reading::Done(format!("{id} is live")))
+    }
+}
+
+/// A judge that says of each decision what a test laid down, else that it is none to use again, and writes that down.
+#[derive(Default)]
+struct Judging {
+    store: Option<Arc<Store>>,
+    says: Mutex<Option<Reading>>,
+    asked: Mutex<Vec<DecisionId>>,
+}
+
+impl JudgesDecisions for Judging {
+    fn judge(&self, id: DecisionId, _now: Timestamp) -> Reading {
+        self.asked.lock().expect("the asks").push(id);
+        if let Some(says) = self.says.lock().expect("the words").clone() {
+            return says;
+        }
+        let store = self.store.as_ref().expect("a store");
+        let approvals = Config::load(&Build::compiled())
+            .expect("settings")
+            .approvals;
+        let signature = Signature {
+            by: "judge",
+            at: KEPT.parse().expect("a moment"),
+        };
+        let ledger = Ledger::of(&**store).expect("the ledger");
+        let line = ledger.judge(id, None, "built: it stands", signature, &approvals);
+        let line = line.expect("a line");
+        store
+            .write(|write| write.add_rows(slice::from_ref(&line), "judged"))
+            .expect("a write");
+        Reading::Done(format!("{id}: built"))
     }
 }
 
@@ -120,6 +161,7 @@ impl KeepsNote for Store {
 struct Case {
     desk: Desk,
     reads: Arc<Scripted>,
+    judges: Arc<Judging>,
 }
 
 impl Case {
@@ -127,10 +169,53 @@ impl Case {
         let desk = Desk::new();
         desk.hire("local_ada", "ada", "developer");
         desk.hire("local_lead-a", "lead-a", "team-lead");
+        let judges = Judging {
+            store: Some(Arc::clone(&desk.store)),
+            ..Judging::default()
+        };
         Case {
             desk,
             reads: Arc::default(),
+            judges: Arc::new(judges),
         }
+    }
+
+    /// Records a decision of `task`, or of none, that holds for the company, in the words `words`.
+    fn decides(&self, at: &str, task: Option<&str>, words: &str) -> Outcome<DecisionId> {
+        let store = &self.desk.store;
+        let draft = Draft {
+            said: "2026-12-20".parse()?,
+            words: "w".to_owned(),
+            settles: "No release on Fridays.".to_owned(),
+            task: None,
+            source: "chat:1".parse()?,
+            supersedes: None,
+            reach: Some(Reach::of(Level::Company, Ends::Replaced)?),
+            keeps: None,
+            wanted: None,
+            word: None,
+            message: None,
+            question: None,
+        };
+        let approvals = Config::load(&Build::compiled())?.approvals;
+        let checked = draft.checked(&approvals, &**store)?;
+        let (mut decision, _) = Ledger::of(&**store)?.add(checked, at.parse()?)?;
+        // No command records one with a key, but an older log may hold it.
+        decision.words = words.to_owned();
+        decision.task = task.map(str::to_owned);
+        let line = decision.log_line();
+        store.write(|write| write.add_rows(slice::from_ref(&line), "decision"))?;
+        Ok(decision.id)
+    }
+
+    /// The decisions judged since the last look.
+    fn judged(&self) -> Vec<DecisionId> {
+        self.judges
+            .asked
+            .lock()
+            .expect("the asks")
+            .drain(..)
+            .collect()
     }
 
     fn says(&self, id: NoteId, reading: Reading) {
@@ -174,6 +259,7 @@ impl Case {
             settings: settings(StaffLimits::default()),
             build: Build::compiled(),
             reads: Arc::clone(&self.reads) as Arc<_>,
+            judges: Arc::clone(&self.judges) as Arc<_>,
             due: None,
         }
     }
@@ -182,8 +268,9 @@ impl Case {
     fn pass(&self, now: &str) -> Outcome<(Vec<NoteId>, Vec<Sent>, Option<String>)> {
         self.desk.at(now);
         let mut duty = self.duty();
-        let Passed::Told(ids) = self.desk.duties.turn(&mut duty) else {
-            return Err("the pass did not run".into());
+        let passed = self.desk.duties.turn(&mut duty);
+        let Passed::Told(ids) = passed else {
+            return Err(format!("the pass did not run: {passed:?}").into());
         };
         let sent = ids.into_iter().map(|id| self.desk.room.logged(id));
         let asked = self
@@ -459,5 +546,95 @@ fn what_a_version_before_asked_of_a_lead_is_taken_back() -> Outcome {
     let case = Case::open();
     case.duty().pass(&mut told, KEPT.parse()?)?;
     assert_eq!(told, None);
+    Ok(())
+}
+
+/// Breaks: judge a decision before a note that waits; judge two in one pass; judge one twice; or let the next one wait an hour.
+#[test]
+fn a_decision_is_judged_once_and_only_while_no_note_is_due() -> Outcome {
+    let case = Case::open();
+    let (first, second) = (
+        case.decides(KEPT, None, "w")?,
+        case.decides(KEPT, None, "w")?,
+    );
+    let note = case.note("ada")?;
+    let (read, _, due) = case.pass(KEPT)?;
+    assert_eq!((read, case.judged()), (vec![note], vec![]));
+    assert_eq!(due.as_deref(), Some("2026-12-22T14:00:00Z"));
+    case.moves(note, live())?;
+    assert_eq!((case.pass(KEPT)?.2, case.judged()), (due, vec![first]));
+    assert_eq!((case.pass(KEPT)?.2, case.judged()), (None, vec![second]));
+    case.pass(KEPT)?;
+    assert_eq!(case.judged(), []);
+    Ok(())
+}
+
+/// Breaks: go through the old decisions; show a model one of a closed task, one that names such a task, or one with a key; or
+/// judge any while the owner stops work.
+#[test]
+fn an_old_decision_and_one_that_stays_with_its_members_reach_no_model() -> Outcome {
+    let case = Case::open();
+    case.decides("2026-12-21T23:59:59+00:00", None, "w")?;
+    case.decides(KEPT, Some("T-0008"), "w")?;
+    case.decides(KEPT, None, "As in T-0008.")?;
+    let key = format!("ghp_{}", "a1B2".repeat(9));
+    case.decides(KEPT, None, &key)?;
+    let (_, _, due) = case.pass(KEPT)?;
+    assert_eq!((case.judged(), due), (vec![], None));
+
+    let open = case.decides(KEPT, None, "w")?;
+    let held = Change::Held {
+        at: KEPT.parse()?,
+        entry: "u-1".into(),
+        words: "stop all but one".into(),
+        except: ["T-0001/Menu".to_owned()].into(),
+    };
+    case.desk.roster(held, "staff hold");
+    case.pass(KEPT)?;
+    assert_eq!(case.judged(), []);
+    let lifted = Change::Lifted {
+        at: KEPT.parse()?,
+        entry: "u-2".into(),
+        words: "go on".into(),
+        stops: None,
+    };
+    case.desk.roster(lifted, "staff lift");
+    case.pass(KEPT)?;
+    assert_eq!(case.judged(), [open]);
+    Ok(())
+}
+
+/// Breaks: try a decision again at once; tell the lead at each try; or judge one on a day whose dollars are spent while a note
+/// waits.
+#[test]
+fn a_judgement_that_fails_rests_as_a_reading_does() -> Outcome {
+    let case = Case::open();
+    let one = case.decides(KEPT, None, "w")?;
+    let says = |reading| *case.judges.says.lock().expect("the words") = Some(reading);
+    says(Reading::Failed("claude printed no result".into()));
+    let mut told = Vec::new();
+    for (at, next) in [
+        ("2026-12-22T14:00:00+00:00", "2026-12-22T14:10:00Z"),
+        ("2026-12-22T14:10:00+00:00", "2026-12-22T14:20:00Z"),
+        ("2026-12-22T14:20:00+00:00", "2026-12-23T14:20:00Z"),
+    ] {
+        let (_, sent, due) = case.pass(at)?;
+        assert_eq!((case.judged(), due.as_deref()), (vec![one], Some(next)));
+        told.extend(sent);
+    }
+    let [told] = told.as_slice() else {
+        return Err(format!("the lead hears once: {told:?}").into());
+    };
+    assert_eq!(told.to, ["local_lead-a"]);
+    assert!(
+        told.text.contains("claude printed no result"),
+        "{}",
+        told.text
+    );
+
+    let note = case.note("ada")?;
+    case.says(note, Reading::Spent);
+    let (read, _, _) = case.pass("2026-12-23T14:20:00+00:00")?;
+    assert_eq!((read, case.judged()), (vec![note], vec![]));
     Ok(())
 }

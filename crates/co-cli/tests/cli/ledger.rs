@@ -140,6 +140,7 @@ use co_ledger::{
         self,
         Event,
         Form,
+        JUDGE,
         Move,
         Moving,
         Needed,
@@ -2369,6 +2370,67 @@ fn a_replacing_decision_brings_its_notes_back_and_names_the_nearest() -> Outcome
     for id in [near, far] {
         assert_eq!(desk.stands(id)?.0, "live");
     }
+    Ok(())
+}
+
+/// A note that the judge made of a decision ends with the words it was made of: as another replaces that one, as it is sorted
+/// anew, or as one that holds on is ended by hand. Breaks: leave it live in one of them; send it to the reader, who would be paid
+/// for a note that is over; or end one whose decision was over as it was judged.
+#[test]
+fn what_ends_a_decision_ends_the_judges_note_of_it() -> Outcome {
+    let desk = Desk::open();
+    let judged = |id: &str| -> Result<NoteId, Box<dyn Error>> {
+        let id = id.parse()?;
+        let form = resting("Release on Fridays.", Source::Decision { id });
+        let form = form.checked(&desk.config.approvals)?;
+        let store = desk.folder.store();
+        let (added, line) = Notes::of(store)?.add(form, JUDGE, None, NOW.parse()?)?;
+        store.write(|write| write.add_rows(slice::from_ref(&line), "note"))?;
+        Ok(added.note.id)
+    };
+    for ends in ["replaced", "replaced", "replaced", "used"] {
+        let reach = reach("company", None, ends);
+        desk.add(
+            "manager",
+            DecisionAdd {
+                reach,
+                ..decision("release on Fridays")
+            },
+        )?;
+    }
+    let notes = ["P-0001", "P-0002", "P-0003", "P-0004"].map(judged);
+    let [replaced, sorted, ended, used] = notes;
+    let (replaced, sorted, ended, used) = (replaced?, sorted?, ended?, used?);
+    let replaces = Some("P-0001".parse()?);
+    desk.add(
+        "manager",
+        DecisionAdd {
+            replaces,
+            ..decision("release any day")
+        },
+    )?;
+    let sort = DecisionSort {
+        id: Some("P-0002".parse()?),
+        reach: reach("company", None, "replaced"),
+        settles: Some("release on Mondays".to_owned()),
+        file: None,
+    };
+    desk.by("manager", |pen| sort.run(pen))?;
+    for id in ["P-0003", "P-0004"] {
+        let end = DecisionEnd {
+            id: id.parse()?,
+            why: "the releases stopped".to_owned(),
+        };
+        desk.by("manager", |pen| end.run(pen))?;
+    }
+    for (note, why) in [
+        (replaced, "P-0005 replaces P-0001"),
+        (sorted, "P-0002 was sorted anew"),
+        (ended, "P-0003 is over: the releases stopped"),
+    ] {
+        assert_eq!(desk.stands(note)?, ("over: overturned".into(), why.into()));
+    }
+    assert_eq!(desk.stands(used)?.0, "waiting");
     Ok(())
 }
 

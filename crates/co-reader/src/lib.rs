@@ -4,7 +4,7 @@
 //! report into fixed fields. A third says whether a message gives a task or asks a question, and a fourth answers the
 //! question, by look-ups of its own over listed sources and by the files sent with it. A fifth says of a picture or a PDF
 //! whether it shows a credential. A sixth has no tool either and reads what the company said in a
-//! day.
+//! day. A seventh, without one too, says whether somebody can use a decision of the owner's again.
 
 #![deny(dead_code)]
 #![deny(missing_docs)]
@@ -20,6 +20,7 @@ mod asks;
 mod clean;
 mod config;
 mod day;
+mod decided;
 mod files;
 mod keys;
 mod layout;
@@ -47,6 +48,7 @@ pub use asks::{
 };
 pub use config::{
     DayToml,
+    DecidedToml,
     FILE,
     ReaderToml,
 };
@@ -58,6 +60,12 @@ pub use day::{
     Read,
     Row,
     Voice,
+};
+pub use decided::{
+    Decided,
+    Draft,
+    Judge,
+    Reuse,
 };
 pub use files::{
     Allowance,

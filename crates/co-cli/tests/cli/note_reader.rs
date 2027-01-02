@@ -27,7 +27,14 @@ use co_fixtures::{
 };
 use co_ledger::{
     Signature,
-    decisions::Decision,
+    decisions::{
+        Decision,
+        Ends,
+        Ledger,
+        Level,
+        Moment,
+        Reach,
+    },
     notes::{
         AnyOf,
         Checked,
@@ -36,6 +43,7 @@ use co_ledger::{
         Event,
         Form,
         How,
+        JUDGE,
         Move,
         Moving,
         Needed,
@@ -70,9 +78,12 @@ use co_store::{
     log::LogRow as _,
     store::Store,
 };
-use co_watch::unjudged::{
-    Reading,
-    ReadsNotes as _,
+use co_watch::{
+    decided::JudgesDecisions as _,
+    unjudged::{
+        Reading,
+        ReadsNotes as _,
+    },
 };
 use tempfile::TempDir;
 
@@ -1017,6 +1028,159 @@ fn a_failed_reading_tells_no_word_that_may_be_of_a_message() -> Outcome {
             assert_eq!(why.contains("cellar"), !on_message, "{why}");
         }
         assert_eq!(desk.note()?.0, State::Waiting);
+    }
+    Ok(())
+}
+
+/// What a judging prints that says a decision is a yes, or none to use again.
+fn judged(is_yes: bool) -> String {
+    let rest = match is_yes {
+        true => {
+            r#""reuse":true,"no":"","text":"No release on Fridays.","when":"You plan a release.""#
+        }
+        false => r#""reuse":false,"no":"built","text":"","when":"""#,
+    };
+    format!(
+        r#"{{"type":"result","result":"","total_cost_usd":0.02,"structured_output":{{"why":"it stands",{rest},"roles":[],"repositories":[]}}}}"#
+    )
+}
+
+impl Desk {
+    /// Records P-0001, which holds for a repository until another replaces it.
+    fn decides(&self) -> Outcome {
+        let level = Level::Repository("ada/company".parse()?);
+        let decision = Decision {
+            id: "P-0001".parse()?,
+            at: AT.parse()?,
+            said: "2026-12-20".parse()?,
+            words: "never on a Friday".to_owned(),
+            settles: "No release on Fridays".to_owned(),
+            task: None,
+            source: "chat:1".parse()?,
+            supersedes: None,
+            reach: Some(Reach::of(level, Ends::Replaced)?),
+            keeps: None,
+            wanted: None,
+            parts: Default::default(),
+            named: Vec::new(),
+            word: None,
+            message: None,
+            question: None,
+            by: None,
+            asked: None,
+        };
+        fs::create_dir_all(self.folder("tasks/decisions"))?;
+        let line = decision.log_line().line()? + "\n";
+        Ok(fs::write(
+            self.folder("tasks/decisions/events.jsonl"),
+            line,
+        )?)
+    }
+
+    /// Whether P-0001 is to be judged still.
+    fn is_due(&self) -> Outcome<bool> {
+        let store = Store::folder(self.folder("tasks"));
+        let ledger = Ledger::of(&store)?;
+        let decision = ledger.recorded("P-0001".parse()?).ok_or("no decision")?;
+        let moment = Moment::at(&store, "2026-12-22".parse()?);
+        Ok(ledger.to_judge(decision, &moment).is_some())
+    }
+}
+
+impl Own {
+    /// The judging of P-0001, claude printing `printed`.
+    fn judge(&self, desk: &Desk, printed: &str) -> Outcome<Reading> {
+        fs::write(desk.folder("home/printed"), printed)?;
+        let now = AT.parse::<At>()?.into();
+        Ok(self.reader.judge("P-0001".parse()?, now))
+    }
+}
+
+/// Breaks: keep a yes live without its reader, or for other repositories than the decision holds for; keep a note of a no; or
+/// forget either, and the decision is paid for again.
+#[test]
+fn a_yes_waits_as_a_note_for_its_reader_and_a_no_leaves_none() -> Outcome {
+    for is_yes in [true, false] {
+        let desk = Desk::open()?;
+        fs::remove_file(desk.folder(LOG))?;
+        desk.decides()?;
+        let own = Own::of(&desk, "local_dev-1", None)?;
+        let said = own.judge(&desk, &judged(is_yes))?;
+        assert!(matches!(said, Reading::Done(_)), "{said:?}");
+        assert!(
+            fs::read_to_string(desk.folder("home/asked"))?.contains("never on a Friday")
+        );
+        assert!(!desk.is_due()?);
+        let notes = Notes::of(&Store::folder(desk.folder("tasks")))?;
+        let waiting: Vec<_> = notes.waiting().map(|one| &one.note).collect();
+        let [note] = waiting.as_slice() else {
+            assert!(!is_yes && waiting.is_empty(), "{waiting:?}");
+            continue;
+        };
+        assert!(is_yes);
+        assert_eq!(note.by, JUDGE);
+        let id = "P-0001".parse()?;
+        assert_eq!(note.form.source, Source::Decision { id });
+        assert_eq!(note.form.repositories, ["ada/company"]);
+        assert_eq!(
+            note.form.needed,
+            Needed::Topic(Topic::when("You plan a release."))
+        );
+    }
+    Ok(())
+}
+
+/// The call runs while others write. Break: write what the model said of words that no longer stand.
+#[test]
+fn a_decision_sorted_anew_while_it_is_judged_is_judged_again() -> Outcome {
+    let desk = Desk::open()?;
+    fs::remove_file(desk.folder(LOG))?;
+    desk.decides()?;
+    let sorted = r#"{"v":1,"kind":"sorted","id":"P-0001","reach":{"level":"company","ends":"replaced"},"by":"manager","at":"2026-12-22T14:00:00+00:00"}"#;
+    fs::write(desk.folder("home/sorted"), format!("{sorted}\n"))?;
+    let log = desk.folder("tasks/decisions/events.jsonl");
+    desk.folder("bin/claude").script(&format!(
+        "#!/bin/sh\ncat > /dev/null\ncat \"$HOME/sorted\" >> '{}'\ncat \"$HOME/printed\"\n",
+        log.display()
+    ))?;
+    let own = Own::of(&desk, "local_dev-1", None)?;
+    let said = own.judge(&desk, &judged(true))?;
+    assert!(matches!(said, Reading::Done(_)), "{said:?}");
+    assert!(desk.is_due()?);
+    assert!(!desk.folder(LOG).exists(), "no note was written");
+    Ok(())
+}
+
+/// Breaks: judge without `[decided]`; take it without a day's dollars, which it would never have; or pay from a purse of its own.
+#[test]
+fn judgements_are_paid_out_of_the_readings_day() -> Outcome {
+    let settings = |day: &str, decided: &str| {
+        format!(
+            "model = \"claude-opus-5-6\"\ndollars = 1.0\n{day}{decided}[repositories]\n"
+        )
+    };
+    let on = "[decided]\nfrom = \"2026-12-22T00:00:00Z\"\ndollars = 0.1\n";
+    let desk = Desk::open()?;
+    desk.decides()?;
+    let off = settings("dollars_a_day = 1.0\n", "");
+    let own = Own::of(&desk, "local_dev-1", Some(&off))?;
+    assert_eq!(own.judge(&desk, "")?, Reading::Off);
+    let file = desk.folder("company/build/reader.toml");
+    fs::write(&file, settings("", on))?;
+    let stopped = own.judge(&desk, "")?;
+    assert!(matches!(stopped, Reading::Stopped(_)), "{stopped:?}");
+    assert!(!desk.folder("home/asked").exists());
+
+    fs::write(&file, settings("dollars_a_day = 1.0\n", on))?;
+    let read = own.read(&desk, &Found::Sound.stream(REST))?;
+    assert!(matches!(read, Reading::Done(_)), "{read:?}");
+    for cost in ["0.9", "0.05"] {
+        let printed = judged(false).replace("0.02", cost);
+        let said = own.judge(&desk, &printed)?;
+        match cost {
+            "0.9" => assert!(matches!(said, Reading::Done(_)), "{said:?}"),
+            _ => assert_eq!(said, Reading::Spent),
+        }
     }
     Ok(())
 }

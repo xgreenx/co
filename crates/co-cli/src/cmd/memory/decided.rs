@@ -1,0 +1,329 @@
+//! The judging of a decision that the daemon begins by itself: a plain call to a model, and its yes as a waiting note.
+
+use co_core::{
+    At,
+    DecisionId,
+    OneLine as _,
+    Refusal,
+    System,
+    SystemClock,
+    WATCHER,
+};
+use co_ledger::{
+    Signature,
+    decisions::{
+        Decision,
+        Hold,
+        Ledger,
+        Level,
+        Moment,
+        Reach,
+    },
+    notes::{
+        Form,
+        JUDGE,
+        Needed,
+        Notes,
+        Source,
+        Topic,
+        Without,
+    },
+};
+use co_reader::{
+    Decided,
+    DecidedToml,
+    Draft,
+    Judge,
+    Opened,
+    ReadError,
+    ReaderToml,
+    Reuse,
+};
+use co_roles::roles::Catalog;
+use co_store::{
+    roster::Session,
+    stamp::UtcDay as _,
+    store::Store,
+    task::Tasks as _,
+};
+use co_usage::{
+    JobSpend,
+    Tokens,
+};
+use co_watch::{
+    decided::JudgesDecisions,
+    unjudged::Reading,
+};
+use jiff::{
+    Timestamp,
+    civil::Date,
+};
+
+use super::{
+    own::OwnReader,
+    propose::{
+        Reads,
+        ToldLines,
+    },
+};
+use crate::Company;
+
+/// How many of the decisions that one names the model is shown.
+const NAMED: usize = 4;
+
+/// What a judgement goes by.
+struct Judging<'j, 'c> {
+    company: &'j Company<'c>,
+    store: &'j Store,
+    config: &'j ReaderToml,
+    /// The most it may cost.
+    dollars: f64,
+    today: Date,
+}
+
+/// Why a decision has no judgement.
+struct Unanswered {
+    why: String,
+    /// Whether no other can be judged for now either.
+    stops_all: bool,
+    /// What it cost; none where claude never said.
+    dollars: Option<f64>,
+}
+
+impl From<Refusal> for Unanswered {
+    /// What stops before the call costs nothing.
+    fn from(why: Refusal) -> Unanswered {
+        Unanswered {
+            why: why.to_string(),
+            stops_all: false,
+            dollars: Some(0.0),
+        }
+    }
+}
+
+impl Judging<'_, '_> {
+    /// What the model is shown of `decision`, nothing of a closed task among it.
+    fn shown(&self, ledger: &Ledger, decision: &Decision) -> Result<Decided, Refusal> {
+        let build = self.company.build();
+        let closed = build.closed_tasks()?;
+        let catalog =
+            Catalog::load(build).map_err(|e| Refusal::new(format!("the roles: {e}")))?;
+        let moment = Moment::at(self.store, self.today);
+        let over = match ledger.hold(decision, &moment) {
+            Hold::Over(why) => Some(why.to_string()),
+            Hold::Holds | Hold::Unsorted => None,
+        };
+        let said = format!("{} {}", decision.settles, decision.words);
+        let mut named: Vec<DecisionId> = Vec::new();
+        for word in said.split(|c: char| !c.is_ascii_alphanumeric() && c != '-') {
+            if let Ok(id) = word.parse()
+                && id != decision.id
+                && !named.contains(&id)
+            {
+                named.push(id);
+            }
+        }
+        let named = named.into_iter().filter_map(|id| ledger.recorded(id));
+        let named = named.filter(|other| {
+            let task = other.task.as_deref().unwrap_or_default();
+            let texts = [&*other.settles, task];
+            other.kept_by(&closed).is_none()
+                && texts.iter().all(|text| closed.named(text).is_none())
+        });
+        let told = ToldLines::of(build, catalog.roles.values().map(Reads::from))
+            .with_skills(build, self.company.home()?);
+        let title = decision.task.as_deref().map(|task| self.store.shared(task));
+        let title = title.and_then(Result::ok).map(|task| task.title.clone());
+        Ok(Decided {
+            words: decision.words.clone(),
+            settles: decision.settles.clone(),
+            asked: decision.question.as_ref().map(|asked| asked.text.clone()),
+            task: title,
+            holds_for: decision
+                .reach
+                .as_ref()
+                .map(|reach| reach.level().to_string()),
+            holds_until: decision
+                .reach
+                .as_ref()
+                .map(|reach| reach.ends().to_string()),
+            over,
+            named: named
+                .take(NAMED)
+                .map(|other| Opened {
+                    place: other.id.to_string(),
+                    text: other.settles.clone(),
+                })
+                .collect(),
+            told: told
+                .nearest(&decision.settles, &[])
+                .lines()
+                .map(|line| Opened {
+                    place: line.place.clone(),
+                    text: line.text.clone(),
+                })
+                .collect(),
+            roles: catalog.roles.into_keys().collect(),
+            repositories: self.config.repositories().map(str::to_owned).collect(),
+        })
+    }
+
+    /// What the model says of `decided`, its price counted by `co usage`.
+    fn asked(&self, decided: &Decided) -> Result<(Reuse, f64), Unanswered> {
+        let home = self.company.home()?;
+        let judge = Judge {
+            runner: &System::default(),
+            program: home.claude(),
+            model: &self.config.model,
+            dollars: self.dollars,
+            env: self.company.env().clone(),
+            folder: home.path().to_owned(),
+        };
+        let judged = judge.judge(decided);
+        let spent: Option<&Tokens> = match &judged {
+            Ok((_, spent)) => Some(spent),
+            Err(error) => error.spent(),
+        };
+        if let Some(tokens) = spent {
+            let job = JobSpend {
+                at: self.company.now(),
+                model: self.config.model.clone(),
+                tokens: tokens.clone(),
+                searches: 0,
+            };
+            if let Err(error) = self.company.add_job(&job) {
+                tracing::warn!(%error, "`co usage` does not count the judging of a decision");
+            }
+        }
+        let dollars = spent.map(|tokens| tokens.usd);
+        match judged {
+            Ok((reuse, spent)) => Ok((reuse, spent.usd)),
+            Err(error) => Err(Unanswered {
+                why: error.to_string(),
+                stops_all: ReadError::stops_all(&error),
+                dollars,
+            }),
+        }
+    }
+
+    /// Judges the decision `id` and writes down what it is: what the daemon's log says of it, and the price.
+    fn run(&self, id: DecisionId) -> Result<(String, f64), Unanswered> {
+        let gone = || Refusal::new(format!("{id} is not to be judged any more"));
+        let ledger = Ledger::of(self.store).map_err(Refusal::from)?;
+        let decision = ledger.recorded(id).ok_or_else(gone)?;
+        let moment = Moment::at(self.store, self.today);
+        let line = ledger.to_judge(decision, &moment).ok_or_else(gone)?;
+        let (reuse, dollars) = self.asked(&self.shown(&ledger, decision)?)?;
+        let written = self.writes((decision, line), reuse);
+        let said = written.map_err(|why| Unanswered {
+            dollars: Some(dollars),
+            ..why.into()
+        })?;
+        Ok((said, dollars))
+    }
+
+    /// Writes what `decision` is, as `line` of the log said it, with the note of a yes. Neither where it reads otherwise by now
+    /// or is judged already: then it is judged as it reads, in its turn.
+    fn writes(
+        &self,
+        (decision, line): (&Decision, u64),
+        reuse: Reuse,
+    ) -> Result<String, Refusal> {
+        let id = decision.id;
+        let approvals = &self.company.config()?.approvals;
+        let signature = Signature {
+            by: JUDGE,
+            at: At::from(self.company.now()),
+        };
+        let (form, why) = match reuse {
+            Reuse::Yes(draft) => {
+                let form = Judging::form(decision, draft)?.checked(approvals)?;
+                (Some(form), "somebody can use it again".to_owned())
+            }
+            Reuse::No(why) => (None, why),
+        };
+        self.store.write(|write| {
+            let ledger = Ledger::of(write)?;
+            let now = ledger.recorded(id);
+            let moment = Moment::at(&*write, self.today);
+            if now.and_then(|now| ledger.to_judge(now, &moment)) != Some(line) {
+                return Ok(format!(
+                    "{id} changed while it was judged, so nothing is written"
+                ));
+            }
+            let note = match &form {
+                Some(form) => {
+                    let task = decision.task.clone();
+                    let notes = Notes::of(write)?;
+                    let (added, line) =
+                        notes.add(form.clone(), JUDGE, task, signature.at)?;
+                    write.add_rows(&[line], "note")?;
+                    Some(added.note.id)
+                }
+                None => None,
+            };
+            let judged = ledger.judge(id, note, &why, signature, approvals)?;
+            write.add_rows(&[judged], "decision judged")?;
+            Ok::<_, Refusal>(match note {
+                Some(note) => format!("{id}: {note} waits for its reader"),
+                None => format!("{id}: {why}"),
+            })
+        })
+    }
+
+    /// The note that `draft` makes of `decision`, for no other repository than the one it holds for.
+    fn form(decision: &Decision, draft: Draft) -> Result<Form, Refusal> {
+        let level = decision.reach.as_ref().map(Reach::level);
+        let repositories = match level {
+            Some(Level::Repository(repo)) => vec![repo.to_string()],
+            _ => draft.repositories,
+        };
+        Ok(Form {
+            text: draft.text.one_line().parse()?,
+            needed: Needed::Topic(Topic::when(&draft.when.one_line())),
+            program: None,
+            without: Without::Said { id: decision.id },
+            source: Source::Decision { id: decision.id },
+            touches: Vec::new(),
+            roles: draft.roles,
+            repositories,
+            learned_in: None,
+        })
+    }
+}
+
+impl JudgesDecisions for OwnReader {
+    fn judge(&self, id: DecisionId, now: Timestamp) -> Reading {
+        let config = match self.settings() {
+            Ok(config) => config,
+            Err(none) => return none,
+        };
+        let Some(DecidedToml { dollars, .. }) = config.decided else {
+            return Reading::Off;
+        };
+        self.paid(&config, dollars, now, || {
+            let seat = Session {
+                id: WATCHER.to_owned(),
+                claude: None,
+            };
+            let company = Company::new(&self.env, self.build.clone(), SystemClock)
+                .in_chat(seat, "/".into());
+            let judging = Judging {
+                company: &company,
+                store: &self.store,
+                config: &config,
+                dollars,
+                today: now.utc_day(),
+            };
+            match judging.run(id) {
+                Ok((said, dollars)) => (Reading::Done(said), Some(dollars)),
+                Err(Unanswered {
+                    why,
+                    stops_all: true,
+                    dollars,
+                }) => (Reading::Stopped(why), dollars),
+                Err(Unanswered { why, dollars, .. }) => (Reading::Failed(why), dollars),
+            }
+        })
+    }
+}
