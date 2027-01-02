@@ -261,15 +261,6 @@ impl World {
         Done::of(self.command(&args).output()?)
     }
 
-    /// What `co hook post` answers a call of Bash that ran `command` in the clone.
-    fn hook(&self, conversation: &str, command: &str) -> Outcome<String> {
-        self.hook_by(
-            self.command(&["hook", "post"]),
-            conversation,
-            shell(command),
-        )
-    }
-
     /// What `hook` answers `call`.
     fn hook_by(
         &self,
