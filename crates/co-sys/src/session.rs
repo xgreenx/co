@@ -18,7 +18,6 @@ use std::{
 use rustix::process::{
     Pid,
     Signal,
-    getsid,
     kill_process,
     kill_process_group,
 };
@@ -140,10 +139,12 @@ impl Session {
 }
 
 impl Process {
-    /// The process that leads its session. None where no process runs at this pid.
+    /// The process that leads its session. None where no process runs at this pid, or where its session began outside of the
+    /// container that this process runs in: Linux answers 0 then, which rustix takes for impossible.
     fn session(self) -> Option<Process> {
-        let leader = getsid(Some(Pid::from_raw(self.0)?)).ok()?;
-        Some(Process(leader.as_raw_nonzero().get()))
+        // SAFETY: getsid takes a pid by value and reads no memory of this process.
+        let leader = unsafe { libc::getsid(self.0) };
+        (leader > 0).then_some(Process(leader))
     }
 
     fn leads_session(self) -> bool {
