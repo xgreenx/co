@@ -13,9 +13,11 @@ use co_core::{
     Beginning as _,
     Body,
     ChangeName,
+    CompanyRoles,
     DecisionId,
     MANAGER,
     Minute,
+    NoteId,
     OneLine as _,
     PrState,
     PullRequestRef,
@@ -31,13 +33,16 @@ use co_github::{
     ByPr,
     Gh,
 };
-use co_ledger::decisions::{
-    Because,
-    KeptLedger,
-    Ledger,
-    Mark,
-    Saying,
-    Source,
+use co_ledger::{
+    decisions::{
+        Because,
+        KeptLedger,
+        Ledger,
+        Mark,
+        Saying,
+        Source,
+    },
+    notes::Notes,
 };
 use co_messages::{
     answer::{
@@ -83,6 +88,7 @@ use co_store::{
         Building,
         Spec,
     },
+    stamp::UtcDay as _,
     store::{
         ReadStore,
         StoreError,
@@ -114,13 +120,18 @@ use crate::{
         Conflicts,
         ConflictsTold,
     },
-    duty::Records,
+    day::DAY,
+    duty::{
+        PassError,
+        Records,
+    },
     standings::{
         OpenRequests,
         PERIOD,
         Told,
         ToldBy,
     },
+    unjudged::Unjudged,
 };
 
 /// Tells the questions that a member can take on.
@@ -198,11 +209,33 @@ impl Answer<NextRoute> for Nexts {
         let unanswered = unanswered.inspect_err(|error| {
             tracing::warn!(%error, "co_watch::next::Nexts::answer: the questions that nobody works on were not read");
         });
+        let unjudged = self.unjudged(asking).unwrap_or_else(|error| {
+            tracing::warn!(%error, "co_watch::next::Nexts::answer: the notes that wait were not read");
+            Vec::new()
+        });
         Ok(Next {
+            unjudged,
             taken: self.taken.taken(asking.member.as_str())?,
             unanswered: unanswered.unwrap_or_default(),
             ..next
         })
+    }
+}
+
+impl Nexts {
+    /// The notes that wait too long, for a team lead alone.
+    fn unjudged(&self, asking: &Asking) -> Result<Vec<LateNote>, PassError> {
+        let roster = self.store.roster()?;
+        let leads = roster
+            .by_session(asking.member.as_str())
+            .is_some_and(|member| CompanyRoles::position_of(&member.role) == TEAM_LEAD);
+        if !leads {
+            return Ok(Vec::new());
+        }
+        let now = self.store.now();
+        let readings = self.records.told::<Unjudged>()?.unwrap_or_default();
+        let spent = readings.spent == Some(now.utc_day());
+        Ok(LateNote::of(&Notes::of(&*self.store)?, spent, now))
     }
 }
 
@@ -561,12 +594,58 @@ pub struct Next {
     /// The researches of its role where a question waits that nobody works on, while it is free for one.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub unanswered: Vec<Action>,
+    /// For a team lead: the notes that wait for their reader for a day, or because the day's dollars are spent.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unjudged: Vec<LateNote>,
     /// The rows that others took in the last while on the tasks it leads, or manages where nobody leads them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub rows: Vec<RowTaken>,
     /// The owner's hold line while one stands; none while work goes on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hold: Option<String>,
+}
+
+/// A note that its reader has not read yet.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LateNote {
+    /// The note.
+    pub id: NoteId,
+    /// Since when it waits.
+    pub since: At,
+    /// Whether it waits for the next day, as the readings of this one cost all that they may.
+    pub spent: bool,
+}
+
+impl LateNote {
+    /// Those of `notes` that a team lead hears of at `now`; `spent` where no reading begins today any more.
+    fn of(notes: &Notes, spent: bool, now: Timestamp) -> Vec<LateNote> {
+        let late = notes.waiting().map(|standing| LateNote {
+            id: standing.note.id,
+            since: standing
+                .moved
+                .as_ref()
+                .map_or(standing.note.at, |moved| moved.at),
+            spent,
+        });
+        let is_late = |one: &LateNote| {
+            spent || now.duration_since(one.since.into()).unsigned_abs() >= DAY
+        };
+        late.filter(is_late).collect()
+    }
+}
+
+impl fmt::Display for LateNote {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let LateNote { id, since, spent } = self;
+        write!(f, "{id} waits for its reader since {since}: ")?;
+        match spent {
+            true => write!(
+                f,
+                "the readings of today cost all that they may, so it is read tomorrow"
+            ),
+            false => write!(f, "`co memory read {id}` reads it by hand"),
+        }
+    }
 }
 
 /// A row that rests until its member asks the owner about a point that it would build otherwise than he said.
@@ -1062,7 +1141,7 @@ impl fmt::Display for Next {
             && self.conflicts.is_empty()
             && self.held.is_empty();
         let none = none && self.own.is_empty() && self.resting.is_empty();
-        let none = none && self.unanswered.is_empty();
+        let none = none && self.unanswered.is_empty() && self.unjudged.is_empty();
         let read =
             self.unread.is_empty() && !self.conflicts_unread && self.behind.is_none();
         if none && self.red.is_empty() && read {
@@ -1115,6 +1194,9 @@ impl fmt::Display for Next {
         }
         for unbuilt in &self.unbuilt {
             writeln!(f, "nobody builds: {unbuilt}")?;
+        }
+        for note in &self.unjudged {
+            writeln!(f, "note: {note}")?;
         }
         for Halted { task, hold } in &self.held {
             writeln!(f, "held: {task}: {hold}")?;

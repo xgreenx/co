@@ -201,6 +201,7 @@ use co_watch::{
     next::{
         Behind,
         Halted,
+        LateNote,
         Marked,
         Move,
         Next,
@@ -718,6 +719,7 @@ fn every() -> Next {
             wait: "is held until you ask".to_owned(),
         }],
         unanswered: vec![RESEARCH.parse().expect("a research")],
+        unjudged: vec![late("N-0003", false), late("N-0004", true)],
         rows: vec![
             row_taken("T-0001/Talk", "dev-9"),
             row_taken("T-0001/Files", "dev-4"),
@@ -737,6 +739,15 @@ fn taken(id: &str, by: &str) -> TakenBy {
         at: "2026-12-17T16:00:00+00:00".parse().expect("a moment"),
         acts: Vec::new(),
         missed: Vec::new(),
+    }
+}
+
+/// The note `id`, which waits for its reader.
+fn late(id: &str, spent: bool) -> LateNote {
+    LateNote {
+        id: id.parse().expect("a note"),
+        since: "2026-12-17T10:00:00+00:00".parse().expect("a moment"),
+        spent,
     }
 }
 
@@ -783,6 +794,9 @@ fn the_report_prints_a_line_each() {
          confirm: T-0071: P-0008: Be brief: said to ask for nothing by lead-1; co decision confirm P-0008, or co \
          decision work P-0008 --features <file>\n\
          nobody builds: T-0071: Talk, Files: give each a row that names it\n\
+         note: N-0003 waits for its reader since 2026-12-17T10:00:00+00:00: `co memory read N-0003` reads it by hand\n\
+         note: N-0004 waits for its reader since 2026-12-17T10:00:00+00:00: the readings of today cost all that they \
+         may, so it is read tomorrow\n\
          held: T-0071: dev-4 holds https://github.com/o/r/pull/6 since 2026-12-17T10:00:00+00:00: it drops a store\n\
          CI red: https://github.com/o/r/pull/9\n\
          what GitHub told of the open requests is 7 minutes old\n\
@@ -851,6 +865,7 @@ fn a_late_question_stands_on_top_and_the_ask_that_carries_one_stands_there_once(
         own: Vec::new(),
         resting: Vec::new(),
         unanswered: Vec::new(),
+        unjudged: Vec::new(),
         rows: Vec::new(),
         behind: None,
         ..every()

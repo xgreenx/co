@@ -49,7 +49,10 @@ use co_ledger::{
     },
 };
 use co_memory::search::Bm25;
-use co_reader::Screen;
+use co_reader::{
+    ReaderToml,
+    Screen,
+};
 use co_roles::roles::Catalog;
 use co_session::{
     session::SessionId,
@@ -73,7 +76,10 @@ pub use answers::{
     When,
     Wrong,
 };
-pub(crate) use kept::KEPT;
+pub(crate) use kept::{
+    KEPT,
+    OwnLetters,
+};
 pub use log::{
     Call,
     Outcome,
@@ -147,6 +153,8 @@ pub struct Checks<'c> {
     pub called: RoleNames,
     /// What members read without any note.
     pub told: ToldLines,
+    /// Whether the daemon has each note read by itself.
+    pub reads_itself: bool,
 }
 
 /// Why a note goes back to its writer.
@@ -455,6 +463,8 @@ impl Proposal<'_> {
                 github: &github,
             },
             told: ToldLines::of(company.build(), catalog.roles.values().map(Reads::from)),
+            reads_itself: ReaderToml::of(company.build())
+                .is_ok_and(|reader| reader.dollars_a_day.is_some()),
             roles: catalog.roles.into_keys().collect(),
             called: company
                 .build()
@@ -516,7 +526,7 @@ impl Proposal<'_> {
         let kept = KeptTexts {
             closed: desk.screen.closed,
             decisions: &checks.sources.decisions,
-            daemon: checks.sources.daemon,
+            letters: &OwnLetters(checks.sources.daemon),
         };
         if kept.any(self.task.iter().chain(&desk.works_on).map(String::as_str)) {
             return Err(Refusal::new(KEPT));
@@ -621,9 +631,11 @@ impl Proposal<'_> {
         let learned = desk.workplace.as_ref();
         let learned =
             learned.map_or_else(String::new, |place| format!("learned in {place}\n"));
-        Ok(format!(
-            "{told}kept {id}\n{learned}Run `co memory read {id}` in the background: it tells you what its reader says.\n"
-        ))
+        let next = match checks.reads_itself {
+            true => "Its reader reads it soon, and one of your next turns tells you what it says: you have nothing to run.".to_owned(),
+            false => format!("Run `co memory read {id}` in the background: it tells you what its reader says."),
+        };
+        Ok(format!("{told}kept {id}\n{learned}{next}\n"))
     }
 }
 

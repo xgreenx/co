@@ -4032,6 +4032,7 @@ fn a_switch_stands_as_the_program_takes_it() -> Outcome {
     );
     let reader = Build::compiled().text("reader.toml")?;
     let (no_day, _) = reader.split_once("[day]").ok_or("a table of the days")?;
+    let unread = "model = \"claude-haiku-5-5\"\ndollars = 1.0\n[repositories]\n";
     let triggers = Build::compiled().text("triggers.toml")?;
     const ASKS: &str = "author = \"Answer each.\"\nasked_at_once = { small = 1, large = 1, lines = 9 }\n";
     const QUESTION: &str = "question = { name = \"one\", text = \"Is it?\", card = \"cards/developer.md:4\" }\n";
@@ -4142,6 +4143,8 @@ fn a_switch_stands_as_the_program_takes_it() -> Outcome {
         ("lanes.toml", "programs_need_gb", &room, SwitchPosition::On),
         ("reader.toml", "day", &reader, SwitchPosition::On),
         ("reader.toml", "day", no_day, SwitchPosition::Off),
+        ("reader.toml", "dollars_a_day", &reader, SwitchPosition::On),
+        ("reader.toml", "dollars_a_day", unread, SwitchPosition::Off),
         ("triggers.toml", "long_run", &triggers, SwitchPosition::On),
         (
             "triggers.toml",

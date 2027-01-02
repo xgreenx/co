@@ -17,13 +17,62 @@ use co_ledger::{
         Without,
     },
 };
-use co_messages::envelope::ShowRoute;
+use co_messages::{
+    envelope::{
+        MessageId,
+        ShowRoute,
+    },
+    messages::room::Room,
+};
 
 use crate::cmd::msg::ANSWER;
 
 /// Why a note is turned away. It names neither the task nor its words.
 pub(crate) const KEPT: &str = "a note is for every member, and its source, its words or the work it comes from is of a task \
                                whose texts stay with its members (`closed` in build/notes.toml)";
+
+/// A message that a note rests on.
+pub(crate) struct Letter {
+    /// What it says.
+    pub(crate) text: String,
+    /// What its sender addressed.
+    pub(crate) address: String,
+}
+
+/// Opens the messages that notes rest on.
+pub(crate) trait Letters {
+    /// The message `id`; refused where it is gone or may not be opened here.
+    fn letter(&self, id: MessageId) -> Result<Letter, Refusal>;
+}
+
+/// Opens those that the caller of a command sent or got.
+pub(crate) struct OwnLetters<'d>(pub(crate) &'d dyn Daemon);
+
+impl Letters for OwnLetters<'_> {
+    fn letter(&self, id: MessageId) -> Result<Letter, Refusal> {
+        let read = ask::<ShowRoute>(self.0, &id, ANSWER).map_err(|error| {
+            Refusal::new(format!(
+                "{error}. Who sent or got it can have the note read"
+            ))
+        })?;
+        Ok(Letter {
+            text: read.message.text,
+            address: read.message.envelope.address,
+        })
+    }
+}
+
+impl Letters for Room {
+    /// Any message: only the daemon has the room.
+    fn letter(&self, id: MessageId) -> Result<Letter, Refusal> {
+        let sent = self.message(id)?;
+        let sent = sent.ok_or_else(|| Refusal::new("it is not in the log"))?;
+        Ok(Letter {
+            text: sent.text,
+            address: sent.address,
+        })
+    }
+}
 
 /// The closed tasks, and where what belongs to one is looked up.
 pub(crate) struct KeptTexts<'k> {
@@ -32,7 +81,7 @@ pub(crate) struct KeptTexts<'k> {
     /// Every decision of the owner's.
     pub(crate) decisions: &'k Ledger,
     /// The company's messages.
-    pub(crate) daemon: &'k dyn Daemon,
+    pub(crate) letters: &'k dyn Letters,
 }
 
 impl KeptTexts<'_> {
@@ -72,15 +121,11 @@ impl KeptTexts<'_> {
         let Ok(named) = id.parse() else {
             return Ok(false);
         };
-        let read = ask::<ShowRoute>(self.daemon, &named, ANSWER).map_err(|error| {
+        let letter = self.letters.letter(named).map_err(|error| {
             Refusal::new(format!(
-                "{id} could not be read, so whether it may be shown is not known yet: {error}. Who sent or got it can have \
-                 the note read"
+                "{id} could not be read, so whether it may be shown is not known yet: {error}"
             ))
         })?;
-        Ok(self.any([
-            read.message.text.as_str(),
-            read.message.envelope.address.as_str(),
-        ]))
+        Ok(self.any([letter.text.as_str(), letter.address.as_str()]))
     }
 }

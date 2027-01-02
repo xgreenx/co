@@ -2,6 +2,7 @@
 //! then has it.
 
 use std::{
+    collections::BTreeMap,
     error::Error,
     fs,
     path::PathBuf,
@@ -9,12 +10,16 @@ use std::{
         Command,
         Output,
     },
+    sync::Arc,
 };
 
+use co_cli::cmd::memory::own::OwnReader;
 use co_core::{
     Approvals,
+    At,
     Build,
     Config,
+    Env,
 };
 use co_fixtures::Program as _;
 use co_ledger::{
@@ -43,9 +48,25 @@ use co_ledger::{
         Without,
     },
 };
+use co_memory::finder::Purse;
+use co_messages::messages::{
+    mailroom::{
+        History,
+        Mailroom,
+    },
+    record::{
+        Record,
+        Sent,
+    },
+    room::Room,
+};
 use co_store::{
     log::LogRow as _,
     store::Store,
+};
+use co_watch::unjudged::{
+    Reading,
+    ReadsNotes as _,
 };
 use tempfile::TempDir;
 
@@ -56,6 +77,9 @@ const REST: &str = r#""program":"","say":"","changes":[]"#;
 /// The ledger's log, and the time of its lines.
 const LOG: &str = "tasks/notes/events.jsonl";
 const AT: &str = "2026-12-22T14:00:00+00:00";
+
+/// The message that a note rests on.
+const MESSAGE: &str = "M-74001";
 
 type Outcome<T = ()> = Result<T, Box<dyn Error>>;
 
@@ -103,7 +127,106 @@ impl Stream for Found {
     }
 }
 
+/// What the daemon reads notes by, and the messages it opens.
+struct Own {
+    reader: OwnReader,
+    room: Arc<Room>,
+}
+
+impl Own {
+    /// Over the store of `desk`, where `ada` wrote to `to` what the note of [`Desk::rests_on_message`] quotes, with the settings
+    /// `reader` in place of the sample's where there are some.
+    fn of(desk: &Desk, to: &str, reader: Option<&str>) -> Outcome<Own> {
+        let history = History {
+            tasks: "9a8b7c".into(),
+            log: Vec::new(),
+        };
+        let folder = desk.folder("home/messages");
+        let room = Arc::new(Room::of(Mailroom::start(&folder, &history, AT.parse()?)?));
+        let sent = Sent {
+            id: MESSAGE.parse()?,
+            at: AT.parse()?,
+            sender: "local_ada".to_owned(),
+            name: "ada".to_owned(),
+            to: vec![to.to_owned()],
+            address: to.to_owned(),
+            text: "The cellar: wait(30)".to_owned(),
+            files: Vec::new(),
+            meeting: None,
+            notice: true,
+            no_deadline: false,
+            answer: false,
+            reply: None,
+            moved_from: None,
+            asks_back: false,
+            acts: Vec::new(),
+            follows: None,
+            offer: false,
+            wake: None,
+            about: None,
+            from: None,
+            teller: None,
+        };
+        room.add(vec![Record::Sent(sent)])?;
+        let build = desk.folder("build");
+        let shipped = Build::compiled();
+        let build = match reader {
+            None => shipped,
+            Some(text) => {
+                fs::create_dir_all(&build)?;
+                for file in fs::read_dir(shipped.path())? {
+                    let file = file?;
+                    std::os::unix::fs::symlink(
+                        file.path(),
+                        build.join(file.file_name()),
+                    )?;
+                }
+                fs::remove_file(build.join("reader.toml"))?;
+                fs::write(build.join("reader.toml"), text)?;
+                Build::at(build)
+            }
+        };
+        let path = format!("{}:/bin:/usr/bin", desk.folder("bin").display());
+        let env = Env(BTreeMap::from([
+            ("CO_STORE".into(), desk.folder("tasks").into()),
+            ("HOME".into(), desk.folder("home").into()),
+            ("PATH".into(), path.into()),
+        ]));
+        Ok(Own {
+            reader: OwnReader {
+                store: Arc::new(Store::folder(desk.folder("tasks"))),
+                build,
+                env,
+                room: Arc::clone(&room),
+                purse: Purse::at(desk.folder("home/paid.json")),
+            },
+            room,
+        })
+    }
+
+    /// The reading of the one note, whose writer is `local_dev-1`, claude printing `printed`.
+    fn read(&self, desk: &Desk, printed: &str) -> Outcome<Reading> {
+        fs::write(desk.folder("home/printed"), printed)?;
+        let now = AT.parse::<At>()?.into();
+        Ok(self
+            .reader
+            .read("N-0001".parse()?, Some("local_dev-1"), now))
+    }
+}
+
 impl Desk {
+    /// Makes the one note, waiting, rest on the message [`MESSAGE`].
+    fn rests_on_message(&self) -> Outcome {
+        let form = Form {
+            source: Source::Message {
+                id: MESSAGE.to_owned(),
+                quote: "wait(30)".to_owned(),
+            },
+            ..Form::from(Desk::form("run waits 30 s.", Vec::new(), None)?)
+        };
+        self.wait(form.checked(&approvals()?)?)
+    }
+
     fn open() -> Outcome<Desk> {
         Desk::with(None)
     }
@@ -692,5 +815,86 @@ fn whoever_works_on_a_closed_task_in_any_way_is_asked_nothing() -> Outcome {
         let said = String::from_utf8(done.stderr)?;
         assert_eq!(said.contains("stay with its members"), code == 1, "{said}");
     }
+    Ok(())
+}
+
+/// The daemon opens every message, its writer only their own. Breaks: open it by the rights of a member, and the note waits for
+/// good; write the reader's words into the log, which more may read than the message; or tell them to a writer who may not open it.
+#[test]
+fn the_daemon_reads_a_note_that_rests_on_a_message_and_tells_who_may_open_it() -> Outcome
+{
+    let rest = r#""program":"","say":"The cellar waits 60 s.","changes":[]"#;
+    for (to, opens) in [("local_dev-1", true), ("local_bob", false)] {
+        let desk = Desk::open()?;
+        desk.rests_on_message()?;
+        let own = Own::of(&desk, to, None)?;
+        let Reading::Done(said) = own.read(&desk, &Found::Outdated.stream(rest))? else {
+            return Err("it is read".into());
+        };
+        let asked = fs::read_to_string(desk.folder("home/asked"))?;
+        assert!(asked.contains("The cellar: wait(30)"), "{asked}");
+        assert!(said.starts_with("N-0001 is turned away"), "{said}");
+        assert_eq!(said.contains("60 s"), opens, "{said}");
+        let (state, because) = desk.note()?;
+        assert_eq!(state, State::Ended(End::Moved(Ending::Refused)));
+        let because = because.ok_or("a reason")?;
+        assert!(
+            because.contains(MESSAGE) && !because.contains("60 s"),
+            "{because}"
+        );
+        assert!(own.room.message(MESSAGE.parse()?)?.is_some());
+    }
+    Ok(())
+}
+
+/// Breaks: let a text go live that the reader put right by a message its writer may not open; or keep the reader's topic, which is
+/// its words too.
+#[test]
+fn what_the_reader_writes_by_a_message_the_writer_may_not_open_stays_out_of_the_note()
+-> Outcome {
+    let mended = r#""program":"","say":"It waits 60 s.","changes":[{"was":"30 s","now":"60 s","proof":1,"quote":"fn run"}],"same":{"holds":true,"why":"w","proof":[]}"#;
+    let desk = Desk::open()?;
+    desk.rests_on_message()?;
+    let own = Own::of(&desk, "local_bob", None)?;
+    let read = own.read(&desk, &Found::Outdated.stream(mended))?;
+    assert!(matches!(read, Reading::Done(_)), "{read:?}");
+    assert_eq!(desk.note()?.0, State::Ended(End::Moved(Ending::Refused)));
+    assert!(!fs::read_to_string(desk.folder(LOG))?.contains("60 s"));
+
+    let desk = Desk::open()?;
+    desk.rests_on_message()?;
+    let own = Own::of(&desk, "local_bob", None)?;
+    own.read(&desk, &Found::Sound.stream(REST))?;
+    assert_eq!(desk.note()?.0, State::Live);
+    assert!(!fs::read_to_string(desk.folder(LOG))?.contains("Why does run hang?"));
+    Ok(())
+}
+
+/// A reading takes its whole price before it begins and gives back what it did not cost. Breaks: read without `dollars_a_day`;
+/// begin one past it; count none that failed; or count a reading whole that cost a tenth.
+#[test]
+fn the_daemon_reads_within_the_dollars_of_a_day() -> Outcome {
+    let settings = |day: &str| {
+        format!("model = \"claude-opus-5-6\"\ndollars = 1.0\n{day}[repositories]\n")
+    };
+    let desk = Desk::open()?;
+    let off = Own::of(&desk, "local_dev-1", Some(&settings("")))?;
+    assert_eq!(off.read(&desk, "")?, Reading::Off);
+    assert!(!desk.folder("home/asked").exists());
+
+    let desk = Desk::open()?;
+    let own = Own::of(
+        &desk,
+        "local_dev-1",
+        Some(&settings("dollars_a_day = 1.95\n")),
+    )?;
+    let sound = Found::Sound.stream(REST);
+    assert!(matches!(own.read(&desk, &sound)?, Reading::Done(_)));
+    // A tenth of a dollar is gone, so another whole one fits; what never said its price counts whole.
+    desk.wait(Desk::form("run waits 30 s.", Vec::new(), None)?)?;
+    let silent = own.read(&desk, "")?;
+    assert!(matches!(silent, Reading::Failed(_)), "{silent:?}");
+    assert_eq!(desk.note()?.0, State::Waiting);
+    assert_eq!(own.read(&desk, &sound)?, Reading::Spent);
     Ok(())
 }

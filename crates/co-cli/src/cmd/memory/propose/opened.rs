@@ -5,10 +5,6 @@ use std::io;
 use co_core::{
     NoteId,
     Refusal,
-    daemon::{
-        Daemon,
-        ask,
-    },
 };
 use co_ledger::{
     decisions::Ledger,
@@ -21,7 +17,6 @@ use co_ledger::{
         Without,
     },
 };
-use co_messages::envelope::ShowRoute;
 use co_reader::{
     Opened,
     Screen,
@@ -30,7 +25,10 @@ use co_store::store::ReadStore;
 
 use super::{
     have::Have,
-    kept::KeptTexts,
+    kept::{
+        KeptTexts,
+        Letters,
+    },
     witness::Steps,
 };
 use crate::{
@@ -41,7 +39,6 @@ use crate::{
             Transcripts,
         },
         memory::reader::Evidence,
-        msg::ANSWER,
     },
 };
 
@@ -53,24 +50,25 @@ struct Opening<'p> {
     /// The members' transcripts.
     transcripts: &'p Transcripts,
     /// The company's messages.
-    daemon: &'p dyn Daemon,
+    letters: &'p dyn Letters,
     /// What of them the reader is not shown.
     screen: Screen<'p>,
 }
 
 impl Evidence {
-    /// What the reader is shown beside note `id` of `store`.
+    /// What the reader is shown beside note `id` of `store`, the message it rests on opened by `letters`.
     pub(crate) fn of(
         company: &Company<'_>,
         store: &ReadStore,
         id: NoteId,
+        letters: &dyn Letters,
     ) -> Result<Evidence, Refusal> {
         let notes = Notes::of(store)?;
         let transcripts = Transcripts::of(company, store)?;
         let closed = company.build().closed_tasks()?;
         let opening = Opening {
             transcripts: &transcripts,
-            daemon: company.daemon()?,
+            letters,
             screen: Screen {
                 approvals: &company.config()?.approvals,
                 closed: &closed,
@@ -81,7 +79,7 @@ impl Evidence {
         let kept = KeptTexts {
             closed: &closed,
             decisions: &ledger,
-            daemon: opening.daemon,
+            letters,
         };
         if kept.any(standing.note.task.as_deref())
             || kept.holds(&standing.note.form, standing.event())?
@@ -182,10 +180,7 @@ impl Opening<'_> {
     }
 
     fn message(&self, id: &str) -> String {
-        let sent = id
-            .parse()
-            .ok()
-            .and_then(|id| ask::<ShowRoute>(self.daemon, &id, ANSWER).ok());
-        sent.map_or_else(|| GONE.to_owned(), |sent| sent.message.text)
+        let sent = id.parse().ok().and_then(|id| self.letters.letter(id).ok());
+        sent.map_or_else(|| GONE.to_owned(), |sent| sent.text)
     }
 }
