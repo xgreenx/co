@@ -26,6 +26,7 @@ use co_core::{
     company::OWNER,
 };
 use co_ledger::{
+    Signature,
     decisions::{
         Decision,
         Hold,
@@ -40,6 +41,7 @@ use co_ledger::{
         Notes,
         Source,
         State,
+        Topic,
         Without,
         refuse_secret,
     },
@@ -105,6 +107,9 @@ use witness::{
 
 /// What a member answers beside a note.
 const QUESTIONS: &str = include_str!("propose/questions.txt");
+/// What the writer of a wrong line of an event may do.
+const WITHOUT_EVENT: &str = "A note needs no event: leave out `on`, `has`, `or`, `lacks`, `command` and `seen`, and say in `when` \
+                             when it matters";
 /// What the member does once it saw where its event would have come.
 const AFTER_TOLD: &str = "Did these need the note? Then send it again with --save. If not, name in `has` what somebody does \
                           there, or in `lacks` what tells these apart, and look again.\n";
@@ -150,6 +155,8 @@ pub struct Questions<'q> {
     pub nearest: &'q Nearest,
     /// The lines near it that members read without any note.
     pub already: &'q Already<'q>,
+    /// What is wrong with its text, which the writer mends with the answers.
+    pub wrong: Option<&'q Wrong>,
 }
 
 /// How often a note's event happened in the members' last days, and where.
@@ -220,6 +227,10 @@ impl fmt::Display for Nearest {
             self.notes
                 .iter()
                 .try_for_each(|(id, text)| writeln!(f, "  {id}: {text}"))?;
+            writeln!(
+                f,
+                "One says the same? Then send none. Yours takes its place? Add the line `touches: replaces N-…`."
+            )?;
         }
         if !self.decisions.is_empty() {
             writeln!(f, "The decisions nearest to it:")?;
@@ -234,6 +245,9 @@ impl fmt::Display for Nearest {
 impl fmt::Display for Questions<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         writeln!(f, "{}{}", self.nearest, self.already)?;
+        if let Some(Wrong { why, .. }) = self.wrong {
+            writeln!(f, "Mend the text as you answer: {why}.")?;
+        }
         f.write_str(
             &QUESTIONS
                 .replace("{OWNER}", &OWNER)
@@ -321,13 +335,24 @@ impl From<Back> for Refusal {
                 let mut said =
                     "Nothing is kept yet. Change these lines and send the note again:\n"
                         .to_owned();
-                for wrong in wrong {
+                for wrong in &wrong {
                     said += &format!("- {wrong}\n");
+                }
+                if wrong.iter().any(|wrong| wrong.field.is_of_event()) {
+                    said += WITHOUT_EVENT;
                 }
                 Refusal::new(said.trim_end())
             }
         }
     }
+}
+
+/// A form whose lines stand, and the event that its writer names.
+pub struct Drafted {
+    /// The form.
+    pub form: Form,
+    /// The event; none where its words alone find the note.
+    pub event: Option<Event>,
 }
 
 /// The parts of a form that read, and what is wrong with the others.
@@ -347,7 +372,7 @@ pub struct Proposal<'p> {
     pub body: &'p str,
     /// The task it works on.
     pub task: Option<String>,
-    /// Whether to keep it: the member saw where its event would have come.
+    /// Whether to keep one with an event that the member names: it saw where that would have come.
     pub save: bool,
 }
 
@@ -447,9 +472,12 @@ impl Proposal<'_> {
         refuse_secret([self.body], desk.screen.approvals)?;
         let answers = Answers::from(self.body);
         if answers.only_the_note() {
-            answers
-                .text()
-                .map_err(|wrong| Refusal::from(Back::from(wrong)))?;
+            let wrong = answers.text().err();
+            if let Some(wrong) = &wrong
+                && answers.note().is_empty()
+            {
+                return Err(Back::from(wrong.clone()).into());
+            }
             let notes = Notes::of(desk.store)?;
             // A note is for every member, so the decisions beside it are those that anybody may read.
             let decisions = checks.sources.decisions.clone();
@@ -461,24 +489,32 @@ impl Proposal<'_> {
                 note: answers.note(),
                 nearest: &Nearest::of(answers.note(), &notes, &decisions, &moment),
                 already: &checks.told.nearest(answers.note(), &[]),
+                wrong: wrong.as_ref(),
             }
             .to_string());
         }
-        let (event, mut form) = checks.form(&answers).inspect_err(|back| {
+        let Drafted { mut form, event } = checks.form(&answers).inspect_err(|back| {
             if let Back::Wrong(wrong) = back {
                 desk.log(Outcome::Back {
                     fields: wrong.iter().map(|wrong| wrong.field.name()).collect(),
                 });
             }
         })?;
-        let told = Told::of(&event, desk.transcripts, &desk.screen).map_err(|error| {
-            Refusal::new(format!("the members' transcripts do not read: {error}"))
-        })?;
-        if !self.save {
-            let already = checks.told.nearest(answers.note(), &form.roles);
-            desk.log(Outcome::Shown);
-            return Ok(format!("{already}{told}{AFTER_TOLD}"));
-        }
+        let told = match &event {
+            None => String::new(),
+            Some(event) => {
+                let told = Told::of(event, desk.transcripts, &desk.screen);
+                let told = told.map_err(|error| {
+                    Refusal::new(format!("the members' transcripts do not read: {error}"))
+                })?;
+                if !self.save {
+                    let already = checks.told.nearest(answers.note(), &form.roles);
+                    desk.log(Outcome::Shown);
+                    return Ok(format!("{already}{told}{AFTER_TOLD}"));
+                }
+                told.to_string()
+            }
+        };
         form.learned_in = desk
             .workplace
             .as_ref()
@@ -487,15 +523,42 @@ impl Proposal<'_> {
         let kept = desk.store.write(|write| {
             let notes = Notes::of(&*write)?;
             // Sent again: the first call was cut before its answer.
-            if let Some(standing) = notes.same(&form, &desk.by) {
-                return Ok(standing.clone());
+            let same = notes.same(&form, &desk.by).cloned();
+            let standing = match same {
+                Some(standing) => standing,
+                None => {
+                    let (standing, line) =
+                        notes.add(form.clone(), &desk.by, self.task.clone(), desk.now)?;
+                    write.add_rows(&[line], "note")?;
+                    standing
+                }
+            };
+            // One that is live has its reader's word on its event.
+            if let Some(event) = &event
+                && standing.state == State::Waiting
+                && standing.event() != Some(event)
+            {
+                let signature = Signature {
+                    by: &desk.by,
+                    at: desk.now,
+                };
+                let (_, line) = Notes::of(&*write)?.give_moment(
+                    standing.note.id,
+                    event.clone(),
+                    signature,
+                    desk.screen.approvals,
+                )?;
+                write.add_rows(&[line], "note moment")?;
             }
-            let (standing, line) =
-                notes.add(form.clone(), &desk.by, self.task.clone(), desk.now)?;
-            write.add_rows(&[line], "note")?;
             Ok::<_, Refusal>(standing)
         })?;
         let id = kept.note.id;
+        if kept.state == State::Live {
+            desk.log(Outcome::Kept { id });
+            return Ok(format!(
+                "{id} says this already and is live, so nothing changed. `co note moment {id}` gives it another event.\n"
+            ));
+        }
         desk.log(Outcome::Kept { id });
         let learned = desk.workplace.as_ref();
         let learned =
@@ -523,25 +586,45 @@ impl Desk<'_> {
 impl Checks<'_> {
     /// The form `answers` give and the event that brings it, once every line they name stands where they say; else
     /// everything wrong with them.
-    pub fn form(&self, answers: &Answers) -> Result<(Event, Form), Back> {
+    pub fn form(&self, answers: &Answers) -> Result<Drafted, Back> {
+        self.drafted(answers).map_err(|back| match back {
+            Back::Wrong(wrong) => {
+                let mut told: Vec<Wrong> = Vec::new();
+                for Wrong { field, why } in wrong {
+                    let wrong = answers.given_in(field).wrong(why);
+                    // One line may answer for several fields.
+                    if !told.contains(&wrong) {
+                        told.push(wrong);
+                    }
+                }
+                Back::Wrong(told)
+            }
+            Back::Refused(refusal) => Back::Refused(refusal),
+        })
+    }
+
+    fn drafted(&self, answers: &Answers) -> Result<Drafted, Back> {
         let mut reading = Reading::default();
         let text = reading.part(answers.text());
         let when = reading.part(answers.when());
+        let named = reading.part(answers.named());
         let program = reading.part(answers.program());
         let harm = reading.part(answers.without());
         let said = reading.part(answers.source());
         let touches = reading.part(answers.touches());
-        let roles = reading.part(answers.roles().and_then(|roles| self.known(roles)));
+        let roles = reading.part(self.known(answers.roles()));
         let repositories = reading.part(answers.repositories());
 
         let mut sought = Sought::default();
-        if let Some(When {
+        if let Some(Some(When {
             event,
             seen: Some(line),
-        }) = &when
+        })) = &named
         {
             sought.line(Asked::Seen, line, Some(event));
         }
+        let quote = answers.quote().ok();
+        let quote = quote.filter(|_| matches!(said, Some(Said::Session)));
         match &harm {
             Some(Harm::Line(Line::Quoted(line))) => sought.line(Asked::Harm, line, None),
             Some(Harm::Search(first, last)) => {
@@ -550,14 +633,21 @@ impl Checks<'_> {
             }
             _ => {}
         }
-        if let (Some(Said::Session), Ok(quote)) = (&said, answers.quote()) {
+        if let Some(quote) = quote {
             sought.line(Asked::Source, quote, None);
         }
         let stood = self.witness.find(&sought)?;
 
-        let event = when
-            .map(|when| stood.event(when))
-            .and_then(|read| reading.part(read));
+        let event = named.and_then(|named| {
+            let event = named.map(|named| reading.part(stood.event(named)));
+            event.map_or(Some(None), |event| event.map(Some))
+        });
+        let needed = when
+            .zip(event.as_ref())
+            .and_then(|(when, event)| match when {
+                Some(when) => Some(Needed::Topic(Topic::when(when))),
+                None => event.clone().map(Needed::Event),
+            });
         let without = harm
             .map(|harm| self.without(harm, &stood))
             .and_then(|read| reading.part(read));
@@ -567,16 +657,16 @@ impl Checks<'_> {
             Some(Ok(source)) => Some(source),
             None => None,
         };
-        let first = text.zip(event).zip(without).zip(source);
+        let first = text.zip(needed.zip(event)).zip(without).zip(source);
         let rest = program.zip(touches).zip(roles).zip(repositories);
         match first.zip(rest) {
             Some((
-                (((text, event), without), source),
+                (((text, (needed, event)), without), source),
                 (((program, touches), roles), repositories),
             )) => {
                 let form = Form {
                     text,
-                    needed: Needed::Event(event.clone()),
+                    needed,
                     program,
                     without,
                     source,
@@ -585,7 +675,7 @@ impl Checks<'_> {
                     repositories,
                     learned_in: None,
                 };
-                Ok((event, form))
+                Ok(Drafted { form, event })
             }
             None => Err(reading.0.into()),
         }
@@ -599,9 +689,15 @@ impl Checks<'_> {
                 .decision(id, Field::Without)
                 .map(|()| Without::Said { id }),
             Harm::Line(Line::Unshown { why }) => Ok(Without::Unshown { why }),
-            Harm::Line(Line::Quoted(_)) => {
-                Ok(Without::Harm(stood.at(Asked::Harm)?.place.clone()))
-            }
+            // What no step holds is what the writer says.
+            Harm::Line(Line::Quoted(line)) => Ok(match stood.at(Asked::Harm) {
+                Ok(found) => Without::Harm(found.place.clone()),
+                Err(_) => Without::Unshown {
+                    why: format!(
+                        "no step of the session holds it, its writer says: {line}"
+                    ),
+                },
+            }),
             Harm::Search(..) => {
                 let (first, last) = (stood.at(Asked::Harm)?, stood.at(Asked::Last)?);
                 let after = last.step.checked_sub(first.step).ok_or_else(|| {
@@ -628,7 +724,17 @@ impl Checks<'_> {
             return self.sources.source(said, answers.quote());
         }
         answers.quote()?;
-        let found = stood.at(Asked::Source)?;
+        let found = stood.at(Asked::Source);
+        // A sentence of their own, which the session holds because they wrote it there, is no place either.
+        if !answers.names_place() && !found.as_ref().is_ok_and(|found| !found.called) {
+            return Err(Field::Proof
+                .wrong(
+                    "no line names the place that shows the note is true: a file, a link, a P-…, or `session:` and the words that \
+                     a command answered",
+                )
+                .into());
+        }
+        let found = found?;
         let named = found
             .called
             .then(|| self.sources.named_in(&found.place.quote))

@@ -24,6 +24,7 @@ use co_core::{
     attached::FileKind,
     company::OWNER,
 };
+use co_ledger::notes::Event;
 use co_usage::{
     Headless,
     HeadlessEnd,
@@ -45,6 +46,7 @@ use crate::{
     files::FileBytes,
     reading::{
         Answer,
+        EventIs,
         Judged,
         SCHEMA,
         Session,
@@ -298,6 +300,12 @@ pub struct Asked<'n, N> {
     /// The live notes it ends once it is live, each whole.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub replaces: Vec<&'n N>,
+    /// The event that brings it, wherever its ledger holds that; none for a note found by its words alone.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub event: Option<&'n Event>,
+    /// What its event is to it.
+    #[serde(skip)]
+    pub event_is: EventIs,
     /// Its source and what shows the harm, opened: the text around each quote.
     pub opened: Vec<Opened>,
     /// How often its event fired in the last week; none when nobody counted.
@@ -604,6 +612,7 @@ impl Reader<'_> {
         let session = Session {
             text: asked.text,
             replaces: !asked.replaces.is_empty(),
+            event: asked.event_is,
             answered: &answered,
         };
         match answer.verdict(session) {

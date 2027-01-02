@@ -558,6 +558,39 @@ fn a_credential_in_any_field_is_refused_without_its_value() {
     }
 }
 
+/// What its writer says of when a note matters finds it, and stands in no list of what members ask about; its reader's topic does
+/// both. Breaks: let one of the two hide the other; or list the sentence's name.
+#[test]
+fn a_writers_sentence_finds_a_note_and_is_no_topic() -> Outcome {
+    let mut log = Log::new();
+    let when = Topic::when("I push a branch of a fork");
+    let found = Topic {
+        topic: "Merges".into(),
+        question: "Who merges a pull request?".into(),
+    };
+    let id = log.add(Form {
+        needed: Needed::Topic(when.clone()),
+        ..form()
+    })?;
+    let listed = |log: &Log| log.notes().topics(&["developer"]).within(HookRoom::hook());
+    log.move_to(id, LIVE)?;
+    assert_eq!(listed(&log), "");
+    log.move_to(id, Move::Waiting)?;
+    let live = Move::Live {
+        topic: Some(when.clone()),
+        found: Some(found.clone()),
+        text: None,
+    };
+    log.move_to(id, live)?;
+    assert_eq!(listed(&log), "Merges");
+    let notes = log.notes();
+    assert!(notes.note(id)?.topics().eq([&found, &when]));
+    for question in ["I push a branch of a fork", "Who merges a pull request?"] {
+        assert_eq!(notes.answering(question).len(), 1, "{question}");
+    }
+    Ok(())
+}
+
 /// Break: let `command` pass on every event, and a note waits for an answer no event gives.
 #[test]
 fn a_command_goes_with_an_answer_alone() {

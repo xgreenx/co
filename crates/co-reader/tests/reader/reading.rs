@@ -20,6 +20,7 @@ use co_core::{
 };
 use co_reader::{
     Asked,
+    EventIs,
     Judged,
     Mended,
     Opened,
@@ -43,7 +44,10 @@ struct Note {
 const NOTE: Note = Note {
     text: "run waits 30 s",
 };
-const LIVE: Verdict = Verdict::Live { mended: None };
+const LIVE: Verdict = Verdict::Live {
+    mended: None,
+    fallen: None,
+};
 
 /// A `claude` that prints `stream`, keeping the command lines it was given.
 struct Claude {
@@ -142,6 +146,8 @@ fn run(
             place: "session".to_owned(),
             text: "timed out".to_owned(),
         }],
+        event: None,
+        event_is: EventIs::All,
         fired: Some(3),
         places: Vec::new(),
     };
@@ -181,6 +187,8 @@ fn a_notes_at_sign_is_escaped() -> io::Result<()> {
         have: Vec::new(),
         replaces: Vec::new(),
         opened: Vec::new(),
+        event: None,
+        event_is: EventIs::Absent,
         fired: None,
         places: Vec::new(),
     };
@@ -386,6 +394,7 @@ fn a_half_right_note_goes_live_with_each_changed_part_shown() {
             text: text.to_owned(),
             why: "It waits 60 s.".to_owned(),
         }),
+        fallen: None,
     };
     assert_eq!(
         read(&shown, Some(true)).expect("a verdict").verdict,

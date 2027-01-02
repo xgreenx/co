@@ -29,10 +29,12 @@ use co_ledger::{
         State,
         Text,
         TextError,
+        Topic,
     },
 };
 use co_reader::{
     Asked,
+    EventIs,
     Judged,
     Opened,
     Reader,
@@ -51,6 +53,8 @@ use crate::{
 
 /// Who moves a note the reader read.
 const READER: &str = "reader";
+/// What opens the reason why a live note lost its event.
+const FELL: &str = "Its event fell, and its `when` finds it";
 
 /// What the reader is shown beside a note.
 #[derive(Debug, Default)]
@@ -128,11 +132,6 @@ impl<'c, 'a> NoteReader<'c, 'a> {
                 standing.state
             )));
         }
-        if standing.event().is_none() {
-            return Err(NoteReader::refused(&format!(
-                "no event brings {id}, so only a question would find it: give it one with `co note moment {id}`"
-            )));
-        }
         let replaces = standing
             .note
             .form
@@ -144,9 +143,17 @@ impl<'c, 'a> NoteReader<'c, 'a> {
             tracing::warn!(%repository, "the note reader: origin's default branch could not be fetched, so it is read as last fetched");
         }
         let text = standing.note.form.text.to_string();
+        let event = standing.event();
+        let when = standing.needed().topic();
         let asked = Asked {
             note: &standing.note,
             text: &text,
+            event,
+            event_is: match (event, when) {
+                (None, _) => EventIs::Absent,
+                (Some(_), Some(_)) => EventIs::Extra,
+                (Some(_), None) => EventIs::All,
+            },
             have: shown.have,
             replaces,
             opened: shown.opened,
@@ -184,21 +191,21 @@ impl<'c, 'a> NoteReader<'c, 'a> {
         }
         let judged = judged
             .map_err(|e| NoteReader::refused(&format!("{id} stays waiting: {e}")))?;
-        self.move_note(store, &asked, &judged, out)
+        self.move_note(store, (&asked, when), &judged, out)
     }
 
-    /// Moves the note `asked` about where `judged` puts it, and says so. A live one keeps the reader's topic beside its
-    /// event, so a question finds it too.
+    /// Moves the note `asked` about where `judged` puts it, and says so. A live one keeps the reader's topic beside what its
+    /// writer named, so a question finds it too, and one whose event fell keeps what it says of `when` it matters.
     fn move_note(
         &self,
         store: &Store,
-        asked: &Asked<'_, Note>,
+        (asked, when): (&Asked<'_, Note>, Option<&Topic>),
         judged: &Judged,
         out: &mut dyn Write,
     ) -> Result<(), Refusal> {
         let (id, old) = (asked.note.id, asked.text);
         let (to, because) = match &judged.verdict {
-            Verdict::Live { mended } => {
+            Verdict::Live { mended, fallen } => {
                 let text = mended.as_ref().map(|mended| mended.text.parse::<Text>());
                 let text = text
                     .transpose()
@@ -207,11 +214,15 @@ impl<'c, 'a> NoteReader<'c, 'a> {
                     Some(mended) => format!("text put right. {}", mended.why),
                     None => format!("read: {} look-ups bear it out", judged.looked),
                 };
+                let because = match fallen {
+                    Some(why) => format!("{because}. {FELL}: {why}"),
+                    None => because,
+                };
                 let given = &judged.answer.topic;
                 let whole =
                     !given.topic.trim().is_empty() && !given.question.trim().is_empty();
                 let found = whole.then(|| given.clone());
-                let topic = None;
+                let topic = when.filter(|_| fallen.is_some()).cloned();
                 (Move::Live { topic, found, text }, because)
             }
             Verdict::Refused { why, text } => {
@@ -244,12 +255,15 @@ impl<'c, 'a> NoteReader<'c, 'a> {
             Ok::<_, Refusal>(())
         })?;
         match &judged.verdict {
-            Verdict::Live { mended } => {
-                let why = match mended.is_some() {
-                    true => format!(", {because}"),
-                    false => String::new(),
+            Verdict::Live { mended, fallen } => {
+                let why = match mended {
+                    Some(mended) => format!(", text put right. {}", mended.why),
+                    None => String::new(),
                 };
                 out.print(format_args!("{id} is live{why}\n"))?;
+                if let Some(why) = fallen {
+                    out.print(format_args!("{FELL}: {why}\n"))?;
+                }
                 if let Some(mended) = mended {
                     out.print(format_args!(
                         "  you wrote: {old}\n  it says:   {}\nWhere that is not what you meant: co note recheck {id} \

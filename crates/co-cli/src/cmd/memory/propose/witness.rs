@@ -122,7 +122,7 @@ impl Stood {
         self.0.get(&asked).ok_or_else(|| asked.field().absent())
     }
 
-    /// The event a note is needed at, its line found and the event seen there.
+    /// The event that the writer names, its line found and the event seen there.
     pub fn event(&self, when: When) -> Result<Event, Wrong> {
         let When { event, seen } = when;
         if seen.is_none() {

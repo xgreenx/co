@@ -96,7 +96,7 @@ pub struct Program {
 pub enum Needed {
     /// At an event a program sees.
     Event(Event),
-    /// When a member asks: only in notes of before, which a question alone finds until an event brings them.
+    /// At what its writer, or its reader, says in words: a search by meaning and a question find it.
     Topic(Topic),
 }
 
@@ -359,6 +359,14 @@ impl From<Checked> for Form {
 }
 
 impl Needed {
+    /// Its topic; none for an event.
+    pub fn topic(&self) -> Option<&Topic> {
+        match self {
+            Needed::Topic(topic) => Some(topic),
+            Needed::Event(_) => None,
+        }
+    }
+
     fn texts(&self) -> Vec<&str> {
         match self {
             Needed::Event(event) => event.texts(),
@@ -392,6 +400,22 @@ impl Event {
 }
 
 impl Topic {
+    /// The topic of a note whose writer says in a sentence when it matters.
+    const WHEN: &str = "When";
+
+    /// Whether it is a writer's sentence, and no subject that members ask about.
+    pub fn is_when(&self) -> bool {
+        self.topic == Topic::WHEN
+    }
+
+    /// What a note is needed at by `sentence`, its writer's.
+    pub fn when(sentence: &str) -> Topic {
+        Topic {
+            topic: Topic::WHEN.to_owned(),
+            question: sentence.to_owned(),
+        }
+    }
+
     /// Refuses a topic with an empty text or a credential `approvals` names.
     pub(crate) fn check(&self, approvals: &Approvals) -> Result<(), Refusal> {
         let texts = [self.topic.as_str(), &self.question];

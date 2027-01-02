@@ -1,6 +1,7 @@
 //! The calls of `co memory propose`: how many notes come, and what is sent back.
 
 use std::{
+    fs,
     io,
     path::Path,
 };
@@ -50,6 +51,7 @@ pub enum Outcome {
 impl Call {
     /// Adds the call to the log in `folder`.
     pub fn log(&self, folder: &Path) -> io::Result<()> {
+        fs::create_dir_all(folder)?;
         folder.join(FILE).append_line(serde_json::to_vec(self)?)
     }
 }
