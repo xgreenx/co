@@ -30,6 +30,7 @@ use co_facts::flow::{
 };
 use rustc_abi::FieldIdx;
 use rustc_hir::{
+    Mutability,
     def::{
         CtorOf,
         DefKind,
@@ -92,6 +93,9 @@ const LANGUAGE: [&str; 3] = ["alloc", "core", "std"];
 trait MayHold {
     /// Whether a value of this type may hold a borrow.
     fn may_hold(self) -> bool;
+
+    /// Whether its name tells that it holds a borrow or a pointer by which something may be changed.
+    fn lends(self) -> bool;
 }
 
 impl MayHold for ty::Ty<'_> {
@@ -110,6 +114,21 @@ impl MayHold for ty::Ty<'_> {
                     )
                 })
         })
+    }
+
+    fn lends(self) -> bool {
+        let mut parts = self.walk();
+        while let Some(one) = parts.next() {
+            match one.as_type().map(|of| of.kind()) {
+                Some(ty::Ref(_, _, Mutability::Mut) | ty::RawPtr(..)) => return true,
+                // What lies behind another borrow is not changed, and what a function is given it does not hold.
+                Some(ty::Ref(..) | ty::FnPtr(..) | ty::FnDef(..) | ty::Dynamic(..)) => {
+                    parts.skip_current_subtree();
+                }
+                _ => {}
+            }
+        }
+        false
     }
 }
 
@@ -495,11 +514,13 @@ impl<'tcx> Reader<'tcx> {
             };
             let answer = inside.locals.len();
             let holds = inside.locals.first().is_none_or(|one| one.holds);
+            let lends = inside.locals.first().is_some_and(|one| one.lends);
             let tells = inside.locals.first().is_some_and(|one| one.tells);
             inside.locals.push(Local {
                 name: None,
                 may_change: false,
                 holds,
+                lends,
                 tells,
             });
             for (block, read) in inside.blocks.iter_mut().zip(body.basic_blocks.iter()) {
@@ -573,6 +594,7 @@ impl<'tcx> Reader<'tcx> {
                     _ => false,
                 },
                 holds: one.ty.may_hold(),
+                lends: one.ty.lends(),
                 tells: tcx.tells(one.ty),
             })
             .collect();

@@ -43,6 +43,7 @@ fn written(local: usize, next: usize, args: usize) -> Vec<u8> {
                 name,
                 may_change: false,
                 holds: false,
+                lends: false,
                 tells: false,
             })
             .into(),
@@ -109,6 +110,7 @@ fn a_file_that_would_fill_the_memory_is_not_read() -> Result<(), NoFacts> {
         name: None,
         may_change: false,
         holds: false,
+        lends: false,
         tells: false,
     };
     let empty = Block {

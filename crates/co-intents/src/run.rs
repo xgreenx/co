@@ -315,6 +315,7 @@ impl Check {
         let must = run.lines(&self.must)?;
         let (mut found, mut left, mut derived) = (Vec::new(), 0, 0);
         let mut to_the_end = false;
+        let mut looked = BTreeSet::new();
         let mut unclear: BTreeMap<String, Vec<String>> = BTreeMap::new();
         for place in &places {
             let code = &program.bodies[place.spot.body].facts;
@@ -335,7 +336,9 @@ impl Check {
                 }
                 Says::Is(truth) => {
                     let holds = matches!(truth, Truth::Holds | Truth::HoldsUnless(_));
-                    to_the_end |= holds && !to_the_end && run.waits_behind(place, &must);
+                    to_the_end |= holds
+                        && !to_the_end
+                        && run.waits_behind(place, &must, &mut looked);
                     found.push(Found {
                         file: code.file.to_owned(),
                         line,
@@ -1122,15 +1125,21 @@ impl<'p, 'f> Run<'p, 'f> {
     }
 
     /// Whether a way on which a line `must then` holds at a place comes to an `.await` before the step is done.
-    fn waits_behind(&self, place: &Place<'f>, must: &[Vec<Asking<'_, 'p, 'f>>]) -> bool {
-        let mut onward = must.iter().flatten().filter_map(|one| match &one.question {
+    /// `looked` holds the spots that were looked at for each such line, which has its number among them: no way from there
+    /// comes to one.
+    fn waits_behind(
+        &self,
+        place: &Place<'f>,
+        must: &[Vec<Asking<'_, 'p, 'f>>],
+        looked: &mut BTreeSet<(usize, Spot)>,
+    ) -> bool {
+        let onward = must.iter().flatten().filter_map(|one| match &one.question {
             Question::Onward(above) if one.how == Asked::Every => Some(&above.asks),
             _ => None,
         });
         let start = self.run_of(place).unwrap_or(place.spot);
-        onward.any(|asks| {
-            let mut seen = BTreeSet::from([start]);
-            let mut todo = vec![start];
+        onward.enumerate().any(|(line, asks)| {
+            let mut todo = Vec::from_iter(looked.insert((line, start)).then_some(start));
             while let Some(spot) = todo.pop() {
                 if asks.along.waits_behind(spot) {
                     return true;
@@ -1138,7 +1147,11 @@ impl<'p, 'f> Run<'p, 'f> {
                 let (_, goes_on) = asks.here(spot);
                 if !goes_on.is_over() {
                     let up = asks.up(spot.body);
-                    todo.extend(up.places.iter().filter(|spot| seen.insert(**spot)));
+                    let new = up
+                        .places
+                        .iter()
+                        .filter(|spot| looked.insert((line, **spot)));
+                    todo.extend(new);
                 }
             }
             false

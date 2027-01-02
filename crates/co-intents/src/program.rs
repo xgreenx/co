@@ -515,14 +515,16 @@ impl<'f> Code<'f> {
 
     /// The place of this body that `place` leads to through a borrow which may change it.
     pub(crate) fn borrowed(&self, place: &Place<&'f str>) -> Option<Place<&'f str>> {
-        let [Step::Behind, rest @ ..] = place.steps.as_slice() else {
-            return None;
-        };
+        match place.steps.first() {
+            Some(Step::Behind) => self.lent_by(place),
+            _ => None,
+        }
+    }
+
+    /// The same where `place` is read: what such a borrow is, is what it leads to.
+    pub(crate) fn lent_by(&self, place: &Place<&'f str>) -> Option<Place<&'f str>> {
         let of = self.borrows().get(&place.local)?;
-        Some(Place {
-            local: of.local,
-            steps: [&of.steps, rest].concat(),
-        })
+        Some(of.behind(&place.steps))
     }
 
     /// Where each local is given something, by block and place there.
@@ -813,29 +815,47 @@ impl<'f> Code<'f> {
                 && write.to.local > self.facts.args
                 && self.is_given_once(write.to.local)
             {
-                // A borrow of what a borrow points to lends the same.
-                let from = match from.steps.as_slice() {
-                    [Step::Behind] => Place {
-                        local: from.local,
-                        steps: Vec::new(),
-                    },
-                    _ => from.clone(),
-                };
-                first.entry(write.to.local).or_insert(from);
+                first.entry(write.to.local).or_insert_with(|| from.clone());
             }
         }
         let last = first.iter().filter_map(|(local, from)| {
-            let mut place = from;
+            let mut place = from.clone();
             // Each borrow is written once, so a second look at one ends the way.
             for _ in 0..=first.len() {
-                match first.get(&place.local) {
-                    Some(from) if self.changes(place) => place = from,
-                    _ => return Some((*local, place.clone())),
-                }
+                let Some(from) = first.get(&place.local) else {
+                    if self.leads_elsewhere(&place) {
+                        return None;
+                    }
+                    // A borrow of what a borrow points to lends the same.
+                    if place.steps == [Step::Behind] {
+                        place.steps.clear();
+                    }
+                    return Some((*local, place));
+                };
+                place = from.behind(&place.steps);
             }
             None
         });
         last.collect()
+    }
+
+    /// Whether a borrow on the way to `place` is given another value, so that the place is not always the same.
+    fn leads_elsewhere(&self, place: &Place<&'f str>) -> bool {
+        let Some(last) = place.steps.iter().rposition(|step| *step == Step::Behind)
+        else {
+            return false;
+        };
+        let way = &place.steps[..last];
+        let given = self.given_at(place.local).iter().filter(|(block, at)| {
+            let block = &self.blocks()[*block];
+            let to = match (block.writes.get(*at), &block.end) {
+                (Some(write), _) => &write.to,
+                (None, End::Call(call)) => &call.result,
+                (None, _) => return true,
+            };
+            way.starts_with(&to.steps)
+        });
+        given.count() + usize::from((1..=self.facts.args).contains(&place.local)) > 1
     }
 }
 

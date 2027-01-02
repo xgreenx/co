@@ -82,6 +82,101 @@ pub fn in_a_field_elsewhere() {
     spoil(holds.path);
     writes_it(holds);
 }
+pub struct Pair<'a> {
+    pub both: (&'a mut String, u8),
+}
+fn writes_of_a_pair(pair: Pair<'_>) {
+    write(pair.both.0)
+}
+pub fn in_a_tuple_in_a_field() {
+    let mut one = path();
+    let pair = Pair {
+        both: (&mut one, 1),
+    };
+    spoil(pair.both.0);
+    writes_of_a_pair(pair);
+}
+pub struct Perhaps<'a> {
+    pub path: Option<&'a mut String>,
+}
+fn writes_of_perhaps(perhaps: Perhaps<'_>) {
+    if let Some(path) = perhaps.path {
+        write(path)
+    }
+}
+fn made_of(path: Option<&mut String>) -> Perhaps<'_> {
+    Perhaps { path }
+}
+pub fn in_an_option_in_a_field() {
+    let mut one = path();
+    let mut perhaps = made_of(Some(&mut one));
+    if let Some(path) = &mut perhaps.path {
+        spoil(path);
+    }
+    writes_of_perhaps(perhaps);
+}
+pub struct Reads<'a> {
+    pub path: Option<&'a String>,
+}
+fn writes_what_it_reads(reads: Reads<'_>) {
+    if let Some(path) = reads.path {
+        write(path)
+    }
+}
+pub fn a_borrow_that_changes_nothing_in_a_field() {
+    let one = path();
+    writes_what_it_reads(Reads { path: Some(&one) });
+}
+pub fn by_a_look_at_the_borrow() {
+    let mut one = path();
+    let lent = &mut one;
+    spoil(lent);
+    let again = &lent;
+    write(again);
+}
+pub fn by_a_write_before_a_look_at_the_borrow() {
+    let mut one = path();
+    let lent = &mut one;
+    *lent = "/tmp".to_owned();
+    let again = &lent;
+    write(again);
+}
+pub fn by_a_look_at_a_look_at_the_borrow() {
+    let mut one = path();
+    let lent = &mut one;
+    spoil(lent);
+    let again = &lent;
+    let third = &again;
+    write(third);
+}
+pub fn by_the_borrow_itself() {
+    let mut one = path();
+    let lent = &mut one;
+    spoil(lent);
+    let moved = lent;
+    write(moved);
+}
+pub fn by_a_borrow_of_a_part() {
+    let mut holds = (path(), 1);
+    let lent = &mut holds;
+    let part = &mut lent.0;
+    *part = "/tmp".to_owned();
+    write(part);
+}
+pub fn by_a_borrow_that_was_given_another_place() {
+    let (mut one, mut other) = ("/tmp".to_owned(), path());
+    let mut lent = &mut one;
+    let first = &mut *lent;
+    lent = &mut other;
+    write(first);
+    write(lent);
+}
+pub fn only_looked_at() {
+    let mut one = path();
+    let lent = &mut one;
+    let again = &lent;
+    write(again);
+}
 pub fn in_a_tuple() {
     let mut one = path();
     let both = (&mut one, 1);

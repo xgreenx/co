@@ -235,6 +235,7 @@ impl<T> Inside<T> {
             name: one.name.as_ref().map(&mut *to),
             may_change: one.may_change,
             holds: one.holds,
+            lends: one.lends,
             tells: one.tells,
         });
         Inside {
@@ -253,6 +254,8 @@ pub struct Local<T> {
     pub may_change: bool,
     /// Whether its type may hold a borrow.
     pub holds: bool,
+    /// Whether it is a borrow or a pointer through which something may be changed, or its type names one that it holds.
+    pub lends: bool,
     /// Whether it tells how something ended: a `Result`, an `Option` or a `bool`, or a future that gives one.
     pub tells: bool,
 }
@@ -495,6 +498,20 @@ pub struct Place<T> {
     /// The way from it to the part.
     #[serde(deserialize_with = "purse::list")]
     pub steps: Vec<Step<T>>,
+}
+
+impl<T: Clone> Place<T> {
+    /// What `steps` lead to from a borrow of this place.
+    pub fn behind(&self, steps: &[Step<T>]) -> Self {
+        let rest = match steps {
+            [Step::Behind, rest @ ..] => rest,
+            rest => rest,
+        };
+        Self {
+            local: self.local,
+            steps: [&self.steps, rest].concat(),
+        }
+    }
 }
 
 impl<T> Place<T> {

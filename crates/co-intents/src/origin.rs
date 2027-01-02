@@ -485,7 +485,7 @@ impl<'p, 'f> Origin<'p, 'f> {
         // Each local is written once here, so a way through more of them than there are leads in a circle.
         for _ in code.locals() {
             // What was last written there is read, by whichever name: that is so at the read, not where it was lent.
-            if let Some(of) = code.borrowed(&place) {
+            if let Some(of) = code.lent_by(&place) {
                 place = of.without_rounds();
             }
             // All that read a local which is written once see the same.
@@ -1510,22 +1510,20 @@ impl<'p, 'f> Origin<'p, 'f> {
 }
 
 impl Program<'_> {
-    /// Whether a field is given a borrow at a spot by which something may be changed: as the value with the number `at` of
-    /// what is made there, or by itself.
+    /// Whether a field is given a borrow at a spot by which something may be changed, or what holds one: as the value with
+    /// the number `at` of what is made there, or by itself.
     fn lends_at(&self, spot: Spot, at: usize) -> bool {
         let code = &self.bodies[spot.body];
-        let may_change = |value: &Value<&str>| match value {
-            Value::Place(place) => code.locals()[place.local].may_change,
+        let lends = |value: &Value<&str>| match value {
+            Value::Place(place) => code.locals()[place.local].lends,
             Value::Function(_) | Value::Named(_) | Value::Fixed(_) | Value::Untold(_) => {
                 false
             }
         };
         match (self.write(spot), self.call(spot)) {
-            (Some(write), _) if write.to.field().is_some() => {
-                write.of.iter().any(may_change)
-            }
-            (Some(write), _) => write.of.get(at).is_some_and(may_change),
-            (None, call) => call.is_some_and(|call| call.args.iter().any(may_change)),
+            (Some(write), _) if write.to.field().is_some() => write.of.iter().any(lends),
+            (Some(write), _) => write.of.get(at).is_some_and(lends),
+            (None, call) => call.is_some_and(|call| call.args.iter().any(lends)),
         }
     }
 }
