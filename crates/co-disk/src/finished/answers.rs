@@ -39,7 +39,7 @@ const STANDS: SignedDuration = SignedDuration::from_hours(24);
 /// What the rounds found of the folders that stay, by the name of each.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(transparent)]
-pub struct Answers(pub(super) BTreeMap<String, Answer>);
+pub struct Answers(pub(crate) BTreeMap<String, Answer>);
 
 impl Answers {
     /// Their file, in the daemon's folder.
@@ -48,18 +48,18 @@ impl Answers {
 
 /// What a round found of one folder.
 #[derive(Clone, Debug, Serialize, Deserialize)]
-pub(super) struct Answer {
+pub(crate) struct Answer {
     /// When that round began.
-    pub(super) at: At,
+    pub(crate) at: At,
     /// How the folder stood before it was looked into.
-    pub(super) stood: Stood,
-    pub(super) says: Says,
+    pub(crate) stood: Stood,
+    pub(crate) says: Says,
 }
 
 /// Why a folder stays.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub(super) enum Says {
+pub(crate) enum Says {
     /// It holds what is saved nowhere else.
     Unsaved {
         /// What that is; none for a folder without git, of which nothing is saved.
@@ -95,9 +95,9 @@ impl Holds {
 
 /// How a folder stands by what can be seen without a walk through it and without git.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub(super) struct Stood {
+pub(crate) struct Stood {
     /// The folder's number on the disk.
-    pub(super) ino: u64,
+    pub(crate) ino: u64,
     /// When its top and the files in which git notes work last changed, in seconds and nanoseconds; none for one that is
     /// not there.
     changed: Vec<Option<(i64, i64)>>,
@@ -109,7 +109,7 @@ pub(super) struct Stood {
 
 impl Stood {
     /// The folder `path` without git.
-    pub(super) fn plain(path: &Path) -> io::Result<Stood> {
+    pub(crate) fn plain(path: &Path) -> io::Result<Stood> {
         Ok(Stood {
             ino: fs::symlink_metadata(path)?.ino(),
             changed: vec![Stood::changed(path)?],
@@ -119,7 +119,7 @@ impl Stood {
     }
 
     /// `checkout`, by what GitHub `told` and the `states` of its pull requests.
-    pub(super) fn checkout(
+    pub(crate) fn checkout(
         checkout: &Checkout,
         told: &Told,
         states: &ByPr<PrState>,
@@ -175,7 +175,7 @@ impl Stood {
 impl Finished<'_> {
     /// What `answers` has of the folder `name`, where that still holds: the folder is as it `stood`, what keeps it is there,
     /// and GitHub has none of the commits that it lacked, by what it `told`.
-    pub(super) fn known(
+    pub(crate) fn known(
         &self,
         answers: &Answers,
         name: &str,
