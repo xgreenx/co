@@ -4,6 +4,7 @@ use std::{
     fs,
     path::PathBuf,
     sync::Arc,
+    time::Duration,
 };
 
 use co_cli::cmd::run::whose::{
@@ -11,8 +12,13 @@ use co_cli::cmd::run::whose::{
     Whose,
 };
 use co_core::{
+    Command,
+    CommandRunner,
+    Done,
     PullRequestRef,
+    Refusal,
     Repo as Name,
+    RunError,
     Sha,
     System,
 };
@@ -32,6 +38,52 @@ use tempfile::TempDir;
 
 /// The repository that GitHub shows.
 const REPO: &str = "acme/tool";
+
+/// This machine, where git reads the names at GitHub and runs past its time in the clone.
+#[derive(Clone, Copy)]
+struct SlowClone;
+
+impl CommandRunner for SlowClone {
+    fn run(&self, command: &Command) -> Result<Done, RunError> {
+        match command.argv().iter().any(|word| word == "ls-remote") {
+            true => System::default().run(command),
+            false => Err(RunError::Timeout {
+                program: "git".to_owned(),
+                deadline: Duration::from_secs(120),
+            }),
+        }
+    }
+}
+
+/// GitHub, which hides the repository from a stranger, and says this to the git that signs in.
+#[derive(Clone, Copy)]
+struct Hides(&'static str);
+
+impl Hides {
+    /// What git says where GitHub asks for a sign-in that it lacks.
+    const UNSIGNED: &str = "fatal: could not read Username for 'https://github.com'";
+}
+
+impl CommandRunner for Hides {
+    fn run(&self, command: &Command) -> Result<Done, RunError> {
+        let argv = command.argv();
+        if !argv.iter().any(|word| word == "ls-remote") {
+            return System::default().run(command);
+        }
+        // The git that has no sign-in to offer is the one of `/usr/bin`.
+        let said = match argv.first().is_some_and(|git| git == "/usr/bin/git") {
+            true => Hides::UNSIGNED,
+            false => self.0,
+        };
+        Ok(Done {
+            program: "git".to_owned(),
+            code: Some(128),
+            signal: None,
+            stdout: Vec::new(),
+            stderr: said.as_bytes().to_vec(),
+        })
+    }
+}
 
 /// A clone, and the repository that it is of.
 struct Case {
@@ -105,12 +157,22 @@ impl Case {
 
     /// Whose the clone's commits are, where GitHub was `asked` before what it shows, and where it was not.
     fn stranger(&self, asked: bool) -> Option<Stranger> {
+        self.looked(asked, (System::default(), false))
+            .expect("an answer")
+    }
+
+    /// The same where `runner` runs the git of the look, which signs in to a private repository where it goes `privately`.
+    fn looked(
+        &self,
+        asked: bool,
+        (runner, privately): (impl CommandRunner + Clone + Send + Sync + 'static, bool),
+    ) -> Result<Option<Stranger>, Refusal> {
         let clone = self.clone();
         let repo: Name = REPO.parse().expect("a repository");
         let address = format!("file://{}", self.folder.path().join("github").display());
         let looks = |repo: &Name| {
-            let runner = Arc::new(System::default());
-            Look::begin(&address, runner, &clone, (repo, false))
+            let runner = Arc::new(runner.clone());
+            Look::begin(&address, runner, &clone, (repo, privately))
         };
         let head = clone.head().parse().expect("a commit");
         let files = Files::at(&clone, Some(repo.clone()), &head).expect("the files");
@@ -120,7 +182,7 @@ impl Case {
             look: asked.then(|| looks(&repo)),
             looks: &looks,
         };
-        whose.stranger().expect("an answer")
+        whose.stranger()
     }
 }
 
@@ -286,4 +348,58 @@ fn a_request_that_github_names_for_a_commit_says_whose_it_is() {
     case.github.carriers.insert(commit, vec![of(7, false)]);
     let theirs = Some(Stranger::Request(Case::request(7)));
     assert_eq!(case.stranger(true), theirs);
+}
+
+/// Breaks: give an answer where the look failed on this machine or met no default branch; or say nothing of when to ask again.
+#[test]
+fn a_look_that_failed_says_that_it_is_not_known() {
+    let mut case = Case::new();
+    let pushed_over = case.commits("pushed over");
+    case.github.known.insert(pushed_over.clone());
+    case.fetched();
+    let nobodys = Some(Stranger::Nobodys(pushed_over));
+    let not_known = |looked: Result<Option<Stranger>, Refusal>, why: &str| {
+        let refused = looked.expect_err(why).to_string();
+        for said in ["it is not known whose the commits are", why, "Ask again"] {
+            assert!(refused.contains(said), "{said}: {refused}");
+        }
+    };
+    for asked in [true, false] {
+        assert_eq!(case.stranger(asked), nobodys, "{asked}");
+        not_known(case.looked(asked, (SlowClone, false)), "ran past");
+    }
+    case.shown()
+        .run(&["symbolic-ref", "HEAD", "refs/heads/none"]);
+    for asked in [true, false] {
+        let looked = case.looked(asked, (System::default(), false));
+        not_known(looked, "no default branch");
+    }
+}
+
+/// Breaks: refuse the commits of a private repository, which no stranger forks, where this machine has no sign-in that reads it.
+#[test]
+fn a_private_repository_has_no_stranger_s_commits_without_a_sign_in_too() {
+    let mut case = Case::new();
+    let ours = case.commits("ours");
+    case.github.known.insert(ours);
+    case.fetched();
+    for (said, privately) in [
+        (Hides::UNSIGNED, false),
+        (Hides::UNSIGNED, true),
+        ("remote: Repository not found.", true),
+        (
+            "fatal: Authentication failed for 'https://github.com'",
+            true,
+        ),
+        (
+            "helper: 422, the repository is not accessible\nfatal: could not read Username for 'https://github.com'",
+            true,
+        ),
+    ] {
+        for asked in [true, false] {
+            let looked = case.looked(asked, (Hides(said), privately));
+            let none = looked.expect("an answer");
+            assert_eq!(none, None, "{said}, {privately}, {asked}");
+        }
+    }
 }

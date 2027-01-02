@@ -200,7 +200,7 @@ pub(crate) enum MadeBy {
     Us,
     /// One is a stranger's.
     Stranger,
-    /// GitHub does not say it now.
+    /// GitHub does not say it now, or the look at it failed on this machine.
     NotKnown,
 }
 
@@ -217,7 +217,7 @@ impl fmt::Display for Waits {
                 "it is not built: the daemon builds it, and none runs. `co daemon` starts one",
             ),
             Waits::NotKnown => f.write_str(
-                "it is not built: it is not known now whose the commit is, and GitHub may say it later",
+                "it is not built: it is not known now whose the commit is, and a look in a minute may tell",
             ),
         }
     }

@@ -238,8 +238,12 @@ impl Goes {
         match job {
             Ok(_) => Goes::There,
             Err(Stays::Amiss(why)) => Goes::Not(why.clone()),
-            Err(Stays::Here(why)) if what.server.is_some() => Goes::Not(why.clone()),
-            Err(Stays::Here(why) | Stays::Shut(why)) => Goes::Here(why.clone()),
+            Err(Stays::Here(why) | Stays::Private(why)) if what.server.is_some() => {
+                Goes::Not(why.clone())
+            }
+            Err(Stays::Here(why) | Stays::Private(why) | Stays::Shut(why)) => {
+                Goes::Here(why.clone())
+            }
             Err(ended @ (Stays::Unsigned(_) | Stays::Lost(_) | Stays::Cut(_))) => {
                 Goes::Here(ended.to_string())
             }
@@ -253,13 +257,16 @@ pub enum Stays {
     /// It is one for this machine.
     #[error("{0}")]
     Here(String),
+    /// It is one for this machine, since GitHub shows its repository to no stranger.
+    #[error("{0}")]
+    Private(String),
     /// Whoever adds it can mend this.
     #[error("{0}")]
     Amiss(String),
     /// Nobody can tell now; a later look may.
     #[error("{0}")]
     Shut(String),
-    /// The program that signs in to GitHub failed, and said this. It may for now, or for good.
+    /// The program that signs in to GitHub failed, and said this. It may for now, or for good. Only a private repository asks for it.
     #[error("git's sign-in to GitHub failed: {0}")]
     Unsigned(String),
     /// The other machine began it and gave no end; these are the last lines that it said. A later try may end.
@@ -275,6 +282,18 @@ impl Refuses for Stays {}
 impl Stays {
     fn here(why: impl Into<String>) -> Stays {
         Stays::Here(why.into())
+    }
+
+    /// Whether GitHub said that it shows the repository to no stranger.
+    pub fn is_private(&self) -> bool {
+        match self {
+            Stays::Private(_) | Stays::Unsigned(_) => true,
+            Stays::Here(_)
+            | Stays::Amiss(_)
+            | Stays::Shut(_)
+            | Stays::Lost(_)
+            | Stays::Cut(_) => false,
+        }
     }
 
     /// What the other machine said by these last lines of it.
@@ -298,6 +317,7 @@ impl Stays {
                 Stays::Lost(told)
             }
             Stays::Here(_)
+            | Stays::Private(_)
             | Stays::Amiss(_)
             | Stays::Shut(_)
             | Stays::Unsigned(_)
@@ -561,7 +581,9 @@ impl Away<'_> {
     fn leaving(&self, files: &Files<'_>, readers: Readers) -> Result<(Sha, bool), Stays> {
         if readers == Readers::Anybody {
             if files.shown.private {
-                return Err(Stays::here("GitHub shows its repository to no stranger"));
+                return Err(Stays::Private(
+                    "GitHub shows its repository to no stranger".to_owned(),
+                ));
             }
             self.unseen(files)?;
         }
@@ -698,7 +720,7 @@ impl Away<'_> {
         };
         match github.shown(git, (&repo, false)) {
             Ok(shown) => Ok(git.beyond(commit, &shown.heads())?.is_empty()),
-            Err(Stays::Here(_)) => Ok(false),
+            Err(Stays::Here(_) | Stays::Private(_)) => Ok(false),
             Err(why) => Err(why),
         }
     }
