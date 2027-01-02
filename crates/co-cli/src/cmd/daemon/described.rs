@@ -158,21 +158,29 @@ impl Memories {
         Ok(texts)
     }
 
-    /// Each live note, but those whose source is a decision that is overturned at `now`.
+    /// Each live note, but those whose source is a decision that is overturned at `now`. Where that decision stays with the members of
+    /// a closed task, so does the note.
     pub fn standing_notes(&self, now: Timestamp) -> Result<Vec<Text>, Refusal> {
+        let closed = self.build.closed_tasks()?;
         let ledger = self.ledger.read().map_err(Refusal::from)?.ledger;
         let moment = Moment::at(&*self.store, now.utc_day());
-        let is_overturned = |note: &Standing| {
-            let Source::Decision { id } = &note.note.form.source else {
-                return false;
-            };
-            let decision = ledger.recorded(*id);
-            let hold = decision.map(|decision| ledger.hold(decision, &moment));
-            matches!(hold, Some(Hold::Over(over)) if over.is_overturned())
-        };
         let notes = self.notes()?;
-        let standing = notes.live().filter(|note| !is_overturned(note));
-        Ok(standing.map(Remembered::remembered).collect())
+        let standing = notes.live().filter_map(|note| {
+            let source = match &note.note.form.source {
+                Source::Decision { id } => ledger.recorded(*id),
+                _ => None,
+            };
+            let hold = source.map(|decision| ledger.hold(decision, &moment));
+            let is_overturned =
+                matches!(hold, Some(Hold::Over(over)) if over.is_overturned());
+            (!is_overturned).then(|| Text {
+                kept_by: source
+                    .and_then(|decision| decision.kept_by(&closed))
+                    .cloned(),
+                ..note.remembered()
+            })
+        });
+        Ok(standing.collect())
     }
 
     /// The notes that read.

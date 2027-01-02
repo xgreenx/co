@@ -265,7 +265,8 @@ fn a_look_is_given_what_its_member_may_read() -> Outcome {
 
 /// With `clean` a look finds live notes alone, and a note goes with the decision that it rests on, also where that is overturned while
 /// the look runs. Breaks: search a decision or a rule; find a note that waits, or one whose decision was replaced, was ended by hand or
-/// is past its last day; lose one whose decision only had its one act; or search the notes alone without the line.
+/// is past its last day; lose one whose decision only had its one act; bring one
+/// whose decision stays with a closed task's members to somebody else; or search the notes alone without the line.
 #[test]
 fn a_clean_look_finds_the_notes_whose_decisions_stand() -> Outcome {
     let bakery = Bakery::open(10.0)?;
@@ -287,27 +288,28 @@ fn a_clean_look_finds_the_notes_whose_decisions_stand() -> Outcome {
         decision(5, r#"{"on":"2026-12-19"}"#, ""),
         decision(6, r#"{"on":"2026-12-20"}"#, ""),
         decision(7, r#""used""#, ""),
+        r#"{"v":1,"kind":"added","id":"P-0008","at":"2026-12-01T10:00:00+00:00","said":"2026-12-01","source":"chat:1","words":"Hide it.","settles":"It is hidden","task":"T-0008"}"#.to_owned() + "\n",
         ended(4),
     ]
     .concat();
     bakery.write("tasks/decisions/events.jsonl", &log)?;
     let note = |n: u32, source: &str| {
         format!(
-            r#"{{"v":1,"kind":"added","id":"N-000{n}","at":"2026-12-03T10:00:00+00:00","by":"dev-1","task":"","text":"Note {n}.","needed":{{"kind":"topic","topic":"ovens","question":"Is it hot?"}},"without":{{"kind":"unshown","why":"nobody asked"}},"source":{source}}}"#
+            r#"{{"v":1,"kind":"added","id":"N-{n:04}","at":"2026-12-03T10:00:00+00:00","by":"dev-1","task":"","text":"Note {n}.","needed":{{"kind":"topic","topic":"ovens","question":"Is it hot?"}},"without":{{"kind":"unshown","why":"nobody asked"}},"source":{source}}}"#
         ) + "\n"
     };
     let live = |n: u32| {
         format!(
-            r#"{{"v":1,"kind":"moved","id":"N-000{n}","at":"2026-12-03T11:00:00+00:00","by":"reader","to":{{"kind":"live"}},"because":"read"}}"#
+            r#"{{"v":1,"kind":"moved","id":"N-{n:04}","at":"2026-12-03T11:00:00+00:00","by":"reader","to":{{"kind":"live"}},"because":"read"}}"#
         ) + "\n"
     };
-    // Each of the first seven rests on the decision of its number; the last waits for its reader.
-    let mut notes: Vec<String> = (1..=7)
+    // Each of the first eight rests on the decision of its number, the eighth on one of a closed task; the last waits for its reader.
+    let mut notes: Vec<String> = (1..=8)
         .map(|n| note(n, &format!(r#"{{"kind":"decision","id":"P-000{n}"}}"#)))
         .collect();
     let ruling = r#"{"kind":"ruling","id":"D-001"}"#;
-    notes.extend([note(8, ruling), note(9, ruling)]);
-    notes.extend((1..=8).map(live));
+    notes.extend([note(9, ruling), note(10, ruling)]);
+    notes.extend((1..=9).map(live));
     bakery.write("tasks/notes/events.jsonl", &notes.concat())?;
 
     let fits = bakery.fits();
@@ -328,10 +330,13 @@ fn a_clean_look_finds_the_notes_whose_decisions_stand() -> Outcome {
     )?;
     assert_eq!(
         searched()?,
-        ["N-0001", "N-0003", "N-0006", "N-0007", "N-0008"]
+        ["N-0001", "N-0003", "N-0006", "N-0007", "N-0009"]
     );
 
     let texts = fits.nearby.memories.standing_notes(NOW.parse()?)?;
+    let kept = texts.iter().find(|text| text.id == "N-0008");
+    let kept_by = kept.ok_or("no note of the closed task")?.kept_by.as_ref();
+    assert_eq!(kept_by.map(|task| task.as_str()), Some("T-0008"));
     let first = texts.iter().find(|text| text.id == "N-0001");
     let bears = Bears {
         id: "N-0001".to_owned(),
