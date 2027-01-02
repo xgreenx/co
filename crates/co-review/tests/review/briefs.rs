@@ -61,6 +61,7 @@ fn planned(before: &str, after: &str) -> Planned {
         lost: Vec::new(),
         audits: Vec::new(),
         worded: Vec::new(),
+        differs: Vec::new(),
     }
 }
 

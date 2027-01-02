@@ -13,6 +13,7 @@ use std::{
 use co_core::{
     CompanyRoles,
     DecisionId,
+    DifferenceId,
     Learned,
     MANAGER,
     PassedOver,

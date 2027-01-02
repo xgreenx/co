@@ -16,6 +16,7 @@ use co_core::{
     ChangeName,
     CompanyRoles,
     DecisionId,
+    DifferenceId,
     MANAGER,
     Minute,
     NoteId,

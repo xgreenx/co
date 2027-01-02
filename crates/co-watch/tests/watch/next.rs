@@ -125,6 +125,7 @@ use co_github::{
 use co_ledger::decisions::{
     Because,
     Difference,
+    Fits,
     KeptLedger,
     Ledger,
     Mark,
@@ -653,6 +654,7 @@ fn every() -> Next {
     Next {
         unworded: Vec::new(),
         unplaced: Vec::new(),
+        older: Vec::new(),
         questions: Vec::new(),
         moves: vec![
             Move {

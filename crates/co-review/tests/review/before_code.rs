@@ -160,7 +160,7 @@ impl Case {
         let store = self.desk.store();
         let tasks = store.tasks()?.tasks;
         let told = self.desk.questions.of(&[self.desk.id().clone()])?;
-        let word = OrderWords::read(true, self.desk.folder.build(), store, store.now())?;
+        let word = OrderWords::read(true, &self.desk.build, store, store.now())?;
         let waits = Waits::of(&tasks, |id| store.plan(id), &told, &word)?;
         let plan = store.plan(&self.desk.task)?;
         let row = plan.every().iter().find(|one| one.id() == row);
