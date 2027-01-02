@@ -2102,13 +2102,14 @@ impl Build<'_> {
         (file, facts): (&Path, &Facts),
         staging: Option<&mut Staging>,
     ) -> Option<CrateFlow> {
+        let staging = staging?;
         let code = file.with_extension(flow::ENDING).open_below(self.folder);
         Some(CrateFlow {
             name: name.to_owned(),
             package: package.to_owned(),
             root: root.to_owned(),
             with_tests: facts.with_tests,
-            code: staging?.lay(facts, code),
+            code: staging.lay(facts, code),
         })
     }
 

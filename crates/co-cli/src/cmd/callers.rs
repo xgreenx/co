@@ -102,7 +102,10 @@ use crate::{
     cmd::daemon::compiler::{
         BEFORE,
         Carried,
-        beside::Came,
+        beside::{
+            Beside,
+            Came,
+        },
     },
 };
 
@@ -699,7 +702,7 @@ impl MakeArgs {
             };
             return answers.write(index, &read_by.features, read.root()?, &self.came);
         }
-        let index = match index {
+        let mut index = match index {
             Ok(index) => index,
             Err(why) => {
                 let came = match why {
@@ -712,6 +715,7 @@ impl MakeArgs {
                 return came.write(&self.came, None).map_err(refused(&self.came));
             }
         };
+        index.lay_at(&Beside::of(&self.came).code());
         let index = index
             .written()
             .map_err(|error| Refusal::new(format!("co callers: the index: {error}")))?;

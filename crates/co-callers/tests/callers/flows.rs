@@ -7,6 +7,10 @@ use std::{
     },
     error::Error,
     fs,
+    io::{
+        BufRead as _,
+        BufReader,
+    },
     path::{
         Path,
         PathBuf,
@@ -30,6 +34,7 @@ use co_facts::flow::{
     Inside,
 };
 use co_fixtures::github::Repo as _;
+use flate2::read::GzDecoder;
 use jiff::Timestamp;
 use tempfile::TempDir;
 
@@ -96,7 +101,8 @@ static KEPT: LazyLock<ReadBy> = LazyLock::new(|| ReadBy {
 });
 
 trait Keeps {
-    /// The index of `commit` with the code of its functions, as the process that makes it hands it on.
+    /// The index of `commit` with the code of its functions, as the process that makes it hands it on: the folder in which it
+    /// was built is empty by then.
     fn keeping(&self, commit: &Sha) -> Outcome<Index>;
 
     /// That of the files as they are now.
@@ -109,8 +115,10 @@ impl Keeps for Program {
             read_by: &KEPT,
             ..self.build()
         };
-        let index = build.index(commit, &System::default())?;
-        Ok(Index::read(index.written()?.as_slice())?)
+        let mut index = build.index(commit, &System::default())?;
+        let laid = tempfile::tempdir()?.keep();
+        index.lay_at(&laid);
+        Ok(Index::read(index.written()?.as_slice())?.laid_in(laid))
     }
 
     fn kept_now(&self) -> Outcome<Index> {
@@ -365,7 +373,10 @@ fn files_go_with_their_index_from_shelf_to_shelf() -> Outcome {
     let open = [(7, index.commit().clone())].into();
     kept.shelf.keep_only(&BTreeSet::new(), &open)?;
     assert!(!theirs.join("left").exists());
-    assert_eq!(theirs.join("flows").flow_files()?, kept.files()?);
+    let code = shelf.join("flows-of-strangers/7");
+    assert_eq!(code.flow_files()?, kept.files()?);
+    kept.shelf.keep_only(&BTreeSet::new(), &BTreeMap::new())?;
+    assert!(!code.exists(), "it goes with the request");
     Ok(())
 }
 
@@ -408,6 +419,43 @@ fn a_build_goes_on_without_the_code_of_a_crate() -> Outcome {
         let told = String::from_utf8(index.written()?)?;
         assert!(told.contains("brew"), "{why}");
     }
+    Ok(())
+}
+
+/// Breaks: lose the index where the code does not come to the shelf; or keep one that names files which are not there.
+#[test]
+fn an_index_is_kept_without_the_code_that_is_gone() -> Outcome {
+    let program = shop()?;
+    let index = program.kept_now()?;
+    let named = index.named()?;
+    let gone = named.values().flatten().next().ok_or("no file")?.clone();
+    let state = tempfile::tempdir()?;
+    let laid = state.path().join("laid");
+    let mut moved = Index::read(index.written()?.as_slice())?.laid_in(laid.clone());
+    fs::create_dir(&laid)?;
+    for name in named.values().flatten().filter(|name| **name != gone) {
+        fs::write(laid.join(name), "its code")?;
+    }
+    for room_is_there in [true, false] {
+        let kept = Kept::new()?;
+        if !room_is_there {
+            fs::create_dir_all(kept.room.parent().ok_or("no shelf")?)?;
+            fs::write(&kept.room, "")?;
+        }
+        kept.shelf.keep(&moved, None)?;
+        let file = fs::File::open(kept.shelf.file_of(moved.commit(), &kept.room)?)?;
+        let mut file = BufReader::new(GzDecoder::new(file));
+        file.read_line(&mut String::new())?;
+        let read = Index::read(file)?;
+        assert_eq!(read.named()?.len(), named.len());
+        for (of, code) in read.named()? {
+            let came = room_is_there && named[&of] != Ok(gone.clone());
+            assert_eq!(code.is_ok(), came, "{of:?}: {code:?}");
+        }
+    }
+    moved = moved.laid_in(state.path().join("none"));
+    assert!(!laid.exists(), "it goes with the index");
+    drop(moved);
     Ok(())
 }
 

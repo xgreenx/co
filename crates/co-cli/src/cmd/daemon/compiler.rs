@@ -96,6 +96,7 @@ use co_sys::{
     Bytes,
     FreeSpace as _,
     NewSession as _,
+    OwnFolder as _,
     Size,
 };
 use co_watch::{
@@ -123,6 +124,7 @@ pub mod beside;
 use beside::{
     Asked,
     Beside,
+    HoldsCode as _,
 };
 
 /// The clippy of ours that a program carries. Two builds of one source differ in their bytes and say the same, so what it is
@@ -569,11 +571,21 @@ impl Site {
         Ok(())
     }
 
-    /// Deletes each folder that was put aside, one that a daemon left at its end too. It needs no turn.
+    /// Deletes each folder that was put aside, and each of code that an index had: those alone that a daemon left at its end.
+    /// It needs no turn.
     fn delete_aside(&self) -> io::Result<()> {
         let folders = Folders::of(&self.of_repo)?.into_iter();
         for folder in folders.filter(|folder| folder.is_aside()) {
             folder.let_go();
+        }
+        let Some(entries) = fs::read_dir(&self.of_repo).if_there()? else {
+            return Ok(());
+        };
+        for entry in entries {
+            let path = entry?.path();
+            if path.is_left() {
+                path.remove_own()?;
+            }
         }
         Ok(())
     }
@@ -1294,7 +1306,7 @@ enum Filled {
     Passed,
 }
 
-/// The folders in a folder; none where that is not there.
+/// The folders in a folder, but for those of files that hold the code of an index's crates; none where that is not there.
 struct Folders;
 
 impl Folders {
@@ -1304,6 +1316,8 @@ impl Folders {
         };
         let entries = entries.collect::<io::Result<Vec<_>>>()?;
         let paths = entries.into_iter().map(|entry| entry.path());
-        Ok(paths.filter(|path| path.is_dir()).collect())
+        Ok(paths
+            .filter(|path| path.is_dir() && !path.holds_code())
+            .collect())
     }
 }

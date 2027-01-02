@@ -15,6 +15,7 @@ use crate::{
         Crates,
         Joined,
     },
+    flows::Staged,
     index::{
         Call,
         How,
@@ -324,7 +325,7 @@ impl Index {
             .collect();
         index.tests = Some(tests);
         index.remarks = compiled.remarks();
-        index.staged = compiled.staged.clone();
+        index.staged = compiled.staged.clone().map(Staged::InBuild);
         index.flows = index.staged.is_some().then(|| compiled.flows.clone());
         Ok(match compiled.others {
             true => index.cut(),

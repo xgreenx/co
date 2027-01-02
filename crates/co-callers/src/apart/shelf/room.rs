@@ -37,8 +37,11 @@ use crate::{
     flows::FlowName,
 };
 
-/// Its folder below that of the shelf.
+/// The folder of a shelf's room, below that of the shelf.
 pub(crate) const ROOM: &str = "flows";
+/// The folder of the rooms of the strangers' requests, each by its number. They stand apart from the shelves of those, in which
+/// older versions let each entry go as a file.
+pub(crate) const ROOMS_OF_STRANGERS: &str = "flows-of-strangers";
 /// The file whose lock whoever brings files holds until an index names them, and whoever lets some go.
 const LOCK: &str = "lock";
 /// How many bytes the files of all commits may take together before those of one go that no open request needs.
@@ -54,7 +57,7 @@ pub(crate) struct CodeRoom {
 impl Shelf {
     /// Its room, once nobody else has it.
     fn room(&self) -> Result<CodeRoom, ShelfError> {
-        let folder = self.folder.join(ROOM);
+        let folder = self.code.clone();
         folder.make_own().map_err(failed(&folder))?;
         let path = folder.join(LOCK);
         Ok(CodeRoom {
@@ -75,7 +78,7 @@ impl Shelf {
     /// than [`MOST`] of those that only the oldest commits beside `needed` name.
     pub(crate) fn sweep(&self, needed: &BTreeSet<Sha>) -> Result<(), ShelfError> {
         // Without the folder there is nothing to let go.
-        if !self.folder.join(ROOM).is_there()? {
+        if !self.code.is_there()? {
             return Ok(());
         }
         let room = self.room()?;
@@ -130,42 +133,52 @@ impl Shelf {
 }
 
 impl CodeRoom {
-    /// Takes in the files that `index` names and its build laid.
-    pub(crate) fn take_laid(&self, index: &Index) -> Result<(), ShelfError> {
+    /// Takes in the files that `index` names and its build laid, and answers as [`CodeRoom::take_from`] does.
+    pub(crate) fn take_laid(&self, index: &Index) -> BTreeMap<FlowName, String> {
         match &index.staged {
-            Some(staged) => self.take(staged, &index.flow_names()),
-            None => Ok(()),
+            Some(staged) => self.take(Some(staged.folder()), &index.flow_names()),
+            // It was kept before, or its files went on their way.
+            None => self.take(None, &index.flow_names()),
         }
     }
 
-    /// Takes in those of `names` that lie in the room of `shelf`.
+    /// Takes in those of `names` that lie in the room of `shelf`. Answers which ones do not come, and why.
     pub(crate) fn take_from(
         &self,
         shelf: &Shelf,
         names: &BTreeSet<FlowName>,
-    ) -> Result<(), ShelfError> {
-        self.take(&shelf.folder.join(ROOM), names)
+    ) -> BTreeMap<FlowName, String> {
+        self.take(Some(&shelf.code), names)
     }
 
-    /// Takes in those of `names` that lie in the folder `from`. One that is gone there stays away: its crate has no code then.
-    fn take(&self, from: &Path, names: &BTreeSet<FlowName>) -> Result<(), ShelfError> {
+    fn take(
+        &self,
+        from: Option<&Path>,
+        names: &BTreeSet<FlowName>,
+    ) -> BTreeMap<FlowName, String> {
+        let mut lost = BTreeMap::new();
         for name in names {
-            let path = self.folder.join(name.to_string());
-            if path.is_there()? {
-                continue;
+            if let Err(error) = self.take_one(from, name) {
+                tracing::warn!(%error, "the code of a crate is not kept");
+                lost.insert(name.clone(), format!("its file is not kept: {error}"));
             }
-            let from = from.join(name.to_string());
-            match fs::hard_link(&from, &path) {
-                Ok(()) => {}
-                Err(error) if error.kind() == ErrorKind::NotFound => {
-                    tracing::warn!(file = %from.display(), "a crate's code is gone");
-                }
-                // On another disk, or one without links.
-                Err(_) => {
-                    let bytes = fs::read(&from).map_err(failed(&from))?;
-                    path.replace_synced(&bytes).map_err(failed(&path))?;
-                }
-            }
+        }
+        lost
+    }
+
+    fn take_one(&self, from: Option<&Path>, name: &FlowName) -> Result<(), ShelfError> {
+        let path = self.folder.join(name.to_string());
+        if path.is_there()? {
+            return Ok(());
+        }
+        let Some(from) = from else {
+            return Err(failed(&path)(ErrorKind::NotFound.into()));
+        };
+        let from = from.join(name.to_string());
+        // On another disk, or one without links.
+        if fs::hard_link(&from, &path).is_err() {
+            let bytes = fs::read(&from).map_err(failed(&from))?;
+            path.replace_synced(&bytes).map_err(failed(&path))?;
         }
         Ok(())
     }

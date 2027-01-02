@@ -1,7 +1,10 @@
 //! The code of a commit's functions, for the checks of it: a file for each crate, called by what it holds, which the
 //! commit's index names.
 
-use crate::index::Cut as _;
+use crate::{
+    Index,
+    index::Cut as _,
+};
 use co_core::Replace as _;
 use co_facts::{
     Facts,
@@ -25,12 +28,16 @@ use sha2::{
     Sha256,
 };
 use std::{
+    collections::BTreeMap,
     fmt::{
         self,
         Display,
         Formatter,
     },
-    fs::File,
+    fs::{
+        self,
+        File,
+    },
     io::{
         self,
         Read as _,
@@ -40,6 +47,7 @@ use std::{
         PathBuf,
     },
     str::FromStr,
+    sync::Arc,
 };
 
 /// The folder below a build's own in which it lays the files until a shelf takes them. What is compiled cannot write there.
@@ -189,6 +197,79 @@ impl Staging {
             self.room -= size;
         }
         Ok(CodeIn::File(name))
+    }
+}
+
+/// Where the files lie that an index names, until a shelf takes them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Staged {
+    /// In the folder of the build, whose next one empties it.
+    InBuild(PathBuf),
+    /// In a folder that goes with the last copy of the index.
+    Apart(Arc<Laid>),
+}
+
+impl Staged {
+    pub(crate) fn folder(&self) -> &Path {
+        match self {
+            Staged::InBuild(folder) => folder,
+            Staged::Apart(laid) => &laid.0,
+        }
+    }
+}
+
+/// A folder that goes with this value.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct Laid(PathBuf);
+
+impl Drop for Laid {
+    fn drop(&mut self) {
+        if let Err(error) = self.0.remove_own() {
+            tracing::warn!(folder = %self.0.display(), %error, "what a build laid stays");
+        }
+    }
+}
+
+impl Index {
+    /// Whether a file holds the code of one of its crates.
+    pub fn has_code(&self) -> bool {
+        !self.flow_names().is_empty()
+    }
+
+    /// Moves the files of its crates' code from its build's folder to `folder`, in the place of what lies there. Where they
+    /// do not go, it says so of each crate.
+    pub fn lay_at(&mut self, folder: &Path) {
+        let Some(staged) = self.staged.take() else {
+            return;
+        };
+        let moved = folder
+            .remove_own()
+            .and_then(|()| fs::rename(staged.folder(), folder));
+        if let Err(error) = moved {
+            tracing::warn!(folder = %folder.display(), %error, "the code of no crate is handed on");
+            let why = format!("its file is not handed on: {error}");
+            let lost = self.flow_names().into_iter();
+            self.lose(&lost.map(|name| (name, why.clone())).collect());
+        }
+    }
+
+    /// The same with the files of its crates' code in `folder`, which goes with the last copy of it.
+    pub fn laid_in(self, folder: PathBuf) -> Index {
+        Index {
+            staged: Some(Staged::Apart(Arc::new(Laid(folder)))),
+            ..self
+        }
+    }
+
+    /// Says of each crate whose file is `lost` why it has no code.
+    pub(crate) fn lose(&mut self, lost: &BTreeMap<FlowName, String>) {
+        for one in self.flows.iter_mut().flatten() {
+            if let CodeIn::File(name) = &one.code
+                && let Some(why) = lost.get(name)
+            {
+                one.code = CodeIn::None(why.clone());
+            }
+        }
     }
 }
 

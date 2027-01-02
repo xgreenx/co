@@ -7,6 +7,7 @@ use crate::{
         CrateFlow,
         FlowName,
         Flows,
+        Staged,
     },
     lints::Lints,
     missing::Missing,
@@ -99,9 +100,9 @@ pub struct Index {
     /// What clippy says of the commit, until a shelf keeps it apart from it; none where no compiler looked at all of it.
     #[serde(default, skip_serializing)]
     pub(crate) remarks: Option<Remarks>,
-    /// The folder in which the build laid the files that `flows` names, until a shelf takes them.
-    #[serde(default, skip_serializing)]
-    pub(crate) staged: Option<PathBuf>,
+    /// Where the build laid the files that `flows` names, until a shelf takes them.
+    #[serde(skip)]
+    pub(crate) staged: Option<Staged>,
     /// Who made it, by the place where it was kept.
     #[serde(skip)]
     pub(crate) source: Source,
@@ -198,8 +199,6 @@ pub(crate) struct Whole<'i> {
     tests: Option<&'i Tests>,
     #[serde(skip_serializing_if = "Option::is_none")]
     remarks: Option<&'i Remarks>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    staged: Option<&'i Path>,
 }
 
 impl<'i> Whole<'i> {
@@ -209,7 +208,6 @@ impl<'i> Whole<'i> {
             index,
             tests: index.tests.as_ref(),
             remarks: index.remarks.as_ref(),
-            staged: index.staged.as_deref(),
         }
     }
 }
