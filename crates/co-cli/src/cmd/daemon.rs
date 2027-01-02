@@ -210,6 +210,7 @@ use co_usage::{
     Tally,
 };
 use co_watch::{
+    checks::OwnChecks,
     dockerkeep::{
         self,
         DockerKeep,
@@ -776,6 +777,11 @@ impl Started {
             && let Err(error) = LookPrograms::below(state).end()
         {
             tracing::warn!(%error, "co daemon: a look for memories may run on until the next daemon starts");
+        }
+        if let Some(state) = reads.parent()
+            && let Err(error) = OwnChecks::programs(state).end()
+        {
+            tracing::warn!(%error, "co daemon: a check's program may run on until the next daemon starts");
         }
         if served.is_ok()
             && let Some(state) = reads.parent()

@@ -7,7 +7,6 @@ use std::{
         HashMap,
     },
     fmt,
-    mem,
     path::{
         Path,
         PathBuf,
@@ -159,6 +158,8 @@ pub struct Idle<'m> {
     now: BTreeMap<String, MemberNow>,
     /// The sessions of those at work.
     busy: BTreeSet<String>,
+    /// Those of them whose turn waits for a person's answer, and may never end.
+    stuck: BTreeSet<String>,
     /// The sessions of those whose rows all wait for an answer that no plan names.
     asked: BTreeSet<String>,
     cuts: Box<dyn Cuts + 'm>,
@@ -193,10 +194,16 @@ impl<'m> Idle<'m> {
             }
         };
         let busy = now.iter().filter(is_busy);
-        let busy = busy.map(|(session, _)| session.clone()).collect();
+        let busy: BTreeSet<String> = busy.map(|(session, _)| session.clone()).collect();
+        let is_stuck = |member: &&String| {
+            let sessions = sessions.as_ref().ok();
+            sessions.is_some_and(|all| machine.presence(member, all) == Presence::Stuck)
+        };
+        let stuck = busy.iter().filter(is_stuck).cloned().collect();
         Idle {
             now,
             busy,
+            stuck,
             asked,
             cuts: machine.cuts(),
         }
@@ -204,6 +211,11 @@ impl<'m> Idle<'m> {
 
     /// Whether an offer reaches `member`, who has the row in work already where `is_on` says so.
     pub fn hears(&self, member: &Member, is_on: bool) -> bool {
+        self.can_hear(member, is_on) && (is_on || !self.busy.contains(&member.session))
+    }
+
+    /// The same once the turn is over that may run in its chat.
+    fn can_hear(&self, member: &Member, is_on: bool) -> bool {
         let running = |session: CompanySession| !self.cuts.cut(&session);
         let fits = self.now.get(&member.session).is_some_and(|now| {
             let free = match now.doing() {
@@ -212,8 +224,7 @@ impl<'m> Idle<'m> {
             };
             free && now.put_to_rest.is_none()
         });
-        fits && (is_on || !self.busy.contains(&member.session))
-            && member.session.parse().is_ok_and(running)
+        fits && member.session.parse().is_ok_and(running)
     }
 }
 
@@ -238,7 +249,7 @@ impl Offering for LiveOffers {
         let store = self.store.reading();
         let roster = store.roster()?;
         let set = self.looks.settings();
-        let mut company = self.looks.company(&set);
+        let company = self.looks.company(&set);
         let MembersNow {
             now,
             asked,
@@ -266,18 +277,7 @@ impl Offering for LiveOffers {
                 None => Offer::Nobody(None),
             }
         });
-        let offers = offers.collect();
-        let told = mem::take(&mut round.told);
-        drop(round);
-        if company.offered(&told).is_err() {
-            // One task that does not read keeps the offers of no other from being recorded.
-            for one in told.chunks(1) {
-                if let Err(error) = company.offered(one) {
-                    tracing::warn!(%error, "co daemon: an offer is not recorded, so its member may hear of it again");
-                }
-            }
-        }
-        Ok(offers)
+        Ok(offers.collect())
     }
 
     fn asks_steps(&self) -> bool {
@@ -328,6 +328,27 @@ impl Offering for LiveOffers {
         let now = self.looks.company(&set).each_now(roster)?.into_iter();
         let at_work = now.filter(|(_, now)| now.has_taken());
         Ok(at_work.map(|(session, _)| session).collect())
+    }
+
+    fn heard(&self, tells: &[&Tell]) {
+        let rows = tells.iter().flat_map(|tell| {
+            tell.names.iter().map(|row| untaken::OfferedRow {
+                task: row.task.to_string(),
+                row: row.row.clone(),
+                member: tell.address.clone(),
+            })
+        });
+        let rows: Vec<untaken::OfferedRow> = rows.collect();
+        let set = self.looks.settings();
+        let mut company = self.looks.company(&set);
+        if company.offered(&rows).is_err() {
+            // One task that does not read keeps the offers of no other from being recorded.
+            for one in rows.chunks(1) {
+                if let Err(error) = company.offered(one) {
+                    tracing::warn!(%error, "co daemon: an offer is not recorded, so its member may hear of it again");
+                }
+            }
+        }
     }
 }
 
@@ -486,9 +507,22 @@ impl LiveOffers {
             Some(member.name.as_str()) == first && round.is_on(member, one)
         };
         let mut hearers: Vec<&Member> = others
-            .into_iter()
+            .iter()
+            .copied()
             .filter(|member| round.hears(member, one, mends(member)))
             .collect();
+        // Who did not hear of it yet and only ends a turn, or hears of enough others now, still can.
+        let can_hear = |member: &&Member| {
+            !one.heard.contains(&member.session)
+                && !round.idle.stuck.contains(&member.session)
+                && round.idle.can_hear(member, false)
+        };
+        if hearers.is_empty() {
+            return match others.iter().any(can_hear) {
+                true => Offer::Later,
+                false => Offer::Exhausted,
+            };
+        }
         // Whoever mends it already hears of it alone.
         if let Some(mender) = hearers.iter().copied().find(|member| mends(member)) {
             hearers = vec![mender];
@@ -574,8 +608,15 @@ impl LiveOffers {
                 }
                 None => To::from(&member.session),
             };
+            let rows = at.iter().cloned().chain(beside.iter().filter_map(|row| {
+                Some(Subtask {
+                    task: at.as_ref()?.task.clone(),
+                    row: row.id().to_owned(),
+                })
+            }));
             Tell {
                 of: at.clone().map(Matter::Row),
+                names: rows.collect(),
                 ..Tell::notice(to, text, Wake::Now)
             }
         });

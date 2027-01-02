@@ -369,7 +369,8 @@ pub trait Compiles: Send + Sync {
 
     /// Removes what the builds left of each repository that `open` does not name, and in the others each folder but main's and
     /// those of the open requests, which it names. That of a branch of ours that had none yet rests a while first. All of a
-    /// repository stays whose open requests are not known, which it names with none.
+    /// repository stays whose open requests are not known, which it names with none. Where the disk is short of room, any of
+    /// them goes in which nobody builds, those of requests first.
     fn keep_only(&self, open: &BTreeMap<Repo, Option<BTreeSet<Place>>>);
 
     /// How long the index of a head that a review was given at stays once its request is over, by the settings.

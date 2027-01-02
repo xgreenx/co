@@ -121,11 +121,11 @@ impl Manifest {
 
 /// What formatters did to the files they got.
 #[derive(Debug, Default, PartialEq, Eq)]
-pub(crate) struct Formatted {
+pub struct Formatted {
     /// Those they changed.
-    pub(crate) files: BTreeSet<String>,
+    pub files: BTreeSet<String>,
     /// Why one stays as it is.
-    pub(crate) why: Option<String>,
+    pub why: Option<String>,
 }
 
 impl Formatted {
@@ -173,7 +173,7 @@ enum Formatter {
 }
 
 /// Those of one repository.
-pub(crate) struct Formatters<'a> {
+pub struct Formatters<'a> {
     /// It gives the daemon's copy of forge.
     company: &'a Company<'a>,
     env: Env,
@@ -202,7 +202,7 @@ impl<'a> Formatters<'a> {
     ];
 
     /// Those with the variables of `env` and with `home` as their HOME, looked for in its `folders` too.
-    pub(crate) fn new(
+    pub fn new(
         company: &'a Company<'a>,
         env: &Env,
         (home, folders): (&'a Home, &'a ProgramFolders),
@@ -226,7 +226,7 @@ impl<'a> Formatters<'a> {
 
     /// Formats `files` of the repository in `root`, each by the settings nearest to it; one that no settings speak of stays.
     /// What one of them says or lacks keeps nothing of the others' work back.
-    pub(crate) fn run(&self, root: &Path, files: &[String]) -> Formatted {
+    pub fn run(&self, root: &Path, files: &[String]) -> Formatted {
         let is_file = |file: &&String| {
             fs::symlink_metadata(root.join(file)).is_ok_and(|found| found.is_file())
         };

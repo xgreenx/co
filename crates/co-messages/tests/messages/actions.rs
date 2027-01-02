@@ -414,8 +414,6 @@ fn with_nobody_there_it_waits_and_rings_nobody() {
             .map(|(_, ask)| ask.id)
             .collect();
         assert_eq!(waits, [sent.id]);
-        let left: Vec<MessageId> = mailroom.left_open(LEAD).asks;
-        assert_eq!(left, [sent.id], "its sender still waits for it");
     });
 }
 

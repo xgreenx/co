@@ -5,10 +5,10 @@ use std::sync::Arc;
 use co_core::{
     Build,
     ChangeName,
+    Compaction,
     ConfigError,
     Home,
     Refusal,
-    TEAM_LEAD,
     daemon::{
         Caller,
         Handler,
@@ -17,16 +17,19 @@ use co_core::{
         StoreId,
     },
 };
+use co_ledger::stages::Standing;
 use co_messages::{
     answer::Identify,
     messages::room::Room,
 };
 use co_review::{
     fresh::{
-        Due,
         FreshAsk,
         FreshRoute,
         Over,
+        Shortened,
+        ShortenedRoute,
+        ShortensRoute,
     },
     own_piece::{
         ActOn,
@@ -36,10 +39,14 @@ use co_review::{
         StrangeRoute,
     },
 };
+use co_session::transcript::Transcript;
 use co_store::{
-    action::Endings,
+    action::{
+        Act,
+        Action,
+        Endings,
+    },
     exchanges::Exchanges,
-    fresh_reviews::FreshReviews,
     roster::{
         Began,
         Change,
@@ -92,12 +99,10 @@ pub struct Freshness {
 
 impl Freshness {
     /// What leaves the conversation of the member that `caller` asks for to nobody. The first ask of a program that clears writes
-    /// down which conversation the session runs: whoever is written down so has it exchanged, or ended where it leads.
-    fn due(&self, caller: &Caller, asked: FreshAsk) -> Result<Option<Due>, Refusal> {
+    /// down which conversation the session runs: whoever is written down so has it exchanged.
+    fn due(&self, caller: &Caller, asked: FreshAsk) -> Result<Option<Over>, Refusal> {
         let session = self.identify.asking(caller)?.member;
         let session = session.as_str();
-        let set = self.looks.settings();
-        let company = self.looks.company(&set);
         let roster = self.store.reading().roster()?;
         let Some(member) = roster.by_session(session) else {
             return Ok(None);
@@ -119,7 +124,6 @@ impl Freshness {
             return Ok(None);
         };
         if running.conversation != conversation {
-            // Nobody wrote down that this one began: a clear would come again at each turn's end.
             if clears {
                 tracing::warn!(
                     member = member.name,
@@ -129,24 +133,15 @@ impl Freshness {
             return Ok(None);
         }
         let have = self.looks.assignments(&roster)?;
-        let left_open = || self.room.read(|mailroom| mailroom.left_open(session));
-        if let Some(ahead) = have.next(session) {
-            if clears {
-                // The chat keeps the name of its conversation: a clear would give it another.
-                self.next.ring();
-                return Ok(None);
-            }
-            let over = Over::next(ahead);
-            return Ok(over.and_then(|over| Due::from(over).leaving(left_open())));
-        }
-        let leads = FreshReviews::of(company.build)?.and_then(|rule| rule.leads);
-        let done = || self.room.read(|mailroom| mailroom.has_done(session));
-        let Some(rule) = leads.filter(|_| member.role == TEAM_LEAD && done()) else {
+        let Some(ahead) = have.next(session) else {
             return Ok(None);
         };
-        let last = self.conversations(company.build)?.last_call(&conversation);
-        let due = last.and_then(|last| Due::of_lead(rule, member, running.since, last));
-        Ok(due.and_then(|due| due.leaving(left_open())))
+        if clears {
+            // The chat changes its conversation by an exchange, which the daemon makes.
+            self.next.ring();
+            return Ok(None);
+        }
+        Ok(Over::next(ahead))
     }
 }
 
@@ -172,6 +167,116 @@ impl Freshness {
         }
         self.store
             .write(|write| write.add_rows(&[Change::Began(began.clone())], "began"))?;
+        Ok(())
+    }
+
+    /// Whether `conversation`, which the member that `caller` asks for runs, is longer than its role's may be by the settings. Never
+    /// for any other, for one that its chat is about to leave, for that of a review, which has room for the whole change, and for
+    /// one in which nothing is left to do.
+    fn shortens(&self, caller: &Caller, conversation: &str) -> Result<bool, Refusal> {
+        let session = self.identify.asking(caller)?.member;
+        let roster = self.store.reading().roster()?;
+        let running = roster.running.get(session.as_str());
+        let runs = running.is_some_and(|running| running.conversation == conversation);
+        let member = roster.by_session(session.as_str());
+        let Some(member) = member.filter(|_| runs) else {
+            return Ok(false);
+        };
+        let size = self.looks.settings().build.compaction(Some(&member.role))?;
+        let Some(size) = size.filter(Compaction::is_by_co) else {
+            return Ok(false);
+        };
+        let known = roster.known_to(session.as_str(), conversation);
+        let reviews = Action::keeper(known).is_some_and(|one| one.reviewed().is_some());
+        // Whoever keeps one conversation for all work has no other one for a review.
+        if reviews
+            && Exchanges::chats(&self.looks.settings(), &roster)?
+                .contains(session.as_str())
+        {
+            return Ok(false);
+        }
+        let have = self.looks.assignments(&roster)?;
+        if have.next(session.as_str()).is_some() {
+            return Ok(false);
+        }
+        let unread =
+            |error| Refusal::new(format!("the conversation did not read: {error}"));
+        let id = conversation.parse().map_err(Refusal::of)?;
+        let transcript =
+            Transcript::of_session(&self.home.claude_projects(), &id).map_err(unread)?;
+        let tokens = match transcript {
+            Some(transcript) => transcript.context().map_err(unread)?,
+            None => None,
+        };
+        Ok(tokens.is_some_and(|tokens| size.is_due(tokens)) && !self.is_done(known)?)
+    }
+
+    /// Whether nothing is left to do in a conversation that was given all of `known`, whose summary nobody would go on with: each is
+    /// over, or is the work on a row that waits for its merge alone.
+    fn is_done(&self, known: &[Action]) -> Result<bool, Refusal> {
+        let mut endings = Endings::of(self.store.reading());
+        let mut open = Vec::new();
+        for action in known {
+            if !endings.is_over(action).map_err(Refusal::of)? {
+                open.push(action);
+            }
+        }
+        if open.is_empty() {
+            return Ok(!known.is_empty());
+        }
+        let stages = self.looks.stages();
+        Ok(open.iter().all(|action| match &action.act {
+            Act::Work(row) => stages
+                .as_ref()
+                .and_then(|stages| stages.rows.get(row))
+                .is_some_and(Standing::awaits_merge),
+            _ => false,
+        }))
+    }
+
+    /// Logs what became of the shortening that the member of `caller` was asked for.
+    fn shortened(&self, caller: &Caller, done: &Shortened) -> Result<(), Refusal> {
+        let session = self.identify.asking(caller)?.member;
+        let roster = self.store.reading().roster()?;
+        let Some(member) = roster.by_session(session.as_str()) else {
+            return Ok(());
+        };
+        let Shortened {
+            conversation,
+            before,
+            after,
+            refused,
+        } = done;
+        let size = self.looks.settings().build.compaction(Some(&member.role))?;
+        let at = size.map(|size| size.at);
+        let member = &member.name;
+        if let Some(why) = refused {
+            tracing::warn!(
+                member,
+                conversation,
+                at,
+                why,
+                "a conversation was not shortened"
+            );
+        } else if after.zip(at).is_some_and(|(after, at)| after > at) {
+            tracing::warn!(
+                member,
+                conversation,
+                at,
+                before,
+                after,
+                "a shortened conversation is still too long"
+            );
+        } else {
+            tracing::info!(
+                member,
+                conversation,
+                at,
+                before,
+                after,
+                "a conversation was shortened"
+            );
+        }
         Ok(())
     }
 
@@ -287,6 +392,8 @@ impl Handler for Freshness {
             ActionRoute::NAME,
             BehindRoute::NAME,
             StrangeRoute::NAME,
+            ShortensRoute::NAME,
+            ShortenedRoute::NAME,
         ]
     }
 
@@ -300,6 +407,12 @@ impl Handler for Freshness {
             ActionRoute::NAME => ActionRoute::reply(ask, |ask| self.held(caller, ask)),
             BehindRoute::NAME => BehindRoute::reply(ask, |()| self.behind(caller)),
             StrangeRoute::NAME => StrangeRoute::reply(ask, |on| self.strange(caller, on)),
+            ShortensRoute::NAME => {
+                ShortensRoute::reply(ask, |of: String| self.shortens(caller, &of))
+            }
+            ShortenedRoute::NAME => {
+                ShortenedRoute::reply(ask, |done| self.shortened(caller, &done))
+            }
             _ => FreshRoute::reply(ask, |ask| self.due(caller, ask)),
         }
     }

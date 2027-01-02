@@ -70,7 +70,12 @@ struct Line {
 impl Line {
     /// Each hook of the company whose settings `build` holds.
     fn all(build: &Build) -> Result<impl Iterator<Item = &'static Line>, ConfigError> {
-        let compact = (!build.own_compactions()?.is_empty()).then_some(&COMPACT);
+        let window = build.compaction(None)?.map(|all| all.window);
+        let own = build.own_compactions()?;
+        let compact = own
+            .values()
+            .any(|at| Some(*at) > window)
+            .then_some(&COMPACT);
         Ok(LINES.iter().chain(compact))
     }
 

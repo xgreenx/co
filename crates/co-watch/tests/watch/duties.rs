@@ -810,6 +810,54 @@ fn a_turn_whose_second_post_fails_sends_the_first_once() {
     );
 }
 
+/// A duty that says what [`Script`] does, and keeps which of it reached its address.
+struct Keeps {
+    script: Script,
+    reached: Vec<String>,
+}
+
+impl Duty for Keeps {
+    const NAME: &'static str = "keeps";
+    const EVERY: Duration = Script::EVERY;
+    type Told = ScriptTold;
+    type Error = Infallible;
+
+    fn pass(
+        &mut self,
+        told: &mut ScriptTold,
+        now: Timestamp,
+    ) -> Result<Vec<Tell>, Infallible> {
+        self.script.pass(told, now)
+    }
+
+    fn posted(&mut self, tells: &[&Tell]) {
+        self.reached
+            .extend(tells.iter().map(|tell| tell.text.clone()));
+    }
+}
+
+/// Breaks: tell a duty of a message that did not go out, or that a team lead heard in its reader's place; or forget the one that
+/// went out in a turn that was cut, which is not sent again.
+#[test]
+fn a_duty_hears_which_of_its_messages_reached_their_address() {
+    let desk = Desk::new();
+    let mut duty = Keeps {
+        script: Script {
+            tells: vec![
+                ("manager", "first"),
+                ("no-such-role", "second"),
+                ("manager", "third"),
+            ],
+        },
+        reached: Vec::new(),
+    };
+    assert_eq!(desk.failing_after(1).turn(&mut duty), Passed::Failed);
+    assert_eq!(duty.reached, [""; 0]);
+    desk.duties.turn(&mut duty);
+    assert_eq!(duty.reached, ["first", "third"]);
+    assert_eq!(desk.messages(), 3, "the first went out once");
+}
+
 /// Three messages, the middle one to an address that nobody has: each goes out once, that one to a team lead. Breaks: end the
 /// turn at it, and the last is never told; or save nothing, and the first is told at each turn.
 #[test]

@@ -19,11 +19,6 @@ use co_sys::{
     Process,
     Size,
 };
-use rustix::process::{
-    Pid,
-    Signal,
-    kill_process,
-};
 use std::{
     collections::BTreeSet,
     ffi::{
@@ -64,8 +59,6 @@ const LOOK: Duration = Duration::from_secs(1);
 const LOOKS_A_COUNT: u32 = 5;
 /// How long the ended processes have to go.
 const GONE: Duration = Duration::from_secs(10);
-/// How long to wait before looking again whether they went.
-const AGAIN: Duration = Duration::from_millis(20);
 /// How long a program of the system may take to answer.
 const ASK: Duration = Duration::from_secs(60);
 /// The most that is kept of what a fenced program writes to each of its outputs.
@@ -560,61 +553,9 @@ impl Inside {
         }
     }
 
-    /// Ends all that runs inside, and waits until it is gone. A list of processes that does not read is asked for again.
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "the system announces the end of its own children alone"
-    )]
+    /// Ends all that runs inside, and waits until it is gone.
     fn end(&self) -> io::Result<()> {
-        let until = Instant::now() + GONE;
-        loop {
-            let left = match self.kill() {
-                Ok(0) => return Ok(()),
-                Ok(killed) => io::Error::other(format!("{killed} still run")),
-                Err(error) => error,
-            };
-            if Instant::now() >= until {
-                return Err(left);
-            }
-            thread::sleep(AGAIN);
-        }
-    }
-
-    /// Kills all that runs inside, and answers how many those were. Each is stopped before any is killed: one that runs on
-    /// could start another meanwhile. Where a list does not read, what was stopped by then is killed all the same.
-    fn kill(&self) -> io::Result<usize> {
-        let mut stopped = BTreeSet::new();
-        let listed = loop {
-            let mut running = match self.running() {
-                Ok(running) => running,
-                Err(error) => break Err(error),
-            };
-            running.retain(|process| stopped.insert(process.0));
-            if running.is_empty() {
-                break Ok(());
-            }
-            for process in running {
-                process.send(Signal::STOP);
-            }
-        };
-        for pid in &stopped {
-            Process(*pid).send(Signal::KILL);
-        }
-        listed.map(|()| stopped.len())
-    }
-}
-
-/// A process that is told to do something.
-trait Told {
-    /// Sends it `signal`; one that is gone needs none.
-    fn send(self, signal: Signal);
-}
-
-impl Told for Process {
-    fn send(self, signal: Signal) {
-        if let Some(pid) = Pid::from_raw(self.0) {
-            kill_process(pid, signal).ok();
-        }
+        Process::end_all(GONE, |_| self.running())
     }
 }
 

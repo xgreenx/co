@@ -53,6 +53,7 @@ pub use process::{
 pub use session::{
     LeadsGroup,
     NewSession,
+    Session,
 };
 pub use size::Size;
 pub use space::{

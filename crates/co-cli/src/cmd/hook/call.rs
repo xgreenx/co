@@ -22,8 +22,6 @@ use serde::{
     Serialize,
 };
 
-use crate::cmd::hook::values::Valued;
-
 /// The tool call in Claude Code's PostToolUse input: the tool, what it was given and what it answered, the fields
 /// that name the files it touched.
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -95,11 +93,6 @@ impl ToolInput {
         self.command.as_deref()?.split("<<").next()
     }
 
-    /// The command line before that text, with the values that it gives its names.
-    pub(crate) fn valued(&self) -> Valued {
-        Valued::of(self.before_text().unwrap_or_default())
-    }
-
     /// The words of the command line before the first text that it hands a command with `<<`.
     pub(crate) fn typed(&self) -> impl Iterator<Item = &str> {
         self.before_text().into_iter().flat_map(ToolInput::split)
@@ -143,13 +136,6 @@ pub struct ToolResponse {
     /// The file that holds the output, when it is too long for the conversation.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub persisted_output_path: Option<String>,
-    /// What Read read.
-    #[serde(
-        default,
-        deserialize_with = "Lenient::option",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub file: Option<ReadText>,
     /// The id of the command where it went to the background.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub background_task_id: Option<String>,
@@ -168,13 +154,6 @@ pub struct ToolResponse {
         skip_serializing_if = "Option::is_none"
     )]
     pub stopped_task: Option<String>,
-}
-
-/// The text that Read answers with.
-#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ReadText {
-    /// The lines that it read, without their numbers.
-    pub content: String,
 }
 
 /// The tools that write a file whole or in part.
@@ -339,25 +318,6 @@ impl ToolCall {
                 })
             }
         }
-    }
-
-    /// The same call, with the value of each name that its command line gives one in the name's place.
-    pub(crate) fn with_values(&self) -> ToolCall {
-        let mut call = self.clone();
-        if let Some(line) = &mut call.tool_input.command {
-            let before = line.find("<<").unwrap_or(line.len());
-            line.replace_range(..before, &self.tool_input.valued().line);
-        }
-        call
-    }
-
-    /// The same call, of which the conversation reads `printed` as its output.
-    pub(crate) fn reading(&self, printed: String) -> ToolCall {
-        let mut call = self.clone();
-        let answer = call.tool_response.get_or_insert_default();
-        answer.stdout = Some(printed);
-        answer.persisted_output_path = None;
-        call
     }
 
     /// Whether the output was too long for the conversation, which holds its start alone or its two ends.

@@ -1,7 +1,6 @@
 //! Slack's calls, each one run of curl with its token on curl's standard input: no list of processes shows it.
 
 use std::{
-    collections::BTreeMap,
     fmt,
     fs,
     io,
@@ -508,7 +507,7 @@ impl Slack {
             .text("write-out", ENDING)
             .command(Duration::from_secs(5))
             .cwd(&self.folder)
-            .env(Env(BTreeMap::new()));
+            .env(Env::system());
         let done = System::default()
             .run(&command)
             .map_err(|source| SlackCallError::Curl { method, source })?;

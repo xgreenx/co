@@ -40,6 +40,7 @@ use co_ledger::{
         Ends,
         Held,
         Hold,
+        Judged,
         Ledger,
         Level,
         Moment,
@@ -49,11 +50,13 @@ use co_ledger::{
         ReachError,
         Since,
         Sorting,
+        Wanted,
     },
 };
 use co_store::{
     Plan,
     log::LogRow as _,
+    spec::FeatureName,
     store::{
         CURRENT,
         ReadStore,
@@ -198,6 +201,60 @@ impl Office {
         Ok(ledger.hold(decision, &Moment::at(self.folder.store(), day.parse()?)))
     }
 
+    /// Whether `decision` is to be judged on `day`.
+    fn is_due(&self, decision: &Decision, day: &str) -> Result<bool, Box<dyn Error>> {
+        let ledger = self.ledger()?;
+        let decision = ledger.recorded(decision.id).ok_or("no such decision")?;
+        let moment = Moment::at(self.folder.store(), day.parse()?);
+        Ok(!ledger.to_judge([decision], &moment)?.is_empty())
+    }
+
+    /// Says that `decision` asks for `wanted`.
+    fn want(&mut self, decision: &Decision, wanted: Wanted) -> Outcome {
+        let signature = Signature {
+            by: BY,
+            at: AT.parse()?,
+        };
+        let ledger = self.ledger()?;
+        let (_, line) = ledger.want(decision.id, (wanted, &[]), "w", signature)?;
+        self.write(&line.line()?);
+        Ok(())
+    }
+
+    /// The features `names` of the task, as a decision asks for them.
+    fn features(&self, names: &[&str]) -> Wanted {
+        let name = |name: &&str| FeatureName::from(format!("{}/{name}", self.task.id));
+        Wanted::Features(names.iter().map(name).collect())
+    }
+
+    /// Whether each feature of `decision` was built, where it is to be judged.
+    fn built(&self, decision: &Decision) -> Result<Option<Vec<bool>>, Box<dyn Error>> {
+        let ledger = self.ledger()?;
+        let decision = ledger.recorded(decision.id).ok_or("no such decision")?;
+        let moment = Moment::at(self.folder.store(), TODAY.parse()?);
+        let due = ledger.to_judge([decision], &moment)?.pop();
+        Ok(due.map(|due| due.features.iter().map(|one| one.built).collect()))
+    }
+
+    /// Writes down that nobody can use `decision` again.
+    fn judge(&mut self, decision: &Decision) -> Outcome {
+        let signature = Signature {
+            by: "judge",
+            at: AT.parse()?,
+        };
+        let line = self.ledger()?.judge(
+            decision.id,
+            Judged {
+                note: None,
+                why: "built: it stands",
+            },
+            signature,
+            &self.approvals,
+        )?;
+        self.write(&line.line()?);
+        Ok(())
+    }
+
     /// The open rows `name` owns in the task's plan.
     fn own(&self, name: &str) -> Result<OwnRows, Box<dyn Error>> {
         let mut own = OwnRows::default();
@@ -238,6 +295,126 @@ impl Office {
     fn reach(&self, rows: &[&str], ends: Ends) -> Result<Reach, Box<dyn Error>> {
         Ok(Reach::of(self.rows(rows)?, ends)?)
     }
+}
+
+/// Breaks: wait for the end of one that has none; judge one for a task, or one with a last day, while it holds; or judge one
+/// that was replaced, by its successor or by a word that names others, or that nobody sorted.
+#[test]
+fn a_decision_is_judged_once_it_is_done() -> Outcome {
+    let mut office = Office::open()?;
+    let company = |ends| Reach::of(Level::Company, ends);
+    let wide = office.add("wide", "w", Some(company(Ends::Replaced)?))?;
+    let act = office.add("act", "w", Some(company(Ends::Used)?))?;
+    let last = Ends::On("2026-12-22".parse()?);
+    let dated = office.add("dated", "w", Some(company(last)?))?;
+    let open = office.add("open", "w", Some(office.reach(&["A"], Ends::Rows)?))?;
+    let built = office.add("built", "w", Some(office.reach(&["B"], Ends::Rows)?))?;
+    let whole = office.add("whole", "w", Some(office.reach(&[], Ends::Task)?))?;
+    let unsorted = office.add("unsorted", "w", None)?;
+    let due = |office: &Office, day: &str| {
+        [&wide, &act, &dated, &open, &built, &whole, &unsorted]
+            .map(|one| office.is_due(one, day).expect("the ledger"))
+    };
+    assert_eq!(
+        due(&office, TODAY),
+        [true, true, false, false, true, false, false]
+    );
+    assert!(office.is_due(&dated, "2026-12-23")?, "its last day is past");
+    office.close()?;
+    assert_eq!(
+        due(&office, TODAY),
+        [true, true, false, true, true, true, false]
+    );
+    let newer = Some(company(Ends::Replaced)?);
+    office.replace("newer", "w", newer, Some(&wide))?;
+    assert!(!office.is_due(&wide, TODAY)?, "the newer one is judged");
+    let withdrawn = office.add("gone", "w", Some(company(Ends::Replaced)?))?;
+    office.end(&withdrawn, "it fell away")?;
+    assert!(
+        !office.is_due(&withdrawn, TODAY)?,
+        "it held on until it fell away"
+    );
+    let signature = Signature {
+        by: BY,
+        at: AT.parse()?,
+    };
+    let (old, news) = (act.id, [dated.id]);
+    let line = office
+        .ledger()?
+        .end_replaced(old, &news, signature, &office.approvals)?;
+    office.write(&line.line()?);
+    assert!(!office.is_due(&act, TODAY)?, "another took its place");
+    Ok(())
+}
+
+/// Breaks: judge twice; or keep the word on a decision that was sorted anew since.
+#[test]
+fn a_judgement_counts_until_the_decision_is_sorted_anew() -> Outcome {
+    let mut office = Office::open()?;
+    let endless = || Reach::of(Level::Company, Ends::Replaced);
+    let one = office.add("one", "w", Some(endless()?))?;
+    office.judge(&one)?;
+    assert!(!office.is_due(&one, TODAY)?);
+    office.sort(&one, endless()?, Some("one, said better"))?;
+    assert!(office.is_due(&one, TODAY)?);
+    office.judge(&one)?;
+    assert!(!office.is_due(&one, TODAY)?);
+    Ok(())
+}
+
+/// Breaks: judge a decision while a row still builds what it asks for, or before anybody planned that; wait on for a feature
+/// whose row was dropped, or that its closed task left; or call one built that was not.
+#[test]
+fn a_decision_is_judged_once_each_feature_it_asks_for_has_ended() -> Outcome {
+    let mut office = Office::open()?;
+    let own = office.folder.root().join(&office.task.id);
+    fs::write(
+        own.join("spec.md"),
+        "| name | feature | state |\n|---|---|---|\n| Talk | It talks. | |\n| Files | It opens files. | |\n\
+         | Board | It has a board. | |\n| Old | It has a name. | done |\n| New | It sings. | |\n",
+    )?;
+    office.plan(
+        "| row | owner | feature | state |\n|---|---|---|---|\n| **A.** the page | dev-1 | Talk | open |\n\
+         | **B.** the log | dev-2 | Files | done |\n| **C.** the board | dev-3 | Board | dropped |\n",
+    )?;
+    let endless = || Reach::of(Level::Company, Ends::Replaced);
+    let mut asking = |names: &[&str]| -> Result<Decision, Box<dyn Error>> {
+        let one = office.add("one", "w", Some(endless()?))?;
+        office.want(&one, office.features(names))?;
+        Ok(one)
+    };
+    let (open, unplanned) = (asking(&["Files", "Talk"])?, asking(&["Files", "New"])?);
+    let (built, dropped) = (asking(&["Files", "Old"])?, asking(&["Board", "Files"])?);
+    let gone = asking(&["Gone"])?;
+    assert_eq!(office.built(&open)?, None);
+    assert_eq!(office.built(&unplanned)?, None);
+    assert_eq!(office.built(&built)?, Some(vec![true, true]));
+    assert_eq!(office.built(&dropped)?, Some(vec![false, true]));
+    assert_eq!(office.built(&gone)?, Some(vec![false]), "no line says it");
+    office.close()?;
+    assert_eq!(office.built(&open)?, Some(vec![true, false]));
+    assert_eq!(office.built(&unplanned)?, Some(vec![true, false]));
+    Ok(())
+}
+
+/// Breaks: keep the word on a decision whose features were named since; or judge it again for a feature it had named before, or
+/// for a word that it asks for nothing.
+#[test]
+fn a_feature_named_after_a_judgement_brings_a_new_one() -> Outcome {
+    let mut office = Office::open()?;
+    let endless = Reach::of(Level::Company, Ends::Replaced)?;
+    let one = office.add("one", "w", Some(endless))?;
+    office.judge(&one)?;
+    office.want(&one, office.features(&["Talk"]))?;
+    assert!(office.is_due(&one, TODAY)?);
+    office.judge(&one)?;
+    for wanted in [Wanted::Nothing, office.features(&["Talk"])] {
+        office.want(&one, wanted)?;
+        assert!(!office.is_due(&one, TODAY)?);
+    }
+    office.want(&one, office.features(&["Talk", "Files"]))?;
+    assert!(office.is_due(&one, TODAY)?);
+    Ok(())
 }
 
 /// The day every other check is made on.
@@ -413,7 +590,7 @@ fn a_moment_that_knows_the_tasks_opens_no_log_of_theirs() -> Outcome {
     Ok(())
 }
 
-/// Break: end a task's decision with its rows, or compare the last day with `<=`.
+/// Break: end a task's decision with its rows; compare the last day with `<=`; or take one that is only done for overturned.
 #[test]
 fn the_task_the_day_and_the_one_act_end_a_decision() -> Outcome {
     let mut office = Office::open()?;
@@ -430,6 +607,10 @@ fn the_task_the_day_and_the_one_act_end_a_decision() -> Outcome {
         Hold::Over(Over::Past(last))
     );
     assert_eq!(office.hold(&used, TODAY)?, Hold::Over(Over::Used));
+    for done in [Over::Used, Over::Rows, Over::Task] {
+        assert!(!done.is_overturned(), "{done}");
+    }
+    assert!(Over::Past(last).is_overturned());
     Ok(())
 }
 

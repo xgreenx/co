@@ -3,6 +3,7 @@
 //! notice, the lock, the reload and the memories a summon carries.
 
 use std::{
+    collections::BTreeMap,
     error::Error,
     fs::{
         self,
@@ -47,6 +48,7 @@ use std::{
 use co_adapters::{
     Adapter,
     AdapterError,
+    Ask,
     Card,
     Conversation,
     Counted,
@@ -60,6 +62,7 @@ use co_adapters::{
     program::{
         Locks,
         Program,
+        STATE,
     },
     usage::{
         ReadUsage,
@@ -94,7 +97,6 @@ use co_staff::{
     harness::{
         guard::{
             Answer,
-            Ask,
             ServiceCheck,
         },
         launcher::{
@@ -197,6 +199,13 @@ echo "started ${1:-c-$$}"
 exec sleep 30
 "#;
 
+/// A CLI that needs longer to end than a check waits for it, and says so as it is stopped. A stop before it wrote `trapped`
+/// ends it without a word.
+const LINGERING: &str = r#"trap 'echo x > "$HOME/stopping"; sleep 1; exit 0' TERM
+echo x > "$HOME/trapped"
+while :; do sleep 0.1; done
+"#;
+
 /// How long the plan of [`REFUSED`] refuses turns.
 const LIFTS: Duration = Duration::from_millis(100);
 
@@ -243,11 +252,7 @@ struct ServingUsage {
 }
 
 impl ReadUsage for ServingUsage {
-    fn read(
-        &self,
-        _home: &Path,
-        _env: &[(&'static str, String)],
-    ) -> Result<UsageRead, AdapterError> {
+    fn read(&self, _env: &[(&'static str, String)]) -> Result<UsageRead, AdapterError> {
         let mut child = Command::new("/bin/sh")
             .arg("-c")
             .arg(self.sh)
@@ -280,7 +285,7 @@ impl ServiceCheck for Answering {
             .collect())
     }
 
-    fn probe(&self, _address: SocketAddr, _ask: &Ask<'_>) -> Answer {
+    fn probe(&self, _address: SocketAddr, _ask: &Ask) -> Answer {
         Answer::Open(self.status)
     }
 }
@@ -302,8 +307,43 @@ impl ServiceCheck for Begun {
         }
     }
 
-    fn probe(&self, address: SocketAddr, ask: &Ask<'_>) -> Answer {
+    fn probe(&self, address: SocketAddr, ask: &Ask) -> Answer {
         self.service.probe(address, ask)
+    }
+}
+
+/// A check that tells when its probe began, and answers it with the status that it is handed then.
+struct Held {
+    begun: mpsc::Sender<()>,
+    status: Mutex<mpsc::Receiver<u16>>,
+}
+
+impl ServiceCheck for Held {
+    fn ports(&self, _pid: Pid) -> io::Result<Vec<SocketAddr>> {
+        Ok(vec![SocketAddr::from(([127, 0, 0, 1], 9001))])
+    }
+
+    fn probe(&self, _address: SocketAddr, _ask: &Ask) -> Answer {
+        let _ = self.begun.send(());
+        let status = self.status.lock().expect("one probe at a time");
+        match status.recv_timeout(PATIENCE) {
+            Ok(401) => Answer::Refused,
+            Ok(status) => Answer::Open(status),
+            Err(error) => Answer::Blind(error.to_string()),
+        }
+    }
+}
+
+impl Held {
+    /// The check, what tells that its probe began, and what hands it a status.
+    fn open() -> (Arc<Held>, mpsc::Receiver<()>, mpsc::Sender<u16>) {
+        let (begun, begins) = mpsc::channel();
+        let (answers, status) = mpsc::channel();
+        let held = Held {
+            begun,
+            status: Mutex::new(status),
+        };
+        (Arc::new(held), begins, answers)
     }
 }
 
@@ -455,7 +495,9 @@ impl Adapter for Script {
                 record: Arc::clone(&self.record),
                 sh,
             }),
-            None => Box::new(Plan),
+            None => Box::new(Plan {
+                home: self.record.folder().join(STATE),
+            }),
         }
     }
 }
@@ -480,7 +522,9 @@ impl Mail for Watching<'_> {
 }
 
 /// The vendor's report of its plan's usage: one limit, each read noted in the CLI's home with the env it was given.
-struct Plan;
+struct Plan {
+    home: PathBuf,
+}
 
 impl Plan {
     fn limit() -> PlanLimit {
@@ -494,12 +538,8 @@ impl Plan {
 }
 
 impl ReadUsage for Plan {
-    fn read(
-        &self,
-        home: &Path,
-        env: &[(&'static str, String)],
-    ) -> Result<UsageRead, AdapterError> {
-        let path = home.join("reads");
+    fn read(&self, env: &[(&'static str, String)]) -> Result<UsageRead, AdapterError> {
+        let path = self.home.join("reads");
         let noted = OpenOptions::new()
             .create(true)
             .append(true)
@@ -1859,14 +1899,199 @@ fn a_usage_read_that_opens_no_port_does_not_halt_the_member() {
     assert_eq!(place.record().limits, [Plan::limit()]);
 }
 
+/// Break: feed the prompt as the CLI starts, or never.
+#[test]
+fn a_service_that_wants_a_token_lets_the_prompt_in() {
+    let place = Place::new();
+    let mailbox = Mailbox::holding(&[1]);
+    let (check, begins, answers) = Held::open();
+    let launcher = place
+        .launch_serving(DONE, &mailbox, serving_guard(), check)
+        .open()
+        .expect("the launcher opens");
+    let stop = StopOnDrop(launcher.stopper());
+
+    thread::scope(|scope| {
+        scope.spawn(|| {
+            let (stop, begins) = (stop, begins);
+            begins.recv_timeout(PATIENCE).expect("the check began");
+            assert_eq!(place.state("prompts"), "", "no prompt before the answer");
+            answers.send(401).expect("the probe waits");
+            mailbox.over(1);
+            drop(stop);
+        });
+        launcher.run()
+    });
+
+    assert!(
+        place.state("prompts").contains("M-0001"),
+        "the prompt went in"
+    );
+    assert!(mailbox.told().is_empty(), "{:?}", mailbox.told());
+}
+
+/// No port ever shows, so the check waits for its whole window. Break: check on the launcher's own loop, or leave the check
+/// waiting for a process that the launcher stops, and the stop waits as long.
+#[test]
+fn a_stop_during_the_check_of_a_turn_waits_for_no_port() {
+    let place = Place::new();
+    let mailbox = Mailbox::holding(&[1]);
+    let check = Arc::new(Answering {
+        ports: Vec::new(),
+        status: 200,
+    });
+    let launcher = place
+        .launch_serving(DONE, &mailbox, serving_guard(), check)
+        .open()
+        .expect("the launcher opens");
+    let stop = StopOnDrop(launcher.stopper());
+
+    let (exit, took) = thread::scope(|scope| {
+        let driver = scope.spawn(|| {
+            let stop = stop;
+            assert!(waited(|| place.record().busy), "the turn runs");
+            drop(stop);
+            Instant::now()
+        });
+        let exit = launcher.run();
+        let ended = Instant::now();
+        (exit, ended - driver.join().expect("the driver"))
+    });
+
+    assert_eq!(exit, Exit::Signal(15));
+    assert!(took < Duration::from_secs(5), "the stop took {took:?}");
+    assert!(mailbox.told().is_empty(), "{:?}", mailbox.told());
+    assert_eq!(place.state("prompts"), "", "no prompt was fed");
+}
+
+/// The port is asked as the launcher stops the CLI. Breaks: take a port that closes by that for a fault, or pass over one that
+/// answers without a token.
+#[test]
+fn a_stop_during_the_check_halts_for_an_answer_and_not_for_a_closed_port() {
+    for (answer, halts) in [(None, false), (Some(200), true)] {
+        let told = told_as_stopped(answer);
+        assert_eq!(told.len(), usize::from(halts), "{answer:?}: {told:?}");
+    }
+}
+
+/// What the managers hear of a launcher that is stopped while it asks the port of its CLI, which answers with the status
+/// `answer` once it is being stopped, or closes.
+fn told_as_stopped(answer: Option<u16>) -> Vec<String> {
+    let place = Place::new();
+    let mailbox = Mailbox::holding(&[1]);
+    let (check, begins, answers) = Held::open();
+    let launcher = place
+        .launch_serving(LINGERING, &mailbox, serving_guard(), check)
+        .open()
+        .expect("the launcher opens");
+    let stop = StopOnDrop(launcher.stopper());
+
+    thread::scope(|scope| {
+        scope.spawn(|| {
+            let (stop, begins, answers) = (stop, begins, answers);
+            begins.recv_timeout(PATIENCE).expect("the check began");
+            assert!(waited(|| !place.state("trapped").is_empty()), "it runs");
+            drop(stop);
+            assert!(waited(|| !place.state("stopping").is_empty()), "it stops");
+            if let Some(status) = answer {
+                answers.send(status).expect("the probe waits");
+            }
+        });
+        launcher.run()
+    });
+
+    mailbox.told()
+}
+
+/// The CLI ends while its port is asked, and only then the port answers without a token. Break: tell of the exit ahead of what
+/// the check found, and the next summon starts.
+#[test]
+fn a_fault_found_after_the_turns_process_ended_halts_the_member() {
+    let place = Place::new();
+    let mailbox = Mailbox::holding(&[1]);
+    let (check, begins, answers) = Held::open();
+    let crash = "echo x >> \"$HOME/starts\"\nsleep 0.5\nexit 3\n";
+    let launcher = place
+        .launch_serving(crash, &mailbox, serving_guard(), check)
+        .open()
+        .expect("the launcher opens");
+    let stop = StopOnDrop(launcher.stopper());
+
+    thread::scope(|scope| {
+        scope.spawn(|| {
+            let (stop, begins) = (stop, begins);
+            begins.recv_timeout(PATIENCE).expect("the check began");
+            let ended = || !place.record().harness_runs();
+            assert!(waited(ended), "the process ended");
+            answers.send(200).expect("the probe waits");
+            mailbox.wait("the managers' notice", |steps| !steps.told.is_empty());
+            drop(stop);
+        });
+        launcher.run()
+    });
+
+    let told = mailbox.told();
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert!(told[0].contains("did not pass its check"), "{told:?}");
+    assert_eq!(place.state("starts").lines().count(), 1, "summoned once");
+}
+
+/// The read's process ends while its port is asked, and only then the port answers without a token. Break: let the read end
+/// before its check, and the next summon starts, or the launcher ends without a word of the fault.
+#[test]
+fn a_fault_found_after_the_usage_read_ended_halts_the_member() {
+    for stops in [false, true] {
+        halts_after_the_read(stops);
+    }
+}
+
+/// Checks that the member is halted before a summon, the launcher stopped ahead of the port's answer where it `stops`.
+fn halts_after_the_read(stops: bool) {
+    let place = Place::new();
+    fs::create_dir_all(place.folder().join("state")).expect("the CLI's home");
+    let mailbox = Mailbox::holding(&[1]);
+    let (check, begins, answers) = Held::open();
+    let launcher = place
+        .launch_reading(&mailbox, serving_guard(), check, "sleep 0.5")
+        .open()
+        .expect("the launcher opens");
+    let stop = Some(StopOnDrop(launcher.stopper()));
+
+    thread::scope(|scope| {
+        scope.spawn(|| {
+            let (mut stop, begins) = (stop, begins);
+            begins.recv_timeout(PATIENCE).expect("the check began");
+            let ended = || place.record().harness.is_none();
+            assert!(waited(ended), "the read ended");
+            if stops {
+                drop(stop.take());
+            }
+            // A launcher that waits for no check has the time to end, or to summon.
+            let (_waker, waiter) = mpsc::channel::<()>();
+            let _ = waiter.recv_timeout(Duration::from_millis(300));
+            let _ = answers.send(200);
+            mailbox.wait("the managers' notice", |steps| !steps.told.is_empty());
+            drop(stop);
+        });
+        launcher.run()
+    });
+
+    let told = mailbox.told();
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert!(told[0].contains("did not pass its check"), "{told:?}");
+    assert_eq!(place.state("starts"), "", "no summon started");
+}
+
 /// The settings of a serving CLI whose one port the check asks.
 fn serving_guard() -> Guarding {
     Guarding {
         clear: "unset -m 'SAMPLE_*'".to_owned(),
         ports: 1,
-        ask: "/probe/read".to_owned(),
-        body: "{}".to_owned(),
-        headers: Vec::new(),
+        ask: Ask {
+            path: "/probe/read".to_owned(),
+            body: "{}".to_owned(),
+            headers: BTreeMap::new(),
+        },
     }
 }
 

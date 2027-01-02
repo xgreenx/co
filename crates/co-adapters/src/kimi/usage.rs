@@ -13,7 +13,6 @@ use std::{
         TcpListener,
         TcpStream,
     },
-    path::Path,
 };
 
 use co_core::{
@@ -172,11 +171,7 @@ impl WebUsage {
 }
 
 impl ReadUsage for WebUsage {
-    fn read(
-        &self,
-        home: &Path,
-        env: &[(&'static str, String)],
-    ) -> Result<UsageRead, AdapterError> {
+    fn read(&self, env: &[(&'static str, String)]) -> Result<UsageRead, AdapterError> {
         let failed = |why| AdapterError::Usage {
             vendor: Vendor::Kimi,
             why,
@@ -187,7 +182,7 @@ impl ReadUsage for WebUsage {
             .port();
         let port = port.to_string();
         let args = ["web", "--json", "--port", &port].map(str::to_owned);
-        let server = Asked::start(Vendor::Kimi, (&self.program, &args), home, env)?;
+        let server = Asked::start(Vendor::Kimi, (&self.program, &args), env)?;
         let ready: Ready = serde_json::from_str(&server.line()?)
             .map_err(|error| failed(NoUsage::NoToken(error)))?;
         let served = ready.port();

@@ -125,6 +125,7 @@ use co_store::{
         TaskFile,
         Tasks,
         Telling,
+        UnfitError,
     },
     worked_on::WorkedOn,
 };
@@ -314,6 +315,9 @@ pub enum CompanyError {
     /// GitHub did not answer.
     #[error(transparent)]
     GitHub(#[from] GitHubError),
+    /// Nobody can tell whether a fact of a version fails.
+    #[error(transparent)]
+    Unfit(#[from] UnfitError),
     /// The settings of the questions a change is asked do not read.
     #[error(transparent)]
     Questions(#[from] QuestionsError),
@@ -810,7 +814,7 @@ impl Company<'_> {
         let planned = store.write(|write| {
             let planned = self.written(write, rewrite, known.clone())?;
             let planned = self.says_shares(rewrite.task_id, planned)?;
-            self.says_risk(planned)
+            self.says_risk(write, rewrite.task_id, planned)
         });
         planned.map_err(|error| self.counted(error))
     }
@@ -940,6 +944,7 @@ impl Company<'_> {
             took_over,
             owes,
             lost,
+            audits: Vec::new(),
         })
     }
 

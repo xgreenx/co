@@ -9,10 +9,12 @@ use co_core::{
     Stored,
     WATCHER,
 };
+use co_messages::messages::mailroom::Runners;
 use co_page::work::{
     Ask,
     Chat,
     Doing,
+    Lain,
     Lie,
     OfRow,
     Shown,
@@ -22,7 +24,10 @@ use co_page::work::{
 };
 use co_store::{
     action::Action,
-    roster::Change,
+    roster::{
+        Change,
+        Lent,
+    },
 };
 
 use crate::{
@@ -47,6 +52,17 @@ const BEGAN: u32 = 1;
 
 fn action() -> Action {
     ROW.parse().expect("an action")
+}
+
+/// `lie`, where the chat that runs the conversation does so since `second`.
+fn since(lie: Lie, second: u32) -> Lie {
+    match lie {
+        Lie::Here(lain) => Lie::Here(Lain {
+            runs: lain.runs.map(|_| at(second)),
+            ..lain
+        }),
+        other => other,
+    }
 }
 
 /// dev-1 works on the row Menu of T-0001, in a conversation that was begun for it. Nobody took Door; Prices of T-0004 is hidden.
@@ -310,19 +326,22 @@ fn a_hidden_ask_that_its_member_had_in_hand_hides_the_row() {
 }
 
 /// A message at the row has the row's key alone in `to`, whoever works there. Breaks: look for the names of members alone; leave out
-/// what waited at the row before the take, however long, or count what the work before this conversation read; or count a notice.
+/// what waited at the row before the take, however long, and what the work before this conversation never read, or count what that
+/// read; or count a notice.
 #[test]
 fn what_lies_at_the_row_counts_from_before_the_take() {
     const DAY: u32 = 24 * 3600;
     let hidden = format!("Please read {HIDDEN}.");
-    for (second, text, notice, told) in [
-        (TOOK + 11, "Which colour?", false, Some(1)),
-        (TOOK + DAY + 50, "Which colour?", false, Some(1)),
-        (TOOK + 2, "Which colour?", false, Some(0)),
-        (TOOK + 11, &*hidden, false, None),
-        (TOOK + DAY + 50, &*hidden, false, None),
-        (TOOK + DAY + 50, &*hidden, true, Some(1)),
-        (TOOK + 2, &*hidden, false, Some(0)),
+    for (second, text, notice, read, told) in [
+        (TOOK + 11, "Which colour?", false, false, Some(1)),
+        (TOOK + DAY + 50, "Which colour?", false, false, Some(1)),
+        (TOOK + 2, "Which colour?", false, true, Some(0)),
+        (TOOK + 2, "Which colour?", false, false, Some(1)),
+        (TOOK + 11, &*hidden, false, false, None),
+        (TOOK + DAY + 50, &*hidden, false, false, None),
+        (TOOK + DAY + 50, &*hidden, true, false, Some(1)),
+        (TOOK + 2, &*hidden, false, true, Some(0)),
+        (TOOK + 2, &*hidden, false, false, None),
     ] {
         for runs in [true, false] {
             let desk = Desk::of_row();
@@ -330,13 +349,22 @@ fn what_lies_at_the_row_counts_from_before_the_take() {
             let took = TOOK + 2 * DAY;
             desk.returns(TOOK + 5, DEV);
             desk.takes(took, "local_two", "dev-2");
-            desk.sends(second, "dev-3", text, |sent| {
+            let id = desk.sends(second, "dev-3", text, |sent| {
                 *sent = sent.clone().at_piece(&action());
                 sent.notice = notice;
             });
+            if read {
+                let mut runners = Runners::default();
+                runners.runs(action(), DEV);
+                desk.works.room.run(runners, None);
+                let marked = desk.works.room.mark_read(DEV, &[id], at(TOOK + 3));
+                assert_eq!(marked.expect("a mark"), [id]);
+            }
             let lain = desk.found.lain((1, Some(at(took + 1))), "local_two", runs);
             desk.finds(vec![Ok(lain)]);
-            let case = format!("{text} at {second}, notice: {notice}, runs: {runs}");
+            let case = format!(
+                "{text} at {second}, notice: {notice}, read: {read}, runs: {runs}"
+            );
             match (desk.work(), told) {
                 (Work::Chat(chat), Some(told)) => {
                     assert_eq!(chat.lines.len(), told, "{case}");
@@ -379,6 +407,7 @@ fn hidden_work_after_the_return_counts_while_the_conversation_goes_on() {
             desk.page.log("T-0008", TOOK + 10, DEV, body);
         }
         let lain = desk.found.lain((1, Some(at(BEGAN))), "local_rev", runs);
+        let lain = since(lain, TOOK + 20);
         desk.finds(vec![Ok(lain)]);
         desk.work()
     };
@@ -391,6 +420,50 @@ fn hidden_work_after_the_return_counts_while_the_conversation_goes_on() {
             assert_eq!(after, Work::NotShown(Why::Hidden), "{case}, {last}");
         }
     }
+}
+
+/// rev-1's chat got the conversation from dev-1's, which does hidden work elsewhere since. Breaks: count that work, and the row has no
+/// chat as long as rev-1 writes in it; or leave out what dev-1 did before its chat lost the conversation.
+#[test]
+fn hidden_work_counts_until_another_chat_has_the_conversation() {
+    for (second, shown) in [(TOOK + 9, false), (TOOK + 12, true)] {
+        let desk = Desk::of_row();
+        desk.returns(TOOK + 5, DEV);
+        desk.takes(TOOK + 7, "local_rev", "rev-1");
+        desk.says(TOOK + 30, "I go on.");
+        desk.page.log("T-0008", second, DEV, verdict(HIDDEN).into());
+        let lain = desk.found.lain((1, Some(at(BEGAN))), "local_rev", true);
+        desk.finds(vec![Ok(since(lain, TOOK + 10))]);
+        let work = desk.work();
+        assert_eq!(matches!(work, Work::Chat(_)), shown, "{second}: {work:?}");
+    }
+}
+
+/// rev-1's chat had the conversation for its summary alone. Break: tell what rev-1 wrote there as the work of dev-1.
+#[test]
+fn a_summary_by_somebody_else_is_no_work_on_the_row() {
+    let desk = Desk::of_row();
+    let lent = |second, actions: &[&str]| {
+        desk.logs(Change::Lent(Lent {
+            at: at(second),
+            session: "local_rev".into(),
+            folder: "/tmp".into(),
+            actions: actions
+                .iter()
+                .map(|one| one.parse().expect("an action"))
+                .collect(),
+        }));
+    };
+    desk.says(TOOK + 1, "I begin.");
+    lent(TOOK + 10, &[ROW]);
+    desk.says(TOOK + 11, "The summary.");
+    lent(TOOK + 12, &[]);
+    desk.says(TOOK + 20, "I go on.");
+    let told = desk.chat().lines.into_iter().map(|line| line.what);
+    assert_eq!(
+        told.collect::<Vec<_>>(),
+        [desk.said("I begin."), desk.said("I go on.")]
+    );
 }
 
 /// A page names its piece by plain fields, and the answer comes to it through JSON twice. Breaks: take a row for a review, or both at

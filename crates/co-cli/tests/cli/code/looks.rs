@@ -4,19 +4,13 @@ use std::{
     fmt::Write as _,
     fs,
     io::Write as _,
-    path::PathBuf,
     process::{
         Command,
         Stdio,
     },
 };
 
-use co_cli::cmd::hook::call::{
-    ToolCall,
-    ToolResponse,
-};
 use co_fixtures::github::Repo as _;
-use serde::Serialize;
 
 use super::{
     Asks,
@@ -27,7 +21,6 @@ use super::{
     STOP,
     World,
     long,
-    shell,
 };
 
 const TERRAFORM: &str = "provider \"aws\" {\n  region = \"eu\"\n}\n\n# Mail.\nresource \"queue\" \"mail\" {\n  name = \"mail\"\n\n  \
@@ -338,8 +331,7 @@ fn a_history_that_is_cut_says_how_it_goes_on() -> Outcome {
     Ok(())
 }
 
-/// Breaks: take one of several commits whose ids begin the same, or say that there is none; or let the hook behind a plain command
-/// fail at such a word.
+/// Breaks: take one of several commits whose ids begin the same, or say that there is none.
 #[test]
 fn a_short_id_of_several_commits_is_refused_with_their_names() -> Outcome {
     let world = World::new()?;
@@ -376,38 +368,6 @@ fn a_short_id_of_several_commits_is_refused_with_their_names() -> Outcome {
     }
     let whole = world.code(&["--at", one, "."])?;
     assert_ne!(whole.code, Some(2), "{whole}");
-
-    #[derive(Serialize)]
-    struct Shown {
-        session_id: &'static str,
-        tool_use_id: &'static str,
-        cwd: PathBuf,
-        #[serde(flatten)]
-        call: ToolCall,
-    }
-    let shown = Shown {
-        session_id: Asks::NAME,
-        tool_use_id: "toolu_1",
-        cwd: world.clone.clone(),
-        call: ToolCall {
-            tool_response: Some(ToolResponse {
-                stdout: Some("    let kept = Kept;".to_owned()),
-                ..ToolResponse::default()
-            }),
-            ..shell(&format!("git show {}:src/main.rs", &one[..4]))
-        },
-    };
-    let mut hook = world
-        .command(&["hook", "beside", "--room", "9000"])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()?;
-    let mut stdin = hook.stdin.take().ok_or("no standard input")?;
-    stdin.write_all(&serde_json::to_vec(&shown)?)?;
-    drop(stdin);
-    let beside = Done::of(hook.wait_with_output()?)?;
-    assert_eq!((beside.code, &*beside.stdout), (Some(0), ""), "{beside}");
     Ok(())
 }
 
@@ -613,8 +573,8 @@ fn a_text_that_stands_nowhere_as_written_is_looked_for_once_more() -> Outcome {
     Ok(())
 }
 
-/// Breaks: tell a short file of code by its outline; print it once more where it stands above; or print a long one whole, or one
-/// for which the answer has no room.
+/// Breaks: tell a short file of code by its outline, one with a line that no call shows too; print it once more where it stands
+/// above; or print a long one whole.
 #[test]
 fn a_short_file_of_code_comes_whole() -> Outcome {
     let world = World::new()?;
@@ -631,14 +591,17 @@ fn a_short_file_of_code_comes_whole() -> Outcome {
 
     let path = world.clone.join("src/main.rs");
     let wide = format!("{MAIN}// {}\n", "x".repeat(30_000));
-    for text in [long(MAIN), wide] {
-        fs::write(&path, text)?;
-        let outline = world.code(&["src/main.rs"])?.stdout;
-        assert!(outline.contains("     6  `stop`, function\n"), "{outline}");
-        assert!(!outline.contains(whole), "{outline}");
-        let text = world.types(&outline, "src/main.rs holds 7; `")?.stdout;
-        assert!(text.contains(whole), "{text}");
-    }
+    fs::write(&path, long(MAIN))?;
+    let outline = world.code(&["src/main.rs"])?.stdout;
+    assert!(outline.contains("     6  `stop`, function\n"), "{outline}");
+    assert!(!outline.contains(whole), "{outline}");
+    let text = world.types(&outline, "src/main.rs holds 7; `")?.stdout;
+    assert!(text.contains(whole), "{text}");
+
+    fs::write(&path, wide)?;
+    let parts = world.code(&["src/main.rs"])?.stdout;
+    assert!(parts.contains(whole), "{parts}");
+    assert!(parts.contains("the rest of `lines 1 to 21`"), "{parts}");
     Ok(())
 }
 

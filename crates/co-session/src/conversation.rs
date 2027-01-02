@@ -275,9 +275,9 @@ impl Transcript {
         Ok(metadata.modified()? >= since)
     }
 
-    /// How long a sibling silent is still read and its ids kept: the one window that [`Conversations::of`] and
-    /// [`Transcript::marks`] skip a sibling past, and that [`Reads::forget_stale`] lets its ids go past, so no id is
-    /// dropped that is still asked for.
+    /// How long a sibling silent is still read and its ids kept: the one window past which [`Conversations::of`] skips a
+    /// sibling without marks and [`Reads::forget_stale`] lets its ids go, so no id is dropped that is still asked for.
+    /// [`Transcript::marks`] asks every sibling for its marks, whatever its age.
     pub(crate) const RETAIN: Duration = Duration::from_secs(2 * 24 * 60 * 60);
 
     /// The moment [`Transcript::RETAIN`] before `now`, never before co began reading transcripts: a sibling written
@@ -323,9 +323,9 @@ impl Transcript {
 /// restarted from. A transcript that has not changed since is not opened; one that grew is read past its place. Each
 /// transcript is read under a lock of its own, so reads of two transcripts run at once and two reads of one take turns.
 /// Saved and read back, it lets a restarted daemon read a transcript it still looks at only where that grew. The ids of
-/// a transcript silent past [`Transcript::RETAIN`] are let go by [`Reads::forget_stale`], and such a transcript is not
-/// looked at as a sibling, so it is not read again; only a member's current transcript, read whatever its age, is read
-/// whole once after its ids are let go.
+/// a transcript silent past [`Transcript::RETAIN`] that holds no marks are let go by [`Reads::forget_stale`]: as a
+/// sibling it is asked for its marks alone, so its ids are not read again. Only a member's current transcript, read
+/// whatever its age, is read whole once after its ids are let go.
 #[derive(Default, Serialize, Deserialize)]
 pub struct Reads {
     marks: Grown<Marked>,
@@ -337,7 +337,7 @@ impl Reads {
     /// The name of what a transcript is read to: saved reads are read back only by a build that has the same. A change
     /// of what they take of a line, or of the form they are saved in, takes a new name, and every transcript is read
     /// again.
-    const NAME: &str = "13840470616c2c55178edfa2d9139018b0cd58efb29ed45ab5668505a07a39ac";
+    const NAME: &str = "544d4d0d022b2db5c4dab466fb3c505513e11474ec00939810d7d188953233fd";
 
     /// The reads [`Reads::save`] wrote at `path`; none when there is no file there, or a build that reads
     /// transcripts otherwise wrote it.
@@ -360,8 +360,8 @@ impl Reads {
 
     /// Lets go of the read-state a restarted daemon need not keep: the entry ids of a transcript removed, or silent past
     /// [`Transcript::RETAIN`] of `now` and holding no marks, and every trace of a removed one. The ids of such a silent
-    /// one are safe to drop because [`Conversations::of`] and [`Transcript::marks`] skip a sibling silent that long and
-    /// markless, so no read asks for them again; the ids of one that holds marks stay, so its stop is still linked to
+    /// one are safe to drop because [`Conversations::of`] skips a sibling silent that long and markless, and
+    /// [`Transcript::marks`] asks for the ids of none without marks, so no read asks for them again; the ids of one that holds marks stay, so its stop is still linked to
     /// the current transcript. The marks and prompts of a transcript whose file still exists are kept, each small, so a
     /// judge of it reads nothing anew. A file's time is read now, so a chat silent this long is let go even where its
     /// time stood still; a read that fails keeps the state, to lose none over a passing fault. Marks and prompts are
@@ -493,17 +493,16 @@ impl<T: Clone> Grown<T> {
 
 impl<T> Grown<T> {
     /// Whether the value an earlier read took of the file at `path` satisfies `is`, without reading the file now;
-    /// false when none was read, it is gone, or its slot is under a read.
+    /// false when none was read or it is gone. It waits for a read of that file to end, which holds no lock that this
+    /// one's caller has.
     fn kept_if(&self, path: &Path, is: impl Fn(&T) -> bool) -> bool {
         let slots = self.0.lock().whole();
         let Some(slot) = slots.get(path).map(Arc::clone) else {
             return false;
         };
         drop(slots);
-        match slot.try_lock() {
-            Ok(held) => held.as_ref().is_some_and(|(_, value)| is(value)),
-            _ => false,
-        }
+        let held = slot.lock().whole();
+        held.as_ref().is_some_and(|(_, value)| is(value))
     }
 
     /// Drops every transcript whose path `keep` refuses; a transcript under a read now is kept, since its slot cannot be

@@ -1923,8 +1923,8 @@ fn a_call_for_a_program_there_names_its_commit() {
     assert!(said.contains("invalid value 'main'"), "{said}");
 }
 
-/// Breaks: start a test here that lacks what the settings say it needs; send one away whose environment has it; or ask the
-/// same of a run that is no test.
+/// Breaks: start a test here that lacks what the settings say it needs; send one away whose environment has it; ask the same
+/// of a run that is no test; or pass over a test behind a program's own options.
 #[test]
 fn a_test_that_needs_what_is_not_here_waits_for_the_other_machine() {
     let (company, case) = Case::scripted("needs = [\"DATABASE_URL\"]");
@@ -1933,10 +1933,13 @@ fn a_test_that_needs_what_is_not_here_waits_for_the_other_machine() {
         "[leaves]\nmachine = \"work/other\"\nunseen = []\nthreads = 4\n",
     );
     let test = ["add", "--", "cargo", "test", "a_name"];
-    let said = case.passes("ada", &test);
-    assert!(said.contains("it waits for the other machine"), "{said}");
-    case.passes("ada", &["out", "1", "--because", "seen"]);
-    case.ended(1);
+    let behind_options = ["add", "--", "pnpm", "--filter", "web", "test"];
+    for (id, test) in [(1, &test[..]), (2, &behind_options)] {
+        let said = case.passes("ada", test);
+        assert!(said.contains("it waits for the other machine"), "{said}");
+        case.passes("ada", &["out", &id.to_string(), "--because", "seen"]);
+        case.ended(id);
+    }
 
     let clone = case.path("clone");
     let has = case
@@ -1946,10 +1949,10 @@ fn a_test_that_needs_what_is_not_here_waits_for_the_other_machine() {
         .expect("co runs");
     let said = String::from_utf8_lossy(&has.stdout);
     assert!(said.contains("it runs on this machine"), "{said}");
-    case.ended(2);
+    case.ended(3);
     let said = case.passes("ada", &["add", "--", "cargo", "check"]);
     assert!(!said.contains("it waits for the other machine"), "{said}");
-    case.ended(3);
+    case.ended(4);
 }
 
 /// A `gh` that knows one open request, somebody's.
@@ -3252,6 +3255,64 @@ fn pnpm_queues_its_tests_and_runs_the_rest_as_typed() {
     assert_eq!(queued.status.code(), Some(i32::from(QUEUED)), "{queued:?}");
     case.ended(1);
     assert_eq!(case.journal(), format!("{typed}pnpm test --run\n"));
+}
+
+/// What runs as it is typed stays in its clone where `[guard]` says so, and a call that is to end the turn is refused, since co
+/// is gone before the program ends. Breaks: start the program before the guard is asked; or drop `--last` without a word.
+#[test]
+fn what_runs_as_typed_keeps_to_its_guard_and_ends_no_turn() {
+    let (company, case) = Case::scripted("");
+    let lanes = company.at("build/lanes.toml");
+    let settings = fs::read_to_string(&lanes).expect("the settings");
+    let guard = "[guard.pnpm]\npast_clone = { install = [\"--dir\"] }\n";
+    fs::write(&lanes, format!("{settings}\n{guard}")).expect("the settings");
+    let journal = case.path("journal").display().to_string();
+    case.path("bin/pnpm")
+        .script(&format!("#!/bin/sh\necho \"pnpm $*\" >> '{journal}'\n"))
+        .expect("a program");
+    for (words, why) in [
+        (
+            &["pnpm", "--dir", "/elsewhere", "install"][..],
+            "leave out `--dir`",
+        ),
+        (&["pnpm", "--last", "build"], "Leave `--last` out"),
+        (&["--last", "pnpm", "build"], "Leave `--last` out"),
+    ] {
+        let mut command = case.co(&case.path("clone"), "ada");
+        let ran = command.args(words).output().expect("co runs");
+        let said = String::from_utf8_lossy(&ran.stderr);
+        assert!(
+            !ran.status.success() && said.contains(why),
+            "{words:?}: {said}"
+        );
+    }
+    assert_eq!(case.journal(), "");
+    let ran = case.stand_in("pnpm", &["install", "--last"]);
+    assert!(ran.status.success(), "{ran:?}");
+    assert_eq!(case.journal(), "pnpm install --last\n");
+}
+
+/// The run of a commit holds what its repository's row names, and one whose words need none of it holds nothing. Breaks: read
+/// the row on the other machine alone, or leave `alone_when` out.
+#[test]
+fn a_run_holds_what_the_row_of_its_repository_names() {
+    let (company, case) = Case::copied("true");
+    let row = "[repository.\"ada/engine\"]\nalone = \"port-1\"\nalone_when = \"opens\"\n";
+    fs::write(company.at("build/server.toml"), row).expect("the row");
+    let clone = case.path("clone");
+    fs::write(clone.join("page"), "").expect("a file");
+    let commit = clone.commit_all("a page");
+    for (id, test, held) in [(1, "opens", Some("port-1")), (2, "a_name", None)] {
+        let words = ["add", "--commit", commit.trim(), "--mac", "macos", "--"];
+        case.passes("ada", &[&words[..], &["cargo", "test", test]].concat());
+        case.ended(id);
+        let runs = Runs::home(&Home::at(case.home.path())).expect("the queue");
+        let entry = runs.one(id).expect("the run").entry;
+        let found = entry.what.held.map(|held| held.to_string());
+        assert_eq!(found.as_deref(), held, "{test}");
+    }
+    let listed = case.passes("ada", &["list", "--all"]);
+    assert_eq!(listed.matches(", holds port-1").count(), 1, "{listed}");
 }
 
 /// A mistyped command gets clap's hint, also where the settings don't read, which is said beside it. Breaks: answer with

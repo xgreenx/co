@@ -188,6 +188,8 @@ const START: Duration = Duration::from_secs(30);
 /// How long each `launchctl` may take: launchd starts a job that began a moment ago only after 30 seconds more, and gives
 /// its process time to end.
 const LAUNCH: Duration = Duration::from_secs(60);
+/// How long a shell that starts a job's program takes to become it, on a busy machine.
+const BEGINS: Duration = Duration::from_secs(5);
 /// How long a program may take from its first start on: on a busy machine a new one starts slowly.
 const FIRST: Duration = Duration::from_secs(120);
 /// How long the daemon has to answer a question of an update.
@@ -666,6 +668,8 @@ pub struct Waits {
     pub later: Duration,
     /// Each one of `launchctl`.
     pub launchd: Duration,
+    /// How long a job's new process may take to become the program that serves, once `launchctl` ran out of its time.
+    pub begins: Duration,
 }
 
 impl Default for Waits {
@@ -674,6 +678,7 @@ impl Default for Waits {
             first: FIRST,
             later: START,
             launchd: LAUNCH,
+            begins: BEGINS,
         }
     }
 }

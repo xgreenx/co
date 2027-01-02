@@ -439,6 +439,41 @@ impl OfLines {
         Ok(all.lines().last().ok_or("it said nothing")?.to_owned())
     }
 
+    /// Runs a cargo that compiles the same package each time by the words of each of `builds`, in order, and holds whether
+    /// the run told of it.
+    fn tells_of(&self, builds: &[(&str, bool)]) -> Outcome {
+        let commit = self.commit("one ")?;
+        let log = self.queue.runs.log(1);
+        let logs = log.parent().ok_or("a folder")?.display();
+        let cargo = self.queue.path("cargo");
+        let script = format!(
+            "#!/bin/sh\nmkdir -p ../../../target; exec >> \"$(ls '{logs}'/*.log | tail -n 1)\"\n\
+             echo '   Compiling outside v1.0.0'; echo '    Finished `test` profile'\n"
+        );
+        cargo.script(&script)?;
+        let cargo = cargo.to_string_lossy();
+        for (id, (words, is_told)) in (1..).zip(builds) {
+            let words: Vec<&str> =
+                [&*cargo].into_iter().chain(words.split(' ')).collect();
+            let what = What {
+                repo: Some("acme/tool".parse()?),
+                commit: Some(commit.clone()),
+                of_commit: true,
+                line: Some(Line::Request(7)),
+                lane: Lane::Short,
+                ..self.queue.what(&words)
+            };
+            let copies = self
+                .lanes
+                .copies(&"acme/tool".parse()?, Lane::Short, &self.queue.runs)
+                .ok_or("no copies")?;
+            self.queue.passes(what, copies)?;
+            let said = self.queue.runs.one(id)?.entry.compiled_anew;
+            assert_eq!(!said.is_empty(), *is_told, "{id}, {words:?}: {said:?}");
+        }
+        Ok(())
+    }
+
     /// The lanes of a company whose disk is always short.
     fn short_of_room(&self) -> Outcome<Lanes> {
         let file = self.queue.path("lanes.toml");
@@ -731,18 +766,7 @@ fn a_line_of_work_is_compiled_from_nothing_once_that_is_said() -> Outcome {
 /// feature or the toolchain.
 #[test]
 fn runs_of_other_tests_alone_are_of_one_build() -> Outcome {
-    let runs = OfLines::new()?;
-    let commit = runs.commit("one ")?;
-    let log = runs.queue.runs.log(1);
-    let logs = log.parent().ok_or("a folder")?.display();
-    let cargo = runs.queue.path("cargo");
-    let script = format!(
-        "#!/bin/sh\nmkdir -p ../../../target; exec >> \"$(ls '{logs}'/*.log | tail -n 1)\"\n\
-         echo '   Compiling outside v1.0.0'; echo '    Finished `test` profile'\n"
-    );
-    cargo.script(&script)?;
-    let cargo = cargo.to_string_lossy();
-    for (id, (words, is_told)) in (1..).zip([
+    OfLines::new()?.tells_of(&[
         ("test --workspace --test one -- a::test", false),
         ("test --workspace --test one -- another::test --exact", true),
         ("test --workspace --test one a_test", true),
@@ -750,22 +774,39 @@ fn runs_of_other_tests_alone_are_of_one_build() -> Outcome {
         ("test --workspace --test one --features more", false),
         ("test --workspace --test one --features more a_test", true),
         ("+other test --workspace --test one a_test", false),
-    ]) {
-        let words: Vec<&str> = [&*cargo].into_iter().chain(words.split(' ')).collect();
-        let what = What {
-            repo: Some("acme/tool".parse()?),
-            commit: Some(commit.clone()),
-            of_commit: true,
-            line: Some(Line::Request(7)),
-            lane: Lane::Short,
-            ..runs.queue.what(&words)
-        };
-        let copies =
-            runs.lanes
-                .copies(&"acme/tool".parse()?, Lane::Short, &runs.queue.runs);
-        runs.queue.passes(what, copies.ok_or("no copies")?)?;
-        let said = runs.queue.runs.one(id)?.entry.compiled_anew;
-        assert_eq!(!said.is_empty(), is_told, "{words:?}: {said:?}");
+    ])
+}
+
+/// Breaks: take a build into one folder for the one before of a build into another.
+#[test]
+fn the_first_build_into_a_folder_that_it_names_says_nothing() -> Outcome {
+    OfLines::new()?.tells_of(&[
+        ("build --target-dir /a/first", false),
+        ("build --target-dir /a/second", false),
+        ("build --target-dir=/a/third", false),
+        ("build --config build.target-dir='/a/third'", false),
+    ])
+}
+
+/// Breaks: tell of a build into a folder that it names, where another command may have built since.
+#[test]
+fn a_build_into_a_folder_that_others_build_into_says_nothing() -> Outcome {
+    let named = [
+        "build --target-dir /a/folder",
+        "build --target-dir=/a/folder",
+        "build --config build.target-dir='/a/folder'",
+    ];
+    for again in named {
+        OfLines::new()?.tells_of(&[
+            (again, false),
+            (
+                "build --manifest-path part/Cargo.toml --target-dir /a/folder",
+                false,
+            ),
+            (again, false),
+            ("build", false),
+            ("build", true),
+        ])?;
     }
     Ok(())
 }

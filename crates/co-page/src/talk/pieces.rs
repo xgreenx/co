@@ -98,7 +98,7 @@ pub(crate) enum Piece<'p> {
     Ended {
         row: RowName,
         end: RowEnd,
-        /// The rows that its merged design split it into.
+        /// The rows that its merged design split it into, without the parts of those.
         into: Vec<RowName>,
         /// Its pull requests that merged.
         prs: Vec<PullRequestRef>,
@@ -230,7 +230,7 @@ impl Logged<'_> {
             let merged = task.requests_of(row, Of::Any).filter(|pr| task.merged(*pr));
             let prs = merged.filter_map(|pr| task.shown_by(pr).cloned()).collect();
             let into = match ended.end {
-                RowEnd::GivenUp => task.with_parts(row).split_off(1),
+                RowEnd::GivenUp => task.parts_of(row).collect(),
                 RowEnd::Done => Vec::new(),
             };
             let piece = Piece::Ended {

@@ -563,7 +563,30 @@ fn chat(member: &str) -> UncalledChat {
         member: session(member),
         since: None,
         why: None,
+        beside: Vec::new(),
     }
+}
+
+/// Break: name only the first of the chats that one cause keeps closed.
+#[test]
+fn uncalled_names_each_chat_that_the_same_cause_keeps_closed() {
+    let desk = Desk::new();
+    let told = desk
+        .notices
+        .uncalled(&UncalledChat {
+            beside: vec![session("local_other"), session(LEAD)],
+            ..chat(ME)
+        })
+        .unwrap_or_else(|why| panic!("{why}"));
+    let text = desk.room.logged(told.id).text;
+    let lead = desk.notices.uncalled(&chat(LEAD));
+    let lead = desk
+        .room
+        .logged(lead.unwrap_or_else(|why| panic!("{why}")).id);
+    let lead = lead.text.strip_prefix("The chat of ").unwrap();
+    let (lead, _) = lead.split_once(" (").unwrap();
+    let all = format!(" The same holds for local_other, {lead}.");
+    assert!(text.contains(&all), "{text}");
 }
 
 /// Break: name neither the conversation that the chat opens nor since when.
@@ -623,6 +646,7 @@ fn uncalled_says_since_when_and_why_the_chat_does_not_start() {
                 member: session(ME),
                 since: Some(since.into()),
                 why: Some(why),
+                beside: Vec::new(),
             })
             .unwrap_or_else(|why| panic!("{why}"));
         assert_eq!(

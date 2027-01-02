@@ -34,12 +34,9 @@ use serde::{
     Serialize,
 };
 
-use crate::{
-    place::{
-        Number,
-        Place,
-    },
-    talk::pieces::Piece,
+use crate::place::{
+    Number,
+    Place,
 };
 
 /// The file's name in the folder of the owner's words.
@@ -81,20 +78,8 @@ impl Upto {
         alone.map_or(self.of(task), |alone| alone.max(self.of(task)))
     }
 
-    /// Whether it leaves `piece`, which stands at `place` in the talk of `task`, unread.
-    pub(crate) fn leaves(&self, task: &TaskId, place: &Place, piece: &Piece<'_>) -> bool {
-        match piece {
-            // A day is as unread as any of its merges.
-            Piece::Merged(merges) => {
-                let mut merges = merges.iter();
-                merges.any(|merge| self.passes(task, &merge.rows, &merge.place()))
-            }
-            _ => self.passes(task, piece.row(), place),
-        }
-    }
-
     /// Whether `place` lies above all that the owner was shown of `task` as a whole and at each of `rows`.
-    fn passes<'r>(
+    pub(crate) fn passes<'r>(
         &self,
         task: &TaskId,
         rows: impl IntoIterator<Item = &'r RowName>,

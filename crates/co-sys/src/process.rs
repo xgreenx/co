@@ -275,6 +275,23 @@ impl Process {
         })
     }
 
+    /// The process that started it, or the one that took it over once that was gone. None when no process runs at this pid or
+    /// it is another user's.
+    #[cfg(target_os = "macos")]
+    pub(crate) fn parent(self) -> Option<Process> {
+        let parent = self.table()?.pbi_ppid;
+        i32::try_from(parent).ok().map(Process)
+    }
+
+    /// The process that started it, or the one that took it over once that was gone. None when no process runs at this pid.
+    #[cfg(not(target_os = "macos"))]
+    pub(crate) fn parent(self) -> Option<Process> {
+        let stat = std::fs::read_to_string(format!("/proc/{}/stat", self.0)).ok()?;
+        // After the name, which ends at the last `)`, the parent is the second field.
+        let mut fields = stat.rsplit_once(')')?.1.split_whitespace();
+        fields.nth(1)?.parse().ok().map(Process)
+    }
+
     /// The memory the process holds, in bytes, as Activity Monitor and `footprint` count it: what is its own, the
     /// compressed part too. None when no process runs at this pid or it is another user's.
     #[cfg(target_os = "macos")]

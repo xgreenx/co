@@ -24,7 +24,10 @@ use super::{
     Member,
     Roster,
 };
-use crate::task::Task;
+use crate::{
+    action::Action,
+    task::Task,
+};
 
 /// A member put to rest: it gets no look, no free row, no call for a review and no reminder of a later look. It
 /// ends its open requests and answers what it owes; from then on its messages wait unread until its rest ends, as its rows
@@ -100,6 +103,15 @@ impl Roster {
             rests.map(move |rest| rest.start.max(*since)..rest.end.min(until))
         });
         rests.filter(|rest| !rest.is_empty()).collect()
+    }
+
+    /// The member, by its session, whose chat had the conversation of one of `actions` at `at` for its summary alone; none where none
+    /// had, and while it has it still.
+    pub fn lent_to(&self, actions: &[Action], at: Timestamp) -> Option<&str> {
+        let loans = actions.iter().filter_map(|action| self.loans.get(action));
+        let mut loans = loans.flatten();
+        let loan = loans.find(|(_, loan)| loan.contains(&at));
+        loan.map(|(session, _)| session.as_str())
     }
 
     /// Ends the rest of the member `name` at `at`, where one stands.

@@ -167,14 +167,6 @@ by = "manager"
 switch = { file = "fresh.toml", key = "rest.summed_before" }
 
 [[feature]]
-name = "an empty conversation for a lead"
-does = "begins an empty conversation for a team lead whose calls read more than a number of tokens, with a page of what goes on"
-why = "a new company has not measured what its leads' conversations cost"
-needs = "a number of tokens above which a new start is cheaper"
-by = "team-lead"
-switch = { file = "fresh.toml", key = "leads" }
-
-[[feature]]
 name = "a conversation for each row"
 does = "has a chat go on with its next row or review in the conversation of that one, which whoever goes on with it gets too"
 why = "a chat of the app does not start on every file, and nobody has tried yet on which it does here"
@@ -247,22 +239,6 @@ by = "manager"
 switch = { file = "lanes.toml", key = "silent" }
 
 [[feature]]
-name = "whole functions beside a plain read or search"
-does = "adds each function whole of which a plain read or search showed a part"
-why = "a new company sets first how long a command may wait for it"
-needs = "`[plain_code]` with that time, `within`"
-by = "team-lead"
-switch = { file = "triggers.toml", key = "plain_code" }
-
-[[feature]]
-name = "who uses a searched name"
-does = "adds the places that use a name to a search for it"
-why = "the places share the room of a hook with the functions, so a new company chooses"
-needs = "`callers = true` under `[plain_code]`"
-by = "team-lead"
-switch = { file = "triggers.toml", key = "plain_code.callers" }
-
-[[feature]]
 name = "the outline of a changed file"
 does = "adds to a review the head of each changed file and a line for each item that the change leaves as it is"
 why = "it takes room that the code around a change fills"
@@ -277,6 +253,14 @@ why = "it costs money: a question for each ten new texts"
 needs = "a yes to what the first pass over all texts costs"
 by = "manager"
 switch = { file = "memory.toml", key = "describes" }
+
+[[feature]]
+name = "only notes among the memories found"
+does = "what is found beside a member's step comes from the members' notes alone, and a note goes with the decision that it rests on"
+why = "a new company has few notes, and its decisions and texts are all that there is to find"
+needs = "enough notes that hold what the members look for"
+by = "manager"
+switch = { file = "memory.toml", key = "looks.clean" }
 
 [[feature]]
 name = "memories found by situations"

@@ -33,6 +33,7 @@ use crate::{
     away::{
         Git,
         Host,
+        Name,
         Stays,
     },
     cache::SlowServer,
@@ -118,6 +119,9 @@ pub struct What {
     pub front: Option<String>,
     /// Whether nothing runs beside it.
     pub alone: bool,
+    /// What it holds while it runs on this machine, such as a port: no other run here that holds the same goes beside it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub held: Option<Name>,
     /// Why only this machine can answer it.
     pub mac: Option<String>,
     /// Why only another machine may run it: with that one silent it waits, and never takes a turn here.
@@ -217,6 +221,7 @@ impl What {
             lane: Lane::Main,
             front: None,
             alone: false,
+            held: None,
             mac: None,
             server: None,
             public: false,

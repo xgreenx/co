@@ -84,6 +84,9 @@ pub struct Text {
     pub kept_by: Option<TaskId>,
     /// The one task that it holds for; none for one that reaches further.
     pub task: Option<String>,
+    /// The repositories that it holds for, as `owner/name` globs; empty for one that holds in any, or where nobody said.
+    #[serde(default)]
+    pub repositories: Vec<String>,
     /// What a decision says, which its `words` hold beside what the owner was asked; none for another text.
     pub says: Option<Says>,
     /// The file that it is a part of; none for one of the store.

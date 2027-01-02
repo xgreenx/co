@@ -1,5 +1,6 @@
-//! `co memory learned`: what each member of a task says it learned on it, a note it wrote or nothing, before its close
-//! or after it, and who has not said it yet.
+//! What a member says it learned on a task or in one of its rows, before its close or after it: a note it wrote, a
+//! sentence that is no note yet, or nothing; and who has not said it yet. A row's end may offer drafts of its summary,
+//! and [`Company::draft_of`] gives back the one a member names.
 
 use co_core::{
     Body,

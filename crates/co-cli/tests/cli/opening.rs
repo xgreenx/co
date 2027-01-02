@@ -344,7 +344,11 @@ impl Case {
             joins: Some("Page".to_owned()),
             ..TakeSaid::default()
         };
-        let joins = Taken { said, ..*took };
+        let joins = Taken {
+            repos: vec![REPO.parse()?],
+            said,
+            ..*took
+        };
         self.folder.append(&self.task, &dev, joins.into(), None)?;
         self.folder.append(&self.task, &dev, linked(URL), None)?;
         let of = PrRow {
@@ -423,9 +427,10 @@ impl Case {
 }
 
 /// A chat comes to a row that waited, with another one of its request. Breaks: leave out what its member read and did not answer,
-/// however long, the finding that stands, what was decided for the row, its other row, or how its checks ended; ask GitHub for a
-/// request that the daemon does not keep, say that this one was run, or leave unsaid that it is still to run; or write anything
-/// down before the chat holds it.
+/// however long, the finding that stands, what was decided for the row, its other row, or how its checks ended; give its author the
+/// change as a reviewer reads it, or the form of a review; ask GitHub for a
+/// request that the daemon does not keep, say that this one was run, or leave unsaid that it is still to run; leave out the command that
+/// prints the code of its files; or write anything down before the chat holds it.
 #[test]
 fn a_row_is_opened_with_all_that_came_for_it() -> Outcome {
     for keeps in [true, false] {
@@ -463,6 +468,21 @@ fn a_row_is_opened_with_all_that_came_for_it() -> Outcome {
         let known = if keeps { 2 } else { 1 };
         assert_eq!(commands, ran[..known]);
         assert_eq!(opened.left, ran[known..]);
+        for call in &opened.calls {
+            for of_review in
+                ["The review of ", "## The form of your review", "diff --git"]
+            {
+                assert!(!call.printed.contains(of_review), "{of_review}: {call:?}");
+            }
+        }
+        let code = opened.marks.code.as_ref().ok_or("no code is named")?;
+        let command = format!(" code --at {REPO}@HEAD src/page.ts`");
+        assert!(code.contains(&command), "{code}");
+        assert!(
+            code.contains(&format!("the head of {URL} is not known")),
+            "{code}"
+        );
+        assert!(printed.contains(&format!("{code}\n")), "{printed}");
         if keeps {
             let stands = &opened.calls[1].printed;
             assert!(stands.contains("checks: failed: `ci`"), "{stands}");

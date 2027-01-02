@@ -225,6 +225,7 @@ use co_core::{
         StoreKind,
     },
 };
+use co_github::Work;
 use co_messages::{
     files::{
         Files,
@@ -740,12 +741,14 @@ impl Cli {
         let matches = command.try_get_matches_from_mut(args)?;
         let cli = match matches.subcommand() {
             Some((name, words)) if programs.contains(name) => {
+                let last = matches.get_flag("last");
                 ProgramArgs::from_arg_matches(words).map(|args| Cli {
                     command: Area::Start(StartCommand {
                         name: name.to_owned(),
                         args,
+                        last,
                     }),
-                    last: matches.get_flag("last"),
+                    last,
                 })
             }
             _ => Cli::from_arg_matches(&matches),
@@ -899,7 +902,8 @@ impl Cli {
             built_from: provenance::committed(),
         }
         .serve();
-        System::tell_ended(Used::ended);
+        // What the daemon tells its parts by: the first one given stays.
+        System::tell_ended(Work::ended);
         let env = Env::current();
         let (is_last, is_read_on) = (self.last, self.is_read_on());
         let mut out = Piped::new(io::stdout());

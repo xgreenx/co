@@ -459,6 +459,11 @@ impl Standing {
         Some(Kept::asked(self.ci.clone()?, self.ci_read?))
     }
 
+    /// Its head, as its checks were last read; none where they are not read yet.
+    pub fn head(&self) -> Option<&Sha> {
+        self.ci.as_ref().map(|ci| &ci.head)
+    }
+
     /// The path of each file it changes at its head, and the old path of each it renames; none where they are not read
     /// yet, or GitHub did not tell all.
     pub fn files(&self) -> Option<Vec<String>> {

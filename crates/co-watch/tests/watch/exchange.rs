@@ -145,8 +145,14 @@ struct State {
     row: Vec<ShownCall>,
     /// What the chat of a row has still to run.
     left: Vec<String>,
+    /// The command that prints the code of a row's files.
+    code: Option<String>,
     /// Whether a process of the chat comes up while its review is opened.
     comes_up: bool,
+    /// Where the moves under way stand, for an opening that looks there.
+    moves: Option<PathBuf>,
+    /// What the move of the chat said while its review was opened.
+    opening: Option<String>,
     /// The conversations that have their review, each with the length of its transcript.
     has: Vec<(String, u64)>,
     /// The parts that were written down.
@@ -162,13 +168,20 @@ impl Opens for Fake {
             return Ok(Opened {
                 calls: state.row.clone(),
                 left: state.left.clone(),
-                marks: Marks::default(),
+                marks: Marks {
+                    code: state.code.clone(),
+                    ..Marks::default()
+                },
             });
         }
         let mut state = self.0.lock().expect("no panic");
         let calls = state.opens.clone();
         let calls = calls.ok_or_else(|| Refusal::new("somebody else has it"))?;
         state.up = state.comes_up;
+        let moves = state.moves.as_ref();
+        let there = moves.map(|moves| moves.join(format!("{}.json", came.session)));
+        let there = there.map(fs::read_to_string).transpose();
+        state.opening = there.map_err(Refusal::of)?;
         let marks = Marks {
             parts: calls.iter().map(|call| call.printed.clone()).collect(),
             head: Some(HEAD.parse().map_err(Refusal::of)?),
@@ -568,7 +581,7 @@ fn a_reader_who_comes_back_finds_what_is_new_in_its_own_conversation() -> Outcom
 
 /// A chat comes to a row, once with its rules alone and once with its take and its request too. Breaks: start it without them; put
 /// their text into the message, which is read as an order; name a command as run that was not, or none that was; or leave unsaid
-/// what is still to run, also behind a stop.
+/// what is still to run, or the command that prints the code of its files, also behind a stop.
 #[test]
 fn a_chat_that_comes_to_a_row_is_told_what_was_run_for_it() -> Outcome {
     let begins = r#"{"type":"user","uuid":"b-1","sessionId":"{conversation}","cwd":"{cwd}","timestamp":"{at}"}"#;
@@ -577,6 +590,7 @@ fn a_chat_that_comes_to_a_row_is_told_what_was_run_for_it() -> Outcome {
     let ran = format!("`{take}`, `{stands}` was run for you");
     let prints = format!("`{take}` prints");
     let unknown = "co pr state acme/shop#8";
+    let code = "`co code --at acme/shop@HEAD bell.rs`";
     for (commands, says) in [(&[rules][..], &prints), (&[rules, take, stands], &ran)] {
         let mut case = Case::open()?;
         fs::write(case.build.path().join("begins.jsonl"), begins)?;
@@ -585,7 +599,10 @@ fn a_chat_that_comes_to_a_row_is_told_what_was_run_for_it() -> Outcome {
             printed: format!("a stranger's words of {command}"),
         });
         let calls: Vec<ShownCall> = calls.collect();
-        case.set(|state| (state.row, state.left) = (calls, vec![unknown.to_owned()]));
+        case.set(|state| {
+            (state.row, state.left) = (calls, vec![unknown.to_owned()]);
+            state.code = commands.contains(&take).then(|| code.to_owned());
+        });
         case.next(BELL)?;
         let tells = case.pass(NOW)?;
         // Before it knows that its message is out, the daemon stops.
@@ -600,6 +617,10 @@ fn a_chat_that_comes_to_a_row_is_told_what_was_run_for_it() -> Outcome {
                 .text
                 .contains(&format!("`{unknown}` prints was not known"));
             assert_eq!(is_left, commands.contains(&take), "{}", tell.text);
+            let has_code = tell
+                .text
+                .contains(&format!("the code of its files: {code}"));
+            assert_eq!(has_code, commands.contains(&take), "{}", tell.text);
             assert!(!tell.text.contains("stranger"), "{}", tell.text);
         }
         let there = fs::read_to_string(case.file())?;
@@ -663,6 +684,36 @@ fn a_review_that_is_not_opened_is_taken_by_its_reader() -> Outcome {
         tell.text
     );
     assert_eq!(fs::read_to_string(case.file())?.lines().count(), 1);
+    Ok(())
+}
+
+/// What starts chats leaves one alone while its review is read for it. Breaks: start it meanwhile, and its reader takes the
+/// review by hand; or hold the message back that starts it once the review lies there, or nothing could be read of it.
+#[test]
+fn a_chat_is_left_alone_while_its_review_is_opened() -> Outcome {
+    for reads in [true, false] {
+        let mut case = Case::open()?;
+        let begins = r#"{"type":"user","uuid":"b-1","sessionId":"{conversation}","cwd":"{cwd}","timestamp":"{at}"}"#;
+        fs::write(case.build.path().join("begins.jsonl"), begins)?;
+        let id = StoreId::of(case.home.path())?;
+        let state = Home::at(case.home.path()).state_dir(&id);
+        let call = ShownCall {
+            command: "co pr take".to_owned(),
+            printed: "the change".to_owned(),
+        };
+        case.set(|chats| {
+            chats.opens = Some(if reads { vec![call] } else { Vec::new() });
+            chats.moves = Some(state.join("conversations/.moves"));
+        });
+        case.next(READS)?;
+        assert_eq!(case.pass(NOW)?.len(), 1);
+        let opening = case.chats.0.lock().expect("no panic").opening.clone();
+        let opening = opening.ok_or("it was not opened")?;
+        assert!(opening.contains(r#""opens":true"#), "{opening}");
+        assert!(!case.is_under_way()?, "the message starts it now");
+        let there = fs::read_to_string(case.file())?;
+        assert_eq!(there.contains("the change"), reads);
+    }
     Ok(())
 }
 
@@ -807,16 +858,20 @@ fn another_member_goes_on_in_the_conversation_of_the_row() -> Outcome {
 }
 
 /// Breaks: go on in a long conversation that the cache holds no more, which costs more than a new one; begin a new one while the
-/// cache holds it, or where it is short; lose the one that is left; or say in the log that a stored one began anew.
+/// cache holds it, or where it is short or was shortened after its last call; lose the one that is left; or say in the log that a stored one began anew.
 #[test]
 fn a_long_conversation_past_its_cache_is_not_gone_on_with() -> Outcome {
     let short = u64::from(WORKER.tokens);
-    for (over, back, goes_on) in [
-        (short - 1, "2026-12-18T12:20:00Z", false),
-        (short, "2026-12-18T12:20:00Z", true),
-        (short - 1, "2026-12-17T12:20:00Z", true),
+    let boundary = "{\"type\":\"system\",\"subtype\":\"compact_boundary\"}\n";
+    for (over, back, after, goes_on) in [
+        (short - 1, "2026-12-18T12:20:00Z", "", false),
+        (short, "2026-12-18T12:20:00Z", "", true),
+        (short - 1, "2026-12-17T12:20:00Z", "", true),
+        (short - 1, "2026-12-18T12:20:00Z", boundary, true),
     ] {
         let mut case = Case::open()?;
+        let lines = fs::read_to_string(case.file())?;
+        fs::write(case.file(), lines.trim_end().to_owned() + "\n" + after)?;
         let rule = format!("[rest]\nover = {over}\ncached = \"12h\"\n");
         fs::write(case.build.path().join("fresh.toml"), rule)?;
         let talk = found(&case.file())?;

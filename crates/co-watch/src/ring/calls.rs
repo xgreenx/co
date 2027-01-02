@@ -5,6 +5,7 @@
 use std::{
     cmp::Reverse,
     collections::BTreeSet,
+    iter,
     ops::Not,
 };
 
@@ -331,6 +332,13 @@ impl Ringer {
             }
         }
         let is_silent = passes.is_none() && self.reloads(records, staff, state).is_some();
+        if !is_silent {
+            // What kept the calls of the other closed chats is over: each is called anew at its next message.
+            state.silence_told = false;
+            for down in state.down.values_mut() {
+                down.silent = false;
+            }
+        }
         if let Some(down) = state.down.get_mut(member)
             && down.silent != is_silent
         {
@@ -483,6 +491,8 @@ impl Ringer {
     }
 
     /// The members whose chats none of their calls started, and whose managers do not know it, each with since when and why.
+    /// Those that nothing calls as no chat that runs passes a call on are one, and none while the managers know that: one act
+    /// mends all.
     pub(crate) fn uncalled(
         &self,
         kept: &mut Kept,
@@ -490,9 +500,16 @@ impl Ringer {
         staff: &dyn Staffed,
     ) -> Vec<UncalledChat> {
         let now = self.clock.now();
-        let RingState { called, down, .. } = &kept.state;
+        let RingState {
+            called,
+            down,
+            silence_told,
+            ..
+        } = &kept.state;
         let vain = called.iter().filter(|(_, called)| called.in_vain(now));
-        let left = down.iter().filter(|(_, down)| down.untold());
+        let left = down
+            .iter()
+            .filter(|(_, down)| down.untold() && (down.left || !silence_told));
         let untold: BTreeSet<CompanySession> = vain
             .map(|(member, _)| member)
             .chain(left.map(|(member, _)| member))
@@ -511,21 +528,27 @@ impl Ringer {
                 write_in: by.chat.clone(),
             });
         let silent = self.reloads(records, staff, &kept.state);
-        untold
-            .into_iter()
-            .map(|member| {
-                let down = kept.state.down.get(&member);
-                let why = match down.is_some_and(|down| down.silent) {
-                    true => &silent,
-                    false => &unheard,
-                };
-                UncalledChat {
-                    since: down.map(|down| down.since),
-                    why: self.unstarted(&kept.state, &member).or_else(|| why.clone()),
-                    member,
-                }
-            })
-            .collect()
+        let chats = untold.into_iter().map(|member| {
+            let down = kept.state.down.get(&member);
+            let why = match down.is_some_and(|down| down.silent) {
+                true => &silent,
+                false => &unheard,
+            };
+            UncalledChat {
+                since: down.map(|down| down.since),
+                why: self.unstarted(&kept.state, &member).or_else(|| why.clone()),
+                member,
+                beside: Vec::new(),
+            }
+        });
+        let (silent, mut chats): (Vec<UncalledChat>, Vec<UncalledChat>) =
+            chats.partition(|chat| matches!(chat.why, Some(Unstarted::Silent { .. })));
+        let mut silent = silent.into_iter().filter(|_| !kept.state.silence_told);
+        if let Some(mut first) = silent.next() {
+            first.beside = silent.map(|chat| chat.member).collect();
+            chats.push(first);
+        }
+        chats
     }
 
     /// Tells the managers of `chat`, once for its calls, and again at a later tick where that failed.
@@ -539,11 +562,16 @@ impl Ringer {
                     "co_watch::ring: no call started the chat; the managers are told"
                 );
                 let mut kept = self.kept();
-                if let Some(called) = kept.state.called.get_mut(member) {
-                    called.told = called.is_last();
+                if matches!(chat.why, Some(Unstarted::Silent { .. })) {
+                    kept.state.silence_told = true;
                 }
-                if let Some(down) = kept.state.down.get_mut(member) {
-                    down.told = down.left || down.silent;
+                for member in iter::once(member).chain(&chat.beside) {
+                    if let Some(called) = kept.state.called.get_mut(member) {
+                        called.told = called.is_last();
+                    }
+                    if let Some(down) = kept.state.down.get_mut(member) {
+                        down.told = down.left || down.silent;
+                    }
                 }
                 if let Err(error) = kept.save() {
                     tracing::warn!(

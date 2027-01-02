@@ -164,6 +164,7 @@ pub use judge::{
     Pin,
     Proven,
     Said,
+    UnfitError,
 };
 pub(crate) use judged::Judged;
 use last_look::RowLook;
@@ -1423,6 +1424,14 @@ impl Task {
         self.step() != Step::Done
     }
 
+    /// The one of `closed` that was closed last: it answers for what several of them hold.
+    pub(crate) fn last_closed<'t>(
+        closed: impl IntoIterator<Item = &'t Task>,
+    ) -> Option<&'t Task> {
+        let closed = closed.into_iter();
+        closed.max_by_key(|task| task.steps.last().map(|last| last.at))
+    }
+
     /// Whether it was closed before its work was done.
     pub fn is_stopped(&self) -> bool {
         let last = self.steps.last();
@@ -1983,9 +1992,9 @@ impl Task {
         (self.merged_design(row) == Some(&by)).then_some(left)
     }
 
-    /// The merged design behind `row`: the one that it is a part of, or its own, which left it one piece.
+    /// The merged design behind `row`: its own, which left it one piece, else the one that it is a part of.
     pub fn design_behind(&self, row: &str) -> Option<&RowsDesigned> {
-        self.designed.get(row).or_else(|| self.whole_design(row))
+        self.whole_design(row).or_else(|| self.designed.get(row))
     }
 
     /// The design of `row` that merged last; none where none did.

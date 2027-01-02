@@ -50,6 +50,7 @@ use co_ledger::{
         Cuts as _,
         Decision,
         Draft,
+        EntryId,
         Kept,
         Ledger,
         Level,
@@ -66,14 +67,7 @@ use co_ledger::{
         Wanted,
         Work,
     },
-    notes::{
-        self,
-        Move,
-        Moving,
-        Notes,
-        Source,
-        State,
-    },
+    notes::Notes,
 };
 use co_messages::{
     awaited::PutRoute,
@@ -97,7 +91,6 @@ use co_review::{
     split::SplitAnswer,
 };
 use co_store::{
-    log::LogRow as _,
     order::Subtask,
     roster::{
         Directory,
@@ -468,7 +461,7 @@ pub struct Recorded {
     pub released: Vec<Released>,
     /// The shown notes that rest on the decision it replaces, which went back to their reader.
     pub rechecked: Vec<NoteId>,
-    /// The other shown notes nearest to it by their words, best first, each with its text on one line.
+    /// The other live notes nearest to it by their words, best first, each with its text on one line.
     pub near: Vec<(NoteId, String)>,
     /// The task its new features went to, with the files written there.
     pub planned: Option<(TaskId, Vec<Planned>)>,
@@ -886,36 +879,27 @@ impl DecisionAdd {
             let untaken = Untaken::of(&ledger, &decision, &said);
             let kept = given.message.as_ref().and_then(|message| ledger.keep(message));
             write.add_rows(&Vec::from_iter(kept.into_iter().chain([line])), "decision")?;
-            let (notes, unread) = Notes::readable(&notes::Line::log_text(write)?);
-            for error in unread {
-                tracing::warn!(%error, "co decision add: a line of the notes log does not read");
-            }
+            office.end_marked(write, &before)?;
+            office.hide_cited(write, given.message.iter().map(|message| &message.id))?;
+            let notes = Notes::legible(write)?;
             let mut rechecked = Vec::new();
             if let Some(old) = decision.supersedes {
-                let (by, why) = (office.caller()?, format!("{} replaces {old}", decision.id));
+                let by = office.caller()?;
                 let signature = Signature {
                     by: &by,
                     at: office.now,
                 };
-                let mut lines = Vec::new();
-                for standing in notes.resting_on(&Source::Decision { id: old }) {
-                    if standing.state == State::Live {
-                        let id = standing.note.id;
-                        let moving = Moving {
-                            to: Move::Waiting,
-                            because: &why,
-                        };
-                        lines.push(notes.move_to(id, moving, signature, &office.config.approvals)?.1);
-                        rechecked.push(id);
-                    }
-                }
+                let replaced = (old, decision.id);
+                let (lines, back) =
+                    notes.decision_replaced(replaced, signature, &office.config.approvals)?;
+                rechecked = back;
                 write.add_rows(&lines, "notes a decision touches")?;
             }
-            let near = notes
+            // None that this write ended or sent back: only live ones are near.
+            let near = Notes::legible(write)?
                 .near(&format!("{} {}", decision.settles, decision.words))
                 .iter()
                 .map(|near| &near.note.note)
-                .filter(|note| !rechecked.contains(&note.id))
                 .take(RECORDS)
                 .map(|note| (note.id, note.form.text.to_string().one_line()))
                 .collect();
@@ -1059,19 +1043,17 @@ impl DecisionEnd {
             office.managers("the decision ledger belongs")?;
             let ledger = Ledger::of(write)?;
             let approvals = &office.config.approvals;
-            let line = {
-                let by = office.caller()?;
-                ledger.end(
-                    self.id,
-                    &self.why,
-                    Signature {
-                        by: &by,
-                        at: office.now,
-                    },
-                    approvals,
-                )?
+            let by = office.caller()?;
+            let signature = Signature {
+                by: &by,
+                at: office.now,
             };
+            let line = ledger.end(self.id, &self.why, signature, approvals)?;
             write.add_rows(&[line], "decision ended")?;
+            let why = format!("{} is over: {}", self.id, self.why);
+            let notes = Notes::legible(write)?;
+            let lines = notes.end_judged(self.id, &why, signature, approvals)?;
+            write.add_rows(&lines, "notes a decision touches")?;
             office.print_pages(write, ledger.recorded(self.id))?;
             Ok(format!("{} is over: {}\n", self.id, self.why))
         })
@@ -1079,6 +1061,82 @@ impl DecisionEnd {
 }
 
 impl Pen<'_> {
+    /// Puts the marks of each of `messages` into the lines that its decisions cite, for who reads the intake that holds them: a
+    /// line that was written before a mark has the words still.
+    fn hide_cited<'m>(
+        &self,
+        write: &mut Write<'_>,
+        messages: impl IntoIterator<Item = &'m EntryId>,
+    ) -> Result<(), Refusal> {
+        let closed = self.build.closed_tasks().map_err(Refusal::of)?;
+        let ledger = Ledger::of(write)?;
+        for id in messages {
+            for decision in ledger.on_message(id) {
+                let of = decision.source.task();
+                let of = of.and_then(|task| task.parse::<TaskId>().ok());
+                let Some((task, message)) = of.zip(ledger.message_of(decision)) else {
+                    continue;
+                };
+                let intake = write.text(task.as_str(), TaskFile::Intake)?;
+                let cites = |saying: &Saying| {
+                    decisions::Source::intake(task.as_str(), saying.number).as_ref()
+                        == Some(&decision.source)
+                };
+                let Some(saying) = Saying::all(&intake).into_iter().find(cites) else {
+                    continue;
+                };
+                let reader = Reader::members(&task, closed.clone());
+                let shown = message.line_for(&saying.words, &reader);
+                if shown == saying.words.one_line() {
+                    continue;
+                }
+                let line = match saying.line.contains(&saying.words) {
+                    true => saying.line.replacen(&saying.words, &shown, 1),
+                    // The line writes its quotes in another way than they were said.
+                    false => message.line_for(&saying.line, &reader),
+                };
+                let lines = intake.split_inclusive('\n').zip(1..);
+                let text: String = lines
+                    .map(|(held, number)| match number == saying.number {
+                        true => held.replacen(&saying.line, &line, 1),
+                        false => held.to_owned(),
+                    })
+                    .collect();
+                write.replace(
+                    task.as_str(),
+                    TaskFile::Intake,
+                    |_| Ok::<_, StoreError>(text),
+                    TaskFile::Intake.name(),
+                )?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Ends each note the judge made of words that `before` held and that this write marked as a closed task's.
+    fn end_marked(&self, write: &mut Write<'_>, before: &Ledger) -> Result<(), Refusal> {
+        let after = Ledger::of(write)?;
+        let by = self.caller()?;
+        let signature = Signature {
+            by: &by,
+            at: self.now,
+        };
+        let notes = Notes::legible(write)?;
+        let mut lines = Vec::new();
+        for (old, _) in before.history() {
+            if after
+                .recorded(old.id)
+                .is_some_and(|new| new.words != old.words)
+            {
+                let why = format!("a part of {} stays with a task's members", old.id);
+                let approvals = &self.config.approvals;
+                lines.extend(notes.end_judged(old.id, &why, signature, approvals)?);
+            }
+        }
+        write.add_rows(&lines, "notes a decision touches")?;
+        Ok(())
+    }
+
     /// The company as its caller acts on the store.
     fn company(&self) -> Company<'_> {
         Company {

@@ -3,6 +3,7 @@
 
 use std::{
     collections::BTreeMap,
+    iter,
     path::PathBuf,
 };
 
@@ -146,6 +147,11 @@ pub struct Rows {
 }
 
 impl Rows {
+    /// What a run of `command` of `repo` holds while it runs, so that no other goes beside it.
+    pub fn held_by(&self, repo: &Repo, command: &[String]) -> Option<Name> {
+        self.of(repo).needed_by(iter::once(command)).alone
+    }
+
     /// What the runs of `repo` need.
     pub(crate) fn of(&self, repo: &Repo) -> RepositoryRow {
         match self.each.get(repo) {
