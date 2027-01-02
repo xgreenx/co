@@ -23,7 +23,7 @@ fn a_text_holds_several_checks_and_remarks() {
 fn a_wrong_word_is_named_with_its_place() {
     assert_eq!(
         misread("check it\nfind call of a\nmust arg path by call of b"),
-        "line 3, column 15: `from`, `compared`, `less than`, `at most`, `more than` or `at least` is expected, not `by`"
+        "line 3, column 15: `from`, `is`, `compared`, `less than`, `at most`, `more than` or `at least` is expected, not `by`"
     );
     assert_eq!(
         misread("check it\nfind calls of a"),
