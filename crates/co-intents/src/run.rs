@@ -1,6 +1,7 @@
 //! Runs a check: finds its places and asks each what the check asks.
 
 use crate::{
+    above::Above,
     answer::{
         Answer,
         Found,
@@ -129,7 +130,7 @@ enum Question<'c, 'p, 'f> {
     Either(Vec<Self>),
     In(BTreeSet<&'f str>),
     Given(&'c Name, RefCell<Origin<'p, 'f>>, Asked),
-    After(Order<'p, 'f>, Asked),
+    After(Above<'p, 'f, Order<'p, 'f>>, Asked),
     Mark,
     OutOfLoop,
     NamesAll,
@@ -435,7 +436,8 @@ impl<'p, 'f> Run<'p, 'f> {
                     _ => asked,
                 };
                 let order = Order::new(program, of, Rc::clone(&self.bound));
-                Question::After(order, asked)
+                let above = Above::new(program, Rc::clone(&self.bound), order);
+                Question::After(above, asked)
             }
             Ask::ByQuestion => Question::Mark,
             Ask::OutOfLoop => Question::OutOfLoop,
@@ -490,8 +492,8 @@ impl<'p, 'f> Run<'p, 'f> {
                 Ok(value) => origin.borrow_mut().of(place.spot, value).read(*asked),
                 Err(why) => Truth::NotKnown(why),
             },
-            Question::After(order, asked) => {
-                let ways = order.before(place.spot);
+            Question::After(above, asked) => {
+                let ways = above.ways(place.spot);
                 // Whoever it is handed to runs it later.
                 let ways = match place.kind {
                     Kind::Handed => ways.doubted(|| {

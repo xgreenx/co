@@ -42,8 +42,8 @@ use std::{
     collections::{
         BTreeSet,
         HashMap,
+        HashSet,
     },
-    mem,
     ops::Range,
     rc::Rc,
 };
@@ -201,8 +201,6 @@ pub(crate) struct Origin<'p, 'f> {
     bound: Rc<Left>,
     /// Whether a look waits in `todo`.
     waits: Vec<bool>,
-    /// Whether a look is made, also through others, from one that an earlier place left undone.
-    hangs: Vec<bool>,
     /// Whether a place is put together in its own body.
     near: HashMap<(Spot, Place<&'f str>), bool>,
 }
@@ -224,7 +222,6 @@ impl<'p, 'f> Origin<'p, 'f> {
             begun: 0,
             bound,
             waits: Vec::new(),
-            hangs: Vec::new(),
             near: HashMap::new(),
         }
     }
@@ -244,39 +241,37 @@ impl<'p, 'f> Origin<'p, 'f> {
             body: spot.body,
             given: Given::Callers,
         };
-        // What an earlier place left undone waits below, and stays so.
-        let waiting = self.todo.len();
         let asked = self.looks.len();
         self.looks.insert(Look::Asked(asked));
         self.ways.push(Ways::default());
         self.rests.push(Vec::new());
         self.waits.push(false);
-        self.hangs.push(false);
         self.now = Some(asked);
         self.value(frame, spot, value, &[]);
-        while !self.bound.is_over() && self.todo.len() > waiting {
-            if let Some(number) = self.todo.pop() {
-                self.waits[number] = false;
-                self.work_out(number);
-            }
+        while !self.bound.is_over()
+            && let Some(number) = self.todo.pop()
+        {
+            self.waits[number] = false;
+            self.work_out(number);
         }
         let mut ways = self.value(frame, spot, value, &[]);
         self.now = None;
-        self.hang(self.todo[waiting..].to_vec());
-        if self.hangs[asked] {
+        if self.hangs_on_undone(asked) {
             ways.add(Ways::open(|| Left::WHY.to_owned()));
         }
         ways
     }
 
-    /// Notes that these looks, and each that is made from one of them, also through others, hang on one that is never worked
-    /// out.
-    fn hang(&mut self, mut todo: Vec<usize>) {
+    /// Whether a look is made, also through others, from one that the bound left undone.
+    fn hangs_on_undone(&self, asked: usize) -> bool {
+        let mut seen = HashSet::new();
+        let mut todo = self.todo.clone();
         while let Some(number) = todo.pop() {
-            if !mem::replace(&mut self.hangs[number], true) {
+            if seen.insert(number) {
                 todo.extend(&self.rests[number]);
             }
         }
+        seen.contains(&asked)
     }
 
     /// Adds to a look what it is made from, and has those made from it wait for their turn where that is new.
@@ -316,7 +311,6 @@ impl<'p, 'f> Origin<'p, 'f> {
             self.rests.push(Vec::new());
             let waits = self.begun >= INSIDE || self.bound.is_over();
             self.waits.push(waits);
-            self.hangs.push(false);
             if waits {
                 self.todo.push(number);
             } else {
@@ -329,9 +323,6 @@ impl<'p, 'f> Origin<'p, 'f> {
             let rests = &mut self.rests[number];
             if rests.last() != Some(&now) {
                 rests.push(now);
-            }
-            if self.hangs[number] {
-                self.hang(vec![now]);
             }
         }
         self.ways[number].clone()
@@ -394,47 +385,44 @@ impl<'p, 'f> Origin<'p, 'f> {
             if let Some(ways) = self.by_field(at, &place) {
                 return ways;
             }
-            // What is a copy of one other place is that place.
+            // What is a copy of one other place is that place. A function is left to the look, which ends a circle of them.
             let written = once.and_then(|(_, behind)| behind.checked_sub(1));
             let from = written.and_then(|written| {
                 let spot = Spot { at: written, ..at };
-                let (value, rest) = self.copied(program.write(spot)?, &place.steps)?;
-                Some((spot, value, rest.to_vec()))
+                let (from, rest) = self.copied(program.write(spot)?, &place.steps)?;
+                let steps = [from.steps.as_slice(), rest].concat();
+                let local = from.local;
+                Some((spot, Place { local, steps }))
             });
-            match from {
-                Some((spot, Value::Place(from), rest)) => {
-                    at = spot;
-                    place = Place {
-                        local: from.local,
-                        steps: [from.steps.as_slice(), &rest].concat(),
-                    }
-                    .without_rounds();
-                }
-                Some((spot, value, rest)) => {
-                    return self.value(frame, spot, value, &rest);
-                }
-                None => break,
-            }
+            let Some((spot, from)) = from else {
+                break;
+            };
+            at = spot;
+            place = from.without_rounds();
         }
         self.look(Look::Place(frame, at, place))
     }
 
-    /// The one value that `steps` into what this write makes lead to, where it makes nothing of its own, and the steps into
+    /// The one place that `steps` into what this write makes lead to, where it makes nothing of its own, and the steps into
     /// that.
     fn copied<'s>(
         &self,
         write: &'p Write<&'f str>,
         steps: &'s [Step<&'f str>],
-    ) -> Option<(&'p Value<&'f str>, &'s [Step<&'f str>])> {
-        match (&write.makes, steps, write.of.as_slice()) {
+    ) -> Option<(&'p Place<&'f str>, &'s [Step<&'f str>])> {
+        let (value, rest) = match (&write.makes, steps, write.of.as_slice()) {
             (Makes::Borrow, [Step::Behind, rest @ ..], [value])
-            | (Makes::Same | Makes::Borrow, rest, [value]) => Some((value, rest)),
-            (Makes::Tuple, [Step::Part(at), rest @ ..], of) => Some((of.get(*at)?, rest)),
+            | (Makes::Same | Makes::Borrow, rest, [value]) => (value, rest),
+            (Makes::Tuple, [Step::Part(at), rest @ ..], of) => (of.get(*at)?, rest),
             (Makes::Made(path), [_, ..], of) => match self.part(path, steps) {
-                Part::At(at, rest) => Some((of.get(at)?, rest)),
-                Part::Another | Part::Whole => None,
+                Part::At(at, rest) => (of.get(at)?, rest),
+                Part::Another | Part::Whole => return None,
             },
-            _ => None,
+            _ => return None,
+        };
+        match value {
+            Value::Place(place) => Some((place, rest)),
+            Value::Function(_) | Value::Fixed(_) | Value::Untold(_) => None,
         }
     }
 

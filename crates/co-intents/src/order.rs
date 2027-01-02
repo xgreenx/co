@@ -2,7 +2,6 @@
 
 use crate::{
     above::{
-        Above,
         Asks,
         Up,
     },
@@ -53,10 +52,7 @@ pub(crate) struct Order<'p, 'f> {
     /// Whether the end of a value may run one of them, where its type does not tell all that it holds.
     ends: bool,
     known: RefCell<HashMap<usize, Rc<Steps>>>,
-    above: Above<'p, 'f>,
     bound: Rc<Left>,
-    /// Whether all who may run one of them were found.
-    whole: bool,
 }
 
 impl<'p, 'f> Order<'p, 'f> {
@@ -71,12 +67,10 @@ impl<'p, 'f> Order<'p, 'f> {
             ends: false,
             types: BTreeSet::new(),
             known: RefCell::new(HashMap::new()),
-            above: Above::new(program, Rc::clone(&bound)),
             may: vec![false; program.bodies.len()],
             always: vec![false; program.bodies.len()],
             of,
             bound,
-            whole: true,
         };
         order.spread();
         order.settle();
@@ -122,7 +116,6 @@ impl<'p, 'f> Order<'p, 'f> {
         while let Some(path) = todo.pop() {
             self.bound.take(1);
             if self.bound.is_over() {
-                self.whole = false;
                 return;
             }
             let traits: Vec<&str> = program
@@ -311,38 +304,32 @@ impl<'p, 'f> Order<'p, 'f> {
         })
     }
 
-    /// What the ways to `spot` say of whether one of them ran before: in its function, and where that leaves it open, in
-    /// whatever runs the function.
-    pub(crate) fn before(&self, spot: Spot) -> Ways<'p, 'f> {
-        if !self.whole {
-            return Ways::open(|| Left::WHY.to_owned());
+    /// The blocks of a body that run one of them.
+    fn steps(&self, body: usize) -> Rc<Steps> {
+        if let Some(steps) = self.known.borrow().get(&body) {
+            return Rc::clone(steps);
         }
-        let program = self.program;
-        let asks = Asks {
-            here: |spot| self.here(spot),
-            up: |body| {
-                let (places, open) = program.runs_of(body);
-                let closure = program.bodies[body].is_closure();
-                // It runs later than it is made, and so may one of them.
-                let late = places.first().filter(|_| closure).map(|made| {
-                    format!("the closure made at {} may run later", program.told(*made))
-                });
-                Rc::new(Up {
-                    places: places.clone(),
-                    open: open.cloned(),
-                    ends: false,
-                    late,
-                })
-            },
-            top: |body: usize| {
-                let path = program.bodies[body].facts.path;
-                format!("nothing that leads to {} runs it", short(path))
-            },
-        };
-        self.above.ways(spot, &asks)
+        let sure = self.runs(body);
+        let calls = self.program.bodies[body].calls();
+        let maybe = calls.filter(|(block, _)| !sure.contains(block));
+        let maybe = maybe.filter_map(|(block, call)| {
+            let how = self.may_run(body, call)?;
+            Some((block, format!("{how}, line {}", call.line)))
+        });
+        let mut maybe: BTreeMap<_, _> = maybe.collect();
+        for (at, block) in self.program.bodies[body].blocks().iter().enumerate() {
+            if let Some(how) = self.ends(block) {
+                maybe.entry(at).or_insert(how);
+            }
+        }
+        let steps = Rc::new(Steps { maybe, sure });
+        self.known.borrow_mut().insert(body, Rc::clone(&steps));
+        steps
     }
+}
 
-    /// What the ways from the start of its function to `spot` say, and whether one of them says nothing.
+/// Whether one of them ran before a place: in its function, and where that leaves it open, in whatever runs the function.
+impl<'p, 'f> Asks<'p, 'f> for Order<'p, 'f> {
     fn here(&self, spot: Spot) -> (Ways<'p, 'f>, bool) {
         let code = &self.program.bodies[spot.body];
         let steps = self.steps(spot.body);
@@ -373,27 +360,24 @@ impl<'p, 'f> Order<'p, 'f> {
         (ways, code.reached(&[0], &stops)[spot.block])
     }
 
-    /// The blocks of a body that run one of them.
-    fn steps(&self, body: usize) -> Rc<Steps> {
-        if let Some(steps) = self.known.borrow().get(&body) {
-            return Rc::clone(steps);
-        }
-        let sure = self.runs(body);
-        let calls = self.program.bodies[body].calls();
-        let maybe = calls.filter(|(block, _)| !sure.contains(block));
-        let maybe = maybe.filter_map(|(block, call)| {
-            let how = self.may_run(body, call)?;
-            Some((block, format!("{how}, line {}", call.line)))
+    fn up(&self, body: usize) -> Rc<Up> {
+        let program = self.program;
+        let (places, open) = program.runs_of(body);
+        let closure = program.bodies[body].is_closure();
+        // It runs later than it is made, and so may one of them.
+        let late = places.first().filter(|_| closure).map(|made| {
+            format!("the closure made at {} may run later", program.told(*made))
         });
-        let mut maybe: BTreeMap<_, _> = maybe.collect();
-        for (at, block) in self.program.bodies[body].blocks().iter().enumerate() {
-            if let Some(how) = self.ends(block) {
-                maybe.entry(at).or_insert(how);
-            }
-        }
-        let steps = Rc::new(Steps { maybe, sure });
-        self.known.borrow_mut().insert(body, Rc::clone(&steps));
-        steps
+        Rc::new(Up {
+            places: places.clone(),
+            open: open.cloned(),
+            late,
+        })
+    }
+
+    fn top(&self, body: usize) -> String {
+        let path = self.program.bodies[body].facts.path;
+        format!("nothing that leads to {} runs it", short(path))
     }
 }
 
