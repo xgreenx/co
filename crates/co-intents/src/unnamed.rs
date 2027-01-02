@@ -91,12 +91,21 @@ impl<'f> Program<'f> {
     /// its first use, or behind `dyn`. What a body is given itself is left out: whoever calls it sees what that is.
     pub(crate) fn unnamed(&self) -> &BTreeSet<usize> {
         self.unnamed.get_or_init(|| {
-            let all = self.bodies.iter().enumerate();
-            let all = all.filter(|(_, code)| {
-                let mut calls = code.calls();
-                calls.any(|(_, call)| self.runs_unnamed(code, call))
-            });
-            all.map(|(number, _)| number).collect()
+            let local = self
+                .functions()
+                .iter()
+                .copied()
+                .filter(|path| fits(LOCAL, path));
+            let local = local.flat_map(|path| self.callers(path));
+            let mut found = BTreeSet::new();
+            for spot in self.running().chain(local) {
+                let code = &self.bodies[spot.body];
+                let runs = |call| self.runs_unnamed(code, call);
+                if !found.contains(&spot.body) && self.call(spot).is_some_and(runs) {
+                    found.insert(spot.body);
+                }
+            }
+            found
         })
     }
 

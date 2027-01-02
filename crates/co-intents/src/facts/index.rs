@@ -72,6 +72,8 @@ pub(crate) struct Index {
     pub(crate) asked: Lists<Spot>,
     /// The fields that are read somewhere.
     pub(crate) read: Vec<Name>,
+    /// The calls that run a function which they do not name, or hand on what may run one.
+    pub(crate) running: Vec<Spot>,
 }
 
 impl Index {
@@ -98,6 +100,7 @@ impl Index {
             closures: found.closures.into(),
             asked: found.asked.into(),
             read: found.read.into_iter().collect(),
+            running: found.running,
         }
     }
 
@@ -137,6 +140,7 @@ struct Found {
     closures: Spots,
     asked: Spots,
     read: BTreeSet<Name>,
+    running: Vec<Spot>,
 }
 
 impl Found {
@@ -187,6 +191,9 @@ impl Found {
                 }
                 for of in &call.types {
                     self.taken.entry(*of).or_default().push(end);
+                }
+                if call.by.is_some() || (0..call.args.len()).any(|at| call.may_run(at)) {
+                    self.running.push(end);
                 }
                 self.values(call.by.as_slice(), end);
                 self.values(&call.args, end);
