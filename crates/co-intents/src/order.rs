@@ -134,10 +134,7 @@ impl<'p, 'f> Order<'p, 'f> {
                 .filter_map(|one| program.bodies[one].facts.implements)
                 .filter(|of| traits_seen.insert(*of))
                 .collect();
-            let through: Vec<Spot> = traits
-                .iter()
-                .flat_map(|of| program.dynamic(of).to_vec())
-                .collect();
+            let through = traits.iter().flat_map(|of| program.dynamic(of));
             let handed: Vec<Spot> = traits
                 .iter()
                 .copied()

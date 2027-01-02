@@ -641,8 +641,6 @@ pub struct Program<'f> {
     by_path: HashMap<&'f str, Vec<usize>>,
     elsewhere: OnceCell<HashMap<&'f str, Vec<usize>>>,
     named: OnceCell<Named<'f>>,
-    /// The calls of a trait's function that may run any type's, by that function.
-    dynamic: RefCell<HashMap<String, Rc<[Spot]>>>,
     functions: OnceCell<BTreeSet<&'f str>>,
     own: OnceCell<BTreeSet<&'f str>>,
 }
@@ -708,7 +706,6 @@ impl<'f> Program<'f> {
             by_path: HashMap::new(),
             elsewhere: OnceCell::new(),
             named: OnceCell::new(),
-            dynamic: RefCell::new(HashMap::new()),
             functions: OnceCell::new(),
             own: OnceCell::new(),
         };
@@ -836,17 +833,8 @@ impl<'f> Program<'f> {
     }
 
     /// Where this trait's function is called so that only the running program knows which type's runs.
-    pub(crate) fn dynamic(&self, of: &str) -> Rc<[Spot]> {
-        if let Some(calls) = self.dynamic.borrow().get(of) {
-            return Rc::clone(calls);
-        }
-        let calls = self.callers(of).into_iter();
-        let calls: Rc<[Spot]> = calls
-            .filter(|spot| self.call(*spot).is_some_and(|call| call.dynamic))
-            .collect();
-        let mut all = self.dynamic.borrow_mut();
-        all.insert(of.to_owned(), Rc::clone(&calls));
-        calls
+    pub(crate) fn dynamic(&self, of: &str) -> Vec<Spot> {
+        self.spots(of, |index| &index.dynamic)
     }
 
     /// Where a value's end runs this function `Drop::drop`, or one that is not told where that is empty.
@@ -940,7 +928,7 @@ impl<'f> Program<'f> {
         let mut runs: BTreeSet<Spot> = self.callers(facts.path).into_iter().collect();
         let mut handed = self.handed(facts.path).first().copied();
         if let Some(of) = facts.implements {
-            runs.extend(self.dynamic(of).iter());
+            runs.extend(self.dynamic(of));
             handed = handed.or_else(|| self.handed(of).first().copied());
         }
         let name = names::short(facts.path);
