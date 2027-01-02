@@ -259,6 +259,10 @@ impl Complete {
             notes: Vec::new(),
         };
         github.touched.insert(URL.to_owned(), touched);
+        // It forked off before the commit that the runs of the default branch tested.
+        github
+            .lacks
+            .insert([REPO, OLDER, HEAD].map(str::to_owned).into());
         let mains = MainRow::read(&format!(
             "[[main]]\nrepo = {REPO:?}\nrepair = \"30m\"\n\
              workflows = {{ \"ci.yml\" = \"ci\", \"macos.yml\" = \"macos\" }}\n"
@@ -587,7 +591,8 @@ fn a_line_left_to_a_person_is_ready_or_names_what_is_missing_first() -> Outcome 
     red_trunk.line()?.by_itself = None;
     let [red_why] = red("Tests on macOS", 7);
     let missing = Some(Hand::Missing(format!(
-        "{red_why} (a run that passes there clears it)"
+        "{red_why} (a run that passes there clears it; a request that holds {OLDER} and passes \"macos\" does not wait for it, \
+         but where runs.toml sets `stops_merges`)"
     )));
     assert_eq!(by_hand(&red_trunk)?, missing);
     let mut unreviewed = Complete::open()?;
@@ -1049,6 +1054,70 @@ fn a_red_default_branch_keeps_every_request_until_the_same_workflow_passes() -> 
     assert_eq!(told(repaired, vec![(7, failed())])?, Vec::<String>::new());
     let unserved = vec![run(8, Conclusion::Failure)?, run(7, Conclusion::Success)?];
     assert_eq!(told(unserved, vec![(8, given_up())])?, Vec::<String>::new());
+    Ok(())
+}
+
+/// A request that mends the default branch holds its red commit, and the check that is red there passed on top of it. Breaks:
+/// let one through that forked off before; take a check that runs after a merge alone for one that passed; let it through
+/// while that check runs; or let it through where nothing merges onto a red branch but a named mend.
+#[test]
+fn a_request_that_passed_on_top_of_the_red_commit_does_not_wait_for_the_branch() -> Outcome
+{
+    let request = |workflow: &str, holds: bool| -> Outcome<Complete> {
+        let mut request = Complete::open()?;
+        request.ci()?.passed.push("ci".to_owned());
+        request.pushes(workflow, vec![pushed(7, workflow, Conclusion::Failure)?]);
+        request.runs_jobs(7, vec![job("Lints", true, Conclusion::Failure)]);
+        if holds {
+            let github = &mut request.github;
+            github.holds.append(&mut github.lacks);
+        }
+        Ok(request)
+    };
+    assert_eq!(request("ci.yml", true)?.leaves()?, Vec::<String>::new());
+    assert_eq!(request("ci.yml", false)?.leaves()?, red("Lints", 7));
+    assert_eq!(request("macos.yml", true)?.leaves()?, red("Lints", 7));
+
+    let mut running = request("ci.yml", true)?;
+    running.runs_its_checks()?;
+    let [waits] = red("Lints", 7);
+    assert!(running.leaves()?.contains(&waits));
+
+    let mut strict = request("ci.yml", true)?;
+    strict.mains[0].stops_merges = true;
+    assert_eq!(strict.leaves()?, red("Lints", 7));
+    Ok(())
+}
+
+/// A branch without a row goes by the checks that it requires, and a request gets past a red one in the same way. Break: ask
+/// for the commit in the one way alone.
+#[test]
+fn a_request_that_passed_the_red_required_check_does_not_wait_for_the_branch() -> Outcome
+{
+    let leaves = |holds: bool| -> Outcome<Vec<String>> {
+        let mut request = Complete::open()?;
+        request.mains.clear();
+        request.ci()?.base = TRUNK.to_owned();
+        let failed = LastCheck {
+            name: "tests".to_owned(),
+            outcome: CheckOutcome::Failed,
+            commit: commit_id(OLDER),
+        };
+        let ended = BranchChecks {
+            last: vec![failed],
+            cut: None,
+        };
+        let asked = [REPO, TRUNK].map(str::to_owned);
+        request.github.branch_checks.insert(asked, ended);
+        if holds {
+            let github = &mut request.github;
+            github.holds.append(&mut github.lacks);
+        }
+        request.leaves()
+    };
+    assert_eq!(leaves(true)?, Vec::<String>::new());
+    let red = format!("{TRUNK} is red: the check \"tests\" failed at {OLDER}");
+    assert_eq!(leaves(false)?, [red]);
     Ok(())
 }
 

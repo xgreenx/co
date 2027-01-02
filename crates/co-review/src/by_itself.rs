@@ -2,6 +2,7 @@
 
 use co_store::store::ReadStore;
 use std::{
+    borrow::Cow,
     collections::BTreeSet,
     slice,
 };
@@ -212,6 +213,10 @@ pub enum Leaves {
         job: String,
         /// Its run.
         run: RunRef,
+        /// The commit that it tested.
+        commit: Sha,
+        /// The job of its workflow that passes when its tests did.
+        gate: String,
     },
     /// The branch it goes into is red by a check that is required there, and stays so until a later commit passes it.
     #[error("{branch} is red: the check \"{check}\" failed at {commit}")]
@@ -275,6 +280,37 @@ impl Leaves {
                 && path.ends_with(NOTE_ASKS)
         });
         notes.map(|note| Leaves::Asks(note.filename.clone()))
+    }
+
+    /// Whether nothing but a named mend merges into the default branch of `repo` while it is red, by a row of `mains`.
+    fn stops_merges(repo: &Repo, mains: &[MainRow]) -> bool {
+        mains
+            .iter()
+            .any(|row| row.stops_merges && row.repo == *repo)
+    }
+
+    /// Whether it is a check that is red at a commit which the request into `repo` with the checks `ci` holds, and which
+    /// passed at the request's own head, on top of that commit. Waiting for the branch would keep a mend from the merge that
+    /// ends it. A check that runs after a merge alone never passed there.
+    fn is_passed_by(
+        &self,
+        github: &impl GitHub,
+        (repo, ci): (&Repo, &Ci),
+    ) -> Result<bool, GitHubError> {
+        let (check, commit) = match self {
+            Leaves::Red { gate, commit, .. } => (gate, commit),
+            Leaves::RedCheck { check, commit, .. } => (check, commit),
+            _ => return Ok(false),
+        };
+        Ok(ci.passed.contains(check)
+            && github.contains(repo, commit, ci.head.as_str())?)
+    }
+
+    /// How a request that mends the red `check` at `commit` gets past it.
+    fn mend(check: &str, commit: &Sha) -> String {
+        format!(
+            "a request that holds {commit} and passes \"{check}\" does not wait for it, but where runs.toml sets `stops_merges`"
+        )
     }
 
     /// Whether it is of the branch the request goes into, not of the request.
@@ -348,9 +384,7 @@ impl Leaves {
             Leaves::Stop(stop) => {
                 matches!(stop.kind, StopKind::ToRead | StopKind::Checks)
             }
-            Leaves::Red { .. } => !mains
-                .iter()
-                .any(|row| row.stops_merges && row.repo == *repo),
+            Leaves::Red { .. } => !Leaves::stops_merges(repo, mains),
             Leaves::Unlinked
             | Leaves::NoLine
             | Leaves::NoCommit(_)
@@ -433,8 +467,18 @@ impl Leaves {
     }
 
     /// How it is cleared, where that says more than who does it.
-    fn clears(&self) -> Option<&'static str> {
-        match self {
+    fn clears(&self) -> Option<Cow<'static, str>> {
+        let how = match self {
+            Leaves::Red { commit, gate, .. } => {
+                let mend = Leaves::mend(gate, commit);
+                return Some(format!("a run that passes there clears it; {mend}").into());
+            }
+            Leaves::RedCheck { commit, check, .. } => {
+                let mend = Leaves::mend(check, commit);
+                return Some(
+                    format!("a commit there that passes it clears it; {mend}").into(),
+                );
+            }
             // Another line of its author's clears it.
             Leaves::NoWord => Some("its author clears it"),
             Leaves::Stop(stop) => match stop.kind {
@@ -453,7 +497,6 @@ impl Leaves {
             Leaves::Faulty(_) => Some(
                 "its author clears it, or a version of co that takes it, which merges it as it starts",
             ),
-            Leaves::RedCheck { .. } => Some("a commit there that passes it clears it"),
             Leaves::UnsaidChecks(_) => Some(
                 "a run on a push to that branch clears it: where the checks run on pull requests alone, have their workflow run on \
                  pushes there too, or name one that does in a [[main]] row of runs.toml",
@@ -462,7 +505,8 @@ impl Leaves {
                 Some("a [[main]] row in runs.toml that names a workflow clears it")
             }
             _ => None,
-        }
+        };
+        how.map(Cow::Borrowed)
     }
 
     /// What the checks that are required of a request with the checks `ci` leave to a person, by how each last ended on the
@@ -532,6 +576,8 @@ impl Leaves {
                             repo: repo.clone(),
                             id: run.id,
                         },
+                        commit: run.head.clone(),
+                        gate: gate.clone(),
                     }),
                 },
             );
@@ -1021,11 +1067,14 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             true => Leaves::red(github, ahead, (&pr.repo, mains), spared)?,
             false => Leaves::red_checks(github, ahead, (&pr.repo, ci), spared)?,
         };
-        let red = red.into_iter();
-        // Where no job tests a request, none tests the branch.
-        leaves.extend(
-            red.filter(|why| !(only_settings && matches!(why, Leaves::Unwatched(_)))),
-        );
+        let waits = Leaves::stops_merges(&pr.repo, mains);
+        for why in red {
+            // Where no job tests a request, none tests the branch.
+            let untested = only_settings && matches!(why, Leaves::Unwatched(_));
+            if !untested && (waits || !why.is_passed_by(github, (&pr.repo, ci))?) {
+                leaves.push(why);
+            }
+        }
         let listing = self.store.as_ref().tasks()?;
         let tags = listing
             .task_of(&pr.into())
