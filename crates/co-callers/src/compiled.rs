@@ -2220,8 +2220,9 @@ impl Build<'_> {
         ] {
             env.0.insert(name.into(), value);
         }
-        if fenced.is_none() {
-            // A cache of whole crates, which a machine may name for every build, refuses incremental ones.
+        if fenced.is_none() || self.whose.wall() == Wall::Callers {
+            // A cache of whole crates, which a machine may name for every build, refuses incremental ones. Only our own fence
+            // keeps the settings above the folder from cargo.
             env.0.insert("RUSTC_WRAPPER".into(), "".into());
         }
         Ok(env)

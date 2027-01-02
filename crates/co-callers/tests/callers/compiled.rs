@@ -3060,6 +3060,31 @@ impl CommandRunner for NoSandbox {
     }
 }
 
+/// Break: let a build in its caller's fence start the wrapper that cargo's settings above its folder name, as a cache of whole
+/// crates, which refuses incremental ones.
+#[test]
+fn a_build_in_its_caller_s_fence_takes_no_wrapper_from_above() -> Outcome {
+    let program = Program::of(&[
+        (
+            "Cargo.toml",
+            "[package]\nname = \"top\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+        ),
+        ("src/lib.rs", ""),
+    ])?;
+    let above = program.kept.path().join(".cargo");
+    fs::create_dir(&above)?;
+    let named = "[build]\nrustc-wrapper = \"/nowhere/wrapper\"\n";
+    fs::write(above.join("config.toml"), named)?;
+    let commit: Sha = program.path().commit_all("the program").parse()?;
+    let build = Build {
+        whose: Whose::Within(Bounds::default()),
+        ..program.build()
+    };
+    build.run(&commit, &System::default())?;
+    assert!(above.join("config.toml").exists(), "nothing was named");
+    Ok(())
+}
+
 /// Break: compile in the open where the sandbox does not start.
 #[test]
 fn without_a_sandbox_nothing_compiles_that_belongs_in_a_fence() -> Outcome {
