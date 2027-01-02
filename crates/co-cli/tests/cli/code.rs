@@ -6,10 +6,14 @@ use std::{
     fs::{
         self,
         OpenOptions,
+        Permissions,
     },
     io::Write as _,
     iter,
-    os::unix::fs::symlink,
+    os::unix::fs::{
+        PermissionsExt as _,
+        symlink,
+    },
     path::{
         Path,
         PathBuf,
