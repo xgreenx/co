@@ -207,7 +207,7 @@ impl<'f> Loops<'_, 'f> {
         if shut.is_none() && !without.any(answers) {
             return missed;
         }
-        let leading = code.back_from(&[spot.block], |_| false);
+        let leading = code.leading_from(&[spot.block], &BTreeSet::new());
         if !leading[0] {
             return missed;
         }
@@ -380,7 +380,7 @@ impl<'f> Code<'f> {
             }
         }
         let laps = heads.into_iter().map(|(head, ends)| {
-            let back = self.back_from(&ends, |block| block == head);
+            let back = self.leading_from(&ends, &BTreeSet::from([head]));
             let within = back.into_iter().zip(self.behind(head));
             Lap {
                 code: self,
@@ -391,22 +391,6 @@ impl<'f> Code<'f> {
         });
         laps.collect()
     }
-
-    /// The blocks from which the code comes to one of `to`, these among them, where no way goes on back from those that
-    /// `stops` names.
-    fn back_from(&self, to: &[usize], stops: impl Fn(usize) -> bool) -> Vec<bool> {
-        let mut leading = vec![false; self.blocks().len()];
-        let mut todo = to.to_vec();
-        while let Some(block) = todo.pop() {
-            if !leading[block] {
-                leading[block] = true;
-                if !stops(block) {
-                    todo.extend(self.before(block));
-                }
-            }
-        }
-        leading
-    }
 }
 
 impl Lap<'_, '_> {
@@ -415,9 +399,9 @@ impl Lap<'_, '_> {
         if block == self.head {
             return None;
         }
-        let is_head = |one| one == self.head;
-        let leading = self.code.back_from(&[block], is_head);
-        let ending = self.code.back_from(&self.ends, is_head);
+        let head = BTreeSet::from([self.head]);
+        let leading = self.code.leading_from(&[block], &head);
+        let ending = self.code.leading_from(&self.ends, &head);
         let mut seen = vec![false; self.within.len()];
         seen[self.head] = true;
         let mut todo = VecDeque::from([self.head]);
@@ -426,7 +410,7 @@ impl Lap<'_, '_> {
                 if to == block || !self.within[to] {
                     continue;
                 }
-                if is_head(to) || (!leading[to] && ending[to]) {
+                if to == self.head || (!leading[to] && ending[to]) {
                     return Some(one);
                 }
                 if leading[to] && !mem::replace(&mut seen[to], true) {
