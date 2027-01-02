@@ -1,7 +1,6 @@
 //! The command that prints the code a row begins on, in its member's own clone.
 
 use std::{
-    borrow::Cow,
     fmt,
     path::{
         Component,
@@ -19,6 +18,8 @@ use co_store::{
     Row,
     task::Task,
 };
+
+use crate::cmd::init::quoted;
 
 /// The files and folders of a member's clone that its rows name.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -44,10 +45,12 @@ impl RowCode {
         for row in rows {
             let repos = task.works_in(row);
             for (within, path) in row.paths_in(&repos) {
-                let repo = repos
-                    .iter()
-                    .find(|repo| within.as_deref() == Some(&*repo.name().to_lowercase()));
-                let Some(repo) = repo else { continue };
+                let mut repos = repos.iter();
+                let Some(repo) =
+                    repos.find(|repo| within.as_deref() == Some(repo.name()))
+                else {
+                    continue;
+                };
                 match named.iter_mut().find(|(one, _)| one == repo) {
                     Some((_, paths)) => paths.push(path),
                     None => named.push((repo.clone(), vec![path])),
@@ -90,13 +93,9 @@ impl RowCode {
 impl fmt::Display for RowCode {
     /// The line as a shell takes it.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let word = |path: &Path| {
-            let path = path.to_string_lossy();
-            shlex::try_quote(&path).map_or_else(|_| path.to_string(), Cow::into_owned)
-        };
-        write!(f, "cd {} && {} code", word(&self.clone), word(&self.co))?;
+        write!(f, "cd {} && {} code", quoted(&self.clone), quoted(&self.co))?;
         self.paths
             .iter()
-            .try_for_each(|path| write!(f, " {}", word(Path::new(path))))
+            .try_for_each(|path| write!(f, " {}", quoted(Path::new(path))))
     }
 }
