@@ -10,8 +10,9 @@
 //! cargo check --workspace --target-dir <a new folder>
 //! ```
 //!
-//! The files end with `.flow` and lie in `debug/deps` of that folder. It has to be a new one: cargo leaves there what it built
-//! of a crate that has another name or other features by now, and that would be read beside the rest.
+//! The files end with `.flow` and lie below `debug` of that folder, each beside what cargo built of the crate. It has to be
+//! a new one: cargo leaves there what it built of a crate that has another name or other features by now, and that would be
+//! read beside the rest.
 
 mod draft;
 mod index;
