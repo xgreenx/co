@@ -131,6 +131,8 @@ pub use default_branch::{
 pub use difference::{
     DifferenceId,
     DifferenceIdError,
+    FindingId,
+    FindingIdError,
 };
 pub use event::{
     ActGranted,

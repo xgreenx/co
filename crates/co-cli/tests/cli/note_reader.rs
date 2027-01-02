@@ -79,6 +79,7 @@ use co_messages::{
 };
 use co_store::{
     log::LogRow as _,
+    order::Subtask,
     store::Store,
 };
 use co_watch::{
@@ -87,6 +88,7 @@ use co_watch::{
         Reading,
         ReadsNotes as _,
     },
+    unread::ComparesRows as _,
 };
 use serde::Deserialize;
 use tempfile::TempDir;
@@ -1387,5 +1389,100 @@ fn judgements_are_paid_out_of_the_readings_day() -> Outcome {
             _ => assert_eq!(said, Reading::Spent),
         }
     }
+    Ok(())
+}
+
+/// The reader's settings with `[order]`, for two readings a day at the most.
+const HOLDS: &str = "model = \"claude-opus-5-6\"\ndollars = 1.0\ndollars_a_day = 0.2\n\
+                     [order]\ndollars = 0.1\npoints = 8\n[repositories]\n";
+const BELL: &str = "| task | owner | feature | what | gives | points | state |\n|---|---|---|---|---|---|---|\n\
+                    | Bell | free (developer) | Bell | hums | a bell | 8 | open |\n";
+
+impl Desk {
+    /// A task with the row Bell, whose order says `Ring it.`, and a claude that answers by the lines `script`.
+    fn rings(&self, script: &str) -> Outcome<Own> {
+        fs::create_dir_all(self.folder("tasks/T-0001"))?;
+        fs::create_dir_all(self.folder("tasks/decisions"))?;
+        fs::write(self.folder("tasks/T-0001/plan.md"), BELL)?;
+        let order = r#"{"v":1,"kind":"added","id":"P-0001","at":"2026-12-17T10:00:00+00:00","said":"2026-12-17","words":"Ring it.","settles":"It rings","source":"chat:1","supersedes":"","owes_word":true,"wanted":{"features":["T-0001/Bell"]}}"#;
+        fs::write(
+            self.folder("tasks/decisions/events.jsonl"),
+            format!("{order}\n"),
+        )?;
+        let script = format!(
+            "#!/bin/sh\ncat > \"$HOME/asked\"\necho >> \"$HOME/calls\"\n{script}\n"
+        );
+        self.folder("bin/claude").script(&script)?;
+        Own::of(self, "local_dev-1", Some(HOLDS))
+    }
+
+    /// How often claude was started.
+    fn calls(&self) -> usize {
+        let calls = fs::read_to_string(self.folder("home/calls"));
+        calls.map_or(0, |calls| calls.lines().count())
+    }
+}
+
+impl Own {
+    /// Has Bell read: what the log then holds of it, what was found and why nobody read it.
+    fn holds(&self) -> Outcome<Vec<(Vec<String>, Option<String>)>> {
+        let row = Subtask {
+            task: "T-0001".parse()?,
+            row: "Bell".to_owned(),
+        };
+        self.reader.compare(&row, "P-0001".parse()?)?;
+        let ledger = Ledger::of(&*self.reader.store)?;
+        let read = ledger.read_rows().iter().map(|read| {
+            let found = read.findings.iter().map(ToString::to_string);
+            (found.collect(), read.failed.clone())
+        });
+        Ok(read.collect())
+    }
+}
+
+/// What a session prints that finds one thing otherwise.
+const HUMS: &str = r#"echo '{"type":"result","result":"","total_cost_usd":0.02,"structured_output":{"findings":[{"sentence":"Ring it.","otherwise":"it hums"}]}}'"#;
+
+/// Breaks: show the model less than the words and the row; or lose what it found.
+#[test]
+fn a_row_is_held_against_the_words_and_the_finding_is_kept() -> Outcome {
+    let desk = Desk::open()?;
+    let own = desk.rings(HUMS)?;
+    let found = vec!["P-0001/f1, \"Ring it.\": it hums".to_owned()];
+    assert_eq!(own.holds()?, [(found, None)]);
+    let asked = fs::read_to_string(desk.folder("home/asked"))?;
+    for text in ["Ring it.", "hums", "a bell"] {
+        assert!(asked.contains(text), "{text}: {asked}");
+    }
+    assert_eq!(desk.calls(), 1);
+    Ok(())
+}
+
+/// Breaks: try once, or for ever; or write nothing down, and the row rests without end.
+#[test]
+fn a_reader_that_fails_twice_lets_the_row_go_on() -> Outcome {
+    let desk = Desk::open()?;
+    let own = desk.rings("echo no; exit 1")?;
+    let read = own.holds()?;
+    let [(found, Some(_))] = read.as_slice() else {
+        return Err(format!("one reading without an answer: {read:?}").into());
+    };
+    assert!(found.is_empty(), "{found:?}");
+    assert_eq!(desk.calls(), 2);
+    Ok(())
+}
+
+/// Breaks: write down what was found of a text that the row no longer has.
+#[test]
+fn what_was_found_of_a_row_that_changed_meanwhile_does_not_count() -> Outcome {
+    let desk = Desk::open()?;
+    let plan = desk.folder("tasks/T-0001/plan.md");
+    let changes = format!(
+        "sed 's/hums/rings/' '{0}' > \"$HOME/plan\"; cat \"$HOME/plan\" > '{0}'\n{HUMS}",
+        plan.display()
+    );
+    let own = desk.rings(&changes)?;
+    assert_eq!(own.holds()?, []);
+    assert!(fs::read_to_string(plan)?.contains("rings"));
     Ok(())
 }

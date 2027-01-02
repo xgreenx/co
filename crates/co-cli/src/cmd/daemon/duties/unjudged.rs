@@ -5,7 +5,10 @@ use co_core::{
     Refusal,
 };
 use co_memory::finder::Purse;
-use co_watch::unjudged::Unjudged;
+use co_watch::{
+    unjudged::Unjudged,
+    unread::UnreadRows,
+};
 
 use super::Starting;
 use crate::cmd::{
@@ -16,11 +19,11 @@ use crate::cmd::{
     memory::own::OwnReader,
 };
 
-/// The file in the daemon's state folder with what the readings and the judgements of a day cost.
+/// The file in the daemon's state folder with what all the readings of a day cost.
 const PAID: &str = "note-readings-paid.json";
 
 impl Starting<'_> {
-    /// Starts [`Unjudged`], for the company's daemon alone: each reading is paid for.
+    /// Starts [`Unjudged`] and [`UnreadRows`], for the company's daemon alone: each reading is paid for, out of one purse.
     pub(crate) fn unjudged(&mut self) -> Result<(), Refusal> {
         let Common {
             daemon,
@@ -39,6 +42,16 @@ impl Starting<'_> {
             room: Arc::clone(room),
             purse: Purse::at(state.join(PAID)),
         });
+        let unread = UnreadRows {
+            store: Arc::clone(daemon.store.reading()),
+            staff: Arc::clone(staff),
+            settings: daemon.settings.clone(),
+            build: daemon.build.clone(),
+            room: Arc::clone(room),
+            reads: Arc::clone(&reader) as Arc<_>,
+            due: None,
+        };
+        self.start(unread)?;
         let unjudged = Unjudged {
             store: Arc::clone(daemon.store.reading()),
             sends: self.duties.sends.clone(),

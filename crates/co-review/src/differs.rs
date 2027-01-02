@@ -383,14 +383,23 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         task: &TaskId,
         rows: impl IntoIterator<Item = &'r str>,
     ) -> Result<String, CompanyError> {
-        let on = self.differences_on(task, rows)?;
-        if on.worded.is_empty() {
+        if !self.config.routing.asks_word {
             return Ok(String::new());
         }
+        let names: Vec<&str> = rows.into_iter().collect();
+        let on = self.differences_on(task, names.iter().copied())?;
         let store = self.store.as_ref();
         let closed = self.build.closed_tasks().map_err(Refusal::of)?;
         let reader = Reader::member(store, &self.session, closed);
         let ledger = Ledger::of(store)?;
+        let read = ledger.readings(|read| {
+            let row = &read.row.row;
+            row.task == *task && names.contains(&row.row.as_str())
+        });
+        let found = read.into_iter();
+        let found: String = found
+            .map(|read| ledger.reading_for(read, store, &reader))
+            .collect();
         let told = |one: &Difference, stand: Option<DifferenceStand>| {
             let stand = stand.map_or_else(
                 || format!("how it stands with {OWNER} is not known"),
@@ -435,7 +444,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             };
             format!("The word on {order}, given beside yours{says}{without}{older}\n")
         });
-        Ok(lines.collect())
+        Ok(lines.chain([found]).collect())
     }
 
     /// The answers `said` for the row of `task` that `words` name, where `agreed d1` is the difference of that number in its

@@ -12,6 +12,10 @@ use co_core::{
     Positions,
     Switches,
 };
+use co_ledger::decisions::{
+    OrderToml,
+    READER_FILE,
+};
 use jiff::{
     Timestamp,
     civil::Date,
@@ -22,7 +26,7 @@ use serde::Deserialize;
 use crate::programs::Programs;
 
 /// The file's name in the build folder.
-pub const FILE: &str = "reader.toml";
+pub const FILE: &str = READER_FILE;
 
 /// `build/reader.toml`.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -42,6 +46,8 @@ pub struct ReaderToml {
     day: Option<DayToml>,
     /// The judging of the owner's decisions; none without it.
     pub decided: Option<DecidedToml>,
+    /// The reading of rows against the owner's words; none without it.
+    pub order: Option<OrderToml>,
 }
 
 /// `[decided]`: which of the owner's decisions are judged, each once it is done, on whether somebody can use it again.
@@ -64,11 +70,13 @@ impl Switches for ReaderToml {
             repositories: _,
             program: _,
             decided,
+            order,
         } = self;
         vec![
             ("day".to_owned(), day.is_some().into()),
             ("decided".to_owned(), decided.is_some().into()),
             ("dollars_a_day".to_owned(), dollars_a_day.is_some().into()),
+            ("order".to_owned(), order.is_some().into()),
         ]
     }
 }
@@ -145,6 +153,12 @@ impl ReaderToml {
             return Err(ConfigError::Short {
                 place: format!("{FILE}: dollars_a_day"),
                 part: "`dollars` under [decided], the most that one judgement may cost",
+            });
+        }
+        if self.order.as_ref().is_some_and(|order| day < order.dollars) {
+            return Err(ConfigError::Short {
+                place: format!("{FILE}: dollars_a_day"),
+                part: "`dollars` under [order], the most that one reading of a row may cost",
             });
         }
         Ok(self)

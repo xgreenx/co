@@ -1,6 +1,6 @@
 //! `co decision confirm`: a second person confirms that a decision of the owner's asks for nothing to be built, that a line of the
-//! owner's words holds no decision, or that an older decision settles a difference from an order. The task's lead confirms what a
-//! manager said, a manager what the lead said; nobody confirms their own word.
+//! owner's words holds no decision, that an older decision settles a difference from an order, or that a finding of the separate reader is
+//! no difference. The task's lead confirms what a manager said, a manager what the lead said; nobody confirms their own word.
 
 use std::{
     fmt,
@@ -11,6 +11,7 @@ use clap::Args;
 use co_core::{
     DecisionId,
     DifferenceId,
+    FindingId,
     MANAGER,
     Refusal,
     company::OWNER,
@@ -44,10 +45,11 @@ use crate::cmd::ledger::Pen;
 /// `co decision confirm`.
 #[derive(Debug, Args)]
 pub struct DecisionConfirm {
-    /// The decision, P-…, that asks for nothing to be built; a difference that an older decision is said to settle, P-…/d1; or the line of a task's intake, `.tasks/T-0001/intake.md:3`.
-    #[arg(value_name = "P-…, P-…/d1 or line")]
+    /// The decision, P-…, that asks for nothing to be built; a difference that an older decision is said to settle, P-…/d1; what the
+    /// separate reader found and is called no difference, P-…/f1; or the line of a task's intake, `.tasks/T-0001/intake.md:3`.
+    #[arg(value_name = "P-…, P-…/d1, P-…/f1 or line")]
     pub what: ToConfirm,
-    /// Why the older decision may not fit a difference: the owner is asked.
+    /// Why the older decision may not fit a difference, or why a finding is one after all: the owner is asked.
     #[arg(long, value_name = "WHY")]
     pub doubt: Option<String>,
 }
@@ -59,6 +61,8 @@ pub enum ToConfirm {
     Decision(DecisionId),
     /// A difference that an older decision is said to settle.
     Difference(DifferenceId),
+    /// What the separate reader found and is called no difference.
+    Finding(FindingId),
     /// A line of the owner's words said to hold no decision.
     Line(Source),
 }
@@ -66,7 +70,7 @@ pub enum ToConfirm {
 /// A text that is neither a decision nor a line of a file.
 #[derive(Clone, Debug, PartialEq, Eq, Error)]
 #[error(
-    "{0:?} is neither a decision, P-…, nor a difference, P-…/d1, nor a line, `.tasks/T-0001/intake.md:3`"
+    "{0:?} is neither a decision, P-…, nor a difference, P-…/d1, nor a finding, P-…/f1, nor a line, `.tasks/T-0001/intake.md:3`"
 )]
 pub struct ToConfirmError(String);
 
@@ -80,6 +84,9 @@ impl FromStr for ToConfirm {
         if let Ok(id) = text.parse() {
             return Ok(ToConfirm::Difference(id));
         }
+        if let Ok(id) = text.parse() {
+            return Ok(ToConfirm::Finding(id));
+        }
         text.parse()
             .map(ToConfirm::Line)
             .map_err(|_| ToConfirmError(text.to_owned()))
@@ -91,6 +98,7 @@ impl fmt::Display for ToConfirm {
         match self {
             ToConfirm::Decision(id) => id.fmt(f),
             ToConfirm::Difference(id) => id.fmt(f),
+            ToConfirm::Finding(id) => id.fmt(f),
             ToConfirm::Line(source) => source.fmt(f),
         }
     }
@@ -152,6 +160,7 @@ impl DecisionConfirm {
         self.doubt.as_ref()?;
         match &self.what {
             ToConfirm::Difference(id) => Some(id.order),
+            ToConfirm::Finding(id) => Some(id.order),
             ToConfirm::Decision(_) | ToConfirm::Line(_) => None,
         }
     }
@@ -221,6 +230,54 @@ impl DecisionConfirm {
         })
     }
 
+    /// Records what the caller says of the finding `id`, where the owner's answers are `told`. Refused for whoever is no second person for
+    /// it.
+    fn is_none(
+        &self,
+        write: &mut Write<'_>,
+        ledger: &Ledger,
+        (id, told): (FindingId, Option<&DifferenceStates>),
+        office: &Pen<'_>,
+    ) -> Result<String, Refusal> {
+        let by = office.caller()?;
+        let signature = Signature {
+            by: &by,
+            at: office.now,
+        };
+        let doubt = self.doubt.as_deref();
+        let approvals = &office.config.approvals;
+        let lines = ledger.second(id, doubt, signature, told, approvals)?;
+        if let (Some((read, finding)), Some((_, giver))) =
+            (ledger.finding(id), ledger.explained(id))
+        {
+            let people = People::load(office.store, office.build)?;
+            let of = (giver, &read.row.row);
+            let seconds = ledger.seconds_of(finding, of, office.store, &people)?;
+            let directory = &people.directory;
+            let me = directory.member(office.session);
+            if !seconds.iter().any(|one| me == Some(one.as_str())) {
+                let names: Vec<&str> =
+                    seconds.iter().map(|one| directory.label(one)).collect();
+                return Err(Refusal::new(match names.is_empty() {
+                    true => format!(
+                        "nobody is left to confirm {id}: `co decision word {} --otherwise \"f{}: <what comes instead>; why: <why>\"` \
+                         asks {OWNER}",
+                        id.order, id.number
+                    ),
+                    false => format!(
+                        "{id} waits for another: {} confirms it",
+                        names.join(" or ")
+                    ),
+                }));
+            }
+        }
+        write.add_rows(&lines, "whether what a reader found is a difference")?;
+        Ok(match doubt {
+            None => format!("{id}: confirmed: it is no difference\n"),
+            Some(doubt) => format!("{id}: in doubt, so {OWNER} is asked: {doubt}\n"),
+        })
+    }
+
     /// Records under the store lock that the caller confirms it. Refused where it waits for no confirmation, or where
     /// the caller is not the second person it waits for. `daemon` tells which differences the owner is asked about.
     pub fn run(
@@ -230,20 +287,26 @@ impl DecisionConfirm {
     ) -> Result<String, Refusal> {
         let told = match &self.what {
             ToConfirm::Difference(id) => office.told(id.order, daemon)?,
+            ToConfirm::Finding(id) => office.told(id.order, daemon)?,
             ToConfirm::Decision(_) | ToConfirm::Line(_) => None,
         };
         office.store.write(|write| {
             let ledger = Ledger::of(write)?;
             let what = &self.what;
-            if self.doubt.is_some() && !matches!(what, ToConfirm::Difference(_)) {
+            let takes_doubt =
+                matches!(what, ToConfirm::Difference(_) | ToConfirm::Finding(_));
+            if self.doubt.is_some() && !takes_doubt {
                 return Err(Refusal::new(
-                    "a doubt is about a difference that an older decision is said to settle, P-…/d1",
+                    "a doubt is about a difference that an older decision is said to settle, P-…/d1, or a finding, P-…/f1",
                 ));
             }
             let at = office.now;
             let (row, why, done, order) = match what {
                 ToConfirm::Difference(id) => {
                     return self.fits(write, &ledger, (*id, told.as_ref()), office);
+                }
+                ToConfirm::Finding(id) => {
+                    return self.is_none(write, &ledger, (*id, told.as_ref()), office);
                 }
                 ToConfirm::Decision(id) => {
                     let order = ledger.recorded(*id);

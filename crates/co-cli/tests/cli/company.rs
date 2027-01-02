@@ -1594,6 +1594,11 @@ impl Desk {
         Ok((code, String::from_utf8(out).expect("text")))
     }
 
+    /// The store that its commands write to.
+    pub(crate) fn store(&self) -> &Store {
+        self.case.folder.store()
+    }
+
     /// The log of the decisions.
     pub(crate) fn decisions(&self) -> String {
         let store = self.case.folder.store();

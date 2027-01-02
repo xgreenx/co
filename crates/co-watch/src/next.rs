@@ -17,6 +17,7 @@ use co_core::{
     CompanyRoles,
     DecisionId,
     DifferenceId,
+    FindingId,
     MANAGER,
     Minute,
     NoteId,
@@ -90,6 +91,7 @@ use co_store::{
     Row,
     Wait,
     Waits as RowWaits,
+    WordLack,
     action::Action,
     order::Subtask,
     raised::TaskQuestions,
@@ -643,6 +645,12 @@ pub struct Next {
     /// As a manager: those that nobody is left to confirm, so that the owner has to be asked.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub unseconded: Vec<DifferenceId>,
+    /// The findings of the separate reader that are called no difference, which it confirms as the second person.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub findings: Vec<FindingId>,
+    /// As a manager: those that nobody is left to confirm.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub lone_findings: Vec<FindingId>,
     /// The owner's lines said to hold no decision that it confirms as the second person.
     #[serde(default)]
     pub marked: Vec<Marked>,
@@ -1055,6 +1063,51 @@ impl Reads<'_> {
         Ok(())
     }
 
+    /// Names in `next` the findings called no difference that wait for `member` as the second person, where `words` say what the rows
+    /// of `open` lack by the owner's answers `states`, and to a `manager` those that nobody is left for.
+    fn findings(
+        &self,
+        (open, words): (&[&Task], &OrderWords<'_, &Ledger, ReadStore>),
+        (member, manager): (&str, bool),
+        states: &DifferenceStates,
+        next: &mut Next,
+    ) -> Result<(), NextError> {
+        let Some(ledger) = self.ledger.filter(|_| words.holds_rows()) else {
+            return Ok(());
+        };
+        let mut people = None;
+        for task in open {
+            let plan = self.store.plan(&task.id)?;
+            let lacks = words.lacks(&task.id, &plan, Some(states));
+            let waiting = lacks.values().flatten().filter_map(|lack| match lack {
+                WordLack::Unseconded(id) => Some(*id),
+                _ => None,
+            });
+            for id in waiting {
+                let (Some((read, finding)), Some((_, by))) =
+                    (ledger.finding(id), ledger.explained(id))
+                else {
+                    continue;
+                };
+                let people = match &people {
+                    Some(people) => people,
+                    None => people.insert(
+                        People::load(self.store, self.build).map_err(NextError::Older)?,
+                    ),
+                };
+                let seconds = ledger
+                    .seconds_of(finding, (by, &read.row.row), self.store, people)
+                    .map_err(NextError::Older)?;
+                if seconds.iter().any(|second| second == member) {
+                    next.findings.push(id);
+                } else if manager && seconds.is_empty() {
+                    next.lone_findings.push(id);
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// The decisions of `task` that ask for nothing to be built and wait for `second` to confirm them.
     fn unconfirmed(&self, task: &Task, second: Second<'_>) -> Vec<Unconfirmed> {
         let decisions = self
@@ -1166,11 +1219,13 @@ impl Next {
             let ledger = if reads.asks_word { ledger } else { &none };
             let projects = OrderWords::<Ledger, ReadStore>::projects(reads.build);
             OrderWords::of(ledger, projects, reads.store, reads.store.now())
+                .with_reader(reads.build)
         });
         if let Some(words) = &words {
             (next.own, next.resting) = around.own(&tasks, member, &questions, words)?;
             if let Some(states) = questions.differences() {
                 reads.older(&tasks, (member, manager), states, &mut next)?;
+                reads.findings((&open, words), (member, manager), states, &mut next)?;
             }
             if let Some(states) = questions.differences().filter(|_| manager) {
                 let open = words.open_orders(states).into_iter();
@@ -1320,6 +1375,8 @@ impl fmt::Display for Next {
             && self.unconfirmed.is_empty()
             && self.older.is_empty()
             && self.unseconded.is_empty()
+            && self.findings.is_empty()
+            && self.lone_findings.is_empty()
             && self.marked.is_empty()
             && self.undecided.is_empty();
         let none = none
@@ -1392,6 +1449,22 @@ impl fmt::Display for Next {
                 f,
                 "ask: {id}: nobody is left to confirm that an older decision settles it: `co decision word {}` asks {OWNER}",
                 id.order
+            )?;
+        }
+        for id in &self.findings {
+            writeln!(
+                f,
+                "confirm: {id}: what a separate reader found is called no difference: `co decision show {} --said` prints the texts, \
+                 `co decision confirm {id}` answers",
+                id.order
+            )?;
+        }
+        for id in &self.lone_findings {
+            writeln!(
+                f,
+                "ask: {id}: nobody is left to confirm that it is no difference: `co decision word {} --otherwise \"f{}: …\"` asks \
+                 {OWNER}",
+                id.order, id.number
             )?;
         }
         for unplaced in &self.unplaced {

@@ -989,6 +989,7 @@ fn a_link_that_takes_a_row_shows_the_word_on_its_order() -> Result<(), Box<dyn E
         places: Vec::new(),
         otherwise: Vec::new(),
         again: Vec::new(),
+        same: Vec::new(),
         dropped: Vec::new(),
         rows: Vec::new(),
         by: "dry-lead".to_owned(),

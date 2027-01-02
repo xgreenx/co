@@ -30,7 +30,10 @@ use co_ledger::decisions::{
     Texts,
 };
 use co_messages::question::StatesRoute;
-use co_store::store::ReadStore;
+use co_store::{
+    WordLack,
+    store::ReadStore,
+};
 
 use super::{
     WordTold,
@@ -175,6 +178,29 @@ impl DecisionShow {
         Ok(told.concat())
     }
 
+    /// What the separate reader found on each row that builds it, and what was said of that, with the commands that answer one which waits
+    /// for a second person.
+    fn found(&self, ledger: &Ledger, office: &Office<'_>, reader: &Reader<'_>) -> String {
+        let read = ledger.readings(|read| read.order == self.id).into_iter();
+        let read = read.map(|read| {
+            let waits = read.findings.iter().filter(|one| {
+                let lack = ledger.lack_of(one, &read.row, None);
+                matches!(lack, Some(WordLack::Unseconded(_)))
+                    && ledger.shows_finding(one, office.store, reader)
+            });
+            let waits = waits.map(|one| {
+                let id = one.id;
+                format!(
+                    "{id} waits for a second person: `co decision confirm {id}`, or `co decision confirm {id} --doubt \"<why>\"`, which \
+                     asks {OWNER}\n"
+                )
+            });
+            let waits: String = waits.collect();
+            ledger.reading_for(read, office.store, reader) + &waits
+        });
+        read.collect()
+    }
+
     /// The decision whole, and whether it holds at this moment.
     pub fn run(
         self,
@@ -206,14 +232,15 @@ impl DecisionShow {
             .words_on(self.id)
             .map(|word| WordTold::of(word, &ledger, office.store, &reader).to_string())
             .collect();
-        let said = match (words.is_empty(), self.said) {
+        let found = self.found(&ledger, office, &reader);
+        let said = match (words.is_empty() && found.is_empty(), self.said) {
             (true, _) => String::new(),
             (false, false) => format!(
                 "A word on it was given: `co decision show {} --said` prints it.\n",
                 self.id
             ),
             (false, true) => {
-                words.concat() + &self.cases(&ledger, office, &reader, daemon)?
+                words.concat() + &self.cases(&ledger, office, &reader, daemon)? + &found
             }
         };
         Ok(format!("{whole}{said}"))

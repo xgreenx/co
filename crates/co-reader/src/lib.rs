@@ -4,7 +4,8 @@
 //! report into fixed fields. A third says whether a message gives a task or asks a question, and a fourth answers the
 //! question, by look-ups of its own over listed sources and by the files sent with it. A fifth says of a picture or a PDF
 //! whether it shows a credential. A sixth has no tool either and reads what the company said in a
-//! day. A seventh, without one too, says whether somebody can use a decision of the owner's again.
+//! day. A seventh, without one too, says whether somebody can use a decision of the owner's again. An
+//! eighth, without one too, says where a row of a plan would come out otherwise than the owner's words.
 
 #![deny(dead_code)]
 #![deny(missing_docs)]
@@ -26,6 +27,7 @@ mod keys;
 mod layout;
 mod leaving;
 mod look;
+mod order;
 mod pages;
 mod picture;
 mod programs;
@@ -92,6 +94,10 @@ pub use look::{
     Call,
     LookError,
     World,
+};
+pub use order::{
+    OrderReader,
+    Ordered,
 };
 pub use programs::Programs;
 pub use reading::{

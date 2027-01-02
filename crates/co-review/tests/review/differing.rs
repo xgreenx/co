@@ -4,7 +4,9 @@
 use std::fs;
 
 use co_core::{
+    Build,
     ChangeName,
+    Config,
     Decision,
     DecisionId,
     DifferenceId,
@@ -24,9 +26,11 @@ use co_fixtures::tasks::{
     pull,
 };
 use co_ledger::decisions::{
+    Claim,
     Difference,
     DifferenceState,
     Fits,
+    Ledger,
     On,
     Place as SentencePlace,
     Placed,
@@ -92,6 +96,7 @@ impl Case {
             places: Vec::new(),
             otherwise: Vec::new(),
             again: Vec::new(),
+            same: Vec::new(),
             dropped: Vec::new(),
             rows: Vec::new(),
             by: "dry-lead".to_owned(),
@@ -122,6 +127,7 @@ impl Case {
             },
             rows: Vec::new(),
             not_built: false,
+            finding: None,
             by: None,
         };
         self.word(|word| WordGiven {
@@ -457,6 +463,7 @@ fn the_word_says_nothing_of_a_row_that_nobody_spoke_of() -> Outcome {
         },
         rows: Vec::new(),
         not_built: true,
+        finding: None,
         by: None,
     };
     case.word(|word| WordGiven {
@@ -695,5 +702,45 @@ fn a_request_goes_in_by_an_older_decision_that_covers_its_repository() -> Outcom
     links("https://github.com/ada/other/pull/3")?;
     let rests = beside.rests("Stream")?.ok_or("the row goes on")?;
     assert!(rests.contains("does not settle P-0001/d1 here"), "{rests}");
+    Ok(())
+}
+
+/// Breaks: leave out what a separate reader found of the row, or that nobody read it, where the taker has answered.
+#[test]
+fn the_word_tells_what_a_separate_reader_found() -> Outcome {
+    let mut case = Case::of_free_rows()?;
+    case.desk = case.desk.asking_word();
+    let told = |case: &Case| -> Outcome<String> {
+        Ok(case.desk.co("dev-a").word_told(case.desk.id(), ["Oven"])?)
+    };
+    let reads = |case: &Case, claims: Result<(), &str>| -> Outcome {
+        let store = case.desk.store();
+        let ledger = Ledger::of(store)?;
+        let order = ledger.recorded("P-0001".parse()?).ok_or("the order")?;
+        let typed = ledger.typed(order, store)?;
+        let claim = [Claim {
+            sentence: typed.clone(),
+            otherwise: "it only counts".to_owned(),
+        }];
+        let read = ledger.compared(
+            (order, &typed),
+            case.text_of("Oven")?,
+            claims.map(|()| &claim[..]).map_err(str::to_owned),
+            "2026-12-01T11:00:00+00:00".parse()?,
+            &Config::load(&Build::compiled())?.approvals,
+        );
+        let log = fs::read_to_string(case.log())?;
+        Ok(fs::write(case.log(), log + &read.line().line()? + "\n")?)
+    };
+    assert_eq!(told(&case)?, "");
+    reads(&case, Err("no answer in 60 s"))?;
+    let none = told(&case)?;
+    assert!(none.contains("No separate reader held "), "{none}");
+    reads(&case, Ok(()))?;
+    let found = told(&case)?;
+    assert!(
+        found.contains("P-0001/f1") && found.contains("it only counts"),
+        "{found}"
+    );
     Ok(())
 }

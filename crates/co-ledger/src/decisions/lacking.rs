@@ -36,6 +36,7 @@ use super::{
     Hold,
     Ledger,
     Moment,
+    ReadRule,
     RowText,
     RowWork,
     Scales,
@@ -61,6 +62,8 @@ pub struct OrderWords<'t, L, T: Tasks + ?Sized> {
     ledger: L,
     moment: Moment<'t, T>,
     projects: Projects,
+    /// Which rows the separate reader holds against their orders.
+    rule: ReadRule,
     /// What each order that was asked about lacks of places for its sentences.
     open: RefCell<BTreeMap<DecisionId, Vec<WordLack>>>,
 }
@@ -75,11 +78,13 @@ impl<'t, T: Tasks + ?Sized> OrderWords<'t, Ledger, T> {
         tasks: &'t T,
         now: Timestamp,
     ) -> Result<OrderWords<'t, Ledger, T>, LogError> {
-        let (ledger, projects) = match asks_word {
-            true => (Ledger::of(tasks)?, OrderWords::<Ledger, T>::projects(build)),
-            false => (Ledger::default(), Projects::default()),
-        };
-        Ok(OrderWords::of(ledger, projects, tasks, now))
+        if !asks_word {
+            let (ledger, projects) = (Ledger::default(), Projects::default());
+            return Ok(OrderWords::of(ledger, projects, tasks, now));
+        }
+        let projects = OrderWords::<Ledger, T>::projects(build);
+        let words = OrderWords::of(Ledger::of(tasks)?, projects, tasks, now);
+        Ok(words.with_reader(build))
     }
 
     /// The projects of `build`; none where the list does not read.
@@ -102,8 +107,20 @@ impl<'t, L: Borrow<Ledger>, T: Tasks + ?Sized> OrderWords<'t, L, T> {
         OrderWords {
             ledger,
             projects,
+            rule: ReadRule::default(),
             moment: Moment::at(tasks, now.utc_day()),
             open: RefCell::default(),
+        }
+    }
+
+    /// It with the separate reader that the settings in `build` ask for; with none where they do not read.
+    pub fn with_reader(self, build: &Build) -> OrderWords<'t, L, T> {
+        let rule = ReadRule::of(build).inspect_err(
+            |error| tracing::warn!(%error, "the reader's settings do not read: no row is held against the owner's words"),
+        );
+        OrderWords {
+            rule: rule.unwrap_or_default(),
+            ..self
         }
     }
 
@@ -275,6 +292,7 @@ impl<'t, L: Borrow<Ledger>, T: Tasks + ?Sized> OrderWords<'t, L, T> {
     fn of_row(
         &self,
         work: &RowWork,
+        is_due: bool,
         orders: &[&Decision],
         states: Option<&DifferenceStates>,
     ) -> Vec<WordLack> {
@@ -287,6 +305,17 @@ impl<'t, L: Borrow<Ledger>, T: Tasks + ?Sized> OrderWords<'t, L, T> {
                 lacks.extend(self.open(order, states.unwrap_or(&untold)));
                 if ledger.owes(order, row) {
                     lacks.push(WordLack::Word(order.id));
+                }
+                match ledger.reading(order.id, row) {
+                    // What was found stays when the row is made smaller.
+                    Some(read) if self.rule.is_on() => {
+                        let findings = read.findings.iter();
+                        lacks.extend(
+                            findings.filter_map(|one| ledger.lack_of(one, row, states)),
+                        );
+                    }
+                    None if is_due => lacks.push(WordLack::Unread(order.id)),
+                    Some(_) | None => {}
                 }
             }
             let differs = ledger.standing_on(order.id, row).into_iter();
@@ -323,7 +352,12 @@ impl<L: Borrow<Ledger>, T: Tasks + ?Sized> OrderWord for OrderWords<'_, L, T> {
                     repos: Vec::new(),
                 },
             };
-            (row.id().to_owned(), self.of_row(&work, &orders, states))
+            let repos = held.as_ref().map_or(&[][..], |held| &held.repos);
+            let is_due = self.rule.is_due(row, repos);
+            (
+                row.id().to_owned(),
+                self.of_row(&work, is_due, &orders, states),
+            )
         })
         .filter(|(_, lacks)| !lacks.is_empty())
         .collect()

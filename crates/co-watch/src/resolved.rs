@@ -1512,13 +1512,8 @@ impl<O: Offering> Duty for Resolved<O> {
     }
 
     fn news(&self) -> io::Result<Option<Box<dyn News>>> {
-        Ok(Some(Box::new(PlanNews {
-            store: Arc::clone(&self.store),
-            staff: Arc::clone(&self.staff),
-            room: Arc::clone(&self.room),
-            moves: None,
-            seen: None,
-        })))
+        let news = PlanNews::of(&self.store, &self.staff, &self.room);
+        Ok(Some(Box::new(news)))
     }
 
     fn posted(&mut self, tells: &[&Tell]) {
@@ -1629,7 +1624,7 @@ struct Followed {
 /// What wakes the duty: another text of an open task's plan, a task opened, closed, paused or let go on, a pull
 /// request linked, settled or opened again, a design that left its row one piece, a release published, a run over, a request known to be from outside, a
 /// question ended, a decision of the owner's or a word on one written, the owner's hold or a member's rest began or ended, or an ask parked until another thing than before.
-struct PlanNews {
+pub(crate) struct PlanNews {
     store: Arc<ReadStore>,
     staff: Arc<KeptStaff>,
     room: Arc<Room>,
@@ -1640,6 +1635,21 @@ struct PlanNews {
 }
 
 impl PlanNews {
+    /// That of the plans in `store`, whose tasks `staff` keeps and whose changes `room` counts.
+    pub(crate) fn of(
+        store: &Arc<ReadStore>,
+        staff: &Arc<KeptStaff>,
+        room: &Arc<Room>,
+    ) -> PlanNews {
+        PlanNews {
+            store: Arc::clone(store),
+            staff: Arc::clone(staff),
+            room: Arc::clone(room),
+            moves: None,
+            seen: None,
+        }
+    }
+
     fn look(&self) -> Result<Seen, Refusal> {
         let stands = |task: &Arc<Task>| {
             let path = self

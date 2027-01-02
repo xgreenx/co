@@ -335,15 +335,17 @@ impl Command for LedgerArgs {
             None => company.deliver(notice),
             Some(_) => Err(Refusal::new("this is a copy of the store")),
         };
-        let put = |order: DecisionId, task: Option<&TaskId>, new: &[DifferenceId]| {
-            PutDifferences {
+        let puts = || -> Result<PutDifferences<'_>, Refusal> {
+            Ok(PutDifferences {
                 store: company.reader()?,
                 build: company.build(),
                 tell: &tell,
                 daemon: company.daemon(),
-                task,
-            }
-            .put(&[order], new)
+                task: None,
+            })
+        };
+        let put = |order: DecisionId, task: Option<&TaskId>, new: &[DifferenceId]| {
+            PutDifferences { task, ..puts()? }.put(&[order], new)
         };
         let printed = match self {
             LedgerArgs::Decision(DecisionCommand::Add(add)) => {
@@ -382,7 +384,9 @@ impl Command for LedgerArgs {
                 let given = word.run(&writes()?, company.daemon())?;
                 let new = given.as_ref().map_or(&[][..], |given| &given.new);
                 let put = put(word.id, word.task.as_ref(), new)?;
-                given.map_or_else(String::new, |given| given.to_string()) + &put
+                let same = given.as_ref().map_or(&[][..], |given| &given.same);
+                let called = puts()?.put_findings(same)?;
+                given.map_or_else(String::new, |given| given.to_string()) + &put + &called
             }
             LedgerArgs::Decision(DecisionCommand::Confirm(confirm)) => {
                 let order = confirm.asks_the_owner();

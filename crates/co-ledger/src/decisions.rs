@@ -10,6 +10,8 @@
 mod asked_for;
 mod asker;
 mod before;
+mod compared;
+mod due;
 mod kept;
 mod lacking;
 mod message;
@@ -49,6 +51,18 @@ pub use co_store::difference::{
     DifferenceStand,
     DifferenceState,
     DifferenceStates,
+};
+pub use compared::{
+    Claim,
+    Compared,
+    Explained,
+    Finding,
+    Seconded,
+};
+pub use due::{
+    OrderToml,
+    READER_FILE,
+    ReadRule,
 };
 pub use kept::{
     KeptLedger,
@@ -135,6 +149,7 @@ pub use wanted::Wanted;
 pub use word::{
     Difference,
     DifferencePlans,
+    Explains,
     Named,
     NotBuilt,
     Numbers,
@@ -450,6 +465,10 @@ pub struct Ledger {
     given: Vec<WordGiven>,
     /// What second persons said of older decisions that are to settle differences.
     fits: Vec<Fits>,
+    /// The readings of rows against orders, in the order read.
+    read: Vec<Compared>,
+    /// What second persons said of findings that are called no difference.
+    seconded: Vec<Seconded>,
 }
 
 /// A line of the decisions log.
@@ -546,6 +565,10 @@ enum Row {
     Said(Box<WordGiven>),
     /// What a second person said of an older decision that is to settle a difference.
     Fits(Fits),
+    /// A row held against an order by the separate reader.
+    Read(Box<Compared>),
+    /// What a second person said of a finding that is called no difference.
+    Seconded(Seconded),
     /// A kind this version does not know.
     #[serde(other)]
     Other,
@@ -703,6 +726,8 @@ impl FromStr for Ledger {
         let mut untied: BTreeSet<DecisionId> = BTreeSet::new();
         let mut given = Vec::new();
         let mut fits = Vec::new();
+        let mut read = Vec::new();
+        let mut seconded = Vec::new();
         let mut lines = 0;
         for Line { row, .. } in Line::rows(log)? {
             lines += 1;
@@ -804,6 +829,8 @@ impl FromStr for Ledger {
                 }
                 Row::Said(word) => given.push(*word),
                 Row::Fits(said) => fits.push(said),
+                Row::Read(one) => read.push(*one),
+                Row::Seconded(said) => seconded.push(said),
                 Row::Other => {
                     tracing::warn!(
                         row = lines,
@@ -859,6 +886,8 @@ impl FromStr for Ledger {
             untied,
             given,
             fits,
+            read,
+            seconded,
         })
     }
 }
