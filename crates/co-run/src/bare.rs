@@ -57,8 +57,8 @@ impl<'a> BareCopy<'a> {
         Ok(beyond.is_empty())
     }
 
-    /// A clone of `co`'s own that reads its objects: what git fetches for it goes there. Its origin's default branch is the
-    /// `main` of the copy, else another branch of it. It goes with the value.
+    /// A clone of `co`'s own that reads its objects: what git fetches for it goes there. What its newest branch
+    /// holds counts there as held by origin's default branch: each branch is the repository's own. It goes with the value.
     pub fn cloned(&self) -> Result<TempDir, BareError> {
         let own = tempfile::tempdir()?;
         self.git(own.path(), &["init", "--quiet", "--template="])?
@@ -74,9 +74,9 @@ impl<'a> BareCopy<'a> {
         if let Some(shallow) = fs::read(self.folder.join("shallow")).if_there()? {
             fs::write(git.join("shallow"), shallow)?;
         }
-        if let Some(main) = self.main()? {
-            let named = "refs/remotes/origin/main";
-            self.git(own.path(), &["update-ref", named, &main])?
+        if let Some(newest) = self.newest()? {
+            let named = "refs/remotes/origin/newest";
+            self.git(own.path(), &["update-ref", named, &newest])?
                 .checked()?;
             let head = ["symbolic-ref", "refs/remotes/origin/HEAD", named];
             self.git(own.path(), &head)?.checked()?;
@@ -84,22 +84,18 @@ impl<'a> BareCopy<'a> {
         Ok(own)
     }
 
-    /// The commit of its `main`, else of another branch; none where it has no branch.
-    fn main(&self) -> Result<Option<String>, BareError> {
+    /// The last commit of the branch that was written to last; none where it has no branch.
+    fn newest(&self) -> Result<Option<String>, BareError> {
         let words = [
             "for-each-ref",
-            "--format=%(objectname) %(refname)",
+            "--count=1",
+            "--sort=-committerdate",
+            "--format=%(objectname)",
             "refs/heads",
         ];
         let told = self.git(self.folder, &words)?.checked()?.stdout;
-        let told = String::from_utf8_lossy(&told);
-        let branches: Vec<(&str, &str)> = told
-            .lines()
-            .filter_map(|line| line.split_once(' '))
-            .collect();
-        let main = branches.iter().find(|(_, name)| *name == "refs/heads/main");
-        let main = main.or(branches.first());
-        Ok(main.map(|(commit, _)| (*commit).to_owned()))
+        let told = String::from_utf8_lossy(&told).trim().to_owned();
+        Ok((!told.is_empty()).then_some(told))
     }
 
     fn git(&self, folder: &Path, words: &[&str]) -> Result<Done, RunError> {
