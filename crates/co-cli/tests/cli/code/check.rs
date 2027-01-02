@@ -2,6 +2,7 @@
 
 use std::{
     env,
+    ffi::OsString,
     fs,
     io::Write as _,
     iter,
@@ -331,13 +332,31 @@ impl World {
 
     /// The same in a folder that is in no clone, with the programs in `tools` before all others.
     fn check_elsewhere(&self, tools: &Path, text: &str, at: &str) -> Outcome<Done> {
+        let mut command = self.command(&["check", "--at", at]);
+        command.env("PATH", World::path(tools)?).current_dir(tools);
+        World::told(command, text)
+    }
+
+    /// The same of the clone as it stands.
+    fn check_here(&self, tools: &Path, text: &str) -> Outcome<Done> {
+        let mut command = self.command(&["check"]);
+        command.env("PATH", World::path(tools)?);
+        World::told(command, text)
+    }
+
+    /// The places of programs, `tools` before all others.
+    fn path(tools: &Path) -> Outcome<OsString> {
         let path = env::var_os("PATH").unwrap_or_default();
         let paths = iter::once(tools.to_owned()).chain(env::split_paths(&path));
-        let mut command = self.command(&["check", "--at", at]);
-        command
-            .env("PATH", env::join_paths(paths)?)
-            .current_dir(tools);
-        World::told(command, text)
+        Ok(env::join_paths(paths)?)
+    }
+
+    /// A folder whose `gh` tells of one open request, at the last commit, by a stranger or by one of ours.
+    fn request(&self, is_strangers: bool) -> Outcome<PathBuf> {
+        let tools = self.folder.path().join("tools");
+        fs::create_dir_all(&tools)?;
+        tools.join("gh").answers_open(&self.head, is_strangers)?;
+        Ok(tools)
     }
 
     /// What `command` answers to `text`.
@@ -678,6 +697,7 @@ fn a_commit_without_facts_is_built_first() -> Outcome {
 #[test]
 fn what_is_not_committed_is_built_and_read() -> Outcome {
     let (world, facts) = World::station()?;
+    let tools = world.request(false)?;
     let (tell, asks) = mpsc::channel();
     world.daemon(move |asked| {
         if asked.waits {
@@ -696,7 +716,7 @@ fn what_is_not_committed_is_built_and_read() -> Outcome {
         Pointing::Rests
     });
     fs::write(world.clone.join("notes.txt"), "a note\n")?;
-    let same = world.check(NO, &[])?;
+    let same = world.check_here(&tools, NO)?;
     assert!(same.stdout.contains("1 no, 0 yes"), "{same}");
     assert!(asks.try_recv().is_err(), "no Rust file changed");
 
@@ -707,7 +727,7 @@ fn what_is_not_committed_is_built_and_read() -> Outcome {
         Ok([status, world.clone.git(&["for-each-ref"])?])
     };
     let before = state()?;
-    let changed = world.check(NO, &[])?;
+    let changed = world.check_here(&tools, NO)?;
     assert_eq!(changed.code, Some(1), "{changed}");
     assert!(changed.stdout.contains("2 no, 0 yes"), "{changed}");
     assert!(changed.stdout.contains("read as it stands"), "{changed}");
@@ -718,23 +738,24 @@ fn what_is_not_committed_is_built_and_read() -> Outcome {
         .clone
         .git(&["show", &format!("{built}:src/main.rs")])?;
     assert_eq!(kept.trim(), twice.trim(), "the files as they stood");
-    let again = world.check(NO, &[])?;
+    let again = world.check_here(&tools, NO)?;
     assert_eq!((again.code, &again.stdout), (Some(1), &changed.stdout));
     assert!(asks.try_recv().is_err(), "the same files were built again");
     assert_eq!(state()?, before);
 
     let next = world.clone.commit_all("twice");
-    let committed = world.check(NO, &[])?;
+    let committed = world.check_here(&tools, NO)?;
     assert!(committed.stdout.contains("2 no, 0 yes"), "{committed}");
     assert_eq!(asks.try_recv()?, next.parse()?, "the commit itself");
     Ok(())
 }
 
 /// Breaks: give no answer, or one that names no reason, where the build of the folder is not done in time, is not to be had or
-/// left nothing; or say yes by the last facts where a changed file was not read.
+/// left nothing; build what stands on a commit of a stranger; or say yes by the last facts where a changed file was not read.
 #[test]
 fn a_build_that_is_not_done_leaves_the_last_facts() -> Outcome {
     let (world, _) = World::station()?;
+    let tools = world.request(false)?;
     let twice = STATION.replace("    stop();\n", "    stop();\n    stop();\n");
     fs::write(world.clone.join("src/main.rs"), twice)?;
     let mut stands = vec![Pointing::Rests, Pointing::UnderWay];
@@ -743,7 +764,7 @@ fn a_build_that_is_not_done_leaves_the_last_facts() -> Outcome {
         false => Pointing::Rests,
     });
     for why in ["the daemon builds it now", "its build left none"] {
-        let told = world.check(YES, &[])?;
+        let told = world.check_here(&tools, YES)?;
         assert_eq!(told.code, Some(3), "{told}");
         let read_at = world.head.parse::<Sha>()?.short_sha().to_string();
         for said in [
@@ -755,6 +776,10 @@ fn a_build_that_is_not_done_leaves_the_last_facts() -> Outcome {
             assert!(told.stdout.contains(said), "{said}: {told}");
         }
     }
+    world.request(true)?;
+    let theirs = world.check_here(&tools, YES)?;
+    assert_eq!(theirs.code, Some(3), "{theirs}");
+    assert!(theirs.stdout.contains(OUTSIDE), "{theirs}");
     Ok(())
 }
 
@@ -963,7 +988,7 @@ fn the_words_hold_an_example_of_each_question() -> Outcome {
     let examples = WORDS.split("```text\n").skip(1);
     let examples: Vec<&str> =
         examples.filter_map(|one| one.split("```").next()).collect();
-    assert_eq!(examples.len(), 12);
+    assert_eq!(examples.len(), 14);
     for one in examples {
         if one.starts_with("group") {
             Groups::read(one)?;
