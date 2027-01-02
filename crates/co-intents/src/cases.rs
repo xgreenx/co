@@ -421,7 +421,18 @@ impl<'f> Code<'f> {
     /// Whether what lies in a local may be changed through a borrow.
     pub(crate) fn may_be_changed(&self, local: usize) -> bool {
         self.lent().iter().any(|lent| lent.place.local == local)
-            || !self.perhaps(local).is_empty()
+            || (self.may_be_borrowed(local) && !self.perhaps(local).is_empty())
+    }
+
+    /// Whether a borrow may lead to a local, told by its own uses alone: what may be changed through a borrow is looked for in
+    /// the whole body.
+    fn may_be_borrowed(&self, local: usize) -> bool {
+        let is_given = (1..=self.facts.args).contains(&local);
+        is_given
+            || self.uses(local).iter().any(|used| {
+                matches!(used.by, By::Value(_))
+                    && self.blocks()[used.block].writes[used.at].makes == Makes::Borrow
+            })
     }
 
     /// The cases that lead to a part of an answer; none where the part is no case's.
