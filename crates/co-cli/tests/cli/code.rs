@@ -190,8 +190,8 @@ impl World {
         })
     }
 
-    /// One whose company still has the table of `triggers.toml` by which an older `co` added code behind plain commands.
-    fn of_an_older_company() -> Outcome<World> {
+    /// One beside a company, whose own copy of the program runs.
+    fn with_a_company() -> Outcome<World> {
         let mut world = World::new()?;
         let company = world.folder.path().join("company");
         fs::create_dir_all(company.join("bin"))?;
@@ -204,8 +204,14 @@ impl World {
         program.copy_of(&world.program)?;
         fs::write(company.join("bin/co-test.toml"), settings("company"))?;
         world.program = program;
+        Ok(world)
+    }
+
+    /// One whose company still has the table of `triggers.toml` by which an older `co` added code behind plain commands.
+    fn of_an_older_company() -> Outcome<World> {
+        let world = World::with_a_company()?;
         fs::write(
-            company.join("build/triggers.toml"),
+            world.folder.path().join("company/build/triggers.toml"),
             "rule = []\n[plain_code]\nwithin = \"5s\"\ncallers = true\n",
         )?;
         Ok(world)
@@ -1494,7 +1500,7 @@ fn code_is_read_at_the_commit_that_is_asked_for() -> Outcome {
 /// too; or take a branch of that name for the commit.
 #[test]
 fn code_of_a_named_repository_is_read_in_any_folder() -> Outcome {
-    let world = World::adding()?;
+    let world = World::with_a_company()?;
     let row = "[[repository]]\nname = \"this.computer/station\"\ncheckout = \"station\"\nmain = \"main\"\n\n[owner]";
     let with_place = settings("company").replacen("[owner]", row, 1);
     fs::write(
