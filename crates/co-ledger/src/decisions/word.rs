@@ -21,6 +21,7 @@ use co_core::{
     DifferenceId,
     Instead,
     OneLine as _,
+    PointId,
     Refusal,
     Refuses,
     TaskId,
@@ -982,6 +983,19 @@ impl Ledger {
         }
         let order = self.recorded(difference.id.order);
         order.map_or_else(Vec::new, |order| order.features_on(&difference.on))
+    }
+
+    /// The points of its order that `difference` is about: those whose features build its words.
+    pub(crate) fn points_about(&self, difference: &Difference) -> Vec<PointId> {
+        let Some(order) = self.recorded(difference.id.order) else {
+            return Vec::new();
+        };
+        let features = order.features_on(&difference.on);
+        let points = order.points().into_iter();
+        points
+            .filter(|point| features.contains(point.feature))
+            .map(|point| point.id)
+            .collect()
     }
 
     /// Whether `difference` stands on `row`.

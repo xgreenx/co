@@ -575,6 +575,7 @@ impl Company {
         fs::create_dir(company.home.path().join("build"))?;
         company.set("page.toml", "unnamed = []\n")?;
         company.set("projects.toml", "shop = [\"acme/shop\"]\n")?;
+        company.set("routing.toml", &Build::compiled().text("routing.toml")?)?;
         company.hire(members)?;
         Ok(company)
     }

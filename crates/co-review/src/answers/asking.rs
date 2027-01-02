@@ -609,9 +609,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         at: AskedAt<'_>,
     ) -> Result<Option<AnswersWait>, CompanyError> {
         // Whatever the settings ask of an author, nothing that the owner did not agree to goes in.
-        if let Some(PointsWait { why, by }) =
-            self.differences_at(at.task_id, at.pr)?.waits()
-        {
+        if let Some(PointsWait { why, by }) = self.differences_at(at.pr)?.waits() {
             return Ok(Some(AnswersWait {
                 why,
                 by,
@@ -1005,9 +1003,10 @@ impl Company<'_, Store> {
             None => Weighed::default(),
         };
         let decision = asked.typed.map(|typed| typed.decision()).or(asked.decision);
-        if let (Some(Decision::Approve), Some(pr)) =
-            (decision, asked.subject.pull_request())
-            && let Some(PointsWait { why, .. }) = self.keeps_approve(asked.task_id, pr)?
+        if let (Some(Decision::Approve), Some(change)) =
+            (decision, asked.subject.change())
+            && let Some(PointsWait { why, .. }) =
+                self.keeps_approve(asked.task_id, &change)?
         {
             let refused = Refusal::new(format!(
                 "approve refused: {why}. What differs from the owner's words merges once they agreed."

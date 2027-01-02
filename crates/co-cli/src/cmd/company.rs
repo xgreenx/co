@@ -803,6 +803,8 @@ impl Post<'_, '_> {
             let rows = [&taken.row].into_iter().chain(&taken.joined).map(Row::id);
             self.place.given_rows(co.store, member, task, rows);
             self.puts_points(co, task, taken.row.id())?;
+            // Its member answered the points by themself already, with the link.
+            self.out.print(co.word_told(task, [taken.row.id()])?)?;
             self.taken(co, taken, taken.task.member_id(&co.session.id))?;
         }
         Ok(())

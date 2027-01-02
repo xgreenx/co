@@ -84,7 +84,6 @@ use co_store::{
     Row,
     RowState,
     Stands,
-    Wait,
     Waits,
     What,
     called::called,
@@ -1360,15 +1359,18 @@ impl Company<'_> {
                 if let Some(refusal) = Company::awaits_answer(waits, &task, row) {
                     return Some(refusal);
                 }
+                // What is built before the word on its order is built before the owner knows of it, whatever else the row
+                // waits for.
+                if let Some(wait) = waits.lacks(&task.id, row) {
+                    return Some(Refusal::new(format!(
+                        "row {} of {task_id} {wait}.",
+                        row.id()
+                    )));
+                }
                 // Work that has begun goes on past what the row waits for, and past its other open requests.
                 let state = waits.state(&task.id, row);
                 let stops = match state {
-                    // What is built before the word on its order is built before the owner knows of it.
-                    RowState::Held(_)
-                    | RowState::Waits {
-                        wait: Wait::Word { .. },
-                        ..
-                    } => true,
+                    RowState::Held(_) => true,
                     // Its member builds the rows of one feature in their order, in one request.
                     RowState::Waits { ref wait, .. }
                         if wait.is_for(task_id, |id| {

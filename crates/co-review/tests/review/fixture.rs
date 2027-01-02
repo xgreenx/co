@@ -727,8 +727,13 @@ impl Desk {
 
     /// The same desk where an order of the owner's gets a word before its work.
     pub(crate) fn asking_word(mut self) -> Desk {
-        self.config.routing.asks_word = true;
+        self.asks_word(true);
         self
+    }
+
+    /// The settings ask for a word on each order, or for none.
+    pub(crate) fn asks_word(&mut self, asks: bool) {
+        self.config.routing.asks_word = asks;
     }
 
     /// The same desk where a row without steps is offered to nobody.

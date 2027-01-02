@@ -4,14 +4,20 @@
 use std::fs;
 
 use co_core::{
+    ChangeName,
+    Decision,
     DecisionId,
     DifferenceId,
     Instead,
+    PrJoined,
+    PrRow,
     SaidPoint,
+    Subject,
 };
 use co_fixtures::tasks::{
     HEAD,
     URL,
+    pull,
 };
 use co_ledger::decisions::{
     Difference,
@@ -23,6 +29,7 @@ use co_ledger::decisions::{
     WordGiven,
 };
 use co_store::{
+    Mover,
     log::LogRow as _,
     spec::FeatureName,
     task::Tasks as _,
@@ -35,13 +42,24 @@ use crate::{
         Entry,
         ONE,
     },
-    fixture::Outcome,
+    fixture::{
+        Outcome,
+        Refused as _,
+    },
     merge,
+    merge_local::{
+        SHOP,
+        Shop,
+    },
     pointed::{
         AS_ASKED,
         FIRST,
         HELD,
     },
+};
+use co_review::{
+    merge::Stop,
+    verdict::Judgment,
 };
 
 impl Case {
@@ -290,6 +308,14 @@ fn a_request_waits_until_the_owner_agreed_to_each_difference() -> Outcome {
         let approve = seated.approve("team-lead", &HELD)?;
         assert!(approve.contains(says), "{approve}");
     }
+    let leads = |state| -> Outcome<bool> {
+        case.owner_says(state)?;
+        let of_d1 = |stop: &Stop| stop.why.contains("P-0001/d1");
+        let stop = case.stops()?.into_iter().find(of_d1).ok_or("it goes in")?;
+        Ok(stop.mover() == Mover::Lead)
+    };
+    assert!(leads(DifferenceState::Refused)?, "the author gives no word");
+    assert!(!leads(DifferenceState::Waits)?);
     case.owner_says(DifferenceState::Agreed)?;
     let stopped = case.stopped()?;
     assert!(!stopped.contains("P-0001/d1"), "{stopped}");
@@ -314,8 +340,241 @@ fn a_request_waits_until_the_owner_agreed_to_each_difference() -> Outcome {
         again.to_string().contains("does not stand on this row"),
         "{again}"
     );
+    let mut case = case;
+    case.desk.asks_word(false);
+    let stopped = case.stopped()?;
+    assert!(
+        !stopped.contains("P-0001/d1"),
+        "it is switched off: {stopped}"
+    );
+    case.desk.asks_word(true);
     case.link("developer", Some(&[AS_ASKED[0]]))?;
     let stopped = case.stopped()?;
     assert!(!stopped.contains("P-0001/d1"), "{stopped}");
+    Ok(())
+}
+
+impl Case {
+    /// The plan's `from` reads `to`.
+    fn rewrites(&self, from: &str, to: &str) -> Outcome {
+        let path = self.desk.path("plan.md");
+        let plan = fs::read_to_string(&path)?;
+        let new = plan.replacen(from, to, 1);
+        assert_ne!(new, plan);
+        Ok(fs::write(path, new)?)
+    }
+}
+
+/// Breaks: take the owner's yes on one feature of an order for a yes on another that the same row builds.
+#[test]
+fn a_difference_answers_the_points_that_it_is_about_alone() -> Outcome {
+    let mut case = Case::of_free_rows()?;
+    case.desk = case.desk.asking_word();
+    case.rewrites("| Marks | 3 |", "| Marks, Talk | 3 |")?;
+    case.counts()?;
+    case.owner_says(DifferenceState::Agreed)?;
+    let same = "P-0001.2=changed: a count; why: a list is long";
+    let points = [ANSWERS[0], same, ANSWERS[1], "P-0002.2=as asked"];
+    assert_eq!(case.takes("Oven", &points)?, "");
+    let put = case.put("Oven")?;
+    assert!(
+        put.starts_with("Q-0101 asks the owner about P-0001.2"),
+        "{put}"
+    );
+    assert_eq!(case.asked(), 1);
+
+    let refused = case
+        .says_again("P-0001.2=agreed d1")
+        .expect_err("it is about the marks");
+    assert!(
+        refused
+            .to_string()
+            .contains("P-0001/d1 is not about P-0001.2"),
+        "{refused}"
+    );
+    assert_eq!(case.says_again("P-0001.1=agreed d1")?, "");
+    Ok(())
+}
+
+/// Breaks: give a member the words of a difference that `word_told` keeps from them.
+#[test]
+fn a_difference_is_named_by_no_member_who_may_not_read_it() -> Outcome {
+    let mut case = Case::of_free_rows()?;
+    let other = case.desk.open_task("Keys")?;
+    let log = fs::read_to_string(case.log())?;
+    let (first, rest) = log.split_once('\n').ok_or("an order")?;
+    let of = |task: &str| {
+        [
+            format!("\"task\": \"{task}\", \"source"),
+            format!(".tasks/{task}/"),
+        ]
+    };
+    let [from, to] = [of(&case.desk.task), of(&other)];
+    let first = first.replace(&from[0], &to[0]).replace(&from[1], &to[1]);
+    assert!(first.contains(&to[1]), "{first}");
+    fs::write(case.log(), format!("{first}\n{rest}"))?;
+    let at = tempfile::tempdir()?;
+    let closed = format!("task = \"\"\nclosed = [\"{other}\"]\n");
+    case.desk = case
+        .desk
+        .with_settings(at.path(), "notes.toml", &closed)?
+        .asking_word();
+    case.counts()?;
+    case.owner_says(DifferenceState::Agreed)?;
+    let told = case.desk.co("dev-a").word_told(case.desk.id(), ["Oven"])?;
+    assert!(!told.contains("a count"), "{told}");
+    let said: SaidPoint = "P-0001.1=agreed d1".parse()?;
+    let named = case
+        .desk
+        .co("dev-a")
+        .answers_named(case.desk.id(), &["Oven"], &[said]);
+    let why = named.refused();
+    assert!(why.contains("stays with those who may read"), "{why}");
+    assert!(!why.contains("a count"), "{why}");
+    Ok(())
+}
+
+/// Breaks: say that nothing differs where nobody spoke of the row; or keep still about a wish that nobody builds.
+#[test]
+fn the_word_says_nothing_of_a_row_that_nobody_spoke_of() -> Outcome {
+    let mut case = Case::of_free_rows()?;
+    case.desk = case.desk.asking_word();
+    let told = |case: &Case| -> Outcome<String> {
+        Ok(case.desk.co("dev-a").word_told(case.desk.id(), ["Oven"])?)
+    };
+    let wish = Difference {
+        id: d1()?,
+        on: On::Sentence("Talk too.".to_owned()),
+        instead: Instead {
+            proposed: "not built".to_owned(),
+            why: "nobody talks".to_owned(),
+        },
+        rows: Vec::new(),
+        not_built: true,
+    };
+    case.word(|word| WordGiven {
+        otherwise: vec![wish],
+        ..word
+    })?;
+    case.owner_says(DifferenceState::Waits)?;
+    let said = told(&case)?;
+    assert!(said.contains("it says nothing of this row"), "{said}");
+    assert!(said.contains("No row builds these of it:"), "{said}");
+    assert!(said.contains("nobody talks"), "{said}");
+    let oven = case.text_of("Oven")?;
+    case.word(|word| WordGiven {
+        rows: vec![oven],
+        ..word
+    })?;
+    let said = told(&case)?;
+    assert!(said.contains("nothing will be otherwise"), "{said}");
+    assert!(said.contains("nobody talks"), "{said}");
+    Ok(())
+}
+
+/// Break: let a member take a row without its word because it waits for their own row too.
+#[test]
+fn a_row_behind_its_taker_s_own_rests_for_the_word_too() -> Outcome {
+    let mut case = Case::of_free_rows()?;
+    case.desk = case.desk.asking_word();
+    let plan = "| task | owner | files | after | feature | points | state |\n|---|---|---|---|---|---|---|\n\
+                | Alone: it stands alone [no build] | free (developer) | c.rs | | none | 3 | open |\n\
+                | Oven: it bakes [no build] | free (developer) | c.rs | Alone | Marks | 3 | open |\n";
+    fs::write(case.desk.path("plan.md"), plan)?;
+    assert_eq!(case.takes("Alone", &[])?, "");
+    case.owes()?;
+    let refused = case.takes("Oven", &ANSWERS)?;
+    assert!(
+        refused.contains("rests: a sentence of P-0001 has no place"),
+        "{refused}"
+    );
+    Ok(())
+}
+
+/// Break: look at the rows of the task alone that links the request.
+#[test]
+fn a_request_waits_for_a_difference_on_a_row_that_another_task_joined() -> Outcome {
+    let mut case = Case::of_points()?;
+    case.github = merge::github();
+    case.push(HEAD, ONE);
+    case.desk = case.desk.approved(URL)?.later().asking_word();
+    case.rewrites("| acme/app | Marks | open |", "| acme/app | none | open |")?;
+    case.counts()?;
+    case.owner_says(DifferenceState::Waits)?;
+    let stopped = case.stopped()?;
+    assert!(!stopped.contains("P-0001/d1"), "{stopped}");
+
+    let other = case.desk.open_task("The roof")?;
+    let plan = format!(
+        "| task | owner | files | feature | state |\n|---|---|---|---|---|\n\
+         | Roof: it holds [no build] | dry-peer | acme/app | {}/Marks | open |\n",
+        case.desk.task
+    );
+    let store = case.desk.store().root().to_owned();
+    fs::write(store.join(&other).join("plan.md"), plan)?;
+    let joined = PrJoined {
+        url: pull(URL).into(),
+        rows: vec!["Roof".to_owned()],
+    };
+    case.desk.write_to(&other, "peer", joined)?;
+    let stopped = case.stopped()?;
+    assert!(stopped.contains("P-0001/d1 waits for"), "{stopped}");
+    Ok(())
+}
+
+/// Break: ask about the differences of pull requests alone.
+#[test]
+fn a_change_without_a_request_waits_for_the_owner_s_yes_too() -> Outcome {
+    let case = Case::of_points()?;
+    case.counts()?;
+    case.owner_says(DifferenceState::Waits)?;
+    let Case { desk, github, .. } = case;
+    let shop = Shop::over(desk.asking_word(), SHOP)?;
+    let change = shop.opens()?;
+    let row = PrRow {
+        url: ChangeName::from(change).into(),
+        row: "Stream".to_owned(),
+        beside: Vec::new(),
+    };
+    shop.desk.write_as("developer", row)?;
+    shop.approves(change)?;
+    let why = shop.clears("team-lead", change).refused();
+    assert!(why.contains("P-0001/d1 waits for"), "{why}");
+    let head = shop.head().parse()?;
+    let judgment = Judgment {
+        task_id: &shop.desk.task,
+        subject: &Subject::Change(change),
+        decision: Some(Decision::Approve),
+        sha: Some(&head),
+        checks: &[],
+        note: "",
+        on_behalf: None,
+        name: "",
+        text: None,
+        live: None,
+        typed: None,
+        words: &[],
+        judged: &[],
+        answers: &[],
+        clone: None,
+        taken: None,
+        rounds: &[],
+        reading: &[],
+        tasks: None,
+    };
+    let weighs = || -> Outcome<String> {
+        let weighed = shop.desk.co("peer").weigh(&github, &judgment, || None)?;
+        Ok(weighed
+            .refused
+            .map(|why| why.to_string())
+            .unwrap_or_default())
+    };
+    let why = weighs()?;
+    assert!(why.contains("P-0001/d1 waits for"), "{why}");
+
+    let agreed = [(d1()?, DifferenceState::Agreed)].into_iter().collect();
+    shop.desk.questions.4.replace(agreed);
+    assert_eq!(weighs()?, "");
+    shop.clears("team-lead", change)?;
     Ok(())
 }

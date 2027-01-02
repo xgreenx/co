@@ -11,6 +11,7 @@ use co_core::{
     Build,
     Config,
     Finished,
+    Instead,
     Moved,
     Orbit,
     Paused,
@@ -38,6 +39,8 @@ use co_fixtures::{
     },
 };
 use co_ledger::decisions::{
+    Difference,
+    On,
     Place,
     Placed,
     RowText,
@@ -523,7 +526,7 @@ fn a_standing_row_that_a_new_order_rests_is_told_to_its_lead_once() {
     };
     assert_eq!((to.as_str(), *asks), (LEAD, true));
     assert!(
-        text.contains("\n- T-0001 `Bell` rests: a sentence of P-0001 has no place"),
+        text.contains("\n- T-0001 row `Bell` rests: a sentence of P-0001 has no place"),
         "{text}"
     );
     assert_eq!(*lamp, told(PEER, "T-0001 Lamp is free"));
@@ -554,6 +557,82 @@ fn a_standing_row_that_a_new_order_rests_is_told_to_its_lead_once() {
     let word = word.line().line().unwrap();
     fs::write(log.join("events.jsonl"), format!("{order}\n{word}\n")).unwrap();
     assert_eq!(desk.heard(), [told(PEER, "T-0001 Bell is free")]);
+}
+
+/// Breaks: leave a member at work on a row that rests; say of their row that nobody begins it; or let them wait once it goes on.
+#[test]
+fn whoever_has_a_row_hears_that_it_rests_and_that_it_goes_on() {
+    let desk = Desk::waits(&["| Later | free (developer) | | held (until run 128) |"]);
+    assert_eq!(desk.heard(), []);
+    let plan = "| task | owner | feature | after | state | points |\n|---|---|---|---|---|---|\n\
+                | Bell | dry-developer (took; was free (developer)) | Bell | | open | 1 |\n";
+    fs::write(desk.store.root().join(TASK).join("plan.md"), plan).unwrap();
+    let log = desk.store.root().join("decisions");
+    fs::create_dir_all(&log).unwrap();
+    let order = r#"{"v":1,"kind":"added","id":"P-0001","at":"2026-12-17T10:00:00+00:00","said":"2026-12-17","words":"Ring it.","settles":"It rings","task":"T-0001","source":"chat:1","supersedes":"","wanted":{"features":["T-0001/Bell"]}}"#;
+    fs::write(log.join("events.jsonl"), format!("{order}\n")).unwrap();
+    assert_eq!(desk.heard(), []);
+
+    let id = "P-0001/d1".parse().unwrap();
+    let word = |otherwise, dropped, rows| {
+        let word = WordGiven {
+            order: "P-0001".parse().unwrap(),
+            places: Vec::new(),
+            otherwise,
+            again: Vec::new(),
+            dropped,
+            rows,
+            by: "dry-lead".to_owned(),
+            at: "2026-12-17T11:00:00+00:00".parse().unwrap(),
+        };
+        word.line().line().unwrap()
+    };
+    let hums = Difference {
+        id,
+        on: On::Sentence("Ring it.".to_owned()),
+        instead: Instead {
+            proposed: "it hums".to_owned(),
+            why: "it is late".to_owned(),
+        },
+        rows: Vec::new(),
+        not_built: false,
+    };
+    let given = word(vec![hums], Vec::new(), Vec::new());
+    fs::write(log.join("events.jsonl"), format!("{order}\n{given}\n")).unwrap();
+    let heard = desk.heard();
+    let text_to = |to: &str| {
+        let text = heard.iter().find(|(whom, ..)| whom == to);
+        &text.unwrap_or_else(|| panic!("{to}: {heard:?}")).2
+    };
+    assert_eq!(heard.len(), 2, "{heard:?}");
+    let rests = "T-0001 row `Bell`, which you have in work, rests: ";
+    assert!(text_to(DEVELOPER).starts_with(rests), "{heard:?}");
+    assert!(
+        text_to(LEAD).starts_with("These rows are in work and rest"),
+        "{heard:?}"
+    );
+    assert_eq!(desk.heard(), []);
+
+    let plan = desk.store.plan(TASK).unwrap();
+    let bell = RowText::of(&TASK.parse().unwrap(), &plan.every()[0]);
+    let dropped = word(Vec::new(), vec![id], vec![bell]);
+    let all = format!("{order}\n{given}\n{dropped}\n");
+    fs::write(log.join("events.jsonl"), all).unwrap();
+    let goes_on = "T-0001 row `Bell` rests no more for the word on the owner's order: go on with it.";
+    assert_eq!(desk.heard(), [told(DEVELOPER, goes_on)]);
+}
+
+/// Break: follow the plans alone, and a row whose word is whole is offered an hour later.
+#[test]
+fn a_word_on_an_order_brings_a_pass() {
+    let desk = Desk::waits(&["| Last | free (developer) | | open |"]);
+    let log = desk.store.root().join("decisions");
+    fs::create_dir_all(&log).unwrap();
+    let words = || {
+        fs::write(log.join("events.jsonl"), "{}\n").unwrap();
+        desk.room.moved(Part::Store);
+    };
+    assert!(desk.duty(AtWork).is_woken_by(words));
 }
 
 /// Offers as [`To`] does, where a row without steps is offered to nobody.

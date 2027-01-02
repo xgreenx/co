@@ -157,9 +157,11 @@ impl RowsNow {
         needed
     }
 
-    /// Whether `row` of the open `task` rests until the owner is asked about a point of theirs.
+    /// Whether `row` of the open `task` rests until the owner is asked about a point of theirs, or until the word on their orders
+    /// behind it is whole.
     pub(crate) fn rests(&self, task: &TaskId, row: &Row) -> bool {
-        self.0.rests(task.as_str(), row).is_some()
+        let task = task.as_str();
+        self.0.rests(task, row).is_some() || self.0.lacks(task, row).is_some()
     }
 
     /// Where `row`, an open one of the open `task`, stands.

@@ -365,9 +365,8 @@ impl Company<'_> {
         for (row, design) in &built.designed {
             let mut said = self.points_designed(&built.task, design)?;
             let stands = |id| {
-                differences
-                    .get(row)
-                    .is_some_and(|on: &Differences| on.has(id))
+                let on = differences.get(row);
+                on.is_none_or(|on: &Differences| !on.is_dropped(id))
             };
             said.retain(|_, said| said.difference.is_none_or(stands));
             designed.insert(row.clone(), said.into_keys().collect());
@@ -461,7 +460,7 @@ impl BeforeCode {
                 // It was a difference that a word dropped since, so how the row builds the point is open again.
                 let is_dropped = said
                     .and_then(|said| said.difference)
-                    .is_some_and(|difference| !on.has(difference));
+                    .is_some_and(|difference| on.is_dropped(difference));
                 match answer {
                     Some(answered) => {
                         let mut difference = None;

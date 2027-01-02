@@ -139,7 +139,7 @@ pub(crate) struct Put {
 pub(crate) struct PointsWait {
     /// Why, in words.
     pub(crate) why: String,
-    /// Its author; nobody while each open point has its question with the owner.
+    /// Its author, or the lead of the rows for a difference; nobody while each open point has its question with the owner.
     pub(crate) by: Mover,
 }
 
@@ -152,7 +152,7 @@ impl ChangedPoint {
     ) -> Option<PointsWait> {
         if let Some(difference) = self.difference {
             // One that stands waits by itself.
-            return (!differences.has(difference)).then(|| PointsWait {
+            return differences.is_dropped(difference).then(|| PointsWait {
                 why: format!(
                     "{difference} about {} was dropped: answer the point again, as it is built now",
                     self.point
@@ -223,7 +223,7 @@ impl fmt::Display for OwnersAnswers<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         self.each().try_for_each(|(point, answer)| {
             let stands = point.difference.and_then(|id| self.differences.state(id));
-            match (stands.flatten(), answer.and_then(Answer::words)) {
+            match (stands, answer.and_then(Answer::words)) {
                 (Some(state), _) => {
                     writeln!(f, "{point} As for that difference, {state}.")
                 }
@@ -248,7 +248,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             _ => self.told_in(task_id)?,
         };
         let differences = match changed.iter().any(|point| point.difference.is_some()) {
-            true => self.differences_at(task_id, pr)?,
+            true => self.differences_at(pr)?,
             false => Differences::default(),
         };
         Ok(OwnersAnswers {
@@ -338,7 +338,7 @@ impl Company<'_, Store> {
         let of_rows = task.rows_of(at.pr, Of::Any);
         let differences = match points.is_empty() {
             true => Differences::default(),
-            false => self.differences_on(&id, of_rows.iter().map(String::as_str))?,
+            false => self.differences_at(at.pr)?,
         };
         let mut put = Put::default();
         let mut asks = Vec::new();
@@ -372,9 +372,11 @@ impl Company<'_, Store> {
                     task.asked_before_code(at.pr, number, &changed.proposed),
                     log.put_to_owner(&answer.to, &changed.proposed),
                 ];
+                // A difference asks the owner by itself, so an older question on it is left.
                 answer.asked = proposed
                     .into_iter()
                     .flatten()
+                    .filter(|_| answer.difference.is_none())
                     .find(|asked| told.answer(asked) != Some(&Answer::TakenBack));
                 if answer.asked.is_none() && answer.difference.is_none() {
                     let asks = Change {

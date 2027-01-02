@@ -35,7 +35,10 @@ use co_core::{
     StaffLimits,
     TaskId,
 };
-use co_ledger::decisions::OrderWords;
+use co_ledger::decisions::{
+    KeptLedger,
+    OrderWords,
+};
 use co_messages::{
     members::KeptStaff,
     messages::{
@@ -219,9 +222,10 @@ pub struct ResolvedTold {
     /// The holds for nothing that `co` can see end, which the managers were asked about.
     #[serde(default)]
     stuck: BTreeSet<Stuck>,
-    /// The rows that rest until the word on the owner's orders behind them is whole, whose lead heard so.
+    /// The rows that rest until the word on the owner's orders behind them is whole, by task, as their lead and their taker
+    /// heard it.
     #[serde(default)]
-    unworded: Rows,
+    unworded: Unworded,
     /// The tasks without an open row whose lead heard so.
     #[serde(default)]
     bare: BTreeSet<String>,
@@ -292,6 +296,18 @@ type Rows = BTreeMap<String, BTreeSet<String>>;
 
 /// How the rows of each open task stand, by the task and the row's id.
 type Marks = BTreeMap<String, BTreeMap<String, Mark>>;
+
+/// The rows that rest until the word on the owner's orders behind them is whole, by task and id.
+type Unworded = BTreeMap<String, BTreeMap<String, Rest>>;
+
+/// How a row rested at a pass until the word on the owner's orders behind it is whole.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct Rest {
+    /// What it lacks, in words.
+    why: String,
+    /// The member who has it in work; none of a free one.
+    taker: Option<String>,
+}
 
 /// How a row stood at a pass, as far as the next one tells of a change.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -730,42 +746,96 @@ impl Look {
         found
     }
 
-    /// Each free row that rests until the word on the owner's orders behind it is whole, with why.
-    fn unworded(&self) -> BTreeMap<&str, BTreeMap<&str, Wait>> {
-        let mut found: BTreeMap<&str, BTreeMap<&str, Wait>> = BTreeMap::new();
-        for task in self.open().filter(|task| task.paused.is_none()) {
+    /// Each row that rests until the word on the owner's orders behind it is whole: a free one that waits for nothing else, and
+    /// one in work whatever else it waits for. Those of a paused task stay as `told` has them, and are told once it goes on.
+    fn unworded(&self, told: &Unworded) -> Unworded {
+        let rests = |task: &Task| {
+            if task.paused.is_some() {
+                return told.get(&task.id).cloned().unwrap_or_default();
+            }
+            let rows = self.rows(task).filter_map(|row| {
+                let wait = match row.taker() {
+                    Some(_) => self.waits.lacks(&task.id, row),
+                    None => self.waits.wait(&task.id, row),
+                };
+                let why = match wait? {
+                    wait @ Wait::Word { .. } => wait.to_string(),
+                    _ => return None,
+                };
+                let taker = row.taker().map(str::to_owned);
+                Some((row.id().to_owned(), Rest { why, taker }))
+            });
+            rows.collect()
+        };
+        let rows = self.open().map(|task| (task.id.clone(), rests(task)));
+        rows.filter(|(_, rows): &(_, BTreeMap<_, _>)| !rows.is_empty())
+            .collect()
+    }
+
+    /// Tells of the rows that rest by `now` otherwise than by `told`: each lead what it has a word to give on, and whoever has
+    /// a row in work that it rests, and that it goes on.
+    fn rests(&self, now: &Unworded, told: &Unworded) -> Vec<Tell> {
+        let mut tells = Vec::new();
+        for task in self.open() {
+            let (mut free, mut taken) = (String::new(), String::new());
             for row in self.rows(task) {
-                if let Some(wait @ Wait::Word { .. }) = self.waits.wait(&task.id, row) {
-                    let rows = found.entry(&task.id).or_default();
-                    rows.insert(row.id(), wait);
+                let of = |rests: &'_ Unworded| {
+                    rests
+                        .get(&task.id)
+                        .and_then(|rows| rows.get(row.id()))
+                        .cloned()
+                };
+                let (is, was) = (of(now), of(told));
+                if is == was {
+                    continue;
+                }
+                let name = format!("{} row `{}`", task.id, row.id());
+                let Some(Rest { why, taker }) = is else {
+                    // What a free one waits for no more is told with its offer.
+                    let had = was.and_then(|was| was.taker);
+                    if had.is_some() && had.as_deref() == row.taker() {
+                        let text = format!(
+                            "{name} rests no more for the word on the owner's order: go on with it."
+                        );
+                        tells.extend(self.to_owners(task, row, &text));
+                    }
+                    continue;
+                };
+                let lacks = self.waits.lacks(&task.id, row);
+                let is_the_owners = lacks.is_some_and(|wait| wait.is_the_owners());
+                let list = match taker {
+                    Some(_) => {
+                        let text = format!(
+                            "{name}, which you have in work, {why}.\nBuild nothing that hangs on it before. You hear when it goes \
+                             on, and `co take` gives you another meanwhile."
+                        );
+                        tells.extend(self.to_owners(task, row, &text));
+                        &mut taken
+                    }
+                    None => &mut free,
+                };
+                // Where the owner's answer alone is missing, the lead gave their word already.
+                if !is_the_owners {
+                    list.push_str(&format!("\n- {name} {why}"));
+                }
+            }
+            for (begins, rows) in [
+                (
+                    "Nobody begins these rows before the word on the owner's order behind them is whole",
+                    free,
+                ),
+                (
+                    "These rows are in work and rest until the word on the owner's order behind them is whole",
+                    taken,
+                ),
+            ] {
+                if !rows.is_empty() {
+                    let text = format!("{begins}:{rows}");
+                    tells.push(Tell::act(self.lead(task), text, Wake::Now));
                 }
             }
         }
-        found
-    }
-
-    /// Tells each lead of the rows of `now` that began to rest so since `told`.
-    fn rests(
-        &self,
-        now: &BTreeMap<&str, BTreeMap<&str, Wait>>,
-        told: &Rows,
-    ) -> Vec<Tell> {
-        let tells = self.open().filter_map(|task| {
-            let heard = told.get(&task.id);
-            let rows = now.get(task.id.as_str())?.iter();
-            let new = rows
-                .filter(|(row, _)| !heard.is_some_and(|heard| heard.contains(**row)));
-            let new: String = new
-                .map(|(row, wait)| format!("\n- {} `{row}` {wait}", task.id))
-                .collect();
-            (!new.is_empty()).then(|| {
-                let text = format!(
-                    "Nobody begins these rows before the word on the owner's order behind them is whole:{new}"
-                );
-                Tell::act(self.lead(task), text, Wake::Now)
-            })
-        });
-        tells.collect()
+        tells
     }
 
     /// Asks the managers what each of `stuck` waits for.
@@ -1482,7 +1552,7 @@ impl<O: Offering> Duty for Resolved<O> {
         tells.extend(look.let_go(lapsed.difference(&told.lapsed)));
         let stuck = look.stuck(&told.stuck);
         tells.extend(look.unstick(stuck.difference(&told.stuck)));
-        let unworded = look.unworded();
+        let unworded = look.unworded(&told.unworded);
         tells.extend(look.rests(&unworded, &told.unworded));
         let bare = look.bare(&told.bare);
         tells.extend(look.unfilled(&bare, &told.bare));
@@ -1496,13 +1566,7 @@ impl<O: Offering> Duty for Resolved<O> {
             never,
             lapsed,
             stuck,
-            unworded: unworded
-                .into_iter()
-                .map(|(task, rows)| {
-                    let rows = rows.into_keys().map(str::to_owned);
-                    (task.to_owned(), rows.collect())
-                })
-                .collect(),
+            unworded,
             bare,
             ended: ends.collect(),
             paused: paused.map(|task| task.id.clone()).collect(),
@@ -1526,6 +1590,8 @@ struct Seen {
     outside: [usize; 6],
     /// The designs that left a row one piece.
     whole: BTreeSet<PullRequestRef>,
+    /// How the log of the owner's decisions stands, with the words on them.
+    words: Option<FileStamp>,
     /// The owner's hold.
     hold: Option<Hold>,
     /// The members put to rest.
@@ -1542,7 +1608,7 @@ struct Followed {
 
 /// What wakes the duty: another text of an open task's plan, a task opened, closed, paused or let go on, a pull
 /// request linked, settled or opened again, a design that left its row one piece, a release published, a run over, a request known to be from outside, a
-/// question ended, the owner's hold or a member's rest began or ended, or an ask parked until another thing than before.
+/// question ended, a decision of the owner's or a word on one written, the owner's hold or a member's rest began or ended, or an ask parked until another thing than before.
 struct PlanNews {
     store: Arc<ReadStore>,
     staff: Arc<KeptStaff>,
@@ -1587,6 +1653,7 @@ impl PlanNews {
                 .flat_map(|task| task.left_whole.values())
                 .map(|design| design.url.clone())
                 .collect(),
+            words: KeptLedger::stamp(&self.store)?,
             hold: roster.as_ref().and_then(|roster| roster.hold.clone()),
             resting: roster.map(|roster| roster.resting()).unwrap_or_default(),
         })

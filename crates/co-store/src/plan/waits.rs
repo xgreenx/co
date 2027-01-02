@@ -468,6 +468,14 @@ impl Wait {
         })
     }
 
+    /// Whether the owner's answer alone ends it, as far as the word on their orders goes.
+    pub fn is_the_owners(&self) -> bool {
+        match self {
+            Wait::Word { lacks, .. } => lacks.iter().all(WordLack::is_the_owners),
+            Wait::State(_) | Wait::For(_) => false,
+        }
+    }
+
     /// Who ends one that `co` does [not follow](Wait::is_followed), and how, in words.
     pub(crate) fn ended_by(&self) -> &'static str {
         match self {

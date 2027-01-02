@@ -12,6 +12,7 @@ use std::{
 use co_core::{
     DecisionId,
     DifferenceId,
+    PointId,
     Refusal,
     TaskId,
 };
@@ -161,6 +162,22 @@ impl<'t, L: Borrow<Ledger>, T: Tasks + ?Sized> OrderWords<'t, L, T> {
             .filter(|order| ledger.words_on(order.id).next().is_some())
             .map(|order| order.id)
             .collect()
+    }
+
+    /// Those of [`OrderWords::worded`] whose words say nothing of `row` by its name.
+    pub fn silent_on(&self, row: &RowText) -> Vec<DecisionId> {
+        let ledger = self.ledger.borrow();
+        let mut orders = self.worded(row);
+        orders.retain(|order| {
+            let mut named = ledger.words_on(*order).flat_map(|given| &given.rows);
+            !named.any(|given| given.row == row.row)
+        });
+        orders
+    }
+
+    /// The points of its order that `difference` is about.
+    pub fn points_about(&self, difference: &Difference) -> Vec<PointId> {
+        self.ledger.borrow().points_about(difference)
     }
 
     /// Every difference that was given from an order in place behind `row`, also one that does not stand on it.
