@@ -638,8 +638,8 @@ impl StopHook {
 
 impl StopInput {
     /// What a turn that ends goes on with: what the caller left with nobody, and its next piece, unless that names a
-    /// row, which comes first; then the news of the tasks it runs that the owner has not been told. One whose next piece goes on in another conversation is told what
-    /// keeps its chat, and nothing else: it would begin the piece here.
+    /// row, which comes first; then the news of the tasks it runs that the owner has not been told. One whose next piece
+    /// goes on in another conversation is told what keeps its chat, and nothing else: it would begin the piece here.
     fn goes_on(
         &self,
         ctx: &Context<'_>,

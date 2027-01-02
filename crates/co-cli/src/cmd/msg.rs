@@ -22,6 +22,7 @@ pub use inbox::{
     Inbox,
     MarkRead,
     Prompt,
+    ShortenedArgs,
     Show,
     Unread,
 };
