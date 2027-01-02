@@ -32,6 +32,7 @@ use std::{
         BTreeSet,
         HashMap,
     },
+    mem,
     rc::Rc,
 };
 
@@ -48,12 +49,12 @@ const END: &str = "ops::drop::Drop::drop";
 pub(crate) struct Order<'p, 'f> {
     program: &'p Program<'f>,
     deed: Deed<'f>,
-    /// The bodies that may do it, themselves or through others.
-    may: BTreeSet<usize>,
-    /// Those that have done it whenever they come back.
-    always: BTreeSet<usize>,
-    /// Those that do it on some way for certain.
-    some: BTreeSet<usize>,
+    /// Of each body whether it may do it, itself or through others.
+    may: Vec<bool>,
+    /// Whether it has done it whenever it comes back.
+    always: Vec<bool>,
+    /// Whether it does it on some way for certain.
+    some: Vec<bool>,
     /// Where a closure runs that does.
     some_at: BTreeSet<Spot>,
     /// The types whose traits have a function that may do it, where code that was not read calls those.
@@ -92,9 +93,9 @@ impl<'p, 'f> Order<'p, 'f> {
             ends: false,
             types: BTreeSet::new(),
             known: RefCell::new(HashMap::new()),
-            may: BTreeSet::new(),
-            always: BTreeSet::new(),
-            some: BTreeSet::new(),
+            may: vec![false; program.bodies.len()],
+            always: vec![false; program.bodies.len()],
+            some: vec![false; program.bodies.len()],
             some_at: BTreeSet::new(),
             bound,
             whole: true,
@@ -115,10 +116,10 @@ impl<'p, 'f> Order<'p, 'f> {
             if self.bound.is_over() {
                 return;
             }
-            if self.always.contains(&body) || !self.each_time(body) {
+            if self.always[body] || !self.each_time(body) {
                 continue;
             }
-            self.always.insert(body);
+            self.always[body] = true;
             // One that runs another may turn out to do it always once that one does.
             todo.extend(callers(program.bodies[body].facts.path));
         }
@@ -133,7 +134,7 @@ impl<'p, 'f> Order<'p, 'f> {
             if self.bound.is_over() {
                 return;
             }
-            if !self.some.insert(body) {
+            if mem::replace(&mut self.some[body], true) {
                 continue;
             }
             let code = &program.bodies[body];
@@ -168,7 +169,7 @@ impl<'p, 'f> Order<'p, 'f> {
         let mut seen: BTreeSet<&str> = todo.iter().copied().collect();
         for body in self.deed.bodies().chain(self.deed.bodies_perhaps()) {
             let code = &program.bodies[body];
-            self.may.insert(body);
+            self.may[body] = true;
             self.handed |= code.is_closure();
             if seen.insert(code.facts.path) {
                 todo.push(code.facts.path);
@@ -191,9 +192,7 @@ impl<'p, 'f> Order<'p, 'f> {
                 .filter_map(|one| program.bodies[one].facts.implements)
                 .filter(|of| traits_seen.insert(*of))
                 .collect();
-            let through = traits.iter().flat_map(|of| program.callers(of));
-            let through = through
-                .filter(|spot| program.call(*spot).is_some_and(|call| call.dynamic));
+            let through = traits.iter().flat_map(|of| program.dynamic(of));
             let handed: Vec<Spot> = traits
                 .iter()
                 .copied()
@@ -241,7 +240,7 @@ impl<'p, 'f> Order<'p, 'f> {
                 .collect();
             self.bound.take(by.len() / 64);
             for body in by {
-                if !self.may.insert(body) {
+                if mem::replace(&mut self.may[body], true) {
                     continue;
                 }
                 let code = &program.bodies[body];
@@ -278,7 +277,7 @@ impl<'p, 'f> Order<'p, 'f> {
         }
         for (block, call) in code.calls() {
             let known = || self.program.body(body, call.real);
-            if !call.dynamic && known().is_some_and(|one| self.always.contains(&one)) {
+            if !call.dynamic && known().is_some_and(|one| self.always[one]) {
                 let at = code.blocks()[block].writes.len();
                 sure.entry(block).or_insert(at);
             }
@@ -293,7 +292,7 @@ impl<'p, 'f> Order<'p, 'f> {
 
     /// Whether a function which may be one of these may be one that `may` do it, or that is not told: what a function of
     /// ours answers is one of those that lie in its answer.
-    fn leads_on(&self, held: Held<'f>, may: &impl Fn(&str) -> bool) -> bool {
+    fn leads_on(&self, held: Rc<Held<'f>>, may: &impl Fn(&str) -> bool) -> bool {
         let program = self.program;
         let mut seen = BTreeSet::new();
         let mut todo = vec![held];
@@ -302,7 +301,7 @@ impl<'p, 'f> Order<'p, 'f> {
             if held.untold || held.runs.iter().any(runs) {
                 return true;
             }
-            for path in held.answered {
+            for path in &held.answered {
                 let bodies = program.bodies_of(path);
                 if bodies.is_empty() {
                     return true;
@@ -333,13 +332,10 @@ impl<'p, 'f> Order<'p, 'f> {
     /// How a call may do it without saying so.
     fn may_run(&self, body: usize, call: &Call<&str>) -> Option<String> {
         let program = self.program;
-        let name = short(call.real);
+        let name = || short(call.real);
         let may = |path: &str| {
             self.deed.runs(path)
-                || program
-                    .bodies_of(path)
-                    .iter()
-                    .any(|one| self.may.contains(one))
+                || program.bodies_of(path).iter().any(|one| self.may[*one])
         };
         if self.is_untold(call) {
             return self
@@ -347,14 +343,17 @@ impl<'p, 'f> Order<'p, 'f> {
                 .then(|| "a function that was handed on runs there".to_owned());
         }
         if may(call.real) {
-            return Some(format!("{name} does it in some cases"));
+            return Some(format!("{} does it in some cases", name()));
         }
-        let behind_trait = program.implementing(call.to).into_iter().any(|one| {
-            self.may.contains(&one) || self.deed.runs(program.bodies[one].facts.path)
-        });
-        if call.dynamic && behind_trait {
+        let behind_trait = || {
+            program.implementing(call.to).into_iter().any(|one| {
+                self.may[one] || self.deed.runs(program.bodies[one].facts.path)
+            })
+        };
+        if call.dynamic && behind_trait() {
             return Some(format!(
-                "{name} is a trait's function, and one type's does it"
+                "{} is a trait's function, and one type's does it",
+                name()
             ));
         }
         let code = &program.bodies[body];
@@ -371,7 +370,7 @@ impl<'p, 'f> Order<'p, 'f> {
                 }
             });
         if given {
-            return Some(format!("{name} is handed a function that does it"));
+            return Some(format!("{} is handed a function that does it", name()));
         }
         let given = |of: &&&str| {
             self.types.contains(**of)
@@ -380,8 +379,12 @@ impl<'p, 'f> Order<'p, 'f> {
         };
         let of = call.types.iter().find(given)?;
         Some(match *of {
-            "" => format!("{name} may run a trait's function that does it"),
-            of => format!("{name} may run a function of {} that does it", short(of)),
+            "" => format!("{} may run a trait's function that does it", name()),
+            of => format!(
+                "{} may run a function of {} that does it",
+                name(),
+                short(of)
+            ),
         })
     }
 
@@ -397,7 +400,7 @@ impl<'p, 'f> Order<'p, 'f> {
                     .program
                     .bodies_of(path)
                     .iter()
-                    .any(|one| self.may.contains(one))
+                    .any(|one| self.may[*one])
         };
         Some(match *runs.iter().find(may)? {
             "" => "a value ends, and what it holds may do it".to_owned(),
@@ -446,8 +449,7 @@ impl<'p, 'f> Order<'p, 'f> {
                 End::Call(call) => {
                     let called = || program.body(body, call.real);
                     let some = self.some_at.contains(&end)
-                        || (!call.dynamic
-                            && called().is_some_and(|one| self.some.contains(&one)));
+                        || (!call.dynamic && called().is_some_and(|one| self.some[one]));
                     (self.may_run(body, call), some)
                 }
                 _ => (self.ends(one), false),

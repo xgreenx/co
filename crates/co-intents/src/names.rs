@@ -22,14 +22,15 @@ const OF_PATHS: [&str; 9] = [
 /// The text cut at the first `by` that stands in no `<…>`.
 fn cut<'t>(text: &'t str, by: &str) -> Option<(&'t str, &'t str)> {
     let mut depth = 0_usize;
-    for (at, letter) in text.char_indices() {
-        let arrow = letter == '>' && text[..at].ends_with('-');
-        if depth == 0 && !arrow && text[at..].starts_with(by) {
+    let letters = text.as_bytes();
+    for (at, letter) in letters.iter().enumerate() {
+        let arrow = *letter == b'>' && letters[..at].ends_with(b"-");
+        if depth == 0 && !arrow && letters[at..].starts_with(by.as_bytes()) {
             return Some((&text[..at], &text[at + by.len()..]));
         }
         match letter {
-            '<' => depth += 1,
-            '>' if !arrow => depth = depth.saturating_sub(1),
+            b'<' => depth += 1,
+            b'>' if !arrow => depth = depth.saturating_sub(1),
             _ => {}
         }
     }
@@ -638,6 +639,13 @@ pub(crate) fn is_language(path: &str) -> bool {
 /// Whether `pattern` names `path`: by its last names, `*` for any one.
 pub(crate) fn fits(pattern: &str, path: &str) -> bool {
     let want: Vec<_> = pattern.split("::").collect();
+    // Most paths do not hold the last name at all, and taking one apart costs far more than to look for it.
+    if want
+        .last()
+        .is_some_and(|last| *last != "*" && !path.contains(last))
+    {
+        return false;
+    }
     called(path).iter().any(|have| {
         have.len() >= want.len()
             && have[have.len() - want.len()..]

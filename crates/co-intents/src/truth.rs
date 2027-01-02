@@ -266,11 +266,6 @@ impl<'w, 'f> Ways<'w, 'f> {
         new || self.given.len() > given
     }
 
-    /// Whether the ways say all that ways can say.
-    pub(crate) fn full(&self) -> bool {
-        self.yes.is_some() && self.no.is_some() && self.open.is_some()
-    }
-
     /// Whether some way says anything.
     pub(crate) fn says(&self) -> bool {
         self.may_hold() || self.lacks()

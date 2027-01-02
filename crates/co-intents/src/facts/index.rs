@@ -55,6 +55,8 @@ pub(crate) struct Index {
     pub(crate) implementing: Lists<usize>,
     /// Where a function is called, by the name in the code and by the one that runs.
     pub(crate) callers: Lists<Spot>,
+    /// Where a trait's function is called so that only the running program knows which type's runs.
+    pub(crate) dynamic: Lists<Spot>,
     /// Where a value's end runs a function `Drop::drop`.
     pub(crate) ends: Lists<Spot>,
     /// Where another crate's function is given a value of a type.
@@ -91,6 +93,7 @@ impl Index {
             bodies: found.bodies.into(),
             implementing: found.implementing.into(),
             callers: found.callers.into(),
+            dynamic: found.dynamic.into(),
             ends: found.ends.into(),
             taken: found.taken.into(),
             handed: found.handed.into(),
@@ -105,6 +108,26 @@ impl Index {
     }
 }
 
+impl Index {
+    /// The names that a list of places has, each once.
+    pub(crate) fn names(&self) -> BTreeSet<Name> {
+        let spots = [
+            &self.callers,
+            &self.ends,
+            &self.taken,
+            &self.handed,
+            &self.makers,
+            &self.setters,
+            &self.lenders,
+            &self.closures,
+            &self.asked,
+            &self.read,
+        ];
+        let spots = spots.into_iter().flat_map(Lists::names);
+        spots.chain(self.implementing.names()).collect()
+    }
+}
+
 type Spots = BTreeMap<Name, Vec<Spot>>;
 
 /// An index on its way.
@@ -113,6 +136,7 @@ struct Found {
     bodies: BTreeMap<Name, Vec<usize>>,
     implementing: BTreeMap<Name, Vec<usize>>,
     callers: Spots,
+    dynamic: Spots,
     ends: Spots,
     taken: Spots,
     handed: Spots,
@@ -165,6 +189,9 @@ impl Found {
             if let End::Call(call) = &one.end {
                 let end = spot(one.writes.len());
                 self.callers.entry(call.to).or_default().push(end);
+                if call.dynamic {
+                    self.dynamic.entry(call.to).or_default().push(end);
+                }
                 if call.real != call.to {
                     self.callers.entry(call.real).or_default().push(end);
                 }

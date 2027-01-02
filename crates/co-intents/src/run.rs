@@ -1,7 +1,11 @@
 //! Runs a check: finds its places and asks each what the check asks.
 
 use crate::{
-    above::Above,
+    above::{
+        Above,
+        Asks,
+        Up,
+    },
     answer::{
         Answer,
         Found,
@@ -176,10 +180,10 @@ struct Asking<'c, 'p, 'f> {
 }
 
 enum Question<'c, 'p, 'f> {
-    Behind(Behind<'p, 'f>, Above<'p, 'f>),
-    Onward(Onward<'p, 'f>, Above<'p, 'f>),
+    Behind(Behind<'p, 'f>, Climb<'p, 'f>),
+    Onward(Onward<'p, 'f>, Climb<'p, 'f>),
     Below(&'c str),
-    InLoop(Above<'p, 'f>),
+    InLoop(Climb<'p, 'f>),
     Given(&'c Name, RefCell<Origin<'p, 'f>>),
     Error,
     Result(Fate),
@@ -196,6 +200,35 @@ enum Reach {
     Standing,
     /// The function alone.
     Here,
+}
+
+/// The way up from a place, as one question goes it.
+struct Climb<'p, 'f> {
+    above: Above<'p, 'f>,
+    program: &'p Program<'f>,
+    runners: Rc<Runners<'p, 'f>>,
+    reach: Reach,
+    /// Why it is a no where nothing leads to a body.
+    top: fn(&Program<'_>, usize) -> String,
+}
+
+impl<'p, 'f> Climb<'p, 'f> {
+    /// What `here` says of `spot` and, where it leaves that open, of each place that the way leads on to.
+    fn ways(
+        &self,
+        spot: Spot,
+        here: impl Fn(Spot) -> (Ways<'p, 'f>, bool),
+    ) -> Ways<'p, 'f> {
+        let up = |body| -> Rc<Up> {
+            match self.reach {
+                Reach::All => self.runners.running(body),
+                Reach::Standing => self.runners.standing(body),
+                Reach::Here => self.runners.within(body),
+            }
+        };
+        let top = |body| (self.top)(self.program, body);
+        self.above.ways(spot, &Asks { here, up, top })
+    }
 }
 
 /// A check on its way through the code.
@@ -355,7 +388,10 @@ impl<'p, 'f> Run<'p, 'f> {
                 })
             };
             let told = || {
-                let paths = step.name.among(program.functions()).unwrap_or_default();
+                let paths = step
+                    .name
+                    .among(program.functions().iter().copied())
+                    .unwrap_or_default();
                 paths
                     .into_iter()
                     .any(|path| program.callers(path).iter().any(tells))
@@ -436,7 +472,7 @@ impl<'p, 'f> Run<'p, 'f> {
     fn deed(&mut self, step: &Step) -> Result<Deed<'f>, Refused> {
         let program = self.program;
         let (of, what) = match step.does {
-            Does::Call => (program.functions(), "function"),
+            Does::Call => (program.functions().clone(), "function"),
             Does::Make => (program.made(), "type that is made"),
             Does::Set => (program.fields_set(), "field that is set"),
             Does::Read => (program.fields(), "field that is read"),
@@ -458,7 +494,8 @@ impl<'p, 'f> Run<'p, 'f> {
                 self.steps(&deed)
             }
             Find::WaysOut(name) => {
-                let own = self.named(name, program.own(), "function of ours")?;
+                let own =
+                    self.named(name, program.own().iter().copied(), "function of ours")?;
                 let bodies = own.into_iter().flat_map(|path| program.bodies_of(path));
                 bodies
                     .flat_map(|body| {
@@ -479,7 +516,8 @@ impl<'p, 'f> Run<'p, 'f> {
                 places
             }
             Find::Functions(name) => {
-                let own = self.named(name, program.own(), "function of ours")?;
+                let own =
+                    self.named(name, program.own().iter().copied(), "function of ours")?;
                 let bodies = own.into_iter().flat_map(|path| program.bodies_of(path));
                 let start = |body: &usize| Spot {
                     body: *body,
@@ -536,9 +574,7 @@ impl<'p, 'f> Run<'p, 'f> {
             let bodies = program.bodies_of(path).iter();
             let traits = bodies.filter_map(|body| program.bodies[*body].facts.implements);
             for of in traits {
-                let called = program.callers(of).into_iter();
-                let maybe = called
-                    .filter(|spot| program.call(*spot).is_some_and(|call| call.dynamic));
+                let maybe = program.dynamic(of).into_iter();
                 maybe.for_each(|spot| put(spot, Kind::Maybe(path)));
                 let handed = program.handed(of).into_iter();
                 handed.for_each(|spot| put(spot, Kind::Handed));
@@ -698,22 +734,22 @@ impl<'p, 'f> Run<'p, 'f> {
     }
 
     fn own(&mut self, name: &Name) -> Result<BTreeSet<&'f str>, Refused> {
-        let own = self.program.own();
+        let own = self.program.own().iter().copied();
         self.named(name, own, "function of ours")
     }
 
-    fn above(
+    fn climb(
         &self,
         reach: Reach,
         top: fn(&Program<'_>, usize) -> String,
-    ) -> Above<'p, 'f> {
-        let runners = Rc::clone(&self.runners);
-        let up = move |body| match reach {
-            Reach::All => runners.running(body),
-            Reach::Standing => runners.standing(body),
-            Reach::Here => runners.within(body),
-        };
-        Above::new(self.program, Rc::clone(&self.bound), Box::new(up), top)
+    ) -> Climb<'p, 'f> {
+        Climb {
+            above: Above::new(self.program, Rc::clone(&self.bound)),
+            program: self.program,
+            runners: Rc::clone(&self.runners),
+            reach,
+            top,
+        }
     }
 
     fn behind<'c>(
@@ -723,7 +759,7 @@ impl<'p, 'f> Run<'p, 'f> {
         within: BTreeSet<&'f str>,
         reach: Reach,
     ) -> Asking<'c, 'p, 'f> {
-        let above = self.above(
+        let climb = self.climb(
             reach,
             match reach {
                 Reach::Here => {
@@ -737,7 +773,7 @@ impl<'p, 'f> Run<'p, 'f> {
         let behind = Behind::new(self.program, steps, within);
         Asking {
             how,
-            question: Question::Behind(behind, above),
+            question: Question::Behind(behind, climb),
         }
     }
 
@@ -747,7 +783,7 @@ impl<'p, 'f> Run<'p, 'f> {
         steps: Vec<Rc<Order<'p, 'f>>>,
         reach: Reach,
     ) -> Asking<'c, 'p, 'f> {
-        let above = self.above(
+        let climb = self.climb(
             reach,
             match reach {
                 Reach::Here => |program, body| {
@@ -764,7 +800,7 @@ impl<'p, 'f> Run<'p, 'f> {
         let onward = Onward::new(self.program, steps);
         Asking {
             how,
-            question: Question::Onward(onward, above),
+            question: Question::Onward(onward, climb),
         }
     }
 
@@ -794,7 +830,7 @@ impl<'p, 'f> Run<'p, 'f> {
                 }
                 Question::Below(&folder.said)
             }
-            Ask::InLoop => Question::InLoop(self.above(Reach::All, |program, body| {
+            Ask::InLoop => Question::InLoop(self.climb(Reach::All, |program, body| {
                 format!("nothing that leads to {} is a loop", program.called(body))
             })),
             Ask::Given(which, from) => {
@@ -837,7 +873,10 @@ impl<'p, 'f> Run<'p, 'f> {
         };
         let (names, what): (BTreeSet<&str>, _) = match step.does {
             Does::Call => {
-                let paths = step.name.among(program.own()).unwrap_or_default();
+                let paths = step
+                    .name
+                    .among(program.own().iter().copied())
+                    .unwrap_or_default();
                 let bodies = paths.into_iter().flat_map(|path| program.bodies_of(path));
                 let given = bodies.flat_map(|body| program.bodies[*body].all_given());
                 (given.collect(), "argument")
@@ -905,8 +944,8 @@ impl<'p, 'f> Run<'p, 'f> {
             return Ways::open(|| why.to_owned());
         }
         match question {
-            Question::Behind(behind, above) => {
-                let ways = above.ways(spot, &|spot| behind.here(spot));
+            Question::Behind(behind, climb) => {
+                let ways = climb.ways(spot, |spot| behind.here(spot));
                 // Whoever it is handed to runs it later.
                 match handed {
                     true => ways.doubted(elsewhere),
@@ -914,14 +953,12 @@ impl<'p, 'f> Run<'p, 'f> {
                 }
             }
             Question::Onward(..) if handed => Ways::open(elsewhere),
-            Question::Onward(onward, above) => {
-                above.ways(spot, &|at| match matches!(place.kind, Kind::Whole)
-                    && at == spot
-                {
+            Question::Onward(onward, climb) => climb.ways(spot, |at| {
+                match matches!(place.kind, Kind::Whole) && at == spot {
                     true => onward.from_start(spot.body),
                     false => onward.behind(at),
-                })
-            }
+                }
+            }),
             Question::Below(folder) => {
                 let file = code.facts.file;
                 Ways::told(file.starts_with(folder), move || {
@@ -933,7 +970,7 @@ impl<'p, 'f> Run<'p, 'f> {
                     "the way out comes from no loop".to_owned()
                 })
             }
-            Question::InLoop(above) => above.ways(spot, &|at| {
+            Question::InLoop(climb) => climb.ways(spot, |at| {
                 let code = &program.bodies[at.body];
                 let many =
                     code.facts.kind == BodyKind::Closure && program.ran(at.body).many;
