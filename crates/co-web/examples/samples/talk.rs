@@ -511,13 +511,8 @@ fn told() -> Outcome<Told> {
     )?;
     let finished = |row: &str, dropped: Option<&str>| Finished {
         row: row.into(),
-        results: Vec::new(),
         dropped: dropped.map(str::to_owned),
-        seen: None,
-        parts: Vec::new(),
-        met: Vec::new(),
-        beside: None,
-        asked: Vec::new(),
+        ..Finished::default()
     };
     let designed = RowsDesigned {
         rows: vec!["Calendar".into(), "Map".into()],

@@ -128,13 +128,8 @@ impl Desk {
     fn logs_end(&self, key: &str, row: &str, dropped: Option<&str>) -> Outcome {
         let finished = Finished {
             row: row.to_owned(),
-            results: Vec::new(),
             dropped: dropped.map(str::to_owned),
-            seen: None,
-            parts: Vec::new(),
-            met: Vec::new(),
-            beside: None,
-            asked: Vec::new(),
+            ..Finished::default()
         };
         self.write_as(key, finished)?;
         Ok(())

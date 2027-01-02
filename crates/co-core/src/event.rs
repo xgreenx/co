@@ -24,6 +24,7 @@ use serde::{
 };
 
 use crate::{
+    Refuses,
     at::{
         At,
         AtError,
@@ -612,7 +613,7 @@ pub struct PointAnswered {
 }
 
 /// A row of the task's plan ended.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Finished {
     /// The row's id.
     pub row: String,
@@ -1234,6 +1235,8 @@ impl Learned {
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 #[error("{0:?} is neither a note's id, as N-0001, nor `nothing`")]
 pub struct LearnedError(String);
+
+impl Refuses for LearnedError {}
 
 impl FromStr for Learned {
     type Err = LearnedError;

@@ -3071,13 +3071,7 @@ impl Lab {
         )?;
         let finished = Finished {
             row: "Cart".to_owned(),
-            results: Vec::new(),
-            dropped: None,
-            seen: None,
-            parts: Vec::new(),
-            met: Vec::new(),
-            beside: None,
-            asked: Vec::new(),
+            ..Finished::default()
         };
         store.append(
             &task,

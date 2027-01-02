@@ -138,12 +138,7 @@ impl RowEnds for Kept {
         let end = Finished {
             row: row.to_owned(),
             results: requests.iter().map(ToString::to_string).collect(),
-            dropped: None,
-            seen: None,
-            parts: Vec::new(),
-            met: Vec::new(),
-            beside: None,
-            asked: Vec::new(),
+            ..Finished::default()
         };
         let written = self.store.append(
             TASK,

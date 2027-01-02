@@ -182,12 +182,8 @@ impl Seen {
         self.after(Finished {
             row: "Menu".to_owned(),
             results: vec![pr!(9).to_owned()],
-            dropped: None,
             seen: seen.map(str::to_owned),
-            parts: Vec::new(),
-            met: Vec::new(),
-            beside: None,
-            asked: Vec::new(),
+            ..Finished::default()
         })
     }
 }

@@ -846,13 +846,8 @@ fn the_talk_at_a_row_is_its_comments_and_their_answers() {
 pub(crate) fn finished(row: &str, dropped: Option<&str>) -> Body {
     let finished = Finished {
         row: row.to_owned(),
-        results: Vec::new(),
         dropped: dropped.map(str::to_owned),
-        seen: None,
-        parts: Vec::new(),
-        met: Vec::new(),
-        beside: None,
-        asked: Vec::new(),
+        ..Finished::default()
     };
     finished.into()
 }

@@ -23,7 +23,7 @@ use crate::Company;
 
 /// What the answer is about.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) enum LearnedOn {
+pub(crate) enum LearnedOn {
     /// The whole task.
     Task(TaskId),
     /// One of its rows.
@@ -44,7 +44,7 @@ impl FromStr for LearnedOn {
 impl LearnedOn {
     /// Records the answer `typed` of the member that runs co, and tells what it reads: of a sentence also what makes a note of it.
     /// The sentence is recorded also where that cannot be asked.
-    pub(super) fn says(
+    pub(crate) fn says(
         self,
         typed: &str,
         company: &Company<'_>,
@@ -61,7 +61,7 @@ impl LearnedOn {
         let answer = typed.parse::<Learned>();
         let row = match self {
             LearnedOn::Task(task) => {
-                let learned = answer.map_err(|error| Refusal::new(error.to_string()))?;
+                let learned = answer?;
                 let said = format!("{task}: learned {learned}\n");
                 company.acting(store)?.learned(task.as_str(), learned)?;
                 return Ok(said);
@@ -72,7 +72,7 @@ impl LearnedOn {
             Ok(learned) => (learned, false),
             // One word is a slip in an id or in `nothing`.
             Err(error) if drafted.is_none() && !typed.contains(char::is_whitespace) => {
-                return Err(Refusal::new(error.to_string()));
+                return Err(error.into());
             }
             Err(_) if typed.contains('\n') => {
                 return Err(Refusal::new("say it in one sentence, on one line"));

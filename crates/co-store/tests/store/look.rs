@@ -94,16 +94,13 @@ impl Case {
                 None => vec![ONE.into()],
             },
             dropped: dropped.map(str::to_owned),
-            seen: None,
             parts: ["The page shows it.", "It prints."]
                 .map(|says| PartEnd {
                     says: says.into(),
                     row: None,
                 })
                 .into(),
-            met: Vec::new(),
-            beside: None,
-            asked: Vec::new(),
+            ..Finished::default()
         };
         self.after(member, finished)
     }

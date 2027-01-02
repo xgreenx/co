@@ -61,13 +61,13 @@ impl Company<'_> {
     pub fn draft_of(&self, of: &Subtask, n: usize) -> Result<String, CompanyError> {
         let task = self.store.load(of.task.as_str())?;
         let own = task.member_of(&self.session).unwrap_or(&self.session.id);
-        let asked = task.events.iter().filter_map(|event| match &event.body {
+        let mut asked = task.events.iter().filter_map(|event| match &event.body {
             Body::Finished(end) if end.row == of.row => {
                 end.asked.iter().find(|asked| asked.member == own)
             }
             _ => None,
         });
-        let drafts = asked.last().map_or(&[][..], |asked| &asked.drafts);
+        let drafts = asked.next_back().map_or(&[][..], |asked| &asked.drafts);
         let draft = n.checked_sub(1).and_then(|at| drafts.get(at));
         draft.cloned().ok_or_else(|| {
             Refusal::new(format!(
