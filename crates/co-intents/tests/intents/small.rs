@@ -1523,3 +1523,28 @@ pub fn copied_and_left(n: u32) {
     leaves_it(big);
     leaves_it(big);
 }
+fn warned(done: &Result<bool, String>) -> bool {
+    if done.is_err() {
+        told_of("no");
+    }
+    done.is_ok()
+}
+fn warned_of(done: Result<bool, String>) -> bool {
+    if done.is_err() {
+        told_of("no");
+    }
+    done.is_ok()
+}
+fn says_of(done: Result<bool, String>) -> bool {
+    done.is_ok()
+}
+pub fn all_by_one_that_warns(s: &Db) {
+    let done = s.commit();
+    warned(&done);
+}
+pub fn all_by_one_that_takes_it(s: &Db) {
+    warned_of(s.commit());
+}
+pub fn lost_by_one_that_says(s: &Db) {
+    says_of(s.commit());
+}

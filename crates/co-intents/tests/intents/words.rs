@@ -920,6 +920,9 @@ fn an_answer_is_looked_at_on_each_way() {
         ("all_by_equal", Holds, Not),
         ("all_by_print", Holds, Not),
         ("by_a_copy", Holds, Holds),
+        ("all_by_one_that_warns", Holds, Not),
+        ("all_by_one_that_takes_it", Holds, Not),
+        ("lost_by_one_that_says", Not, Not),
     ] {
         answer_of_commit(function, lost, on);
     }
@@ -1083,6 +1086,27 @@ fn an_answer_that_is_lent_on_many_ways_ends_soon() {
     assert_eq!(
         says_of(run_within(&facts, check, bound)),
         told([("first", Open)])
+    );
+}
+
+/// Each run of `walk` wraps what it is lent once more.
+#[test]
+fn an_answer_that_is_wrapped_again_and_again_ends_soon() {
+    let text = "pub struct Scope<'a> { above: Option<&'a Scope<'a>>, deep: bool }\n\
+                fn is_deep() -> bool { true }\n\
+                fn walk(at: &Scope, n: u32) {\n\
+                    if n > 0 { walk(&Scope { above: Some(at), deep: false }, n - 1) }\n\
+                }\n\
+                pub fn first() { let deep = is_deep(); walk(&Scope { above: None, deep }, 3); }\n\
+                pub fn below(at: &Scope) -> bool { at.above.is_some() && at.deep }\n";
+    let bound = Bound {
+        steps: 2_000,
+        ..Bound::default()
+    };
+    let check = "find call of is_deep\nmust not result lost";
+    assert_eq!(
+        says_of(run_within(&written_of(text), check, bound)),
+        told([("first", Not)])
     );
 }
 

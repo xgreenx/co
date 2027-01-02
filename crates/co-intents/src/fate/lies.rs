@@ -15,6 +15,9 @@ use crate::{
     },
 };
 
+/// How many steps into something an answer is followed. A function that runs itself may wrap it once more in each run.
+const DEEPEST: usize = 8;
+
 /// What lies there of an answer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum As {
@@ -178,11 +181,11 @@ impl<'f> Program<'f> {
             };
         }
         match self.within(&to.steps) {
-            Some(mut steps) => {
+            Some(mut steps) if steps.len() + within.len() <= DEEPEST => {
                 steps.extend(within);
                 To::Local(to.local, steps)
             }
-            None => To::Untold,
+            _ => To::Untold,
         }
     }
 }

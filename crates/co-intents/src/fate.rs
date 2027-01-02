@@ -157,9 +157,14 @@ impl<'w, 'f> Walk<'w, 'f> {
             let why = format!("{} hands it back", short(code.facts.item));
             return self.goes_out(why, held.holds, held.within.clone(), held);
         }
-        let around = self.around(held);
+        let mut around = self.around(held);
         if self.bound.is_over() {
             return;
+        }
+        // Where it was looked at on each way, nobody has to ask what the function says of it besides.
+        if !self.passes_by(held, &around.sure, around.polled) {
+            let goes = &mut around.goes;
+            goes.retain(|(_, goes)| !matches!(goes, Goes::Out(_, As::Says, _)));
         }
         let goes: BTreeSet<Spot> = around.goes.iter().map(|(spot, _)| *spot).collect();
         let sure = goes.union(&around.sure).copied().collect();
