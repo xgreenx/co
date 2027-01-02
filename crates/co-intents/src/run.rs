@@ -26,6 +26,7 @@ use crate::{
         Kind as BodyKind,
         Makes,
         Value,
+        Why,
     },
     fate::Fate,
     names::{
@@ -298,6 +299,8 @@ impl Check {
         program: &Program<'f>,
         bound: Bound,
     ) -> Result<Answer, Refused> {
+        // Those of the check before.
+        program.take_climbed();
         let mut run = Run {
             program,
             meant: Vec::new(),
@@ -350,7 +353,7 @@ impl Check {
             crates: program.crates().into_iter().map(str::to_owned).collect(),
             by_order: run.by_order(&self.must),
             to_the_end,
-            not_read: run.not_read(),
+            not_read: run.not_read(found.iter().any(|one| one.truth == Truth::Holds)),
             meant: run.meant,
             places: found,
             left,
@@ -459,8 +462,9 @@ impl<'p, 'f> Run<'p, 'f> {
         all
     }
 
-    /// What was not read, and where a name of the check stands in it.
-    fn not_read(&self) -> NotRead {
+    /// What was not read, and where a name of the check stands in it. Where the check `holds` somewhere, also where unread code
+    /// uses a function that a way to a place goes up through: it may be a way that lacks what the others have.
+    fn not_read(&self, holds: bool) -> NotRead {
         let mut kinds: BTreeMap<_, BTreeSet<&str>> = BTreeMap::new();
         let mut named = Vec::new();
         let mut shared: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
@@ -469,18 +473,43 @@ impl<'p, 'f> Run<'p, 'f> {
             paths.map(|path| last(path)).filter(|word| *word != "*")
         });
         let words: BTreeSet<&str> = words.collect();
+        let climbed = self.program.take_climbed();
+        let climbed = climbed.into_iter().filter(|_| holds).map(last);
+        let climbed: BTreeSet<&str> =
+            climbed.filter(|word| !words.contains(word)).collect();
+        let mut on_the_way: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+        let of_several = |word: &str| self.program.shared().contains(word);
         for one in self.program.unread() {
             kinds.entry(one.why.clone()).or_default().insert(&one.file);
             if !one.serves() {
                 continue;
             }
+            if one.is_missed() {
+                named.push(format!("{one}, {}", one.why));
+                continue;
+            }
             for word in words.iter().copied().filter(|word| one.holds(word)) {
-                let own = self.program.own();
-                match own.iter().filter(|path| last(path) == word).count() {
-                    0 | 1 => named
+                match of_several(word) {
+                    false => named
                         .push(format!("`{word}` stands in {one}, which was not read")),
-                    _ => {
+                    true => {
                         let files = shared.entry(word.to_owned()).or_default();
+                        files.insert(one.file.clone());
+                    }
+                }
+            }
+            // One that is only written there again is no caller.
+            for word in climbed
+                .iter()
+                .copied()
+                .filter(|word| one.words.contains(*word))
+            {
+                match of_several(word) {
+                    false => named.push(format!(
+                        "`{word}`, through which a way to a place goes, stands in {one}, which was not read"
+                    )),
+                    true => {
+                        let files = on_the_way.entry(word.to_owned()).or_default();
                         files.insert(one.file.clone());
                     }
                 }
@@ -491,6 +520,7 @@ impl<'p, 'f> Run<'p, 'f> {
             kinds: kinds.collect(),
             named,
             shared,
+            on_the_way,
             tests: self.program.tests(),
         }
     }
@@ -513,10 +543,22 @@ impl<'p, 'f> Run<'p, 'f> {
                 ));
             }
             let near: Vec<_> = near.into_iter().map(unmarked).collect();
-            name.refused(match near.is_empty() {
-                true => why,
-                false => format!("{why}; near are {}", near.join(", ")),
-            })
+            let near = match near.is_empty() {
+                true => String::new(),
+                false => format!("; near are {}", near.join(", ")),
+            };
+            let unread = self.program.unread().iter();
+            let unread = unread.filter(|one| matches!(one.why, Why::NoFacts(_)));
+            let unread: Vec<&str> = unread.map(|one| one.file.as_str()).collect();
+            let unread = match unread.as_slice() {
+                [] => String::new(),
+                [first] => format!("; the crate of {first} has no facts"),
+                [first, more @ ..] => format!(
+                    "; the crate of {first} and {} more have no facts",
+                    more.len()
+                ),
+            };
+            name.refused(format!("{why}{near}{unread}"))
         })?;
         if !self.meant.iter().any(|one| one.said == name.said) {
             self.meant.push(Meant {

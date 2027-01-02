@@ -24,13 +24,16 @@ use crate::{
         Unseen,
         Value,
         Variant,
+        Why,
         Write,
     },
     names::{
         self,
         Rules,
+        last,
     },
 };
+use co_facts::flow::stands_apart;
 use std::{
     cell::{
         OnceCell,
@@ -44,6 +47,7 @@ use std::{
     },
     iter,
     mem,
+    path::Path,
     rc::Rc,
 };
 
@@ -844,6 +848,8 @@ pub struct Program<'f> {
     types: HashMap<&'f str, Type<&'f str>>,
     by_path: HashMap<&'f str, Vec<usize>>,
     elsewhere: OnceCell<HashMap<&'f str, Vec<usize>>>,
+    /// The functions and closures that run one which they were handed or took from around them.
+    pub(crate) asking: OnceCell<HashSet<&'f str>>,
     /// The bodies that each function is written in, its closures among them.
     by_item: OnceCell<HashMap<&'f str, Vec<usize>>>,
     /// The bodies that may run a function which nothing in them names.
@@ -853,6 +859,12 @@ pub struct Program<'f> {
     rules: RefCell<HashMap<&'f str, Rules>>,
     functions: OnceCell<BTreeSet<&'f str>>,
     own: OnceCell<BTreeSet<&'f str>>,
+    /// The last words that several of those share.
+    shared: OnceCell<BTreeSet<&'f str>>,
+    /// What is not read beside what the facts themselves tell of.
+    lacks: Vec<Unseen>,
+    /// The functions whose callers were asked for since this was last taken.
+    climbed: RefCell<BTreeSet<&'f str>>,
 }
 
 /// The texts that the crates' indexes name, and what each crate calls them.
@@ -923,6 +935,10 @@ impl<'f> Program<'f> {
             rules: RefCell::new(HashMap::new()),
             functions: OnceCell::new(),
             own: OnceCell::new(),
+            asking: OnceCell::new(),
+            shared: OnceCell::new(),
+            lacks: Vec::new(),
+            climbed: RefCell::default(),
         };
         for (home, of) in facts.iter().enumerate() {
             program.crates.push(Home {
@@ -951,6 +967,47 @@ impl<'f> Program<'f> {
         program
     }
 
+    /// The same, where whoever brings the facts knows that they lack this too. What is there for tests, measurements or
+    /// examples alone changes no answer.
+    pub fn lacking(mut self, lacks: impl IntoIterator<Item = Unseen>) -> Self {
+        let lacks = lacks
+            .into_iter()
+            .map(|one| match self.stands_apart(&one.file) {
+                true => Unseen {
+                    why: Why::Test,
+                    ..one
+                },
+                false => one,
+            });
+        self.lacks = lacks.collect();
+        self.unread = OnceCell::new();
+        self
+    }
+
+    /// Whether `file` is there for tests, measurements or examples alone, by the innermost package that holds it.
+    fn stands_apart(&self, file: &str) -> bool {
+        let below = self.facts.iter().filter_map(|one| {
+            let below = Path::new(file).strip_prefix(one.package()).ok()?;
+            Some((one.package().len(), below))
+        });
+        let below = below.max_by_key(|(depth, _)| *depth);
+        // Of a package that was not read at all the folder tells it.
+        below.map_or_else(
+            || {
+                let parents = Path::new(file).ancestors();
+                parents
+                    .filter_map(|parent| Path::new(file).strip_prefix(parent).ok())
+                    .any(stands_apart)
+            },
+            |(_, below)| stands_apart(below),
+        )
+    }
+
+    /// The functions whose callers were asked for since the last call.
+    pub(crate) fn take_climbed(&self) -> BTreeSet<&'f str> {
+        self.climbed.take()
+    }
+
     fn named(&self) -> &Named<'f> {
         self.named.get_or_init(|| {
             let mut named = Named::default();
@@ -976,6 +1033,20 @@ impl<'f> Program<'f> {
                 })
             })
             .collect()
+    }
+
+    /// Where a call runs a function that it does not name, or hands on what may run one: what `list` of each crate has.
+    pub(crate) fn running(
+        &self,
+        list: impl Fn(&Index) -> &[Spot],
+    ) -> impl Iterator<Item = Spot> {
+        self.crates.iter().flat_map(move |home| {
+            let spots = list(home.facts.index()).iter();
+            spots.map(|spot| Spot {
+                body: home.first + spot.body,
+                ..*spot
+            })
+        })
     }
 
     fn numbers(&self, path: &str, list: impl Fn(&Index) -> &Lists<usize>) -> Vec<usize> {
@@ -1008,7 +1079,11 @@ impl<'f> Program<'f> {
 
     /// The code that no facts tell of.
     pub fn unread(&self) -> &BTreeSet<Unseen> {
-        self.unread.get_or_init(|| Unseen::of(self.facts))
+        self.unread.get_or_init(|| {
+            let mut unread = Unseen::of(self.facts);
+            unread.extend(self.lacks.iter().cloned());
+            unread
+        })
     }
 
     /// Whether tests were read.
@@ -1158,6 +1233,10 @@ impl<'f> Program<'f> {
 
     /// Where a body is run: its calls, also those by its trait, or where its closure is made; and why there may be more.
     pub(crate) fn runs_of(&self, body: usize) -> (&BTreeSet<Spot>, Option<&String>) {
+        let code = &self.bodies[body];
+        if !code.is_closure() {
+            self.climbed.borrow_mut().insert(code.facts.path);
+        }
         let (runs, unseen) = self.seen_runs_of(body);
         let round = || {
             let round = self.bodies[body].kept().round.get_or_init(|| {
@@ -1232,6 +1311,11 @@ impl<'f> Program<'f> {
     /// Where a function is handed on as a value.
     pub(crate) fn handed(&self, path: &str) -> Vec<Spot> {
         self.spots(path, |index| &index.handed)
+    }
+
+    /// Where a closure is made.
+    pub(crate) fn closures(&self, path: &str) -> Vec<Spot> {
+        self.spots(path, |index| &index.closures)
     }
 
     /// Where a struct or a variant is made.
@@ -1353,6 +1437,15 @@ impl<'f> Program<'f> {
             let own = self.bodies.iter();
             let own = own.filter(|code| code.facts.kind == Kind::Function);
             own.map(|code| code.facts.path).collect()
+        })
+    }
+
+    /// The last words that the paths of several functions end with whose code was read.
+    pub(crate) fn shared(&self) -> &BTreeSet<&'f str> {
+        self.shared.get_or_init(|| {
+            let mut seen = BTreeSet::new();
+            let words = self.own().iter().map(|path| last(path));
+            words.filter(|word| !seen.insert(*word)).collect()
         })
     }
 

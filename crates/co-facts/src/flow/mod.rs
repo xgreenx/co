@@ -49,7 +49,7 @@ pub const ASKED: &str = "CO_FLOW";
 /// The ending of their file, which stands beside that of the other facts.
 pub const ENDING: &str = "flow";
 /// The number of the form: a file of another one is not read.
-pub const FORM: u32 = 7;
+pub const FORM: u32 = 8;
 /// What stands behind a constant of which only the beginning is kept. The compiler prints a whole one without it.
 pub const CUT: &str = "…";
 /// How many bytes those of one crate may take.
