@@ -57,9 +57,11 @@ use co_github::{
     Act,
     BranchChecks,
     Carry,
+    CheckStands,
     Ci,
     Committed,
     Cut,
+    HeadCheck,
     JobAttempt,
     LastCheck,
     Lent,
@@ -300,6 +302,19 @@ impl Complete {
         request.mains.clear();
         request.files = Checks::telling(tells);
         Ok(request)
+    }
+
+    /// Has the check `name` pass at its head.
+    fn passes(&mut self, name: &str) -> Outcome {
+        self.ci()?.checks.push(HeadCheck {
+            name: name.to_owned(),
+            stands: CheckStands::Ended {
+                outcome: Some(CheckOutcome::Passed),
+                started: None,
+                ended: None,
+            },
+        });
+        Ok(())
     }
 
     /// How its checks stand.
@@ -591,7 +606,7 @@ fn a_line_left_to_a_person_is_ready_or_names_what_is_missing_first() -> Outcome 
     red_trunk.line()?.by_itself = None;
     let [red_why] = red("Tests on macOS", 7);
     let missing = Some(Hand::Missing(format!(
-        "{red_why} (a run that passes there clears it; a request that holds {OLDER} and passes \"macos\" does not wait for it, \
+        "{red_why} (a commit there that passes it clears it; a request that holds that commit and passes the same check merges, \
          but where runs.toml sets `stops_merges`)"
     )));
     assert_eq!(by_hand(&red_trunk)?, missing);
@@ -1004,7 +1019,7 @@ pub(crate) fn job(name: &str, machine: bool, conclusion: Conclusion) -> JobAttem
 /// That the job `job` keeps a request, as it failed in the run `run`.
 fn red(job: &str, run: u32) -> [String; 1] {
     [format!(
-        "{TRUNK} is red: the job \"{job}\" failed, https://github.com/{REPO}/actions/runs/{run}"
+        "{TRUNK} is red: the job \"{job}\" failed at {OLDER}, https://github.com/{REPO}/actions/runs/{run}"
     )]
 }
 
@@ -1059,13 +1074,16 @@ fn a_red_default_branch_keeps_every_request_until_the_same_workflow_passes() -> 
 
 /// A request that mends the default branch holds its red commit, and the check that is red there passed on top of it. Breaks:
 /// let one through that forked off before; take a check that runs after a merge alone for one that passed; let it through
-/// while that check runs; or let it through where nothing merges onto a red branch but a named mend.
+/// while that check runs; let a mend of one workflow through while another is red; let it through where the commits don't read;
+/// or let it through where nothing merges onto a red branch but a named mend.
 #[test]
 fn a_request_that_passed_on_top_of_the_red_commit_does_not_wait_for_the_branch() -> Outcome
 {
     let request = |workflow: &str, holds: bool| -> Outcome<Complete> {
         let mut request = Complete::open()?;
-        request.ci()?.passed.push("ci".to_owned());
+        request.passes("ci")?;
+        // GitHub counts a skipped check as passed.
+        request.ci()?.passed.push("macos".to_owned());
         request.pushes(workflow, vec![pushed(7, workflow, Conclusion::Failure)?]);
         request.runs_jobs(7, vec![job("Lints", true, Conclusion::Failure)]);
         if holds {
@@ -1080,8 +1098,21 @@ fn a_request_that_passed_on_top_of_the_red_commit_does_not_wait_for_the_branch()
 
     let mut running = request("ci.yml", true)?;
     running.runs_its_checks()?;
+    running.ci()?.checks.clear();
     let [waits] = red("Lints", 7);
     assert!(running.leaves()?.contains(&waits));
+
+    let mut beside = request("ci.yml", true)?;
+    beside.pushes(
+        "macos.yml",
+        vec![pushed(8, "macos.yml", Conclusion::Failure)?],
+    );
+    beside.runs_jobs(8, vec![job("Tests on macOS", true, Conclusion::Failure)]);
+    assert_eq!(beside.leaves()?, red("Tests on macOS", 8));
+
+    let mut unread = request("ci.yml", false)?;
+    unread.github.lacks.clear();
+    assert!(unread.leaves().is_err());
 
     let mut strict = request("ci.yml", true)?;
     strict.mains[0].stops_merges = true;
@@ -1098,6 +1129,7 @@ fn a_request_that_passed_the_red_required_check_does_not_wait_for_the_branch() -
         let mut request = Complete::open()?;
         request.mains.clear();
         request.ci()?.base = TRUNK.to_owned();
+        request.passes("tests")?;
         let failed = LastCheck {
             name: "tests".to_owned(),
             outcome: CheckOutcome::Failed,

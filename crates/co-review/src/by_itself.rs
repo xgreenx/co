@@ -2,7 +2,6 @@
 
 use co_store::store::ReadStore;
 use std::{
-    borrow::Cow,
     collections::BTreeSet,
     slice,
 };
@@ -205,7 +204,7 @@ pub enum Leaves {
     #[error("no check is required of it, or none ran at its head")]
     Unchecked,
     /// The branch it goes into is red, and stays so until a run of the same workflow passes there.
-    #[error("{branch} is red: the job \"{job}\" failed, {run}")]
+    #[error("{branch} is red: the job \"{job}\" failed at {commit}, {run}")]
     Red {
         /// The branch.
         branch: String,
@@ -289,9 +288,10 @@ impl Leaves {
             .any(|row| row.stops_merges && row.repo == *repo)
     }
 
-    /// Whether it is a check that is red at a commit which the request into `repo` with the checks `ci` holds, and which
+    /// Whether it is a check that is red at a commit which the request into `repo` with the checks `ci` holds, and that check
     /// passed at the request's own head, on top of that commit. Waiting for the branch would keep a mend from the merge that
-    /// ends it. A check that runs after a merge alone never passed there.
+    /// ends it. A check that runs after a merge alone never passed there, and one that runs the tests of the change alone may
+    /// pass without the one that fails.
     fn is_passed_by(
         &self,
         github: &impl GitHub,
@@ -302,15 +302,7 @@ impl Leaves {
             Leaves::RedCheck { check, commit, .. } => (check, commit),
             _ => return Ok(false),
         };
-        Ok(ci.passed.contains(check)
-            && github.contains(repo, commit, ci.head.as_str())?)
-    }
-
-    /// How a request that mends the red `check` at `commit` gets past it.
-    fn mend(check: &str, commit: &Sha) -> String {
-        format!(
-            "a request that holds {commit} and passes \"{check}\" does not wait for it, but where runs.toml sets `stops_merges`"
-        )
+        Ok(ci.has_passed(check) && github.contains(repo, commit, ci.head.as_str())?)
     }
 
     /// Whether it is of the branch the request goes into, not of the request.
@@ -467,18 +459,12 @@ impl Leaves {
     }
 
     /// How it is cleared, where that says more than who does it.
-    fn clears(&self) -> Option<Cow<'static, str>> {
-        let how = match self {
-            Leaves::Red { commit, gate, .. } => {
-                let mend = Leaves::mend(gate, commit);
-                return Some(format!("a run that passes there clears it; {mend}").into());
-            }
-            Leaves::RedCheck { commit, check, .. } => {
-                let mend = Leaves::mend(check, commit);
-                return Some(
-                    format!("a commit there that passes it clears it; {mend}").into(),
-                );
-            }
+    fn clears(&self) -> Option<&'static str> {
+        match self {
+            Leaves::Red { .. } | Leaves::RedCheck { .. } => Some(
+                "a commit there that passes it clears it; a request that holds that commit and passes the same check merges, but \
+                 where runs.toml sets `stops_merges`",
+            ),
             // Another line of its author's clears it.
             Leaves::NoWord => Some("its author clears it"),
             Leaves::Stop(stop) => match stop.kind {
@@ -505,8 +491,7 @@ impl Leaves {
                 Some("a [[main]] row in runs.toml that names a workflow clears it")
             }
             _ => None,
-        };
-        how.map(Cow::Borrowed)
+        }
     }
 
     /// What the checks that are required of a request with the checks `ci` leave to a person, by how each last ended on the
