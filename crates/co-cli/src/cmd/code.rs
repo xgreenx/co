@@ -1073,7 +1073,10 @@ impl Indexed {
     /// The command that looks for `word` as a text in `places`.
     fn searches(&self, source: &Source<'_>, word: &str, places: &[&str]) -> String {
         let mut words = Vec::new();
-        if self.meant(word, None) != Meant::Nothing || source.has_folder(word) {
+        let is_told = self.meant(word, None) != Meant::Nothing
+            || self.nearest(word, None).is_some()
+            || self.each_named(word, None).is_some();
+        if is_told || source.has_folder(word) {
             words.push("--text");
         }
         words.extend(places.iter().flat_map(|place| ["--in", place]));
@@ -1580,10 +1583,14 @@ impl Indexed {
                 compiled.holds(&hit.file, hit.line) && !self.differ.contains(&hit.file)
             });
             if !known.is_empty() {
+                let (lines, holds) = match known.len() {
+                    1 => ("line", "holds"),
+                    _ => ("lines", "hold"),
+                };
                 writeln!(
                     told,
-                    "\nIn files that the compiler read, {} more lines{place} hold the letters `{name}`, such as those of a comment: `{}` \
-                     prints them.",
+                    "\nIn files that the compiler read, {} more {lines}{place} {holds} the letters `{name}`, such as those of a comment: `{}` \
+                     prints all.",
                     known.len(),
                     self.searches(source, name, &places)
                 )

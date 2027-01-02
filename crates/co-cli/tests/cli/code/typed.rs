@@ -115,6 +115,12 @@ fn a_variant_is_told_by_its_enum_with_all_who_name_it() -> Outcome {
         );
         assert!(!told.stdout.contains(LETTERS), "{typed}: {told}");
     }
+    // Without the switch the command would bring this answer once more.
+    let told = world.code(&["Kind::Push"])?.stdout;
+    assert!(
+        told.contains("`co code --text -- Kind::Push` prints"),
+        "{told}"
+    );
     Ok(())
 }
 
@@ -192,7 +198,7 @@ fn a_path_under_another_owner_is_told_as_that() -> Outcome {
 fn letters_in_a_file_that_the_compiler_read_are_counted() -> Outcome {
     let world = of_kinds(r#","files":["src/main.rs"]"#)?;
     let told = world.code(&["Kind"])?.stdout;
-    let counted = "\nIn files that the compiler read, 3 more lines hold the letters `Kind`, such as those of a comment: `co code --text -- Kind` prints them.\n";
+    let counted = "\nIn files that the compiler read, 3 more lines hold the letters `Kind`, such as those of a comment: `co code --text -- Kind` prints all.\n";
     assert!(told.contains(counted), "{told}");
     assert!(!told.contains("is a comment"), "{told}");
     let unnamed = of_kinds("")?.code(&["Kind"])?.stdout;
