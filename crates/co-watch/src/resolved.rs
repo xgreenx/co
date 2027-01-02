@@ -789,35 +789,21 @@ impl Look {
                 if is == was {
                     continue;
                 }
-                let name = format!("{} row `{}`", task.id, row.id());
+                tells.extend(self.taker_hears(task, row, is.as_ref(), was.as_ref()));
                 let Some(Rest { why, taker }) = is else {
-                    // What a free one waits for no more is told with its offer.
-                    let had = was.and_then(|was| was.taker);
-                    if had.is_some() && had.as_deref() == row.taker() {
-                        let text = format!(
-                            "{name} rests no more for the word on the owner's order: go on with it."
-                        );
-                        tells.extend(self.to_owners(task, row, &text));
-                    }
                     continue;
                 };
-                let lacks = self.waits.lacks(&task.id, row);
-                let is_the_owners = lacks.is_some_and(|wait| wait.is_the_owners());
-                let list = match taker {
-                    Some(_) => {
-                        let text = format!(
-                            "{name}, which you have in work, {why}.\nBuild nothing that hangs on it before. You hear when it goes \
-                             on, and `co take` gives you another meanwhile."
-                        );
-                        tells.extend(self.to_owners(task, row, &text));
-                        &mut taken
-                    }
-                    None => &mut free,
-                };
                 // Where the owner's answer alone is missing, the lead gave their word already.
-                if !is_the_owners {
-                    list.push_str(&format!("\n- {name} {why}"));
+                let lacks = self.waits.lacks(&task.id, row);
+                if lacks.is_some_and(|wait| wait.is_the_owners()) {
+                    continue;
                 }
+                let list = if taker.is_some() {
+                    &mut taken
+                } else {
+                    &mut free
+                };
+                list.push_str(&format!("\n- {} row `{}` {why}", task.id, row.id()));
             }
             for (begins, rows) in [
                 (
@@ -836,6 +822,35 @@ impl Look {
             }
         }
         tells
+    }
+
+    /// Tells whoever has `row` of `task` in work that it rests, as `is` says, or that it goes on after it rested as `was` says.
+    /// What a free one waits for no more is told with its offer.
+    fn taker_hears(
+        &self,
+        task: &Task,
+        row: &Row,
+        is: Option<&Rest>,
+        was: Option<&Rest>,
+    ) -> Vec<Tell> {
+        let name = format!("{} row `{}`", task.id, row.id());
+        let had = was.and_then(|was| was.taker.as_deref());
+        let text = match is {
+            Some(Rest {
+                why,
+                taker: Some(_),
+            }) => format!(
+                "{name}, which you have in work, {why}.\nBuild nothing that hangs on it before. You hear when it goes on, and \
+                 `co take` gives you another meanwhile."
+            ),
+            None if had.is_some() && had == row.taker() => {
+                format!(
+                    "{name} rests no more for the word on the owner's order: go on with it."
+                )
+            }
+            _ => return Vec::new(),
+        };
+        self.to_owners(task, row, &text)
     }
 
     /// Asks the managers what each of `stuck` waits for.
