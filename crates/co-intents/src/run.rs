@@ -75,6 +75,7 @@ use std::{
         BTreeMap,
         BTreeSet,
     },
+    path::Path,
     rc::Rc,
 };
 use thiserror::Error;
@@ -372,8 +373,10 @@ impl<'p, 'f> Run<'p, 'f> {
         if must.iter().all(Fit::fits) {
             return Says::Is(Truth::Holds);
         }
-        let mixed = meant.iter().find(|fit| !fit.fits());
-        let on_some = meant.iter().all(|fit| fit.yes);
+        let mut partly = meant.iter().filter(|fit| !fit.fits());
+        let mixed = partly.next();
+        // Where two lines fit some ways each, it may be that none fits both.
+        let on_some = meant.iter().all(|fit| fit.yes) && partly.next().is_none();
         let bad = must.iter().find(|fit| fit.no.is_some());
         let open = must.iter().find_map(|fit| fit.open.as_ref());
         let unless = || must.iter().filter_map(|fit| fit.unless.as_ref());
@@ -452,16 +455,17 @@ impl<'p, 'f> Run<'p, 'f> {
         let mut kinds: BTreeMap<_, BTreeSet<&str>> = BTreeMap::new();
         let mut named = Vec::new();
         let mut shared: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+        let words = self.meant.iter().flat_map(|meant| {
+            let paths = meant.paths.iter().chain([&meant.said]);
+            paths.map(|path| last(path)).filter(|word| *word != "*")
+        });
+        let words: BTreeSet<&str> = words.collect();
         for one in self.program.unread() {
             kinds.entry(one.why.clone()).or_default().insert(&one.file);
             if !one.serves() {
                 continue;
             }
-            for meant in &self.meant {
-                let word = last(&meant.said);
-                if !one.holds(word) {
-                    continue;
-                }
+            for word in words.iter().copied().filter(|word| one.holds(word)) {
                 let own = self.program.own();
                 match own.iter().filter(|path| last(path) == word).count() {
                     0 | 1 => named
@@ -864,7 +868,9 @@ impl<'p, 'f> Run<'p, 'f> {
             }
             Ask::Below(folder) => {
                 let mut bodies = program.bodies.iter();
-                if !bodies.any(|code| code.facts.file.starts_with(&folder.said)) {
+                if !bodies
+                    .any(|code| Path::new(code.facts.file).starts_with(&folder.said))
+                {
                     let why =
                         format!("no file that was read lies below `{}`", folder.said);
                     return Err(folder.refused(why));
@@ -988,7 +994,14 @@ impl<'p, 'f> Run<'p, 'f> {
         if let (Kind::Later, Some(why)) = (&place.kind, place.kind.unsure()) {
             return Ways::open(|| why.to_owned());
         }
+        let lent = matches!(place.kind, Kind::Lent);
         match question {
+            // What its function runs in is asked of the place itself.
+            Question::Behind(above) if lent && above.asks.along.has_steps() => {
+                self.changed(spot, above)
+            }
+            Question::Onward(above) if lent => self.changed(spot, above),
+            Question::InLoop(above) if lent => self.changed(spot, above),
             Question::Behind(above) => {
                 let ways = above.ways(spot);
                 let ways = match above.asks.along.passed(spot) {
@@ -1010,7 +1023,7 @@ impl<'p, 'f> Run<'p, 'f> {
             },
             Question::Below(folder) => {
                 let file = code.facts.file;
-                Ways::told(file.starts_with(folder), move || {
+                Ways::told(Path::new(file).starts_with(folder), move || {
                     format!("it stands in {file}")
                 })
             }
@@ -1026,13 +1039,35 @@ impl<'p, 'f> Run<'p, 'f> {
             },
             Question::Error => program.fails(spot),
             Question::Result(_) if handed => Ways::open(elsewhere),
-            Question::Result(fate) => program.fate(spot, *fate),
+            Question::Result(fate) => program.fate(spot, *fate, &self.bound),
             Question::NamesCases(None) => match &place.kind {
                 Kind::Match(branches) => branches.names_all(),
                 _ => Ways::open(|| "the code does not branch there".to_owned()),
             },
             Question::NamesCases(Some(of)) => program.names_cases(code.facts.item, of),
             Question::ReadsFields(of) => program.reads_fields(code.facts.item, of),
+        }
+    }
+
+    /// What the ways say to each place where the field that is lent at `spot` may be changed.
+    fn changed<Q: Along<'p, 'f>>(
+        &self,
+        spot: Spot,
+        above: &Upwards<'p, 'f, Q>,
+    ) -> Ways<'p, 'f> {
+        let changes = self.program.changes(spot);
+        let mut all = Ways::default();
+        for at in changes.at {
+            let ways = above.ways(at);
+            // What has the borrow there may do a step as well, before it changes the field or behind that.
+            all.add(match above.asks.again(at) {
+                Some(why) => ways.unsure_all(move || why.to_string()),
+                None => ways,
+            });
+        }
+        match changes.away {
+            Some(why) => all.unsure_all(move || why.to_owned()),
+            None => all,
         }
     }
 
@@ -1216,10 +1251,9 @@ impl<'f> Program<'f> {
             .iter()
             .map(|body| self.bodies[*body].home());
         let homes: BTreeSet<usize> = homes.collect();
-        let all = self.bodies.iter().enumerate();
-        let all = all
-            .filter(|(_, code)| code.facts.item == item && homes.contains(&code.home()));
-        let mut all: BTreeSet<usize> = all.map(|(body, _)| body).collect();
+        let all = self.bodies_in(item).iter().copied();
+        let all = all.filter(|body| homes.contains(&self.bodies[*body].home()));
+        let mut all: BTreeSet<usize> = all.collect();
         let mut todo: Vec<usize> = all.iter().copied().collect();
         while let Some(body) = todo.pop() {
             for (_, value) in self.bodies[body].values() {

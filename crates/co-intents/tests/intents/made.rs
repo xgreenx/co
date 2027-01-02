@@ -11,6 +11,7 @@ use super::{
         NotUnless,
         Open,
     },
+    says_of,
     told,
 };
 use co_intents::{
@@ -20,8 +21,10 @@ use co_intents::{
     CrateFacts,
     Outcome,
     Program,
+    Refused,
     Truth,
     facts::{
+        Beside,
         Block,
         Body,
         Call,
@@ -128,15 +131,20 @@ impl Puts for Draft {
 
 /// What the one check of `check` finds in the crates of these drafts, within a bound.
 fn answer(drafts: Vec<Draft>, check: &str, bound: Bound) -> Answer {
+    asked(drafts, check, bound).expect("an answer")
+}
+
+/// The same, where the check may be refused.
+fn asked(drafts: Vec<Draft>, check: &str, bound: Bound) -> Result<Answer, Refused> {
     let folder = TempDir::new().expect("a folder");
     for (at, draft) in drafts.into_iter().enumerate() {
         let bytes = draft.written().expect("facts");
-        fs::write(folder.path().join(format!("{at}.facts")), bytes).expect("a file");
+        fs::write(folder.path().join(format!("{at}.flow")), bytes).expect("a file");
     }
     let facts = CrateFacts::read(folder.path()).expect("facts");
     let program = Program::new(&facts);
     let checks = Check::read(check).expect("a check");
-    checks[0].run_within(&program, bound).expect("an answer")
+    checks[0].run_within(&program, bound)
 }
 
 /// What a check says of each function of these crates, and whether it says that tests were read.
@@ -596,6 +604,21 @@ fn a_long_way_through_functions_is_followed() {
     assert_eq!(says(vec![draft], check).0, told([("behind", Holds)]));
 }
 
+/// The beginning of a name is no folder.
+#[test]
+fn a_folder_is_compared_by_whole_names() {
+    let below = |folder: &str| {
+        let mut draft = draft(false);
+        let result = draft.place(0, false);
+        draft.function("calls", Vec::new(), ("act", None, result), Vec::new());
+        let check = format!("check it\nfind call of act\nmust in {folder}");
+        let answer = asked(vec![draft], &check, Bound::default());
+        answer.map(says_of).ok()
+    };
+    assert_eq!(below("src/"), Some(told([("calls", Holds)])));
+    assert_eq!(below("src/li"), None);
+}
+
 /// A word that stands in a file which no crate read leaves the check open, as one in a function that was left out does.
 #[test]
 fn a_file_that_no_crate_read_is_found_by_its_words() {
@@ -606,7 +629,9 @@ fn a_file_that_no_crate_read_is_found_by_its_words() {
     let unread = draft.name("src/windows.rs".to_owned());
     let word = draft.name("act".to_owned());
     draft.files = vec![read];
-    draft.around = vec![(read, Vec::new()), (unread, vec![word])];
+    draft.around = [(read, Vec::new()), (unread, vec![word])]
+        .map(|(file, words)| Beside { file, words })
+        .into();
     let check = "check it\nfind call of act\nmust in calls";
     let answer = answer(vec![draft], check, Bound::default());
     assert_eq!(

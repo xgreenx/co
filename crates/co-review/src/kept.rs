@@ -546,12 +546,40 @@ impl Held {
         self.hunks(path).iter().any(|hunk| hunk.new.contains(&line))
     }
 
+    /// Whether something of `lines` of the file at `path` came since, or went from among them.
+    pub(crate) fn changed(&self, path: &str, lines: &Range<usize>) -> bool {
+        let meets = |hunk: &Chunk| {
+            let new = &hunk.new;
+            let begins_inside = lines.start < new.start && new.start < lines.end;
+            begins_inside || (new.start <= lines.start && lines.start < new.end)
+        };
+        self.lost.contains(path) || self.hunks(path).iter().any(meets)
+    }
+
+    /// Whether its reader has the line `line` of the file at `path`.
+    pub(crate) fn has(&self, path: &str, line: usize) -> bool {
+        self.lines.has(path, line)
+    }
+
+    /// Whether its reader was told that the line `line` of the file at `path` went, by its number where the change begins.
+    pub(crate) fn has_gone(&self, path: &str, line: usize) -> bool {
+        self.same_base && self.known.removed.has(path, line)
+    }
+
     /// Where `piece` stands now, with what took the place of its lines; none where all of it went.
     fn place(&self, piece: &KnownPiece) -> Option<Range<usize>> {
         match self.lost.contains(&piece.file) {
             true => None,
             false => self.hunks(&piece.file).place(&piece.lines),
         }
+    }
+
+    /// Whether its reader was told `of` its place, wherever that stood then.
+    pub(crate) fn knows_of(&self, of: &Said<'_>) -> bool {
+        let then = self.then(of.path, of.line);
+        let told = self.known.placed.get(of.path);
+        then.zip(told)
+            .is_some_and(|(then, told)| told.contains(&of.mark_at(then)))
     }
 
     /// The paths of the read functions and types whose files changed since.
@@ -646,10 +674,7 @@ impl<'h> Since<'h> {
 
     /// Whether its reader was told `of` its place, wherever that stood then.
     pub(crate) fn knows_of(&self, of: &Said<'_>) -> bool {
-        let then = self.held.then(of.path, of.line);
-        let told = self.held.known.placed.get(of.path);
-        then.zip(told)
-            .is_some_and(|(then, told)| told.contains(&of.mark_at(then)))
+        self.held.knows_of(of)
     }
 
     /// Tells the lines that went from before the line `at` of the file at `path` and that its reader had, where nothing
@@ -880,12 +905,20 @@ impl<'h> Since<'h> {
     }
 
     /// The first words of the text of `pr`: since when it tells, how much, how it is read, and what a reader does who has not
-    /// read that look. A subagent has the conversation of its session, though it read nothing of it.
-    pub(crate) fn begins(&self, pr: &PullRequestRef) -> String {
+    /// read that look. A subagent has the conversation of its session, though it read nothing of it. With `names` something of
+    /// the change stands by its name alone.
+    pub(crate) fn begins(&self, pr: &PullRequestRef, names: bool) -> String {
+        let (but, whole) = match names {
+            true => (
+                ", but for what stands by its name alone, which you were not shown",
+                "the change as at a first look, with the list of what is left out",
+            ),
+            false => ("", "all of the change"),
+        };
         format!(
-            "Since your look at {}: only what is new to you stands here, {} lines, and {} that went. All else is as you read it. \
+            "Since your look at {}: only what is new to you stands here, {} lines, and {} that went. All else is as you read it{but}. \
              `+` came since, `-` went, by its number then, and a line without a sign you had not read yet. Did you not read that \
-             look yourself, as a subagent that was handed this one? `co pr take {pr} --whole` prints all of the change.\n\n",
+             look yourself, as a subagent that was handed this one? `co pr take {pr} --whole` prints {whole}.\n\n",
             self.held.from, self.came, self.went
         )
     }

@@ -24,6 +24,10 @@ use co_command::shim::{
     StopSignal,
     Timeout,
 };
+use co_fixtures::group::{
+    FORKS,
+    KILLS,
+};
 use nix::sys::signal::Signal;
 
 type Outcome = Result<(), Box<dyn Error>>;
@@ -118,6 +122,27 @@ fn at_the_limit_the_whole_group_stops() -> Outcome {
     drop(command);
     out.read_to_end(&mut Vec::new())?;
     assert!(started.elapsed() < LONG, "{:?}", started.elapsed());
+    Ok(())
+}
+
+/// A child that the command forks as its group is killed ends too. Break: kill the group once, and on macOS its `sleep` holds the
+/// pipe for 60 seconds.
+#[test]
+fn a_child_that_is_forked_at_the_kill_ends_too() -> Outcome {
+    for nth in 0..KILLS {
+        let (mut out, held) = std::io::pipe()?;
+        let started = Instant::now();
+        let timeout = Timeout {
+            signal: "KILL".parse()?,
+            ..after("0.03")?
+        };
+        let mut command = Command::sh(FORKS);
+        command.stdout(held);
+        assert_eq!(timeout.run(&mut command)?, 137);
+        drop(command);
+        out.read_to_end(&mut Vec::new())?;
+        assert!(started.elapsed() < LONG, "the group of kill {nth} lives on");
+    }
     Ok(())
 }
 

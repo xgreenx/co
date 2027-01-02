@@ -328,7 +328,12 @@ impl fmt::Display for Told<'_> {
             )?;
         }
         writeln!(f)?;
-        if all == 0 {
+        if all == 0 && answer.derived > 0 {
+            writeln!(
+                f,
+                "  nothing is meant: only code that a `derive` wrote does what `find` names"
+            )?;
+        } else if all == 0 {
             writeln!(f, "  nothing is meant: no place does what `find` names")?;
         } else if said == 0 {
             writeln!(f, "  nothing is meant: `where` leaves out all places")?;

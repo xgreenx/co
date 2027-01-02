@@ -40,6 +40,7 @@ use co_core::{
     Exited,
     HOST_SESSION,
     Home,
+    LeadsGroup as _,
     MANAGER,
     StartsAlone as _,
 };
@@ -60,14 +61,6 @@ use co_sys::{
     OwnFolder as _,
 };
 use co_usage::SignedIn as _;
-use rustix::{
-    io::Errno,
-    process::{
-        Pid as RawPid,
-        Signal,
-        kill_process_group,
-    },
-};
 use serde::{
     Deserialize,
     de::IgnoredAny,
@@ -413,18 +406,8 @@ struct Claude(Child);
 impl Claude {
     /// Kills it with the process group it leads, its Bash commands, MCP servers and subagents, and reaps it.
     fn stop(&mut self) {
-        // Unreaped, its pid is still its own and its group's id; the kill fails only once the whole group exited, and
-        // the wait reaps it either way.
-        match i32::try_from(self.0.id()).ok().and_then(RawPid::from_raw) {
-            Some(group) => match kill_process_group(group, Signal::KILL) {
-                Ok(()) | Err(Errno::SRCH) => {}
-                Err(error) => {
-                    tracing::warn!(%error, "co_staff::wake::Claude::stop: the wake's process group was not killed");
-                    drop(self.0.kill());
-                }
-            },
-            None => drop(self.0.kill()),
-        }
+        // Unreaped, its pid is still its own and its group's id.
+        self.0.kill_group();
         drop(self.0.wait());
     }
 }

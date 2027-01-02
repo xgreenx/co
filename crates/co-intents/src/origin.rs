@@ -5,6 +5,8 @@
 //! sets start empty and grow until none does any more, so a loop or a recursion adds nothing of its own. What a set is made
 //! from is looked at first, and no further than it takes to settle it; where that grows later, the set is made anew.
 
+use co_facts::flow::CUT;
+
 use crate::{
     bound::Left,
     deeds::Deed,
@@ -19,6 +21,7 @@ use crate::{
         Write,
     },
     names::{
+        self,
         Answers,
         Inside,
         Leaves,
@@ -201,9 +204,13 @@ struct Frame {
     given: Given,
 }
 
-impl Place<&str> {
+trait Rounds {
     /// The same place, where a step into a field that comes again counts once: a type that holds itself is taken for one
     /// at each depth, or a way into it would have no end.
+    fn without_rounds(self) -> Self;
+}
+
+impl Rounds for Place<&str> {
     fn without_rounds(mut self) -> Self {
         let mut at = 0;
         while let Some(step) = self.steps.get(at) {
@@ -424,11 +431,13 @@ impl<'p, 'f> Origin<'p, 'f> {
             Value::Fixed(text) => {
                 let why = move || format!("it is the fixed value {text}");
                 let mut asked = self.source.consts.iter();
-                match self.source.fixed
-                    || asked.any(|path| self.program.worth(path) == Some(text))
-                {
-                    true => Ways::yes(why),
-                    false => Ways::no(why),
+                let same = asked.any(|path| self.program.worth(path) == Some(text));
+                match self.source.fixed {
+                    false if same && text.ends_with(CUT) => Ways::open(move || {
+                        format!("{} begins alike, and more of it is not told", why())
+                    }),
+                    false if !same => Ways::no(why),
+                    _ => Ways::yes(why),
                 }
             }
             Value::Named(path) => self.named(at, path, steps),
@@ -1126,7 +1135,12 @@ impl<'p, 'f> Origin<'p, 'f> {
             });
         }
         let mut given = self.language_answers(Asker { frame, spot, call }, rest);
-        for of in &call.types {
+        // A `?` takes the good case out, and runs nothing of the failure's type for that.
+        let types = match names::asks(call.real) {
+            Some(_) => &[][..],
+            None => &call.types,
+        };
+        for of in types {
             let (other, from_there) = self.runs_otherwise(of, call);
             let why = move || {
                 let real = short(call.real);

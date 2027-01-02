@@ -12,6 +12,7 @@ use crate::{
     cases::{
         Case,
         KNOWN,
+        swapped,
     },
     facts::{
         Call,
@@ -382,7 +383,12 @@ impl<'f> Code<'f> {
             let (to, from) = match (one.writes.get(at), &one.end) {
                 (Some(write), _) => match (&write.makes, write.of.as_slice()) {
                     _ if !write.to.steps.is_empty() => return Said::Untold,
-                    (Makes::Made(path), _) => return Said::Is(last(path)),
+                    (Makes::Made(path), _) => {
+                        return Said::Is(match turned {
+                            true => swapped(last(path)),
+                            false => last(path),
+                        });
+                    }
                     (Makes::Same, [Value::Fixed(text @ ("true" | "false"))]) => {
                         return Said::Is(text);
                     }

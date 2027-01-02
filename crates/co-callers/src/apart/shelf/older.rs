@@ -80,7 +80,7 @@ impl Shelf {
     }
 
     /// The maker of an index's file called `name`, and its commit; none where it has another form.
-    fn made(name: &str) -> Option<(Sha, &str)> {
+    pub(crate) fn made(name: &str) -> Option<(Sha, &str)> {
         let (commit, made) = name.strip_suffix(ENDING)?.split_once('.')?;
         let maker = made.strip_prefix(&format!("{FORM}-"))?;
         Some((commit.parse().ok()?, maker))

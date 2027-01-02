@@ -1,4 +1,4 @@
-//! What the tests of the language's words ask about. Nothing here runs: the facts of it stand in `small.hex`.
+//! What the tests of the language's words ask about. Nothing here runs.
 
 use std::time::Duration;
 
@@ -671,6 +671,9 @@ pub trait Later {
 pub async fn drops_a_later_one(one: &dyn Later) {
     let _ = one.sends().await;
 }
+pub async fn asks_a_later_one(one: &dyn Later) -> bool {
+    one.sends().await.is_ok()
+}
 pub const MOST: u32 = 100;
 pub const AS_MANY: u32 = 100;
 pub fn takes_as_many(n: u32) -> u32 {
@@ -962,4 +965,658 @@ pub fn hooked_above(s: &Db, h: &Hook, n: u32) {
         (h.run)(s);
     }
     below_a_hook(s);
+}
+fn is_big(n: u32) -> bool {
+    n > 3
+}
+pub fn by_bool_of_a_call(s: &Db, n: u32) {
+    let mut ok = false;
+    if s.commit().is_ok() {
+        ok = is_big(n);
+    }
+    if ok {
+        s.act("jj");
+    }
+}
+pub fn by_bool_worked_out(s: &Db, n: u32) {
+    let mut ok = false;
+    if s.commit().is_ok() {
+        ok = n > 1;
+    }
+    if ok {
+        s.act("kk");
+    }
+}
+unsafe extern "Rust" {
+    safe fn elsewhere(done: Result<bool, String>);
+}
+pub fn lost_by_a_closure_perhaps(s: &Db) -> Result<bool, String> {
+    s.commit().or_else(|_| Ok(false))
+}
+pub fn lost_elsewhere_perhaps(s: &Db) {
+    elsewhere(s.commit());
+}
+pub fn lost_in_a_closure_perhaps(s: &Db) -> impl FnOnce() {
+    let done = s.commit();
+    move || drop(done)
+}
+pub fn lost_behind_ours(s: &Db) {
+    let _ = s.commit().doing("commit");
+}
+pub fn handed_on_behind_ours(s: &Db) -> Result<bool, String> {
+    s.commit().doing("commit")
+}
+pub fn lost_on_a_way(s: &Db, n: u32) -> Result<(), String> {
+    let done = s.commit();
+    if n > 1 {
+        done?;
+    }
+    Ok(())
+}
+pub fn lost_on_no_way(s: &Db, n: u32) -> Result<(), String> {
+    let done = s.commit();
+    if n > 1 {
+        done?;
+    } else {
+        done.map(drop)?;
+    }
+    Ok(())
+}
+pub fn lost_by_the_next_one(s: &Db, n: u32) -> Result<(), String> {
+    let mut done = s.commit();
+    for _ in 0..n {
+        done = s.commit();
+    }
+    done.map(drop)
+}
+pub fn stands_in(s: &Db, one: Result<bool, String>) -> Result<bool, String> {
+    one.or(s.commit())
+}
+fn guard_or_known(s: &Db, dry: bool) -> Option<bool> {
+    if dry {
+        let known: Result<bool, String> = Ok(true);
+        return known.ok();
+    }
+    s.commit().ok()
+}
+pub fn helped_by_a_known_one(s: &Db, dry: bool) {
+    if let Some(_) = guard_or_known(s, dry) {
+        s.act("ll");
+    }
+}
+pub const WORDY: &str = "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxone";
+pub const AS_WORDY: &str = "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxtwo";
+pub fn takes_a_text(text: &str) -> usize {
+    text.len()
+}
+pub fn by_a_long_one() {
+    takes_a_text(AS_WORDY);
+}
+pub struct Book {
+    pub log: Vec<u32>,
+}
+pub fn lent_at_once(t: &mut Book, s: &Db) {
+    t.log.push(1);
+    s.save();
+}
+pub fn lent_before(t: &mut Book, s: &Db) {
+    let all = &mut t.log;
+    s.save();
+    all.push(7);
+}
+pub fn lent_and_done(t: &mut Book, s: &Db) {
+    let all = &mut t.log;
+    all.push(8);
+    s.save();
+}
+pub fn lent_by_parts(t: &mut Book, s: &Db) {
+    let first = t.log.iter_mut().next();
+    s.save();
+    if let Some(first) = first {
+        *first = 1;
+    }
+}
+fn adds_and_saves(all: &mut Vec<u32>, s: &Db) {
+    s.save();
+    all.push(9);
+}
+pub fn lent_to_one_that_saves(t: &mut Book, s: &Db) {
+    adds_and_saves(&mut t.log, s);
+}
+pub fn lent_to_the_caller<'t>(t: &'t mut Book, s: &Db) -> &'t mut Vec<u32> {
+    let all = &mut t.log;
+    s.save();
+    all
+}
+pub fn lent_around_an_act(t: &mut Book, s: &Db) {
+    let all = &mut t.log;
+    s.act("mm");
+    all.push(10);
+}
+pub fn lent_in_a_loop(t: &mut Book) {
+    let all = &mut t.log;
+    for n in 0..3 {
+        all.push(n);
+    }
+}
+fn round(n: u32, run: &dyn Fn()) {
+    if n > 0 {
+        round_again(n - 1, run);
+    }
+}
+fn round_again(n: u32, run: &dyn Fn()) {
+    round(n, run);
+}
+pub fn by_a_round(s: &Db, x: bool) {
+    round(1, &|| s.act("nn"));
+    if x {
+        s.act("oo");
+    } else {
+        round_again(3, &|| s.act("pp"));
+    }
+    s.save();
+}
+fn round_that_runs(n: u32, run: &dyn Fn()) {
+    match n {
+        0 => run(),
+        n => round_that_runs_again(n - 1, run),
+    }
+}
+fn round_that_runs_again(n: u32, run: &dyn Fn()) {
+    round_that_runs(n, run);
+}
+pub fn by_a_round_that_runs(s: &Db) {
+    round_that_runs(3, &|| s.act("qq"));
+    s.save();
+}
+pub fn lost_by_err(s: &Db) {
+    let _ = s.commit().err();
+}
+pub fn looked_at_by_err(s: &Db) -> u32 {
+    match s.commit().err() {
+        Some(_) => 1,
+        None => 0,
+    }
+}
+pub fn lost_by_and(s: &Db) {
+    let _ = s.commit().and(other());
+}
+pub fn lost_by_a_loop(s: &Db) {
+    for _ in s.commit() {}
+}
+pub fn looked_at_by_unwrap(s: &Db) -> bool {
+    s.commit().unwrap()
+}
+pub fn kept_in_a_list(s: &Db, all: &mut Vec<Result<bool, String>>) {
+    all.push(s.commit());
+}
+pub fn given_to_no_rule(s: &Db) {
+    let _ = std::hint::black_box(s.commit());
+}
+fn glance(_: &Result<bool, String>) {}
+pub fn lent_to_nobody(s: &Db) -> Result<bool, String> {
+    let done = s.commit();
+    glance(&done);
+    done
+}
+pub fn lent_to_nobody_and_lost(s: &Db) {
+    let done = s.commit();
+    glance(&done);
+}
+pub fn lent_and_dropped(s: &Db) -> Result<bool, String> {
+    let done = s.commit();
+    if let Some(one) = done.as_ref().ok() {
+        asked(u32::from(*one));
+    }
+    done
+}
+pub fn lent_and_looked_at(s: &Db) -> Result<bool, String> {
+    let done = s.commit();
+    if done.is_ok() {
+        asked(1);
+    }
+    done
+}
+pub fn looked_at_on_a_way(s: &Db, n: u32) -> Result<bool, String> {
+    let done = s.commit();
+    if done.is_ok() && n > 1 {
+        return Ok(false);
+    }
+    done
+}
+fn sees_again(done: &Result<bool, String>, n: u32) -> bool {
+    match n {
+        0 => done.is_ok(),
+        1 => sees_again(done, 2),
+        2 => sees_again(done, 3),
+        3 => sees_again(done, 4),
+        4 => sees_again(done, 5),
+        5 => sees_again(done, 6),
+        6 => sees_again(done, 7),
+        7 => sees_again(done, 8),
+        8 => sees_again(done, 9),
+        9 => sees_again(done, 10),
+        _ => sees_again(done, 0),
+    }
+}
+pub fn seen_again_and_again(s: &Db) -> bool {
+    let done = s.commit();
+    sees_again(&done, 1)
+}
+pub fn unwrapped(s: &Db) {
+    s.commit().unwrap();
+    s.act("rr");
+}
+pub fn unwrapped_as_a_failure(s: &Db) {
+    let _ = s.commit().unwrap_err();
+    s.act("ss");
+}
+pub fn unwrapped_and_asked(s: &Db) {
+    if s.commit().expect("it") {
+        s.act("tt");
+    }
+}
+async fn rests() {}
+pub async fn waits_in_a_loop(s: &Db) {
+    loop {
+        s.act("uu");
+        rests().await;
+    }
+}
+pub async fn waits_once(s: &Db) {
+    s.act("vv");
+    rests().await;
+}
+pub fn named_closure(s: &Db) {
+    let send = || s.act("ww");
+    asked(1);
+    send();
+}
+pub fn named_closure_before(s: &Db) {
+    let send = || s.act("xx");
+    send();
+    asked(1);
+}
+pub struct Inside;
+impl Clone for Inside {
+    fn clone(&self) -> Self {
+        Self
+    }
+}
+#[derive(Clone)]
+pub struct Derived {
+    pub one: Inside,
+}
+pub struct Refusal(u32);
+impl std::fmt::Debug for Refusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&raw())
+    }
+}
+fn sized(n: u32) -> Result<String, Refusal> {
+    match n {
+        0 => Err(Refusal(n)),
+        n => Ok(n.to_string()),
+    }
+}
+pub fn behind_an_own_failure(s: &Db, n: u32) -> Result<(), Refusal> {
+    let p = sized(n)?;
+    s.act(&p);
+    Ok(())
+}
+pub struct Kept {
+    pub one: Result<bool, String>,
+    pub n: u32,
+}
+pub struct Watched {
+    pub one: Result<bool, String>,
+}
+impl Drop for Watched {
+    fn drop(&mut self) {
+        if self.one.is_err() {
+            other().ok();
+        }
+    }
+}
+pub struct Outcome(bool);
+impl From<Result<bool, String>> for Outcome {
+    fn from(done: Result<bool, String>) -> Self {
+        Self(done.unwrap_or_default())
+    }
+}
+fn told_of(_: &str) {}
+fn maybe(done: &Result<bool, String>, n: u32) {
+    if n > 1 && done.is_err() {
+        asked(1);
+    }
+}
+fn maybe_says(done: &Result<bool, String>, n: u32) -> bool {
+    n > 1 && done.is_err()
+}
+fn why_of(done: &Result<bool, String>) -> Option<&String> {
+    done.as_ref().err()
+}
+pub fn way_by_itself(s: &Db, n: u32) {
+    let done = s.commit();
+    if n > 1 && done.is_err() {
+        asked(1);
+    }
+}
+pub fn way_by_a_borrow(s: &Db, n: u32) -> bool {
+    let done = s.commit();
+    let lent = &done;
+    if n > 1 {
+        return true;
+    }
+    lent.is_ok()
+}
+pub fn way_by_its_failure(s: &Db, n: u32) {
+    let done = s.commit();
+    let why = done.as_ref().err();
+    if n > 1
+        && let Some(why) = why
+    {
+        told_of(why);
+    }
+}
+pub fn way_by_ours(s: &Db, n: u32) {
+    let done = s.commit();
+    maybe(&done, n);
+}
+pub fn way_by_ours_and_then_all(s: &Db, n: u32) {
+    let done = s.commit();
+    maybe(&done, n);
+    if done.is_err() {
+        asked(2);
+    }
+}
+pub fn way_by_what_ours_says(s: &Db, n: u32) {
+    let done = s.commit();
+    if maybe_says(&done, n) {
+        asked(1);
+    }
+}
+pub fn way_by_what_ours_gives(s: &Db, n: u32) {
+    let done = s.commit();
+    let why = why_of(&done);
+    if n > 1 && why.is_some() {
+        asked(1);
+    }
+}
+pub fn all_by_what_ours_gives(s: &Db) {
+    let done = s.commit();
+    if why_of(&done).is_some() {
+        asked(1);
+    }
+}
+pub fn way_by_a_part(s: &Db, n: u32) {
+    let done = s.commit();
+    if n > 1
+        && let Err(why) = done
+    {
+        told_of(&why);
+    }
+}
+pub fn way_by_a_match(s: &Db, n: u32) {
+    let done = s.commit();
+    if n > 1 {
+        match done {
+            Ok(_) => {}
+            Err(why) => told_of(&why),
+        }
+    }
+}
+pub fn all_by_a_match(s: &Db) {
+    match s.commit() {
+        Ok(_) => {}
+        Err(why) => told_of(&why),
+    }
+}
+pub fn way_by_a_bool(s: &Db, n: u32) {
+    let bad = s.commit().is_err();
+    if n > 1 && bad {
+        asked(1);
+    }
+}
+pub fn way_by_a_turned_bool(s: &Db, n: u32) {
+    let good = !s.commit().is_err();
+    if n > 1 && good {
+        asked(1);
+    }
+}
+pub fn all_by_a_turned_bool(s: &Db) -> bool {
+    !s.commit().is_err()
+}
+pub fn way_by_equal(s: &Db, n: u32) {
+    let same = s.commit() == Ok(true);
+    if n > 1 && same {
+        asked(1);
+    }
+}
+pub fn all_by_equal(s: &Db) {
+    assert_eq!(s.commit(), Ok(true));
+}
+pub fn all_by_print(s: &Db, n: u32) -> String {
+    let done = s.commit();
+    format!("{n} {done:?}")
+}
+pub fn in_a_pair(s: &Db) {
+    let _pair = (s.commit(), 1);
+}
+pub fn in_a_pair_beside(s: &Db) -> u32 {
+    let (_, n) = (s.commit(), 2);
+    n
+}
+pub fn in_a_pair_looked_at(s: &Db) {
+    let pair = (s.commit(), 2);
+    if pair.0.is_err() {
+        asked(pair.1);
+    }
+}
+pub fn in_a_struct(s: &Db) {
+    let _kept = Kept {
+        one: s.commit(),
+        n: 1,
+    };
+}
+pub fn in_a_struct_beside(s: &Db) -> u32 {
+    let kept = Kept {
+        one: s.commit(),
+        n: 1,
+    };
+    kept.n
+}
+pub fn in_a_struct_looked_at(s: &Db) -> bool {
+    let kept = Kept {
+        one: s.commit(),
+        n: 1,
+    };
+    let lent = &kept;
+    lent.one.is_ok()
+}
+pub fn in_a_struct_handed_on(s: &Db) -> Kept {
+    Kept {
+        one: s.commit(),
+        n: 1,
+    }
+}
+fn kept_by(one: Result<bool, String>) -> Kept {
+    Kept { one, n: 2 }
+}
+pub fn in_a_struct_of_ours(s: &Db) -> u32 {
+    kept_by(s.commit()).n
+}
+pub fn in_a_struct_that_looks(s: &Db) {
+    let _kept = Watched { one: s.commit() };
+}
+pub fn in_a_some(s: &Db) {
+    let _kept = Some(s.commit());
+}
+pub fn in_a_some_asked_for(s: &Db) -> bool {
+    let kept = Some(s.commit());
+    matches!(kept, Some(_))
+}
+pub fn in_a_field_of_its_own(s: &Db) {
+    let mut kept = Kept {
+        one: Ok(true),
+        n: 1,
+    };
+    kept.one = s.commit();
+    asked(kept.n);
+}
+pub fn in_a_field_that_stays(s: &Db, kept: &mut Kept) {
+    let done = s.commit();
+    kept.one = done;
+}
+pub fn in_a_list_of_its_own(s: &Db) {
+    let mut all = Vec::new();
+    all.push(s.commit());
+}
+pub fn in_a_list_it_owns(s: &Db, mut all: Vec<Result<bool, String>>) {
+    all.push(s.commit());
+}
+pub fn in_a_cell_that_stays(s: &Db, kept: &std::cell::Cell<Result<bool, String>>) {
+    kept.set(s.commit());
+}
+pub fn in_a_closure(s: &Db) -> impl FnOnce() -> bool {
+    let done = s.commit();
+    move || done.is_ok()
+}
+pub fn by_a_conversion(s: &Db) -> Outcome {
+    Outcome::from(s.commit())
+}
+pub fn by_an_into(s: &Db) -> Outcome {
+    s.commit().into()
+}
+pub fn stands_in_for_another(s: &Db) -> bool {
+    other().or(s.commit()).is_ok()
+}
+pub fn behind_another(s: &Db) -> bool {
+    other().and(s.commit()).is_ok()
+}
+pub fn kept_by_then(s: &Db, n: u32) -> bool {
+    (n > 1).then_some(s.commit()).is_some()
+}
+pub fn by_a_drop(s: &Db) {
+    drop((s.commit(), 1));
+}
+pub fn by_a_copy(s: &Db) -> Result<bool, String> {
+    let done = s.commit();
+    done.clone()
+}
+pub fn asked_last(n: u32) -> bool {
+    !asked_of(n)
+}
+fn asked_of(n: u32) -> bool {
+    n > 3
+}
+fn leaves_it(_: bool) {}
+pub fn copied_and_asked(n: u32) {
+    let big = asked_of(n);
+    leaves_it(big);
+    if big {
+        asked(1);
+    }
+}
+pub fn copied_and_left(n: u32) {
+    let big = asked_of(n);
+    leaves_it(big);
+    leaves_it(big);
+}
+fn warned(done: &Result<bool, String>) -> bool {
+    if done.is_err() {
+        told_of("no");
+    }
+    done.is_ok()
+}
+fn warned_of(done: Result<bool, String>) -> bool {
+    if done.is_err() {
+        told_of("no");
+    }
+    done.is_ok()
+}
+fn says_of(done: Result<bool, String>) -> bool {
+    done.is_ok()
+}
+pub fn all_by_one_that_warns(s: &Db) {
+    let done = s.commit();
+    warned(&done);
+}
+pub fn all_by_one_that_takes_it(s: &Db) {
+    warned_of(s.commit());
+}
+pub fn lost_by_one_that_says(s: &Db) {
+    says_of(s.commit());
+}
+pub fn replaced_and_looked_at(s: &Db) -> bool {
+    let mut done = s.commit();
+    done = other();
+    done.is_ok()
+}
+pub fn replaced_and_handed_on(s: &Db) -> Result<bool, String> {
+    let mut done = s.commit();
+    done = other();
+    done?;
+    Ok(true)
+}
+pub fn replaced_and_told(s: &Db) -> bool {
+    let mut done = s.commit();
+    let bad = done.is_err();
+    done = other();
+    bad && done.is_err()
+}
+pub fn changed_by_ours(s: &Db) -> Result<bool, String> {
+    let mut done = s.commit();
+    redo(&mut done);
+    done
+}
+pub fn changed_here(s: &Db) -> Result<bool, String> {
+    let mut done = s.commit();
+    let lent = &mut done;
+    *lent = other();
+    done
+}
+pub fn changed_by_a_swap(s: &Db) -> Result<bool, String> {
+    let mut done = s.commit();
+    let _ = std::mem::replace(&mut done, other());
+    done
+}
+pub fn looked_at_and_changed(s: &Db) -> bool {
+    let mut done = s.commit();
+    if done.is_err() {
+        asked(1);
+    }
+    redo(&mut done);
+    true
+}
+pub fn lent_to_be_changed(s: &Db) -> Result<bool, String> {
+    let mut done = s.commit();
+    if let Ok(one) = done.as_mut() {
+        *one = false;
+    }
+    done
+}
+pub fn found_and_taken(s: &Db) -> Option<String> {
+    let mut found = s.found_one();
+    found.take();
+    found
+}
+pub fn by_a_drop_that_looks(s: &Db) {
+    drop(Watched { one: s.commit() });
+}
+impl Db {
+    pub fn found_one(&self) -> Option<String> {
+        None
+    }
+}
+pub fn changed_by_ours_and_asked(s: &Db) -> bool {
+    let mut done = s.commit();
+    redo(&mut done);
+    done.is_ok()
+}
+pub fn changed_here_and_asked(s: &Db) -> bool {
+    let mut done = s.commit();
+    let lent = &mut done;
+    *lent = Ok(true);
+    lent.is_ok()
 }

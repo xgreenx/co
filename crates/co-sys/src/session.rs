@@ -19,7 +19,6 @@ use rustix::process::{
     Pid,
     Signal,
     kill_process,
-    kill_process_group,
 };
 
 use crate::Process;
@@ -46,18 +45,6 @@ impl NewSession for Command {
         // SAFETY: the hook runs in the forked child before exec, and calls only setsid and reads errno: it allocates
         // nothing and takes no lock another thread of the parent could have held at the fork.
         unsafe { self.pre_exec(setsid) }
-    }
-}
-
-/// A child that leads a process group, such as one of [`NewSession`].
-pub trait LeadsGroup {
-    /// Kills the child and all that is left in its group. Before the child is waited for: its number is its own until then.
-    fn kill_group(&self) -> io::Result<()>;
-}
-
-impl LeadsGroup for Child {
-    fn kill_group(&self) -> io::Result<()> {
-        Ok(kill_process_group(Pid::from_child(self), Signal::KILL)?)
     }
 }
 

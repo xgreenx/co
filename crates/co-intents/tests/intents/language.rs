@@ -98,3 +98,22 @@ fn a_name_that_the_code_has_not_is_refused() {
         "line 3, column 10: no argument is called `file`: there are path, self"
     );
 }
+
+/// A case without a name would be met nowhere.
+#[test]
+fn a_case_without_a_name_is_refused() {
+    let gave = |case: &str| {
+        format!("check it\nfind call of a\nmust after call of b gave {case}")
+    };
+    for case in ["()", "Ok((", "Ok(true", "Ok)", "(Ok)", "Ok(true)x"] {
+        assert_eq!(
+            misread(&gave(case)),
+            format!(
+                "line 3, column 27: a case such as `Ok` or `Ok(true)` is expected, not `{case}`"
+            )
+        );
+    }
+    for case in ["Ok", "Ok(true)", "Ok(())", "Ok(Some(()))"] {
+        assert!(Check::read(&gave(case)).is_ok(), "{case}");
+    }
+}

@@ -13,7 +13,6 @@ use crate::{
     order::Order,
     program::{
         By,
-        Code,
         Program,
         Spot,
     },
@@ -100,21 +99,26 @@ impl<'f> Program<'f> {
                     block: used.block,
                     at: used.at,
                 };
-                let goes = self.goes(code, spot, used.by);
+                let goes = self.goes(closure, spot, used.by);
                 todo.extend(ran.takes(goes, spot, &line));
             }
         }
         ran
     }
 
-    /// What one use does with a closure, or with an iterator that holds one.
-    fn goes(&self, code: &Code<'f>, spot: Spot, by: By) -> Goes {
+    /// What one use does with this closure, or with an iterator that holds it.
+    fn goes(&self, closure: usize, spot: Spot, by: By) -> Goes {
+        let code = &self.bodies[spot.body];
         match by {
             By::Arg(_) => {
                 let Some(call) = self.call(spot) else {
                     return Goes::Away("is handed on".to_owned());
                 };
+                // It is called by its name there.
+                let itself =
+                    !call.dynamic && call.real == self.bodies[closure].facts.path;
                 match Hands::of(call) {
+                    _ if itself => Goes::Runs { many: false },
                     Hands::Runs => Goes::Runs { many: false },
                     Hands::RunsEach => Goes::Runs { many: true },
                     Hands::Keeps if call.result.steps.is_empty() => Goes::On {

@@ -10,6 +10,7 @@ use super::{
     Spot,
     Step,
     Value,
+    purse,
 };
 use serde::{
     Deserialize,
@@ -24,98 +25,85 @@ use std::{
 };
 
 /// A list for each of some names, by their order.
-#[derive(Debug, Serialize, Deserialize)]
-pub(crate) struct Lists<V>(Vec<(Name, Vec<V>)>);
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(bound(deserialize = "V: Deserialize<'de>"))]
+pub struct Lists<V>(#[serde(deserialize_with = "purse::list")] Vec<List<V>>);
+
+/// The list of one name.
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(bound(deserialize = "V: Deserialize<'de>"))]
+struct List<V> {
+    name: Name,
+    #[serde(deserialize_with = "purse::list")]
+    of: Vec<V>,
+}
 
 impl<V> Lists<V> {
-    pub(crate) fn of(&self, name: Name) -> &[V] {
+    /// The list of `name`; an empty one where it has none.
+    pub fn of(&self, name: Name) -> &[V] {
         self.0
-            .binary_search_by_key(&name, |(name, _)| *name)
+            .binary_search_by_key(&name, |list| list.name)
             .ok()
             .and_then(|at| self.0.get(at))
-            .map_or(&[], |(_, list)| list)
+            .map_or(&[], |list| &list.of)
     }
 
-    pub(crate) fn names(&self) -> impl Iterator<Item = Name> {
-        self.0.iter().map(|(name, _)| *name)
+    /// The names that have one.
+    pub fn names(&self) -> impl Iterator<Item = Name> + '_ {
+        self.0.iter().map(|list| list.name)
     }
 }
 
 impl<V> From<BTreeMap<Name, Vec<V>>> for Lists<V> {
     fn from(lists: BTreeMap<Name, Vec<V>>) -> Self {
-        Self(lists.into_iter().collect())
+        let lists = lists.into_iter().map(|(name, of)| List { name, of });
+        Self(lists.collect())
     }
 }
 
 /// The places of a crate by what they name. A body's number is its own in the crate.
-#[derive(Debug, Serialize, Deserialize)]
-pub(crate) struct Index {
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Index {
     /// The bodies with a path.
-    pub(crate) bodies: Lists<usize>,
+    pub bodies: Lists<usize>,
     /// The bodies that stand for a trait's function.
-    pub(crate) implementing: Lists<usize>,
+    pub implementing: Lists<usize>,
     /// Where a function is called, by the name in the code and by the one that runs.
-    pub(crate) callers: Lists<Spot>,
+    pub callers: Lists<Spot>,
     /// Where a trait's function is called so that only the running program knows which type's runs.
-    pub(crate) dynamic: Lists<Spot>,
+    pub dynamic: Lists<Spot>,
     /// Where a value's end runs a function `Drop::drop`.
-    pub(crate) ends: Lists<Spot>,
+    pub ends: Lists<Spot>,
     /// Where another crate's function is given a value of a type.
-    pub(crate) taken: Lists<Spot>,
+    pub taken: Lists<Spot>,
     /// Where a function is handed on as a value, or a constant or a static that is not fixed is read.
-    pub(crate) handed: Lists<Spot>,
+    pub handed: Lists<Spot>,
     /// Where a struct or a variant is made.
-    pub(crate) makers: Lists<Spot>,
+    pub makers: Lists<Spot>,
     /// Where a field is given something by itself.
-    pub(crate) setters: Lists<Spot>,
+    pub setters: Lists<Spot>,
     /// Where a field is lent to be changed.
-    pub(crate) lenders: Lists<Spot>,
+    pub lenders: Lists<Spot>,
     /// Where a closure is made.
-    pub(crate) closures: Lists<Spot>,
+    pub closures: Lists<Spot>,
     /// Where the variant of an enum's value is asked for.
-    pub(crate) asked: Lists<Spot>,
+    pub asked: Lists<Spot>,
     /// Where a field is read.
-    pub(crate) read: Lists<Spot>,
+    pub read: Lists<Spot>,
     /// The constants and statics that the code names.
-    pub(crate) constants: Vec<Name>,
+    #[serde(deserialize_with = "purse::list")]
+    pub constants: Vec<Name>,
     /// The calls that run a function which they do not name, or hand on what may run one, but for those in `plain`.
-    pub(crate) running: Vec<Spot>,
+    #[serde(deserialize_with = "purse::list")]
+    pub running: Vec<Spot>,
     /// Those that hand on nothing but functions by their names and closures that the body makes for them alone.
-    pub(crate) plain: Vec<Spot>,
+    #[serde(deserialize_with = "purse::list")]
+    pub plain: Vec<Spot>,
 }
 
 impl Index {
-    pub(crate) fn new(bodies: &[(Body<Name>, Inside<Name>)]) -> Self {
-        let mut found = Found::default();
-        for (number, (body, inside)) in bodies.iter().enumerate() {
-            found.bodies.entry(body.path).or_default().push(number);
-            if let Some(of) = body.implements {
-                found.implementing.entry(of).or_default().push(number);
-            }
-            found.take(number, inside);
-        }
-        Self {
-            bodies: found.bodies.into(),
-            implementing: found.implementing.into(),
-            callers: found.callers.into(),
-            dynamic: found.dynamic.into(),
-            ends: found.ends.into(),
-            taken: found.taken.into(),
-            handed: found.handed.into(),
-            makers: found.makers.into(),
-            setters: found.setters.into(),
-            lenders: found.lenders.into(),
-            closures: found.closures.into(),
-            asked: found.asked.into(),
-            read: found.read.into(),
-            constants: found.constants.into_iter().collect(),
-            running: found.running,
-            plain: found.plain,
-        }
-    }
-
     /// The names that a list of places has, each once. What `dynamic` names is in `callers` too.
-    pub(crate) fn names(&self) -> BTreeSet<Name> {
+    pub fn names(&self) -> BTreeSet<Name> {
         // A list that is left out here is found by no name, so a new one has to say whether it is.
         let Self {
             bodies: _,
@@ -147,7 +135,9 @@ type Spots = BTreeMap<Name, Vec<Spot>>;
 
 /// An index on its way.
 #[derive(Default)]
-struct Found {
+pub(crate) struct Found {
+    /// How many bodies were taken.
+    taken_in: usize,
     bodies: BTreeMap<Name, Vec<usize>>,
     implementing: BTreeMap<Name, Vec<usize>>,
     callers: Spots,
@@ -212,7 +202,41 @@ impl Call<Name> {
     }
 }
 
+impl From<Found> for Index {
+    fn from(found: Found) -> Self {
+        Self {
+            bodies: found.bodies.into(),
+            implementing: found.implementing.into(),
+            callers: found.callers.into(),
+            dynamic: found.dynamic.into(),
+            ends: found.ends.into(),
+            taken: found.taken.into(),
+            handed: found.handed.into(),
+            makers: found.makers.into(),
+            setters: found.setters.into(),
+            lenders: found.lenders.into(),
+            closures: found.closures.into(),
+            asked: found.asked.into(),
+            read: found.read.into(),
+            constants: found.constants.into_iter().collect(),
+            running: found.running,
+            plain: found.plain,
+        }
+    }
+}
+
 impl Found {
+    /// Takes in the next body of the crate with its code.
+    pub(crate) fn add(&mut self, body: &Body<Name>, inside: &Inside<Name>) {
+        let number = self.taken_in;
+        self.taken_in += 1;
+        self.bodies.entry(body.path).or_default().push(number);
+        if let Some(of) = body.implements {
+            self.implementing.entry(of).or_default().push(number);
+        }
+        self.take(number, inside);
+    }
+
     fn take(&mut self, body: usize, inside: &Inside<Name>) {
         let closures = inside.closures_alone();
         for (block, one) in inside.blocks.iter().enumerate() {

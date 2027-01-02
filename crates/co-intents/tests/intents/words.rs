@@ -1,6 +1,7 @@
 //! The words of the language, over the facts of `small.rs`.
 
 use super::{
+    SMALL,
     Says::{
         Holds,
         HoldsUnless,
@@ -8,27 +9,46 @@ use super::{
         NotUnless,
         Open,
     },
-    lay_all,
     says_of,
     told,
+    written_in,
 };
 use co_intents::{
     Answer,
+    Bound,
     Check,
     CrateFacts,
     Outcome,
     Program,
 };
+use std::fs;
 use tempfile::TempDir;
 
 /// What the check of these lines finds in `small.rs`.
 fn run(lines: &str) -> Answer {
+    run_over(&SMALL, lines)
+}
+
+/// The same in the crate with these facts.
+fn run_over(facts: &[u8], lines: &str) -> Answer {
+    run_within(facts, lines, Bound::default())
+}
+
+/// The same within another bound.
+fn run_within(facts: &[u8], lines: &str, bound: Bound) -> Answer {
     let folder = TempDir::new().expect("a folder");
-    lay_all(folder.path(), "small.facts", include_str!("small.hex"));
+    fs::write(folder.path().join("small.flow"), facts).expect("the facts");
     let facts = CrateFacts::read(folder.path()).expect("facts");
     let checks = Check::read(&format!("check it\n{lines}")).expect("a check");
     let program = Program::new(&facts);
-    checks[0].run(&program).expect("an answer")
+    checks[0].run_within(&program, bound).expect("an answer")
+}
+
+/// The facts of a library with this code.
+fn written_of(text: &str) -> Vec<u8> {
+    let folder = TempDir::new().expect("a folder");
+    fs::write(folder.path().join("many.rs"), text).expect("the code");
+    written_in(folder.path(), "many", "lib")
 }
 
 /// What it says of each place that is meant.
@@ -304,6 +324,58 @@ fn a_failure_is_lost_or_handed_on() {
     assert_eq!(says(on), told([("looked", Not), ("on", Holds)]));
 }
 
+/// An answer is followed out of a function of ours again, and each way from where it is put is asked.
+#[test]
+fn a_failure_is_followed_on_each_way() {
+    for (function, lost, on) in [
+        ("lost_by_a_closure_perhaps", Open, Open),
+        ("lost_elsewhere_perhaps", Open, Open),
+        ("lost_in_a_closure_perhaps", Open, Open),
+        ("lost_behind_ours", Not, Not),
+        ("handed_on_behind_ours", Holds, Holds),
+        ("lost_on_a_way", Not, Not),
+        ("lost_on_no_way", Holds, Holds),
+        ("stands_in", Open, Open),
+    ] {
+        for (must, truth) in [("not result lost", lost), ("result handed on", on)] {
+            assert_eq!(
+                says(&format!(
+                    "find call of Db::commit\nwhere in {function}\nmust {must}"
+                )),
+                told([(function, truth)]),
+                "{must}"
+            );
+        }
+    }
+    assert_eq!(
+        says(
+            "find call of Db::commit\nwhere in lost_by_the_next_one\nmust not result lost"
+        ),
+        told([("lost_by_the_next_one", Not), ("lost_by_the_next_one", Not)])
+    );
+}
+
+/// Each line fits some ways, and no way fits both.
+#[test]
+fn two_lines_that_fit_other_ways_are_no_failure() {
+    let apart = "find call of Db::act\nwhere in either\nwhere after call of asked\n";
+    let must = "must after call of Db::save";
+    assert_eq!(says(&format!("{apart}{must}")), told([("either", Not)]));
+    assert_eq!(
+        says(&format!("{apart}where after call of owner\n{must}")),
+        told([("either", Open)])
+    );
+}
+
+/// The facts hold the beginning of a long text alone.
+#[test]
+fn a_constant_that_was_cut_is_not_taken_for_another() {
+    assert_eq!(
+        says("find call of takes_a_text\nmust arg text from const WORDY"),
+        told([("by_a_long_one", Open)])
+    );
+}
+
 /// A closure that is run for each thing of a list repeats.
 #[test]
 fn a_place_repeats_in_a_loop() {
@@ -336,7 +408,8 @@ fn a_place_is_in_what_runs_its_function() {
 #[test]
 fn a_place_that_may_not_be_meant_is_counted_apart() {
     let check = "find call of Db::act\nwhere after call of Db::commit gave Ok(true)\n\
-                 where not in by_bool\nmust in by_const";
+                 where not in by_bool\n\
+                 where not in unwrapped_and_asked\nmust in by_const";
     let answer = run(check);
     assert_eq!(answer.outcome(), Outcome::Open, "{answer}");
     assert_eq!(answer.counted().1, 0, "{answer}");
@@ -405,6 +478,8 @@ fn a_case_is_followed_into_helpers() {
         ("helped_where_more_fails", Open),
         ("helped_by_one_that_runs_itself", Open),
         ("helped_by_a_changed_answer", Open),
+        // What it knows already is `Some` too, behind an `ok()`.
+        ("helped_by_a_known_one", Open),
     ] {
         let check = format!(
             "find call of Db::act\nwhere in {function}\nmust after call of Db::commit gave Ok"
@@ -503,10 +578,10 @@ fn a_failure_is_lost_only_where_nobody_looks_at_it() {
         lost("asked_for_nothing"),
         told([("asked_for_nothing", Not)])
     );
-    // A future tells of a failure too, also where its code is not known.
+    // A future tells of a failure too, also where its code is not known: what an `.await` gives is followed.
     assert_eq!(
         says("find call of Later::sends\nmust not result lost"),
-        told([("drops_a_later_one", Open)])
+        told([("drops_a_later_one", Not), ("asks_a_later_one", Holds)])
     );
 }
 
@@ -559,6 +634,7 @@ fn many_answers_that_nobody_looks_at_end_soon() {
 fn code_that_was_not_read_is_found_by_its_fields_and_macros() {
     for check in [
         "find read of Tip.log\nmust in F",
+        "find read of Tip.*\nmust in F or in moved or in moved_first",
         "find call of hidden_word\nmust in F",
     ] {
         let check = check.replace("in F", "in logged");
@@ -596,6 +672,8 @@ fn a_case_kept_in_a_bool_from_before_the_call_is_not_known() {
         ("by_bool_before", Open),
         ("by_bool_given", Open),
         ("by_bool_inside", Not),
+        ("by_bool_of_a_call", Open),
+        ("by_bool_worked_out", Open),
     ] {
         assert_eq!(
             says(&format!(
@@ -706,4 +784,363 @@ fn what_hangs_on_an_unnamed_call_is_told_apart() {
             "{line}"
         );
     }
+}
+
+/// Whoever has the borrow changes the field, and not the place that lends it.
+#[test]
+fn a_lent_field_is_changed_where_the_borrow_is_used() {
+    for (function, must, truth) in [
+        ("lent_at_once", "then", Holds),
+        ("lent_before", "then", Open),
+        ("lent_before", "after", Holds),
+        ("lent_before", "not after", Open),
+        ("lent_and_done", "then", Holds),
+        ("lent_and_done", "not after", Holds),
+        ("lent_by_parts", "then", Open),
+        ("lent_by_parts", "not after", Open),
+        ("lent_to_one_that_saves", "not after", Open),
+        ("lent_to_one_that_saves", "not then", Open),
+        ("lent_to_the_caller", "not after", Open),
+    ] {
+        assert_eq!(
+            says(&format!(
+                "find set of Book.log\nwhere in {function}\nmust {must} call of Db::save"
+            )),
+            told([(function, truth)]),
+            "{must}"
+        );
+    }
+    assert_eq!(
+        says(
+            "find set of Book.log\nwhere in lent_before\nmust then call of Db::save here"
+        ),
+        told([("lent_before", Open)])
+    );
+    assert_eq!(
+        says("find set of Book.log\nwhere in lent_in_a_loop\nmust in a loop"),
+        told([("lent_in_a_loop", Holds)])
+    );
+    // As a step it is done there too.
+    for must in ["then", "not then"] {
+        assert_eq!(
+            says(&format!(
+                "find call of Db::act\nwhere in lent_around_an_act\nmust {must} set of Book.log"
+            )),
+            told([("lent_around_an_act", Open)])
+        );
+    }
+    assert_eq!(
+        says(
+            "find call of Db::act\nwhere in lent_around_an_act\nmust not after set of Book.log"
+        ),
+        told([("lent_around_an_act", Holds)])
+    );
+}
+
+/// What one of them comes to is known only once the other is.
+#[test]
+fn functions_that_run_one_another_are_settled_together() {
+    for (function, truth) in [("by_a_round", Not), ("by_a_round_that_runs", Open)] {
+        assert_eq!(
+            says(&format!(
+                "find call of Db::save\nwhere in {function}\nmust after call of Db::act"
+            )),
+            told([(function, truth)])
+        );
+    }
+    assert_eq!(
+        says("find fn by_a_round\nmust then call of Db::act"),
+        told([("by_a_round", Not)])
+    );
+}
+
+/// What no rule names is not known, and a function that answers with the failure is followed by its answer.
+#[test]
+fn a_function_of_the_language_looks_at_a_failure_only_by_a_rule() {
+    for (function, truth) in [
+        ("lost_by_err", Not),
+        ("looked_at_by_err", Holds),
+        ("lost_by_and", Not),
+        ("lost_by_a_loop", Not),
+        ("looked_at_by_unwrap", Holds),
+        ("kept_in_a_list", Holds),
+        ("given_to_no_rule", Open),
+    ] {
+        assert_eq!(
+            says(&format!(
+                "find call of Db::commit\nwhere in {function}\nmust not result lost"
+            )),
+            told([(function, truth)])
+        );
+    }
+}
+
+/// What is done with a borrow decides only where the answer itself goes nowhere behind it.
+#[test]
+fn what_is_done_with_a_borrow_leaves_the_answer_where_it_is() {
+    for (function, lost, on) in [
+        ("lent_to_nobody", Holds, Holds),
+        ("lent_to_nobody_and_lost", Not, Not),
+        ("lent_and_dropped", Holds, Holds),
+        ("lent_and_looked_at", Holds, Holds),
+        ("looked_at_on_a_way", Holds, Not),
+        ("seen_again_and_again", Holds, Not),
+    ] {
+        for (must, truth) in [("not result lost", lost), ("result handed on", on)] {
+            assert_eq!(
+                says(&format!(
+                    "find call of Db::commit\nwhere in {function}\nmust {must}"
+                )),
+                told([(function, truth)]),
+                "{must}"
+            );
+        }
+    }
+}
+
+/// Each kind of use of an answer, of a borrow of it and of what is said of it is asked on each way.
+#[test]
+fn an_answer_is_looked_at_on_each_way() {
+    for (function, lost, on) in [
+        ("way_by_itself", Not, Not),
+        ("way_by_a_borrow", Not, Not),
+        ("way_by_its_failure", Not, Not),
+        ("way_by_ours", Not, Not),
+        ("way_by_ours_and_then_all", Holds, Not),
+        ("way_by_what_ours_says", Not, Not),
+        ("way_by_what_ours_gives", Not, Not),
+        ("all_by_what_ours_gives", Holds, Not),
+        ("way_by_a_part", Not, Not),
+        ("way_by_a_match", Not, Not),
+        ("all_by_a_match", Holds, Not),
+        ("way_by_a_bool", Not, Not),
+        ("way_by_a_turned_bool", Not, Not),
+        ("all_by_a_turned_bool", Holds, Not),
+        ("way_by_equal", Not, Not),
+        ("all_by_equal", Holds, Not),
+        ("all_by_print", Holds, Not),
+        ("by_a_copy", Holds, Holds),
+        ("all_by_one_that_warns", Holds, Not),
+        ("all_by_one_that_takes_it", Holds, Not),
+        ("lost_by_one_that_says", Not, Not),
+    ] {
+        answer_of_commit(function, lost, on);
+    }
+    assert_eq!(
+        says("find call of asked_of\nmust not result lost"),
+        told([
+            ("asked_last", Holds),
+            ("copied_and_asked", Holds),
+            ("copied_and_left", Not),
+        ])
+    );
+}
+
+/// An answer that is put into something is followed there; what is not followed is not known.
+#[test]
+fn an_answer_that_lies_in_something_is_followed() {
+    for (function, lost, on) in [
+        ("in_a_pair", Not, Not),
+        ("in_a_pair_beside", Not, Not),
+        ("in_a_pair_looked_at", Holds, Not),
+        ("in_a_struct", Not, Not),
+        ("in_a_struct_beside", Not, Not),
+        ("in_a_struct_looked_at", Holds, Not),
+        ("in_a_struct_handed_on", Holds, Holds),
+        ("in_a_struct_of_ours", Not, Not),
+        ("in_a_struct_that_looks", Open, Open),
+        ("in_a_some", Not, Not),
+        ("in_a_some_asked_for", Not, Not),
+        ("in_a_field_of_its_own", Not, Not),
+        ("in_a_field_that_stays", Holds, Not),
+        ("in_a_list_of_its_own", Open, Open),
+        ("in_a_list_it_owns", Open, Open),
+        ("in_a_cell_that_stays", Holds, Not),
+        ("in_a_closure", Open, Open),
+        ("by_a_conversion", Not, Not),
+        ("by_an_into", Open, Open),
+        ("stands_in_for_another", Open, Open),
+        ("behind_another", Open, Open),
+        ("kept_by_then", Open, Open),
+        ("by_a_drop", Not, Not),
+        ("by_a_drop_that_looks", Open, Open),
+    ] {
+        answer_of_commit(function, lost, on);
+    }
+}
+
+/// Behind another value in its place nothing is told of the answer, and behind a borrow that may change it that is not known.
+#[test]
+fn an_answer_may_give_way_to_another() {
+    for (function, lost, on) in [
+        ("replaced_and_looked_at", Not, Not),
+        ("replaced_and_handed_on", Not, Not),
+        ("replaced_and_told", Open, Open),
+        ("changed_by_ours", Open, Open),
+        ("changed_here", Open, Open),
+        ("changed_by_a_swap", Open, Open),
+        ("changed_by_ours_and_asked", Open, Open),
+        ("changed_here_and_asked", Not, Not),
+        ("looked_at_and_changed", Holds, Not),
+        ("lent_to_be_changed", Holds, Holds),
+    ] {
+        answer_of_commit(function, lost, on);
+    }
+    assert_eq!(
+        says("find call of Db::found_one\nmust result handed on"),
+        told([("found_and_taken", Open)])
+    );
+}
+
+/// What becomes of the answer of `Db::commit` in this function.
+fn answer_of_commit(function: &str, lost: super::Says, on: super::Says) {
+    for (must, truth) in [("not result lost", lost), ("result handed on", on)] {
+        assert_eq!(
+            says(&format!(
+                "find call of Db::commit\nwhere in {function}\nmust {must}"
+            )),
+            told([(function, truth)]),
+            "{must}"
+        );
+    }
+}
+
+/// Behind an `unwrap` only the good case comes back.
+#[test]
+fn an_unwrap_asks_for_the_case() {
+    for (function, case, truth) in [
+        ("unwrapped", "Ok", Holds),
+        ("unwrapped", "Err", Not),
+        ("unwrapped_as_a_failure", "Ok", Not),
+        ("unwrapped_as_a_failure", "Err", Holds),
+        ("unwrapped_and_asked", "Ok(true)", Holds),
+        ("unwrapped_and_asked", "Ok(false)", Not),
+    ] {
+        assert_eq!(
+            says(&format!(
+                "find call of Db::act\nwhere in {function}\nmust after call of Db::commit gave {case}"
+            )),
+            told([(function, truth)]),
+            "{case}"
+        );
+    }
+}
+
+/// An `.await` asks again until the answer is there, which is no loop of the code.
+#[test]
+fn a_loop_that_waits_is_a_loop() {
+    for (function, truth) in [("waits_in_a_loop", Holds), ("waits_once", Not)] {
+        assert_eq!(
+            says(&format!(
+                "find call of Db::act\nwhere in {function}\nmust in a loop"
+            )),
+            told([(function, truth)])
+        );
+    }
+}
+
+#[test]
+fn a_closure_that_is_called_by_its_name_runs_there() {
+    for (function, truth) in [("named_closure", Holds), ("named_closure_before", Not)] {
+        assert_eq!(
+            says(&format!(
+                "find call of Db::act\nwhere in {function}\nmust after call of asked"
+            )),
+            told([(function, truth)])
+        );
+    }
+}
+
+#[test]
+fn places_that_a_derive_wrote_are_told() {
+    let answer = run("find call of Inside::clone\nmust in asked");
+    assert!(
+        answer
+            .to_string()
+            .contains("only code that a `derive` wrote"),
+        "{answer}"
+    );
+}
+
+/// Far more functions than may wait inside of one another: none runs what it is handed.
+#[test]
+fn a_long_chain_of_functions_is_followed_to_its_end() {
+    let mut text =
+        "pub struct Db;\nimpl Db { pub fn act(&self) {} pub fn save(&self) {} }\n\
+                    fn f0(_: &dyn Fn()) {}\n"
+            .to_owned();
+    for n in 1..=230 {
+        text += &format!("fn f{n}(run: &dyn Fn()) {{ f{}(run) }}\n", n - 1);
+    }
+    text += "pub fn first(s: &Db) { f230(&|| s.act()); s.save(); }\n";
+    assert_eq!(
+        says_of(run_over(
+            &written_of(&text),
+            "find call of Db::save\nmust after call of Db::act"
+        )),
+        told([("first", Not)])
+    );
+}
+
+/// Each of them hands the borrow on three times, and one that runs itself does at ten places: each is looked at once.
+#[test]
+fn an_answer_that_is_lent_on_many_ways_ends_soon() {
+    let mut text = "pub fn act() -> Result<u32, String> { Ok(1) }\n\
+                    fn f0(r: &Result<u32, String>) -> bool { r.is_ok() }\n"
+        .to_owned();
+    for n in 1..=40 {
+        let call = format!("f{}(r)", n - 1);
+        text += &format!(
+            "fn f{n}(r: &Result<u32, String>) -> bool {{ {call} && {call} && {call} }}\n"
+        );
+    }
+    text += "pub fn first() -> bool { let done = act(); f40(&done) }\n";
+    let bound = Bound {
+        steps: 2_000,
+        ..Bound::default()
+    };
+    let facts = written_of(&text);
+    let check = "find call of act\nmust not result lost";
+    assert_eq!(
+        says_of(run_within(&facts, check, bound)),
+        told([("first", Holds)])
+    );
+    // The walk takes its steps from the bound of the check.
+    let bound = Bound { steps: 5, ..bound };
+    assert_eq!(
+        says_of(run_within(&facts, check, bound)),
+        told([("first", Open)])
+    );
+}
+
+/// Each run of `walk` wraps what it is lent once more.
+#[test]
+fn an_answer_that_is_wrapped_again_and_again_ends_soon() {
+    let text = "pub struct Scope<'a> { above: Option<&'a Scope<'a>>, deep: bool }\n\
+                fn is_deep() -> bool { true }\n\
+                fn walk(at: &Scope, n: u32) {\n\
+                    if n > 0 { walk(&Scope { above: Some(at), deep: false }, n - 1) }\n\
+                }\n\
+                pub fn first() { let deep = is_deep(); walk(&Scope { above: None, deep }, 3); }\n\
+                pub fn below(at: &Scope) -> bool { at.above.is_some() && at.deep }\n";
+    let bound = Bound {
+        steps: 2_000,
+        ..Bound::default()
+    };
+    let check = "find call of is_deep\nmust not result lost";
+    assert_eq!(
+        says_of(run_within(&written_of(text), check, bound)),
+        told([("first", Not)])
+    );
+}
+
+/// The type of a failure may have code of its own, which a `?` does not run where the answer is good.
+#[test]
+fn a_question_mark_takes_out_what_the_good_case_holds() {
+    assert_eq!(
+        says(
+            "find call of Db::act\nwhere in behind_an_own_failure\nmust arg p from call of sized"
+        ),
+        told([("behind_an_own_failure", Holds)])
+    );
 }

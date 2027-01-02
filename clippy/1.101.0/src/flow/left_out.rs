@@ -10,12 +10,13 @@ use std::{
     },
 };
 
-use co_intents::facts::LeftOut;
+use co_facts::flow::LeftOut;
 use rustc_ast::{
     Arm,
     AssocItem,
     Attribute,
     CRATE_NODE_ID,
+    Crate,
     Expr,
     ExprField,
     ExprKind,
@@ -56,8 +57,15 @@ use rustc_attr_parsing::{
     parse_cfg,
     parser::AllowExprMetavar,
 };
+use rustc_errors::{
+    DiagCtxt,
+    emitter::SilentEmitter,
+};
 use rustc_parse::lexer::StripTokens;
-use rustc_session::Session;
+use rustc_session::{
+    Session,
+    parse::ParseSess,
+};
 use rustc_span::{
     FileName,
     SourceFile,
@@ -65,33 +73,27 @@ use rustc_span::{
     sym,
 };
 
-use crate::bodies::Reader;
+use super::bodies::Reader;
 
 impl Reader<'_> {
-    /// The names in a file that the compiler did not read for the crate; none where it is no whole file of Rust.
+    /// The names in a file that the compiler did not read for the crate; all its words where it is no whole file of Rust.
     pub(crate) fn words_of(&self, file: &Path) -> BTreeSet<String> {
-        let mut words = Words::default();
         let Ok(text) = fs::read_to_string(file) else {
-            return words.0;
+            return BTreeSet::new();
         };
-        let parser = rustc_parse::new_parser_from_source_str(
-            &self.tcx.sess.psess,
-            FileName::Custom(file.display().to_string()),
-            text,
-            StripTokens::ShebangAndFrontmatter,
-        );
-        match parser {
-            Ok(mut parser) => match parser.parse_crate_mod() {
-                Ok(code) => visit::walk_crate(&mut words, &code),
-                Err(error) => {
-                    error.cancel();
-                }
-            },
-            Err(errors) => errors.into_iter().for_each(|error| {
-                error.cancel();
-            }),
+        let name = FileName::Custom(file.display().to_string());
+        match self.tcx.sess.parsed(name, text.clone()) {
+            Some(code) => {
+                let mut words = Words::default();
+                visit::walk_crate(&mut words, &code);
+                words.0
+            }
+            None => {
+                let words = text.split(|one: char| one != '_' && !one.is_alphanumeric());
+                let words = words.filter(|word| !word.is_empty());
+                words.map(str::to_owned).collect()
+            }
         }
-        words.0
     }
 
     /// Takes in what `file` holds and the crate has not.
@@ -100,20 +102,9 @@ impl Reader<'_> {
         let Some(text) = &file.src else {
             return;
         };
-        let parser = rustc_parse::new_parser_from_source_str(
-            &sess.psess,
-            file.name.clone(),
-            text.to_string(),
-            StripTokens::ShebangAndFrontmatter,
-        );
-        let mut parser = match parser {
-            Ok(parser) => parser,
-            Err(errors) => return errors.into_iter().for_each(|error| error.cancel()),
-        };
-        let code = match parser.parse_crate_mod() {
-            Ok(code) => code,
-            // A piece that a build script wrote is no whole file.
-            Err(error) => return error.cancel(),
+        // A piece that a build script wrote is no whole file.
+        let Some(code) = sess.parsed(file.name.clone(), text.to_string()) else {
+            return;
         };
         let path = PathBuf::from(file.name.prefer_local_unconditionally().to_string());
         let is_root = sess
@@ -149,6 +140,25 @@ impl Reader<'_> {
             };
             self.draft.left_out.push(out);
         }
+    }
+}
+
+trait Parsed {
+    /// The code of a file, where it is a whole one without a fault. Nothing is said of a fault, and the crate compiles.
+    fn parsed(&self, name: FileName, text: String) -> Option<Crate>;
+}
+
+impl Parsed for Session {
+    fn parsed(&self, name: FileName, text: String) -> Option<Crate> {
+        let quiet = DiagCtxt::new(Box::new(SilentEmitter));
+        let sess = ParseSess::with_dcx(quiet, self.psess.clone_source_map());
+        let strip = StripTokens::ShebangAndFrontmatter;
+        let parser = rustc_parse::new_parser_from_source_str(&sess, name, text, strip);
+        let code = match parser {
+            Ok(mut parser) => parser.parse_crate_mod().map_err(|error| error.cancel()),
+            Err(errors) => Err(errors.into_iter().for_each(|error| error.cancel())),
+        };
+        code.ok().filter(|_| sess.dcx().has_errors().is_none())
     }
 }
 
@@ -321,14 +331,14 @@ impl<'ast> Visitor<'ast> for Left<'_> {
     }
 }
 
-/// The names in some code: the last words of its paths, its fields, its method calls and the words of its macros' calls.
+/// The names in some code: the words of its paths, its fields, its method calls and the words of its macros' calls.
 #[derive(Default)]
 struct Words(BTreeSet<String>);
 
 impl<'ast> Visitor<'ast> for Words {
     fn visit_path(&mut self, path: &'ast Named) {
-        let last = path.segments.last().map(|last| last.ident.to_string());
-        self.0.extend(last);
+        let words = path.segments.iter().map(|one| one.ident.to_string());
+        self.0.extend(words);
         visit::walk_path(self, path);
     }
 

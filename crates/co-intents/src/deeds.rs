@@ -33,7 +33,7 @@ pub(crate) struct Deed<'f> {
     pub(crate) of: BTreeSet<&'f str>,
     /// The places that do it, for each body that has one.
     at: BTreeMap<usize, BTreeSet<Spot>>,
-    /// The places that may do it: where a field is lent to be changed.
+    /// The places that may do it: where a field that was lent may be changed.
     perhaps: BTreeMap<usize, BTreeSet<Spot>>,
 }
 
@@ -48,7 +48,10 @@ impl<'f> Deed<'f> {
         };
         let at = by_body(&|path| does.places(program, path));
         let perhaps = match does {
-            Does::Set => by_body(&|path| program.lenders(path)),
+            Does::Set => by_body(&|path| {
+                let lent = program.lenders(path).into_iter();
+                lent.flat_map(|spot| program.changes(spot).at).collect()
+            }),
             Does::Call | Does::Make | Does::Read => BTreeMap::new(),
         };
         Self {

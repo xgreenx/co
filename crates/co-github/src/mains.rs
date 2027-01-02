@@ -43,7 +43,8 @@ pub struct MainRow {
     /// The way back where a commit of the branch serves before its checks have ended: who brought a failure reads it.
     #[serde(default)]
     pub back: Option<String>,
-    /// Whether `co pr merge` merges nothing onto the branch while it is red, but what mends it.
+    /// Whether `co pr merge` merges nothing onto the branch while it is red, but what mends it. Nothing merges there by itself
+    /// then, a mend neither.
     #[serde(default)]
     pub stops_merges: bool,
     /// How many of its pull requests are ready at most, before no further one is opened.

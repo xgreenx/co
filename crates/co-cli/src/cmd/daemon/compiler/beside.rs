@@ -2,6 +2,7 @@
 //! daemon that starts knows the build that another one began.
 
 use std::{
+    ffi::OsStr,
     fmt::Display,
     fs::{
         self,
@@ -15,6 +16,7 @@ use std::{
         Path,
         PathBuf,
     },
+    process,
 };
 
 use co_callers::{
@@ -27,6 +29,7 @@ use co_core::{
     Replace as _,
     Sha,
 };
+use co_sys::OwnFolder as _;
 use co_watch::callersindex::Unmade;
 use serde::{
     Deserialize,
@@ -40,6 +43,10 @@ const ASKED: &str = "asked";
 const CAME: &str = "came";
 pub(crate) const INDEX: &str = "index";
 const LOG: &str = "log";
+/// The ending of a folder of the files that hold the code of an index's crates.
+const CODE: &str = "flows";
+/// How the name of such a folder begins that an index has taken, with the pid of its daemon behind it.
+const TAKEN: &str = "taken-";
 
 /// What a build was asked for.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -164,6 +171,10 @@ impl Beside {
                     let index = File::open(&file).map_err(file.refused())?;
                     let index = Index::read(BufReader::new(index));
                     let index = index.map_err(|error| unread(&error))?;
+                    let index = match index.has_code() {
+                        true => self.with_code(index).map_err(file.refused())?,
+                        false => index,
+                    };
                     Ok(match asked.lists {
                         true => index,
                         false => index.without_tests(),
@@ -183,12 +194,56 @@ impl Beside {
         made.map(Some)
     }
 
+    /// The folder to which its build moves the files of its crates' code, out of the folder that the next one empties.
+    pub fn code(&self) -> PathBuf {
+        self.came().with_extension(CODE)
+    }
+
+    /// `index` with the files of its crates' code, which are its own from here on: the next build here waits for nobody that
+    /// keeps them.
+    fn with_code(&self, index: Index) -> io::Result<Index> {
+        let code = self.code();
+        if !code.try_exists()? {
+            return Ok(index);
+        }
+        let own = tempfile::Builder::new()
+            .prefix(&format!("{TAKEN}{}-", process::id()))
+            .suffix(&format!(".{CODE}"))
+            .tempdir_in(code.parent().unwrap_or(&code))?;
+        fs::rename(&code, own.path())?;
+        Ok(index.laid_in(own.keep()))
+    }
+
     /// Removes them.
     pub fn let_go(&self) -> io::Result<()> {
+        self.code().remove_own()?;
         for ending in [ASKED, CAME, INDEX, LOG] {
             fs::remove_file(self.folder.with_extension(ending)).if_there()?;
         }
         Ok(())
+    }
+}
+
+/// A folder of files that hold the code of an index's crates.
+pub(crate) trait HoldsCode {
+    /// Whether it is one: whoever lets the folders of builds go leaves it.
+    fn holds_code(&self) -> bool;
+
+    /// Whether an index of a daemon that ended had it.
+    fn is_left(&self) -> bool;
+}
+
+impl HoldsCode for Path {
+    fn holds_code(&self) -> bool {
+        self.extension().is_some_and(|ending| ending == CODE)
+    }
+
+    fn is_left(&self) -> bool {
+        let name = self.file_name().and_then(OsStr::to_str);
+        let pid = name
+            .and_then(|name| name.strip_prefix(TAKEN)?.split_once('-'))
+            .and_then(|(pid, _)| pid.parse::<u32>().ok());
+        self.holds_code() && pid.is_some_and(|pid| pid != process::id())
     }
 }
 

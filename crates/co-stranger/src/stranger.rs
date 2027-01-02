@@ -29,13 +29,13 @@ use std::{
 
 use co_core::{
     Exited,
+    LeadsGroup as _,
     StartsAlone as _,
 };
 use rustix::process::{
     Pid,
     Signal,
     kill_process,
-    kill_process_group,
 };
 use thiserror::Error;
 
@@ -197,8 +197,8 @@ impl<'p> Stranger<'p> {
             }
         };
         if !in_time {
-            // It is not waited for yet, so the number is still its own. The group may be gone already.
-            kill_process_group(Pid::from_child(child), Signal::KILL).ok();
+            // It is not waited for yet, so the number is still its own.
+            child.kill_group();
             child.kill()?;
         }
         let ended = child.wait()?;

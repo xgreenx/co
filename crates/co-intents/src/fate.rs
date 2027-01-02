@@ -1,25 +1,38 @@
 //! What becomes of an answer that may be a failure, followed forwards and into our own functions.
+//!
+//! The answer itself lies in one place at a time, and the walk goes with it from each to the next. A borrow of it, a copy
+//! and what is said of it lie beside it: a use of those is a look at it, and each way from where it is put has to come to
+//! one. What no rule is about is not known.
+
+mod lies;
+mod reach;
+mod seen;
+mod uses;
 
 use crate::{
-    facts::{
-        End,
-        Kind,
-        Makes,
-        Step,
-    },
-    names::{
-        Keeps,
-        fits,
-        short,
-    },
+    bound::Left,
+    facts::Kind,
+    names::short,
     program::{
-        By,
         Program,
         Spot,
     },
     truth::Ways,
 };
-use std::collections::BTreeSet;
+use lies::{
+    As,
+    Given,
+    Held,
+    In,
+    To,
+};
+use reach::From;
+use seen::Seen;
+use std::collections::{
+    BTreeMap,
+    BTreeSet,
+};
+use uses::Goes;
 
 /// What is asked of an answer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -30,158 +43,266 @@ pub(crate) enum Fate {
     HandedOn,
 }
 
-/// What one use does with it.
+/// What becomes of it in the end.
 enum Ends {
     Is(Fate, String),
-    Used(String),
+    Looked(String),
     Open(String),
-    /// It lies in this local of this body then.
-    On(usize, usize),
-    /// Nothing that matters.
-    Passed,
+}
+
+/// A walk from one place where an answer lies, which looks at a function once for each argument.
+struct Walk<'w, 'f> {
+    program: &'w Program<'f>,
+    bound: &'w Left,
+    todo: Vec<Held<'f>>,
+    /// The calls that lead into a function, each with what the walk came into the caller by.
+    callers: BTreeMap<Given<'f>, BTreeSet<(Spot, Option<Given<'f>>)>>,
+    /// What the functions hand back of what they are given.
+    outs: BTreeMap<Given<'f>, BTreeSet<(As, Vec<In<'f>>)>>,
+    /// What our functions do with what is lent to them.
+    seen: BTreeMap<Given<'f>, Seen<'f>>,
+    ends: Vec<Ends>,
 }
 
 impl<'f> Program<'f> {
     /// Whether the answer of the call at `spot` has this end, on each of its ways.
-    pub(crate) fn fate<'w>(&'w self, spot: Spot, asked: Fate) -> Ways<'w, 'f> {
+    pub(crate) fn fate<'w>(
+        &'w self,
+        spot: Spot,
+        asked: Fate,
+        bound: &Left,
+    ) -> Ways<'w, 'f> {
         let Some(call) = self.call(spot) else {
             return Ways::open(|| "its answer is not told".to_owned());
         };
+        let at = self.told(spot);
         if !call.result.steps.is_empty() {
-            return self.ended(Ends::Used(format!("kept at {}", self.told(spot))), asked);
+            return match self.goes_to(spot.body, &call.result, Vec::new()) {
+                To::Stays => Ways::no(move || format!("kept at {at}")),
+                To::Local(..) | To::Untold => Ways::open(move || {
+                    format!("kept at {at}, in something that the function made")
+                }),
+            };
         }
         if !self.bodies[spot.body].locals()[call.result.local].tells {
             return Ways::no(|| "its answer tells of no failure".to_owned());
         }
+        let first = Held {
+            body: spot.body,
+            local: call.result.local,
+            within: Vec::new(),
+            holds: As::Answer,
+            put: Some(spot),
+            may_change: false,
+            given: None,
+        };
         let mut all = Ways::default();
+        for end in Walk::new(self, bound).ends_from(first) {
+            all.add(match end {
+                Ends::Is(fate, why) if fate == asked => Ways::yes(move || why.clone()),
+                Ends::Is(_, why) | Ends::Looked(why) => Ways::no(move || why.clone()),
+                Ends::Open(why) => Ways::open(move || why.clone()),
+            });
+        }
+        match all.says() {
+            true => all,
+            false => Ways::open(|| "no way that it goes comes to an end".to_owned()),
+        }
+    }
+}
+
+impl<'w, 'f> Walk<'w, 'f> {
+    fn new(program: &'w Program<'f>, bound: &'w Left) -> Self {
+        Self {
+            program,
+            bound,
+            todo: Vec::new(),
+            callers: BTreeMap::new(),
+            outs: BTreeMap::new(),
+            seen: BTreeMap::new(),
+            ends: Vec::new(),
+        }
+    }
+
+    /// All that becomes of it from `first` on.
+    fn ends_from(mut self, first: Held<'f>) -> Vec<Ends> {
         let mut seen = BTreeSet::new();
-        let mut todo = vec![(spot.body, call.result.local, self.told(spot))];
-        while let Some((body, local, from)) = todo.pop() {
-            if !seen.insert((body, local)) {
+        self.todo.push(first);
+        while let Some(held) = self.todo.pop() {
+            if !seen.insert(held.clone()) {
                 continue;
             }
-            let code = &self.bodies[body];
-            if local == 0 {
-                let end = match code.facts.kind {
-                    Kind::Closure => {
-                        Ends::Open(format!("the closure behind {from} hands it back"))
-                    }
-                    _ => Ends::Is(
-                        Fate::HandedOn,
-                        format!("{} hands it back", short(code.facts.item)),
-                    ),
-                };
-                all.add(self.ended(end, asked));
-                continue;
-            }
-            let mut any = false;
-            for used in code.uses(local) {
-                let spot = Spot {
-                    body,
-                    block: used.block,
-                    at: used.at,
-                };
-                match self.end_of_use(spot, used.by, &used.place(code).steps) {
-                    Ends::On(body, local) => {
-                        any = true;
-                        todo.push((body, local, self.told(spot)));
-                    }
-                    Ends::Passed => {}
-                    end => {
-                        any = true;
-                        all.add(self.ended(end, asked));
-                    }
-                }
-            }
-            if !any {
-                let end = Ends::Is(Fate::Lost, format!("nothing looks at it at {from}"));
-                all.add(self.ended(end, asked));
+            self.ends_of(&held);
+            if self.bound.is_over() {
+                self.ends.push(Ends::Open(Left::WHY.to_owned()));
+                break;
             }
         }
-        all
+        self.ends
     }
 
-    fn ended<'w>(&'w self, end: Ends, asked: Fate) -> Ways<'w, 'f> {
-        match end {
-            Ends::Is(fate, why) if fate == asked => Ways::yes(move || why.clone()),
-            Ends::Is(_, why) | Ends::Used(why) => Ways::no(move || why.clone()),
-            Ends::Open(why) => Ways::open(move || why.clone()),
-            Ends::On(..) | Ends::Passed => Ways::default(),
+    /// What becomes of it in the body where it lies.
+    fn ends_of(&mut self, held: &Held<'f>) {
+        let code = &self.program.bodies[held.body];
+        if held.local == 0 {
+            let why = format!("{} hands it back", short(code.facts.item));
+            return self.goes_out(why, held.holds, held.within.clone(), held);
+        }
+        let mut around = self.around(held);
+        if self.bound.is_over() {
+            return;
+        }
+        // Where it was looked at on each way, nobody has to ask what the function says of it besides.
+        if !self.passes_by(held, &around.sure, around.polled) {
+            let goes = &mut around.goes;
+            goes.retain(|(_, goes)| !matches!(goes, Goes::Out(_, As::Says, _)));
+        }
+        let goes: BTreeSet<Spot> = around.goes.iter().map(|(spot, _)| *spot).collect();
+        let sure = goes.union(&around.sure).copied().collect();
+        // A look decides only where the answer goes nowhere behind it, and what is not known only without a look.
+        for (spot, why) in &around.looks {
+            if self.ends_at(held, *spot, &goes, around.polled) {
+                self.ends.push(Ends::Looked(why.clone()));
+            }
+        }
+        for (spot, why) in &around.perhaps {
+            if self.ends_at(held, *spot, &sure, around.polled) {
+                self.ends.push(Ends::Open(why.clone()));
+            }
+        }
+        if self.passes_by(held, &around.stops, around.polled) {
+            let from = self.start_of(held);
+            self.ends.push(Ends::Is(
+                Fate::Lost,
+                match around.stops.is_empty() {
+                    true => format!("nothing looks at it at {from}"),
+                    false => format!("a way from {from} looks at it nowhere"),
+                },
+            ));
+        }
+        for (_, goes) in around.goes {
+            match goes {
+                Goes::On(next) => self.todo.push(Held {
+                    body: held.body,
+                    local: next.local,
+                    within: next.within,
+                    holds: next.holds,
+                    put: next.put,
+                    may_change: next.may_change,
+                    given: held.given.clone(),
+                }),
+                Goes::Into(given, spot) => {
+                    self.goes_into(given, spot, held.given.clone())
+                }
+                Goes::Out(why, holds, within) => self.goes_out(why, holds, within, held),
+                Goes::Lost(why) => self.ends.push(Ends::Is(Fate::Lost, why)),
+                Goes::Used(why) => self.ends.push(Ends::Looked(why)),
+                Goes::Open(why) => self.ends.push(Ends::Open(why)),
+            }
         }
     }
 
-    fn end_of_use(&self, spot: Spot, by: By, steps: &[Step<&str>]) -> Ends {
-        let at = self.told(spot);
-        let code = &self.bodies[spot.body];
-        // What an `.await` waits for lies in `Ready`.
-        let waited = matches!(steps, [Step::Variant("Ready"), Step::Field(_)]);
-        if !waited && steps.iter().any(|step| *step != Step::Behind) {
-            return Ends::Used(format!("looked at, {at}"));
+    fn start_of(&self, held: &Held) -> String {
+        match held.put {
+            Some(put) => self.program.told(put),
+            None => {
+                let item = self.program.bodies[held.body].facts.item;
+                format!("the start of {}", short(item))
+            }
         }
-        let block = &code.blocks()[spot.block];
-        match (by, &block.end) {
-            (By::Value(_), _) => {
-                let write = &block.writes[spot.at];
-                match &write.makes {
-                    Makes::Same | Makes::Borrow if write.to.steps.is_empty() => {
-                        Ends::On(spot.body, write.to.local)
-                    }
-                    Makes::VariantOf(of) if fits("Poll", of) => Ends::Passed,
-                    // What is needed behind an `.await` lies in the future itself.
-                    _ if code.facts.kind == Kind::Async => {
-                        Ends::Open(format!("an async function keeps it, {at}"))
-                    }
-                    _ => Ends::Used(format!("looked at, {at}")),
-                }
-            }
-            (By::Arg(arg), End::Call(call)) => {
-                let name = short(call.to);
-                if let Keeps::Lost = Keeps::of(call.to) {
-                    return Ends::Is(
-                        Fate::Lost,
-                        format!("{name} drops its failure, {at}"),
-                    );
-                }
-                if let Keeps::Said = Keeps::of(call.to) {
-                    let result = &call.result;
-                    let looks = result.local == 0
-                        || !result.steps.is_empty()
-                        || !code.uses(result.local).is_empty();
-                    return match looks {
-                        true => Ends::Used(format!("{name} is asked of it, {at}")),
-                        false => Ends::Is(
-                            Fate::Lost,
-                            format!("nothing looks at what {name} says, {at}"),
-                        ),
-                    };
-                }
-                if let Keeps::Handed = Keeps::of(call.to) {
-                    return match code.is_closure() {
-                        true => Ends::Open(format!(
-                            "a `?` hands it to whoever runs the closure, {at}"
-                        )),
-                        false => {
-                            Ends::Is(Fate::HandedOn, format!("a `?` hands it on, {at}"))
-                        }
-                    };
-                }
-                if let Keeps::All = Keeps::of(call.to)
-                    && arg == 0
-                    && call.result.steps.is_empty()
-                {
-                    return Ends::On(spot.body, call.result.local);
-                }
-                match self.body(spot.body, call.real) {
-                    _ if call.dynamic => {
-                        Ends::Open(format!("{name} is a trait's function, {at}"))
-                    }
-                    Some(body) if !self.bodies[body].is_closure() => {
-                        Ends::On(body, arg + 1)
-                    }
-                    _ => Ends::Used(format!("given to {name}, {at}")),
-                }
-            }
-            (By::Arg(_) | By::Switch, _) => Ends::Used(format!("looked at, {at}")),
+    }
+
+    /// Follows it into a function, and out again where that hands it back.
+    fn goes_into(&mut self, given: Given<'f>, spot: Spot, from: Option<Given<'f>>) {
+        let callers = self.callers.entry(given.clone()).or_default();
+        callers.insert((spot, from.clone()));
+        let outs = self.outs.get(&given).cloned().unwrap_or_default();
+        for (holds, within) in outs {
+            self.comes_back(holds, within, spot, from.clone());
+        }
+        self.todo.push(Held::of(given));
+    }
+
+    /// What goes to the caller goes on at each call by which the walk came in; where it began in this function, it is
+    /// handed on.
+    fn goes_out(&mut self, why: String, holds: As, within: Vec<In<'f>>, held: &Held<'f>) {
+        let Some(given) = held.given.clone() else {
+            let code = &self.program.bodies[held.body].facts;
+            self.ends.push(match holds {
+                As::Answer if code.kind == Kind::Closure => Ends::Open(format!(
+                    "the closure behind {} hands it back",
+                    self.start_of(held)
+                )),
+                As::Answer => Ends::Is(Fate::HandedOn, why),
+                As::Borrow | As::Says => Ends::Looked(why),
+            });
+            return;
+        };
+        let outs = self.outs.entry(given.clone()).or_default();
+        if !outs.insert((holds, within.clone())) {
+            return;
+        }
+        let callers = self.callers.get(&given).cloned().unwrap_or_default();
+        for (spot, from) in callers {
+            self.comes_back(holds, within.clone(), spot, from);
+        }
+    }
+
+    fn comes_back(
+        &mut self,
+        holds: As,
+        within: Vec<In<'f>>,
+        spot: Spot,
+        from: Option<Given<'f>>,
+    ) {
+        let Some(call) = self.program.call(spot) else {
+            return;
+        };
+        let at = self.program.told(spot);
+        match self.program.goes_to(spot.body, &call.result, within) {
+            To::Local(local, within) => self.todo.push(Held {
+                body: spot.body,
+                local,
+                within,
+                holds,
+                put: Some(spot),
+                may_change: false,
+                given: from,
+            }),
+            To::Stays => self.ends.push(Ends::Looked(format!("kept at {at}"))),
+            To::Untold => self.ends.push(Ends::Open(format!(
+                "kept at {at}, in something that is not followed"
+            ))),
+        }
+    }
+
+    /// Whether a way from where it is put comes to the end of the function, or to where another value is put in its place,
+    /// past all these `looks`. While it is `polled` it is asked for again until it is there.
+    fn passes_by(&self, held: &Held<'f>, looks: &BTreeSet<Spot>, polled: bool) -> bool {
+        let puts = self.puts_of(held, polled);
+        self.reach(held.body, From::of(held.put), looks, &puts)
+            .passes
+    }
+
+    /// Whether a way comes from where it is put to the look at `spot` and ends behind that, and comes to none of `others` on
+    /// it.
+    fn ends_at(
+        &self,
+        held: &Held<'f>,
+        spot: Spot,
+        others: &BTreeSet<Spot>,
+        polled: bool,
+    ) -> bool {
+        let puts = self.puts_of(held, polled);
+        let from = From::of(held.put);
+        self.reach(held.body, from, others, &puts).has(spot)
+            && self.reach(held.body, From::Use(spot), others, &puts).passes
+    }
+
+    fn puts_of(&self, held: &Held<'f>, polled: bool) -> BTreeSet<Spot> {
+        match polled {
+            true => BTreeSet::new(),
+            false => self.puts(held.body, &held.lies()),
         }
     }
 }

@@ -3,6 +3,7 @@
 
 mod actions;
 mod answer;
+mod answer_wakes;
 mod button;
 mod button_list;
 mod buttons;

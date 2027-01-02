@@ -23,6 +23,8 @@ mod exits;
 #[cfg(feature = "test-helpers")]
 pub mod github;
 #[cfg(feature = "test-helpers")]
+pub mod group;
+#[cfg(feature = "test-helpers")]
 mod helper;
 #[cfg(feature = "test-helpers")]
 pub mod knowledge;

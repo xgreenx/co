@@ -59,6 +59,10 @@ use co_core::{
 use co_fixtures::{
     Suite,
     company_session,
+    group::{
+        FORKS,
+        KILLS,
+    },
     logs::Warnings,
     staff::{
         held,
@@ -555,6 +559,26 @@ fn a_wake_is_ended_with_every_process_of_its_group() {
     assert_eq!(status.signal(), Some(15), "the leader got SIGTERM");
     said.rest(STARTS_WITHIN)
         .expect("the group's child ends with it");
+}
+
+/// Breaks: kill the group of a wake once, and on macOS a command that its claude starts at that moment lives on.
+#[test]
+fn a_wake_that_is_killed_leaves_no_command_it_was_starting() {
+    let (_dir, _git, machine) = machine();
+    for nth in 0..KILLS {
+        let mut leader = Command::new("sh")
+            .args(["-c", &format!("echo started; {FORKS}")])
+            .process_group(0)
+            .stdout(Stdio::piped())
+            .spawn()
+            .expect("a group leader");
+        let said = Said::of(leader.stdout.take().expect("its output"));
+        said.until("started", STARTS_WITHIN).expect("it starts");
+        machine.end(leader.id(), true).expect("the group ends");
+        leader.wait().expect("the leader's status");
+        said.rest(STARTS_WITHIN)
+            .unwrap_or_else(|| panic!("the group of kill {nth} lives on"));
+    }
 }
 
 /// A daemon over a copy of a store, in a home of its own.

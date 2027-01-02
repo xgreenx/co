@@ -29,6 +29,7 @@ use co_core::{
     CompanySession,
     Home,
     IfThere as _,
+    LeadsGroup as _,
     Pid,
     Presence,
     Refusal,
@@ -389,8 +390,11 @@ impl Processes for Machine {
             .ok()
             .and_then(RawPid::from_raw)
             .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidInput))?;
-        let signal = if hard { Signal::KILL } else { Signal::TERM };
-        kill_process_group(group, signal).map_err(io::Error::from)
+        if hard {
+            group.kill_group();
+            return Ok(());
+        }
+        kill_process_group(group, Signal::TERM).map_err(io::Error::from)
     }
 
     /// The first `cwd` of a transcript of `conversation`, in any project, that is a folder.

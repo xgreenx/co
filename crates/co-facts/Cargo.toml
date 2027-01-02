@@ -15,8 +15,12 @@ test = false
 bench = false
 
 [dependencies]
+# crc32fast: whether a file of functions' code is as it was written.
+crc32fast.workspace = true
+postcard.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+thiserror.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

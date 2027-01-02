@@ -40,6 +40,11 @@
 //! a place and `in F` are joined on each way, others are read apart. `here` behind `after` or `then` leaves out whatever
 //! runs the function. A value of which only a part is from there is a no for `not`, and is not known otherwise.
 //!
+//! An answer is followed into a tuple, a struct and a variant, and into functions of ours. A borrow of it, a copy and what
+//! `is_ok`, `==` and their like say of it have to be looked at on each way too; one on which a log line is switched off is a
+//! way. What is put into a list that the function made, taken by a closure or given to a function that no rule is about is
+//! not known.
+//!
 //! What the facts do not tell is never counted as a yes or a no. A check ends at its [`Bound`], and what it has not reached
 //! by then is not known. Only where the time ends it before its steps do may another run answer more, and the answer says
 //! that it is not finished.
@@ -47,11 +52,16 @@
 //! Once a function is handed on, whatever runs one that the code does not name there may run it: a function out of a
 //! field or a list, behind `dyn`, in a `Drop`, an operator, an iterator, a future or a value made at its first use. Behind
 //! such a call a question about `after` or `then` is a [`Truth::DoesNotHoldUnless`] where one way lacks the step but for
-//! it, and a [`Truth::HoldsUnless`] where all else is known to hold. Three ways are not seen, and an answer does not count them:
+//! it, and a [`Truth::HoldsUnless`] where all else is known to hold. Behind a call of an async function of ours it is not
+//! known: that makes a future, and the facts do not tell whether somebody waited for it. Six ways are not seen, and an answer
+//! does not count them:
 //!
 //! - what a panic hook, a signal handler or `atexit` runs
 //! - what a thread that was started elsewhere runs meanwhile
+//! - that a field is set with the whole of what it lies in, as by `*tip = Tip { .. }`
+//! - that a field is changed by the caller to whom its function hands a borrow of it
 //! - a function in a private field of another crate's type, where the type does not show it
+//! - that an async function of another crate runs only where somebody waits for it: its call counts as its run
 
 #![deny(dead_code)]
 #![deny(missing_docs)]
@@ -71,6 +81,7 @@ mod closures;
 mod deeds;
 pub mod facts;
 mod fate;
+mod lent;
 mod names;
 mod order;
 mod origin;
