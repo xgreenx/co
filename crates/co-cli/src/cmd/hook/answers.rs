@@ -448,7 +448,6 @@ impl Taker {
         let Answers { folder } = &self.answers;
         if !folder.is_dir() {
             folder.make_own()?;
-            return Ok(0);
         }
         if let (Some(at), Some(line)) = (self.goes_on, &self.line) {
             Kept(&folder.join(AWAITED)).append(&Awaited {

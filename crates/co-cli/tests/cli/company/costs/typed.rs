@@ -487,6 +487,8 @@ pub(super) const UNMEASURED: &[&str] = &[
     "handover",
     "harness cli",
     "harness run",
+    "hook bring",
+    "hook brought",
     "hook triggers",
     "init",
     "lock",

@@ -815,13 +815,14 @@ fn the_mod_brings_no_answer_past_the_conversation() -> Outcome {
     let last = chat.brings(line, None, (&[], 0))?;
     assert!(last[0].text.contains(STOP), "{}", last[0].text);
     let main = world.clone.join("src/main.rs");
-    chat.carried(&[main.clone()])?;
+    chat.carried(std::slice::from_ref(&main))?;
     assert!(main.exists());
     Ok(())
 }
 
 /// Breaks: let a hook bring what the mod of its session does, as an answer from the background behind another tool; take the word of
-/// the session around it for its own; print the answer where no hook ran yet; or lose who reads what goes on in the background.
+/// the session around it for its own; print the answer where no hook ran yet; or lose who reads what goes on in the background
+/// where that is the first call.
 #[test]
 fn a_hook_leaves_the_answers_to_the_mod_of_its_session() -> Outcome {
     let world = World::new()?;
@@ -833,8 +834,7 @@ fn a_hook_leaves_the_answers_to_the_mod_of_its_session() -> Outcome {
         carries: Asks::NAME,
     };
     let line = "\"$CO\" code stop";
-    let ran = chat.runs(line)?;
-    assert!(ran.stdout.starts_with(FOLLOWS), "{ran}");
+    // Claude Code runs this hook as soon as the line is in the background, before the line wrote anything.
     let gone = Response {
         background_task_id: Some("b1"),
         ..Response::default()
@@ -843,11 +843,13 @@ fn a_hook_leaves_the_answers_to_the_mod_of_its_session() -> Outcome {
         chat.answered(line, None, gone)?.updated_tool_output.stdout,
         ""
     );
+    let ran = chat.runs(line)?;
+    assert!(ran.stdout.starts_with(FOLLOWS), "{ran}");
     assert_eq!(chat.failed(line)?.additional_context, "");
     assert_eq!(chat.prompted()?.additional_context, "");
     let told = chat.brings("ls", None, (&[], 600_000))?;
     assert!(told[0].text.contains(STOP), "{}", told[0].text);
-    chat.carried(&[told[0].file.clone()])?;
+    chat.carried(std::slice::from_ref(&told[0].file))?;
 
     let within = Chat {
         carries: "5f1c-a7",
