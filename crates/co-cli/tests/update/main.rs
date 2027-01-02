@@ -183,6 +183,7 @@ use co_core::{
     ShortSha as _,
     StaffLimits,
     SystemClock,
+    TestFolder,
     VersionTried,
     WATCHER,
     Whole as _,
@@ -9620,10 +9621,7 @@ fn the_daemon_serves_update_failed_once_per_failure_and_refuses_a_caller_s_words
     fs::write(store.root().join("staff").join("events.jsonl"), &*STAFF)
         .expect("the staff");
     store.root().commit_paths(&["."], "staff");
-    let home = tempfile::Builder::new()
-        .prefix("co")
-        .tempdir_in("/tmp")
-        .expect("a home");
+    let home = TestFolder::open().expect("a home");
     let daemon = Daemon::at(
         &Build::compiled(),
         Home::at(home.path()),

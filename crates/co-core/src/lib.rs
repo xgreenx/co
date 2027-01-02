@@ -70,6 +70,7 @@ mod stand;
 mod stored;
 mod subject;
 mod test_command;
+mod test_folder;
 mod test_path;
 mod text;
 mod there;
@@ -469,6 +470,7 @@ pub use test_command::{
     TestCommand,
     TestLanguage,
 };
+pub use test_folder::TestFolder;
 pub use test_path::TestPath;
 pub use text::{
     Beginning,

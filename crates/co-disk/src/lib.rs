@@ -25,6 +25,7 @@ mod users;
 pub use finished::{
     Answers,
     Asks,
+    Checkouts,
     Ends,
     EndsFolders,
     Finished,

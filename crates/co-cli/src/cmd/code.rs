@@ -155,6 +155,9 @@ const LINE: usize = 240;
 /// What stands behind code that is told without all that is around it.
 const MORE: &str = "\n`--callers 1` prints the callers whole, and `--around` adds the types, the tests and what it calls.\n";
 
+/// The bytes of an answer that each session shows whole.
+const SHORT: usize = 10_000;
+
 /// What stands before the places of a text.
 const BY_LETTERS: &str = "\nThe lines told here were found by a search for letters, not by the compiler's facts, and so was the code \
                           below that is marked `by letters`.\n";
@@ -1984,7 +1987,7 @@ impl Indexed {
         told += &others;
         told += &histories.text;
         // Only an answer that is brought into a conversation may find no room.
-        let may_lack = reader.is_some() && told.len() > Printed::MOST / 2;
+        let may_lack = reader.is_some() && told.len() > SHORT;
         let essential = may_lack.then(|| {
             let command = self.command(&[]);
             format!(

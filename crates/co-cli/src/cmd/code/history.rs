@@ -386,7 +386,13 @@ impl Indexed {
             )));
         }
         for subject in &subjects {
-            told.add(self.commits(source, (question, subject))?);
+            let one = self.commits(source, (question, subject));
+            told.add(one.unwrap_or_else(|error| {
+                let changed = subject.told("");
+                Histories::of(format!(
+                    "\n## History of `{what}`\nWhich commits {changed} is not told: {error}\n"
+                ))
+            }));
         }
         Ok(told)
     }

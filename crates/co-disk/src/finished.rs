@@ -1,6 +1,6 @@
 //! The folders in which somebody worked on what is done: a clone or a work tree goes once its pull request is merged or
 //! closed, or once nobody changed it for long, and only where GitHub holds all that it has. One without git is named to
-//! its owner and stays.
+//! its owner and stays. What ended tests left goes too, and so do the checkouts that cargo made and nobody needs.
 
 use std::{
     cmp::Reverse,
@@ -75,8 +75,10 @@ use crate::{
 };
 
 mod answers;
+mod checkouts;
 mod holds;
 mod needed;
+mod tests;
 
 pub use answers::Answers;
 pub(crate) use answers::Holds;
@@ -85,6 +87,7 @@ use answers::{
     Says,
     Stood,
 };
+pub use checkouts::Checkouts;
 use needed::Borrowed;
 
 /// The file in a folder in which its owner says, in a line, why it stays. It goes with the folder.
@@ -110,6 +113,10 @@ pub struct FinishedRules {
     trial: SignedDuration,
     /// The names of the folders that programs write again: what git ignores elsewhere counts as unsaved.
     rebuilt: BTreeSet<String>,
+    /// Where the folders of tests stand, of which those go whose test ended; none where each stays.
+    tests: Option<PathBuf>,
+    /// Which of cargo's checkouts go; none where each stays.
+    checkouts: Option<Checkouts>,
 }
 
 /// [`FinishedRules`] as the settings write them.
@@ -121,6 +128,8 @@ struct Written {
     rests: SignedDuration,
     trial: SignedDuration,
     rebuilt: BTreeSet<String>,
+    tests: Option<PathBuf>,
+    checkouts: Option<Checkouts>,
 }
 
 impl TryFrom<Written> for FinishedRules {
@@ -132,6 +141,8 @@ impl TryFrom<Written> for FinishedRules {
             rests,
             trial,
             rebuilt,
+            tests,
+            checkouts,
         }: Written,
     ) -> Result<FinishedRules, String> {
         if !rests.is_positive() || !trial.is_positive() {
@@ -142,6 +153,8 @@ impl TryFrom<Written> for FinishedRules {
             rests,
             trial,
             rebuilt,
+            tests,
+            checkouts,
         })
     }
 }
@@ -337,7 +350,7 @@ struct Of<'c> {
 }
 
 /// What a round wrote down so far.
-struct Notes {
+pub(crate) struct Notes {
     round: Round,
     answers: Answers,
 }
@@ -539,6 +552,8 @@ impl Finished<'_> {
             };
             self.settle(&mut notes, of, judged, log);
         }
+        self.end_tests(&mut notes, log);
+        self.end_checkouts(&mut notes.round, log);
         let Notes {
             mut round,
             answers: found,
