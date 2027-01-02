@@ -118,6 +118,27 @@ impl Name {
     }
 }
 
+impl Step {
+    /// The names of the arguments or the fields that its places have.
+    fn given<'n>(&'n self, program: &'n Program<'_>) -> BTreeSet<&'n str> {
+        match self.does {
+            Does::Call => {
+                let own = program.own().iter().copied();
+                let paths = self.name.among(own).unwrap_or_default();
+                let bodies = paths.into_iter().flat_map(|path| program.bodies_of(path));
+                let given = bodies.flat_map(|body| program.bodies[*body].all_given());
+                given.collect()
+            }
+            Does::Make => {
+                let paths = self.name.among(program.made()).unwrap_or_default();
+                let fields = paths.into_iter().flat_map(|path| program.fields_of(path));
+                fields.copied().collect()
+            }
+            Does::Set | Does::Read => [last(&self.name.said)].into(),
+        }
+    }
+}
+
 /// A place that a check is about.
 struct Place<'f> {
     spot: Spot,
@@ -1120,35 +1141,8 @@ impl<'p, 'f> Run<'p, 'f> {
         let Find::Steps(steps) = find else {
             return Ok(());
         };
-        let mut names: BTreeSet<&str> = BTreeSet::new();
-        for step in steps {
-            match step.does {
-                Does::Call => {
-                    let paths = step
-                        .name
-                        .among(program.own().iter().copied())
-                        .unwrap_or_default();
-                    let bodies =
-                        paths.into_iter().flat_map(|path| program.bodies_of(path));
-                    for body in bodies {
-                        for given in program.bodies[*body].all_given() {
-                            names.insert(given);
-                        }
-                    }
-                }
-                Does::Make => {
-                    let paths = step.name.among(program.made()).unwrap_or_default();
-                    for field in
-                        paths.into_iter().flat_map(|path| program.fields_of(path))
-                    {
-                        names.insert(field);
-                    }
-                }
-                Does::Set | Does::Read => {
-                    names.insert(last(&step.name.said));
-                }
-            }
-        }
+        let names = steps.iter().flat_map(|step| step.given(program));
+        let names: BTreeSet<&str> = names.collect();
         let calls = steps.iter().filter(|step| step.does == Does::Call).count();
         let what = match calls {
             0 => "field",
