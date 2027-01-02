@@ -38,11 +38,6 @@ pub enum Wrong {
     /// The check has no line `must`.
     #[error("the check has no line `must`: what has to hold there?")]
     Aimless,
-    /// `not after`, which would hold where it ran on some ways.
-    #[error(
-        "`not after` is not asked: `not maybe after call of` holds where it ran on no way"
-    )]
-    SomeWays,
     /// It is asked of a place that has no such thing.
     #[error("`{asked}` is asked of `{of}` alone")]
     Unfit {
@@ -108,7 +103,7 @@ pub(crate) enum Ask {
     Given(Name, From),
     /// One of these functions ran before, on every way. That it ran, not how it ended.
     After(Name),
-    /// One of them may have run before, in the same function.
+    /// One of them ran before on some way.
     MaybeAfter(Name),
     /// A `?` leaves there.
     ByQuestion,
@@ -367,10 +362,7 @@ impl<'t> Words<'t> {
                         `by ?`, `out of a loop` or `names every variant`";
         let first = self.want(expected)?;
         Ok(match first.said.as_str() {
-            "not" => match self.ask()? {
-                Ask::After(_) => return Err(first.wrong(Wrong::SomeWays)),
-                ask => Ask::Not(Box::new(ask)),
-            },
+            "not" => Ask::Not(Box::new(self.ask()?)),
             "in" => Ask::In(self.named()?),
             "arg" | "field" => {
                 let which = self.want("its name or its number from 1")?;

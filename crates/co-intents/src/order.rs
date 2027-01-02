@@ -12,12 +12,17 @@ use crate::{
         Program,
         Spot,
     },
-    truth::Truth,
+    truth::Ways,
 };
-use std::collections::BTreeSet;
-
-/// How many callers up a way is followed.
-const FAR: usize = 6;
+use std::{
+    cell::RefCell,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+        HashMap,
+    },
+    rc::Rc,
+};
 
 /// Who runs one of some functions, and who does so each time.
 pub(crate) struct Order<'p, 'f> {
@@ -30,6 +35,7 @@ pub(crate) struct Order<'p, 'f> {
     always: BTreeSet<usize>,
     /// Whether one of them, or one that may run it, is handed on as a value.
     handed: bool,
+    known: RefCell<HashMap<usize, Rc<Steps>>>,
 }
 
 impl<'p, 'f> Order<'p, 'f> {
@@ -37,6 +43,7 @@ impl<'p, 'f> Order<'p, 'f> {
         let mut order = Self {
             program,
             handed: false,
+            known: RefCell::new(HashMap::new()),
             may: BTreeSet::new(),
             always: BTreeSet::new(),
             of,
@@ -181,81 +188,103 @@ impl<'p, 'f> Order<'p, 'f> {
         given.then(|| format!("{name} is handed a function that runs it"))
     }
 
-    /// Whether one of them has run on every way to `spot`, in its function or in each of its callers.
-    pub(crate) fn after(&self, spot: Spot) -> Truth {
-        self.after_up(spot, FAR)
-    }
-
-    fn after_up(&self, spot: Spot, far: usize) -> Truth {
-        let here = self.after_here(spot);
+    /// What the ways to `spot` say of whether one of them ran before: in its function, and where that leaves it open, in
+    /// whatever runs the function, each place once.
+    pub(crate) fn before(&self, spot: Spot) -> Ways {
         let program = self.program;
-        let code = &program.bodies[spot.body];
-        let name = short(&code.facts.path);
-        if here == Truth::Holds {
-            return here;
-        }
-        if far == 0 {
-            return here.or(Truth::unknown(format!("the way to {name} is too long")));
-        }
-        if code.is_closure() {
-            let Some(maker) = program.maker(spot.body) else {
-                return here.or(Truth::unknown("where its closure is made is not told"));
-            };
-            let around = self.after_up(maker, far - 1);
-            let code = &program.bodies[maker.body];
-            let later = code.calls().any(|(_, call)| {
-                self.does_run(maker.body, call)
-                    || self.may_run(maker.body, call).is_some()
-            });
-            return here.or(if later {
-                around.unless_told(|| Some("its closure may run later".to_owned()))
-            } else {
-                around
-            });
-        }
-        let path = &code.facts.path;
-        let mut up = None;
-        for caller in program.callers(path) {
-            let one = match self.after_up(*caller, far - 1) {
-                Truth::DoesNotHold(why) if why.is_empty() => Truth::DoesNotHold(format!(
-                    "not where {name} is called, {}",
-                    program.told(*caller)
-                )),
-                told => told,
-            };
-            up = Some(up.map_or(one.clone(), |up: Truth| up.and(one)));
-        }
-        if !program.handed(path).is_empty() || code.facts.implements.is_some() {
-            let open =
-                Truth::unknown(format!("{name} is also run where no call names it"));
-            up = Some(up.map_or(open.clone(), |up| up.and(open)));
-        }
-        up.map_or(here.clone(), |up| here.or(up))
-    }
-
-    fn after_here(&self, spot: Spot) -> Truth {
-        let code = &self.program.bodies[spot.body];
-        let runs = self.runs(spot.body);
-        if !code.reached(&[0], &runs)[spot.block] {
-            return Truth::Holds;
-        }
-        let open = code.calls().find_map(|(block, call)| {
-            if runs.contains(&block) || !code.behind(block)[spot.block] {
-                return None;
+        let mut all = Ways::default();
+        let mut seen = BTreeSet::from([spot]);
+        let mut todo = vec![spot];
+        while let Some(spot) = todo.pop() {
+            let (here, goes_on) = self.here(spot);
+            all.add(here);
+            if !goes_on {
+                continue;
             }
-            let how = self.may_run(spot.body, call)?;
-            Some(format!("{how}, line {}", call.line))
-        });
-        open.map_or(Truth::NO, Truth::NotKnown)
+            let name = short(&program.bodies[spot.body].facts.path);
+            let closure = program.bodies[spot.body].is_closure();
+            let (runs, unseen) = program.runs_of(spot.body);
+            if runs.is_empty() && unseen.is_none() {
+                all.add(Ways::no(format!("nothing that leads to {name} runs it")));
+            }
+            if let Some(why) = unseen {
+                all.add(Ways::open(why));
+            }
+            for run in runs {
+                // A closure runs later than it is made: what runs in between is not told.
+                let later = closure && self.here(run).1 && self.is_run_in(run.body);
+                if later {
+                    all.add(Ways::open(format!(
+                        "the closure made at {} may run later",
+                        program.told(run)
+                    )));
+                } else if seen.insert(run) {
+                    todo.push(run);
+                }
+            }
+            if all.full() {
+                break;
+            }
+        }
+        all
     }
 
-    /// Whether one of them may have run before `spot` in the same function.
-    pub(crate) fn maybe_after(&self, spot: Spot) -> Truth {
-        let code = &self.program.bodies[spot.body];
-        let before = |block: usize| code.behind(block)[spot.block];
-        if self.runs(spot.body).into_iter().any(before) {
-            return Truth::Holds;
-        }
-        self.after_here(spot)
+    /// Whether a body runs one of them somewhere, or may.
+    fn is_run_in(&self, body: usize) -> bool {
+        let steps = self.steps(body);
+        !steps.sure.is_empty() || !steps.maybe.is_empty()
     }
+
+    /// What the ways from the start of its function to `spot` say, and whether one of them says nothing.
+    fn here(&self, spot: Spot) -> (Ways, bool) {
+        let code = &self.program.bodies[spot.body];
+        let steps = self.steps(spot.body);
+        let leads = |block: &usize| code.behind(*block)[spot.block];
+        let mut ways = Ways::default();
+        if let Some(block) = steps.sure.iter().copied().find(leads) {
+            let at = Spot {
+                block,
+                at: code.blocks()[block].writes.len(),
+                ..spot
+            };
+            ways.add(Ways::yes(format!("it runs at {}", self.program.told(at))));
+        }
+        if !code.reached(&[0], &steps.sure)[spot.block] {
+            return (ways, false);
+        }
+        let perhaps: Vec<_> = steps.maybe.iter().filter(|(at, _)| leads(at)).collect();
+        if let Some((_, why)) = perhaps.first() {
+            ways.add(Ways::open(why.as_str()));
+        }
+        let mut stops = steps.sure.clone();
+        stops.extend(perhaps.iter().map(|(block, _)| **block));
+        (ways, code.reached(&[0], &stops)[spot.block])
+    }
+
+    /// The blocks of a body that run one of them.
+    fn steps(&self, body: usize) -> Rc<Steps> {
+        if let Some(steps) = self.known.borrow().get(&body) {
+            return Rc::clone(steps);
+        }
+        let sure = self.runs(body);
+        let calls = self.program.bodies[body].calls();
+        let maybe = calls.filter(|(block, _)| !sure.contains(block));
+        let maybe = maybe.filter_map(|(block, call)| {
+            let how = self.may_run(body, call)?;
+            Some((block, format!("{how}, line {}", call.line)))
+        });
+        let steps = Rc::new(Steps {
+            maybe: maybe.collect(),
+            sure,
+        });
+        self.known.borrow_mut().insert(body, Rc::clone(&steps));
+        steps
+    }
+}
+
+/// The blocks of a body behind which one of some functions has run.
+struct Steps {
+    sure: BTreeSet<usize>,
+    /// Where it may have, and how.
+    maybe: BTreeMap<usize, String>,
 }

@@ -22,7 +22,6 @@ use crate::{
     origin::{
         Origin,
         Source,
-        Ways,
     },
     program::{
         Code,
@@ -36,11 +35,18 @@ use crate::{
         From,
         Name,
     },
-    truth::Truth,
+    truth::{
+        Asked,
+        Truth,
+        Ways,
+    },
 };
-use std::collections::{
-    BTreeMap,
-    BTreeSet,
+use std::{
+    cell::RefCell,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
 };
 use thiserror::Error;
 
@@ -113,13 +119,12 @@ struct Branches<'f> {
 }
 
 /// What a check asks, with its names found in the code.
-enum Question<'p, 'f> {
+enum Question<'c, 'p, 'f> {
     Not(Box<Self>),
     Either(Vec<Self>),
     In(BTreeSet<&'f str>),
-    Given(&'p Name, Source<'f>, Ways),
-    After(Order<'p, 'f>),
-    MaybeAfter(Order<'p, 'f>),
+    Given(&'c Name, RefCell<Origin<'p, 'f>>, Asked),
+    After(Order<'p, 'f>, Asked),
     Mark,
     OutOfLoop,
     NamesAll,
@@ -139,23 +144,19 @@ impl Check {
             meant: Vec::new(),
         };
         let places = run.places(&self.find)?;
-        let only = run.questions(&self.only, &self.find, Ways::Every)?;
-        let must = run.questions(&self.must, &self.find, Ways::Every)?;
+        let only = run.questions(&self.only, &self.find, Asked::Every)?;
+        let must = run.questions(&self.must, &self.find, Asked::Every)?;
         let (mut found, mut left) = (Vec::new(), 0);
         for place in &places {
-            let all = |asks: &[Question<'_, '_>]| {
-                let holds = asks.iter().map(|ask| run.holds(place, ask));
-                holds.fold(Truth::Holds, Truth::and)
-            };
-            let truth = match all(&only) {
+            let truth = match run.all(place, &only) {
                 Truth::DoesNotHold(_) => {
                     left += 1;
                     continue;
                 }
-                Truth::Holds => all(&must),
+                Truth::Holds => run.all(place, &must),
                 Truth::NotKnown(why) => {
                     let why = format!("whether it is meant: {why}");
-                    all(&must).unless_told(|| Some(why))
+                    run.all(place, &must).or_unknown(|| why)
                 }
             };
             found.push(run.found(place, truth));
@@ -175,11 +176,10 @@ impl<'p, 'f> Run<'p, 'f> {
     fn found(&self, place: &Place<'f>, truth: Truth) -> Found {
         let code = &self.program.bodies[place.spot.body].facts;
         let truth = match place.kind {
-            Kind::Handed => truth.unless_told(|| {
-                Some("it is handed on here, and called elsewhere".to_owned())
-            }),
-            Kind::Maybe(_) => truth.unless_told(|| {
-                Some("a trait's function is called, which may be this one".to_owned())
+            Kind::Handed => truth
+                .or_unknown(|| "it is handed on here, and called elsewhere".to_owned()),
+            Kind::Maybe(_) => truth.or_unknown(|| {
+                "a trait's function is called, which may be this one".to_owned()
             }),
             _ => truth,
         };
@@ -337,13 +337,10 @@ impl<'p, 'f> Run<'p, 'f> {
         &mut self,
         asks: &'c [Ask],
         find: &Find,
-        ways: Ways,
-    ) -> Result<Vec<Question<'c, 'f>>, Refused>
-    where
-        'p: 'c,
-    {
+        asked: Asked,
+    ) -> Result<Vec<Question<'c, 'p, 'f>>, Refused> {
         asks.iter()
-            .map(|ask| self.question(ask, find, ways))
+            .map(|ask| self.question(ask, find, asked))
             .collect()
     }
 
@@ -351,18 +348,18 @@ impl<'p, 'f> Run<'p, 'f> {
         &mut self,
         ask: &'c Ask,
         find: &Find,
-        ways: Ways,
-    ) -> Result<Question<'c, 'f>, Refused>
-    where
-        'p: 'c,
-    {
+        asked: Asked,
+    ) -> Result<Question<'c, 'p, 'f>, Refused> {
         let program = self.program;
         Ok(match ask {
-            // What is not so on any way is asked of each, so a `not` turns it.
-            Ask::Not(ask) => {
-                Question::Not(Box::new(self.question(ask, find, ways.turned())?))
-            }
-            Ask::Either(asks) => Question::either(self.questions(asks, find, ways)?),
+            Ask::Not(ask) => match &**ask {
+                // What ways are asked of is not so where it is so on none.
+                Ask::Given(..) | Ask::After(_) | Ask::MaybeAfter(_) => {
+                    self.question(ask, find, Asked::No)?
+                }
+                ask => Question::Not(Box::new(self.question(ask, find, asked)?)),
+            },
+            Ask::Either(asks) => Question::either(self.questions(asks, find, asked)?),
             Ask::In(name) => {
                 Question::In(self.named(name, program.own(), "function of ours")?)
             }
@@ -379,15 +376,16 @@ impl<'p, 'f> Run<'p, 'f> {
                             self.named(name, program.fields(), "field that is read")?;
                     }
                 }
-                Question::Given(which, source, ways)
+                let origin = Origin::new(program, source);
+                Question::Given(which, RefCell::new(origin), asked)
             }
-            Ask::After(name) => {
+            Ask::After(name) | Ask::MaybeAfter(name) => {
                 let of = self.named(name, program.functions(), "function")?;
-                Question::After(Order::new(program, of))
-            }
-            Ask::MaybeAfter(name) => {
-                let of = self.named(name, program.functions(), "function")?;
-                Question::MaybeAfter(Order::new(program, of))
+                let asked = match (ask, asked) {
+                    (Ask::MaybeAfter(_), Asked::Every) => Asked::Some,
+                    _ => asked,
+                };
+                Question::After(Order::new(program, of), asked)
             }
             Ask::ByQuestion => Question::Mark,
             Ask::OutOfLoop => Question::OutOfLoop,
@@ -429,7 +427,7 @@ impl<'p, 'f> Run<'p, 'f> {
         Err(which.refused(format!("no {what} is called `{}`: {known}", which.said)))
     }
 
-    fn holds(&self, place: &Place<'f>, ask: &Question<'_, 'f>) -> Truth {
+    fn holds(&self, place: &Place<'f>, ask: &Question<'_, 'p, 'f>) -> Truth {
         let program = self.program;
         let code = &program.bodies[place.spot.body];
         match ask {
@@ -441,14 +439,18 @@ impl<'p, 'f> Run<'p, 'f> {
             Question::In(functions) => {
                 Truth::of(functions.contains(code.facts.item.as_str()))
             }
-            Question::Given(which, source, ways) => match self.given(place, which) {
-                Ok(value) => Origin::new(program, source, *ways).of(place.spot, value),
+            Question::Given(which, origin, asked) => match self.given(place, which) {
+                Ok(value) => origin.borrow_mut().of(place.spot, value).read(*asked),
                 Err(why) => Truth::NotKnown(why),
             },
-            Question::After(order) if self.fails_by(place, order) => Truth::NO,
-            Question::After(order) => order.after(place.spot),
-            Question::MaybeAfter(order) if self.fails_by(place, order) => Truth::NO,
-            Question::MaybeAfter(order) => order.maybe_after(place.spot),
+            Question::After(order, asked) => {
+                let ways = if self.fails_by(place, order) {
+                    Ways::no("it is that step itself which failed")
+                } else {
+                    order.before(place.spot)
+                };
+                ways.read(*asked)
+            }
             Question::Mark => Truth::of(self.question_mark(place).is_some()),
             Question::OutOfLoop => Truth::of(code.leaves_loop(place.spot.block)),
             Question::NamesAll => match &place.kind {
@@ -456,6 +458,11 @@ impl<'p, 'f> Run<'p, 'f> {
                 _ => Truth::NO,
             },
         }
+    }
+
+    fn all(&self, place: &Place<'f>, asks: &[Question<'_, 'p, 'f>]) -> Truth {
+        let holds = asks.iter().map(|ask| self.holds(place, ask));
+        holds.fold(Truth::Holds, Truth::and)
     }
 
     /// The value that a place gives as `which`.
@@ -514,26 +521,27 @@ impl<'p, 'f> Run<'p, 'f> {
     }
 }
 
-impl Question<'_, '_> {
+impl Question<'_, '_, '_> {
     /// One of several. Where they ask the same argument, its value may come from one source on one way and from another
     /// on the next.
     fn either(asks: Vec<Self>) -> Self {
         let mut joined: Vec<Self> = Vec::new();
         for ask in asks {
-            let Self::Given(which, source, ways) = ask else {
+            let Self::Given(which, origin, asked) = ask else {
                 joined.push(ask);
                 continue;
             };
             let same = joined.iter_mut().find_map(|one| match one {
-                Self::Given(of, into, _) if of.said == which.said => Some(into),
+                Self::Given(of, into, how) if of.said == which.said && *how == asked => {
+                    Some(into)
+                }
                 _ => None,
             });
             match same {
-                Some(into) => {
-                    into.calls.extend(source.calls);
-                    into.fields.extend(source.fields);
+                Some(into) if asked != Asked::No => {
+                    into.get_mut().join(origin.into_inner());
                 }
-                None => joined.push(Self::Given(which, source, ways)),
+                _ => joined.push(Self::Given(which, origin, asked)),
             }
         }
         Self::Either(joined)

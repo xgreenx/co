@@ -372,3 +372,60 @@ pub mod records {
         }
     }
 }
+
+/// Values that go through many functions, through one that calls itself, and out of an object that holds more.
+pub mod ways {
+    use super::*;
+
+    fn sixth(store: &Store, path: &str) {
+        store.write(path).ok();
+    }
+
+    fn fifth(store: &Store, path: &str) {
+        sixth(store, path);
+    }
+
+    fn fourth(store: &Store, path: &str) {
+        fifth(store, path);
+    }
+
+    fn third(store: &Store, path: &str) {
+        fourth(store, path);
+    }
+
+    fn second(store: &Store, path: &str) {
+        third(store, path);
+    }
+
+    pub fn first(store: &Store, home: &Home) {
+        second(store, &home.path());
+        again(store, &home.path(), 3);
+    }
+
+    fn again(store: &Store, path: &str, times: u32) {
+        if times > 0 {
+            again(store, path, times - 1);
+        }
+        store.write(path).ok();
+    }
+
+    pub struct Holder {
+        path: String,
+        left: String,
+    }
+
+    impl Holder {
+        fn left(&self) -> String {
+            self.left.clone()
+        }
+    }
+
+    pub fn from_left(store: &Store, home: &Home) -> String {
+        let holder = Holder {
+            path: home.path(),
+            left: "/tmp".to_owned(),
+        };
+        store.write(&holder.left()).ok();
+        holder.path
+    }
+}

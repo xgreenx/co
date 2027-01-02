@@ -60,15 +60,6 @@ fn a_check_without_its_lines_is_refused() {
     );
 }
 
-#[test]
-fn not_after_is_refused() {
-    assert_eq!(
-        misread("check it\nfind call of a\nmust in b or not after call of c"),
-        "line 3, column 14: `not after` is not asked: `not maybe after call of` holds where \
-         it ran on no way"
-    );
-}
-
 /// Asked of a call it could only be answered with a no that means nothing.
 #[test]
 fn what_a_place_does_not_have_is_not_asked() {

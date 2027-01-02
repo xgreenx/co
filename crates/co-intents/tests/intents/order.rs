@@ -35,7 +35,7 @@ fn one_call_stands_behind_another() {
 #[test]
 fn one_call_never_stands_behind_another() {
     assert_eq!(
-        says("find call of act\nmust not maybe after call of checked"),
+        says("find call of act\nmust not after call of checked"),
         told([
             ("behind", Not),
             ("behind_ignored", Not),
@@ -43,11 +43,26 @@ fn one_call_never_stands_behind_another() {
             ("behind_on_one_way", Not),
             ("behind_another", Not),
             ("behind_some", Open),
-            ("inner", Holds),
+            ("inner", Not),
             ("behind_closure", Open),
             ("behind_handed", Open),
             ("behind_given", Open),
             ("behind_trait", Open),
+        ])
+    );
+}
+
+#[test]
+fn one_call_stands_behind_another_on_some_way() {
+    assert_eq!(
+        says(
+            "find call of act\nwhere in before or in behind_on_one_way or in inner\n\
+              must maybe after call of checked"
+        ),
+        told([
+            ("before", Not),
+            ("behind_on_one_way", Holds),
+            ("inner", Holds)
         ])
     );
 }

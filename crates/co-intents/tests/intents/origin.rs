@@ -31,9 +31,12 @@ fn every_caller_gives_a_function_what_another_one_answers() {
             ("from_cell", Open),
             ("always", Holds),
             ("never", Not),
-            ("sometimes", Open),
+            ("sometimes", Not),
             ("land", Not),
             ("each", Open),
+            ("sixth", Holds),
+            ("again", Holds),
+            ("from_left", Not),
         ])
     );
 }
@@ -78,17 +81,27 @@ fn a_place_that_gives_it_otherwise_is_named() {
     assert_eq!(
         why("find call of Store::write\nwhere in given_wrongly\n\
              must arg path from call of Home::path"),
-        "the caller of writes::given_wrongly gives it as path, at cases.rs:95: \
-         it is the fixed value \"/tmp\""
+        "path is given to writes::given_wrongly at cases.rs:95, it is the fixed value \"/tmp\""
     );
 }
 
 #[test]
-fn a_field_that_is_set_in_two_ways_names_both() {
+fn a_field_that_one_place_sets_otherwise_names_it() {
     assert_eq!(
         why("find call of Store::write\nwhere in sometimes\n\
              must arg path from call of Home::path"),
-        "it is read from Sometimes::path, which is set otherwise at cases.rs:168 than at \
-         cases.rs:172"
+        "Sometimes::path is set at cases.rs:172, it is the fixed value \"/tmp\""
+    );
+}
+
+/// What an object holds beside is no part of what one of its functions answers.
+#[test]
+fn an_answer_holds_what_flows_into_it_alone() {
+    assert_eq!(
+        says(
+            "find call of Store::write\nwhere in from_left\n\
+              must not arg path from call of Home::path"
+        ),
+        told([("from_left", Holds)])
     );
 }

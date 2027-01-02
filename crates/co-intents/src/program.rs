@@ -44,7 +44,7 @@ impl Place {
     }
 
     /// The field that it is, or that it lies in.
-    fn field(&self) -> Option<&str> {
+    pub(crate) fn field(&self) -> Option<&str> {
         self.steps.iter().rev().find_map(|step| match step {
             Step::Field(path) => Some(path.as_str()),
             Step::Variant(_) | Step::Part(_) => None,
@@ -342,6 +342,36 @@ impl<'f> Program<'f> {
     /// Where a function is called, by its own path or as the trait's function that it is.
     pub(crate) fn callers(&self, path: &str) -> &[Spot] {
         self.callers.at(path)
+    }
+
+    /// Where a body is run: its calls, also those by its trait, or where its closure is made; and why there may be more.
+    pub(crate) fn runs_of(&self, body: usize) -> (BTreeSet<Spot>, Option<String>) {
+        let facts = self.bodies[body].facts;
+        if self.bodies[body].is_closure() {
+            let made: BTreeSet<Spot> = self.maker(body).into_iter().collect();
+            let unseen = made
+                .is_empty()
+                .then(|| "where its closure is made is not told");
+            return (made, unseen.map(str::to_owned));
+        }
+        let mut runs: BTreeSet<Spot> =
+            self.callers(&facts.path).iter().copied().collect();
+        let mut handed = self.handed(&facts.path).first();
+        if let Some(of) = &facts.implements {
+            let dynamic =
+                |spot: &&Spot| self.call(**spot).is_some_and(|call| call.dynamic);
+            runs.extend(self.callers(of).iter().filter(dynamic));
+            handed = handed.or_else(|| self.handed(of).first());
+        }
+        let name = names::short(&facts.path);
+        let unseen = match handed {
+            Some(spot) => Some(format!("{name} is handed on at {}", self.told(*spot))),
+            None if facts.implements.is_some() && runs.is_empty() => Some(format!(
+                "{name} is a trait's function, which other code runs"
+            )),
+            None => None,
+        };
+        (runs, unseen)
     }
 
     /// Where a function is handed on as a value.
