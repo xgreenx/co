@@ -32,6 +32,7 @@ use std::{
 };
 
 use co_callers::{
+    Asked,
     Files,
     NoIndex,
     Readers,
@@ -179,6 +180,10 @@ pub enum Looked {
 impl Looked {
     fn replaced() -> Looked {
         Looked::NotHere("a newer commit of its branch took its place".to_owned())
+    }
+
+    fn in_part() -> Looked {
+        Looked::NotHere("a part of it was not looked at".to_owned())
     }
 }
 
@@ -526,6 +531,9 @@ impl PushBuilds {
             pushed
                 .handed()
                 .copied(&self.members, &self.state, &System::default())?;
+        if let Some(looked) = self.as_its_base(&pushed.change, &copy.git_dir)? {
+            return Ok(looked);
+        }
         self.compiler.yields(repo);
         let place = Place::Branch(branch.1);
         let base = (base != head).then_some(base);
@@ -590,9 +598,32 @@ impl PushBuilds {
         };
         built.keep(made, (head, base))?;
         self.news.kept();
-        Ok(self.kept(&pushed.change)?.unwrap_or_else(|| {
-            Looked::NotHere("a part of it was not looked at".to_owned())
-        }))
+        Ok(self.kept(&pushed.change)?.unwrap_or_else(Looked::in_part))
+    }
+
+    /// Keeps of the head of `change`, whose commits `copy` holds, what is kept of its base, and answers by it, where it changes
+    /// nothing that a build reads: that needs none, and so no folder of the branch. None where it may, or where the base is
+    /// still to be read.
+    fn as_its_base(
+        &self,
+        change: &Pointed,
+        copy: &Path,
+    ) -> Result<Option<Looked>, CallersIndexError> {
+        let Pointed { repo, base, head } = change;
+        let shelf = Shelf::of(&self.state, repo);
+        if base == head || shelf.is_due(base, None, Timestamp::now())? {
+            return Ok(None);
+        }
+        let asked = Asked {
+            clone: copy,
+            base: base.clone(),
+            head: head.clone(),
+        };
+        if !shelf.keep_as_base(&asked, &System::default())? {
+            return Ok(None);
+        }
+        self.news.kept();
+        Ok(Some(self.kept(change)?.unwrap_or_else(Looked::in_part)))
     }
 }
 

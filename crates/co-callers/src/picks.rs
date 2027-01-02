@@ -112,6 +112,42 @@ struct Found {
 }
 
 impl Tests {
+    /// Whether the build of its commit, or code of it, may read a file that differs from there to `head`, both in `clone`. So
+    /// too where a part was not compiled, and for a submodule or a link, which may stand for any file.
+    pub(crate) fn may_read_change(
+        &self,
+        clone: &Path,
+        head: &Sha,
+        runner: &dyn CommandRunner,
+    ) -> Result<bool, RunError> {
+        let [was, now] = [&self.commit, head].map(|commit| Files {
+            clone,
+            commit,
+            runner,
+        });
+        let sides = [was.ids()?.0, now.ids()?.0];
+        let [was, now] = &sides;
+        let mut differing = was
+            .keys()
+            .chain(now.keys())
+            .filter(|file| was.get(*file) != now.get(*file));
+        let is_file = |file: &String| {
+            let mut stands = sides.iter().filter_map(|side| side.get(file));
+            stands.all(|about| about.starts_with("100"))
+        };
+        Ok(!self.lacks.is_empty()
+            || differing.any(|file| !is_file(file) || self.may_read(file)))
+    }
+
+    /// Whether the compiler, a build script or any code of its commit may read `file`, or it decides how that is built.
+    fn may_read(&self, file: &str) -> bool {
+        let mut by_scripts = self.scripts.values().flatten();
+        self.files.contains(file)
+            || !self.links.governed_by(file).is_empty()
+            || by_scripts.any(|reads| reads.covers(file))
+            || self.links.pieces.iter().any(|piece| piece.may_read(file))
+    }
+
     /// The tests that the change from its commit to the files of `tree` in `clone` can affect, by `record`, what each of them
     /// ran there, where there is one, and by `after`, the list of `tree`. Without that one nobody knows what the names of the
     /// code mean after the change: it tells of changes within the bodies of functions alone.
