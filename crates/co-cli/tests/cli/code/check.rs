@@ -1,0 +1,517 @@
+//! `co check` over the facts of a small station, which a test puts together itself.
+
+use std::{
+    fs,
+    io::Write as _,
+    path::PathBuf,
+    process::Stdio,
+    sync::mpsc,
+};
+
+use co_callers::{
+    Index,
+    ReadBy,
+    Shelf,
+};
+use co_core::{
+    Home,
+    Sha,
+    daemon::{
+        Request,
+        StoreId,
+    },
+};
+use co_facts::flow::{
+    Beside,
+    Block,
+    Body,
+    Call,
+    Draft,
+    End,
+    FORM,
+    Inside,
+    Kind,
+    LeftOut,
+    Local,
+    Place,
+};
+use co_fixtures::github::Repo as _;
+use co_intents::{
+    Check,
+    WORDS,
+};
+use co_watch::{
+    checkcounts::{
+        Ended,
+        Places,
+        Ran,
+    },
+    lints::OUTSIDE,
+    pointed::{
+        PointAsk,
+        Pointing,
+    },
+};
+use jiff::Timestamp;
+use serde::Deserialize;
+use sha2::{
+    Digest as _,
+    Sha256,
+};
+
+use super::{
+    Done,
+    Outcome,
+    World,
+};
+use crate::stand_in::{
+    Answer,
+    StandIn,
+};
+
+const STATION: &str = "fn warm() {}
+fn stop() {}
+fn start() {
+    stop();
+}
+fn main() {
+    warm();
+    start();
+}
+";
+const YES: &str =
+    "check it is warm once it stops\nfind  call of stop\nmust  after call of warm\n";
+const NO: &str = "check it stops as it is warmed\nfind  call of stop\nmust  in warm\n";
+
+/// What the daemon is asked.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Asked {
+    Point(PointAsk),
+    Ran(Vec<Ran>),
+}
+
+/// Code of the station that its build left out, with these words in it.
+#[derive(Clone, Copy)]
+struct Out<'a> {
+    words: &'a [&'a str],
+    test: bool,
+}
+
+trait Runs {
+    /// Adds a function at `line` that calls these, each at its line.
+    fn runs(&mut self, name: &str, line: u32, calls: &[(&str, u32)]);
+}
+
+impl Runs for Draft {
+    fn runs(&mut self, name: &str, line: u32, calls: &[(&str, u32)]) {
+        let path = self.name(format!("station::{name}"));
+        let body = Body {
+            path,
+            item: path,
+            kind: Kind::Function,
+            file: self.name("src/main.rs".to_owned()),
+            line,
+            args: 0,
+            implements: None,
+            of_type: None,
+            written_by: None,
+        };
+        let mut blocks: Vec<_> = (1..)
+            .zip(calls)
+            .map(|(next, (to, line))| {
+                let to = self.name(format!("station::{to}"));
+                Block {
+                    writes: Vec::new(),
+                    end: End::Call(Call {
+                        to,
+                        real: to,
+                        dynamic: false,
+                        args: Vec::new(),
+                        result: Place {
+                            local: 1,
+                            steps: Vec::new(),
+                        },
+                        types: Vec::new(),
+                        run: Vec::new(),
+                        hidden: Vec::new(),
+                        by: None,
+                        next: Some(next),
+                        line: *line,
+                    }),
+                }
+            })
+            .collect();
+        blocks.push(Block {
+            writes: Vec::new(),
+            end: End::Return,
+        });
+        let local = Local {
+            name: None,
+            may_change: false,
+            holds: false,
+            tells: false,
+        };
+        let inside = Inside {
+            locals: vec![local; 2],
+            blocks,
+        };
+        self.bodies.push((body, inside));
+    }
+}
+
+/// The bytes of the station's facts.
+fn facts(out: Option<Out<'_>>) -> Outcome<Vec<u8>> {
+    let mut draft = Draft::new("station".to_owned());
+    draft.root = "src/main.rs".to_owned();
+    let (main, tests) = (
+        draft.name("src/main.rs".to_owned()),
+        draft.name("tests/all.rs".to_owned()),
+    );
+    draft.files.push(main);
+    let words = ["start", "stop"].map(|word| draft.name(word.to_owned()));
+    draft.around.push(Beside {
+        file: tests,
+        words: words.into(),
+    });
+    draft.runs("warm", 1, &[]);
+    draft.runs("stop", 2, &[]);
+    draft.runs("start", 3, &[("stop", 4)]);
+    draft.runs("main", 6, &[("warm", 7), ("start", 8)]);
+    if let Some(Out { words, test }) = out {
+        let words = words.iter().map(|word| draft.name((*word).to_owned()));
+        let words = words.collect();
+        let needs = Some(draft.name("#[cfg(windows)]".to_owned()));
+        draft.left_out.push(LeftOut {
+            file: main,
+            line: 10,
+            last: 12,
+            name: None,
+            needs,
+            test,
+            words,
+            module: None,
+        });
+    }
+    Ok(draft.written()?)
+}
+
+/// The shelves of the station.
+struct Facts(PathBuf);
+
+impl Facts {
+    fn of(world: &World) -> Outcome<Facts> {
+        let id = StoreId::of(&world.folder.path().join("tasks"))?;
+        let facts = Facts(Home::at(world.folder.path()).state_dir(&id));
+        facts.shelf()?.keep_settings(&ReadBy {
+            functions: true,
+            ..ReadBy::default()
+        })?;
+        Ok(facts)
+    }
+
+    fn shelf(&self) -> Outcome<Shelf> {
+        Ok(Shelf::of(&self.0, &"acme/station".parse()?))
+    }
+
+    /// Keeps those of `commit` in the daemon's shelf, or in that of the commits somebody pointed at. Answers their file.
+    fn keep(
+        &self,
+        commit: &str,
+        is_pointed: bool,
+        out: Option<Out<'_>>,
+    ) -> Outcome<PathBuf> {
+        let (below, shelf) = match is_pointed {
+            true => ("pointed/flows", self.shelf()?.pointed()),
+            false => ("flows", self.shelf()?),
+        };
+        let bytes = facts(out)?;
+        let name = format!("{}.flow-{FORM}", hex::encode(Sha256::digest(&bytes)));
+        let room = self.0.join("indexes/acme/station").join(below);
+        fs::create_dir_all(&room)?;
+        fs::write(room.join(&name), bytes)?;
+        let index = format!(
+            r#"{{"commit":"{commit}","items":[],"files":null,"flows":[{{"name":"station","package":"","root":"src/main.rs",
+                "with_tests":false,"code":{{"file":"{name}"}}}}]}}"#
+        );
+        shelf.keep(&Index::read(index.as_bytes())?, None)?;
+        Ok(room.join(name))
+    }
+}
+
+impl World {
+    fn station() -> Outcome<(World, Facts)> {
+        let world = World::with(STATION)?;
+        let facts = Facts::of(&world)?;
+        facts.keep(&world.head, false, None)?;
+        Ok((world, facts))
+    }
+
+    fn check(&self, text: &str, args: &[&str]) -> Outcome<Done> {
+        let args = [&["check"], args].concat();
+        let mut child = self
+            .command(&args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()?;
+        let mut input = child.stdin.take().ok_or("no standard input")?;
+        // One that refuses may have ended before it read.
+        input.write_all(text.as_bytes()).ok();
+        drop(input);
+        Done::of(child.wait_with_output()?)
+    }
+
+    /// A daemon that answers how a commit stands by `stands`, and tells how checks ended.
+    fn daemon(
+        &self,
+        mut stands: impl FnMut(&PointAsk) -> Pointing + Send + 'static,
+    ) -> mpsc::Receiver<Vec<Ran>> {
+        let (tell, told) = mpsc::channel();
+        StandIn {
+            home: self.folder.path(),
+            tasks: &self.folder.path().join("tasks"),
+        }
+        .serve(move |asked: Request<Asked>| match asked.ask {
+            Asked::Point(asked) => Answer::of(&stands(&asked)),
+            Asked::Ran(ran) => {
+                tell.send(ran).ok();
+                Answer::of(&())
+            }
+        });
+        told
+    }
+}
+
+/// Breaks: end a no with another code than 1, or show no code of it; or read a commit that is named otherwise than the folder.
+#[test]
+fn a_check_answers_on_the_folder_and_on_a_commit() -> Outcome {
+    let (world, _) = World::station()?;
+    let head = world.head.clone();
+    for args in [&[][..], &["--at", &head], &["--at", "HEAD"]] {
+        let yes = world.check(YES, args)?;
+        assert_eq!(yes.code, Some(0), "{yes}");
+        assert!(yes.stdout.contains("0 no, 1 yes, 0 can't tell"), "{yes}");
+        let no = world.check(NO, args)?;
+        assert_eq!(no.code, Some(1), "{no}");
+        let code =
+            "          3 | fn start() {\n    >     4 |     stop();\n          5 | }\n";
+        assert!(no.stdout.contains(code), "{no}");
+        assert!(no.stdout.contains("src/main.rs:4  station::start"), "{no}");
+        let both = world.check(&format!("{YES}{NO}"), args)?;
+        assert_eq!(both.code, Some(1), "{both}");
+    }
+    let listed = world.check(YES, &["--yes"])?;
+    assert!(
+        listed.stdout.contains("  yes         src/main.rs:4"),
+        "{listed}"
+    );
+    Ok(())
+}
+
+/// Breaks: say yes where code of the folder that serves reads otherwise; or have a changed test, or code that no build reads,
+/// count.
+#[test]
+fn a_file_that_changed_in_the_folder_is_not_read() -> Outcome {
+    let (world, _) = World::station()?;
+    fs::write(world.clone.join("tests/all.rs"), "fn other() { stop(); }\n")?;
+    fs::write(world.clone.join("tests/new.rs"), "fn other() { stop(); }\n")?;
+    let tests = world.check(YES, &[])?;
+    assert_eq!(tests.code, Some(0), "{tests}");
+    fs::write(
+        world.clone.join("src/more.rs"),
+        "fn more() { crate::stop(); }\n",
+    )?;
+    let new = world.check(YES, &[])?;
+    assert_eq!(new.code, Some(3), "{new}");
+    let said = "not read: src/more.rs, changed since the facts were made";
+    assert!(new.stdout.contains(said), "{new}");
+    fs::remove_file(world.clone.join("src/more.rs"))?;
+    fs::write(
+        world.clone.join("src/main.rs"),
+        format!("// It.\n{STATION}"),
+    )?;
+    let changed = world.check(NO, &[])?;
+    assert_eq!(changed.code, Some(1), "{changed}");
+    let said = "this file reads otherwise in the folder now\n";
+    assert!(changed.stdout.contains(said), "{changed}");
+    let of_commit = world.check(YES, &["--at", "HEAD"])?;
+    assert_eq!(of_commit.code, Some(0), "{of_commit}");
+    Ok(())
+}
+
+/// Breaks: say yes where unread code that serves may be another way to the place, by a name of the check or by that of a function
+/// on the way; or have tests count.
+#[test]
+fn unread_code_that_serves_ends_with_three_and_tests_never_do() -> Outcome {
+    let (world, facts) = World::station()?;
+    for (word, said) in [
+        ("stop", "`stop` stands in src/main.rs:10-12"),
+        (
+            "start",
+            "`start`, through which a way to a place goes, stands in src/main.rs:10-12",
+        ),
+    ] {
+        for test in [false, true] {
+            let out = Out {
+                words: &[word],
+                test,
+            };
+            facts.keep(&world.head, false, Some(out))?;
+            let told = world.check(YES, &[])?;
+            let code = if test { 0 } else { 3 };
+            assert_eq!(told.code, Some(code), "{word} {test}: {told}");
+            assert_eq!(told.stdout.contains(said), !test, "{word} {test}: {told}");
+        }
+    }
+    Ok(())
+}
+
+/// Breaks: end a check that does not run as one that fails; or say neither the line nor what is near.
+#[test]
+fn a_check_that_does_not_run_says_why() -> Outcome {
+    let (world, _) = World::station()?;
+    let beside = "check a\nfind  call of stop\nmust  behind call of warm\n";
+    let long = YES.repeat(100);
+    for (text, said) in [
+        (beside, "line 3"),
+        ("", "holds no check"),
+        ("find call of stop\n", "line 1"),
+        (long.as_str(), "at most 4096 bytes"),
+    ] {
+        let told = world.check(text, &[])?;
+        assert_eq!(told.code, Some(2), "{told}");
+        assert!(told.stderr.contains(said), "{told}");
+    }
+    let unknown = YES.replace("warm", "wram");
+    let told = world.check(&unknown, &[])?;
+    assert_eq!(told.code, Some(2), "{told}");
+    assert!(told.stdout.contains("does not run, line 3"), "{told}");
+    assert!(told.stdout.contains("near are station::warm"), "{told}");
+    Ok(())
+}
+
+/// Breaks: build a stranger's commit, or take the facts of an older one for it; or say nothing of what to do next.
+#[test]
+fn a_stranger_s_commit_is_not_built() -> Outcome {
+    let (world, _) = World::station()?;
+    fs::write(
+        world.clone.join("src/main.rs"),
+        format!("{STATION}// More.\n"),
+    )?;
+    let theirs = world.clone.commit_all("theirs");
+    let told = world.daemon(|_| Pointing::Outside);
+    let done = world.check(YES, &["--at", &theirs])?;
+    assert_eq!(done.code, Some(2), "{done}");
+    for said in [OUTSIDE, "The check itself is fine", "--at <that commit>"] {
+        assert!(done.stderr.contains(said), "{said}: {done}");
+    }
+    let ran = told.recv()?;
+    assert_eq!(ran[0].ended, Ended::NoFacts);
+    let id = StoreId::of(&world.folder.path().join("tasks"))?;
+    let members = Home::at(world.folder.path()).members_dir(&id);
+    assert!(!members.join("pointed").exists(), "nothing was handed over");
+    Ok(())
+}
+
+/// Breaks: answer before the build of a commit ended; or end with a yes while it goes on.
+#[test]
+fn a_commit_without_facts_is_built_first() -> Outcome {
+    let (world, facts) = World::station()?;
+    fs::write(
+        world.clone.join("src/main.rs"),
+        format!("{STATION}// More.\n"),
+    )?;
+    let next = world.clone.commit_all("more");
+    let mut is_slow = true;
+    world.daemon(move |asked| {
+        if !asked.waits {
+            return Pointing::Rests;
+        }
+        if is_slow {
+            is_slow = false;
+            return Pointing::UnderWay;
+        }
+        let head = asked.pointed.head.as_str();
+        facts.keep(head, true, None).expect("its facts");
+        Pointing::Rests
+    });
+    let slow = world.check(YES, &["--at", &next])?;
+    assert_eq!(slow.code, Some(2), "{slow}");
+    assert!(slow.stderr.contains("ask it again then"), "{slow}");
+    let built = world.check(YES, &["--at", &next])?;
+    assert_eq!(built.code, Some(0), "{built}");
+    Ok(())
+}
+
+/// Breaks: build a head that touches no code; or call for a build that the settings do not ask to write facts.
+#[test]
+fn a_head_without_code_answers_by_where_it_starts() -> Outcome {
+    let (world, facts) = World::station()?;
+    fs::write(world.clone.join("notes.txt"), "a note\n")?;
+    let head = world.clone.commit_all("a note");
+    let base: Sha = world.head.parse()?;
+    facts
+        .shelf()?
+        .keep_untouched(&head.parse()?, Some(&base), "main".to_owned())?;
+    let told = world.check(YES, &["--at", &head])?;
+    assert_eq!(told.code, Some(0), "{told}");
+    assert!(told.stdout.contains("changes no code since"), "{told}");
+
+    let plain = World::with(STATION)?;
+    for args in [&[][..], &["--at", "HEAD"]] {
+        let none = plain.check(YES, args)?;
+        assert_eq!(none.code, Some(2), "{none}");
+        assert!(none.stderr.contains("`compiles.toml`"), "{none}");
+    }
+    Ok(())
+}
+
+/// Breaks: change the answer or its code where no daemon writes down how it ended; or tell it a word of the check.
+#[test]
+fn the_daemon_counts_and_changes_nothing() -> Outcome {
+    let (world, _) = World::station()?;
+    let text = format!("{YES}{NO}");
+    let away = world.check(&text, &[])?;
+    let told = world.daemon(|_| Pointing::Rests);
+    let there = world.check(&text, &[])?;
+    assert_eq!((away.code, &away.stdout), (there.code, &there.stdout));
+    assert_eq!(away.stderr, "", "{away}");
+    let places = |yes, no| Ended::Answered(Places { yes, no, open: 0 });
+    let ran = told.recv()?;
+    let ended: Vec<Ended> = ran.iter().map(|one| one.ended).collect();
+    assert_eq!(ended, [places(1, 0), places(0, 1)]);
+    assert_eq!(ran[0].commit, Some(world.head.parse()?));
+    assert!(!serde_json::to_string(&ran)?.contains("warm"));
+    world.check("must\n", &[])?;
+    assert_eq!(told.recv()?[0].ended, Ended::Refused);
+    Ok(())
+}
+
+/// Break: leave a commit without the files that went to make room, since its index is there.
+#[test]
+fn a_commit_whose_facts_went_is_built_again() -> Outcome {
+    let (world, facts) = World::station()?;
+    let file = facts.keep(&world.head, true, None)?;
+    let (shelf, head) = (facts.shelf()?.pointed(), world.head.parse::<Sha>()?);
+    assert!(shelf.due((&head, &head), Timestamp::now())?.is_empty());
+    fs::remove_file(file)?;
+    assert_eq!(shelf.due((&head, &head), Timestamp::now())?, [&head]);
+    Ok(())
+}
+
+/// Break: print an example that does not read.
+#[test]
+fn the_words_hold_an_example_of_each_question() -> Outcome {
+    let world = World::with(STATION)?;
+    let told = world.check("", &["--words"])?;
+    assert_eq!((told.code, told.stdout.as_str()), (Some(0), WORDS));
+    let examples = WORDS.split("```text\n").skip(1);
+    let examples: Vec<&str> =
+        examples.filter_map(|one| one.split("```").next()).collect();
+    assert_eq!(examples.len(), 6);
+    for one in examples {
+        assert_eq!(Check::read(one)?.len(), 1, "{one}");
+    }
+    Ok(())
+}

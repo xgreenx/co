@@ -168,7 +168,7 @@ impl CrateFacts {
         if files.is_empty() {
             return Err(Unread::Empty(folder.to_owned()));
         }
-        let mut all = thread::scope(|scope| {
+        let all = thread::scope(|scope| {
             let read: Vec<_> = files
                 .into_iter()
                 .map(|path| scope.spawn(move || Self::of_file(path)))
@@ -177,13 +177,18 @@ impl CrateFacts {
                 .map(|one| one.join().unwrap_or_else(|why| panic::resume_unwind(why)))
                 .collect::<Result<Vec<_>, _>>()
         })?;
+        Ok(Self::each_once(all))
+    }
+
+    /// Those of `all` without the crates that are there with their tests too.
+    pub fn each_once(mut all: Vec<Self>) -> Vec<Self> {
         let tested: BTreeSet<_> = all
             .iter()
             .filter(|one| one.head.tests)
             .map(|one| one.head.root.clone())
             .collect();
         all.retain(|one| one.head.tests || !tested.contains(&one.head.root));
-        Ok(all)
+        all
     }
 
     fn of_file(path: PathBuf) -> Result<Self, Unread> {
@@ -287,6 +292,11 @@ impl CrateFacts {
     /// The crate's name, as code writes it.
     pub fn name(&self) -> &str {
         &self.head.krate
+    }
+
+    /// The file that it begins with.
+    pub fn root(&self) -> &str {
+        &self.head.root
     }
 
     /// Whether it was built with its tests.

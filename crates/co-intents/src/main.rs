@@ -83,16 +83,11 @@ fn answer(
     for check in checks {
         match check.run(&program) {
             Ok(answer) => {
-                codes.push(match answer.outcome() {
-                    Outcome::Yes => 0,
-                    Outcome::No => 1,
-                    Outcome::Unfinished => 2,
-                    Outcome::Open => 3,
-                });
+                codes.push(answer.outcome().code());
                 writeln!(out, "{}", answer.told(options.shown))?;
             }
             Err(why) => {
-                codes.push(2);
+                codes.push(Outcome::NOT_ASKED);
                 writeln!(out, "does not run, {why}\n")?;
             }
         }
@@ -102,7 +97,5 @@ fn answer(
             writeln!(out, "not read: {one}, {}", one.why)?;
         }
     }
-    // What could not be asked weighs most, then a no.
-    let code = [2, 1, 3].into_iter().find(|code| codes.contains(code));
-    Ok(ExitCode::from(code.unwrap_or(0)))
+    Ok(ExitCode::from(Outcome::code_of_all(&codes)))
 }

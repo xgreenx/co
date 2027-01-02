@@ -8,6 +8,7 @@ use std::{
     },
     fs,
     io::ErrorKind,
+    iter,
     path::{
         Path,
         PathBuf,
@@ -15,6 +16,7 @@ use std::{
 };
 
 use co_core::{
+    CommandRunner,
     IfThere as _,
     Replace as _,
     Sha,
@@ -26,6 +28,7 @@ use co_sys::{
 
 use super::{
     Kept,
+    Note,
     Noted as _,
     Packed as _,
     Shelf,
@@ -34,7 +37,10 @@ use super::{
 };
 use crate::{
     Index,
-    flows::FlowName,
+    flows::{
+        CommitCode,
+        FlowName,
+    },
 };
 
 /// The folder of a shelf's room, below that of the shelf.
@@ -72,6 +78,69 @@ impl Shelf {
         names: &BTreeSet<FlowName>,
     ) -> Result<Option<CodeRoom>, ShelfError> {
         (!names.is_empty()).then(|| self.room()).transpose()
+    }
+
+    /// The code of the functions of `commit`, by the files that its index names; none where it has no index, or one that was made
+    /// without that code.
+    fn code(&self, commit: &Sha) -> Result<Option<CommitCode>, ShelfError> {
+        let index = self.read(commit)?;
+        Ok(index
+            .and_then(|index| index.flows)
+            .map(|flows| CommitCode::read(flows, &self.code)))
+    }
+
+    /// Whether the settings ask for the code of functions, and a file of it that `commit` names is not here any more.
+    pub(crate) fn lacks_code(&self, commit: &Sha) -> Result<bool, ShelfError> {
+        if !self.read_by.functions {
+            return Ok(false);
+        }
+        for name in self.note(commit)?.iter().flat_map(|note| &note.flows) {
+            if !self.code.join(name.to_string()).is_there()? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// The commit whose code is that of `commit`: of a head that touches none the one that it starts from, else itself.
+    pub fn coded_as(&self, commit: &Sha) -> Result<Sha, ShelfError> {
+        let note = self.note(commit)?.filter(Note::is_untouched);
+        let base = note.and_then(|note| note.base);
+        Ok(base.unwrap_or_else(|| commit.clone()))
+    }
+
+    /// The code of `commit` itself, by whichever maker, with the commit that it was read at; none where no file here tells it.
+    pub fn code_of(&self, commit: &Sha) -> Result<Option<(Sha, CommitCode)>, ShelfError> {
+        for shelf in iter::once(self.clone()).chain(self.older()?) {
+            let from = shelf.coded_as(commit)?;
+            if let Some(code) = shelf.code(&from)?
+                && !code.crates.is_empty()
+            {
+                return Ok(Some((from, code)));
+            }
+        }
+        Ok(None)
+    }
+
+    /// The code of the nearest commit that has some, by whichever maker, with that commit: `commit` of the repository at `clone`,
+    /// or one before it.
+    pub fn nearest_code(
+        &self,
+        clone: &Path,
+        commit: &Sha,
+        runner: &dyn CommandRunner,
+    ) -> Result<Option<(Sha, CommitCode)>, ShelfError> {
+        for shelf in iter::once(self.clone()).chain(self.older()?) {
+            let has_some = |note: &Note| !note.flows.is_empty();
+            if let Some(last) = shelf.last(clone, commit, has_some, runner)?
+                && let Some(code) = shelf.code(&last)?
+                // Files of another form, or that went to make room, tell nothing.
+                && !code.crates.is_empty()
+            {
+                return Ok(Some((last, code)));
+            }
+        }
+        Ok(None)
     }
 
     /// Lets go of each file in its room that none of its commits names, by whichever version, and where the others take more

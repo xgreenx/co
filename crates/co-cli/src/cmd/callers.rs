@@ -110,7 +110,7 @@ use crate::{
 };
 
 mod answers;
-mod followed;
+pub(crate) mod followed;
 mod lints;
 mod tests;
 mod traces;

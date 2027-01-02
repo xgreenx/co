@@ -85,6 +85,10 @@ pub use fence::{
     STOP,
 };
 pub use fenced::FencedError;
+pub use flows::{
+    CommitCode,
+    NoCode,
+};
 pub use index::{
     Cut,
     Index,

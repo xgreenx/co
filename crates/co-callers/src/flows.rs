@@ -28,7 +28,10 @@ use sha2::{
     Sha256,
 };
 use std::{
-    collections::BTreeMap,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
     fmt::{
         self,
         Display,
@@ -42,12 +45,14 @@ use std::{
         self,
         Read as _,
     },
+    panic,
     path::{
         Path,
         PathBuf,
     },
     str::FromStr,
     sync::Arc,
+    thread,
 };
 
 /// The folder below a build's own in which it lays the files until a shelf takes them. What is compiled cannot write there.
@@ -134,6 +139,74 @@ impl From<FlowName> for String {
 impl Display for FlowName {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         f.write_str(&self.0)
+    }
+}
+
+/// The code of the functions of a commit's crates.
+#[derive(Debug)]
+pub struct CommitCode {
+    /// What the compiler said of each crate whose code is there.
+    pub crates: Vec<CrateFacts>,
+    /// The crates whose code is not.
+    pub missing: Vec<NoCode>,
+}
+
+/// A crate whose code is not there.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct NoCode {
+    /// Its first file.
+    pub root: String,
+    /// Why.
+    pub why: String,
+}
+
+impl CommitCode {
+    /// That of `flows`, whose files lie in `room`.
+    pub(crate) fn read(flows: Flows, room: &Path) -> CommitCode {
+        let read = thread::scope(|scope| {
+            let reads: Vec<_> = flows
+                .into_iter()
+                .map(|flow| scope.spawn(|| flow.facts(room)))
+                .collect();
+            reads
+                .into_iter()
+                .map(|one| one.join().unwrap_or_else(|why| panic::resume_unwind(why)))
+                .collect::<Vec<_>>()
+        });
+        let (mut crates, mut missing) = (Vec::new(), BTreeSet::new());
+        for one in read {
+            match one {
+                Ok(facts) => crates.push(facts),
+                Err(why) => {
+                    missing.insert(why);
+                }
+            }
+        }
+        // One that was compiled a second time, with its tests or without, is there by the other.
+        let there: BTreeSet<&str> = crates.iter().map(CrateFacts::root).collect();
+        missing.retain(|one| !there.contains(one.root.as_str()));
+        CommitCode {
+            crates: CrateFacts::each_once(crates),
+            missing: missing.into_iter().collect(),
+        }
+    }
+}
+
+impl CrateFlow {
+    /// What its file in `room` holds. A build's own bytes were looked at before they came there.
+    fn facts(self, room: &Path) -> Result<CrateFacts, NoCode> {
+        let read = match self.code {
+            CodeIn::None(why) => Err(why),
+            CodeIn::File(name) => fs::read(room.join(&name.0))
+                .map_err(|error| format!("its file is not read: {error}"))
+                .and_then(|bytes| {
+                    CrateFacts::of(bytes).map_err(|error| error.to_string())
+                }),
+        };
+        read.map_err(|why| NoCode {
+            root: self.root,
+            why,
+        })
     }
 }
 

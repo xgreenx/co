@@ -53,11 +53,13 @@ pub struct Answer {
 pub struct NotRead {
     /// For each reason how many files have code that was not read.
     pub kinds: Vec<(Why, usize)>,
-    /// Where a name of the check stands in code that serves and was not read.
+    /// Where a name of the check stands in code that serves and was not read, and each file that is read otherwise and was not.
     pub named: Vec<String>,
     /// The last words of names in the check that stand there too, and which several functions share, each with the files.
     /// Which of them is meant there is not told.
     pub shared: BTreeMap<String, BTreeSet<String>>,
+    /// The same of the functions that a way to a place goes up through.
+    pub on_the_way: BTreeMap<String, BTreeSet<String>>,
     /// Whether tests were read.
     pub tests: bool,
 }
@@ -97,6 +99,28 @@ pub enum Outcome {
     Unfinished,
 }
 
+impl Outcome {
+    /// The exit code of a program that tells it.
+    pub fn code(self) -> u8 {
+        match self {
+            Outcome::Yes => 0,
+            Outcome::No => 1,
+            Outcome::Unfinished => Outcome::NOT_ASKED,
+            Outcome::Open => 3,
+        }
+    }
+
+    /// That of one whose check did not run.
+    pub const NOT_ASKED: u8 = 2;
+
+    /// That of one that told several, by their `codes`: what could not be asked weighs most, then a no.
+    pub fn code_of_all(codes: &[u8]) -> u8 {
+        let order = [Outcome::Unfinished, Outcome::No, Outcome::Open].map(Outcome::code);
+        let worst = order.into_iter().find(|code| codes.contains(code));
+        worst.unwrap_or(Outcome::Yes.code())
+    }
+}
+
 /// Which places the text lists beside those at which a check does not hold.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Shown {
@@ -110,6 +134,8 @@ pub struct Shown {
 pub struct Told<'a> {
     answer: &'a Answer,
     shown: Shown,
+    /// The code at a place, lines that end with one; none where nothing is shown of it.
+    code: &'a dyn Fn(&Found) -> Option<String>,
 }
 
 impl Answer {
@@ -161,6 +187,20 @@ impl Answer {
         Told {
             answer: self,
             shown,
+            code: &|_| None,
+        }
+    }
+
+    /// The same, with `code` below each place at which it does not hold.
+    pub fn told_with<'a>(
+        &'a self,
+        shown: Shown,
+        code: &'a dyn Fn(&Found) -> Option<String>,
+    ) -> Told<'a> {
+        Told {
+            answer: self,
+            shown,
+            code,
         }
     }
 }
@@ -196,6 +236,9 @@ impl Told<'_> {
                 write!(f, ": {why}")?;
             }
             writeln!(f)?;
+            if matches!(place.truth, Truth::DoesNotHold(_)) {
+                f.write_str(&(self.code)(place).unwrap_or_default())?;
+            }
         }
         if let Some(more @ 1..) = places.len().checked_sub(most) {
             writeln!(f, "  {word:<10}  and {more} more places")?;
@@ -242,6 +285,7 @@ impl Told<'_> {
             kinds,
             named,
             shared,
+            on_the_way,
             tests,
         } = &self.answer.not_read;
         for one in named {
@@ -257,6 +301,23 @@ impl Told<'_> {
             writeln!(
                 f,
                 "  not read: `{word}`, which several functions are called, stands in {}{more}",
+                first.join(", ")
+            )?;
+        }
+        if !on_the_way.is_empty() {
+            let first = on_the_way.iter().take(FILES);
+            let first: Vec<_> = first
+                .filter_map(|(word, files)| {
+                    Some(format!("`{word}` in {}", files.first()?))
+                })
+                .collect();
+            let more = match on_the_way.len().saturating_sub(FILES) {
+                0 => String::new(),
+                more => format!(" and {more} more"),
+            };
+            writeln!(
+                f,
+                "  not read: names that several functions share, one of them on a way to a place: {}{more}",
                 first.join(", ")
             )?;
         }
