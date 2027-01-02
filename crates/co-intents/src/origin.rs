@@ -16,7 +16,9 @@ use crate::{
         Write,
     },
     names::{
+        fits,
         is_language,
+        is_outside,
         short,
     },
     program::{
@@ -27,9 +29,12 @@ use crate::{
     truth::Ways,
 };
 use indexmap::IndexSet;
-use std::collections::{
-    BTreeSet,
-    HashMap,
+use std::{
+    collections::{
+        BTreeSet,
+        HashMap,
+    },
+    ops::Range,
 };
 
 /// How many looks may be begun inside of one another; what comes deeper waits for its turn.
@@ -336,13 +341,15 @@ impl<'p, 'f> Origin<'p, 'f> {
         !reaching.from_start
             && !reaching.whole.is_empty()
             && reaching.whole.iter().all(near)
-            && code.lends(at, place).next().is_none()
+            && code.lends(&reaching, at, place).next().is_none()
+            && code.may_change(&reaching, at, place).next().is_none()
     }
 
     /// A field in all places that set it, whatever holds it.
     fn set(&mut self, field: &'f str, rest: &[Step<&'f str>]) -> Ways<'p, 'f> {
         let program = self.program;
         let (makers, at) = self.makers(field);
+        let of = field.rsplit_once("::").map_or(field, |(of, _)| of);
         let setters = program.setters(field);
         let lenders = program.lenders(field);
         if makers.len() + setters.len() == 0 {
@@ -373,6 +380,24 @@ impl<'p, 'f> Origin<'p, 'f> {
             };
             all.add(one.behind(move || {
                 format!("{} is set at {}", short(field), program.told(spot))
+            }));
+        }
+        if !program.knows(of) {
+            all.add(Ways::open(move || {
+                format!(
+                    "{} is of a type that was not read, which may be made elsewhere",
+                    short(field)
+                )
+            }));
+        }
+        for spot in program.handed(of) {
+            all.add(Ways::open(move || {
+                let at = program.told(spot);
+                format!(
+                    "whoever is handed {} at {at} gives {}",
+                    short(of),
+                    short(field)
+                )
             }));
         }
         for spot in lenders {
@@ -408,7 +433,7 @@ impl<'p, 'f> Origin<'p, 'f> {
     ) -> Ways<'p, 'f> {
         let code = self.code(frame);
         let reaching = Reaching::of(code, at, place);
-        let lent: Vec<_> = code.lends(at, place).collect();
+        let lent: Vec<_> = code.lends(&reaching, at, place).collect();
         let mut all = Ways::default();
         for spot in &reaching.whole {
             all.add(self.write(frame, *spot, place));
@@ -422,20 +447,50 @@ impl<'p, 'f> Origin<'p, 'f> {
             }
             all = Ways::nothing();
         }
-        for spot in reaching.parts {
-            if all.settled() {
-                return all;
-            }
-            all = all.beside(self.write(frame, spot, place));
+        for &spot in &reaching.parts {
+            let one = self.write(frame, spot, place);
+            let program = self.program;
+            all = match self
+                .to(spot)
+                .is_some_and(|to| to.steps.contains(&Step::Element))
+            {
+                // Which element it is that is read is not told.
+                true => all.either(one, move || {
+                    format!("one element is set at {}", program.told(spot))
+                }),
+                false => all.beside(one),
+            };
         }
         // What is given beside a borrow that may change the place may go into it.
         for (spot, call, lent) in lent {
-            if all.settled() {
-                return all;
+            let into = self.given_beside(frame, spot, call, lent);
+            let known = is_language(call.real) && !is_outside(call.real);
+            let puts = call.args.len() > 1 || fits("mem::take", call.real);
+            // Something else may take the place of what came from there.
+            let lost = puts && all.may_hold() && (into.lacks() || into.hangs());
+            all = all.beside(into);
+            if !known || lost {
+                all.add(Ways::open(move || {
+                    format!("{} may change it, line {}", short(call.real), call.line)
+                }));
             }
-            all = all.beside(self.changed(frame, spot, call, lent));
+        }
+        let program = self.program;
+        for spot in code.may_change(&reaching, at, place) {
+            all.add(Ways::open(move || {
+                format!(
+                    "it may be changed through a borrow at {}",
+                    program.told(spot)
+                )
+            }));
         }
         all
+    }
+
+    /// What is set at a spot.
+    fn to(&self, spot: Spot) -> Option<&'p Place<&'f str>> {
+        let write = self.program.write(spot).map(|write| &write.to);
+        write.or_else(|| self.program.call(spot).map(|call| &call.result))
     }
 
     /// What one write gives `place`.
@@ -477,6 +532,19 @@ impl<'p, 'f> Origin<'p, 'f> {
             }
             (Makes::Tuple, [Step::Part(at), rest @ ..]) if *at < write.of.len() => {
                 self.value(frame, spot, &write.of[*at], rest)
+            }
+            (Makes::Tuple, [Step::Element, rest @ ..]) => {
+                let mut all: Option<Ways<'p, 'f>> = None;
+                for value in &write.of {
+                    let one = self.value(frame, spot, value, rest);
+                    all = Some(match all {
+                        Some(all) => all.either(one, || {
+                            "its elements are made of several things".to_owned()
+                        }),
+                        None => one,
+                    });
+                }
+                all.unwrap_or_else(Ways::nothing)
             }
             (Makes::Made(path), [_, ..]) => match self.part(path, rest) {
                 Part::At(at, rest) if at < write.of.len() => {
@@ -581,7 +649,14 @@ impl<'p, 'f> Origin<'p, 'f> {
         } else if !self.program.bodies_of(call.real).is_empty() {
             "and several functions have this path"
         } else if is_cell(call.real) {
-            "out of a cell or a lock, which others may fill"
+            return given.unsure_all(move || {
+                let made = short(call.real);
+                format!("{made} makes it, out of a cell or a lock, which others may fill")
+            });
+        } else if is_outside(call.real) {
+            return given.unsure_all(move || {
+                format!("{} reads it from outside of the program", short(call.real))
+            });
         } else if is_language(call.real) {
             return given;
         } else {
@@ -624,8 +699,8 @@ impl<'p, 'f> Origin<'p, 'f> {
         None
     }
 
-    /// What a call may put into a value that is lent to it as its argument `lent`.
-    fn changed(
+    /// What a call is given beside a value that is lent to it as its argument `lent`, and may put into that.
+    fn given_beside(
         &mut self,
         frame: Frame,
         spot: Spot,
@@ -638,10 +713,7 @@ impl<'p, 'f> Origin<'p, 'f> {
                 made = made.beside(self.value(frame, spot, arg, &[]));
             }
         }
-        if is_language(call.real) {
-            return made;
-        }
-        made.doubted(move || format!("{} may change it", short(call.real)))
+        made
     }
 
     /// What a body gives back, `back`, with what one call gives it filled in.
@@ -784,9 +856,28 @@ impl<'p, 'f> Origin<'p, 'f> {
 }
 
 impl<'f> Code<'f> {
-    /// The calls before `at` that are lent `place` or a part of it to change, each with its spot and the argument.
+    /// Where, among what `at` may still see, `place` or a part of it may be changed through a borrow that is not followed.
+    fn may_change<'c, 'l>(
+        &'c self,
+        reaching: &'l Reaching,
+        at: Spot,
+        place: &'l Place<&'f str>,
+    ) -> impl Iterator<Item = Spot> + use<'c, 'l, 'f> {
+        let all = self.perhaps().iter();
+        let all = all.filter(|(_, of)| of.meets(place));
+        all.filter_map(move |(spot, _)| {
+            let spot = Spot {
+                body: at.body,
+                ..*spot
+            };
+            reaching.sees(spot).then_some(spot)
+        })
+    }
+
+    /// The calls that `at` may still see and that are lent `place` or a part of it to change, each with its spot and the argument.
     fn lends<'c, 'l>(
         &'c self,
+        reaching: &'l Reaching,
         at: Spot,
         place: &'l Place<&'f str>,
     ) -> impl Iterator<Item = (Spot, &'c Call<&'f str>, usize)> {
@@ -801,7 +892,7 @@ impl<'f> Code<'f> {
                 block: lent.block,
                 at: block.writes.len(),
             };
-            self.behind(lent.block)[at.block].then_some((spot, call, lent.arg))
+            reaching.sees(spot).then_some((spot, call, lent.arg))
         })
     }
 }
@@ -824,6 +915,8 @@ struct Reaching {
     parts: BTreeSet<Spot>,
     /// Whether a way comes from the body's start without one that gives it whole.
     from_start: bool,
+    /// What lies between those that give it whole and the spot: of each block from where to where.
+    between: Vec<(usize, Range<usize>)>,
 }
 
 impl Reaching {
@@ -832,6 +925,7 @@ impl Reaching {
             whole: BTreeSet::new(),
             parts: BTreeSet::new(),
             from_start: false,
+            between: Vec::new(),
         };
         let mut seen = vec![false; code.blocks().len()];
         let mut todo = vec![at];
@@ -854,6 +948,7 @@ impl Reaching {
                 let whole = matches!(&one.end, End::Call(call)
                     if reaching.takes(spot, &call.result, place));
                 if !whole {
+                    reaching.between.push((*block, spot.at..spot.at + 1));
                     todo.push(spot);
                 }
             }
@@ -864,18 +959,26 @@ impl Reaching {
     /// Takes the writes of a block before `end`, and tells whether one gives the place whole.
     fn in_block(&mut self, code: &Code<'_>, end: Spot, place: &Place<&str>) -> bool {
         let writes = &code.blocks()[end.block].writes[..end.at];
-        writes.iter().enumerate().rev().any(|(at, write)| {
+        let whole = writes.iter().enumerate().rev().find(|(at, write)| {
             let through = code.borrowed(&write.to);
             let to = through.as_ref().unwrap_or(&write.to);
-            self.takes(Spot { at, ..end }, to, place)
-        })
+            self.takes(Spot { at: *at, ..end }, to, place)
+        });
+        let whole = whole.map(|(at, _)| at);
+        self.between.push((end.block, whole.unwrap_or(0)..end.at));
+        whole.is_some()
+    }
+
+    /// Whether what happens at this spot may still be seen.
+    fn sees(&self, spot: Spot) -> bool {
+        let mut between = self.between.iter();
+        between.any(|(block, range)| *block == spot.block && range.contains(&spot.at))
     }
 
     fn takes(&mut self, spot: Spot, to: &Place<&str>, place: &Place<&str>) -> bool {
         if !to.meets(place) {
             return false;
         }
-        // One element that is written leaves the others, and which one it is nobody tells.
         let whole =
             to.steps.len() <= place.steps.len() && !to.steps.contains(&Step::Element);
         if whole {

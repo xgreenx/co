@@ -27,6 +27,20 @@ fn one_call_stands_behind_another() {
             ("behind_handed", Open),
             ("behind_given", Open),
             ("behind_trait", Open),
+            ("kept", Open),
+            ("waited_for", Open),
+            ("behind_kept", Holds),
+            ("behind_end", Open),
+            ("behind_drop", Open),
+            ("before_end", Not),
+            ("handed", Open),
+            ("behind_variable", Open),
+            ("behind_borrowed", Open),
+            ("behind_boxed", Open),
+            ("behind_borrowed_function", Open),
+            ("behind_a_trait_of_the_language", Open),
+            ("behind_other_variable", Not),
+            ("from_str", Open),
         ])
     );
 }
@@ -48,6 +62,20 @@ fn one_call_never_stands_behind_another() {
             ("behind_handed", Open),
             ("behind_given", Open),
             ("behind_trait", Open),
+            ("kept", Open),
+            ("waited_for", Open),
+            ("behind_kept", Not),
+            ("behind_end", Open),
+            ("behind_drop", Open),
+            ("before_end", Holds),
+            ("handed", Open),
+            ("behind_variable", Open),
+            ("behind_borrowed", Open),
+            ("behind_boxed", Open),
+            ("behind_borrowed_function", Open),
+            ("behind_a_trait_of_the_language", Open),
+            ("behind_other_variable", Holds),
+            ("from_str", Not),
         ])
     );
 }

@@ -14,6 +14,7 @@ use std::{
         self,
         AssertUnwindSafe,
     },
+    path::Path,
 };
 
 use co_facts::flow::{
@@ -23,6 +24,7 @@ use co_facts::flow::{
     ENDING,
     Flow,
     Inside,
+    Kind,
     MOST,
     Name,
     digest,
@@ -35,6 +37,7 @@ use rustc_middle::{
     mir,
     ty::TyCtxt,
 };
+use rustc_structures::CrateType;
 
 use bodies::Reader;
 
@@ -53,6 +56,8 @@ pub(crate) enum Code {
 /// A crate of which the async functions are read.
 pub(crate) struct Begun {
     draft: Draft,
+    /// What stands behind its own paths.
+    apart: Option<String>,
     written: HashMap<LocalDefId, (Body<Name>, Inside<Name>)>,
 }
 
@@ -70,14 +75,15 @@ impl Code {
                 .filter(|id| tcx.is_coroutine(id.to_def_id()))
                 .map(|id| (id, tcx.mir_promoted(id).0.borrow().clone()))
                 .collect();
-            let draft = Draft::new(tcx.crate_name(LOCAL_CRATE).to_string());
-            let mut reader = Reader::new(tcx, draft);
+            let (draft, apart) = tcx.draft();
+            let mut reader = Reader::new(tcx, draft, apart.clone());
             let written = all
                 .iter()
-                .map(|(id, body)| (*id, reader.body_of(*id, body)))
+                .map(|(id, body)| (*id, reader.inside(*id, Kind::Async, body)))
                 .collect();
             Begun {
                 draft: reader.draft,
+                apart,
                 written,
             }
         }));
@@ -106,7 +112,7 @@ impl Code {
 
 impl Begun {
     fn leave(self, tcx: TyCtxt<'_>) -> io::Result<Flow> {
-        let mut reader = Reader::new(tcx, self.draft);
+        let mut reader = Reader::new(tcx, self.draft, self.apart);
         reader.bodies(self.written);
         reader.types();
         reader.files()?;
@@ -121,6 +127,37 @@ impl Begun {
         }
         fs::write(tcx.output_filenames(()).with_extension(ENDING), &bytes)?;
         Ok(Flow::Written(digest(&bytes)))
+    }
+}
+
+trait Begins {
+    /// The facts of the crate before its code is read, and what stands behind its own paths where no other crate can name it:
+    /// a library, its program and a file of tests may have one name.
+    fn draft(self) -> (Draft, Option<String>);
+}
+
+impl Begins for TyCtxt<'_> {
+    fn draft(self) -> (Draft, Option<String>) {
+        let root = self.sess.local_crate_source_file();
+        let root = root.and_then(|root| root.local_path().map(Path::to_owned));
+        let root = root.unwrap_or_default();
+        let mut draft = Draft::new(self.crate_name(LOCAL_CRATE).to_string());
+        draft.root = root.display().to_string();
+        draft.tests = self.sess.is_test_crate();
+        // Cargo sets these for a program and for a file of tests.
+        let apart = ["CARGO_BIN_NAME", "CARGO_TARGET_TMPDIR"];
+        let apart = apart.iter().any(|name| env::var_os(name).is_some());
+        let apart = apart.then(|| match draft.tests {
+            true => {
+                let root = root.with_extension("").display().to_string();
+                format!("{}.test", root.replace('/', "-"))
+            }
+            false if self.crate_types().contains(&CrateType::Executable) => {
+                "program".to_owned()
+            }
+            false => "library".to_owned(),
+        });
+        (draft, apart)
     }
 }
 

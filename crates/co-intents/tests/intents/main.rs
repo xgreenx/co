@@ -1,6 +1,7 @@
 //! Checks as they are written and run, over the facts that our clippy writes of `cases.rs`, a library called `cases`.
 
 mod language;
+mod made;
 mod order;
 mod origin;
 mod places;

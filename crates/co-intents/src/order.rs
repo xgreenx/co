@@ -2,12 +2,15 @@
 
 use crate::{
     facts::{
+        Block,
         Call,
         End,
-        Makes,
         Value,
     },
-    names::short,
+    names::{
+        fits,
+        short,
+    },
     program::{
         Program,
         Spot,
@@ -24,6 +27,13 @@ use std::{
     rc::Rc,
 };
 
+/// The functions of the language that run what they are called on.
+const RUNS: [&str; 3] = [
+    "ops::function::Fn::call",
+    "ops::function::FnMut::call_mut",
+    "ops::function::FnOnce::call_once",
+];
+
 /// Who runs one of some functions, and who does so each time.
 pub(crate) struct Order<'p, 'f> {
     program: &'p Program<'f>,
@@ -33,6 +43,8 @@ pub(crate) struct Order<'p, 'f> {
     may: BTreeSet<usize>,
     /// Those that have run one whenever they come back.
     always: BTreeSet<usize>,
+    /// The types whose traits have a function that may run one of them, where code that was not read calls those.
+    types: BTreeSet<&'f str>,
     /// Whether one of them, or one that may run it, is handed on as a value.
     handed: bool,
     known: RefCell<HashMap<usize, Rc<Steps>>>,
@@ -43,6 +55,7 @@ impl<'p, 'f> Order<'p, 'f> {
         let mut order = Self {
             program,
             handed: false,
+            types: BTreeSet::new(),
             known: RefCell::new(HashMap::new()),
             may: BTreeSet::new(),
             always: BTreeSet::new(),
@@ -92,12 +105,24 @@ impl<'p, 'f> Order<'p, 'f> {
                 .filter(|one| program.bodies[*one].is_closure())
                 .filter_map(|one| program.maker(one));
             self.handed |= !handed.is_empty();
+            let types: BTreeSet<&str> = program
+                .bodies_of(path)
+                .iter()
+                .map(|one| &program.bodies[*one].facts)
+                .filter(|one| one.implements.is_some_and(|of| !program.is_read(of)))
+                .filter_map(|one| one.of_type)
+                .collect();
+            let taken = types.iter().flat_map(|of| program.taken(of));
+            let taken: Vec<Spot> = taken.collect();
+            self.types.extend(types);
             let by: BTreeSet<usize> = program
                 .callers(path)
                 .into_iter()
                 .chain(handed)
                 .chain(through)
                 .chain(made)
+                .chain(program.ends(path))
+                .chain(taken)
                 .map(|spot| spot.body)
                 .collect();
             self.may.extend(&by);
@@ -158,7 +183,10 @@ impl<'p, 'f> Order<'p, 'f> {
                     .iter()
                     .any(|one| self.may.contains(one))
         };
-        if call.to.is_empty() {
+        let unknown = call.to.is_empty()
+            || (RUNS.iter().any(|one| fits(one, call.to))
+                && program.bodies_of(call.real).is_empty());
+        if unknown {
             return self
                 .handed
                 .then(|| "a function that was handed on runs there".to_owned());
@@ -174,18 +202,47 @@ impl<'p, 'f> Order<'p, 'f> {
                 "{name} is a trait's function, and one type's runs it"
             ));
         }
-        let closure = |local: usize| {
-            program.bodies[body].writes().any(|(_, _, write)| {
-                write.to.local == local
-                    && matches!(&write.makes, Makes::Closure(path) if may(path))
-            })
+        let code = &program.bodies[body];
+        let given = self.handed
+            && call.args.iter().any(|arg| match arg {
+                Value::Function(path) => may(path),
+                Value::Place(place) => code
+                    .held(place.local)
+                    .runs
+                    .into_iter()
+                    .any(|path| may(path)),
+                Value::Fixed(_) | Value::Untold => false,
+            });
+        if given {
+            return Some(format!("{name} is handed a function that runs it"));
+        }
+        let given = |of: &&&str| {
+            self.types.contains(**of)
+                || self.types.contains("")
+                || (of.is_empty() && !self.types.is_empty())
         };
-        let given = call.args.iter().any(|arg| match arg {
-            Value::Function(path) => may(path),
-            Value::Place(place) => closure(place.local),
-            Value::Fixed(_) | Value::Untold => false,
-        });
-        given.then(|| format!("{name} is handed a function that runs it"))
+        let of = call.types.iter().find(given)?;
+        Some(match *of {
+            "" => format!("{name} may run a trait's function that runs it"),
+            of => format!("{name} may run a function of {} that runs it", short(of)),
+        })
+    }
+
+    /// What the end of a value's life at the end of this block runs, where one of them may be among it.
+    fn ends(&self, block: &Block<&str>) -> Option<String> {
+        let End::Drop { runs, .. } = &block.end else {
+            return None;
+        };
+        let may = |path: &&&str| {
+            self.of.contains(**path)
+                || self
+                    .program
+                    .bodies_of(path)
+                    .iter()
+                    .any(|one| self.may.contains(one))
+        };
+        let path = runs.iter().find(may)?;
+        Some(format!("a value ends, and {} runs it", short(path)))
     }
 
     /// What the ways to `spot` say of whether one of them ran before: in its function, and where that leaves it open, in
@@ -193,9 +250,10 @@ impl<'p, 'f> Order<'p, 'f> {
     pub(crate) fn before(&self, spot: Spot) -> Ways<'p, 'f> {
         let program = self.program;
         let mut all = Ways::default();
-        let mut seen = BTreeSet::from([spot]);
-        let mut todo = vec![spot];
-        while let Some(spot) = todo.pop() {
+        let mut seen = BTreeSet::from([(spot, None)]);
+        // Behind a place stands where the closure was made by which the way went up to it.
+        let mut todo = vec![(spot, None)];
+        while let Some((spot, late)) = todo.pop() {
             let (here, goes_on) = self.here(spot);
             all.add(here);
             if !goes_on {
@@ -205,18 +263,26 @@ impl<'p, 'f> Order<'p, 'f> {
             let closure = program.bodies[spot.body].is_closure();
             let (runs, unseen) = program.runs_of(spot.body);
             if runs.is_empty() && unseen.is_none() {
-                all.add(Ways::no(move || {
-                    format!("nothing that leads to {} runs it", short(path))
-                }));
+                all.add(match late {
+                    // It runs later than it is made, and so may one of them.
+                    Some(made) => Ways::open(move || {
+                        format!(
+                            "the closure made at {} may run later",
+                            program.told(made)
+                        )
+                    }),
+                    None => Ways::no(move || {
+                        format!("nothing that leads to {} runs it", short(path))
+                    }),
+                });
             }
             if let Some(why) = unseen {
                 all.add(Ways::open(move || why.clone()));
             }
             for &run in runs {
-                if let Some(later) = self.later(run).filter(|_| closure) {
-                    all.add(later);
-                } else if seen.insert(run) {
-                    todo.push(run);
+                let next = (run, late.or_else(|| closure.then_some(run)));
+                if seen.insert(next) {
+                    todo.push(next);
                 }
             }
             if all.full() {
@@ -224,23 +290,6 @@ impl<'p, 'f> Order<'p, 'f> {
             }
         }
         all
-    }
-
-    /// A closure runs later than it is made, at `run`: what may run one of them in between is not told.
-    fn later(&self, run: Spot) -> Option<Ways<'p, 'f>> {
-        let program = self.program;
-        let later = self.here(run).1 && self.is_run_in(run.body);
-        later.then(|| {
-            Ways::open(move || {
-                format!("the closure made at {} may run later", program.told(run))
-            })
-        })
-    }
-
-    /// Whether a body runs one of them somewhere, or may.
-    fn is_run_in(&self, body: usize) -> bool {
-        let steps = self.steps(body);
-        !steps.sure.is_empty() || !steps.maybe.is_empty()
     }
 
     /// What the ways from the start of its function to `spot` say, and whether one of them says nothing.
@@ -285,10 +334,13 @@ impl<'p, 'f> Order<'p, 'f> {
             let how = self.may_run(body, call)?;
             Some((block, format!("{how}, line {}", call.line)))
         });
-        let steps = Rc::new(Steps {
-            maybe: maybe.collect(),
-            sure,
-        });
+        let mut maybe: BTreeMap<_, _> = maybe.collect();
+        for (at, block) in self.program.bodies[body].blocks().iter().enumerate() {
+            if let Some(how) = self.ends(block) {
+                maybe.entry(at).or_insert(how);
+            }
+        }
+        let steps = Rc::new(Steps { maybe, sure });
         self.known.borrow_mut().insert(body, Rc::clone(&steps));
         steps
     }

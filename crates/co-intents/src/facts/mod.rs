@@ -10,6 +10,7 @@ pub use co_facts::flow::{
     Draft,
     End,
     Inside,
+    Kind,
     LeftOut,
     Local,
     Makes,

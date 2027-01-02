@@ -11,7 +11,6 @@ use super::{
     Inside,
     LeftOut,
     Type,
-    digest,
 };
 use serde::{
     Deserialize,
@@ -19,6 +18,7 @@ use serde::{
 };
 use std::{
     cmp::Ordering,
+    collections::BTreeSet,
     fs,
     io,
     ops::Range,
@@ -86,6 +86,10 @@ pub(super) struct Head {
     pub(super) krate: String,
     /// The folder of its package, as its files are named.
     pub(super) package: String,
+    /// The file that the crate begins with.
+    pub(super) root: String,
+    /// Whether it was built with its tests.
+    pub(super) tests: bool,
     /// Where each text ends.
     pub(super) text_ends: Vec<usize>,
     /// Where the code of each body ends.
@@ -106,7 +110,7 @@ impl Head {
     ) -> postcard::Result<Vec<u8>> {
         let mut held = postcard::to_extend(texts, postcard::to_allocvec(self)?)?;
         held.extend_from_slice(insides);
-        let mut bytes = postcard::to_allocvec(&(FORM, digest(&held)))?;
+        let mut bytes = postcard::to_allocvec(&(FORM, crc32fast::hash(&held)))?;
         bytes.append(&mut held);
         Ok(bytes)
     }
@@ -130,7 +134,8 @@ fn part(ends: &[usize], at: usize) -> Option<Range<usize>> {
 }
 
 impl CrateFacts {
-    /// The facts that the files of `folder` hold, by the files' names.
+    /// The facts that the files of `folder` hold, by the files' names. Of a crate that was built with its tests and
+    /// without them the first alone is taken: it holds all that the other does.
     pub fn read(folder: &Path) -> Result<Vec<Self>, Unread> {
         let mut files = fs::read_dir(folder)
             .and_then(|all| {
@@ -146,15 +151,22 @@ impl CrateFacts {
         if files.is_empty() {
             return Err(Unread::Empty(folder.to_owned()));
         }
-        thread::scope(|scope| {
+        let mut all = thread::scope(|scope| {
             let read: Vec<_> = files
                 .into_iter()
                 .map(|path| scope.spawn(move || Self::of_file(path)))
                 .collect();
             read.into_iter()
                 .map(|one| one.join().unwrap_or_else(|why| panic::resume_unwind(why)))
-                .collect()
-        })
+                .collect::<Result<Vec<_>, _>>()
+        })?;
+        let tested: BTreeSet<_> = all
+            .iter()
+            .filter(|one| one.head.tests)
+            .map(|one| one.head.root.clone())
+            .collect();
+        all.retain(|one| one.head.tests || !tested.contains(&one.head.root));
+        Ok(all)
     }
 
     fn of_file(path: PathBuf) -> Result<Self, Unread> {
@@ -171,8 +183,8 @@ impl CrateFacts {
         if found != FORM {
             return Err(NoFacts::Another(found));
         }
-        let (told, rest) = postcard::take_from_bytes::<u64>(rest)?;
-        if told != digest(rest) {
+        let (told, rest) = postcard::take_from_bytes::<u32>(rest)?;
+        if told != crc32fast::hash(rest) {
             return Err(NoFacts::Damaged);
         }
         let (head, rest) = postcard::take_from_bytes(rest)?;
@@ -247,6 +259,11 @@ impl CrateFacts {
     /// The crate's name, as code writes it.
     pub fn name(&self) -> &str {
         &self.head.krate
+    }
+
+    /// Whether it was built with its tests.
+    pub fn tests(&self) -> bool {
+        self.head.tests
     }
 
     /// Where its code calls, makes and sets what.

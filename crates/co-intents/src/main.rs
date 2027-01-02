@@ -30,7 +30,7 @@ co-intents <folder of facts> <file of checks>
 Prints for each check the places that it is about: it holds there, it does not, or it is not known, and why.
 Behind them stands the code that the facts do not tell of, each with the reason.
 It ends with 0 where all hold, with 1 where one does not hold, is not known or has no place, and with 2 where the
-facts or the checks cannot be read or a check names something that the code has not.
+facts or the checks cannot be read, there is no check, or one names something that the code has not.
 ";
 
 /// How many places that were not seen for one reason are printed.
@@ -49,10 +49,13 @@ fn main() -> ExitCode {
     })
 }
 
-fn answer(facts: &OsString, checks: &OsString) -> Result<ExitCode, Box<dyn Error>> {
-    let text = fs::read_to_string(checks)
-        .map_err(|why| format!("{}: {why}", checks.display()))?;
+fn answer(facts: &OsString, file: &OsString) -> Result<ExitCode, Box<dyn Error>> {
+    let text =
+        fs::read_to_string(file).map_err(|why| format!("{}: {why}", file.display()))?;
     let checks = Check::read(&text)?;
+    if checks.is_empty() {
+        return Err(format!("{} holds no check", file.display()).into());
+    }
     let facts = CrateFacts::read(Path::new(facts))?;
     let program = Program::new(&facts);
     let mut code = 0;

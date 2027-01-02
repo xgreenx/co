@@ -2,6 +2,7 @@
 
 use std::{
     collections::{
+        BTreeSet,
         HashMap,
         HashSet,
     },
@@ -15,6 +16,7 @@ use co_facts::flow::{
     Draft,
     End,
     Inside,
+    Kind,
     Local,
     Makes,
     Name,
@@ -72,26 +74,74 @@ use rustc_span::{
 /// How many letters of a constant are kept.
 const SHOWN: usize = 300;
 
+/// The crates of the language.
+const LANGUAGE: [&str; 3] = ["alloc", "core", "std"];
+
+trait MayHold {
+    /// Whether a value of this type may hold a borrow.
+    fn may_hold(self) -> bool;
+}
+
+impl MayHold for ty::Ty<'_> {
+    fn may_hold(self) -> bool {
+        self.walk().any(|one| {
+            one.as_region().is_some()
+                || one.as_type().is_some_and(|of| {
+                    matches!(
+                        of.kind(),
+                        ty::Param(_)
+                            | ty::Alias(..)
+                            | ty::Dynamic(..)
+                            | ty::Closure(..)
+                            | ty::Coroutine(..)
+                            | ty::RawPtr(..)
+                    )
+                })
+        })
+    }
+}
+
+trait IsConstant {
+    /// Whether it is a constant or a static with a name.
+    fn is_constant(self, id: LocalDefId) -> bool;
+}
+
+impl IsConstant for TyCtxt<'_> {
+    fn is_constant(self, id: LocalDefId) -> bool {
+        matches!(
+            self.def_kind(id),
+            DefKind::Const { .. } | DefKind::AssocConst { .. } | DefKind::Static { .. }
+        )
+    }
+}
+
 /// A crate on its way into facts.
 pub(super) struct Reader<'tcx> {
     pub(super) tcx: TyCtxt<'tcx>,
     pub(super) draft: Draft,
+    /// What stands behind the crate's own paths.
+    apart: Option<String>,
     /// The enums of others that the code branches by.
     foreign: HashSet<DefId>,
     /// The compiler takes long to print a path, and a crate names one again and again.
     paths: HashMap<DefId, Name>,
     /// The paths of fields, each by its struct or variant and its number.
     fields: HashMap<(DefId, FieldIdx), Name>,
+    /// What runs where a value of a type ends.
+    drops: HashMap<ty::Ty<'tcx>, Vec<Name>>,
 }
 
 impl<'tcx> Reader<'tcx> {
-    pub(super) fn new(tcx: TyCtxt<'tcx>, draft: Draft) -> Self {
+    /// A crate that no other can name says what it is.
+    pub(super) fn new(tcx: TyCtxt<'tcx>, draft: Draft, apart: Option<String>) -> Self {
         Self {
             tcx,
             draft,
+            apart,
             foreign: HashSet::new(),
             paths: HashMap::new(),
             fields: HashMap::new(),
+            drops: HashMap::new(),
         }
     }
 
@@ -128,9 +178,13 @@ impl<'tcx> Reader<'tcx> {
     }
 
     fn path_of(&self, id: DefId) -> String {
-        with_resolve_crate_name!(with_no_visible_paths!(with_no_trimmed_paths!(
-            self.tcx.def_path_str(id)
-        )))
+        let path = with_resolve_crate_name!(with_no_visible_paths!(
+            with_no_trimmed_paths!(self.tcx.def_path_str(id))
+        ));
+        match &self.apart {
+            Some(apart) if id.is_local() => format!("{path}@{apart}"),
+            _ => path,
+        }
     }
 
     /// The file of a span, its first and its last line. What a macro makes stands where the macro is called.
@@ -168,12 +222,12 @@ impl<'tcx> Reader<'tcx> {
                     | DefKind::AssocFn
                     | DefKind::Closure
                     | DefKind::SyntheticCoroutineBody
-            )
+            ) || tcx.is_constant(id)
         };
         // Nearly all of the time goes into this, also where the crate itself has not changed: cargo's `incremental` folder
         // does not keep it, and `ensure_ok` would build nothing there.
         tcx.par_hir_body_owners(|id| {
-            if is_read(id) && !written.contains_key(&id) {
+            if is_read(id) && !tcx.is_constant(id) && !written.contains_key(&id) {
                 let _ = tcx.mir_drops_elaborated_and_const_checked(id);
             }
         });
@@ -185,23 +239,29 @@ impl<'tcx> Reader<'tcx> {
 
     fn body(&mut self, id: LocalDefId) -> (Body<Name>, Inside<Name>) {
         let tcx = self.tcx;
+        if tcx.is_constant(id) {
+            return self.inside(id, Kind::Constant, tcx.mir_for_ctfe(id));
+        }
+        let kind = if tcx.is_coroutine(id.to_def_id()) {
+            Kind::Async
+        } else if tcx.is_closure_like(id.to_def_id()) {
+            Kind::Closure
+        } else {
+            Kind::Function
+        };
         let steal = tcx.mir_drops_elaborated_and_const_checked(id);
         // Whoever optimised it already took it.
-        let (kept, optimised);
-        let body: &mir::Body<'tcx> = if steal.is_stolen() {
-            optimised = tcx.optimized_mir(id);
-            optimised
-        } else {
-            kept = steal.borrow();
-            &kept
-        };
-        self.body_of(id, body)
+        if steal.is_stolen() {
+            return self.inside(id, kind, tcx.optimized_mir(id));
+        }
+        self.inside(id, kind, &steal.borrow())
     }
 
     /// What `body`, the code of `id`, holds.
-    pub(super) fn body_of(
+    pub(super) fn inside(
         &mut self,
         id: LocalDefId,
+        kind: Kind,
         body: &mir::Body<'tcx>,
     ) -> (Body<Name>, Inside<Name>) {
         let tcx = self.tcx;
@@ -213,15 +273,24 @@ impl<'tcx> Reader<'tcx> {
             .opt_associated_item(item)
             .and_then(|one| one.trait_item_def_id())
             .filter(|of| *of != item);
+        let of_type = of_trait.and_then(|_| {
+            let of = tcx.type_of(tcx.impl_of_assoc(item)?).skip_binder();
+            Some(match of.kind() {
+                ty::Adt(adt, _) => self.path(adt.did()),
+                _ => self.draft.name(String::new()),
+            })
+        });
         let (file, line, _) = self.lines(body.span);
         let written_by = written_by(body.span);
         let head = Body {
             path: self.path(id.to_def_id()),
             item: self.path(item),
+            kind,
             file: self.draft.name(file),
             line,
             args: body.arg_count,
             implements: of_trait.map(|of| self.path(of)),
+            of_type,
             written_by: written_by.map(|by| self.draft.name(by)),
         };
         let mut locals: Vec<_> = body
@@ -229,7 +298,9 @@ impl<'tcx> Reader<'tcx> {
             .iter()
             .map(|one| Local {
                 name: None,
-                may_change: matches!(one.ty.kind(), ty::Ref(_, _, how) if how.is_mut()),
+                may_change: matches!(one.ty.kind(), ty::Ref(_, _, how) | ty::RawPtr(_, how)
+                    if how.is_mut()),
+                holds: one.ty.may_hold(),
             })
             .collect();
         for one in &body.var_debug_info {
@@ -281,13 +352,23 @@ impl<'tcx> Reader<'tcx> {
                 target,
                 ..
             } => {
-                let (to, real, dynamic) = self.called(id, func.ty(body, self.tcx));
+                let of = func.ty(body, self.tcx);
+                let (to, real, dynamic) = self.called(id, of);
+                let types = match of.kind() {
+                    ty::FnDef(id, _) if !id.is_local() => {
+                        let tcx = self.tcx;
+                        let given = args.iter().map(|one| one.node.ty(body, tcx));
+                        self.taken(given)
+                    }
+                    _ => Vec::new(),
+                };
                 End::Call(Call {
                     to,
                     real,
                     dynamic,
                     args: args.iter().map(|one| self.value(body, &one.node)).collect(),
                     result: self.place(body, destination),
+                    types,
                     next: target.map(|at| at.as_usize()),
                     line,
                 })
@@ -304,6 +385,7 @@ impl<'tcx> Reader<'tcx> {
             },
             TerminatorKind::Drop { place, target, .. } => End::Drop {
                 of: self.place(body, place),
+                runs: self.drops(place.ty(body, self.tcx).ty),
                 next: target.as_usize(),
                 line,
             },
@@ -322,6 +404,64 @@ impl<'tcx> Reader<'tcx> {
             _ => End::Dead,
         };
         Block { writes, end }
+    }
+
+    /// The structs and enums in these types that are not the language's, and an empty name for what is not named.
+    fn taken(&mut self, types: impl Iterator<Item = ty::Ty<'tcx>>) -> Vec<Name> {
+        let mut taken = BTreeSet::new();
+        for one in types
+            .flat_map(|of| of.walk())
+            .filter_map(|one| one.as_type())
+        {
+            match one.kind() {
+                ty::Adt(adt, _) if !self.is_language(adt.did()) => {
+                    taken.insert(self.path(adt.did()));
+                }
+                ty::Param(_) | ty::Dynamic(..) | ty::Alias(..) => {
+                    taken.insert(self.draft.name(String::new()));
+                }
+                _ => {}
+            }
+        }
+        taken.into_iter().collect()
+    }
+
+    fn is_language(&self, id: DefId) -> bool {
+        LANGUAGE.contains(&self.tcx.crate_name(id.krate).as_str())
+    }
+
+    /// The functions `Drop::drop` that run where a value of this type ends, but for those of the language.
+    fn drops(&mut self, of: ty::Ty<'tcx>) -> Vec<Name> {
+        let tcx = self.tcx;
+        if let Some(known) = self.drops.get(&of) {
+            return known.clone();
+        }
+        let (mut ends, mut seen) = (Vec::new(), HashSet::new());
+        let mut todo = vec![of];
+        while let Some(one) = todo.pop() {
+            if !seen.insert(one) {
+                continue;
+            }
+            match one.kind() {
+                ty::Adt(adt, generics) => {
+                    todo.extend(generics.types());
+                    // What a type of the language ends is what it holds.
+                    if self.is_language(adt.did()) {
+                        continue;
+                    }
+                    ends.extend(tcx.adt_destructor(adt.did()).map(|end| end.did));
+                    let fields = adt.all_fields();
+                    todo.extend(fields.map(|field| tcx.type_of(field.did).skip_binder()));
+                }
+                ty::Tuple(parts) => todo.extend(parts.iter()),
+                ty::Array(one, _) | ty::Slice(one) => todo.push(*one),
+                ty::Closure(_, of) => todo.extend(of.as_closure().upvar_tys()),
+                _ => {}
+            }
+        }
+        let ends: Vec<_> = ends.into_iter().map(|id| self.path(id)).collect();
+        self.drops.insert(of, ends.clone());
+        ends
     }
 
     /// The function that a call names, the one that runs, and whether only the running program knows that one.

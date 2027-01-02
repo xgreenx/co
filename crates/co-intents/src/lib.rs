@@ -27,11 +27,12 @@
 //! | `maybe after call of F` | `F` ran before on some way |
 //! | `by ?` | a `?` leaves the function there |
 //! | `out of a loop` | the way out comes from inside a loop |
-//! | `names every variant` | no variant is left to the rest |
+//! | `names every variant` | no variant is left to the rest; one that is named with an `if` counts as named |
 //!
 //! `not` stands before one of them: of a value and of what ran before it asks that it is so on no way. `or` stands between
 //! them. What the facts do not tell is never counted as a yes or a no.
-//! They hold no test and no code that a `cfg` leaves out, and they do not show what a shared cell or lock was given.
+//! They hold no code that a `cfg` leaves out, tests only where they were built, and they do not show what a shared cell or
+//! lock was given.
 
 #![deny(dead_code)]
 #![deny(missing_docs)]

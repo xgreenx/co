@@ -11,8 +11,10 @@ const SHOWN: usize = 4;
 pub struct Answer {
     /// The check's name.
     pub check: String,
-    /// The crates that were read. It holds for them alone: for no test, and for no code that a `cfg` leaves out.
+    /// The crates that were read. It holds for them alone, and for no code that a `cfg` leaves out.
     pub crates: Vec<String>,
+    /// Whether tests were read.
+    pub tests: bool,
     /// What each name in the check stands for.
     pub meant: Vec<Meant>,
     /// The places that the check is about, by file and line.
@@ -63,8 +65,9 @@ impl fmt::Display for Answer {
         writeln!(f, "check {}", self.check)?;
         writeln!(
             f,
-            "  read: {} crates, without tests and without what a `cfg` leaves out",
-            self.crates.len()
+            "  read: {} crates, {} tests and without what a `cfg` leaves out",
+            self.crates.len(),
+            if self.tests { "with" } else { "without" }
         )?;
         for Meant { said, paths } in &self.meant {
             let more = match paths.len().saturating_sub(SHOWN) {

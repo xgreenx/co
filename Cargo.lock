@@ -622,6 +622,7 @@ dependencies = [
 name = "co-facts"
 version = "0.1.0"
 dependencies = [
+ "crc32fast",
  "postcard",
  "serde",
  "serde_json",

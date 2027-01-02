@@ -21,6 +21,10 @@ pub struct Draft {
     pub krate: String,
     /// The folder of its package, as its files are named.
     pub package: String,
+    /// The file that it begins with.
+    pub root: String,
+    /// Whether it is built with its tests.
+    pub tests: bool,
     /// The files that the compiler read for it.
     pub files: Vec<Name>,
     /// The files of code in its package's folder.
@@ -83,6 +87,8 @@ impl Draft {
         let head = Head {
             krate: self.krate,
             package: self.package,
+            root: self.root,
+            tests: self.tests,
             text_ends,
             inside_ends,
             files: self.files.iter().map(&mut to).collect(),
