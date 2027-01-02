@@ -93,22 +93,18 @@ impl LastBuild<'_> {
             return Ok(());
         };
         build.with_file_name("incremental").leave()?;
-        self.renew(&build, Part::is_own, &[])
+        self.renew(&build, Part::is_own, &BTreeSet::new())
     }
 
     /// Removes what builds before it compiled of the checkout's packages and of those that a commit of their repository names:
     /// with each new commit cargo compiles all of such a repository again beside the old. Those of a registry stay.
-    pub fn stays_of_commits(&self) -> io::Result<()> {
-        self.stays_with(&[])
-    }
-
-    /// The same, but for each package that one of the `unread` names, the lock files of workspaces that it did not read whole:
-    /// which of its folders are theirs is not known.
-    pub(crate) fn stays_with(&self, unread: &[Lock]) -> io::Result<()> {
+    /// So does all of each package that is `named` by a workspace that it did not read whole: which of its folders that one
+    /// takes is not known.
+    pub fn stays_of_commits(&self, named: &BTreeSet<&str>) -> io::Result<()> {
         let Some(build) = self.build()? else {
             return Ok(());
         };
-        self.renew(&build, |part| part.is_own() || part.is_by_commit(), unread)
+        self.renew(&build, |part| part.is_own() || part.is_by_commit(), named)
     }
 
     /// Removes each checkout below `store`, the cargo home of these builds alone, of a commit from which it took nothing and
@@ -157,16 +153,14 @@ impl LastBuild<'_> {
         Ok(is_own.then_some(build))
     }
 
-    /// Removes from the folder `build` what it did not take of each package of which a part `renews` and that none of the
-    /// `unread` names.
+    /// Removes from the folder `build` what it did not take of each package of which a part `renews` and that is not
+    /// `named`.
     fn renew(
         &self,
         build: &Path,
         renews: impl Fn(&Part) -> bool,
-        unread: &[Lock],
+        named: &BTreeSet<&str>,
     ) -> io::Result<()> {
-        let named: BTreeSet<&str> =
-            unread.iter().flat_map(Lock::of_no_registry).collect();
         for (package, took) in self.took(build, renews) {
             if !took.renews || named.contains(&*package) {
                 continue;

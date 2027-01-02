@@ -1610,7 +1610,7 @@ impl Build<'_> {
             profile: "debug",
             told: kept.told.as_bytes(),
         };
-        last.stays_with(&unread)?;
+        last.stays_of_commits(&unread.iter().flat_map(Lock::of_no_registry).collect())?;
         last.checkouts_stay(&folder.join(STORE), &unread)
     }
 
