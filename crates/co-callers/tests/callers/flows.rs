@@ -50,6 +50,13 @@ pub async fn brew() -> u8 {
     boil().await;
     ground + pot::pour()
 }
+fn beans() -> impl Iterator<Item = u8> {
+    [1, 2].into_iter()
+}
+pub async fn count() -> u8 {
+    boil().await;
+    beans().sum()
+}
 const SIZES: [u8; 2] = [pot::GRAMS, 2];
 static LID: &str = \"lid\";
 unsafe extern \"C\" {
@@ -440,6 +447,11 @@ fn async_code_that_does_not_compile_has_the_same_reason() -> Outcome {
         (
             "boil().await;",
             "let cup = String::new(); drop(cup); drop(cup);",
+        ),
+        ("[1, 2].into_iter()", "missing()"),
+        (
+            "[1, 2].into_iter()",
+            "let cup = [1, 2].into_iter(); drop(cup); cup",
         ),
         ("[pot::GRAMS, 2]", "[missing(), 2]"),
         ("[pot::GRAMS, 2]", "[pot::GRAMS, \"two\"]"),

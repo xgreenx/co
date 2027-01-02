@@ -36,7 +36,7 @@ pub const ASKED: &str = "CO_FLOW";
 /// The ending of their file, which stands beside that of the other facts.
 pub const ENDING: &str = "flow";
 /// The number of the form: a file of another one is not read.
-pub const FORM: u32 = 4;
+pub const FORM: u32 = 5;
 /// How many bytes those of one crate may take.
 pub const MOST: u64 = 64 * 1024 * 1024;
 
@@ -187,6 +187,7 @@ impl<T> Inside<T> {
                 let ends = match &block.end {
                     End::Call(call) => {
                         reads(&call.args)
+                            && reads(call.by.as_slice())
                             && holds(&call.result)
                             && call.next.is_none_or(|next| next < blocks)
                     }
@@ -314,7 +315,8 @@ impl<T> End<T> {
                 result: call.result.map(to),
                 types: call.types.iter().map(&mut *to).collect(),
                 run: call.run.clone(),
-                held_by: call.held_by.iter().map(&mut *to).collect(),
+                hidden: call.hidden.clone(),
+                by: call.by.as_ref().map(|by| by.map(to)),
                 next: call.next,
                 line: call.line,
             }),
@@ -360,12 +362,22 @@ pub struct Call<T> {
     /// The numbers of the arguments, from 0, that whoever has them can run: a closure, a function by its name or by a
     /// pointer, and what is bound by `Fn`, also behind a borrow or a box.
     pub run: Vec<usize>,
-    /// The constants and statics that hold the function which runs, where the code names them in place of a function.
-    pub held_by: Vec<T>,
+    /// The numbers of the arguments, from 0, in which something lies that runs a function which their type does not name: a
+    /// function pointer, or a function, an iterator or a future behind `dyn` or a type's parameter.
+    pub hidden: Vec<usize>,
+    /// What holds the function that runs, where the code names none.
+    pub by: Option<Value<T>>,
     /// The block that follows; none where it never comes back.
     pub next: Option<usize>,
     /// The line, from 1.
     pub line: u32,
+}
+
+impl<T> Call<T> {
+    /// Whether whoever has the argument with this number, from 0, may run something that lies in it.
+    pub fn may_run(&self, at: usize) -> bool {
+        self.run.contains(&at) || self.hidden.contains(&at)
+    }
 }
 
 /// What an assignment does with the values that it is given.

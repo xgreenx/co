@@ -166,9 +166,7 @@ impl Found {
                 for of in &call.types {
                     self.taken.entry(*of).or_default().push(end);
                 }
-                for path in &call.held_by {
-                    self.handed.entry(*path).or_default().push(end);
-                }
+                self.values(call.by.as_slice(), end);
                 self.values(&call.args, end);
             }
         }

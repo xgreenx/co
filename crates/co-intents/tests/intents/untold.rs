@@ -152,13 +152,13 @@ fn what_a_static_runs_at_its_first_use_is_not_known() {
             assert_eq!(says(&check), told([(function, is)]), "{must}");
         }
     }
-    // No lazy static runs these: one is called elsewhere, the other lies in a table.
-    for step in ["checked", "in_a_table"] {
-        let check = format!(
-            "find call of later\nwhere in first_by_name\nmust not after call of {step}"
-        );
-        assert_eq!(says(&check), told([("first_by_name", Holds)]), "{step}");
-    }
+    // One that is handed on nowhere.
+    assert_eq!(
+        says(
+            "find call of later\nwhere in first_by_name\nmust not after call of unnamed::apart"
+        ),
+        told([("first_by_name", Holds)])
+    );
 }
 
 /// Whoever is given a constant may run what lies in it.
@@ -193,4 +193,79 @@ fn a_plain_constant_is_known() {
             format!("find call of kept::take\nmust arg {at} from call of Home::path");
         assert_eq!(says(&check), told([("plain", Not), ("plain", Not)]), "{at}");
     }
+}
+
+/// Each way in which a function runs that the code does not name there, one call further down.
+#[test]
+fn what_runs_without_its_name_is_not_known() {
+    let says = |function: &str, must: &str, step: &str| {
+        says(&format!(
+            "find call of then\nwhere in {function}\n{must} after call of unnamed::{step}"
+        ))
+    };
+    for function in [
+        "by_field",
+        "by_box",
+        "by_counted",
+        "by_list",
+        "by_each",
+        "by_option",
+        "by_option_map",
+        "by_array",
+        "by_tuple",
+        "by_enum",
+        "by_map",
+        "by_lock",
+        "by_channel",
+        "by_answer",
+        "by_handed",
+        "by_handed_list",
+        "by_caught",
+        "by_once",
+        "by_thread",
+        "by_lazy",
+        "by_lazy_forced",
+        "by_lazy_cell",
+        "by_iterator",
+        "by_iterator_consumed",
+        "by_adapter",
+        "by_any_type",
+        "by_future",
+        "by_trait",
+        "by_drop",
+        "by_scope",
+        "by_cleared",
+        "by_add",
+        "by_any_add",
+        "by_deref",
+        "by_index",
+        "by_equal",
+        "by_contains",
+        "by_shown",
+        "by_next",
+        "by_count",
+        "by_any_next",
+        "by_table",
+        "by_static",
+        "by_local",
+        "by_type",
+        "by_async_closure",
+    ] {
+        for must in ["must", "must not"] {
+            let step = says(function, must, "step");
+            assert_eq!(step, told([(function, Open)]), "{must}");
+        }
+        // The same function where nobody hands the step on.
+        assert_eq!(says(function, "must", "apart"), told([(function, Not)]));
+        assert_eq!(
+            says(function, "must not", "apart"),
+            told([(function, Holds)])
+        );
+    }
+    // Nothing in it runs what it does not name.
+    assert_eq!(says("by_plain", "must", "step"), told([("by_plain", Not)]));
+    assert_eq!(
+        says("by_plain", "must not", "step"),
+        told([("by_plain", Holds)])
+    );
 }

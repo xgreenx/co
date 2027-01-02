@@ -76,8 +76,41 @@ pub(crate) struct Held<'f> {
     pub(crate) runs: BTreeSet<&'f str>,
     /// The functions that are not the language's and answered something of it.
     pub(crate) answered: BTreeSet<&'f str>,
+    /// Whether it may be something that the body is given.
+    pub(crate) given: bool,
+    /// Those of `runs` that the value of a constant is made of.
+    pub(crate) kept: BTreeSet<&'f str>,
     /// Whether it may run others, which this body does not tell.
     pub(crate) untold: bool,
+}
+
+impl<'f> Held<'f> {
+    /// Takes in what a value may run, and answers the place where it is one. `taken` is said of a [`Way`].
+    fn take<'v>(
+        &mut self,
+        value: &'v Value<&'f str>,
+        taken: bool,
+    ) -> Option<&'v Place<&'f str>> {
+        match value {
+            Value::Place(place) => {
+                // What lies in a field may have been put there elsewhere.
+                self.untold |= !taken && place.field().is_some();
+                return Some(place);
+            }
+            Value::Function(path) => {
+                self.runs.insert(path);
+            }
+            Value::Fixed(_) => {}
+            Value::Untold(of) => {
+                self.runs.extend(of);
+                if !taken {
+                    self.kept.extend(of);
+                }
+                self.untold |= !taken && of.is_empty();
+            }
+        }
+        None
+    }
 }
 
 /// A local on the way to what another one holds.
@@ -368,7 +401,7 @@ impl<'f> Code<'f> {
         let mut seen = BTreeSet::from([first]);
         let mut todo = vec![first];
         while let Some(way) = todo.pop() {
-            held.untold |= !way.taken && (1..=self.facts.args).contains(&way.local);
+            held.given |= !way.taken && (1..=self.facts.args).contains(&way.local);
             let given = self.given_at(way.local).iter().map(|at| (*at, way.taken));
             let given: Vec<_> = given
                 .flat_map(|(at, taken)| {
@@ -380,21 +413,9 @@ impl<'f> Code<'f> {
             let put = put.then(|| self.put_into(way.local)).into_iter().flatten();
             for (value, taken) in given.into_iter().chain(put.map(|one| (one, way.taken)))
             {
-                let place = match value {
-                    Value::Place(place) => place,
-                    Value::Function(path) => {
-                        held.runs.insert(path);
-                        continue;
-                    }
-                    Value::Fixed(_) => continue,
-                    Value::Untold(of) => {
-                        held.runs.extend(of);
-                        held.untold |= !taken;
-                        continue;
-                    }
+                let Some(place) = held.take(value, taken) else {
+                    continue;
                 };
-                // What lies in a field may have been put there elsewhere.
-                held.untold |= !taken && place.field().is_some();
                 let next = Way {
                     local: place.local,
                     holds: way.holds && self.locals()[place.local].holds,
@@ -459,7 +480,9 @@ impl<'f> Code<'f> {
                 if !way.taken && ours {
                     held.answered.insert(call.real);
                 }
-                held.untold |= !way.taken && call.dynamic;
+                // Of what a body is given it makes an iterator: whoever calls the body sees what that runs.
+                let goes_on = names::fits("IntoIterator::into_iter", call.to);
+                held.untold |= !way.taken && call.dynamic && !goes_on;
                 (&call.args, ours)
             }
             (
@@ -555,6 +578,8 @@ pub struct Program<'f> {
     types: HashMap<&'f str, Type<&'f str>>,
     by_path: HashMap<&'f str, Vec<usize>>,
     elsewhere: OnceCell<HashMap<&'f str, Vec<usize>>>,
+    /// The bodies that may run a function which nothing in them names.
+    pub(crate) unnamed: OnceCell<BTreeSet<usize>>,
 }
 
 /// A crate among all.
@@ -573,6 +598,7 @@ impl<'f> Program<'f> {
             types: HashMap::new(),
             by_path: HashMap::new(),
             elsewhere: OnceCell::new(),
+            unnamed: OnceCell::new(),
         };
         for (home, of) in facts.iter().enumerate() {
             program.crates.push(Home {
