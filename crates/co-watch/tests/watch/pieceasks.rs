@@ -361,7 +361,7 @@ fn who_has_a_row_and_rests_hears_once_that_something_waits_there() {
     assert_eq!(turn("2026-12-17T10:47:00Z"), [], "once");
 
     let asked = Sent {
-        id: MessageId(300_000),
+        id: "M-300000".parse().expect("an id"),
         teller: Some(Teller {
             duty: rounds::NAME.to_owned(),
             of: None,
