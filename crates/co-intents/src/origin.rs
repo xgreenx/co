@@ -50,6 +50,7 @@ use std::{
 
 /// How many looks may be begun inside of one another; what comes deeper waits for its turn.
 const INSIDE: usize = 100;
+
 /// A function that a call is handed.
 enum Handed<'p, 'f> {
     /// One that was read, and what it gives back.
