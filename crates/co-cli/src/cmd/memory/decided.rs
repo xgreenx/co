@@ -19,6 +19,7 @@ use co_ledger::{
         Level,
         Moment,
         Reach,
+        Reader,
     },
     notes::{
         Form,
@@ -107,6 +108,8 @@ impl Judging<'_, '_> {
     fn shown(&self, ledger: &Ledger, decision: &Decision) -> Result<Decided, Refusal> {
         let build = self.company.build();
         let closed = build.closed_tasks()?;
+        let anybody = Reader::anybody(closed.clone());
+        let words = ledger.words(decision, &anybody);
         let catalog =
             Catalog::load(build).map_err(|e| Refusal::new(format!("the roles: {e}")))?;
         let moment = Moment::at(self.store, self.today);
@@ -114,7 +117,7 @@ impl Judging<'_, '_> {
             Hold::Over(why) => Some(why.to_string()),
             Hold::Holds | Hold::Unsorted => None,
         };
-        let said = format!("{} {}", decision.settles, decision.words);
+        let said = format!("{} {words}", decision.settles);
         let mut named: Vec<DecisionId> = Vec::new();
         for word in said.split(|c: char| !c.is_ascii_alphanumeric() && c != '-') {
             if let Ok(id) = word.parse()
@@ -136,9 +139,9 @@ impl Judging<'_, '_> {
         let title = decision.task.as_deref().map(|task| self.store.shared(task));
         let title = title.and_then(Result::ok).map(|task| task.title.clone());
         Ok(Decided {
-            words: decision.words.clone(),
+            words,
             settles: decision.settles.clone(),
-            asked: decision.question.as_ref().map(|asked| asked.text.clone()),
+            asked: anybody.question(decision).and_then(Result::ok),
             task: title,
             holds_for: decision
                 .reach

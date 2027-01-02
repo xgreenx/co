@@ -2,13 +2,13 @@
 
 use co_core::{
     Build,
-    ClosedTasks,
     DecisionId,
 };
 use co_ledger::decisions::{
     Decision,
     Ledger,
     Moment,
+    Reader,
 };
 use co_reader::ReaderToml;
 use co_store::{
@@ -56,32 +56,29 @@ impl ToJudge<'_> {
         };
         let ledger = Ledger::of(self.store)?;
         let moment = Moment::at(self.store, now.utc_day());
-        let closed = self.build.closed_tasks()?;
+        let anybody = Reader::anybody(self.build.closed_tasks()?);
         let new = ledger
             .current()
             .filter(|decision| Timestamp::from(decision.at) >= from);
         Ok(new
             .filter(|decision| ledger.to_judge(decision, &moment).is_some())
-            .filter(|decision| !self.keeps(decision, &closed))
+            .filter(|decision| !self.keeps(&ledger, decision, &anybody))
             .map(|decision| decision.id)
             .collect())
     }
 
-    /// Whether no model is shown `decision`: it is of a task of `closed`, a text of it names one, or one holds a credential.
-    fn keeps(&self, decision: &Decision, closed: &ClosedTasks) -> bool {
-        let question = decision.question.as_ref();
-        let asked_for = question.and_then(|question| question.task.as_ref());
-        let texts = [
-            Some(decision.words.as_str()),
-            Some(decision.settles.as_str()),
-            decision.task.as_deref(),
-            question.map(|question| question.text.as_str()),
-            asked_for.map(|task| task.as_str()),
-        ];
+    /// Whether no model is shown `decision` of `ledger`: it is of a closed task, or what `anybody` may read of it names one or holds
+    /// a credential, or nobody may read what the owner was asked.
+    fn keeps(&self, ledger: &Ledger, decision: &Decision, anybody: &Reader<'_>) -> bool {
+        let Ok(question) = anybody.question(decision).transpose() else {
+            return true;
+        };
+        let words = ledger.words(decision, anybody);
+        let of = [decision.task.as_deref(), decision.reaches_only()];
+        let texts = [Some(&*words), Some(&*decision.settles), question.as_deref()];
         let approvals = &self.settings.now().config.approvals;
-        decision.kept_by(closed).is_some()
-            || texts.into_iter().flatten().any(|text| {
-                closed.named(text).is_some() || approvals.note_secret(text).is_some()
-            })
+        texts.into_iter().chain(of).flatten().any(|text| {
+            anybody.reads(text, &[]).is_err() || approvals.note_secret(text).is_some()
+        })
     }
 }

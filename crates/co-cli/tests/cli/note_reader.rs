@@ -30,9 +30,12 @@ use co_ledger::{
     decisions::{
         Decision,
         Ends,
+        Kept,
         Ledger,
         Level,
+        Message,
         Moment,
+        OwnerAsked,
         Reach,
     },
     notes::{
@@ -1048,12 +1051,24 @@ fn judged(is_yes: bool) -> String {
 impl Desk {
     /// Records P-0001, which holds for a repository until another replaces it.
     fn decides(&self) -> Outcome {
+        self.decides_on(None, None)
+    }
+
+    /// The same, said in `message` as an answer to `question`.
+    fn decides_on(
+        &self,
+        message: Option<Message>,
+        question: Option<OwnerAsked>,
+    ) -> Outcome {
         let level = Level::Repository("ada/company".parse()?);
         let decision = Decision {
             id: "P-0001".parse()?,
             at: AT.parse()?,
             said: "2026-12-20".parse()?,
-            words: "never on a Friday".to_owned(),
+            words: message
+                .as_ref()
+                .map_or("never on a Friday", |message| &message.text)
+                .to_owned(),
             settles: "No release on Fridays".to_owned(),
             task: None,
             source: "chat:1".parse()?,
@@ -1064,13 +1079,16 @@ impl Desk {
             parts: Default::default(),
             named: Vec::new(),
             word: None,
-            message: None,
-            question: None,
+            message: message.as_ref().map(|message| message.id.clone()),
+            question,
             by: None,
             asked: None,
         };
         fs::create_dir_all(self.folder("tasks/decisions"))?;
-        let line = decision.log_line().line()? + "\n";
+        let mut line = decision.log_line().line()? + "\n";
+        if let Some(kept) = message.and_then(|message| Ledger::default().keep(&message)) {
+            line += &(kept.line()? + "\n");
+        }
         Ok(fs::write(
             self.folder("tasks/decisions/events.jsonl"),
             line,
@@ -1094,6 +1112,41 @@ impl Own {
         let now = AT.parse::<At>()?.into();
         Ok(self.reader.judge("P-0001".parse()?, now))
     }
+}
+
+/// What was marked as a closed task's, in the owner's words or in what they were asked, reaches no model, and the rest does.
+/// Breaks: hand over either as it was recorded.
+#[test]
+fn a_part_that_stays_with_a_closed_task_is_shown_to_no_judge() -> Outcome {
+    let desk = Desk::open()?;
+    let task = "T-0008".parse()?;
+    let text = "never on a Friday, and the cellar stays shut".to_owned();
+    let kept = Kept::of(&task, "the cellar stays shut", &text);
+    let message = Message {
+        id: "7c9e6679-7425-40de-944b-e07fc1f90ae7".parse()?,
+        session: "550e8400-e29b-41d4-a716-446655440000".to_owned(),
+        at: AT.parse()?,
+        text,
+        kept: kept.into_iter().collect(),
+    };
+    let text = "When do we release, and who has the attic key?".to_owned();
+    let kept = Kept::of(&task, "who has the attic key", &text);
+    let question = OwnerAsked {
+        item: None,
+        task: None,
+        text,
+        kept: kept.into_iter().collect(),
+    };
+    desk.decides_on(Some(message), Some(question))?;
+    Own::of(&desk, "local_dev-1", None)?.judge(&desk, &judged(false))?;
+    let asked = fs::read_to_string(desk.folder("home/asked"))?;
+    for shown in ["never on a Friday", "When do we release"] {
+        assert!(asked.contains(shown), "{asked}");
+    }
+    for kept in ["cellar", "attic"] {
+        assert!(!asked.contains(kept), "{asked}");
+    }
+    Ok(())
 }
 
 /// Breaks: keep a yes live without its reader, or for other repositories than the decision holds for; keep a note of a no; or
