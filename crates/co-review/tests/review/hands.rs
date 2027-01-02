@@ -402,7 +402,15 @@ fn a_line_of_another_log_names_nobody_else() -> Outcome {
     let judged = format!(
         r#"{{"v":1,"kind":"judged","id":"P-0001","why":"built","by":"judge","at":"{AT}"}}"#
     );
+    let fits = |by: &str| {
+        format!(
+            r#"{{"v":1,"kind":"fits","difference":"P-0001/d1","decision":"P-0002","by":"{by}","at":"{AT}"}}"#
+        )
+    };
     let lines = [
+        ("developer", "decisions", fits("developer"), false),
+        ("team-lead", "decisions", fits("team-lead"), true),
+        ("team-lead", "decisions", fits("manager"), false),
         // What a decision was judged to be is the daemon's word alone.
         ("developer", "decisions", judged.clone(), false),
         ("manager", "decisions", judged, false),
