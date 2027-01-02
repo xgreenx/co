@@ -49,7 +49,10 @@ impl Constant {
     /// That of `written`; none where its value is a short one.
     fn of(written: &Written) -> Option<Constant> {
         let value = written.value.as_str();
-        let bare = value.trim_matches(['"', '#']);
+        // From the first quote to the last one: no sign of a list, nor the letter before a text of bytes.
+        let quoted = value.split_once('"');
+        let quoted = quoted.and_then(|(_, behind)| behind.rsplit_once('"'));
+        let bare = quoted.map_or(value, |(text, _)| text);
         if bare.chars().count() < SHORTEST {
             return None;
         }

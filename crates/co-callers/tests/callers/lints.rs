@@ -672,6 +672,8 @@ pub const MOST_LOAVES: u32 = 1_200;
 pub const STATE: &str = \"state\";
 pub const SHORT: &str = \"a/b\";
 pub const PATHS: &str = concat!(\"rye/\", \"bread\");
+pub const BAKER: &[u8] = b\"baker\";
+pub const MILLERS: [&str; 1] = [\"miller\"];
 ";
 
 /// Those of the file beside it, before the change and after it.
@@ -695,6 +697,8 @@ pub const TINY: &str = \"a/b\";
 pub const FIRST: &str = \"malt/dark\";
 pub const SECOND: &str = \"malt/dark\";
 pub const PATH: &str = concat!(\"rye/\", \"bread\");
+pub const OWNER: &[u8] = b\"baker\";
+pub const GUESTS: [&str; 1] = [\"miller\"];
 pub trait Named {
     const NAME: &str;
 }
