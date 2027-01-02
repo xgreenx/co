@@ -102,7 +102,8 @@ impl super::Ledger {
         let given = self.given.iter().filter(|given| self.stands(given.order));
         let named = given
             .flat_map(|given| &given.otherwise)
-            .filter(|one| one.by.is_some() && self.fits_of(one.id).is_none());
+            .filter(|one| one.by.is_some() && self.fits_of(one.id).is_none())
+            .filter(|one| !self.is_replaced(one));
         named.map(|one| one.id).collect()
     }
 }

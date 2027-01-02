@@ -33,6 +33,7 @@ use co_store::{
     difference::{
         DifferenceStand,
         DifferenceState,
+        DifferenceStates,
     },
     order::Subtask,
     spec::FeatureName,
@@ -345,6 +346,8 @@ pub struct WordOn<'a> {
     pub typed: &'a str,
     /// What of it the word is for.
     pub part: WordFor<'a>,
+    /// How the order's differences stand with the owner; none where nobody told it here.
+    pub told: Option<&'a DifferenceStates>,
 }
 
 /// What of an order a word is for.
@@ -980,6 +983,63 @@ impl Ledger {
             .collect()
     }
 
+    /// The differences that give a sentence of `order` its place by an older decision.
+    pub fn places_by_older(&self, order: &Decision) -> Vec<DifferenceId> {
+        let places = self.places(order).into_values();
+        let differences = places.filter_map(|placed| match placed.place {
+            Place::NotBuilt(id) => self.difference(id),
+            Place::Settled | Place::NoWish | Place::Follows => None,
+        });
+        let by_older = differences.filter(|one| one.by.is_some());
+        by_older.map(|one| one.id).collect()
+    }
+
+    /// Whether `difference` is a wish without work whose sentence was given another place since.
+    pub(crate) fn is_replaced(&self, difference: &Difference) -> bool {
+        let (true, On::Sentence(sentence), Some(order)) = (
+            difference.not_built,
+            &difference.on,
+            self.recorded(difference.id.order),
+        ) else {
+            return false;
+        };
+        let placed = self.places(order).remove(&sentence.one_line());
+        placed.is_some_and(|placed| placed.place != Place::NotBuilt(difference.id))
+    }
+
+    /// Why sentence `number` keeps the place that `held` gives it, where the owner's answers are `told`; none where another may take
+    /// it: an older decision was named for it, and the owner has no question about that or gave no yes.
+    fn keeps_place(
+        &self,
+        number: usize,
+        held: DifferenceId,
+        new: Place,
+        told: Option<&DifferenceStates>,
+    ) -> Option<String> {
+        let by_older = self.difference(held).is_some_and(|one| one.by.is_some());
+        match (by_older, told.map(|told| told.of(held))) {
+            (false, _) => Some(match new {
+                // A wish that gets no work is asked once, and its place stands.
+                Place::NotBuilt(_) => {
+                    format!("{held} says so already: leave sentence {number} out")
+                }
+                _ => format!(
+                    "sentence {number} is a wish, and {held} asks {OWNER} whether it stays without work: only a feature that builds it \
+                     takes that back"
+                ),
+            }),
+            (true, None) => Some(format!(
+                "sentence {number} has its place by {held}, and whether {OWNER} is asked about that is not known here: `co decision \
+                 word {}` gives it another while the daemon answers",
+                held.order
+            )),
+            (true, Some(DifferenceState::NotAsked | DifferenceState::Refused)) => None,
+            (true, Some(state)) => Some(format!(
+                "sentence {number} keeps its place by {held}: {state}"
+            )),
+        }
+    }
+
     /// The sentences of `typed`, the words that `order` stands on, that have no place, with those that a further decision
     /// takes. A place covers what was left of its sentence when it was given. `given` counts as said already, and `stands` tells how
     /// each difference stands. A wish that the owner wants built after all has lost its place.
@@ -1258,10 +1318,15 @@ impl Ledger {
 
     /// The word `says` on an order, signed `signature`. Refused where it names a sentence, a feature or a difference that is not
     /// there, leaves out one that stands, gives one that stands already in the same words, takes the place of a wish away that the
-    /// owner is asked about, or holds a credential.
+    /// owner is asked about, or holds a credential. A sentence whose older decision did not settle it may get another place.
     pub fn word(
         &self,
-        WordOn { order, typed, part }: WordOn<'_>,
+        WordOn {
+            order,
+            typed,
+            part,
+            told,
+        }: WordOn<'_>,
         says: &Says,
         Signature { by, at }: Signature<'_>,
         approvals: &Approvals,
@@ -1288,15 +1353,14 @@ impl Ledger {
             }
             let sentence = sentence(number)?;
             let line = sentence.one_line();
-            let left = match (place, held.get(&line).map(|placed| placed.place)) {
+            if let Some(Place::NotBuilt(id)) = held.get(&line).map(|placed| placed.place)
+                && let Some(why) = self.keeps_place(number, id, place, told)
+            {
+                return Err(Refusal::new(why));
+            }
+            let left = match place {
                 // The owner is asked about the whole sentence.
-                (Place::NotBuilt(_), _) => vec![sentence.clone()],
-                (_, Some(Place::NotBuilt(id))) => {
-                    return Err(Refusal::new(format!(
-                        "sentence {number} is a wish, and {id} asks {OWNER} whether it stays without work: only a feature that builds \
-                         it takes that back"
-                    )));
-                }
+                Place::NotBuilt(_) => vec![sentence.clone()],
                 _ => left
                     .iter()
                     .filter(|(one, _)| one.text.one_line() == line)
@@ -1385,16 +1449,16 @@ impl Ledger {
             }
         }
         for new in &otherwise {
+            // Another older decision is another reason, and a wish whose place was taken stands no more.
             let same = |old: &&Difference| {
                 old.on == new.on
                     && old.instead.proposed.one_line() == new.instead.proposed.one_line()
+                    && (new.by.is_none() || new.by == old.by)
+                    && !self.is_replaced(old)
             };
             if let Some(old) = self.differences(order.id).find(same) {
                 return Err(Refusal::new(match old.not_built {
-                    // A wish that gets no work is asked once, and its place stands.
-                    true => {
-                        format!("{} says so already: leave `--not-built` out", old.id)
-                    }
+                    true => format!("{} says so already: leave its sentence out", old.id),
                     false => format!(
                         "{} says so already. Name it, `--otherwise d{}`, or say it in other words where it is another",
                         old.id, old.id.number

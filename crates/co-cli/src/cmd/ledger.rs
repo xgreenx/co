@@ -379,7 +379,7 @@ impl Command for LedgerArgs {
                 printed
             }
             LedgerArgs::Decision(DecisionCommand::Word(word)) => {
-                let given = word.run(&writes()?)?;
+                let given = word.run(&writes()?, company.daemon())?;
                 let new = given.as_ref().map_or(&[][..], |given| &given.new);
                 let put = put(word.id, word.task.as_ref(), new)?;
                 given.map_or_else(String::new, |given| given.to_string()) + &put

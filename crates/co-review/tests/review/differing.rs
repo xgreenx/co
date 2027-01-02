@@ -592,21 +592,15 @@ impl Case {
              \"words\":\"A count will do.\",\"settles\":\"counts\",\"task\":\"\",\"source\":\"chat:1\",\"supersedes\":\"\",\
              \"reach\":{{\"level\":{level},\"ends\":\"replaced\"}}}}\n"
         );
-        let count: serde_json::Value =
-            serde_json::from_str(log.lines().last().ok_or("the word")?)?;
-        let by = "{\"decision\":\"P-0003\",\"words\":\"A count will do\",\"fits\":\"the same marks\"}";
-        let mut count = count;
-        count["otherwise"][0]["by"] = serde_json::from_str(by)?;
-        let held: String = log
-            .lines()
-            .rev()
-            .skip(1)
-            .collect::<Vec<_>>()
-            .into_iter()
-            .rev()
-            .map(|line| format!("{line}\n"))
-            .collect();
-        Ok(fs::write(self.log(), format!("{held}{older}{count}\n"))?)
+        let (held, count) = log.trim_end().rsplit_once('\n').ok_or("the word")?;
+        let by = "\"by\": {\"decision\": \"P-0003\",\"words\":\"A count will do\",\"fits\":\"the same marks\"}";
+        let first = "\"otherwise\": [{";
+        let by_older = count.replacen(first, &format!("{first}{by},"), 1);
+        assert_ne!(by_older, count);
+        Ok(fs::write(
+            self.log(),
+            format!("{held}\n{older}{by_older}\n"),
+        )?)
     }
 
     /// A second person says that P-0003 fits.

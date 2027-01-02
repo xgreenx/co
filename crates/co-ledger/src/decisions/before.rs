@@ -483,8 +483,8 @@ impl Ledger {
     }
 
     /// The word of a second person, signed `signature`, that the older decision behind the difference `id` fits, or why it may not,
-    /// `doubt`. Refused where no older decision is said to settle it, where somebody said so already, or where whoever signs gave
-    /// the difference.
+    /// `doubt`. Refused where no older decision is said to settle it, where its sentence has another place by now, where somebody
+    /// said so already, or where whoever signs gave the difference.
     pub fn fit(
         &self,
         id: DifferenceId,
@@ -500,6 +500,11 @@ impl Ledger {
                 "{id} names no older decision, so it waits for {OWNER} and for no second person"
             ))
         })?;
+        if self.is_replaced(difference) {
+            return Err(Refusal::new(format!(
+                "{id} waits for nobody: its sentence has another place by now"
+            )));
+        }
         if let Some(said) = self.fits_of(id) {
             let what = if said.doubt.is_some() {
                 "doubted"

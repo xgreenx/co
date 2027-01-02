@@ -163,6 +163,18 @@ impl Shop {
         rows: &[&str],
         built: &[&str],
     ) -> Outcome<WordGiven> {
+        let none = DifferenceStates::default();
+        self.says_where(Some(&none), order, says, [rows, built])
+    }
+
+    /// The same, where the differences stand as `told`.
+    pub(crate) fn says_where(
+        &self,
+        told: Option<&DifferenceStates>,
+        order: DecisionId,
+        says: &Says,
+        [rows, built]: [&[&str]; 2],
+    ) -> Outcome<WordGiven> {
         let store = self.0.store();
         let ledger = self.ledger()?;
         let held = ledger.recorded(order).ok_or("no order")?;
@@ -190,6 +202,7 @@ impl Shop {
                 order: held,
                 typed: &typed,
                 part,
+                told,
             },
             says,
             signature,
@@ -240,7 +253,7 @@ impl Shop {
     }
 
     /// Whether the owner's answer on `difference` still matters.
-    fn is_needed(&self, difference: DifferenceId) -> Outcome<bool> {
+    pub(crate) fn is_needed(&self, difference: DifferenceId) -> Outcome<bool> {
         let (store, ledger) = (self.0.store(), self.ledger()?);
         let held = ledger.difference(difference).ok_or("no difference")?;
         let tasks = store.tasks()?.tasks;

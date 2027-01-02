@@ -378,6 +378,50 @@ fn a_sentence_settled_by_an_older_decision_has_a_place_while_that_holds() -> Out
     Ok(())
 }
 
+/// Breaks: keep a sentence at the wrong older decision for good; take its place while the owner has the question, or has said yes, or
+/// where nobody told that; or go on calling the second person for a place that is gone.
+#[test]
+fn a_sentence_leaves_an_older_decision_that_did_not_settle_it() -> Outcome {
+    let says_nothing = || -> Outcome<Says> {
+        Ok(Says {
+            no_wish: "2".parse()?,
+            ..Says::default()
+        })
+    };
+    for state in [DifferenceState::NotAsked, DifferenceState::Refused] {
+        let shop = Shop::open()?;
+        let older = shop.rules(1, COFFEE)?;
+        let said = message(9, "Pour the tea. Coffee if it is out.")?;
+        let order = shop.order(TASK, &said, &["T-0001/Tea=Pour the tea."], |d| d)?;
+        let by = format!("2={older}: Coffee will do; fits: it says the same");
+        let says = Says {
+            settled: vec![by.parse()?],
+            ..otherwise(&["nothing"])?
+        };
+        let id = shop.says(order, &says, &["Tea"])?.otherwise[0].id;
+        assert_eq!(shop.ledger()?.unconfirmed_differences(), [id]);
+        let states = |state| -> DifferenceStates { [(id, state)].into_iter().collect() };
+        for (told, why) in [
+            (None, "is not known here"),
+            (Some(states(DifferenceState::Waits)), "keeps its place"),
+            (Some(states(DifferenceState::Agreed)), "keeps its place"),
+        ] {
+            let refused = shop
+                .says_where(told.as_ref(), order, &says_nothing()?, [&[], &[]])
+                .expect_err(why);
+            assert!(refused.to_string().contains(why), "{refused}");
+        }
+        let told = states(state);
+        shop.says_where(Some(&told), order, &says_nothing()?, [&[], &[]])?;
+        assert_eq!(shop.lacks("Tea", Some(&told))?, []);
+        assert!(!shop.is_needed(id)?, "no question rests on it");
+        assert_eq!(shop.ledger()?.unconfirmed_differences(), []);
+        let late = shop.fits(id, "bob", None).expect_err("its place is gone");
+        assert!(late.to_string().contains("another place"), "{late}");
+    }
+    Ok(())
+}
+
 /// Breaks: leave out a later decision that speaks of the subject since it is for another task, a wider level or one act; name one from
 /// before; or find it by the older words alone.
 #[test]

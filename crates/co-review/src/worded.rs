@@ -294,6 +294,7 @@ impl Company<'_> {
                     order,
                     typed: &typed,
                     part: WordFor::Rows(rows),
+                    told: None,
                 },
                 &says,
                 signature,

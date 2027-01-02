@@ -6,4 +6,5 @@
     where the owner didn't say the words there.
   - The lead confirms what a manager said, a manager what a lead said. They get both texts in whole and the later words nearest to the
     subject. `co decision confirm P-0002/d1` lets the work go on; with `--doubt "<why>"` the owner is asked.
+  - A sentence that an older decision did not settle gets another place by `co decision word`, unless the owner has the question.
   - The owner is asked too where nobody is left to confirm. The work rests again once the older decision is replaced.

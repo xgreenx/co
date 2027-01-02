@@ -245,11 +245,13 @@ impl<'t, L: Borrow<Ledger>, T: Tasks + ?Sized> OrderWords<'t, L, T> {
         self.ledger.borrow().points_about(difference)
     }
 
-    /// Every difference that was given from an order in place behind `row`, also one that does not stand on it.
+    /// Every difference that was given from an order in place behind `row`, also one that does not stand on it, but a wish whose
+    /// sentence has another place by now.
     pub fn given_behind(&self, row: &RowText) -> impl Iterator<Item = &Difference> {
         let ledger = self.ledger.borrow();
         let behind = ledger.behind(row, &self.moment).into_iter();
-        behind.flat_map(|order| ledger.differences(order.id))
+        let given = behind.flat_map(|order| ledger.differences(order.id));
+        given.filter(|one| !ledger.is_replaced(one))
     }
 
     fn of_row(

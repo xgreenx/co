@@ -27,6 +27,7 @@ use co_ledger::{
         DifferencePlans,
         DifferenceStand,
         DifferenceState,
+        DifferenceStates,
         Ledger,
         Line,
         Moment,
@@ -247,9 +248,14 @@ impl fmt::Display for WordTold {
 
 impl DecisionWord {
     /// Records the word under the store lock, for a manager, the lead of the order's task, or of each row's: the word, or
-    /// none where nothing is said.
-    pub fn run(&self, office: &Pen<'_>) -> Result<Option<WordTold>, Refusal> {
+    /// none where nothing is said. `daemon` tells which differences the owner is asked about.
+    pub fn run(
+        &self,
+        office: &Pen<'_>,
+        daemon: Result<&dyn Daemon, Refusal>,
+    ) -> Result<Option<WordTold>, Refusal> {
         let says = self.word.says();
+        let told = office.older_told(self.id, daemon)?;
         office.store.write(|write| {
             let ledger = Ledger::of(write)?;
             let order = ledger.recorded(self.id).ok_or_else(|| {
@@ -298,7 +304,7 @@ impl DecisionWord {
                 [] => WordFor::Order { built: &[], plans: &plans },
                 rows => WordFor::Rows(rows),
             };
-            let word = office.worded(write, &ledger, WordOn { order, typed: &typed, part }, &says)?;
+            let word = office.worded(write, &ledger, WordOn { order, typed: &typed, part, told: told.as_ref() }, &says)?;
             let new: Vec<DifferenceId> =
                 word.otherwise.iter().map(|one| one.id).collect();
             company.can_ask(write, &new, self.task.as_ref())?;
@@ -314,6 +320,26 @@ impl Pen<'_> {
         Ok(Reader::member(self.office.store, self.session, closed))
     }
 
+    /// How the differences stand with the owner that give a sentence of `order` its place by an older decision; none where there is
+    /// none, or where `daemon` does not tell.
+    fn older_told(
+        &self,
+        order: DecisionId,
+        daemon: Result<&dyn Daemon, Refusal>,
+    ) -> Result<Option<DifferenceStates>, Refusal> {
+        let ledger = Ledger::of(self.office.store)?;
+        let held = ledger.recorded(order);
+        let ids = held.map_or_else(Vec::new, |order| ledger.places_by_older(order));
+        if ids.is_empty() {
+            return Ok(None);
+        }
+        let told =
+            daemon.and_then(|daemon| Ok(ask::<StatesRoute>(daemon, &ids, ANSWER)?));
+        let told =
+            told.inspect_err(|error| tracing::warn!(%error, "how the differences stand"));
+        Ok(told.ok())
+    }
+
     /// Refused where `says` says something of an order that owes no word: it would be lost.
     pub(crate) fn says_nothing(&self, says: &WordFlags) -> Result<(), Refusal> {
         match says.says().is_empty() {
@@ -326,7 +352,7 @@ impl Pen<'_> {
     }
 
     /// The plans on whose rows the differences from `order` can stand; none read where it has none.
-    pub(super) fn plans(
+    pub(crate) fn plans(
         &self,
         ledger: &Ledger,
         order: DecisionId,
@@ -407,6 +433,7 @@ impl Pen<'_> {
             order,
             typed: &typed,
             part,
+            told: None,
         };
         let word = self.worded(write, &ledger, on, &says)?;
         let open = ledger.open_sentences(
@@ -427,7 +454,8 @@ impl Pen<'_> {
                 .collect();
             return Err(Refusal::new(format!(
                 "nothing is recorded: these words of {OWNER} have no place. A feature builds them, `--asked <feature>=<words>`; \
-                 the decision's line holds them, `--settled 1,3`; an older decision settles them, `--settled \"1,3=P-…: <its words>; fits: <why>\"`; they ask for nothing, `--no-wish 2,5-8`; they get no work, \
+                 the decision's line holds them, `--settled 1,3`; an older decision settles them, `--settled \"1,3=P-…: <its \
+                 words>; fits: <why>\"`; they ask for nothing, `--no-wish 2,5-8`; they get no work, \
                  `--not-built \"4: <why>\"`; or a further decision on this message takes them, `--follows 6`.\n{}\n\nAll that \
                  {OWNER} typed there, by number:\n{}",
                 lacking.join("\n"),

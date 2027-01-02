@@ -458,7 +458,7 @@ fn a_write_of_several_rows_leaves_a_difference_on_its_own() {
 }
 
 /// Breaks: record a difference by an older decision that does not cover it; take the word of its writer, or of another member, for a
-/// second person's; show that one no text, or a sum of one; or say after a doubt that it is settled.
+/// second person's; show that one no text, or a sum of one; take the order's id for each of its differences; or say after a doubt that it is settled.
 #[test]
 fn a_second_person_reads_both_texts_and_answers() {
     let desk = Worded::new();
@@ -525,9 +525,13 @@ fn a_second_person_reads_both_texts_and_answers() {
     ] {
         assert!(shown.contains(text), "{text}: {shown}");
     }
-    let told = desk
+    let refused = desk
         .decides("team-lead", &["confirm", "P-0002"])
-        .expect("its sentences");
+        .expect_err("each by its own id");
+    assert!(refused.contains("waits for no confirmation"), "{refused}");
+    let told = desk
+        .decides("team-lead", &["confirm", "P-0002/d1"])
+        .expect("its sentence");
     assert_eq!(told, "P-0002/d1: confirmed: P-0001 settles it\n");
     let doubt = ["confirm", "P-0002/d2", "--doubt", "that was for letters"];
     let told = desk.decides("team-lead", &doubt).expect("a doubt");
