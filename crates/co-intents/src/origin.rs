@@ -190,7 +190,7 @@ pub(crate) struct Origin<'p, 'f> {
     looks: IndexSet<Look<'f>>,
     ways: Vec<Ways<'p, 'f>>,
     /// For each look those that are made from it.
-    rests: Vec<BTreeSet<usize>>,
+    rests: Vec<Vec<usize>>,
     /// The look that is worked out.
     now: Option<usize>,
     todo: Vec<usize>,
@@ -248,7 +248,7 @@ impl<'p, 'f> Origin<'p, 'f> {
         let asked = self.looks.len();
         self.looks.insert(Look::Asked(asked));
         self.ways.push(Ways::default());
-        self.rests.push(BTreeSet::new());
+        self.rests.push(Vec::new());
         self.waits.push(false);
         self.hangs.push(false);
         self.now = Some(asked);
@@ -312,7 +312,7 @@ impl<'p, 'f> Origin<'p, 'f> {
             let number = self.looks.len();
             self.looks.insert(look);
             self.ways.push(Ways::default());
-            self.rests.push(BTreeSet::new());
+            self.rests.push(Vec::new());
             let waits = self.begun >= INSIDE || self.bound.is_over();
             self.waits.push(waits);
             self.hangs.push(false);
@@ -323,11 +323,15 @@ impl<'p, 'f> Origin<'p, 'f> {
             }
             number
         };
-        self.rests[number].extend(self.now);
-        if let Some(now) = self.now
-            && self.hangs[number]
-        {
-            self.hang(vec![now]);
+        if let Some(now) = self.now {
+            // One that asks twice in a row stands here once; that it may stand here more often does no harm.
+            let rests = &mut self.rests[number];
+            if rests.last() != Some(&now) {
+                rests.push(now);
+            }
+            if self.hangs[number] {
+                self.hang(vec![now]);
+            }
         }
         self.ways[number].clone()
     }

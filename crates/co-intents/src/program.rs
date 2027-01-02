@@ -67,15 +67,44 @@ pub(crate) struct Code<'f> {
     kept: OnceCell<Box<Kept<'f>>>,
 }
 
+/// A list for each of some numbers from 0, all in one.
+struct Groups<T> {
+    /// Where each list ends.
+    ends: Vec<usize>,
+    all: Vec<T>,
+}
+
+impl<T> Groups<T> {
+    /// The lists of `count` numbers, each with what stands beside its number, in that order.
+    fn new(count: usize, mut of: Vec<(usize, T)>) -> Self {
+        of.sort_by_key(|(number, _)| *number);
+        let mut ends = Vec::with_capacity(count);
+        let mut end = 0;
+        for number in 0..count {
+            end += of[end..].iter().take_while(|(of, _)| *of == number).count();
+            ends.push(end);
+        }
+        Self {
+            ends,
+            all: of.into_iter().map(|(_, one)| one).collect(),
+        }
+    }
+
+    fn of(&self, number: usize) -> &[T] {
+        let start = number.checked_sub(1).map_or(0, |before| self.ends[before]);
+        &self.all[start..self.ends[number]]
+    }
+}
+
 /// What is worked out of a body once it is asked about.
 #[derive(Default)]
 struct Kept<'f> {
     inside: OnceCell<Inside<&'f str>>,
-    before: OnceCell<Vec<Vec<usize>>>,
+    before: OnceCell<Groups<usize>>,
     lent: OnceCell<Vec<Lent<'f>>>,
     borrowed: OnceCell<HashMap<usize, Place<&'f str>>>,
     once: OnceCell<Vec<Option<(usize, usize)>>>,
-    given: OnceCell<Vec<Vec<(usize, usize)>>>,
+    given: OnceCell<Groups<(usize, usize)>>,
     /// The calls that are lent a local.
     put: OnceCell<HashMap<usize, BTreeSet<usize>>>,
     perhaps: OnceCell<HashMap<usize, Vec<Perhaps<'f>>>>,
@@ -159,18 +188,19 @@ impl<'f> Code<'f> {
 
     /// The blocks that go to `block`.
     pub(crate) fn before(&self, block: usize) -> &[usize] {
-        &self.kept().before.get_or_init(|| self.all_before())[block]
+        self.kept()
+            .before
+            .get_or_init(|| self.all_before())
+            .of(block)
     }
 
-    fn all_before(&self) -> Vec<Vec<usize>> {
-        let mut before = vec![Vec::new(); self.blocks().len()];
-        for from in 0..before.len() {
+    fn all_before(&self) -> Groups<usize> {
+        let count = self.blocks().len();
+        let ways = (0..count).flat_map(|from| {
             let next: BTreeSet<usize> = self.next(from).into_iter().collect();
-            for to in next {
-                before[to].push(from);
-            }
-        }
-        before
+            next.into_iter().map(move |to| (to, from))
+        });
+        Groups::new(count, ways.collect())
     }
 
     /// The blocks that run from the start of `from` on, `from` among them, where the way ends behind each of `stops`.
@@ -347,16 +377,16 @@ impl<'f> Code<'f> {
     /// Where each local is given something, by block and place there.
     fn given_at(&self, local: usize) -> &[(usize, usize)] {
         let all = self.kept().given.get_or_init(|| {
-            let mut all = vec![Vec::new(); self.locals().len()];
-            for (block, at, write) in self.writes() {
-                all[write.to.local].push((block, at));
-            }
-            for (block, call) in self.calls() {
-                all[call.result.local].push((block, self.blocks()[block].writes.len()));
-            }
-            all
+            let writes = self
+                .writes()
+                .map(|(block, at, write)| (write.to.local, (block, at)));
+            let calls = self.calls().map(|(block, call)| {
+                let at = self.blocks()[block].writes.len();
+                (call.result.local, (block, at))
+            });
+            Groups::new(self.locals().len(), writes.chain(calls).collect())
         });
-        &all[local]
+        all.of(local)
     }
 
     /// What the calls are given beside a local that is lent to them: it may lie in that local then.
