@@ -1266,7 +1266,7 @@ fn a_build_keeps_the_incremental_folders_of_the_next_alone() -> Outcome {
 }
 
 /// Breaks: keep what was compiled of a package at a commit that nothing names any more, or its checkout; remove either while another workspace names
-/// it, or after a build that lacks a part; or have the next build compile again what this one took.
+/// it, or after a build that lacks a part or passes a workspace over; leave the mark of a whole checkout on one that is removed in part; or have the next build compile again what this one took.
 #[test]
 fn of_a_package_by_its_commit_the_named_ones_alone_stay() -> Outcome {
     let away = tempfile::tempdir()?;
@@ -1348,6 +1348,39 @@ fn of_a_package_by_its_commit_the_named_ones_alone_stay() -> Outcome {
     holds(&[&first, &second])?;
 
     program.write("src/lib.rs", "")?;
+    program.write(
+        "odd/Cargo.toml",
+        "[package]\nname = \"odd\"\nversion = \"0.1.0\"\nedition = \"2024\"\n[dependencies]\nlacking = { path = \"lacking\" }\n[workspace]\n",
+    )?;
+    program.write("odd/src/lib.rs", "")?;
+    assert_eq!(builds()?, of_both, "a workspace was passed over");
+    holds(&[&first, &second])?;
+    fs::remove_dir_all(program.path().join("odd"))?;
+
+    #[cfg(target_os = "macos")]
+    let kept = {
+        // Its removal is cut short at a file that the system lets nobody remove.
+        let checkouts = program.kept.path().join("store/git/checkouts");
+        let repository = fs::read_dir(checkouts)?.next().ok_or("a repository")??;
+        let mut each = fs::read_dir(repository.path())?.collect::<Result<Vec<_>, _>>()?;
+        each.retain(|one| first.starts_with(&*one.file_name().to_string_lossy()));
+        let one = each.pop().ok_or("the first's checkout")?.path();
+        let locks = |flag: &str| {
+            let file = one.join("src/lib.rs");
+            std::process::Command::new("chflags")
+                .arg(flag)
+                .arg(file)
+                .status()
+        };
+        assert!(one.join(".cargo-ok").exists() && locks("uchg")?.success());
+        builds()?;
+        let is_whole = one.join(".cargo-ok").exists();
+        assert!(one.join("src/lib.rs").exists() && locks("nouchg")?.success());
+        is_whole
+    };
+    #[cfg(target_os = "macos")]
+    assert!(!kept, "cargo would take what is left of it for whole");
+
     let of_second = builds()?;
     assert!(of_second.is_disjoint(&of_first));
     assert_eq!(of_second.len(), of_first.len());

@@ -1554,7 +1554,7 @@ impl Build<'_> {
         let mut unread = compiled.unread.values().chain(compiled.apart.values());
         if !so_far.done.is_empty()
             && unread.all(|why| matches!(why, NoPart::InCommit(_) | NoPart::Ignored(_)))
-            && let Err(error) = self.keep(&so_far.kept)
+            && let Err(error) = self.keep(&so_far.kept, so_far.passed_over)
         {
             tracing::warn!(%error, "what no build takes up stays");
         }
@@ -1577,12 +1577,13 @@ impl Build<'_> {
         Ok(compiled)
     }
 
-    /// Removes the incremental folders of earlier builds but for those `kept`, and where each workspace was read whole what they
-    /// compiled of packages that have another name by now, with the checkouts of those from git.
-    fn keep(&self, kept: &Kept) -> io::Result<()> {
+    /// Removes the incremental folders of earlier builds but for those `kept`, and where each workspace was read whole and
+    /// none `passed_over` what they compiled of packages that have another name by now, with the checkouts of those from git.
+    fn keep(&self, kept: &Kept, passed_over: bool) -> io::Result<()> {
         let folder = self.folder.canonicalize()?;
         let target = folder.join("target");
-        if kept.broken.is_empty() {
+        // One passed over before its packages were known stands in no `broken`.
+        if kept.broken.is_empty() && !passed_over {
             let last = LastBuild {
                 target: &target,
                 profile: "debug",

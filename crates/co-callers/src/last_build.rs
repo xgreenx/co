@@ -2,6 +2,7 @@
 //! and leaves what it compiled by the name before.
 
 use crate::fenced::Written as _;
+use co_core::IfThere as _;
 use co_sys::OwnFolder as _;
 use serde::Deserialize;
 use std::{
@@ -18,6 +19,9 @@ use std::{
     },
     time::SystemTime,
 };
+
+/// The file by which cargo takes a checkout for whole.
+const LAID: &str = ".cargo-ok";
 
 /// The last build of a folder, with nothing of it running.
 #[derive(Clone, Copy, Debug)]
@@ -127,7 +131,18 @@ impl LastBuild<'_> {
             }
             let commits = named.get(&repository.file_name()).into_iter().flatten();
             let commits: Vec<&str> = commits.map(String::as_str).collect();
-            repository.path().keep_only(&commits)?;
+            let repository = repository.path();
+            repository.open_own();
+            for checkout in fs::read_dir(&repository)? {
+                let checkout = checkout?;
+                let is_named = commits.iter().any(|name| checkout.file_name() == *name);
+                if !is_named && checkout.file_type()?.is_dir() {
+                    // Without it cargo lays the checkout anew, where the removal is cut short.
+                    checkout.path().open_own();
+                    fs::remove_file(checkout.path().join(LAID)).if_there()?;
+                }
+            }
+            repository.keep_only(&commits)?;
         }
         Ok(())
     }
