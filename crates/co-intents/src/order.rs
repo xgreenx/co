@@ -54,8 +54,13 @@ impl Code<'_> {
     }
 }
 
-impl Call<&str> {
+/// What a call may do besides what its function says.
+trait FirstUse {
     /// Whether it may be the first use of something whose value is made then.
+    fn is_first_use(&self) -> bool;
+}
+
+impl FirstUse for Call<&str> {
     fn is_first_use(&self) -> bool {
         is_of_made_late(self.real) || (self.dynamic && fits(READ, self.to))
     }
@@ -228,7 +233,7 @@ impl<'p, 'f> Order<'p, 'f> {
         let named = program.functions().into_iter();
         let named = named.filter(|path| is_of_made_late(path) || fits(READ, path));
         let spots = named.flat_map(|path| program.callers(path));
-        let late = |spot: &Spot| program.call(*spot).is_some_and(Call::is_first_use);
+        let late = |spot: &Spot| program.call(*spot).is_some_and(FirstUse::is_first_use);
         spots.filter(late).map(|spot| spot.body).collect()
     }
 
