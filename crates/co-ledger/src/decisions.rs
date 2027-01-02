@@ -7,6 +7,7 @@
 //! `docs/decisions.md` and the rows of the task files and meetings, with `--all` of the messages and threads too, by
 //! each term as a phrase and by its words: four with the owner's words, then one without.
 
+mod asked_for;
 mod asker;
 mod kept;
 mod message;
@@ -26,6 +27,8 @@ mod tied;
 mod unseen;
 mod wanted;
 
+use asked_for::AskedFor;
+pub use asked_for::EndedFeature;
 pub use asker::{
     Asker,
     Work,
@@ -324,6 +327,17 @@ pub struct Judged<'a> {
     pub why: &'a str,
 }
 
+/// A decision that is to be judged.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ToJudge<'d> {
+    /// The decision.
+    pub decision: &'d Decision,
+    /// The line that says last for whom it holds or names a feature for the first time.
+    pub line: u64,
+    /// What became of each feature it asks for.
+    pub features: Vec<EndedFeature>,
+}
+
 /// A draft whose words and settles line are trimmed, present and free of credentials, whose task is a folder of the
 /// store and whose store source quotes its words: the one form `Ledger::add` takes. The checks that may print the
 /// source run after the credential check.
@@ -365,6 +379,8 @@ pub struct Ledger {
     added: u32,
     /// The last line that recorded or sorted each decision.
     told: BTreeMap<DecisionId, Told>,
+    /// The last line that named a feature for each decision which it had not asked for before.
+    named: BTreeMap<DecisionId, u64>,
     /// The last line that judged each decision.
     judged: BTreeMap<DecisionId, u64>,
     lines: u64,
@@ -620,6 +636,7 @@ impl FromStr for Ledger {
         let mut ended: BTreeMap<DecisionId, String> = BTreeMap::new();
         let mut displaced: BTreeSet<DecisionId> = BTreeSet::new();
         let mut told: BTreeMap<DecisionId, Told> = BTreeMap::new();
+        let mut named: BTreeMap<DecisionId, u64> = BTreeMap::new();
         let mut judged: BTreeMap<DecisionId, u64> = BTreeMap::new();
         let mut nothing: BTreeMap<DecisionId, Option<String>> = BTreeMap::new();
         let mut plain: BTreeMap<Source, Mark> = BTreeMap::new();
@@ -680,7 +697,11 @@ impl FromStr for Ledger {
                         false => nothing.remove(&id),
                     };
                     if let Some(decision) = every.get_mut(&id) {
+                        let before = decision.named.len();
                         decision.wanting(wanted, parts);
+                        if decision.named.len() > before {
+                            named.insert(id, lines);
+                        }
                     }
                 }
                 Row::Confirmed { id, .. } => {
@@ -766,6 +787,7 @@ impl FromStr for Ledger {
             displaced,
             added,
             told,
+            named,
             judged,
             lines,
             nothing,
@@ -1321,14 +1343,42 @@ impl Ledger {
         moment.over(reach).map_or(Hold::Holds, Hold::Over)
     }
 
-    /// The line that says last for whom `decision` holds, where it is done at `moment` and nobody judged it since that line. One
-    /// that holds until another replaces it is done as it is recorded, any other once it is over. None whose place others took.
-    pub fn to_judge(
+    /// Those of `decisions` that are done at `moment`, whose features are each built or given up, and that nobody judged since
+    /// the line that says last for whom they hold or that names a feature for the first time.
+    pub fn to_judge<'d>(
+        &self,
+        decisions: impl IntoIterator<Item = &'d Decision>,
+        moment: &Moment<'_, impl Tasks + ?Sized>,
+    ) -> Result<Vec<ToJudge<'d>>, StoreError> {
+        let done = decisions.into_iter().filter_map(|decision| {
+            Some((decision, self.done_unjudged(decision, moment)?))
+        });
+        let done: Vec<(&Decision, u64)> = done.collect();
+        let decisions: Vec<&Decision> =
+            done.iter().map(|(decision, _)| *decision).collect();
+        let asked = AskedFor::of(&decisions, moment.tasks())?;
+        let due = done.into_iter().filter_map(|(decision, line)| {
+            Some(ToJudge {
+                decision,
+                line,
+                features: asked.ended(decision)?,
+            })
+        });
+        Ok(due.collect())
+    }
+
+    /// The line since which nobody judged `decision`, where it is done at `moment`. One that holds until another replaces it is
+    /// done as it is recorded, any other once it is over. None whose place others took.
+    fn done_unjudged(
         &self,
         decision: &Decision,
         moment: &Moment<'_, impl Tasks + ?Sized>,
     ) -> Option<u64> {
-        let said = self.told.get(&decision.id)?.line;
+        let told = self.told.get(&decision.id)?.line;
+        let said = self
+            .named
+            .get(&decision.id)
+            .map_or(told, |line| told.max(*line));
         if self
             .judged
             .get(&decision.id)

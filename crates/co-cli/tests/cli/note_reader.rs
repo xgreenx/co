@@ -1149,7 +1149,7 @@ impl Desk {
         let ledger = Ledger::of(&store)?;
         let decision = ledger.recorded("P-0001".parse()?).ok_or("no decision")?;
         let moment = Moment::at(&store, "2026-12-22".parse()?);
-        Ok(ledger.to_judge(decision, &moment).is_some())
+        Ok(!ledger.to_judge([decision], &moment)?.is_empty())
     }
 }
 
@@ -1228,6 +1228,66 @@ fn a_yes_waits_as_a_note_for_its_reader_and_a_no_leaves_none() -> Outcome {
             Needed::Topic(Topic::when("You plan a release."))
         );
     }
+    Ok(())
+}
+
+/// Breaks: hide from the model what was built; or leave the note of the judgement before beside the word of the new one.
+#[test]
+fn a_decision_judged_anew_is_shown_what_was_built_and_keeps_no_older_note() -> Outcome {
+    let desk = Desk::open()?;
+    fs::remove_file(desk.folder(LOG))?;
+    desk.decides()?;
+    let own = Own::of(&desk, "local_dev-1", None)?;
+    own.judge(&desk, &judged(true))?;
+    let asked = fs::read_to_string(desk.folder("home/asked"))?;
+    assert!(asked.contains(r#""features": []"#), "{asked}");
+
+    fs::create_dir_all(desk.folder("tasks/T-0001"))?;
+    fs::write(
+        desk.folder("tasks/T-0001/spec.md"),
+        "| name | feature | state |\n|---|---|---|\n| Gate | A release waits for Monday. | done |\n",
+    )?;
+    let log = desk.folder("tasks/decisions/events.jsonl");
+    let whole = fs::read_to_string(&log)?;
+    let named = r#"{"v":1,"kind":"wanted","id":"P-0001","wanted":{"features":["T-0001/Gate"]},"by":"manager","at":"2026-12-22T14:00:00+00:00"}"#;
+    fs::write(&log, format!("{whole}{named}\n"))?;
+    assert!(desk.is_due()?);
+    for is_yes in [true, false] {
+        let said = own.judge(&desk, &judged(is_yes))?;
+        assert!(matches!(said, Reading::Done(_)), "{said:?}");
+        let notes = Notes::of(&Store::folder(desk.folder("tasks")))?;
+        assert_eq!(notes.waiting().count(), usize::from(is_yes));
+        let asked = fs::read_to_string(desk.folder("home/asked"))?;
+        assert!(asked.contains("A release waits for Monday."), "{asked}");
+        assert!(asked.contains(r#""built": true"#), "{asked}");
+        let again = named.replace("Gate\"", "Gate\",\"T-0001/Gone\"");
+        let whole = fs::read_to_string(&log)?;
+        fs::write(&log, format!("{whole}{again}\n"))?;
+    }
+    Ok(())
+}
+
+/// Break: show what a closed task is to do, where the sentence names no task.
+#[test]
+fn a_feature_of_a_closed_task_is_shown_to_no_judge() -> Outcome {
+    let desk = Desk::open()?;
+    desk.decides()?;
+    fs::create_dir_all(desk.folder("tasks/T-0008"))?;
+    fs::write(
+        desk.folder("tasks/T-0008/spec.md"),
+        "| name | feature | state |\n|---|---|---|\n| Key | The cellar opens. | done |\n",
+    )?;
+    let log = desk.folder("tasks/decisions/events.jsonl");
+    let whole = fs::read_to_string(&log)?;
+    let named = r#"{"v":1,"kind":"wanted","id":"P-0001","wanted":{"features":["T-0008/Key"]},"by":"manager","at":"2026-12-22T14:00:00+00:00"}"#;
+    fs::write(&log, format!("{whole}{named}\n"))?;
+    Own::of(&desk, "local_dev-1", None)?.judge(&desk, &judged(false))?;
+    let asked = fs::read_to_string(desk.folder("home/asked"))?;
+    assert!(asked.contains(r#""built": true"#), "{asked}");
+    assert!(
+        !asked.contains("cellar") && !asked.contains("T-0008"),
+        "{asked}"
+    );
     Ok(())
 }
 
