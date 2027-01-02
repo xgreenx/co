@@ -25,6 +25,7 @@ use co_review::fresh::{
     RelaidRoute,
 };
 use co_session::{
+    in_view::ToolAnswer,
     shown::ShownCall,
     transcript::Transcript,
 };
@@ -83,10 +84,12 @@ struct Room {
 }
 
 impl Room {
-    /// Whether `calls` leave room for the review itself in a conversation that holds `held` tokens without them.
-    fn holds(&self, held: u64, calls: &[ShownCall]) -> bool {
-        let laid = calls.iter().map(|call| call.printed.len()).sum();
-        let all = held.saturating_add(self.length.tokens_in(laid));
+    /// Whether `calls` and what the tools of `kept` answered leave room for the review itself in a conversation that holds `held`
+    /// tokens without them.
+    fn holds(&self, held: u64, kept: &[ToolAnswer], calls: &[ShownCall]) -> bool {
+        let laid: usize = calls.iter().map(|call| call.printed.len()).sum();
+        let stays: usize = kept.iter().map(|answer| answer.text.len()).sum();
+        let all = held.saturating_add(self.length.tokens_in(laid + stays));
         !self.size.is_some_and(|size| size.is_near(all))
     }
 }
@@ -146,7 +149,8 @@ impl Relaying {
         let begins = view.begins.zip(view.opening().last());
         if let Some((begins, last)) = begins.filter(|_| !stays.is_empty()) {
             let (calls, rests) = self.opens.lays_again(came, taken.clone(), &stays)?;
-            if rests && room.holds(begins, &calls) {
+            // The mod keeps the model's first answer with the start where the prompt before it is hidden from mods.
+            if rests && room.holds(begins, view.first(), &calls) {
                 return Ok(Some(Relaid {
                     says: format!(
                         "This conversation was compacted, and its start stands before the summary still, whole and word for word, with \
@@ -171,7 +175,7 @@ impl Relaying {
                 calls: laid(calls),
             }));
         };
-        let has_room = room.holds(Crowded::BEGINS, &calls);
+        let has_room = room.holds(Crowded::BEGINS, &[], &calls);
         let (says, calls) = if calls.is_empty() {
             (
                 format!(

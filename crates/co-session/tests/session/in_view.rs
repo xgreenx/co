@@ -26,7 +26,7 @@ fn read(tokens: u64) -> String {
 
 /// Breaks: read what stands before the compaction, or what was cleared; take a line that no model answered, whose usage is zero, for
 /// the first answer, or the last answer for it; count a subagent's; take a text that quotes a boundary for one; or lose an answer
-/// that comes in parts.
+/// that comes in parts. Or take what a later answer's calls brought for the first one's, or lose one whose call has a line of its own.
 #[test]
 fn a_conversation_has_in_view_what_stands_behind_its_last_compaction() {
     let folder = tempfile::tempdir().unwrap();
@@ -64,8 +64,18 @@ fn a_conversation_has_in_view_what_stands_behind_its_last_compaction() {
     assert_eq!((all, opening), (vec!["later".to_owned()], Vec::new()));
     assert_eq!(cleared.begins, None);
 
-    let (all, _, _) = view(&[&kept, &first]);
+    let (all, _, none) = view(&[&kept, &first]);
     assert_eq!(all, ["kept"]);
+    assert_eq!(none.first(), []);
+
+    let named = |line: &str, id: &str| {
+        line.replacen(r#""message":{"#, &format!(r#""message":{{"id":"{id}","#), 1)
+    };
+    let (one, two) = (named(&first, "m-1"), named(&last, "m-2"));
+    let (beside, next) = (answer("beside", r#""b""#), answer("next", r#""c""#));
+    let (_, opening, three) = view(&[&kept, &one, &later, &one, &beside, &two, &next]);
+    assert_eq!(opening, ["kept"]);
+    assert_eq!(three.first(), &three.answers[1..3]);
 }
 
 /// Claude Code leaves the last messages as they are, before the line of its compaction. Breaks: take them for lost; take others
