@@ -64,8 +64,8 @@ pub struct Fits<C> {
 }
 
 impl<C> Fits<C> {
-    /// The texts that `looks` search for `member`, which it may read at `now` and which are for it, the oldest first, so that the
-    /// parts that models read stay the same from look to look.
+    /// The decisions and notes that `looks` search for `member`, which it may read at `now` and which are for it, the oldest first, so
+    /// that the parts that models read stay the same from look to look. The company's own texts and skills are for `co memory near`.
     fn texts(
         &self,
         looks: &LooksToml,
@@ -78,7 +78,9 @@ impl<C> Fits<C> {
             true => memories.standing_notes(now)?,
             false => memories.texts(now)?,
         };
-        texts.retain(|text| rights.may_read(text) && rights.is_for(text));
+        texts.retain(|text| {
+            text.kind != TextKind::Rule && rights.may_read(text) && rights.is_for(text)
+        });
         texts.sort_by_key(|text| (text.task.is_some(), text.from.map(Timestamp::from)));
         Ok(texts)
     }
