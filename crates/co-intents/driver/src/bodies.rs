@@ -153,17 +153,26 @@ impl<'tcx> Reader<'tcx> {
 
     /// Takes in the code of each function and closure.
     pub(crate) fn bodies(&mut self) {
-        for id in self.tcx.hir_body_owners() {
-            if matches!(
-                self.tcx.def_kind(id),
+        let tcx = self.tcx;
+        let is_read = |id| {
+            matches!(
+                tcx.def_kind(id),
                 DefKind::Fn
                     | DefKind::AssocFn
                     | DefKind::Closure
                     | DefKind::SyntheticCoroutineBody
-            ) {
-                let body = self.body(id);
-                self.draft.bodies.push(body);
+            )
+        };
+        // Nearly all of the time goes into this, also where the crate itself has not changed: cargo's `incremental` folder
+        // does not keep it.
+        tcx.par_hir_body_owners(|id| {
+            if is_read(id) {
+                tcx.ensure_ok().mir_drops_elaborated_and_const_checked(id);
             }
+        });
+        for id in tcx.hir_body_owners().filter(|id| is_read(*id)) {
+            let body = self.body(id);
+            self.draft.bodies.push(body);
         }
     }
 

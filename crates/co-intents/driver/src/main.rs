@@ -22,6 +22,7 @@ use std::{
     env,
     error::Error,
     fs,
+    num::NonZero,
     path::{
         Path,
         PathBuf,
@@ -46,7 +47,10 @@ use rustc_middle::ty::TyCtxt;
 use rustc_session::{
     EarlyDiagCtxt,
     Session,
-    config::ErrorOutputType,
+    config::{
+        ErrorOutputType,
+        JobsMode,
+    },
 };
 use rustc_span::Symbol;
 use rustc_structures::CrateType;
@@ -54,6 +58,9 @@ use rustc_structures::CrateType;
 use crate::bodies::Reader;
 
 rustc_driver::override_c_allocator_in_binary!();
+
+/// How many threads read a crate; of all crates together no more run than cargo allows.
+const THREADS: NonZero<usize> = NonZero::new(4).unwrap();
 
 /// The variable that names the folder for the facts.
 const FOLDER: &str = "CO_INTENTS_FACTS";
@@ -92,6 +99,7 @@ impl Callbacks for Facts {
     fn config(&mut self, config: &mut Config) {
         // The code is told as it was written, before it is optimised.
         config.opts.unstable_opts.mir_opt_level = Some(0);
+        config.opts.jobs.frontend = JobsMode::Parallel(THREADS);
         config.track_state = Some(Box::new(|session| session.track()));
     }
 
