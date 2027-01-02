@@ -47,6 +47,7 @@ use std::{
         BTreeSet,
         HashMap,
     },
+    mem,
     ops::Range,
     rc::Rc,
 };
@@ -222,6 +223,8 @@ pub(crate) struct Origin<'p, 'f> {
     bound: Rc<Left>,
     /// Whether a look waits in `todo`.
     waits: Vec<bool>,
+    /// Whether a look is made, also through others, from one that an earlier place left undone.
+    hangs: Vec<bool>,
     /// Whether a place is put together in its own body.
     near: HashMap<(Spot, Place<&'f str>), bool>,
 }
@@ -244,6 +247,7 @@ impl<'p, 'f> Origin<'p, 'f> {
             left: LOOKS,
             bound,
             waits: Vec::new(),
+            hangs: Vec::new(),
             near: HashMap::new(),
         }
     }
@@ -264,13 +268,14 @@ impl<'p, 'f> Origin<'p, 'f> {
             given: Given::Callers,
         };
         self.left = LOOKS;
-        // What an earlier place left undone waits below.
+        // What an earlier place left undone waits below, and stays so.
         let waiting = self.todo.len();
         let asked = self.looks.len();
         self.looks.insert(Look::Asked(asked));
         self.ways.push(Ways::default());
         self.rests.push(BTreeSet::new());
         self.waits.push(false);
+        self.hangs.push(false);
         self.now = Some(asked);
         self.value(frame, spot, value, &[]);
         while !self.is_over() && self.todo.len() > waiting {
@@ -281,7 +286,10 @@ impl<'p, 'f> Origin<'p, 'f> {
         }
         let mut ways = self.value(frame, spot, value, &[]);
         self.now = None;
-        if self.hangs_on_undone(asked) {
+        for undone in self.todo[waiting..].to_vec() {
+            self.hang(undone);
+        }
+        if self.hangs[asked] {
             let why = match self.bound.is_over() {
                 true => Left::WHY,
                 false => "it is made in too many steps",
@@ -296,23 +304,14 @@ impl<'p, 'f> Origin<'p, 'f> {
         self.left == 0 || self.bound.is_over()
     }
 
-    /// Whether a look is made, also through others, from one that still waits for its turn.
-    fn hangs_on_undone(&self, asked: usize) -> bool {
-        let mut seen = vec![false; self.looks.len()];
-        let mut todo = self.todo.clone();
+    /// Notes that a look, and each that is made from it, also through others, is made from one that is never worked out.
+    fn hang(&mut self, number: usize) {
+        let mut todo = vec![number];
         while let Some(number) = todo.pop() {
-            if number == asked {
-                return true;
-            }
-            if !seen[number] {
-                seen[number] = true;
+            if !mem::replace(&mut self.hangs[number], true) {
                 todo.extend(&self.rests[number]);
             }
         }
-        // So many of these go into the time of one look.
-        self.bound
-            .take(seen.iter().filter(|seen| **seen).count() / 64);
-        false
     }
 
     /// Adds to a look what it is made from, and has those made from it wait for their turn where that is new.
@@ -353,6 +352,7 @@ impl<'p, 'f> Origin<'p, 'f> {
             self.rests.push(BTreeSet::new());
             let waits = self.begun >= INSIDE || self.is_over();
             self.waits.push(waits);
+            self.hangs.push(false);
             if waits {
                 self.todo.push(number);
             } else {
@@ -361,6 +361,11 @@ impl<'p, 'f> Origin<'p, 'f> {
             number
         };
         self.rests[number].extend(self.now);
+        if let Some(now) = self.now
+            && self.hangs[number]
+        {
+            self.hang(now);
+        }
         self.ways[number].clone()
     }
 

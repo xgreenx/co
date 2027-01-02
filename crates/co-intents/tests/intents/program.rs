@@ -134,7 +134,7 @@ fn facts_of_another_form_are_refused() {
     let err = refused(|bytes| bytes[0] = 99);
     assert_eq!(
         err,
-        "/cases.facts holds facts of form 99, and this program reads form 3: have them made anew\n"
+        "/cases.facts holds facts of form 99, and this program reads form 4: have them made anew\n"
     );
 }
 
