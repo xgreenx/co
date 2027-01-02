@@ -47,7 +47,8 @@ A server without the program of a commit says `lacks the program`. The daemon al
 | `run` | those of the run | runs these words |
 | `read` | those of the commit | reads the commit; `words` go to `co callers make`. A commit that was read before by the same words ends the run before it takes files |
 | `give` | none | prints the answer's bytes and nothing else; exit code 3 where there is none |
-| `forget` | none | lets that answer go, so the next `read` reads the commit anew |
+| `code` | none | packs the files of the functions' code that it names and that lie beside the answer, and prints them; one that is not there is left out |
+| `forget` | none | lets that answer go with the files beside it, so the next `read` reads the commit anew |
 
 - **`commit`** is the one that the caller knows: the server commits the files anew under another name.
 - **One path for all:** the build is at `/home/dev/reading/build` for each branch, and the program at one path for each clippy. So a new branch compiles no package again that the folder it began with holds.

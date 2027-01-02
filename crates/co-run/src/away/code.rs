@@ -3,10 +3,12 @@
 
 use std::{
     collections::BTreeMap,
+    fs::File,
     io::{
         self,
         BufRead as _,
         BufReader,
+        ErrorKind,
         Read as _,
         Write,
     },
@@ -86,9 +88,14 @@ impl<W: Write> Packing<W> {
         Packing(GzEncoder::new(to, Compression::fast()))
     }
 
-    pub(crate) fn add(&mut self, name: &CodeName, bytes: &[u8]) -> io::Result<()> {
-        writeln!(self.0, "{} {}", name.as_str(), bytes.len())?;
-        self.0.write_all(bytes)
+    /// Adds `file`, which is of any size: a build of the project's wrote it.
+    pub(crate) fn add(&mut self, name: &CodeName, file: &File) -> io::Result<()> {
+        let size = file.metadata()?.len();
+        writeln!(self.0, "{} {size}", name.as_str())?;
+        match io::copy(&mut file.take(size), &mut self.0)? == size {
+            true => Ok(()),
+            false => Err(ErrorKind::UnexpectedEof.into()),
+        }
     }
 
     pub(crate) fn ends(self) -> io::Result<()> {

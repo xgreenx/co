@@ -12,10 +12,7 @@ use std::{
         self,
         File,
     },
-    io::{
-        self,
-        Read as _,
-    },
+    io,
     path::{
         Path,
         PathBuf,
@@ -105,13 +102,10 @@ impl Answer {
         for name in names {
             let path = self.code().join(name.as_str());
             // A link in its place is none.
-            let Some(mut file) = path.open_plain().ok().flatten() else {
+            let Some(file) = path.open_plain().ok().flatten() else {
                 continue;
             };
-            let mut bytes = Vec::new();
-            file.read_to_end(&mut bytes)
-                .map_err(ServerError::at(&path))?;
-            packing.add(name, &bytes).map_err(ServerError::Caller)?;
+            packing.add(name, &file).map_err(ServerError::Caller)?;
         }
         packing.ends().map_err(ServerError::Caller)?;
         Ok(Fate::Ended(0))
