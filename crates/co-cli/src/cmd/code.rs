@@ -2057,7 +2057,7 @@ impl Indexed {
                 },
             }
             if found.listed.len() > listed {
-                let mut same = names.iter_mut().filter(|one| one.text == letters.text);
+                let same = names.iter_mut().filter(|one| one.text == letters.text);
                 same.for_each(|one| one.lacks_users = true);
             }
         }
