@@ -545,6 +545,10 @@ impl<'w, 'f> Ways<'w, 'f> {
     /// The same of a place that is meant where they fit: it is not known to be where only a way leads that may not be there.
     pub(crate) fn read_as_meant(mut self, asked: Asked) -> Fit {
         if self.yes.is_none() {
+            if self.perhaps_yes.is_none() {
+                // With or without that way, none is known that leads from where it is meant.
+                self.no = self.no.or(self.perhaps_no.take());
+            }
             self.open = self.open.or(self.perhaps_yes.take());
         }
         self.read(asked)
