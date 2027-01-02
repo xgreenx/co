@@ -122,7 +122,6 @@ use crate::{
             },
             settings::SETTINGS,
             step::Steps,
-            triggers::PlainCode,
         },
         msg::Desk,
         staff::manager::{
@@ -748,7 +747,6 @@ impl PostHook {
     /// else what that would say is added. A part that fails adds nothing, with one line on standard
     /// error, so the hook never holds a prompt or a tool's result.
     pub fn answer(self, ctx: &mut Context<'_>, text: &str) -> Result<ExitCode, Refusal> {
-        let started = Instant::now();
         let mut added = Vec::new();
         let mut event = Event::default();
         let mut ends = false;
@@ -757,14 +755,8 @@ impl PostHook {
         // call it does not fit fires no rule.
         let mut call = serde_json::from_str::<ToolCall>(text).ok();
         // As where Claude Code writes an output to a file, what follows reads it there.
-        let mut reads = None;
         let mut roomy = None;
         let answered = Long::of(text).map(|Long { answered, file }| {
-            // Its ends are read as any other output is.
-            reads = call
-                .as_ref()
-                .zip(answered.printed())
-                .map(|(call, ends)| call.reading(ends));
             let answer = call.as_mut().and_then(|call| call.tool_response.as_mut());
             if let Some(answer) = answer {
                 answer.persisted_output_path = Some(file.display().to_string());
@@ -857,8 +849,6 @@ impl PostHook {
                     taker.takes(is_over, (&mut added, &mut roomy));
                 }
                 additions.add_lines(&refused, call.as_ref(), (&mut added, &mut roomy));
-                let reads = reads.as_ref().or(call.as_ref());
-                let look = reads.and_then(|reads| Some((additions.look(reads)?, reads)));
                 if let Some(call) = &call {
                     additions.add_piece(call, &mut added);
                 }
@@ -948,19 +938,8 @@ impl PostHook {
                     }
                 }
                 if !ends {
-                    if look.is_none() {
-                        additions.add_code(
-                            call.as_ref(),
-                            input.cwd.as_deref(),
-                            &mut added,
-                        );
-                    }
+                    additions.add_code(call.as_ref(), input.cwd.as_deref(), &mut added);
                     additions.add_note(&steps, &mut added);
-                }
-                // Last, so that it takes no message its room.
-                if let Some((mut look, reads)) = look.filter(|_| !ends && !is_left) {
-                    look.within = PlainCode::left(look.within, started.elapsed());
-                    additions.add_beside(&look, (text, reads), &mut roomy, &mut added);
                 }
                 if !ends && !is_left {
                     let steps = Steps::of(&ctx.company, &home);

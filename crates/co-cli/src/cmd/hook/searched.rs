@@ -46,7 +46,7 @@ const MISSED: &str = "code.missed.";
 /// How long the index is looked for: the call's result waits on it, and Claude Code ends the hook after 10 s.
 const LOOK: Duration = Duration::from_secs(1);
 /// The programs that search files.
-pub(crate) const SEARCHES: [&str; 4] = ["grep", "rg", "egrep", "ugrep"];
+const SEARCHES: [&str; 4] = ["grep", "rg", "egrep", "ugrep"];
 /// The words before a name where it is defined.
 const DEFINES: [&str; 10] = [
     "fn", "struct", "enum", "trait", "impl", "type", "const", "function", "class",
@@ -63,11 +63,7 @@ const VALUED_LONG: [&str; 6] = [
     "--glob",
 ];
 /// The command of git that searches.
-pub(crate) const GREP: &str = "grep";
-/// What the names of commits begin with, beside a hash.
-const COMMITS: [&str; 3] = ["HEAD", "origin/", "refs/"];
-/// The fewest digits of a hash that git writes.
-const SHORT: usize = 7;
+const GREP: &str = "grep";
 /// The options of git before its command whose value is the next word.
 const GIT_VALUED: [&str; 2] = ["-C", "-c"];
 /// The most names of one search that are looked for.
@@ -128,53 +124,19 @@ impl Searches for ToolCall {
     }
 }
 
-/// What a search is given behind its options and its pattern.
-#[derive(Default)]
-pub(crate) struct Sought<'w> {
-    /// The words before `--`: files, and commits for git.
-    pub named: Vec<&'w str>,
-    /// The files behind `--`; none without it.
-    pub files: Option<Vec<&'w str>>,
-}
-
-impl<'w> Sought<'w> {
-    /// That of the `words` behind the program.
-    pub(crate) fn of(mut words: impl Iterator<Item = &'w str>) -> Sought<'w> {
-        let mut has_pattern = false;
-        let mut sought = Sought::default();
-        while let Some(word) = words.next() {
-            match (word, &mut sought.files) {
-                ("--", None) => sought.files = Some(Vec::new()),
-                (_, None) if word.starts_with('-') => {
-                    // `-e` names the pattern.
-                    let names = !word.starts_with("--") && word.ends_with('e');
-                    has_pattern |= names;
-                    if names || is_valued(word) {
-                        words.next();
-                    }
-                }
-                _ if !has_pattern => has_pattern = true,
-                (_, Some(files)) => files.push(word),
-                (_, None) => sought.named.push(word),
-            }
-        }
-        sought
-    }
-}
-
 /// A call of git.
-pub(crate) struct Git<'w> {
+struct Git<'w> {
     /// The folder that `-C` names.
     folder: Option<&'w str>,
     /// Its command.
-    pub command: &'w str,
+    command: &'w str,
     /// The words behind that.
     words: vec::IntoIter<&'w str>,
 }
 
 impl<'w> Git<'w> {
     /// The one among the `words` of a command.
-    pub(crate) fn among(words: &'w [String]) -> Option<Git<'w>> {
+    fn among(words: &'w [String]) -> Option<Git<'w>> {
         let words = words.iter().map(String::as_str);
         let behind = words.skip_while(|word| *word != "git").skip(1);
         Git::of(behind.collect::<Vec<_>>().into_iter())
@@ -198,26 +160,6 @@ impl<'w> Git<'w> {
             }
         }
     }
-
-    /// The words of a `git grep` that may name a commit: those between its pattern and `--`. Without that, nothing tells one from
-    /// a folder, but its form or `is_commit`.
-    pub(crate) fn searched_at(self, is_commit: impl Fn(&str) -> bool) -> Vec<&'w str> {
-        let Sought {
-            named: mut commits,
-            files,
-        } = Sought::of(self.words);
-        if files.is_some() {
-            return commits;
-        }
-        commits.retain(|word| is_like_a_commit(word) || is_commit(word));
-        commits
-    }
-}
-
-/// Whether `word` has the form of a commit, or is a name whose value nobody knows.
-pub(crate) fn is_like_a_commit(word: &str) -> bool {
-    let is_sha = word.len() >= SHORT && word.chars().all(|sign| sign.is_ascii_hexdigit());
-    is_sha || word.contains('$') || COMMITS.iter().any(|begins| word.starts_with(begins))
 }
 
 /// Whether the value of the option `word` of a search is the next word.

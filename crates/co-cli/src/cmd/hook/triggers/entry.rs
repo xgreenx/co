@@ -21,7 +21,6 @@ use crate::cmd::hook::{
         ToolInput,
         ToolResponse,
     },
-    plain::Line,
     triggers::{
         called::Call,
         event::Event,
@@ -252,6 +251,15 @@ pub(crate) struct Used {
 }
 
 impl Used {
+    /// `line` without the number that a search or a read wrote before it.
+    fn unnumbered(line: &str) -> &str {
+        let digits = line.trim_start();
+        let behind = digits.trim_start_matches(|sign: char| sign.is_ascii_digit());
+        let is_numbered = behind.len() < digits.len();
+        let said = behind.strip_prefix([':', '-', '\t']);
+        said.filter(|_| is_numbered).unwrap_or(line)
+    }
+
     /// The call with `output`, its result's text, which is the error of a call that `failed`.
     fn call(self, output: String, failed: bool) -> Call {
         let (output, error) = if failed {
@@ -264,9 +272,7 @@ impl Used {
                 tool_name: self.name,
                 tool_input: self.input.given,
                 tool_response: output.map(|output| ToolResponse {
-                    stdout: Some(Added::without(output, |line| {
-                        Line::numbered(line).map_or(line, |(_, said)| said)
-                    })),
+                    stdout: Some(Added::without(output, |line| Used::unnumbered(line))),
                     ..ToolResponse::default()
                 }),
                 error,

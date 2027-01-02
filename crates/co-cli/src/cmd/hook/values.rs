@@ -2,10 +2,7 @@
 //! its words has to know. Nothing is run for it, and a name whose value the line does not tell stays as it was typed.
 
 use std::{
-    collections::{
-        BTreeMap,
-        BTreeSet,
-    },
+    collections::BTreeMap,
     mem,
 };
 
@@ -13,8 +10,6 @@ use std::{
 const PARTS: [char; 6] = [';', '&', '|', '(', ')', '\n'];
 /// The words behind which a shell sets each name that follows.
 const SETS: [&str; 5] = ["for", "read", "unset", "select", "getopts"];
-/// The signs outside quotes by which a shell puts the files that fit in the place of a word.
-const WIDE: [char; 4] = ['*', '?', '[', '{'];
 /// The longest value that is told, as long as a path may be: a name in its own value doubles at each turn.
 const LONGEST: usize = 4096;
 /// The signs that a commit, a folder or a file has beside letters and digits.
@@ -23,12 +18,8 @@ const SIGNS: &str = "/._-~@^:+,=";
 /// A command line whose names have their values.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct Valued {
-    /// The line as it was typed, with the value in the place of each name that has one.
-    pub line: String,
     /// Its commands.
     pub commands: Vec<Typed>,
-    /// The functions that the line writes.
-    pub functions: BTreeSet<String>,
 }
 
 /// A command of a line.
@@ -37,10 +28,6 @@ pub struct Typed {
     /// Its words without their quotes, but for a redirection and for what begins or ends a block, as `then`. A name whose value
     /// the line does not tell stands as `$NAME`, however it was typed.
     pub words: Vec<String>,
-    /// Those of them with a `*`, a `?`, a `[` or a `{` outside quotes, for which the shell may put files, as `src/*.rs`.
-    pub wide: BTreeSet<String>,
-    /// Whether it reads what the command before it prints.
-    pub is_piped: bool,
 }
 
 /// What stands open in a line, with the names set in it: once it is closed, nothing tells whether it ran.
@@ -50,7 +37,7 @@ enum Open {
 }
 
 /// The name that `word` sets, and to what; no value for `NAME+=more`.
-pub(crate) fn set_by(word: &str) -> Option<(&str, Option<&str>)> {
+fn set_by(word: &str) -> Option<(&str, Option<&str>)> {
     let (name, value) = word.split_once('=')?;
     let (name, value) = match name.strip_suffix('+') {
         Some(name) => (name, None),
@@ -64,7 +51,7 @@ fn is_name(word: &str) -> bool {
         && word.chars().all(is_of_name)
 }
 
-pub(crate) fn is_of_name(sign: char) -> bool {
+fn is_of_name(sign: char) -> bool {
     sign.is_ascii_alphanumeric() || sign == '_'
 }
 
@@ -86,10 +73,6 @@ struct Reader {
     words: Vec<String>,
     /// The word that is read, without its quotes; none between two.
     word: Option<String>,
-    /// Whether that has one of [`WIDE`] outside quotes.
-    is_wide: bool,
-    /// The words of the command that have one.
-    wide: BTreeSet<String>,
     /// The signs between the last command and this one.
     parts: String,
     open: Vec<Open>,
@@ -100,7 +83,6 @@ struct Reader {
 impl Reader {
     /// Takes `text`, which was typed as it is, into the word.
     fn takes(&mut self, text: &str) {
-        self.told.line.push_str(text);
         self.word.get_or_insert_default().push_str(text);
     }
 
@@ -124,7 +106,6 @@ impl Reader {
             }
             None => match braced.filter(|(name, _)| is_name(name)) {
                 Some((name, length)) => {
-                    self.told.line.push_str(&format!("${{{name}}}"));
                     let word = self.word.get_or_insert_default();
                     word.push('$');
                     word.push_str(name);
@@ -169,15 +150,9 @@ impl Reader {
         }
     }
 
-    /// Reads a bracket: one behind a name alone writes a function.
+    /// Reads a bracket.
     fn takes_bracket(&mut self, sign: char) {
         if sign == '(' {
-            let mut words = self.words.iter().chain(&self.word);
-            if let (Some(name), None) = (words.next(), words.next())
-                && is_name(name)
-            {
-                self.told.functions.insert(name.clone());
-            }
             self.ends_command();
             self.open.push(Open::Bracket(Vec::new()));
             return;
@@ -198,7 +173,6 @@ impl Reader {
 
     /// Ends the word, and has the name that it sets hold its value from here on.
     fn ends_word(&mut self) {
-        let is_wide = mem::take(&mut self.is_wide);
         let Some(word) = self.word.take() else {
             return;
         };
@@ -236,9 +210,6 @@ impl Reader {
                 }
             }
         }
-        if is_wide {
-            self.wide.insert(word.clone());
-        }
         self.words.push(word);
     }
 
@@ -258,8 +229,6 @@ impl Reader {
         if !self.words.is_empty() {
             self.told.commands.push(Typed {
                 words: mem::take(&mut self.words),
-                wide: mem::take(&mut self.wide),
-                is_piped: self.parts.trim_end() == "|",
             });
             self.parts.clear();
         }
@@ -278,7 +247,6 @@ impl Valued {
             match (quote, sign) {
                 (Some('\''), '\'') | (Some('"'), '"') => {
                     quote = None;
-                    reader.told.line.push(sign);
                 }
                 (Some('\''), _) => reader.takes(typed),
                 (_, '$') => {
@@ -289,36 +257,25 @@ impl Valued {
                     let next = rest.chars().next().map_or(0, char::len_utf8);
                     let (next, behind) = rest.split_at(next);
                     rest = behind;
-                    reader.told.line.push(sign);
-                    match next {
-                        // The line goes on below.
-                        "\n" => reader.told.line.push_str(next),
-                        _ => reader.takes(next),
+                    // Behind one at its end the line goes on below.
+                    if next != "\n" {
+                        reader.takes(next);
                     }
                 }
                 (Some(_), _) => reader.takes(typed),
                 (None, '\'' | '"') => {
                     quote = Some(sign);
-                    reader.told.line.push(sign);
                     reader.word.get_or_insert_default();
                 }
                 // A comment may hold one quote alone.
                 (None, '#') if reader.word.is_none() => {
                     let end = rest.find('\n').unwrap_or(rest.len());
-                    let (comment, behind) = rest.split_at(end);
-                    rest = behind;
-                    reader.told.line.push(sign);
-                    reader.told.line.push_str(comment);
+                    rest = rest.get(end..).unwrap_or_default();
                 }
                 (None, '<' | '>') => {
                     reader.begins_redirection();
-                    reader.told.line.push(sign);
                     // `2>&1`, `>>` and `>|`.
-                    if let Some(behind) = rest.strip_prefix(['&', '>', '|']) {
-                        let (more, _) = rest.split_at(1);
-                        reader.told.line.push_str(more);
-                        rest = behind;
-                    }
+                    rest = rest.strip_prefix(['&', '>', '|']).unwrap_or(rest);
                 }
                 (None, _) if PARTS.contains(&sign) => {
                     match sign {
@@ -326,16 +283,9 @@ impl Valued {
                         _ => reader.ends_command(),
                     }
                     reader.parts.push(sign);
-                    reader.told.line.push(sign);
                 }
-                (None, _) if sign.is_whitespace() => {
-                    reader.ends_word();
-                    reader.told.line.push(sign);
-                }
-                (None, _) => {
-                    reader.is_wide |= WIDE.contains(&sign);
-                    reader.takes(typed);
-                }
+                (None, _) if sign.is_whitespace() => reader.ends_word(),
+                (None, _) => reader.takes(typed),
             }
         }
         reader.ends_command();

@@ -143,13 +143,6 @@ pub struct ToolResponse {
     /// The file that holds the output, when it is too long for the conversation.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub persisted_output_path: Option<String>,
-    /// What Read read.
-    #[serde(
-        default,
-        deserialize_with = "Lenient::option",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub file: Option<ReadText>,
     /// The id of the command where it went to the background.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub background_task_id: Option<String>,
@@ -168,13 +161,6 @@ pub struct ToolResponse {
         skip_serializing_if = "Option::is_none"
     )]
     pub stopped_task: Option<String>,
-}
-
-/// The text that Read answers with.
-#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ReadText {
-    /// The lines that it read, without their numbers.
-    pub content: String,
 }
 
 /// The tools that write a file whole or in part.
@@ -339,25 +325,6 @@ impl ToolCall {
                 })
             }
         }
-    }
-
-    /// The same call, with the value of each name that its command line gives one in the name's place.
-    pub(crate) fn with_values(&self) -> ToolCall {
-        let mut call = self.clone();
-        if let Some(line) = &mut call.tool_input.command {
-            let before = line.find("<<").unwrap_or(line.len());
-            line.replace_range(..before, &self.tool_input.valued().line);
-        }
-        call
-    }
-
-    /// The same call, of which the conversation reads `printed` as its output.
-    pub(crate) fn reading(&self, printed: String) -> ToolCall {
-        let mut call = self.clone();
-        let answer = call.tool_response.get_or_insert_default();
-        answer.stdout = Some(printed);
-        answer.persisted_output_path = None;
-        call
     }
 
     /// Whether the output was too long for the conversation, which holds its start alone or its two ends.
