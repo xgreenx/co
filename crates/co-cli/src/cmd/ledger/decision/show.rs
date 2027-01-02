@@ -120,7 +120,7 @@ impl DecisionShow {
         };
         let words: Vec<String> = ledger
             .words_on(self.id)
-            .map(|word| WordTold(word).to_string())
+            .map(|word| WordTold::shown(word, &ledger, office.store, &reader).to_string())
             .collect();
         let said = match (words.is_empty(), self.said) {
             (true, _) => String::new(),

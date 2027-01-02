@@ -290,7 +290,7 @@ fn a_difference_is_named_by_each_row_that_it_stands_on() {
     let refused = desk
         .opens("Door", &["--otherwise", "nothing"])
         .expect_err("d1 stands");
-    assert!(refused.contains("- P-0001/d1, "), "{refused}");
+    assert!(refused.contains("P-0001/d1 stand on the rows"), "{refused}");
     desk.opens("Door", &["--otherwise", "d1"])
         .expect("it is named");
 

@@ -313,10 +313,7 @@ fn a_difference_stands_on_each_row_until_that_row_drops_it() -> Outcome {
     }
 
     let refused = shop.refused(order, &otherwise(&["nothing"])?, &["Tea"])?;
-    assert!(
-        refused.contains("P-0001/d1, \"Pour the tea.\": coffee is poured"),
-        "{refused}"
-    );
+    assert!(refused.contains("P-0001/d1 stand on the rows"), "{refused}");
     let refused = shop.refused(order, &coffee, &[])?;
     assert!(refused.contains("P-0001/d1 says so already"), "{refused}");
     let refused = shop.refused(order, &otherwise(&["nothing", "d1"])?, &["Tea"])?;
@@ -437,6 +434,9 @@ fn a_difference_from_a_closed_tasks_order_stays_with_its_members() -> Outcome {
             shown,
             "{key}"
         );
+        let line = ledger.difference_for(held, store, &reader);
+        assert_eq!(line.contains("nobody comes"), shown, "{line}");
+        assert!(line.contains(&id.to_string()), "{line}");
     }
     Ok(())
 }

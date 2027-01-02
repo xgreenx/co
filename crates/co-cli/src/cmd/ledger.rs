@@ -373,7 +373,7 @@ impl Command for LedgerArgs {
             }
             LedgerArgs::Decision(DecisionCommand::Word(word)) => {
                 let given = word.run(&writes()?)?;
-                let told = given.map(|given| WordTold(&given).to_string());
+                let told = given.map(|given| WordTold::own(&given).to_string());
                 told.unwrap_or_default() + &put(word.id, word.task.as_ref())?
             }
             LedgerArgs::Decision(DecisionCommand::Confirm(confirm)) => {

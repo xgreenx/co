@@ -255,7 +255,7 @@ impl Company<'_> {
             let standing: Vec<String> = ledger
                 .differences(*id)
                 .filter(|one| rows.iter().any(|row| ledger.is_on(one, row)))
-                .map(|one| format!("- {one}"))
+                .map(|one| format!("- {}", ledger.difference_for(one, write, &reader)))
                 .collect();
             if !standing.is_empty() {
                 asks.push(format!(

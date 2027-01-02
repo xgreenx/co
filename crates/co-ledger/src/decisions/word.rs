@@ -687,6 +687,22 @@ impl Ledger {
         texts.kept_by.is_none() && found(&texts.text, words).is_some()
     }
 
+    /// `difference` on a line, as `reader` may have it: its id alone where the words that it is from are not theirs.
+    pub fn difference_for(
+        &self,
+        difference: &Difference,
+        tasks: &(impl Tasks + ?Sized),
+        reader: &Reader<'_>,
+    ) -> String {
+        match self.shows_difference(difference, tasks, reader) {
+            true => difference.to_string(),
+            false => format!(
+                "{}: it stays with those who may read the words that it is from",
+                difference.id
+            ),
+        }
+    }
+
     /// What of `typed`, the words that `order` stands on, no feature of a decision on them builds: each leftover, however
     /// short, since `not today` beside a wish changes it. A sentence that stands twice is built by one.
     fn leftover<'w>(
@@ -1044,19 +1060,19 @@ impl Ledger {
                 "`{NOTHING}` stands alone: this names a difference too"
             )));
         }
-        let unnamed: BTreeSet<String> = rows
+        let unnamed: BTreeSet<DifferenceId> = rows
             .iter()
             .flat_map(|row| self.standing_on(order.id, row))
-            .filter(|one| !again.contains(&one.id) && !dropped.contains(&one.id))
-            .map(ToString::to_string)
+            .map(|one| one.id)
+            .filter(|id| !again.contains(id) && !dropped.contains(id))
             .collect();
         if !unnamed.is_empty() {
-            let lines: Vec<String> =
-                unnamed.iter().map(|one| format!("- {one}")).collect();
+            let unnamed: Vec<String> = unnamed.iter().map(ToString::to_string).collect();
             return Err(Refusal::new(format!(
-                "these differences stand on the rows. Name each: `--otherwise d1` where it stays, `--drop d1` where the row is \
-                 built as {OWNER} said.\n{}",
-                lines.join("\n")
+                "{} stand on the rows, as `co decision show {} --said` prints. Name each: `--otherwise d1` where it stays, \
+                 `--drop d1` where the row is built as {OWNER} said",
+                unnamed.join(", "),
+                order.id
             )));
         }
         for Difference { instead, .. } in &otherwise {

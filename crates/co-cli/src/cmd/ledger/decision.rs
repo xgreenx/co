@@ -406,7 +406,7 @@ impl fmt::Display for Worked {
             writeln!(f, "{point}")?;
         }
         match &self.word {
-            Some(word) => WordTold(word).fmt(f)?,
+            Some(word) => WordTold::own(word).fmt(f)?,
             None => self.untaken.fmt(f)?,
         }
         Unbuilt(id, &self.idle).fmt(f)
@@ -549,7 +549,7 @@ impl fmt::Display for Recorded {
             writeln!(f, "{id} {text}")?;
         }
         match &self.word {
-            Some(word) => WordTold(word).fmt(f)?,
+            Some(word) => WordTold::own(word).fmt(f)?,
             None => self.untaken.fmt(f)?,
         }
         Unbuilt(decision.id, &self.idle).fmt(f)

@@ -162,20 +162,49 @@ pub struct DecisionWord {
     pub word: WordFlags,
 }
 
-/// What a write said of an order, for who wrote it.
-pub(crate) struct WordTold<'w>(pub(crate) &'w WordGiven);
+/// What a write said of an order.
+pub(crate) struct WordTold<'w> {
+    given: &'w WordGiven,
+    /// Each difference that it gave first.
+    otherwise: Vec<String>,
+}
+
+impl<'w> WordTold<'w> {
+    /// That of `given`, for who wrote it.
+    pub(crate) fn own(given: &'w WordGiven) -> WordTold<'w> {
+        let otherwise = given.otherwise.iter().map(ToString::to_string);
+        WordTold {
+            given,
+            otherwise: otherwise.collect(),
+        }
+    }
+
+    /// The same for `reader`, who may not have the words of each.
+    pub(crate) fn shown(
+        given: &'w WordGiven,
+        ledger: &Ledger,
+        store: &ReadStore,
+        reader: &Reader<'_>,
+    ) -> WordTold<'w> {
+        let otherwise = given.otherwise.iter();
+        let otherwise = otherwise.map(|one| ledger.difference_for(one, store, reader));
+        WordTold {
+            given,
+            otherwise: otherwise.collect(),
+        }
+    }
+}
 
 impl fmt::Display for WordTold<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let WordGiven {
             order,
             places,
-            otherwise,
             again,
             dropped,
             rows,
             ..
-        } = self.0;
+        } = self.given;
         let rows: Vec<String> = rows.iter().map(|row| row.row.to_string()).collect();
         match rows.is_empty() {
             true => write!(f, "The word on {order} stands")?,
@@ -186,7 +215,7 @@ impl fmt::Display for WordTold<'_> {
             1 => writeln!(f, ", with a place for 1 sentence.")?,
             more => writeln!(f, ", with a place for {more} sentences.")?,
         }
-        for difference in otherwise {
+        for difference in &self.otherwise {
             writeln!(f, "- {difference}")?;
         }
         for id in again {
