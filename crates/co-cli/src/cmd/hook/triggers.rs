@@ -20,7 +20,6 @@ use std::{
     },
     process::ExitCode,
     sync::LazyLock,
-    time::Duration,
 };
 
 use clap::Args;
@@ -37,11 +36,7 @@ use co_core::{
 use co_store::Row;
 use jiff::SignedDuration;
 use regex::Regex;
-use serde::{
-    Deserialize,
-    Deserializer,
-    de::Error as _,
-};
+use serde::Deserialize;
 use thiserror::Error;
 
 use crate::{

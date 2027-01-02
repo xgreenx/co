@@ -33,7 +33,6 @@ pub mod shelltoml;
 pub(crate) mod step;
 pub mod triggers;
 pub mod unlisted;
-pub mod values;
 pub mod workplace;
 pub mod write;
 

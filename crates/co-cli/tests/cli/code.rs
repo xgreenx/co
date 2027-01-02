@@ -1,7 +1,6 @@
 //! `co code`: code by its name, as it stands in the folder, by the index of the last commit that has one.
 
 use std::{
-    cell::Cell,
     env,
     error::Error,
     fs::{
@@ -11,7 +10,6 @@ use std::{
     },
     io::Write as _,
     iter,
-    ops::Range,
     os::unix::fs::{
         PermissionsExt as _,
         symlink,
@@ -42,7 +40,6 @@ use co_cli::cmd::hook::{
         ToolResponse,
     },
     searched::Searches as _,
-    values::Valued,
 };
 use co_core::{
     Build,
@@ -53,10 +50,7 @@ use co_fixtures::{
     Program as _,
     github::Repo as _,
 };
-use serde::{
-    Deserialize,
-    Serialize,
-};
+use serde::Serialize;
 use tempfile::TempDir;
 
 use crate::{
@@ -1219,99 +1213,23 @@ fn callers_without_room_stand_as_a_line() -> Outcome {
     Ok(())
 }
 
-/// Breaks: name the command to who searches for no name of the index, for one that several items share, or in what a program
-/// prints; twice in a conversation; or to who uses it already.
+/// Breaks: take a search in what a program prints for one of files; or miss one behind another command or an option with a value.
 #[test]
-fn a_search_for_a_known_name_is_told_of_the_command_once() -> Outcome {
-    let world = World::new()?;
-    let hint = "`co code Rings::ring`";
-    for silent in [
-        "grep -rn Rings::rang src",
-        "grep -rn 'fn ring' src",
-        "git show HEAD:src/main.rs | grep Rings::ring",
-        "cat src/main.rs | grep Rings::ring",
+fn a_search_of_files_is_told_from_one_in_an_output() {
+    for (command, is_search) in [
+        ("grep -rn \"fn start\" src", true),
+        ("cd ~/station && rg -n 'Duty::start|read_all' crates", true),
+        ("grep -rn -A 5 read_all crates", true),
+        ("rg --glob '*.rs' read_all", true),
+        ("rg --glob read_all", false),
+        ("git -C ~/station grep read_all", true),
+        ("git -c color.ui=never --no-pager grep read_all", true),
+        ("git show HEAD:src/main.rs | grep read_all", false),
+        ("git log -p | grep read_all", false),
+        ("ls src | grep read_all", false),
+        ("echo grep read_all", false),
     ] {
-        let told = world.hook("5f1c-a7", silent)?;
-        assert!(!told.contains("co code"), "{silent}: {told}");
-    }
-    let search = "git grep -n 'Rings::ring' -- src";
-    let told = world.hook("5f1c-a7", search)?;
-    assert!(told.contains(hint), "{told}");
-    let again = world.hook("5f1c-a7", search)?;
-    assert!(!again.contains("co code"), "{again}");
-    world.hook("5f1c-b8", "co code Rings::ring")?;
-    let known = world.hook("5f1c-b8", search)?;
-    assert!(!known.contains("co code"), "{known}");
-    Ok(())
-}
-
-/// Breaks: look again at each search for a name that was not found; or wait for a git that does not answer until Claude Code ends
-/// the hook, and all that it had for the conversation is lost.
-#[test]
-fn a_search_holds_no_call_up() -> Outcome {
-    let world = World::new()?;
-    let search = "grep -rn Kept::rang src";
-    assert!(!world.hook("5f1c-a7", search)?.contains("co code"));
-    world.keeps(&[Of("Kept::rang", "src/main.rs", [17; 3], false, false, &[])])?;
-    assert!(!world.hook("5f1c-a7", search)?.contains("co code"));
-    assert!(
-        world
-            .hook("5f1c-b8", search)?
-            .contains("`co code Kept::rang`")
-    );
-
-    let bin = world.folder.path().join("bin");
-    fs::create_dir(&bin)?;
-    let git = bin.join("git");
-    fs::write(&git, "#!/bin/sh\nexec sleep 15\n")?;
-    fs::set_permissions(&git, Permissions::from_mode(0o755))?;
-    let mut hook = world.command(&["hook", "post"]);
-    let path = env::var("PATH")?;
-    hook.env("PATH", format!("{}:{path}", bin.display()));
-    let began = Instant::now();
-    let told = world.hook_by(hook, "5f1c-c9", shell(search))?;
-    assert!(!told.contains("co code"), "{told}");
-    let took = began.elapsed();
-    assert!(took < Duration::from_secs(10), "{took:?}");
-    Ok(())
-}
-
-/// Breaks: miss a name behind an option, a folder, a word that defines it or another name; or take a word of prose, a path or
-/// an expression for one.
-#[test]
-fn the_names_of_a_search_are_read_from_its_command() {
-    let of = |command: &str| shell(command).searched();
-    for (command, names) in [
-        ("grep -rn \"fn start\" src", vec!["start"]),
-        (
-            "cd ~/station && rg -n 'Duty::start|read_all' crates",
-            vec!["Duty::start", "read_all"],
-        ),
-        (
-            "git grep -n \"struct Kept\\|impl Rings\" -- src",
-            vec!["Kept", "Rings"],
-        ),
-        ("grep -n 'pub(crate) fn start(' a.rs", vec!["start"]),
-        ("grep -rn '\\bread_all\\b' .", vec!["read_all"]),
-        ("grep -rn begins_at .", vec!["begins_at"]),
-        ("grep -rn '\\bbegins_at\\b' .", vec!["begins_at"]),
-        ("grep -n error run.log", vec![]),
-        ("grep -rn 'no such file' src", vec![]),
-        ("grep -rn publish_after crates", vec!["publish_after"]),
-        ("grep -rn -A 5 read_all crates", vec!["read_all"]),
-        ("rg -t rust 'pub fn start' crates", vec!["start"]),
-        ("rg --glob '*.rs' read_all", vec!["read_all"]),
-        ("git -C ~/station grep read_all", vec!["read_all"]),
-        (
-            "git -c color.ui=never --no-pager grep read_all",
-            vec!["read_all"],
-        ),
-        ("git show HEAD:src/main.rs | grep read_all", vec![]),
-        ("git log -p | grep read_all", vec![]),
-        ("ls src | grep read_all", vec![]),
-        ("echo grep read_all", vec![]),
-    ] {
-        assert_eq!(of(command), names, "{command}");
+        assert_eq!(shell(command).searches(), is_search, "{command}");
     }
 }
 
@@ -2207,7 +2125,7 @@ fn callers_further_up_past_the_room_are_named_by_their_lines() -> Outcome {
     Ok(())
 }
 
-/// Breaks: add code behind a command that reads or searches it, also where the settings still name the table that once asked for it.
+/// Breaks: add code, or a line that names `co code`, behind a command that reads or searches it, also where the settings still name the table that once asked for it.
 #[test]
 fn nothing_is_added_behind_a_plain_read_or_search() -> Outcome {
     let world = World::of_an_older_company()?;
@@ -2221,6 +2139,10 @@ fn nothing_is_added_behind_a_plain_read_or_search() -> Outcome {
             "    let kept = Kept;",
         ),
         ("grep -rn 'stop();' src", "src/main.rs:3:    stop();"),
+        (
+            "git grep -n 'Rings::ring' -- src",
+            "src/main.rs:17:    fn ring() {}",
+        ),
     ] {
         let call = ToolCall {
             tool_response: Some(ToolResponse {
@@ -2289,58 +2211,6 @@ fn a_link_in_the_clone_keeps_its_name_but_for_a_folder_behind_a_link() -> Outcom
         }
     }
     Ok(())
-}
-
-/// Breaks: give a name a value that it has not where it stands: of a later command, of the program that alone gets it, of a
-/// loop, of what may not have run; or put one where the shell reads none.
-#[test]
-fn a_name_has_the_value_that_the_line_gives_it_there() {
-    let commands = |line: &str| {
-        let commands = Valued::of(line).commands.into_iter();
-        let commands: Vec<String> = commands.map(|one| one.words.join(" ")).collect();
-        commands.join("; ")
-    };
-    for (line, valued) in [
-        (
-            "H=1a2b; git show $H:a ${H}:b",
-            "H=1a2b; git show 1a2b:a 1a2b:b",
-        ),
-        (
-            "A=/x B=$A/y && cat \"$B/a.rs\"",
-            "A=/x B=/x/y; cat /x/y/a.rs",
-        ),
-        ("export H='HEAD~2'; echo $H", "export H=HEAD~2; echo HEAD~2"),
-        ("cd a && \\\nH=b; echo $H", "cd a; H=b; echo b"),
-        ("H=a; echo $H; H=b; echo $H", "H=a; echo a; H=b; echo b"),
-        ("# it's\nH=a; echo $H", "H=a; echo a"),
-        ("echo $H; H=a", "echo $H; H=a"),
-        ("H=a; awk '$H' \\$H ${H%x} $HH", "H=a; awk $H $H ${H%x} $HH"),
-        ("H=a; H=$(b); echo $H", "H=a; H=$; b; echo $H"),
-        ("H=a; H+=b; echo $H", "H=a; H+=b; echo $H"),
-        ("H=a git show $H", "H=a git show $H"),
-        ("H=a git show b; echo $H", "H=a git show b; echo $H"),
-        (
-            "H=a; for H in b c; do echo $H; done",
-            "H=a; for H in b c; echo $H",
-        ),
-        ("H=a; b || H=c; echo $H", "H=a; b; H=c; echo $H"),
-        ("if b; then H=a; fi; echo $H", "b; H=a; echo $H"),
-        ("H='a b'; echo $H", "H=a b; echo $H"),
-        ("H=a >b 2>&1; echo $H >>$H", "H=a; echo a"),
-        (
-            "if b; then\n  H=a; echo $H\nelse\n  H=c\nfi\necho $H",
-            "b; H=a; echo a; H=c; echo $H",
-        ),
-        ("H=a; false && H=b; echo $H", "H=a; false; H=b; echo $H"),
-        ("H=a; (H=b); echo $H", "H=a; H=b; echo $H"),
-        ("s() { H=b; }; echo $H", "s; H=b; echo $H"),
-        ("case b in c) H=a;; esac; echo $H", "b in c; H=a; echo $H"),
-        ("(cd a && ls); H=b; echo $H", "cd a; ls; H=b; echo b"),
-    ] {
-        assert_eq!(commands(line), valued, "{line}");
-    }
-    let doubles = format!("A={}{}; echo $A", "a".repeat(64), "; A=$A$A".repeat(40));
-    assert!(commands(&doubles).len() < 100_000);
 }
 
 /// A script and a TypeScript file, with a function each, and a long file of tests and a long table.

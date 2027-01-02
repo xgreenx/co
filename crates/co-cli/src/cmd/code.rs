@@ -74,7 +74,6 @@ use co_review::{
         Kept,
         List,
         Look,
-        PlainRead,
     },
     reading::{
         Block,
@@ -92,10 +91,6 @@ use co_run::{
     LentRepo,
 };
 use co_store::roster::Session;
-use serde::{
-    Deserialize,
-    Serialize,
-};
 
 use self::{
     history::{
@@ -416,12 +411,6 @@ impl<'h> Shelves<'h> {
     /// The same for commits that the repository in `folder` holds beside those of the clone.
     fn read_in(self, folder: &'h Path) -> Shelves<'h> {
         Shelves { folder, ..self }
-    }
-
-    /// That of the clone's last commit, else of the nearest one before; none where none is there.
-    pub(crate) fn last(&self) -> Result<Option<Index>, Refusal> {
-        let head = Indexed::last(self.here)?;
-        Ok(head.map(|head| self.nearest(&head)).transpose()?.flatten())
     }
 
     /// Whether `co code` can read the commit `head`, by an index at or before it or the clone's last commit.

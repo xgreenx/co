@@ -4,19 +4,13 @@ use std::{
     fmt::Write as _,
     fs,
     io::Write as _,
-    path::PathBuf,
     process::{
         Command,
         Stdio,
     },
 };
 
-use co_cli::cmd::hook::call::{
-    ToolCall,
-    ToolResponse,
-};
 use co_fixtures::github::Repo as _;
-use serde::Serialize;
 
 use super::{
     Asks,
@@ -27,7 +21,6 @@ use super::{
     STOP,
     World,
     long,
-    shell,
 };
 
 const TERRAFORM: &str = "provider \"aws\" {\n  region = \"eu\"\n}\n\n# Mail.\nresource \"queue\" \"mail\" {\n  name = \"mail\"\n\n  \
@@ -375,7 +368,6 @@ fn a_short_id_of_several_commits_is_refused_with_their_names() -> Outcome {
     }
     let whole = world.code(&["--at", one, "."])?;
     assert_ne!(whole.code, Some(2), "{whole}");
-
     Ok(())
 }
 
