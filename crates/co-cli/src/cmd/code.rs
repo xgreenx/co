@@ -261,15 +261,20 @@ impl CodeArgs {
                 }
                 continue;
             };
-            if let Some(own) = own.as_ref().filter(|own| whole.below(own).is_some()) {
-                clones.entry(own.clone()).or_insert_with(|| word.clone());
-                continue;
-            }
             // One that is gone lies in the clone of the folder that is left.
             let there = whole.ancestors().find(|path| path.exists());
             let Some(git) = there.and_then(GitDir::of) else {
                 continue;
             };
+            // A link of the clone here is a file of it, wherever it leads, and a clone within its folder is one of its own.
+            let is_here = |own: &&PathBuf| {
+                whole.below(own).is_some()
+                    && (git.checkout() == *own || !git.checkout().starts_with(own))
+            };
+            if let Some(own) = own.as_ref().filter(is_here) {
+                clones.entry(own.clone()).or_insert_with(|| word.clone());
+                continue;
+            }
             let whole = match lines {
                 Some((_, lines)) => format!("{}:{lines}", whole.display()),
                 None => whole.display().to_string(),

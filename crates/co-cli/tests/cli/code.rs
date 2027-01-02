@@ -2156,7 +2156,8 @@ fn a_place_is_the_same_wherever_its_whole_path_is_typed() -> Outcome {
 }
 
 /// Breaks: read a path into another clone in the one where it is typed; say that it stands in this folder; name a command that
-/// reads the clone here; or read one of two clones and keep silent of the other.
+/// reads the clone here; read one of two clones and keep silent of the other; or take a
+/// clone within the folder for a part of it.
 #[test]
 fn a_path_into_another_clone_is_read_there() -> Outcome {
     let world = World::new()?;
@@ -2198,6 +2199,14 @@ fn a_path_into_another_clone_is_read_there() -> Outcome {
     ] {
         assert!(both.stderr.contains(&told), "{told}: {both}");
     }
+    let annex = office.join("annex");
+    fs::create_dir(&annex)?;
+    annex.init("main");
+    fs::write(annex.join("door.txt"), "open\n")?;
+    annex.commit_all("an annex");
+    let door = annex.join("door.txt");
+    let within = ask(&[door.to_str().ok_or("a path of letters")?])?;
+    assert!(within.stdout.contains("     1  open\n"), "{within}");
     let own = ask(&["desk/lamp.txt"])?;
     assert!(own.stdout.contains("     1  on\n"), "{own}");
     Ok(())
