@@ -50,11 +50,13 @@ use co_ledger::{
         ReachError,
         Since,
         Sorting,
+        Wanted,
     },
 };
 use co_store::{
     Plan,
     log::LogRow as _,
+    spec::FeatureName,
     store::{
         CURRENT,
         ReadStore,
@@ -204,7 +206,34 @@ impl Office {
         let ledger = self.ledger()?;
         let decision = ledger.recorded(decision.id).ok_or("no such decision")?;
         let moment = Moment::at(self.folder.store(), day.parse()?);
-        Ok(ledger.to_judge(decision, &moment).is_some())
+        Ok(!ledger.to_judge([decision], &moment)?.is_empty())
+    }
+
+    /// Says that `decision` asks for `wanted`.
+    fn want(&mut self, decision: &Decision, wanted: Wanted) -> Outcome {
+        let signature = Signature {
+            by: BY,
+            at: AT.parse()?,
+        };
+        let ledger = self.ledger()?;
+        let (_, line) = ledger.want(decision.id, (wanted, &[]), "w", signature)?;
+        self.write(&line.line()?);
+        Ok(())
+    }
+
+    /// The features `names` of the task, as a decision asks for them.
+    fn features(&self, names: &[&str]) -> Wanted {
+        let name = |name: &&str| FeatureName::from(format!("{}/{name}", self.task.id));
+        Wanted::Features(names.iter().map(name).collect())
+    }
+
+    /// Whether each feature of `decision` was built, where it is to be judged.
+    fn built(&self, decision: &Decision) -> Result<Option<Vec<bool>>, Box<dyn Error>> {
+        let ledger = self.ledger()?;
+        let decision = ledger.recorded(decision.id).ok_or("no such decision")?;
+        let moment = Moment::at(self.folder.store(), TODAY.parse()?);
+        let due = ledger.to_judge([decision], &moment)?.pop();
+        Ok(due.map(|due| due.features.iter().map(|one| one.built).collect()))
     }
 
     /// Writes down that nobody can use `decision` again.
@@ -330,6 +359,61 @@ fn a_judgement_counts_until_the_decision_is_sorted_anew() -> Outcome {
     assert!(office.is_due(&one, TODAY)?);
     office.judge(&one)?;
     assert!(!office.is_due(&one, TODAY)?);
+    Ok(())
+}
+
+/// Breaks: judge a decision while a row still builds what it asks for, or before anybody planned that; wait on for a feature
+/// whose row was dropped, or that its closed task left; or call one built that was not.
+#[test]
+fn a_decision_is_judged_once_each_feature_it_asks_for_has_ended() -> Outcome {
+    let mut office = Office::open()?;
+    let own = office.folder.root().join(&office.task.id);
+    fs::write(
+        own.join("spec.md"),
+        "| name | feature | state |\n|---|---|---|\n| Talk | It talks. | |\n| Files | It opens files. | |\n\
+         | Board | It has a board. | |\n| Old | It has a name. | done |\n| New | It sings. | |\n",
+    )?;
+    office.plan(
+        "| row | owner | feature | state |\n|---|---|---|---|\n| **A.** the page | dev-1 | Talk | open |\n\
+         | **B.** the log | dev-2 | Files | done |\n| **C.** the board | dev-3 | Board | dropped |\n",
+    )?;
+    let endless = || Reach::of(Level::Company, Ends::Replaced);
+    let mut asking = |names: &[&str]| -> Result<Decision, Box<dyn Error>> {
+        let one = office.add("one", "w", Some(endless()?))?;
+        office.want(&one, office.features(names))?;
+        Ok(one)
+    };
+    let (open, unplanned) = (asking(&["Files", "Talk"])?, asking(&["Files", "New"])?);
+    let (built, dropped) = (asking(&["Files", "Old"])?, asking(&["Board", "Files"])?);
+    let gone = asking(&["Gone"])?;
+    assert_eq!(office.built(&open)?, None);
+    assert_eq!(office.built(&unplanned)?, None);
+    assert_eq!(office.built(&built)?, Some(vec![true, true]));
+    assert_eq!(office.built(&dropped)?, Some(vec![false, true]));
+    assert_eq!(office.built(&gone)?, Some(vec![false]), "no line says it");
+    office.close()?;
+    assert_eq!(office.built(&open)?, Some(vec![true, false]));
+    assert_eq!(office.built(&unplanned)?, Some(vec![true, false]));
+    Ok(())
+}
+
+/// Breaks: keep the word on a decision whose features were named since; or judge it again for a feature it had named before, or
+/// for a word that it asks for nothing.
+#[test]
+fn a_feature_named_after_a_judgement_brings_a_new_one() -> Outcome {
+    let mut office = Office::open()?;
+    let endless = Reach::of(Level::Company, Ends::Replaced)?;
+    let one = office.add("one", "w", Some(endless))?;
+    office.judge(&one)?;
+    office.want(&one, office.features(&["Talk"]))?;
+    assert!(office.is_due(&one, TODAY)?);
+    office.judge(&one)?;
+    for wanted in [Wanted::Nothing, office.features(&["Talk"])] {
+        office.want(&one, wanted)?;
+        assert!(!office.is_due(&one, TODAY)?);
+    }
+    office.want(&one, office.features(&["Talk", "Files"]))?;
+    assert!(office.is_due(&one, TODAY)?);
     Ok(())
 }
 

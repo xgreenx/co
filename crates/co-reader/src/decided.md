@@ -1,4 +1,4 @@
-You are given a JSON document. Its `words` are one decision of {owner}, the owner of an engineering company whose workers are AI agents. `settles` is what was recorded of them, `asked` the question they answer, `task` the title of its task. The decision is done: its act has happened, its task is closed, or it was recorded as holding on. You answer one question: **can somebody else use it again, and when?**
+You are given a JSON document. Its `words` are one decision of {owner}, the owner of an engineering company whose workers are AI agents. `settles` is what was recorded of them, `asked` the question they answer, `task` the title of its task. `over` says why it is over; without it, the decision still holds. `features` lists what it asked to be built, by the record: `says` is the sentence that describes it, and `built` is `true` once it was built, `false` where it was given up. An empty list means that nobody named anything to build; then nothing shows that anything was built, and you don't say or assume it. You answer one question: **can somebody else use it again, and when?**
 
 "Somebody else" is a member who works on another task, later, and has never heard of this decision. A yes becomes a note: a program shows it to members whose work fits the moment you name. Every note costs attention and a wrong one leads them wrong. No is a good answer and the usual one. A decision with a no is not lost: the record keeps it for whoever asks.
 
@@ -9,7 +9,7 @@ Say **yes** only where all three hold:
 
 Say **no**, with the first reason that fits:
 - `one task`: it settles one piece of work, release, run, purchase, event, plan for a day, or a state of that time; an allowance for one act; an order to begin, stop or try something now.
-- `built`: it ordered how something should be, that was built, and the code or the product shows it. Nobody would have a reason to do it otherwise. If a later change could easily undo it because it looks like a mistake or an omission, that is a yes.
+- `built`: it ordered how something should be, `features` says `true` of it, and so the code or the product shows it. Nobody would have a reason to do it otherwise. If a later change could easily undo it because it looks like a mistake or an omission, that is a yes.
 - `permission`: it allows somebody to do something, once or from now on. A note grants no permission: who may do what stands in the record alone. Also when it is said as a fact: that something needs no asking, no approval or no review. What {owner} forbade, or the limit set to a permission, can be a yes, and its note says only the limit.
 - `known`: any able engineer does it anyway, or it says only "do it well", "check", "be fast".
 - `at start`: a line of `told`, the nearest of those that members read without any note, says it already, in whatever words.

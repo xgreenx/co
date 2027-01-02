@@ -3,6 +3,7 @@
 //! built from the fields of agy's stream-json reference.
 
 use std::{
+    collections::BTreeMap,
     fs,
     path::PathBuf,
 };
@@ -10,6 +11,7 @@ use std::{
 use co_adapters::{
     Adapter,
     AdapterError,
+    Ask,
     Card,
     Conversation,
     Counted,
@@ -155,7 +157,10 @@ impl Installed {
 
     fn install(&self) -> Install {
         Install {
-            program: starts::free(self.executable(), self.root.path()),
+            program: starts::free(
+                self.executable(),
+                (self.root.path(), self.root.path()),
+            ),
             model: MODEL.to_owned(),
             folder: self.root.path().to_owned(),
             guard: Some(guarding()),
@@ -173,9 +178,11 @@ fn guarding() -> Guarding {
     Guarding {
         clear: CLEAR.to_owned(),
         ports: PORTS,
-        ask: ASK.to_owned(),
-        body: BODY.to_owned(),
-        headers: vec![("X-Sample".to_owned(), "1".to_owned())],
+        ask: Ask {
+            path: ASK.to_owned(),
+            body: BODY.to_owned(),
+            headers: BTreeMap::from([("X-Sample".to_owned(), "1".to_owned())]),
+        },
     }
 }
 
@@ -250,10 +257,6 @@ fn the_setup_writes_the_main_agent_and_settings_with_no_credits() {
                 path: PathBuf::from(".gemini/antigravity-cli/settings.json"),
                 text: "{\n  \"enableTerminalSandbox\": false,\n  \"useG1Credits\": false\n}\n".to_owned(),
             },
-            Written {
-                path: PathBuf::from(".zshenv"),
-                text: format!("{CLEAR}\n"),
-            },
         ]
     );
     assert_eq!(adapter.skills(), PathBuf::from(".gemini/config/skills"));
@@ -263,21 +266,6 @@ fn the_setup_writes_the_main_agent_and_settings_with_no_credits() {
             ("AGY_CLI_DISABLE_AUTO_UPDATE", "true".to_owned()),
             ("SSH_TTY", "file".to_owned()),
         ]
-    );
-}
-
-/// The clearing line written before each start comes verbatim from the settings.
-#[test]
-fn before_start_writes_the_clearing_line_from_the_settings() {
-    let installed = Installed::new();
-    let adapter = installed.adapter();
-
-    assert_eq!(
-        adapter.before_start(),
-        [Written {
-            path: PathBuf::from(".zshenv"),
-            text: format!("{CLEAR}\n"),
-        }]
     );
 }
 
@@ -315,7 +303,7 @@ fn an_install_with_an_empty_service_value_is_refused() {
     let installed = Installed::new();
     let install = Install {
         guard: Some(Guarding {
-            ask: String::new(),
+            clear: String::new(),
             ..guarding()
         }),
         ..installed.install()
@@ -631,10 +619,7 @@ fn a_usage_read_asks_agy_under_the_members_home_for_each_groups_limits_on() {
     fs::write(home.join("usage.json"), USAGE).expect("the answer");
     let adapter = installed.adapter();
 
-    let read = adapter
-        .usage()
-        .read(&home, &adapter.env())
-        .expect("the usage");
+    let read = adapter.usage().read(&adapter.env()).expect("the usage");
 
     let limit = |group: &str, window, used, reset: Option<&str>| PlanLimit {
         group: group.to_owned(),

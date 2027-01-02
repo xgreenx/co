@@ -91,7 +91,10 @@ impl Installed {
 
     fn install(&self) -> Install {
         Install {
-            program: starts::free(self.executable(), self.root.path()),
+            program: starts::free(
+                self.executable(),
+                (self.root.path(), self.root.path()),
+            ),
             model: MODEL.to_owned(),
             folder: self.root.path().to_owned(),
             guard: None,
@@ -382,10 +385,7 @@ fn a_usage_read_asks_kimi_web_with_its_runs_token_for_the_plans_limits() {
     let installed = Installed::serving(include_str!("../kimi/usage.json"));
     let adapter = installed.adapter();
 
-    let read = adapter
-        .usage()
-        .read(&installed.home(), &adapter.env())
-        .expect("the usage");
+    let read = adapter.usage().read(&adapter.env()).expect("the usage");
 
     let limit = |group: &str, window, used, reset: &str| PlanLimit {
         group: group.to_owned(),
@@ -409,7 +409,7 @@ fn a_usage_read_of_a_kimi_with_no_sign_in_fails_with_kimis_words() {
     let installed = Installed::serving(include_str!("../kimi/usage-signed-out.json"));
     let adapter = installed.adapter();
 
-    let read = adapter.usage().read(&installed.home(), &adapter.env());
+    let read = adapter.usage().read(&adapter.env());
 
     let Err(AdapterError::Usage { vendor, why }) = read else {
         panic!("a failed usage read, not {read:?}");
@@ -431,7 +431,7 @@ fn a_usage_read_of_a_kimi_that_ends_at_once_says_its_output_ended() {
         .expect("the CLI");
     let adapter = installed.adapter();
 
-    let read = adapter.usage().read(&installed.home(), &adapter.env());
+    let read = adapter.usage().read(&adapter.env());
 
     let Err(AdapterError::Usage { why, .. }) = read else {
         panic!("a failed usage read, not {read:?}");
@@ -445,10 +445,7 @@ fn a_usage_read_follows_kimi_web_to_the_next_port_when_its_own_was_taken() {
     fs::write(installed.home().join("origin"), "next").expect("the move");
     let adapter = installed.adapter();
 
-    let read = adapter
-        .usage()
-        .read(&installed.home(), &adapter.env())
-        .expect("the usage");
+    let read = adapter.usage().read(&adapter.env()).expect("the usage");
 
     assert_eq!(read.limits.len(), 4, "{read:?}");
 }
@@ -459,7 +456,7 @@ fn a_usage_read_sends_no_token_to_a_kimi_web_serving_beyond_loopback() {
     fs::write(installed.home().join("origin"), "all").expect("the move");
     let adapter = installed.adapter();
 
-    let read = adapter.usage().read(&installed.home(), &adapter.env());
+    let read = adapter.usage().read(&adapter.env());
 
     let Err(AdapterError::Usage { vendor, why }) = read else {
         panic!("a refused usage read, not {read:?}");

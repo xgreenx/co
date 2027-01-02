@@ -263,17 +263,13 @@ impl AgyUsage {
 }
 
 impl ReadUsage for AgyUsage {
-    fn read(
-        &self,
-        home: &Path,
-        env: &[(&'static str, String)],
-    ) -> Result<UsageRead, AdapterError> {
+    fn read(&self, env: &[(&'static str, String)]) -> Result<UsageRead, AdapterError> {
         let args = ["usage", "--json"].map(str::to_owned);
         let ran = |source| AdapterError::Run {
             vendor: Vendor::Antigravity,
             source,
         };
-        let start = self.program.start(Vendor::Antigravity, &args, home, env)?;
+        let start = self.program.start(Vendor::Antigravity, &args, env)?;
         let done = self
             .program
             .answers(start, USAGE_WITHIN)
@@ -299,16 +295,15 @@ struct Antigravity {
 impl Antigravity {
     fn of(install: Install) -> Result<Antigravity, AdapterError> {
         install.stands(Vendor::Antigravity)?;
-        // agy serves on this machine, so its settings must say how its service is checked, or it does not start.
-        let guard =
-            install
-                .guard
-                .filter(Guarding::stands)
-                .ok_or(AdapterError::Service {
-                    vendor: Vendor::Antigravity,
-                })?;
+        let guard = install.guard.ok_or(AdapterError::Service {
+            vendor: Vendor::Antigravity,
+        })?;
+        let clearing = Written {
+            path: PathBuf::from(ENV_FILE),
+            text: format!("{}\n", guard.clear.trim_end()),
+        };
         Ok(Antigravity {
-            program: install.program,
+            program: install.program.laying(vec![clearing]),
             model: install.model,
             guard,
         })
@@ -400,7 +395,7 @@ impl Adapter for Antigravity {
         #[expect(clippy::expect_used, reason = "two booleans always serialize")]
         let settings =
             serde_json::to_string_pretty(&settings).expect("two booleans serialize");
-        let mut written = vec![
+        Ok(vec![
             Written {
                 path: agent.path()?,
                 text: agent.file()?,
@@ -409,16 +404,7 @@ impl Adapter for Antigravity {
                 path: PathBuf::from(SETTINGS),
                 text: settings + "\n",
             },
-        ];
-        written.extend(self.before_start());
-        Ok(written)
-    }
-
-    fn before_start(&self) -> Vec<Written> {
-        vec![Written {
-            path: PathBuf::from(ENV_FILE),
-            text: format!("{}\n", self.guard.clear.trim_end()),
-        }]
+        ])
     }
 
     fn guard(&self) -> Option<Guarding> {
@@ -426,10 +412,10 @@ impl Adapter for Antigravity {
     }
 
     /// By `antigravity login --status`.
-    fn signed_in(&self, card: &Card, home: &Path) -> Result<(), AdapterError> {
+    fn signed_in(&self, card: &Card, _home: &Path) -> Result<(), AdapterError> {
         let status = ["login", "--status"].map(str::to_owned);
         let asked = (&self.program, status.as_slice());
-        Vendor::Antigravity.check_sign_in(asked, home, &self.env(), |done| {
+        Vendor::Antigravity.check_sign_in(asked, &self.env(), |done| {
             done.stderr.starts_with(NO_SIGN_IN).then(|| {
                 format!(
                     "is missing: the member needs `co harness cli {} -- login`, which {OWNER} runs in a terminal",

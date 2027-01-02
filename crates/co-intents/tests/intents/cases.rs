@@ -2191,6 +2191,386 @@ pub mod untold {
         done?;
         Ok(())
     }
+
+    pub struct Last {
+        pub done: Result<(), String>,
+    }
+
+    pub enum Answer {
+        Done(Result<(), String>),
+        Empty,
+    }
+
+    pub fn in_an_argument(mut done: Result<(), String>) -> Result<(), String> {
+        done = checked("row");
+        done?;
+        Ok(())
+    }
+
+    pub fn through_an_argument(done: &mut Result<(), String>) -> Result<(), String> {
+        *done = checked("row");
+        done.clone()?;
+        Ok(())
+    }
+
+    impl Last {
+        pub fn in_its_own_field(&mut self) -> Result<(), String> {
+            self.done = checked("row");
+            self.done.clone()?;
+            Ok(())
+        }
+    }
+
+    pub fn two_in_a_row() -> Result<(), String> {
+        checked("one")?;
+        checked("other")?;
+        Ok(())
+    }
+
+    pub fn each_in_a_loop() -> Result<(), String> {
+        for row in ["one", "other"] {
+            checked(row)?;
+        }
+        Ok(())
+    }
+
+    fn in_a_struct() -> Last {
+        Last { done: Ok(()) }
+    }
+
+    fn in_a_tuple() -> (u8, Result<(), String>) {
+        (1, Ok(()))
+    }
+
+    fn in_an_enum() -> Answer {
+        Answer::Done(Ok(()))
+    }
+
+    pub fn a_field_fails() -> Result<(), String> {
+        in_a_struct().done?;
+        Ok(())
+    }
+
+    pub fn a_part_fails() -> Result<(), String> {
+        let (_, done) = in_a_tuple();
+        done?;
+        Ok(())
+    }
+
+    pub fn a_variant_fails() -> Result<(), String> {
+        if let Answer::Done(done) = in_an_enum() {
+            done?;
+        }
+        Ok(())
+    }
+
+    pub fn a_none_behind_it() -> Option<()> {
+        let mut done = checked("row").ok();
+        if done.is_some() {
+            done = None;
+        }
+        done?;
+        Some(())
+    }
+}
+
+/// Functions that only call each other, and what runs at the first use of a static.
+pub mod unseen {
+    use super::*;
+    use std::{
+        cell::LazyCell,
+        ops::Deref,
+        sync::LazyLock,
+    };
+
+    pub fn later() {}
+
+    pub fn take(_: &str) {}
+
+    pub fn only_by_itself(left: u8) {
+        later();
+        checked("row").ok();
+        if left > 0 {
+            only_by_itself(left - 1);
+        }
+    }
+
+    pub fn one_of_two(left: u8) {
+        later();
+        checked("row").ok();
+        other_of_two(left);
+    }
+
+    fn other_of_two(left: u8) {
+        if left > 0 {
+            one_of_two(left - 1);
+        }
+    }
+
+    pub fn below_a_round(left: u8) {
+        checked("row").ok();
+        in_a_round();
+        if left > 0 {
+            below_a_round(left - 1);
+        }
+    }
+
+    fn in_a_round() {
+        later();
+    }
+
+    pub fn starts_behind() {
+        checked("row").ok();
+        again_behind(1);
+    }
+
+    fn again_behind(left: u8) {
+        later();
+        if left > 0 {
+            again_behind(left - 1);
+        }
+    }
+
+    pub fn starts_before() {
+        again_before(1);
+    }
+
+    fn again_before(left: u8) {
+        later();
+        checked("row").ok();
+        if left > 0 {
+            again_before(left - 1);
+        }
+    }
+
+    pub fn value_by_itself(home: &Home, path: &str, left: u8) {
+        take(path);
+        if left > 0 {
+            value_by_itself(home, &home.path(), left - 1);
+        }
+    }
+
+    pub fn starts_with_path(home: &Home) {
+        value_again(home, &home.path(), 1);
+    }
+
+    fn value_again(home: &Home, path: &str, left: u8) {
+        take(path);
+        if left > 0 {
+            value_again(home, &home.path(), left - 1);
+        }
+    }
+
+    pub fn starts_with_fixed(home: &Home) {
+        value_then(home, "/tmp", 1);
+    }
+
+    fn value_then(home: &Home, path: &str, left: u8) {
+        take(path);
+        if left > 0 {
+            value_then(home, &home.path(), left - 1);
+        }
+    }
+
+    fn first_use() -> u8 {
+        0
+    }
+
+    fn in_a_table() {}
+
+    const TABLE: [fn(); 1] = [in_a_table];
+
+    pub fn run_the_table() {
+        TABLE[0]();
+    }
+
+    fn make() -> u8 {
+        first_use()
+    }
+
+    static BY_CLOSURE: LazyLock<u8> = LazyLock::new(|| first_use());
+    static BY_NAME: LazyLock<u8> = LazyLock::new(make);
+
+    thread_local! {
+        static LOCAL: u8 = first_use();
+        static LAZY_LOCAL: LazyCell<u8> = const { LazyCell::new(make) };
+    }
+
+    pub fn first_by_closure() -> u8 {
+        let n = *BY_CLOSURE;
+        later();
+        n
+    }
+
+    pub fn first_by_name() -> u8 {
+        let n = *BY_NAME;
+        later();
+        n
+    }
+
+    pub fn first_forced() -> u8 {
+        let n = *LazyLock::force(&BY_NAME);
+        later();
+        n
+    }
+
+    pub fn first_local() -> u8 {
+        let n = LOCAL.with(|n| *n);
+        later();
+        n
+    }
+
+    pub fn first_local_cell() -> u8 {
+        let n = LAZY_LOCAL.with(|n| **n);
+        later();
+        n
+    }
+
+    fn read(of: &LazyLock<u8>) -> u8 {
+        **of
+    }
+
+    pub fn first_in_another() -> u8 {
+        let n = read(&BY_NAME);
+        later();
+        n
+    }
+
+    fn read_any<T: Deref<Target = u8>>(of: T) -> u8 {
+        *of
+    }
+
+    pub fn first_by_any() -> u8 {
+        let n = read_any(&*BY_NAME);
+        later();
+        n
+    }
+
+    pub fn first_by_any_lazy() -> u8 {
+        let n = read_any(LazyCell::<u8>::new(|| 1));
+        later();
+        n
+    }
+
+    pub fn first_after() -> u8 {
+        later();
+        *BY_NAME
+    }
+
+    pub fn first_behind_itself() -> u8 {
+        let n = first_use();
+        later();
+        n + *BY_NAME
+    }
+}
+
+/// Functions that lie in a constant or a static, or that the compiler keeps as one.
+pub mod kept {
+    use super::*;
+
+    pub struct Job {
+        run: fn(),
+    }
+
+    pub fn step() {}
+
+    pub fn then() {}
+
+    const JOB: Job = Job { run: step };
+    const RUN: fn() = step;
+    const ANY: &(dyn Fn() + Sync) = &step;
+    static JOBS: [fn(); 1] = [step];
+    const TEXT: &str = "/tmp";
+    const NUMBER: u32 = 1;
+
+    pub struct Plain {
+        path: &'static str,
+        at: u32,
+    }
+
+    const PLAIN: Plain = Plain {
+        path: "/tmp",
+        at: 2,
+    };
+
+    fn each(run: &dyn Fn()) {
+        run();
+    }
+
+    fn any(run: impl Fn()) {
+        run();
+    }
+
+    pub fn by_a_lent_closure() {
+        each(&|| step());
+        then();
+    }
+
+    pub fn by_a_kept_closure() {
+        let run = &|| step();
+        each(run);
+        then();
+    }
+
+    pub fn by_a_lent_name() {
+        let run: &fn() = &(step as fn());
+        any(run);
+        then();
+    }
+
+    pub fn by_a_constant() {
+        let run = RUN;
+        any(run);
+        then();
+    }
+
+    fn runs_a_constant() {
+        RUN();
+    }
+
+    pub fn through_one_that_runs_it() {
+        runs_a_constant();
+        then();
+    }
+
+    pub fn by_a_field() {
+        let job = &JOB;
+        any(job.run);
+        then();
+    }
+
+    fn runs_a_list() {
+        for run in &JOBS {
+            run();
+        }
+    }
+
+    pub fn through_one_that_runs_a_list() {
+        runs_a_list();
+        then();
+    }
+
+    fn start(job: &Job) {
+        (job.run)();
+    }
+
+    pub fn by_a_whole_struct() {
+        start(&JOB);
+        then();
+    }
+
+    pub fn by_any() {
+        each(ANY);
+        then();
+    }
+
+    fn take(_: &str, _: u32) {}
+
+    pub fn plain() {
+        take(TEXT, NUMBER);
+        take(PLAIN.path, PLAIN.at);
+        then();
+    }
 }
 
 /// Where the same code is a program.

@@ -2,3 +2,5 @@
 crates/co-github/tests/github/fixtures/*.http -text -whitespace
 # Syntax trees that a compiler printed: read by size, not by line.
 trees.json linguist-generated
+# What the compiler says of the code beside it, in hexadecimal digits.
+crates/co-intents/tests/intents/*.hex linguist-generated

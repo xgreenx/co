@@ -63,6 +63,8 @@ pub(crate) struct Code<'f> {
     put: OnceCell<HashMap<usize, BTreeSet<usize>>>,
     perhaps: OnceCell<Vec<(Spot, Place<&'f str>)>>,
     runs: OnceCell<(BTreeSet<Spot>, Option<String>)>,
+    /// Why more may run it than is seen, where only functions that it leads to do.
+    round: OnceCell<Option<String>>,
 }
 
 /// What may lie in a local.
@@ -70,7 +72,7 @@ pub(crate) struct Code<'f> {
 pub(crate) struct Held<'f> {
     /// The places that whoever has it may change.
     pub(crate) lent: BTreeSet<Place<&'f str>>,
-    /// The functions and closures that whoever has it may run.
+    /// The functions and closures that whoever has it may run, and the constants and statics that may hold others.
     pub(crate) runs: BTreeSet<&'f str>,
     /// The functions that are not the language's and answered something of it.
     pub(crate) answered: BTreeSet<&'f str>,
@@ -320,7 +322,7 @@ impl<'f> Code<'f> {
     }
 
     /// What the calls are given beside a local that is lent to them: it may lie in that local then.
-    pub(crate) fn put_into(&self, local: usize) -> impl Iterator<Item = &Value<&'f str>> {
+    fn put_into(&self, local: usize) -> impl Iterator<Item = &Value<&'f str>> {
         let put = self.put.get_or_init(|| {
             let mut put: HashMap<usize, BTreeSet<usize>> = HashMap::new();
             for lent in self.lent() {
@@ -342,7 +344,7 @@ impl<'f> Code<'f> {
                 Value::Place(place) => {
                     self.borrows().get(&place.local).map(|of| of.local) != Some(local)
                 }
-                Value::Function(_) | Value::Fixed(_) | Value::Untold => true,
+                Value::Function(_) | Value::Fixed(_) | Value::Untold(_) => true,
             })
     }
 
@@ -385,7 +387,8 @@ impl<'f> Code<'f> {
                         continue;
                     }
                     Value::Fixed(_) => continue,
-                    Value::Untold => {
+                    Value::Untold(of) => {
+                        held.runs.extend(of);
                         held.untold |= !taken;
                         continue;
                     }
@@ -484,7 +487,7 @@ impl<'f> Code<'f> {
             let at = self.blocks()[block].writes.len();
             let places = call.args.iter().filter_map(|arg| match arg {
                 Value::Place(place) => self.locals()[place.local].holds.then_some(place),
-                Value::Function(_) | Value::Fixed(_) | Value::Untold => None,
+                Value::Function(_) | Value::Fixed(_) | Value::Untold(_) => None,
             });
             let result = call.result.steps.contains(&Step::Behind);
             places
@@ -590,6 +593,7 @@ impl<'f> Program<'f> {
                 perhaps: OnceCell::new(),
                 once: OnceCell::new(),
                 runs: OnceCell::new(),
+                round: OnceCell::new(),
             });
             program.bodies.extend(codes);
             let types = of.types().map(|one| (one.path, one));
@@ -756,9 +760,48 @@ impl<'f> Program<'f> {
     }
 
     /// Where a body is run: its calls, also those by its trait, or where its closure is made; and why there may be more.
-    pub(crate) fn runs_of(&self, body: usize) -> &(BTreeSet<Spot>, Option<String>) {
+    pub(crate) fn runs_of(&self, body: usize) -> (&BTreeSet<Spot>, Option<&String>) {
+        let (runs, unseen) = self.seen_runs_of(body);
+        let round = || {
+            let round = self.bodies[body].round.get_or_init(|| {
+                let name = names::short(self.bodies[body].facts.path);
+                let why = || format!("only what {name} itself leads to runs it");
+                self.is_in_a_round(body).then(why)
+            });
+            round.as_ref()
+        };
+        (runs, unseen.as_ref().or_else(round))
+    }
+
+    fn seen_runs_of(&self, body: usize) -> &(BTreeSet<Spot>, Option<String>) {
         let runs = &self.bodies[body].runs;
         runs.get_or_init(|| self.all_runs_of(body))
+    }
+
+    /// Whether all that leads to a body comes back to it, so that nothing tells who runs the first of them.
+    fn is_in_a_round(&self, body: usize) -> bool {
+        // For each body above it those that it runs on the way.
+        let mut below: HashMap<usize, Vec<usize>> = HashMap::from([(body, Vec::new())]);
+        let mut todo = vec![body];
+        while let Some(one) = todo.pop() {
+            let (runs, unseen) = self.seen_runs_of(one);
+            if runs.is_empty() || unseen.is_some() {
+                return false;
+            }
+            for run in runs {
+                let runs_it = below.entry(run.body).or_insert_with(|| {
+                    todo.push(run.body);
+                    Vec::new()
+                });
+                runs_it.push(one);
+            }
+        }
+        let mut reached = BTreeSet::from([body]);
+        let mut todo = vec![body];
+        while let Some(one) = todo.pop() {
+            todo.extend(below[&one].iter().copied().filter(|to| reached.insert(*to)));
+        }
+        reached.len() == below.len()
     }
 
     fn all_runs_of(&self, body: usize) -> (BTreeSet<Spot>, Option<String>) {

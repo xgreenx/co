@@ -325,17 +325,21 @@ impl Found {
             .ok()
     }
 
-    /// Each CLI that serves on this machine whose `service` settings are missing or empty: the file parses, so the
-    /// launcher starts, but that CLI's install is refused and the launcher only logs it, over and over. Named here so
-    /// the gap is seen before the version that reads it goes live.
+    /// Each CLI that its `service` table keeps from starting: one that serves on this machine and lacks it, or has an empty
+    /// value there, and one that serves nowhere and has it. The file parses, so the launcher starts and only logs the refusal,
+    /// over and over. Named here so that it is seen before the version that reads it goes live.
     fn harness(&mut self, build: &Build) {
         // A file that does not read is told among the tables.
         let Ok(harness) = HarnessToml::of(build) else {
             return;
         };
-        self.wrong.extend(harness.services_wanted().into_iter().map(|vendor| {
+        self.wrong.extend(harness.services_refused().into_iter().map(|vendor| {
+            let why = match vendor.serves() {
+                true => format!("is missing or empty, yet {vendor} serves on this machine"),
+                false => format!("stands there, yet {vendor} serves nowhere"),
+            };
             format!(
-                "build/{}: [launcher.adapter.{vendor}.service] is missing or empty, yet {vendor} serves on this machine, so its CLI does not start",
+                "build/{}: [launcher.adapter.{vendor}.service] {why}, so its CLI does not start",
                 Setting::Harness
             )
         }));

@@ -40,8 +40,8 @@ pub(crate) struct ToJudge<'j> {
 }
 
 impl ToJudge<'_> {
-    /// The decisions to judge at `now`, the oldest first: recorded since `[decided]` of `reader.toml` says, done, and not judged as
-    /// they read now. None without that table.
+    /// The decisions to judge at `now`, the oldest first: recorded since `[decided]` of `reader.toml` says, done with each feature
+    /// they ask for built or given up, and not judged as they read now. None without that table.
     pub(crate) fn at(&self, now: Timestamp) -> Result<Vec<DecisionId>, PassError> {
         let from = match ReaderToml::if_there(self.build) {
             Ok(reader) => reader.and_then(|reader| reader.decided).map(|on| on.from),
@@ -60,8 +60,10 @@ impl ToJudge<'_> {
         let new = ledger
             .current()
             .filter(|decision| Timestamp::from(decision.at) >= from);
-        Ok(new
-            .filter(|decision| ledger.to_judge(decision, &moment).is_some())
+        Ok(ledger
+            .to_judge(new, &moment)?
+            .into_iter()
+            .map(|due| due.decision)
             .filter(|decision| !self.keeps(&ledger, decision, &anybody))
             .map(|decision| decision.id)
             .collect())

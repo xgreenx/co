@@ -36,14 +36,14 @@ fn a_match_names_each_variant() {
     );
 }
 
-/// The `?` of the write itself is no later step.
+/// The `?` of the write itself is behind it too: that it ran is asked, not how it ended.
 #[test]
-fn nothing_fails_once_the_write_is_done() {
+fn a_failure_behind_the_write_is_found() {
     assert_eq!(
         says(
             "find way out of land\nwhere by ?\nmust not maybe after call of Store::write"
         ),
-        told([("land", Holds), ("land", Not)])
+        told([("land", Not), ("land", Not)])
     );
 }
 

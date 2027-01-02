@@ -106,7 +106,8 @@ pub(crate) struct RolePrompt {
     pub(crate) brief: Option<String>,
     #[serde(default)]
     pub(crate) every: Option<String>,
-    /// The context at which its members' conversations are compacted, where that is not the one of `[common]`.
+    /// The context at which its members' conversations are compacted, where that is not the one of `[common]`. A smaller one holds
+    /// for all but those of a review.
     pub(crate) compact_at: Option<u64>,
     #[serde(flatten)]
     pub(crate) settings: RoleSettings,
@@ -125,7 +126,7 @@ impl RolePrompt {
 pub struct Compaction {
     /// The window every session starts with, whatever its role.
     pub window: u64,
-    /// The size a conversation of the role is compacted at.
+    /// The size a conversation of the role is compacted at. One of a review keeps the window where this is smaller.
     pub at: u64,
 }
 

@@ -4,6 +4,7 @@ use std::error::Error;
 
 use co_core::System;
 use co_reader::{
+    AskedFeature,
     Decided,
     Draft,
     Judge,
@@ -33,13 +34,18 @@ fn decided() -> Decided {
     }
 }
 
-/// Judges [`decided`].
+/// Judges a decision.
 trait Judges {
-    fn judge(&self) -> Result<(Reuse, Tokens), ReadError>;
+    /// Judges [`decided`].
+    fn judge(&self) -> Result<(Reuse, Tokens), ReadError> {
+        self.judge_one(&decided())
+    }
+
+    fn judge_one(&self, decided: &Decided) -> Result<(Reuse, Tokens), ReadError>;
 }
 
 impl Judges for Caught {
-    fn judge(&self) -> Result<(Reuse, Tokens), ReadError> {
+    fn judge_one(&self, decided: &Decided) -> Result<(Reuse, Tokens), ReadError> {
         Judge {
             runner: &System::default(),
             program: self.program(),
@@ -48,7 +54,7 @@ impl Judges for Caught {
             env: self.env(),
             folder: "/".into(),
         }
-        .judge(&decided())
+        .judge(decided)
     }
 }
 
@@ -86,6 +92,34 @@ fn a_decision_is_judged_by_one_plain_call_without_the_cache() -> Outcome {
     assert_eq!(after("--effort"), Some("low"));
     assert_eq!(after("--max-budget-usd"), Some("0.1"));
     assert!(!argv.iter().any(|word| word.contains("{owner}")));
+    Ok(())
+}
+
+/// Breaks: let the model say that a decision is built where nobody named a feature, or where none of them was built; or keep that
+/// answer from one that is.
+#[test]
+fn only_what_the_record_calls_built_can_be_answered_so() -> Outcome {
+    let no = printed(
+        r#""reuse":false,"no":"known","text":"","when":"","roles":[],"repositories":[]"#,
+    );
+    for (built, offered) in [(&[][..], false), (&[false], false), (&[false, true], true)]
+    {
+        let feature = |built: &bool| AskedFeature {
+            says: Some("It bakes.".into()),
+            built: *built,
+        };
+        let decided = Decided {
+            features: built.iter().map(feature).collect(),
+            ..decided()
+        };
+        let caught = Caught::printing(&no)?;
+        caught.judge_one(&decided)?;
+        let argv = caught.argv()?;
+        let schema = argv.iter().find(|word| word.starts_with('{'));
+        let schema = schema.ok_or("no schema")?;
+        assert_eq!(schema.contains(r#""built""#), offered, "{schema}");
+        assert!(schema.contains(r#""one task""#), "{schema}");
+    }
     Ok(())
 }
 

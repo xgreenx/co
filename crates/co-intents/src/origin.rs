@@ -399,7 +399,9 @@ impl<'p, 'f> Origin<'p, 'f> {
                 None if is_language(path) => Ways::nothing(),
                 None => Ways::open(move || format!("{} was not read", short(path))),
             },
-            Value::Untold => Ways::open(|| "the facts do not tell what it is".to_owned()),
+            Value::Untold(_) => {
+                Ways::open(|| "the facts do not tell what it is".to_owned())
+            }
         }
     }
 
@@ -1024,7 +1026,7 @@ impl<'p, 'f> Origin<'p, 'f> {
         let path = match value {
             Value::Function(path) => Some(*path),
             Value::Place(place) => self.function_in(at, place),
-            Value::Fixed(_) | Value::Untold => None,
+            Value::Fixed(_) | Value::Untold(_) => None,
         };
         let Some(path) = path else {
             return Handed::Untold;

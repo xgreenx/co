@@ -8,6 +8,7 @@ use std::{
         Cell,
         RefCell,
     },
+    collections::BTreeMap,
     io::{
         self,
         Read as _,
@@ -21,19 +22,21 @@ use std::{
     time::Duration,
 };
 
+use co_adapters::Ask;
 use co_staff::harness::guard::{
     self,
     Answer,
-    Ask,
     Guard,
 };
 
 /// The stand-in request a probe carries in these tests; no test's outcome turns on its contents.
-const ASK: Ask<'static> = Ask {
-    path: "/probe/read",
-    body: "{}",
-    headers: &[],
-};
+fn ask() -> Ask {
+    Ask {
+        path: "/probe/read".to_owned(),
+        body: "{}".to_owned(),
+        headers: BTreeMap::new(),
+    }
+}
 
 /// A window wide enough that no test waits on it; the closures decide each outcome.
 const WIDE: Duration = Duration::from_secs(1);
@@ -334,6 +337,47 @@ fn a_finder_that_fails_is_a_fault() {
     );
 }
 
+/// Break: take a look that ran out of time for a fault, at the first look or at the last one.
+#[test]
+fn a_look_that_runs_out_of_time_is_taken_again() {
+    for late in [0, 1] {
+        let looks = Cell::new(0_usize);
+        let guard = Guard::of(
+            1,
+            WIDE,
+            || {
+                let n = looks.replace(looks.get() + 1);
+                match n == late {
+                    true => Err(io::Error::from(io::ErrorKind::TimedOut)),
+                    false => Ok(vec![addr(9001)]),
+                }
+            },
+            || true,
+            |_| Answer::Refused,
+        );
+
+        assert_eq!(guard, Guard::Sound, "look {late} ran out of time");
+        assert_eq!(looks.get(), 3);
+    }
+}
+
+/// Break: look again without an end, or pass a service whose ports nobody saw.
+#[test]
+fn a_finder_that_is_out_of_time_as_the_window_ends_is_a_fault() {
+    let guard = Guard::of(
+        1,
+        Duration::ZERO,
+        || Err(io::Error::from(io::ErrorKind::TimedOut)),
+        || true,
+        |_| Answer::Refused,
+    );
+
+    assert!(
+        matches!(guard, Guard::Open(ref why) if why.contains("finder failed")),
+        "{guard:?}"
+    );
+}
+
 /// Too few ports within the window while the process runs on is a fault.
 #[test]
 fn too_few_ports_within_the_window_is_a_fault() {
@@ -356,7 +400,7 @@ fn too_few_ports_within_the_window_is_a_fault() {
 fn a_port_that_asks_for_a_token_is_refused() {
     let (port, server) = answering("401 Unauthorized");
 
-    let answer = guard::probe(addr(port), &ASK);
+    let answer = guard::probe(addr(port), &ask());
 
     assert_eq!(answer, Answer::Refused);
     server.join().expect("the server thread");
@@ -367,9 +411,29 @@ fn a_port_that_asks_for_a_token_is_refused() {
 fn a_port_that_answers_a_tokenless_request_is_open() {
     let (port, server) = answering("200 OK");
 
-    let answer = guard::probe(addr(port), &ASK);
+    let answer = guard::probe(addr(port), &ask());
 
     assert_eq!(answer, Answer::Open(200));
+    server.join().expect("the server thread");
+}
+
+/// The port says nothing to a TLS greeting and keeps it open. Break: give the attempt over TLS all of the probe's time, and the
+/// plain request never goes out.
+#[test]
+fn a_plain_port_that_stays_silent_on_a_tls_greeting_is_asked_plainly() {
+    let listener = TcpListener::bind(("127.0.0.1", 0)).expect("a loopback socket");
+    let port = listener.local_addr().expect("its address").port();
+    let server = thread::spawn(move || {
+        let (_greeted, _) = listener.accept().expect("the greeting");
+        let (mut asked, _) = listener.accept().expect("the plain request");
+        let mut scratch = [0_u8; 1024];
+        let _ = asked.read(&mut scratch);
+        let _ = asked.write_all(b"HTTP/1.1 401 Unauthorized\r\n\r\n");
+    });
+
+    let answer = guard::probe(addr(port), &ask());
+
+    assert_eq!(answer, Answer::Refused);
     server.join().expect("the server thread");
 }
 

@@ -6,13 +6,17 @@ use crate::{
         Block,
         Call,
         End,
+        Kind,
         Value,
     },
     names::{
         fits,
+        is_language,
+        is_of_made_late,
         short,
     },
     program::{
+        Code,
         Held,
         Program,
         Spot,
@@ -37,6 +41,25 @@ const RUNS: [&str; 3] = [
 ];
 /// The function of the language that a type has for its values' end.
 const END: &str = "ops::drop::Drop::drop";
+/// The trait's function by which one reads what lies in a static that is made at its first use.
+const READ: &str = "ops::deref::Deref::deref";
+
+impl Code<'_> {
+    /// Whether it is a constant or a static that may hold something whose value is made at its first use: one that calls
+    /// nothing but other functions of the language does not.
+    fn may_be_late(&self) -> bool {
+        let makes =
+            |call: &Call<&str>| !is_language(call.real) || is_of_made_late(call.real);
+        self.facts.kind == Kind::Constant && self.calls().any(|(_, call)| makes(call))
+    }
+}
+
+impl Call<&str> {
+    /// Whether it may be the first use of something whose value is made then.
+    fn is_first_use(&self) -> bool {
+        is_of_made_late(self.real) || (self.dynamic && fits(READ, self.to))
+    }
+}
 
 /// Who runs one of some functions, and who does so each time.
 pub(crate) struct Order<'p, 'f> {
@@ -53,6 +76,8 @@ pub(crate) struct Order<'p, 'f> {
     handed: bool,
     /// Whether the end of a value may run one of them, where its type does not tell all that it holds.
     ends: bool,
+    /// Whether what makes a value at its first use, as of a lazy static, may run one of them.
+    late: bool,
     known: RefCell<HashMap<usize, Rc<Steps>>>,
     bound: Rc<Left>,
     /// Whether all who may run one of them were found.
@@ -69,6 +94,7 @@ impl<'p, 'f> Order<'p, 'f> {
             program,
             handed: false,
             ends: false,
+            late: false,
             types: BTreeSet::new(),
             known: RefCell::new(HashMap::new()),
             may: BTreeSet::new(),
@@ -166,7 +192,7 @@ impl<'p, 'f> Order<'p, 'f> {
                 "" => program.all_taken(),
                 of => program.taken(of),
             });
-            let by: BTreeSet<usize> = program
+            let mut by: BTreeSet<usize> = program
                 .callers(path)
                 .into_iter()
                 .chain(handed)
@@ -179,17 +205,31 @@ impl<'p, 'f> Order<'p, 'f> {
                 .map(|spot| spot.body)
                 .collect();
             self.bound.take(by.len() / 64);
-            for body in by {
+            while let Some(body) = by.pop_first() {
                 if !self.may.insert(body) {
                     continue;
                 }
                 let code = &program.bodies[body];
                 self.handed |= code.is_closure();
+                if !self.late && code.may_be_late() {
+                    self.late = true;
+                    by.extend(self.first_uses());
+                }
                 if seen.insert(code.facts.path) {
                     todo.push(code.facts.path);
                 }
             }
         }
+    }
+
+    /// The bodies that use something which may be made at its first use.
+    fn first_uses(&self) -> BTreeSet<usize> {
+        let program = self.program;
+        let named = program.functions().into_iter();
+        let named = named.filter(|path| is_of_made_late(path) || fits(READ, path));
+        let spots = named.flat_map(|path| program.callers(path));
+        let late = |spot: &Spot| program.call(*spot).is_some_and(Call::is_first_use);
+        spots.filter(late).map(|spot| spot.body).collect()
     }
 
     /// Whether each way through a body runs one of them, as far as that is known yet.
@@ -224,7 +264,7 @@ impl<'p, 'f> Order<'p, 'f> {
     }
 
     /// Whether the call is of one of them.
-    pub(crate) fn is_one(&self, call: &Call<&str>) -> bool {
+    fn is_one(&self, call: &Call<&str>) -> bool {
         self.of.contains(call.to) || self.of.contains(call.real)
     }
 
@@ -286,6 +326,11 @@ impl<'p, 'f> Order<'p, 'f> {
         if may(call.real) {
             return Some(format!("{name} runs it in some cases"));
         }
+        if self.late && call.is_first_use() {
+            return Some(format!(
+                "{name} may make a value at its first use, and what makes one runs it"
+            ));
+        }
         let behind_trait = program.implementing(call.to).into_iter().any(|one| {
             self.may.contains(&one) || self.of.contains(program.bodies[one].facts.path)
         });
@@ -303,7 +348,10 @@ impl<'p, 'f> Order<'p, 'f> {
                     held.runs.iter().copied().any(&may)
                         || (call.run.contains(&at) && self.leads_on(held, &may))
                 }
-                Value::Fixed(_) | Value::Untold => call.run.contains(&at),
+                Value::Untold(of) => {
+                    of.iter().copied().any(&may) || call.run.contains(&at)
+                }
+                Value::Fixed(_) => call.run.contains(&at),
             });
         if given {
             return Some(format!("{name} is handed a function that runs it"));

@@ -3448,9 +3448,9 @@ fn a_word_of_the_lock_is_a_role_or_a_member() -> Outcome {
 }
 
 /// A CLI that serves on this machine whose `service` table is missing or empty is named, since it parses but does
-/// not start. Break: pass over a serving vendor whose table lacks the service, or name one that has it.
+/// not start; so is a CLI that serves nowhere and has the table. Breaks: pass over either, or name a serving one that has it.
 #[test]
-fn a_serving_cli_without_its_service_table_is_told() -> Outcome {
+fn a_cli_that_its_service_table_keeps_from_starting_is_told() -> Outcome {
     let checkout = Checkout::open()?;
     let root = checkout.0.path();
     let (home, env) = (Home::at(checkout.1.path()), Env::current());
@@ -3472,6 +3472,19 @@ fn a_serving_cli_without_its_service_table_is_told() -> Outcome {
     fs::write(&harness, format!("{base}{with}"))?;
     let found = Found::at(root, &home, &env, &StaffRoll::Unread)?;
     assert_eq!(found.wrong().iter().filter(service).count(), 0, "{found}");
+
+    fs::write(
+        &harness,
+        format!("{base}{with}").replace("antigravity", "kimi"),
+    )?;
+    let found = Found::at(root, &home, &env, &StaffRoll::Unread)?;
+    let needless = |fault: &&String| fault.contains("kimi.service");
+    assert_eq!(
+        found.wrong().iter().filter(needless).collect::<Vec<_>>(),
+        [
+            "build/harness.toml: [launcher.adapter.kimi.service] stands there, yet kimi serves nowhere, so its CLI does not start"
+        ]
+    );
     Ok(())
 }
 

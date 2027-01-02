@@ -284,6 +284,11 @@ impl LiveLooks {
         self.settings.now()
     }
 
+    /// How far the rows are; none before the daemon made its reads of them.
+    pub(crate) fn stages(&self) -> Option<Stages> {
+        (&self.stages).stages()
+    }
+
     /// Who of `roster` has which row and which seat, and where its chat goes on with that.
     pub fn assignments(&self, roster: &Roster) -> Result<Assignments, Refusal> {
         let chats = Exchanges::chats(&self.settings(), roster).map_err(Refusal::of)?;

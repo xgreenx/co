@@ -23,7 +23,7 @@
 //! |---|---|
 //! | `in F` | the place stands in the function |
 //! | `arg A from call of F`, `arg A from field T::f` | the argument or the field `A`, by its name or its number from 1, is made of that on every way; what goes into a value on the way to it counts |
-//! | `after call of F` | `F` ran before on every way, in the function or in whatever calls it. That it ran, not how it ended |
+//! | `after call of F` | `F` ran before on every way, in the function or in whatever calls it. That it ran, not how it ended: a `?` that leaves because `F` failed is behind it too |
 //! | `maybe after call of F` | `F` ran before on some way |
 //! | `by ?` | a `?` leaves the function there |
 //! | `out of a loop` | the way out comes from inside a loop |

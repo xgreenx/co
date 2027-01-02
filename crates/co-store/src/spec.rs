@@ -271,6 +271,8 @@ enum Built {
     Done(Option<At>),
     /// It is open: taken, held or waiting.
     Open,
+    /// It was given up, by itself or with its task.
+    Dropped,
 }
 
 /// What the rows of every task say of the features of some.
@@ -327,7 +329,7 @@ impl Building {
                 let built = match RowState::ended(row) {
                     Some(RowState::Done) => Built::Done(ended.get(row.id()).copied()),
                     None if task.open() => Built::Open,
-                    Some(_) | None => continue,
+                    Some(_) | None => Built::Dropped,
                 };
                 for name in &row.features {
                     let key = (name.task(&task.id).to_owned(), name.name.clone());
@@ -423,6 +425,12 @@ impl Building {
         let rows = self.rows_of(task, name).iter();
         rows.filter(|(_, built)| *built == Built::Open)
             .map(|(row, _)| row)
+    }
+
+    /// Whether a row that names the feature `name` of `task` was given up.
+    pub fn dropped(&self, task: &str, name: &str) -> bool {
+        let mut rows = self.rows_of(task, name).iter();
+        rows.any(|(_, built)| *built == Built::Dropped)
     }
 
     fn rows_of(&self, task: &str, name: &str) -> &[(FeatureRow, Built)] {

@@ -392,6 +392,11 @@ impl Over {
 }
 
 impl<'t, T: Tasks + ?Sized> Moment<'t, T> {
+    /// The tasks.
+    pub(crate) fn tasks(&self) -> &'t T {
+        self.tasks
+    }
+
     /// `today`, with the tasks as `tasks` holds them.
     pub fn at(tasks: &'t T, today: Date) -> Moment<'t, T> {
         Moment {

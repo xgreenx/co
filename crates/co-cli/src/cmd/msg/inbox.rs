@@ -150,21 +150,17 @@ pub struct Prompt {
     /// Print the messages themselves, for a session that runs this in the background.
     #[arg(long, conflicts_with = "clears")]
     pub text: bool,
-    /// The caller's conversation, for a program that can shorten it: once it is longer than its role's may be, the line says what
-    /// its summary keeps.
+    /// The caller's conversation, for a program that can shorten it: once it is longer than its role's may be, the line has
+    /// `compact`.
     #[arg(long, value_name = "CONVERSATION")]
     pub clears: Option<String>,
 }
 
 impl Prompt {
-    /// What the summary of `conversation` keeps, where that is too long; none while the owner's hold or a person's stop
-    /// stands.
-    fn shortens(
-        conversation: String,
-        daemon: &dyn Daemon,
-    ) -> Result<Option<String>, Unanswered> {
+    /// Whether `conversation` is too long; never while the owner's hold or a person's stop stands.
+    fn shortens(conversation: String, daemon: &dyn Daemon) -> Result<bool, Unanswered> {
         if ask::<StandsRoute>(daemon, &(), ANSWER)?.is_some() {
-            return Ok(None);
+            return Ok(false);
         }
         let asked = FreshAsk {
             conversation: conversation.clone(),
@@ -196,7 +192,7 @@ impl Prompt {
             Err(unanswered) => return Err(unanswered.into()),
         };
         // Beside the messages: a program that shortens nothing delivers them.
-        prompt.compact = compact.flatten();
+        prompt.compact = compact.unwrap_or_default();
         if self.text {
             let shown = Carried {
                 whole,

@@ -407,11 +407,11 @@ fn a_quiet_window_still_running_is_a_prompt_of_its_whole_seconds_left() {
     );
     assert_eq!(
         Prompt {
-            compact: Some("Keep the plan.".into()),
+            compact: true,
             ..Prompt::default()
         }
         .line()
         .unwrap(),
-        r#"{"ids": [], "wait_s": 0, "reminder": "", "compact": "Keep the plan."}"#
+        r#"{"ids": [], "wait_s": 0, "reminder": "", "compact": ""}"#
     );
 }

@@ -62,6 +62,7 @@ pub use day::{
     Voice,
 };
 pub use decided::{
+    AskedFeature,
     Decided,
     Draft,
     Judge,
