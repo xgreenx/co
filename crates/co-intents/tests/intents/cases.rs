@@ -3271,3 +3271,34 @@ mod tests {
     #[test]
     fn it_works() {}
 }
+
+/// Calls of an async function for which nobody waits, or somebody does behind `seen` or before it.
+pub mod futures {
+    pub async fn save() {}
+
+    async fn other() {}
+
+    pub fn seen() {}
+
+    pub async fn never() {
+        let _work = save();
+        other().await;
+        seen();
+    }
+
+    pub async fn behind() {
+        let work = save();
+        seen();
+        work.await;
+    }
+
+    pub async fn before() {
+        save().await;
+        seen();
+    }
+
+    pub fn dropped() {
+        drop(save());
+        seen();
+    }
+}

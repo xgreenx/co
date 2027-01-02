@@ -217,13 +217,22 @@ impl<'p, 'f> Order<'p, 'f> {
 
     fn does_run(&self, body: usize, call: &Call<&str>) -> bool {
         let known = || self.program.body(body, call.real);
-        self.is_one(call)
+        (self.is_one(call) && !self.is_late(body, call))
             || (!call.dynamic && known().is_some_and(|one| self.always[one]))
     }
 
     /// Whether the call is of one of them.
     fn is_one(&self, call: &Call<&str>) -> bool {
         self.of.contains(call.to) || self.of.contains(call.real)
+    }
+
+    /// Whether the call only makes a future of one of ours, whose steps run where somebody waits for it.
+    fn is_late(&self, body: usize, call: &Call<&str>) -> bool {
+        let program = self.program;
+        let known = program.body(body, call.real);
+        let by_trait = call.dynamic.then(|| program.implementing(call.to));
+        let mut runs = known.into_iter().chain(by_trait.into_iter().flatten());
+        runs.any(|one| program.is_async(one))
     }
 
     /// How a call may run one of them without saying so.
@@ -238,6 +247,12 @@ impl<'p, 'f> Order<'p, 'f> {
             return self
                 .handed
                 .then(|| "a function that was handed on runs there".to_owned());
+        }
+        if self.is_one(call) && self.is_late(body, call) {
+            return Some(format!(
+                "{} is async, and the facts do not tell whether somebody waited for it",
+                name()
+            ));
         }
         if may(call.real) {
             return Some(format!("{} runs it in some cases", name()));
