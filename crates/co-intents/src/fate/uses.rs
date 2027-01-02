@@ -5,7 +5,6 @@ use super::{
     lies::{
         As,
         Given,
-        Held,
         In,
         Lies,
         Meets,
@@ -39,7 +38,8 @@ use std::collections::BTreeSet;
 
 /// Where the answer itself goes.
 pub(crate) enum Goes<'f> {
-    On(Held<'f>),
+    /// Into this local, which is given it at this spot.
+    On(Lies<'f>, Spot),
     /// Into a function of ours, by the call at this spot.
     Into(Given<'f>, Spot),
     /// To the caller: it, or what was said of it, behind these steps of what the function answers.
@@ -70,14 +70,8 @@ pub(crate) enum Use<'f> {
 }
 
 impl<'f> Walk<'_, 'f> {
-    /// What `used` does with what `lies` somewhere in the body where `held` is.
-    pub(crate) fn use_of(
-        &self,
-        held: &Held<'f>,
-        lies: &Lies<'f>,
-        spot: Spot,
-        used: &Used,
-    ) -> Use<'f> {
+    /// What `used` does with what `lies` in its body.
+    pub(crate) fn use_of(&self, lies: &Lies<'f>, spot: Spot, used: &Used) -> Use<'f> {
         let code = &self.program.bodies[spot.body];
         let at = self.program.told(spot);
         let place = used.place(code);
@@ -88,7 +82,7 @@ impl<'f> Walk<'_, 'f> {
             [Step::Variant("Ready"), Step::Field(_)]
         );
         if is_ready && lies.within.is_empty() && lies.holds != As::Says {
-            return self.ready(held, lies, spot);
+            return self.ready(lies, spot);
         }
         let copied;
         let lies = match lies.holds == As::Answer && self.is_used_again(lies, spot) {
@@ -112,10 +106,10 @@ impl<'f> Walk<'_, 'f> {
         match (used.by, &block.end) {
             (By::Value(number), _) => {
                 let write = &block.writes[spot.at];
-                self.written(held, lies, spot, (write, number), rest)
+                self.written(lies, spot, (write, number), rest)
             }
             (By::Arg(arg), End::Call(call)) => {
-                self.given_to(held, lies, spot, (call, arg), rest)
+                self.given_to(lies, spot, (call, arg), rest)
             }
             (By::Arg(_) | By::Switch, _) => {
                 // A branch has no line of its own.
@@ -160,11 +154,7 @@ impl<'f> Walk<'_, 'f> {
     }
 
     /// What a future was asked for is there: that is the answer itself, also where the future is lent to be asked.
-    fn ready(&self, held: &Held<'f>, lies: &Lies<'f>, spot: Spot) -> Use<'f> {
-        let item = self.program.bodies[spot.body].facts.item;
-        if held.is_lent() {
-            return Use::Perhaps(format!("{} waits for it", short(item)));
-        }
+    fn ready(&self, lies: &Lies<'f>, spot: Spot) -> Use<'f> {
         let Some(write) = self.program.write(spot) else {
             return lies.open(format!("used at {}", self.program.told(spot)));
         };
@@ -172,13 +162,12 @@ impl<'f> Walk<'_, 'f> {
             holds: As::Answer,
             ..lies.clone()
         };
-        self.passed(held, &lies, spot, &write.to, Vec::new())
+        self.passed(&lies, spot, &write.to, Vec::new())
     }
 
     /// What becomes of it in a write, which is given it as its value `number`, behind the steps of `rest`.
     fn written(
         &self,
-        held: &Held<'f>,
         lies: &Lies<'f>,
         spot: Spot,
         (write, number): (&Write<&'f str>, usize),
@@ -186,15 +175,15 @@ impl<'f> Walk<'_, 'f> {
     ) -> Use<'f> {
         let at = self.program.told(spot);
         match &write.makes {
-            Makes::Same => self.passed(held, lies, spot, &write.to, rest),
+            Makes::Same => self.passed(lies, spot, &write.to, rest),
             Makes::Borrow => self.put(spot, &write.to, lies.holds.lent(), rest),
             Makes::Made(path) => {
                 rest.insert(0, In::Field(path, number));
-                self.passed(held, lies, spot, &write.to, rest)
+                self.passed(lies, spot, &write.to, rest)
             }
             Makes::Tuple => {
                 rest.insert(0, In::Part(number));
-                self.passed(held, lies, spot, &write.to, rest)
+                self.passed(lies, spot, &write.to, rest)
             }
             Makes::VariantOf(of) if fits("Poll", of) => Use::Polled,
             // Which case holds it says nothing of it, and nor does a branch whose ways do the same.
@@ -214,7 +203,6 @@ impl<'f> Walk<'_, 'f> {
     /// It is put into `to` as it is.
     fn passed(
         &self,
-        held: &Held<'f>,
         lies: &Lies<'f>,
         spot: Spot,
         to: &Place<&'f str>,
@@ -225,13 +213,15 @@ impl<'f> Walk<'_, 'f> {
         }
         let at = self.program.told(spot);
         Use::Goes(match self.program.goes_to(spot.body, to, within) {
-            To::Local(local, within) => Goes::On(Held {
-                local,
-                within,
-                holds: As::Answer,
-                put: Some(spot),
-                ..held.clone()
-            }),
+            To::Local(local, within) => Goes::On(
+                Lies {
+                    local,
+                    within,
+                    holds: As::Answer,
+                    perhaps: false,
+                },
+                spot,
+            ),
             To::Stays => Goes::Used(format!("kept at {at}")),
             To::Untold => {
                 Goes::Open(format!("kept at {at}, in something that is not followed"))
@@ -265,7 +255,6 @@ impl<'f> Walk<'_, 'f> {
     /// What becomes of it in the call at `spot`, which is given it as its argument `arg`, behind the steps of `rest`.
     fn given_to(
         &self,
-        held: &Held<'f>,
         lies: &Lies<'f>,
         spot: Spot,
         (call, arg): (&Call<&'f str>, usize),
@@ -290,7 +279,7 @@ impl<'f> Walk<'_, 'f> {
             (Keeps::Lost, 0) => {
                 Use::lost(is_answer, || format!("{name} drops its failure, {at}"))
             }
-            (Keeps::All, 0) => self.passed(held, lies, spot, &call.result, Vec::new()),
+            (Keeps::All, 0) => self.passed(lies, spot, &call.result, Vec::new()),
             (Keeps::Said, _) => self.put(spot, &call.result, As::Says, Vec::new()),
             (Keeps::Handed, _) if code.is_closure() => {
                 lies.open(format!("a `?` hands it to whoever runs the closure, {at}"))

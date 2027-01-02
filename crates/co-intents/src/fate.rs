@@ -186,7 +186,14 @@ impl<'w, 'f> Walk<'w, 'f> {
         }
         for (_, goes) in around.goes {
             match goes {
-                Goes::On(next) => self.todo.push(next),
+                Goes::On(next, spot) => self.todo.push(Held {
+                    body: held.body,
+                    local: next.local,
+                    within: next.within,
+                    holds: next.holds,
+                    put: Some(spot),
+                    given: held.given.clone(),
+                }),
                 Goes::Into(given, spot) => {
                     self.goes_into(given, spot, held.given.clone())
                 }

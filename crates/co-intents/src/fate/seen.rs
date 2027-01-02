@@ -42,6 +42,10 @@ pub(crate) struct Around<'f> {
     outs: BTreeSet<(As, Vec<In<'f>>)>,
     /// Whether it is a future that is asked until the answer is there.
     pub(crate) polled: bool,
+    /// The functions that are lent it and were not looked at yet.
+    asked: BTreeSet<Given<'f>>,
+    /// Whether it was lent to the function.
+    is_lent: bool,
 }
 
 /// What a function of ours does with something that is lent to it, on all its ways; each grows while more is known of the
@@ -62,12 +66,11 @@ impl<'f> Walk<'_, 'f> {
     /// What is done with what `held` holds.
     pub(crate) fn around(&mut self, held: &Held<'f>) -> Around<'f> {
         loop {
-            let mut asked = BTreeSet::new();
-            let around = self.around_so_far(held, &mut asked);
-            if asked.is_empty() || self.bound.is_over() {
+            let around = self.around_so_far(held);
+            if around.asked.is_empty() || self.bound.is_over() {
                 return around;
             }
-            self.settle(asked.into_iter().collect());
+            self.settle(around.asked.into_iter().collect());
         }
     }
 
@@ -96,11 +99,10 @@ impl<'f> Walk<'_, 'f> {
     /// Looks at one of them, and says whether that found more.
     fn look_into(&mut self, given: &Given<'f>, asked: &mut Vec<Given<'f>>) -> bool {
         let held = Held::of(given.clone());
-        let mut new = BTreeSet::new();
-        let around = self.around_so_far(&held, &mut new);
+        let around = self.around_so_far(&held);
         let misses = self.passes_by(&held, &around.stops, around.polled);
-        let is_new = !new.is_empty();
-        for one in new {
+        let is_new = !around.asked.is_empty();
+        for one in around.asked {
             self.seen.insert(one.clone(), Seen::default());
             asked.push(one);
         }
@@ -114,13 +116,12 @@ impl<'f> Walk<'_, 'f> {
         is_new || *seen != before
     }
 
-    /// The same, as far as it is known what our functions do; those that were not looked at yet are `asked` for.
-    fn around_so_far(
-        &self,
-        held: &Held<'f>,
-        asked: &mut BTreeSet<Given<'f>>,
-    ) -> Around<'f> {
-        let mut around = Around::default();
+    /// The same, as far as it is known what our functions do.
+    fn around_so_far(&self, held: &Held<'f>) -> Around<'f> {
+        let mut around = Around {
+            is_lent: held.is_lent(),
+            ..Around::default()
+        };
         let code = &self.program.bodies[held.body];
         self.bound.take(1 + code.blocks().len() / 64);
         let mut seen = BTreeSet::new();
@@ -130,7 +131,7 @@ impl<'f> Walk<'_, 'f> {
                 continue;
             }
             for (spot, why) in self.ended_with(held.body, &lies) {
-                todo.extend(around.take(held, &lies, spot, lies.open(why)));
+                todo.extend(around.take(&lies, spot, lies.open(why)));
             }
             for used in code.uses(lies.local) {
                 let spot = Spot {
@@ -138,19 +139,12 @@ impl<'f> Walk<'_, 'f> {
                     block: used.block,
                     at: used.at,
                 };
-                let uses = match self.use_of(held, &lies, spot, used) {
-                    Use::Runs(given) => {
-                        let Some(seen) = self.seen.get(&given) else {
-                            around.stop(&lies, spot);
-                            asked.insert(given);
-                            continue;
-                        };
-                        self.ran(seen, &lies, spot, &mut around)
-                    }
+                let uses = match self.use_of(&lies, spot, used) {
+                    Use::Runs(given) => self.ran(given, &lies, spot, &mut around),
                     one => vec![one],
                 };
                 for one in uses {
-                    todo.extend(around.take(held, &lies, spot, one));
+                    todo.extend(around.take(&lies, spot, one));
                 }
             }
         }
@@ -182,11 +176,16 @@ impl<'f> Walk<'_, 'f> {
     /// What a function of ours that was lent it has done, and where what it hands back goes.
     fn ran(
         &self,
-        seen: &Seen<'f>,
+        given: Given<'f>,
         lies: &Lies<'f>,
         spot: Spot,
         around: &mut Around<'f>,
     ) -> Vec<Use<'f>> {
+        let Some(seen) = self.seen.get(&given) else {
+            around.stop(lies, spot);
+            around.asked.insert(given);
+            return Vec::new();
+        };
         let looks = seen.looks.iter().cloned();
         around.looks.extend(looks.map(|why| (spot, why)));
         let perhaps = seen.perhaps.iter().cloned();
@@ -216,32 +215,33 @@ impl<'f> Walk<'_, 'f> {
 
 impl<'f> Around<'f> {
     /// Takes in one use, and answers where it lies too by that.
-    fn take(
-        &mut self,
-        held: &Held<'f>,
-        lies: &Lies<'f>,
-        spot: Spot,
-        one: Use<'f>,
-    ) -> Option<Lies<'f>> {
+    fn take(&mut self, lies: &Lies<'f>, spot: Spot, one: Use<'f>) -> Option<Lies<'f>> {
         match one {
             Use::Nothing | Use::Runs(_) => return None,
             Use::Polled => {
                 self.polled = true;
                 return None;
             }
-            Use::Lies(next) if next.local != 0 => {
-                return Some(Lies {
+            Use::Lies(next) => {
+                let next = Lies {
                     perhaps: next.perhaps || lies.perhaps,
                     ..next
-                });
-            }
-            Use::Lies(next) => {
-                self.out(held, spot, next.holds, next.within, "it is handed back");
-                if next.perhaps {
-                    return None;
+                };
+                if next.local != 0 {
+                    return Some(next);
                 }
+                self.stop(&next, spot);
+                self.out(next, spot, "it is handed back".to_owned());
+                return None;
             }
-            Use::HandedOn(why) => self.out(held, spot, As::Borrow, Vec::new(), &why),
+            Use::HandedOn(why) => {
+                let back = Lies {
+                    local: 0,
+                    within: Vec::new(),
+                    ..lies.clone()
+                };
+                self.out(back, spot, why);
+            }
             Use::Look(why) => {
                 if !lies.perhaps {
                     self.sure.insert(spot);
@@ -249,6 +249,13 @@ impl<'f> Around<'f> {
                 self.looks.push((spot, why));
             }
             Use::Perhaps(why) => self.perhaps.push((spot, why)),
+            // Of what is lent only a future has an answer that goes on, and that is the caller's.
+            Use::Goes(_) if self.is_lent => {
+                self.perhaps.push((
+                    spot,
+                    "a function that it is lent to waits for it".to_owned(),
+                ));
+            }
             Use::Goes(goes) => self.goes.push((spot, goes)),
         }
         self.stop(lies, spot);
@@ -263,23 +270,15 @@ impl<'f> Around<'f> {
     }
 
     /// The caller has it: what was lent goes back to where it was lent, and a copy of the answer is handed on.
-    fn out(
-        &mut self,
-        held: &Held<'f>,
-        spot: Spot,
-        holds: As,
-        within: Vec<In<'f>>,
-        why: &str,
-    ) {
-        if held.is_lent() {
-            self.outs.insert((holds, within));
+    fn out(&mut self, lies: Lies<'f>, spot: Spot, why: String) {
+        if self.is_lent {
+            self.outs.insert((lies.holds, lies.within));
             return;
         }
-        let holds = match holds {
+        let holds = match lies.holds {
             As::Borrow => As::Answer,
             holds => holds,
         };
-        self.goes
-            .push((spot, Goes::Out(why.to_owned(), holds, within)));
+        self.goes.push((spot, Goes::Out(why, holds, lies.within)));
     }
 }
