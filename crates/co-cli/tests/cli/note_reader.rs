@@ -455,10 +455,12 @@ struct Opened {
     text: String,
 }
 
-/// The reader sees the decision a note rests on, and not among what we have already. A note on one that stays with a closed task's members is turned away before any
-/// session reads it. Break: hand it to the reader.
+/// The reader sees the decision a note rests on with all of the owner's words, and not among what we have already. A note on one
+/// that stays with a closed task's members is turned away before any session reads it. Break: hand it to the reader; or show it
+/// the first line of the words alone.
 #[test]
 fn a_closed_tasks_decision_stays_out_of_the_reader_s_prompt() -> Outcome {
+    const LAST: &str = "attic stays open";
     let desk = Desk::open()?;
     fs::create_dir_all(desk.folder("tasks/decisions"))?;
     for (task, shown) in [("", true), ("T-0008", false)] {
@@ -466,7 +468,7 @@ fn a_closed_tasks_decision_stays_out_of_the_reader_s_prompt() -> Outcome {
             id: "P-0001".parse()?,
             at: AT.parse()?,
             said: "2026-12-20".parse()?,
-            words: "w".to_owned(),
+            words: format!("{}\nbut the {LAST}", "Ask the cook first. ".repeat(20)),
             settles: "the cellar key".to_owned(),
             task: Some(task.to_owned()).filter(|task| !task.is_empty()),
             source: "chat:1".parse()?,
@@ -506,6 +508,8 @@ fn a_closed_tasks_decision_stays_out_of_the_reader_s_prompt() -> Outcome {
                     .any(|part| part.text.contains("the cellar key"))
             };
             assert!(told(&asked.opened), "its source is there to judge it by");
+            let whole = asked.opened.iter().any(|part| part.text.contains(LAST));
+            assert!(whole, "the owner's words are there to their end");
             assert!(!told(&asked.have), "its own source is no double of it");
         }
         assert_eq!(desk.note()?.0 == State::Live, shown);

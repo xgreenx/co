@@ -584,10 +584,13 @@ fn a_wrong_answer_in_plain_words_names_its_own_line() -> Outcome {
             "It took me hours\nproof: ada/company/docs/git.md",
             "ada/company/docs/git.md",
         ),
+        // A decision alone is the source and the harm.
+        ("P-9999", "P-9999"),
     ] {
         let refused = member.propose(&proved(by), false).expect_err(wrote);
         let line = format!("\n  you wrote: proof: {wrote}\n");
         assert!(refused.reason().contains(&line), "{refused}");
+        assert_eq!(refused.reason().matches("\n- ").count(), 1, "{refused}");
     }
     let topic = with("on", "topic");
     let refused = member.propose(&topic, true).expect_err("no such event");

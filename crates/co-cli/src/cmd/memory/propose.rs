@@ -680,9 +680,13 @@ impl Checks<'_> {
                 let mut told: Vec<Wrong> = Vec::new();
                 for Wrong { field, why, .. } in wrong {
                     let wrong = answers.wrong(field, why);
-                    // One line may answer for several fields.
-                    if !told.contains(&wrong) {
-                        told.push(wrong);
+                    // One line may answer for several fields, and only some of them show it as it was written.
+                    let same = told
+                        .iter_mut()
+                        .find(|one| one.field == wrong.field && one.why == wrong.why);
+                    match same {
+                        Some(one) => one.wrote = one.wrote.take().or(wrong.wrote),
+                        None => told.push(wrong),
                     }
                 }
                 Back::Wrong(told)
