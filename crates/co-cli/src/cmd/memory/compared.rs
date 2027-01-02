@@ -174,13 +174,13 @@ impl ComparesRows for OwnReader {
         };
         let company = Company::new(&self.env, self.build.clone(), SystemClock)
             .in_chat(seat, "/".into());
+        let approvals = &company.config()?.approvals;
         let ledger = Ledger::of(&*self.store)?;
         let plan = self.store.plan(row.task.as_str()).map_err(Refusal::of)?;
         let found = plan.one_row(&row.row).map_err(Refusal::of)?;
         let text = RowText::of(&row.task, &found);
         let ordered = self.ordered(&ledger, id, &text);
         let claims = self.claims(&company, ordered.as_ref().map_err(Clone::clone));
-        let approvals = &company.config()?.approvals;
         self.store.write(|write| {
             let ledger = Ledger::of(write)?;
             let plan = write.plan(row.task.as_str())?;
