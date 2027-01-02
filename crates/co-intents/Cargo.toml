@@ -1,0 +1,35 @@
+[package]
+name = "co-intents"
+description = "Checks in a small language that a program answers from the compiler's facts: each place in the code that a check is about, and whether what the check asks holds there."
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[package.metadata.co]
+layer = 0
+
+[lib]
+test = false
+bench = false
+
+[[bin]]
+name = "co-intents"
+path = "src/main.rs"
+test = false
+bench = false
+
+[dependencies]
+# crc32fast: whether a file of facts is as it was written.
+crc32fast.workspace = true
+indexmap.workspace = true
+serde.workspace = true
+postcard.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

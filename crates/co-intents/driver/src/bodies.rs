@@ -1,0 +1,1141 @@
+//! Reads the code of a crate's functions and closures, and its types.
+
+use std::{
+    collections::{
+        BTreeSet,
+        HashMap,
+        HashSet,
+    },
+    mem,
+};
+
+use co_intents::facts::{
+    Block,
+    Body,
+    Call,
+    Draft,
+    End,
+    Inside,
+    Kind,
+    Local,
+    Makes,
+    Name,
+    Place,
+    Step,
+    Type,
+    Value,
+    Variant,
+    Write,
+};
+use rustc_abi::FieldIdx;
+use rustc_hir::{
+    def::{
+        CtorOf,
+        DefKind,
+    },
+    def_id::{
+        DefId,
+        LocalDefId,
+    },
+};
+use rustc_middle::{
+    mir::{
+        self,
+        AggregateKind,
+        Const,
+        ConstOperand,
+        CopyNonOverlapping,
+        InlineAsmOperand,
+        NonDivergingIntrinsic,
+        Operand,
+        ProjectionElem,
+        Rvalue,
+        StatementKind,
+        TerminatorKind,
+        VarDebugInfoContents,
+        visit::Visitor,
+    },
+    ty::{
+        self,
+        AdtDef,
+        CallerBoundsIterator as _,
+        Instance,
+        InstanceKind,
+        Interner as _,
+        TyCtxt,
+        TypingEnv,
+        Unnormalized,
+        VariantDef,
+        print::{
+            with_no_trimmed_paths,
+            with_no_visible_paths,
+            with_resolve_crate_name,
+        },
+    },
+};
+use rustc_span::{
+    Span,
+    hygiene::{
+        ExpnKind,
+        MacroKind,
+    },
+    sym,
+};
+
+/// How many letters of a constant are kept.
+const SHOWN: usize = 300;
+
+/// The crates of the language.
+const LANGUAGE: [&str; 3] = ["alloc", "core", "std"];
+
+trait MayHold {
+    /// Whether a value of this type may hold a borrow.
+    fn may_hold(self) -> bool;
+}
+
+impl MayHold for ty::Ty<'_> {
+    fn may_hold(self) -> bool {
+        self.walk().any(|one| {
+            one.as_region().is_some()
+                || one.as_type().is_some_and(|of| {
+                    matches!(
+                        of.kind(),
+                        ty::Param(_)
+                            | ty::Alias(..)
+                            | ty::Dynamic(..)
+                            | ty::Closure(..)
+                            | ty::Coroutine(..)
+                            | ty::RawPtr(..)
+                    )
+                })
+        })
+    }
+}
+
+trait RunsLate {
+    /// Whether whoever has a value of this trait can run what somebody else put into it: a function, an iterator or a future.
+    fn runs_late(self, of: DefId) -> bool;
+}
+
+impl RunsLate for TyCtxt<'_> {
+    fn runs_late(self, of: DefId) -> bool {
+        let any = |of: DefId| {
+            self.item_name(of).as_str() == "Any" && self.crate_name(of.krate) == sym::core
+        };
+        self.supertrait_def_ids(of).any(|of| {
+            self.is_callable_trait(of)
+                || self.is_diagnostic_item(sym::Iterator, of)
+                || self.lang_items().future_trait() == Some(of)
+                || any(of)
+        })
+    }
+}
+
+trait OfAlias {
+    /// The definition of the type that the alias stands for.
+    fn of_alias(self) -> DefId;
+}
+
+impl OfAlias for ty::AliasTyKind<'_> {
+    fn of_alias(self) -> DefId {
+        match self {
+            ty::AliasTyKind::Projection { def_id } => def_id.into(),
+            ty::AliasTyKind::Inherent { def_id } => def_id.into(),
+            ty::AliasTyKind::Opaque { def_id } => def_id.into(),
+            ty::AliasTyKind::Free { def_id } => def_id.into(),
+        }
+    }
+}
+
+trait CanRun<'tcx> {
+    /// Whether something lies in a value of this type that runs a function which the type does not name.
+    fn hides(self, tcx: TyCtxt<'tcx>, within: DefId) -> bool;
+
+    /// Whether whoever has a value of this type can run it, in the code of `within`.
+    fn can_run(self, tcx: TyCtxt<'tcx>, within: DefId) -> bool;
+}
+
+impl<'tcx> CanRun<'tcx> for ty::Ty<'tcx> {
+    fn hides(self, tcx: TyCtxt<'tcx>, within: DefId) -> bool {
+        let bounds = tcx.param_env(within).caller_bounds();
+        let late = |bound: ty::Clause<'tcx>| {
+            let of = bound.as_trait_clause().map(|of| of.skip_binder());
+            of.filter(|of| tcx.runs_late(of.def_id()))
+                .map(|of| of.self_ty())
+        };
+        let late: HashSet<_> = bounds.all_clauses(tcx).iter().filter_map(late).collect();
+        // The compiler knows what a function of ours answers as `impl`.
+        let env = TypingEnv::post_analysis(tcx, within);
+        let told = tcx.try_normalize_erasing_regions(
+            env,
+            Unnormalized::new(tcx.erase_and_anonymize_regions(self)),
+        );
+        let (mut seen, mut todo) = (HashSet::new(), vec![told.unwrap_or(self)]);
+        while let Some(one) = todo.pop() {
+            if !seen.insert(one) {
+                continue;
+            }
+            let hides = match one.kind() {
+                ty::FnPtr(..) => true,
+                ty::Dynamic(of, ..) => {
+                    of.principal_def_id().is_some_and(|of| tcx.runs_late(of))
+                }
+                ty::Param(_) => late.contains(&one),
+                ty::Alias(_, of) => {
+                    let bounds = tcx.item_self_bounds(of.kind.of_alias()).skip_binder();
+                    let mut bounds =
+                        bounds.iter().filter_map(|one| one.as_trait_clause());
+                    late.contains(&one) || bounds.any(|of| tcx.runs_late(of.def_id()))
+                }
+                ty::Adt(_, of) => {
+                    todo.extend(of.types());
+                    false
+                }
+                ty::Tuple(parts) => {
+                    todo.extend(parts.iter());
+                    false
+                }
+                ty::Array(one, _)
+                | ty::Slice(one)
+                | ty::Ref(_, one, _)
+                | ty::RawPtr(one, _) => {
+                    todo.push(*one);
+                    false
+                }
+                // What a closure took from around it is seen where it is made.
+                _ => false,
+            };
+            if hides {
+                return true;
+            }
+        }
+        false
+    }
+
+    fn can_run(self, tcx: TyCtxt<'tcx>, within: DefId) -> bool {
+        let runs = |bound: ty::Clause<'tcx>| {
+            let of = bound.as_trait_clause().map(|of| of.skip_binder());
+            of.is_some_and(|of| {
+                tcx.is_callable_trait(of.def_id()) && of.self_ty() == self
+            })
+        };
+        let is_bound = || {
+            let bounds = tcx.param_env(within).caller_bounds();
+            bounds.all_clauses(tcx).iter().any(runs)
+        };
+        match self.kind() {
+            ty::Closure(..)
+            | ty::CoroutineClosure(..)
+            | ty::FnDef(..)
+            | ty::FnPtr(..) => true,
+            ty::Dynamic(of, ..) => of
+                .principal_def_id()
+                .is_some_and(|of| tcx.is_callable_trait(of)),
+            ty::Param(_) => is_bound(),
+            ty::Alias(_, of) => {
+                let bounds = tcx.item_self_bounds(of.kind.of_alias()).skip_binder();
+                let mut bounds = bounds.iter().filter_map(|one| one.as_trait_clause());
+                is_bound() || bounds.any(|of| tcx.is_callable_trait(of.def_id()))
+            }
+            ty::Ref(_, of, _) => of.can_run(tcx, within),
+            ty::Adt(adt, of)
+                if adt.is_box()
+                    || [sym::Rc, sym::Arc]
+                        .iter()
+                        .any(|name| tcx.is_diagnostic_item(*name, adt.did())) =>
+            {
+                of.type_at(0).can_run(tcx, within)
+            }
+            _ => false,
+        }
+    }
+}
+
+trait IsConstant {
+    /// Whether it is a constant or a static with a name, or a `const` block.
+    fn is_constant(self, id: LocalDefId) -> bool;
+}
+
+impl IsConstant for TyCtxt<'_> {
+    fn is_constant(self, id: LocalDefId) -> bool {
+        match self.def_kind(id) {
+            DefKind::Const { .. }
+            | DefKind::AssocConst { .. }
+            | DefKind::Static { .. } => true,
+            // The length of a list is one too, and no value of the code.
+            DefKind::AnonConst => self.is_typeck_child(id.to_def_id()),
+            _ => false,
+        }
+    }
+}
+
+/// A crate on its way into facts.
+pub(crate) struct Reader<'tcx> {
+    pub(crate) tcx: TyCtxt<'tcx>,
+    pub(crate) draft: Draft,
+    /// What stands behind the crate's own paths.
+    apart: Option<String>,
+    /// The enums of others that the code branches by.
+    foreign: HashMap<DefId, AdtDef<'tcx>>,
+    /// The compiler takes long to print a path, and a crate names one again and again.
+    paths: HashMap<DefId, Name>,
+    /// The paths of fields, each by its struct or variant and its number.
+    fields: HashMap<(DefId, FieldIdx), Name>,
+    /// Whether constants and statics are made without a function that is not the language's.
+    plain: HashMap<DefId, bool>,
+    /// Whether a value of a type may hold something that runs.
+    running: HashMap<ty::Ty<'tcx>, bool>,
+    /// What runs where a value of a type ends.
+    drops: HashMap<ty::Ty<'tcx>, Vec<Name>>,
+}
+
+impl<'tcx> Reader<'tcx> {
+    /// A crate that no other can name says what it is.
+    pub(crate) fn new(tcx: TyCtxt<'tcx>, draft: Draft, apart: Option<String>) -> Self {
+        Self {
+            tcx,
+            draft,
+            apart,
+            foreign: HashMap::new(),
+            paths: HashMap::new(),
+            fields: HashMap::new(),
+            plain: HashMap::new(),
+            running: HashMap::new(),
+            drops: HashMap::new(),
+        }
+    }
+
+    fn path(&mut self, id: DefId) -> Name {
+        if let Some(name) = self.paths.get(&id) {
+            return *name;
+        }
+        let path = self.path_of(id);
+        let name = self.draft.name(path);
+        self.paths.insert(id, name);
+        name
+    }
+
+    /// The path of a field of this struct or variant.
+    fn field(&mut self, of: &VariantDef, at: FieldIdx) -> Name {
+        if let Some(name) = self.fields.get(&(of.def_id, at)) {
+            return *name;
+        }
+        let path = format!("{}::{}", self.path_of(of.def_id), of.fields[at].name);
+        let name = self.draft.name(path);
+        self.fields.insert((of.def_id, at), name);
+        name
+    }
+
+    /// The path of a variant, and of the function that makes one, is that of its enum and its name.
+    fn path_of(&self, id: DefId) -> String {
+        match self.tcx.def_kind(id) {
+            DefKind::Ctor(CtorOf::Variant, _) => return self.path_of(self.tcx.parent(id)),
+            DefKind::Variant => {
+                let of = self.path_of(self.tcx.parent(id));
+                return format!("{of}::{}", self.tcx.item_name(id));
+            }
+            _ => {}
+        }
+        let path = with_resolve_crate_name!(with_no_visible_paths!(
+            with_no_trimmed_paths!(self.tcx.def_path_str(id))
+        ));
+        match &self.apart {
+            Some(apart) if id.is_local() => format!("{path}@{apart}"),
+            _ => path,
+        }
+    }
+
+    /// The file of a span, its first and its last line. What a macro makes stands where the macro is called.
+    pub(crate) fn lines(&self, span: Span) -> (String, u32, u32) {
+        let span = span.source_callsite();
+        let map = self.tcx.sess.source_map();
+        let (first, last) = (
+            map.lookup_char_pos(span.lo()),
+            map.lookup_char_pos(span.hi()),
+        );
+        let line = |line: usize| u32::try_from(line).unwrap_or(u32::MAX);
+        (
+            first.file.name.prefer_local_unconditionally().to_string(),
+            line(first.line),
+            line(last.line),
+        )
+    }
+
+    fn line(&self, span: Span) -> u32 {
+        let map = self.tcx.sess.source_map();
+        let at = map.lookup_line(span.source_callsite().lo());
+        at.map_or(0, |at| u32::try_from(at.line + 1).unwrap_or(u32::MAX))
+    }
+
+    /// Takes in the code of each function and closure.
+    pub(crate) fn bodies(&mut self) {
+        let tcx = self.tcx;
+        let is_read = |id| {
+            matches!(
+                tcx.def_kind(id),
+                DefKind::Fn
+                    | DefKind::AssocFn
+                    | DefKind::Closure
+                    | DefKind::SyntheticCoroutineBody
+            ) || tcx.is_constant(id)
+        };
+        // Nearly all of the time goes into this, also where the crate itself has not changed: cargo's `incremental` folder
+        // does not keep it, and `ensure_ok` would build nothing there.
+        tcx.par_hir_body_owners(|id| {
+            if is_read(id) && !tcx.is_constant(id) {
+                let _ = tcx.mir_drops_elaborated_and_const_checked(id);
+            }
+        });
+        for id in tcx.hir_body_owners().filter(|id| is_read(*id)) {
+            let body = self.body(id);
+            self.draft.bodies.push(body);
+        }
+    }
+
+    fn body(&mut self, id: LocalDefId) -> (Body<Name>, Inside<Name>) {
+        let tcx = self.tcx;
+        if tcx.is_constant(id) {
+            return self.inside(id, Kind::Constant, tcx.mir_for_ctfe(id));
+        }
+        let kind = if tcx.is_coroutine(id.to_def_id()) {
+            Kind::Async
+        } else if tcx.is_closure_like(id.to_def_id()) {
+            Kind::Closure
+        } else {
+            Kind::Function
+        };
+        let steal = tcx.mir_drops_elaborated_and_const_checked(id);
+        // Whoever optimised it already took it.
+        if steal.is_stolen() {
+            return self.inside(id, kind, tcx.optimized_mir(id));
+        }
+        self.inside(id, kind, &steal.borrow())
+    }
+
+    fn inside(
+        &mut self,
+        id: LocalDefId,
+        kind: Kind,
+        body: &mir::Body<'tcx>,
+    ) -> (Body<Name>, Inside<Name>) {
+        let tcx = self.tcx;
+        let mut item = id.to_def_id();
+        while tcx.is_typeck_child(item) {
+            item = tcx.parent(item);
+        }
+        let of_trait = tcx
+            .opt_associated_item(item)
+            .and_then(|one| one.trait_item_def_id())
+            .filter(|of| *of != item);
+        let of_type = of_trait.and_then(|_| {
+            let of = tcx.impl_trait_ref(tcx.impl_of_assoc(item)?).skip_binder();
+            // The type that has the trait stands first. A text that is made from a type of ours goes by that one.
+            let types = of.args.iter().flat_map(|one| one.walk());
+            let mut types = types.filter_map(|one| one.as_type()?.ty_adt_def());
+            Some(match types.find(|adt| !self.is_language(adt.did())) {
+                Some(adt) => self.path(adt.did()),
+                None => self.draft.name(String::new()),
+            })
+        });
+        let (file, line, _) = self.lines(body.span);
+        let written_by = written_by(body.span);
+        let head = Body {
+            path: self.path(id.to_def_id()),
+            item: self.path(item),
+            kind,
+            file: self.draft.name(file),
+            line,
+            args: body.arg_count,
+            implements: of_trait.map(|of| self.path(of)),
+            of_type,
+            written_by: written_by.map(|by| self.draft.name(by)),
+        };
+        let mut locals: Vec<_> = body
+            .local_decls
+            .iter()
+            .map(|one| Local {
+                name: None,
+                // A list that `vec!` makes is filled through a pointer which says that it changes nothing.
+                may_change: match one.ty.kind() {
+                    ty::Ref(_, _, how) => how.is_mut(),
+                    ty::RawPtr(..) => true,
+                    _ => false,
+                },
+                holds: one.ty.may_hold(),
+            })
+            .collect();
+        for one in &body.var_debug_info {
+            if let VarDebugInfoContents::Place(place) = one.value
+                && place.projection.is_empty()
+                && let Some(local) = locals.get_mut(place.local.as_usize())
+            {
+                local.name = Some(self.draft.name(one.name.to_string()));
+            }
+        }
+        let blocks = body.basic_blocks.iter();
+        let blocks = blocks.map(|one| self.block(id, body, one)).collect();
+        (head, Inside { locals, blocks })
+    }
+
+    fn block(
+        &mut self,
+        id: LocalDefId,
+        body: &mir::Body<'tcx>,
+        block: &mir::BasicBlockData<'tcx>,
+    ) -> Block<Name> {
+        // What unwinds is no way out that a caller reads.
+        if block.is_cleanup {
+            return Block {
+                writes: Vec::new(),
+                end: End::Dead,
+            };
+        }
+        let writes = block.statements.iter().filter_map(|one| {
+            let (to, (makes, of)) = match &one.kind {
+                StatementKind::Assign(both) => {
+                    (self.place(body, &both.0), self.made(body, &both.1))
+                }
+                StatementKind::SetDiscriminant { place, .. } => {
+                    (self.place(body, place), (Makes::Untold, Vec::new()))
+                }
+                StatementKind::Intrinsic(does) => match &**does {
+                    NonDivergingIntrinsic::CopyNonOverlapping(CopyNonOverlapping {
+                        dst: Operand::Copy(to) | Operand::Move(to),
+                        ..
+                    }) => {
+                        let mut to = self.place(body, to);
+                        to.steps.push(Step::Behind);
+                        (to, (Makes::Untold, Vec::new()))
+                    }
+                    // A pointer that is fixed leads to no place of this code.
+                    NonDivergingIntrinsic::CopyNonOverlapping(_)
+                    | NonDivergingIntrinsic::Assume(_) => return None,
+                },
+                // None of them changes a value.
+                StatementKind::FakeRead(_)
+                | StatementKind::StorageLive(_)
+                | StatementKind::StorageDead(_)
+                | StatementKind::PlaceMention(_)
+                | StatementKind::AscribeUserType(..)
+                | StatementKind::Coverage(_)
+                | StatementKind::ConstEvalCounter
+                | StatementKind::Nop
+                | StatementKind::BackwardIncompatibleDropHint { .. } => return None,
+            };
+            Some(Write {
+                to,
+                makes,
+                of,
+                line: self.line(one.source_info.span),
+            })
+        });
+        let mut writes: Vec<_> = writes.collect();
+        let end = block.terminator();
+        let line = self.line(end.source_info.span);
+        let untold = |to| Write {
+            to,
+            makes: Makes::Untold,
+            of: Vec::new(),
+            line,
+        };
+        let end = match &end.kind {
+            TerminatorKind::Call {
+                func,
+                args,
+                destination,
+                target,
+                ..
+            } => {
+                let of = func.ty(body, self.tcx);
+                let (to, real, dynamic) = self.called(id, of);
+                let types = match of.kind() {
+                    // A conversion or a `collect` picks a function by what it answers.
+                    ty::FnDef(id, generics) if !id.is_local() => {
+                        let tcx = self.tcx;
+                        let generics = generics.skip_binder();
+                        let given = args.iter().map(|one| one.node.ty(body, tcx));
+                        let given = given.chain(generics.types());
+                        self.taken(given.chain([destination.ty(body, tcx).ty]))
+                    }
+                    _ => Vec::new(),
+                };
+                let run = args.iter().enumerate().filter(|(_, one)| {
+                    let of = one.node.ty(body, self.tcx);
+                    of.can_run(self.tcx, id.to_def_id())
+                });
+                let run = run.map(|(at, _)| at).collect();
+                let hidden = args.iter().enumerate().filter(|(_, one)| {
+                    let of = one.node.ty(body, self.tcx);
+                    of.hides(self.tcx, id.to_def_id())
+                });
+                let hidden = hidden.map(|(at, _)| at).collect();
+                let by = !matches!(of.kind(), ty::FnDef(..));
+                let by = by.then(|| self.value(body, func));
+                End::Call(Call {
+                    to,
+                    real,
+                    dynamic,
+                    args: args.iter().map(|one| self.value(body, &one.node)).collect(),
+                    result: self.place(body, destination),
+                    types,
+                    run,
+                    hidden,
+                    by,
+                    next: target.map(|at| at.as_usize()),
+                    line,
+                })
+            }
+            TerminatorKind::SwitchInt { discr, targets } => End::Switch {
+                on: self.value(body, discr),
+                values: targets
+                    .iter()
+                    .map(|(value, at)| {
+                        (self.draft.name(value.to_string()), at.as_usize())
+                    })
+                    .collect(),
+                other: targets.otherwise().as_usize(),
+            },
+            TerminatorKind::Drop { place, target, .. } => End::Drop {
+                of: self.place(body, place),
+                runs: self.drops(place.ty(body, self.tcx).ty),
+                next: target.as_usize(),
+                line,
+            },
+            TerminatorKind::Return => End::Return,
+            TerminatorKind::Goto { target, .. }
+            | TerminatorKind::FalseUnwind {
+                real_target: target,
+                ..
+            }
+            | TerminatorKind::FalseEdge {
+                real_target: target,
+                ..
+            }
+            | TerminatorKind::Assert { target, .. } => End::Go(target.as_usize()),
+            TerminatorKind::Yield {
+                resume, resume_arg, ..
+            } => {
+                writes.push(untold(self.place(body, resume_arg)));
+                End::Go(resume.as_usize())
+            }
+            TerminatorKind::InlineAsm {
+                operands, targets, ..
+            } => {
+                let written = operands.iter().filter_map(|one| match one {
+                    InlineAsmOperand::Out { place, .. } => place.as_ref(),
+                    InlineAsmOperand::InOut { out_place, .. } => out_place.as_ref(),
+                    InlineAsmOperand::In { .. }
+                    | InlineAsmOperand::Const { .. }
+                    | InlineAsmOperand::SymFn { .. }
+                    | InlineAsmOperand::SymStatic { .. }
+                    | InlineAsmOperand::Label { .. } => None,
+                });
+                writes.extend(written.map(|to| untold(self.place(body, to))));
+                match &**targets {
+                    [] => End::Dead,
+                    [one] => End::Go(one.as_usize()),
+                    [one, others @ ..] => End::Switch {
+                        on: Value::Untold(Vec::new()),
+                        values: others
+                            .iter()
+                            .map(|to| (self.draft.name(String::new()), to.as_usize()))
+                            .collect(),
+                        other: one.as_usize(),
+                    },
+                }
+            }
+            // What the function that runs in this one's place answers is what this one answers.
+            TerminatorKind::TailCall { .. } => {
+                writes.push(untold(Place {
+                    local: 0,
+                    steps: Vec::new(),
+                }));
+                End::Return
+            }
+            TerminatorKind::UnwindResume
+            | TerminatorKind::UnwindTerminate(_)
+            | TerminatorKind::Unreachable
+            | TerminatorKind::CoroutineDrop => End::Dead,
+        };
+        Block { writes, end }
+    }
+
+    /// The structs and enums in these types that are not the language's, and an empty name for what is not named.
+    fn taken(&mut self, types: impl Iterator<Item = ty::Ty<'tcx>>) -> Vec<Name> {
+        let mut taken = BTreeSet::new();
+        for one in types
+            .flat_map(|of| of.walk())
+            .filter_map(|one| one.as_type())
+        {
+            match one.kind() {
+                ty::Adt(adt, _) if !self.is_language(adt.did()) => {
+                    taken.insert(self.path(adt.did()));
+                }
+                ty::Param(_) | ty::Dynamic(..) | ty::Alias(..) => {
+                    taken.insert(self.draft.name(String::new()));
+                }
+                _ => {}
+            }
+        }
+        taken.into_iter().collect()
+    }
+
+    fn is_language(&self, id: DefId) -> bool {
+        LANGUAGE.contains(&self.tcx.crate_name(id.krate).as_str())
+    }
+
+    /// The functions `Drop::drop` that run where a value of this type ends, but for those of the language, and an empty
+    /// name where the type does not tell all that it holds.
+    fn drops(&mut self, of: ty::Ty<'tcx>) -> Vec<Name> {
+        let tcx = self.tcx;
+        if let Some(known) = self.drops.get(&of) {
+            return known.clone();
+        }
+        let (mut ends, mut seen, mut untold) = (Vec::new(), HashSet::new(), false);
+        // Beside each type stands whether it is a field's, whose parameters are looked at with the type around it.
+        let mut todo = vec![(of, false)];
+        while let Some((one, of_field)) = todo.pop() {
+            if !seen.insert((one, of_field)) {
+                continue;
+            }
+            match one.kind() {
+                ty::Adt(adt, generics) => {
+                    todo.extend(generics.types().map(|one| (one, of_field)));
+                    // What a type of the language ends is what it holds.
+                    if self.is_language(adt.did()) {
+                        continue;
+                    }
+                    ends.extend(tcx.adt_destructor(adt.did()).map(|end| end.did));
+                    let fields = adt.all_fields();
+                    todo.extend(
+                        fields.map(|field| (tcx.type_of(field.did).skip_binder(), true)),
+                    );
+                }
+                ty::Tuple(parts) => todo.extend(parts.iter().map(|one| (one, of_field))),
+                ty::Array(one, _) | ty::Slice(one) => todo.push((*one, of_field)),
+                ty::Closure(_, of) => {
+                    let taken = of.as_closure().upvar_tys();
+                    todo.extend(taken.iter().map(|one| (one, of_field)));
+                }
+                ty::Param(_) => untold |= !of_field,
+                ty::Dynamic(..)
+                | ty::Alias(..)
+                | ty::Coroutine(..)
+                | ty::CoroutineClosure(..) => untold = true,
+                _ => {}
+            }
+        }
+        let mut ends: Vec<_> = ends.into_iter().map(|id| self.path(id)).collect();
+        ends.extend(untold.then(|| self.draft.name(String::new())));
+        self.drops.insert(of, ends.clone());
+        ends
+    }
+
+    /// The function that a call names, the one that runs, and whether only the running program knows that one.
+    fn called(&mut self, by: LocalDefId, of: ty::Ty<'tcx>) -> (Name, Name, bool) {
+        let ty::FnDef(id, generics) = of.kind() else {
+            let none = self.draft.name(String::new());
+            return (none, none, true);
+        };
+        let tcx = self.tcx;
+        let to = self.path(*id);
+        let generics = tcx.erase_and_anonymize_regions(generics.skip_binder());
+        let env = TypingEnv::post_analysis(tcx, by.to_def_id());
+        match Instance::try_resolve(tcx, env, *id, generics) {
+            Ok(Some(found)) => {
+                let dynamic = matches!(found.def, InstanceKind::Virtual(..));
+                (to, self.path(found.def_id()), dynamic)
+            }
+            _ => (to, to, true),
+        }
+    }
+
+    fn place(&mut self, body: &mir::Body<'tcx>, place: &mir::Place<'tcx>) -> Place<Name> {
+        let mut steps = Vec::new();
+        for (base, step) in place.iter_projections() {
+            let step = match step {
+                ProjectionElem::Deref => Step::Behind,
+                ProjectionElem::Downcast(Some(name), _) => {
+                    Step::Variant(self.draft.name(name.to_string()))
+                }
+                ProjectionElem::Field(at, _) => {
+                    let of = base.ty(body, self.tcx);
+                    let ty::Adt(adt, _) = of.ty.kind() else {
+                        steps.push(Step::Part(at.index()));
+                        continue;
+                    };
+                    let variant = match of.variant_index {
+                        Some(at) => adt.variant(at),
+                        None if adt.is_enum() => continue,
+                        None => adt.non_enum_variant(),
+                    };
+                    Step::Field(self.field(variant, at))
+                }
+                ProjectionElem::Index(_)
+                | ProjectionElem::ConstantIndex { .. }
+                | ProjectionElem::Subslice { .. } => Step::Element,
+                // What a future keeps lies in the one of its states that it belongs to.
+                ProjectionElem::Downcast(None, state) => {
+                    Step::Variant(self.draft.name(state.as_usize().to_string()))
+                }
+                // The same value by another type.
+                ProjectionElem::OpaqueCast(_)
+                | ProjectionElem::UnwrapUnsafeBinder(_)
+                | ProjectionElem::PhantomDeref => continue,
+            };
+            steps.push(step);
+        }
+        Place {
+            local: place.local.as_usize(),
+            steps,
+        }
+    }
+
+    fn value(&mut self, body: &mir::Body<'tcx>, value: &Operand<'tcx>) -> Value<Name> {
+        match value {
+            Operand::Copy(place) | Operand::Move(place) => {
+                Value::Place(self.place(body, place))
+            }
+            Operand::Constant(one) => self.constant(one, body.source.def_id()),
+            Operand::RuntimeChecks(_) => Value::Untold(Vec::new()),
+        }
+    }
+
+    /// Whether a value of this type may hold a function, a closure or a value of `dyn`, also where the type does not tell.
+    fn may_run(&mut self, of: ty::Ty<'tcx>) -> bool {
+        if let Some(known) = self.running.get(&of) {
+            return *known;
+        }
+        let tcx = self.tcx;
+        // Beside each type stands whether it is a field's, whose parameters are looked at with the type around it.
+        let (mut seen, mut todo) = (HashSet::new(), vec![(of, false)]);
+        let mut runs = false;
+        while let Some((one, of_field)) = todo.pop() {
+            if !seen.insert((one, of_field)) {
+                continue;
+            }
+            match one.kind() {
+                ty::Bool
+                | ty::Char
+                | ty::Int(_)
+                | ty::Uint(_)
+                | ty::Float(_)
+                | ty::Str
+                | ty::Never => {}
+                ty::Adt(adt, generics) => {
+                    todo.extend(generics.types().map(|one| (one, of_field)));
+                    let fields = adt.all_fields();
+                    todo.extend(
+                        fields.map(|field| (tcx.type_of(field.did).skip_binder(), true)),
+                    );
+                }
+                ty::Tuple(parts) => todo.extend(parts.iter().map(|one| (one, of_field))),
+                ty::Array(one, _)
+                | ty::Slice(one)
+                | ty::Ref(_, one, _)
+                | ty::RawPtr(one, _)
+                | ty::Pat(one, _) => todo.push((*one, of_field)),
+                ty::Param(_) if of_field => {}
+                _ => {
+                    runs = true;
+                    break;
+                }
+            }
+        }
+        self.running.insert(of, runs);
+        runs
+    }
+
+    /// Whether all that a constant is made of is fixed, where it stands in the code of `within`.
+    fn is_fixed(&mut self, one: &ConstOperand<'tcx>, within: DefId) -> bool {
+        let tcx = self.tcx;
+        let env = TypingEnv::post_analysis(tcx, within);
+        let of = one.const_.ty();
+        // Others may fill what changes inside, such as a lock.
+        let changes =
+            |behind: ty::Ty<'tcx>| of.is_mutable_ptr() || !behind.is_freeze(tcx, env);
+        if of.builtin_deref(true).is_some_and(changes) {
+            return false;
+        }
+        // Whoever has a function may run it, whatever it lies in.
+        if self.may_run(of) {
+            return false;
+        }
+        if let Some(of) = one.check_static_ptr(tcx) {
+            return self.is_plain(of);
+        }
+        match one.const_ {
+            Const::Val(..) => true,
+            Const::Ty(_, of) => of.try_to_value().is_some(),
+            Const::Unevaluated(of, _) => {
+                if let Some(at) = of.promoted {
+                    return self.is_plain_body(&tcx.promoted_mir(of.def)[at], within);
+                }
+                let generics = tcx.erase_and_anonymize_regions(of.args);
+                match Instance::try_resolve(tcx, env, of.def, generics) {
+                    Ok(Some(found)) => self.is_plain(found.def_id()),
+                    _ => false,
+                }
+            }
+        }
+    }
+
+    fn is_plain(&mut self, id: DefId) -> bool {
+        if let Some(known) = self.plain.get(&id) {
+            return *known;
+        }
+        let is_static = matches!(self.tcx.def_kind(id), DefKind::Static { .. });
+        // Statics may name one another. What makes one of another crate, or of C, is not told.
+        self.plain.insert(id, true);
+        // Of a number or a text that stands there as it is, a crate keeps no code.
+        let plain = self.is_language(id)
+            || (!is_static && self.tcx.is_trivial_const(id))
+            || ((id.is_local() || !is_static)
+                && !self.tcx.is_foreign_item(id)
+                && self.is_plain_body(self.tcx.mir_for_ctfe(id), id));
+        self.plain.insert(id, plain);
+        plain
+    }
+
+    fn is_plain_body(&mut self, body: &mir::Body<'tcx>, within: DefId) -> bool {
+        let tcx = self.tcx;
+        let calls = body.basic_blocks.iter().filter(|block| !block.is_cleanup);
+        let mut calls = calls.filter_map(|block| match &block.terminator().kind {
+            TerminatorKind::Call { func, .. } => Some(func.ty(body, tcx)),
+            _ => None,
+        });
+        let told = calls.all(|of| {
+            matches!(of.kind(), ty::FnDef(id, _)
+                if self.is_language(*id) || tcx.is_constructor(*id))
+        });
+        // Whether it holds a function its type says.
+        let values = Operands::of(body).values.into_iter();
+        let mut values = values.filter(|one| !one.const_.ty().is_fn());
+        told && values.all(|one| self.is_fixed(&one, within))
+    }
+
+    /// The functions, the closures, and the constants and statics that are not the language's, which a constant is made of.
+    fn made_of(&mut self, one: &ConstOperand<'tcx>, within: DefId) -> Vec<Name> {
+        let tcx = self.tcx;
+        let mut found = Vec::new();
+        let mut todo = vec![*one];
+        while let Some(one) = todo.pop() {
+            if let ty::FnDef(id, _) = one.const_.ty().kind() {
+                found.push(*id);
+            } else if let Some(of) = one.check_static_ptr(tcx) {
+                found.push(of);
+            } else if let Const::Unevaluated(of, _) = one.const_ {
+                if let Some(at) = of.promoted {
+                    let all = Operands::of(&tcx.promoted_mir(of.def)[at]);
+                    found.extend(all.closures);
+                    todo.extend(all.values);
+                    continue;
+                }
+                let env = TypingEnv::post_analysis(tcx, within);
+                let generics = tcx.erase_and_anonymize_regions(of.args);
+                let real = Instance::try_resolve(tcx, env, of.def, generics);
+                found.push(match real {
+                    Ok(Some(real)) => real.def_id(),
+                    _ => of.def,
+                });
+            }
+        }
+        found.retain(|id| tcx.def_kind(*id).is_fn_like() || !self.is_language(*id));
+        found.into_iter().map(|id| self.path(id)).collect()
+    }
+
+    fn constant(&mut self, one: &ConstOperand<'tcx>, within: DefId) -> Value<Name> {
+        let value = one.const_;
+        if let ty::FnDef(id, _) = value.ty().kind() {
+            return Value::Function(self.path(*id));
+        }
+        if !self.is_fixed(one, within) {
+            return Value::Untold(self.made_of(one, within));
+        }
+        let text = match value {
+            // The compiler drew it out of the function: what it is made of says more than its name.
+            Const::Unevaluated(of, _) if let Some(at) = of.promoted => {
+                let mut shown = Vec::new();
+                Constants(&mut shown).visit_body(&self.tcx.promoted_mir(of.def)[at]);
+                match shown.as_slice() {
+                    [] => "an empty value".to_owned(),
+                    shown => shown.join(", "),
+                }
+            }
+            _ => with_no_trimmed_paths!(value.to_string()),
+        };
+        Value::Fixed(self.draft.name(text.chars().take(SHOWN).collect()))
+    }
+
+    fn made(
+        &mut self,
+        body: &mir::Body<'tcx>,
+        value: &Rvalue<'tcx>,
+    ) -> (Makes<Name>, Vec<Value<Name>>) {
+        match value {
+            Rvalue::Use(one, ..)
+            | Rvalue::Cast(_, one, _)
+            | Rvalue::WrapUnsafeBinder(one, _) => {
+                (Makes::Same, vec![self.value(body, one)])
+            }
+            Rvalue::CopyForDeref(place) | Rvalue::Reborrow(_, _, place) => {
+                (Makes::Same, vec![Value::Place(self.place(body, place))])
+            }
+            Rvalue::UnaryOp(_, one) => (Makes::Computed, vec![self.value(body, one)]),
+            Rvalue::Repeat(one, _) => (Makes::Tuple, vec![self.value(body, one)]),
+            Rvalue::Ref(_, _, place) | Rvalue::RawPtr(_, place) => {
+                (Makes::Borrow, vec![Value::Place(self.place(body, place))])
+            }
+            Rvalue::BinaryOp(_, two) => {
+                let two = [&two.0, &two.1].map(|one| self.value(body, one));
+                (Makes::Computed, two.into())
+            }
+            Rvalue::Discriminant(place) => {
+                let makes = match place.ty(body, self.tcx).ty.kind() {
+                    ty::Adt(adt, _) => {
+                        if !adt.did().is_local() {
+                            self.foreign.insert(adt.did(), *adt);
+                        }
+                        Makes::VariantOf(self.path(adt.did()))
+                    }
+                    // Which step of its own a coroutine is at.
+                    _ => Makes::Computed,
+                };
+                (makes, vec![Value::Place(self.place(body, place))])
+            }
+            Rvalue::Aggregate(kind, parts) => {
+                let mut parts: Vec<_> =
+                    parts.iter().map(|one| self.value(body, one)).collect();
+                let makes = match &**kind {
+                    AggregateKind::Adt(id, at, ..) => {
+                        let adt = self.tcx.adt_def(*id);
+                        Makes::Made(if adt.is_enum() {
+                            self.path(adt.variant(*at).def_id)
+                        } else {
+                            self.path(*id)
+                        })
+                    }
+                    AggregateKind::Closure(id, _)
+                    | AggregateKind::Coroutine(id, _)
+                    | AggregateKind::CoroutineClosure(id, _) => {
+                        Makes::Closure(self.path(*id))
+                    }
+                    // Behind the pointer stands how long it is.
+                    AggregateKind::RawPtr(..) => {
+                        parts.truncate(1);
+                        Makes::Same
+                    }
+                    AggregateKind::Array(_) | AggregateKind::Tuple => Makes::Tuple,
+                };
+                (makes, parts)
+            }
+            Rvalue::ThreadLocalRef(id) => {
+                (Makes::Untold, vec![Value::Untold(vec![self.path(*id)])])
+            }
+        }
+    }
+
+    /// Takes in the crate's structs and enums, and the enums of others that its code branches by.
+    pub(crate) fn types(&mut self) {
+        let tcx = self.tcx;
+        for id in tcx.hir_crate_items(()).definitions() {
+            if matches!(tcx.def_kind(id), DefKind::Struct | DefKind::Enum) {
+                self.of_type(tcx.adt_def(id));
+            }
+        }
+        let mut foreign: Vec<_> = mem::take(&mut self.foreign).into_values().collect();
+        foreign.sort_by_key(|adt| self.path_of(adt.did()));
+        for adt in foreign {
+            self.of_type(adt);
+        }
+    }
+
+    fn fields(&mut self, of: &VariantDef) -> Vec<Name> {
+        let names = of.fields.iter().map(|one| one.name.to_string());
+        names.map(|name| self.draft.name(name)).collect()
+    }
+
+    fn of_type(&mut self, adt: AdtDef<'tcx>) {
+        let own = match adt.is_struct() {
+            true => self.fields(adt.non_enum_variant()),
+            false => Vec::new(),
+        };
+        let mut variants = Vec::new();
+        if adt.is_enum() {
+            for (at, number) in adt.discriminants(self.tcx) {
+                let of = adt.variant(at);
+                variants.push(Variant {
+                    fields: self.fields(of),
+                    number: self.draft.name(number.val.to_string()),
+                    name: self.draft.name(of.name.to_string()),
+                });
+            }
+        }
+        let path = self.path(adt.did());
+        self.draft.types.push(Type {
+            path,
+            variants,
+            fields: own,
+        });
+    }
+}
+
+/// What a body makes its values of, beside the functions that it calls.
+#[derive(Default)]
+struct Operands<'tcx> {
+    values: Vec<ConstOperand<'tcx>>,
+    closures: Vec<DefId>,
+}
+
+impl<'tcx> Operands<'tcx> {
+    fn of(body: &mir::Body<'tcx>) -> Self {
+        let mut all = Self::default();
+        all.visit_body(body);
+        all
+    }
+}
+
+impl<'tcx> Visitor<'tcx> for Operands<'tcx> {
+    fn visit_const_operand(&mut self, one: &ConstOperand<'tcx>, _: mir::Location) {
+        self.values.push(*one);
+    }
+
+    fn visit_rvalue(&mut self, made: &Rvalue<'tcx>, at: mir::Location) {
+        if let Rvalue::Aggregate(kind, _) = made
+            && let AggregateKind::Closure(id, _) | AggregateKind::CoroutineClosure(id, _) =
+                **kind
+        {
+            self.closures.push(id);
+        }
+        self.super_rvalue(made, at);
+    }
+
+    fn visit_terminator(&mut self, end: &mir::Terminator<'tcx>, at: mir::Location) {
+        let TerminatorKind::Call { args, .. } = &end.kind else {
+            return self.super_terminator(end, at);
+        };
+        for one in args {
+            self.visit_operand(&one.node, at);
+        }
+    }
+}
+
+/// The constants in a body, as the compiler prints them.
+struct Constants<'a>(&'a mut Vec<String>);
+
+impl<'tcx> Visitor<'tcx> for Constants<'_> {
+    fn visit_const_operand(&mut self, one: &ConstOperand<'tcx>, _: mir::Location) {
+        self.0.push(with_no_trimmed_paths!(one.const_.to_string()));
+    }
+}
+
+/// The macro that wrote what stands at `span`, none where a person did.
+fn written_by(span: Span) -> Option<String> {
+    let by = span.ctxt().outer_expn_data();
+    match by.kind {
+        ExpnKind::Macro(MacroKind::Derive, name) => Some(format!("derive({name})")),
+        ExpnKind::Macro(MacroKind::Attr, name) => Some(format!("#[{name}]")),
+        ExpnKind::Macro(MacroKind::Bang, name) => Some(format!("{name}!")),
+        ExpnKind::Root | ExpnKind::AstPass(_) | ExpnKind::Desugaring(_) => None,
+    }
+}

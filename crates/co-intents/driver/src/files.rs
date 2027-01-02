@@ -1,0 +1,94 @@
+//! Which files the compiler read for a crate, and which lie around it.
+
+use std::{
+    env,
+    fs,
+    io,
+    path::{
+        Path,
+        PathBuf,
+    },
+};
+
+use rustc_span::{
+    SourceFile,
+    def_id::LOCAL_CRATE,
+};
+
+use crate::bodies::Reader;
+
+impl Reader<'_> {
+    /// Takes in the crate's files, what it leaves out of them, and the other files of its package.
+    pub(crate) fn files(&mut self) -> io::Result<()> {
+        let here = env::current_dir()?;
+        // A folder outside the one that cargo starts the compiler in keeps its whole path, as its files do.
+        let package = env::var_os("CARGO_MANIFEST_DIR").map(PathBuf::from);
+        let package = package.map(|all| match all.strip_prefix(&here) {
+            Ok(below) => below.to_owned(),
+            Err(_) => all,
+        });
+        let map = self.tcx.sess.source_map();
+        let files: Vec<_> = map
+            .files()
+            .iter()
+            .filter(|file| file.cnum == LOCAL_CRATE && file.is_code())
+            .cloned()
+            .collect();
+        for file in files {
+            let name = file.name.prefer_local_unconditionally().to_string();
+            let name = self.draft.name(name);
+            self.draft.files.push(name);
+            self.leave_out(&file);
+        }
+        let Some(package) = package else {
+            return Ok(());
+        };
+        let mut around = Vec::new();
+        here.join(&package).code_below(&mut around)?;
+        around.sort();
+        for file in around {
+            let file = file.strip_prefix(&here).unwrap_or(&file);
+            let name = self.draft.name(file.display().to_string());
+            self.draft.around.push(name);
+        }
+        self.draft.package = package.display().to_string();
+        Ok(())
+    }
+}
+
+trait IsCode {
+    /// Whether it is a file of Rust, and no text that the code takes in.
+    fn is_code(&self) -> bool;
+}
+
+impl IsCode for SourceFile {
+    fn is_code(&self) -> bool {
+        let name = self.name.prefer_local_unconditionally().to_string();
+        self.is_real_file() && Path::new(&name).extension() == Some("rs".as_ref())
+    }
+}
+
+trait Holds {
+    /// Takes in the files of Rust below a package's folder, but for those of a package inside of it and of a build.
+    fn code_below(&self, files: &mut Vec<PathBuf>) -> io::Result<()>;
+}
+
+impl Holds for Path {
+    fn code_below(&self, files: &mut Vec<PathBuf>) -> io::Result<()> {
+        for one in fs::read_dir(self)? {
+            let one = one?;
+            let path = one.path();
+            if one.file_type()?.is_dir() {
+                let is_apart = path.join("Cargo.toml").exists()
+                    || path.join("CACHEDIR.TAG").exists()
+                    || one.file_name().as_encoded_bytes().starts_with(b".");
+                if !is_apart {
+                    path.code_below(files)?;
+                }
+            } else if path.extension() == Some("rs".as_ref()) {
+                files.push(path);
+            }
+        }
+        Ok(())
+    }
+}
