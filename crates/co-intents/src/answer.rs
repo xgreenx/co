@@ -40,6 +40,8 @@ pub struct Answer {
     pub derived: usize,
     /// The functions of which a line `must after` asks that they ran, and whose answer tells how they ended.
     pub by_order: Vec<String>,
+    /// Whether a line `must then` holds somewhere only if the future that waits at an `.await` is not dropped there.
+    pub to_the_end: bool,
     /// The functions named in `find call of` that code which was not read runs too: those runs are no places here.
     pub elsewhere: Vec<String>,
     /// What was not read.
@@ -342,6 +344,12 @@ impl fmt::Display for Told<'_> {
             writeln!(
                 f,
                 "  by order alone: what {name} answered is not looked at; `gave` asks for it"
+            )?;
+        }
+        if answer.to_the_end {
+            writeln!(
+                f,
+                "  `then` counts each `.await` as coming to its end: a future that is dropped there does not do the step"
             )?;
         }
         for path in &answer.elsewhere {

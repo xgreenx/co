@@ -201,6 +201,8 @@ enum Reach {
     All,
     /// The same, where a closure counts as where it is made.
     Standing,
+    /// The same as `All`, where async code counts as where its future is made.
+    Times,
     /// The function alone.
     Here,
 }
@@ -233,6 +235,7 @@ impl<'p, 'f, Q: Along<'p, 'f>> Asks<'p, 'f> for Climb<'p, 'f, Q> {
         match self.reach {
             Reach::All => self.runners.running(body),
             Reach::Standing => self.runners.standing(body),
+            Reach::Times => self.runners.repeating(body),
             Reach::Here => self.runners.within(body),
         }
     }
@@ -308,6 +311,7 @@ impl Check {
         let only = run.lines(&self.only)?;
         let must = run.lines(&self.must)?;
         let (mut found, mut left, mut derived) = (Vec::new(), 0, 0);
+        let mut to_the_end = false;
         let mut unclear: BTreeMap<String, Vec<String>> = BTreeMap::new();
         for place in &places {
             let code = &program.bodies[place.spot.body].facts;
@@ -326,12 +330,16 @@ impl Check {
                     let of = unclear.entry(why).or_default();
                     of.push(format!("{}:{line} {}", code.file, short(code.item)));
                 }
-                Says::Is(truth) => found.push(Found {
-                    file: code.file.to_owned(),
-                    line,
-                    function: short(code.item),
-                    truth,
-                }),
+                Says::Is(truth) => {
+                    let holds = matches!(truth, Truth::Holds | Truth::HoldsUnless(_));
+                    to_the_end |= holds && !to_the_end && run.waits_behind(place, &must);
+                    found.push(Found {
+                        file: code.file.to_owned(),
+                        line,
+                        function: short(code.item),
+                        truth,
+                    });
+                }
             }
         }
         found.sort();
@@ -341,6 +349,7 @@ impl Check {
             check: self.name.clone(),
             crates: program.crates().into_iter().map(str::to_owned).collect(),
             by_order: run.by_order(&self.must),
+            to_the_end,
             not_read: run.not_read(),
             meant: run.meant,
             places: found,
@@ -548,8 +557,10 @@ impl<'p, 'f> Run<'p, 'f> {
                 let bodies = own.into_iter().flat_map(|path| program.bodies_of(path));
                 bodies
                     .flat_map(|body| {
-                        let later = program.is_async(*body);
-                        program.ways_out(*body).into_iter().map(move |spot| Place {
+                        let future = program.future_of(*body);
+                        let body = future.unwrap_or(*body);
+                        let later = future.is_none() && program.is_async(body);
+                        program.ways_out(body).into_iter().map(move |spot| Place {
                             spot,
                             kind: if later { Kind::Later } else { Kind::Out },
                         })
@@ -575,7 +586,8 @@ impl<'p, 'f> Run<'p, 'f> {
                 };
                 bodies
                     .map(|body| Place {
-                        spot: start(body),
+                        // The code of an async function is that of its future.
+                        spot: start(&program.future_of(*body).unwrap_or(*body)),
                         kind: Kind::Whole,
                     })
                     .collect()
@@ -811,7 +823,7 @@ impl<'p, 'f> Run<'p, 'f> {
                 Reach::Here => |program, body| {
                     format!("a way through {} goes without it", program.called(body))
                 },
-                Reach::All | Reach::Standing => |program, body| {
+                Reach::All | Reach::Standing | Reach::Times => |program, body| {
                     format!("a way from {} comes without it", program.called(body))
                 },
             },
@@ -835,7 +847,7 @@ impl<'p, 'f> Run<'p, 'f> {
                 Reach::Here => |program, body| {
                     format!("a way through {} ends without it", program.called(body))
                 },
-                Reach::All | Reach::Standing => |program, body| {
+                Reach::All | Reach::Standing | Reach::Times => |program, body| {
                     format!(
                         "nothing that runs {} does it behind that",
                         program.called(body)
@@ -879,7 +891,7 @@ impl<'p, 'f> Run<'p, 'f> {
             }
             Ask::InLoop => Question::InLoop(self.upwards(
                 Loops(program),
-                Reach::All,
+                Reach::Times,
                 |program, body| {
                     format!("nothing that leads to {} is a loop", program.called(body))
                 },
@@ -995,6 +1007,13 @@ impl<'p, 'f> Run<'p, 'f> {
             return Ways::open(|| why.to_owned());
         }
         let lent = matches!(place.kind, Kind::Lent);
+        let run = self.run_of(place);
+        let kept = run.is_none();
+        let run = run.unwrap_or(spot);
+        let unseen = || {
+            "it makes a future here, and which code waits for that is not followed"
+                .to_owned()
+        };
         match question {
             // What its function runs in is asked of the place itself.
             Question::Behind(above) if lent && above.asks.along.has_steps() => {
@@ -1003,23 +1022,25 @@ impl<'p, 'f> Run<'p, 'f> {
             Question::Onward(above) if lent => self.changed(spot, above),
             Question::InLoop(above) if lent => self.changed(spot, above),
             Question::Behind(above) => {
-                let ways = above.ways(spot);
-                let ways = match above.asks.along.passed(spot) {
+                let ways = above.ways(run);
+                let ways = match above.asks.along.passed(run) {
                     Some(why) => ways.because(why),
                     None => ways,
                 };
                 // Whoever it is handed to runs it later.
-                match handed {
-                    true => ways.doubted(elsewhere),
-                    false => ways,
+                match (handed, kept && above.asks.along.has_steps()) {
+                    (true, _) => ways.doubted(elsewhere),
+                    (false, true) => ways.doubted(unseen),
+                    (false, false) => ways,
                 }
             }
             Question::Onward(_) if handed => Ways::open(elsewhere),
+            Question::Onward(_) if kept => Ways::open(unseen),
             Question::Onward(above) => match place.kind {
                 Kind::Whole => {
                     above.ways_from(spot.body, |climb| climb.along.through(spot.body))
                 }
-                _ => above.ways(spot),
+                _ => above.ways(run),
             },
             Question::Below(folder) => {
                 let file = code.facts.file;
@@ -1047,6 +1068,51 @@ impl<'p, 'f> Run<'p, 'f> {
             Question::NamesCases(Some(of)) => program.names_cases(code.facts.item, of),
             Question::ReadsFields(of) => program.reads_fields(code.facts.item, of),
         }
+    }
+
+    /// Where that runs which a place stands for: a call of an async function of ours where the future is waited for, and none
+    /// where that is not followed.
+    fn run_of(&self, place: &Place<'f>) -> Option<Spot> {
+        match self.runs_late(place) {
+            true => self.program.wait_for(place.spot),
+            false => Some(place.spot),
+        }
+    }
+
+    /// Whether a way on which a line `must then` holds at a place comes to an `.await` before the step is done.
+    fn waits_behind(&self, place: &Place<'f>, must: &[Vec<Asking<'_, 'p, 'f>>]) -> bool {
+        let mut onward = must.iter().flatten().filter_map(|one| match &one.question {
+            Question::Onward(above) if one.how == Asked::Every => Some(&above.asks),
+            _ => None,
+        });
+        let start = self.run_of(place).unwrap_or(place.spot);
+        onward.any(|asks| {
+            let mut seen = BTreeSet::from([start]);
+            let mut todo = vec![start];
+            while let Some(spot) = todo.pop() {
+                if asks.along.waits_behind(spot) {
+                    return true;
+                }
+                let (_, goes_on) = asks.here(spot);
+                if !goes_on.is_over() {
+                    let up = asks.up(spot.body);
+                    todo.extend(up.places.iter().filter(|spot| seen.insert(**spot)));
+                }
+            }
+            false
+        })
+    }
+
+    /// Whether the place is a call of an async function of ours, which only makes a future.
+    fn runs_late(&self, place: &Place<'f>) -> bool {
+        let program = self.program;
+        let call = match place.kind {
+            Kind::Call(_) => program.call(place.spot),
+            _ => None,
+        };
+        call.filter(|call| !call.dynamic)
+            .and_then(|call| program.body(place.spot.body, call.real))
+            .is_some_and(|body| program.is_async(body))
     }
 
     /// What the ways say to each place where the field that is lent at `spot` may be changed.
@@ -1164,7 +1230,10 @@ impl<'f> Program<'f> {
         let live = code.reached(&[0], &BTreeSet::new());
         let writes = code
             .writes()
-            .filter(|(_, _, write)| write.to.local == 0)
+            .filter(|(block, at, write)| {
+                let own = code.blocks()[*block].writes.len() - code.wraps(*block);
+                write.to.local == 0 && *at < own
+            })
             .map(|(block, at, _)| Spot { body, block, at });
         let calls = code.calls().filter(|(_, call)| call.result.local == 0);
         let calls = calls.map(|(block, _)| code.end_of(body, block));

@@ -33,7 +33,7 @@ fn one_call_stands_behind_another() {
             ("behind_handed_on", NotUnless),
             ("behind_trait", Open),
             ("kept", Open),
-            ("waited_for", Open),
+            ("waited_for", Not),
             ("behind_kept", Open),
             ("behind_end", Open),
             ("behind_end_of_any", Open),
@@ -76,7 +76,7 @@ fn one_call_never_stands_behind_another() {
             ("behind_handed_on", HoldsUnless),
             ("behind_trait", Open),
             ("kept", Open),
-            ("waited_for", Open),
+            ("waited_for", Holds),
             ("behind_kept", Open),
             ("behind_end", Open),
             ("behind_end_of_any", Open),
@@ -137,10 +137,15 @@ fn what_may_run_it_unseen_is_named() {
 /// Break: count the call of an async function as its run, where nobody waits for it or somebody does later.
 #[test]
 fn an_async_function_that_is_called_has_not_run_for_sure() {
-    let open = told(["never", "behind", "before", "dropped"].map(|name| (name, Open)));
-    for must in ["after", "not after"] {
+    for (must, behind, before) in [("after", Not, Holds), ("not after", Holds, Not)] {
         let asked =
             format!("find call of futures::seen\nmust {must} call of futures::save");
-        assert_eq!(says(&asked), open, "{must}");
+        let expected = [
+            ("never", Open),
+            ("behind", behind),
+            ("before", before),
+            ("dropped", Open),
+        ];
+        assert_eq!(says(&asked), told(expected), "{must}");
     }
 }

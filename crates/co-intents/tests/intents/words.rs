@@ -237,13 +237,13 @@ fn a_closure_runs_where_it_is_used_up() {
 }
 
 #[test]
-fn the_order_in_an_async_function_is_not_known() {
-    for function in ["awaited", "unpolled"] {
+fn an_async_function_runs_where_it_is_waited_for() {
+    for (function, truth) in [("awaited", Holds), ("unpolled", Open)] {
         assert_eq!(
             says(&format!(
                 "find call of Db::save\nwhere in {function}\nmust after call of Db::act"
             )),
-            told([(function, Open)])
+            told([(function, truth)])
         );
     }
 }

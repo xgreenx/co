@@ -868,13 +868,8 @@ impl<'p, 'f> Origin<'p, 'f> {
             (Makes::Closure(path), rest) => match self.program.body(spot.body, path) {
                 Some(body) if self.program.bodies[body].facts.kind == Kind::Async => {
                     // A future stands for what it makes.
-                    let mut back = self.given_back(body, rest);
-                    if !back.take_given().is_empty() {
-                        back.add(Ways::open(|| {
-                            "whoever runs the future gives it".to_owned()
-                        }));
-                    }
-                    back
+                    let back = self.given_back(body, rest);
+                    self.taken_here(frame, back)
                 }
                 Some(body) => self.handed_back(body),
                 None => Ways::open(|| "what its closure makes is not told".to_owned()),
@@ -1120,6 +1115,9 @@ impl<'p, 'f> Origin<'p, 'f> {
                 format!("{} makes it at {}", short(call.real), program.told(spot))
             });
         }
+        if let Some(asked) = self.awaited(frame, spot, rest) {
+            return asked;
+        }
         if let Some(body) = self.program.body(spot.body, call.real)
             && !call.dynamic
         {
@@ -1193,6 +1191,9 @@ impl<'p, 'f> Origin<'p, 'f> {
             return Handed::Read(Ways::yes(move || format!("{} makes it", short(path))));
         }
         match self.program.body(at.body, path) {
+            Some(body) if self.program.bodies[body].facts.kind == Kind::Async => {
+                Handed::Untold
+            }
             Some(body) => Handed::Read(self.given_back(body, &[])),
             None if is_language(path) => Handed::Language(path, self.program.rules(path)),
             None => Handed::Untold,
@@ -1274,6 +1275,81 @@ impl<'p, 'f> Origin<'p, 'f> {
         made
     }
 
+    /// What a future answers that is asked at the end of a block; none where its code is not ours and no call made it that is
+    /// asked about.
+    fn awaited(
+        &mut self,
+        frame: Frame,
+        spot: Spot,
+        rest: &[Step<&'f str>],
+    ) -> Option<Ways<'p, 'f>> {
+        let program = self.program;
+        if program.write(spot).is_some() {
+            return None;
+        }
+        let made = program.made_for(spot.body, spot.block);
+        let by = made.and_then(|made| Some((made, program.call(made)?)));
+        // What a call of an async function answers is what its future does.
+        if let Some((made, call)) = by
+            && self.source.is_answer(call)
+        {
+            return Some(Ways::yes(move || {
+                format!("{} makes it at {}", short(call.real), program.told(made))
+            }));
+        }
+        let call = program.call(spot).filter(|call| !call.dynamic)?;
+        let asked = program.body(spot.body, call.real)?;
+        if program.bodies[asked].facts.kind != Kind::Async {
+            return None;
+        }
+        let made = program.waited(spot.body, spot.block);
+        let made = made.and_then(|waited| waited.made);
+        let function = program.caller_of(asked);
+        let facts = function.map(|function| &program.bodies[function].facts);
+        if let Some(facts) = facts
+            && [Some(facts.path), facts.implements]
+                .iter()
+                .flatten()
+                .any(|path| self.source.calls.contains(path))
+        {
+            return Some(Ways::yes(move || {
+                format!("{} makes it at {}", short(facts.path), program.told(spot))
+            }));
+        }
+        let mut back = self.given_back(asked, rest);
+        Some(match made.map(|made| (made, program.call(made))) {
+            Some((made, Some(call))) => self.filled(frame, made, call, back),
+            // A block of this function.
+            Some((_, None)) => self.taken_here(frame, back),
+            None => {
+                if !back.take_given().is_empty() {
+                    back.add(Ways::open(|| {
+                        "which call made the future is not told".to_owned()
+                    }));
+                }
+                back
+            }
+        })
+    }
+
+    /// What a future makes that is made in the body of this frame, where the ways hang on what the function is given in which
+    /// that stands.
+    fn taken_here(&mut self, frame: Frame, mut back: Ways<'p, 'f>) -> Ways<'p, 'f> {
+        let program = self.program;
+        let mut of = frame;
+        while program.bodies[of.body].facts.kind == Kind::Async
+            && let Some(made) = program.maker(of.body)
+        {
+            of.body = made.body;
+        }
+        let mut filled = Ways::default();
+        for place in back.take_given() {
+            filled.add(self.argument(of, &place));
+        }
+        back.fill(filled);
+        back
+    }
+
     /// What a body gives back, `back`, with what one call gives it filled in.
     fn filled(
         &mut self,
@@ -1348,7 +1424,10 @@ impl<'p, 'f> Origin<'p, 'f> {
             return Ways::default();
         }
         if code.is_closure() && place.local == 1 {
-            return self.taken(frame.body, &place.steps);
+            return self.taken(frame, &place.steps);
+        }
+        if code.facts.kind == Kind::Async {
+            return Ways::open(|| "whoever runs the future gives it".to_owned());
         }
         match frame.given {
             Given::Asker => Ways::given(place.clone()),
@@ -1364,7 +1443,8 @@ impl<'p, 'f> Origin<'p, 'f> {
     }
 
     /// What a closure took from around it.
-    fn taken(&mut self, closure: usize, steps: &[Step<&'f str>]) -> Ways<'p, 'f> {
+    fn taken(&mut self, frame: Frame, steps: &[Step<&'f str>]) -> Ways<'p, 'f> {
+        let closure = frame.body;
         let whole = Place {
             local: 1,
             steps: steps.to_vec(),
@@ -1383,7 +1463,11 @@ impl<'p, 'f> Origin<'p, 'f> {
         };
         let around = Frame {
             body: spot.body,
-            given: Given::Callers,
+            // Async code runs for the call that made its future.
+            given: match self.program.bodies[closure].facts.kind {
+                Kind::Async => frame.given,
+                Kind::Function | Kind::Closure | Kind::Constant => Given::Callers,
+            },
         };
         match write.of.get(*at) {
             Some(value) => self.value(around, spot, value, rest),

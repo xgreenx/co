@@ -178,8 +178,10 @@ impl<'p, 'f> Runners<'p, 'f> {
 
     /// Where a body runs.
     pub(crate) fn running(&self, body: usize) -> Rc<Up> {
-        if self.program.bodies[body].facts.kind != Kind::Closure {
-            return self.standing(body);
+        match self.program.bodies[body].facts.kind {
+            Kind::Closure => {}
+            Kind::Async => return self.program.waits_for(body),
+            Kind::Function | Kind::Constant => return self.standing(body),
         }
         let ran = self.program.ran(body);
         let made = self.program.maker(body);
@@ -197,6 +199,14 @@ impl<'p, 'f> Runners<'p, 'f> {
             open: ran.open.clone(),
             each: ran.many,
         })
+    }
+
+    /// The same for what asks how often it runs: async code as often as its future is made, whoever waits for it.
+    pub(crate) fn repeating(&self, body: usize) -> Rc<Up> {
+        match self.program.bodies[body].facts.kind {
+            Kind::Async => self.standing(body),
+            Kind::Function | Kind::Closure | Kind::Constant => self.running(body),
+        }
     }
 
     /// Where a body stands: a closure where it is made, whoever runs it.
@@ -221,7 +231,8 @@ impl<'p, 'f> Runners<'p, 'f> {
 
     /// Where a body runs in the function that it is written in.
     pub(crate) fn within(&self, body: usize) -> Rc<Up> {
-        match self.program.bodies[body].is_closure() {
+        let program = self.program;
+        match program.bodies[body].is_closure() && program.caller_of(body).is_none() {
             true => self.running(body),
             false => Rc::default(),
         }
