@@ -1,0 +1,86 @@
+//! What no note may hold: a text of a task whose texts stay with its members.
+
+use co_core::{
+    ClosedTasks,
+    Refusal,
+    daemon::{
+        Daemon,
+        ask,
+    },
+};
+use co_ledger::{
+    decisions::Ledger,
+    notes::{
+        Event,
+        Form,
+        Source,
+        Without,
+    },
+};
+use co_messages::envelope::ShowRoute;
+
+use crate::cmd::msg::ANSWER;
+
+/// Why a note is turned away. It names neither the task nor its words.
+pub(crate) const KEPT: &str = "a note is for every member, and its source, its words or the work it comes from is of a task \
+                               whose texts stay with its members (`closed` in build/notes.toml)";
+
+/// The closed tasks, and where what belongs to one is looked up.
+pub(crate) struct KeptTexts<'k> {
+    /// The tasks.
+    pub(crate) closed: &'k ClosedTasks,
+    /// Every decision of the owner's.
+    pub(crate) decisions: &'k Ledger,
+    /// The company's messages.
+    pub(crate) daemon: &'k dyn Daemon,
+}
+
+impl KeptTexts<'_> {
+    /// Whether one of `named`, texts or the names of tasks and pieces, is of a closed task.
+    pub(crate) fn any<'w>(&self, named: impl IntoIterator<Item = &'w str>) -> bool {
+        named
+            .into_iter()
+            .any(|text| self.closed.named(text).is_some())
+    }
+
+    /// Whether `form` or the `event` beside it names a closed task, or `form` rests on a decision or a message of one. A message
+    /// that the caller is not shown leaves that open, which is refused.
+    pub(crate) fn holds(
+        &self,
+        form: &Form,
+        event: Option<&Event>,
+    ) -> Result<bool, Refusal> {
+        let said = match &form.without {
+            Without::Said { id } => Some(*id),
+            _ => None,
+        };
+        let source = match &form.source {
+            Source::Decision { id } => Some(*id),
+            _ => None,
+        };
+        let decisions = said.into_iter().chain(source);
+        let mut decisions = decisions.filter_map(|id| self.decisions.recorded(id));
+        if self.any(form.names().iter().map(String::as_str))
+            || self.any(event.map(Event::texts).unwrap_or_default())
+            || decisions.any(|decision| decision.kept_by(self.closed).is_some())
+        {
+            return Ok(true);
+        }
+        let Source::Message { id, .. } = &form.source else {
+            return Ok(false);
+        };
+        let Ok(named) = id.parse() else {
+            return Ok(false);
+        };
+        let read = ask::<ShowRoute>(self.daemon, &named, ANSWER).map_err(|error| {
+            Refusal::new(format!(
+                "{id} could not be read, so whether it may be shown is not known yet: {error}. Who sent or got it can have \
+                 the note read"
+            ))
+        })?;
+        Ok(self.any([
+            read.message.text.as_str(),
+            read.message.envelope.address.as_str(),
+        ]))
+    }
+}

@@ -457,11 +457,7 @@ fn each_feature_says_how_far_it_is_and_the_counts_agree() {
     let cart = Finished {
         row: "Cart".into(),
         results: vec!["https://github.com/acme/shop/pull/7".into()],
-        dropped: None,
-        seen: None,
-        parts: Vec::new(),
-        met: Vec::new(),
-        beside: None,
+        ..Finished::default()
     };
     page.log("T-0001", 1, "local_manager", cart.into());
     let said = FeatureSaid {

@@ -10,13 +10,14 @@ use co_core::{
         ask,
     },
 };
-use co_ledger::notes::{
-    Notes,
-    Place,
-    Shown,
-    Source,
-    Standing,
-    Without,
+use co_ledger::{
+    decisions::Ledger,
+    notes::{
+        Notes,
+        Place,
+        Source,
+        Standing,
+    },
 };
 use co_messages::envelope::ShowRoute;
 use co_reader::{
@@ -27,6 +28,7 @@ use co_store::store::ReadStore;
 
 use super::{
     have::Have,
+    kept::KeptTexts,
     witness::Steps,
 };
 use crate::{
@@ -73,6 +75,20 @@ impl Evidence {
             },
         };
         let standing = notes.note(id)?;
+        let ledger = Ledger::of(store)?;
+        let kept = KeptTexts {
+            closed: &closed,
+            decisions: &ledger,
+            daemon: opening.daemon,
+        };
+        if kept.any(standing.note.task.as_deref())
+            || kept.holds(&standing.note.form, standing.event())?
+        {
+            return Ok(Evidence {
+                kept: true,
+                ..Evidence::default()
+            });
+        }
         let have = Have {
             company,
             store,
@@ -93,21 +109,7 @@ impl Opening<'_> {
             Refusal::new(format!("the members' transcripts do not read: {error}"))
         };
         let (form, event) = (&standing.note.form, standing.event());
-        let mut named = Vec::new();
-        if let Source::Session(place) = &form.source {
-            named.push(("source", place));
-        }
-        match &form.without {
-            Without::Harm(place) => named.push(("without", place)),
-            Without::Steps { first, last, .. } => named
-                .extend([("without, first line", first), ("without, last line", last)]),
-            Without::Said { .. } | Without::Unshown { .. } => {}
-        }
-        if let Some(event) = event
-            && let Shown::At(place) = &event.seen
-        {
-            named.push(("seen", place));
-        }
+        let named = Steps::quoted(form, event);
         let mut shown = Evidence::default();
         if let Source::Message { id, .. } = &form.source {
             let source = Opened {
@@ -129,6 +131,13 @@ impl Opening<'_> {
         let all = named.iter().map(|(_, place)| *place).chain(&came);
         let all = all.map(|place| (&*place.session, &*place.entry));
         let steps = Steps::of(self.transcripts, all).map_err(unread)?;
+        // The note itself holds the words that it quotes.
+        if steps.kept(&named, self.screen.closed).is_some() {
+            return Ok(Evidence {
+                kept: true,
+                ..Evidence::default()
+            });
+        }
         let named = named.into_iter();
         let opened = named.map(|(what, place)| self.opened(&steps, what, place));
         shown.opened.extend(opened);

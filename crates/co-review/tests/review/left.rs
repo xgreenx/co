@@ -83,7 +83,7 @@ fn a_team_lead_that_left_writes_nothing_and_the_one_with_its_name_does() -> Outc
     let refused = [
         before.step(task, Step::Knowledge, "").refused(),
         before.resolve(&task.parse()?, "B1", "go").refused(),
-        before.learned(task, Learned { note: None }).refused(),
+        before.learned(task, Learned::default()).refused(),
         before
             .plan(&desk.rewrite(HandFile::Plan, "# theirs\n", Some(&base)))
             .refused(),

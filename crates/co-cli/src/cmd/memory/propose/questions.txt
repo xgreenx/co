@@ -1,43 +1,14 @@
-Answer these beside your note and send it again with the same command. Every question at once, one line each:
+Answer these three and send the note again with the same command: that keeps it. The text has at most 400
+characters. Right answers look so:
 
   text: {text}
-  on: answer
-  has: refusing to allow a GitHub App
-  or: refusing to allow an OAuth App
-  lacks:
-  command: git push
-  seen: ! [remote rejected] … (refusing to allow a GitHub App to create or update workflow …)
-  program: no
-  without: ! [remote rejected] … (refusing to allow a GitHub App to create or update workflow …)
-  source: P-0001
-  quote:
-  touches: none
-  roles: developer, team-lead
-  repositories: all
+  when: I push a commit that changes a file under .github/workflows
+  proof: session: refusing to allow a GitHub App to create or update workflow
+  proof: The push was refused, and I looked for ten minutes who may do it
+  for: all
 
-A decision `P-…` needs no note either, unless an exact event brings it.
-
-1. When is it needed? `on` takes the first that fits:
-   answer   an error, a refusal or another answer of a command; `command` is words of that command. The best one.
-   written  a file you write or edit; `has` is part of its path.  created  the same for a new file.
-   call     the command itself; the note comes after it ran.
-   None fits? Then it is no note: nobody would be shown it. Could co do the right thing by itself, so that nobody has to
-   know it? Name that as a fault to mend: `co gripe "<the command, and what co would do>" --lost <time>`.
-   Where a program could do it and an event brings the note until then, say so in `program`, the command and what it
-   would do: `git push: refuse a branch behind its remote`.
-   `has` is plain words, one line each, and all must be there; `or` gives another form of the line above it; `lacks` is
-   what must not be. Name what somebody does, not a subject: a subject fires everywhere. `seen` is the line from your own
-   session, copied.
-2. What happened without it? `without` is the line that shows the harm. For a long search give two: its first and its
-   last line. Or the P-… where {OWNER} says so.
-   "Can't show it: …" with the reason is a good answer to `seen` and `without`.
-3. How do you know? `source` is P-…, D-…, M-…, owner/repository/path, a pull request's link, or `session` for something
-   you ran: then quote what the command answered, not your own words. In a pull request only words of our own
-   repositories' people and of our App count: check a stranger's in the code and name the file. `quote` is the words
-   that stand there, `…` for words left out; a P-… or D-… needs none.
-4. Do we have it already? If a note, a decision or a line members read says the same, send none. `touches` names a note
-   it `extends` or `replaces`.
-5. Who needs it? `roles`, or `all`. `repositories` stays `all`, unless the note itself is about one.
-
-Copy lines, don't retell them. No event, or no harm without it? Then it isn't worth a note, and that is a good answer.
-Which question didn't fit? Add a last line `unclear: …`.
+1. When does it matter? One sentence, as you would say it while you work.
+2. What shows that it is true, and what went wrong without it? Two lines `proof`, or one that shows both, a P-… or `session:`:
+   a place and the words copied from there, or a sentence. A place is `session:` for what a command answered you,
+   owner/repository/path, a pull request's link, M-…, or P-… and D-…. Only these last two need no words.
+3. Who needs it? Roles, `owner/repository` where it is about one, or `all`.

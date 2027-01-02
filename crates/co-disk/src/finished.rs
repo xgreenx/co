@@ -74,9 +74,17 @@ use crate::{
     },
 };
 
+mod answers;
 mod holds;
 mod needed;
 
+pub use answers::Answers;
+pub(crate) use answers::Holds;
+use answers::{
+    Answer,
+    Says,
+    Stood,
+};
 use needed::Borrowed;
 
 /// The file in a folder in which its owner says, in a line, why it stays. It goes with the folder.
@@ -250,7 +258,11 @@ pub(crate) enum Unread {
 pub(crate) enum Judged {
     Ends(String),
     /// What is saved nowhere else; none for a folder without git.
-    Unsaved(Option<String>),
+    Unsaved(Option<Holds>),
+    /// Somebody outside it needs it.
+    Needed(Holds),
+    /// It stays as an earlier round found it.
+    Known(Answer),
     Stays(String),
     /// Somebody works there, or its pull request is open.
     Lives,
@@ -320,6 +332,23 @@ struct Of<'c> {
     path: &'c Path,
     /// What it is where git tells.
     checkout: Option<&'c Checkout>,
+    /// How it stood before it was judged, where a later round may go by that.
+    stood: Option<Stood>,
+}
+
+/// What a round wrote down so far.
+struct Notes {
+    round: Round,
+    answers: Answers,
+}
+
+/// A checkout before its judgement, with the folder that its owner has it in.
+struct Weighed {
+    owner: String,
+    checkout: Checkout,
+    /// None where GitHub did not say what it holds.
+    stood: Option<Stood>,
+    due: Result<Due, Unread>,
 }
 
 /// What GitHub says of one repository's commits.
@@ -359,21 +388,26 @@ impl Checkout {
 
 impl Finished<'_> {
     /// Judges each folder, but for those of `asked` without git, which their owners know of. With a `log` it deletes each
-    /// that goes right after it was judged, and first what an earlier round moved aside.
+    /// that goes right after it was judged, and first what an earlier round moved aside. One that stays by the `answers` of
+    /// earlier rounds is not looked into; this round's take their place.
     pub fn round(
         &self,
         asked: &BTreeMap<String, u64>,
+        answers: &mut Answers,
         log: Option<&RunLog>,
     ) -> io::Result<Round> {
         if let Some(log) = log {
             log.finish()?;
         }
-        let mut round = Round {
-            at: self.now.into(),
-            only_names: log.is_none(),
-            ends: Vec::new(),
-            asks: Vec::new(),
-            stays: Vec::new(),
+        let mut notes = Notes {
+            round: Round {
+                at: self.now.into(),
+                only_names: log.is_none(),
+                ends: Vec::new(),
+                asks: Vec::new(),
+                stays: Vec::new(),
+            },
+            answers: Answers::default(),
         };
         let folders = self.folders()?;
         let lent = self.lent();
@@ -382,6 +416,7 @@ impl Finished<'_> {
         let mut checkouts = Vec::new();
         for (owner, path) in folders {
             let name = self.disk.name(&path);
+            let mut stood = None;
             let folder = self.folder(&path, (&owner, &name));
             let judged = match folder {
                 Err(error) => Err(error.into()),
@@ -397,39 +432,75 @@ impl Finished<'_> {
                         name,
                         path: &path,
                         checkout: checkout.as_ref(),
+                        stood: None,
                     };
-                    self.settle(&mut round, of, judged, log);
+                    self.settle(&mut notes, of, judged, log);
                     continue;
                 }
-                Ok(Folder::Plain) => {
-                    self.plain(&path, asked.get(&name)).map_err(Unread::from)
-                }
+                Ok(Folder::Plain) => Stood::plain(&path)
+                    .and_then(|now| {
+                        let now = stood.insert(now);
+                        match self.known(answers, &name, now, None)? {
+                            Some(answer) if asked.get(&name).is_none() => {
+                                Ok(Judged::Known(answer))
+                            }
+                            _ => self.plain(&path, asked.get(&name)),
+                        }
+                    })
+                    .map_err(Unread::from),
             };
             let of = Of {
                 owner,
                 name,
                 path: &path,
                 checkout: None,
+                stood,
             };
-            self.settle(&mut round, of, judged, log);
+            self.settle(&mut notes, of, judged, log);
         }
         let told = self.told(checkouts.iter().map(|(_, checkout)| checkout));
         let states = self.states(checkouts.iter().map(|(_, one)| one), &told);
         let due = checkouts.into_iter().map(|(owner, checkout)| {
+            let mut stood = None;
             let due = match (&told[&checkout.repo], &states) {
                 (Err(why), _) | (_, Err(why)) => {
+                    // The next round that GitHub answers sees whether it still holds.
+                    if let Some(answer) = answers.0.get(&checkout.name) {
+                        let name = checkout.name.clone();
+                        notes.answers.0.insert(name, answer.clone());
+                    }
                     Ok(Due::Judged(Judged::Stays(why.clone())))
                 }
-                (Ok(told), Ok(states)) => self.due(&checkout, told, states, &empty),
+                (Ok(told), Ok(states)) => Stood::checkout(&checkout, told, states)
+                    .and_then(|now| {
+                        let now = stood.insert(now);
+                        self.known(answers, &checkout.name, now, Some(told))
+                    })
+                    .map_err(Unread::from)
+                    .and_then(|known| match known {
+                        Some(answer) => Ok(Due::Judged(Judged::Known(answer))),
+                        None => self.due(&checkout, told, states, &empty),
+                    }),
             };
-            (owner, checkout, due)
+            Weighed {
+                owner,
+                checkout,
+                stood,
+                due,
+            }
         });
-        let mut due: Vec<(String, Checkout, Result<Due, Unread>)> = due.collect();
+        let mut due: Vec<Weighed> = due.collect();
         let carriers = self.carriers_beyond(&due);
         // The clones come last. What is lent is read right before the first work tree goes, and again before the first clone.
-        due.sort_by_key(|(_, checkout, _)| !checkout.is_linked());
+        due.sort_by_key(|one| !one.checkout.is_linked());
         let (by_trees, by_clones) = (self.lent(), self.lent());
-        for (owner, checkout, due) in due {
+        for Weighed {
+            owner,
+            checkout,
+            stood,
+            due,
+        } in due
+        {
             let judged = match due {
                 Err(error) => Err(error),
                 Ok(Due::Judged(judged)) => Ok(judged),
@@ -448,11 +519,8 @@ impl Finished<'_> {
                                 .and_then(|known| known.get(commit))
                                 .is_some_and(|of| !of.is_empty())
                         };
-                        let lacks: Vec<&str> = beyond
-                            .iter()
-                            .filter(|(_, commit)| !is_known(commit))
-                            .map(|(name, _)| name.as_str())
-                            .collect();
+                        let mut lacks = beyond;
+                        lacks.retain(|(_, commit)| !is_known(commit));
                         let ends = (why, rests);
                         let lent = match checkout.is_linked() {
                             true => &by_trees,
@@ -467,22 +535,29 @@ impl Finished<'_> {
                 name: checkout.name.clone(),
                 path: &checkout.top,
                 checkout: Some(&checkout),
+                stood,
             };
-            self.settle(&mut round, of, judged, log);
+            self.settle(&mut notes, of, judged, log);
         }
+        let Notes {
+            mut round,
+            answers: found,
+        } = notes;
+        *answers = found;
         round.asks.sort_by_key(|ask| Reverse(ask.bytes));
         Ok(round)
     }
 
-    /// Writes down in `round` what was `judged` of a folder, and deletes it where it goes and there is a `log`.
+    /// Writes down in `notes` what was `judged` of a folder, and deletes it where it goes and there is a `log`.
     fn settle(
         &self,
-        round: &mut Round,
+        Notes { round, answers }: &mut Notes,
         Of {
             owner,
             name,
             path,
             checkout,
+            stood,
         }: Of<'_>,
         judged: Result<Judged, Unread>,
         log: Option<&RunLog>,
@@ -490,11 +565,42 @@ impl Finished<'_> {
         let why = match judged {
             Ok(Judged::Lives) => return,
             Ok(Judged::Stays(why)) => why,
-            Ok(Judged::Unsaved(unsaved)) => {
+            Ok(Judged::Known(answer)) => {
+                answers.0.insert(name.clone(), answer.clone());
+                match answer.says {
+                    Says::Unsaved { holds, bytes } => {
+                        round.asks.push(Asks {
+                            owner,
+                            name,
+                            ino: answer.stood.ino,
+                            unsaved: holds.map(|holds| holds.why),
+                            bytes,
+                        });
+                        return;
+                    }
+                    Says::Needed(holds) => holds.why,
+                }
+            }
+            Ok(Judged::Needed(holds)) => {
+                let why = holds.why.clone();
+                let at = round.at;
+                if let Some(stood) = stood {
+                    let says = Says::Needed(holds);
+                    answers.0.insert(name.clone(), Answer { at, stood, says });
+                }
+                why
+            }
+            Ok(Judged::Unsaved(holds)) => {
                 let held = fs::symlink_metadata(path)
                     .and_then(|held| Ok((held.ino(), Size::of(&[path.to_owned()])?)));
                 match held {
                     Ok((ino, bytes)) => {
+                        let unsaved = holds.as_ref().map(|holds| holds.why.clone());
+                        let at = round.at;
+                        if let Some(stood) = stood {
+                            let says = Says::Unsaved { holds, bytes };
+                            answers.0.insert(name.clone(), Answer { at, stood, says });
+                        }
                         round.asks.push(Asks {
                             owner,
                             name,
@@ -539,13 +645,13 @@ impl Finished<'_> {
             if !tracked.stdout.is_empty() {
                 return Ok(Judged::Stays(format!("its code has a file `{GIVEN_UP}`")));
             }
-            if let Some(why) = checkout.serves()? {
-                return Ok(Judged::Stays(why));
+            if let Some(holds) = checkout.serves()? {
+                return Ok(Judged::Stays(holds.why));
             }
         }
         // The owner's word speaks for their own work, and a clone may stand deeper in the folder.
-        if let Some(why) = Finished::lends(&fs::canonicalize(path)?, borrowed)? {
-            return Ok(Judged::Stays(why));
+        if let Some(holds) = Finished::lends(&fs::canonicalize(path)?, borrowed)? {
+            return Ok(Judged::Stays(holds.why));
         }
         Ok(match self.walked(path, None)? {
             Walked::Closed => Judged::Stays(CLOSED.to_owned()),
@@ -686,10 +792,10 @@ impl Finished<'_> {
     /// The pull requests of the commits of `due` that nothing else at GitHub holds, asked once for each repository.
     fn carriers_beyond(
         &self,
-        due: &[(String, Checkout, Result<Due, Unread>)],
+        due: &[Weighed],
     ) -> BTreeMap<Repo, Result<Carriers, String>> {
         let mut asked: BTreeMap<&Repo, BTreeSet<Sha>> = BTreeMap::new();
-        for (_, checkout, due) in due {
+        for Weighed { checkout, due, .. } in due {
             let Ok(Due::Ends { beyond, .. }) = due else {
                 continue;
             };
@@ -736,7 +842,6 @@ impl Finished<'_> {
         states: &ByPr<PrState>,
         empty: &LentRepo<'_>,
     ) -> Result<Due, Unread> {
-        let (lent, _) = empty.borrows_of(&checkout.top)?;
         let (mut prs, carried) = told.of(checkout);
         let open = |pr: &PullRequestRef| states.get(pr) == Some(&PrState::Open);
         if prs.iter().chain(&carried).any(open) {
@@ -745,7 +850,7 @@ impl Finished<'_> {
         // A commit of the main branch belongs to the request that brought it, and a clone that stands there to none.
         if prs.is_empty()
             && !carried.is_empty()
-            && !Finished::is_on_main(checkout, told, &lent)?
+            && !Finished::is_on_main(checkout, told, &empty.borrows_of(&checkout.top)?.0)?
         {
             prs = carried;
         }
@@ -768,6 +873,7 @@ impl Finished<'_> {
         if self.worked(checkout, rests)? {
             return Ok(Due::Judged(Judged::Lives));
         }
+        let (lent, _) = empty.borrows_of(&checkout.top)?;
         let commits = Finished::commits(checkout, &lent)?;
         let beyond = Finished::beyond(told, &commits, &lent)?;
         Ok(Due::Ends {
@@ -779,19 +885,35 @@ impl Finished<'_> {
     }
 
     /// What becomes of `checkout`, which goes for a reason after a time that nobody changed it, unless it holds something
-    /// unsaved. It had `commits`, and GitHub `lacks` those with these names. Git reads it from the repository `empty`;
-    /// `borrowed` is what clones borrow.
+    /// unsaved. It had `commits`, and GitHub `lacks` those. Git reads it from the repository `empty`; `borrowed` is what
+    /// clones borrow.
     fn judged(
         &self,
         checkout: &Checkout,
-        (why, rests): (String, SignedDuration),
-        (commits, lacks): (&[Named], &[&str]),
+        ends: (String, SignedDuration),
+        commits: (&[Named], &[Named]),
         (empty, borrowed): (&LentRepo<'_>, &Borrowed<'_>),
     ) -> Result<Judged, Unread> {
-        // Asked first: somebody may work there in the minutes that it takes.
-        if let Some(why) = Finished::lends(&checkout.top, borrowed)? {
-            return Ok(Judged::Stays(why));
+        // What clones borrow takes minutes to read, so it is asked only of one that goes otherwise.
+        let judged = self.looked_into(checkout, ends.clone(), commits, empty)?;
+        if !matches!(judged, Judged::Ends(_)) {
+            return Ok(judged);
         }
+        if let Some(holds) = Finished::lends(&checkout.top, borrowed)? {
+            return Ok(Judged::Needed(holds));
+        }
+        // Somebody may have worked there in those minutes.
+        self.looked_into(checkout, ends, commits, empty)
+    }
+
+    /// [`Finished::judged`] by the folder alone.
+    fn looked_into(
+        &self,
+        checkout: &Checkout,
+        (why, rests): (String, SignedDuration),
+        (commits, lacks): (&[Named], &[Named]),
+        empty: &LentRepo<'_>,
+    ) -> Result<Judged, Unread> {
         let (lent, _) = empty.borrows_of(&checkout.top)?;
         // GitHub was asked meanwhile of what it had before.
         if self.worked(checkout, rests)?
@@ -799,8 +921,8 @@ impl Finished<'_> {
         {
             return Ok(Judged::Lives);
         }
-        if let Some(why) = checkout.serves()? {
-            return Ok(Judged::Stays(why));
+        if let Some(holds) = checkout.serves()? {
+            return Ok(Judged::Needed(holds));
         }
         if let Some(unsaved) = self.unsaved(checkout, lacks, lent)? {
             return Ok(Judged::Unsaved(Some(unsaved)));

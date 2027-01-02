@@ -37,7 +37,7 @@ pub enum NoteCommand {
     Recheck(NoteRecheck),
     /// End a note for good. A better text is a new note that replaces it.
     End(NoteEnd),
-    /// Give a note the event that brings it; without a note, list those that no event brings, which `co recall` alone finds.
+    /// Give a note the event that brings it; without a note, list those that neither an event brings nor their writer said when they matter.
     Moment(NoteMomentArgs),
 }
 
@@ -152,7 +152,7 @@ impl NoteMomentArgs {
     ) -> Result<String, Refusal> {
         let (Some(id), Some(body)) = (self.id, self.body_file) else {
             let notes = Notes::of(office.store)?;
-            let bare = notes.live().filter(|standing| standing.event().is_none());
+            let bare = notes.unplaced();
             return Ok(bare
                 .map(|standing| {
                     format!("{} {}\n", standing.note.id, standing.note.form.text)

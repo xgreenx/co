@@ -119,7 +119,8 @@ impl Sources<'_> {
                 let quote = quote?;
                 let text = self.github.file_text(repository, path, DEFAULT).map_err(|error| {
                     Untold::Refused(Refusal::new(format!(
-                        "{path} in {repository} could not be read, so nothing is kept yet: {error}"
+                        "{path} in {repository} could not be read, so nothing is kept yet: {error}. A file is named by its owner, \
+                         repository and path"
                     )))
                 })?;
                 let text = text.ok_or_else(|| {

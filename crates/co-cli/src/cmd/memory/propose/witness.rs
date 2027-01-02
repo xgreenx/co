@@ -13,12 +13,18 @@ use std::{
     },
 };
 
-use co_core::OneLine as _;
+use co_core::{
+    ClosedTasks,
+    OneLine as _,
+};
 use co_ledger::notes::{
     Event,
+    Form,
     Place,
     Quotation,
     Shown,
+    Source,
+    Without,
 };
 use co_reader::Screen;
 use co_session::{
@@ -122,7 +128,7 @@ impl Stood {
         self.0.get(&asked).ok_or_else(|| asked.field().absent())
     }
 
-    /// The event a note is needed at, its line found and the event seen there.
+    /// The event that the writer names, its line found and the event seen there.
     pub fn event(&self, when: When) -> Result<Event, Wrong> {
         let When { event, seen } = when;
         if seen.is_none() {
@@ -232,6 +238,42 @@ impl<'p> Steps<'p> {
         Ok(Steps(steps))
     }
 
+    /// The places of the members' sessions that `form` and the `event` beside it quote, each by the line that gives it.
+    pub(crate) fn quoted<'f>(
+        form: &'f Form,
+        event: Option<&'f Event>,
+    ) -> Vec<(&'static str, &'f Place)> {
+        let mut named = Vec::new();
+        if let Source::Session(place) = &form.source {
+            named.push(("source", place));
+        }
+        match &form.without {
+            Without::Harm(place) => named.push(("without", place)),
+            Without::Steps { first, last, .. } => named
+                .extend([("without, first line", first), ("without, last line", last)]),
+            Without::Said { .. } | Without::Unshown { .. } => {}
+        }
+        if let Some(event) = event
+            && let Shown::At(place) = &event.seen
+        {
+            named.push(("seen", place));
+        }
+        named
+    }
+
+    /// The first of the `quoted` places whose step names one of the `closed` tasks.
+    pub(crate) fn kept<'f>(
+        &self,
+        quoted: &[(&str, &'f Place)],
+        closed: &ClosedTasks,
+    ) -> Option<&'f Place> {
+        let mut places = quoted.iter().map(|(_, place)| *place);
+        places.find(|place| {
+            let step = self.at(&place.session, &place.entry);
+            step.is_some_and(|step| step.is_kept(closed))
+        })
+    }
+
     /// The step at `entry` of `session`; none when no such step is kept.
     pub fn at(&self, session: &str, entry: &str) -> Option<&Around> {
         self.0.get(session)?.get(entry)
@@ -280,6 +322,11 @@ impl Around {
     /// What stands for words of the step itself where `screen` leaves out one of its texts.
     pub fn left_out(&self, screen: &Screen<'_>) -> Option<String> {
         self.step.iter().find_map(|text| screen.left_out(text))
+    }
+
+    /// Whether the step itself names one of the `closed` tasks.
+    fn is_kept(&self, closed: &ClosedTasks) -> bool {
+        self.step.iter().any(|text| closed.named(text).is_some())
     }
 
     /// What was called there, on one line.

@@ -20,6 +20,7 @@ use co_run::{
 use super::{
     Checkout,
     Finished,
+    Holds,
     Named,
     Told,
     Unread,
@@ -96,40 +97,52 @@ impl Finished<'_> {
         Ok(beyond.checked()?.stdout.is_empty())
     }
 
-    /// What `checkout` has that its deletion would destroy, GitHub `lacks` the commits with these names; none where that is
+    /// What `checkout` has that its deletion would destroy, `lacks` the commits that GitHub does not have; none where that is
     /// nothing.
     pub(crate) fn unsaved(
         &self,
         checkout: &Checkout,
-        lacks: &[&str],
+        lacks: &[Named],
         lent: LentRepo<'_>,
-    ) -> Result<Option<String>, Unread> {
+    ) -> Result<Option<Holds>, Unread> {
         let own = checkout.git.own();
         if let Some(step) = UNDER_WAY.iter().find(|step| own.join(step).exists()) {
-            return Ok(Some(format!("a step of git waits in it: `{step}`")));
+            let why = format!("a step of git waits in it: `{step}`");
+            return Ok(Some(Holds::by(why, &own.join(step))));
         }
         let listed = Finished::listed(&lent)?;
         if let Some(module) = Finished::module(&checkout.top, &listed)? {
-            return Ok(Some(format!(
-                "it holds a repository of its own: `{module}`"
-            )));
+            let why = format!("it holds a repository of its own: `{module}`");
+            return Ok(Some(Holds::by(why, &checkout.top.join(module))));
         }
         if !lacks.is_empty() {
-            let lacks: BTreeSet<String> = lacks
+            let named: BTreeSet<String> = lacks
                 .iter()
-                .map(|name| {
+                .map(|(name, _)| {
                     format!("`{}`", name.strip_prefix("refs/heads/").unwrap_or(name))
                 })
                 .collect();
-            let names = Finished::names(lacks.iter().map(String::as_str));
-            return Ok(Some(format!("GitHub lacks commits of {names}")));
+            let names = Finished::names(named.iter().map(String::as_str));
+            return Ok(Some(Holds {
+                why: format!("GitHub lacks commits of {names}"),
+                by: None,
+                lacks: lacks.iter().map(|(_, commit)| commit.clone()).collect(),
+            }));
         }
         let lent = lent.over(&checkout.top);
         let mut changed = self.changed(checkout, &lent)?;
         changed.extend(Finished::passed_over(&checkout.top, &listed, &lent)?);
-        Ok((!changed.is_empty()).then(|| {
-            let names = Finished::names(changed.iter().map(String::as_str));
-            format!("in no commit: {names}")
+        if changed.is_empty() {
+            return Ok(None);
+        }
+        let names = Finished::names(changed.iter().map(String::as_str));
+        // One that was deleted tells nothing by its absence.
+        let mut paths = changed.iter().map(|path| checkout.top.join(path));
+        let by = paths.find(|path| fs::symlink_metadata(path).is_ok());
+        Ok(Some(Holds {
+            why: format!("in no commit: {names}"),
+            by: by.map(|by| by.to_string_lossy().into_owned()),
+            lacks: Vec::new(),
         }))
     }
 

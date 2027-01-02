@@ -28,3 +28,13 @@ situations = false
 sentences = false
 reader = false
 dollars_a_day = 0.0
+
+# What the end of a row asks whoever did it, and whom: `"nobody"`, `"all"`, or a list of names. `asks` is for a sentence on what cost
+# time or surprised there that another would meet too. `drafts` shows each line of the member's own summary on what was tried and
+# failed, and asks nothing where there is none. A name stands in one of the two, and counts before `"all"` of the other. It stands in
+# the answer of `co finish`, or in the notice of the last merge, which wakes nobody, and comes once for each row. `co memory learned
+# <task>/<row>` takes the answer, and the task's log keeps who was asked and what came. Whoever neither names is asked for a note, and
+# nobody counts that.
+[row_end]
+asks = "nobody"
+drafts = "nobody"

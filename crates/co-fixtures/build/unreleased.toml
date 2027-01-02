@@ -317,3 +317,19 @@ why = "it costs money and time at each step of a member for whom the looks are o
 needs = "a trial that shows that the work gets better by it than by the best three as they are"
 by = "manager"
 switch = { file = "memory.toml", key = "looks.writer" }
+
+[[feature]]
+name = "the end of a row asks for a sentence"
+does = "whoever did a row is asked once what cost time or surprised there that another would meet too, and each answer is counted"
+why = "each answer costs the member a step, and nobody knows yet how many notes come of it"
+needs = "a trial with a few members that counts the answers, the notes and the tokens of a row"
+by = "manager"
+switch = { file = "memory.toml", key = "row_end.asks" }
+
+[[feature]]
+name = "the end of a row makes drafts of notes"
+does = "each line of a row's summary on what was tried and failed comes back to its writer as the draft of a note, once"
+why = "each answer costs the member a step, and nobody knows yet how many notes come of it"
+needs = "a trial with a few members that counts the drafts, the notes and the tokens of a row"
+by = "manager"
+switch = { file = "memory.toml", key = "row_end.drafts" }

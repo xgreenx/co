@@ -6,6 +6,7 @@ use co_core::{
     Build,
     ConfigError,
     Positions,
+    RowEnd,
     Switches,
 };
 use serde::Deserialize;
@@ -16,7 +17,7 @@ use crate::{
 };
 
 /// The table in the build folder.
-pub const FILE: &str = "memory.toml";
+pub const FILE: &str = co_core::MEMORY;
 
 /// `build/memory.toml`.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -34,6 +35,9 @@ pub struct MemoryToml {
     /// The looks for what fits a member's step.
     #[serde(default)]
     looks: LooksToml,
+    /// Whom the end of a row asks what the next one would meet too.
+    #[serde(default)]
+    row_end: RowEnd,
 }
 
 /// `[looks]`: how the daemon finds what fits a member's step. Each way costs money, and each is off where the file does not say
@@ -96,6 +100,7 @@ impl Switches for MemoryToml {
             model: _,
             describes,
             looks,
+            row_end,
         } = self;
         vec![
             ("only_way".to_owned(), (*only_way).into()),
@@ -105,6 +110,11 @@ impl Switches for MemoryToml {
             ("looks.sentences".to_owned(), looks.sentences.into()),
             ("looks.reader".to_owned(), looks.reader.into()),
             ("looks.writer".to_owned(), looks.writer.is_some().into()),
+            ("row_end.asks".to_owned(), row_end.asks_anybody().into()),
+            (
+                "row_end.drafts".to_owned(),
+                row_end.drafts_for_anybody().into(),
+            ),
         ]
     }
 }
