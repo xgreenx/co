@@ -540,6 +540,22 @@ impl Shelf {
         self.write((index.commit(), base), reading, Some(index))
     }
 
+    /// Keeps of `head`, whose code is that of `base`, what is kept of that; false where no index of it is. One that lacks a part
+    /// is not made again: the next one of the main branch brings it.
+    pub fn keep_as(&self, head: &Sha, base: &Sha) -> Result<bool, ShelfError> {
+        let Some(index) = self.read(base)? else {
+            return Ok(false);
+        };
+        let index = Index {
+            commit: head.clone(),
+            tests: self.tests(base)?,
+            remarks: self.remarks(base)?,
+            ..index
+        };
+        self.keep(&index, Some(base))?;
+        Ok(true)
+    }
+
     /// Keeps what `own` holds of `commit`; false where a build at `now` tells more of it, its list of tests too, and where `own`
     /// was read with other features.
     pub fn takes(
