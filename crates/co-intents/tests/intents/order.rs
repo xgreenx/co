@@ -1,0 +1,74 @@
+//! What ran before a place.
+
+use super::{
+    Says::{
+        Holds,
+        Not,
+        Open,
+    },
+    says,
+    told,
+    why,
+};
+
+#[test]
+fn one_call_stands_behind_another() {
+    assert_eq!(
+        says("find call of act\nmust after call of checked"),
+        told([
+            ("behind", Holds),
+            ("behind_ignored", Holds),
+            ("before", Not),
+            ("behind_on_one_way", Not),
+            ("behind_another", Holds),
+            ("behind_some", Open),
+            ("inner", Holds),
+            ("behind_closure", Open),
+            ("behind_handed", Open),
+            ("behind_given", Open),
+            ("behind_trait", Open),
+        ])
+    );
+}
+
+/// What a closure, a function that was handed on or a trait's function may run is no "never".
+#[test]
+fn one_call_never_stands_behind_another() {
+    assert_eq!(
+        says("find call of act\nmust not maybe after call of checked"),
+        told([
+            ("behind", Not),
+            ("behind_ignored", Not),
+            ("before", Holds),
+            ("behind_on_one_way", Not),
+            ("behind_another", Not),
+            ("behind_some", Open),
+            ("inner", Holds),
+            ("behind_closure", Open),
+            ("behind_handed", Open),
+            ("behind_given", Open),
+            ("behind_trait", Open),
+        ])
+    );
+}
+
+#[test]
+fn what_may_run_it_unseen_is_named() {
+    let why = |function: &str| {
+        why(&format!(
+            "find call of act\nwhere in {function}\nmust after call of checked"
+        ))
+    };
+    assert_eq!(
+        [
+            why("behind_closure"),
+            why("behind_given"),
+            why("behind_trait")
+        ],
+        [
+            "Iter::for_each is handed a function that runs it, line 238",
+            "a function that was handed on runs there, line 250",
+            "Gate::pass is a trait's function, and one type's runs it, line 267",
+        ]
+    );
+}

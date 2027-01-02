@@ -1,0 +1,94 @@
+//! What a value is made of.
+
+use super::{
+    Says::{
+        Holds,
+        Not,
+        Open,
+    },
+    says,
+    told,
+    why,
+};
+
+#[test]
+fn every_caller_gives_a_function_what_another_one_answers() {
+    assert_eq!(
+        says("find call of Store::write\nmust arg path from call of Home::path"),
+        told([
+            ("from_path", Holds),
+            ("from_fixed", Not),
+            ("from_one_of_two", Not),
+            ("from_path_or_fixed", Not),
+            ("from_last_write", Holds),
+            ("from_loop", Holds),
+            ("given", Holds),
+            ("given_wrongly", Not),
+            ("from_nobody", Open),
+            ("from_first_argument", Not),
+            ("in_closure", Holds),
+            ("in_loop_closure", Open),
+            ("from_cell", Open),
+            ("always", Holds),
+            ("never", Not),
+            ("sometimes", Open),
+            ("land", Not),
+            ("each", Open),
+        ])
+    );
+}
+
+#[test]
+fn a_value_may_come_from_another_source_on_each_way() {
+    assert_eq!(
+        says(
+            "find call of Store::write\n\
+             where in from_one_of_two or in from_path_or_fixed\n\
+             must arg path from call of Home::path or arg path from call of other_path"
+        ),
+        told([("from_one_of_two", Holds), ("from_path_or_fixed", Not)])
+    );
+}
+
+/// A value that comes from there on one of two ways is no value that does not come from there.
+#[test]
+fn not_from_means_on_no_way() {
+    assert_eq!(
+        says("find make of Record\nmust not field word from field Question::what"),
+        told([
+            ("from_what", Not),
+            ("from_either", Not),
+            ("from_neither", Holds)
+        ])
+    );
+}
+
+#[test]
+fn an_argument_is_named_by_its_number_too() {
+    assert_eq!(
+        says(
+            "find make of Record\nwhere in from_what\nmust arg 2 from field Question::what"
+        ),
+        told([("from_what", Holds)])
+    );
+}
+
+#[test]
+fn a_place_that_gives_it_otherwise_is_named() {
+    assert_eq!(
+        why("find call of Store::write\nwhere in given_wrongly\n\
+             must arg path from call of Home::path"),
+        "the caller of writes::given_wrongly gives it as path, at cases.rs:91: \
+         it is the fixed value \"/tmp\""
+    );
+}
+
+#[test]
+fn a_field_that_is_set_in_two_ways_names_both() {
+    assert_eq!(
+        why("find call of Store::write\nwhere in sometimes\n\
+             must arg path from call of Home::path"),
+        "it is read from Sometimes::path, which is set otherwise at cases.rs:164 than at \
+         cases.rs:168"
+    );
+}

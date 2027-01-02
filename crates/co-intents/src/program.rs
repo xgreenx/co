@@ -1,0 +1,417 @@
+//! The functions of all crates that were read, and where each is called, handed on and made.
+
+use crate::{
+    facts::{
+        Block,
+        Body,
+        Call,
+        CrateFacts,
+        End,
+        Makes,
+        Place,
+        Step,
+        Type,
+        Value,
+        Write,
+    },
+    names,
+};
+use std::{
+    cell::OnceCell,
+    collections::{
+        BTreeSet,
+        HashMap,
+    },
+};
+
+/// A place in the code: a write of a block, or the block's end, which comes behind its writes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(crate) struct Spot {
+    pub(crate) body: usize,
+    pub(crate) block: usize,
+    pub(crate) at: usize,
+}
+
+impl Place {
+    /// The field that it is, or that it lies in.
+    fn field(&self) -> Option<&str> {
+        self.steps.iter().rev().find_map(|step| match step {
+            Step::Field(path) => Some(path.as_str()),
+            Step::Variant(_) | Step::Part(_) => None,
+        })
+    }
+}
+
+/// A body with the ways between its blocks.
+pub(crate) struct Code<'f> {
+    pub(crate) facts: &'f Body,
+    /// The number of its crate.
+    home: usize,
+    before: OnceCell<Vec<Vec<usize>>>,
+}
+
+impl<'f> Code<'f> {
+    pub(crate) fn blocks(&self) -> &'f [Block] {
+        &self.facts.blocks
+    }
+
+    /// Where the code goes from the end of a block.
+    pub(crate) fn next(&self, block: usize) -> Vec<usize> {
+        match &self.blocks()[block].end {
+            End::Call(call) => call.next.into_iter().collect(),
+            End::Switch { values, other, .. } => {
+                values.iter().map(|(_, to)| *to).chain([*other]).collect()
+            }
+            End::Go { next } => next.clone(),
+            End::Return {} | End::Dead {} => Vec::new(),
+        }
+    }
+
+    /// The blocks that go to `block`.
+    pub(crate) fn before(&self, block: usize) -> &[usize] {
+        &self.before.get_or_init(|| {
+            let mut before = vec![Vec::new(); self.blocks().len()];
+            for from in 0..before.len() {
+                for to in self.next(from) {
+                    if !before[to].contains(&from) {
+                        before[to].push(from);
+                    }
+                }
+            }
+            before
+        })[block]
+    }
+
+    /// The blocks that run from the start of `from` on, `from` among them, where the way ends behind each of `stops`.
+    pub(crate) fn reached(&self, from: &[usize], stops: &BTreeSet<usize>) -> Vec<bool> {
+        let mut reached = vec![false; self.blocks().len()];
+        let mut todo = from.to_vec();
+        while let Some(block) = todo.pop() {
+            if !reached[block] {
+                reached[block] = true;
+                if !stops.contains(&block) {
+                    todo.extend(self.next(block));
+                }
+            }
+        }
+        reached
+    }
+
+    /// The blocks that may run once `block` has.
+    pub(crate) fn behind(&self, block: usize) -> Vec<bool> {
+        self.reached(&self.next(block), &BTreeSet::new())
+    }
+
+    /// Whether `block` may run a second time, other than to wait for an answer.
+    pub(crate) fn repeats(&self, block: usize) -> bool {
+        let behind = self.behind(block);
+        behind[block]
+            && !self.calls().any(|(at, call)| {
+                behind[at]
+                    && names::fits("Future::poll", &call.to)
+                    && self.behind(at)[block]
+            })
+    }
+
+    /// Its calls, each with its block.
+    pub(crate) fn calls(&self) -> impl Iterator<Item = (usize, &'f Call)> {
+        self.blocks()
+            .iter()
+            .enumerate()
+            .filter_map(|(at, block)| match &block.end {
+                End::Call(call) => Some((at, call)),
+                _ => None,
+            })
+    }
+
+    /// Its writes, each with its block and its place there.
+    pub(crate) fn writes(&self) -> impl Iterator<Item = (usize, usize, &'f Write)> {
+        self.blocks().iter().enumerate().flat_map(|(block, one)| {
+            one.writes
+                .iter()
+                .enumerate()
+                .map(move |(at, write)| (block, at, write))
+        })
+    }
+
+    /// Whether it is a closure's.
+    pub(crate) fn is_closure(&self) -> bool {
+        self.facts.path != self.facts.item
+    }
+
+    /// The name of what it is given as `local`.
+    pub(crate) fn given(&self, local: usize) -> String {
+        self.facts
+            .locals
+            .get(local)
+            .and_then(|local| local.0.clone())
+            .unwrap_or_else(|| format!("its argument {local}"))
+    }
+
+    /// What `place` is a part of, where it is a borrow that may change it.
+    pub(crate) fn lent(&self, value: &Value) -> Option<Place> {
+        let Value::Place(place) = value else {
+            return None;
+        };
+        let mut place = place.clone();
+        let changes = |place: &Place| {
+            place.steps.is_empty() && self.facts.locals[place.local].1.starts_with("&mut")
+        };
+        if !changes(&place) {
+            return None;
+        }
+        // Each borrow is written once, so a second look at one ends the way.
+        for _ in 0..self.facts.locals.len() {
+            let Some(from) = self.writes().find_map(|(_, _, write)| {
+                let whole = write.to == place;
+                match (&write.makes, write.of.as_slice()) {
+                    (Makes::Borrow | Makes::Same, [Value::Place(from)]) if whole => {
+                        Some(from)
+                    }
+                    _ => None,
+                }
+            }) else {
+                return (place.local <= self.facts.args).then_some(place);
+            };
+            if !changes(from) {
+                return Some(from.clone());
+            }
+            place = from.clone();
+        }
+        None
+    }
+}
+
+/// All crates that were read.
+pub struct Program<'f> {
+    crates: Vec<&'f str>,
+    pub(crate) bodies: Vec<Code<'f>>,
+    by_path: HashMap<&'f str, Vec<usize>>,
+    callers: HashMap<&'f str, Vec<Spot>>,
+    handed: HashMap<&'f str, Vec<Spot>>,
+    makers: HashMap<&'f str, Vec<Spot>>,
+    /// Where a field is given something by itself, and where it is lent to be changed.
+    setters: HashMap<&'f str, Vec<Spot>>,
+    lenders: HashMap<&'f str, Vec<Spot>>,
+    closures: HashMap<(usize, &'f str), Vec<Spot>>,
+    implementing: HashMap<&'f str, Vec<usize>>,
+    types: HashMap<&'f str, &'f Type>,
+}
+
+impl<'f> Program<'f> {
+    /// The crates whose facts these are.
+    pub fn new(facts: &'f [CrateFacts]) -> Self {
+        let mut program = Self {
+            crates: facts.iter().map(|one| one.name.as_str()).collect(),
+            bodies: Vec::new(),
+            by_path: HashMap::new(),
+            callers: HashMap::new(),
+            handed: HashMap::new(),
+            makers: HashMap::new(),
+            setters: HashMap::new(),
+            lenders: HashMap::new(),
+            closures: HashMap::new(),
+            implementing: HashMap::new(),
+            types: HashMap::new(),
+        };
+        program.crates.sort_unstable();
+        program.crates.dedup();
+        for (home, one) in facts.iter().enumerate() {
+            program
+                .types
+                .extend(one.types.iter().map(|one| (one.path.as_str(), one)));
+            for body in &one.bodies {
+                program.take(home, body);
+            }
+        }
+        program
+    }
+
+    fn take(&mut self, home: usize, body: &'f Body) {
+        let number = self.bodies.len();
+        put(&mut self.by_path, &body.path, number);
+        if let Some(of) = &body.implements {
+            put(&mut self.implementing, of, number);
+        }
+        for (block, one) in body.blocks.iter().enumerate() {
+            let spot = |at| Spot {
+                body: number,
+                block,
+                at,
+            };
+            for (at, write) in one.writes.iter().enumerate() {
+                match &write.makes {
+                    Makes::Made(path) => put(&mut self.makers, path, spot(at)),
+                    Makes::Closure(path) => {
+                        let made = self.closures.entry((home, path)).or_default();
+                        made.push(spot(at));
+                    }
+                    _ => {}
+                }
+                if let Some(field) = write.to.field() {
+                    put(&mut self.setters, field, spot(at));
+                }
+                let lends = write.makes == Makes::Borrow
+                    && body.locals[write.to.local].1.starts_with("&mut");
+                if let [Value::Place(of)] = write.of.as_slice()
+                    && lends
+                    && let Some(field) = of.field()
+                {
+                    put(&mut self.lenders, field, spot(at));
+                }
+                self.hand(&write.of, spot(at));
+            }
+            if let End::Call(call) = &one.end {
+                let end = spot(one.writes.len());
+                put(&mut self.callers, &call.to, end);
+                if call.real != call.to {
+                    put(&mut self.callers, &call.real, end);
+                }
+                if let Some(field) = call.result.field() {
+                    put(&mut self.setters, field, end);
+                }
+                self.hand(&call.args, end);
+            }
+        }
+        self.bodies.push(Code {
+            facts: body,
+            home,
+            before: OnceCell::new(),
+        });
+    }
+
+    fn hand(&mut self, values: &'f [Value], spot: Spot) {
+        for value in values {
+            if let Value::Function(path) = value {
+                put(&mut self.handed, path, spot);
+            }
+        }
+    }
+
+    /// The names of the crates.
+    pub fn crates(&self) -> &[&'f str] {
+        &self.crates
+    }
+
+    /// The body that runs as `path` where `from` names it; none where several could.
+    pub(crate) fn body(&self, from: usize, path: &str) -> Option<usize> {
+        let all = self.bodies_of(path);
+        let home = self.bodies[from].home;
+        let mut here = all.iter().filter(|one| self.bodies[**one].home == home);
+        match (here.next(), here.next(), all) {
+            (Some(one), None, _) | (None, None, [one]) => Some(*one),
+            _ => None,
+        }
+    }
+
+    /// The bodies with this path: a library and its program may share one, and so do functions that a macro writes.
+    pub(crate) fn bodies_of(&self, path: &str) -> &[usize] {
+        self.by_path.get(path).map_or(&[], Vec::as_slice)
+    }
+
+    /// Where a function is called, by its own path or as the trait's function that it is.
+    pub(crate) fn callers(&self, path: &str) -> &[Spot] {
+        self.callers.get(path).map_or(&[], Vec::as_slice)
+    }
+
+    /// Where a function is handed on as a value.
+    pub(crate) fn handed(&self, path: &str) -> &[Spot] {
+        self.handed.get(path).map_or(&[], Vec::as_slice)
+    }
+
+    /// Where a struct or a variant is made.
+    pub(crate) fn makers(&self, path: &str) -> &[Spot] {
+        self.makers.get(path).map_or(&[], Vec::as_slice)
+    }
+
+    /// Where a field is given something by itself.
+    pub(crate) fn setters(&self, field: &str) -> &[Spot] {
+        self.setters.get(field).map_or(&[], Vec::as_slice)
+    }
+
+    /// Where a field is lent to be changed.
+    pub(crate) fn lenders(&self, field: &str) -> &[Spot] {
+        self.lenders.get(field).map_or(&[], Vec::as_slice)
+    }
+
+    /// Where the closure with this body is made; none where several have its path.
+    pub(crate) fn maker(&self, closure: usize) -> Option<Spot> {
+        let code = &self.bodies[closure];
+        let made = self.closures.get(&(code.home, code.facts.path.as_str()))?;
+        match made.as_slice() {
+            [one] => Some(*one),
+            _ => None,
+        }
+    }
+
+    /// Our functions that a call of this trait's function may run.
+    pub(crate) fn implementing(&self, of: &str) -> &[usize] {
+        self.implementing.get(of).map_or(&[], Vec::as_slice)
+    }
+
+    pub(crate) fn type_of(&self, path: &str) -> Option<&'f Type> {
+        self.types.get(path).copied()
+    }
+
+    /// The call at the end of a spot's block.
+    pub(crate) fn call(&self, spot: Spot) -> Option<&'f Call> {
+        match &self.bodies[spot.body].blocks()[spot.block].end {
+            End::Call(call) => Some(call),
+            _ => None,
+        }
+    }
+
+    /// The write at a spot; none at a block's end.
+    pub(crate) fn write(&self, spot: Spot) -> Option<&'f Write> {
+        self.bodies[spot.body].blocks()[spot.block]
+            .writes
+            .get(spot.at)
+    }
+
+    /// The line of a spot; none at the end of a block that calls nothing.
+    pub(crate) fn line(&self, spot: Spot) -> Option<u32> {
+        let write = self.write(spot).map(|write| write.line);
+        write.or_else(|| self.call(spot).map(|call| call.line))
+    }
+
+    /// File and line of a spot.
+    pub(crate) fn told(&self, spot: Spot) -> String {
+        let body = self.bodies[spot.body].facts;
+        format!("{}:{}", body.file, self.line(spot).unwrap_or(body.line))
+    }
+
+    /// All functions that the code has, calls or hands on.
+    pub(crate) fn functions(&self) -> BTreeSet<&'f str> {
+        self.own()
+            .into_iter()
+            .chain(self.callers.keys().copied())
+            .chain(self.handed.keys().copied())
+            .filter(|path| !path.is_empty())
+            .collect()
+    }
+
+    /// The functions whose code was read.
+    pub(crate) fn own(&self) -> BTreeSet<&'f str> {
+        let item = |path: &&str| {
+            self.bodies_of(path)
+                .iter()
+                .any(|one| !self.bodies[*one].is_closure())
+        };
+        self.by_path.keys().copied().filter(item).collect()
+    }
+
+    /// The structs and variants that are made somewhere.
+    pub(crate) fn made(&self) -> BTreeSet<&'f str> {
+        self.makers.keys().copied().collect()
+    }
+
+    /// The enums whose variants are known.
+    pub(crate) fn enums(&self) -> BTreeSet<&'f str> {
+        let of = self.types.iter().filter(|(_, of)| !of.variants.is_empty());
+        of.map(|(path, _)| *path).collect()
+    }
+}
+
+fn put<'f, V>(into: &mut HashMap<&'f str, Vec<V>>, key: &'f str, value: V) {
+    into.entry(key).or_default().push(value);
+}
