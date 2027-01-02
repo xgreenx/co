@@ -121,7 +121,7 @@ mod away;
 #[cfg(target_os = "macos")]
 pub(crate) mod sandbox;
 
-type Outcome = Result<(), Box<dyn Error>>;
+type Outcome<T = ()> = Result<T, Box<dyn Error>>;
 
 /// The clippy that compiles in these tests: the one that they are built with, else what `cargo build --release` makes in its
 /// folder.
