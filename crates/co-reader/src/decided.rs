@@ -2,6 +2,7 @@
 //! prompt cache, which no second call would read.
 
 use std::{
+    borrow::Cow,
     path::PathBuf,
     time::Duration,
 };
@@ -37,8 +38,20 @@ use crate::session::{
 const PROMPT: &str = include_str!("decided.md");
 /// The schema of an [`Answer`].
 const SCHEMA: &str = include_str!("decided.json");
+/// The reason of a no in it that holds only where something was built.
+const BUILT: &str = r#""built", "#;
 /// How long a call may take.
 const DEADLINE: Duration = Duration::from_secs(150);
+
+/// A feature that a decision asked for.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct AskedFeature {
+    /// The sentence that says what it is.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub says: Option<String>,
+    /// Whether it was built; else it was given up.
+    pub built: bool,
+}
 
 /// What the model is shown of a decision.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
@@ -62,6 +75,8 @@ pub struct Decided {
     /// Why it is over; none while it holds.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub over: Option<String>,
+    /// What it asked to be built; empty where nobody named anything.
+    pub features: Vec<AskedFeature>,
     /// The decisions that it names.
     pub named: Vec<Opened>,
     /// The lines nearest to it that members read without any note.
@@ -124,6 +139,14 @@ pub struct Judge<'r> {
 }
 
 impl Decided {
+    /// The schema of its answer: `built` is one only where a feature was.
+    fn schema(&self) -> Cow<'static, str> {
+        match self.features.iter().any(|feature| feature.built) {
+            true => SCHEMA.into(),
+            false => SCHEMA.replace(BUILT, "").into(),
+        }
+    }
+
     /// `answer` as a yes or a no; else what is wrong with it.
     fn reuse(&self, answer: Answer) -> Result<Reuse, &'static str> {
         let Answer {
@@ -164,8 +187,9 @@ impl Judge<'_> {
     pub fn judge(&self, decided: &Decided) -> Result<(Reuse, Tokens), ReadError> {
         let dollars = self.dollars.to_string();
         let prompt = PROMPT.replace("{owner}", &OWNER);
+        let schema = decided.schema();
         let bounds = Bounds {
-            schema: SCHEMA,
+            schema: &schema,
             dollars: Some(&dollars),
             looks: None,
             blocks: false,
