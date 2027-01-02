@@ -13,19 +13,33 @@ use rustc_ast::{
     Arm,
     AssocItem,
     Attribute,
+    CRATE_NODE_ID,
     HasAttrs as _,
     Inline,
     Item,
     ItemKind,
-    MetaItemInner,
     ModKind,
     Stmt,
     StmtKind,
+    attr::data_structures::CfgEntry,
     visit::{
         self,
         AssocCtxt,
         Visitor,
     },
+};
+use rustc_attr_ir::target::{
+    AstTarget,
+    Target,
+};
+use rustc_attr_parsing::{
+    AttributeParser,
+    AttributeSafety,
+    CFG_TEMPLATE,
+    ShouldEmit,
+    eval_config_entry,
+    parse_cfg,
+    parser::AllowExprMetavar,
 };
 use rustc_parse::lexer::StripTokens;
 use rustc_session::Session;
@@ -121,9 +135,9 @@ impl Left<'_> {
         module: Option<PathBuf>,
     ) -> bool {
         let needs = attributes.iter().find_map(|one| {
-            let given = one.meta_item_list().unwrap_or_default();
-            let given = given.first().filter(|_| one.has_name(sym::cfg))?;
-            (!given.holds(self.sess)).then(|| (one.span, given.needs_test()))
+            let needs = one.condition(self.sess)?;
+            let holds = eval_config_entry(self.sess, &needs).as_bool();
+            (!holds).then(|| (one.span, needs.needs_test()))
         });
         let Some((needs, test)) = needs else {
             return false;
@@ -192,40 +206,48 @@ impl<'ast> Visitor<'ast> for Left<'_> {
     }
 }
 
-/// A condition of `cfg`.
+trait Attributes {
+    /// What this attribute asks, where it is a `cfg`.
+    fn condition(&self, sess: &Session) -> Option<CfgEntry>;
+}
+
+impl Attributes for Attribute {
+    fn condition(&self, sess: &Session) -> Option<CfgEntry> {
+        if !self.has_name(sym::cfg) {
+            return None;
+        }
+        AttributeParser::parse_single(
+            sess,
+            self,
+            self.span,
+            CRATE_NODE_ID,
+            AstTarget::None(Target::Crate),
+            None,
+            ShouldEmit::Nothing,
+            parse_cfg,
+            &CFG_TEMPLATE,
+            AllowExprMetavar::Yes,
+            AttributeSafety::Normal,
+        )
+    }
+}
+
 trait Condition {
     /// Whether it holds in a test alone.
     fn needs_test(&self) -> bool;
-
-    /// Whether it holds in the build of `sess`. One that is not known does.
-    fn holds(&self, sess: &Session) -> bool;
 }
 
-impl Condition for MetaItemInner {
+impl Condition for CfgEntry {
     fn needs_test(&self) -> bool {
-        let inner = self.meta_item_list().unwrap_or_default();
-        self.is_word() && self.has_name(sym::test)
-            || self.has_name(sym::all) && inner.iter().any(Condition::needs_test)
-            || self.has_name(sym::any)
-                && !inner.is_empty()
-                && inner.iter().all(Condition::needs_test)
-    }
-
-    fn holds(&self, sess: &Session) -> bool {
-        if let Some(is) = self.boolean_literal() {
-            return is;
-        }
-        let set = |value| {
-            let name = self.name();
-            name.is_none_or(|name| sess.config.contains(&(name, value)))
-        };
-        let mut inner = self.meta_item_list().unwrap_or_default().iter();
-        match (self.name(), self.value_str()) {
-            (Some(sym::all), _) => inner.all(|one| one.holds(sess)),
-            (Some(sym::any), _) => inner.any(|one| one.holds(sess)),
-            (Some(sym::not), _) => !inner.any(|one| one.holds(sess)),
-            (_, Some(value)) => set(Some(value)),
-            _ => !self.is_word() || set(None),
+        match self {
+            CfgEntry::All(all, _) => all.iter().any(Condition::needs_test),
+            CfgEntry::Any(any, _) => {
+                !any.is_empty() && any.iter().all(Condition::needs_test)
+            }
+            CfgEntry::NameValue { name, value, .. } => {
+                *name == sym::test && value.is_none()
+            }
+            CfgEntry::Not(..) | CfgEntry::Bool(..) | CfgEntry::Version(..) => false,
         }
     }
 }

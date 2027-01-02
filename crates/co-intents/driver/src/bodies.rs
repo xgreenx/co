@@ -41,6 +41,7 @@ use rustc_middle::{
         StatementKind,
         TerminatorKind,
         VarDebugInfoContents,
+        visit::Visitor,
     },
     ty::{
         self,
@@ -371,7 +372,17 @@ impl<'tcx> Reader<'tcx> {
         if let ty::FnDef(id, _) = value.ty().kind() {
             return Value::Function(self.path(*id));
         }
-        let text = with_no_trimmed_paths!(value.to_string());
+        let mut shown = Vec::new();
+        if let Const::Unevaluated(of, _) = value
+            && let Some(at) = of.promoted
+        {
+            // The compiler drew it out of the function: what it is made of says more than its name.
+            Constants(&mut shown).visit_body(&self.tcx.promoted_mir(of.def)[at]);
+        }
+        if shown.is_empty() {
+            shown.push(with_no_trimmed_paths!(value.to_string()));
+        }
+        let text = shown.join(", ");
         Value::Fixed(self.draft.name(text.chars().take(SHOWN).collect()))
     }
 
@@ -473,6 +484,15 @@ impl<'tcx> Reader<'tcx> {
             variants,
             fields: own,
         });
+    }
+}
+
+/// The constants in a body, as the compiler prints them.
+struct Constants<'a>(&'a mut Vec<String>);
+
+impl<'tcx> Visitor<'tcx> for Constants<'_> {
+    fn visit_const_operand(&mut self, one: &mir::ConstOperand<'tcx>, _: mir::Location) {
+        self.0.push(with_no_trimmed_paths!(one.const_.to_string()));
     }
 }
 
