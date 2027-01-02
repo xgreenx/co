@@ -26,6 +26,7 @@ use co_core::{
 };
 use co_ledger::notes::Event;
 use co_usage::{
+    Fault,
     Headless,
     HeadlessEnd,
     SignedIn as _,
@@ -375,14 +376,27 @@ pub enum ReadError {
     Unanswered {
         /// What it says.
         said: String,
+        /// What kept it from one.
+        fault: Fault,
         /// What it cost until then.
         spent: Tokens,
     },
+    /// claude ended and printed no result, so nobody knows what it cost.
+    #[error("the reader gave no answer: claude printed no result")]
+    Silent,
     /// Its answer is no verdict.
     #[error("{source}")]
     Unproved {
         /// Why.
         source: Unproved,
+        /// What it cost.
+        spent: Tokens,
+    },
+    /// Its answer fits its schema and says nothing that holds together.
+    #[error("the answer does not hold together: {why}")]
+    Askew {
+        /// Why.
+        why: &'static str,
         /// What it cost.
         spent: Tokens,
     },
@@ -394,8 +408,54 @@ impl ReadError {
         match self {
             ReadError::Unserved { spent }
             | ReadError::Unanswered { spent, .. }
-            | ReadError::Unproved { spent, .. } => Some(spent),
-            ReadError::Json { .. } | ReadError::Run(_) => None,
+            | ReadError::Unproved { spent, .. }
+            | ReadError::Askew { spent, .. } => Some(spent),
+            ReadError::Json { .. } | ReadError::Run(_) | ReadError::Silent => None,
+        }
+    }
+
+    /// Whether it keeps every note from a verdict for now, and not the one that was read alone.
+    pub fn stops_all(&self) -> bool {
+        match self {
+            ReadError::Run(error) => matches!(error, RunError::Spawn { .. }),
+            ReadError::Unanswered { fault, .. } => match fault {
+                Fault::SignIn | Fault::Model | Fault::Limit | Fault::Service => true,
+                Fault::Money | Fault::Other => false,
+            },
+            ReadError::Json { .. }
+            | ReadError::Unserved { .. }
+            | ReadError::Silent
+            | ReadError::Unproved { .. }
+            | ReadError::Askew { .. } => false,
+        }
+    }
+
+    /// Its kind, without a word of the session's, which may quote what it was shown.
+    pub fn kind(&self) -> String {
+        match self {
+            ReadError::Json { what, .. } => format!("the reader's {what} does not read"),
+            ReadError::Run(RunError::Spawn { .. }) => "claude did not start".to_owned(),
+            ReadError::Run(RunError::Timeout { deadline, .. }) => {
+                format!("claude ran past {deadline:?} and was ended")
+            }
+            ReadError::Run(_) => "claude did not run to its end".to_owned(),
+            ReadError::Unanswered { fault, .. } => {
+                let why = match fault {
+                    Fault::SignIn => {
+                        "claude's sign-in is refused, or nobody is signed in"
+                    }
+                    Fault::Model => "its model is not there, or not for this account",
+                    Fault::Money => "it spent all that one reading may cost",
+                    Fault::Limit => "the account's limit is reached",
+                    Fault::Service => "the vendor's service failed",
+                    Fault::Other => "its session ended without one",
+                };
+                format!("the reader gave no answer: {why}")
+            }
+            ReadError::Unserved { .. }
+            | ReadError::Silent
+            | ReadError::Unproved { .. }
+            | ReadError::Askew { .. } => self.to_string(),
         }
     }
 }
@@ -499,6 +559,28 @@ pub(crate) struct Heard<A> {
     pub(crate) ending: Option<HeadlessEnd<A>>,
 }
 
+/// The answer of a session that ended.
+pub(crate) trait Given<A> {
+    /// The answer in its schema, and what the session cost; else why there is none.
+    fn given(self) -> Result<(A, Tokens), ReadError>;
+}
+
+impl<A> Given<A> for HeadlessEnd<A> {
+    fn given(self) -> Result<(A, Tokens), ReadError> {
+        let (spent, fault) = (self.spent(), self.fault());
+        match self.structured_output {
+            Some(answer) => Ok((answer, spent)),
+            None => Err(ReadError::Unanswered {
+                fault,
+                said: self
+                    .result
+                    .unwrap_or_else(|| "claude ended without one".to_owned()),
+                spent,
+            }),
+        }
+    }
+}
+
 /// What a session that looks nothing up answered.
 pub(crate) trait Answered {
     /// The answer in its schema, else the session's exit code. Its price is logged beside `work`, what it was asked to
@@ -592,23 +674,12 @@ impl Reader<'_> {
         })?;
         let Some(ending) = ending else {
             done.checked()?;
-            return Err(ReadError::Unanswered {
-                said: "claude printed no result".to_owned(),
-                spent: Tokens::counted(0, 0, 0, 0),
-            });
+            return Err(ReadError::Silent);
         };
-        let spent = ending.spent();
+        let (answer, spent) = ending.given()?;
         if !served {
             return Err(ReadError::Unserved { spent });
         }
-        let Some(answer) = ending.structured_output else {
-            return Err(ReadError::Unanswered {
-                said: ending
-                    .result
-                    .unwrap_or_else(|| "claude ended without one".to_owned()),
-                spent,
-            });
-        };
         let session = Session {
             text: asked.text,
             replaces: !asked.replaces.is_empty(),

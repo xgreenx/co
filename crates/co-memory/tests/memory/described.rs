@@ -31,6 +31,7 @@ fn text(words: &str) -> Text {
         until: "somebody ends it".to_owned(),
         kept_by: None,
         task: None,
+        repositories: Vec::new(),
         says: None,
         file: None,
     }

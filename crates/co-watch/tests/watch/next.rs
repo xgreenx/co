@@ -9,6 +9,7 @@ use std::{
     convert::Infallible,
     fs,
     mem,
+    path::Path,
     slice,
     sync::{
         Arc,
@@ -201,6 +202,7 @@ use co_watch::{
     next::{
         Behind,
         Halted,
+        LateNote,
         Marked,
         Move,
         Next,
@@ -237,12 +239,14 @@ use co_watch::{
 use jiff::{
     SignedDuration,
     Timestamp,
+    tz::TimeZone,
 };
 use tempfile::TempDir;
 
 use crate::{
     letgo::LetGo,
     moves::room,
+    unjudged::KeepsNote as _,
 };
 
 /// The head a merge of main made on top of [`HEAD`].
@@ -375,11 +379,7 @@ impl Desk {
 
     /// The sources a look of [`OpenRequests`] reads from `github`, with this task's store and a fresh carry whose
     /// known commits lie in `cache`.
-    fn request_sources(
-        &self,
-        github: &Arc<FakeGitHub>,
-        cache: &std::path::Path,
-    ) -> RequestSources {
+    fn request_sources(&self, github: &Arc<FakeGitHub>, cache: &Path) -> RequestSources {
         let github = Arc::clone(github);
         let reading = github.clone();
         RequestSources {
@@ -718,6 +718,14 @@ fn every() -> Next {
             wait: "is held until you ask".to_owned(),
         }],
         unanswered: vec![RESEARCH.parse().expect("a research")],
+        unjudged: vec![
+            late("N-0003", false),
+            late("N-0004", true),
+            LateNote {
+                message: Some("M-0009".to_owned()),
+                ..late("N-0005", false)
+            },
+        ],
         rows: vec![
             row_taken("T-0001/Talk", "dev-9"),
             row_taken("T-0001/Files", "dev-4"),
@@ -737,6 +745,16 @@ fn taken(id: &str, by: &str) -> TakenBy {
         at: "2026-12-17T16:00:00+00:00".parse().expect("a moment"),
         acts: Vec::new(),
         missed: Vec::new(),
+    }
+}
+
+/// The note `id`, which waits for its reader.
+fn late(id: &str, spent: bool) -> LateNote {
+    LateNote {
+        id: id.parse().expect("a note"),
+        since: "2026-12-17T10:00:00+00:00".parse().expect("a moment"),
+        spent,
+        message: None,
     }
 }
 
@@ -783,6 +801,11 @@ fn the_report_prints_a_line_each() {
          confirm: T-0071: P-0008: Be brief: said to ask for nothing by lead-1; co decision confirm P-0008, or co \
          decision work P-0008 --features <file>\n\
          nobody builds: T-0071: Talk, Files: give each a row that names it\n\
+         note: N-0003 waits for its reader since 2026-12-17T10:00:00+00:00: `co memory read N-0003` reads it by hand\n\
+         note: N-0004 waits for its reader since 2026-12-17T10:00:00+00:00: the readings of today cost all that they \
+         may, so it is read tomorrow\n\
+         note: N-0005 waits for its reader since 2026-12-17T10:00:00+00:00: whoever may open M-0009 reads it by hand, \
+         by `co memory read N-0005`\n\
          held: T-0071: dev-4 holds https://github.com/o/r/pull/6 since 2026-12-17T10:00:00+00:00: it drops a store\n\
          CI red: https://github.com/o/r/pull/9\n\
          what GitHub told of the open requests is 7 minutes old\n\
@@ -851,6 +874,7 @@ fn a_late_question_stands_on_top_and_the_ask_that_carries_one_stands_there_once(
         own: Vec::new(),
         resting: Vec::new(),
         unanswered: Vec::new(),
+        unjudged: Vec::new(),
         rows: Vec::new(),
         behind: None,
         ..every()
@@ -1567,6 +1591,29 @@ impl WaitingQuestions for UnreadResearch {
     }
 }
 
+impl Desk {
+    /// What answers `co next`, with its records below `cache`.
+    fn nexts(&self, cache: &Path, standings: &Arc<OpenRequests>) -> Nexts {
+        Nexts {
+            store: Arc::clone(self.folder.shared().reading()),
+            staff: Arc::new(KeptStaff::of(Arc::clone(self.folder.shared().reading()))),
+            settings: settings(StaffLimits::default()),
+            standings: Arc::clone(standings),
+            movers: Arc::new(FoundLast::of(None)),
+            holds: Arc::new(Items(Vec::new())),
+            items: Arc::new(Items(vec![item("M-0008", true)])),
+            questions: Arc::new(OneQuestion),
+            raised: Arc::new(OneQuestion),
+            ledger: KeptLedger::of(Arc::clone(self.folder.shared().reading())),
+            taken: Arc::new(Taken(vec![taken("M-0009", "dev-9")])),
+            unanswered: Arc::new(OneResearch),
+            records: Records {
+                folder: cache.join("none"),
+            },
+        }
+    }
+}
+
 /// The daemon answers `co next` from its last look, as a process with a carry of its own reads it, and asks GitHub
 /// nothing, however long ago the look was: neither a `co next` nor a `co queue` after it compares two commits again.
 /// Break: read the checks, a merge state or a carry at the ask, leave out that nothing is
@@ -1612,23 +1659,7 @@ fn an_ask_after_a_look_asks_github_nothing() {
         Box::new(move || *time.lock().expect("no panic")),
     ));
     let standings = Arc::new(OpenRequests::of(room(cache.path())));
-    let nexts = Nexts {
-        store: Arc::clone(desk.folder.shared().reading()),
-        staff: Arc::new(KeptStaff::of(Arc::clone(desk.folder.shared().reading()))),
-        settings: settings(StaffLimits::default()),
-        standings: standings.clone(),
-        movers: Arc::new(FoundLast::of(None)),
-        holds: Arc::new(Items(Vec::new())),
-        items: Arc::new(Items(vec![item("M-0008", true)])),
-        questions: Arc::new(OneQuestion),
-        raised: Arc::new(OneQuestion),
-        ledger: KeptLedger::of(Arc::clone(desk.folder.shared().reading())),
-        taken: Arc::new(Taken(vec![taken("M-0009", "dev-9")])),
-        unanswered: Arc::new(OneResearch),
-        records: Records {
-            folder: cache.path().join("none"),
-        },
-    };
+    let nexts = desk.nexts(cache.path(), &standings);
     let queues = Queues {
         store: Arc::clone(desk.folder.shared().reading()),
         standings: standings.clone(),
@@ -4204,4 +4235,47 @@ fn developer_next_reads_no_plan_and_carries_the_hold() {
             .any(|why| why.contains("close or move on plan rows"))),
         "{moves:?}"
     );
+}
+
+/// Breaks: show the notes that wait to every member; show one kept just now; or leave out why one waits that the day's dollars hold
+/// back.
+#[test]
+fn a_team_lead_sees_the_notes_that_wait_too_long() {
+    let desk = Desk::open();
+    let store = desk.folder.shared();
+    let now = store.reading().now();
+    let day = SignedDuration::from_hours(24);
+    let [old, new] = [now - day, now].map(|at| {
+        let kept = store.keeps_note("ada", at.into());
+        kept.expect("a note")
+    });
+    for (key, role) in [("team-lead", "team-lead"), ("developer", "developer")] {
+        let line = hired(AT, &format!("local_{key}"), key, role);
+        let log =
+            store.write(|write| write.add_lines(FOLDER, slice::from_ref(&line), "staff"));
+        log.expect("the staff");
+    }
+    let cache = TempDir::new().expect("a folder");
+    let standings = Arc::new(OpenRequests::of(room(cache.path())));
+    let nexts = desk.nexts(cache.path(), &standings);
+    let late = |key: &str| {
+        let session = format!("local_{key}");
+        let asking = Asking {
+            name: member_name(key),
+            member: session.parse().expect("a session"),
+            session: session.parse().expect("a session"),
+        };
+        let next = Answer::<NextRoute>::answer(&nexts, &asking, ()).expect("the moves");
+        let late = next.unjudged.into_iter();
+        late.map(|one| (one.id, one.spent)).collect::<Vec<_>>()
+    };
+    assert_eq!(late("team-lead"), [(old, false)]);
+    assert_eq!(late("developer"), []);
+
+    let records = &nexts.records.folder;
+    fs::create_dir_all(records).expect("the records");
+    let today = now.to_zoned(TimeZone::UTC).date();
+    let spent = format!(r#"{{"told":{{"spent":"{today}"}},"posted":[]}}"#);
+    fs::write(records.join("unjudged-notes.json"), spent).expect("a record");
+    assert_eq!(late("team-lead"), [(old, true), (new, true)]);
 }

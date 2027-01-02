@@ -2,6 +2,7 @@
 //! then has it.
 
 use std::{
+    collections::BTreeMap,
     error::Error,
     fs,
     path::PathBuf,
@@ -9,17 +10,34 @@ use std::{
         Command,
         Output,
     },
+    sync::Arc,
 };
 
+use co_cli::cmd::memory::own::OwnReader;
 use co_core::{
     Approvals,
+    At,
     Build,
     Config,
+    Env,
 };
-use co_fixtures::Program as _;
+use co_fixtures::{
+    Program as _,
+    github::Repo as _,
+};
 use co_ledger::{
     Signature,
-    decisions::Decision,
+    decisions::{
+        Decision,
+        Ends,
+        Kept,
+        Ledger,
+        Level,
+        Message,
+        Moment,
+        OwnerAsked,
+        Reach,
+    },
     notes::{
         AnyOf,
         Checked,
@@ -28,6 +46,7 @@ use co_ledger::{
         Event,
         Form,
         How,
+        JUDGE,
         Move,
         Moving,
         Needed,
@@ -43,10 +62,33 @@ use co_ledger::{
         Without,
     },
 };
+use co_memory::finder::Purse;
+use co_messages::{
+    messages::{
+        mailroom::{
+            History,
+            Mailroom,
+        },
+        record::{
+            Record,
+            Sent,
+        },
+        room::Room,
+    },
+    msg::acted::AskedAct,
+};
 use co_store::{
     log::LogRow as _,
     store::Store,
 };
+use co_watch::{
+    decided::JudgesDecisions as _,
+    unjudged::{
+        Reading,
+        ReadsNotes as _,
+    },
+};
+use serde::Deserialize;
 use tempfile::TempDir;
 
 use crate::ran::short_home;
@@ -56,6 +98,9 @@ const REST: &str = r#""program":"","say":"","changes":[]"#;
 /// The ledger's log, and the time of its lines.
 const LOG: &str = "tasks/notes/events.jsonl";
 const AT: &str = "2026-12-22T14:00:00+00:00";
+
+/// The message that a note rests on.
+const MESSAGE: &str = "M-200001";
 
 type Outcome<T = ()> = Result<T, Box<dyn Error>>;
 
@@ -103,7 +148,118 @@ impl Stream for Found {
     }
 }
 
+/// What the daemon reads notes by, and the messages it opens.
+struct Own {
+    reader: OwnReader,
+    room: Arc<Room>,
+}
+
+impl Own {
+    /// Over the store of `desk`, where `ada` wrote to `to` what the note of [`Desk::rests_on_message`] quotes, with the settings
+    /// `reader` in place of the sample's where there are some.
+    fn of(desk: &Desk, to: &str, reader: Option<&str>) -> Outcome<Own> {
+        Own::over(desk, Own::sent(to)?, reader)
+    }
+
+    /// What `ada` wrote to `to`.
+    fn sent(to: &str) -> Outcome<Sent> {
+        Ok(Sent {
+            id: MESSAGE.parse()?,
+            at: AT.parse()?,
+            sender: "local_ada".to_owned(),
+            name: "ada".to_owned(),
+            to: vec![to.to_owned()],
+            address: to.to_owned(),
+            text: "The cellar: wait(30)".to_owned(),
+            files: Vec::new(),
+            meeting: None,
+            notice: true,
+            no_deadline: false,
+            answer: false,
+            reply: None,
+            moved_from: None,
+            asks_back: false,
+            acts: Vec::new(),
+            follows: None,
+            offer: false,
+            wake: None,
+            about: None,
+            from: None,
+            teller: None,
+        })
+    }
+
+    /// The same with the message `sent`.
+    fn over(desk: &Desk, sent: Sent, reader: Option<&str>) -> Outcome<Own> {
+        let history = History {
+            tasks: "9a8b7c".into(),
+            log: Vec::new(),
+        };
+        let folder = desk.folder("home/messages");
+        let room = Arc::new(Room::of(Mailroom::start(&folder, &history, AT.parse()?)?));
+        room.add(vec![Record::Sent(sent)])?;
+        let build = desk.folder("company/build");
+        let shipped = Build::compiled();
+        let build = match reader {
+            None => shipped,
+            Some(text) => {
+                fs::create_dir_all(&build)?;
+                desk.folder("company").init("main");
+                for file in fs::read_dir(shipped.path())? {
+                    let file = file?;
+                    std::os::unix::fs::symlink(
+                        file.path(),
+                        build.join(file.file_name()),
+                    )?;
+                }
+                let docs = shipped.path().with_file_name("docs");
+                std::os::unix::fs::symlink(docs, desk.folder("company/docs"))?;
+                fs::remove_file(build.join("reader.toml"))?;
+                fs::write(build.join("reader.toml"), text)?;
+                Build::at(build)
+            }
+        };
+        let path = format!("{}:/bin:/usr/bin", desk.folder("bin").display());
+        let env = Env(BTreeMap::from([
+            ("CO_STORE".into(), desk.folder("tasks").into()),
+            ("HOME".into(), desk.folder("home").into()),
+            ("PATH".into(), path.into()),
+        ]));
+        Ok(Own {
+            reader: OwnReader {
+                store: Arc::new(Store::folder(desk.folder("tasks"))),
+                build,
+                env,
+                room: Arc::clone(&room),
+                purse: Purse::at(desk.folder("home/paid.json")),
+            },
+            room,
+        })
+    }
+
+    /// The reading of the one note, whose writer is `local_dev-1`, claude printing `printed`.
+    fn read(&self, desk: &Desk, printed: &str) -> Outcome<Reading> {
+        fs::write(desk.folder("home/printed"), printed)?;
+        let now = AT.parse::<At>()?.into();
+        Ok(self
+            .reader
+            .read("N-0001".parse()?, Some("local_dev-1"), now))
+    }
+}
+
 impl Desk {
+    /// Makes the one note, waiting, rest on the message [`MESSAGE`].
+    fn rests_on_message(&self) -> Outcome {
+        let form = Form {
+            source: Source::Message {
+                id: MESSAGE.to_owned(),
+                quote: "wait(30)".to_owned(),
+            },
+            ..Form::from(Desk::form("run waits 30 s.", Vec::new(), None)?)
+        };
+        self.wait(form.checked(&approvals()?)?)
+    }
+
     fn open() -> Outcome<Desk> {
         Desk::with(None)
     }
@@ -300,10 +456,25 @@ fn a_note_that_passes_goes_live_and_one_that_does_not_ends_with_the_reason() -> 
     Ok(())
 }
 
-/// The reader sees the decision a note rests on. A note on one that stays with a closed task's members is turned away before any
-/// session reads it. Break: hand it to the reader.
+/// What the reader is given of a note, as far as the tests read it.
+#[derive(Deserialize)]
+struct Given {
+    have: Vec<Opened>,
+    opened: Vec<Opened>,
+}
+
+/// One text of it.
+#[derive(Deserialize)]
+struct Opened {
+    text: String,
+}
+
+/// The reader sees the decision a note rests on with all of the owner's words, and not among what we have already. A note on one
+/// that stays with a closed task's members is turned away before any session reads it. Break: hand it to the reader; or show it
+/// the first line of the words alone.
 #[test]
 fn a_closed_tasks_decision_stays_out_of_the_reader_s_prompt() -> Outcome {
+    const LAST: &str = "attic stays open";
     let desk = Desk::open()?;
     fs::create_dir_all(desk.folder("tasks/decisions"))?;
     for (task, shown) in [("", true), ("T-0008", false)] {
@@ -311,7 +482,7 @@ fn a_closed_tasks_decision_stays_out_of_the_reader_s_prompt() -> Outcome {
             id: "P-0001".parse()?,
             at: AT.parse()?,
             said: "2026-12-20".parse()?,
-            words: "w".to_owned(),
+            words: format!("{}\nbut the {LAST}", "Ask the cook first. ".repeat(20)),
             settles: "the cellar key".to_owned(),
             task: Some(task.to_owned()).filter(|task| !task.is_empty()),
             source: "chat:1".parse()?,
@@ -343,6 +514,18 @@ fn a_closed_tasks_decision_stays_out_of_the_reader_s_prompt() -> Outcome {
         assert_eq!(done.status.code(), Some(0), "{done:?}");
         let asked = fs::read_to_string(desk.folder("home/asked")).unwrap_or_default();
         assert_eq!(asked.contains("the cellar key"), shown, "{asked}");
+        if shown {
+            let asked: Given = serde_json::from_str(&asked)?;
+            let told = |parts: &[Opened]| {
+                parts
+                    .iter()
+                    .any(|part| part.text.contains("the cellar key"))
+            };
+            assert!(told(&asked.opened), "its source is there to judge it by");
+            let whole = asked.opened.iter().any(|part| part.text.contains(LAST));
+            assert!(whole, "the owner's words are there to their end");
+            assert!(!told(&asked.have), "its own source is no double of it");
+        }
         assert_eq!(desk.note()?.0 == State::Live, shown);
         if shown {
             fs::remove_file(desk.folder("home/asked"))?;
@@ -706,6 +889,421 @@ fn whoever_works_on_a_closed_task_in_any_way_is_asked_nothing() -> Outcome {
         assert_eq!(done.status.code(), Some(code), "{actions:?}: {done:?}");
         let said = String::from_utf8(done.stderr)?;
         assert_eq!(said.contains("stay with its members"), code == 1, "{said}");
+    }
+    Ok(())
+}
+
+/// The daemon opens every message, its writer only their own. Breaks: open it by the rights of a member, and the note waits for
+/// good; write the reader's words into the log, which more may read than the message; or tell them to a writer who may not open it.
+#[test]
+fn the_daemon_reads_a_note_that_rests_on_a_message_and_tells_who_may_open_it() -> Outcome
+{
+    let rest = r#""program":"","say":"The cellar waits 60 s.","changes":[]"#;
+    for (to, opens) in [("local_dev-1", true), ("local_bob", false)] {
+        let desk = Desk::open()?;
+        desk.rests_on_message()?;
+        let own = Own::of(&desk, to, None)?;
+        let Reading::Done(said) = own.read(&desk, &Found::Outdated.stream(rest))? else {
+            return Err("it is read".into());
+        };
+        let asked = fs::read_to_string(desk.folder("home/asked"))?;
+        assert!(asked.contains("The cellar: wait(30)"), "{asked}");
+        assert!(said.starts_with("N-0001 is turned away"), "{said}");
+        assert_eq!(said.contains("60 s"), opens, "{said}");
+        let (state, because) = desk.note()?;
+        assert_eq!(state, State::Ended(End::Moved(Ending::Refused)));
+        let because = because.ok_or("a reason")?;
+        assert!(
+            because.contains(MESSAGE) && !because.contains("60 s"),
+            "{because}"
+        );
+        assert!(own.room.message(MESSAGE.parse()?)?.is_some());
+    }
+    Ok(())
+}
+
+/// Breaks: let a text go live that the reader put right by a message its writer may not open; or keep the reader's topic, which is
+/// its words too.
+#[test]
+fn what_the_reader_writes_by_a_message_the_writer_may_not_open_stays_out_of_the_note()
+-> Outcome {
+    let mended = r#""program":"","say":"It waits 60 s.","changes":[{"was":"30 s","now":"60 s","proof":1,"quote":"fn run"}],"same":{"holds":true,"why":"w","proof":[]}"#;
+    let desk = Desk::open()?;
+    desk.rests_on_message()?;
+    let own = Own::of(&desk, "local_bob", None)?;
+    let read = own.read(&desk, &Found::Outdated.stream(mended))?;
+    assert!(matches!(read, Reading::Done(_)), "{read:?}");
+    assert_eq!(desk.note()?.0, State::Ended(End::Moved(Ending::Refused)));
+    assert!(!fs::read_to_string(desk.folder(LOG))?.contains("60 s"));
+
+    let desk = Desk::open()?;
+    desk.rests_on_message()?;
+    let own = Own::of(&desk, "local_bob", None)?;
+    own.read(&desk, &Found::Sound.stream(REST))?;
+    assert_eq!(desk.note()?.0, State::Live);
+    assert!(!fs::read_to_string(desk.folder(LOG))?.contains("Why does run hang?"));
+    Ok(())
+}
+
+/// A reading takes its whole price before it begins and gives back what it did not cost. Breaks: read without `dollars_a_day`;
+/// begin one past it; count none that failed; or count a reading whole that cost a tenth.
+#[test]
+fn the_daemon_reads_within_the_dollars_of_a_day() -> Outcome {
+    let settings = |day: &str| {
+        format!("model = \"claude-opus-5-6\"\ndollars = 1.0\n{day}[repositories]\n")
+    };
+    let desk = Desk::open()?;
+    let off = Own::of(&desk, "local_dev-1", Some(&settings("")))?;
+    assert_eq!(off.read(&desk, "")?, Reading::Off);
+    let file = desk.folder("company/build/reader.toml");
+    for wrong in [settings("dollars_a_day = 0.5\n"), "dollars = ".to_owned()] {
+        fs::write(&file, wrong)?;
+        let stopped = off.read(&desk, "")?;
+        assert!(matches!(stopped, Reading::Stopped(_)), "{stopped:?}");
+    }
+    fs::remove_file(file)?;
+    assert_eq!(off.read(&desk, "")?, Reading::Off, "no reader is set up");
+    assert!(!desk.folder("home/asked").exists());
+
+    let desk = Desk::open()?;
+    let own = Own::of(
+        &desk,
+        "local_dev-1",
+        Some(&settings("dollars_a_day = 1.95\n")),
+    )?;
+    let sound = Found::Sound.stream(REST);
+    let read = own.read(&desk, &sound)?;
+    assert!(matches!(read, Reading::Done(_)), "{read:?}");
+    // A tenth of a dollar is gone, so another whole one fits; what never said its price counts whole.
+    desk.wait(Desk::form("run waits 30 s.", Vec::new(), None)?)?;
+    let silent = own.read(&desk, "")?;
+    assert!(matches!(silent, Reading::Failed(_)), "{silent:?}");
+    assert_eq!(desk.note()?.0, State::Waiting);
+    assert_eq!(own.read(&desk, &sound)?, Reading::Spent);
+    Ok(())
+}
+
+/// Breaks: judge a message by its words and its address alone, and one that was sent from the work on a closed task, is about it, asks
+/// for an act on it or lay there before is handed to the reader.
+#[test]
+fn a_message_of_a_closed_task_s_work_reaches_no_reader() -> Outcome {
+    let about = Sent {
+        about: Some("T-0008/Key".parse()?),
+        ..Own::sent("local_dev-1")?
+    };
+    let from = Sent {
+        from: Some("developer/work/T-0008/Key".parse()?),
+        ..Own::sent("local_dev-1")?
+    };
+    let lay_at = Sent {
+        moved_from: Some("developer/work/T-0008/Key".to_owned()),
+        ..Own::sent("local_dev-1")?
+    };
+    let asks = |act| -> Outcome<Sent> {
+        Ok(Sent {
+            acts: vec![act],
+            ..Own::sent("local_dev-1")?
+        })
+    };
+    let take = asks(AskedAct::Take("T-0008/Key".parse()?))?;
+    let end = asks(AskedAct::End("T-0008/Key".parse()?))?;
+    for sent in [about, from, lay_at, take, end] {
+        let desk = Desk::open()?;
+        desk.rests_on_message()?;
+        let own = Own::over(&desk, sent, None)?;
+        let read = own.read(&desk, &Found::Sound.stream(REST))?;
+        assert!(matches!(read, Reading::Done(_)), "{read:?}");
+        assert!(!desk.folder("home/asked").exists(), "no session began");
+        assert_eq!(desk.note()?.0, State::Ended(End::Moved(Ending::Refused)));
+    }
+    Ok(())
+}
+
+/// What claude says as it ends without an answer may quote what it was shown. Breaks: hand those words on where the note rests on a
+/// message; leave them out of every other one; or take what the vendor refuses every
+/// session, such as at the account's limit, for the failure of one note.
+#[test]
+fn a_failed_reading_tells_no_word_that_may_be_of_a_message() -> Outcome {
+    let ends = |more: &str| {
+        format!(
+            r#"{{"type":"system","subtype":"init","tools":["mcp__look__read"]}}
+{{"type":"result",{more}"result":"The cellar: wait(30) is unclear","total_cost_usd":0.1}}"#
+        )
+    };
+    for on_message in [true, false] {
+        let desk = Desk::open()?;
+        if on_message {
+            desk.rests_on_message()?;
+        }
+        let own = Own::of(&desk, "local_dev-1", None)?;
+        let Reading::Failed(why) = own.read(&desk, &ends(""))? else {
+            return Err("it failed".into());
+        };
+        assert_eq!(why.contains("cellar"), !on_message, "{why}");
+        assert_eq!(why.contains(MESSAGE), on_message, "{why}");
+        for (status, stops_all) in [
+            (400, false),
+            (401, true),
+            (404, true),
+            (429, true),
+            (529, true),
+        ] {
+            let refused =
+                ends(&format!(r#""is_error":true,"api_error_status":{status},"#));
+            let (why, all) = match own.read(&desk, &refused)? {
+                Reading::Stopped(why) => (why, true),
+                Reading::Failed(why) => (why, false),
+                other => return Err(format!("{status}: {other:?}").into()),
+            };
+            assert_eq!(all, stops_all, "{status}: {why}");
+            assert_eq!(why.contains("cellar"), !on_message, "{why}");
+        }
+        assert_eq!(desk.note()?.0, State::Waiting);
+    }
+    Ok(())
+}
+
+/// What a judging prints that says a decision is a yes, or none to use again.
+fn judged(is_yes: bool) -> String {
+    let rest = match is_yes {
+        true => {
+            r#""reuse":true,"no":"","text":"No release on Fridays.","when":"You plan a release.""#
+        }
+        false => r#""reuse":false,"no":"built","text":"","when":"""#,
+    };
+    format!(
+        r#"{{"type":"result","result":"","total_cost_usd":0.02,"structured_output":{{"why":"it stands",{rest},"roles":[],"repositories":[]}}}}"#
+    )
+}
+
+impl Desk {
+    /// Records P-0001, which holds for a repository until another replaces it.
+    fn decides(&self) -> Outcome {
+        self.decides_on(None, None)
+    }
+
+    /// The same, said in `message` as an answer to `question`.
+    fn decides_on(
+        &self,
+        message: Option<Message>,
+        question: Option<OwnerAsked>,
+    ) -> Outcome {
+        let level = Level::Repository("ada/company".parse()?);
+        let decision = Decision {
+            id: "P-0001".parse()?,
+            at: AT.parse()?,
+            said: "2026-12-20".parse()?,
+            words: message
+                .as_ref()
+                .map_or("never on a Friday", |message| &message.text)
+                .to_owned(),
+            settles: "No release on Fridays".to_owned(),
+            task: None,
+            source: "chat:1".parse()?,
+            supersedes: None,
+            reach: Some(Reach::of(level, Ends::Replaced)?),
+            keeps: None,
+            wanted: None,
+            parts: Default::default(),
+            named: Vec::new(),
+            word: None,
+            message: message.as_ref().map(|message| message.id.clone()),
+            question,
+            by: None,
+            asked: None,
+        };
+        fs::create_dir_all(self.folder("tasks/decisions"))?;
+        let mut line = decision.log_line().line()? + "\n";
+        if let Some(kept) = message.and_then(|message| Ledger::default().keep(&message)) {
+            line += &(kept.line()? + "\n");
+        }
+        Ok(fs::write(
+            self.folder("tasks/decisions/events.jsonl"),
+            line,
+        )?)
+    }
+
+    /// Whether P-0001 is to be judged still.
+    fn is_due(&self) -> Outcome<bool> {
+        let store = Store::folder(self.folder("tasks"));
+        let ledger = Ledger::of(&store)?;
+        let decision = ledger.recorded("P-0001".parse()?).ok_or("no decision")?;
+        let moment = Moment::at(&store, "2026-12-22".parse()?);
+        Ok(ledger.to_judge(decision, &moment).is_some())
+    }
+}
+
+impl Own {
+    /// The judging of P-0001, claude printing `printed`.
+    fn judge(&self, desk: &Desk, printed: &str) -> Outcome<Reading> {
+        fs::write(desk.folder("home/printed"), printed)?;
+        let now = AT.parse::<At>()?.into();
+        Ok(self.reader.judge("P-0001".parse()?, now))
+    }
+}
+
+/// What was marked as a closed task's, in the owner's words or in what they were asked, reaches no model, and the rest does.
+/// Breaks: hand over either as it was recorded.
+#[test]
+fn a_part_that_stays_with_a_closed_task_is_shown_to_no_judge() -> Outcome {
+    let desk = Desk::open()?;
+    let task = "T-0008".parse()?;
+    let text = "never on a Friday, and the cellar stays shut".to_owned();
+    let kept = Kept::of(&task, "the cellar stays shut", &text);
+    let message = Message {
+        id: "7c9e6679-7425-40de-944b-e07fc1f90ae7".parse()?,
+        session: "550e8400-e29b-41d4-a716-446655440000".to_owned(),
+        at: AT.parse()?,
+        text,
+        kept: kept.into_iter().collect(),
+    };
+    let text = "When do we release, and who has the attic key?".to_owned();
+    let kept = Kept::of(&task, "who has the attic key", &text);
+    let question = OwnerAsked {
+        item: None,
+        task: None,
+        text,
+        kept: kept.into_iter().collect(),
+    };
+    desk.decides_on(Some(message), Some(question))?;
+    Own::of(&desk, "local_dev-1", None)?.judge(&desk, &judged(false))?;
+    let asked = fs::read_to_string(desk.folder("home/asked"))?;
+    for shown in ["never on a Friday", "When do we release"] {
+        assert!(asked.contains(shown), "{asked}");
+    }
+    for kept in ["cellar", "attic"] {
+        assert!(!asked.contains(kept), "{asked}");
+    }
+    Ok(())
+}
+
+/// Breaks: keep a yes live without its reader, or for other repositories than the decision holds for; keep a note of a no; or
+/// forget either, and the decision is paid for again.
+#[test]
+fn a_yes_waits_as_a_note_for_its_reader_and_a_no_leaves_none() -> Outcome {
+    for is_yes in [true, false] {
+        let desk = Desk::open()?;
+        fs::remove_file(desk.folder(LOG))?;
+        desk.decides()?;
+        let own = Own::of(&desk, "local_dev-1", None)?;
+        let said = own.judge(&desk, &judged(is_yes))?;
+        assert!(matches!(said, Reading::Done(_)), "{said:?}");
+        assert!(
+            fs::read_to_string(desk.folder("home/asked"))?.contains("never on a Friday")
+        );
+        assert!(!desk.is_due()?);
+        let notes = Notes::of(&Store::folder(desk.folder("tasks")))?;
+        let waiting: Vec<_> = notes.waiting().map(|one| &one.note).collect();
+        let [note] = waiting.as_slice() else {
+            assert!(!is_yes && waiting.is_empty(), "{waiting:?}");
+            continue;
+        };
+        assert!(is_yes);
+        assert_eq!(note.by, JUDGE);
+        let id = "P-0001".parse()?;
+        assert_eq!(note.form.source, Source::Decision { id });
+        assert_eq!(note.form.repositories, ["ada/company"]);
+        assert_eq!(
+            note.form.needed,
+            Needed::Topic(Topic::when("You plan a release."))
+        );
+    }
+    Ok(())
+}
+
+/// The call runs while others write. Breaks: write what the model said of words that no longer stand, or of a decision that
+/// was taken back meanwhile.
+#[test]
+fn a_decision_that_changes_while_it_is_judged_gets_no_word_of_it() -> Outcome {
+    let sorted = r#"{"v":1,"kind":"sorted","id":"P-0001","reach":{"level":"company","ends":"replaced"},"by":"manager","at":"2026-12-22T14:00:00+00:00"}"#;
+    let used = sorted.replace("replaced", "used");
+    let ended = r#"{"v":1,"kind":"ended","id":"P-0001","why":"it was wrong","by":"manager","at":"2026-12-22T14:00:00+00:00"}"#;
+    for (before, meanwhile) in [("", sorted), (&used, ended)] {
+        let desk = Desk::open()?;
+        fs::remove_file(desk.folder(LOG))?;
+        desk.decides()?;
+        let log = desk.folder("tasks/decisions/events.jsonl");
+        let whole = fs::read_to_string(&log)?;
+        fs::write(&log, format!("{whole}{before}\n"))?;
+        fs::write(desk.folder("home/meanwhile"), format!("{meanwhile}\n"))?;
+        desk.folder("bin/claude").script(&format!(
+            "#!/bin/sh\ncat > /dev/null\ncat \"$HOME/meanwhile\" >> '{}'\ncat \"$HOME/printed\"\n",
+            log.display()
+        ))?;
+        let own = Own::of(&desk, "local_dev-1", None)?;
+        let said = own.judge(&desk, &judged(true))?;
+        assert!(matches!(said, Reading::Done(_)), "{said:?}");
+        assert!(desk.is_due()?, "it is judged as it reads now");
+        assert!(!desk.folder(LOG).exists(), "no note was written");
+    }
+    Ok(())
+}
+
+/// Break: show why a decision is over, what was to end it, or the title of its task, where that names a closed task.
+#[test]
+fn a_reason_that_names_a_closed_task_is_shown_to_no_judge() -> Outcome {
+    let desk = Desk::open()?;
+    desk.decides()?;
+    let log = desk.folder("tasks/decisions/events.jsonl");
+    let whole = fs::read_to_string(&log)?;
+    let at = r#""by":"manager","at":"2026-12-22T14:00:00+00:00""#;
+    let lines = [
+        format!(
+            r#"{{"v":1,"kind":"sorted","id":"P-0001","reach":{{"level":"company","ends":"used"}},{at}}}"#
+        ),
+        format!(
+            r#"{{"v":1,"kind":"ended","id":"P-0001","why":"T-0008 took the cellar",{at}}}"#
+        ),
+    ];
+    fs::write(&log, format!("{whole}{}\n", lines.join("\n")))?;
+    let own = Own::of(&desk, "local_dev-1", None)?;
+    own.judge(&desk, &judged(false))?;
+    let asked = fs::read_to_string(desk.folder("home/asked"))?;
+    assert!(
+        asked.contains("ended by hand") && !asked.contains("cellar"),
+        "{asked}"
+    );
+    let when = lines[0].replace(r#""used""#, r#"{"when":"T-0009 is found"}"#);
+    fs::write(&log, format!("{whole}{when}\n{}\n", lines[1]))?;
+    own.judge(&desk, &judged(false))?;
+    let asked = fs::read_to_string(desk.folder("home/asked"))?;
+    assert!(
+        asked.contains("never on a Friday") && !asked.contains("is found"),
+        "{asked}"
+    );
+    Ok(())
+}
+
+/// Breaks: judge without `[decided]`; take it without a day's dollars, which it would never have; or pay from a purse of its own.
+#[test]
+fn judgements_are_paid_out_of_the_readings_day() -> Outcome {
+    let settings = |day: &str, decided: &str| {
+        format!(
+            "model = \"claude-opus-5-6\"\ndollars = 1.0\n{day}{decided}[repositories]\n"
+        )
+    };
+    let on = "[decided]\nfrom = \"2026-12-22T00:00:00Z\"\ndollars = 0.1\n";
+    let desk = Desk::open()?;
+    desk.decides()?;
+    let off = settings("dollars_a_day = 1.0\n", "");
+    let own = Own::of(&desk, "local_dev-1", Some(&off))?;
+    assert_eq!(own.judge(&desk, "")?, Reading::Off);
+    let file = desk.folder("company/build/reader.toml");
+    fs::write(&file, settings("", on))?;
+    let stopped = own.judge(&desk, "")?;
+    assert!(matches!(stopped, Reading::Stopped(_)), "{stopped:?}");
+    assert!(!desk.folder("home/asked").exists());
+
+    fs::write(&file, settings("dollars_a_day = 1.0\n", on))?;
+    let read = own.read(&desk, &Found::Sound.stream(REST))?;
+    assert!(matches!(read, Reading::Done(_)), "{read:?}");
+    for cost in ["0.9", "0.05"] {
+        let printed = judged(false).replace("0.02", cost);
+        let said = own.judge(&desk, &printed)?;
+        match cost {
+            "0.9" => assert!(matches!(said, Reading::Done(_)), "{said:?}"),
+            _ => assert_eq!(said, Reading::Spent),
+        }
     }
     Ok(())
 }

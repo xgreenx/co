@@ -284,8 +284,16 @@ impl Look {
             .zip(&near)
             .filter(|(_, one)| !self.without.contains(&one.text.text.id))
             .collect();
+        // One that rests is named for the report alone, so nobody is paid to weigh it again.
+        let (rests, near): (Vec<_>, Vec<_>) = near
+            .into_iter()
+            .partition(|(_, one)| self.rests.contains(&one.text.text.id));
+        let rests = rests.into_iter().map(|(_, one)| one.place);
         if near.is_empty() {
-            return Ok(none(dollars));
+            return Ok(Named {
+                places: rests.collect(),
+                ..none(dollars)
+            });
         }
         let left = within.saturating_sub(began.elapsed());
         let answers: Vec<_> = thread::scope(|scope| {
@@ -337,7 +345,11 @@ impl Look {
         }
         kept.sort_by_key(|(nth, _)| *nth);
         Ok(Named {
-            places: kept.into_iter().map(|(_, one)| one.place).collect(),
+            places: kept
+                .into_iter()
+                .map(|(_, one)| one.place)
+                .chain(rests)
+                .collect(),
             dollars,
             lost,
         })

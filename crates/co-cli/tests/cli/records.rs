@@ -192,7 +192,7 @@ fn every_duty_reads_what_the_version_before_remembered()
     before.read::<Stuck<Present, StoreStaffed>>();
     before.read::<Toolless<StoreStaffed, WakeGiven>>();
     before.read::<TopGripes>();
-    before.read::<Unjudged<Present>>();
+    before.read::<Unjudged>();
     before.read::<WeeklyRuns>();
 
     assert_eq!(before.unread, Vec::<String>::new());

@@ -40,6 +40,7 @@ use co_ledger::{
         Ends,
         Held,
         Hold,
+        Judged,
         Ledger,
         Level,
         Moment,
@@ -198,6 +199,33 @@ impl Office {
         Ok(ledger.hold(decision, &Moment::at(self.folder.store(), day.parse()?)))
     }
 
+    /// Whether `decision` is to be judged on `day`.
+    fn is_due(&self, decision: &Decision, day: &str) -> Result<bool, Box<dyn Error>> {
+        let ledger = self.ledger()?;
+        let decision = ledger.recorded(decision.id).ok_or("no such decision")?;
+        let moment = Moment::at(self.folder.store(), day.parse()?);
+        Ok(ledger.to_judge(decision, &moment).is_some())
+    }
+
+    /// Writes down that nobody can use `decision` again.
+    fn judge(&mut self, decision: &Decision) -> Outcome {
+        let signature = Signature {
+            by: "judge",
+            at: AT.parse()?,
+        };
+        let line = self.ledger()?.judge(
+            decision.id,
+            Judged {
+                note: None,
+                why: "built: it stands",
+            },
+            signature,
+            &self.approvals,
+        )?;
+        self.write(&line.line()?);
+        Ok(())
+    }
+
     /// The open rows `name` owns in the task's plan.
     fn own(&self, name: &str) -> Result<OwnRows, Box<dyn Error>> {
         let mut own = OwnRows::default();
@@ -238,6 +266,71 @@ impl Office {
     fn reach(&self, rows: &[&str], ends: Ends) -> Result<Reach, Box<dyn Error>> {
         Ok(Reach::of(self.rows(rows)?, ends)?)
     }
+}
+
+/// Breaks: wait for the end of one that has none; judge one for a task, or one with a last day, while it holds; or judge one
+/// that was replaced, by its successor or by a word that names others, or that nobody sorted.
+#[test]
+fn a_decision_is_judged_once_it_is_done() -> Outcome {
+    let mut office = Office::open()?;
+    let company = |ends| Reach::of(Level::Company, ends);
+    let wide = office.add("wide", "w", Some(company(Ends::Replaced)?))?;
+    let act = office.add("act", "w", Some(company(Ends::Used)?))?;
+    let last = Ends::On("2026-12-22".parse()?);
+    let dated = office.add("dated", "w", Some(company(last)?))?;
+    let open = office.add("open", "w", Some(office.reach(&["A"], Ends::Rows)?))?;
+    let built = office.add("built", "w", Some(office.reach(&["B"], Ends::Rows)?))?;
+    let whole = office.add("whole", "w", Some(office.reach(&[], Ends::Task)?))?;
+    let unsorted = office.add("unsorted", "w", None)?;
+    let due = |office: &Office, day: &str| {
+        [&wide, &act, &dated, &open, &built, &whole, &unsorted]
+            .map(|one| office.is_due(one, day).expect("the ledger"))
+    };
+    assert_eq!(
+        due(&office, TODAY),
+        [true, true, false, false, true, false, false]
+    );
+    assert!(office.is_due(&dated, "2026-12-23")?, "its last day is past");
+    office.close()?;
+    assert_eq!(
+        due(&office, TODAY),
+        [true, true, false, true, true, true, false]
+    );
+    let newer = Some(company(Ends::Replaced)?);
+    office.replace("newer", "w", newer, Some(&wide))?;
+    assert!(!office.is_due(&wide, TODAY)?, "the newer one is judged");
+    let withdrawn = office.add("gone", "w", Some(company(Ends::Replaced)?))?;
+    office.end(&withdrawn, "it fell away")?;
+    assert!(
+        !office.is_due(&withdrawn, TODAY)?,
+        "it held on until it fell away"
+    );
+    let signature = Signature {
+        by: BY,
+        at: AT.parse()?,
+    };
+    let (old, news) = (act.id, [dated.id]);
+    let line = office
+        .ledger()?
+        .end_replaced(old, &news, signature, &office.approvals)?;
+    office.write(&line.line()?);
+    assert!(!office.is_due(&act, TODAY)?, "another took its place");
+    Ok(())
+}
+
+/// Breaks: judge twice; or keep the word on a decision that was sorted anew since.
+#[test]
+fn a_judgement_counts_until_the_decision_is_sorted_anew() -> Outcome {
+    let mut office = Office::open()?;
+    let endless = || Reach::of(Level::Company, Ends::Replaced);
+    let one = office.add("one", "w", Some(endless()?))?;
+    office.judge(&one)?;
+    assert!(!office.is_due(&one, TODAY)?);
+    office.sort(&one, endless()?, Some("one, said better"))?;
+    assert!(office.is_due(&one, TODAY)?);
+    office.judge(&one)?;
+    assert!(!office.is_due(&one, TODAY)?);
+    Ok(())
 }
 
 /// The day every other check is made on.

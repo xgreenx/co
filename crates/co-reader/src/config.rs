@@ -12,7 +12,10 @@ use co_core::{
     Positions,
     Switches,
 };
-use jiff::civil::Date;
+use jiff::{
+    Timestamp,
+    civil::Date,
+};
 use regex::Regex;
 use serde::Deserialize;
 
@@ -29,12 +32,26 @@ pub struct ReaderToml {
     pub model: String,
     /// The most one reading may cost, in dollars at list price.
     pub dollars: f64,
+    /// The most the readings that the daemon begins by itself may cost in a day of UTC; without it the daemon begins none.
+    pub dollars_a_day: Option<f64>,
     /// Each repository's clone under the home, by `<owner>/<name>`.
     repositories: BTreeMap<String, PathBuf>,
     /// The programs whose help it reads beside the shipped ones, or in their place.
     program: Option<Programs>,
     /// The reading of each day; none without it.
     day: Option<DayToml>,
+    /// The judging of the owner's decisions; none without it.
+    pub decided: Option<DecidedToml>,
+}
+
+/// `[decided]`: which of the owner's decisions are judged, each once it is done, on whether somebody can use it again.
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DecidedToml {
+    /// None that was recorded before this moment is judged.
+    pub from: Timestamp,
+    /// The most one judgement may cost, in dollars at list price, out of `dollars_a_day`.
+    pub dollars: f64,
 }
 
 impl Switches for ReaderToml {
@@ -43,10 +60,16 @@ impl Switches for ReaderToml {
             day,
             model: _,
             dollars: _,
+            dollars_a_day,
             repositories: _,
             program: _,
+            decided,
         } = self;
-        vec![("day".to_owned(), day.is_some().into())]
+        vec![
+            ("day".to_owned(), day.is_some().into()),
+            ("decided".to_owned(), decided.is_some().into()),
+            ("dollars_a_day".to_owned(), dollars_a_day.is_some().into()),
+        ]
     }
 }
 
@@ -99,14 +122,42 @@ impl DayToml {
 impl ReaderToml {
     /// The file in `build`.
     pub fn of(build: &Build) -> Result<ReaderToml, ConfigError> {
-        let file: ReaderToml = build.read(FILE)?;
-        file.day.as_ref().map(DayToml::left_out).transpose()?;
-        Ok(file)
+        build.read::<ReaderToml>(FILE)?.checked()
+    }
+
+    /// The file in `build`; none where there is no such file.
+    pub fn if_there(build: &Build) -> Result<Option<ReaderToml>, ConfigError> {
+        let file = build.read_if_there::<ReaderToml>(FILE)?;
+        file.map(ReaderToml::checked).transpose()
+    }
+
+    /// This file, refused where its settings do not go together.
+    fn checked(self) -> Result<ReaderToml, ConfigError> {
+        self.day.as_ref().map(DayToml::left_out).transpose()?;
+        if self.dollars_a_day.is_some_and(|day| day < self.dollars) {
+            return Err(ConfigError::Short {
+                place: format!("{FILE}: dollars_a_day"),
+                part: "`dollars`, the most that one reading may cost",
+            });
+        }
+        let day = self.dollars_a_day.unwrap_or_default();
+        if self.decided.is_some_and(|judged| day < judged.dollars) {
+            return Err(ConfigError::Short {
+                place: format!("{FILE}: dollars_a_day"),
+                part: "`dollars` under [decided], the most that one judgement may cost",
+            });
+        }
+        Ok(self)
     }
 
     /// The programs whose help it reads.
     pub fn programs(&self) -> Programs {
         Programs::with(self.program.as_ref())
+    }
+
+    /// The repositories, each `<owner>/<name>`.
+    pub fn repositories(&self) -> impl Iterator<Item = &str> {
+        self.repositories.keys().map(String::as_str)
     }
 
     /// Each repository's clone, by `<owner>/<name>`.

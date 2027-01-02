@@ -225,6 +225,7 @@ use co_core::{
         StoreKind,
     },
 };
+use co_github::Work;
 use co_messages::{
     files::{
         Files,
@@ -899,7 +900,8 @@ impl Cli {
             built_from: provenance::committed(),
         }
         .serve();
-        System::tell_ended(Used::ended);
+        // What the daemon tells its parts by: the first one given stays.
+        System::tell_ended(Work::ended);
         let env = Env::current();
         let (is_last, is_read_on) = (self.last, self.is_read_on());
         let mut out = Piped::new(io::stdout());

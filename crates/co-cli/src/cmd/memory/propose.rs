@@ -49,7 +49,10 @@ use co_ledger::{
     },
 };
 use co_memory::search::Bm25;
-use co_reader::Screen;
+use co_reader::{
+    ReaderToml,
+    Screen,
+};
 use co_roles::roles::Catalog;
 use co_session::{
     session::SessionId,
@@ -73,7 +76,10 @@ pub use answers::{
     When,
     Wrong,
 };
-pub(crate) use kept::KEPT;
+pub(crate) use kept::{
+    KEPT,
+    OwnLetters,
+};
 pub use log::{
     Call,
     Outcome,
@@ -147,6 +153,8 @@ pub struct Checks<'c> {
     pub called: RoleNames,
     /// What members read without any note.
     pub told: ToldLines,
+    /// Whether the daemon has each note read by itself.
+    pub reads_itself: bool,
 }
 
 /// Why a note goes back to its writer.
@@ -255,7 +263,6 @@ impl fmt::Display for Nearest {
 
 impl fmt::Display for Questions<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        writeln!(f, "{}{}", self.nearest, self.already)?;
         if let Some(Wrong { why, .. }) = self.wrong {
             writeln!(f, "Mend the text as you answer: {why}.")?;
         }
@@ -263,7 +270,8 @@ impl fmt::Display for Questions<'_> {
             &QUESTIONS
                 .replace("{OWNER}", &OWNER)
                 .replace("{text}", self.note),
-        )
+        )?;
+        writeln!(f, "\n{}{}", self.nearest, self.already)
     }
 }
 
@@ -462,6 +470,8 @@ impl Proposal<'_> {
                 github: &github,
             },
             told: ToldLines::of(company.build(), catalog.roles.values().map(Reads::from)),
+            reads_itself: ReaderToml::of(company.build())
+                .is_ok_and(|reader| reader.dollars_a_day.is_some()),
             roles: catalog.roles.into_keys().collect(),
             called: company
                 .build()
@@ -523,7 +533,7 @@ impl Proposal<'_> {
         let kept = KeptTexts {
             closed: desk.screen.closed,
             decisions: &checks.sources.decisions,
-            daemon: checks.sources.daemon,
+            letters: &OwnLetters(checks.sources.daemon),
         };
         if kept.any(self.task.iter().chain(&desk.works_on).map(String::as_str)) {
             return Err(Refusal::new(KEPT));
@@ -639,9 +649,11 @@ impl Proposal<'_> {
         let learned = desk.workplace.as_ref();
         let learned =
             learned.map_or_else(String::new, |place| format!("learned in {place}\n"));
-        Ok(format!(
-            "{told}kept {id}\n{learned}Run `co memory read {id}` in the background: it tells you what its reader says.\n"
-        ))
+        let next = match checks.reads_itself {
+            true => "Its reader reads it soon, and one of your next turns tells you what it says: you have nothing to run.".to_owned(),
+            false => format!("Run `co memory read {id}` in the background: it tells you what its reader says."),
+        };
+        Ok(format!("{told}kept {id}\n{learned}{next}\n"))
     }
 }
 
@@ -666,11 +678,15 @@ impl Checks<'_> {
         self.drafted(answers).map_err(|back| match back {
             Back::Wrong(wrong) => {
                 let mut told: Vec<Wrong> = Vec::new();
-                for Wrong { field, why } in wrong {
-                    let wrong = answers.given_in(field).wrong(why);
-                    // One line may answer for several fields.
-                    if !told.contains(&wrong) {
-                        told.push(wrong);
+                for Wrong { field, why, .. } in wrong {
+                    let wrong = answers.wrong(field, why);
+                    // One line may answer for several fields, and only some of them show it as it was written.
+                    let same = told
+                        .iter_mut()
+                        .find(|one| one.field == wrong.field && one.why == wrong.why);
+                    match same {
+                        Some(one) => one.wrote = one.wrote.take().or(wrong.wrote),
+                        None => told.push(wrong),
                     }
                 }
                 Back::Wrong(told)

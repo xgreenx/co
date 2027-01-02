@@ -11,6 +11,7 @@ use std::{
 };
 
 use co_core::{
+    Repo,
     SystemClock,
     Whole as _,
 };
@@ -112,6 +113,10 @@ impl Helpers for Minds {
             near.collect()
         });
         Ok(found.collect())
+    }
+
+    fn repository(&self, _: &str) -> Option<Repo> {
+        None
     }
 }
 
@@ -259,6 +264,18 @@ fn a_failed_question_loses_its_own_part() {
         assert!((part.dollars - dollars).abs() < 1e-9, "{part:?}");
         assert!(found.named().is_empty() && found.report.is_failed());
     }
+}
+
+/// One that rests is named for the report and costs no question. Breaks: weigh it again; ask about nothing; or lose that it rested.
+#[test]
+fn what_rests_is_not_weighed_again() {
+    let minds = Arc::new(minds());
+    let mut look = asked();
+    look.rests = ["N-4", "N-0", "N-7", "N-2"].map(str::to_owned).into();
+    let found = fitting(look, &minds);
+    assert!(minds.weighed().is_empty());
+    assert!(!found.report.is_failed() && found.bears.is_empty());
+    assert_eq!(found.report.rested, ["N-4", "N-0", "N-2", "N-7"]);
 }
 
 /// An answer that judges nothing is none. Break: take it for one by which no text changes the work.

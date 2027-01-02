@@ -3,6 +3,7 @@
 use std::{
     fs,
     io::ErrorKind,
+    time::SystemTime,
 };
 
 use co_core::company::OWNER;
@@ -663,6 +664,36 @@ fn a_refused_call_is_no_cut() {
     company.assert_stops("dev-3", LINE, "alone");
 }
 
+/// What Claude Code writes as a person types `/compact`.
+const COMPACT: &str = "<command-name>/compact</command-name>\n            <command-message>compact</command-message>\n            <command-args></command-args>";
+/// What it writes once that is done.
+const COMPACTED: &str = "<local-command-stdout>Compacted </local-command-stdout>";
+
+/// A lift ends the wait for a prompt of unknown origin before it, and none for one after it.
+#[test]
+fn a_lift_ends_the_wait_for_a_prompt_of_unknown_origin() {
+    let company = Company::new();
+    company.cut(&NINE);
+    let unknown =
+        |name: &str, after: f64| Fields::said(name, Shape::text("go"), after, None);
+    let held = |lifted: &[(&str, SystemTime)]| {
+        company
+            .staff(lifted)
+            .at(instant(LATER), &Reads::default())
+            .held_since("dev-1")
+    };
+    assert_eq!(held(&[]), None);
+    company.say("dev-1", &[unknown("p", T + 60.0)]);
+    assert_eq!(held(&[]), Some(instant(T + 60.0)));
+    let lifted = [("dev-1", instant(T + 90.0))];
+    assert_eq!(held(&lifted), None);
+    let (on, line) = company.judged_lifted("dev-1", &lifted);
+    assert!(on && line.starts_with("cut at 14:"), "{line}");
+    company.say("dev-1", &[unknown("q", T + 120.0)]);
+    assert_eq!(held(&lifted), Some(instant(T + 120.0)));
+    assert!(!company.judged_lifted("dev-1", &lifted).0);
+}
+
 #[test]
 fn what_came_after_a_cut() {
     let company = Company::new();
@@ -735,6 +766,38 @@ fn what_came_after_a_cut() {
                 ..said("go", None)
             },
             None,
+        ),
+        (
+            "a compaction that a person typed",
+            said(COMPACT, None),
+            None,
+        ),
+        (
+            "a compaction with what it is to keep",
+            said(
+                &COMPACT.replace("<command-args>", "<command-args>keep the plan"),
+                None,
+            ),
+            None,
+        ),
+        ("a compaction that is done", said(COMPACTED, None), None),
+        (
+            "with a word after a compaction",
+            said(&format!("{COMPACTED} go"), None),
+            unknown,
+        ),
+        (
+            "another command",
+            said(&COMPACT.replace("compact", "model"), None),
+            unknown,
+        ),
+        (
+            "a compaction that a program sent",
+            Fields {
+                prompt_source: Shape::text("sdk"),
+                ..said(COMPACTED, None)
+            },
+            unknown,
         ),
         (
             "a tool's result",
