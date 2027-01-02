@@ -868,7 +868,9 @@ impl<'p, 'f> Behind<'p, 'f> {
             let came = self.go(end, came, &sites);
             let ways = came.iter().flat_map(|came| {
                 let to = next.iter().map(|next| (*next, (block, *next)));
-                to.map(|(next, way)| (next, turns.turned(way, came.clone())))
+                to.filter_map(|(next, way)| {
+                    Some((next, turns.turned(way, came.clone())?))
+                })
             });
             todo.extend(ways.filter(|(next, came)| at[*next].add(came.clone())));
         }

@@ -562,3 +562,30 @@ pub fn by_the_other(s: &Db) {
         s.act("ar");
     }
 }
+pub fn none_or_done(s: &Db, n: u32) {
+    let done = match n {
+        0 => None,
+        _ => s.commit().ok(),
+    };
+    if let Some(_) = done {
+        s.act("as");
+    }
+}
+pub fn some_or_done(s: &Db, n: u32) {
+    let done = match n {
+        0 => Some(true),
+        _ => s.commit().ok(),
+    };
+    if let Some(_) = done {
+        s.act("at");
+    }
+}
+pub fn asked_twice(s: &Db) {
+    let done = s.commit();
+    if done.is_err() {
+        s.tip().ok();
+    }
+    if done.is_ok() {
+        s.act("au");
+    }
+}

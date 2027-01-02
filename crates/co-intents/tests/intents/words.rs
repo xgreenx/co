@@ -421,6 +421,9 @@ fn a_case_is_followed_through_what_hands_it_on() {
         ("by_is_ok", Holds),
         ("by_is_err", Holds),
         ("by_the_other", Not),
+        ("none_or_done", Holds),
+        ("some_or_done", Not),
+        ("asked_twice", Holds),
     ] {
         let check = format!(
             "find call of Db::act\nwhere in {function}\nmust after call of Db::commit gave Ok"

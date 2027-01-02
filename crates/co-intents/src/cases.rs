@@ -89,6 +89,16 @@ pub(crate) struct Decided {
     pub(crate) kept: Option<Spot>,
 }
 
+/// What else may lie where an answer lies.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Lies {
+    Alone,
+    /// Another case than the one that is asked for, which the code names.
+    BesideOther,
+    /// Something else took its place, or may have been put there through a borrow.
+    Untold,
+}
+
 /// Something that holds the answer or a part of it.
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 struct Holds<'f> {
@@ -179,13 +189,15 @@ impl<'f> Code<'f> {
         };
         let mut seen = BTreeSet::from([first.clone()]);
         let mut todo = vec![first];
-        let mut changed = false;
+        let mut lies = Lies::Alone;
         let mut branches = Branches {
             case,
             edges: BTreeMap::new(),
         };
         while let Some(holds) = todo.pop() {
-            changed |= case.leads(&holds.way) && self.may_hold_another(holds.local);
+            if case.leads(&holds.way) {
+                lies = lies.max(self.lies_in(holds.local, &case.0[holds.way.len()]));
+            }
             for used in self.uses(holds.local) {
                 let Some(way) = self.way_into(used.place(self), &holds.way) else {
                     continue;
@@ -207,8 +219,11 @@ impl<'f> Code<'f> {
             }
         }
         let mut edges = branches.edges;
-        if changed {
-            edges.values_mut().for_each(|edge| *edge = Edge::Mixed);
+        for edge in edges.values_mut() {
+            if lies == Lies::Untold || (lies == Lies::BesideOther && *edge == Edge::Wrong)
+            {
+                *edge = Edge::Mixed;
+            }
         }
         let kept =
             self.keeps_case(block, &edges)
@@ -312,10 +327,24 @@ impl<'f> Code<'f> {
         }
     }
 
-    /// Whether something else may take the place of what lies in a local: it is given something twice, or may be changed
-    /// through a borrow.
-    fn may_hold_another(&self, local: usize) -> bool {
-        self.given_at(local).len() > 1 || self.may_be_changed(local)
+    /// Whether something else than an answer may lie in the local that it is put into.
+    fn lies_in(&self, local: usize, asked: &str) -> Lies {
+        let given = self.given_at(local);
+        let others = given.iter().filter(|(block, at)| {
+            let write = self.blocks()[*block].writes.get(*at);
+            write.is_some_and(|write| match &write.makes {
+                Makes::Made(path) => {
+                    write.to.steps.is_empty() && !is_case(names::last(path), asked)
+                }
+                _ => false,
+            })
+        });
+        match given.len() {
+            _ if self.may_be_changed(local) => Lies::Untold,
+            0 | 1 => Lies::Alone,
+            all if others.count() + 1 == all => Lies::BesideOther,
+            _ => Lies::Untold,
+        }
     }
 
     /// Whether what lies in a local may be changed through a borrow.
@@ -393,12 +422,11 @@ impl<'f> Code<'f> {
                 continue;
             }
             for used in self.uses(local) {
-                let By::Value(_) = used.by else {
-                    if let By::Switch = used.by {
-                        return true;
-                    }
-                    continue;
-                };
+                match used.by {
+                    By::Switch => return true,
+                    By::Arg(_) => continue,
+                    By::Value(_) => {}
+                }
                 let write = &self.blocks()[used.block].writes[used.at];
                 let passes = match &write.makes {
                     Makes::Same | Makes::Borrow | Makes::VariantOf(_) => true,

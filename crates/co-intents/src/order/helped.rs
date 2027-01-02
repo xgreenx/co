@@ -42,22 +42,22 @@ use std::{
 
 /// What the ways through a function of ours say of the steps.
 #[derive(Default)]
-pub(super) struct Helped {
+pub(crate) struct Helped {
     /// Where one of its ways has done one of them.
-    pub(super) done: Option<Spot>,
+    pub(crate) done: Option<Spot>,
     /// Whether one of them has done none.
-    pub(super) free: bool,
+    pub(crate) free: bool,
     /// Whether that is not known of one.
-    pub(super) open: bool,
+    pub(crate) open: bool,
     /// The cases that it gives only where it has done one.
-    pub(super) when: Vec<When>,
+    pub(crate) when: Vec<When>,
 }
 
 /// A case that a function gives only where it has done a step.
-pub(super) struct When {
-    pub(super) case: Case,
+pub(crate) struct When {
+    pub(crate) case: Case,
     /// Whether it may have done one where it gives another case too.
-    pub(super) others: bool,
+    pub(crate) others: bool,
 }
 
 impl Helped {
@@ -90,15 +90,15 @@ enum Said<'f> {
 
 /// Where the case of an answer is asked for in a body.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) struct Site {
-    pub(super) block: usize,
+pub(crate) struct Site {
+    pub(crate) block: usize,
     /// The number of the step that is called there; none where a function of ours is that does one.
-    pub(super) step: Option<usize>,
+    pub(crate) step: Option<usize>,
 }
 
 impl<'f> Behind<'_, 'f> {
     /// The calls of a body whose answer's case counts. Each has a bit of its own by its place.
-    pub(super) fn sites(&self, body: usize) -> Vec<Site> {
+    pub(crate) fn sites(&self, body: usize) -> Vec<Site> {
         let mut sites = BTreeSet::new();
         for (number, one) in self.steps.iter().enumerate() {
             if one.gave.is_none() {
@@ -118,7 +118,7 @@ impl<'f> Behind<'_, 'f> {
     }
 
     /// The function of ours that the call at the end of a block runs, where that one does a step whose case is asked for.
-    pub(super) fn helper(&self, body: usize, block: usize) -> Option<usize> {
+    pub(crate) fn helper(&self, body: usize, block: usize) -> Option<usize> {
         let End::Call(call) = &self.program.bodies[body].blocks()[block].end else {
             return None;
         };
@@ -135,7 +135,7 @@ impl<'f> Behind<'_, 'f> {
     }
 
     /// What the ways through a function of ours say.
-    pub(super) fn helped(&self, body: usize) -> Rc<Helped> {
+    pub(crate) fn helped(&self, body: usize) -> Rc<Helped> {
         if let Some(known) = self.helps.borrow().get(&body) {
             // One that runs itself is not followed again.
             return known.clone().unwrap_or_else(|| Rc::new(Helped::open()));
@@ -178,18 +178,16 @@ impl<'f> Behind<'_, 'f> {
                 block,
                 at: usize::MAX,
             };
-            for came in self.go(end, came, &sites) {
-                if let End::Return = code.blocks()[block].end {
-                    exits.insert((came, said));
-                    continue;
-                }
-                for next in code.next(block) {
-                    let came = turns.turned((block, next), came.clone());
-                    let one = (next, came, said);
-                    if seen.insert(one.clone()) {
-                        todo.push(one);
-                    }
-                }
+            let came = self.go(end, came, &sites);
+            if let End::Return = code.blocks()[block].end {
+                exits.extend(came.into_iter().map(|came| (came, said)));
+                continue;
+            }
+            for next in code.next(block) {
+                let came = came.iter().cloned();
+                let came = came.filter_map(|came| turns.turned((block, next), came));
+                let ways = came.map(|came| (next, came, said));
+                todo.extend(ways.filter(|one| seen.insert(one.clone())));
             }
         }
         self.told_by(body, &sites, &exits)
@@ -400,27 +398,28 @@ impl<'f> Program<'f> {
 
 /// What the branches of a body say, each of the bit of a call.
 #[derive(Default)]
-pub(super) struct Turns(BTreeMap<(usize, usize), Vec<(u64, Turn)>>);
+pub(crate) struct Turns(BTreeMap<(usize, usize), Vec<(u64, Turn)>>);
 
 impl Turns {
     /// Takes in what the branches say of the call with this bit.
-    pub(super) fn add(&mut self, bit: u64, edges: Vec<((usize, usize), Turn)>) {
+    pub(crate) fn add(&mut self, bit: u64, edges: Vec<((usize, usize), Turn)>) {
         for (way, turn) in edges {
             self.0.entry(way).or_default().push((bit, turn));
         }
     }
 
-    /// How a way that came so goes on from one block to the next.
-    pub(super) fn turned(&self, way: (usize, usize), came: Came) -> Came {
-        let turns = self.0.get(&way).into_iter().flatten();
-        turns.fold(came, |came, (bit, turn)| match (turn, came) {
-            (_, came @ Came::Done(_)) => came,
-            // What the branch asks about is the answer of that call on the ways behind it alone.
-            (_, Came::Free(asked)) if asked & bit == 0 => Came::Free(asked),
-            (Turn::Right(at), _) => Came::Done(*at),
-            (Turn::Wrong, Came::Free(asked)) => Came::Free(asked & !bit),
-            (Turn::Open(why), Came::Free(_)) => Came::Open(Rc::clone(why)),
-            (_, came @ Came::Open(_)) => came,
+    /// How a way that came so goes on from one block to the next; none where it cannot.
+    pub(crate) fn turned(&self, way: (usize, usize), came: Came) -> Option<Came> {
+        let mut turns = self.0.get(&way).into_iter().flatten();
+        turns.try_fold(came, |came, (bit, turn)| match (turn, came) {
+            (_, came @ Came::Done(_)) => Some(came),
+            // Only that call's answer can be this case there, and the way has none or saw that it is another.
+            (Turn::Right(_), Came::Free(asked)) if asked & bit == 0 => None,
+            (_, Came::Free(asked)) if asked & bit == 0 => Some(Came::Free(asked)),
+            (Turn::Right(at), _) => Some(Came::Done(*at)),
+            (Turn::Wrong, Came::Free(asked)) => Some(Came::Free(asked & !bit)),
+            (Turn::Open(why), Came::Free(_)) => Some(Came::Open(Rc::clone(why))),
+            (_, came @ Came::Open(_)) => Some(came),
         })
     }
 }
