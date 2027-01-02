@@ -129,7 +129,7 @@ impl Compose<'_> {
             false => format!("\n- {}", role.layer),
         };
         let templates = self.templates();
-        let keep = templates.part(Part::KEEP, &[])?;
+        let keep = templates.keep(&templates.read("agent.md")?)?;
         let head = templates.fill(
             "agent.md",
             &[
@@ -213,8 +213,8 @@ impl Compose<'_> {
     /// company brief, whose `$keep` is filled in: a role that cannot run what that part names leaves it out.
     pub fn contractor(&self, role: &Role) -> Result<String, PersonalityError> {
         let templates = self.templates();
-        let keep = templates.part(Part::KEEP, &[])?;
         let body = self.own(role, &role.brief)?;
+        let keep = templates.keep(&body)?;
         let body = Template(&body).safe_substitute(&[("keep", &keep)]);
         let description = Compose::json(&role.description)?;
         let head = templates.fill(

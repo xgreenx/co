@@ -130,7 +130,7 @@ impl Part {
         path: "shared/own-session.md",
         blanks: &["co"],
     };
-    /// What a member keeps of what it learned, where and how: the prompt of each role that names `$keep`.
+    /// What a member keeps of what it learned, where and how. Only a company whose prompts name `$keep` has it.
     pub const KEEP: Part = Part {
         path: "shared/keep.md",
         blanks: &[],
@@ -140,8 +140,8 @@ impl Part {
         path: "brief/decide.md",
         blanks: &[],
     };
-    /// Every part.
-    pub const ALL: [Part; 17] = [
+    /// Every part that each company has.
+    pub const ALL: [Part; 16] = [
         Part::STANDING,
         Part::CONTRACTOR,
         Part::READ,
@@ -157,7 +157,6 @@ impl Part {
         Part::TAGS,
         Part::COMPONENTS,
         Part::OWN_SESSION,
-        Part::KEEP,
         Part::DECIDE,
     ];
 }
@@ -177,7 +176,8 @@ impl Templates {
         Templates(build.path().join("templates"))
     }
 
-    fn read(&self, path: &str) -> Result<String, PersonalityError> {
+    /// The file `path` as written.
+    pub fn read(&self, path: &str) -> Result<String, PersonalityError> {
         let path = self.0.join(path);
         fs::read_to_string(&path).map_err(PersonalityError::io(&path))
     }
@@ -218,6 +218,14 @@ impl Templates {
                 tracing::warn!(part = part.path, %error, "a template is left out");
                 None
             }
+        }
+    }
+
+    /// What fills `$keep` in `text`: [`Part::KEEP`], which is read only where the text has a place for it.
+    pub fn keep(&self, text: &str) -> Result<String, PersonalityError> {
+        match Template(text).holds("keep") {
+            true => self.part(Part::KEEP, &[]),
+            false => Ok(String::new()),
         }
     }
 
