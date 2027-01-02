@@ -698,6 +698,20 @@ pub mod later {
         act();
     }
 
+    pub fn behind_end_of_any(any: Box<dyn std::any::Any>) {
+        {
+            let _any = any;
+        }
+        act();
+    }
+
+    pub fn behind_end_of_given<T>(given: T) {
+        {
+            let _given = given;
+        }
+        act();
+    }
+
     pub fn behind_drop() {
         let guard = Guard;
         drop(guard);
@@ -853,6 +867,14 @@ pub struct Settings {
 }
 
 pub fn given(_: u32, #[cfg(windows)] _: u32) {}
+
+pub fn settings() -> Settings {
+    Settings {
+        here: 1,
+        #[cfg(windows)]
+        there: 2,
+    }
+}
 
 pub async fn lands(store: &Store) -> Result<u32, String> {
     let first = store.tip()?;

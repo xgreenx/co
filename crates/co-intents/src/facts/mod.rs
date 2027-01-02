@@ -223,7 +223,8 @@ pub enum End<T> {
     Drop {
         /// Where the value lies.
         of: Place<T>,
-        /// The functions `Drop::drop` that run there, those of its parts among them.
+        /// The functions `Drop::drop` that run there, those of its parts among them; an empty one where its type does not
+        /// tell all that it holds, as behind `dyn`.
         runs: Vec<T>,
         /// The block that follows.
         next: usize,

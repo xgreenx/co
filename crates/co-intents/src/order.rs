@@ -33,6 +33,8 @@ const RUNS: [&str; 3] = [
     "ops::function::FnMut::call_mut",
     "ops::function::FnOnce::call_once",
 ];
+/// The function of the language that a type has for its values' end.
+const END: &str = "ops::drop::Drop::drop";
 
 /// Who runs one of some functions, and who does so each time.
 pub(crate) struct Order<'p, 'f> {
@@ -47,6 +49,8 @@ pub(crate) struct Order<'p, 'f> {
     types: BTreeSet<&'f str>,
     /// Whether one of them, or one that may run it, is handed on as a value.
     handed: bool,
+    /// Whether the end of a value may run one of them, where its type does not tell all that it holds.
+    ends: bool,
     known: RefCell<HashMap<usize, Rc<Steps>>>,
 }
 
@@ -55,6 +59,7 @@ impl<'p, 'f> Order<'p, 'f> {
         let mut order = Self {
             program,
             handed: false,
+            ends: false,
             types: BTreeSet::new(),
             known: RefCell::new(HashMap::new()),
             may: BTreeSet::new(),
@@ -105,6 +110,9 @@ impl<'p, 'f> Order<'p, 'f> {
                 .filter(|one| program.bodies[*one].is_closure())
                 .filter_map(|one| program.maker(one));
             self.handed |= !handed.is_empty();
+            let ends = traits.iter().any(|of| fits(END, of));
+            self.ends |= ends;
+            let untold = ends.then(|| program.ends("")).into_iter().flatten();
             let types: BTreeSet<&str> = program
                 .bodies_of(path)
                 .iter()
@@ -122,6 +130,7 @@ impl<'p, 'f> Order<'p, 'f> {
                 .chain(through)
                 .chain(made)
                 .chain(program.ends(path))
+                .chain(untold)
                 .chain(taken)
                 .map(|spot| spot.body)
                 .collect();
@@ -234,15 +243,18 @@ impl<'p, 'f> Order<'p, 'f> {
             return None;
         };
         let may = |path: &&&str| {
-            self.of.contains(**path)
+            (path.is_empty() && self.ends)
+                || self.of.contains(**path)
                 || self
                     .program
                     .bodies_of(path)
                     .iter()
                     .any(|one| self.may.contains(one))
         };
-        let path = runs.iter().find(may)?;
-        Some(format!("a value ends, and {} runs it", short(path)))
+        Some(match *runs.iter().find(may)? {
+            "" => "a value ends, and what it holds may run it".to_owned(),
+            path => format!("a value ends, and {} runs it", short(path)),
+        })
     }
 
     /// What the ways to `spot` say of whether one of them ran before: in its function, and where that leaves it open, in

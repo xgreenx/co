@@ -124,18 +124,20 @@ impl Facts {
         let mut draft = Draft::new(krate.clone());
         draft.root = root.display().to_string();
         draft.tests = tests;
-        // A library, its program and a file of tests may have one name, so each says which it is.
-        let kind = if tests {
-            let root = root.with_extension("").display().to_string();
-            format!("{}.test", root.replace('/', "-"))
-        } else if tcx.crate_types().contains(&CrateType::Executable) {
-            "program".to_owned()
-        } else {
-            "library".to_owned()
+        // A library, its program, an example and a file of tests may have one name, and the build scripts of all packages
+        // have: each says what it is and which file it begins with.
+        let program = !tests && tcx.crate_types().contains(&CrateType::Executable);
+        let first = root.with_extension("").display().to_string();
+        let first = first.replace('/', "-");
+        let kind = match (tests, program) {
+            (true, _) => format!("{first}.test"),
+            (false, true) => format!("{first}.program"),
+            (false, false) => "library".to_owned(),
         };
-        // Cargo sets these for a program and for a file of tests. Others name what a library has, with its tests or without.
+        // Cargo sets these for the tests of a program and for a file of tests. Others name what a library has, with its
+        // tests or without.
         let apart = ["CARGO_BIN_NAME", "CARGO_TARGET_TMPDIR"];
-        let apart = apart.iter().any(|name| env::var_os(name).is_some());
+        let apart = program || apart.iter().any(|name| env::var_os(name).is_some());
         let mut reader = Reader::new(tcx, draft, apart.then(|| kind.clone()));
         reader.bodies();
         reader.types();

@@ -14,6 +14,7 @@ use rustc_ast::{
     AssocItem,
     Attribute,
     CRATE_NODE_ID,
+    ExprField,
     FieldDef,
     HasAttrs as _,
     Inline,
@@ -22,6 +23,7 @@ use rustc_ast::{
     MacCall,
     ModKind,
     Param,
+    PatField,
     Stmt,
     StmtKind,
     Variant,
@@ -218,6 +220,20 @@ impl<'ast> Visitor<'ast> for Left<'_> {
         let name = field.ident.map(|name| name.to_string());
         if !self.leaves(&field.attrs, field.span, name, None) {
             visit::walk_field_def(self, field);
+        }
+    }
+
+    fn visit_expr_field(&mut self, field: &'ast ExprField) {
+        let name = Some(field.ident.to_string());
+        if !self.leaves(&field.attrs, field.span, name, None) {
+            visit::walk_expr_field(self, field);
+        }
+    }
+
+    fn visit_pat_field(&mut self, field: &'ast PatField) {
+        let name = Some(field.ident.to_string());
+        if !self.leaves(&field.attrs, field.span, name, None) {
+            visit::walk_pat_field(self, field);
         }
     }
 

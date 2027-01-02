@@ -538,7 +538,7 @@ impl<'f> Program<'f> {
         self.spots(path, |index| &index.callers)
     }
 
-    /// Where a value's end runs this function `Drop::drop`.
+    /// Where a value's end runs this function `Drop::drop`, or one that is not told where that is empty.
     pub(crate) fn ends(&self, path: &str) -> Vec<Spot> {
         self.spots(path, |index| &index.ends)
     }
