@@ -35,9 +35,9 @@ const FILE: &str = "mended.json";
 #[derive(Clone, Copy, Debug)]
 pub struct Loss {
     /// That it was.
-    pub(super) lost: Lost,
+    pub(crate) lost: Lost,
     /// How many tries are counted with it.
-    pub(super) tries: u32,
+    pub(crate) tries: u32,
     /// When the next one comes at the latest; none where the commit is given up.
     pub again: Option<Timestamp>,
 }
