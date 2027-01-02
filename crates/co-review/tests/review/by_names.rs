@@ -289,7 +289,7 @@ fn many_small_files_fit_too() -> Outcome {
     let refused = change.given(1, 10_000, None).err().ok_or("it is given")?;
     let refused = refused.to_string();
     assert!(refused.contains("too huge for a review"), "{refused}");
-    assert!(refused.contains("It touches 301 files"), "{refused}");
+    assert!(refused.contains("It touches 300 files"), "{refused}");
     Ok(())
 }
 

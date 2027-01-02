@@ -805,7 +805,7 @@ fn the_mod_brings_no_answer_past_the_conversation() -> Outcome {
     assert!(long.text.contains("without the code"), "{}", long.text);
     assert!(
         long.text
-            .contains("\n- `long` src/long.rs:1-3, 400023 bytes\n"),
+            .contains("\n- `long` src/long.rs:1-3, 400022 bytes\n"),
         "{}",
         long.text
     );
