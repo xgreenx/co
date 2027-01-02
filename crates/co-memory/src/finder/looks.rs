@@ -189,6 +189,7 @@ impl LooksAt {
             tracing::warn!(%error, "co memory: a look does not begin");
             match error {
                 NoLook::Off => Outcome::Off,
+                NoLook::Empty => Outcome::Nothing,
                 NoLook::Spent => Outcome::Spent,
                 NoLook::Unread(_) => Outcome::Failed,
             }

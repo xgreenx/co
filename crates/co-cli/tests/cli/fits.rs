@@ -265,7 +265,7 @@ fn a_look_is_given_what_its_member_may_read() -> Outcome {
 
 /// With `clean` a look finds live notes alone, and a note goes with the decision that it rests on, also where that is overturned while
 /// the look runs. Breaks: search a decision or a rule; find a note that waits, or one whose decision was replaced, was ended by hand or
-/// is past its last day; lose one whose decision only had its one act; bring one
+/// is past its last day; lose one whose decision only had its one act; pay for a look over no note; bring one
 /// whose decision stays with a closed task's members to somebody else; or search the notes alone without the line.
 #[test]
 fn a_clean_look_finds_the_notes_whose_decisions_stand() -> Outcome {
@@ -320,7 +320,15 @@ fn a_clean_look_finds_the_notes_whose_decisions_stand() -> Outcome {
         let look: Look = serde_json::from_slice(&told.stdout)?;
         Ok(look.texts.into_iter().map(|one| one.text.id).collect())
     };
+    let kept_by = |texts: &[Text]| -> Outcome<Option<String>> {
+        let note = texts.iter().find(|text| text.id == "N-0008");
+        let task = note.ok_or("no note of the closed task")?.kept_by.as_ref();
+        Ok(task.map(ToString::to_string))
+    };
+    let all = fits.nearby.memories.texts(NOW.parse()?)?;
+    assert_eq!(kept_by(&all)?.as_deref(), Some("T-0008"));
     let all = searched()?;
+    assert!(!all.iter().any(|id| id == "N-0008"), "{all:?}");
     for id in ["guide.md:3", "P-0001", "N-0002"] {
         assert!(all.iter().any(|one| one == id), "{id}: {all:?}");
     }
@@ -334,9 +342,7 @@ fn a_clean_look_finds_the_notes_whose_decisions_stand() -> Outcome {
     );
 
     let texts = fits.nearby.memories.standing_notes(NOW.parse()?)?;
-    let kept = texts.iter().find(|text| text.id == "N-0008");
-    let kept_by = kept.ok_or("no note of the closed task")?.kept_by.as_ref();
-    assert_eq!(kept_by.map(|task| task.as_str()), Some("T-0008"));
+    assert_eq!(kept_by(&texts)?.as_deref(), Some("T-0008"));
     let first = texts.iter().find(|text| text.id == "N-0001");
     let bears = Bears {
         id: "N-0001".to_owned(),
@@ -351,6 +357,9 @@ fn a_clean_look_finds_the_notes_whose_decisions_stand() -> Outcome {
     assert_eq!(found()?, 1);
     bakery.write("tasks/decisions/events.jsonl", &(log + &ended(1)))?;
     assert_eq!(found()?, 0, "its decision ended while the look ran");
+    bakery.write("tasks/notes/events.jsonl", "")?;
+    let empty = fits.command(&step()?, Timestamp::now());
+    assert!(matches!(empty, Err(NoLook::Empty)), "{empty:?}");
     Ok(())
 }
 

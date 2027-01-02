@@ -21,6 +21,7 @@ use std::{
 
 use co_core::{
     Build,
+    ClosedTasks,
     Command,
     CommandRunner,
     Env,
@@ -36,6 +37,7 @@ use co_ledger::{
         Decision,
         Hold,
         KeptLedger,
+        Ledger,
         Line as DecisionLine,
         Moment,
         Reader,
@@ -141,7 +143,7 @@ impl Memories {
             })
             .collect();
 
-        texts.extend(self.notes()?.live().map(Remembered::remembered));
+        texts.extend(self.notes((&ledger, &closed), |_| true)?);
 
         let rulings = self.build.decisions_md();
         let rulings = fs::read_to_string(&rulings)
@@ -158,38 +160,39 @@ impl Memories {
         Ok(texts)
     }
 
-    /// Each live note, but those whose source is a decision that is overturned at `now`. Where that decision stays with the members of
-    /// a closed task, so does the note.
+    /// Each live note, but those whose source is a decision that is overturned at `now`.
     pub fn standing_notes(&self, now: Timestamp) -> Result<Vec<Text>, Refusal> {
         let closed = self.build.closed_tasks()?;
         let ledger = self.ledger.read().map_err(Refusal::from)?.ledger;
         let moment = Moment::at(&*self.store, now.utc_day());
-        let notes = self.notes()?;
+        self.notes((&ledger, &closed), |source| {
+            !matches!(ledger.hold(source, &moment), Hold::Over(over) if over.is_overturned())
+        })
+    }
+
+    /// Each live note whose source is no decision of `ledger`, or one that `stands`. Where that decision stays with the members of one of
+    /// the `closed` tasks, so does the note.
+    fn notes(
+        &self,
+        (ledger, closed): (&Ledger, &ClosedTasks),
+        stands: impl Fn(&Decision) -> bool,
+    ) -> Result<Vec<Text>, Refusal> {
+        let (notes, unread) = Notes::readable(&NoteLine::log_text(&*self.store)?);
+        for error in unread {
+            tracing::warn!(%error, "a note did not read");
+        }
         let standing = notes.live().filter_map(|note| {
             let source = match &note.note.form.source {
                 Source::Decision { id } => ledger.recorded(*id),
                 _ => None,
             };
-            let hold = source.map(|decision| ledger.hold(decision, &moment));
-            let is_overturned =
-                matches!(hold, Some(Hold::Over(over)) if over.is_overturned());
-            (!is_overturned).then(|| Text {
-                kept_by: source
-                    .and_then(|decision| decision.kept_by(&closed))
-                    .cloned(),
+            let kept_by = source.and_then(|decision| decision.kept_by(closed));
+            source.is_none_or(&stands).then(|| Text {
+                kept_by: kept_by.cloned(),
                 ..note.remembered()
             })
         });
         Ok(standing.collect())
-    }
-
-    /// The notes that read.
-    fn notes(&self) -> Result<Notes, Refusal> {
-        let (notes, unread) = Notes::readable(&NoteLine::log_text(&*self.store)?);
-        for error in unread {
-            tracing::warn!(%error, "a note did not read");
-        }
-        Ok(notes)
     }
 
     /// The sections of the skills in the checkout and of those in the home, which are named by their whole path.

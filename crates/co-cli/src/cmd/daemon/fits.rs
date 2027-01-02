@@ -201,6 +201,9 @@ impl<C: Clock + Send + Sync> Finder for Fits<C> {
         let member = step.who.member.as_str();
         let described = self.nearby.descriptions()?;
         let texts = self.texts(&looks, member, now)?;
+        if texts.is_empty() {
+            return Err(NoLook::Empty);
+        }
         let without = self.without(step, &texts, now);
         let texts = texts.into_iter().map(|text| {
             let known = described.of(&text).cloned();
