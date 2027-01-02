@@ -464,6 +464,11 @@ impl Finished<'_> {
             let mut stood = None;
             let due = match (&told[&checkout.repo], &states) {
                 (Err(why), _) | (_, Err(why)) => {
+                    // The next round that GitHub answers sees whether it still holds.
+                    if let Some(answer) = answers.0.get(&checkout.name) {
+                        let name = checkout.name.clone();
+                        notes.answers.0.insert(name, answer.clone());
+                    }
                     Ok(Due::Judged(Judged::Stays(why.clone())))
                 }
                 (Ok(told), Ok(states)) => Stood::checkout(&checkout, told, states)

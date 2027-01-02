@@ -174,7 +174,7 @@ impl Stood {
 
 impl Finished<'_> {
     /// What `answers` has of the folder `name`, where that still holds: the folder is as it `stood`, what keeps it is there,
-    /// and GitHub has none of the commits that it lacked, by what it `told`.
+    /// GitHub has none of the commits that it lacked, by what it `told`, and no open row has one of its pull requests.
     pub(crate) fn known(
         &self,
         answers: &Answers,
@@ -185,6 +185,10 @@ impl Finished<'_> {
         let Some(answer) = answers.0.get(name).filter(|one| one.stood == *stood) else {
             return Ok(None);
         };
+        let mut requests = stood.requests.iter();
+        if requests.any(|(pr, _)| self.work.requests.contains(pr)) {
+            return Ok(None);
+        }
         let age = self.now.duration_since(answer.at.into());
         if age.is_negative() || age >= STANDS {
             return Ok(None);

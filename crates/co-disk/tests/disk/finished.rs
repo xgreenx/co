@@ -43,7 +43,10 @@ use co_disk::{
     UsersError,
     Work,
 };
-use co_fixtures::github::FakeGitHub;
+use co_fixtures::github::{
+    Batch,
+    FakeGitHub,
+};
 use jiff::SignedDuration;
 
 use crate::Home;
@@ -980,4 +983,35 @@ fn a_folder_without_git_is_measured_again_once_its_top_changed() {
     assert_eq!(bytes(), before);
     shop.home.write(&format!("{name}/last.csv"), "3,4");
     assert!(bytes() > before);
+}
+
+/// Break: forget what the rounds found while GitHub does not answer, and the next one looks into each folder.
+#[test]
+fn a_round_without_github_forgets_nothing() {
+    let shop = Shop::new(PrState::Merged);
+    shop.home.write(&format!("{TREE}/notes.md"), "new");
+    let first = shop.round(LEFT, false);
+    assert_eq!(first.asks.len(), 1, "{first:?}");
+
+    let mut once = shop.github.failing_once.lock().expect("one at a time");
+    once.insert(Batch::PrStates);
+    drop(once);
+    let silent = shop.round(LEFT, false);
+    assert_eq!(silent.asks, []);
+    let why = silent.stays.iter().find(|stay| stay.name == TREE);
+    let why = why.map(|stay| stay.why.as_str()).unwrap_or_default();
+    assert!(why.starts_with("GitHub does not say how"), "{silent:?}");
+
+    assert_eq!(shop.round(LEFT, false).asks, first.asks);
+    assert!(!shop.asked_git("status"));
+}
+
+/// Break: go on asking the owner of a folder whose work began again.
+#[test]
+fn a_folder_whose_row_opened_again_waits_for_nobody() {
+    let mut shop = Shop::new(PrState::Merged);
+    shop.home.write(&format!("{TREE}/notes.md"), "new");
+    assert_eq!(shop.round(LEFT, false).asks.len(), 1);
+    shop.work.requests.insert(Shop::pr());
+    shop.stays(TREE, &format!("the work of {} goes on", Shop::pr()));
 }
