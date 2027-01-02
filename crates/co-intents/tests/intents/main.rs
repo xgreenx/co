@@ -38,6 +38,26 @@ static SMALL: LazyLock<Vec<u8>> = LazyLock::new(|| written("small", "lib"));
 
 /// The facts that our clippy writes of a file beside this one as a crate of its name and of this type.
 fn written(name: &str, crate_type: &str) -> Vec<u8> {
+    let folder = TempDir::new().expect("a folder");
+    let done = clippy()
+        .args(["--crate-name", name, "--crate-type", crate_type])
+        .arg("--out-dir")
+        .arg(folder.path())
+        .arg(format!("{name}.rs"))
+        .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/intents"))
+        .env_remove("CARGO_MANIFEST_DIR")
+        .output()
+        .expect("our clippy, which `clippy/build.sh` builds");
+    assert!(
+        done.status.success(),
+        "{}",
+        String::from_utf8_lossy(&done.stderr)
+    );
+    fs::read(folder.path().join(format!("{name}.flow"))).expect("the facts")
+}
+
+/// Our clippy, asked for the code of functions, in the compiler's place.
+fn clippy() -> Command {
     let made = concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../../clippy/1.101.0/target/release/co-clippy"
@@ -50,26 +70,14 @@ fn written(name: &str, crate_type: &str) -> Vec<u8> {
         .expect("the compiler");
     let sysroot = String::from_utf8(sysroot.stdout).expect("a path");
     let sysroot = Path::new(sysroot.trim_end());
-    let folder = TempDir::new().expect("a folder");
-    let done = Command::new(clippy)
-        .args(["rustc", "--crate-name", name, "--crate-type", crate_type])
-        .args(["--edition", "2024", "--emit", "metadata", "--out-dir"])
-        .arg(folder.path())
-        .arg(format!("{name}.rs"))
-        .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/intents"))
-        .env_remove("CARGO_MANIFEST_DIR")
+    let mut command = Command::new(clippy);
+    command
+        .args(["rustc", "--edition", "2024", "--emit", "metadata"])
         .env(ASKED, "1")
         .env("SYSROOT", sysroot)
         .env("DYLD_LIBRARY_PATH", sysroot.join("lib"))
-        .env("LD_LIBRARY_PATH", sysroot.join("lib"))
-        .output()
-        .expect("our clippy, which `clippy/build.sh` builds");
-    assert!(
-        done.status.success(),
-        "{}",
-        String::from_utf8_lossy(&done.stderr)
-    );
-    fs::read(folder.path().join(format!("{name}.flow"))).expect("the facts")
+        .env("LD_LIBRARY_PATH", sysroot.join("lib"));
+    command
 }
 
 /// A folder that holds the facts of `cases.rs`.

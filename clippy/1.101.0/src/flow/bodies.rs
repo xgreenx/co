@@ -12,6 +12,7 @@ use std::{
 use co_facts::flow::{
     Block,
     Body,
+    CUT,
     Call,
     Draft,
     End,
@@ -1093,7 +1094,11 @@ impl<'tcx> Reader<'tcx> {
             }
             _ => with_no_trimmed_paths!(value.to_string()),
         };
-        Value::Fixed(self.draft.name(text.chars().take(SHOWN).collect()))
+        let text = match text.char_indices().nth(SHOWN) {
+            Some((end, _)) => format!("{}{CUT}", &text[..end]),
+            None => text,
+        };
+        Value::Fixed(self.draft.name(text))
     }
 
     /// The path of a constant that the compiler drew out of a function, which gets a body of its own.

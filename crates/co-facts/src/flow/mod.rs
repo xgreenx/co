@@ -50,6 +50,8 @@ pub const ASKED: &str = "CO_FLOW";
 pub const ENDING: &str = "flow";
 /// The number of the form: a file of another one is not read.
 pub const FORM: u32 = 7;
+/// What stands behind a constant of which only the beginning is kept. The compiler prints a whole one without it.
+pub const CUT: &str = "…";
 /// How many bytes those of one crate may take.
 pub const MOST: u64 = 64 * 1024 * 1024;
 

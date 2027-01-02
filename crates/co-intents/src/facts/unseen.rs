@@ -90,19 +90,25 @@ impl Unseen {
                 });
             }
         }
+        let mut unread: BTreeMap<&str, (Why, BTreeSet<String>)> = BTreeMap::new();
         for one in facts {
             for Beside { file, words } in
                 one.around().filter(|one| !read.contains(one.file))
             {
-                all.insert(Self {
-                    file: file.to_owned(),
-                    lines: None,
-                    name: None,
-                    why: one.why(file, &modules),
-                    words: words.into_iter().map(str::to_owned).collect(),
-                });
+                // One crate of the package alone keeps its words.
+                let (_, known) = unread
+                    .entry(file)
+                    .or_insert_with(|| (one.why(file, &modules), BTreeSet::new()));
+                known.extend(words.into_iter().map(str::to_owned));
             }
         }
+        all.extend(unread.into_iter().map(|(file, (why, words))| Self {
+            file: file.to_owned(),
+            lines: None,
+            name: None,
+            why,
+            words,
+        }));
         all
     }
 }

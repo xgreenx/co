@@ -2,6 +2,7 @@
 
 use super::{
     CASES,
+    clippy,
     facts,
     lay,
     written,
@@ -148,6 +149,50 @@ fn facts_of_another_form_are_refused() {
         err,
         "/cases.flow: it holds facts of form 99, and this program reads form 7: have them made anew\n"
     );
+}
+
+/// A file that is no Rust breaks no build, and its words count as names that were not read. They are kept once for a package.
+#[test]
+fn a_broken_file_beside_a_crate_is_read_by_its_words() {
+    let package = TempDir::new().expect("a folder");
+    let source = package.path().join("src");
+    fs::create_dir(&source).expect("a folder");
+    let broken = "fn a() { let x = 1 let y = 0b12; act(); }";
+    for (file, text) in [
+        ("lib.rs", "pub fn act() {}\npub fn calls() { act(); }"),
+        ("main.rs", "fn main() {}"),
+        ("broken.rs", broken),
+    ] {
+        fs::write(source.join(file), text).expect("a file");
+    }
+    let facts = TempDir::new().expect("a folder");
+    for (file, name, crate_type) in [
+        ("src/lib.rs", "shop", "lib"),
+        ("src/main.rs", "sells", "bin"),
+    ] {
+        let done = clippy()
+            .args([file, "--crate-name", name, "--crate-type", crate_type])
+            .arg("--out-dir")
+            .arg(facts.path())
+            .current_dir(package.path())
+            .env("CARGO_MANIFEST_DIR", package.path())
+            .output()
+            .expect("our clippy");
+        let said = String::from_utf8_lossy(&done.stderr).into_owned();
+        assert_eq!((done.status.success(), said.as_str()), (true, ""));
+    }
+    let read = CrateFacts::read(facts.path()).expect("the facts");
+    let words =
+        |krate: &CrateFacts| -> usize { krate.around().map(|one| one.words.len()).sum() };
+    let kept: Vec<_> = read
+        .iter()
+        .map(|one| (one.name(), words(one) > 0))
+        .collect();
+    assert_eq!(kept, [("sells", false), ("shop", true)]);
+    let check = "check it\nfind call of act\nmust in calls";
+    let (code, out, _) = called(facts.path(), check);
+    let unread = "`act` stands in src/broken.rs, which was not read";
+    assert_eq!((code, out.contains(unread)), (Some(3), true), "{out}");
 }
 
 #[test]
