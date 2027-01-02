@@ -30,7 +30,7 @@ use crate::{
 
 impl Finished<'_> {
     /// Ends each folder of a test whose process is gone and that no other uses.
-    pub(super) fn end_tests(&self, notes: &mut Notes, log: Option<&RunLog>) {
+    pub(crate) fn end_tests(&self, notes: &mut Notes, log: Option<&RunLog>) {
         let Some(beside) = &self.rules.tests else {
             return;
         };

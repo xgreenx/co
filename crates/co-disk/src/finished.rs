@@ -350,7 +350,7 @@ struct Of<'c> {
 }
 
 /// What a round wrote down so far.
-struct Notes {
+pub(crate) struct Notes {
     round: Round,
     answers: Answers,
 }
