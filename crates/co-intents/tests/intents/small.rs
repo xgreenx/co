@@ -1658,6 +1658,9 @@ pub mod doors {
     pub fn cleaned(d: &Disk, q: &str) -> usize {
         d.put(&scrubbed(q))
     }
+    pub fn given_nothing() -> usize {
+        0
+    }
     pub fn no_door(d: &Disk, q: &str) -> usize {
         d.put(q)
     }

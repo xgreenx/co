@@ -987,6 +987,8 @@ impl<'p, 'f> Run<'p, 'f> {
         match (&given.which, paths.is_empty()) {
             (_, false) => Ok(paths),
             (Which::One(which), true) => Err(which.not_among(names, "argument")),
+            // One of a group that is given nothing takes nothing from what the others are given.
+            (Which::Each, true) if given.of.group.is_some() => Ok(paths),
             (Which::Each, true) => {
                 Err(name.refused(format!("`{}` is given nothing", name.said)))
             }

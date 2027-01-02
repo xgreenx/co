@@ -124,6 +124,20 @@ fn a_group_says_what_comes_from_outside() {
 }
 
 #[test]
+fn a_door_that_is_given_nothing_changes_nothing() {
+    let list = LIST.replace("group door\n", "group door\ncall of given_nothing\n");
+    let lines =
+        "find call of Disk::put\nwhere in as_given\nmust not arg path from outside";
+    assert_eq!(says(&list, lines), told([("as_given", Not)]));
+    let alone = lines.replace("outside", "each arg of given_nothing");
+    let refused = run("", &alone).expect_err("a refusal");
+    assert!(
+        refused.contains("`given_nothing` is given nothing"),
+        "{refused}"
+    );
+}
+
+#[test]
 fn each_argument_of_a_place_is_asked_by_itself() {
     let lines = |function: &str| {
         format!(
