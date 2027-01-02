@@ -132,11 +132,10 @@ impl<'f> Code<'f> {
                 {
                     *next
                 }
-                End::Call(Call {
-                    to,
-                    next: Some(next),
-                    ..
-                }) if BETWEEN.iter().any(|name| fits(name, to)) => *next,
+                End::Call(call) if BETWEEN.iter().any(|name| fits(name, call.to)) => {
+                    let Some(next) = call.next else { return false };
+                    next
+                }
                 End::Call(_)
                 | End::Drop { .. }
                 | End::Switch { .. }

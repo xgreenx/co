@@ -143,7 +143,7 @@ impl<'f> Program<'f> {
                 let mut here = Held::clone(&code.held(place.local));
                 here.given &= of_trait;
                 if named {
-                    here.kept.clear();
+                    here.kept = Box::default();
                 }
                 place.field().is_some() || self.leads_on(Rc::new(here), &|_| false)
             }

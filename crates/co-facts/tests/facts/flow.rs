@@ -3,6 +3,7 @@
 use co_facts::flow::{
     Block,
     Body,
+    Call,
     CrateFacts,
     Draft,
     End,
@@ -91,11 +92,16 @@ fn a_file_that_leads_astray_is_not_read() {
     }
 }
 
-/// Break: let a file of some MB take as many GB once it is read.
+/// Breaks: let a file of some MB take as many GB once it is read, in its lists or in the calls that stand beside them.
 #[test]
 fn a_file_that_would_fill_the_memory_is_not_read() -> Result<(), NoFacts> {
-    let mut draft = Draft::new("shop".to_owned());
-    let path = draft.name("shop::fill".to_owned());
+    const MB: usize = 1024 * 1024;
+    let named = || {
+        let mut draft = Draft::new("shop".to_owned());
+        let path = draft.name("shop::fill".to_owned());
+        (draft, path)
+    };
+    let (_, path) = named();
     let body = Body {
         path,
         item: path,
@@ -114,21 +120,44 @@ fn a_file_that_would_fill_the_memory_is_not_read() -> Result<(), NoFacts> {
         lends: false,
         tells: false,
     };
-    let empty = Block {
-        writes: Vec::new(),
-        end: End::Return,
+    let call = Call {
+        to: path,
+        real: path,
+        dynamic: false,
+        args: Vec::new(),
+        result: Place {
+            local: 0,
+            steps: Vec::new(),
+        },
+        types: Vec::new(),
+        run: Vec::new(),
+        hidden: Vec::new(),
+        by: None,
+        next: None,
+        line: 3,
     };
-    let too_many = 256 * 1024 * 1024 / size_of_val(&empty) + 1;
-    let inside = Inside {
-        locals: vec![result],
-        blocks: vec![empty; too_many],
-        crashes: Vec::new(),
-    };
-    draft.bodies.push((body, inside));
-    let bytes = draft.written().expect("it is written");
-    assert!(bytes.len() < 4 * 1024 * 1024, "{}", bytes.len());
-    let read = CrateFacts::checked(&bytes).map(|facts| facts.name().to_owned());
-    assert!(matches!(read, Err(NoFacts::TooMuch(256))), "{read:?}");
+    let beside = size_of_val(&call);
+    for (end, beside, most) in [
+        (End::Return, 0, 8 * MB),
+        (End::Call(Box::new(call)), beside, 20 * MB),
+    ] {
+        let block = Block {
+            writes: Vec::new(),
+            end,
+        };
+        let too_many = 256 * MB / (size_of_val(&block) + beside) + 1;
+        let inside = Inside {
+            locals: vec![result.clone()],
+            blocks: vec![block; too_many],
+            crashes: Vec::new(),
+        };
+        let (mut draft, _) = named();
+        draft.bodies.push((body.clone(), inside));
+        let bytes = draft.written().expect("it is written");
+        assert!(bytes.len() < most, "{}", bytes.len());
+        let read = CrateFacts::checked(&bytes).map(|facts| facts.name().to_owned());
+        assert!(matches!(read, Err(NoFacts::TooMuch(256))), "{read:?}");
+    }
     // The next one begins anew.
     CrateFacts::checked(&written(1, 1, 1)).map(drop)
 }
