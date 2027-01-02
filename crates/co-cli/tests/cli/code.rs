@@ -6,14 +6,10 @@ use std::{
     fs::{
         self,
         OpenOptions,
-        Permissions,
     },
     io::Write as _,
     iter,
-    os::unix::fs::{
-        PermissionsExt as _,
-        symlink,
-    },
+    os::unix::fs::symlink,
     path::{
         Path,
         PathBuf,
@@ -21,10 +17,6 @@ use std::{
     process::{
         Command,
         Stdio,
-    },
-    time::{
-        Duration,
-        Instant,
     },
 };
 
