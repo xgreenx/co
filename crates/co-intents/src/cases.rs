@@ -118,7 +118,7 @@ impl<'f> Code<'f> {
         let mut todo = vec![first];
         let mut changed = false;
         while let Some(holds) = todo.pop() {
-            changed |= self.may_hold_another(holds.local);
+            changed |= case.leads(&holds.way) && self.may_hold_another(holds.local);
             let mut next = Vec::new();
             for used in self.uses(holds.local) {
                 let Some(way) = self.way_into(used.place(self), &holds.way) else {
