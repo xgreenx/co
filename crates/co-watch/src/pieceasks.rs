@@ -69,6 +69,7 @@ use crate::{
             CountNews,
         },
     },
+    rounds,
 };
 
 /// How long the duty sleeps while nothing waits at such an action.
@@ -104,22 +105,23 @@ pub struct PieceAsksTold {
 
 impl<A: Attendance> PieceAsks<A> {
     /// The word to each member at rest that has a row where something of `lie` waits which it did not hear of, by `rung`: it
-    /// went to another conversation. One at work hears of it once it rests.
+    /// went to another conversation. One at work hears of it once it rests. Changes that reviewers ask for go before newer
+    /// work, and the word says so.
     fn rings(
         &mut self,
         lie: &[(Action, Sent)],
         rung: &mut BTreeSet<MessageId>,
         now: Timestamp,
     ) -> Result<Vec<Tell>, NoticeError> {
-        let mut waits: BTreeMap<(String, &Action), Vec<MessageId>> = BTreeMap::new();
+        let mut waits: BTreeMap<(String, &Action), Vec<&Sent>> = BTreeMap::new();
         self.sends.room.read(|mailroom| {
             for (action, sent) in lie.iter().filter(|(_, sent)| !rung.contains(&sent.id))
             {
                 if matches!(action.act, Act::Work(_))
                     && let Some(member) = mailroom.holder(action)
                 {
-                    let ids = waits.entry((member.to_owned(), action)).or_default();
-                    ids.push(sent.id);
+                    let here = waits.entry((member.to_owned(), action)).or_default();
+                    here.push(sent);
                 }
             }
         });
@@ -128,7 +130,7 @@ impl<A: Attendance> PieceAsks<A> {
         }
         let staff = self.attendance.rows()?;
         let mut tells = Vec::new();
-        for ((member, action), ids) in waits {
+        for ((member, action), here) in waits {
             let Act::Work(row) = &action.act else {
                 continue;
             };
@@ -142,12 +144,22 @@ impl<A: Attendance> PieceAsks<A> {
                 }
                 Some(_) => {}
             }
-            let what = match ids.len() {
+            let what = match here.len() {
                 1 => "A message waits".to_owned(),
                 many => format!("{many} messages wait"),
             };
+            let is_sent_back = here.iter().any(|sent| {
+                let teller = sent.teller.as_ref();
+                teller.is_some_and(|teller| teller.duty == rounds::NAME)
+            });
+            let first = match is_sent_back {
+                true => {
+                    " Its reviewers ask for changes, which go before newer work: mend them next."
+                }
+                false => "",
+            };
             let text = format!(
-                "{what} at {row}, which you have: `co take {} {}` goes on there and brings what waits.",
+                "{what} at {row}, which you have: `co take {} {}` goes on there and brings what waits.{first}",
                 row.task, row.row
             );
             tells.push(Tell::notice(
@@ -155,7 +167,7 @@ impl<A: Attendance> PieceAsks<A> {
                 text,
                 Wake::Now,
             ));
-            rung.extend(ids);
+            rung.extend(here.iter().map(|sent| sent.id));
         }
         Ok(tells)
     }

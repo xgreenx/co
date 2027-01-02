@@ -76,7 +76,10 @@ use co_github::{
 };
 use co_store::{
     Need,
-    action::Action,
+    action::{
+        self,
+        Action,
+    },
     by_id::ById,
     order::Subtask,
     store::CURRENT,
@@ -821,8 +824,8 @@ impl Mailroom {
     /// What [`Room::settle`](super::room::Room::settle) appends as GitHub read `pr` settled as `how` says at `at`: the
     /// settle when an ask is parked until `pr`, which returns it to its member's queue, or when it closed with an open
     /// merge line naming it, which that ends; the merge, which answers each such line; and the notice that tells each
-    /// line's author, of the newest line alone, but for those of `asked`, whom another message tells that the head their
-    /// line named merged. Nothing when no ask waits on `pr`.
+    /// line's author, of the newest line alone, and has one go on whose row is open yet, but for those of `asked`, whom
+    /// another message tells that the head their line named merged. Nothing when no ask waits on `pr`.
     pub(crate) fn settling(
         &self,
         pr: &PullRequestRef,
@@ -859,11 +862,20 @@ impl Mailroom {
             }
         };
         lines.retain(|line| line.sha != merge.head || !asked.contains(&line.by));
-        let notices = self.numbered(
-            lines
-                .into_iter()
-                .map(|line| self.of_request(line.merged(&merge, at), &line.by, pr)),
-        );
+        // Whose row the merge ends is among those of `asked`.
+        let goes_on = |line: &MergeLine| {
+            let work = self.work_of(&pr.clone().into())?;
+            match &work.act {
+                action::Act::Work(row) if self.holder(work) == Some(&*line.by) => {
+                    Some(row)
+                }
+                _ => None,
+            }
+        };
+        let notices = self.numbered(lines.into_iter().map(|line| {
+            let notice = line.merged(&merge, at, goes_on(line));
+            self.of_request(notice, &line.by, pr)
+        }));
         records.push(Record::Merged(Merged {
             pr: pr.clone(),
             at,

@@ -511,6 +511,24 @@ fn the_leads_approve_ends_the_changes_before_it_alone() {
     assert_eq!(reviews.told(OVER), [reviews.whole(AUTHOR, by)]);
 }
 
+/// Break: take the approve of a lead who was called to its seat for its word on `changes` that it had not heard of, and their
+/// author hears of them from nobody.
+#[test]
+fn the_author_hears_changes_that_the_lead_had_not_heard_of() {
+    let mut reviews = Reviews::new();
+    reviews.approve(&[DEVELOPER, PEER]);
+    reviews.changes(AUDITOR);
+    let (by, role) = LEAD;
+    let approve = Verdict {
+        name: format!("dry-{by}"),
+        taken: Some(SOON.parse().unwrap()),
+        ..verdict_of(role, Decision::Approve)
+    };
+    reviews.write(by, approve);
+    let by = "security-auditor (dry-security-auditor)";
+    assert_eq!(reviews.told(OVER), [reviews.whole(AUTHOR, by)]);
+}
+
 /// Break: go by who gave the `changes` in place of the act that speaks in it, and nobody hears what an author's own review
 /// found.
 #[test]

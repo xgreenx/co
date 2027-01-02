@@ -5,7 +5,7 @@
 //!
 //! A coworker, who is no member, hears on their request of what `coworkers` has the team lead send.
 //!
-//! The team lead's approve ends the `changes` given before it, so those are told to nobody.
+//! The team lead's approve ends the `changes` that it had heard of, so those are told to nobody.
 
 use std::{
     collections::{
@@ -87,6 +87,8 @@ use crate::{
     rowfree::clones::Clones,
 };
 
+/// The duty's name.
+pub const NAME: &str = "rounds";
 /// How often the requests are read at least, though nothing tells of a change.
 const EVERY: Duration = Duration::from_secs(60 * 60);
 /// The shortest sleep: a moment that is past stays so while the passes fail.
@@ -287,7 +289,7 @@ impl Open {
     }
 
     /// The `changes` that `to` has still to answer at `sha`, each with its reviewer as a message names one: none that the
-    /// team lead's approve there came after, and none where `to` alone gave them,
+    /// team lead had heard of as it approved there, and none where `to` alone gave them,
     /// but for the author's review apart from its work.
     fn standing(
         &self,
@@ -508,7 +510,7 @@ impl Open {
 
 impl<H: HandsOver> Duty for RoundTells<H> {
     const REST: Duration = STORE_REST;
-    const NAME: &'static str = "rounds";
+    const NAME: &'static str = NAME;
     const EVERY: Duration = EVERY;
     const PAUSE: Duration = PAUSE;
     type Told = RoundsTold;

@@ -30,6 +30,7 @@ use co_messages::{
             MessageId,
             Record,
             Sent,
+            Teller,
             Wake,
         },
     },
@@ -48,6 +49,7 @@ use co_watch::{
         PieceAsks,
         PieceAsksTold,
     },
+    rounds,
 };
 
 use crate::{
@@ -295,7 +297,7 @@ fn a_lead_reads_an_answer_that_waits_long_where_nobody_works() {
 }
 
 /// Breaks: ring the member while it works on something else; leave it to a lead, whom the watcher's own word asks nothing;
-/// or say it at each pass.
+/// say it at each pass; or tell of changes that reviewers ask for as of any other word.
 #[test]
 fn who_has_a_row_and_rests_hears_once_that_something_waits_there() {
     let desk = Desk::new();
@@ -355,7 +357,26 @@ fn who_has_a_row_and_rests_hears_once_that_something_waits_there() {
     let [(to, text)] = <[_; 1]>::try_from(turn("2026-12-17T10:46:00Z")).expect("one");
     assert_eq!(to, "local_developer");
     assert!(text.contains("`co take T-0001 Menu`"), "{text}");
+    assert!(!text.contains("before newer work"), "{text}");
     assert_eq!(turn("2026-12-17T10:47:00Z"), [], "once");
+
+    let asked = Sent {
+        id: MessageId(300_000),
+        teller: Some(Teller {
+            duty: rounds::NAME.to_owned(),
+            of: None,
+        }),
+        ..told
+    };
+    desk.room
+        .append(
+            |_| Ok::<_, Refusal>((vec![Record::Sent(asked)], ())),
+            |_, ()| (),
+        )
+        .expect("the changes are written down");
+    let [(to, text)] = <[_; 1]>::try_from(turn("2026-12-17T10:48:00Z")).expect("one");
+    assert_eq!(to, "local_developer");
+    assert!(text.contains("which go before newer work"), "{text}");
 }
 
 /// Break: refuse the mark that the version before writes in its record, and each ask is told of again.

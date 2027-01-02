@@ -1614,8 +1614,8 @@ impl<'t, C: Carries + ?Sized, N> Turns<'t, '_, C, N> {
     }
 
     /// The objectors at one commit, each a member in a position, whose `changes` the team lead, by its review `lead`
-    /// there, has not decided: none stood in that position when the lead gave it, or the member approved in it since,
-    /// or the one that stood named an older commit and the member answered this one in it since. One that still
+    /// there, has not decided: none stood in that position when the lead gave it, or the lead had not heard of them
+    /// ([`Turns::unheard`]), or the member approved in it since, or the one that stood named an older commit and the member answered this one in it since. One that still
     /// stands is an escalation.
     pub fn fresh(
         &mut self,
@@ -1656,11 +1656,13 @@ impl<'t, C: Carries + ?Sized, N> Turns<'t, '_, C, N> {
             .filter(|(_, v)| v.decision == Decision::Changes && v.sha.as_ref() != sha)
             .map(|(seat, _)| seat)
             .collect();
+        let unheard = self.unheard(pr, sha, lead)?;
         let stood: BTreeSet<(Voice<'_>, &str)> = self
             .objectors(pr, sha, Some(at))?
             .into_iter()
             .filter(|seat| {
-                !dropped.contains(seat)
+                !unheard.contains(seat)
+                    && !dropped.contains(seat)
                     && !(older.contains(seat) && recast.contains(seat))
             })
             .collect();
@@ -1669,6 +1671,37 @@ impl<'t, C: Carries + ?Sized, N> Turns<'t, '_, C, N> {
             .filter(|seat| !stood.contains(*seat))
             .copied()
             .collect())
+    }
+
+    /// The members and positions whose `changes` stood at one commit as the team lead gave its review `lead` there, and that
+    /// it had not been told of: a reviewer who is called to a seat reads what the others ask only behind a verdict of its
+    /// own. They stay their author's to answer until the lead approves again. None for a review whose start nobody
+    /// recorded.
+    fn unheard(
+        &mut self,
+        pr: &impl NamesChange,
+        sha: Option<&Sha>,
+        lead: &Verdict,
+    ) -> Result<Seats<'t>, C::Error> {
+        let task = self.task;
+        let thread = task.thread(&pr.subject());
+        let at = thread.iter().rposition(|entry| entry.records(lead));
+        let Some(at) = at.filter(|_| lead.taken.is_some()) else {
+            return Ok(Seats::default());
+        };
+        let judge = task.seat(&thread[at]);
+        let told = thread[..at]
+            .iter()
+            .rposition(|entry| task.seat(entry) == judge);
+        let ballots = self.ballots(&pr.subject(), sha, Some(at))?;
+        let heard = |given: &Verdict| {
+            let given = thread.iter().position(|entry| entry.records(given));
+            given < told
+        };
+        let unheard = ballots
+            .reviews()
+            .filter(|(_, given)| given.decision == Decision::Changes && !heard(given));
+        Ok(unheard.map(|(seat, _)| seat).collect())
     }
 
     /// Whom a PR waits on while a member objects at its head, where `lead` is the team lead's approve, and the
@@ -1684,7 +1717,9 @@ impl<'t, C: Carries + ?Sized, N> Turns<'t, '_, C, N> {
         if objectors.is_empty() {
             return Ok(None);
         }
-        let fresh = self.fresh(pr, sha, lead, &objectors)?;
+        let unheard = self.unheard(pr, sha, lead)?;
+        let mut fresh = self.fresh(pr, sha, lead, &objectors)?;
+        fresh.retain(|seat| !unheard.contains(seat));
         let leads = if fresh.is_empty() {
             Vec::new()
         } else {
@@ -1765,8 +1800,8 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C, &dyn Needs> {
     /// seat at the head is left to answer ([`Turns::unanswered`]) or their round is over ([`Asks::mover`]). Once every group approves
     /// and no member objects, the team lead to merge, with no manager verdict. While one objects: the team
     /// lead, to decide the round, for a `changes` given after its approve; that member, for one the lead approved
-    /// over. The team lead is the one the task lists, else the standing member whose team-lead verdict stands at the
-    /// head; none is waited for where what is known of now asks for no review of one. The manager is woken only where the
+    /// over; the author, for one that the lead had not heard of as it approved ([`Turns::unheard`]). The team lead is the one
+    /// the task lists, else the standing member whose team-lead verdict stands at the head; none is waited for where what is known of now asks for no review of one. The manager is woken only where the
     /// PR has neither. A PR GitHub reported merged or closed has no turn, whoever merged it.
     /// In a company without a team lead ([`Task::judge`]) the manager decides a round where it gave a verdict; where it
     /// gave none, a standing `changes` is the author's once every position has a verdict, and else the manager merges.
@@ -1855,6 +1890,9 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C, &dyn Needs> {
             };
             return Ok(Some(Turn::new(asks, at, sha, &notify).missing(&missing)));
         }
+        if matches!(asks, Some(Asks::Changes { .. })) {
+            return Ok(Some(Turn::new(asks, at, sha, &[author]).missing(&missing)));
+        }
         if let Some((notify, decide)) = self.contested(pr, sha, lead)? {
             let turn = Turn::new(asks, at, sha, &notify).missing(&missing);
             return Ok(Some(Turn { decide, ..turn }));
@@ -1893,7 +1931,15 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C, &dyn Needs> {
             )
         };
         let lead = self.reviews(pr, sha)?.get(task.judge(pr)).copied();
-        if let Some(lead) = lead.filter(|lead| lead.decision == Decision::Approve) {
+        let decided = match lead.filter(|lead| lead.decision == Decision::Approve) {
+            Some(lead) => {
+                let unheard = self.unheard(pr, sha, lead)?;
+                let is_heard = objectors.iter().all(|seat| !unheard.contains(seat));
+                is_heard.then_some(lead)
+            }
+            None => None,
+        };
+        if let Some(lead) = decided {
             let fresh = self.fresh(pr, sha, lead, &objectors)?;
             return Ok(Some(match fresh.is_empty() {
                 true => again(&objectors),

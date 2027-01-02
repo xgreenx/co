@@ -156,6 +156,7 @@ use co_messages::{
         mailroom::{
             History,
             Mailroom,
+            Runners,
         },
         record::{
             Answers,
@@ -163,6 +164,7 @@ use co_messages::{
             AwaitedDone,
             AwaitedRun,
             Ending,
+            Merge,
             MergeLine,
             Parked,
             PrHold,
@@ -5943,6 +5945,49 @@ fn a_linker_its_merge_line_answered_reads_of_its_freed_pr_alone() {
         watched.task
     );
     assert_eq!(watched.next(), watched.to_developer(text));
+}
+
+/// Breaks: let the notice ride, and the author of a row that the merge doesn't end sits idle until something else wakes them;
+/// or wake the author of a line whose row somebody else has.
+#[test]
+fn a_merge_wakes_an_author_whose_row_goes_on() {
+    for (holder, goes_on) in [("local_developer", true), ("local_other", false)] {
+        let folder = tempfile::tempdir().expect("a folder");
+        let room = folder.room(&merge_line(&pr(12), HEAD));
+        let work: Action = "developer/work/T-0001/A".parse().expect("an action");
+        let mut runners = Runners::default();
+        runners.has(work.clone(), holder);
+        runners.builds(pr(12).parse().expect("a change"), work);
+        room.run(runners, None);
+        let merge = Merge {
+            head: HEAD.to_owned(),
+            commit: MERGE.to_owned(),
+        };
+        let twelve = pr(12).parse().expect("a PR");
+        let at = AT.parse().expect("a moment");
+        room.settle(&twelve, at, Settling::Merged(Some(merge)))
+            .expect("a settle");
+        let all = room.read(|mailroom| {
+            let mut all = Vec::new();
+            let read = mailroom.written().each(|sent| all.push(sent));
+            read.expect("the log");
+            all
+        });
+        let told: Vec<&Sent> = all.iter().filter(|sent| sent.sender == WATCHER).collect();
+        let [notice] = told.as_slice() else {
+            panic!("one notice: {told:?}");
+        };
+        let left = match goes_on {
+            true => " T-0001/A is open yet: go on with what is left of it.",
+            false => "",
+        };
+        assert_eq!(notice.text, format!("{} merged at {MERGE}.{left}", pr(12)));
+        let wake = match goes_on {
+            true => Wake::Now,
+            false => Wake::Ride,
+        };
+        assert_eq!(notice.wakes(), wake, "{holder} has the row");
+    }
 }
 
 /// Break: compare no heads, and a merge of a head the author never named reads like the one it asked for.
