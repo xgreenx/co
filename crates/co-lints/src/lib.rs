@@ -12,6 +12,7 @@
 
 mod apart;
 mod change;
+mod contracts;
 mod copies;
 mod find;
 mod growth;
@@ -34,6 +35,7 @@ pub use change::{
     Added,
     Edited,
 };
+pub use contracts::Declared;
 pub use find::{
     Find,
     Found,

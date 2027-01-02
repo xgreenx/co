@@ -115,6 +115,7 @@ pub use opened::{
     Opened,
     Started,
 };
+pub use parts::RustItems;
 pub use ran::{
     RECORD,
     RanFunction,
