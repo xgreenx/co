@@ -86,6 +86,7 @@ pub use fence::{
 };
 pub use fenced::FencedError;
 pub use flows::{
+    CodeFiles,
     CommitCode,
     NoCode,
 };

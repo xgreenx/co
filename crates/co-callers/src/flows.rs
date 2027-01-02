@@ -87,6 +87,29 @@ pub(crate) enum CodeIn {
     None(String),
 }
 
+/// Where the code of a commit's functions lies.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CodeFiles {
+    /// The folder of their files.
+    room: PathBuf,
+    flows: Flows,
+}
+
+impl CodeFiles {
+    /// That of `flows`, whose files lie in `room`.
+    pub(crate) fn of(flows: Flows, room: &Path) -> CodeFiles {
+        CodeFiles {
+            room: room.to_owned(),
+            flows,
+        }
+    }
+
+    /// The code. A crate whose file went meanwhile is among the missing ones.
+    pub fn read(self) -> CommitCode {
+        CommitCode::read(self.flows, &self.room)
+    }
+}
+
 /// The name of a file by a digest of its bytes and the number of its form.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]

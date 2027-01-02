@@ -41,6 +41,7 @@ use crate::{
     Asked,
     Index,
     flows::{
+        CodeFiles,
         CommitCode,
         FlowName,
         NotLaid,
@@ -106,13 +107,13 @@ impl Shelf {
         (!names.is_empty()).then(|| self.room()).transpose()
     }
 
-    /// The code of the functions of `commit`, by the files that its index names; none where it has no index, or one that was made
-    /// without that code.
-    fn code(&self, commit: &Sha) -> Result<Option<CommitCode>, ShelfError> {
+    /// Where the code of the functions of `commit` lies, by the files that its index names; none where it has no index, or one
+    /// that was made without that code.
+    fn files(&self, commit: &Sha) -> Result<Option<CodeFiles>, ShelfError> {
         let index = self.read(commit)?;
         Ok(index
             .and_then(|index| index.flows)
-            .map(|flows| CommitCode::read(flows, &self.code)))
+            .map(|flows| CodeFiles::of(flows, &self.code)))
     }
 
     /// How much of the code that `note` names can be read here.
@@ -126,6 +127,13 @@ impl Shelf {
             some if some < note.flows.len() => Held::Part,
             _ => Held::Whole,
         })
+    }
+
+    /// Whether it names code of `commit`, and has at `least` so much of it.
+    fn has_code(&self, commit: &Sha, least: Held) -> Result<bool, ShelfError> {
+        let note = self.note(commit)?.filter(|note| !note.flows.is_empty());
+        let held = note.map(|note| self.held(&note)).transpose()?;
+        Ok(held.is_some_and(|held| held >= least))
     }
 
     /// Whether the settings ask for the code of functions, and a file of it that `commit` names is not here any more.
@@ -340,6 +348,19 @@ impl CodeShelves {
         Ok(None)
     }
 
+    /// Where all of the code of `commit` itself lies, for another process to read; none where no shelf has each file that its
+    /// index names.
+    pub fn files(&self, commit: &Sha) -> Result<Option<CodeFiles>, ShelfError> {
+        for shelf in &self.0 {
+            if shelf.has_code(commit, Held::Whole)?
+                && let Some(files) = shelf.files(commit)?
+            {
+                return Ok(Some(files));
+            }
+        }
+        Ok(None)
+    }
+
     /// The code of `commit` from the first shelf that holds at `least` so much of it.
     fn holding(
         &self,
@@ -347,13 +368,12 @@ impl CodeShelves {
         least: Held,
     ) -> Result<Option<CommitCode>, ShelfError> {
         for shelf in &self.0 {
-            if let Some(note) = shelf.note(commit)?
-                && !note.flows.is_empty()
-                && shelf.held(&note)? >= least
-                && let Some(code) = shelf.code(commit)?
-                // A file may go, or read as none, after it was seen.
-                && !code.crates.is_empty()
-            {
+            if !shelf.has_code(commit, least)? {
+                continue;
+            }
+            let code = shelf.files(commit)?.map(CodeFiles::read);
+            // A file may go, or read as none, after it was seen.
+            if let Some(code) = code.filter(|code| !code.crates.is_empty()) {
                 return Ok(Some(code));
             }
         }
