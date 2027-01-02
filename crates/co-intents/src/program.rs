@@ -3,6 +3,7 @@
 pub(crate) use crate::facts::Spot;
 use crate::{
     above::Up,
+    answer::At,
     awaits::Wait,
     change::Touched,
     closures::Ran,
@@ -127,13 +128,36 @@ struct Kept<'f> {
     ours: OnceCell<Vec<bool>>,
     /// What may lie in each local that was asked about.
     held: OnceCell<Vec<OnceCell<Rc<Held<'f>>>>>,
-    runs: OnceCell<(BTreeSet<Spot>, Option<String>)>,
+    runs: OnceCell<Runs>,
     /// Why more may run it than is seen, where only functions that it leads to do.
     round: OnceCell<Option<String>>,
     uses: OnceCell<Groups<Used>>,
     ran: OnceCell<Ran>,
     waits: OnceCell<Vec<Wait>>,
     waited: OnceCell<Rc<Up>>,
+}
+
+/// Where a body is run.
+#[derive(Default)]
+pub(crate) struct Runs {
+    /// The calls of it, or where its closure is made.
+    pub(crate) sure: BTreeSet<Spot>,
+    /// The calls of its trait's function that may run another type's as well.
+    pub(crate) perhaps: BTreeSet<Spot>,
+    /// Why there may be more.
+    unseen: Option<String>,
+}
+
+impl Runs {
+    /// Whether nothing that was read runs it.
+    pub(crate) fn is_empty(&self) -> bool {
+        self.sure.is_empty() && self.perhaps.is_empty()
+    }
+
+    /// The calls of both kinds.
+    pub(crate) fn all(&self) -> impl Iterator<Item = &Spot> {
+        self.sure.iter().chain(&self.perhaps)
+    }
 }
 
 /// How a body uses what lies in a local.
@@ -1324,13 +1348,13 @@ impl<'f> Program<'f> {
         })
     }
 
-    /// Where a body is run: its calls, also those by its trait, or where its closure is made; and why there may be more.
-    pub(crate) fn runs_of(&self, body: usize) -> (&BTreeSet<Spot>, Option<&String>) {
+    /// Where a body is run, and why there may be more.
+    pub(crate) fn runs_of(&self, body: usize) -> (&Runs, Option<&String>) {
         let code = &self.bodies[body];
         if !code.is_closure() {
             self.climbed.borrow_mut().insert(code.facts.path);
         }
-        let (runs, unseen) = self.seen_runs_of(body);
+        let runs = self.seen_runs_of(body);
         let round = || {
             let round = self.bodies[body].kept().round.get_or_init(|| {
                 let name = names::short(self.bodies[body].facts.path);
@@ -1339,10 +1363,10 @@ impl<'f> Program<'f> {
             });
             round.as_ref()
         };
-        (runs, unseen.as_ref().or_else(round))
+        (runs, runs.unseen.as_ref().or_else(round))
     }
 
-    fn seen_runs_of(&self, body: usize) -> &(BTreeSet<Spot>, Option<String>) {
+    fn seen_runs_of(&self, body: usize) -> &Runs {
         let runs = &self.bodies[body].kept().runs;
         runs.get_or_init(|| self.all_runs_of(body))
     }
@@ -1353,11 +1377,11 @@ impl<'f> Program<'f> {
         let mut below: HashMap<usize, Vec<usize>> = HashMap::from([(body, Vec::new())]);
         let mut todo = vec![body];
         while let Some(one) = todo.pop() {
-            let (runs, unseen) = self.seen_runs_of(one);
-            if runs.is_empty() || unseen.is_some() {
+            let runs = self.seen_runs_of(one);
+            if runs.is_empty() || runs.unseen.is_some() {
                 return false;
             }
-            for run in runs {
+            for run in runs.all() {
                 let runs_it = below.entry(run.body).or_insert_with(|| {
                     todo.push(run.body);
                     Vec::new()
@@ -1373,32 +1397,51 @@ impl<'f> Program<'f> {
         reached.len() == below.len()
     }
 
-    fn all_runs_of(&self, body: usize) -> (BTreeSet<Spot>, Option<String>) {
+    fn all_runs_of(&self, body: usize) -> Runs {
         let facts = &self.bodies[body].facts;
         if self.bodies[body].is_closure() {
-            let made: BTreeSet<Spot> = self.maker(body).into_iter().collect();
-            let unseen = made
+            let sure: BTreeSet<Spot> = self.maker(body).into_iter().collect();
+            let unseen = sure
                 .is_empty()
                 .then_some("where its closure is made is not told");
-            return (made, unseen.map(str::to_owned));
+            return Runs {
+                sure,
+                unseen: unseen.map(str::to_owned),
+                ..Runs::default()
+            };
         }
-        let mut runs: BTreeSet<Spot> = self.callers(facts.path).into_iter().collect();
+        let mut runs = Runs::default();
+        for spot in self.callers(facts.path) {
+            match self.call(spot) {
+                Some(call) if call.dynamic => runs.perhaps.insert(spot),
+                // What a trait writes for its types is not run where one has its own.
+                Some(call) if call.real != facts.path => false,
+                _ => runs.sure.insert(spot),
+            };
+        }
         let mut handed = self.handed(facts.path).first().copied();
         if let Some(of) = facts.implements {
-            runs.extend(self.dynamic(of));
+            runs.perhaps.extend(self.dynamic(of));
             handed = handed.or_else(|| self.handed(of).first().copied());
         }
         let name = names::short(facts.path);
         // A trait of code that was not read has its callers there, whoever calls it here.
         let others = |of: &str| runs.is_empty() || !self.is_read(of);
-        let unseen = match handed {
+        runs.unseen = match handed {
             Some(spot) => Some(format!("{name} is handed on at {}", self.told(spot))),
             None if facts.implements.is_some_and(others) => Some(format!(
                 "{name} is a trait's function, which other code runs"
             )),
             None => None,
         };
-        (runs, unseen)
+        runs
+    }
+
+    /// Why it is not known whether a call of a trait's function at `spot` runs `body`.
+    pub(crate) fn by_trait(&self, spot: Spot, body: usize) -> String {
+        let name = names::short(self.bodies[body].facts.path);
+        let at = self.told(spot);
+        format!("a trait's function is called at {at}, which may be {name}")
     }
 
     /// Where a function is handed on as a value.
@@ -1542,7 +1585,8 @@ impl<'f> Program<'f> {
     /// File and line of a spot.
     pub(crate) fn told(&self, spot: Spot) -> String {
         let body = &self.bodies[spot.body].facts;
-        format!("{}:{}", body.file, self.line(spot).unwrap_or(body.line))
+        let line = self.line(spot).unwrap_or(body.line);
+        At(body.file, line).to_string()
     }
 
     /// All functions that the code has, calls or hands on.

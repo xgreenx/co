@@ -8,6 +8,7 @@ use crate::{
         Along,
         GoesOn,
     },
+    answer::At,
     awaits::HandsOn,
     bound::Left,
     cases::{
@@ -666,7 +667,7 @@ impl<'p, 'f> Order<'p, 'f> {
             return Some(Left::WHY.to_owned());
         }
         let facts = &self.program.bodies[body].facts;
-        let at = || format!("{}:{}", facts.file, facts.line);
+        let at = || At(facts.file, facts.line);
         match facts.kind {
             Kind::Constant => Some(format!(
                 "{} is a constant, which is worked out before the program runs",

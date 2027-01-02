@@ -27,10 +27,7 @@ use crate::{
         Spot,
     },
 };
-use std::{
-    collections::BTreeSet,
-    rc::Rc,
-};
+use std::rc::Rc;
 
 /// An `.await`.
 pub(crate) struct Wait {
@@ -333,10 +330,13 @@ impl<'f> Program<'f> {
                 ..Up::default()
             };
         };
-        let here = BTreeSet::from([made]);
-        let (from, unseen) = match self.caller_of(body) {
-            Some(function) => self.runs_of(function),
-            None => (&here, None),
+        let (from, unseen): (Vec<&Spot>, _) = match self.caller_of(body) {
+            Some(function) => {
+                let (runs, unseen) = self.runs_of(function);
+                // Which future a call by a trait makes is not known, so it is one that is not waited for.
+                (runs.all().collect(), unseen)
+            }
+            None => (vec![&made], None),
         };
         let mut up = Up {
             open: unseen.cloned(),

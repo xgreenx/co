@@ -3302,3 +3302,100 @@ pub mod futures {
         seen();
     }
 }
+
+/// Functions that run by their own name, by that of their trait, or by both.
+pub mod by_traits {
+    use super::Home;
+
+    pub const MOST: usize = 9;
+
+    pub fn starts(_: &str) {}
+
+    pub fn takes(_: usize) {}
+
+    pub fn looks() {}
+
+    pub fn begins() {}
+
+    pub trait Runs {
+        fn runs(&self, word: &str);
+
+        fn sized(&self, size: usize);
+
+        fn begun(&self) {
+            begins();
+        }
+    }
+
+    pub struct Once;
+    pub struct Each;
+    pub struct Only;
+
+    impl Runs for Once {
+        fn runs(&self, word: &str) {
+            starts(word);
+        }
+
+        fn sized(&self, size: usize) {
+            takes(size);
+        }
+    }
+
+    impl Runs for Each {
+        fn runs(&self, word: &str) {
+            starts(word);
+        }
+
+        fn sized(&self, size: usize) {
+            takes(size);
+        }
+
+        fn begun(&self) {}
+    }
+
+    impl Runs for Only {
+        fn runs(&self, word: &str) {
+            starts(word);
+        }
+
+        fn sized(&self, size: usize) {
+            takes(size);
+        }
+    }
+
+    pub fn sizes(once: &Once, each: &Each, size: usize) {
+        each.sized(size);
+        if size <= MOST {
+            once.sized(size);
+        }
+    }
+
+    pub fn any_sized(one: &dyn Runs, size: usize) {
+        if size <= MOST {
+            one.sized(size);
+        }
+    }
+
+    pub fn once(one: &Once, home: &Home) {
+        looks();
+        one.runs(&home.path());
+        one.begun();
+    }
+
+    pub fn every_one(all: &[Each]) {
+        for one in all {
+            one.runs("fixed");
+            one.begun();
+        }
+    }
+
+    fn any<R: Runs>(one: &R) {
+        one.runs("fixed");
+    }
+
+    pub fn any_in_a_loop(all: &[Each]) {
+        for one in all {
+            any(one);
+        }
+    }
+}

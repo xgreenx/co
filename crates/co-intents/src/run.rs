@@ -10,6 +10,7 @@ use crate::{
     },
     answer::{
         Answer,
+        At,
         Found,
         Gone,
         Meant,
@@ -499,7 +500,8 @@ impl Check {
             match &one.stands {
                 Stands::Unclear(why) => {
                     let of = unclear.entry(why.clone()).or_default();
-                    of.push(format!("{}:{} {}", one.file, one.line, short(one.item)));
+                    let at = At(one.file, one.line);
+                    of.push(format!("{at} {}", short(one.item)));
                 }
                 Stands::Is(truth) => found.push(Found {
                     file: one.file.to_owned(),
@@ -572,7 +574,7 @@ impl<'p, 'f> Run<'p, 'f> {
     ) -> Stands {
         let mut meant = Vec::new();
         for line in only {
-            let fit = self.line(place, line);
+            let fit = self.line(place, line, Ways::read_as_meant);
             if fit.fails() {
                 let changed = |one: &Asking<'_, '_, '_>| {
                     matches!(one.question, Question::Changed(_))
@@ -587,7 +589,10 @@ impl<'p, 'f> Run<'p, 'f> {
         if must.is_empty() {
             return Stands::listed(place, &meant);
         }
-        let must: Vec<_> = must.iter().map(|line| self.line(place, line)).collect();
+        let must: Vec<_> = must
+            .iter()
+            .map(|line| self.line(place, line, Ways::read))
+            .collect();
         if must.iter().all(Fit::fits) {
             return Stands::Is(Truth::Holds);
         }
@@ -1410,21 +1415,31 @@ impl<'p, 'f> Run<'p, 'f> {
     }
 
     /// How the ways to a place fit a line.
-    fn line(&self, place: &Place<'f>, any: &[Asking<'_, 'p, 'f>]) -> Fit {
-        let mut all: Vec<_> = any.iter().map(|one| self.fit(place, one)).collect();
+    fn line(
+        &self,
+        place: &Place<'f>,
+        any: &[Asking<'_, 'p, 'f>],
+        read: impl Fn(Ways<'p, 'f>, Asked) -> Fit,
+    ) -> Fit {
+        let fits = any
+            .iter()
+            .map(|one| read(self.ways_of(place, one), one.how));
+        let mut all: Vec<_> = fits.collect();
         match all.len() {
             1 => all.pop().unwrap_or_default(),
             _ => Fit::either(all),
         }
     }
 
-    fn fit(&self, place: &Place<'f>, asking: &Asking<'_, 'p, 'f>) -> Fit {
+    fn ways_of(&self, place: &Place<'f>, asking: &Asking<'_, 'p, 'f>) -> Ways<'p, 'f> {
         let ways = self.ways(place, &asking.question);
-        let ways = match &asking.doubt {
-            Some(why) => ways.doubted(|| why.clone()),
+        match &asking.doubt {
+            Some(why) => {
+                let why = why.clone();
+                ways.doubted(move || why.clone())
+            }
             None => ways,
-        };
-        ways.read(asking.how)
+        }
     }
 
     fn ways(&self, place: &Place<'f>, question: &Question<'_, 'p, 'f>) -> Ways<'p, 'f> {
@@ -1492,7 +1507,10 @@ impl<'p, 'f> Run<'p, 'f> {
             Question::Below(folder) => {
                 let file = code.facts.file;
                 Ways::told(Path::new(file).starts_with(folder), move || {
-                    format!("it stands in {file}")
+                    match file.is_empty() {
+                        true => format!("it is {}", At(file, 0)),
+                        false => format!("it stands in {file}"),
+                    }
                 })
             }
             Question::Changed(touched) => {

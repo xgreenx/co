@@ -25,6 +25,8 @@ use std::{
 pub(crate) struct Up {
     /// Where it is run.
     pub(crate) places: BTreeSet<Spot>,
+    /// Where a trait's function is called that may be this one.
+    pub(crate) perhaps: BTreeSet<Spot>,
     /// Why there may be more that is not seen.
     pub(crate) open: Option<String>,
     /// Whether it is run there for each of several things.
@@ -77,6 +79,22 @@ struct Said<'p, 'f> {
     top: Option<usize>,
     /// The same where each such way is behind a call that names no function.
     top_behind: Option<(usize, Rc<str>)>,
+    /// The same where each such way comes through a call that may run another function.
+    top_perhaps: Option<(usize, ByTrait)>,
+}
+
+/// A call of a trait's function that may run a body.
+#[derive(Clone, Copy)]
+struct ByTrait {
+    spot: Spot,
+    body: usize,
+}
+
+/// How the ways go on from a function to the one that runs it.
+struct Goes {
+    on: GoesOn,
+    /// The call, where it may run another function.
+    by: Option<ByTrait>,
 }
 
 /// The ways up from the functions of a program, for one question.
@@ -135,6 +153,9 @@ impl<'p, 'f, Q: Asks<'p, 'f>> Above<'p, 'f, Q> {
             if let Some((body, call)) = &said.top_behind {
                 ways.add(top(*body).unless(call));
             }
+            if let Some((body, by)) = said.top_perhaps {
+                ways.add(top(body).perhaps(by.why(self.program)));
+            }
         }
         ways
     }
@@ -150,7 +171,7 @@ impl<'p, 'f, Q: Asks<'p, 'f>> Above<'p, 'f, Q> {
         let mut known = self.known.borrow_mut();
         let mut new = HashMap::from([(body, Said::default())]);
         // For each function those from which a way goes on through it.
-        let mut below: HashMap<usize, Vec<(usize, GoesOn)>> = HashMap::new();
+        let mut below: HashMap<usize, Vec<(usize, Goes)>> = HashMap::new();
         let mut order = vec![body];
         let mut at = 0;
         while let Some(&body) = order.get(at) {
@@ -160,10 +181,15 @@ impl<'p, 'f, Q: Asks<'p, 'f>> Above<'p, 'f, Q> {
             if let Some(why) = up.open.clone() {
                 said.ways.add(Ways::open(move || why.clone()));
             }
-            if up.places.is_empty() && up.open.is_none() {
+            if up.places.is_empty() && up.perhaps.is_empty() && up.open.is_none() {
                 said.top = Some(body);
             }
-            for &place in &up.places {
+            let sure = up.places.iter().map(|place| (*place, None));
+            let perhaps = up.perhaps.iter().map(|&spot| {
+                let by = ByTrait { spot, body };
+                (spot, Some(by))
+            });
+            for (place, by) in sure.chain(perhaps) {
                 self.take_for(place.body);
                 if self.bound.is_over() {
                     return false;
@@ -172,15 +198,19 @@ impl<'p, 'f, Q: Asks<'p, 'f>> Above<'p, 'f, Q> {
                 said.ways
                     .add(again.map(Ways::of_other_runs).unwrap_or_default());
                 let (ways, goes_on) = self.asks.here(place);
-                said.ways.add(ways);
+                said.ways.add(match by {
+                    Some(by) => ways.perhaps(by.why(self.program)),
+                    None => ways,
+                });
                 if goes_on.is_over() {
                     continue;
                 }
+                let goes = Goes { on: goes_on, by };
                 if let Some(over) = known.get(&place.body) {
-                    said.take(over.through(&goes_on));
+                    said.take(over.up_to(&goes, self.program));
                     continue;
                 }
-                below.entry(place.body).or_default().push((body, goes_on));
+                below.entry(place.body).or_default().push((body, goes));
                 new.entry(place.body).or_insert_with(|| {
                     order.push(place.body);
                     Said::default()
@@ -192,9 +222,9 @@ impl<'p, 'f, Q: Asks<'p, 'f>> Above<'p, 'f, Q> {
         let mut todo = order;
         while let Some(body) = todo.pop() {
             let over = new.get(&body).cloned().unwrap_or_default();
-            for (below, goes_on) in below.get(&body).into_iter().flatten() {
+            for (below, goes) in below.get(&body).into_iter().flatten() {
                 if let Some(said) = new.get_mut(below)
-                    && said.take(over.through(goes_on))
+                    && said.take(over.up_to(goes, self.program))
                 {
                     todo.push(*below);
                 }
@@ -216,15 +246,41 @@ impl Ways<'_, '_> {
     }
 }
 
-impl Said<'_, '_> {
+impl ByTrait {
+    /// Why it is not known whether the call runs it.
+    fn why(self, program: &Program<'_>) -> impl Fn() -> String {
+        move || program.by_trait(self.spot, self.body)
+    }
+}
+
+impl<'p, 'f> Said<'p, 'f> {
     /// Takes in what the ways say up to the start of a function that runs this one, and tells whether that is new.
     fn take(&mut self, over: Self) -> bool {
-        let said = |one: &Self| (one.top.is_some(), one.top_behind.is_some());
+        let said = |one: &Self| {
+            let (behind, perhaps) = (&one.top_behind, &one.top_perhaps);
+            (one.top.is_some(), behind.is_some(), perhaps.is_some())
+        };
         let before = said(self);
         let new = self.ways.add(over.ways);
         self.top = self.top.or(over.top);
         self.top_behind = self.top_behind.take().or(over.top_behind);
+        self.top_perhaps = self.top_perhaps.or(over.top_perhaps);
         new || said(self) != before
+    }
+
+    /// The same for a function from which the ways go on so to this one.
+    fn up_to(&self, goes: &Goes, program: &'p Program<'f>) -> Self {
+        let mut said = self.through(&goes.on);
+        let Some(by) = goes.by else {
+            return said;
+        };
+        said.ways = said.ways.perhaps(by.why(program));
+        // That call may have done it, or this one may not lead here.
+        if said.top_behind.take().is_some() {
+            said.ways.add(Ways::open(by.why(program)));
+        }
+        said.top_perhaps = said.top.take().map(|top| (top, by)).or(said.top_perhaps);
+        said
     }
 
     /// The same for the ways that go on so from it.
@@ -239,7 +295,12 @@ impl Said<'_, '_> {
                 ways: self.ways.clone().unless(call),
                 top: None,
                 top_behind: self.top_behind.clone().or(top),
+                top_perhaps: None,
             });
+            if self.top_perhaps.is_some() {
+                let call = Rc::clone(call);
+                said.ways.add(Ways::open(move || call.to_string()));
+            }
         }
         said
     }

@@ -2,6 +2,7 @@
 //! `cases`, and once as a program, and of `small.rs`.
 
 mod awaits;
+mod by_traits;
 mod change;
 mod compared;
 mod groups;
@@ -49,10 +50,19 @@ fn written(name: &str, crate_type: &str) -> Vec<u8> {
 
 /// The same of a file in this folder, with more options for the compiler.
 fn written_in(source: &Path, name: &str, crate_type: &str, more: &[&str]) -> Vec<u8> {
+    written_with(
+        source,
+        name,
+        &[&["--crate-type", crate_type], more].concat(),
+    )
+}
+
+/// The same with these options alone.
+fn written_with(source: &Path, name: &str, with: &[&str]) -> Vec<u8> {
     let folder = TempDir::new().expect("a folder");
     let done = clippy()
-        .args(["--crate-name", name, "--crate-type", crate_type])
-        .args(more)
+        .args(["--crate-name", name])
+        .args(with)
         .arg("--out-dir")
         .arg(folder.path())
         .arg(format!("{name}.rs"))
