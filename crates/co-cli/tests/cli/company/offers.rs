@@ -238,7 +238,9 @@ fn a_row_waits_for_a_member_whose_turn_runs_before_its_lead_hears() {
         case.hire(key, "developer");
     }
     let turn = case.session("dev-b", "busy");
-    let build = case.folder.suite().root().join("build");
+    let main = case.folder.suite().root();
+    git(main, &["init", "-q", "-b", "tasks"]);
+    let build = main.join("build");
     link_sample(&build);
     let routing = build.join("routing.toml");
     let sample = fs::read_to_string(&routing).expect("the sample's routing");

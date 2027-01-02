@@ -1352,6 +1352,10 @@ fn of_a_package_by_its_commit_the_named_ones_alone_stay() -> Outcome {
         "odd/Cargo.toml",
         "[package]\nname = \"odd\"\nversion = \"0.1.0\"\nedition = \"2024\"\n[dependencies]\nlacking = { path = \"lacking\" }\n[workspace]\n",
     )?;
+    program.write(
+        "odd/Cargo.lock",
+        "version = 4\n\n[[package]]\nname = \"odd\"\nversion = \"0.1.0\"\n",
+    )?;
     program.write("odd/src/lib.rs", "")?;
     assert_eq!(builds()?, of_both, "a workspace was passed over");
     holds(&[&first, &second])?;
