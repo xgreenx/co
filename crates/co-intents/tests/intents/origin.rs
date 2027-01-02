@@ -41,6 +41,10 @@ fn every_caller_gives_a_function_what_another_one_answers() {
             ("from_chosen", Open),
             ("from_borrowed", Holds),
             ("write_to", Open),
+            ("from_trimmed", Holds),
+            ("from_replaced", Open),
+            ("from_made", Open),
+            ("from_inside", Open),
         ])
     );
 }

@@ -219,6 +219,20 @@ impl<'w, 'f> Ways<'w, 'f> {
         self
     }
 
+    /// Whether some way says no or not known.
+    pub(crate) fn lacks(&self) -> bool {
+        self.no.is_some() || self.open.is_some()
+    }
+
+    /// The same ways, each yes not known for this reason, and each that hangs on what the function is given.
+    pub(crate) fn unsure(mut self, why: impl Fn() -> String + 'w) -> Self {
+        let given = !self.take_given().is_empty();
+        if (self.yes.take().is_some() || given) && self.open.is_none() {
+            self.open = Why::new(why);
+        }
+        self
+    }
+
     /// The same ways, each behind what happens before it.
     pub(crate) fn behind(self, here: impl Fn() -> String + 'w) -> Self {
         let here: Rc<dyn Fn() -> String + 'w> = Rc::new(here);

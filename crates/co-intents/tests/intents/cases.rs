@@ -502,6 +502,48 @@ pub mod boxes {
     }
 }
 
+/// Closures that are handed the path and give it on, or something of their own.
+pub mod closures {
+    use super::*;
+
+    pub fn from_trimmed(store: &Store, home: &Home) {
+        let path = Some(home.path()).map(|path| path.trim().to_owned());
+        store.write(&path.unwrap_or_default()).ok();
+    }
+
+    pub fn from_replaced(store: &Store, home: &Home) {
+        let path = Some(home.path()).map(|path| {
+            if path.is_empty() {
+                "/tmp".to_owned()
+            } else {
+                path
+            }
+        });
+        store.write(&path.unwrap_or_default()).ok();
+    }
+
+    pub fn from_made(store: &Store, home: &Home, make: fn() -> String) {
+        let path =
+            Some(home.path()).map(|path| if path.is_empty() { make() } else { path });
+        store.write(&path.unwrap_or_default()).ok();
+    }
+
+    pub fn from_inside(store: &Store, home: &Home) {
+        store.write(&or_fixed(home.path())).ok();
+    }
+
+    fn or_fixed(path: String) -> String {
+        let path = Some(path).map(|path| {
+            if path.is_empty() {
+                "/tmp".to_owned()
+            } else {
+                path
+            }
+        });
+        path.unwrap_or_default()
+    }
+}
+
 #[cfg(windows)]
 pub mod elsewhere;
 

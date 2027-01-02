@@ -563,7 +563,13 @@ impl<'p, 'f> Origin<'p, 'f> {
             let back = self.given_back(body, rest);
             return self.filled(frame, spot, call, back);
         }
-        let given = self.all(frame, spot, &call.args, &[]);
+        let mut given = self.all(frame, spot, &call.args, &[]);
+        // Whether the answer is what is handed in or what the closure makes of it is the callee's to say.
+        if call.args.iter().any(|arg| self.makes_otherwise(spot, arg)) {
+            given = given.unsure(move || {
+                format!("{} may answer what its closure makes", short(call.real))
+            });
+        }
         let doubt = if call.to.is_empty() {
             return given.doubted(|| "a function that was handed on makes it".to_owned());
         } else if call.dynamic {
@@ -578,6 +584,40 @@ impl<'p, 'f> Origin<'p, 'f> {
             "in a crate that was not read"
         };
         given.doubted(move || format!("{} makes it, {doubt}", short(call.real)))
+    }
+
+    /// Whether `value` is a closure or a function of ours that gives back, on one of its ways, something else than what
+    /// it is handed or what comes from the source.
+    fn makes_otherwise(&mut self, at: Spot, value: &'p Value<&'f str>) -> bool {
+        let path = match value {
+            Value::Function(path) => Some(*path),
+            Value::Place(place) => self.closure_in(at, place),
+            Value::Fixed(_) | Value::Untold => None,
+        };
+        let body = path.and_then(|path| self.program.body(at.body, path));
+        body.is_some_and(|body| self.given_back(body, &[]).lacks())
+    }
+
+    /// The closure that a local which is written once holds.
+    fn closure_in(&self, within: Spot, place: &'p Place<&'f str>) -> Option<&'f str> {
+        let mut place = place;
+        let code = &self.program.bodies[within.body];
+        // Each local is written once here, so a way through more of them than there are leads in a circle.
+        for _ in code.locals() {
+            let (block, behind) = code.written_once(place.local)?;
+            let at = behind.checked_sub(1)?;
+            let write = self.program.write(Spot {
+                body: within.body,
+                block,
+                at,
+            })?;
+            match (&write.makes, write.of.as_slice()) {
+                (Makes::Closure(path), _) => return Some(path),
+                (Makes::Same | Makes::Borrow, [Value::Place(from)]) => place = from,
+                _ => return None,
+            }
+        }
+        None
     }
 
     /// What a call may put into a value that is lent to it as its argument `lent`.
