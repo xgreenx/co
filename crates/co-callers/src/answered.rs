@@ -282,7 +282,13 @@ impl Question {
         if !index.is_closed() {
             return Err(NotRead::NoItem);
         }
-        if index.items.iter().any(|item| item.last == u32::MAX) {
+        let mut parts = index
+            .items
+            .iter()
+            .flat_map(|item| item.parts.iter().flatten());
+        if index.items.iter().any(|item| item.last == u32::MAX)
+            || parts.any(|part| part.line == u32::MAX)
+        {
             return Err(NotRead::NoLine);
         }
         Ok(index.shown())
@@ -356,9 +362,17 @@ impl Index {
     /// Whether each number in it is that of a piece of code which it holds.
     fn is_closed(&self) -> bool {
         let count = self.items.len();
-        let mut calls = self.items.iter().flat_map(|item| &item.callers);
+        let calls = self.items.iter().flat_map(|item| &item.callers);
+        let parts = self
+            .items
+            .iter()
+            .flat_map(|item| item.parts.iter().flatten());
+        let users = parts.flat_map(|part| &part.users).map(|(by, _)| *by);
         let tests = self.tests.as_ref();
-        calls.all(|call| usize::try_from(call.by).is_ok_and(|by| by < count))
+        calls
+            .map(|call| call.by)
+            .chain(users)
+            .all(|by| usize::try_from(by).is_ok_and(|by| by < count))
             && tests.is_none_or(|tests| tests.links.is_closed())
     }
 

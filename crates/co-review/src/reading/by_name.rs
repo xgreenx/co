@@ -71,6 +71,8 @@ pub struct Wanted {
     pub head: String,
     /// It, with what stands around it.
     pub around: Around,
+    /// The variant or field of it that is asked for, where those alone are told as its users who name that.
+    pub part: Option<String>,
     /// The command that reads the same code, ready for what is asked of it.
     pub command: String,
 }
@@ -184,7 +186,7 @@ impl<'a> ByName<'a> {
         let places = items
             .iter()
             .filter(|_| !level.around)
-            .flat_map(|wanted| Group::in_lines_around(&wanted.around, level));
+            .flat_map(|wanted| Group::in_lines_around(wanted, level));
         let quoted: BTreeSet<&str> = places
             .flat_map(|group| group.pieces.into_iter().take(QUOTED))
             .map(|piece| &*piece.at.file)
@@ -286,7 +288,7 @@ impl<'a> ByName<'a> {
                 line: usize::try_from(piece.at.line).ok()?,
             })
         });
-        let lists = Group::in_lines_around(around, self.level);
+        let lists = Group::in_lines_around(wanted, self.level);
         let mut room = PLACES;
         for (nth, group) in lists.iter().enumerate() {
             let lines = match self.level.around {
@@ -414,7 +416,13 @@ impl<'a> Group<'a> {
     }
 
     /// What a line each is enough for, the callers that `level` does not print whole last.
-    fn in_lines_around(around: &'a Around, level: Level) -> Vec<Group<'a>> {
+    fn in_lines_around(wanted: &'a Wanted, level: Level) -> Vec<Group<'a>> {
+        let Wanted { around, part, .. } = wanted;
+        // A reader's last list is known by its title, and who names a part is another list than who uses the type.
+        let uses = match part {
+            Some(part) => format!("What names `{part}`"),
+            None => "What uses it".to_owned(),
+        };
         let reaches = &around.reaches;
         let of = |title: &str, pieces: Vec<Piece<'a>>| Group {
             section: Section::Lines,
@@ -432,10 +440,7 @@ impl<'a> Group<'a> {
                 declared.collect(),
             ),
             of("What implements it", implemented.collect()),
-            of(
-                "What uses it",
-                reaches.users.iter().map(Piece::namer).collect(),
-            ),
+            of(&uses, reaches.users.iter().map(Piece::namer).collect()),
         ];
         let beside = [
             of(BY_TYPE, reaches.by_type.iter().map(Piece::namer).collect()),

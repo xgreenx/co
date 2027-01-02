@@ -3466,6 +3466,7 @@ fn who_names_a_variant_or_a_field_is_told_apart() -> Outcome {
             &[("Kind::own", 18), ("renamed", 24), ("is_push", 32)][..],
         ),
         ("Kind::Hook", &[("both", 28), ("taken", 38)]),
+        ("Kind::Hook {", &[("both", 28), ("taken", 38)]),
         ("Other::Push", &[("both", 28)]),
         ("Kind::Hook::lines", &[("both", 28), ("taken", 38)]),
         ("Lamp::lines", &[("taken", 36)]),
@@ -3474,9 +3475,9 @@ fn who_names_a_variant_or_a_field_is_told_apart() -> Outcome {
         let Meant::Parts(all) = index.meant(typed, None) else {
             return Err(format!("{typed} is no variant and no field").into());
         };
-        let users = all
-            .iter()
-            .flat_map(|(of, part)| index.around_part(of, part).reaches.users);
+        let users = all.iter().flat_map(|(of, part)| {
+            index.around_part(index.around(of), part).reaches.users
+        });
         let users: Vec<(String, u32)> = users
             .map(|user| (user.step.name, user.step.at.line))
             .collect();

@@ -820,6 +820,11 @@ impl<'c, 's> Items<'c, 's> {
         }
         for parts in self.items.iter_mut().filter_map(|item| item.parts.as_mut()) {
             parts.sort_by_key(|part| part.line);
+            for part in parts {
+                // One line may name it twice.
+                part.users.sort_unstable();
+                part.users.dedup();
+            }
         }
     }
 

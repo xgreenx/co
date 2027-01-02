@@ -422,6 +422,16 @@ fn a_lint_and_a_number_of_an_answer_are_known() -> Outcome {
             r#"{"by":1,"line":4,"how":"Type"}"#,
             "a piece of code",
         ),
+        (
+            r#""users":[[0,4]]"#,
+            r#""users":[[1,4]]"#,
+            "a piece of code",
+        ),
+        (
+            r#""name":"Lit","line":4"#,
+            r#""name":"Lit","line":4294967295"#,
+            "a line that no file has",
+        ),
         (r#""uses":[0]"#, r#""uses":[1]"#, "a piece of code"),
         (r#""by_trait":[]"#, r#""by_trait":[7]"#, "a piece of code"),
         (

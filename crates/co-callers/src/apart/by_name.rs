@@ -22,6 +22,7 @@ use crate::{
         How,
         Index,
         Item,
+        PartKind,
         TypePart,
         What,
     },
@@ -122,6 +123,30 @@ impl CompiledLines<'_> {
     }
 }
 
+/// Which parts of a type a name may mean as it is typed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum AsPart {
+    /// None: it is defined there, is called behind a value, or begins a path.
+    Nothing,
+    /// A variant or a field, as of a bare name.
+    Any,
+    /// A variant that is made or taken apart, as `Kind::Hook {`.
+    Variant,
+    /// A field that is read, before a method of that name.
+    Field,
+}
+
+impl AsPart {
+    fn takes(self, kind: PartKind) -> bool {
+        match self {
+            AsPart::Nothing => false,
+            AsPart::Any => true,
+            AsPart::Variant => kind == PartKind::Variant,
+            AsPart::Field => kind == PartKind::Field,
+        }
+    }
+}
+
 /// A name as somebody types it: bare, or as code writes it where it is defined, called or made.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Written<'w> {
@@ -131,8 +156,7 @@ pub struct Written<'w> {
     what: Option<What>,
     /// Whether a value stands before it, so that it is a method.
     is_method: bool,
-    /// Whether nothing calls it there, so that it is a field before it is a method.
-    is_field: bool,
+    as_part: AsPart,
 }
 
 impl<'w> Written<'w> {
@@ -175,7 +199,7 @@ impl<'w> Written<'w> {
             name,
             what: Some(What::Function),
             is_method: true,
-            is_field: true,
+            as_part: AsPart::Field,
         })
     }
 
@@ -201,7 +225,7 @@ impl<'w> Written<'w> {
                 name,
                 what: Some(*what),
                 is_method: false,
-                is_field: false,
+                as_part: AsPart::Nothing,
             });
         }
     }
@@ -226,17 +250,19 @@ impl<'w> Written<'w> {
                 |sign: char| sign.is_alphanumeric() || "_.:&*, )".contains(sign);
             given.chars().all(is_given)
         });
-        let what = match behind.trim() {
-            _ if is_call => is_method.then_some(What::Function),
-            "{" | "::" if !is_method => Some(What::Type),
-            "=>" if !is_method => None,
+        let (what, as_part) = match behind.trim() {
+            _ if is_call && is_method => (Some(What::Function), AsPart::Nothing),
+            "{" if !is_method => (Some(What::Type), AsPart::Variant),
+            "::" if !is_method => (Some(What::Type), AsPart::Nothing),
+            _ if is_call => (None, AsPart::Any),
+            "=>" if !is_method => (None, AsPart::Any),
             _ => return None,
         };
         Some(Written {
             name,
             what,
             is_method,
-            is_field: false,
+            as_part,
         })
     }
 
@@ -406,14 +432,9 @@ impl Index {
         let is_meant = |item: &Item| {
             item.is_within(files) && written.is_none_or(|written| written.may_be(item))
         };
-        let is_field = written.is_some_and(|written| written.is_field);
-        let parts = || match written.is_none_or(|one| one.what.is_none() || one.is_field)
-        {
-            true => self.parts_called(word, files),
-            false => Vec::new(),
-        };
-        if is_field {
-            let fields = parts();
+        let as_part = written.map_or(AsPart::Any, |written| written.as_part);
+        if as_part == AsPart::Field {
+            let fields = self.parts_called((word, as_part), files);
             if !fields.is_empty() {
                 return Meant::Parts(fields);
             }
@@ -430,8 +451,8 @@ impl Index {
             }
             None => (word, named),
         };
-        if named.is_empty() && !is_field {
-            let parts = parts();
+        if named.is_empty() {
+            let parts = self.parts_called((word, as_part), files);
             if !parts.is_empty() {
                 return Meant::Parts(parts);
             }
@@ -462,16 +483,20 @@ impl Index {
         }
     }
 
-    /// The variants and fields called `name`, by that alone or behind their type's, in `files` where these are some.
+    /// The variants and fields called `name` that are meant `as_part`, by that alone or behind their type's, in `files` where these
+    /// are some.
     fn parts_called(
         &self,
-        name: &str,
+        (name, as_part): (&str, AsPart),
         files: Option<&BTreeSet<String>>,
     ) -> Vec<(Listed, TypePart)> {
         let mut found = Vec::new();
         let items = (0..).zip(&self.items);
         for (number, item) in items.filter(|(_, item)| item.is_within(files)) {
-            for part in item.parts.iter().flatten().filter(|part| part.line > 0) {
+            for part in item.parts.iter().flatten() {
+                if part.line == 0 || !as_part.takes(part.kind) {
+                    continue;
+                }
                 let is_meant = match name.strip_suffix(&*part.name) {
                     Some(of) => of
                         .strip_suffix("::")
@@ -497,15 +522,11 @@ impl Index {
         own.is_some_and(|own| own.parts.is_some())
     }
 
-    /// What stands around the type `item`, where those alone are told as its users whose code names its `part`, each with the
-    /// lines on which it does.
-    pub fn around_part(&self, item: &Listed, part: &TypePart) -> Around {
-        let mut users: BTreeMap<u32, Namer> = BTreeMap::new();
-        for (number, line) in &part.users {
-            let Some(by) = self.items.get(*number as usize) else {
-                continue;
-            };
-            let user = users.entry(*number).or_insert_with(|| Namer {
+    /// `around` of a type, where those alone are told as its users whose code names its `part`: one for each line that does.
+    pub fn around_part(&self, mut around: Around, part: &TypePart) -> Around {
+        let users = part.users.iter().filter_map(|(number, line)| {
+            let by = self.items.get(*number as usize)?;
+            Some(Namer {
                 step: Step {
                     name: by.name.clone(),
                     at: Place {
@@ -516,12 +537,12 @@ impl Index {
                     unsure: false,
                 },
                 uses: vec![part.name.clone()],
-                calls: Vec::new(),
-            });
-            user.calls.push((*line, part.name.clone()));
-        }
-        let mut around = self.around(item);
-        around.reaches.users = Namer::sorted(users);
+                calls: vec![(*line, part.name.clone())],
+            })
+        });
+        let mut users: Vec<Namer> = users.collect();
+        users.sort_by(|one, other| one.step.at.cmp(&other.step.at));
+        around.reaches.users = users;
         around
     }
 

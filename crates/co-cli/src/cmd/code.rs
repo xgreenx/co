@@ -1136,6 +1136,7 @@ impl Indexed {
         Wanted {
             head: format!("\n## `{}`, {}\n", item.name, item.what),
             around,
+            part: None,
             command: self.command(&[]),
         }
     }
@@ -1148,8 +1149,8 @@ impl Indexed {
         self.index.nearest(word, within.map(|one| &one.files))
     }
 
-    /// Those of the types `owner` whose own code names `part`, where the index does not tell their variants and fields; none where
-    /// none does.
+    /// Those of the types `owner` whose own code names `part`; none where none does. One that the index does not tell may be newer
+    /// than it, or left out by the compiler, as for another system.
     fn with_part(
         &self,
         source: &mut Source<'_>,
@@ -1161,8 +1162,6 @@ impl Indexed {
             Meant::Several(all) => all.clone(),
             _ => return Ok(None),
         };
-        let untold = |item: &Listed| !self.tells_parts(item);
-        let all: Vec<Listed> = all.into_iter().filter(untold).collect();
         let texts = source.texts(all.iter().map(|item| &*item.at.file).collect())?;
         let is_end = |sign: char| !(sign.is_alphanumeric() || sign == '_');
         let names = |line: &str| {
@@ -1189,15 +1188,13 @@ impl Indexed {
         self.index.tells_parts(item) && !self.differ.contains(&item.at.file)
     }
 
-    /// The type `of` of a `part`, with who names that where it `is_told`.
-    fn part(&self, (of, part): (&Listed, &TypePart), is_told: bool) -> Wanted {
-        let around = match is_told {
-            true => self.index.around_part(of, part),
-            false => self.index.alone(of),
-        };
+    /// The type `of` of a `part` with who names that, and with what else is `around` it.
+    fn part(&self, (of, part): (&Listed, &TypePart), around: Around) -> Wanted {
+        let name = format!("{}::{}", of.name, part.name);
         Wanted {
-            head: format!("\n## `{}::{}`, {}\n", of.name, part.name, part.kind),
-            ..self.wanted(of, around)
+            head: format!("\n## `{name}`, {}\n", part.kind),
+            part: Some(name),
+            ..self.wanted(of, self.index.around_part(around, part))
         }
     }
 
@@ -1403,6 +1400,7 @@ impl Indexed {
             head: format!("\n## {}\n", written.escape_debug()),
             command: self.command(&[]),
             around: self.index.lines_alone(file, lines),
+            part: None,
         }
     }
 
@@ -1802,13 +1800,14 @@ impl Indexed {
                     let path = of.rsplit_once("::").map_or("", |(path, _)| path);
                     let part = name.strip_prefix(path).unwrap_or(name);
                     let part = part.trim_start_matches("::");
-                    let is_told = match &nearest.owner {
-                        Meant::One(one, _) => self.tells_parts(one),
-                        Meant::Several(all) => {
-                            all.iter().all(|one| self.tells_parts(one))
-                        }
-                        _ => false,
-                    };
+                    let is_told = with_part.is_none()
+                        && match &nearest.owner {
+                            Meant::One(one, _) => self.tells_parts(one),
+                            Meant::Several(all) => {
+                                all.iter().all(|one| self.tells_parts(one))
+                            }
+                            _ => false,
+                        };
                     let may_be = match is_told {
                         true => "which is no variant and no field there",
                         false => "which may be a variant, a field or none at all",
@@ -1855,7 +1854,7 @@ impl Indexed {
                     found.add_several(self, (name, &place), &all, &mut source)?;
                 }
                 Meant::Parts(all) => {
-                    found.add_parts(self, &all);
+                    found.add_parts(self, (name, &place), &all);
                 }
                 Meant::File(file, _) => {
                     let text = source.text(&file).unwrap_or_else(|error| {
@@ -2163,14 +2162,30 @@ impl Found {
         Ok(())
     }
 
-    /// Adds the variants and fields `all` that a word means, each with its type, and with who names it while they are not too many.
-    fn add_parts(&mut self, indexed: &Indexed, all: &[(Listed, TypePart)]) {
+    /// Adds the variants and fields `all` that `word` means in `place`, each with its type and with who names it, and a few of them
+    /// with what else is around the type.
+    fn add_parts(
+        &mut self,
+        indexed: &Indexed,
+        (word, place): (&str, &str),
+        all: &[(Listed, TypePart)],
+    ) {
         let is_told = all.len() <= LISTED;
-        for (of, part) in all {
-            self.items.push(indexed.part((of, part), is_told));
-        }
         if !is_told {
-            self.listed.extend(all.iter().map(|(of, _)| of.clone()));
+            writeln!(
+                self.told,
+                "\n{} variants and fields have the name `{word}`{place}. Each stands here with who names it, and without what else \
+                 is around its type.",
+                all.len()
+            )
+            .ok();
+        }
+        for (of, part) in all {
+            let around = match is_told {
+                true => indexed.index.around(of),
+                false => indexed.index.alone(of),
+            };
+            self.items.push(indexed.part((of, part), around));
         }
     }
 }
