@@ -158,6 +158,9 @@ pub struct Routing {
     pub asks_split: bool,
     /// Whether a new row of a plan needs the steps in which it is built, and one without them is offered to nobody.
     pub asks_steps: bool,
+    /// Whether an order of the owner's needs a place for each sentence, and each row that builds it what will be otherwise,
+    /// before the work.
+    pub asks_word: bool,
     /// Whom `co` names the next piece of work as a turn ends.
     pub next_piece: ForWhom,
     /// Whom `co` names, as a turn ends, each task it runs with news the owner has not been told.
@@ -265,6 +268,7 @@ impl Switches for Routing {
         let Routing {
             asks_split,
             asks_steps,
+            asks_word,
             next_piece,
             news,
             named_rows_free,
@@ -284,6 +288,7 @@ impl Switches for Routing {
         [
             ("asks_split", *asks_split),
             ("asks_steps", *asks_steps),
+            ("asks_word", *asks_word),
             ("next_piece", next_piece.is_anybody()),
             ("news", news.is_anybody()),
             ("named_rows_free", named_rows_free.is_some()),
@@ -448,6 +453,9 @@ pub(crate) struct RoutingFile {
     /// Off where the file does not hold it.
     #[serde(default)]
     asks_steps: bool,
+    /// Off where the file does not hold it.
+    #[serde(default)]
+    asks_word: bool,
     /// For nobody where the file does not hold it.
     #[serde(default)]
     next_piece: ForWhom,
@@ -568,6 +576,7 @@ impl TryFrom<RoutingFile> for Routing {
             topic: raw.escalation.topic,
             asks_split: raw.asks_split,
             asks_steps: raw.asks_steps,
+            asks_word: raw.asks_word,
             next_piece: raw.next_piece,
             news: raw.news,
             named_rows_free: raw.named_rows_free,

@@ -9,12 +9,16 @@ use std::{
 use co_cli::cmd::daemon::deciding::LedgerDecides;
 use co_core::{
     Build,
+    Config,
     DecisionId,
     StaffLimits,
     Way,
 };
 use co_fixtures::{
-    settings::settings,
+    settings::{
+        configured,
+        settings,
+    },
     tasks::{
         TaskFolder,
         session,
@@ -108,6 +112,7 @@ fn an_answer_is_one_decision_however_often_it_is_recorded() {
             settles,
             put: Some(&put),
             replaces,
+            chosen: false,
             said,
         };
         decides.decide(&answer).expect("it is recorded")
@@ -158,6 +163,39 @@ fn an_answer_is_one_decision_however_often_it_is_recorded() {
     );
 }
 
+/// Breaks: let an answer in the owner's own words owe no word where the settings ask for one; or let a choice that he pressed owe one.
+#[test]
+fn an_answer_in_own_words_owes_a_word() -> Result<(), Box<dyn Error>> {
+    let folder = TaskFolder::open();
+    let task = folder.create("The menu", &session("local_manager"));
+    std::fs::write(folder.root().join(&task.id).join("plan.md"), PLAN)?;
+    let build = Build::compiled();
+    let about: About = format!("{}/Menu", task.id).parse()?;
+    let owes = |n: u32, asks_word: bool, chosen: bool| -> Result<bool, Box<dyn Error>> {
+        let mut config = Config::load(&build)?;
+        config.routing.asks_word = asks_word;
+        let decides = LedgerDecides {
+            store: Arc::clone(folder.shared()),
+            settings: configured(config, StaffLimits::default()),
+            build: build.clone(),
+        };
+        let id = decides.decide(&OwnersAnswer {
+            about: &about,
+            settles: "Only the drinks go live.",
+            put: None,
+            replaces: None,
+            chosen,
+            said: &answer(n),
+        })?;
+        let ledger: Ledger = folder.shared().read_log(Line::FOLDER)?.parse()?;
+        Ok(ledger.recorded(id).ok_or("it stands")?.owes_word)
+    };
+    assert!(owes(1, true, false)?);
+    assert!(!owes(2, true, true)?);
+    assert!(!owes(3, false, false)?);
+    Ok(())
+}
+
 /// An answer that replaces a decision does to the notes on that one what `co decision add` does. Break: leave them as they are.
 #[test]
 fn an_answer_sends_the_notes_on_what_it_replaces_back() -> Result<(), Box<dyn Error>> {
@@ -179,6 +217,7 @@ fn an_answer_sends_the_notes_on_what_it_replaces_back() -> Result<(), Box<dyn Er
             settles: "Only the drinks go live.",
             put: None,
             replaces,
+            chosen: false,
             said,
         };
         decides.decide(&answer)

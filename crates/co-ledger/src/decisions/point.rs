@@ -152,12 +152,46 @@ const FEW: usize = 4;
 /// such as "please".
 const EDGE: usize = 2;
 
+/// Which pieces of a sentence that its parts leave are told.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Least {
+    /// Those of [`EDGE`] words or more, or [`FEW`] between two parts.
+    Words,
+    /// Each.
+    Any,
+}
+
+impl Least {
+    fn edge(self) -> usize {
+        match self {
+            Least::Words => EDGE,
+            Least::Any => 1,
+        }
+    }
+
+    fn between(self) -> usize {
+        match self {
+            Least::Words => FEW,
+            Least::Any => 1,
+        }
+    }
+}
+
 /// What of `words` none of `parts` takes up, trimmed: each sentence that no part touches, and of one that a part touches
 /// each piece the parts leave of [`EDGE`] words or more, or [`FEW`] between two parts. A sentence ends at `.`, `!` or `?` before a blank, or at a line's
 /// end. A piece of no letter or digit is left out.
 pub(crate) fn untaken<'w, 'p>(
     words: &'w str,
     parts: impl IntoIterator<Item = &'p str>,
+) -> Vec<&'w str> {
+    left(words, parts, Least::Words)
+}
+
+/// The same, with the pieces of a sentence that `least` tells.
+pub(crate) fn left<'w, 'p>(
+    words: &'w str,
+    parts: impl IntoIterator<Item = &'p str>,
+    least: Least,
 ) -> Vec<&'w str> {
     let mut taken: Vec<Range<usize>> = parts
         .into_iter()
@@ -175,15 +209,15 @@ pub(crate) fn untaken<'w, 'p>(
         let mut left = Vec::new();
         for (at, part) in touching.iter().enumerate() {
             let few = match at {
-                0 => EDGE,
-                _ => FEW,
+                0 => least.edge(),
+                _ => least.between(),
             };
             left.push((from..part.start.max(from), few));
             from = from.max(part.end);
         }
         let few = match touching.is_empty() {
             true => 1,
-            false => EDGE,
+            false => least.edge(),
         };
         left.push((from..sentence.end.max(from), few));
         let told = left.into_iter().filter_map(|(piece, few)| {

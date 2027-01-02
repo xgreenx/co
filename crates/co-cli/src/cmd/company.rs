@@ -232,6 +232,7 @@ use crate::{
     Context,
     about::About,
     cmd::{
+        ledger::decision::PutDifferences,
         msg::{
             ANSWER,
             Print,
@@ -1060,6 +1061,14 @@ impl Post<'_, '_> {
             self.out.print(told)?;
         } else if co.config.routing.asks_split {
             self.out.print(Needs::of(&planned.before, &planned.after))?;
+        }
+        if !planned.worded.is_empty() {
+            let put = PutDifferences {
+                store: co.store.reading(),
+                daemon: self.place.daemon(),
+                task: None,
+            };
+            self.out.print(put.put(&planned.worded)?)?;
         }
         for apart in co.apart(id, planned)? {
             self.out.print(apart)?;

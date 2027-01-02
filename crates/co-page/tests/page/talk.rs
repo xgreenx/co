@@ -360,6 +360,7 @@ impl Said {
     /// The same about the row `row`.
     pub(crate) fn asks_at(&self, row: Option<&str>, item: Awaited) {
         let question = Question {
+            difference: None,
             id: "Q-0001".parse().expect("a question"),
             at: item.at,
             asker: DEV.into(),

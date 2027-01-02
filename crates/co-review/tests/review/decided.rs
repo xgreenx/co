@@ -76,6 +76,7 @@ impl Decided for Path {
                 task: Some(task.to_owned()),
                 source: format!(".tasks/{task}/intake.md:1").parse()?,
                 supersedes: None,
+                owes_word: false,
                 reach: reach.clone(),
                 keeps: None,
                 wanted: None,

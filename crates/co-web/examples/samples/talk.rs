@@ -404,6 +404,7 @@ fn sundays() -> Outcome<Awaited> {
 /// carries.
 pub(crate) fn asked(item: Awaited, ask: MessageId) -> Outcome<Vec<Record>> {
     let question = Question {
+        difference: None,
         id: "Q-0001".parse()?,
         at: item.at,
         asker: LEAD.into(),
@@ -471,6 +472,7 @@ fn told() -> Outcome<Told> {
             task: Some("T-0001".into()),
             source: "chat:1".parse()?,
             supersedes: supersedes.map(str::parse).transpose()?,
+            owes_word: false,
             reach: None,
             word: None,
             message: None,

@@ -43,6 +43,7 @@ impl Decides for Path {
                 task: None,
                 source: "chat:1".parse()?,
                 supersedes: None,
+                owes_word: false,
                 reach: Some(reach),
                 keeps: None,
                 wanted: None,

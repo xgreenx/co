@@ -10,6 +10,7 @@ mod none;
 mod show;
 mod sort;
 mod tie;
+mod word;
 
 use std::{
     collections::BTreeSet,
@@ -55,6 +56,7 @@ use co_ledger::{
         Ledger,
         Level,
         Message,
+        Moment,
         OwnRows,
         OwnerAsked,
         Part,
@@ -62,9 +64,11 @@ use co_ledger::{
         Reader,
         Said,
         Saying,
+        Sentence,
         Spoken,
         Texts,
         Wanted,
+        WordGiven,
         Work,
     },
     notes::Notes,
@@ -87,8 +91,12 @@ use co_review::{
         Stands,
         Touches,
     },
-    plan::Planned,
+    plan::{
+        HandFile,
+        Planned,
+    },
     split::SplitAnswer,
+    worded::WordAnswer,
 };
 use co_store::{
     order::Subtask,
@@ -97,6 +105,7 @@ use co_store::{
         Roster,
     },
     store::{
+        ReadStore,
         StoreError,
         Write,
     },
@@ -129,6 +138,15 @@ pub use none::{
 pub use show::DecisionShow;
 pub use sort::DecisionSort;
 pub use tie::DecisionTie;
+pub use word::{
+    DecisionWord,
+    OtherwiseFlags,
+    WordFlags,
+};
+pub(crate) use word::{
+    PutDifferences,
+    WordTold,
+};
 
 use show::Whole;
 
@@ -152,6 +170,9 @@ pub enum DecisionCommand {
     Fix(DecisionFix),
     /// Manager or the task's lead: say what a recorded decision asks to be built; the last word counts.
     Work(DecisionWork),
+    /// Manager, or the lead of the order's task or of the row's: give each sentence of an order a place, and say for a row what
+    /// will be otherwise than the words. Without a flag it asks the owner again what did not reach them.
+    Word(DecisionWord),
     /// The second person, the task's lead for a manager's word or a manager for the lead's: confirm that a decision
     /// asks for nothing to be built, or that a line of the owner's words holds no decision.
     Confirm(DecisionConfirm),
@@ -237,6 +258,9 @@ pub struct DecisionAdd {
     /// `T-0001=<words>`, or `none` once you have read all of it.
     #[arg(long, value_name = "TASK=WORDS")]
     pub keep: Vec<Keep>,
+    /// Where each sentence goes, and what will be otherwise.
+    #[command(flatten)]
+    pub says: WordFlags,
 }
 
 /// What of a text is not for every member, as somebody who read all of it says.
@@ -335,6 +359,9 @@ pub struct DecisionWork {
     /// the next write of that plan owes the answer.
     #[arg(long, requires = "features")]
     pub split_file: Option<BodyFile>,
+    /// Where each sentence goes, and what will be otherwise.
+    #[command(flatten)]
+    pub says: WordFlags,
 }
 
 /// `co decision end`.
@@ -367,6 +394,8 @@ pub struct Worked {
     pub idle: Vec<Idle>,
     /// The owner's sentences on its line that no point takes up.
     pub untaken: Untaken,
+    /// The word on it that came with it; none where it owes none.
+    pub word: Option<WordGiven>,
 }
 
 impl fmt::Display for Worked {
@@ -376,7 +405,10 @@ impl fmt::Display for Worked {
         for point in self.decision.points() {
             writeln!(f, "{point}")?;
         }
-        self.untaken.fmt(f)?;
+        match &self.word {
+            Some(word) => WordTold(word).fmt(f)?,
+            None => self.untaken.fmt(f)?,
+        }
         Unbuilt(id, &self.idle).fmt(f)
     }
 }
@@ -472,6 +504,8 @@ pub struct Recorded {
     pub lead: Option<String>,
     /// The owner's sentences on its line that no point takes up.
     pub untaken: Untaken,
+    /// The word on it that came with it; none where it owes none.
+    pub word: Option<WordGiven>,
 }
 
 /// An open row that a replaced decision held for, and the new one does not.
@@ -514,9 +548,19 @@ impl fmt::Display for Recorded {
         for (id, text) in &self.near {
             writeln!(f, "{id} {text}")?;
         }
-        self.untaken.fmt(f)?;
+        match &self.word {
+            Some(word) => WordTold(word).fmt(f)?,
+            None => self.untaken.fmt(f)?,
+        }
         Unbuilt(decision.id, &self.idle).fmt(f)
     }
+}
+
+/// The plan that a write of new features changed, before and after it, with its task.
+fn rows_of(planned: Option<&(TaskId, Vec<Planned>)>) -> Option<(&TaskId, &str, &str)> {
+    let (task, planned) = planned?;
+    let plan = planned.iter().find(|one| one.file == HandFile::Plan)?;
+    Some((task, &plan.before, &plan.after))
 }
 
 impl DecisionAdd {
@@ -548,6 +592,23 @@ impl DecisionAdd {
         };
         let given = self.words_given(office, daemon, typed)?;
         self.keeping(Given { question, ..given })
+    }
+
+    /// Each sentence that the owner typed where `given` stands, by its number.
+    fn sentences(
+        &self,
+        given: &Given,
+        write: &Write<'_>,
+    ) -> Result<Vec<String>, Refusal> {
+        let typed = match (&given.message, &given.source) {
+            (Some(message), _) => message.own(),
+            (None, Some(source)) => source.said(write, &given.words)?,
+            (None, None) => given.words.clone(),
+        };
+        let sentences = Sentence::all(&typed).into_iter();
+        Ok(sentences
+            .map(|one| format!("{}. {}", one.number, one.text.one_line()))
+            .collect())
     }
 
     /// `given` with each part that `--keep` names marked in the message or the question that holds it.
@@ -781,7 +842,11 @@ impl DecisionAdd {
             let built = self.feature.is_some() || new.is_some();
             let answered = !self.reach.lacks() && self.replaces.is_some() && built && read.is_none();
             let Some(settles) = self.settles.as_ref().filter(|_| answered) else {
-                return Ok(Added::Asked(self.asks((&given.words, read), &before, office)?));
+                let sentences = match office.config.routing.asks_word {
+                    true => self.sentences(&given, write)?,
+                    false => Vec::new(),
+                };
+                return Ok(Added::Asked(self.asks((&given.words, read), sentences, &before, office)?));
             };
             let stays = self.feature.as_ref().map_or(&[][..], |Touches(stays)| stays);
             let added = new.as_ref().map(|new| (new, pin.as_ref()));
@@ -867,6 +932,7 @@ impl DecisionAdd {
                 word: given.word.clone(),
                 message: given.message.as_ref().map(|message| message.id.clone()),
                 question: given.question.clone(),
+                owes_word: office.config.routing.asks_word,
             };
             let said = match of_message {
                 Some(shown) => shown,
@@ -909,11 +975,15 @@ impl DecisionAdd {
             office.print_pages(write, [Some(&decision), replaced].into_iter().flatten().chain(beside))?;
             let planned = match (task, &new) {
                 (Some(task), Some(new)) => {
-                    let planned = company.write_features(write, &task, (new, split), Some(decision.id))?;
+                    let planned = company.write_features(write, &task, (new, split, WordAnswer::Beside), Some(decision.id))?;
                     Some((task, planned))
                 }
                 _ => None,
             };
+            let word = decision
+                .owes_word
+                .then(|| office.word_with(write, decision.id, &self.says, rows_of(planned.as_ref())))
+                .transpose()?;
             // Read last: it may name a task or a row that this write adds.
             if let Some(reach) = &decision.reach {
                 reach.check(&*write, &projects)?;
@@ -937,6 +1007,7 @@ impl DecisionAdd {
                 idle,
                 lead,
                 untaken,
+                word,
             })))
         })
     }
@@ -1019,18 +1090,30 @@ impl DecisionWork {
                     let planned = company.write_features(
                         write,
                         &task,
-                        (new, split),
+                        (new, split, WordAnswer::Beside),
                         Some(self.id),
                     )?;
                     Some((task, planned))
                 }
                 _ => None,
             };
+            let word = decision
+                .owes_word
+                .then(|| {
+                    office.word_with(
+                        write,
+                        self.id,
+                        &self.says,
+                        rows_of(planned.as_ref()),
+                    )
+                })
+                .transpose()?;
             Ok(Worked {
                 decision,
                 planned,
                 idle,
                 untaken,
+                word,
             })
         })
     }
@@ -1061,6 +1144,11 @@ impl DecisionEnd {
 }
 
 impl Pen<'_> {
+    /// The moment at which decisions are asked whether they hold.
+    fn moment(&self) -> Moment<'_, ReadStore> {
+        Moment::at(self.office.store, self.today())
+    }
+
     /// Puts the marks of each of `messages` into the lines that its decisions cite, for who reads the intake that holds them: a
     /// line that was written before a mark has the words still.
     fn hide_cited<'m>(
@@ -1307,9 +1395,11 @@ impl Recorded {
             })
         });
         let lead = self.lead.iter().map(|lead| {
+            let places = self.word.iter().flat_map(WordGiven::without_work);
+            let places: String = places.map(|place| format!("\n{place}")).collect();
             let text = format!(
                 "{id} is recorded as asking for nothing to be built: {settles}. Confirm it: `co decision confirm {id}`. \
-                 Where it asks for something: `co decision work {id} --features <file>`"
+                 Where it asks for something: `co decision work {id} --features <file>`{places}"
             );
             Outgoing::notice(lead, text)
         });

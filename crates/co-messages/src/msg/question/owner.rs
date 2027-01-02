@@ -14,6 +14,7 @@ use co_core::{
     At,
     CompanySession,
     DecisionId,
+    DifferenceId,
     MANAGER,
     OneLine as _,
     QuestionId,
@@ -118,6 +119,8 @@ pub struct OwnersAnswer<'a> {
     pub put: Option<&'a Put>,
     /// The decision it replaces, which was in force when the question was asked.
     pub replaces: Option<DecisionId>,
+    /// Whether it is one of the answers that the question offered.
+    pub chosen: bool,
     /// The word.
     pub said: &'a Said,
 }
@@ -321,6 +324,18 @@ impl Questioning {
         ask: Asking,
         his: Option<His>,
     ) -> Result<Placed, Refusal> {
+        self.straight_about(by, scene, ask, his, None)
+    }
+
+    /// The same, about `difference` from an order where there is one: refused where a question about it is out already.
+    pub(crate) fn straight_about(
+        &self,
+        by: &answer::Asking,
+        scene: &Scene,
+        ask: Asking,
+        his: Option<His>,
+        difference: Option<DifferenceId>,
+    ) -> Result<Placed, Refusal> {
         let put = ToOwner {
             advice: ask.because.clone().unwrap_or_default(),
             details: ask.owner.as_deref().cloned().unwrap_or_default(),
@@ -329,13 +344,21 @@ impl Questioning {
         };
         let at = self.now();
         let me = by.member.as_str();
-        let question = ask.asked(QuestionId::after(0), me, at);
+        let question = Question {
+            difference,
+            ..ask.asked(QuestionId::after(0), me, at)
+        };
         let mut listing = self.listing(scene, &question, put)?;
         listing.details.his = his;
         let mut others = scene.holding(MANAGER);
         others.retain(|manager| manager != me);
         let others = self.reachable(scene, others);
         self.append(|mailroom| {
+            let out = difference
+                .and_then(|one| mailroom.questions().about_difference(one));
+            if let Some((difference, out)) = difference.zip(out) {
+                return Err(Refusal::new(format!("{out} asks about {difference} already")));
+            }
             let question = Question {
                 id: mailroom.questions().next(),
                 ..question
@@ -714,6 +737,7 @@ impl Questioning {
             settles: &one.settles,
             put: put.as_ref(),
             replaces: one.replaces,
+            chosen: one.chosen,
             said: &said,
         })?;
         let decided = Decided {

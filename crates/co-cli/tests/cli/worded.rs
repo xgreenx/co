@@ -1,0 +1,310 @@
+//! The word on an order of the owner's, as the commands take it: with the decision, with the rows that build it and by itself.
+
+use std::{
+    fs,
+    process::ExitCode,
+};
+
+use crate::company::Desk;
+
+const SPEC: &str = "## Chat\n\n| name | feature | state |\n|---|---|---|\n| Talk | A task has a chat. |  |\n\
+                    | Files | Pictures open in it. |  |\n";
+const PLAN: &str = "| task | owner | files | feature | what | why | gives | points | state |\n|---|---|---|---|---|---|---|---|---|\n\
+                    | Room: the room | dry-developer (took; was free (developer)) | `a.rs` | Talk | opens | w | a room | 1 | open |\n";
+/// What the owner typed.
+const SAID: &str = "Talk to me. Open the pictures. Thanks.";
+
+/// A desk whose settings ask for a word on each order.
+struct Worded(Desk);
+
+impl Worded {
+    fn new() -> Worded {
+        let desk = Worded::unasked();
+        desk.0.routes("asks_word = false", "asks_word = true");
+        desk
+    }
+
+    /// The same, where nobody asks for one.
+    fn unasked() -> Worded {
+        let desk = Desk::new();
+        desk.plans(PLAN);
+        desk.spec(SPEC);
+        Worded(desk)
+    }
+
+    /// `co decision add` of `words` by the manager, which ask for `feature`, with `more`.
+    fn adds(&self, words: &str, feature: &str, more: &[&str]) -> Result<String, String> {
+        let task = self.0.task();
+        let line = [
+            "add",
+            "--said",
+            "2026-11-26",
+            "--source",
+            "chat:1",
+            "--settles",
+            "s",
+            "--task",
+            task,
+            "--for",
+            "task",
+            "--rows",
+            "all",
+            "--ends",
+            "task",
+            "--replaces",
+            "none",
+            "--words",
+            words,
+            "--feature",
+            feature,
+        ];
+        self.decides("manager", &[&line[..], more].concat())
+    }
+
+    /// `co decision <args>` by `key`, which goes through: what it printed, or why it is refused.
+    fn decides(&self, key: &str, args: &[&str]) -> Result<String, String> {
+        let (code, printed) = self.0.decides(key, args).map_err(|why| why.to_string())?;
+        assert_eq!(code, ExitCode::SUCCESS, "{printed}");
+        Ok(printed)
+    }
+
+    /// The order on Talk, whose other sentences have their places.
+    fn ordered(&self) {
+        let places = [
+            "--asked",
+            "Talk=Talk to me.",
+            "--no-wish",
+            "2-3",
+            "--otherwise",
+            "nothing",
+        ];
+        self.adds(SAID, "Talk", &places).expect("it is recorded");
+    }
+
+    /// `co plan row <task>/<row> <args>` by the team lead.
+    fn row(&self, row: &str, args: &[&str]) -> Result<String, String> {
+        let row = format!("{}/{row}", self.0.task());
+        let line = [&["plan", "row", &row][..], args].concat();
+        self.0
+            .runs("team-lead", &line)
+            .map_err(|why| why.to_string())
+    }
+
+    /// A new row `name` for Talk, with `more`.
+    fn opens(&self, name: &str, more: &[&str]) -> Result<String, String> {
+        let line = [
+            "--below",
+            "Room",
+            "--add",
+            "a door.",
+            "--set",
+            "owner=free (developer)",
+            "--set",
+            "points=1",
+            "--set",
+            "feature=Talk",
+            "--set",
+            "what=opens a door",
+            "--set",
+            "gives=a door",
+        ];
+        self.row(name, &[&line[..], more].concat())
+    }
+}
+
+/// Breaks: record an order with a sentence that has no place, or without what will be otherwise; name no sentence; or write something
+/// of a refused one.
+#[test]
+fn an_order_is_recorded_once_each_sentence_has_a_place() {
+    let desk = Worded::new();
+    let asked = ["--asked", "Talk=Talk to me."];
+    let refused = desk
+        .adds(SAID, "Talk", &asked)
+        .expect_err("nothing is said");
+    assert!(refused.contains("--otherwise nothing"), "{refused}");
+    let refused = desk
+        .adds(
+            SAID,
+            "Talk",
+            &[&asked[..], &["--otherwise", "nothing"]].concat(),
+        )
+        .expect_err("two have no place");
+    for line in [
+        "2. Open the pictures.\n3. Thanks.\n",
+        "1. Talk to me.\n2. Open",
+    ] {
+        assert!(refused.contains(line), "{refused}");
+    }
+    assert_eq!(desk.0.decisions(), "");
+
+    let whole = [
+        &asked[..],
+        &["--otherwise", "nothing", "--follows", "2", "--no-wish", "3"],
+    ]
+    .concat();
+    let printed = desk.adds(SAID, "Talk", &whole).expect("each has a place");
+    assert!(
+        printed.contains("The word on P-0001 stands, with a place for 2 sentences.\n"),
+        "{printed}"
+    );
+    let shown = desk
+        .decides("developer", &["show", "P-0001"])
+        .expect("it shows");
+    assert!(
+        shown.ends_with(
+            "A word on it was given: `co decision show P-0001 --said` prints it.\n"
+        ),
+        "{shown}"
+    );
+    let shown = desk
+        .decides("developer", &["show", "P-0001", "--said"])
+        .expect("it shows");
+    assert!(
+        shown.ends_with("with a place for 2 sentences.\n"),
+        "{shown}"
+    );
+}
+
+/// Breaks: ask for a word where the settings don't; or for one on a single sentence that asks for nothing.
+#[test]
+fn an_order_that_owes_no_word_is_recorded_as_before() {
+    let desk = Worded::unasked();
+    desk.adds(SAID, "Talk", &[]).expect("nobody asks for one");
+    assert!(desk.opens("Door", &[]).is_ok());
+    assert!(!desk.0.decisions().contains("owes_word"));
+
+    let desk = Worded::new();
+    let printed = desk.adds("Be brief.", "none", &[]).expect("one sentence");
+    assert!(
+        printed.contains("with a place for 1 sentence."),
+        "{printed}"
+    );
+    let confirmed = desk
+        .decides("team-lead", &["confirm", "P-0001"])
+        .expect("the second person");
+    assert!(
+        confirmed.ends_with("- settled by its line: Be brief.\n"),
+        "{confirmed}"
+    );
+}
+
+/// Break: print no sentence, or no flag, while an answer of the decision is missing.
+#[test]
+fn the_first_call_names_the_sentences() {
+    let desk = Worded::new();
+    let line = [
+        "add",
+        "--said",
+        "2026-11-26",
+        "--source",
+        "chat:1",
+        "--words",
+        SAID,
+    ];
+    let (code, printed) = desk.0.decides("manager", &line).expect("it asks");
+    assert_eq!(code, ExitCode::FAILURE);
+    assert!(
+        printed.contains("\n1. Talk to me.\n2. Open the pictures.\n3. Thanks.\n"),
+        "{printed}"
+    );
+    assert!(printed.ends_with(" --otherwise '…'\n"), "{printed}");
+}
+
+/// Breaks: let a feature go whose sentence then has no place; or take the change without what will be otherwise.
+#[test]
+fn a_feature_that_goes_leaves_its_sentence_open() {
+    let desk = Worded::new();
+    desk.ordered();
+    let work = |more: &[&str]| {
+        desk.decides(
+            "team-lead",
+            &[&["work", "P-0001", "--feature", "Files"][..], more].concat(),
+        )
+    };
+    let before = desk.0.decisions();
+    let refused = work(&["--otherwise", "nothing"]).expect_err("Talk went");
+    assert!(
+        refused.contains("have no place") && refused.contains("\n1. Talk to me.\n"),
+        "{refused}"
+    );
+    assert_eq!(desk.0.decisions(), before);
+    work(&["--otherwise", "nothing", "--settled", "1"]).expect("it has one");
+}
+
+/// Breaks: write a row for an order without a word; ask again for a change of its points; not ask for one of its text; or ask for a row
+/// that somebody took.
+#[test]
+fn a_row_says_what_it_does_otherwise_before_it_stands() {
+    let desk = Worded::new();
+    desk.ordered();
+    let before = desk.0.plan();
+    let refused = desk.opens("Door", &[]).expect_err("nothing is said");
+    for part in ["--otherwise nothing", "P-0001, for ", "1. Talk to me.\n"] {
+        assert!(refused.contains(part), "{part}: {refused}");
+    }
+    assert_eq!(desk.0.plan(), before);
+    desk.opens("Door", &["--otherwise", "nothing"])
+        .expect("it is said");
+
+    desk.row("Door", &["--set", "points=2"])
+        .expect("its text stays");
+    let refused = desk
+        .row("Door", &["--set", "what=shuts a door"])
+        .expect_err("another text");
+    assert!(refused.contains("P-0001, for "), "{refused}");
+    desk.row(
+        "Door",
+        &["--set", "what=shuts a door", "--otherwise", "nothing"],
+    )
+    .expect("it is said");
+    desk.row("Room", &["--set", "what=shuts"])
+        .expect("it is taken");
+    let refused = desk.row("Door", &["--set", "points=1", "--otherwise", "nothing"]);
+    assert!(refused.is_err_and(|why| why.contains("no row of this write needs a word")));
+}
+
+/// Breaks: let a lead pass over the manager's difference; take a word from another member; say that the owner was asked where
+/// nobody reached them; or store one that no question can put.
+#[test]
+fn a_difference_is_named_by_each_row_that_it_stands_on() {
+    let desk = Worded::new();
+    let differs = [
+        "--asked",
+        "Talk=Talk to me.",
+        "--no-wish",
+        "2-3",
+        "--otherwise",
+        "Talk: it writes; why: nobody hears",
+    ];
+    let long = format!("Talk: {}; why: nobody hears", "it writes ".repeat(60));
+    let too_long = [&differs[..5], &[long.as_str()]].concat();
+    let refused = desk.adds(SAID, "Talk", &too_long).expect_err("too long");
+    assert!(refused.contains("say it shorter"), "{refused}");
+    assert_eq!(desk.0.decisions(), "");
+
+    let printed = desk.adds(SAID, "Talk", &differs).expect("it is recorded");
+    for part in [
+        "/Talk: it writes; why: nobody hears\n",
+        "is not asked yet: ",
+        "`co decision word P-0001` asks again\n",
+    ] {
+        assert!(printed.contains(part), "{part}: {printed}");
+    }
+    let refused = desk
+        .opens("Door", &["--otherwise", "nothing"])
+        .expect_err("d1 stands");
+    assert!(refused.contains("- P-0001/d1, "), "{refused}");
+    desk.opens("Door", &["--otherwise", "d1"])
+        .expect("it is named");
+
+    let door = format!("{}/Door", desk.0.task());
+    let word = |key: &str| {
+        desk.decides(key, &["word", "P-0001", "--row", &door, "--drop", "d1"])
+    };
+    assert!(word("developer").is_err_and(|why| why.contains("its task's lead")));
+    let printed = word("team-lead").expect("the lead's");
+    assert!(
+        printed.contains("- P-0001/d1 is dropped there\n"),
+        "{printed}"
+    );
+}

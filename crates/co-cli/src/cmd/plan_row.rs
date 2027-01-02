@@ -44,6 +44,7 @@ use crate::cmd::{
         DesignArgs,
         WhoReads,
     },
+    ledger::decision::OtherwiseFlags,
     msg::BodyFile,
 };
 
@@ -68,6 +69,9 @@ pub struct PlanSplitArgs {
     /// a later merged request of the task that changed the `rows.md` of the same design: its new rows alone are written
     #[arg(long, value_name = "link")]
     pub request: Option<PullRequestRef>,
+    /// what the rows do otherwise than the owner's orders
+    #[command(flatten)]
+    pub otherwise: OtherwiseFlags,
 }
 
 /// What became of a row whose design was split into rows.
@@ -100,7 +104,11 @@ impl PlanSplitArgs {
         github: &impl GitHub,
     ) -> Result<(TaskId, Planned, String), Refusal> {
         let design = co.merged_design(github, &self.row, self.request.as_ref())?;
-        let designed = co.takes_design(&self.row, &design)?;
+        let designed = co.takes_design(
+            &self.row,
+            &design,
+            self.otherwise.answer(&self.otherwise.says()),
+        )?;
         let told = SplitTold {
             of: &self.row,
             designed: &designed,
@@ -236,6 +244,9 @@ pub struct PlanRowArgs {
     /// of a new row, the steps in which it is built, as `co plan steps` takes them
     #[arg(long, value_name = "path", requires = "below")]
     pub steps_file: Option<BodyFile>,
+    /// what the row does otherwise than the owner's orders
+    #[command(flatten)]
+    pub otherwise: OtherwiseFlags,
 }
 
 impl PlanRowArgs {
@@ -303,8 +314,12 @@ impl PlanRowArgs {
             .as_ref()
             .map(BodyFile::parsed::<GivenSteps>)
             .transpose()?;
-        let planned =
-            co.plan_row(&self.row.task, self.write_of(steps.as_ref()), split)?;
+        let planned = co.plan_row(
+            &self.row.task,
+            self.write_of(steps.as_ref()),
+            split,
+            self.otherwise.answer(&self.otherwise.says()),
+        )?;
         Ok((self.row.task, planned))
     }
 }

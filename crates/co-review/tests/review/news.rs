@@ -99,6 +99,7 @@ impl Desk {
             task: Some(self.task.clone()),
             source: "chat:1".parse()?,
             supersedes: None,
+            owes_word: false,
             reach: Some(Reach::of(
                 Level::Task {
                     task,

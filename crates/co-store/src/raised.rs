@@ -43,6 +43,14 @@ pub enum RaisedId {
 }
 
 impl RaisedId {
+    /// The question; none for a blocker.
+    pub fn question(&self) -> Option<QuestionId> {
+        match self {
+            RaisedId::Question(id) => Some(*id),
+            RaisedId::Blocker(_) => None,
+        }
+    }
+
     /// It with what it is: `blocker B1`, `question Q-0001`.
     pub fn named(&self) -> String {
         match self {
@@ -224,6 +232,18 @@ impl TaskQuestions {
             }
             if let RaisedId::Question(id) = &raised.id {
                 self.answers.remove(id);
+            }
+        }
+        self
+    }
+
+    /// These, with `instead` in the place of the texts of `question` while it is open.
+    pub fn without_text(mut self, question: QuestionId, instead: &str) -> TaskQuestions {
+        let all = self.asked.values_mut().flatten();
+        for raised in all.filter(|raised| raised.id.question() == Some(question)) {
+            if let Stands::Open { what, beside, .. } = &mut raised.stands {
+                instead.clone_into(what);
+                beside.clear();
             }
         }
         self

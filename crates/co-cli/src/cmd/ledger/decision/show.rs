@@ -21,6 +21,7 @@ use co_ledger::decisions::{
     Texts,
 };
 
+use super::WordTold;
 use crate::cmd::{
     daemon::chat::Chat,
     ledger::Office,
@@ -32,6 +33,10 @@ use crate::cmd::{
 pub struct DecisionShow {
     /// P-….
     pub id: DecisionId,
+    /// With the word on it: where each sentence goes, and what will be otherwise. Whoever answers for a row by themselves reads
+    /// it after their answer.
+    #[arg(long)]
+    pub said: bool,
 }
 
 /// A decision as it prints whole.
@@ -113,7 +118,19 @@ impl DecisionShow {
                 .transpose()?,
             hold: Some(&hold),
         };
-        Ok(whole.to_string())
+        let words: Vec<String> = ledger
+            .words_on(self.id)
+            .map(|word| WordTold(word).to_string())
+            .collect();
+        let said = match (words.is_empty(), self.said) {
+            (true, _) => String::new(),
+            (false, false) => format!(
+                "A word on it was given: `co decision show {} --said` prints it.\n",
+                self.id
+            ),
+            (false, true) => words.concat(),
+        };
+        Ok(format!("{whole}{said}"))
     }
 }
 

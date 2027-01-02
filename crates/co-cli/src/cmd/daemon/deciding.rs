@@ -77,6 +77,7 @@ impl Decides for LedgerDecides {
             settles,
             put,
             replaces,
+            chosen,
             said,
         } = *answer;
         let words = said.quote()?;
@@ -111,6 +112,8 @@ impl Decides for LedgerDecides {
                 question,
                 keeps: None,
                 wanted: Some(Wanted::Unsaid),
+                // What was offered is known to the word that asked it.
+                owes_word: set.config.routing.asks_word && !chosen,
             };
             let checked = draft.checked(approvals, &*write)?;
             let now: At = SystemClock.now().into();

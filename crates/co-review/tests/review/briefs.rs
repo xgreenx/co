@@ -60,6 +60,7 @@ fn planned(before: &str, after: &str) -> Planned {
         owes: Vec::new(),
         lost: Vec::new(),
         audits: Vec::new(),
+        worded: Vec::new(),
     }
 }
 

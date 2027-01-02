@@ -1,5 +1,5 @@
-//! `question.ask`, `question.change`, `question.answer`, `question.raised` and `question.mine`: the daemon's answers on
-//! the questions of a task. A question, what becomes of it and the messages that say so are one write. Who asks, who may
+//! `question.ask`, `question.change`, `question.differ`, `question.states`, `question.answer`, `question.raised` and
+//! `question.mine`: the daemon's answers on the questions of a task. A question, what becomes of it and the messages that say so are one write. Who asks, who may
 //! answer and whom an answer goes to are read from the task and the staff at that moment, never taken from the caller.
 
 use std::{
@@ -107,6 +107,7 @@ use crate::{
 };
 
 mod change;
+mod differ;
 mod heard;
 mod item;
 mod owner;
@@ -706,6 +707,7 @@ impl Asking {
             blocks: self.blocks,
             needs: self.needs,
             told: self.told,
+            difference: None,
         }
     }
 
@@ -1496,6 +1498,11 @@ impl Answer<RaisedRoute> for Questioning {
         tasks: Vec<TaskId>,
     ) -> Result<TaskQuestions, Refusal> {
         let told = self.sending.room.read(|mailroom| mailroom.told_of(&tasks));
+        let caller = Session {
+            id: by.member.as_str().to_owned(),
+            claude: None,
+        };
+        let told = self.without_orders(told, &caller)?;
         let closed = self.build.closed_tasks()?;
         let is_closed = |task: &&TaskId| closed.named(task.as_str()).is_some();
         let waited: BTreeSet<TaskId> = told
@@ -1509,10 +1516,6 @@ impl Answer<RaisedRoute> for Questioning {
             return Ok(told);
         }
         let Reach { directory, .. } = self.sending.staff.reach()?;
-        let caller = Session {
-            id: by.member.as_str().to_owned(),
-            claude: None,
-        };
         kept.into_iter().try_fold(told, |told, id| {
             let task = self.store.load(id.as_str())?;
             Ok(match directory.shows(&task, &caller, &closed) {

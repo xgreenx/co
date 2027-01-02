@@ -1,0 +1,277 @@
+//! What will be otherwise than an order of the owner's, said as the rows that build it are written, and the place where each
+//! difference is put to the owner.
+
+use std::collections::BTreeMap;
+
+use co_core::{
+    DecisionId,
+    DifferenceId,
+    Refusal,
+    TaskId,
+    company::OWNER,
+};
+use co_ledger::{
+    Signature,
+    decisions::{
+        Decision,
+        Difference,
+        DifferencePlans,
+        Ledger,
+        Moment,
+        Reader,
+        RowText,
+        Says,
+        WordGiven,
+    },
+};
+use co_messages::question::{
+    About,
+    Differ,
+};
+use co_store::{
+    OwnerCell,
+    Plan,
+    order::Subtask,
+    roster::Roster,
+    stamp::UtcDay as _,
+    store::Write,
+    task::Tasks as _,
+};
+
+use crate::{
+    company::{
+        Company,
+        CompanyError,
+    },
+    plan::{
+        HandFile,
+        Rewrite,
+    },
+};
+
+/// What a write of a plan says of what its rows do otherwise than the owner's orders.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WordAnswer<'a> {
+    /// This.
+    Given(&'a Says),
+    /// Nothing: the write is refused where a row needs it.
+    Missing,
+    /// Nothing, as whoever writes the rows records the word on their order in the same write.
+    Beside,
+}
+
+/// Where the question about a difference stands.
+#[derive(Clone, Copy, Debug)]
+pub struct Asking<'a> {
+    /// The ledger that holds the order.
+    pub ledger: &'a Ledger,
+    /// The plans on whose rows the difference can stand.
+    pub plans: &'a DifferencePlans,
+    /// The task that whoever gave it names for the question, where nothing else gives one.
+    pub task: Option<&'a TaskId>,
+}
+
+impl Asking<'_> {
+    /// The task and the row that the question about `difference` stands under: the order's task while that is open, else the
+    /// task of a row that it touches. Refused where there is neither and nobody names an open one.
+    pub fn about(&self, difference: &Difference) -> Result<About, Refusal> {
+        let order = self.ledger.recorded(difference.id.order);
+        let own = order.and_then(|order| order.task.as_deref());
+        let own: Option<TaskId> = own.and_then(|task| task.parse().ok());
+        let own = own.filter(|task| self.plans.is_open(task));
+        let touched = self.ledger.touched(difference, self.plans);
+        let row = |task: &TaskId| {
+            let row = touched.iter().find(|row| row.task == *task)?;
+            row.row.parse().ok()
+        };
+        let task = own
+            .or_else(|| touched.first().map(|row| row.task.clone()))
+            .or_else(|| {
+                self.task
+                    .filter(|task| self.plans.is_open(task))
+                    .cloned()
+            })
+            .ok_or_else(|| {
+                Refusal::new(format!(
+                    "the question about {} has no open task to stand under: name one, `--task T-…`",
+                    difference.id
+                ))
+            })?;
+        Ok(About {
+            row: row(&task),
+            task,
+        })
+    }
+
+    /// Refused where no question can put one of `differences` to the owner.
+    pub fn check<'d>(
+        &self,
+        differences: impl IntoIterator<Item = &'d Difference>,
+    ) -> Result<(), Refusal> {
+        for difference in differences {
+            let words = self.ledger.words_behind(difference).unwrap_or_default();
+            Differ::check(self.about(difference)?, difference, words)?;
+        }
+        Ok(())
+    }
+}
+
+impl Company<'_> {
+    /// Refused where no question can put one of `differences`, which are in `write`, to the owner.
+    pub fn can_ask(
+        &self,
+        write: &Write<'_>,
+        differences: &[DifferenceId],
+        task: Option<&TaskId>,
+    ) -> Result<(), CompanyError> {
+        if differences.is_empty() {
+            return Ok(());
+        }
+        let ledger = Ledger::of(write).map_err(Refusal::of)?;
+        let held: Vec<&Difference> = differences
+            .iter()
+            .filter_map(|id| ledger.difference(*id))
+            .collect();
+        let tasks = write.tasks()?.tasks;
+        let plans =
+            DifferencePlans::of(&tasks, |id| write.plan(id), held.iter().copied())?;
+        let asking = Asking {
+            ledger: &ledger,
+            plans: &plans,
+            task,
+        };
+        Ok(asking.check(held)?)
+    }
+
+    /// The words on the owner's orders that `rewrite`, which makes `after` of the plan `before`, gives for its rows: one on
+    /// each order behind a row that nobody took and that is new, or says otherwise what it does, what it gives or what it
+    /// builds. Refused, with the owner's words, where one is missing.
+    pub(crate) fn words_on_rows(
+        &self,
+        write: &Write<'_>,
+        rewrite: &Rewrite<'_>,
+        (before, after): (&str, &str),
+    ) -> Result<Vec<WordGiven>, CompanyError> {
+        if rewrite.file != HandFile::Plan
+            || !self.config.routing.asks_word
+            || rewrite.word == WordAnswer::Beside
+        {
+            return Ok(Vec::new());
+        }
+        let texts = |text: &str| -> Vec<(RowText, bool)> {
+            let rows = Plan::from(text).open_rows();
+            rows.iter()
+                .map(|row| {
+                    (
+                        RowText::of(rewrite.task_id, row),
+                        matches!(row.cell(), Some(OwnerCell::Took { .. })),
+                    )
+                })
+                .collect()
+        };
+        let held = texts(before);
+        let anew = texts(after)
+            .into_iter()
+            .filter(|(row, taken)| !taken && !held.iter().any(|(old, _)| old == row));
+        let anew: Vec<RowText> = anew.map(|(row, _)| row).collect();
+        let ledger = Ledger::of(write).map_err(Refusal::of)?;
+        let moment = Moment::at(write, write.now().utc_day());
+        let mut owed: BTreeMap<DecisionId, (&Decision, Vec<RowText>)> = BTreeMap::new();
+        for row in anew {
+            for order in ledger.unsaid_on(&row, &moment) {
+                let (_, rows) = owed.entry(order.id).or_insert((order, Vec::new()));
+                rows.push(row.clone());
+            }
+        }
+        let says = match rewrite.word {
+            WordAnswer::Given(says) if owed.is_empty() => {
+                return match says.is_empty() {
+                    true => Ok(Vec::new()),
+                    false => Err(Refusal::new(
+                        "no row of this write needs a word on an order: leave it out, or give it with `co decision word`",
+                    )
+                    .into()),
+                };
+            }
+            WordAnswer::Given(says) => says,
+            WordAnswer::Missing | WordAnswer::Beside => &Says::default(),
+        };
+        let among: Vec<DecisionId> = owed.keys().copied().collect();
+        let staff = Roster::of(write)?;
+        let task = write.load(rewrite.task_id.as_str())?;
+        let member = task.member_of(&self.session).unwrap_or(&self.session.id);
+        let by = task.name_of(member, &staff).to_owned();
+        let mut given = Vec::new();
+        for (id, (order, rows)) in &owed {
+            let says = says.of(*id, &among)?;
+            if !says.says_otherwise() {
+                return Err(self.unsaid(write, &ledger, &owed)?.into());
+            }
+            let typed = ledger.typed(order, write)?;
+            let signature = Signature {
+                by: &by,
+                at: write.now().into(),
+            };
+            given.push(ledger.word(
+                (order, &typed),
+                &says,
+                rows,
+                signature,
+                &self.config.approvals,
+            )?);
+        }
+        Ok(given)
+    }
+
+    /// The refusal that asks for a word on each of `owed`, with the owner's words as the caller may have them.
+    fn unsaid(
+        &self,
+        write: &Write<'_>,
+        ledger: &Ledger,
+        owed: &BTreeMap<DecisionId, (&Decision, Vec<RowText>)>,
+    ) -> Result<Refusal, CompanyError> {
+        let closed = self.build.closed_tasks().map_err(Refusal::of)?;
+        let reader = Reader::member(self.store.reading(), &self.session, closed);
+        let mut asks = vec![format!(
+            "nothing is written yet: say what will be otherwise than {OWNER}'s words, `--otherwise nothing`, or once for each \
+             `--otherwise \"<number of the sentence, or feature>: <what comes instead>; why: <why>\"`. Each goes to {OWNER} \
+             before the work."
+        )];
+        if owed.len() > 1 {
+            asks.push(
+                "These rows build several orders: name the one before each difference, `P-0001/2: …`. `nothing` is for all the \
+                 others."
+                    .to_owned(),
+            );
+        }
+        for (id, (order, rows)) in owed {
+            let names: Vec<String> = rows.iter().map(|row| row.row.to_string()).collect();
+            asks.push(format!("{id}, for {}:", names.join(", ")));
+            asks.push(ledger.numbered_for(order, write, &reader)?);
+            let standing: Vec<String> = ledger
+                .differences(*id)
+                .filter(|one| rows.iter().any(|row| ledger.is_on(one, row)))
+                .map(|one| format!("- {one}"))
+                .collect();
+            if !standing.is_empty() {
+                asks.push(format!(
+                    "These stand already: name each with `--otherwise d1`, or with `--drop d1` where a row is built as {OWNER} \
+                     said.\n{}",
+                    standing.join("\n")
+                ));
+            }
+        }
+        Ok(Refusal::new(asks.join("\n")))
+    }
+
+    /// The row `row` as the plan in `write` has it.
+    pub fn row_text(
+        &self,
+        write: &Write<'_>,
+        row: &Subtask,
+    ) -> Result<RowText, CompanyError> {
+        let plan = write.plan(row.task.as_str())?;
+        let found = plan.one_row(&row.row).map_err(Refusal::of)?;
+        Ok(RowText::of(&row.task, &found))
+    }
+}

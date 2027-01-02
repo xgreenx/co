@@ -16,6 +16,7 @@ use co_review::{
         SplitAnswer,
         UNREAD,
     },
+    worded::WordAnswer,
 };
 use co_store::{
     steps::RowSteps,
@@ -200,6 +201,7 @@ fn a_new_feature_gets_its_line_and_the_row_that_builds_it() -> Outcome {
         &desk.task.parse()?,
         &new,
         SplitAnswer::Missing,
+        WordAnswer::Missing,
     )?;
 
     let spec = SPEC
@@ -291,7 +293,12 @@ fn a_feature_without_its_work_writes_nothing() -> Outcome {
         let refused = match text.parse::<NewFeatures>() {
             Ok(new) => desk
                 .co("team-lead")
-                .plan_features(&desk.task.parse()?, &new, SplitAnswer::Missing)
+                .plan_features(
+                    &desk.task.parse()?,
+                    &new,
+                    SplitAnswer::Missing,
+                    WordAnswer::Missing,
+                )
                 .refused(),
             Err(refusal) => refusal.to_string(),
         };
@@ -304,7 +311,12 @@ fn a_feature_without_its_work_writes_nothing() -> Outcome {
         .step(&desk.task, Step::Done, "stopped: a trial")?;
     let refused = desk
         .co("team-lead")
-        .plan_features(&desk.task.parse()?, &new, SplitAnswer::Missing)
+        .plan_features(
+            &desk.task.parse()?,
+            &new,
+            SplitAnswer::Missing,
+            WordAnswer::Missing,
+        )
         .refused();
     assert!(
         refused.contains("is closed, so nobody would build it there"),
@@ -336,9 +348,12 @@ fn rows_that_a_decision_opened_are_answered_for_at_the_plan_s_next_write() -> Ou
     })?;
     let new: NewFeatures = new_features(&desk.task).parse()?;
 
-    let written = desk
-        .co("team-lead")
-        .plan_features(&id, &new, SplitAnswer::Owed)?;
+    let written = desk.co("team-lead").plan_features(
+        &id,
+        &new,
+        SplitAnswer::Owed,
+        WordAnswer::Missing,
+    )?;
 
     let opened = written.last().ok_or("the plan")?;
     assert_eq!(opened.owes, ["Find"]);
