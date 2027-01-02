@@ -19,6 +19,7 @@ use co_core::{
     StoreJson,
     pattern,
 };
+use co_store::Template;
 use indexmap::IndexMap;
 use regex::Regex;
 
@@ -127,7 +128,9 @@ impl Compose<'_> {
             true => String::new(),
             false => format!("\n- {}", role.layer),
         };
-        let head = self.templates().fill(
+        let templates = self.templates();
+        let keep = templates.part(Part::KEEP, &[])?;
+        let head = templates.fill(
             "agent.md",
             &[
                 ("key", &role.key),
@@ -146,6 +149,7 @@ impl Compose<'_> {
                 ("start_names", &start_names.join(" and ")),
                 ("read_rows", &read_rows.join("\n")),
                 ("layer", &layer),
+                ("keep", &keep),
             ],
         )?;
         let (own, mut parts) = match role.text.is_empty() {
@@ -206,11 +210,14 @@ impl Compose<'_> {
     }
 
     /// The prompt of a role that is no copy of the owner: company context without the owner's text, then the role's
-    /// company brief.
+    /// company brief, whose `$keep` is filled in: a role that cannot run what that part names leaves it out.
     pub fn contractor(&self, role: &Role) -> Result<String, PersonalityError> {
+        let templates = self.templates();
+        let keep = templates.part(Part::KEEP, &[])?;
         let body = self.own(role, &role.brief)?;
+        let body = Template(&body).safe_substitute(&[("keep", &keep)]);
         let description = Compose::json(&role.description)?;
-        let head = self.templates().fill(
+        let head = templates.fill(
             "contractor.md",
             &[
                 ("key", &role.key),

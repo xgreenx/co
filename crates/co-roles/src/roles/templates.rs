@@ -130,13 +130,18 @@ impl Part {
         path: "shared/own-session.md",
         blanks: &["co"],
     };
+    /// What a member keeps of what it learned, where and how: the prompt of each role that names `$keep`.
+    pub const KEEP: Part = Part {
+        path: "shared/keep.md",
+        blanks: &[],
+    };
     /// The team lead's pass after every position's verdict at a head.
     pub const DECIDE: Part = Part {
         path: "brief/decide.md",
         blanks: &[],
     };
     /// Every part.
-    pub const ALL: [Part; 16] = [
+    pub const ALL: [Part; 17] = [
         Part::STANDING,
         Part::CONTRACTOR,
         Part::READ,
@@ -152,6 +157,7 @@ impl Part {
         Part::TAGS,
         Part::COMPONENTS,
         Part::OWN_SESSION,
+        Part::KEEP,
         Part::DECIDE,
     ];
 }

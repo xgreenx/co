@@ -203,3 +203,36 @@ fn a_role_with_a_company_brief_carries_the_brief_and_none_of_the_owners_text() -
     assert!(refused.contains(standing), "{refused}");
     Ok(())
 }
+
+/// Breaks: leave the shared part out of a role's prompt or of a brief that names it, or touch another `$` of a brief.
+#[test]
+fn a_prompt_carries_the_part_on_what_to_keep_where_its_text_names_it() -> Outcome {
+    let company = Pinned::open()?;
+    company.contract()?;
+    let build = company.root.join("build");
+    build
+        .join("templates/shared/keep.md")
+        .write("Write down what burnt.\n")?;
+    let template = build.join("templates/agent.md");
+    fs::write(&template, fs::read_to_string(&template)? + "\n$keep\n")?;
+    let catalog = company.catalog()?;
+    let personality = company.personality(&catalog);
+    personality.sync()?;
+    let compose = company.compose(&catalog);
+    let reviewer = compose.agent(catalog.role("reviewer")?, &personality)?;
+    assert_eq!(
+        reviewer.matches("Write down what burnt.").count(),
+        1,
+        "{reviewer}"
+    );
+    let contractor = catalog.role("process-contractor")?;
+    let silent = compose.agent(contractor, &personality)?;
+    assert!(!silent.contains("burnt"), "{silent}");
+    build
+        .join("briefs/process-contractor.md")
+        .write("Cook in `$KITCHEN`, not in `${{ oven }}`.\n\n$keep\n")?;
+    let told = compose.agent(contractor, &personality)?;
+    let brief = "Cook in `$KITCHEN`, not in `${{ oven }}`.\n\nWrite down what burnt.\n";
+    assert!(told.ends_with(brief), "{told}");
+    Ok(())
+}
