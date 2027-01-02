@@ -1612,7 +1612,7 @@ impl Indexed {
 
     /// The lines in the files `within` that hold one of the `names` and that nothing in `found` tells at this `level`: what is said
     /// of the names without such, and a list for each other one, with the command that prints all. Of a file whose names the
-    /// compiler told, they are only counted, but for a part of a type, of which it told no place.
+    /// compiler told, they are only counted, but for a name of which not each user is told.
     fn elsewhere(
         &self,
         source: &Source<'_>,
@@ -1643,12 +1643,12 @@ impl Indexed {
         let compiled = self.index.compiled_lines();
         for Letters {
             text: name,
-            is_part,
+            lacks_users,
         } in names
         {
             let own = hits.iter().filter(|hit| hit.text.contains(name));
             let (known, mut own): (Vec<&Hit>, Vec<&Hit>) = own.partition(|hit| {
-                !is_part
+                !lacks_users
                     && compiled.holds(&hit.file, hit.line)
                     && !self.differ.contains(&hit.file)
             });
@@ -1899,7 +1899,7 @@ impl Indexed {
             // What its other lines are looked for by.
             let mut letters = Letters {
                 text: name,
-                is_part: false,
+                lacks_users: false,
             };
             if written.is_some() && name != word {
                 writeln!(
@@ -1937,21 +1937,28 @@ impl Indexed {
                     name = last;
                     meant = nearest.named;
                 } else {
+                    // Code names it by its type alone, whatever path was typed before that.
+                    let path = of.rsplit_once("::").map_or("", |(path, _)| path);
+                    let part = name.strip_prefix(path).unwrap_or(name);
+                    let part = part.trim_start_matches("::");
                     writeln!(
                         found.told,
                         "\n{none}, which may be a variant, a field or none at all. `{of}` follows, with all who name it, whichever \
-                         part they use, and behind it the other lines that hold `{name}`:"
+                         part they use, and behind it the other lines that hold `{part}`:"
                     )
                     .ok();
                     letters = Letters {
-                        text: name,
-                        is_part: true,
+                        text: part,
+                        lacks_users: true,
                     };
                     name = of;
                     meant = with_part.unwrap_or(nearest.owner);
                 }
             }
-            if meant.is_item() && !is_place && !names.contains(&letters) {
+            if meant.is_item()
+                && !is_place
+                && names.iter().all(|one| one.text != letters.text)
+            {
                 names.push(letters);
                 if source.has_folder(word) {
                     let folder = self.command(&[&format!("{word}/")]);
@@ -1962,6 +1969,7 @@ impl Indexed {
                     .ok();
                 }
             }
+            let listed = found.listed.len();
             match meant {
                 Meant::One(item, others) => {
                     let near = match lines {
@@ -2047,6 +2055,10 @@ impl Indexed {
                         None => texts.push(word),
                     },
                 },
+            }
+            if found.listed.len() > listed {
+                let mut same = names.iter_mut().filter(|one| one.text == letters.text);
+                same.for_each(|one| one.lacks_users = true);
             }
         }
         if !texts.is_empty() {
@@ -2154,11 +2166,11 @@ impl Indexed {
 }
 
 /// A name by which the other lines are looked for that hold it.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy)]
 struct Letters<'w> {
     text: &'w str,
-    /// Whether it is a part of a type, as a variant.
-    is_part: bool,
+    /// Whether not each user of it is told: it is a part of a type, as a variant, or the name of one that is only listed.
+    lacks_users: bool,
 }
 
 /// What the words of a call mean.

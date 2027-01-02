@@ -91,8 +91,8 @@ fn a_name_typed_as_code_is_answered_like_a_name() -> Outcome {
     Ok(())
 }
 
-/// Breaks: search for a variant by its letters, tell the enum without a word of what the index lacks, or tell the enum of two
-/// variants twice.
+/// Breaks: search for a variant by its letters, tell the enum without a word of what the index lacks, tell the enum of two
+/// variants twice, or look for the other lines by the path that was typed, which no code writes.
 #[test]
 fn a_variant_is_told_by_its_enum_with_all_who_name_it() -> Outcome {
     let world = of_kinds("")?;
@@ -108,6 +108,7 @@ fn a_variant_is_told_by_its_enum_with_all_who_name_it() -> Outcome {
             "Kind` follows, with all who name it",
             "- `pushes` src/main.rs:7: Kind::Push\n",
             "- `hooks` src/main.rs:11: Kind::Hook\n",
+            "src/main.rs:13: // Kind::Push is a comment.\n",
         ] {
             assert!(told.stdout.contains(part), "{typed}: {part}: {told}");
         }
@@ -286,5 +287,32 @@ fn a_function_outside_of_the_place_is_told_as_elsewhere() -> Outcome {
         "{told}"
     );
     assert!(!told.contains("may be a variant"), "{told}");
+    Ok(())
+}
+
+/// Breaks: of a name that is only listed, as its code is long or as it stands beside the one that is meant, count a call among the
+/// comments in place of its line.
+#[test]
+fn a_call_of_what_is_only_listed_is_told() -> Outcome {
+    let long = format!("    // {}\n", "y".repeat(90)).repeat(200);
+    let main = format!(
+        "fn told() {{\n{long}}}\nfn told() {{\n{long}}}\nfn asks() {{ one.told(); }}\n"
+    );
+    let world = World::with(&main)?;
+    let call = "src/main.rs:405: fn asks() { one.told(); }";
+    for first in ["Kept::told", "told"] {
+        let of = |name, lines, callers| {
+            Of(name, "src/main.rs", lines, false, false, callers).written()
+        };
+        let items = [
+            of(first, [1, 1, 202], &[]),
+            of("Rings::told", [203, 203, 404], &[(2, 405, "Named")]),
+            of("asks", [405, 405, 405], &[]),
+        ];
+        world.keeps_with(&items, r#","files":["src/main.rs"]"#)?;
+        let told = world.code(&["told"])?.stdout;
+        assert!(told.contains(call), "{first}: {told}");
+        assert!(!told.contains("In files that the compiler read"), "{told}");
+    }
     Ok(())
 }
