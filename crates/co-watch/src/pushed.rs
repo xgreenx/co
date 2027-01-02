@@ -180,6 +180,10 @@ impl Looked {
     fn replaced() -> Looked {
         Looked::NotHere("a newer commit of its branch took its place".to_owned())
     }
+
+    fn in_part() -> Looked {
+        Looked::NotHere("a part of it was not looked at".to_owned())
+    }
 }
 
 /// `callers.clippy`: what clippy says of a commit that is about to be pushed. Where it was handed over, the answer comes with
@@ -526,6 +530,9 @@ impl PushBuilds {
             pushed
                 .handed()
                 .copied(&self.members, &self.state, &System::default())?;
+        if let Some(looked) = self.as_its_base(&pushed.change, &copy.git_dir)? {
+            return Ok(looked);
+        }
         self.compiler.yields(repo);
         let place = Place::Branch(branch.1);
         let base = (base != head).then_some(base);
@@ -590,9 +597,29 @@ impl PushBuilds {
         };
         built.keep(made, (head, base))?;
         self.news.kept();
-        Ok(self.kept(&pushed.change)?.unwrap_or_else(|| {
-            Looked::NotHere("a part of it was not looked at".to_owned())
-        }))
+        Ok(self.kept(&pushed.change)?.unwrap_or_else(Looked::in_part))
+    }
+
+    /// Keeps of the head of `change`, whose commits `copy` holds, what is kept of its base, and answers by it, where it changes
+    /// no code, no manifest and no lock file: that needs no build, and so no folder of the branch. None where it changes one,
+    /// or where the base is still to be read.
+    fn as_its_base(
+        &self,
+        change: &Pointed,
+        copy: &Path,
+    ) -> Result<Option<Looked>, CallersIndexError> {
+        let Pointed { repo, base, head } = change;
+        let shelf = Shelf::of(&self.state, repo);
+        if base == head || shelf.is_due(base, None, Timestamp::now())? {
+            return Ok(None);
+        }
+        // Where git gives no answer, the build says why.
+        let changes = Readers::any_reads(copy, (base, head), true, &System::default());
+        if changes.unwrap_or(true) || !shelf.keep_as(head, base)? {
+            return Ok(None);
+        }
+        self.news.kept();
+        Ok(Some(self.kept(change)?.unwrap_or_else(Looked::in_part)))
     }
 }
 

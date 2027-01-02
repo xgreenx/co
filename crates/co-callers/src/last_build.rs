@@ -1,7 +1,10 @@
 //! What cargo compiled of packages that change often. Cargo names a package anew where its version or one that it uses changes,
 //! and leaves what it compiled by the name before.
 
-use crate::fenced::Written as _;
+use crate::{
+    fenced::Written as _,
+    lints::Lock,
+};
 use co_sys::OwnFolder as _;
 use serde::Deserialize;
 use std::{
@@ -90,21 +93,27 @@ impl LastBuild<'_> {
             return Ok(());
         };
         build.with_file_name("incremental").leave()?;
-        self.renew(&build, Part::is_own)
+        self.renew(&build, Part::is_own, &[])
     }
 
     /// Removes what builds before it compiled of the checkout's packages and of those that a commit of their repository names:
     /// with each new commit cargo compiles all of such a repository again beside the old. Those of a registry stay.
     pub fn stays_of_commits(&self) -> io::Result<()> {
+        self.stays_with(&[])
+    }
+
+    /// The same, but for each package that one of the `unread` names, the lock files of workspaces that it did not read whole:
+    /// which of its folders are theirs is not known.
+    pub(crate) fn stays_with(&self, unread: &[Lock]) -> io::Result<()> {
         let Some(build) = self.build()? else {
             return Ok(());
         };
-        self.renew(&build, |part| part.is_own() || part.is_by_commit())
+        self.renew(&build, |part| part.is_own() || part.is_by_commit(), unread)
     }
 
-    /// Removes each checkout below `store`, the cargo home of these builds alone, of a commit from which it took nothing. What
-    /// git fetched stays, so cargo lays one that is named again without a network.
-    pub(crate) fn checkouts_stay(&self, store: &Path) -> io::Result<()> {
+    /// Removes each checkout below `store`, the cargo home of these builds alone, of a commit from which it took nothing and
+    /// that none of the `unread` names. What git fetched stays, so cargo lays one that is named again without a network.
+    pub(crate) fn checkouts_stay(&self, store: &Path, unread: &[Lock]) -> io::Result<()> {
         let checkouts = store.join("git/checkouts");
         // Build scripts of packages from git may write there.
         if !checkouts.exists() || checkouts.canonicalize()? != checkouts {
@@ -125,9 +134,17 @@ impl LastBuild<'_> {
             if !repository.file_type()?.is_dir() {
                 continue;
             }
-            let commits = named.get(&repository.file_name()).into_iter().flatten();
-            let commits: Vec<&str> = commits.map(String::as_str).collect();
-            repository.path().keep_only(&commits)?;
+            let mut stays = named.remove(&repository.file_name()).unwrap_or_default();
+            for checkout in fs::read_dir(repository.path())? {
+                let name = checkout?.file_name().to_string_lossy().into_owned();
+                // Cargo names it by the first letters of its commit.
+                let mut commits = unread.iter().flat_map(Lock::commits);
+                if commits.any(|commit| commit.starts_with(name.as_str())) {
+                    stays.insert(name);
+                }
+            }
+            let stays: Vec<&str> = stays.iter().map(String::as_str).collect();
+            repository.path().keep_only(&stays)?;
         }
         Ok(())
     }
@@ -140,10 +157,18 @@ impl LastBuild<'_> {
         Ok(is_own.then_some(build))
     }
 
-    /// Removes from the folder `build` what it did not take of each package of which a part `renews`.
-    fn renew(&self, build: &Path, renews: impl Fn(&Part) -> bool) -> io::Result<()> {
+    /// Removes from the folder `build` what it did not take of each package of which a part `renews` and that none of the
+    /// `unread` names.
+    fn renew(
+        &self,
+        build: &Path,
+        renews: impl Fn(&Part) -> bool,
+        unread: &[Lock],
+    ) -> io::Result<()> {
+        let named: BTreeSet<&str> =
+            unread.iter().flat_map(Lock::of_no_registry).collect();
         for (package, took) in self.took(build, renews) {
-            if !took.renews {
+            if !took.renews || named.contains(&*package) {
                 continue;
             }
             let package = build.join(package);

@@ -1266,7 +1266,8 @@ fn a_build_keeps_the_incremental_folders_of_the_next_alone() -> Outcome {
 }
 
 /// Breaks: keep what was compiled of a package at a commit that nothing names any more, or its checkout; remove either while another workspace names
-/// it, or after a build that lacks a part; or have the next build compile again what this one took.
+/// it, be it one that does not compile; let one that does not compile, or that cargo cannot fetch now, keep what its lock file
+/// does not name; or have the next build compile again what this one took.
 #[test]
 fn of_a_package_by_its_commit_the_named_ones_alone_stay() -> Outcome {
     let away = tempfile::tempdir()?;
@@ -1344,8 +1345,8 @@ fn of_a_package_by_its_commit_the_named_ones_alone_stay() -> Outcome {
 
     names("apart/", "under", &second)?;
     program.write("src/lib.rs", "pub fn wrong() -> u8 {\n    \"1\"\n}\n")?;
-    assert_eq!(builds()?, of_both, "a part was not read");
-    holds(&[&first, &second])?;
+    assert_eq!(builds()?, of_both, "the one that does not compile names it");
+    holds(&[&second])?;
 
     program.write("src/lib.rs", "")?;
     let of_second = builds()?;
@@ -1375,7 +1376,33 @@ fn of_a_package_by_its_commit_the_named_ones_alone_stay() -> Outcome {
     }
     assert!(builds()?.is_disjoint(&of_second));
     holds(&[&third])?;
-    Ok(())
+
+    // Of a repository that is not there cargo gets nothing, now.
+    program.write("away/src/lib.rs", "")?;
+    let gone = format!("file://{}", away.path().join("gone").display());
+    let package = "name = \"away\"\nversion = \"0.1.0\"\n";
+    program.write(
+        "away/Cargo.toml",
+        &format!(
+            "[package]\n{package}edition = \"2024\"\n[dependencies]\nlost = {{ git = \"{gone}\", rev = \"{third}\" }}\n[workspace]\n"
+        ),
+    )?;
+    program.write(
+        "away/Cargo.lock",
+        &format!(
+            "version = 4\n\n[[package]]\n{package}dependencies = [\n \"lost\",\n]\n\n[[package]]\nname = \"lost\"\nversion = \"0.1.0\"\nsource = \"git+{gone}?rev={third}#{third}\"\n"
+        ),
+    )?;
+    for folder in [("", "top"), ("apart/", "under")] {
+        names(folder.0, folder.1, &second)?;
+    }
+    assert_eq!(builds()?.len(), of_second.len(), "`away` names no `laid`");
+    holds(&[&second, &third])?;
+    for folder in [("", "top"), ("apart/", "under")] {
+        names(folder.0, folder.1, &first)?;
+    }
+    builds()?;
+    holds(&[&first, &third])
 }
 
 /// Breaks: remove an incremental folder after a build that lacks a crate or the tests of one.
