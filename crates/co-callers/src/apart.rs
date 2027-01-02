@@ -78,6 +78,7 @@ pub use shelf::{
     TRIES,
     TraceShelf,
     Unseen,
+    WithCode,
 };
 pub use suites::{
     Laid,

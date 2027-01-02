@@ -29,6 +29,7 @@ use co_core::{
     Replace as _,
     Sha,
 };
+use co_run::CODE;
 use co_sys::OwnFolder as _;
 use co_watch::callersindex::Unmade;
 use serde::{
@@ -43,8 +44,6 @@ const ASKED: &str = "asked";
 const CAME: &str = "came";
 pub(crate) const INDEX: &str = "index";
 const LOG: &str = "log";
-/// The ending of a folder of the files that hold the code of an index's crates.
-const CODE: &str = "flows";
 /// How the name of such a folder begins that an index has taken, with the pid of its daemon behind it.
 const TAKEN: &str = "taken-";
 
