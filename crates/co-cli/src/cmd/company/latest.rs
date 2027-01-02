@@ -174,20 +174,27 @@ impl Latest {
             true => Keeps::Newest,
             false => Keeps::Oldest,
         };
-        Ok(Latest::lacking(place, (told, unread), keeps, Some(thread)))
+        Ok(Latest::lacking(
+            (place, None),
+            (told, unread),
+            keeps,
+            Some(thread),
+        ))
     }
 
-    /// What people of the repository wrote on `pr`, the newest where not all of it fits.
+    /// What people of the repository wrote on `pr`, the newest where not all of it fits. Of a conversation that is compacted now,
+    /// the marks `stays` name what it keeps.
     pub(crate) fn words(
         place: &crate::Company<'_>,
         github: &impl GitHub,
         pr: &PullRequestRef,
+        stays: Option<&BTreeSet<String>>,
     ) -> Result<Latest, Refusal> {
         let mut unread = Vec::new();
         let notes = Latest::notes(place, github, pr, &mut unread)?;
         let told = notes.iter().map(|note| Told::note(note, Part::Comments));
         let told = (told.collect(), unread);
-        Ok(Latest::lacking(place, told, Keeps::Newest, None))
+        Ok(Latest::lacking((place, stays), told, Keeps::Newest, None))
     }
 
     /// What people of the repository wrote on `pr`, without a credential in it. Where it does not read, `unread` says so.
@@ -208,19 +215,21 @@ impl Latest {
         Ok(notes.collect())
     }
 
-    /// Those of `told` that the conversation of `place` has not yet, as many as fit.
+    /// Those of `told` that the conversation of `place` has not yet, as many as fit; `stays` as [`Latest::words`] has it.
     fn lacking(
-        place: &crate::Company<'_>,
+        (place, stays): (&crate::Company<'_>, Option<&BTreeSet<String>>),
         (mut told, unread): (Vec<Told>, Vec<String>),
         keeps: Keeps,
         thread: Option<PathBuf>,
     ) -> Latest {
         let conversation = Conversation::of_env(place.env());
         let seen = conversation.zip(place.home().ok());
-        let seen = seen.map(|(conversation, home)| Seen::of(home, &conversation));
+        let seen = seen.map(|(conversation, home)| {
+            Seen::of(home, &conversation).compacted_to(stays)
+        });
         if let Some(seen) = &seen {
             let all: Vec<String> = told.iter().map(|one| one.heading.clone()).collect();
-            let has = seen.has(&all).unwrap_or_else(|error| {
+            let has = seen.has_words(&all).unwrap_or_else(|error| {
                 tracing::warn!(%error, "what the conversation has of them is not known");
                 BTreeSet::new()
             });
@@ -384,7 +393,7 @@ impl Command for WordsArgs {
     ) -> Result<ExitCode, Refusal> {
         let place = &ctx.company;
         let github = place.github()?.with_reserve();
-        let latest = Latest::words(place, &github, &self.url)?;
+        let latest = Latest::words(place, &github, &self.url, None)?;
         if latest.is_empty() {
             ctx.out.print(format_args!(
                 "This conversation has all that people of the repository wrote on {}.\n",

@@ -533,6 +533,7 @@ impl<'d> Common<'d> {
                 calls: Calls::of,
                 github: GITHUB.to_owned(),
                 searched: queue.as_ref().map(Runs::searched).unwrap_or_default(),
+                state: daemon.linter.state.clone(),
                 building: Mutex::default(),
                 under_way: Mutex::default(),
             }),

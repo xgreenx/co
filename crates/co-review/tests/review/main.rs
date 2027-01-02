@@ -20,6 +20,7 @@ mod briefs;
 mod busy;
 mod by_content;
 mod by_itself;
+mod by_names;
 mod change;
 mod chats;
 mod decided;

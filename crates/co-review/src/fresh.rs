@@ -181,6 +181,37 @@ pub struct Shortened {
     pub refused: Option<String>,
 }
 
+/// `member.relaid`: what stands in the conversation that is asked for, which Claude Code compacts now, beside its summary: the
+/// review that its member has open. None where that has none.
+pub struct RelaidRoute;
+
+impl Route for RelaidRoute {
+    const NAME: &'static str = "member.relaid";
+    type Ask = String;
+    type Answer = Option<Relaid>;
+}
+
+/// A review that stands in a conversation again once that is compacted.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Relaid {
+    /// What the member reads of it, behind the summary.
+    pub says: String,
+    /// The last call of the conversation's start that is kept before the summary, as it was; none where nothing of it is.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub keeps: Option<String>,
+    /// What stands behind the summary.
+    pub calls: Vec<RelaidCall>,
+}
+
+/// A command that was run for a member, and what it printed.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RelaidCall {
+    /// The command.
+    pub command: String,
+    /// What it printed.
+    pub printed: String,
+}
+
 /// Where a member begins the row that it takes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Begins {

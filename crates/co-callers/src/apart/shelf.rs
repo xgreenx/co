@@ -100,6 +100,10 @@ mod older;
 mod room;
 
 use older::Needed;
+pub use room::{
+    CodeShelves,
+    WithCode,
+};
 use room::{
     ROOM,
     ROOMS_OF_STRANGERS,
@@ -472,7 +476,7 @@ impl Shelf {
 
     /// Which of the commits of a change from `base` to `head` a build at `now` tells more of, the base first. One that a change
     /// starts from is asked for alone, as both: it is built again where it has no list of its tests, as behind another commit,
-    /// but not before the next try of one that is put off.
+    /// or where the code of its functions went to make room, but not before the next try of one that is put off.
     pub fn due<'c>(
         &self,
         (base, head): (&'c Sha, &'c Sha),
@@ -481,7 +485,7 @@ impl Shelf {
         if base == head {
             let is_put_off = self.note(head)?.is_some_and(|note| note.is_put_off(now));
             let is_due = self.is_due(head, None, now)?
-                || (!is_put_off && self.lacks_tests(head)?);
+                || (!is_put_off && (self.lacks_tests(head)? || self.lacks_code(head)?));
             return Ok(is_due.then_some(head).into_iter().collect());
         }
         let mut due = Vec::new();

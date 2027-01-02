@@ -8,6 +8,7 @@ mod course;
 mod cut;
 mod fixture;
 mod forget;
+mod in_view;
 mod kept;
 mod prompt;
 mod refused;

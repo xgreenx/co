@@ -403,13 +403,13 @@ impl Reader {
                         tracing::warn!(path = %path.display(), %error, "an earlier look at code does not read");
                     }
                 }
-            } else if let Some(Kept { before, last }) = Kept::read(&path) {
-                for look in [Some(last), before].into_iter().flatten() {
+            } else if let Some(Kept { looks: kept }) = Kept::read(&path) {
+                for look in kept.into_iter().rev() {
                     looks.push((look.parts.clone(), (since, Had::Request(look))));
                 }
             }
         }
-        let mut looks = self.seen.still(looks).map_err(Refusal::of)?;
+        let mut looks = self.seen.in_sight(looks).map_err(Refusal::of)?;
         looks.sort_by_key(|(since, _)| Reverse(*since));
         let commits: Vec<(&Sha, &str)> = looks
             .iter()
@@ -564,6 +564,8 @@ pub(crate) struct Indexed {
     index: Index,
     /// Whether no commit has an index that tells of this one, so that git alone does.
     is_blank: bool,
+    /// The commit that is asked for, or the last one of the folder.
+    head: Sha,
     /// What is read.
     tree: Tree,
     /// Whether the reader named the repository, and so may stand in no clone of it.
@@ -625,6 +627,63 @@ impl Indexed {
             is_named,
             ..indexed
         }))
+    }
+
+    /// That of the commit `asked` for, in the clone that holds `folder` or of a named repository.
+    pub(crate) fn asked(
+        asked: &At,
+        folder: &Path,
+        company: &Company<'_>,
+        own: impl FnOnce(&Here) -> Option<Shelf>,
+    ) -> Result<Indexed, Refusal> {
+        let (repo, commit) = match asked {
+            At::Here(name) => {
+                let indexed = Indexed::at(folder, Some(name), company, own)?;
+                return indexed.ok_or_else(Indexed::no_commit);
+            }
+            At::Of(repo, commit) => (repo, commit.clone()),
+            At::Begins(repo, short) => {
+                (repo, Indexed::whole_id((repo, short), folder, company)?)
+            }
+            At::Newest(repo, name) => (repo, Indexed::newest((repo, name), company)?),
+        };
+        Indexed::named((repo, &commit), folder, company, own)
+    }
+
+    /// Why a clone that is new has no code of a commit.
+    pub(crate) fn no_commit() -> Refusal {
+        Refusal::new("co code: this clone has no commit yet")
+    }
+
+    /// The commit that is asked for, or the last one of the folder that it is.
+    pub(crate) fn head(&self) -> &Sha {
+        &self.head
+    }
+
+    /// The repository.
+    pub(crate) fn repo(&self) -> &Repo {
+        &self.repo
+    }
+
+    /// The folder whose repository holds its commits.
+    pub(crate) fn folder(&self) -> &Path {
+        &self.folder
+    }
+
+    /// The commit that is read; none where that is the folder as it stands.
+    pub(crate) fn commit_read(&self) -> Option<&Sha> {
+        match &self.tree {
+            Tree::Commit(at) => Some(at),
+            Tree::Folder => None,
+        }
+    }
+
+    /// The text of each of `files` that is there.
+    pub(crate) fn texts(
+        &self,
+        files: BTreeSet<&str>,
+    ) -> Result<BTreeMap<String, String>, Refusal> {
+        self.source(&SteadyGit::default())?.texts(files)
     }
 
     /// That of `commit` of `repo`, from the daemon's copy or the clone of it that holds `folder`, whichever has it. Where both lack
@@ -834,8 +893,9 @@ impl Indexed {
                 clone: here.clone.clone(),
                 repo: here.repo.clone(),
                 copy,
-                index: Index::blank(head),
+                index: Index::blank(head.clone()),
                 is_blank: true,
+                head,
                 tree,
                 is_named: false,
                 is_elsewhere: false,
@@ -864,6 +924,7 @@ impl Indexed {
             copy,
             index,
             is_blank: false,
+            head,
             tree,
             is_named: false,
             is_elsewhere: false,
@@ -2334,27 +2395,15 @@ impl Command for CodeArgs {
         let own = |here: &Here| here.own(ctx).ok();
         let here_at = |at: Option<&str>| -> Result<Indexed, Refusal> {
             let indexed = Indexed::at(&folder, at, &ctx.company, own)?;
-            let indexed = indexed.ok_or_else(|| {
-                Refusal::new("co code: this clone has no commit yet".to_owned())
-            })?;
+            let indexed = indexed.ok_or_else(Indexed::no_commit)?;
             Ok(Indexed {
                 is_elsewhere: elsewhere.is_some(),
                 ..indexed
             })
         };
-        let named = |repo: &Repo, commit: &Sha| {
-            Indexed::named((repo, commit), &folder, &ctx.company, own)
-        };
         let indexed = match &self.at {
-            Some(At::Of(repo, commit)) => named(repo, commit)?,
-            Some(At::Begins(repo, short)) => {
-                let commit = Indexed::whole_id((repo, short), &folder, &ctx.company)?;
-                named(repo, &commit)?
-            }
-            Some(At::Newest(repo, name)) => {
-                named(repo, &Indexed::newest((repo, name), &ctx.company)?)?
-            }
             Some(At::Here(commit)) => here_at(Some(commit))?,
+            Some(at) => Indexed::asked(at, &folder, &ctx.company, own)?,
             // A history is of commits alone.
             None if self.names.is_empty() => here_at(Some("HEAD"))?,
             None => here_at(None)?,

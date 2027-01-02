@@ -14,6 +14,7 @@ mod authorless;
 mod cacheends;
 mod callersindex;
 mod calls;
+mod checkcounts;
 mod checks;
 mod clonetexts;
 mod conflicts;

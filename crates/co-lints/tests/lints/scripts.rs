@@ -7,6 +7,7 @@ use std::{
 };
 
 use co_lints::{
+    Declared,
     Edited,
     Find,
     Holder,
@@ -269,4 +270,24 @@ fn the_lines_of_a_text_are_looked_at_in_one_pass() {
     ];
     assert_eq!(around.get(above..), Some(&below.map(Some)[..]));
     assert!(looks.get() < 10, "{}", looks.get());
+}
+
+/// Breaks: give a comment to the statement below a blank line, or one that stands alone lines of its own.
+#[test]
+fn the_statements_at_the_top_have_their_lines() {
+    let text = "// Alone.\n\n// Its own.\nconst a = 1;\nfunction b() {\n  c();\n}\n";
+    let script = Script::of("a.ts", text).expect("it is read");
+    assert_eq!(script.lines(), [3..5, 5..8]);
+}
+
+/// Breaks: end a function at a bracket within it or in a text or a comment; take a variable for one; or lose what stands behind a
+/// contract.
+#[test]
+fn the_declarations_of_a_contract_have_their_lines() {
+    let text = "pragma solidity ^0.8.0;\nimport {A} from \"a.sol\";\n\n/// Shop.\ncontract Shop is A {\n    using {f} for uint256;\n    \
+                mapping(address => uint256) paid;\n\n    struct One {\n        uint256 a;\n    }\n    /// Pays.\n    function pay(\n        \
+                uint256 a\n    ) external {\n        // }\n        if (a > 0) { say(\"}\"); }\n    }\n    function open() external;\n}\n\n\
+                function f(uint256 a) pure {\n}\n";
+    let Declared(lines) = Declared::of(text);
+    assert_eq!(lines, [4..6, 9..12, 12..19, 19..20, 22..24]);
 }

@@ -5,8 +5,11 @@
 //! sets start empty and grow until none does any more, so a loop or a recursion adds nothing of its own. What a set is made
 //! from is looked at first, and no further than it takes to settle it; where that grows later, the set is made anew.
 
+use co_facts::flow::CUT;
+
 use crate::{
     bound::Left,
+    deeds::Deed,
     facts::{
         Call,
         End,
@@ -18,6 +21,7 @@ use crate::{
         Write,
     },
     names::{
+        self,
         Answers,
         Inside,
         Leaves,
@@ -32,6 +36,7 @@ use crate::{
         Program,
         Spot,
     },
+    text::Does,
     truth::{
         Steps,
         Ways,
@@ -50,6 +55,14 @@ use std::{
 
 /// How many looks may be begun inside of one another; what comes deeper waits for its turn.
 const INSIDE: usize = 100;
+
+/// What a check asks the source of.
+#[derive(Clone, Copy)]
+pub(crate) enum Thing<'p, 'f> {
+    Value(&'p Value<&'f str>),
+    /// What is set at the spot.
+    Written,
+}
 
 /// A function that a call is handed.
 enum Handed<'p, 'f> {
@@ -90,7 +103,7 @@ impl<'p, 'f: 'p> Handed<'p, 'f> {
             false => given,
         };
         if !back.take_given().is_empty() {
-            back.add(given);
+            back.fill(given);
         }
         match mixed {
             true => back.unsure_all(move || {
@@ -105,9 +118,47 @@ impl<'p, 'f: 'p> Handed<'p, 'f> {
 #[derive(Debug, Default)]
 pub(crate) struct Source<'f> {
     /// The answer of one of these functions.
-    pub(crate) calls: BTreeSet<&'f str>,
-    /// One of these fields.
-    pub(crate) fields: BTreeSet<&'f str>,
+    calls: BTreeSet<&'f str>,
+    /// One of these structs or variants.
+    makes: BTreeSet<&'f str>,
+    /// What is read from one of these fields.
+    reads: BTreeSet<&'f str>,
+    /// What is put into one of these fields, whatever it is made of.
+    sets: BTreeSet<&'f str>,
+    /// One of these constants.
+    consts: BTreeSet<&'f str>,
+    /// Any constant.
+    fixed: bool,
+}
+
+impl<'f> From<&Deed<'f>> for Source<'f> {
+    fn from(deed: &Deed<'f>) -> Self {
+        let of = deed.of.clone();
+        let mut source = Self::default();
+        match deed.does {
+            Does::Call => source.calls = of,
+            Does::Make => source.makes = of,
+            Does::Set => source.sets = of,
+            Does::Read => source.reads = of,
+        }
+        source
+    }
+}
+
+impl<'f> Source<'f> {
+    pub(crate) fn of_constants(consts: BTreeSet<&'f str>) -> Self {
+        Self {
+            consts,
+            ..Self::default()
+        }
+    }
+
+    pub(crate) fn fixed() -> Self {
+        Self {
+            fixed: true,
+            ..Self::default()
+        }
+    }
 }
 
 impl Source<'_> {
@@ -232,12 +283,24 @@ impl<'p, 'f> Origin<'p, 'f> {
 
     /// Takes in what another source names.
     pub(crate) fn join(&mut self, other: Self) {
-        self.source.calls.extend(other.source.calls);
-        self.source.fields.extend(other.source.fields);
+        let Source {
+            calls,
+            makes,
+            reads,
+            sets,
+            consts,
+            fixed,
+        } = other.source;
+        self.source.calls.extend(calls);
+        self.source.makes.extend(makes);
+        self.source.reads.extend(reads);
+        self.source.sets.extend(sets);
+        self.source.consts.extend(consts);
+        self.source.fixed |= fixed;
     }
 
-    /// The ways of `value` as it is at `spot`.
-    pub(crate) fn of(&mut self, spot: Spot, value: &'p Value<&'f str>) -> Ways<'p, 'f> {
+    /// The ways of `thing` as it is at `spot`.
+    pub(crate) fn of(&mut self, spot: Spot, thing: Thing<'p, 'f>) -> Ways<'p, 'f> {
         if self.bound.is_over() {
             return Ways::open(|| Left::WHY.to_owned());
         }
@@ -251,19 +314,32 @@ impl<'p, 'f> Origin<'p, 'f> {
         self.rests.push(Vec::new());
         self.waits.push(false);
         self.now = Some(asked);
-        self.value(frame, spot, value, &[]);
+        self.thing(frame, spot, thing);
         while !self.bound.is_over()
             && let Some(number) = self.todo.pop()
         {
             self.waits[number] = false;
             self.work_out(number);
         }
-        let mut ways = self.value(frame, spot, value, &[]);
+        let mut ways = self.thing(frame, spot, thing);
         self.now = None;
         if self.hangs_on_undone(asked) {
             ways.add(Ways::open(|| Left::WHY.to_owned()));
         }
         ways
+    }
+
+    fn thing(&mut self, frame: Frame, spot: Spot, thing: Thing<'p, 'f>) -> Ways<'p, 'f> {
+        match thing {
+            Thing::Value(value) => self.value(frame, spot, value, &[]),
+            Thing::Written => match (self.program.write(spot), self.program.call(spot)) {
+                (Some(write), _) => self.assigned(frame, spot, write, &[]),
+                (None, Some(call)) => self.answered(frame, spot, call, &[]),
+                (None, None) => {
+                    Ways::open(|| "the facts do not tell what it is given".to_owned())
+                }
+            },
+        }
     }
 
     /// Whether a look is made, also through others, from one that the bound left undone.
@@ -353,9 +429,22 @@ impl<'p, 'f> Origin<'p, 'f> {
                 self.place(frame, at, place.without_rounds())
             }
             Value::Fixed(text) => {
-                Ways::no(move || format!("it is the fixed value {text}"))
+                let why = move || format!("it is the fixed value {text}");
+                let mut asked = self.source.consts.iter();
+                let same = asked.any(|path| self.program.worth(path) == Some(text));
+                match self.source.fixed {
+                    false if same && text.ends_with(CUT) => Ways::open(move || {
+                        format!("{} begins alike, and more of it is not told", why())
+                    }),
+                    false if !same => Ways::no(why),
+                    _ => Ways::yes(why),
+                }
             }
-            Value::Function(path) if self.source.calls.contains(path) => {
+            Value::Named(path) => self.named(at, path, steps),
+            Value::Function(path)
+                if self.source.calls.contains(path)
+                    || self.source.makes.contains(path) =>
+            {
                 Ways::yes(move || format!("{} makes it", short(path)))
             }
             Value::Function(path) => match self.program.body(at.body, path) {
@@ -366,6 +455,22 @@ impl<'p, 'f> Origin<'p, 'f> {
             Value::Untold(_) => {
                 Ways::open(|| "the facts do not tell what it is".to_owned())
             }
+        }
+    }
+
+    /// What lies in a constant or a static, `rest` into it.
+    fn named(&mut self, at: Spot, path: &'f str, rest: &[Step<&'f str>]) -> Ways<'p, 'f> {
+        let why = move || format!("it is the constant {}", short(path));
+        if self.source.fixed || self.source.consts.contains(path) {
+            return Ways::yes(why);
+        }
+        match self.program.body(at.body, path) {
+            Some(body) => self.given_back(body, rest).behind(why),
+            // It may be worth the same as one that is asked about.
+            None if !self.source.consts.is_empty() => {
+                Ways::open(move || format!("{}, whose own value is not told", why()))
+            }
+            None => Ways::no(why),
         }
     }
 
@@ -414,6 +519,13 @@ impl<'p, 'f> Origin<'p, 'f> {
         write: &'p Write<&'f str>,
         steps: &'s [Step<&'f str>],
     ) -> Option<(&'p Place<&'f str>, &'s [Step<&'f str>])> {
+        let asked = match &write.makes {
+            Makes::Made(path) => self.source.makes.contains(path),
+            _ => false,
+        };
+        if asked {
+            return None;
+        }
         let (value, rest) = match (&write.makes, steps, write.of.as_slice()) {
             (Makes::Borrow, [Step::Behind, rest @ ..], [value])
             | (Makes::Same | Makes::Borrow, rest, [value]) => (value, rest),
@@ -426,7 +538,9 @@ impl<'p, 'f> Origin<'p, 'f> {
         };
         match value {
             Value::Place(place) => Some((place, rest)),
-            Value::Function(_) | Value::Fixed(_) | Value::Untold(_) => None,
+            Value::Function(_) | Value::Named(_) | Value::Fixed(_) | Value::Untold(_) => {
+                None
+            }
         }
     }
 
@@ -437,7 +551,7 @@ impl<'p, 'f> Origin<'p, 'f> {
             Step::Field(path) => Some((at, *path)),
             Step::Behind | Step::Variant(_) | Step::Part(_) | Step::Element => None,
         });
-        let of = |path: &&'f str| self.source.fields.contains(path);
+        let of = |path: &&'f str| self.source.reads.contains(path);
         if let Some(field) = fields.clone().map(|(_, path)| path).find(of) {
             return Some(Ways::yes(move || {
                 format!("it is read from {}", short(field))
@@ -568,9 +682,14 @@ impl<'p, 'f> Origin<'p, 'f> {
         let reaching = Reaching::of(code, at, place);
         let lent: Vec<_> = code.lends(&reaching, at, place).collect();
         // What was there may be gone, and something else there now.
-        if let Some(call) = lent.iter().map(|(_, call, _)| *call).find(|call| {
+        let untold = |call: &Call<&'f str>| {
             call.dynamic || program.rules(call.real).leaves == Leaves::Untold
-        }) {
+        };
+        if let Some(call) = lent
+            .iter()
+            .map(|(_, call, _)| *call)
+            .find(|call| untold(call))
+        {
             return Ways::open(move || {
                 format!("{} may change it, line {}", short(call.real), call.line)
             });
@@ -592,7 +711,7 @@ impl<'p, 'f> Origin<'p, 'f> {
             if reaching.parts.is_empty() && lent.is_empty() {
                 return Ways::open(|| "it is set nowhere that the facts show".to_owned());
             }
-            all = Ways::nothing();
+            all = Ways::empty();
         }
         all = self.with_parts(all, frame, &reaching.parts, place);
         for (spot, call, lent) in lent {
@@ -601,12 +720,7 @@ impl<'p, 'f> Origin<'p, 'f> {
                     format!("{} takes one piece out of it", short(call.real))
                 });
             }
-            // What is put in beside changes nothing where all so far is from there.
-            all = match all.settled() {
-                true if call.args.len() > 1 => all.in_part(),
-                true => all,
-                false => all.beside(self.given_beside(frame, spot, call, lent)),
-            };
+            all = all.beside(self.given_beside(frame, spot, call, lent));
         }
         all
     }
@@ -683,6 +797,19 @@ impl<'p, 'f> Origin<'p, 'f> {
         write: &'p Write<&'f str>,
         rest: &[Step<&'f str>],
     ) -> Ways<'p, 'f> {
+        if let Some(field) = write.to.field()
+            && self.source.sets.contains(field)
+        {
+            return Ways::yes(move || format!("{} is set to it", short(field)));
+        }
+        if let Makes::Made(path) = &write.makes
+            && self.source.makes.contains(path)
+        {
+            let program = self.program;
+            return Ways::yes(move || {
+                format!("{} is made at {}", short(path), program.told(spot))
+            });
+        }
         match (&write.makes, rest) {
             // What a borrow points to is what was borrowed.
             (Makes::Borrow, [Step::Behind, rest @ ..])
@@ -783,9 +910,6 @@ impl<'p, 'f> Origin<'p, 'f> {
     ) -> Ways<'p, 'f> {
         let mut all: Option<Ways<'p, 'f>> = None;
         for value in of {
-            if all.as_ref().is_some_and(Ways::settled) {
-                return all.unwrap_or_default().in_part();
-            }
             let one = self.value(frame, at, value, steps);
             all = Some(match all {
                 Some(all) => all.beside(one),
@@ -926,9 +1050,6 @@ impl<'p, 'f> Origin<'p, 'f> {
         let inside = self.program.rules(call.real).inside;
         let mut all: Option<Ways<'p, 'f>> = None;
         for &at in values {
-            if !piece && all.as_ref().is_some_and(Ways::settled) {
-                return all.unwrap_or_default().in_part();
-            }
             let steps = match &inside {
                 Some(inside) if at == 0 => inside.steps(rest),
                 _ => Vec::new(),
@@ -1014,7 +1135,12 @@ impl<'p, 'f> Origin<'p, 'f> {
             });
         }
         let mut given = self.language_answers(Asker { frame, spot, call }, rest);
-        for of in &call.types {
+        // A `?` takes the good case out, and runs nothing of the failure's type for that.
+        let types = match names::asks(call.real) {
+            Some(_) => &[][..],
+            None => &call.types,
+        };
+        for of in types {
             let (other, from_there) = self.runs_otherwise(of, call);
             let why = move || {
                 let real = short(call.real);
@@ -1043,7 +1169,7 @@ impl<'p, 'f> Origin<'p, 'f> {
         let path = match value {
             Value::Function(path) => Some(*path),
             Value::Place(place) => self.function_in(at, place),
-            Value::Fixed(_) | Value::Untold(_) => None,
+            Value::Fixed(_) | Value::Named(_) | Value::Untold(_) => None,
         };
         let Some(path) = path else {
             return Handed::Untold;
@@ -1170,7 +1296,7 @@ impl<'p, 'f> Origin<'p, 'f> {
                 None => one,
             });
         }
-        back.add(filled.unwrap_or_default());
+        back.fill(filled.unwrap_or_default());
         back
     }
 

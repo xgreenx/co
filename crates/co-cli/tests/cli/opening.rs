@@ -2,26 +2,40 @@
 //! a chat before what opens the chat's action.
 
 use std::{
+    collections::BTreeSet,
     error::Error,
     fs,
     process,
     slice,
     sync::{
         Arc,
+        Mutex,
         atomic::{
             AtomicUsize,
             Ordering,
         },
+        mpsc,
     },
+    thread,
+    time::Duration,
 };
 
-use co_cli::cmd::daemon::opening::{
-    OwnSeat,
-    Reader,
-    TakesReviews,
-    WithOwnSeat,
-    WithRules,
-    WithSize,
+use co_cli::cmd::{
+    daemon::{
+        opening::{
+            OwnSeat,
+            Reader,
+            TakesReviews,
+            WithOwnSeat,
+            WithRules,
+            WithSize,
+        },
+        relaying::{
+            LaysAgain,
+            Relaying,
+        },
+    },
+    hook::long::Whole,
 };
 use co_core::{
     At,
@@ -36,10 +50,13 @@ use co_core::{
     PrRow,
     Refusal,
     ReposAdded,
+    Scope,
     TakeSaid,
     Taken,
     daemon::{
         Caller,
+        Handler as _,
+        Reply,
         Request,
         Route as _,
     },
@@ -78,9 +95,16 @@ use co_messages::{
         Runs,
     },
 };
-use co_review::state::{
-    Remembered,
-    StateRoute,
+use co_review::{
+    fresh::{
+        Relaid,
+        RelaidRoute,
+    },
+    kept::mark,
+    state::{
+        Remembered,
+        StateRoute,
+    },
 };
 use co_session::shown::ShownCall;
 use co_store::{
@@ -97,14 +121,18 @@ use co_store::{
     settings::Settings,
 };
 use co_sys::Process;
-use co_watch::conversations::exchange::{
-    Came,
-    Crowded,
-    LaidCalls,
-    Opened,
-    Opens,
+use co_watch::{
+    calls::Taken as TakenSeat,
+    conversations::exchange::{
+        Came,
+        Crowded,
+        LaidCalls,
+        Opened,
+        Opens,
+    },
 };
 use serde::de::IgnoredAny;
+use serde_json::value::to_raw_value;
 
 use crate::{
     exchanged::{
@@ -113,6 +141,7 @@ use crate::{
         DEV,
         Outcome,
         RUNS,
+        Runs as Seated,
     },
     hearing::Company,
     pr::copies_of,
@@ -180,11 +209,228 @@ fn the_daemon_asks_as_a_member_only_while_it_runs_their_command()
     Ok(())
 }
 
+/// Two chats are opened at once. Break: let the second one sit down beside the first, and the daemon asks as the wrong member.
+#[test]
+fn one_member_has_the_daemons_seat_at_a_time() -> Outcome {
+    let seat = OwnSeat::default();
+    let asking = Asking {
+        name: "dry-peer".parse()?,
+        member: "local_peer".parse()?,
+        session: "local_peer".parse()?,
+    };
+    let (enters, entered) = mpsc::channel();
+    thread::scope(|scope| {
+        seat.during(asking.clone(), "c-1".to_owned(), || {
+            scope.spawn(|| {
+                seat.during(asking.clone(), "c-2".to_owned(), || enters.send(()))
+            });
+            // Nothing announces that it waits: this is a sample.
+            let second = entered.recv_timeout(Duration::from_millis(50));
+            assert!(second.is_err(), "it sat down beside the first");
+        });
+    });
+    assert!(entered.try_recv().is_ok(), "it never sat down");
+    Ok(())
+}
+
+/// Prints a review of `size` characters, and what is new to a chat that keeps a look at it; what each ask kept.
+#[derive(Clone, Default)]
+struct Prints {
+    size: usize,
+    reads: Option<TakenSeat>,
+    asked: Arc<Mutex<Vec<BTreeSet<String>>>>,
+}
+
+impl LaysAgain for Prints {
+    fn reads(&self, _: &str, _: &str) -> Result<Option<TakenSeat>, Refusal> {
+        Ok(self.reads.clone())
+    }
+
+    fn lays_again(
+        &self,
+        _: Came<'_>,
+        _: TakenSeat,
+        stays: &BTreeSet<String>,
+    ) -> Result<(Vec<ShownCall>, bool), Refusal> {
+        self.asked.lock().expect("no panic").push(stays.clone());
+        let printed = match stays.is_empty() {
+            true => "w".repeat(self.size),
+            false => "what is new".to_owned(),
+        };
+        if printed.is_empty() {
+            return Ok((Vec::new(), false));
+        }
+        let command = "co pr take".to_owned();
+        Ok((vec![ShownCall { command, printed }], !stays.is_empty()))
+    }
+}
+
+/// A reviewer's conversation is compacted. Breaks: give nothing for an open review, or something for another conversation or a
+/// review that is over; keep a start without a look, or one that leaves no room, which is compacted again at once; take what
+/// the model read after its first answer for the start; or lay a review that has no room and not say what to run.
+#[test]
+fn a_compacted_conversation_gets_its_open_review_again() -> Outcome {
+    let case = Case::open()?;
+    let action = Action::review("developer", pull(URL).into());
+    let look = serde_json::to_string(&Whole("the change\n".to_owned()).to_string())?;
+    let laid = format!(
+        r#"{{"type":"user","message":{{"content":[{{"type":"tool_result","tool_use_id":"toolu_1n0","content":{look}}}]}}}}"#
+    );
+    // What another command printed is no part of a review.
+    let other = laid.replace(&look, "\"a list\"").replace("1n0", "1n1");
+    let reads = TakenSeat {
+        change: pull(URL).into(),
+        said: "yours".to_owned(),
+        reads: Scope::Whole,
+        action: Some(action),
+        moves: false,
+    };
+    let asks =
+        |size: usize, reads: Option<TakenSeat>, conversation: &str| -> Outcome<_> {
+            let prints = Prints {
+                size,
+                reads,
+                ..Prints::default()
+            };
+            let build = Build::at(case.folder.suite().root().join("settings"));
+            let relaying = Relaying {
+                store: Arc::clone(case.folder.shared()),
+                settings: Settings::of(&build)?,
+                identify: Arc::new(Seated),
+                home: Home::at(case.home.path()),
+                processes: case.chats().processes,
+                opens: Box::new(prints.clone()),
+            };
+            let caller = Caller {
+                pid: 1,
+                pid_version: 1,
+            };
+            let ask = to_raw_value(&conversation)?;
+            let answer = match relaying.handle(&caller, RelaidRoute::NAME, &ask) {
+                Reply::Answer(answer) => answer,
+                Reply::Refused(why) => return Err(why.into()),
+            };
+            let relaid: Option<Relaid> = serde_json::from_str(answer.get())?;
+            let asked = prints.asked.lock().expect("no panic").clone();
+            Ok((relaid, asked))
+        };
+    let relaid =
+        |size: usize, conversation: &str| asks(size, Some(reads.clone()), conversation);
+    case.runs()?;
+    case.holds(&format!("{laid}\n{}", Case::call(60_000)))?;
+    assert_eq!(asks(10, None, RUNS)?.0, None, "its member reads none");
+    assert_eq!(relaid(10, "another")?.0, None);
+
+    let start = BTreeSet::from([mark("the change\n")]);
+    let (kept, asked) = relaid(10, RUNS)?;
+    let kept = kept.ok_or("a review")?;
+    assert_eq!(kept.keeps.as_deref(), Some("toolu_1n0"));
+    assert_eq!(kept.calls[0].printed, "what is new");
+    assert!(
+        kept.says.contains("stands before the summary still"),
+        "{}",
+        kept.says
+    );
+    assert_eq!(asked, slice::from_ref(&start));
+
+    let whole = |lines: &str| -> Outcome {
+        case.holds(lines)?;
+        let (relaid, asked) = relaid(10, RUNS)?;
+        let relaid = relaid.ok_or("a review")?;
+        assert_eq!(relaid.keeps, None, "{lines}");
+        assert_eq!(relaid.calls[0].printed, "w".repeat(10), "{lines}");
+        assert!(
+            relaid.says.contains("stands whole behind this"),
+            "{}",
+            relaid.says
+        );
+        assert_eq!(asked.last(), Some(&BTreeSet::new()));
+        Ok(())
+    };
+    whole(&format!("{laid}\n{}", Case::call(390_000)))?;
+    whole(&format!("{other}\n{}", Case::call(60_000)))?;
+    whole(&format!("{}{laid}\n", Case::call(60_000)))?;
+
+    let (none, _) = relaid(4_000_000, RUNS)?;
+    let none = none.ok_or("a review")?;
+    assert_eq!((none.keeps, none.calls), (None, Vec::new()));
+    assert!(none.says.contains("is too huge for it"), "{}", none.says);
+    let (unread, _) = relaid(0, RUNS)?;
+    let unread = unread.ok_or("a review")?;
+    assert_eq!(unread.calls, Vec::new());
+    let run = format!("Run `co pr take {URL}` before your next step");
+    assert!(unread.says.contains(&run), "{}", unread.says);
+    Ok(())
+}
+
+/// A reader's chat is compacted again and again in one review. Breaks: spend the time that its reader may ask for on it, or fail the
+/// second time; lay a review for who has no seat, or take one for them; or refuse to print what a take asks for a third time.
+#[test]
+fn a_compaction_changes_nothing_of_its_readers_seat() -> Outcome {
+    let case = Case::open()?;
+    let change: ChangeName = "C-0001".parse()?;
+    let action = Action::review("developer", change.clone());
+    case.begins_for(&action)?;
+    assert!(case.opens()?.reads(DEV, RUNS)?.is_none(), "it has no seat");
+    let opener = case.opener(&change)?;
+    let asking = Asking {
+        name: "dry-developer".parse()?,
+        member: DEV.parse()?,
+        session: DEV.parse()?,
+    };
+    let takes = || -> Outcome<String> {
+        let taken = opener
+            .seats
+            .take(&asking, &RUNS.to_owned(), Some(change.clone()))?;
+        Ok(taken.said)
+    };
+    takes()?;
+    for _ in 0..3 {
+        let taken = opener.reads(DEV, RUNS)?.ok_or("its review")?;
+        assert_eq!(taken.action.as_ref(), Some(&action));
+        let (calls, _) = opener.lays_again(action.comes(), taken, &BTreeSet::new())?;
+        assert!(!calls.is_empty());
+        assert!(
+            !calls[0].printed.contains("stays yours"),
+            "{}",
+            calls[0].printed
+        );
+    }
+    assert_eq!(
+        takes()?,
+        format!("{change} stays yours."),
+        "it may ask for time"
+    );
+    for _ in 0..2 {
+        let said = takes()?;
+        assert!(said.contains("you asked for more once"), "{said}");
+    }
+    Ok(())
+}
+
 impl Case {
     /// The daemon's own opener over the case, whose member has the seat of the review of `change`.
     fn opener(&self, change: &ChangeName) -> Outcome<TakesReviews> {
         self.has_seats_of(change, PEER, &[TOOK.parse()?])?;
         self.opens()
+    }
+
+    /// The member's processes run a conversation that was begun for `action`.
+    fn begins_for(&self, action: &Action) -> Outcome {
+        self.logs(Change::Began(Began {
+            at: BEGAN.parse()?,
+            session: DEV.to_owned(),
+            conversation: RUNS.to_owned(),
+            empty: true,
+        }))?;
+        self.logs(Change::Holds(Holds {
+            at: BEGAN.parse()?,
+            session: DEV.to_owned(),
+            conversation: RUNS.to_owned(),
+            actions: vec![action.clone()],
+            begun: true,
+            given: vec![action.clone()],
+        }))
     }
 
     /// The daemon's own opener over the case.
@@ -271,20 +517,7 @@ fn a_review_is_opened_with_its_asks_and_costs_its_reader_no_time() -> Outcome {
     let case = Case::open()?;
     let change: ChangeName = "C-0001".parse()?;
     let action = Action::review("developer", change.clone());
-    case.logs(Change::Began(Began {
-        at: BEGAN.parse()?,
-        session: DEV.to_owned(),
-        conversation: RUNS.to_owned(),
-        empty: true,
-    }))?;
-    case.logs(Change::Holds(Holds {
-        at: BEGAN.parse()?,
-        session: DEV.to_owned(),
-        conversation: RUNS.to_owned(),
-        actions: vec![action.clone()],
-        begun: true,
-        given: vec![action.clone()],
-    }))?;
+    case.begins_for(&action)?;
     let opener = case.opener(&change)?;
     let id = case.room.read(|mailroom| mailroom.next_id());
     let ask = Sent {
@@ -328,7 +561,8 @@ fn a_review_is_opened_with_its_asks_and_costs_its_reader_no_time() -> Outcome {
     );
     opener.lands(action.comes(), &first.laid())?;
     assert_eq!(takes(), longer, "it stands there");
-    assert!(takes().is_err(), "it is asked once");
+    let once = takes()?;
+    assert!(once.contains("you asked for more once"), "{once}");
     Ok(())
 }
 
