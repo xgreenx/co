@@ -191,6 +191,12 @@ impl Command for MemoryArgs {
         checked: Checked<Self>,
     ) -> Result<ExitCode, Refusal> {
         let MemoryArgs::Memory(args) = self;
+        // A call on a copy of the store is none of the company's.
+        let folder = match ctx.company.copy_folder() {
+            Some(_) => ctx.company.state_dir()?,
+            None => ctx.company.home()?.work(),
+        };
+        let folder = folder.join(FOLDER);
         match args.command {
             Action::Learned { task, learned } => {
                 let store = ctx.company.store(&checked)?;
@@ -204,12 +210,6 @@ impl Command for MemoryArgs {
                 save,
             } => {
                 let body = body_file.read()?;
-                // A call on a copy of the store is none of the company's.
-                let folder = match ctx.company.copy_folder() {
-                    Some(_) => ctx.company.state_dir()?,
-                    None => ctx.company.home()?.work(),
-                };
-                let folder = folder.join(FOLDER);
                 let proposal = Proposal {
                     body: &body,
                     task,
