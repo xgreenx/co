@@ -333,6 +333,7 @@ pub use process::{
     HoldError,
     LauncherRecord,
     LauncherRoots,
+    LeadsGroup,
     LimitWindow,
     NoGitVersion,
     NotedPrograms,

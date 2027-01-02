@@ -17,6 +17,7 @@ mod event;
 mod file_stamp;
 mod git_dir;
 mod globs;
+mod group;
 mod hook_room;
 mod https_address;
 mod ids;

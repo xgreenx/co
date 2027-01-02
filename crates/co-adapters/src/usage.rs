@@ -26,14 +26,12 @@ use std::{
 };
 
 use co_core::{
+    LeadsGroup as _,
     Pid,
     PlanLimit,
     StartsAlone as _,
 };
-use co_sys::{
-    LeadsGroup as _,
-    NewSession as _,
-};
+use co_sys::NewSession as _;
 use thiserror::Error;
 
 use crate::{
@@ -201,9 +199,7 @@ impl Asked {
 impl Drop for Asked {
     fn drop(&mut self) {
         drop(self.input.take());
-        if let Err(error) = self.child.kill_group() {
-            tracing::debug!(%error, "co_adapters::usage::Asked::drop: nothing of the usage read's CLI was left");
-        }
+        self.child.kill_group();
         if let Err(error) = self.child.wait() {
             tracing::warn!(%error, "co_adapters::usage::Asked::drop: the usage read's CLI was not reaped");
         }

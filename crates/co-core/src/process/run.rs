@@ -58,6 +58,7 @@ use rustix::{
 use super::{
     Env,
     GitVersion,
+    LeadsGroup as _,
     Pid,
     alone::StartsAlone as _,
     said::{
@@ -467,8 +468,8 @@ impl System {
             source,
         })?;
         if command.guest.is_some() {
-            // The leader is unreaped, so the group's number is still its own; the kill fails where nobody is left in it.
-            kill_process_group(RawPid::from_child(&child), Signal::KILL).ok();
+            // The leader is unreaped, so the group's number is still its own.
+            child.kill_group();
         }
         ENDED.get().inspect(|hear| hear(child.id()));
         let status = child.wait().map_err(|source| RunError::Wait {
@@ -590,7 +591,7 @@ impl System {
             drop(child.kill());
         }
         if group {
-            kill_process_group(pid, Signal::KILL).ok();
+            child.kill_group();
         }
     }
 }
