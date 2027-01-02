@@ -101,10 +101,10 @@ impl<T> Groups<T> {
             end += of[end..].iter().take_while(|(of, _)| *of == number).count();
             ends.push(end);
         }
-        Self {
-            ends,
-            all: of.into_iter().map(|(_, one)| one).collect(),
-        }
+        // It is made in the place of the larger one.
+        let mut all: Vec<T> = of.into_iter().map(|(_, one)| one).collect();
+        all.shrink_to_fit();
+        Self { ends, all }
     }
 
     fn of(&self, number: usize) -> &[T] {
@@ -200,19 +200,29 @@ impl Used {
     }
 }
 
-/// What may lie in a local.
-#[derive(Clone, Default)]
+/// What may lie in a local. One is kept for each local that was asked about, so its names, which are in order, stand close.
+#[derive(Clone)]
 pub(crate) struct Held<'f> {
     /// The functions and closures that whoever has it may run, and the constants and statics that may hold others.
-    pub(crate) runs: BTreeSet<&'f str>,
+    pub(crate) runs: Box<[&'f str]>,
     /// The functions that are not the language's and answered something of it.
-    pub(crate) answered: BTreeSet<&'f str>,
+    pub(crate) answered: Box<[&'f str]>,
     /// Whether it may be something that the body is given.
     pub(crate) given: bool,
     /// Those of `runs` that the value of a constant is made of.
-    pub(crate) kept: BTreeSet<&'f str>,
+    pub(crate) kept: Box<[&'f str]>,
     /// Whether it may run others, which this body does not tell.
     pub(crate) untold: bool,
+}
+
+/// The same while it is found.
+#[derive(Default)]
+struct Holds<'f> {
+    runs: BTreeSet<&'f str>,
+    answered: BTreeSet<&'f str>,
+    given: bool,
+    kept: BTreeSet<&'f str>,
+    untold: bool,
 }
 
 /// Where something may be changed through a borrow that is not followed, and what.
@@ -227,9 +237,9 @@ struct Lends<'c, 'f> {
     through: Vec<usize>,
 }
 
-impl<'f> Held<'f> {
+impl<'f> Holds<'f> {
     /// Takes in all that another local holds.
-    fn take_all(&mut self, other: &Self, taken: bool) {
+    fn take_all(&mut self, other: &Held<'f>, taken: bool) {
         self.runs.extend(&other.runs);
         if !taken {
             self.answered.extend(&other.answered);
@@ -267,6 +277,18 @@ impl<'f> Held<'f> {
     }
 }
 
+impl<'f> From<Holds<'f>> for Held<'f> {
+    fn from(found: Holds<'f>) -> Self {
+        Self {
+            runs: found.runs.into_iter().collect(),
+            answered: found.answered.into_iter().collect(),
+            given: found.given,
+            kept: found.kept.into_iter().collect(),
+            untold: found.untold,
+        }
+    }
+}
+
 /// A local on the way to what another one holds.
 #[derive(Clone, Copy)]
 struct Way {
@@ -277,7 +299,7 @@ struct Way {
 
 /// The walk from a local to all that may lie in it.
 struct HeldWalk<'f> {
-    held: Held<'f>,
+    held: Holds<'f>,
     /// Of each local, whether it was seen untaken and taken.
     seen: Vec<[bool; 2]>,
     todo: Vec<Way>,
@@ -468,7 +490,7 @@ impl<'f> Code<'f> {
             .iter()
             .enumerate()
             .filter_map(|(at, block)| match &block.end {
-                End::Call(call) => Some((at, call)),
+                End::Call(call) => Some((at, &**call)),
                 End::Switch { .. }
                 | End::Drop { .. }
                 | End::Go(_)
@@ -634,7 +656,7 @@ impl<'f> Code<'f> {
 
     fn all_held(&self, local: usize) -> Held<'f> {
         let mut walk = HeldWalk {
-            held: Held::default(),
+            held: Holds::default(),
             seen: vec![[false; 2]; self.locals().len()],
             todo: Vec::new(),
         };
@@ -653,7 +675,7 @@ impl<'f> Code<'f> {
                 self.goes_on(&mut walk, one, way);
             }
         }
-        walk.held
+        walk.held.into()
     }
 
     /// Goes from a local to what it is given at one place.
@@ -688,7 +710,7 @@ impl<'f> Code<'f> {
     /// that went into a closure or a function of ours.
     fn holding(
         &self,
-        held: &mut Held<'f>,
+        held: &mut Holds<'f>,
         (number, at): (usize, usize),
         way: Way,
     ) -> (&[Value<&'f str>], bool) {
@@ -1612,7 +1634,8 @@ impl<'f> Program<'f> {
             return Some(write.line);
         }
         match &self.bodies[spot.body].blocks()[spot.block].end {
-            End::Call(Call { line, .. }) | End::Drop { line, .. } => Some(*line),
+            End::Call(call) => Some(call.line),
+            End::Drop { line, .. } => Some(*line),
             End::Go(_) => self.crash(spot).map(|crash| crash.line),
             End::Switch { .. } | End::Return | End::Dead => None,
         }

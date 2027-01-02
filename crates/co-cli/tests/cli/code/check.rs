@@ -134,7 +134,7 @@ impl Runs for Draft {
                 let to = self.name(format!("station::{to}"));
                 Block {
                     writes: Vec::new(),
-                    end: End::Call(Call {
+                    end: End::Call(Box::new(Call {
                         to,
                         real: to,
                         dynamic: false,
@@ -149,7 +149,7 @@ impl Runs for Draft {
                         by: None,
                         next: Some(next),
                         line: *line,
-                    }),
+                    })),
                 }
             })
             .collect();

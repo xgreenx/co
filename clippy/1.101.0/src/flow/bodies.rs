@@ -1100,7 +1100,7 @@ impl<'tcx> Reader<'tcx> {
                 let hidden = hidden.map(|(at, _)| at).collect();
                 let by = !matches!(of.kind(), ty::FnDef(..));
                 let by = by.then(|| self.value(body, func));
-                End::Call(Call {
+                End::Call(Box::new(Call {
                     to,
                     real,
                     dynamic,
@@ -1112,7 +1112,7 @@ impl<'tcx> Reader<'tcx> {
                     by,
                     next: target.map(|at| at.as_usize()),
                     line,
-                })
+                }))
             }
             TerminatorKind::SwitchInt { discr, targets } => End::Switch {
                 on: self.value(body, discr),

@@ -97,7 +97,7 @@ impl Puts for Draft {
             of_type: None,
             written_by: None,
         };
-        let call = End::Call(Call {
+        let call = End::Call(Box::new(Call {
             to,
             real: to,
             dynamic: false,
@@ -109,7 +109,7 @@ impl Puts for Draft {
             by: None,
             next: Some(1),
             line: 1,
-        });
+        }));
         let local = Local {
             name: None,
             may_change: false,
@@ -425,7 +425,7 @@ fn each_kind_of_the_facts_has_an_answer() {
     };
     for (end, says) in [
         // What a function that was not read makes of it is not told.
-        (End::Call(call), Open),
+        (End::Call(Box::new(call)), Open),
         (switch, Holds),
         (drop, Holds),
         (End::Go(1), Holds),

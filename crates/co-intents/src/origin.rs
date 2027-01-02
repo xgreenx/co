@@ -1597,7 +1597,7 @@ impl<'f> Code<'f> {
                 block: lent.block,
                 at: block.writes.len(),
             };
-            reaching.sees(spot).then_some((spot, call, lent.arg))
+            reaching.sees(spot).then_some((spot, &**call, lent.arg))
         })
     }
 }
