@@ -3,6 +3,7 @@
 
 use std::{
     path::Path,
+    process,
     time::Duration,
 };
 
@@ -38,6 +39,9 @@ const FOLDER: Bytes = Bytes(30 * Bytes::GB);
 /// The most that the folder of the tests holds. A build begins without what was compiled before where that takes two thirds of
 /// it, 8 GB.
 const TESTS: Bytes = Bytes(12 * Bytes::GB);
+
+/// How long the tests for macOS alone may take, all programs together: beside other builds they take some 8 minutes.
+const TESTS_TIME: Duration = Duration::from_secs(15 * 60);
 
 /// What builds a version here.
 #[derive(Clone, Copy)]
@@ -94,7 +98,8 @@ impl Here<'_> {
         let results = laid.run(Outside {
             compiler: &self.toolchain.join("bin"),
             scripts,
-            runner: self.runner,
+            starts: &|program| process::Command::new(program),
+            time: TESTS_TIME,
         });
         Ok(results?)
     }

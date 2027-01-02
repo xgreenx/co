@@ -151,6 +151,51 @@ impl LastCall {
     }
 }
 
+/// That somebody asked for the tests, also at a commit that they ran at before. Who asks writes it, and the program writes
+/// beside it which one it met last: one that comes while the tests run stands until a later call.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Asked {
+    /// When.
+    pub at: Timestamp,
+}
+
+impl Asked {
+    /// Where it stands beside the end in `file`.
+    fn beside(file: &Path) -> PathBuf {
+        file.with_extension("asked.json")
+    }
+
+    /// Where the one that was met last stands.
+    fn met(file: &Path) -> PathBuf {
+        file.with_extension("met.json")
+    }
+
+    fn read(file: &Path) -> io::Result<Option<Asked>> {
+        let text = fs::read(file).if_there()?.filter(|text| !text.is_empty());
+        Ok(text.map(|text| serde_json::from_slice(&text)).transpose()?)
+    }
+
+    /// The one beside `file` that no call met yet.
+    pub fn open(file: &Path) -> io::Result<Option<Asked>> {
+        let met = Asked::read(&Asked::met(file))?;
+        Ok(
+            Asked::read(&Asked::beside(file))?
+                .filter(|asked| met.as_ref() != Some(asked)),
+        )
+    }
+
+    /// Writes it beside `file`, which the duty hears.
+    pub fn keep(&self, file: &Path) -> io::Result<()> {
+        Asked::beside(file).replace_with(&serde_json::to_vec(self)?)
+    }
+
+    /// Writes beside `file` that the tests ran for it.
+    pub fn meet(&self, file: &Path) -> io::Result<()> {
+        Asked::met(file).replace_with(&serde_json::to_vec(self)?)
+    }
+}
+
 /// What the duty has done, by whoever can.
 pub trait RunsTests: Send + 'static {
     /// Starts the program, which outlives the daemon. One that runs already goes on, and the new one ends at once, as does
@@ -308,14 +353,16 @@ pub struct FenceTests<R> {
 }
 
 impl<R: RunsTests> FenceTests<R> {
-    /// The duty over the calls that write to `last_call`. It lays that file where no call ended yet: the duty hears of a file
-    /// alone that is there as it starts.
+    /// The duty over the calls that write to `last_call`. It lays that file where no call ended yet, and the one of who asks:
+    /// the duty hears of a file alone that is there as it starts.
     pub fn of(runs: R, last_call: PathBuf, rung: BellNews) -> io::Result<FenceTests<R>> {
-        if !last_call.try_exists()? {
-            if let Some(folder) = last_call.parent() {
-                fs::create_dir_all(folder)?;
+        if let Some(folder) = last_call.parent() {
+            fs::create_dir_all(folder)?;
+        }
+        for file in [&last_call, &Asked::beside(&last_call)] {
+            if !file.try_exists()? {
+                file.replace_with(b"")?;
             }
-            last_call.replace_with(b"")?;
         }
         Ok(FenceTests {
             runs,
@@ -343,7 +390,7 @@ impl<R: RunsTests> Duty for FenceTests<R> {
     type Error = FenceTestsError;
 
     fn follows(&self) -> Vec<PathBuf> {
-        vec![self.last_call.clone()]
+        vec![self.last_call.clone(), Asked::beside(&self.last_call)]
     }
 
     fn news(&self) -> io::Result<Option<Box<dyn News>>> {
