@@ -28,6 +28,7 @@ use crate::{
     names::{
         self,
         Rules,
+        last,
     },
 };
 use co_facts::flow::stands_apart;
@@ -875,6 +876,8 @@ pub struct Program<'f> {
     rules: RefCell<HashMap<&'f str, Rules>>,
     functions: OnceCell<BTreeSet<&'f str>>,
     own: OnceCell<BTreeSet<&'f str>>,
+    /// The last words that several of those share.
+    shared: OnceCell<BTreeSet<&'f str>>,
     /// What is not read beside what the facts themselves tell of.
     lacks: Vec<Unseen>,
     /// The functions whose callers were asked for since this was last taken.
@@ -949,6 +952,7 @@ impl<'f> Program<'f> {
             rules: RefCell::new(HashMap::new()),
             functions: OnceCell::new(),
             own: OnceCell::new(),
+            shared: OnceCell::new(),
             lacks: Vec::new(),
             climbed: RefCell::default(),
         };
@@ -1430,6 +1434,15 @@ impl<'f> Program<'f> {
             let own = self.bodies.iter();
             let own = own.filter(|code| code.facts.kind == Kind::Function);
             own.map(|code| code.facts.path).collect()
+        })
+    }
+
+    /// The last words that the paths of several functions end with whose code was read.
+    pub(crate) fn shared(&self) -> &BTreeSet<&'f str> {
+        self.shared.get_or_init(|| {
+            let mut seen = BTreeSet::new();
+            let words = self.own().iter().map(|path| last(path));
+            words.filter(|word| !seen.insert(*word)).collect()
         })
     }
 

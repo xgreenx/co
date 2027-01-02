@@ -49,7 +49,7 @@ pub struct Unseen {
 
 impl Unseen {
     /// Whether it may run where this program does, or where it is built otherwise.
-    pub(crate) fn serves(&self) -> bool {
+    pub fn serves(&self) -> bool {
         self.why != Why::Test
     }
 

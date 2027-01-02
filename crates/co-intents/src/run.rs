@@ -26,6 +26,7 @@ use crate::{
         Kind as BodyKind,
         Makes,
         Value,
+        Why,
     },
     fate::Fate,
     names::{
@@ -468,13 +469,7 @@ impl<'p, 'f> Run<'p, 'f> {
         let climbed: BTreeSet<&str> =
             climbed.filter(|word| !words.contains(word)).collect();
         let mut on_the_way: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
-        let own = self.program.own();
-        let of_several = |word: &str| {
-            own.iter()
-                .filter(|path| last(path) == word)
-                .nth(1)
-                .is_some()
-        };
+        let of_several = |word: &str| self.program.shared().contains(word);
         for one in self.program.unread() {
             kinds.entry(one.why.clone()).or_default().insert(&one.file);
             if !one.serves() {
@@ -539,10 +534,22 @@ impl<'p, 'f> Run<'p, 'f> {
                 ));
             }
             let near: Vec<_> = near.into_iter().map(unmarked).collect();
-            name.refused(match near.is_empty() {
-                true => why,
-                false => format!("{why}; near are {}", near.join(", ")),
-            })
+            let near = match near.is_empty() {
+                true => String::new(),
+                false => format!("; near are {}", near.join(", ")),
+            };
+            let unread = self.program.unread().iter();
+            let unread = unread.filter(|one| matches!(one.why, Why::NoFacts(_)));
+            let unread: Vec<&str> = unread.map(|one| one.file.as_str()).collect();
+            let unread = match unread.as_slice() {
+                [] => String::new(),
+                [first] => format!("; the crate of {first} has no facts"),
+                [first, more @ ..] => format!(
+                    "; the crate of {first} and {} more have no facts",
+                    more.len()
+                ),
+            };
+            name.refused(format!("{why}{near}{unread}"))
         })?;
         if !self.meant.iter().any(|one| one.said == name.said) {
             self.meant.push(Meant {
