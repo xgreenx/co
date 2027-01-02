@@ -113,48 +113,70 @@ impl OwnReader {
             dollars,
         ))
     }
-}
 
-impl ReadsNotes for OwnReader {
-    fn read(&self, id: NoteId, writer: Option<&str>, now: Timestamp) -> Reading {
-        let config = match ReaderToml::if_there(&self.build) {
-            Ok(Some(config)) => config,
-            Ok(None) => return Reading::Off,
-            Err(error) => return Reading::Stopped(error.to_string()),
-        };
+    /// The reader's settings; else why none begins.
+    pub(crate) fn settings(&self) -> Result<ReaderToml, Reading> {
+        match ReaderToml::if_there(&self.build) {
+            Ok(Some(config)) => Ok(config),
+            Ok(None) => Err(Reading::Off),
+            Err(error) => Err(Reading::Stopped(error.to_string())),
+        }
+    }
+
+    /// What comes of `run`, which costs `dollars` at the most, where the day's purse has as much; what it did not cost goes
+    /// back there.
+    pub(crate) fn paid(
+        &self,
+        config: &ReaderToml,
+        dollars: f64,
+        now: Timestamp,
+        run: impl FnOnce() -> (Reading, Option<f64>),
+    ) -> Reading {
         let Some(most) = config.dollars_a_day else {
             return Reading::Off;
         };
         let day = now.utc_day();
-        match self.purse.takes(day, config.dollars, most) {
+        match self.purse.takes(day, dollars, most) {
             Ok(true) => {}
             Ok(false) => return Reading::Spent,
             Err(error) => {
                 return Reading::Stopped(format!(
                     "what the day cost does not read: {error}"
-                ))
+                ));
             }
         }
-        let (reading, dollars) = match self.settle(id, writer) {
-            Ok((said, dollars)) => (Reading::Done(said), Some(dollars)),
-            Err(Unsettled {
-                why,
-                stops_all,
-                dollars,
-                ..
-            }) => {
-                let reading = match stops_all {
-                    true => Reading::Stopped(why.to_string()),
-                    false => Reading::Failed(why.to_string()),
-                };
-                (reading, dollars)
-            }
-        };
+        let (reading, cost) = run();
         // One that never told what it cost may have cost all.
-        let left = dollars.map_or(0.0, |dollars| config.dollars - dollars);
+        let left = cost.map_or(0.0, |cost| dollars - cost);
         if let Err(error) = self.purse.returns(day, left) {
             tracing::warn!(%error, "the note reader: a reading counts as more than it cost");
         }
         reading
+    }
+}
+
+impl ReadsNotes for OwnReader {
+    fn read(&self, id: NoteId, writer: Option<&str>, now: Timestamp) -> Reading {
+        let config = match self.settings() {
+            Ok(config) => config,
+            Err(none) => return none,
+        };
+        self.paid(&config, config.dollars, now, || {
+            match self.settle(id, writer) {
+                Ok((said, dollars)) => (Reading::Done(said), Some(dollars)),
+                Err(Unsettled {
+                    why,
+                    stops_all,
+                    dollars,
+                    ..
+                }) => {
+                    let reading = match stops_all {
+                        true => Reading::Stopped(why.to_string()),
+                        false => Reading::Failed(why.to_string()),
+                    };
+                    (reading, dollars)
+                }
+            }
+        })
     }
 }

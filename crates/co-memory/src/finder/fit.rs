@@ -3,6 +3,7 @@
 
 mod purse;
 mod reader;
+mod repositories;
 mod say;
 mod sentences;
 mod situations;
@@ -25,7 +26,10 @@ use std::{
     },
 };
 
-use co_core::Clock;
+use co_core::{
+    Clock,
+    Repo,
+};
 use jiff::Timestamp;
 use serde::{
     Deserialize,
@@ -34,6 +38,7 @@ use serde::{
 
 pub use purse::Purse;
 pub use say::Sentence;
+use state::STEPS;
 pub use state::WorkState;
 pub use weighed::Weighed;
 use writer::Judged;
@@ -147,6 +152,15 @@ pub struct Report {
     /// The ids that the writer left out, since what the worker was started with says the same and the step keeps to it.
     #[serde(default)]
     pub told: Vec<String>,
+    /// The grade from 0 to 3 that the writer gave each text that it read, by its id; none where it passed over one.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub grades: Vec<(String, Option<u8>)>,
+    /// The ids that a way named and that rested from an earlier look, so that the writer did not read them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rested: Vec<String>,
+    /// How many texts no way was given, since they hold for repositories that the work is not in.
+    #[serde(default)]
+    pub elsewhere: usize,
     /// What became of the judge's sentence on each memory that is shown, by its id. The daemon fills it in.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sentences: Vec<(String, Sentence)>,
@@ -256,9 +270,11 @@ pub struct Look {
     pub ways: BTreeSet<Way>,
     /// The model that judges what they find; none where nobody does.
     pub writer: Option<String>,
-    /// The ids of the texts that its reader has or is about to get, and of those that rest for it by [`Weighed::still`]: none of them
-    /// comes up again.
+    /// The ids of the texts that its reader has or is about to get: none of them comes up again.
     pub without: BTreeSet<String>,
+    /// The ids of those that rest for it by [`Weighed::still`], which do not come up either.
+    #[serde(default)]
+    pub rests: BTreeSet<String>,
     /// The daemon's own folder of the store, which holds the vectors of the situations.
     pub folder: PathBuf,
     /// The log that gets a line for what each of its questions to a model spent.
@@ -348,6 +364,10 @@ pub trait Helpers: Send + Sync {
         lines: &[(Measure, String)],
         most: usize,
     ) -> Result<Vec<Vec<(usize, f32)>>, Unanswered>;
+
+    /// The repository that the file or folder at `path` is in, where `~/`, `$HOME/` and `${HOME}/` begin the home; none
+    /// where nothing tells.
+    fn repository(&self, path: &str) -> Option<Repo>;
 }
 
 /// What a part found, with what it cost.
@@ -403,7 +423,7 @@ impl Look {
     }
 
     /// What bears on the step. A way that fails or is late costs its own part alone.
-    pub fn fitting(self, helpers: Arc<dyn Helpers>, clock: &dyn Clock) -> Fitting {
+    pub fn fitting(mut self, helpers: Arc<dyn Helpers>, clock: &dyn Clock) -> Fitting {
         let began = Instant::now();
         let left = Duration::try_from(self.ends.duration_since(clock.now()));
         let whole = left.unwrap_or_default().saturating_sub(PRINTS);
@@ -412,19 +432,29 @@ impl Look {
             None => whole,
         };
         let most = self.most();
-        let now: Arc<str> = self.state.told(&self.about).into();
+        let last = self.state.last(STEPS);
+        let elsewhere = self.leaves_elsewhere(&*helpers, &last);
+        let now: Arc<str> = self.state.told(&self.about, last).into();
         let look = Arc::new(self);
         let ways = look.each_way(&helpers, &now, finds);
         let mut places =
             Look::by_turns(ways.iter().map(|(_, _, places)| places.as_slice()));
+        let mut rested = Vec::new();
         places.retain(|place| {
-            let text = look.texts.get(*place);
-            text.is_some_and(|one| !look.without.contains(&one.text.id))
+            let Some(Readable { text, .. }) = look.texts.get(*place) else {
+                return false;
+            };
+            let has = look.without.contains(&text.id);
+            let rests = !has && look.rests.contains(&text.id);
+            rested.extend(rests.then(|| text.id.clone()));
+            !has && !rests
         });
         // The report names the others too.
         places.truncate(READ);
         let mut report = Report {
             ways: ways.into_iter().map(|(way, part, _)| (way, part)).collect(),
+            rested,
+            elsewhere,
             ..Report::default()
         };
         let writer = look.writer.clone().filter(|_| !places.is_empty());
@@ -462,6 +492,8 @@ impl Look {
             dollars,
         } = judged;
         report.told = told;
+        let grades = weighed.iter().map(|one| (one.id.clone(), one.worth));
+        report.grades = grades.collect();
         let named = bears.iter().map(|one| one.id.clone()).collect();
         report.writer = Some(Part::of(lost, dollars, asked.elapsed(), named));
         Fitting {

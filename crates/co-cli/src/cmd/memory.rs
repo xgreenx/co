@@ -1,5 +1,6 @@
 //! `memory`: the notes members write for each other, and the switch of the looks for what fits a member's step.
 
+mod decided;
 mod fit;
 mod learned;
 pub mod own;
