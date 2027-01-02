@@ -1359,24 +1359,33 @@ fn each_file_is_parsed_by_the_edition_of_its_package() -> Outcome {
     Ok(())
 }
 
-/// Breaks: read the constants of code that compiles alone, or ask about one of a test by the file's place.
+/// Breaks: read the constants of code that compiles alone, ask about one of a test by the file's place, or take two long ones
+/// for the same that differ at their ends.
 #[test]
 fn a_value_written_twice_is_found_where_the_crate_does_not_compile() -> Outcome {
     let constant = |name: &str| format!("pub const {name}: &str = \"rye/whole\";\n");
+    let long = |name: &str, end: &str| {
+        let text = "rye/".repeat(100);
+        format!("pub const {name}: &str = \"{text}{end}\";\n")
+    };
     let program = Program::of(&[
         ("Cargo.toml", &MANIFEST.replace("NAME", "kiln")),
         ("src/lib.rs", "mod a;\npub fn lost(a: Gone) {}\n"),
-        ("src/a.rs", &constant("FLOUR")),
+        ("src/a.rs", &(constant("FLOUR") + &long("SACKS", "a"))),
     ])?;
     let before = program.indexed()?;
-    program.write("src/b.rs", &constant("GRAIN"))?;
+    let more = [constant("GRAIN"), long("OTHERS", "b"), long("BAGS", "a")];
+    program.write("src/b.rs", &more.concat())?;
     program.write("tests/c.rs", &constant("SAMPLE"))?;
     let touched = BTreeSet::from(["src/b.rs", "tests/c.rs"]);
     let finds = program.indexed()?.brings(&before, &touched);
     let finds = finds.expect("our clippy made both").into_iter();
     assert_eq!(
         finds.map(|find| find.says).collect::<Vec<_>>(),
-        ["`GRAIN` is `\"rye/whole\"`, and so is `FLOUR` at src/a.rs:1"]
+        [
+            "`GRAIN` is `\"rye/whole\"`, and so is `FLOUR` at src/a.rs:1",
+            "`BAGS` is `\"rye/rye/rye/rye/rye/rye/rye/rye/rye/rye`, and so is `SACKS` at src/a.rs:2",
+        ]
     );
     Ok(())
 }

@@ -1841,6 +1841,35 @@ fn facts_beyond_what_a_program_may_read_end_the_build() -> Outcome {
     Ok(())
 }
 
+/// Break: keep the whole of a long constant.
+#[test]
+fn a_constant_longer_than_all_facts_may_be_ends_no_build() -> Outcome {
+    let many = 250_000;
+    let numbers = "4096, ".repeat(many);
+    let table = format!("pub const TABLE: [u16; {many}] = [{numbers}];\n");
+    let program = Program::of(&[
+        (
+            "Cargo.toml",
+            &crate::lints::MANIFEST.replace("NAME", "kiln"),
+        ),
+        ("src/lib.rs", &table),
+    ])?;
+    let commit: Sha = program.clone.path().commit_all("the program").parse()?;
+    let read_by = ReadBy {
+        limits: Limits {
+            facts_mb: 1,
+            ..Limits::USUAL
+        },
+        ..ReadBy::default()
+    };
+    let build = Build {
+        read_by: &read_by,
+        ..program.build()
+    };
+    build.run(&commit, &System::default())?;
+    Ok(())
+}
+
 /// Breaks: try a build again that took more than the fence lets it, or give up one that ran out of time.
 #[test]
 fn a_build_past_a_bound_of_the_fence_lies_in_the_commit_and_one_past_its_time_does_not() {

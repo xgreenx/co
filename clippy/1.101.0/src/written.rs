@@ -101,6 +101,9 @@ const KNOWN: [&str; 16] = [
 /// The levels past which a block is asked about, each with its lint. The block of the function is the first.
 const DEEP: [(&str, usize); 2] = [("nested-deep", 4), ("nested-too-deep", 5)];
 
+/// The most letters of a constant's value that the facts keep: a table may have millions.
+const LONGEST: usize = 200;
+
 /// The files of a crate as they are written.
 pub(crate) trait Reading<'tcx> {
     /// What they hold.
@@ -320,7 +323,7 @@ impl<'tcx> Written<'tcx> {
 
     /// Takes in the constant `name` with its `value`, where that is written out and no test's.
     fn value(&mut self, name: Ident, value: Option<&Expr>, attributes: &[Attribute]) {
-        let written = value.and_then(Spelled::of);
+        let written = value.and_then(Spelled::of).map(Spelled::kept);
         let Some(Spelled { value, has_text }) =
             written.filter(|_| !self.for_tests && !attributes.for_tests())
         else {
@@ -681,6 +684,19 @@ impl Spelled {
             value: values.join(", "),
             has_text: all.iter().any(|one| one.has_text),
         })
+    }
+
+    /// The same where it is short; of a long one how it begins and a mark of all of it, by which two are the same.
+    fn kept(self) -> Spelled {
+        let Some((end, _)) = self.value.char_indices().nth(LONGEST) else {
+            return self;
+        };
+        let mut mark = DefaultHasher::new();
+        self.value.hash(&mut mark);
+        Spelled {
+            value: format!("{}… {:016x}", &self.value[..end], mark.finish()),
+            ..self
+        }
     }
 
     /// The same between two signs.

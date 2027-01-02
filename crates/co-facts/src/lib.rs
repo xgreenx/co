@@ -348,7 +348,7 @@ pub struct Written {
     pub line: u32,
     /// Its name, behind that of the type or trait it belongs to.
     pub name: String,
-    /// Its value as code writes it, however its lines are broken.
+    /// Its value as code writes it, however its lines are broken; of a long one how it begins and a mark of all of it.
     pub value: String,
     /// Whether a text stands in it; else it is a number, or a list of some.
     pub has_text: bool,
