@@ -172,10 +172,13 @@ impl<'d> InPieces<'d> {
         git: Git<'_>,
         held: Option<&Held>,
     ) -> InPieces<'d> {
-        let (chunks, behind) = match file.lines() {
-            Some(_) => Placed::all(file.text),
-            None => (Vec::new(), ""),
-        };
+        let placed = file.lines().map(|_| Placed::all(file.text));
+        // A chunk whose lines are not all told apart is not cut.
+        let placed = placed.filter(|(chunks, _)| {
+            let mut chunks = chunks.iter();
+            chunks.all(|chunk| chunk.lines.len() == chunk.chunk.lines.len())
+        });
+        let (chunks, behind) = placed.unwrap_or_default();
         let items = text.map_or_else(Vec::new, |text| InPieces::items(file.path, text));
         let is_new = file.says("new file mode");
         let mut pieces: Vec<Piece> = Vec::new();
