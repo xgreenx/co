@@ -5,9 +5,11 @@ use std::{
     time::Duration,
 };
 
+use co_core::daemon::Serves as _;
 use co_watch::{
     checkcounts::{
         CheckLog,
+        ChecksCounted,
         Ended,
         Places,
         Ran,
@@ -75,4 +77,23 @@ fn the_checks_of_the_last_days_are_summed() {
     );
     let files = fs::read_dir(folder.path().join("checks")).expect("the days");
     assert_eq!(files.count(), 4, "the one of 40 days ago is gone");
+}
+
+/// Breaks: answer before the lines are written; or take so many at once that one call fills the disk.
+#[test]
+fn the_daemon_writes_down_what_it_is_told() {
+    let folder = tempfile::tempdir().expect("a folder");
+    let log = CheckLog::of(&Records {
+        folder: folder.path().to_owned(),
+    });
+    let served = ChecksCounted { log: log.clone() };
+    served
+        .serve(vec![ran(answered(1, 0, 0), 1), ran(Ended::Refused, 0)])
+        .expect("written");
+    let many = vec![ran(Ended::Refused, 0); 201];
+    assert!(served.serve(many).is_err());
+    let sums = log
+        .sums(SignedDuration::from_hours(1), Timestamp::now())
+        .expect("read");
+    assert_eq!((sums.asked, sums.refused), (2, 1));
 }
