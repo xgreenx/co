@@ -392,6 +392,14 @@ pub enum ReadError {
         /// What it cost.
         spent: Tokens,
     },
+    /// Its answer fits its schema and says nothing that holds together.
+    #[error("the answer does not hold together: {why}")]
+    Askew {
+        /// Why.
+        why: &'static str,
+        /// What it cost.
+        spent: Tokens,
+    },
 }
 
 impl ReadError {
@@ -400,7 +408,8 @@ impl ReadError {
         match self {
             ReadError::Unserved { spent }
             | ReadError::Unanswered { spent, .. }
-            | ReadError::Unproved { spent, .. } => Some(spent),
+            | ReadError::Unproved { spent, .. }
+            | ReadError::Askew { spent, .. } => Some(spent),
             ReadError::Json { .. } | ReadError::Run(_) | ReadError::Silent => None,
         }
     }
@@ -416,7 +425,8 @@ impl ReadError {
             ReadError::Json { .. }
             | ReadError::Unserved { .. }
             | ReadError::Silent
-            | ReadError::Unproved { .. } => false,
+            | ReadError::Unproved { .. }
+            | ReadError::Askew { .. } => false,
         }
     }
 
@@ -444,7 +454,8 @@ impl ReadError {
             }
             ReadError::Unserved { .. }
             | ReadError::Silent
-            | ReadError::Unproved { .. } => self.to_string(),
+            | ReadError::Unproved { .. }
+            | ReadError::Askew { .. } => self.to_string(),
         }
     }
 }
@@ -548,6 +559,28 @@ pub(crate) struct Heard<A> {
     pub(crate) ending: Option<HeadlessEnd<A>>,
 }
 
+/// The answer of a session that ended.
+pub(crate) trait Given<A> {
+    /// The answer in its schema, and what the session cost; else why there is none.
+    fn given(self) -> Result<(A, Tokens), ReadError>;
+}
+
+impl<A> Given<A> for HeadlessEnd<A> {
+    fn given(self) -> Result<(A, Tokens), ReadError> {
+        let (spent, fault) = (self.spent(), self.fault());
+        match self.structured_output {
+            Some(answer) => Ok((answer, spent)),
+            None => Err(ReadError::Unanswered {
+                fault,
+                said: self
+                    .result
+                    .unwrap_or_else(|| "claude ended without one".to_owned()),
+                spent,
+            }),
+        }
+    }
+}
+
 /// What a session that looks nothing up answered.
 pub(crate) trait Answered {
     /// The answer in its schema, else the session's exit code. Its price is logged beside `work`, what it was asked to
@@ -643,16 +676,7 @@ impl Reader<'_> {
             done.checked()?;
             return Err(ReadError::Silent);
         };
-        let (spent, fault) = (ending.spent(), ending.fault());
-        let Some(answer) = ending.structured_output else {
-            return Err(ReadError::Unanswered {
-                fault,
-                said: ending
-                    .result
-                    .unwrap_or_else(|| "claude ended without one".to_owned()),
-                spent,
-            });
-        };
+        let (answer, spent) = ending.given()?;
         if !served {
             return Err(ReadError::Unserved { spent });
         }

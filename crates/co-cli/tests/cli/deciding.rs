@@ -1,6 +1,10 @@
 //! The owner's answers in the ledger of the company's store: each stands there once, for the row that asked.
 
-use std::sync::Arc;
+use std::{
+    error::Error,
+    slice,
+    sync::Arc,
+};
 
 use co_cli::cmd::daemon::deciding::LedgerDecides;
 use co_core::{
@@ -16,11 +20,28 @@ use co_fixtures::{
         session,
     },
 };
-use co_ledger::decisions::{
-    Ledger,
-    Level,
-    Line,
-    Wanted,
+use co_ledger::{
+    Signature,
+    decisions::{
+        Ledger,
+        Level,
+        Line,
+        Wanted,
+    },
+    notes::{
+        End,
+        Ending,
+        Form,
+        JUDGE,
+        Move,
+        Moving,
+        Needed,
+        Notes,
+        Source,
+        State,
+        Topic,
+        Without,
+    },
 };
 use co_messages::{
     awaited::Put,
@@ -135,4 +156,84 @@ fn an_answer_is_one_decision_however_often_it_is_recorded() {
         [first, third, fourth].map(|id| ledger.stands(id)),
         [false, true, true]
     );
+}
+
+/// An answer that replaces a decision does to the notes on that one what `co decision add` does. Break: leave them as they are.
+#[test]
+fn an_answer_sends_the_notes_on_what_it_replaces_back() -> Result<(), Box<dyn Error>> {
+    let folder = TaskFolder::open();
+    let task = folder.create("The menu", &session("local_manager"));
+    std::fs::write(folder.root().join(&task.id).join("plan.md"), PLAN)?;
+    let settings = settings(StaffLimits::default());
+    let approvals = &settings.now().config.approvals;
+    let store = folder.shared();
+    let decides = LedgerDecides {
+        store: Arc::clone(store),
+        settings,
+        build: Build::compiled(),
+    };
+    let about: About = format!("{}/Menu", task.id).parse()?;
+    let decide = |said: &Said, replaces| {
+        let answer = OwnersAnswer {
+            about: &about,
+            settles: "Only the drinks go live.",
+            put: None,
+            replaces,
+            said,
+        };
+        decides.decide(&answer)
+    };
+    let first = decide(&answer(1), None)?;
+    let form = Form {
+        text: "Only drinks are on the menu.".parse()?,
+        needed: Needed::Topic(Topic::when("You add a dish.")),
+        program: None,
+        without: Without::Said { id: first },
+        source: Source::Decision { id: first },
+        touches: Vec::new(),
+        roles: Vec::new(),
+        repositories: Vec::new(),
+        learned_in: None,
+    };
+    let signature = Signature {
+        by: "reader",
+        at: "2026-12-18T12:00:00+00:00".parse()?,
+    };
+    let mut ids = Vec::new();
+    for by in ["ada", JUDGE] {
+        let form = form.clone().checked(approvals)?;
+        let (added, line) = Notes::of(&**store)?.add(form, by, None, signature.at)?;
+        store.write(|write| write.add_rows(slice::from_ref(&line), "note"))?;
+        let moving = Moving {
+            to: Move::Live {
+                topic: None,
+                found: None,
+                text: None,
+            },
+            because: "read",
+        };
+        let notes = Notes::of(&**store)?;
+        let (_, line) = notes.move_to(added.note.id, moving, signature, approvals)?;
+        store.write(|write| write.add_rows(slice::from_ref(&line), "note"))?;
+        ids.push(added.note.id);
+    }
+    decide(&answer(2), Some(first))?;
+    let notes = Notes::of(&**store)?;
+    let states: Vec<State> = ids
+        .iter()
+        .map(|id| notes.note(*id).map(|standing| standing.state))
+        .collect::<Result<_, _>>()?;
+    let over = State::Ended(End::Moved(Ending::Overturned));
+    assert_eq!(states, [State::Waiting, over]);
+
+    // A damaged line of the notes keeps no answer of the owner's out of the ledger.
+    let torn = ["{torn".to_owned()];
+    store.write(|write| write.add_lines("notes", &torn, "note"))?;
+    let last = decide(&answer(3), None)?;
+    let next = decide(&answer(4), Some(last))?;
+    assert_eq!(
+        Ledger::of(&**store)?.recorded(next).map(|next| next.id),
+        Some(next)
+    );
+    Ok(())
 }

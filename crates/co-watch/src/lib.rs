@@ -34,6 +34,7 @@ pub mod crowded;
 mod day;
 pub mod dayreader;
 pub mod deadline;
+pub mod decided;
 pub mod deploys;
 pub mod designasks;
 pub mod diskclean;

@@ -45,6 +45,7 @@ pub use headless::{
     HeadlessEnd,
     Prompt,
     SignedIn,
+    Uncached,
 };
 pub use job::{
     JobSpend,
