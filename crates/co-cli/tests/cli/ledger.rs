@@ -944,6 +944,7 @@ fn nothing_to_build_waits_for_a_second_person() -> Outcome {
         desk.by(key, |pen| {
             DecisionConfirm {
                 what: ToConfirm::Decision(id),
+                doubt: None,
             }
             .run(pen)
         })
@@ -1348,7 +1349,7 @@ fn a_line_that_holds_no_decision_waits_for_a_second_person() -> Outcome {
     let source = called.source.to_string();
     let confirm = |key: &str| {
         let what = source.parse().expect("a line");
-        desk.by(key, |pen| DecisionConfirm { what }.run(pen))
+        desk.by(key, |pen| DecisionConfirm { what, doubt: None }.run(pen))
             .map_err(|refusal| refusal.to_string())
     };
     for key in ["manager", "developer"] {
@@ -1421,7 +1422,7 @@ fn a_manager_s_own_word_waits_for_another_manager() -> Outcome {
     for what in [line.parse()?, ToConfirm::Decision(id)] {
         let confirm = |key: &str| {
             let what = what.clone();
-            desk.by(key, |pen| DecisionConfirm { what }.run(pen))
+            desk.by(key, |pen| DecisionConfirm { what, doubt: None }.run(pen))
         };
         let own = confirm("ada").expect_err("their own word").to_string();
         assert!(

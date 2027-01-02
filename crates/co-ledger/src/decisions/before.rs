@@ -384,8 +384,8 @@ pub struct Case<'l> {
     pub older_texts: Texts,
     /// The texts of the order.
     pub order_texts: Texts,
-    /// Where the quoted words stand; none where the check fails by now.
-    pub quoted: Option<Quoted>,
+    /// Where the quoted words stand, or why the older one settles nothing by now.
+    pub quoted: Result<Quoted, Refusal>,
     /// Later decisions near to the subject, each with its words.
     pub later: Vec<(&'l Decision, Texts)>,
 }
@@ -477,7 +477,7 @@ impl Ledger {
             order,
             older_texts: texts(older),
             order_texts: texts(order),
-            quoted: scales.quoted(order, before).ok(),
+            quoted: scales.quoted(order, before),
             later: later.map(|one| (one, texts(one))).collect(),
         })
     }

@@ -63,12 +63,14 @@ impl fmt::Display for CaseTold<'_, '_> {
             )?;
         }
         Self::words(f, older, older_texts)?;
-        if *quoted == Some(Place::Beside) {
-            writeln!(
+        match quoted {
+            Ok(Place::Own) => {}
+            Ok(Place::Beside) => writeln!(
                 f,
                 "“{}” stands there in no decision's own words.",
                 before.words
-            )?;
+            )?,
+            Err(why) => writeln!(f, "No word of yours makes it count now: {why}.")?,
         }
         if !later.is_empty() {
             writeln!(

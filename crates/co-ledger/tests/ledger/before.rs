@@ -521,7 +521,11 @@ fn the_second_person_is_beside_whoever_gave_the_word() -> Outcome {
     }
     let (of_lead, id) = shop()?;
     of_lead.said_by("local_team-lead")?;
-    assert_eq!(of_lead.seconds(id, &["Tea"])?, ["local_manager"]);
+    // The keeper manages a task of their own.
+    assert_eq!(
+        of_lead.seconds(id, &["Tea"])?,
+        ["local_keeper", "local_manager"]
+    );
 
     let level = Level::Task {
         task: "T-0008".parse()?,

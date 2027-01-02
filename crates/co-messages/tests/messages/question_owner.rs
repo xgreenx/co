@@ -2431,10 +2431,15 @@ fn a_difference_from_an_order_is_asked_of_the_owner() -> Result<(), Box<dyn Erro
                 places: otherwise
                     .iter()
                     .filter(|one| one.not_built)
-                    .map(|one| Placed {
-                        sentence: "Sing.".to_owned(),
-                        place: SentencePlace::NotBuilt(one.id),
-                        left: vec!["Sing.".to_owned()],
+                    .filter_map(|one| {
+                        let On::Sentence(sentence) = &one.on else {
+                            return None;
+                        };
+                        Some(Placed {
+                            sentence: sentence.clone(),
+                            place: SentencePlace::NotBuilt(one.id),
+                            left: vec![sentence.clone()],
+                        })
                     })
                     .collect(),
                 otherwise,
@@ -2460,7 +2465,6 @@ fn a_difference_from_an_order_is_asked_of_the_owner() -> Result<(), Box<dyn Erro
             ..differs("P-0001/d5", "a waiter says it twice")?
         },
         Difference {
-            on: On::Sentence("Sing.".to_owned()),
             rows: Vec::new(),
             not_built: true,
             by: Some("P-0002=a waiter may say it; fits: the same hall".parse()?),
