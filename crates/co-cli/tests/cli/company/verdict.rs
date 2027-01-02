@@ -1348,10 +1348,12 @@ fn the_first_call_records_a_verdict_and_brings_what_people_wrote() {
 
 /// The change was laid in the auditor's chat in one part. Breaks: take a verdict from a chat that lost the change, or lost another commit
 /// of it and never had this one, or one that was laid behind an earlier compaction and that nobody wrote down; or refuse one from a chat that holds it: printed again since, kept by the compaction or laid behind
-/// it, or where only a look that a subagent read is missing.
+/// it, or where only a look that a subagent read is missing; or take one where the file of what the chat was given does not read.
 #[test]
 fn no_verdict_is_taken_from_a_summary() -> Result<(), Box<dyn Error>> {
     const COMPACTED: &str = "{\"type\":\"system\",\"subtype\":\"compact_boundary\"}\n";
+    /// The case in which the file of what the chat was given is cut off.
+    const UNREAD: &str = "{}\n";
     const REVIEW: &str = "the whole change\n";
     let other = "b".repeat(40);
     let laid = Whole(REVIEW.to_owned()).to_string();
@@ -1375,6 +1377,7 @@ fn no_verdict_is_taken_from_a_summary() -> Result<(), Box<dyn Error>> {
         (HEAD, "", vec![first], true, true),
         (HEAD, COMPACTED, vec![first], true, false),
         (&*other, COMPACTED, vec![first], false, false),
+        (HEAD, UNREAD, vec![first], false, false),
     ] {
         let case = format!("{head}, {behind}, {lengths:?}, {for_another}");
         let spoken = Spoken::new();
@@ -1396,7 +1399,8 @@ fn no_verdict_is_taken_from_a_summary() -> Result<(), Box<dyn Error>> {
             true => vec![look, another],
             false => vec![look],
         };
-        Kept { looks }.write(&home.cache("co/looks").join(&conversation).join(file))?;
+        let file = home.cache("co/looks").join(&conversation).join(file);
+        Kept { looks }.write(&file)?;
         fs::write(&spoken.transcript, format!("{{}}\n{behind}"))?;
         let seen: String = lengths
             .iter()
@@ -1411,6 +1415,9 @@ fn no_verdict_is_taken_from_a_summary() -> Result<(), Box<dyn Error>> {
             let case = &spoken.desk.case;
             Ok(case.folder.store().load(&case.task)?.verdicts().count())
         };
+        if behind == UNREAD {
+            fs::write(&file, "{")?;
+        }
         let before = given()?;
         spoken.fills(&[(r#""components": []"#, HELD)]);
         let line = ["approve", "--sha", HEAD, "--checks", "not-critical"];

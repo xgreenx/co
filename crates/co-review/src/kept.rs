@@ -220,8 +220,13 @@ pub struct Kept {
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum Written {
-    All { looks: Vec<Look> },
-    Two { before: Option<Look>, last: Look },
+    All {
+        looks: Vec<Look>,
+    },
+    Two {
+        before: Option<Box<Look>>,
+        last: Box<Look>,
+    },
 }
 
 impl From<Written> for Kept {
@@ -230,7 +235,8 @@ impl From<Written> for Kept {
             looks: match written {
                 Written::All { looks } => looks,
                 Written::Two { before, last } => {
-                    before.into_iter().chain([last]).collect()
+                    let both = before.into_iter().chain([last]);
+                    both.map(|look| *look).collect()
                 }
             },
         }
@@ -240,20 +246,19 @@ impl From<Written> for Kept {
 impl Kept {
     /// What the file at `path` holds; none where there is none, or where it does not read, which is logged.
     pub fn read(path: &Path) -> Option<Kept> {
-        let unread = |error: &dyn fmt::Display| {
+        Kept::known(path).unwrap_or_else(|error| {
             tracing::warn!(path = %path.display(), %error, "an earlier look does not read");
-        };
-        let text = match fs::read(path) {
-            Ok(text) => text,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return None,
-            Err(error) => {
-                unread(&error);
-                return None;
-            }
-        };
-        serde_json::from_slice(&text)
-            .inspect_err(|error| unread(error))
-            .ok()
+            None
+        })
+    }
+
+    /// The same, for who has to know that it does not read.
+    pub fn known(path: &Path) -> io::Result<Option<Kept>> {
+        match fs::read(path) {
+            Ok(text) => Ok(Some(serde_json::from_slice(&text)?)),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(error),
+        }
     }
 
     /// Writes it to the file at `path`, whole or not at all.

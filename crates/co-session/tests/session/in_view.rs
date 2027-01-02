@@ -2,7 +2,10 @@
 
 use std::fs;
 
-use co_session::transcript::Transcript;
+use co_session::{
+    in_view::ToolAnswer,
+    transcript::Transcript,
+};
 
 const BOUNDARY: &str = r#"{"type":"system","subtype":"compact_boundary"}"#;
 const CLEARED: &str = r#"{"type":"system","subtype":"microcompact_boundary"}"#;
@@ -36,7 +39,7 @@ fn a_conversation_has_in_view_what_stands_behind_its_last_compaction() {
     let view = |lines: &[&str]| {
         fs::write(&path, lines.join("\n") + "\n").unwrap();
         let view = Transcript::at(path.clone()).in_view().unwrap();
-        let ids = |all: &[co_session::in_view::ToolAnswer]| -> Vec<String> {
+        let ids = |all: &[ToolAnswer]| -> Vec<String> {
             all.iter().map(|one| one.call.clone()).collect()
         };
         (ids(&view.answers), ids(view.opening()), view)

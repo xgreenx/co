@@ -1526,6 +1526,13 @@ fn a_review_is_laid_again_by_what_its_chat_keeps() -> Result<(), Box<dyn Error>>
         assert!(!whole.contains("printed to you before"), "{whole}");
         assert!(whole.contains("Your review's form: "), "{whole}");
     }
+    // The chat was compacted, and what was laid for it never got there: its own take tells the whole.
+    let mut transcript = fs::read_to_string(heard.transcript())?;
+    transcript.push_str("{\"type\":\"system\",\"subtype\":\"compact_boundary\"}\n");
+    fs::write(heard.transcript(), transcript)?;
+    let (whole, rests, _) = lays(None)?;
+    assert!(!rests, "{whole}");
+    assert!(whole.contains("+two"), "{whole}");
     Ok(())
 }
 

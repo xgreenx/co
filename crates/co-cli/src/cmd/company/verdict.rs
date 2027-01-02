@@ -881,8 +881,8 @@ impl Given {
         });
         match is_lost {
             true => Err(Refusal::new(format!(
-                "no verdict is recorded: this conversation was compacted, and the change of {pr} at {sha} stands in it no more. `co pr \
-                 take {pr}` prints it again: read it, mend your review where it changes that, then the same call again."
+                "no verdict is recorded: the change of {pr} at {sha} stands in this conversation no more, which was compacted, or what it \
+                 was given does not read. `co pr take {pr}` prints it again: read it, mend your review where it changes that, then the same call again."
             ))),
             false => Ok(()),
         }

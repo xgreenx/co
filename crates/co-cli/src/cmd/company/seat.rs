@@ -437,7 +437,7 @@ impl Forms<'_> {
     }
 
     /// Whether the conversation that asks was compacted behind what it was given of `pr`, and holds no look at `head` whole any
-    /// more. Not outside of a conversation, nor in one that was given nothing of `pr`.
+    /// more; also where what it was given does not read. Not outside of a conversation, nor in one that was given nothing of `pr`.
     pub(crate) fn is_lost(
         &self,
         place: &Company<'_>,
@@ -447,8 +447,13 @@ impl Forms<'_> {
         let Some(conversation) = Conversation::of_env(place.env()) else {
             return Ok(false);
         };
-        let Some(Kept { looks }) = Kept::read(&self.kept(pr, &conversation)?) else {
-            return Ok(false);
+        let looks = match Kept::known(&self.kept(pr, &conversation)?) {
+            Ok(Some(Kept { looks })) => looks,
+            Ok(None) => return Ok(false),
+            Err(error) => {
+                tracing::warn!(%error, %pr, "what its reviewer was given does not read");
+                return Ok(true);
+            }
         };
         let seen = Seen::of(place.home()?, &conversation);
         let mut is_compacted = false;

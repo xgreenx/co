@@ -10,12 +10,10 @@ use std::{
     sync::{
         Arc,
         Mutex,
-        atomic::{
-            AtomicUsize,
-            Ordering,
-        },
+        mpsc,
     },
     thread,
+    time::Duration,
 };
 
 use co_cli::cmd::{
@@ -212,18 +210,18 @@ fn one_member_has_the_daemons_seat_at_a_time() -> Outcome {
         member: "local_peer".parse()?,
         session: "local_peer".parse()?,
     };
-    let sits = AtomicUsize::new(0);
+    let (enters, entered) = mpsc::channel();
     thread::scope(|scope| {
-        for _ in 0..4 {
+        seat.during(asking.clone(), "c-1".to_owned(), || {
             scope.spawn(|| {
-                seat.during(asking.clone(), "c-1".to_owned(), || {
-                    assert_eq!(sits.fetch_add(1, Ordering::SeqCst), 0);
-                    thread::yield_now();
-                    sits.fetch_sub(1, Ordering::SeqCst);
-                });
+                seat.during(asking.clone(), "c-2".to_owned(), || enters.send(()))
             });
-        }
+            // Nothing announces that it waits: this is a sample.
+            let second = entered.recv_timeout(Duration::from_millis(50));
+            assert!(second.is_err(), "it sat down beside the first");
+        });
     });
+    assert!(entered.try_recv().is_ok(), "it never sat down");
     Ok(())
 }
 
