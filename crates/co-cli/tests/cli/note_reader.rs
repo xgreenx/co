@@ -1239,7 +1239,7 @@ fn a_decision_that_changes_while_it_is_judged_gets_no_word_of_it() -> Outcome {
     Ok(())
 }
 
-/// Break: show why a decision is over, or the title of its task, where that names a closed task.
+/// Break: show why a decision is over, what was to end it, or the title of its task, where that names a closed task.
 #[test]
 fn a_reason_that_names_a_closed_task_is_shown_to_no_judge() -> Outcome {
     let desk = Desk::open()?;
@@ -1256,10 +1256,19 @@ fn a_reason_that_names_a_closed_task_is_shown_to_no_judge() -> Outcome {
         ),
     ];
     fs::write(&log, format!("{whole}{}\n", lines.join("\n")))?;
-    Own::of(&desk, "local_dev-1", None)?.judge(&desk, &judged(false))?;
+    let own = Own::of(&desk, "local_dev-1", None)?;
+    own.judge(&desk, &judged(false))?;
     let asked = fs::read_to_string(desk.folder("home/asked"))?;
     assert!(
         asked.contains("ended by hand") && !asked.contains("cellar"),
+        "{asked}"
+    );
+    let when = lines[0].replace(r#""used""#, r#"{"when":"T-0009 is found"}"#);
+    fs::write(&log, format!("{whole}{when}\n{}\n", lines[1]))?;
+    own.judge(&desk, &judged(false))?;
+    let asked = fs::read_to_string(desk.folder("home/asked"))?;
+    assert!(
+        asked.contains("never on a Friday") && !asked.contains("is found"),
         "{asked}"
     );
     Ok(())

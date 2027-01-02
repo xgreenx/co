@@ -188,7 +188,8 @@ impl Judging<'_, '_> {
             holds_until: decision
                 .reach
                 .as_ref()
-                .map(|reach| reach.ends().to_string()),
+                .map(|reach| reach.ends().to_string())
+                .filter(open),
             over,
             named: named
                 .take(NAMED)

@@ -269,7 +269,7 @@ impl Office {
 }
 
 /// Breaks: wait for the end of one that has none; judge one for a task, or one with a last day, while it holds; or judge one
-/// that was replaced, or that nobody sorted.
+/// that was replaced, by its successor or by a word that names others, or that nobody sorted.
 #[test]
 fn a_decision_is_judged_once_it_is_done() -> Outcome {
     let mut office = Office::open()?;
@@ -305,6 +305,16 @@ fn a_decision_is_judged_once_it_is_done() -> Outcome {
         !office.is_due(&withdrawn, TODAY)?,
         "it held on until it fell away"
     );
+    let signature = Signature {
+        by: BY,
+        at: AT.parse()?,
+    };
+    let (old, news) = (act.id, [dated.id]);
+    let line = office
+        .ledger()?
+        .end_replaced(old, &news, signature, &office.approvals)?;
+    office.write(&line.line()?);
+    assert!(!office.is_due(&act, TODAY)?, "another took its place");
     Ok(())
 }
 

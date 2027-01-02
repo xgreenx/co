@@ -2291,10 +2291,15 @@ fn flow() -> Source {
 impl Desk {
     /// `form` written into the notes log and let in by a reader.
     fn shown(&self, form: Form) -> Result<NoteId, Box<dyn Error>> {
+        self.shown_by("developer", form)
+    }
+
+    /// The same of one that `by` wrote.
+    fn shown_by(&self, by: &str, form: Form) -> Result<NoteId, Box<dyn Error>> {
         let now: At = NOW.parse()?;
         let checked = form.checked(&self.config.approvals)?;
         let (added, first) =
-            Notes::of(self.folder.store())?.add(checked, "developer", None, now)?;
+            Notes::of(self.folder.store())?.add(checked, by, None, now)?;
         let id = added.note.id;
         self.folder
             .store()
@@ -2331,7 +2336,8 @@ impl Desk {
 }
 
 /// A decision that replaces another sends the shown notes resting on the old one to their reader, and names the others
-/// that share its words. Breaks: move nothing, and N-0001 is shown on; name a note that went back, and it prints twice.
+/// that share its words. Breaks: move nothing, and N-0001 is shown on; name a note that went back, and it prints twice; or
+/// name the judge's, which this write ended.
 #[test]
 fn a_replacing_decision_brings_its_notes_back_and_names_the_nearest() -> Outcome {
     let desk = Desk::open();
@@ -2344,6 +2350,9 @@ fn a_replacing_decision_brings_its_notes_back_and_names_the_nearest() -> Outcome
     ))?;
     let near = desk.shown(resting("A release waits for its checks.", flow()))?;
     let far = desk.shown(resting("Quote zsh globs.", flow()))?;
+    let id = "P-0001".parse()?;
+    let of_judge = resting("Release any day but Friday.", Source::Decision { id });
+    desk.shown_by(JUDGE, of_judge)?;
     let printed = desk.add(
         "manager",
         DecisionAdd {

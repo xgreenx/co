@@ -360,6 +360,8 @@ pub struct Ledger {
     replaced: BTreeMap<DecisionId, Vec<Decision>>,
     successors: BTreeMap<DecisionId, DecisionId>,
     ended: BTreeMap<DecisionId, String>,
+    /// Those of `ended` whose place others took.
+    displaced: BTreeSet<DecisionId>,
     added: u32,
     /// The last line that recorded or sorted each decision.
     told: BTreeMap<DecisionId, Told>,
@@ -440,6 +442,9 @@ enum Row {
     Ended {
         id: DecisionId,
         why: String,
+        /// The decisions that took its place, where it ended so without naming it.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        replaced_by: Vec<DecisionId>,
         by: String,
         at: At,
     },
@@ -613,6 +618,7 @@ impl FromStr for Ledger {
     fn from_str(log: &str) -> Result<Self, Self::Err> {
         let mut every: BTreeMap<DecisionId, Decision> = BTreeMap::new();
         let mut ended: BTreeMap<DecisionId, String> = BTreeMap::new();
+        let mut displaced: BTreeSet<DecisionId> = BTreeSet::new();
         let mut told: BTreeMap<DecisionId, Told> = BTreeMap::new();
         let mut judged: BTreeMap<DecisionId, u64> = BTreeMap::new();
         let mut nothing: BTreeMap<DecisionId, Option<String>> = BTreeMap::new();
@@ -659,6 +665,7 @@ impl FromStr for Ledger {
                             decision.asked.get_or_insert(before);
                         }
                         ended.remove(&id);
+                        displaced.remove(&id);
                     }
                 }
                 Row::Wanted {
@@ -691,7 +698,15 @@ impl FromStr for Ledger {
                 Row::Agreed { source, .. } => {
                     agreed.insert(source);
                 }
-                Row::Ended { id, why, .. } => {
+                Row::Ended {
+                    id,
+                    why,
+                    replaced_by,
+                    ..
+                } => {
+                    if !replaced_by.is_empty() {
+                        displaced.insert(id);
+                    }
                     ended.insert(id, why);
                 }
                 Row::Judged { id, .. } => {
@@ -748,6 +763,7 @@ impl FromStr for Ledger {
             replaced,
             successors,
             ended,
+            displaced,
             added,
             told,
             judged,
@@ -1282,6 +1298,7 @@ impl Ledger {
                 why,
                 by: signature.by.to_owned(),
                 at: signature.at,
+                replaced_by: Vec::new(),
             },
         })
     }
@@ -1305,7 +1322,7 @@ impl Ledger {
     }
 
     /// The line that says last for whom `decision` holds, where it is done at `moment` and nobody judged it since that line. One
-    /// that holds until another replaces it is done as it is recorded, any other once it is over.
+    /// that holds until another replaces it is done as it is recorded, any other once it is over. None whose place others took.
     pub fn to_judge(
         &self,
         decision: &Decision,
@@ -1319,6 +1336,9 @@ impl Ledger {
         {
             return None;
         }
+        if self.displaced.contains(&decision.id) {
+            return None;
+        }
         let is_endless = decision.is_endless();
         let is_done = match self.hold(decision, moment) {
             Hold::Holds => is_endless,
@@ -1326,6 +1346,23 @@ impl Ledger {
             Hold::Over(_) => !is_endless,
         };
         is_done.then_some(said)
+    }
+
+    /// The line that ends decision `id` because each of `news` took a part of its place. Refused as [`Ledger::end`] is.
+    pub fn end_replaced(
+        &self,
+        id: DecisionId,
+        news: &[DecisionId],
+        signature: Signature<'_>,
+        approvals: &Approvals,
+    ) -> Result<Line, Refusal> {
+        let names: Vec<String> = news.iter().map(ToString::to_string).collect();
+        let why = format!("replaced by {}", names.join(", "));
+        let mut line = self.end(id, &why, signature, approvals)?;
+        if let Row::Ended { replaced_by, .. } = &mut line.row {
+            *replaced_by = news.to_vec();
+        }
+        Ok(line)
     }
 
     /// The line that says what decision `id` was judged to be. Refused when its reason holds a credential.

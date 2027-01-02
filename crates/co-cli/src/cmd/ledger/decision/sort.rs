@@ -146,12 +146,9 @@ impl DecisionSort {
             } in &sorted
             {
                 if !replaced_by.is_empty() && after.replacing(*id).is_empty() {
-                    let news: Vec<String> =
-                        replaced_by.iter().map(ToString::to_string).collect();
-                    let why = format!("replaced by {}", news.join(", "));
-                    ended.push(after.end(
+                    ended.push(after.end_replaced(
                         *id,
-                        &why,
+                        replaced_by,
                         Signature {
                             by: &by,
                             at: office.now,

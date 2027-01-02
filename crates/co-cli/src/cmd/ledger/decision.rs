@@ -893,11 +893,11 @@ impl DecisionAdd {
                 rechecked = back;
                 write.add_rows(&lines, "notes a decision touches")?;
             }
-            let near = notes
+            // None that this write ended or sent back: only live ones are near.
+            let near = Notes::legible(write)?
                 .near(&format!("{} {}", decision.settles, decision.words))
                 .iter()
                 .map(|near| &near.note.note)
-                .filter(|note| !rechecked.contains(&note.id))
                 .take(RECORDS)
                 .map(|note| (note.id, note.form.text.to_string().one_line()))
                 .collect();
