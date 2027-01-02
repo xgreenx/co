@@ -18,6 +18,7 @@ use std::{
         PathBuf,
     },
     process::Command,
+    time::Duration,
 };
 
 use co_core::{
@@ -65,6 +66,9 @@ const FIXED: &str = "reading";
 const ANSWER: &str = "answer";
 /// The folder of the build, there too.
 const BUILD: &str = "lints";
+/// How long the files beside an answer stay. Whoever had the commit read takes them at once, and those of a workspace with a
+/// hundred crates have 130 MB for each commit: kept as long as the answers, they fill the disk.
+const TAKEN_WITHIN: Duration = Duration::from_secs(60 * 60);
 /// The file beside a program that has the digest of its clippys.
 const CLIPPY: &str = "clippy";
 
@@ -129,6 +133,33 @@ impl Answer {
         Ok(())
     }
 
+    /// Lets the files go that lie beside the repository's answers for longer than [`TAKEN_WITHIN`]. Where they are asked for
+    /// after all, the commit is read anew.
+    fn lets_old_code_go(&self) -> io::Result<()> {
+        let Some(commits) = self.0.parent().and_then(Path::parent) else {
+            return Ok(());
+        };
+        for commit in fs::read_dir(commits)? {
+            // Another reading, or the daily cleaning, may take the same away.
+            for one in fs::read_dir(commit?.path())
+                .if_there()?
+                .into_iter()
+                .flatten()
+            {
+                let path = one?.path();
+                let about = path.symlink_metadata().if_there()?;
+                let is_old = about.is_some_and(|about| {
+                    let age = about.modified().ok().and_then(|at| at.elapsed().ok());
+                    about.is_dir() && age.is_some_and(|age| age > TAKEN_WITHIN)
+                });
+                if is_old && path.extension().is_some_and(|ending| ending == CODE) {
+                    path.remove_own()?;
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Lets it go, with the files beside it.
     pub(crate) fn is_let_go(&self) -> Result<Fate, ServerError> {
         let gone = fs::remove_file(&self.0).if_there();
@@ -148,6 +179,9 @@ impl Answer {
         let folder = self.0.parent().unwrap_or(&self.0);
         let mut kept = || {
             fs::create_dir_all(folder)?;
+            if let Err(error) = self.lets_old_code_go() {
+                tracing::warn!(answer = %self.0.display(), %error, "old files beside the answers stay");
+            }
             let mut new = NamedTempFile::new_in(folder)?;
             io::copy(&mut answer, &mut new)?;
             self.keeps_code(&made.with_extension(CODE))?;

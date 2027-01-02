@@ -17,6 +17,10 @@ use std::{
     },
     process::Command,
     thread,
+    time::{
+        Duration,
+        SystemTime,
+    },
 };
 
 use co_core::{
@@ -220,7 +224,7 @@ fn a_link_in_the_place_of_an_answer_is_none() -> Outcome {
 }
 
 /// Breaks: give what a link stands for, or the files beside another answer; give more bytes than were asked for; let a name lead
-/// elsewhere; or leave the files there when the answer goes.
+/// elsewhere; leave the files there when the answer goes; or keep those that nobody took.
 #[test]
 fn the_files_beside_an_answer_come_by_their_names() -> Outcome {
     let there = There::of(SETTINGS, ("a.txt", b"a\n"))?;
@@ -245,7 +249,16 @@ fn the_files_beside_an_answer_come_by_their_names() -> Outcome {
     assert!(given(&[], &all, 0)?.is_err());
     assert!(given(&[], &[&"../answer".to_owned()], MOST)?.is_err());
 
+    let others = there.world.server.home.join("answers/acme/tool/another");
+    let [old, new] = ["old.flows", "new.flows"].map(|name| others.join(name));
+    for folder in [&old, &new] {
+        fs::create_dir_all(folder)?;
+        fs::write(folder.join(&one), "a")?;
+    }
+    let before = SystemTime::now() - Duration::from_secs(2 * 60 * 60);
+    File::open(&old)?.set_modified(before)?;
     there.reads("main", &["--part=1h"])??;
+    assert!(!old.exists() && new.join(&one).exists());
     assert_eq!(given(&["--part=1h"], &all, MOST)?, Ok(BTreeMap::new()));
     there.asked(on, ("main", &[]), |reads, wanted| reads.forgets(wanted))??;
     assert_eq!(given(&[], &all, MOST)?, Ok(BTreeMap::new()));

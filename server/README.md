@@ -53,7 +53,7 @@ A server without the program of a commit says `lacks the program`. The daemon al
 - **`commit`** is the one that the caller knows: the server commits the files anew under another name.
 - **One path for all:** the build is at `/home/dev/reading/build` for each branch, and the program at one path for each clippy. So a new branch compiles no package again that the folder it began with holds.
 - **An answer** lies in `/home/dev/answers/<owner>/<name>/<commit>/`, by the `co`, the system and the words that made it. A run sees the answers and the programs, and can write neither. A build that failed, or that another try may complete, leaves none: its log says why.
-- **Clean both folders** by the age of the folder of each commit, and take that folder whole: nothing here removes any. Each use of a program renews the time of its folder, not of its files.
+- **Clean both folders** by the age of the folder of each commit, and take that folder whole: nothing here removes any but the files of the functions' code beside an answer, which each reading of the repository lets go after an hour. Each use of a program renews the time of its folder, not of its files.
 
 ## Setting it up
 
