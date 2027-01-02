@@ -322,6 +322,22 @@ impl World {
         Ok((world, facts))
     }
 
+    /// A station whose next commit, which it answers, stops twice and has facts too.
+    fn that_stops_twice() -> Outcome<(World, String)> {
+        let (world, facts) = World::station()?;
+        let more = STATION.replace("    stop();\n", "    stop(); stop();\n");
+        fs::write(world.clone.join("src/main.rs"), more)?;
+        let head = world.clone.commit_all("stop twice");
+        let twice = Out {
+            words: &[],
+            test: true,
+            stops: 2,
+            places: 0,
+        };
+        facts.keep(&head, true, Some(twice))?;
+        Ok((world, head))
+    }
+
     fn check(&self, text: &str, args: &[&str]) -> Outcome<Done> {
         let args = [&["check"], args].concat();
         World::told(self.command(&args), text)
@@ -903,17 +919,7 @@ fn a_check_without_a_requirement_lists_places_with_their_line() -> Outcome {
 /// Breaks: answer by git's words alone, which name an object and no next step; or leave out the code of a place without a word.
 #[test]
 fn a_change_in_a_clone_without_old_files_is_told_once_they_are_fetched() -> Outcome {
-    let (world, facts) = World::station()?;
-    let more = STATION.replace("    stop();\n", "    stop(); stop();\n");
-    fs::write(world.clone.join("src/main.rs"), more)?;
-    let head = world.clone.commit_all("stop twice");
-    let twice = Out {
-        words: &[],
-        test: true,
-        stops: 2,
-        places: 0,
-    };
-    facts.keep(&head, true, Some(twice))?;
+    let (world, _) = World::that_stops_twice()?;
     let world = world.without_old_files()?;
 
     let base = world.head.clone();
@@ -938,17 +944,7 @@ fn a_change_in_a_clone_without_old_files_is_told_once_they_are_fetched() -> Outc
 /// left it earlier; or take a base without facts for an empty one.
 #[test]
 fn a_change_is_told_by_the_places_that_differ() -> Outcome {
-    let (world, facts) = World::station()?;
-    let more = STATION.replace("    stop();\n", "    stop(); stop();\n");
-    fs::write(world.clone.join("src/main.rs"), more)?;
-    let head = world.clone.commit_all("stop twice");
-    let twice = Out {
-        words: &[],
-        test: true,
-        stops: 2,
-        places: 0,
-    };
-    facts.keep(&head, true, Some(twice))?;
+    let (world, head) = World::that_stops_twice()?;
     // Its branch went on since.
     world
         .clone
