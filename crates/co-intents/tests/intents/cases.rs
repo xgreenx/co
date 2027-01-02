@@ -2464,6 +2464,115 @@ pub mod unseen {
     }
 }
 
+/// Functions that lie in a constant or a static, or that the compiler keeps as one.
+pub mod kept {
+    use super::*;
+
+    pub struct Job {
+        run: fn(),
+    }
+
+    pub fn step() {}
+
+    pub fn then() {}
+
+    const JOB: Job = Job { run: step };
+    const RUN: fn() = step;
+    const ANY: &(dyn Fn() + Sync) = &step;
+    static JOBS: [fn(); 1] = [step];
+    const TEXT: &str = "/tmp";
+    const NUMBER: u32 = 1;
+
+    pub struct Plain {
+        path: &'static str,
+        at: u32,
+    }
+
+    const PLAIN: Plain = Plain {
+        path: "/tmp",
+        at: 2,
+    };
+
+    fn each(run: &dyn Fn()) {
+        run();
+    }
+
+    fn any(run: impl Fn()) {
+        run();
+    }
+
+    pub fn by_a_lent_closure() {
+        each(&|| step());
+        then();
+    }
+
+    pub fn by_a_kept_closure() {
+        let run = &|| step();
+        each(run);
+        then();
+    }
+
+    pub fn by_a_lent_name() {
+        let run: &fn() = &(step as fn());
+        any(run);
+        then();
+    }
+
+    pub fn by_a_constant() {
+        let run = RUN;
+        any(run);
+        then();
+    }
+
+    fn runs_a_constant() {
+        RUN();
+    }
+
+    pub fn through_one_that_runs_it() {
+        runs_a_constant();
+        then();
+    }
+
+    pub fn by_a_field() {
+        let job = &JOB;
+        any(job.run);
+        then();
+    }
+
+    fn runs_a_list() {
+        for run in &JOBS {
+            run();
+        }
+    }
+
+    pub fn through_one_that_runs_a_list() {
+        runs_a_list();
+        then();
+    }
+
+    fn start(job: &Job) {
+        (job.run)();
+    }
+
+    pub fn by_a_whole_struct() {
+        start(&JOB);
+        then();
+    }
+
+    pub fn by_any() {
+        each(ANY);
+        then();
+    }
+
+    fn take(_: &str, _: u32) {}
+
+    pub fn plain() {
+        take(TEXT, NUMBER);
+        take(PLAIN.path, PLAIN.at);
+        then();
+    }
+}
+
 /// Where the same code is a program.
 pub fn main() {}
 

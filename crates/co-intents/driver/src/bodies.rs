@@ -112,11 +112,11 @@ impl MayHold for ty::Ty<'_> {
 
 trait CanRun<'tcx> {
     /// Whether whoever has a value of this type can run it, in the code of `within`.
-    fn can_run(self, tcx: TyCtxt<'tcx>, within: LocalDefId) -> bool;
+    fn can_run(self, tcx: TyCtxt<'tcx>, within: DefId) -> bool;
 }
 
 impl<'tcx> CanRun<'tcx> for ty::Ty<'tcx> {
-    fn can_run(self, tcx: TyCtxt<'tcx>, within: LocalDefId) -> bool {
+    fn can_run(self, tcx: TyCtxt<'tcx>, within: DefId) -> bool {
         let runs = |bound: ty::Clause<'tcx>| {
             let of = bound.as_trait_clause().map(|of| of.skip_binder());
             of.is_some_and(|of| {
@@ -162,16 +162,20 @@ impl<'tcx> CanRun<'tcx> for ty::Ty<'tcx> {
 }
 
 trait IsConstant {
-    /// Whether it is a constant or a static with a name.
+    /// Whether it is a constant or a static with a name, or a `const` block.
     fn is_constant(self, id: LocalDefId) -> bool;
 }
 
 impl IsConstant for TyCtxt<'_> {
     fn is_constant(self, id: LocalDefId) -> bool {
-        matches!(
-            self.def_kind(id),
-            DefKind::Const { .. } | DefKind::AssocConst { .. } | DefKind::Static { .. }
-        )
+        match self.def_kind(id) {
+            DefKind::Const { .. }
+            | DefKind::AssocConst { .. }
+            | DefKind::Static { .. } => true,
+            // The length of a list is one too, and no value of the code.
+            DefKind::AnonConst => self.is_typeck_child(id.to_def_id()),
+            _ => false,
+        }
     }
 }
 
@@ -189,6 +193,8 @@ pub(crate) struct Reader<'tcx> {
     fields: HashMap<(DefId, FieldIdx), Name>,
     /// Whether constants and statics are made without a function that is not the language's.
     plain: HashMap<DefId, bool>,
+    /// Whether a value of a type may hold something that runs.
+    running: HashMap<ty::Ty<'tcx>, bool>,
     /// What runs where a value of a type ends.
     drops: HashMap<ty::Ty<'tcx>, Vec<Name>>,
 }
@@ -204,6 +210,7 @@ impl<'tcx> Reader<'tcx> {
             paths: HashMap::new(),
             fields: HashMap::new(),
             plain: HashMap::new(),
+            running: HashMap::new(),
             drops: HashMap::new(),
         }
     }
@@ -464,9 +471,15 @@ impl<'tcx> Reader<'tcx> {
                 };
                 let run = args.iter().enumerate().filter(|(_, one)| {
                     let of = one.node.ty(body, self.tcx);
-                    of.can_run(self.tcx, id)
+                    of.can_run(self.tcx, id.to_def_id())
                 });
                 let run = run.map(|(at, _)| at).collect();
+                let held_by = match func {
+                    Operand::Constant(one) if !matches!(of.kind(), ty::FnDef(..)) => {
+                        self.made_of(one, body.source.def_id())
+                    }
+                    _ => Vec::new(),
+                };
                 End::Call(Call {
                     to,
                     real,
@@ -475,6 +488,7 @@ impl<'tcx> Reader<'tcx> {
                     result: self.place(body, destination),
                     types,
                     run,
+                    held_by,
                     next: target.map(|at| at.as_usize()),
                     line,
                 })
@@ -529,7 +543,7 @@ impl<'tcx> Reader<'tcx> {
                     [] => End::Dead,
                     [one] => End::Go(one.as_usize()),
                     [one, others @ ..] => End::Switch {
-                        on: Value::Untold,
+                        on: Value::Untold(Vec::new()),
                         values: others
                             .iter()
                             .map(|to| (self.draft.name(String::new()), to.as_usize()))
@@ -691,8 +705,53 @@ impl<'tcx> Reader<'tcx> {
                 Value::Place(self.place(body, place))
             }
             Operand::Constant(one) => self.constant(one, body.source.def_id()),
-            Operand::RuntimeChecks(_) => Value::Untold,
+            Operand::RuntimeChecks(_) => Value::Untold(Vec::new()),
         }
+    }
+
+    /// Whether a value of this type may hold a function, a closure or a value of `dyn`, also where the type does not tell.
+    fn may_run(&mut self, of: ty::Ty<'tcx>) -> bool {
+        if let Some(known) = self.running.get(&of) {
+            return *known;
+        }
+        let tcx = self.tcx;
+        // Beside each type stands whether it is a field's, whose parameters are looked at with the type around it.
+        let (mut seen, mut todo) = (HashSet::new(), vec![(of, false)]);
+        let mut runs = false;
+        while let Some((one, of_field)) = todo.pop() {
+            if !seen.insert((one, of_field)) {
+                continue;
+            }
+            match one.kind() {
+                ty::Bool
+                | ty::Char
+                | ty::Int(_)
+                | ty::Uint(_)
+                | ty::Float(_)
+                | ty::Str
+                | ty::Never => {}
+                ty::Adt(adt, generics) => {
+                    todo.extend(generics.types().map(|one| (one, of_field)));
+                    let fields = adt.all_fields();
+                    todo.extend(
+                        fields.map(|field| (tcx.type_of(field.did).skip_binder(), true)),
+                    );
+                }
+                ty::Tuple(parts) => todo.extend(parts.iter().map(|one| (one, of_field))),
+                ty::Array(one, _)
+                | ty::Slice(one)
+                | ty::Ref(_, one, _)
+                | ty::RawPtr(one, _)
+                | ty::Pat(one, _) => todo.push((*one, of_field)),
+                ty::Param(_) if of_field => {}
+                _ => {
+                    runs = true;
+                    break;
+                }
+            }
+        }
+        self.running.insert(of, runs);
+        runs
     }
 
     /// Whether all that a constant is made of is fixed, where it stands in the code of `within`.
@@ -704,6 +763,10 @@ impl<'tcx> Reader<'tcx> {
         let changes =
             |behind: ty::Ty<'tcx>| of.is_mutable_ptr() || !behind.is_freeze(tcx, env);
         if of.builtin_deref(true).is_some_and(changes) {
+            return false;
+        }
+        // Whoever has a function may run it, whatever it lies in.
+        if self.may_run(of) {
             return false;
         }
         if let Some(of) = one.check_static_ptr(tcx) {
@@ -753,10 +816,40 @@ impl<'tcx> Reader<'tcx> {
             matches!(of.kind(), ty::FnDef(id, _)
                 if self.is_language(*id) || tcx.is_constructor(*id))
         });
-        let mut all = Operands(Vec::new());
-        all.visit_body(body);
-        let mut values = all.0.iter().filter(|one| !one.const_.ty().is_fn());
-        told && values.all(|one| self.is_fixed(one, within))
+        // Whether it holds a function its type says.
+        let values = Operands::of(body).values.into_iter();
+        let mut values = values.filter(|one| !one.const_.ty().is_fn());
+        told && values.all(|one| self.is_fixed(&one, within))
+    }
+
+    /// The functions, the closures, and the constants and statics that are not the language's, which a constant is made of.
+    fn made_of(&mut self, one: &ConstOperand<'tcx>, within: DefId) -> Vec<Name> {
+        let tcx = self.tcx;
+        let mut found = Vec::new();
+        let mut todo = vec![*one];
+        while let Some(one) = todo.pop() {
+            if let ty::FnDef(id, _) = one.const_.ty().kind() {
+                found.push(*id);
+            } else if let Some(of) = one.check_static_ptr(tcx) {
+                found.push(of);
+            } else if let Const::Unevaluated(of, _) = one.const_ {
+                if let Some(at) = of.promoted {
+                    let all = Operands::of(&tcx.promoted_mir(of.def)[at]);
+                    found.extend(all.closures);
+                    todo.extend(all.values);
+                    continue;
+                }
+                let env = TypingEnv::post_analysis(tcx, within);
+                let generics = tcx.erase_and_anonymize_regions(of.args);
+                let real = Instance::try_resolve(tcx, env, of.def, generics);
+                found.push(match real {
+                    Ok(Some(real)) => real.def_id(),
+                    _ => of.def,
+                });
+            }
+        }
+        found.retain(|id| tcx.def_kind(*id).is_fn_like() || !self.is_language(*id));
+        found.into_iter().map(|id| self.path(id)).collect()
     }
 
     fn constant(&mut self, one: &ConstOperand<'tcx>, within: DefId) -> Value<Name> {
@@ -765,7 +858,7 @@ impl<'tcx> Reader<'tcx> {
             return Value::Function(self.path(*id));
         }
         if !self.is_fixed(one, within) {
-            return Value::Untold;
+            return Value::Untold(self.made_of(one, within));
         }
         let text = match value {
             // The compiler drew it out of the function: what it is made of says more than its name.
@@ -844,7 +937,9 @@ impl<'tcx> Reader<'tcx> {
                 };
                 (makes, parts)
             }
-            Rvalue::ThreadLocalRef(_) => (Makes::Untold, Vec::new()),
+            Rvalue::ThreadLocalRef(id) => {
+                (Makes::Untold, vec![Value::Untold(vec![self.path(*id)])])
+            }
         }
     }
 
@@ -893,12 +988,42 @@ impl<'tcx> Reader<'tcx> {
     }
 }
 
-/// The constants in a body.
-struct Operands<'tcx>(Vec<ConstOperand<'tcx>>);
+/// What a body makes its values of, beside the functions that it calls.
+#[derive(Default)]
+struct Operands<'tcx> {
+    values: Vec<ConstOperand<'tcx>>,
+    closures: Vec<DefId>,
+}
+
+impl<'tcx> Operands<'tcx> {
+    fn of(body: &mir::Body<'tcx>) -> Self {
+        let mut all = Self::default();
+        all.visit_body(body);
+        all
+    }
+}
 
 impl<'tcx> Visitor<'tcx> for Operands<'tcx> {
     fn visit_const_operand(&mut self, one: &ConstOperand<'tcx>, _: mir::Location) {
-        self.0.push(*one);
+        self.values.push(*one);
+    }
+
+    fn visit_rvalue(&mut self, made: &Rvalue<'tcx>, at: mir::Location) {
+        if let Rvalue::Aggregate(kind, _) = made
+            && let AggregateKind::Closure(id, _) = **kind
+        {
+            self.closures.push(id);
+        }
+        self.super_rvalue(made, at);
+    }
+
+    fn visit_terminator(&mut self, end: &mir::Terminator<'tcx>, at: mir::Location) {
+        let TerminatorKind::Call { args, .. } = &end.kind else {
+            return self.super_terminator(end, at);
+        };
+        for one in args {
+            self.visit_operand(&one.node, at);
+        }
     }
 }
 

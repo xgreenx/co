@@ -134,7 +134,7 @@ fn facts_of_another_form_are_refused() {
     let err = refused(|bytes| bytes[0] = 99);
     assert_eq!(
         err,
-        "/cases.facts holds facts of form 99, and this program reads form 3: have them made anew\n"
+        "/cases.facts holds facts of form 99, and this program reads form 4: have them made anew\n"
     );
 }
 
@@ -147,14 +147,14 @@ fn what_was_not_seen_is_named_with_the_reason() {
     assert_eq!(
         unseen,
         "\x20 for tests, measurements or examples: 1 places\n\
-         \x20   cases.rs:2517-2520 tests\n\
+         \x20   cases.rs:2623-2626 tests\n\
          \x20 needs #[cfg(windows)]: 6 places\n\
-         \x20   cases.rs:2482-2482 There\n\
-         \x20   cases.rs:2488-2488 there\n\
-         \x20   cases.rs:2491-2491\n\
+         \x20   cases.rs:2588-2588 There\n\
+         \x20   cases.rs:2594-2594 there\n\
+         \x20   cases.rs:2597-2597\n\
          \x20   and 3 more\n\
          \x20 a macro's call with a `cfg`, not looked into: 1 places\n\
-         \x20   cases.rs:2474-2477 only\n"
+         \x20   cases.rs:2580-2583 only\n"
     );
 }
 

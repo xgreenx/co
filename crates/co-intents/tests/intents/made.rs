@@ -96,6 +96,7 @@ impl Puts for Draft {
             result,
             types: Vec::new(),
             run: Vec::new(),
+            held_by: Vec::new(),
             next: Some(1),
             line: 1,
         });
@@ -230,7 +231,7 @@ impl Named for Value<Name> {
             Self::Place(_) => "place",
             Self::Fixed(_) => "fixed",
             Self::Function(_) => "function",
-            Self::Untold => "untold",
+            Self::Untold(_) => "untold",
         }
     }
 }
@@ -344,7 +345,7 @@ fn each_kind_of_the_facts_has_an_answer() {
         (fixed, Not),
         (path.clone(), Holds),
         (unread, Open),
-        (Value::Untold, Open),
+        (Value::Untold(Vec::new()), Open),
     ]
     .into_iter()
     .enumerate()
@@ -367,11 +368,12 @@ fn each_kind_of_the_facts_has_an_answer() {
         result: draft.place(1, false),
         types: Vec::new(),
         run: Vec::new(),
+        held_by: Vec::new(),
         next: Some(1),
         line: 1,
     };
     let switch = End::Switch {
-        on: Value::Untold,
+        on: Value::Untold(Vec::new()),
         values: Vec::new(),
         other: 1,
     };

@@ -348,7 +348,10 @@ impl<'p, 'f> Order<'p, 'f> {
                     held.runs.iter().copied().any(&may)
                         || (call.run.contains(&at) && self.leads_on(held, &may))
                 }
-                Value::Fixed(_) | Value::Untold => call.run.contains(&at),
+                Value::Untold(of) => {
+                    of.iter().copied().any(&may) || call.run.contains(&at)
+                }
+                Value::Fixed(_) => call.run.contains(&at),
             });
         if given {
             return Some(format!("{name} is handed a function that runs it"));

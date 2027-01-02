@@ -160,3 +160,37 @@ fn what_a_static_runs_at_its_first_use_is_not_known() {
         assert_eq!(says(&check), told([("first_by_name", Holds)]), "{step}");
     }
 }
+
+/// Whoever is given a constant may run what lies in it.
+#[test]
+fn what_runs_out_of_a_constant_is_not_known() {
+    for (function, every, never) in [
+        ("by_a_lent_closure", Open, Open),
+        ("by_a_kept_closure", Open, Open),
+        ("by_a_lent_name", Open, Open),
+        ("by_a_constant", Open, Open),
+        ("through_one_that_runs_it", Open, Open),
+        ("by_a_field", Open, Open),
+        ("through_one_that_runs_a_list", Open, Open),
+        ("by_a_whole_struct", Open, Open),
+        ("by_any", Open, Open),
+        ("plain", Not, Holds),
+    ] {
+        for (must, is) in [("must", every), ("must not", never)] {
+            let check = format!(
+                "find call of then\nwhere in {function}\n{must} after call of kept::step"
+            );
+            assert_eq!(says(&check), told([(function, is)]), "{must}");
+        }
+    }
+}
+
+/// A number and a text hold nothing that runs: what they are is told.
+#[test]
+fn a_plain_constant_is_known() {
+    for at in [1, 2] {
+        let check =
+            format!("find call of kept::take\nmust arg {at} from call of Home::path");
+        assert_eq!(says(&check), told([("plain", Not), ("plain", Not)]), "{at}");
+    }
+}

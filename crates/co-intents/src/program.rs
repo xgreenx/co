@@ -72,7 +72,7 @@ pub(crate) struct Code<'f> {
 pub(crate) struct Held<'f> {
     /// The places that whoever has it may change.
     pub(crate) lent: BTreeSet<Place<&'f str>>,
-    /// The functions and closures that whoever has it may run.
+    /// The functions and closures that whoever has it may run, and the constants and statics that may hold others.
     pub(crate) runs: BTreeSet<&'f str>,
     /// The functions that are not the language's and answered something of it.
     pub(crate) answered: BTreeSet<&'f str>,
@@ -344,7 +344,7 @@ impl<'f> Code<'f> {
                 Value::Place(place) => {
                     self.borrows().get(&place.local).map(|of| of.local) != Some(local)
                 }
-                Value::Function(_) | Value::Fixed(_) | Value::Untold => true,
+                Value::Function(_) | Value::Fixed(_) | Value::Untold(_) => true,
             })
     }
 
@@ -387,7 +387,8 @@ impl<'f> Code<'f> {
                         continue;
                     }
                     Value::Fixed(_) => continue,
-                    Value::Untold => {
+                    Value::Untold(of) => {
+                        held.runs.extend(of);
                         held.untold |= !taken;
                         continue;
                     }
@@ -486,7 +487,7 @@ impl<'f> Code<'f> {
             let at = self.blocks()[block].writes.len();
             let places = call.args.iter().filter_map(|arg| match arg {
                 Value::Place(place) => self.locals()[place.local].holds.then_some(place),
-                Value::Function(_) | Value::Fixed(_) | Value::Untold => None,
+                Value::Function(_) | Value::Fixed(_) | Value::Untold(_) => None,
             });
             let result = call.result.steps.contains(&Step::Behind);
             places

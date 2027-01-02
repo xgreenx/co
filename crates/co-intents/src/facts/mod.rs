@@ -251,6 +251,7 @@ impl<T> End<T> {
                 result: call.result.map(to),
                 types: call.types.iter().map(&mut *to).collect(),
                 run: call.run.clone(),
+                held_by: call.held_by.iter().map(&mut *to).collect(),
                 next: call.next,
                 line: call.line,
             }),
@@ -296,6 +297,8 @@ pub struct Call<T> {
     /// The numbers of the arguments, from 0, that whoever has them can run: a closure, a function by its name or by a
     /// pointer, and what is bound by `Fn`, also behind a borrow or a box.
     pub run: Vec<usize>,
+    /// The constants and statics that hold the function which runs, where the code names them in place of a function.
+    pub held_by: Vec<T>,
     /// The block that follows; none where it never comes back.
     pub next: Option<usize>,
     /// The line, from 1.
@@ -347,8 +350,9 @@ pub enum Value<T> {
     Fixed(T),
     /// A function as a value.
     Function(T),
-    /// What the compiler's facts do not tell.
-    Untold,
+    /// What the compiler's facts do not tell, with the functions, constants and statics that it is made of, as far as they
+    /// are known: whoever has it may run what those hold.
+    Untold(Vec<T>),
 }
 
 impl<T> Value<T> {
@@ -357,7 +361,7 @@ impl<T> Value<T> {
             Self::Place(place) => Value::Place(place.map(to)),
             Self::Fixed(text) => Value::Fixed(to(text)),
             Self::Function(path) => Value::Function(to(path)),
-            Self::Untold => Value::Untold,
+            Self::Untold(of) => Value::Untold(of.iter().map(to).collect()),
         }
     }
 }
