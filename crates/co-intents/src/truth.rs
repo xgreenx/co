@@ -236,11 +236,6 @@ impl<'w, 'f> Ways<'w, 'f> {
         new || self.given.len() > given
     }
 
-    /// Whether the ways say all that ways can say.
-    pub(crate) fn full(&self) -> bool {
-        self.yes.is_some() && self.no.is_some() && self.open.is_some()
-    }
-
     /// Whether every way so far says yes: what is made of this and more is from there, whatever the rest is.
     pub(crate) fn settled(&self) -> bool {
         self.yes.is_some()
