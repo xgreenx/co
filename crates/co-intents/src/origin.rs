@@ -52,6 +52,7 @@ use std::{
 
 /// How many looks may be begun inside of one another; what comes deeper waits for its turn.
 const INSIDE: usize = 100;
+
 /// What a check asks the source of.
 #[derive(Clone, Copy)]
 pub(crate) enum Thing<'p, 'f> {

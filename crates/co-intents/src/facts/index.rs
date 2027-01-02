@@ -106,10 +106,8 @@ impl Index {
             constants: found.constants.into_iter().collect(),
         }
     }
-}
 
-impl Index {
-    /// The names that a list of places has, each once.
+    /// The names that a list of places has, each once. What `dynamic` names is in `callers` too.
     pub(crate) fn names(&self) -> BTreeSet<Name> {
         let spots = [
             &self.callers,
