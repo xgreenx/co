@@ -1,7 +1,10 @@
 //! The repositories that the work is in, by the paths that its steps name: the folder that a conversation stands in is often that of
 //! another one. A text that holds for others alone is left out.
 
-use std::collections::BTreeSet;
+use std::{
+    collections::BTreeSet,
+    mem,
+};
 
 use co_core::{
     Globs,
@@ -37,13 +40,10 @@ impl NamesPaths for str {
 }
 
 impl Readable {
-    /// Whether it holds in one of `repositories`, or nobody said where it does.
-    fn holds_in(&self, repositories: &BTreeSet<Repo>) -> bool {
-        let named = &self.text.repositories;
-        // What is no glob tells nothing.
-        let globs = Globs::new(named.clone()).ok();
-        let globs = globs.filter(|_| !named.is_empty());
-        globs.is_none_or(|globs| repositories.iter().any(|one| globs.holds(one.as_str())))
+    /// Where it holds; none where nobody said it, or where what they said is no glob.
+    fn bounds(&self) -> Option<Globs> {
+        let named = Some(&self.text.repositories).filter(|named| !named.is_empty());
+        named.and_then(|named| Globs::new(named.clone()).ok())
     }
 }
 
@@ -77,13 +77,26 @@ impl Look {
         helpers: &dyn Helpers,
         last: &LastSteps,
     ) -> usize {
-        let repositories = self.repositories(helpers, last);
+        let mut repositories = self.repositories(helpers, last);
+        // One that no text names may be a fork or a copy of one that they do.
+        let bounds: Vec<Option<Globs>> =
+            self.texts.iter().map(Readable::bounds).collect();
+        repositories.retain(|one| {
+            let mut bounds = bounds.iter().flatten();
+            bounds.any(|bounds| bounds.holds(one.as_str()))
+        });
         // The company's own holds the records of all work, whichever repository that is in.
         if repositories.iter().all(|one| one.as_str() == REPOSITORY) {
             return 0;
         }
         let all = self.texts.len();
-        self.texts.retain(|text| text.holds_in(&repositories));
+        let texts = mem::take(&mut self.texts).into_iter().zip(bounds);
+        let here = texts.filter(|(_, bounds)| {
+            bounds.as_ref().is_none_or(|bounds| {
+                repositories.iter().any(|one| bounds.holds(one.as_str()))
+            })
+        });
+        self.texts = here.map(|(text, _)| text).collect();
         all - self.texts.len()
     }
 }

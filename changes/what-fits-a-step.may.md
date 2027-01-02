@@ -13,7 +13,8 @@
     are handed over.
   - A decision for a repository or a project, and a note for some repositories, are left out before the search where the step, or one
     of the sixteen before it, names files of other repositories alone. A prompt is taken by the files that it names itself. Where
-    either side is not known, the text stays; a program that a step runs, and the company's own repository by itself, tell nothing.
+    either side is not known, the text stays; a program that a step runs, a repository that no text
+    names, and the company's own by itself, tell nothing.
   - What the reader has in view or is about to get does not come up again, nor what the writer read for it within its last twenty
     calls. One that it gave more than the two lowest grades comes up again once the step is of another kind, and one of the highest
     grade that the reader did not get comes up at the next step. A prompt ends all of this rest, and at

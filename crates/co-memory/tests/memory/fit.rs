@@ -907,7 +907,8 @@ impl Behind {
 
 /// A text that holds for other repositories than those whose files the step or the ones before it name takes no place in the search.
 /// Breaks: take the folder that the conversation stands in for the work's; leave out a text where one of the two sides is not known, or
-/// one that holds in one of several; take the company's records for the work that they tell of; or take a prompt for a part of the work before it.
+/// one that holds in one of several; take the company's records for the work that they tell of; take one that
+/// no text names for another than those they do; or take a prompt for a part of the work before it.
 #[test]
 fn a_text_for_another_repository_takes_no_place() -> Outcomes {
     let call = |command: &str| About::Call {
@@ -922,7 +923,8 @@ fn a_text_for_another_repository_takes_no_place() -> Outcomes {
         (call("cat '/shops/door/list.md'"), "ls", 1, 1),
         (call("ls"), "cat /shops/oven/a.rs", 0, 1),
         (call("ls /shops/door"), "cat /shops/oven/a.rs", 0, 0),
-        (call("cat /shops/yard/a"), "ls", 3, 3),
+        (call("cat /shops/yard/a"), "ls", 0, 0),
+        (call("cat /shops/yard/a"), "ls /shops/door", 1, 1),
         (call("ls"), "ls", 0, 0),
         (call("ls /tmp/oven"), "ls", 0, 0),
         (call("cat /records/plan.md"), "ls", 0, 0),
