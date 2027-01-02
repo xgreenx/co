@@ -36,7 +36,7 @@ pub const ASKED: &str = "CO_FLOW";
 /// The ending of their file, which stands beside that of the other facts.
 pub const ENDING: &str = "flow";
 /// The number of the form: a file of another one is not read.
-pub const FORM: u32 = 2;
+pub const FORM: u32 = 3;
 /// How many bytes those of one crate may take.
 pub const MOST: u64 = 64 * 1024 * 1024;
 
@@ -313,6 +313,7 @@ impl<T> End<T> {
                 args: call.args.iter().map(|one| one.map(to)).collect(),
                 result: call.result.map(to),
                 types: call.types.iter().map(&mut *to).collect(),
+                run: call.run.clone(),
                 next: call.next,
                 line: call.line,
             }),
@@ -355,6 +356,9 @@ pub struct Call<T> {
     /// Of a call into another crate, the structs and enums of ours in what it is given, in what it answers and in what it
     /// is called for; an empty one stands for a type that the code does not name, as behind `dyn`.
     pub types: Vec<T>,
+    /// The numbers of the arguments, from 0, that whoever has them can run: a closure, a function by its name or by a
+    /// pointer, and what is bound by `Fn`, also behind a borrow or a box.
+    pub run: Vec<usize>,
     /// The block that follows; none where it never comes back.
     pub next: Option<usize>,
     /// The line, from 1.
@@ -477,13 +481,6 @@ pub enum Step<T> {
     /// An element of an array or a slice, or several of them; which one is not told. A write to it leaves the others as they
     /// were.
     Element,
-}
-
-impl<T> Step<T> {
-    /// Whether it leads to one of several things that lie beside each other without a name.
-    pub fn is_piece(&self) -> bool {
-        matches!(self, Self::Part(_) | Self::Element)
-    }
 }
 
 /// What stands in a file and the compiler left out of the crate.

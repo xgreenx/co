@@ -13,6 +13,7 @@ use crate::{
         short,
     },
     program::{
+        Held,
         Program,
         Spot,
     },
@@ -227,6 +228,45 @@ impl<'p, 'f> Order<'p, 'f> {
         self.of.contains(call.to) || self.of.contains(call.real)
     }
 
+    /// Whether a function which may be one of these may be one that `may` run one of them, or that is not told: what a
+    /// function of ours answers is one of those that lie in its answer.
+    fn leads_on(&self, held: Held<'f>, may: &impl Fn(&str) -> bool) -> bool {
+        let program = self.program;
+        let mut seen = BTreeSet::new();
+        let mut todo = vec![held];
+        while let Some(held) = todo.pop() {
+            let runs = |path: &&str| may(path) || self.asks(path);
+            if held.untold || held.runs.iter().any(runs) {
+                return true;
+            }
+            for path in held.answered {
+                let bodies = program.bodies_of(path);
+                if bodies.is_empty() {
+                    return true;
+                }
+                let new = bodies.iter().filter(|one| seen.insert(**one));
+                todo.extend(new.map(|one| program.bodies[*one].held(0)));
+            }
+        }
+        false
+    }
+
+    /// Whether a function or a closure runs one that it was handed or took from around it.
+    fn asks(&self, path: &str) -> bool {
+        let bodies = self.program.bodies_of(path).iter();
+        bodies.copied().any(|one| {
+            let mut calls = self.program.bodies[one].calls();
+            calls.any(|(_, call)| self.is_untold(call))
+        })
+    }
+
+    /// Whether a call runs a function that it does not name.
+    fn is_untold(&self, call: &Call<&str>) -> bool {
+        call.to.is_empty()
+            || (RUNS.iter().any(|one| fits(one, call.to))
+                && self.program.bodies_of(call.real).is_empty())
+    }
+
     /// How a call may run one of them without saying so.
     fn may_run(&self, body: usize, call: &Call<&str>) -> Option<String> {
         let program = self.program;
@@ -238,10 +278,7 @@ impl<'p, 'f> Order<'p, 'f> {
                     .iter()
                     .any(|one| self.may.contains(one))
         };
-        let unknown = call.to.is_empty()
-            || (RUNS.iter().any(|one| fits(one, call.to))
-                && program.bodies_of(call.real).is_empty());
-        if unknown {
+        if self.is_untold(call) {
             return self
                 .handed
                 .then(|| "a function that was handed on runs there".to_owned());
@@ -259,10 +296,14 @@ impl<'p, 'f> Order<'p, 'f> {
         }
         let code = &program.bodies[body];
         let given = self.handed
-            && call.args.iter().any(|arg| match arg {
+            && call.args.iter().enumerate().any(|(at, arg)| match arg {
                 Value::Function(path) => may(path),
-                Value::Place(place) => code.held(place.local).runs.into_iter().any(&may),
-                Value::Fixed(_) | Value::Untold => false,
+                Value::Place(place) => {
+                    let held = code.held(place.local);
+                    held.runs.iter().copied().any(&may)
+                        || (call.run.contains(&at) && self.leads_on(held, &may))
+                }
+                Value::Fixed(_) | Value::Untold => call.run.contains(&at),
             });
         if given {
             return Some(format!("{name} is handed a function that runs it"));

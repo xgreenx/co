@@ -40,7 +40,7 @@ use crate::compiled::{
 
 type Outcome<T = ()> = Result<T, Box<dyn Error>>;
 
-const POT: &str = "pub fn pour() -> u8 {\n    1\n}\n";
+const POT: &str = "pub const GRAMS: u8 = 7;\npub fn pour() -> u8 {\n    1\n}\n";
 const CUP: &str = "pub async fn grind() -> u8 {
     1
 }
@@ -49,6 +49,16 @@ pub async fn brew() -> u8 {
     let ground = grind().await;
     boil().await;
     ground + pot::pour()
+}
+const SIZES: [u8; 2] = [pot::GRAMS, 2];
+static LID: &str = \"lid\";
+unsafe extern \"C\" {
+    static KETTLE: u8;
+}
+pub async fn weigh() -> usize {
+    let sizes = &[1, 2];
+    let ground = usize::from(grind().await + pot::GRAMS + unsafe { KETTLE });
+    ground + sizes.len() + SIZES.len() + LID.len()
 }
 ";
 
@@ -430,6 +440,13 @@ fn async_code_that_does_not_compile_has_the_same_reason() -> Outcome {
         (
             "boil().await;",
             "let cup = String::new(); drop(cup); drop(cup);",
+        ),
+        ("[pot::GRAMS, 2]", "[missing(), 2]"),
+        ("[pot::GRAMS, 2]", "[pot::GRAMS, \"two\"]"),
+        ("[pot::GRAMS, 2]", "[pot::GRAMS, 2 - 3]"),
+        (
+            "[pot::GRAMS, 2]",
+            "{ let cup = [String::new()]; let _one = cup; let _two = cup; [1, 2] }",
         ),
     ] {
         let program = shop()?;

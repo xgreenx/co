@@ -10,6 +10,7 @@ use crate::{
     facts::{
         Call,
         End,
+        Kind,
         Makes,
         Place,
         Step,
@@ -17,23 +18,27 @@ use crate::{
         Write,
     },
     names::{
-        begins,
-        chooses,
+        Answers,
+        Inside,
+        Runs,
+        called,
         fits,
-        hands_on,
         is_language,
         is_outside,
         keeps,
-        points,
+        looks_in,
+        passes,
         short,
-        takes_out,
     },
     program::{
         Code,
         Program,
         Spot,
     },
-    truth::Ways,
+    truth::{
+        Steps,
+        Ways,
+    },
 };
 use indexmap::IndexSet;
 use std::{
@@ -51,10 +56,64 @@ const INSIDE: usize = 100;
 /// on a look that is not taken by then is not known.
 const LOOKS: usize = 20_000;
 /// Where the language keeps what changes behind a shared borrow.
-const CELLS: [&str; 3] = ["core::cell::", "std::sync::", "core::sync::"];
+const CELLS: [[&str; 2]; 3] = [["core", "cell"], ["std", "sync"], ["core", "sync"]];
 
 fn is_cell(path: &str) -> bool {
-    CELLS.iter().any(|cells| path.starts_with(cells))
+    let ways = called(path);
+    ways.iter()
+        .any(|names| CELLS.iter().any(|cells| names.starts_with(cells)))
+}
+
+/// A function that a call is handed.
+enum Handed<'p, 'f> {
+    /// One that was read, and what it gives back.
+    Read(Ways<'p, 'f>),
+    /// One of the language.
+    Language(&'f str),
+    /// It is not told which one.
+    Untold,
+}
+
+impl<'p, 'f: 'p> Handed<'p, 'f> {
+    /// What it makes of `given`, which the function `by` of the language gives it.
+    fn makes(self, by: &'f str, given: Ways<'p, 'f>) -> Ways<'p, 'f> {
+        let mut back = match self {
+            Self::Read(back) => back,
+            Self::Language(path) => {
+                let why =
+                    move || format!("{} answers what {} makes", short(by), short(path));
+                return match Answers::of(path, 1) {
+                    _ if is_cell(path) || is_outside(path) => Ways::open(why),
+                    Answers::All | Answers::First => given,
+                    Answers::Piece | Answers::PieceOfFirst | Answers::One => {
+                        given.one_piece(why)
+                    }
+                    Answers::Nothing | Answers::Untold => given.unsure(why),
+                };
+            }
+            Self::Untold => {
+                return Ways::open(move || {
+                    format!("the function that {} is handed is not told", short(by))
+                });
+            }
+        };
+        let mixed = back.lacks() && (back.may_hold() || back.is_open());
+        let given = match back.takes_a_piece() {
+            true => given.one_piece(move || {
+                format!("the closure of {} reads one piece", short(by))
+            }),
+            false => given,
+        };
+        if !back.take_given().is_empty() {
+            back.add(given);
+        }
+        match mixed {
+            true => back.unsure_all(move || {
+                format!("{} may answer what its closure makes", short(by))
+            }),
+            false => back,
+        }
+    }
 }
 
 /// Where a value may come from.
@@ -81,6 +140,27 @@ enum Given {
     Asker,
 }
 
+/// A call, as it is asked about.
+#[derive(Clone, Copy)]
+struct Asker<'p, 'f> {
+    frame: Frame,
+    spot: Spot,
+    call: &'p Call<&'f str>,
+}
+
+impl Inside {
+    /// The way to the thing and `rest` into it.
+    fn steps<'f>(&self, rest: &[Step<&'f str>]) -> Vec<Step<&'f str>> {
+        let to = [Step::Variant(self.variant), Step::Field(self.field)];
+        let behind = self.behind.then_some(Step::Behind);
+        behind
+            .into_iter()
+            .chain(to)
+            .chain(rest.iter().cloned())
+            .collect()
+    }
+}
+
 /// A body, and who gives it its arguments.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 struct Frame {
@@ -100,7 +180,7 @@ impl Rounds for Place<&str> {
         while let Some(step) = self.steps.get(at) {
             let again = match step {
                 Step::Field(_) => self.steps.iter().rposition(|other| other == step),
-                _ => None,
+                Step::Behind | Step::Variant(_) | Step::Part(_) | Step::Element => None,
             };
             if let Some(last) = again {
                 self.steps.drain(at..last);
@@ -312,7 +392,8 @@ impl<'p, 'f> Origin<'p, 'f> {
             }
             Value::Function(path) => match self.program.body(at.body, path) {
                 Some(body) => self.handed_back(body),
-                None => Ways::nothing(),
+                None if is_language(path) => Ways::nothing(),
+                None => Ways::open(move || format!("{} was not read", short(path))),
             },
             Value::Untold => Ways::open(|| "the facts do not tell what it is".to_owned()),
         }
@@ -495,12 +576,12 @@ impl<'p, 'f> Origin<'p, 'f> {
         // What is given beside a borrow that may change the place may go into it.
         for (spot, call, lent) in lent {
             let known = is_language(call.real) && !is_outside(call.real);
-            let takes_over = call.args.len() > 1 || takes_out(call.real);
+            let beside = call.args.len() > 1;
             // Something else may take the place of what came from there.
-            let lost = takes_over && all.may_hold() && !keeps(call.real);
+            let lost = all.may_hold() && !keeps(call.real);
             // What is put in beside changes nothing where all so far is from there.
             all = match all.settled() {
-                true if takes_over => all.in_part(),
+                true if beside => all.in_part(),
                 true => all,
                 false => all.beside(self.given_beside(frame, spot, call, lent)),
             };
@@ -586,17 +667,35 @@ impl<'p, 'f> Origin<'p, 'f> {
                     self.value(frame, spot, &write.of[at], rest)
                 }
                 Part::Another => Ways::default(),
-                Part::At(..) | Part::Whole => self.all(frame, spot, &write.of, &[]),
-            },
-            (Makes::Closure(path), _) => {
-                let taken = self.all(frame, spot, &write.of, &[]);
-                match self.program.body(spot.body, path) {
-                    _ if taken.settled() => taken,
-                    Some(body) => taken.beside(self.handed_back(body)),
-                    None => taken.doubted(|| "what its closure makes is not told".into()),
+                Part::At(..) | Part::Whole => {
+                    let all = self.all(frame, spot, &write.of, &[]);
+                    all.one_piece(move || {
+                        format!("which part of {} is read is not told", short(path))
+                    })
                 }
+            },
+            (Makes::Tuple, [_, ..]) => self
+                .all(frame, spot, &write.of, &[])
+                .one_piece(|| "which part of it is read is not told".to_owned()),
+            (Makes::Closure(path), rest) => match self.program.body(spot.body, path) {
+                Some(body) if self.program.bodies[body].facts.kind == Kind::Async => {
+                    // A future stands for what it makes.
+                    let mut back = self.given_back(body, rest);
+                    if !back.take_given().is_empty() {
+                        back.add(Ways::open(|| {
+                            "whoever runs the future gives it".to_owned()
+                        }));
+                    }
+                    back
+                }
+                Some(body) => self.handed_back(body),
+                None => Ways::open(|| "what its closure makes is not told".to_owned()),
+            },
+            // A sum is made of both, and so is whether there was too much for it.
+            (Makes::Tuple | Makes::Made(_), [])
+            | (Makes::Computed | Makes::VariantOf(_), _) => {
+                self.all(frame, spot, &write.of, &[])
             }
-            _ => self.all(frame, spot, &write.of, &[]),
         }
     }
 
@@ -650,47 +749,155 @@ impl<'p, 'f> Origin<'p, 'f> {
         all.unwrap_or_else(Ways::nothing)
     }
 
-    /// What a function of the language makes of what it is given.
+    /// What a function of the language makes of what it is given, `rest` into that.
     fn language_answers(
         &mut self,
-        frame: Frame,
-        spot: Spot,
-        call: &'p Call<&'f str>,
+        asker: Asker<'p, 'f>,
+        rest: &[Step<&'f str>],
     ) -> Ways<'p, 'f> {
-        // `max` of one list answers a piece of it, and of two values one of them.
-        if chooses(call.real) && call.args.len() > 1 {
-            return self.one_of(frame, spot, call);
-        }
-        if call.args.is_empty() && begins(call.real) {
-            return Ways::empty();
-        }
-        let args = match points(call.real) {
-            true => call.args.get(..1).unwrap_or_default(),
-            false => &call.args,
+        let Asker { spot, call, .. } = asker;
+        let rest = match rest {
+            [Step::Variant("Err" | "Break" | "Pending"), ..] => {
+                return Ways::open(move || {
+                    format!(
+                        "what {} answers where it fails is not told",
+                        short(call.real)
+                    )
+                });
+            }
+            // It answers that something failed, so nothing lies there.
+            [Step::Variant(_), ..] if fits("FromResidual::from_residual", call.to) => {
+                return Ways::default();
+            }
+            [
+                Step::Variant("Ok" | "Some" | "Continue" | "Ready"),
+                Step::Field(_),
+                rest @ ..,
+            ] => rest,
+            rest => rest,
         };
-        let given = match hands_on(call.real) {
-            true => self.all(frame, spot, args, &[]),
-            false => self.pieces(frame, spot, call, args),
+        if passes(call.real) {
+            return match call.args.first() {
+                Some(future) => self.value(asker.frame, spot, future, rest),
+                None => {
+                    Ways::open(|| "the facts do not tell what it is given".to_owned())
+                }
+            };
+        }
+        let whole = looks_in(call.real).is_some_and(|inside| inside.whole);
+        let into = if whole { rest } else { &[] };
+        let (functions, values): (Vec<_>, Vec<_>) =
+            (0..call.args.len()).partition(|at| call.run.contains(at));
+        let answer = match Runs::of(call.real) {
+            _ if functions.is_empty() => self.plain(asker, &values, into),
+            Runs::Decides => self.plain(asker, &values, into),
+            Runs::Makes => {
+                let given = self.each(asker, &values, into, false);
+                self.made_by(asker, &functions, &given)
+            }
+            Runs::FallsBack => {
+                let given = self.plain(asker, &values, into);
+                let made = self.made_by(asker, &functions, &given);
+                given.either(made, move || {
+                    format!("{} answers one of several things", short(call.real))
+                })
+            }
+            Runs::MakesOr => {
+                let (given, other) = values.split_at(1.min(values.len()));
+                let given = self.each(asker, given, into, false);
+                let made = self.made_by(asker, &functions, &given);
+                if other.is_empty() {
+                    made
+                } else {
+                    let other = self.each(asker, other, &[], false);
+                    made.either(other, move || {
+                        format!("{} answers one of several things", short(call.real))
+                    })
+                }
+            }
+            Runs::Untold => Ways::open(move || {
+                let real = short(call.real);
+                format!(
+                    "what {real} does with the function that it is handed is not told"
+                )
+            }),
         };
-        match fits("unwrap_or_default", call.real) {
-            true => given.unsure(|| "it may be the empty value".to_owned()),
-            false => given,
+        // Which piece of it is read behind the call is told, but not which of them came from where.
+        if !whole && rest.read_a_piece() {
+            return answer.one_piece(move || {
+                format!("one piece of what {} answers is read", short(call.real))
+            });
+        }
+        answer
+    }
+
+    /// What a function of the language answers of these things that it is given, where it runs none of them.
+    fn plain(
+        &mut self,
+        asker: Asker<'p, 'f>,
+        values: &[usize],
+        rest: &[Step<&'f str>],
+    ) -> Ways<'p, 'f> {
+        let real = asker.call.real;
+        let first = values.get(..1).unwrap_or_default();
+        match Answers::of(real, values.len()) {
+            Answers::All => self.each(asker, values, rest, false),
+            Answers::Piece => self.each(asker, values, rest, true),
+            Answers::PieceOfFirst => self.each(asker, first, rest, true),
+            Answers::First if fits("unwrap_or_default", real) => self
+                .each(asker, first, rest, false)
+                .unsure(|| "it may be the empty value".to_owned()),
+            Answers::First => self.each(asker, first, rest, false),
+            Answers::One => {
+                let mut all: Option<Ways<'p, 'f>> = None;
+                for at in values {
+                    let one = self.each(asker, &[*at], rest, false);
+                    all = Some(match all {
+                        Some(all) => all.either(one, move || {
+                            format!("{} answers one of several things", short(real))
+                        }),
+                        None => one,
+                    });
+                }
+                all.unwrap_or_else(Ways::nothing)
+            }
+            Answers::Nothing => Ways::empty(),
+            // It works with what it is given alone.
+            Answers::Untold => self.each(asker, values, &[], false).unsure(move || {
+                format!(
+                    "which of what it is given {} answers is not told",
+                    short(real)
+                )
+            }),
         }
     }
 
-    /// What is made of these, of each of which one piece alone may be read.
-    fn pieces(
+    /// What is made of these things that a function of the language is given; `piece`: of one piece of each.
+    fn each(
         &mut self,
-        frame: Frame,
-        spot: Spot,
-        call: &'p Call<&'f str>,
-        args: &'p [Value<&'f str>],
+        asker: Asker<'p, 'f>,
+        values: &[usize],
+        rest: &[Step<&'f str>],
+        piece: bool,
     ) -> Ways<'p, 'f> {
+        let Asker { frame, spot, call } = asker;
+        let inside = looks_in(call.real);
         let mut all: Option<Ways<'p, 'f>> = None;
-        for arg in args {
-            let one = self.value(frame, spot, arg, &[]).one_piece(move || {
-                format!("{} may answer something else in it", short(call.real))
-            });
+        for &at in values {
+            if !piece && all.as_ref().is_some_and(Ways::settled) {
+                return all.unwrap_or_default().in_part();
+            }
+            let steps = match &inside {
+                Some(inside) if at == 0 => inside.steps(rest),
+                _ => Vec::new(),
+            };
+            let one = self.value(frame, spot, &call.args[at], &steps);
+            let one = match piece {
+                true => one.one_piece(move || {
+                    format!("{} may answer something else in it", short(call.real))
+                }),
+                false => one,
+            };
             all = Some(match all {
                 Some(all) => all.beside(one),
                 None => one,
@@ -699,19 +906,21 @@ impl<'p, 'f> Origin<'p, 'f> {
         all.unwrap_or_else(Ways::nothing)
     }
 
-    /// What a call answers that gives back one of the things that it is given.
-    fn one_of(
+    /// What the functions that a function of the language is handed make of what it gives them, `given`.
+    fn made_by(
         &mut self,
-        frame: Frame,
-        spot: Spot,
-        call: &'p Call<&'f str>,
+        asker: Asker<'p, 'f>,
+        functions: &[usize],
+        given: &Ways<'p, 'f>,
     ) -> Ways<'p, 'f> {
+        let real = asker.call.real;
         let mut all: Option<Ways<'p, 'f>> = None;
-        for arg in &call.args {
-            let one = self.value(frame, spot, arg, &[]);
+        for at in functions {
+            let handed = self.handed(asker.spot, &asker.call.args[*at]);
+            let one = handed.makes(real, given.clone());
             all = Some(match all {
                 Some(all) => all.either(one, move || {
-                    format!("{} answers one of several things", short(call.real))
+                    format!("{} answers one of several things", short(real))
                 }),
                 None => one,
             });
@@ -739,92 +948,90 @@ impl<'p, 'f> Origin<'p, 'f> {
             let back = self.given_back(body, rest);
             return self.filled(frame, spot, call, back);
         }
-        let mut given = match is_language(call.real) {
-            true => self.language_answers(frame, spot, call),
-            false => self.pieces(frame, spot, call, &call.args),
-        };
-        let args = call.args.iter();
-        let made: Vec<_> = args
-            .filter_map(|arg| self.closure_makes(spot, arg))
-            .collect();
-        if made.iter().any(Ways::takes_a_piece) {
-            given = match hands_on(call.real) {
-                true => self.pieces(frame, spot, call, &call.args),
-                false => given.one_piece(move || {
-                    format!("the closure of {} reads one piece", short(call.real))
-                }),
+        if call.to.is_empty() {
+            return Ways::open(|| "a function that was handed on makes it".to_owned());
+        }
+        if !is_language(call.real) {
+            let why = match program.bodies_of(call.real) {
+                _ if call.dynamic => "a trait's function of some type",
+                [] => "in a crate that was not read",
+                _ => "and several functions have this path",
             };
+            return Ways::open(move || format!("{} makes it, {why}", short(call.real)));
         }
-        // Which piece of it is read behind the call is told, but not which of them came from where.
-        if rest.iter().any(Step::is_piece) {
-            given = given.one_piece(move || {
-                format!("one piece of what {} answers is read", short(call.real))
-            });
-        }
-        // Whether the answer is what is handed in or what the closure makes of it is the callee's to say.
-        if made.iter().any(Ways::lacks) {
-            given = given.unsure(move || {
-                format!("{} may answer what its closure makes", short(call.real))
-            });
-        }
-        let runs = call.types.iter().find(|of| self.runs_otherwise(of, call));
-        if let Some(of) = runs {
-            given = given.unsure(move || {
-                let real = short(call.real);
-                format!("{real} may answer what a function of {} makes", short(of))
-            });
-        }
-        let doubt = if call.to.is_empty() {
-            return given.doubted(|| "a function that was handed on makes it".to_owned());
-        } else if call.dynamic {
-            "a trait's function of some type"
-        } else if !self.program.bodies_of(call.real).is_empty() {
-            "and several functions have this path"
-        } else if is_cell(call.real) {
-            return given.unsure_all(move || {
+        if is_cell(call.real) {
+            return Ways::open(move || {
                 let made = short(call.real);
                 format!("{made} makes it, out of a cell or a lock, which others may fill")
             });
-        } else if is_outside(call.real) {
-            return given.unsure_all(move || {
+        }
+        if is_outside(call.real) {
+            return Ways::open(move || {
                 format!("{} reads it from outside of the program", short(call.real))
             });
-        } else if is_language(call.real) {
-            return given;
-        } else {
-            "in a crate that was not read"
-        };
-        given.doubted(move || format!("{} makes it, {doubt}", short(call.real)))
+        }
+        let mut given = self.language_answers(Asker { frame, spot, call }, rest);
+        for of in &call.types {
+            let (other, from_there) = self.runs_otherwise(of, call);
+            let why = move || {
+                let real = short(call.real);
+                format!("{real} may answer what a function of {} makes", short(of))
+            };
+            if other {
+                given = given.unsure(why);
+            }
+            if from_there {
+                given = given.doubted(why);
+            }
+        }
+        match call.dynamic {
+            true => given.doubted(move || {
+                format!(
+                    "{} makes it, a trait's function of some type",
+                    short(call.real)
+                )
+            }),
+            false => given,
+        }
     }
 
-    /// What `value` gives back, where it is a closure or a function of ours.
-    fn closure_makes(
-        &mut self,
-        at: Spot,
-        value: &'p Value<&'f str>,
-    ) -> Option<Ways<'p, 'f>> {
+    /// The function that `value` is.
+    fn handed(&mut self, at: Spot, value: &'p Value<&'f str>) -> Handed<'p, 'f> {
         let path = match value {
             Value::Function(path) => Some(*path),
-            Value::Place(place) => self.closure_in(at, place),
+            Value::Place(place) => self.function_in(at, place),
             Value::Fixed(_) | Value::Untold => None,
-        }?;
-        let body = self.program.body(at.body, path)?;
-        Some(self.given_back(body, &[]))
+        };
+        let Some(path) = path else {
+            return Handed::Untold;
+        };
+        if self.source.calls.contains(path) {
+            return Handed::Read(Ways::yes(move || format!("{} makes it", short(path))));
+        }
+        match self.program.body(at.body, path) {
+            Some(body) => Handed::Read(self.given_back(body, &[])),
+            None if is_language(path) => Handed::Language(path),
+            None => Handed::Untold,
+        }
     }
 
     /// Whether code that was not read may run a function of this type which gives back something else than what it is given,
-    /// or writes into what it is lent, as `Display::fmt` does.
-    fn runs_otherwise(&mut self, of: &str, call: &Call<&str>) -> bool {
+    /// or writes into what it is lent, as `Display::fmt` does; and whether that may be from where it is asked about.
+    fn runs_otherwise(&mut self, of: &str, call: &Call<&str>) -> (bool, bool) {
         let program = self.program;
-        program.run_by_others(of, call).any(|body| {
+        let (mut other, mut from_there) = (false, false);
+        for body in program.run_by_others(of, call) {
             let code = &program.bodies[body];
             let mut given = code.locals().iter().skip(1).take(code.facts.args);
-            given.any(|local| local.may_change) || self.given_back(body, &[]).lacks()
-        })
+            let back = self.given_back(body, &[]);
+            other |= given.any(|local| local.may_change) || back.lacks();
+            from_there |= back.says_yes() || back.is_open();
+        }
+        (other, from_there)
     }
 
-    /// The closure that a local which is written once holds.
-    fn closure_in(&self, within: Spot, place: &'p Place<&'f str>) -> Option<&'f str> {
+    /// The closure or the function that a local which is written once holds.
+    fn function_in(&self, within: Spot, place: &'p Place<&'f str>) -> Option<&'f str> {
         let mut place = place;
         let code = &self.program.bodies[within.body];
         // Each local is written once here, so a way through more of them than there are leads in a circle.
@@ -837,9 +1044,25 @@ impl<'p, 'f> Origin<'p, 'f> {
                 at,
             })?;
             match (&write.makes, write.of.as_slice()) {
-                (Makes::Closure(path), _) => return Some(path),
-                (Makes::Same | Makes::Borrow, [Value::Place(from)]) => place = from,
-                _ => return None,
+                (Makes::Closure(path), _)
+                | (Makes::Same | Makes::Borrow, [Value::Function(path)]) => {
+                    return Some(path);
+                }
+                (Makes::Same | Makes::Borrow, [Value::Place(from)])
+                    if from.steps.iter().all(|step| *step == Step::Behind) =>
+                {
+                    place = from;
+                }
+                (
+                    Makes::Same
+                    | Makes::Borrow
+                    | Makes::Made(_)
+                    | Makes::Tuple
+                    | Makes::VariantOf(_)
+                    | Makes::Computed
+                    | Makes::Untold,
+                    _,
+                ) => return None,
             }
         }
         None
@@ -855,9 +1078,20 @@ impl<'p, 'f> Origin<'p, 'f> {
     ) -> Ways<'p, 'f> {
         let mut made = Ways::empty();
         for (at, arg) in call.args.iter().enumerate() {
-            if at != lent {
-                made = made.beside(self.value(frame, spot, arg, &[]));
+            if at == lent {
+                continue;
             }
+            made = made.beside(match call.run.contains(&at) {
+                true => match self.handed(spot, arg) {
+                    Handed::Read(back) => back.unasked(),
+                    Handed::Language(_) => Ways::nothing(),
+                    Handed::Untold => Ways::open(move || {
+                        let real = short(call.real);
+                        format!("the function that {real} is handed is not told")
+                    }),
+                },
+                false => self.value(frame, spot, arg, &[]),
+            });
         }
         made
     }
@@ -905,11 +1139,7 @@ impl<'p, 'f> Origin<'p, 'f> {
 
     /// What a function or a closure gives back to whoever it is handed to, for what it is given beside.
     fn handed_back(&mut self, body: usize) -> Ways<'p, 'f> {
-        let mut back = self.given_back(body, &[]);
-        if !back.take_given().is_empty() {
-            back.add(Ways::nothing());
-        }
-        back
+        self.given_back(body, &[]).unasked()
     }
 
     /// What a body gives back.
@@ -994,6 +1224,7 @@ impl<'p, 'f> Origin<'p, 'f> {
         for &caller in callers {
             let args = program.call(caller).map_or(&[][..], |call| &call.args);
             let Some(arg) = args.get(place.local - 1) else {
+                all.add(Ways::open(move || format!("what {} is not told", to())));
                 continue;
             };
             let up = Frame {

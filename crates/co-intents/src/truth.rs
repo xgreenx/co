@@ -10,6 +10,26 @@ use std::{
     rc::Rc,
 };
 
+/// A way into a value.
+pub(crate) trait Steps {
+    /// Whether it leads to one of several things that lie there beside each other. What a variant of the language holds
+    /// lies there alone.
+    fn read_a_piece(&self) -> bool;
+}
+
+impl Steps for [Step<&str>] {
+    fn read_a_piece(&self) -> bool {
+        self.iter().enumerate().any(|(at, step)| match step {
+            Step::Part(_) | Step::Element => true,
+            Step::Field(_) => {
+                let before = at.checked_sub(1).map(|before| &self[before]);
+                !matches!(before, Some(Step::Variant(_)))
+            }
+            Step::Behind | Step::Variant(_) => false,
+        })
+    }
+}
+
 /// Whether something holds at a place.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Truth {
@@ -158,8 +178,7 @@ impl<'w, 'f> Ways<'w, 'f> {
 
     /// Whether what the function gives back is one piece of what it is given.
     pub(crate) fn takes_a_piece(&self) -> bool {
-        let mut steps = self.given.iter().flat_map(|place| &place.steps);
-        self.picked || steps.any(Step::is_piece)
+        self.picked || self.given.iter().any(|place| place.steps.read_a_piece())
     }
 
     pub(crate) fn open(why: impl Fn() -> String + 'w) -> Self {
@@ -180,6 +199,14 @@ impl<'w, 'f> Ways<'w, 'f> {
     /// Takes out what the ways hang on that their function is given.
     pub(crate) fn take_given(&mut self) -> BTreeSet<Place<&'f str>> {
         mem::take(&mut self.given)
+    }
+
+    /// The same, where whatever its function is given comes from nowhere that is asked about.
+    pub(crate) fn unasked(mut self) -> Self {
+        if !self.take_given().is_empty() {
+            self.add(Self::nothing());
+        }
+        self
     }
 
     /// Adds the ways of another, and tells whether one says what none said yet.
@@ -293,6 +320,16 @@ impl<'w, 'f> Ways<'w, 'f> {
     /// Whether some way says yes, or may once it is known what the function is given.
     pub(crate) fn may_hold(&self) -> bool {
         self.yes.is_some() || self.hangs()
+    }
+
+    /// Whether some way says yes by itself.
+    pub(crate) fn says_yes(&self) -> bool {
+        self.yes.is_some()
+    }
+
+    /// Whether some way is not known.
+    pub(crate) fn is_open(&self) -> bool {
+        self.open.is_some()
     }
 
     /// Whether some way says no or not known.

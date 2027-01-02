@@ -26,6 +26,9 @@ fn one_call_stands_behind_another() {
             ("behind_closure", Open),
             ("behind_handed", Open),
             ("behind_given", Open),
+            ("behind_a_made_closure", Not),
+            ("behind_a_made_check", Open),
+            ("behind_handed_on", Open),
             ("behind_trait", Open),
             ("kept", Open),
             ("waited_for", Open),
@@ -65,6 +68,9 @@ fn one_call_never_stands_behind_another() {
             ("behind_closure", Open),
             ("behind_handed", Open),
             ("behind_given", Open),
+            ("behind_a_made_closure", Holds),
+            ("behind_a_made_check", Open),
+            ("behind_handed_on", Open),
             ("behind_trait", Open),
             ("kept", Open),
             ("waited_for", Open),
@@ -119,7 +125,7 @@ fn what_may_run_it_unseen_is_named() {
         [
             "Iter::for_each is handed a function that runs it, line 242",
             "a function that was handed on runs there, line 254",
-            "Gate::pass is a trait's function, and one type's runs it, line 271",
+            "Gate::pass is a trait's function, and one type's runs it, line 298",
         ]
     );
 }

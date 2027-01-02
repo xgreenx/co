@@ -72,6 +72,20 @@ pub(crate) struct Held<'f> {
     pub(crate) lent: BTreeSet<Place<&'f str>>,
     /// The functions and closures that whoever has it may run.
     pub(crate) runs: BTreeSet<&'f str>,
+    /// The functions that are not the language's and answered something of it.
+    pub(crate) answered: BTreeSet<&'f str>,
+    /// Whether it may run others, which this body does not tell.
+    pub(crate) untold: bool,
+}
+
+/// A local on the way to what another one holds.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct Way {
+    local: usize,
+    /// Whether all on the way to it may hold a borrow.
+    holds: bool,
+    /// Whether it went into a closure, or into a function of ours, whose answer is looked at by itself.
+    taken: bool,
 }
 
 /// What a call is lent and may change.
@@ -175,7 +189,11 @@ impl<'f> Code<'f> {
             .enumerate()
             .filter_map(|(at, block)| match &block.end {
                 End::Call(call) => Some((at, call)),
-                _ => None,
+                End::Switch { .. }
+                | End::Drop { .. }
+                | End::Go(_)
+                | End::Return
+                | End::Dead => None,
             })
     }
 
@@ -314,13 +332,17 @@ impl<'f> Code<'f> {
         blocks
             .flat_map(|block| match &self.blocks()[*block].end {
                 End::Call(call) => call.args.as_slice(),
-                _ => &[],
+                End::Switch { .. }
+                | End::Drop { .. }
+                | End::Go(_)
+                | End::Return
+                | End::Dead => &[],
             })
             .filter(move |value| match value {
                 Value::Place(place) => {
                     self.borrows().get(&place.local).map(|of| of.local) != Some(local)
                 }
-                _ => true,
+                Value::Function(_) | Value::Fixed(_) | Value::Untold => true,
             })
     }
 
@@ -336,28 +358,51 @@ impl<'f> Code<'f> {
     /// What may lie in a local, through all that it is given.
     pub(crate) fn held(&self, local: usize) -> Held<'f> {
         let mut held = Held::default();
-        let mut seen = BTreeSet::from([(local, true)]);
-        // Beside each stands whether all on the way to it may hold a borrow.
-        let mut todo = vec![(local, true)];
-        while let Some((local, holds)) = todo.pop() {
-            let given = self.given_at(local).iter();
-            let mut values: Vec<_> = given
-                .flat_map(|at| self.holding(&mut held, *at, holds))
+        let first = Way {
+            local,
+            holds: true,
+            taken: false,
+        };
+        let mut seen = BTreeSet::from([first]);
+        let mut todo = vec![first];
+        while let Some(way) = todo.pop() {
+            held.untold |= !way.taken && (1..=self.facts.args).contains(&way.local);
+            let given = self.given_at(way.local).iter().map(|at| (*at, way.taken));
+            let given: Vec<_> = given
+                .flat_map(|(at, taken)| {
+                    let (values, closure) = self.holding(&mut held, at, way);
+                    values.iter().map(move |value| (value, taken || closure))
+                })
                 .collect();
-            if self.locals()[local].holds {
-                values.extend(self.put_into(local));
-            }
-            for value in values {
+            let put = self.locals()[way.local].holds;
+            let put = put.then(|| self.put_into(way.local)).into_iter().flatten();
+            for (value, taken) in given.into_iter().chain(put.map(|one| (one, way.taken)))
+            {
                 let place = match value {
                     Value::Place(place) => place,
                     Value::Function(path) => {
                         held.runs.insert(path);
                         continue;
                     }
-                    Value::Fixed(_) | Value::Untold => continue,
+                    Value::Fixed(_) => continue,
+                    Value::Untold => {
+                        held.untold |= !taken;
+                        continue;
+                    }
                 };
-                let next = (place.local, holds && self.locals()[place.local].holds);
-                if !seen.contains(&(place.local, true)) && seen.insert(next) {
+                // What lies in a field may have been put there elsewhere.
+                held.untold |= !taken && place.field().is_some();
+                let next = Way {
+                    local: place.local,
+                    holds: way.holds && self.locals()[place.local].holds,
+                    taken,
+                };
+                let more = Way {
+                    holds: true,
+                    taken: false,
+                    ..next
+                };
+                if !seen.contains(&more) && seen.insert(next) {
                     todo.push(next);
                 }
             }
@@ -365,31 +410,55 @@ impl<'f> Code<'f> {
         held
     }
 
-    /// Takes into `held` what is lent and may run where a local is given something, and answers what it is given.
+    /// Takes into `held` what is lent and may run where a local is given something, and answers what it is given, and whether
+    /// that went into a closure or a function of ours.
     fn holding(
         &self,
         held: &mut Held<'f>,
         (block, at): (usize, usize),
-        holds: bool,
-    ) -> &[Value<&'f str>] {
+        way: Way,
+    ) -> (&[Value<&'f str>], bool) {
         let block = &self.blocks()[block];
         match (block.writes.get(at), &block.end) {
             (Some(write), _) => {
                 match (&write.makes, write.of.as_slice()) {
                     (Makes::Borrow, [Value::Place(of)])
-                        if holds && self.changes(&write.to) =>
+                        if way.holds && self.changes(&write.to) =>
                     {
                         held.lent.insert(of.clone());
                     }
                     (Makes::Closure(path), _) => {
                         held.runs.insert(path);
                     }
-                    _ => {}
+                    (Makes::Untold, _) => held.untold |= !way.taken,
+                    (
+                        Makes::Borrow
+                        | Makes::Same
+                        | Makes::Made(_)
+                        | Makes::Tuple
+                        | Makes::VariantOf(_)
+                        | Makes::Computed,
+                        _,
+                    ) => {}
                 }
-                &write.of
+                (&write.of, matches!(write.makes, Makes::Closure(_)))
             }
-            (None, End::Call(call)) => &call.args,
-            _ => &[],
+            (None, End::Call(call)) => {
+                let ours = !names::is_language(call.real);
+                if !way.taken && ours {
+                    held.answered.insert(call.real);
+                }
+                held.untold |= !way.taken && call.dynamic;
+                (&call.args, ours)
+            }
+            (
+                None,
+                End::Switch { .. }
+                | End::Drop { .. }
+                | End::Go(_)
+                | End::Return
+                | End::Dead,
+            ) => (&[], false),
         }
     }
 
@@ -406,8 +475,8 @@ impl<'f> Code<'f> {
         let calls = self.calls().flat_map(|(block, call)| {
             let at = self.blocks()[block].writes.len();
             let places = call.args.iter().filter_map(|arg| match arg {
-                Value::Place(place) if self.locals()[place.local].holds => Some(place),
-                _ => None,
+                Value::Place(place) => self.locals()[place.local].holds.then_some(place),
+                Value::Function(_) | Value::Fixed(_) | Value::Untold => None,
             });
             let result = call.result.steps.contains(&Step::Behind);
             places
@@ -784,7 +853,11 @@ impl<'f> Program<'f> {
     pub(crate) fn call(&self, spot: Spot) -> Option<&Call<&'f str>> {
         match &self.bodies[spot.body].blocks()[spot.block].end {
             End::Call(call) => Some(call),
-            _ => None,
+            End::Switch { .. }
+            | End::Drop { .. }
+            | End::Go(_)
+            | End::Return
+            | End::Dead => None,
         }
     }
 
@@ -802,7 +875,7 @@ impl<'f> Program<'f> {
         }
         match &self.bodies[spot.body].blocks()[spot.block].end {
             End::Call(Call { line, .. }) | End::Drop { line, .. } => Some(*line),
-            _ => None,
+            End::Switch { .. } | End::Go(_) | End::Return | End::Dead => None,
         }
     }
 
