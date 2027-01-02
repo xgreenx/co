@@ -65,8 +65,14 @@ const HOURLY: SignedDuration = SignedDuration::from_hours(1);
 /// What came of the reading of a note.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Reading {
-    /// It went live or out, and this is what its writer may hear of it.
-    Done(String),
+    /// It went live or out. `said` is the reader's own words, which only the writer may hear; `brief` is a neutral
+    /// sentence of the outcome, safe for whoever stands in for a writer who cannot be reached.
+    Done {
+        /// What its writer hears where the word reaches the writer and nobody else.
+        said: String,
+        /// The neutral outcome, with no word of the reader's, for a stand-in.
+        brief: String,
+    },
     /// None began: the readings of the day cost all that they may.
     Spent,
     /// None began: the settings have none begin by itself.
@@ -229,19 +235,22 @@ impl Unjudged {
             let reading = self.reads.read(id, writer.as_deref(), now);
             // A reading takes minutes, and a rest begins at its end.
             let ended = now.max(self.sends.clock.now());
-            if matches!(reading, Reading::Done(_) | Reading::Failed(_)) {
+            if matches!(reading, Reading::Done { .. } | Reading::Failed(_)) {
                 told.stopped = None;
             }
             match reading {
-                Reading::Done(said) => {
+                Reading::Done { said, brief } => {
                     told.failed.remove(&id);
                     told.spent = None;
                     done = Some(id);
-                    // Whoever would hear it in the writer's place may not open what it quotes.
-                    if let Some(writer) = writer
-                        && self.sends.reaches(&writer)?
-                    {
-                        tells.push(Tell::notice(To::chat(writer), said, Wake::Ride));
+                    if let Some(writer) = writer {
+                        // The reader's words go only where the writer themselves hears them; whoever stands in for a
+                        // writer who is off may not open what they quote, and hears the neutral outcome alone.
+                        let text = match self.sends.reaches(&writer)? {
+                            true => said,
+                            false => brief,
+                        };
+                        tells.push(Tell::notice(To::chat(writer), text, Wake::Ride));
                     }
                 }
                 Reading::Spent => {

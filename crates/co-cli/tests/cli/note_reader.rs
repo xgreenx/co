@@ -861,7 +861,9 @@ fn the_daemon_reads_a_note_that_rests_on_a_message_and_tells_who_may_open_it() -
         let desk = Desk::open()?;
         desk.rests_on_message()?;
         let own = Own::of(&desk, to, None)?;
-        let Reading::Done(said) = own.read(&desk, &Found::Outdated.stream(rest))? else {
+        let Reading::Done { said, .. } =
+            own.read(&desk, &Found::Outdated.stream(rest))?
+        else {
             return Err("it is read".into());
         };
         let asked = fs::read_to_string(desk.folder("home/asked"))?;
@@ -890,7 +892,7 @@ fn what_the_reader_writes_by_a_message_the_writer_may_not_open_stays_out_of_the_
     desk.rests_on_message()?;
     let own = Own::of(&desk, "local_bob", None)?;
     let read = own.read(&desk, &Found::Outdated.stream(mended))?;
-    assert!(matches!(read, Reading::Done(_)), "{read:?}");
+    assert!(matches!(read, Reading::Done { .. }), "{read:?}");
     assert_eq!(desk.note()?.0, State::Ended(End::Moved(Ending::Refused)));
     assert!(!fs::read_to_string(desk.folder(LOG))?.contains("60 s"));
 
@@ -931,13 +933,35 @@ fn the_daemon_reads_within_the_dollars_of_a_day() -> Outcome {
     )?;
     let sound = Found::Sound.stream(REST);
     let read = own.read(&desk, &sound)?;
-    assert!(matches!(read, Reading::Done(_)), "{read:?}");
+    assert!(matches!(read, Reading::Done { .. }), "{read:?}");
     // A tenth of a dollar is gone, so another whole one fits; what never said its price counts whole.
     desk.wait(Desk::form("run waits 30 s.", Vec::new(), None)?)?;
     let silent = own.read(&desk, "")?;
     assert!(matches!(silent, Reading::Failed(_)), "{silent:?}");
     assert_eq!(desk.note()?.0, State::Waiting);
     assert_eq!(own.read(&desk, &sound)?, Reading::Spent);
+    Ok(())
+}
+
+/// A reading whose claude never started made no call and cost nothing, so the day's whole reservation comes back to the
+/// purse. Break: count it whole, and the next reading of the day is refused though none has run.
+#[test]
+fn a_reading_that_never_started_counts_nothing() -> Outcome {
+    let settings = "model = \"claude-opus-5-6\"\ndollars = 1.0\ndollars_a_day = 1.95\n[repositories]\n";
+    let desk = Desk::open()?;
+    let own = Own::of(&desk, "local_dev-1", Some(settings))?;
+    let claude = desk.folder("bin/claude");
+    fs::remove_file(&claude)?;
+    let stopped = own.read(&desk, "")?;
+    assert!(
+        matches!(stopped, Reading::Stopped(_)),
+        "claude did not start: {stopped:?}"
+    );
+    assert_eq!(desk.note()?.0, State::Waiting, "the note still waits");
+    // The whole reservation came back, so a reading that does run still fits the day.
+    claude.script("#!/bin/sh\ncat > \"$HOME/asked\"\ncat \"$HOME/printed\"\n")?;
+    let read = own.read(&desk, &Found::Sound.stream(REST))?;
+    assert!(matches!(read, Reading::Done { .. }), "{read:?}");
     Ok(())
 }
 
@@ -970,7 +994,7 @@ fn a_message_of_a_closed_task_s_work_reaches_no_reader() -> Outcome {
         desk.rests_on_message()?;
         let own = Own::over(&desk, sent, None)?;
         let read = own.read(&desk, &Found::Sound.stream(REST))?;
-        assert!(matches!(read, Reading::Done(_)), "{read:?}");
+        assert!(matches!(read, Reading::Done { .. }), "{read:?}");
         assert!(!desk.folder("home/asked").exists(), "no session began");
         assert_eq!(desk.note()?.0, State::Ended(End::Moved(Ending::Refused)));
     }

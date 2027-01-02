@@ -76,12 +76,13 @@ impl OwnReader {
         }
     }
 
-    /// Reads the note `id` and moves it: what its writer may hear.
+    /// Reads the note `id` and moves it: the reader's words for its writer, a neutral sentence of the outcome for a
+    /// stand-in, and what the reading cost.
     fn settle(
         &self,
         id: NoteId,
         writer: Option<&str>,
-    ) -> Result<(String, f64), Unsettled> {
+    ) -> Result<(String, String, f64), Unsettled> {
         let seat = Session {
             id: writer.unwrap_or(WATCHER).to_owned(),
             claude: None,
@@ -108,8 +109,11 @@ impl OwnReader {
         if is_live {
             company.note_tasks(&self.store, &mut io::sink());
         }
+        let went = if is_live { "live" } else { "turned away" };
+        let brief = format!("{id} is {went}.");
         Ok((
             String::from_utf8_lossy(&said).trim_end().to_owned(),
+            brief,
             dollars,
         ))
     }
@@ -136,7 +140,7 @@ impl ReadsNotes for OwnReader {
             }
         }
         let (reading, dollars) = match self.settle(id, writer) {
-            Ok((said, dollars)) => (Reading::Done(said), Some(dollars)),
+            Ok((said, brief, dollars)) => (Reading::Done { said, brief }, Some(dollars)),
             Err(Unsettled {
                 why,
                 stops_all,

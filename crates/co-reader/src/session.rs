@@ -405,6 +405,11 @@ impl ReadError {
         }
     }
 
+    /// Whether claude never started, so the reading made no call and cost nothing.
+    pub fn never_ran(&self) -> bool {
+        matches!(self, ReadError::Run(RunError::Spawn { .. }))
+    }
+
     /// Whether it keeps every note from a verdict for now, and not the one that was read alone.
     pub fn stops_all(&self) -> bool {
         match self {

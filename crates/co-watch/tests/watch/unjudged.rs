@@ -75,7 +75,10 @@ impl ReadsNotes for Scripted {
         let writer = writer.map(str::to_owned);
         self.asked.lock().expect("the asks").push((id, writer));
         let says = self.says.lock().expect("the words").get(&id).cloned();
-        says.unwrap_or_else(|| Reading::Done(format!("{id} is live")))
+        says.unwrap_or_else(|| Reading::Done {
+            said: format!("{id} is live"),
+            brief: format!("{id} went live"),
+        })
     }
 }
 
@@ -347,7 +350,13 @@ fn what_stops_every_reading_counts_for_no_note_and_is_told_once() -> Outcome {
     let kept = case.desk.duties.records.told::<Unjudged>()?;
     assert_eq!(kept.map(|kept| kept.failed.len()), Some(0));
 
-    case.says(first, Reading::Done("live".into()));
+    case.says(
+        first,
+        Reading::Done {
+            said: "live".into(),
+            brief: "live".into(),
+        },
+    );
     let (read, _, due) = case.pass("2026-12-22T17:10:00+00:00")?;
     assert_eq!(read, [first]);
     assert_eq!(
@@ -358,17 +367,28 @@ fn what_stops_every_reading_counts_for_no_note_and_is_told_once() -> Outcome {
     Ok(())
 }
 
-/// The words may quote a message that the writer alone was found to be able to open. Break: send them to the managers in the place of a
-/// writer who is off.
+/// The reader's words may quote a message that the writer alone was found to be able to open, so whoever stands in for a
+/// writer who is off hears the neutral outcome alone. Breaks: send the reader's words to the managers in the writer's
+/// place, or send the off writer nothing.
 #[test]
-fn a_writer_who_is_off_hears_nothing_and_neither_does_anybody_else() -> Outcome {
+fn a_writer_who_is_off_hears_the_neutral_outcome_alone() -> Outcome {
     let case = Case::open();
     case.desk.hire("local_boss", "boss", "manager");
     let note = case.note("ada")?;
     case.desk.at(KEPT);
     let mut duties = case.duty();
     duties.sends.settings = settings(off("ada"));
-    assert_eq!(duties.pass(&mut None, KEPT.parse()?)?, []);
+    let told = duties.pass(&mut None, KEPT.parse()?)?;
+    let [tell] = told.as_slice() else {
+        return Err(format!("one word: {told:?}").into());
+    };
+    assert_eq!(tell.address, "local_ada");
+    assert_eq!(
+        tell.text,
+        format!("{note} went live"),
+        "the neutral brief, not the reader's words"
+    );
+    assert_eq!((tell.wake, tell.notice), (Wake::Ride, true));
     let asked = case.reads.asked.lock().expect("the asks");
     assert_eq!(*asked, [(note, Some("local_ada".to_owned()))]);
     Ok(())
@@ -394,7 +414,13 @@ fn a_spent_day_is_no_failed_reading() -> Outcome {
         let failed = told()?.map(|told| told.failed.len());
         assert_eq!(failed.unwrap_or_default(), 0);
     }
-    case.says(note, Reading::Done("live".into()));
+    case.says(
+        note,
+        Reading::Done {
+            said: "live".into(),
+            brief: "live".into(),
+        },
+    );
     assert_eq!(case.pass("2026-12-23T00:10:00+00:00")?.0, [note]);
     assert_eq!(told()?, None);
     Ok(())
