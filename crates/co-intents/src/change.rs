@@ -10,7 +10,6 @@ use crate::{
         short,
     },
     program::Program,
-    run::Refused,
     truth::Truth,
 };
 use std::{
@@ -86,7 +85,7 @@ impl TouchedFile {
         if self.puts_in(line) {
             return None;
         }
-        let above = self.parts.iter().filter(|part| part.new.end <= line).last();
+        let above = self.parts.iter().rfind(|part| part.new.end <= line);
         Some(above.map_or(line, |part| line - part.new.end + part.old.end))
     }
 

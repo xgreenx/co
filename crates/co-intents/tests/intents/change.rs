@@ -124,29 +124,36 @@ fn since(
         .expect("an answer")
 }
 
-fn change(answer: &Answer) -> &Change {
-    let change = answer.change.as_ref().expect("a change");
-    change.as_ref().expect("the base runs it")
+trait Compared {
+    fn compared(&self) -> &Change;
+    /// Each place that differs: its function, its line, and how it stood and stands.
+    fn differs(&self) -> Vec<(&str, u32, &'static str, &'static str)>;
 }
 
-/// Each place that differs: its function, its line, and how it stood and stands.
-fn differs(answer: &Answer) -> Vec<(&str, u32, &'static str, &'static str)> {
-    let said = |stands: &Stands| match stands {
-        Stands::Absent => "-",
-        Stands::NotRead(_) => "not read",
-        Stands::NotMeant => "not meant",
-        Stands::Untouched => "untouched",
-        Stands::Unclear(_) => "unclear",
-        Stands::Is(Truth::Holds) => "yes",
-        Stands::Is(Truth::DoesNotHold(_)) => "no",
-        Stands::Is(_) => "open",
-    };
-    let all = change(answer).differs.iter();
-    all.map(|one| {
-        let function = one.function.rsplit("::").next().unwrap_or_default();
-        (function, one.line, said(&one.was), said(&one.is))
-    })
-    .collect()
+impl Compared for Answer {
+    fn compared(&self) -> &Change {
+        let change = self.change.as_ref().expect("a change");
+        change.as_ref().expect("the base runs it")
+    }
+
+    fn differs(&self) -> Vec<(&str, u32, &'static str, &'static str)> {
+        let said = |stands: &Stands| match stands {
+            Stands::Absent => "-",
+            Stands::NotRead(_) => "not read",
+            Stands::NotMeant => "not meant",
+            Stands::Untouched => "untouched",
+            Stands::Unclear(_) => "unclear",
+            Stands::Is(Truth::Holds) => "yes",
+            Stands::Is(Truth::DoesNotHold(_)) => "no",
+            Stands::Is(_) => "open",
+        };
+        let all = self.compared().differs.iter();
+        all.map(|one| {
+            let function = one.function.rsplit("::").next().unwrap_or_default();
+            (function, one.line, said(&one.was), said(&one.is))
+        })
+        .collect()
+    }
 }
 
 /// Breaks: take a new no for the old one that was mended in the same lines; or count a guard that went as no change.
@@ -163,7 +170,7 @@ fn a_change_shows_what_is_new_gone_and_otherwise() {
         ("goes", 16, "yes", "-"),
         ("mended", 19, "no", "-"),
     ];
-    assert_eq!((differs(&answer), change(&answer).same), (all.into(), 1));
+    assert_eq!((answer.differs(), answer.compared().same), (all.into(), 1));
     assert_eq!(answer.outcome(), Outcome::No);
     let code = |_: &str, line| Some(format!("    line {line}\n"));
     let text = answer.told_with(Shown::default(), &code).to_string();
@@ -180,7 +187,7 @@ fn a_change_shows_what_is_new_gone_and_otherwise() {
     // The place that no line of the change stands around is left out, and a line that went touches its function.
     let chosen = GUARDED.replace("must", "where changed\nmust");
     let answer = since(&chosen, &before, &after, &touched);
-    assert_eq!((differs(&answer), change(&answer).same), (all.into(), 0));
+    assert_eq!((answer.differs(), answer.compared().same), (all.into(), 0));
     assert!(
         answer.to_string().contains("only touched functions"),
         "{answer}"
@@ -196,7 +203,7 @@ fn what_stands_on_untouched_lines_is_as_before() {
         &BEFORE.replace("pub fn mended", "// More.\npub fn held"),
     )];
     let answer = since(GUARDED, &before, &after, &touched(&[(18..19, 18..20)]));
-    assert_eq!((differs(&answer), change(&answer).same), (vec![], 4));
+    assert_eq!((answer.differs(), answer.compared().same), (vec![], 4));
     assert_eq!(answer.outcome(), Outcome::Yes, "{answer}");
 }
 
@@ -242,18 +249,19 @@ fn what_one_end_does_not_tell_is_said() {
 
     let before = [other];
     let answer = since(GUARDED, &before, &both, &touched);
-    let untold = differs(&answer)
+    let untold = answer
+        .differs()
         .iter()
         .all(|(_, _, was, _)| *was == "not read");
     assert_eq!(
-        (untold, change(&answer).differs.len()),
+        (untold, answer.compared().differs.len()),
         (true, 5),
         "{answer}"
     );
     assert_eq!(answer.outcome(), Outcome::Open);
     let gone = since(GUARDED, &both, &before, &touched);
     assert!(
-        differs(&gone).iter().all(|(.., is)| *is == "not read"),
+        gone.differs().iter().all(|(.., is)| *is == "not read"),
         "{gone}"
     );
 
@@ -270,7 +278,7 @@ fn what_one_end_does_not_tell_is_said() {
     );
     let answer = since(GUARDED, &before, &both, &touched);
     assert!(
-        differs(&answer).iter().all(|(_, _, was, _)| *was == "-"),
+        answer.differs().iter().all(|(_, _, was, _)| *was == "-"),
         "{answer}"
     );
     assert_eq!(answer.outcome(), Outcome::No);
@@ -286,7 +294,7 @@ fn what_is_not_kept_or_not_finished_is_not_compared() {
     };
     let answer = since(GUARDED, &code, &code, &touched);
     assert_eq!(
-        (change(&answer).same, answer.outcome()),
+        (answer.compared().same, answer.outcome()),
         (0, Outcome::Open),
         "{answer}"
     );
