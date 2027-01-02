@@ -217,13 +217,13 @@ impl Differs {
         }
     }
 
-    /// Whether the check does not hold there for the change.
-    pub(crate) fn is_no(&self) -> bool {
+    /// Whether the check does not hold there now, and the facts of both ends tell of it.
+    pub fn is_no(&self) -> bool {
         self.how() != How::Untold && matches!(self.is, Stands::Is(Truth::DoesNotHold(_)))
     }
 
     /// Whether something about it is not known.
-    pub(crate) fn is_open(&self) -> bool {
+    pub fn is_open(&self) -> bool {
         let known = match &self.is {
             Stands::Is(truth) => {
                 matches!(truth, Truth::Holds | Truth::DoesNotHold(_))

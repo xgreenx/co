@@ -93,6 +93,7 @@ use std::{
     },
     path::Path,
     rc::Rc,
+    time::Instant,
 };
 use thiserror::Error;
 
@@ -416,14 +417,19 @@ impl Check {
         self.run_since_within(base, head, Bound::default())
     }
 
-    /// The same, with another end for each of the two.
+    /// The same, with another end: each of the two may take its steps, and both share its time.
     pub fn run_since_within<'f>(
         &self,
         base: &Program<'_>,
         head: &Program<'f>,
         bound: Bound,
     ) -> Result<Answer, Refused> {
+        let since = Instant::now();
         let (mut answer, is) = self.stands(head, bound, false)?;
+        let bound = Bound {
+            time: bound.time.saturating_sub(since.elapsed()),
+            ..bound
+        };
         let none = Touched::default();
         let touched = head.touched.unwrap_or(&none);
         answer.change = Some(match self.stands(base, bound, true) {

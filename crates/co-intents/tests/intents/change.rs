@@ -24,7 +24,10 @@ use co_intents::{
 use std::{
     fs,
     ops::Range,
-    time::Duration,
+    time::{
+        Duration,
+        Instant,
+    },
 };
 
 const BEFORE: &str = "\
@@ -320,6 +323,31 @@ fn what_is_not_kept_or_not_finished_is_not_compared() {
     };
     let program = Program::new(&code);
     let answer = checks[0].run_since_within(&program, &program, bound);
+    assert_eq!(answer.expect("an answer").outcome(), Outcome::Unfinished);
+}
+
+/// Breaks: give the base a clock of its own, so that a check of both ends takes twice its time.
+#[test]
+fn both_ends_share_the_time() {
+    let callers: String = (0..400)
+        .map(|at| {
+            format!(
+                "pub fn all{at}(s: &Store) {{\n    s.checked();\n    s.write();\n}}\n"
+            )
+        })
+        .collect();
+    let code = [facts("shop", &format!("{BEFORE}{callers}"))];
+    let check = &Check::read(GUARDED).expect("a check")[0];
+    check.run(&Program::new(&code)).expect("the first answer");
+    let (base, head) = (Program::new(&code), Program::new(&code));
+    let alone = Instant::now();
+    check.run(&Program::new(&code)).expect("the answer of one");
+    // Enough for either by itself, and too little for the two.
+    let bound = Bound {
+        time: alone.elapsed() * 5 / 4,
+        ..Bound::default()
+    };
+    let answer = check.run_since_within(&base, &head, bound);
     assert_eq!(answer.expect("an answer").outcome(), Outcome::Unfinished);
 }
 

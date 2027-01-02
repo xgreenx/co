@@ -8,7 +8,7 @@ use std::{
     },
 };
 
-/// How far one check goes. What it has not reached by then is not known, and the answer says so.
+/// How far one check goes, over both ends of a change too. What it has not reached by then is not known, and the answer says so.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Bound {
     /// How many steps of work it may take, the same on each machine. A look at a value is one and stays in memory, with
