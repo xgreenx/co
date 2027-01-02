@@ -40,6 +40,7 @@ use co_callers::{
     OnLines,
     Place,
     Shelf,
+    TypePart,
     What,
     Written,
     is_script,
@@ -1034,6 +1035,7 @@ impl Indexed {
         let elsewhere = within.map(|_| match self.meant(word, None) {
             Meant::One(_, others) => others.len() + 1,
             Meant::Several(all) => all.len(),
+            Meant::Parts(all) => all.len(),
             Meant::File(..) | Meant::Files(_) | Meant::Nothing => 0,
         });
         let mut told = match elsewhere {
@@ -1190,7 +1192,8 @@ impl Indexed {
         self.index.nearest(word, within.map(|one| &one.files))
     }
 
-    /// Those of the types `owner` whose own code names `part`; none where none does.
+    /// Those of the types `owner` whose own code names `part`, where the index does not tell their variants and fields; none where
+    /// none does.
     fn with_part(
         &self,
         source: &mut Source<'_>,
@@ -1202,6 +1205,8 @@ impl Indexed {
             Meant::Several(all) => all.clone(),
             _ => return Ok(None),
         };
+        let untold = |item: &Listed| !self.tells_parts(item);
+        let all: Vec<Listed> = all.into_iter().filter(untold).collect();
         let texts = source.texts(all.iter().map(|item| &*item.at.file).collect())?;
         let is_end = |sign: char| !(sign.is_alphanumeric() || sign == '_');
         let names = |line: &str| {
@@ -1221,6 +1226,19 @@ impl Indexed {
             1 => Some(Meant::One(with.remove(0), Vec::new())),
             _ => Some(Meant::Several(with)),
         })
+    }
+
+    /// Whether the index tells each variant and field of `item` as the code stands here.
+    fn tells_parts(&self, item: &Listed) -> bool {
+        self.index.tells_parts(item) && !self.differ.contains(&item.at.file)
+    }
+
+    /// The type `of` with who names its `part`.
+    fn part(&self, of: &Listed, part: &TypePart) -> Wanted {
+        Wanted {
+            head: format!("\n## `{}::{}`, {}\n", of.name, part.name, part.kind),
+            ..self.wanted(of, self.index.around_part(of, part))
+        }
     }
 
     /// Each side of the choice `word` with what it means, where the index answers all of them; none for any other.
@@ -1941,9 +1959,20 @@ impl Indexed {
                     let path = of.rsplit_once("::").map_or("", |(path, _)| path);
                     let part = name.strip_prefix(path).unwrap_or(name);
                     let part = part.trim_start_matches("::");
+                    let is_told = match &nearest.owner {
+                        Meant::One(one, _) => self.tells_parts(one),
+                        Meant::Several(all) => {
+                            all.iter().all(|one| self.tells_parts(one))
+                        }
+                        _ => false,
+                    };
+                    let may_be = match is_told {
+                        true => "which is no variant and no field there",
+                        false => "which may be a variant, a field or none at all",
+                    };
                     writeln!(
                         found.told,
-                        "\n{none}, which may be a variant, a field or none at all. `{of}` follows, with all who name it, whichever \
+                        "\n{none}, {may_be}. `{of}` follows, with all who name it, whichever \
                          part they use, and behind it the other lines that hold `{part}`:"
                     )
                     .ok();
@@ -1969,7 +1998,7 @@ impl Indexed {
                     .ok();
                 }
             }
-            let listed = found.listed.len();
+            let (listed, lists) = (found.listed.len(), found.lists.len());
             match meant {
                 Meant::One(item, others) => {
                     let near = match lines {
@@ -1981,6 +2010,9 @@ impl Indexed {
                 }
                 Meant::Several(all) => {
                     found.add_several(self, (name, &place), &all, &mut source)?;
+                }
+                Meant::Parts(all) => {
+                    found.add_parts(self, (name, &place), &all, &mut source)?;
                 }
                 Meant::File(file, holds) => {
                     let text = source.text(&file).unwrap_or_else(|error| {
@@ -2056,7 +2088,7 @@ impl Indexed {
                     },
                 },
             }
-            if found.listed.len() > listed {
+            if found.listed.len() > listed || found.lists.len() > lists {
                 let same = names.iter_mut().filter(|one| one.text == letters.text);
                 same.for_each(|one| one.lacks_users = true);
             }
@@ -2314,6 +2346,44 @@ impl Found {
             lines: all.listed(LISTED),
         });
         self.listed.extend(all.iter().cloned());
+        Ok(())
+    }
+
+    /// Adds the variants and fields `all` that `word` means in `place`, each with its type and who names it, where the types are
+    /// short or it is one alone, else a line for each.
+    fn add_parts(
+        &mut self,
+        indexed: &Indexed,
+        (word, place): (&str, &str),
+        all: &[(Listed, TypePart)],
+        source: &mut Source<'_>,
+    ) -> Result<(), Refusal> {
+        let is_few = all.len() <= LISTED;
+        let types = all.iter().take(LISTED);
+        let types = types.map(|(of, _)| indexed.wanted(of, indexed.index.alone(of)));
+        let types: Vec<Wanted> = types.collect();
+        if all.len() == 1 || (is_few && indexed.size(source, &types)? <= SEVERAL) {
+            let parts = all.iter().map(|(of, part)| indexed.part(of, part));
+            self.items.extend(parts);
+            return Ok(());
+        }
+        let title = format!("Variants and fields called `{word}`{place}");
+        let lines = all.iter().take(LISTED).map(|(of, part)| {
+            let file = of.at.file.escape_debug();
+            format!(
+                "- `{}::{}` {file}:{}, {}\n",
+                of.name, part.name, part.line, part.kind
+            )
+        });
+        self.lists.push(List {
+            head: format!(
+                "\n{title}: {}. Ask for one by its type, as `<type>::{word}`, and who names it is told.\n",
+                all.len()
+            ),
+            title,
+            count: all.len(),
+            lines: lines.collect(),
+        });
         Ok(())
     }
 }

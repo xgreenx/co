@@ -455,6 +455,13 @@ impl Indexed {
             Meant::One(one, _) => return Ok(vec![item(&one)]),
             Meant::Several(all) if all.len() > ITEMS => return Ok(Vec::new()),
             Meant::Several(all) => return Ok(all.iter().map(item).collect()),
+            Meant::Parts(all) if all.len() > ITEMS => return Ok(Vec::new()),
+            Meant::Parts(all) => {
+                let lines = all.into_iter().map(|(of, part)| {
+                    Subject::Lines(of.at.file, part.line..part.line + 1)
+                });
+                return Ok(lines.collect());
+            }
             Meant::File(file, _) => return Ok(vec![Subject::File(file)]),
             Meant::Files(files) if files.len() > ITEMS => return Ok(Vec::new()),
             Meant::Files(files) => {

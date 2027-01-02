@@ -21,6 +21,7 @@ use crate::{
         How,
         Index,
         Item,
+        TypePart,
         What,
     },
     known::Known,
@@ -259,6 +260,7 @@ impl Index {
                 off: true,
                 tested: false,
                 callers: Vec::new(),
+                parts: None,
             }));
         let named = Elsewhere::of(compiled, &files, &test_files)?;
         let lints = Lints::of(compiled, &crates, (&index.items, &served), &named, &rules);
@@ -645,6 +647,20 @@ struct Uses<'s> {
     tests: BTreeSet<&'s str>,
 }
 
+/// The items of a file, each with its first and last line: of two that begin on one line the inner one comes last.
+struct Within(Vec<(u32, u32, u32)>);
+
+impl Within {
+    /// The innermost item on `line`.
+    fn innermost(&self, line: u32) -> Option<u32> {
+        let before = self.0.partition_point(|(first, ..)| *first <= line);
+        let mut around = self.0.iter().take(before).rev();
+        around
+            .find(|(_, last, _)| *last >= line)
+            .map(|(.., item)| *item)
+    }
+}
+
 /// The items of an index in the making.
 pub(crate) struct Items<'c, 's> {
     pub(crate) code: &'c Code<'s>,
@@ -708,9 +724,11 @@ impl<'c, 's> Items<'c, 's> {
                 off: false,
                 tested: false,
                 callers: Vec::new(),
+                parts: None,
             });
         }
         items.join_calls();
+        items.join_parts();
         items.join_traits();
         items
     }
@@ -732,30 +750,91 @@ impl<'c, 's> Items<'c, 's> {
         }
     }
 
+    /// The items that `document` holds.
+    fn within(&self, document: &Document<'s>) -> Within {
+        let code = self.code;
+        let mut within: Vec<(u32, u32, u32)> = document
+            .names
+            .iter()
+            .filter_map(|name| {
+                let lines = name.defines.as_ref()?;
+                let known = code.defined.get(name.symbol)?;
+                if is_build_script(document.file) && !is_build_script(known.file) {
+                    return None;
+                }
+                Some((
+                    *lines.start(),
+                    *lines.end(),
+                    *self.by_symbol.get(name.symbol)?,
+                ))
+            })
+            .collect();
+        // Of two that begin on one line the inner one comes last.
+        within
+            .sort_unstable_by_key(|(first, last, item)| (*first, Reverse(*last), *item));
+        Within(within)
+    }
+
+    /// Gives each type its variants and fields, with the items whose code names them.
+    fn join_parts(&mut self) {
+        let code = self.code;
+        let all = || {
+            let documents = code.documents.iter();
+            documents.flat_map(|document| {
+                document.parts.iter().map(move |part| (document, part))
+            })
+        };
+        let mut places: HashMap<(&str, &str), (usize, usize)> = HashMap::new();
+        for (_, part) in all() {
+            let Some(kind) = part.defines else {
+                continue;
+            };
+            let number = self.by_symbol.get(part.of).map(|number| *number as usize);
+            if let Some((number, item)) =
+                number.and_then(|number| Some((number, self.items.get_mut(number)?)))
+            {
+                let parts = item.parts.get_or_insert_default();
+                // A crate is compiled once more with its tests.
+                places.entry((part.of, part.name)).or_insert_with(|| {
+                    parts.push(TypePart {
+                        name: part.name.to_owned(),
+                        line: part.line,
+                        kind,
+                        users: Vec::new(),
+                    });
+                    (number, parts.len() - 1)
+                });
+            }
+        }
+        for document in &code.documents {
+            let named = document.parts.iter().filter(|part| part.defines.is_none());
+            let mut named = named.peekable();
+            if named.peek().is_none() {
+                continue;
+            }
+            let within = self.within(document);
+            for part in named {
+                if let Some((number, nth)) = places.get(&(part.of, part.name)).copied()
+                    && let Some(by) = within.innermost(part.line)
+                    && by as usize != number
+                    && let Some(item) = self.items.get_mut(number)
+                    && let Some(known) =
+                        item.parts.as_mut().and_then(|parts| parts.get_mut(nth))
+                {
+                    known.users.push((by, part.line));
+                }
+            }
+        }
+        for part in self.items.iter_mut().filter_map(|item| item.parts.as_mut()) {
+            part.sort_by_key(|part| part.line);
+        }
+    }
+
     /// Reads who names what.
     fn join_calls(&mut self) {
         let code = self.code;
         for document in &code.documents {
-            let mut within: Vec<(u32, u32, u32)> = document
-                .names
-                .iter()
-                .filter_map(|name| {
-                    let lines = name.defines.as_ref()?;
-                    let known = code.defined.get(name.symbol)?;
-                    if is_build_script(document.file) && !is_build_script(known.file) {
-                        return None;
-                    }
-                    Some((
-                        *lines.start(),
-                        *lines.end(),
-                        *self.by_symbol.get(name.symbol)?,
-                    ))
-                })
-                .collect();
-            // Of two that begin on one line the inner one comes last.
-            within.sort_unstable_by_key(|(first, last, item)| {
-                (*first, Reverse(*last), *item)
-            });
+            let within = self.within(document);
             let text = code
                 .texts
                 .get(document.file)
@@ -766,13 +845,7 @@ impl<'c, 's> Items<'c, 's> {
                 let Some(symbol) = code.symbols.get(name.symbol) else {
                     continue;
                 };
-                let before = within.partition_point(|(first, ..)| *first <= name.line);
-                let around = within
-                    .iter()
-                    .take(before)
-                    .rev()
-                    .find(|(_, last, _)| *last >= name.line);
-                let Some((.., by)) = around.copied() else {
+                let Some(by) = within.innermost(name.line) else {
                     continue;
                 };
                 if let Some(item) = self.by_symbol.get(name.symbol).copied() {

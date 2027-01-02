@@ -1,6 +1,7 @@
 //! A SCIP file: what an indexer such as rust-analyzer knows of each name in the code. It is a protocol buffer, of which
 //! four kinds of message are read here, by the numbers that `scip.proto` gives their fields.
 
+use crate::index::PartKind;
 use std::ops::RangeInclusive;
 
 /// A file that is no SCIP index.
@@ -15,6 +16,21 @@ pub(crate) struct Document<'s> {
     pub(crate) file: &'s str,
     /// Each name where it stands.
     pub(crate) names: Vec<Occurrence<'s>>,
+    /// The variants and fields that it defines or names; only the compiler's facts tell them.
+    pub(crate) parts: Vec<PartNamed<'s>>,
+}
+
+/// A variant or a field at a place.
+#[derive(Debug)]
+pub(crate) struct PartNamed<'s> {
+    /// The line, from 1.
+    pub(crate) line: u32,
+    /// The symbol of its type.
+    pub(crate) of: &'s str,
+    /// Its name below that.
+    pub(crate) name: &'s str,
+    /// What it is, where it is defined here.
+    pub(crate) defines: Option<PartKind>,
 }
 
 /// A name at a place.
@@ -46,6 +62,7 @@ impl<'s> Document<'s> {
         let mut document = Document {
             file: "",
             names: Vec::new(),
+            parts: Vec::new(),
         };
         for field in Fields(bytes) {
             match field? {

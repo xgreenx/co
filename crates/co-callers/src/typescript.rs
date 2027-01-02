@@ -430,7 +430,11 @@ impl Told {
         let files = self.files.iter().filter(|named| read.contains(&named.file));
         let files = files.map(|Named { file, names }| {
             let names = names.iter().map(named).collect::<Result<_, NoPart>>()?;
-            Ok(Document { file, names })
+            Ok(Document {
+                file,
+                names,
+                parts: Vec::new(),
+            })
         });
         files.collect()
     }

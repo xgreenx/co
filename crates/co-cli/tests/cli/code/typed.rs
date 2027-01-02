@@ -316,3 +316,78 @@ fn a_call_of_what_is_only_listed_is_told() -> Outcome {
     }
     Ok(())
 }
+
+/// A clone with an enum and a struct whose variants and fields the index tells.
+fn of_parts() -> Outcome<World> {
+    let world = World::with(&(KINDS.to_owned() + "struct Lamp {\n    lines: u8,\n}\n"))?;
+    let with = |name, lines, callers, parts: &str| {
+        let item = Of(name, "src/main.rs", lines, true, false, callers).written();
+        item.replacen('{', &format!(r#"{{"parts":[{parts}],"#), 1)
+    };
+    let items = [
+        with(
+            "Kind",
+            [1, 1, 4],
+            &[(1, 7, "Type"), (2, 11, "Type")],
+            r#"{"name":"Push","line":2,"kind":"variant","users":[[1,7]]},
+               {"name":"Hook","line":3,"kind":"variant","users":[[2,11]]}"#,
+        ),
+        Of("pushes", "src/main.rs", [6, 6, 8], false, false, &[]).written(),
+        Of("hooks", "src/main.rs", [10, 10, 12], false, false, &[]).written(),
+        with(
+            "Lamp",
+            [14, 14, 16],
+            &[],
+            r#"{"name":"lines","line":15,"kind":"field","users":[[1,7]]}"#,
+        ),
+    ];
+    world.keeps_with(&items, r#","files":["src/main.rs"]"#)?;
+    Ok(world)
+}
+
+/// Breaks: search for a variant or a field by its letters, or name those who use another one of the type.
+#[test]
+fn a_variant_and_a_field_are_told_with_those_who_name_them() -> Outcome {
+    let world = of_parts()?;
+    for typed in ["Kind::Push", "Push", "Kind::Push =>", "crate::Kind::Push"] {
+        let told = world.code(&[typed])?;
+        assert_eq!(told.code, Some(0), "{typed}: {told}");
+        let told = told.stdout;
+        for part in [
+            "\n## `Kind::Push`, variant\n",
+            "- `pushes` src/main.rs:7: Kind::Push\n",
+        ] {
+            assert!(told.contains(part), "{typed}: {part}: {told}");
+        }
+        for part in ["- `hooks`", LETTERS, "may be a variant"] {
+            assert!(!told.contains(part), "{typed}: {part}: {told}");
+        }
+    }
+    for typed in ["Lamp::lines", ".lines", "self.lines"] {
+        let told = world.code(&[typed])?.stdout;
+        for part in ["\n## `Lamp::lines`, field\n", "- `pushes` src/main.rs:7"] {
+            assert!(told.contains(part), "{typed}: {part}: {told}");
+        }
+        assert!(!told.contains(LETTERS), "{typed}: {told}");
+    }
+    Ok(())
+}
+
+/// Breaks: say of a name that the type does not have that it may be a variant; or deny one that came since the index was made, or
+/// tell one that went.
+#[test]
+fn a_part_that_a_type_lacks_is_denied_as_long_as_its_file_is_the_same() -> Outcome {
+    let world = of_parts()?;
+    let none = world.code(&["Kind::Pull"])?.stdout;
+    assert!(
+        none.contains("which is no variant and no field there"),
+        "{none}"
+    );
+    let main = world.clone.join("src/main.rs");
+    std::fs::write(&main, KINDS.replace("    Push,", "    Pull,"))?;
+    let came = world.code(&["Kind::Pull"])?.stdout;
+    assert!(came.contains("which may be a variant"), "{came}");
+    let gone = world.code(&["Kind::Push"])?.stdout;
+    assert!(!gone.contains("`Kind::Push`, variant"), "{gone}");
+    Ok(())
+}

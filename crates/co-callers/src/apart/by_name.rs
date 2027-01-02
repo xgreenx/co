@@ -6,6 +6,7 @@ use crate::{
     Namer,
     Place,
     Reaches,
+    Step,
     apart::{
         change::{
             Change,
@@ -21,6 +22,7 @@ use crate::{
         How,
         Index,
         Item,
+        TypePart,
         What,
     },
     script::is_script,
@@ -80,6 +82,8 @@ pub enum Meant {
     File(String, Vec<Listed>),
     /// Several files.
     Files(Vec<String>),
+    /// Variants and fields, each with the type that holds it, by file and line.
+    Parts(Vec<(Listed, TypePart)>),
     /// Nothing that the index holds.
     Nothing,
 }
@@ -87,14 +91,14 @@ pub enum Meant {
 impl Meant {
     /// Whether it is code that has the name, and no file.
     pub fn is_item(&self) -> bool {
-        matches!(self, Meant::One(..) | Meant::Several(_))
+        matches!(self, Meant::One(..) | Meant::Several(_) | Meant::Parts(_))
     }
 }
 
 /// What stands nearest to a path that names nothing, where the index knows the type or the trait before its last name.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Nearest {
-    /// That type or trait: the name may be a variant or a field, of which the index does not tell.
+    /// That type or trait: the name may be a variant or a field of one whose parts the index does not tell.
     pub owner: Meant,
     /// What else has the last name.
     pub named: Meant,
@@ -127,6 +131,8 @@ pub struct Written<'w> {
     what: Option<What>,
     /// Whether a value stands before it, so that it is a method.
     is_method: bool,
+    /// Whether nothing calls it there, so that it is a field before it is a method.
+    is_field: bool,
 }
 
 impl<'w> Written<'w> {
@@ -154,7 +160,23 @@ impl<'w> Written<'w> {
     /// What `word` names where it is a piece of code around one name; none where it is a bare name, or another text.
     pub fn of(word: &'w str) -> Option<Written<'w>> {
         let word = word.trim();
-        Written::defined(word).or_else(|| Written::used(word))
+        Written::defined(word)
+            .or_else(|| Written::used(word))
+            .or_else(|| Written::read(word))
+    }
+
+    /// A field that is read, as `.lines` or `self.lines`. Before another dot the name of a file may stand.
+    fn read(word: &'w str) -> Option<Written<'w>> {
+        let (before, name) = word.rsplit_once('.')?;
+        let is_value =
+            before.is_empty() || before == "self" || before.starts_with("self.");
+        let (name, behind) = Written::name_in(name).filter(|_| is_value)?;
+        (behind.is_empty() && !name.contains("::")).then_some(Written {
+            name,
+            what: Some(What::Function),
+            is_method: true,
+            is_field: true,
+        })
     }
 
     /// A definition such as `pub fn judge(` or `struct Question`.
@@ -179,6 +201,7 @@ impl<'w> Written<'w> {
                 name,
                 what: Some(*what),
                 is_method: false,
+                is_field: false,
             });
         }
     }
@@ -213,6 +236,7 @@ impl<'w> Written<'w> {
             name,
             what,
             is_method,
+            is_field: false,
         })
     }
 
@@ -337,6 +361,14 @@ impl Item {
         before.any(|before| before.is_empty() || before.ends_with("::"))
     }
 
+    /// Whether `path` is its name as code writes it, which may begin with `crate` or the package.
+    fn is_typed(&self, path: &str) -> bool {
+        self.is_named(path)
+            || path.split_once("::").is_some_and(|(of, below)| {
+                (of == "crate" || self.is_of_package(of)) && self.is_named(below)
+            })
+    }
+
     /// Whether code writes the package that it stands in as `name`, by the package's folder.
     fn is_of_package(&self, name: &str) -> bool {
         let folders = self.at.file.split('/');
@@ -374,6 +406,18 @@ impl Index {
         let is_meant = |item: &Item| {
             item.is_within(files) && written.is_none_or(|written| written.may_be(item))
         };
+        let is_field = written.is_some_and(|written| written.is_field);
+        let parts = || match written.is_none_or(|one| one.what.is_none() || one.is_field)
+        {
+            true => self.parts_called(word, files),
+            false => Vec::new(),
+        };
+        if is_field {
+            let fields = parts();
+            if !fields.is_empty() {
+                return Meant::Parts(fields);
+            }
+        }
         let named = self.named(word, is_meant);
         // A name in the index begins below its package.
         let below = word.split_once("::").filter(|_| named.is_empty());
@@ -386,6 +430,12 @@ impl Index {
             }
             None => (word, named),
         };
+        if named.is_empty() && !is_field {
+            let parts = parts();
+            if !parts.is_empty() {
+                return Meant::Parts(parts);
+            }
+        }
         let word = bare;
         let named = named.into_iter();
         let mut named: Vec<(usize, Listed)> = named
@@ -410,6 +460,69 @@ impl Index {
             (1, Some(one)) => Meant::One(one, named.collect()),
             (_, first) => Meant::Several(first.into_iter().chain(named).collect()),
         }
+    }
+
+    /// The variants and fields called `name`, by that alone or behind their type's, in `files` where these are some.
+    fn parts_called(
+        &self,
+        name: &str,
+        files: Option<&BTreeSet<String>>,
+    ) -> Vec<(Listed, TypePart)> {
+        let mut found = Vec::new();
+        let items = (0..).zip(&self.items);
+        for (number, item) in items.filter(|(_, item)| item.is_within(files)) {
+            for part in item.parts.iter().flatten().filter(|part| part.line > 0) {
+                let is_meant = match name.strip_suffix(&*part.name) {
+                    Some(of) => of
+                        .strip_suffix("::")
+                        .map_or(of.is_empty(), |of| item.is_typed(of)),
+                    // By its last name alone.
+                    None => {
+                        let last = part.name.rsplit_once("::");
+                        last.is_some_and(|(_, last)| last == name)
+                    }
+                };
+                if is_meant {
+                    found.push((item.listed(number), part.clone()));
+                }
+            }
+        }
+        found.sort_by(|(one, a), (other, b)| (&one.at, a.line).cmp(&(&other.at, b.line)));
+        found
+    }
+
+    /// Whether it tells each variant and field of `item`, as its commit has them.
+    pub fn tells_parts(&self, item: &Listed) -> bool {
+        let own = self.items.get(item.number as usize);
+        own.is_some_and(|own| own.parts.is_some())
+    }
+
+    /// What stands around the type `item`, where those alone are told as its users whose code names its `part`, each with the
+    /// lines on which it does.
+    pub fn around_part(&self, item: &Listed, part: &TypePart) -> Around {
+        let mut users: BTreeMap<u32, Namer> = BTreeMap::new();
+        for (number, line) in &part.users {
+            let Some(by) = self.items.get(*number as usize) else {
+                continue;
+            };
+            let user = users.entry(*number).or_insert_with(|| Namer {
+                step: Step {
+                    name: by.name.clone(),
+                    at: Place {
+                        file: by.at.file.clone(),
+                        line: *line,
+                    },
+                    body: by.first..by.last + 1,
+                    unsure: false,
+                },
+                uses: vec![part.name.clone()],
+                calls: Vec::new(),
+            });
+            user.calls.push((*line, part.name.clone()));
+        }
+        let mut around = self.around(item);
+        around.reaches.users = Namer::sorted(users);
+        around
     }
 
     /// `word` as code around one name, where it is that in `files` and no name by itself: a function of a contract has what it
@@ -691,6 +804,10 @@ impl Index {
                     true => 0,
                     false => hunks.line_of(item).unwrap_or_default(),
                 };
+                for part in item.parts.iter_mut().flatten() {
+                    let line = hunks.line_with(&part.name, part.line);
+                    part.line = line.unwrap_or_default();
+                }
             }
         }
         let stands: Vec<bool> = self.items.iter().map(Item::is_there).collect();
@@ -700,6 +817,15 @@ impl Index {
             for call in &mut item.callers {
                 if let Some(Some(hunks)) = hunks.get(call.by as usize) {
                     call.line = hunks.line(call.line);
+                }
+            }
+            for part in item.parts.iter_mut().flatten() {
+                part.users
+                    .retain(|(by, _)| stands.get(*by as usize) == Some(&true));
+                for (by, line) in &mut part.users {
+                    if let Some(Some(hunks)) = hunks.get(*by as usize) {
+                        *line = hunks.line(*line);
+                    }
                 }
             }
         }
@@ -716,11 +842,15 @@ impl Index {
 impl Hunks<'_> {
     /// The line with the name of `item` after the change; none where other lines came in its place, which name something else.
     fn line_of(&self, item: &Item) -> Option<u32> {
-        let line = item.at.line;
+        self.line_with(item.bare(), item.at.line)
+    }
+
+    /// The same of the `line` on which the last part of `name` stood.
+    fn line_with(&self, name: &str, line: u32) -> Option<u32> {
         let Some(hunk) = self.parts.iter().find(|hunk| hunk.old.contains(&line)) else {
             return Some(self.line(line));
         };
-        let last = item.bare().rsplit("::").next().unwrap_or_default();
+        let last = name.rsplit("::").next().unwrap_or_default();
         let is_sign = |c: char| c.is_alphanumeric() || c == '_';
         let mut came = hunk.new.clone().zip(&hunk.added);
         let named = came

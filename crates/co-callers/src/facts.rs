@@ -1,8 +1,12 @@
 //! The facts of a repository's crates joined: what an indexer would write of the same code.
 
-use crate::scip::{
-    Document,
-    Occurrence,
+use crate::{
+    index::PartKind,
+    scip::{
+        Document,
+        Occurrence,
+        PartNamed,
+    },
 };
 use co_facts::{
     Facts,
@@ -97,7 +101,24 @@ impl Made {
 /// The names of each file, in the form of an indexer's.
 #[derive(Debug, Default)]
 pub(crate) struct Joined {
-    files: BTreeMap<String, BTreeSet<Name>>,
+    files: BTreeMap<String, Held>,
+}
+
+/// What a file names.
+#[derive(Debug, Default)]
+struct Held {
+    names: BTreeSet<Name>,
+    parts: BTreeSet<Part>,
+}
+
+/// A variant or a field at a line.
+#[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct Part {
+    line: u32,
+    /// The symbol of its type.
+    of: String,
+    name: String,
+    defines: Option<PartKind>,
 }
 
 #[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -185,11 +206,16 @@ impl<'c> Crates<'c> {
         }
     }
 
+    /// The symbol of what the crate `number` calls `path`; none for what another repository holds.
+    fn own_symbol(&self, number: usize, path: &str) -> Option<&str> {
+        let own = self.own.get(number).and_then(|own| own.get(path));
+        own.or_else(|| self.shared.get(path)).map(String::as_str)
+    }
+
     /// The symbol of what the crate `number` calls `path`; none for a type of another repository.
     pub(crate) fn symbol(&self, number: usize, path: &str, how: How) -> Option<String> {
-        let own = self.own.get(number).and_then(|own| own.get(path));
-        if let Some(symbol) = own.or_else(|| self.shared.get(path)) {
-            return Some(symbol.clone());
+        if let Some(symbol) = self.own_symbol(number, path) {
+            return Some(symbol.to_owned());
         }
         let library = crate_of(path);
         // Cargo names no package for the standard library.
@@ -238,7 +264,30 @@ impl Joined {
         facts: &Facts,
         item: &Item,
     ) {
-        let names = self.files.entry(item.file.clone()).or_default();
+        let Held { names, parts } = self.files.entry(item.file.clone()).or_default();
+        // What stands in a macro's text has the place of the item that calls the macro.
+        let within = |line: u32| match (item.first..=item.last).contains(&line) {
+            true => line,
+            false => item.line,
+        };
+        let variants = item.variants.iter();
+        let variants = variants.map(|one| (&one.name, one.line, PartKind::Variant));
+        let fields = item.fields.iter();
+        let fields = fields.map(|one| (&one.name, one.line, PartKind::Field));
+        parts.extend(variants.chain(fields).map(|(name, line, kind)| Part {
+            line: within(line),
+            of: target.symbol(item),
+            name: name.clone(),
+            defines: Some(kind),
+        }));
+        parts.extend(item.parts.iter().filter_map(|used| {
+            Some(Part {
+                line: within(used.line),
+                of: crates.own_symbol(number, facts.path(used.of)?)?.to_owned(),
+                name: facts.path(used.name)?.to_owned(),
+                defines: None,
+            })
+        }));
         names.insert(Name {
             line: item.line,
             symbol: target.symbol(item),
@@ -267,11 +316,7 @@ impl Joined {
                 .path(used.path)
                 .and_then(|path| crates.symbol(number, path, used.how));
             names.extend(symbol.map(|symbol| Name {
-                // What stands in a macro's text has the place of the item that calls the macro.
-                line: match (item.first..=item.last).contains(&used.line) {
-                    true => used.line,
-                    false => item.line,
-                },
+                line: within(used.line),
                 symbol,
                 defines: None,
             }));
@@ -281,9 +326,10 @@ impl Joined {
     /// The names of each file, as an indexer's file gives them.
     pub(crate) fn documents(&self) -> Vec<Document<'_>> {
         let lines = |(first, last): (u32, u32)| -> RangeInclusive<u32> { first..=last };
-        let files = self.files.iter().map(|(file, names)| Document {
+        let files = self.files.iter().map(|(file, held)| Document {
             file,
-            names: names
+            names: held
+                .names
                 .iter()
                 .map(|name| Occurrence {
                     line: name.line,
@@ -291,6 +337,16 @@ impl Joined {
                     column: 0,
                     symbol: &name.symbol,
                     defines: name.defines.map(lines),
+                })
+                .collect(),
+            parts: held
+                .parts
+                .iter()
+                .map(|part| PartNamed {
+                    line: part.line,
+                    of: &part.of,
+                    name: &part.name,
+                    defines: part.defines,
                 })
                 .collect(),
         });

@@ -255,6 +255,42 @@ pub(crate) struct Item {
     pub(crate) tested: bool,
     /// Who names it.
     pub(crate) callers: Vec<Call>,
+    /// The variants and fields of a type, from the first line down; none of another item, of a type without any, and where the
+    /// index does not tell, as an older version's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) parts: Option<Vec<TypePart>>,
+}
+
+/// A variant or a field of a type.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TypePart {
+    /// Its name below its type, that of an enum's field behind the variant.
+    pub name: String,
+    /// The line of its name.
+    pub line: u32,
+    /// What it is.
+    pub kind: PartKind,
+    /// The items whose code names it, each by its number and the line.
+    pub(crate) users: Vec<(u32, u32)>,
+}
+
+/// What a part of a type is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum PartKind {
+    /// A variant of an enum.
+    Variant,
+    /// A field that has a name.
+    Field,
+}
+
+impl fmt::Display for PartKind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            PartKind::Variant => "variant",
+            PartKind::Field => "field",
+        })
+    }
 }
 
 /// A place that names an item.
@@ -411,6 +447,8 @@ impl Index {
         for item in &mut self.items {
             item.name.cut();
             item.at.file.cut();
+            let parts = item.parts.iter_mut().flatten();
+            parts.for_each(|part| part.name.cut());
             if let Some((_, known)) = &mut item.entry {
                 known.cut();
             }
