@@ -26,6 +26,10 @@ use std::{
 };
 
 use co_core::At;
+use co_github::{
+    Part,
+    Work,
+};
 use co_messages::messages::{
     HELD,
     WATCHER,
@@ -282,6 +286,19 @@ fn a_line_edited_outside_the_daemon_stops_the_start_at_that_line() {
         matches!(error, MailroomError::Broken { line: 3, .. }),
         "{error}"
     );
+}
+
+/// Break: parse on threads that count for no part, and the largest cost of a start stands under `unnamed`.
+#[test]
+fn what_reads_a_log_beside_its_opener_counts_for_the_opener() {
+    let log = Log::started();
+    log.grow(&log.opened());
+    Work::take();
+    Part::route("opens a log").does(|| log.opened());
+    let work = Work::take();
+    let parts: Vec<String> = work.keys().map(ToString::to_string).collect();
+    assert!(parts.iter().any(|part| part == "route opens a log"));
+    assert!(!parts.iter().any(|part| part == "unnamed"), "{parts:?}");
 }
 
 /// A log of many batches, each line of another length: what the open checks and parses beside each other folds as the
