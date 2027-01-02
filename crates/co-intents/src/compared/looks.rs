@@ -25,6 +25,7 @@ use crate::{
         short,
     },
     program::{
+        Code,
         Program,
         Spot,
     },
@@ -208,7 +209,7 @@ impl<'p, 'f> Looks<'p, 'f> {
                     false => None,
                 }
             }
-            By::Value(copied) if asked.is_same(copied) => {
+            By::Value(copied) if asked.is_same(program, copied) => {
                 let sides = match (number, asked.limit) {
                     (Some(number), Some(limit)) => limit.stands_number(program, number),
                     _ => return Some(Look::Looked(Sides::ANY)),
@@ -218,7 +219,7 @@ impl<'p, 'f> Looks<'p, 'f> {
                     false => Some(Look::Looked(sides)),
                 }
             }
-            By::Variant(copied) if asked.is_same(copied) => {
+            By::Variant(copied) if asked.is_same(program, copied) => {
                 Some(Look::Looked(Sides::ANY))
             }
             By::Value(Copied { place, .. }) => {
@@ -251,7 +252,10 @@ impl<'p, 'f> Looks<'p, 'f> {
         let Value::Place(place) = value else {
             return false;
         };
-        asked.is_same(&self.program.copied_from(at, place.behind(behind)))
+        asked.is_same(
+            self.program,
+            &self.program.copied_from(at, place.behind(behind)),
+        )
     }
 
     /// What the branch at the end of a block is by.
@@ -546,12 +550,31 @@ struct Asked<'a, 'f> {
 
 impl<'f> Asked<'_, 'f> {
     /// Whether what was copied is the value that is asked about, and is the same still at the branch.
-    fn is_same(&self, copied: &Copied<'f>) -> bool {
-        let Copied { place, read, lasts } = copied;
-        let between = |at: &Spot| *at >= *read && *at < self.end;
-        place == self.place
-            && (*lasts
-                || (read.block == self.end.block && !self.changes.iter().any(between)))
+    fn is_same(&self, program: &Program<'f>, copied: &Copied<'f>) -> bool {
+        copied.place == *self.place
+            && (copied.lasts
+                || self.is_unchanged(&program.bodies[copied.read.body], copied))
+    }
+
+    /// Whether one way alone leads from where it was read to the branch, and nothing on it may change the value.
+    fn is_unchanged(&self, code: &Code<'f>, copied: &Copied<'f>) -> bool {
+        let Copied { read, .. } = copied;
+        let mut block = self.end.block;
+        for _ in code.blocks() {
+            let first = if block == read.block { read.at } else { 0 };
+            let mut here = self.changes.iter().filter(|at| at.block == block);
+            if here.any(|at| at.at >= first) {
+                return false;
+            }
+            if block == read.block {
+                return true;
+            }
+            let [before] = code.before(block) else {
+                return false;
+            };
+            block = *before;
+        }
+        false
     }
 }
 

@@ -165,6 +165,7 @@ impl Runs for Draft {
         let inside = Inside {
             locals: vec![local; 2],
             blocks,
+            crashes: Vec::new(),
         };
         self.bodies.push((body, inside));
     }

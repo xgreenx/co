@@ -118,6 +118,18 @@ pub mod bounded {
             inner(length);
         }
     }
+    pub fn by_count(all: &[u8]) {
+        let mut length = 0;
+        while length < limit_of(all) {
+            if length < MOST {
+                take(length);
+            }
+            length += 1;
+        }
+    }
+    fn limit_of(all: &[u8]) -> usize {
+        all.len()
+    }
     pub fn by_loop(all: &[usize]) {
         for length in all {
             if *length > MOST {
@@ -344,6 +356,14 @@ pub mod crashes {
     }
     pub fn index_of_vec(list: &Vec<u8>, at: usize) -> u8 {
         list[at]
+    }
+    pub fn index_of_loop(list: &[u8]) -> u8 {
+        let (mut at, mut sum) = (0, 0);
+        while at < list.len() {
+            sum ^= list[at];
+            at += 1;
+        }
+        sum
     }
     pub fn set_in_vec(list: &mut Vec<u8>, at: usize) {
         list[at] = 1;
