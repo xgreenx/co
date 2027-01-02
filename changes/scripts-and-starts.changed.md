@@ -1,6 +1,6 @@
 - **Small faults in how programs start and scripts are read are mended:**
   - `alone` in a repository's row of `build/server.toml` holds on this machine too: two runs here that hold one name, such as a
-    port, no longer go side by side, in whichever lane they are.
+    port, no longer go side by side, in whichever lane they are. `co run list` names what each holds.
   - `pnpm --filter web test` and other commands behind a program's own options go into the queue as `pnpm test` does, for each
     program with `rest_as_typed`. `by_hand` reads them so too. Another spelling, such as `pnpm run test`, needs its own line in
     `programs`.

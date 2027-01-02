@@ -846,10 +846,18 @@ impl Lanes {
     /// before the program's own command.
     fn starts(&self, command: &[String]) -> bool {
         let starts = |command: &[String]| {
-            TestCommand::ALL.iter().any(|one| one.starts(command))
-                || self.programs.iter().any(|program| program.starts(command))
+            self.programs.iter().any(|program| program.starts(command))
         };
-        starts(command) || self.without_options(command).any(|bare| starts(&bare))
+        self.tests(command)
+            || starts(command)
+            || self.without_options(command).any(|bare| starts(&bare))
+    }
+
+    /// Whether `command` runs tests, as it is typed or without the options before the program's own command.
+    fn tests(&self, command: &[String]) -> bool {
+        let tests =
+            |command: &[String]| TestCommand::ALL.iter().any(|one| one.starts(command));
+        tests(command) || self.without_options(command).any(|bare| tests(&bare))
     }
 
     /// Whether `command` goes into the queue: the queue starts it, or the build in it, and the settings don't leave it to
@@ -981,7 +989,7 @@ impl Lanes {
     /// no other machine takes, or that is no test.
     pub fn lacks(&self, what: &What, has: impl Fn(&str) -> bool) -> Option<&str> {
         let row = self.repo.get(what.repo.as_ref()?)?;
-        let tests = TestCommand::ALL.iter().any(|one| one.starts(&what.command));
+        let tests = self.tests(&what.command);
         let mut lacks = row.needs.iter().filter(|need| !has(need));
         lacks
             .next()

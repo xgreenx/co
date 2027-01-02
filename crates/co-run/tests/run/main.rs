@@ -837,29 +837,60 @@ fn a_run_waits_for_the_one_that_holds_the_same_name() {
     machine.go("other");
     machine.ended(other);
     machine.go("first");
-    for (name, id) in [("second", second), ("short", short)] {
-        machine.started(name);
+    // Either of the two that wait may take the name next.
+    thread::scope(|scope| {
+        for name in ["second", "short"] {
+            let machine = &machine;
+            scope.spawn(move || {
+                machine.started(name);
+                machine.go(name);
+            });
+        }
+    });
+    for id in [first, second, short] {
+        machine.ended(id);
+    }
+    let held = machine.journal();
+    let held: Vec<&str> = held
+        .iter()
+        .filter_map(|line| line.split_whitespace().next())
+        .filter(|name| *name != "other")
+        .collect();
+    assert_eq!(held.len(), 6, "{held:?}");
+    assert!(held.chunks(2).all(|pair| pair[0] == pair[1]), "{held:?}");
+}
+
+/// Breaks: have a run that waits for a name take the free place of its lane, as its holder goes on in the other one; or have a run
+/// of the short lane wait for one of the main lane that only waits.
+#[test]
+fn a_run_that_waits_for_a_name_stands_in_nobody_s_way() {
+    let machine = Machine::new();
+    let of = |name: &str, lane: Lane, held: Option<&str>| What {
+        lane,
+        held: held.map(|held| held.parse().expect("a name")),
+        ..machine.apart(name)
+    };
+    let holder = machine.add_of_two(of("holder", Lane::Short, Some("port-1")));
+    machine.started("holder");
+    let one = machine.add_of_two(of("one", Lane::Main, None));
+    machine.started("one");
+    let waits = machine.add_of_two(of("waits", Lane::Main, Some("port-1")));
+    let two = machine.add_of_two(of("two", Lane::Main, None));
+    machine.started("two");
+    assert_eq!(machine.state(waits), State::Waiting);
+    machine.go("holder");
+    machine.ended(holder);
+    // Both places of the main lane are taken, so nobody holds the name.
+    let short = machine.add_of_two(of("short", Lane::Short, Some("port-1")));
+    machine.started("short");
+    assert_eq!(machine.state(waits), State::Waiting);
+    for (name, id) in [("short", short), ("one", one), ("two", two)] {
         machine.go(name);
         machine.ended(id);
     }
-    machine.ended(first);
-    let held: Vec<String> = machine.journal();
-    let held: Vec<&str> = held
-        .iter()
-        .map(String::as_str)
-        .filter(|line| !line.starts_with("other"))
-        .collect();
-    assert_eq!(
-        held,
-        [
-            "first starts",
-            "first ends",
-            "second starts",
-            "second ends",
-            "short starts",
-            "short ends"
-        ]
-    );
+    machine.started("waits");
+    machine.go("waits");
+    machine.ended(waits);
 }
 
 #[test]

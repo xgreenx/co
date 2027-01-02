@@ -174,7 +174,7 @@ impl fmt::Display for Unplaced {
             ),
             Unplaced::Unspelled(rule) => write!(
                 f,
-                "`{rule}` has a path that `places` of the lock can't spell, so whether a command reads it is not known: name what it closes by paths from `~/` or `/`"
+                "`{rule}` has a path that `places` of the lock can't spell, so whether a command reads it is not known: name what it closes by paths from `~/` or `//`, with no `**` right below either"
             ),
         }
     }

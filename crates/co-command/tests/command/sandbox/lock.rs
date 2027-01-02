@@ -2105,7 +2105,7 @@ fn a_read_rule_that_no_place_covers_is_named() -> Outcome {
         .map(told)
         .into();
     all.push(
-        "`Read(**/.env)` has a path that `places` of the lock can't spell, so whether a command reads it is not known: name what it closes by paths from `~/` or `/`"
+        "`Read(**/.env)` has a path that `places` of the lock can't spell, so whether a command reads it is not known: name what it closes by paths from `~/` or `//`, with no `**` right below either"
             .to_owned(),
     );
     assert_eq!(named, all);

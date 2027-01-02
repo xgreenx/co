@@ -1944,6 +1944,9 @@ impl fmt::Display for Listed<'_> {
         if what.alone {
             f.write_str(", alone")?;
         }
+        if let Some(held) = &what.held {
+            write!(f, ", holds {held}")?;
+        }
         if what.command.is_empty() {
             return f.write_str("\n");
         }

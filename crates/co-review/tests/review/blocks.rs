@@ -310,11 +310,20 @@ fn a_case_is_whole_whose_patterns_stand_as_deep_as_it() {
     let flat = "case $a in\nb)\n c\n ;;\n*)\n d\n ;;\nesac\n";
     let level = "case $a in\n# b\nb) # then case\nc\n;;\nesac\n";
     let nested = "case $a in\nb)\ncase $c in\nd) e ;;\nesac\n;;\nf) g ;; esac\n";
-    let in_a_word = "case $a in\nb)\nx=$(case $c in d) e ;; esac)\n;;\nf)\ng\n;;\nesac\n";
-    let in_a_text =
-        "case $a in\nb)\nx=\"$(case $c in d) e ;; esac)\"\n;;\nf)\ng\n;;\nesac\n";
-    for text in [flat, level, nested, in_a_word, in_a_text] {
+    for text in [flat, level, nested] {
         is_whole("run.sh", "a\n", text, "b)\nd() {\n  e\n}\n");
+    }
+    for inner in [
+        "x=$(case $c in d) e ;; esac)",
+        "x=\"$(case $c in d) e ;; esac)\"",
+        "x=\"$(case $c in d) e;;esac)/bin\"",
+        "x=$(case $c in d) e ;; esac)$(f)",
+        "x=\"$(case $c in\nd) e ;;\nesac)\"",
+        "x=\"$(case $c in d) e ;; esac) f\nh\"",
+        "x=$(case $c in d) e \"f\nh\" ;;\nesac)",
+    ] {
+        let text = format!("case $a in\nb)\n{inner}\n;;\nf)\ng\n;;\nesac\n");
+        is_whole("run.sh", "a\n", &text, "b)\nd() {\n  e\n}\n");
     }
     let word = format!("echo case in\na\n{flat}");
     assert_eq!(around("run.sh", &word, 2), None);

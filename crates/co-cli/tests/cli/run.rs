@@ -1923,8 +1923,8 @@ fn a_call_for_a_program_there_names_its_commit() {
     assert!(said.contains("invalid value 'main'"), "{said}");
 }
 
-/// Breaks: start a test here that lacks what the settings say it needs; send one away whose environment has it; or ask the
-/// same of a run that is no test.
+/// Breaks: start a test here that lacks what the settings say it needs; send one away whose environment has it; ask the same
+/// of a run that is no test; or pass over a test behind a program's own options.
 #[test]
 fn a_test_that_needs_what_is_not_here_waits_for_the_other_machine() {
     let (company, case) = Case::scripted("needs = [\"DATABASE_URL\"]");
@@ -1933,10 +1933,13 @@ fn a_test_that_needs_what_is_not_here_waits_for_the_other_machine() {
         "[leaves]\nmachine = \"work/other\"\nunseen = []\nthreads = 4\n",
     );
     let test = ["add", "--", "cargo", "test", "a_name"];
-    let said = case.passes("ada", &test);
-    assert!(said.contains("it waits for the other machine"), "{said}");
-    case.passes("ada", &["out", "1", "--because", "seen"]);
-    case.ended(1);
+    let behind_options = ["add", "--", "pnpm", "--filter", "web", "test"];
+    for (id, test) in [(1, &test[..]), (2, &behind_options)] {
+        let said = case.passes("ada", test);
+        assert!(said.contains("it waits for the other machine"), "{said}");
+        case.passes("ada", &["out", &id.to_string(), "--because", "seen"]);
+        case.ended(id);
+    }
 
     let clone = case.path("clone");
     let has = case
@@ -1946,10 +1949,10 @@ fn a_test_that_needs_what_is_not_here_waits_for_the_other_machine() {
         .expect("co runs");
     let said = String::from_utf8_lossy(&has.stdout);
     assert!(said.contains("it runs on this machine"), "{said}");
-    case.ended(2);
+    case.ended(3);
     let said = case.passes("ada", &["add", "--", "cargo", "check"]);
     assert!(!said.contains("it waits for the other machine"), "{said}");
-    case.ended(3);
+    case.ended(4);
 }
 
 /// A `gh` that knows one open request, somebody's.
@@ -3308,6 +3311,8 @@ fn a_run_holds_what_the_row_of_its_repository_names() {
         let found = entry.what.held.map(|held| held.to_string());
         assert_eq!(found.as_deref(), held, "{test}");
     }
+    let listed = case.passes("ada", &["list", "--all"]);
+    assert_eq!(listed.matches(", holds port-1").count(), 1, "{listed}");
 }
 
 /// A mistyped command gets clap's hint, also where the settings don't read, which is said beside it. Breaks: answer with
