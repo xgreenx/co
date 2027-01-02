@@ -20,22 +20,43 @@ use std::{
     marker::PhantomData,
 };
 
-/// How many bytes the lists may take that are read at once.
+/// How many bytes the lists may take that are read at once [`within`] it.
 const MOST: usize = 256 * 1024 * 1024;
 
+/// What the lists may still take.
+#[derive(Clone, Copy)]
+enum Left {
+    /// As much as they need: whoever wrote the bytes is trusted, or they were looked at before.
+    All,
+    /// This many bytes.
+    Bytes(usize),
+    /// Nothing: one of them asked for more than there was.
+    Over,
+}
+
+impl Left {
+    fn without(self, bytes: usize) -> Left {
+        match self {
+            Left::Bytes(left) => left.checked_sub(bytes).map_or(Left::Over, Left::Bytes),
+            left => left,
+        }
+    }
+}
+
 thread_local! {
-    /// What is left of them; none once a list asked for more.
-    static LEFT: Cell<Option<usize>> = const { Cell::new(Some(MOST)) };
+    static LEFT: Cell<Left> = const { Cell::new(Left::All) };
 }
 
 /// What `read` makes of bytes, whose lists may take [`MOST`] bytes together.
 pub(crate) fn within<T>(
     read: impl FnOnce() -> postcard::Result<T>,
 ) -> Result<T, NoFacts> {
-    LEFT.set(Some(MOST));
-    read().map_err(|error| match LEFT.get() {
-        Some(_) => NoFacts::Form(error),
-        None => NoFacts::TooMuch(MOST >> 20),
+    LEFT.set(Left::Bytes(MOST));
+    let read = read();
+    let left = LEFT.replace(Left::All);
+    read.map_err(|error| match left {
+        Left::Over => NoFacts::TooMuch(MOST >> 20),
+        Left::All | Left::Bytes(_) => NoFacts::Form(error),
     })
 }
 
@@ -60,9 +81,8 @@ impl<'de, T: Deserialize<'de>> Visitor<'de> for Parts<T> {
     fn visit_seq<A: SeqAccess<'de>>(self, mut parts: A) -> Result<Vec<T>, A::Error> {
         let mut all = Vec::new();
         while let Some(part) = parts.next_element()? {
-            let left = LEFT.get().and_then(|left| left.checked_sub(size_of::<T>()));
-            LEFT.set(left);
-            if left.is_none() {
+            LEFT.set(LEFT.get().without(size_of::<T>()));
+            if matches!(LEFT.get(), Left::Over) {
                 return Err(A::Error::custom("its lists take too much memory"));
             }
             all.push(part);
