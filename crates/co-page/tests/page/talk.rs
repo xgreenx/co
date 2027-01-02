@@ -577,6 +577,21 @@ impl Said {
         said
     }
 
+    /// The same, for a difference on `rows` of T-0001 and an older decision that holds for its row `older` until that is done.
+    fn on_rows(rows: &[&str], older: &str) -> Said {
+        let level = Level::Task {
+            task: task("T-0001"),
+            rows: vec![older.parse().expect("a row")],
+        };
+        let rows = rows.iter().map(|row| format!("T-0001/{row}"));
+        let rows: Vec<_> = rows.map(|row| row.parse().expect("a row")).collect();
+        let mut given = goes_by(first_difference(), "P-0002", false);
+        for one in &mut given.otherwise {
+            one.rows.clone_from(&rows);
+        }
+        Said::with_older(Reach::of(level, Ends::Rows).expect("a reach"), given)
+    }
+
     /// The second person says whether P-0002 settles the first difference, or why they doubt it.
     fn seconds(&self, doubt: Option<&str>) {
         self.page.fits(&Fits {
@@ -1000,20 +1015,11 @@ fn a_doubted_difference_stands_as_the_owner_answers() {
     }
 }
 
-/// Breaks: hold an older decision for one row against the whole order once the row is done; or say how a difference stands while a
-/// plan does not read.
+/// Breaks: hold an older decision for one row against the whole order once the row is done; end it with that row for what was settled; or
+/// say how a difference stands while a plan does not read.
 #[test]
 fn a_difference_on_a_row_stands_by_that_row_also_once_it_is_done() {
-    let level = Level::Task {
-        task: task("T-0001"),
-        rows: vec!["Cart".parse().expect("a row")],
-    };
-    let mut given = goes_by(first_difference(), "P-0002", false);
-    for one in &mut given.otherwise {
-        one.rows = vec!["T-0001/Cart".parse().expect("a row")];
-    }
-    let reach = Reach::of(level, Ends::Task).expect("a reach");
-    let said = Said::with_older(reach, given);
+    let said = Said::on_rows(&["Cart"], "Cart");
     said.seconds(None);
 
     for state in ["open", "done"] {
@@ -1028,6 +1034,24 @@ fn a_difference_on_a_row_stands_by_that_row_also_once_it_is_done() {
     std::fs::remove_file(&path).expect("a plan");
     std::os::unix::fs::symlink("plan.md", path).expect("a link to itself");
     assert_eq!(said.one_by_older().stands, None);
+}
+
+/// Break: hold an older decision against a row that is done while an open one waits for it.
+#[test]
+fn a_difference_stands_by_its_open_rows_while_one_is_left() {
+    let said = Said::on_rows(&["Cart", "Till"], "Till");
+    said.seconds(None);
+
+    for (cart, till, stands) in [
+        ("done", "open", OlderStands::Settled),
+        ("open", "done", OlderStands::Unsettled),
+    ] {
+        let rows = [("Cart", cart), ("Till", till)];
+        let rows = rows.map(|(row, state)| format!("{row} | dev-1 | {state}"));
+        let rows = plan(&[&rows[0], &rows[1]]);
+        said.page.write("T-0001", "plan.md", &rows);
+        assert_eq!(said.one_by_older().stands, Some(stands), "Cart is {cart}");
+    }
 }
 
 /// Break: show a decision that was replaced as one that holds, or one whose replacement the page may not show.

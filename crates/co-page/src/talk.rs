@@ -5,6 +5,7 @@ mod older;
 pub(crate) mod pieces;
 
 use std::{
+    cell::OnceCell,
     collections::BTreeMap,
     fmt,
     ops::{
@@ -427,7 +428,7 @@ pub struct ByOlder {
     /// Why that one doubts it, so that the owner is asked; none too where the page may not show why.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub doubt: Option<Line>,
-    /// How it stands now, whatever of the texts the page may show; none where a plan that says so does not read.
+    /// How it stands now, whatever of the texts the page may show; none where nothing rests on it, or a plan does not read.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stands: Option<OlderStands>,
 }
@@ -636,6 +637,7 @@ impl<S: Serves<Route = StaffRoute>> Serves for TaskTalk<S> {
             store: &self.store,
             moment: Moment::at(&*self.store, self.store.now().utc_day()),
             tasks,
+            plans: OnceCell::new(),
         };
         let goes = task
             .as_ref()

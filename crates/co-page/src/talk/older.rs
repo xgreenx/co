@@ -1,25 +1,20 @@
 //! How the differences stand that older decisions are said to settle.
 
 use std::{
-    collections::BTreeSet,
+    cell::OnceCell,
     sync::Arc,
 };
 
-use co_core::{
-    Refusal,
-    TaskId,
-};
 use co_ledger::{
     Projects,
     decisions::{
         Difference,
+        DifferencePlans,
         DifferenceStand,
         DifferenceState,
         DifferenceStates,
         Ledger,
         Moment,
-        RowText,
-        RowWork,
         Scales,
     },
 };
@@ -43,56 +38,31 @@ pub(crate) struct Olders<'o> {
     pub(crate) moment: Moment<'o, ReadStore>,
     /// Every task whose log reads.
     pub(crate) tasks: Vec<Arc<Task>>,
+    /// The plans that all the differences stand by, read at the first ask; none where one does not read.
+    pub(crate) plans: OnceCell<Option<DifferencePlans>>,
 }
 
 impl Olders<'_> {
-    /// How `difference`, which an older decision is said to settle, stands; none where a plan that says so does not read.
+    /// How `difference`, which an older decision is said to settle, stands; none where nothing rests on it, or a plan does not read.
     pub(crate) fn stands(&self, difference: &Difference) -> Option<OlderStands> {
-        let rows = self
-            .works(difference)
-            .inspect_err(|error| tracing::warn!(id = %difference.id, %error, "co-page: how a difference stands is not known"))
-            .ok()?;
+        let plans = self.plans.get_or_init(|| self.read()).as_ref()?;
         let scales = Scales {
             ledger: self.ledger,
             moment: &self.moment,
             projects: self.projects,
         };
         let told = self.states.of(difference.id);
-        Some(scales.stand(difference, &rows, told).into())
+        scales
+            .stand_by(difference, plans, told)
+            .map(OlderStands::from)
     }
 
-    /// The rows that `difference` stands on, those that are done too: without them an older decision for one row would be held against
-    /// the whole order.
-    fn works(&self, difference: &Difference) -> Result<Vec<RowWork>, Refusal> {
-        let mut works = Vec::new();
-        if difference.not_built {
-            return Ok(works);
-        }
-        let named = self.named(difference);
-        for task in &self.tasks {
-            let id: TaskId = task.id.parse().map_err(Refusal::of)?;
-            if !task.open() && !named.contains(&id) {
-                continue;
-            }
-            let plan = self.store.plan(&task.id).map_err(Refusal::of)?;
-            let rows = plan.every().iter();
-            let on =
-                rows.filter(|row| self.ledger.is_on(difference, &RowText::of(&id, row)));
-            works.extend(on.map(|row| RowWork::of(&id, task, row)));
-        }
-        Ok(works)
-    }
-
-    /// The tasks that `difference`, a word on its order or a feature of that names: a closed one of them has rows of it too.
-    fn named(&self, difference: &Difference) -> BTreeSet<TaskId> {
-        let order = difference.id.order;
-        let words = self.ledger.words_on(order).flat_map(|given| &given.rows);
-        let rows = difference.rows.iter().chain(words.map(|given| &given.row));
-        let features = self.ledger.recorded(order).into_iter();
-        let features = features.flat_map(|order| order.points());
-        rows.map(|row| row.task.clone())
-            .chain(features.filter_map(|point| point.feature.task.clone()))
-            .collect()
+    fn read(&self) -> Option<DifferencePlans> {
+        let plan = |id: &str| self.store.plan(id);
+        let all = self.ledger.all_by_older();
+        DifferencePlans::of(self.ledger, &self.tasks, plan, all)
+            .inspect_err(|error| tracing::warn!(%error, "co-page: how the differences stand that older decisions settle is not known"))
+            .ok()
     }
 }
 

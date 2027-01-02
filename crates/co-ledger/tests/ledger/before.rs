@@ -11,11 +11,13 @@ use co_core::{
 use co_fixtures::tasks::{
     REPO,
     session,
+    step,
 };
 use co_ledger::{
     Projects,
     Signature,
     decisions::{
+        DifferencePlans,
         DifferenceStand,
         DifferenceState,
         DifferenceStates,
@@ -43,6 +45,10 @@ use co_store::{
     roster::Directory,
     stamp::UtcDay as _,
     store::Store,
+    task::{
+        Step,
+        Tasks as _,
+    },
 };
 
 use crate::{
@@ -144,6 +150,47 @@ impl Shop {
             WordLack::Difference(_, stand) => stand,
             _ => None,
         }))
+    }
+
+    /// How `id` stands for a reader of finished work too.
+    fn stand_by(
+        &self,
+        id: DifferenceId,
+        told: DifferenceState,
+    ) -> Outcome<Option<DifferenceStand>> {
+        let (store, ledger) = (self.0.store(), self.ledger()?);
+        let tasks = store.tasks()?.tasks;
+        let all = ledger.all_by_older();
+        let plans = DifferencePlans::of(&ledger, &tasks, |id| store.plan(id), all)?;
+        self.scales(|scales| {
+            let held = scales.ledger.difference(id).expect("the difference");
+            scales.stand_by(held, &plans, told)
+        })
+    }
+
+    /// An older decision that holds for `rows` of [`TASK`] until `ends`, and a difference on the feature of the tea that it is said
+    /// to settle.
+    fn older_on(&self, rows: &[&str], ends: Ends) -> Outcome<(DecisionId, DifferenceId)> {
+        let level = Level::Task {
+            task: TASK.parse()?,
+            rows: rows
+                .iter()
+                .map(|row| row.parse())
+                .collect::<Result<_, _>>()?,
+        };
+        let older = self.order(TASK, &message(1, COFFEE)?, &[], rule(level, ends)?)?;
+        let id =
+            self.differs(&format!("{older}=Coffee will do; fits: it is the same cup"))?;
+        Ok((older, id))
+    }
+
+    /// Writes the plan with the two rows of the tea in the states `tea` and `pot`.
+    fn rows_are(&self, tea: &str, pot: &str) -> Outcome {
+        self.plans(&format!(
+            "| task | owner | feature | what | gives | state |\n|---|---|---|---|---|---|\n\
+             | Tea | free (developer) | Tea | pours it | tea | {tea} |\n\
+             | Pot | free (developer) | Tea | holds it | a pot | {pot} |\n"
+        ))
     }
 
     fn differing(&self) -> Outcome<DifferenceId> {
@@ -356,6 +403,79 @@ fn a_difference_goes_ahead_by_an_older_decision_once_it_is_confirmed() -> Outcom
     let lacks = shop.lacks("Tea", Some(&states))?;
     let lapsed = WordLack::Difference(id, Some(DifferenceStand::Lapsed));
     assert!(lacks.contains(&lapsed), "{lacks:?}");
+    Ok(())
+}
+
+/// Break: hold an older decision against a row that is done while an open one is left.
+#[test]
+fn a_difference_stands_by_its_open_rows_before_those_that_are_done() -> Outcome {
+    let shop = Shop::open()?;
+    let (_, id) = shop.older_on(&["Pot"], Ends::Task)?;
+    shop.fits(id, "bob", None)?;
+    for (tea, pot, stand) in [
+        ("done", "open", DifferenceStand::Settled),
+        ("open", "done", DifferenceStand::Lapsed),
+    ] {
+        shop.rows_are(tea, pot)?;
+        let stands = shop.stand_by(id, DifferenceState::NotAsked)?;
+        assert_eq!(stands, Some(stand), "the tea is {tea}");
+    }
+    Ok(())
+}
+
+/// Breaks: end what was settled with the rows or the task that it was done in; keep it once the older decision was replaced; or wait for a
+/// second person where the work is over.
+#[test]
+fn finished_work_stays_settled_until_the_older_decision_is_overturned() -> Outcome {
+    let none = DifferenceState::NotAsked;
+    let settled = Some(DifferenceStand::Settled);
+    for (rows, ends) in [(&["Tea", "Pot"][..], Ends::Rows), (&[], Ends::Task)] {
+        let shop = Shop::open()?;
+        let (older, id) = shop.older_on(rows, ends)?;
+        let waits = Some(DifferenceStand::Unconfirmed);
+        assert_eq!(shop.stand_by(id, none)?, waits);
+        shop.rows_are("done", "done")?;
+        assert_eq!(shop.stand_by(id, none)?, None, "nobody spoke in time");
+        shop.fits(id, "bob", None)?;
+        assert_eq!(shop.stand_by(id, none)?, settled, "its rows are done");
+
+        let done = step(Step::Done, "finished: shipped");
+        shop.0.append(TASK, &session("local_manager"), done, None)?;
+        assert_eq!(shop.stand_by(id, none)?, settled, "its task is closed");
+
+        shop.order("T-0008", &message(20, "No coffee.")?, &[], |draft| Draft {
+            supersedes: Some(older),
+            ..company().expect("a reach")(draft)
+        })?;
+        let lapsed = Some(DifferenceStand::Lapsed);
+        assert_eq!(shop.stand_by(id, none)?, lapsed, "it was replaced");
+    }
+    Ok(())
+}
+
+/// Breaks: hold an older decision against the whole order for a difference that no row has any more; or leave out the owner's answer.
+#[test]
+fn a_difference_that_its_rows_dropped_stands_nowhere() -> Outcome {
+    let shop = Shop::open()?;
+    let older = shop.rules(1, COFFEE)?;
+    let said = message(9, "Pour the tea.")?;
+    let order = shop.order(TASK, &said, &["T-0001/Tea=Pour the tea."], |d| d)?;
+    let by = format!("by {older}=Coffee will do; fits: it is the same cup");
+    let says = otherwise(&[&format!("1: coffee; why: the tea is out; {by}")])?;
+    let id = shop.says(order, &says, &["Tea"])?.otherwise[0].id;
+    shop.fits(id, "bob", None)?;
+    let none = DifferenceState::NotAsked;
+    assert_eq!(shop.stand_by(id, none)?, Some(DifferenceStand::Settled));
+
+    let drops = Says {
+        dropped: vec!["d1".parse()?],
+        ..Says::default()
+    };
+    shop.says(order, &drops, &["Tea"])?;
+    assert_eq!(shop.stand_by(id, none)?, None);
+    let waits = DifferenceState::Waits;
+    let asked = Some(DifferenceStand::Asked(waits));
+    assert_eq!(shop.stand_by(id, waits)?, asked);
     Ok(())
 }
 
