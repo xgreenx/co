@@ -595,6 +595,7 @@ impl<'d> Common<'d> {
             store: Arc::clone(self.daemon.store.reading()),
             build: self.daemon.build.clone(),
             deciding: Arc::new(Deciding::by(Arc::new(decides), Arc::clone(&self.words))),
+            ledger: Arc::clone(&self.ledger),
         }
     }
 

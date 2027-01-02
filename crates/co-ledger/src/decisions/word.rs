@@ -8,6 +8,7 @@ use std::{
         BTreeSet,
     },
     fmt,
+    iter,
     str::FromStr,
     sync::Arc,
 };
@@ -305,6 +306,41 @@ impl WordGiven {
         places.collect()
     }
 
+    /// Whether `difference`, which `stands` before it, stands after it.
+    fn leaves(&self, difference: DifferenceId, stands: bool) -> bool {
+        !self.dropped.contains(&difference)
+            && (stands || self.again.contains(&difference))
+    }
+
+    /// The words that a write records for it, one on the order itself beside `built`, the rows of `ledger` that are written with it: its
+    /// own, then one for each of these with what of it is on that row. What is dropped on one of them stays for the others.
+    pub fn with_rows(&self, ledger: &Ledger, built: &[RowText]) -> Vec<WordGiven> {
+        let is_on = |id: DifferenceId, row: &RowText| {
+            ledger
+                .difference(id)
+                .is_some_and(|one| ledger.is_on(one, row))
+        };
+        let on_rows = built.iter().map(|row| {
+            let on_row = |ids: &[DifferenceId]| {
+                ids.iter().copied().filter(|id| is_on(*id, row)).collect()
+            };
+            WordGiven {
+                places: Vec::new(),
+                otherwise: Vec::new(),
+                again: on_row(&self.again),
+                dropped: on_row(&self.dropped),
+                rows: vec![row.clone()],
+                ..self.clone()
+            }
+        });
+        let on_none = |id: &DifferenceId| !built.iter().any(|row| is_on(*id, row));
+        let own = WordGiven {
+            dropped: self.dropped.iter().copied().filter(on_none).collect(),
+            ..self.clone()
+        };
+        iter::once(own).chain(on_rows).collect()
+    }
+
     fn is_for(&self, row: &Subtask) -> bool {
         self.rows.iter().any(|given| given.row == *row)
     }
@@ -317,10 +353,40 @@ pub struct WordOn<'a> {
     pub order: &'a Decision,
     /// The words that the owner typed there.
     pub typed: &'a str,
-    /// The rows that it is for; none for a word on the order itself.
-    pub rows: &'a [RowText],
-    /// The rows that are written with a word on the order itself, whose differences it names too.
-    pub built: &'a [RowText],
+    /// What of it the word is for.
+    pub part: WordFor<'a>,
+}
+
+/// What of an order a word is for.
+#[derive(Clone, Copy, Debug)]
+pub enum WordFor<'a> {
+    /// These rows of it.
+    Rows(&'a [RowText]),
+    /// The order itself, and the rows to come.
+    Order {
+        /// The rows that are written with the word, whose differences it names too.
+        built: &'a [RowText],
+        /// The plans on whose rows the order's differences can stand.
+        plans: &'a DifferencePlans,
+    },
+}
+
+impl<'a> WordFor<'a> {
+    /// The rows that it is for alone; none for the order itself.
+    fn rows(self) -> &'a [RowText] {
+        match self {
+            WordFor::Rows(rows) => rows,
+            WordFor::Order { .. } => &[],
+        }
+    }
+
+    /// The rows whose differences it names.
+    fn named(self) -> &'a [RowText] {
+        match self {
+            WordFor::Rows(rows) => rows,
+            WordFor::Order { built, .. } => built,
+        }
+    }
 }
 
 /// The words that the owner typed behind an order, as one reader may have them.
@@ -730,12 +796,30 @@ impl Ledger {
         tasks: &(impl Tasks + ?Sized),
         reader: &Reader<'_>,
     ) -> bool {
-        let order = self.recorded(difference.id.order);
-        let Some((order, words)) = order.zip(self.words_behind(difference)) else {
-            return false;
+        !self
+            .hidden_from([difference.id], tasks, reader)
+            .contains(&difference.id)
+    }
+
+    /// Those of `differences` that `reader` may not have, or that nobody gave.
+    pub fn hidden_from(
+        &self,
+        differences: impl IntoIterator<Item = DifferenceId>,
+        tasks: &(impl Tasks + ?Sized),
+        reader: &Reader<'_>,
+    ) -> BTreeSet<DifferenceId> {
+        let mut texts: BTreeMap<DecisionId, Texts> = BTreeMap::new();
+        let is_hidden = |id: &DifferenceId| {
+            let words = self.difference(*id).and_then(|one| self.words_behind(one));
+            let Some((order, words)) = self.recorded(id.order).zip(words) else {
+                return true;
+            };
+            let texts = texts
+                .entry(id.order)
+                .or_insert_with(|| self.texts(order, tasks, reader));
+            texts.kept_by.is_some() || found(&texts.text, words).is_none()
         };
-        let texts = self.texts(order, tasks, reader);
-        texts.kept_by.is_none() && found(&texts.text, words).is_some()
+        differences.into_iter().filter(is_hidden).collect()
     }
 
     /// `difference` on a line, as `reader` may have it: its id alone where the words that it is from are not theirs.
@@ -890,9 +974,16 @@ impl Ledger {
     }
 
     /// The features on whose rows `difference` stands, as its order asks for them now; none for one that was given for certain rows,
-    /// for a wish without work, and for one on a feature that the order asks for no more.
+    /// for a wish without work, for one on a feature that the order asks for no more, and for one that a word on the order dropped.
     fn features_of(&self, difference: &Difference) -> Vec<FeatureName> {
         if difference.not_built || !difference.rows.is_empty() {
+            return Vec::new();
+        }
+        // The last word on the order itself that names it counts for the rows to come.
+        let on_order = self
+            .words_on(difference.id.order)
+            .filter(|given| given.rows.is_empty());
+        if !on_order.fold(true, |stands, given| given.leaves(difference.id, stands)) {
             return Vec::new();
         }
         let order = self.recorded(difference.id.order);
@@ -915,10 +1006,21 @@ impl Ledger {
         // The last word for the row that names it counts.
         self.words_on(difference.id.order)
             .filter(|given| given.is_for(&row.row))
-            .fold(named, |stands, given| {
-                let drops = given.dropped.contains(&difference.id);
-                !drops && (stands || given.again.contains(&difference.id))
-            })
+            .fold(named, |stands, given| given.leaves(difference.id, stands))
+    }
+
+    /// Whether something rests on `difference`: an open row of `plans` that it stands on, or one still to come, where no row builds its
+    /// features yet.
+    fn is_rested_on(&self, difference: &Difference, plans: &DifferencePlans) -> bool {
+        let features = self.features_of(difference);
+        let mut written = false;
+        for (row, open) in plans.rows() {
+            written |= difference.names(&features, &row);
+            if open && self.is_named_on(difference, &features, &row) {
+                return true;
+            }
+        }
+        !written && !features.is_empty()
     }
 
     /// The open rows of `plans` that `difference` stands on.
@@ -1028,19 +1130,9 @@ impl Ledger {
                 && placed
                     .is_some_and(|placed| placed.place == Place::NotBuilt(difference.id));
         }
-        let features = self.features_of(difference);
-        if difference.rows.is_empty() && features.is_empty() {
-            // One on a sentence of an order without features waits for no row; a feature that is asked for no more has none either.
-            return matches!(difference.on, On::Sentence(_));
-        }
-        let mut written = false;
-        for (row, open) in plans.rows() {
-            written |= difference.names(&features, &row);
-            if open && self.is_named_on(difference, &features, &row) {
-                return true;
-            }
-        }
-        !written && !features.is_empty()
+        // One on an order that never asked for a feature waits for no row.
+        difference.rows.is_empty() && order.named.is_empty()
+            || self.is_rested_on(difference, plans)
     }
 
     /// The word `says` on an order, signed `signature`. Refused where it names a sentence, a feature or a difference that is not
@@ -1048,12 +1140,7 @@ impl Ledger {
     /// owner is asked about, or holds a credential.
     pub fn word(
         &self,
-        WordOn {
-            order,
-            typed,
-            rows,
-            built,
-        }: WordOn<'_>,
+        WordOn { order, typed, part }: WordOn<'_>,
         says: &Says,
         Signature { by, at }: Signature<'_>,
         approvals: &Approvals,
@@ -1151,7 +1238,7 @@ impl Ledger {
                     };
                     otherwise.push(Difference {
                         id: id(),
-                        rows: rows.iter().map(|given| given.row.clone()).collect(),
+                        rows: part.rows().iter().map(|given| given.row.clone()).collect(),
                         on,
                         instead: instead.clone(),
                         not_built: false,
@@ -1177,11 +1264,17 @@ impl Ledger {
                 }));
             }
         }
-        let every = || rows.iter().chain(built);
         let dropped = says.dropped.iter().map(|named| {
             let difference = self.numbered(order.id, named.number)?;
-            let stands = every().any(|row| self.is_on(difference, row));
-            match stands {
+            let stands = part.named().iter().any(|row| self.is_on(difference, row));
+            // Dropped for the rows to come, it leaves no row that holds it.
+            let is_over = match part {
+                WordFor::Rows(_) => false,
+                WordFor::Order { plans, .. } => {
+                    !difference.not_built && self.touched(difference, plans).is_empty()
+                }
+            };
+            match stands || is_over {
                 true => Ok(difference.id),
                 false => Err(Refusal::new(format!(
                     "{} stands on none of the rows that this is for: name its row with `--row`",
@@ -1202,9 +1295,14 @@ impl Ledger {
         }
         // A word on the order itself speaks for the rows to come, too.
         let to_come = self.differences(order.id).filter(|one| {
-            rows.is_empty() && nothing && !self.features_of(one).is_empty()
+            let WordFor::Order { plans, .. } = part else {
+                return false;
+            };
+            nothing && !self.features_of(one).is_empty() && self.is_rested_on(one, plans)
         });
-        let unnamed: BTreeSet<DifferenceId> = every()
+        let unnamed: BTreeSet<DifferenceId> = part
+            .named()
+            .iter()
             .flat_map(|row| self.standing_on(order.id, row))
             .chain(to_come)
             .map(|one| one.id)
@@ -1214,8 +1312,9 @@ impl Ledger {
             let unnamed: Vec<String> = unnamed.iter().map(ToString::to_string).collect();
             return Err(Refusal::new(format!(
                 "{} stand on its rows, as `co decision show {} --said` prints. Name each: `--otherwise d1` where it stays, \
-                 `--drop d1` where the row is built as {OWNER} said",
+                 `--drop d1` where the row is built as {OWNER} said. Another row drops it first, by `co decision word {} --row … --drop d1`",
                 unnamed.join(", "),
+                order.id,
                 order.id
             )));
         }
@@ -1228,7 +1327,7 @@ impl Ledger {
             otherwise,
             again,
             dropped,
-            rows: rows.to_vec(),
+            rows: part.rows().to_vec(),
             by: by.to_owned(),
             at,
         })

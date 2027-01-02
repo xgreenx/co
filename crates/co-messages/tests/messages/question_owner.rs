@@ -66,6 +66,7 @@ use co_ledger::decisions::{
     Difference,
     DifferenceState,
     Ends,
+    KeptLedger,
     Ledger,
     Level,
     On,
@@ -219,6 +220,7 @@ pub(crate) fn questioning(
         sending,
         store: Arc::clone(folder.shared().reading()),
         deciding: Arc::new(Deciding::by(decides, words)),
+        ledger: Arc::new(KeptLedger::of(Arc::clone(folder.shared().reading()))),
         build: Build::compiled(),
     }
 }

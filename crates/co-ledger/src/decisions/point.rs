@@ -226,8 +226,9 @@ pub(crate) fn left<'w, 'p>(
             });
             let told = piece.chars().any(char::is_alphanumeric)
                 && piece.split_whitespace().count() >= few;
-            // The number of a list says nothing by itself.
-            let is_number = piece.strip_suffix('.').is_some_and(is_list_number)
+            // The number of a list says nothing beside the sentence that a part takes.
+            let is_number = !touching.is_empty()
+                && piece.strip_suffix('.').is_some_and(is_list_number)
                 && words[sentence.clone()].trim_start().starts_with(piece);
             (told && !is_number).then_some(piece)
         });

@@ -213,13 +213,12 @@ impl Questioning {
         if asked.is_empty() {
             return Ok(told);
         }
-        let ledger = Ledger::of(&*self.store)?;
+        let ledger = self.ledger.read().map_err(Refusal::of)?.ledger;
         let reader = Reader::member(&self.store, caller, self.build.closed_tasks()?);
-        let hidden = asked.iter().filter(|(difference, _)| {
-            let held = ledger.difference(*difference);
-            !held.is_some_and(|held| ledger.shows_difference(held, &*self.store, &reader))
-        });
-        Ok(hidden.fold(told, |told, (_, question)| {
+        let differences = asked.iter().map(|(difference, _)| *difference);
+        let hidden = ledger.hidden_from(differences, &*self.store, &reader);
+        let asked = asked.iter().filter(|(one, _)| hidden.contains(one));
+        Ok(asked.fold(told, |told, (_, question)| {
             told.without_text(*question, &format!("a question to {OWNER} is open"))
         }))
     }

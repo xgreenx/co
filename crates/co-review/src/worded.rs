@@ -21,6 +21,7 @@ use co_ledger::{
         Reader,
         RowText,
         Says,
+        WordFor,
         WordGiven,
         WordOn,
     },
@@ -233,7 +234,7 @@ impl Company<'_> {
             WordAnswer::Missing => !asks,
             WordAnswer::Beside => true,
         };
-        if rewrite.file != HandFile::Plan || is_quiet {
+        if is_quiet {
             return Ok(Vec::new());
         }
         let ledger = Ledger::of(write).map_err(Refusal::of)?;
@@ -282,8 +283,7 @@ impl Company<'_> {
                 WordOn {
                     order,
                     typed: &typed,
-                    rows,
-                    built: &[],
+                    part: WordFor::Rows(rows),
                 },
                 &says,
                 signature,
@@ -291,6 +291,17 @@ impl Company<'_> {
             )?);
         }
         Ok(given)
+    }
+
+    /// Refused where a write of another file than the plan comes with a word: it would be lost.
+    pub(crate) fn no_word(rewrite: &Rewrite<'_>) -> Result<(), Refusal> {
+        match rewrite.word {
+            WordAnswer::Given(says) if !says.is_empty() => Err(Refusal::new(format!(
+                "{} holds no row, so no word on an order goes with it: leave it out, or give it with `co decision word`",
+                rewrite.file.name()
+            ))),
+            _ => Ok(()),
+        }
     }
 
     /// The refusal that asks for a word on each of `owed`, with the owner's words as the caller may have them.

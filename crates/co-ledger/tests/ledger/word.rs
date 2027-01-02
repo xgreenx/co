@@ -41,6 +41,7 @@ use co_ledger::{
         RowText,
         Says,
         Wanted,
+        WordFor,
         WordGiven,
         WordOn,
     },
@@ -142,30 +143,52 @@ impl Shop {
 
     /// Records `says` on `order`, for the rows of T-0001 named `rows`.
     fn says(&self, order: DecisionId, says: &Says, rows: &[&str]) -> Outcome<WordGiven> {
+        self.says_beside(order, says, rows, &[])
+    }
+
+    /// The same, a word on the order itself being written with the rows named `built`.
+    fn says_beside(
+        &self,
+        order: DecisionId,
+        says: &Says,
+        rows: &[&str],
+        built: &[&str],
+    ) -> Outcome<WordGiven> {
         let store = self.0.store();
         let ledger = self.ledger()?;
         let held = ledger.recorded(order).ok_or("no order")?;
         let typed = ledger.typed(held, store)?;
-        let rows: Vec<RowText> = rows
-            .iter()
-            .map(|row| self.row(row))
-            .collect::<Result<_, _>>()?;
+        let texts = |rows: &[&str]| -> Outcome<Vec<RowText>> {
+            rows.iter().map(|row| self.row(row)).collect()
+        };
+        let (rows, built) = (texts(rows)?, texts(built)?);
         let signature = Signature {
             by: "ada",
             at: "2026-12-17T11:00:00+00:00".parse()?,
+        };
+        let tasks = store.tasks()?.tasks;
+        let held_by = ledger.differences(order);
+        let plans = DifferencePlans::of(&ledger, &tasks, |id| store.plan(id), held_by)?;
+        let part = match rows.as_slice() {
+            [] => WordFor::Order {
+                built: &built,
+                plans: &plans,
+            },
+            rows => WordFor::Rows(rows),
         };
         let word = ledger.word(
             WordOn {
                 order: held,
                 typed: &typed,
-                rows: &rows,
-                built: &[],
+                part,
             },
             says,
             signature,
             &approvals(),
         )?;
-        store.write(|write| write.add_rows(&[word.line()], "a word"))?;
+        let lines = word.with_rows(&ledger, &built);
+        let lines: Vec<_> = lines.iter().map(WordGiven::line).collect();
+        store.write(|write| write.add_rows(&lines, "a word"))?;
         Ok(word)
     }
 
@@ -216,12 +239,12 @@ impl Shop {
             .iter()
             .map(|part| part.parse())
             .collect::<Result<_, _>>()?;
-        let features = parts.iter().map(|part| part.feature.clone()).collect();
+        let features: Vec<_> = parts.iter().map(|part| part.feature.clone()).collect();
         let signature = Signature {
             by: "ada",
             at: "2026-12-17T12:00:00+00:00".parse()?,
         };
-        let wanted = (Wanted::Features(features), parts.as_slice());
+        let wanted = (Wanted::from(features), parts.as_slice());
         let (_, line) = self.ledger()?.want(order, wanted, &said.own(), signature)?;
         self.0
             .store()
@@ -326,6 +349,13 @@ fn a_list_is_numbered_as_it_was_typed() -> Outcome {
         shop.open_of(order, &DifferenceStates::default())?,
         ["2 2. Sing.", "3 Open at 5.", "4 Dance."]
     );
+    let said = message(2, "How many cups? Pour the tea.\n30.")?;
+    let order = shop.order(TASK, &said, &["T-0001/Tea=Pour the tea."], |d| d)?;
+    assert_eq!(
+        shop.open_of(order, &DifferenceStates::default())?,
+        ["1 How many cups?", "3 30."],
+        "an answer that is a number alone"
+    );
     Ok(())
 }
 
@@ -356,6 +386,11 @@ fn a_difference_follows_the_features_of_its_order() -> Outcome {
     assert_eq!(shop.standing(order, "Tea")?, ["P-0001/d1"]);
     assert!(shop.standing(order, "Cake")?.is_empty());
     assert!(shop.is_needed(d1.id)? && !shop.is_needed(d2.id)?);
+
+    shop.asks_for(order, &said, &[])?;
+    assert!(!shop.is_needed(d1.id)?, "the order asks for nothing now");
+    shop.asks_for(order, &said, &[tea])?;
+    assert!(shop.is_needed(d1.id)?);
 
     let done = step(Step::Done, "finished: shipped");
     shop.0.append(TASK, &session("local_manager"), done, None)?;
@@ -414,6 +449,9 @@ fn a_difference_stands_on_each_row_until_that_row_drops_it() -> Outcome {
     let refused = shop.refused(order, &otherwise(&["nothing", "d1"])?, &["Tea"])?;
     assert!(refused.contains("stands alone"), "{refused}");
 
+    shop.says_beside(order, &drops("d1")?, &[], &["Pot"])?;
+    assert!(shop.standing(order, "Pot")?.is_empty());
+    assert_eq!(shop.standing(order, "Tea")?, ["P-0001/d1"], "another row");
     shop.says(order, &otherwise(&["d1"])?, &["Pot"])?;
     shop.says(order, &drops("d1")?, &["Tea"])?;
     assert!(shop.standing(order, "Tea")?.is_empty());
@@ -423,8 +461,35 @@ fn a_difference_stands_on_each_row_until_that_row_drops_it() -> Outcome {
     assert!(refused.contains("stands on none of the rows"), "{refused}");
     shop.says(order, &otherwise(&["nothing"])?, &["Tea"])?;
 
-    shop.says(order, &drops("d1")?, &["Pot"])?;
+    let (nothing, drop) = (otherwise(&["nothing"])?, drops("d1")?);
+    for says in [&nothing, &drop] {
+        let refused = shop.refused(order, says, &[])?;
+        assert!(refused.contains("P-0001/d1"), "Pot holds it: {refused}");
+    }
+    shop.says(order, &drop, &["Pot"])?;
     assert!(!shop.is_needed(d1)?, "each row dropped it");
+    shop.says(order, &nothing, &[])?;
+    Ok(())
+}
+
+/// Breaks: hold a row to come to a difference that the order dropped; or let it stand on no row once the order names it again.
+#[test]
+fn a_difference_dropped_on_its_order_is_on_no_row_to_come() -> Outcome {
+    let shop = Shop::open()?;
+    let said = message(1, "Pour the tea. Sing.")?;
+    let parts = ["T-0001/Tea=Pour the tea.", "T-0001/Song=Sing."];
+    let order = shop.order(TASK, &said, &parts, |d| d)?;
+    let hums = otherwise(&["Song: it hums; why: it is late"])?;
+    let d1 = shop.says(order, &hums, &[])?.otherwise[0].id;
+    let nothing = otherwise(&["nothing"])?;
+    let refused = shop.refused(order, &nothing, &[])?;
+    assert!(refused.contains("P-0001/d1"), "a row is to come: {refused}");
+
+    shop.says(order, &drops("d1")?, &[])?;
+    assert!(!shop.is_needed(d1)?, "nobody builds it so");
+    shop.says(order, &nothing, &[])?;
+    shop.says(order, &otherwise(&["d1"])?, &[])?;
+    assert!(shop.is_needed(d1)?, "it is said again");
     Ok(())
 }
 

@@ -913,7 +913,10 @@ impl Company<'_> {
                 let after = over(&write.text(id, file)?)?;
                 self.words_on_rows(write, rewrite, (&before, &after))?
             }
-            _ => Vec::new(),
+            _ => {
+                Company::no_word(rewrite)?;
+                Vec::new()
+            }
         };
         let steps = match rewrite.steps.is_empty() {
             true => Vec::new(),

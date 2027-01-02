@@ -37,6 +37,7 @@ use co_ledger::{
         RowText,
         Says,
         Sentence,
+        WordFor,
         WordGiven,
         WordOn,
     },
@@ -262,7 +263,12 @@ impl DecisionWord {
             }
             let says = says.of(self.id, &[self.id])?;
             let typed = ledger.typed(order, write)?;
-            let word = office.worded(write, &ledger, WordOn { order, typed: &typed, rows: &rows, built: &[] }, &says)?;
+            let plans = office.plans(&ledger, self.id, write)?;
+            let part = match rows.as_slice() {
+                [] => WordFor::Order { built: &[], plans: &plans },
+                rows => WordFor::Rows(rows),
+            };
+            let word = office.worded(write, &ledger, WordOn { order, typed: &typed, part }, &says)?;
             let new: Vec<DifferenceId> =
                 word.otherwise.iter().map(|one| one.id).collect();
             company.can_ask(write, &new, self.task.as_ref())?;
@@ -289,6 +295,25 @@ impl Pen<'_> {
         }
     }
 
+    /// The plans on whose rows the differences from `order` can stand; none read where it has none.
+    fn plans(
+        &self,
+        ledger: &Ledger,
+        order: DecisionId,
+        write: &Write<'_>,
+    ) -> Result<DifferencePlans, Refusal> {
+        if ledger.differences(order).next().is_none() {
+            return Ok(DifferencePlans::default());
+        }
+        let tasks = write.tasks().map_err(Refusal::of)?.tasks;
+        DifferencePlans::of(
+            ledger,
+            &tasks,
+            |id| write.plan(id),
+            ledger.differences(order),
+        )
+    }
+
     /// Records `says` on what `on` names, of `ledger`.
     pub(crate) fn worded(
         &self,
@@ -304,7 +329,13 @@ impl Pen<'_> {
         };
         let approvals = &self.config.approvals;
         let word = ledger.word(on, says, signature, approvals)?;
-        write.add_rows(&[word.line()], "what will be otherwise than an order says")?;
+        let built = match on.part {
+            WordFor::Rows(_) => &[][..],
+            WordFor::Order { built, .. } => built,
+        };
+        let words = word.with_rows(ledger, built);
+        let lines: Vec<Line> = words.iter().map(WordGiven::line).collect();
+        write.add_rows(&lines, "what will be otherwise than an order says")?;
         Ok(word)
     }
 
@@ -337,17 +368,17 @@ impl Pen<'_> {
         let moment = self.moment();
         let mut built = planned.map_or_else(Vec::new, |planned| planned.rows());
         built.retain(|row| ledger.behind(row, &moment).iter().any(|one| one.id == id));
-        let word = self.worded(
-            write,
-            &ledger,
-            WordOn {
-                order,
-                typed: &typed,
-                rows: &[],
-                built: &built,
-            },
-            &says,
-        )?;
+        let plans = self.plans(&ledger, id, write)?;
+        let part = WordFor::Order {
+            built: &built,
+            plans: &plans,
+        };
+        let on = WordOn {
+            order,
+            typed: &typed,
+            part,
+        };
+        let word = self.worded(write, &ledger, on, &says)?;
         let open = ledger.open_sentences(
             order,
             &typed,
@@ -374,30 +405,6 @@ impl Pen<'_> {
         }
         let new: Vec<DifferenceId> = word.otherwise.iter().map(|one| one.id).collect();
         self.company().can_ask(write, &new, None)?;
-        // Each row with what of the word is on it alone: one that is named stands on no row that it has nothing to do with.
-        let of_rows = built.into_iter().map(|row| {
-            let on_row = |ids: &[DifferenceId]| -> Vec<DifferenceId> {
-                let stands = |id: &DifferenceId| {
-                    ledger
-                        .difference(*id)
-                        .is_some_and(|one| ledger.is_on(one, &row))
-                };
-                ids.iter().copied().filter(stands).collect()
-            };
-            WordGiven {
-                places: Vec::new(),
-                otherwise: Vec::new(),
-                again: on_row(&word.again),
-                dropped: on_row(&word.dropped),
-                rows: vec![row.clone()],
-                ..word.clone()
-            }
-            .line()
-        });
-        let of_rows: Vec<Line> = of_rows.collect();
-        if !of_rows.is_empty() {
-            write.add_rows(&of_rows, "what will be otherwise than an order says")?;
-        }
         Ok(word)
     }
 }

@@ -6,6 +6,7 @@ use std::{
 };
 
 use co_core::Body;
+use co_ledger::decisions::Says;
 use co_review::{
     new_features::NewFeatures,
     plan::{
@@ -523,5 +524,27 @@ fn a_piece_given_by_hand_to_a_member_at_work_is_named() -> Outcome {
     let refused = writes(&edited).refused();
     assert!(refused.contains("Tray to dev-9"), "{refused}");
     assert!(refused.contains(PAST), "{refused}");
+    Ok(())
+}
+
+/// Breaks: write a file without rows, and drop the word that came with it.
+#[test]
+fn a_word_on_an_order_goes_with_rows_alone() -> Outcome {
+    let desk = Desk::open()?;
+    let says = Says {
+        otherwise: vec!["nothing".parse()?],
+        ..Says::default()
+    };
+    let refused = desk
+        .co("team-lead")
+        .plan(&Rewrite {
+            word: WordAnswer::Given(&says),
+            ..desk.rewrite(HandFile::Spec, SPEC, None)
+        })
+        .refused();
+    assert!(
+        refused.contains("no word on an order goes with it"),
+        "{refused}"
+    );
     Ok(())
 }

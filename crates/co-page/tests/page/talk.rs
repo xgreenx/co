@@ -46,6 +46,7 @@ use co_ledger::{
     decisions::{
         Draft,
         Kept,
+        KeptLedger,
         Ledger,
         Message,
         RowName,
@@ -282,6 +283,7 @@ impl Said {
             },
             store: Arc::clone(store.reading()),
             deciding: Arc::new(Deciding::by(Arc::new(Unwritten), Arc::clone(&words))),
+            ledger: Arc::new(KeptLedger::of(Arc::clone(store.reading()))),
             build: Build::compiled(),
         };
         let mail = WordMail {

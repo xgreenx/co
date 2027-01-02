@@ -129,6 +129,7 @@ pub use word::{
     SaysError,
     Sentence,
     TypedFor,
+    WordFor,
     WordGiven,
     WordOn,
 };
