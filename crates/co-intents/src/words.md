@@ -42,6 +42,12 @@ check no program that is started is named by an ask
 find  call of std::process::Command::new
 must  not each arg from each arg of Handler::handle
 ```
+Which type an argument has:
+```text
+check what names a program is a path or a text
+find  call of std::process::Command::new
+must  arg 1 is Path or arg 1 is PathBuf or arg 1 is str or arg 1 is String
+```
 Which places there are, without a line `must`:
 ```text
 check where the code deletes a file
@@ -114,7 +120,8 @@ with its group, and a no that rests on it is not known; a group of which the cod
 | `changed` | behind `where` alone: the change touched the place's line or the function that holds it, by lines that it took out too |
 | `in a loop` | … runs in a loop; of a way out: it leaves one |
 | `arg A from <source>` | … makes the argument or the field `A`, by its name or its number from 1, of that in all its parts: a step, `const C` or `a fixed value`. A named constant counts by its name and by its value, and so does the same value written out, where the constant is of ours and one number or text |
-| `each arg …` in place of `arg A …` | … each thing that the place is given, asked by itself, and of a struct each field that the called function reads |
+| `each arg …` in place of `arg A …` | … each thing that the place is given, asked by itself, and of a struct each field that the called function reads; `is` asks of one argument alone |
+| `arg A is T` | … gives the argument `A` of a call this type: a struct, an enum, or `str`, `u32`, `slice`, `array`, `tuple`, `pointer`, `function`, `closure`, `future` |
 | `arg A compared` | … branches by the argument `A`, or the code fixes it |
 | `arg A at most <limit>`, `less than`, `at least`, `more than` | … leaves `A` only what stands so to the limit: `const C`, `a fixed value`, `call of F` or `read of T.f`, of whichever value |
 | `an error` | the way out is a failure |
@@ -128,6 +135,11 @@ where `F` gave its case stands for `F` by its own `Ok`.
 `not` before one asks that no way does it, and `maybe` that one does. `or` stands between two in one line: steps before
 a place and `in F` are joined on each way, others are read apart. `here` behind `after` or `then` leaves out whatever
 runs the function. A value of which only a part is from there is a no for `not`, and is not known otherwise.
+
+The type of an argument is told without its references and without the types that it is made for: a `&Vec<String>` is a `Vec`.
+It is the one that the call gives, after Rust made a `&str` of a `&String`. Where it is a type parameter, as the `T` of
+`fn save<T: Row>(row: T)`, each caller says which. Behind `dyn` only the running program knows it, and the type that
+another crate's trait names, as `T::Item`, is not known either.
 
 A value is compared where an `if`, a guard or a `match` is by it, or by a plain copy of it in a type that has room for
 it. A fixed value, the limit itself, `min`, `max` and `clamp` say as much as a branch does. It is a no where a way brings

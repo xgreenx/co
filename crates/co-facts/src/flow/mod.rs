@@ -49,7 +49,7 @@ pub const ASKED: &str = "CO_FLOW";
 /// The ending of their file, which stands beside that of the other facts.
 pub const ENDING: &str = "flow";
 /// The number of the form: a file of another one is not read.
-pub const FORM: u32 = 10;
+pub const FORM: u32 = 11;
 /// What stands behind a constant of which only the beginning is kept. The compiler prints a whole one without it.
 pub const CUT: &str = "…";
 /// How many bytes those of one crate may take.
@@ -397,6 +397,8 @@ impl<T> End<T> {
                 real: to(&call.real),
                 dynamic: call.dynamic,
                 args: call.args.iter().map(|one| one.map(to)).collect(),
+                given: call.given.iter().map(|one| one.map(to)).collect(),
+                made_for: call.made_for.iter().map(|one| one.map(to)).collect(),
                 result: call.result.map(to),
                 types: call.types.iter().map(&mut *to).collect(),
                 run: call.run.clone(),
@@ -441,6 +443,13 @@ pub struct Call<T> {
     /// What it is given.
     #[serde(deserialize_with = "purse::list")]
     pub args: Vec<Value<T>>,
+    /// The type of each of these.
+    #[serde(deserialize_with = "purse::list")]
+    pub given: Vec<TypeOf<T>>,
+    /// The types that the function which runs is called for, by the numbers of its parameters; a lifetime and a constant are
+    /// not told. Empty for a function of the language, and where none is a type.
+    #[serde(deserialize_with = "purse::list")]
+    pub made_for: Vec<TypeOf<T>>,
     /// Where its answer goes.
     pub result: Place<T>,
     /// Of a call into another crate, the structs and enums of ours in what it is given, in what it answers and in what it
@@ -467,6 +476,31 @@ impl<T> Call<T> {
     /// Whether whoever has the argument with this number, from 0, may run something that lies in it.
     pub fn may_run(&self, at: usize) -> bool {
         self.run.contains(&at) || self.hidden.contains(&at)
+    }
+}
+
+/// The type of a value, references left aside.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum TypeOf<T> {
+    /// The one with this path, without the types that it is made for; of the language's own ones a word, as `str`, `u32`, `slice`,
+    /// `array`, `tuple`, `pointer`, `function`, `closure` or `future`.
+    Named(T),
+    /// What the function around is called for as its parameter with this number, from 0.
+    Parameter(usize),
+    /// One behind `dyn`, which only the running program knows.
+    Dynamic,
+    /// The facts do not tell it.
+    Untold,
+}
+
+impl<T> TypeOf<T> {
+    fn map<U>(&self, to: &mut impl FnMut(&T) -> U) -> TypeOf<U> {
+        match self {
+            Self::Named(path) => TypeOf::Named(to(path)),
+            Self::Parameter(at) => TypeOf::Parameter(*at),
+            Self::Dynamic => TypeOf::Dynamic,
+            Self::Untold => TypeOf::Untold,
+        }
     }
 }
 

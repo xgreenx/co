@@ -4,7 +4,10 @@
 //! it put in is new, and one on a line that it took out is gone: nothing tells which of them stands for which.
 
 use crate::{
-    answer::At,
+    answer::{
+        At,
+        NotRead,
+    },
     facts::Unseen,
     names::{
         last,
@@ -265,8 +268,8 @@ pub struct Change {
     pub differs: Vec<Differs>,
     /// How many the check says the same of as before.
     pub same: usize,
-    /// What the base did not read that may hold places or a name of the check.
-    pub not_read: Vec<String>,
+    /// What was not read at the base.
+    pub not_read: NotRead,
     /// Whether the check asks for touched code alone.
     pub of_touched: bool,
 }
@@ -401,9 +404,6 @@ impl Change {
                 f,
                 "  only touched functions are asked about: without `where changed` the answers that changed elsewhere stand here too"
             )?;
-        }
-        for one in &self.not_read {
-            writeln!(f, "  not read at the base: {one}")?;
         }
         Ok(())
     }

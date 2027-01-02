@@ -271,6 +271,8 @@ pub(crate) enum Ask {
     Given(Which, From<Item>),
     /// What is given there as this argument or field was looked at, or stands so to that.
     Compared(Which, Option<(Sides, From<Step>)>),
+    /// What is given there as this argument has that type.
+    Is(Name, Name),
     /// The function ends there with a failure.
     Error,
     Result(Fate),
@@ -296,7 +298,7 @@ impl Line {
 }
 
 impl Ask {
-    /// Which of the things that are given at a place it asks about.
+    /// Which of the things that are given at a place it asks about, but for the type of one.
     pub(crate) fn which(&self) -> Option<&Which> {
         match self {
             Self::Given(which, _) | Self::Compared(which, _) => Some(which),
@@ -306,6 +308,7 @@ impl Ask {
             | Self::Below(_)
             | Self::InLoop
             | Self::Changed
+            | Self::Is(..)
             | Self::Error
             | Self::Result(_)
             | Self::NamesCases(_)
@@ -422,6 +425,11 @@ impl Ask {
                     Find::WaysOut(_) | Find::Matches(_) | Find::Functions(_) => false,
                 },
             ),
+            Self::Is(..) => (
+                "arg … is",
+                "call of",
+                matches!(find, Find::Steps(steps) if steps.iter().all(|one| one.does == Does::Call)),
+            ),
             Self::Error => ("an error", "way out of", matches!(find, Find::WaysOut(_))),
             Self::Result(fate) => (
                 match fate {
@@ -450,6 +458,11 @@ impl Ask {
 }
 
 impl Name {
+    /// The number from 0 that it says, where it counts from 1.
+    pub(crate) fn number(&self) -> Option<usize> {
+        self.said.parse::<usize>().ok()?.checked_sub(1)
+    }
+
     pub(crate) fn wrong(&self, wrong: Wrong) -> Misread {
         Misread {
             line: self.line,
@@ -791,17 +804,25 @@ impl<'t> Words<'t> {
     /// What is asked of an argument.
     fn given(&mut self, which: Which) -> Result<Ask, Misread> {
         let expected =
-            "`from`, `compared`, `less than`, `at most`, `more than` or `at least`";
+            "`from`, `is`, `compared`, `less than`, `at most`, `more than` or `at least`";
         let first = self.want(expected)?;
         let (second, sides) = match first.said.as_str() {
             "from" => return Ok(Ask::Given(which, self.from()?)),
+            "is" => {
+                // Of a field that is asked by itself the facts tell no type.
+                let Which::One(name) = which else {
+                    let expected = "`from` or `compared`, as `is` asks of one argument,";
+                    return Err(first.unexpected(expected, &[]));
+                };
+                return Ok(Ask::Is(name, self.named()?));
+            }
             "compared" => return Ok(Ask::Compared(which, None)),
             "less" => ("than", Sides::LESS),
             "more" => ("than", Sides::MORE),
             "at" if self.takes("most") => ("", Sides::AT_MOST),
             "at" => ("least", Sides::AT_LEAST),
             _ => {
-                let words = ["from", "compared", "less", "more"];
+                let words = ["from", "is", "compared", "less", "more"];
                 return Err(first.unexpected(expected, &words));
             }
         };

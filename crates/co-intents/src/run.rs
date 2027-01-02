@@ -14,6 +14,7 @@ use crate::{
         Found,
         Gone,
         Meant,
+        Named,
         NotRead,
         Remark,
     },
@@ -41,6 +42,7 @@ use crate::{
         Makes,
         Misfit,
         Step as Into,
+        TypeOf,
         Value,
         Why,
     },
@@ -88,6 +90,7 @@ use crate::{
         Truth,
         Ways,
     },
+    typed::Typed,
 };
 use std::{
     cell::RefCell,
@@ -280,6 +283,7 @@ enum Question<'c, 'p, 'f> {
     InLoop(Upwards<'p, 'f, Loops<'p, 'f>>),
     Given(&'c Which, Box<RefCell<Origin<'p, 'f>>>),
     Compared(&'c Which, Box<Compared<'p, 'f>>),
+    Is(&'c Name, Typed<'p, 'f>),
     Error,
     Result(Fate),
     NamesCases(Option<BTreeSet<&'f str>>),
@@ -496,7 +500,7 @@ impl Check {
                 Ok(Change {
                     differs,
                     same,
-                    not_read: before.not_read.named,
+                    not_read: before.not_read,
                     of_touched: self.only.iter().any(Line::asks_changed),
                 })
             }
@@ -781,13 +785,16 @@ impl<'p, 'f> Run<'p, 'f> {
                 continue;
             }
             if one.is_missed() {
-                named.push(format!("{one}, {}", one.why));
+                named.push(Named::Missed(one.clone()));
                 continue;
             }
             for word in words.iter().copied().filter(|word| one.holds(word)) {
                 match of_several(word) {
-                    false => named
-                        .push(format!("`{word}` stands in {one}, which was not read")),
+                    false => named.push(Named::Word {
+                        word: word.to_owned(),
+                        on_the_way: false,
+                        at: one.clone(),
+                    }),
                     true => {
                         let files = shared.entry(word.to_owned()).or_default();
                         files.insert(one.file.clone());
@@ -801,9 +808,11 @@ impl<'p, 'f> Run<'p, 'f> {
                 .filter(|word| one.words.contains(*word))
             {
                 match of_several(word) {
-                    false => named.push(format!(
-                        "`{word}`, through which a way to a place goes, stands in {one}, which was not read"
-                    )),
+                    false => named.push(Named::Word {
+                        word: word.to_owned(),
+                        on_the_way: true,
+                        at: one.clone(),
+                    }),
                     true => {
                         let files = on_the_way.entry(word.to_owned()).or_default();
                         files.insert(one.file.clone());
@@ -812,11 +821,8 @@ impl<'p, 'f> Run<'p, 'f> {
             }
         }
         if let Find::Crashes(None | Some(Misfit::Overflow)) = find {
-            named.extend(self.program.wrapping().map(|name| {
-                format!(
-                    "{name} is built without overflow checks, so of the places where a number overflows only divisions are told"
-                )
-            }));
+            let wraps = self.program.wrapping();
+            named.extend(wraps.map(|name| Named::Wraps(name.to_owned())));
         }
         let kinds = kinds.into_iter().map(|(why, files)| (why, files.len()));
         NotRead {
@@ -1295,6 +1301,26 @@ impl<'p, 'f> Run<'p, 'f> {
                         doubt: asking.doubt,
                     }),
                 }
+            } else if let Question::Is(which, typed) = asking.question {
+                // The same holds of its type.
+                let same = all.iter_mut().find_map(|one| match &mut one.question {
+                    Question::Is(of, into)
+                        if of.said == which.said
+                            && one.how == Asked::Every
+                            && asking.how == Asked::Every =>
+                    {
+                        Some(into)
+                    }
+                    _ => None,
+                });
+                match same {
+                    Some(into) => into.join(typed),
+                    None => all.push(Asking {
+                        how: asking.how,
+                        question: Question::Is(which, typed),
+                        doubt: asking.doubt,
+                    }),
+                }
             } else {
                 all.push(asking);
             }
@@ -1495,6 +1521,10 @@ impl<'p, 'f> Run<'p, 'f> {
                 let compared = Compared::new(program, wanted, bound);
                 Question::Compared(which, Box::new(compared))
             }
+            Ask::Is(which, of) => {
+                let of = self.named(of, program.named_types(), "type of an argument")?;
+                Question::Is(which, Typed::new(program, of, Rc::clone(&self.bound)))
+            }
             Ask::Error => Question::Error,
             Ask::Result(fate) => Question::Result(*fate),
             Ask::NamesCases(name) => Question::NamesCases(match name {
@@ -1533,9 +1563,9 @@ impl<'p, 'f> Run<'p, 'f> {
     fn is_given(&self, lines: &[Line], find: &Find) -> Result<(), Refused> {
         let program = self.program;
         let asked = lines.iter().flat_map(|line| &line.any);
-        let mut asked = asked.filter_map(|one| match one.ask.which()? {
-            Which::One(name) => Some(name),
-            Which::Each => None,
+        let mut asked = asked.filter_map(|one| match (&one.ask, one.ask.which()) {
+            (Ask::Is(name, _), _) | (_, Some(Which::One(name))) => Some(name),
+            (_, Some(Which::Each) | None) => None,
         });
         let steps = match find {
             Find::Steps(steps) => steps,
@@ -1709,6 +1739,10 @@ impl<'p, 'f> Run<'p, 'f> {
                     Err(why) => Ways::open(move || why.clone()),
                 }
             }
+            Question::Is(which, typed) => match self.type_given(place, which) {
+                Ok(of) => typed.of(spot, of),
+                Err(why) => Ways::open(move || why.clone()),
+            },
             Question::Error => program.fails(spot),
             Question::Result(_) if handed => Ways::open(elsewhere),
             Question::Result(fate) => program.fate(spot, *fate, &self.bound),
@@ -1894,18 +1928,48 @@ impl<'p, 'f> Run<'p, 'f> {
         values.collect()
     }
 
+    /// The type of what a call gives as `which`.
+    fn type_given(
+        &self,
+        place: &Place<'f>,
+        which: &Name,
+    ) -> Result<TypeOf<&'f str>, String> {
+        let of = match place.kind {
+            Kind::Call(path) | Kind::Maybe(path) => {
+                let call = self.program.call(place.spot);
+                call.and_then(|call| {
+                    let at = self.argument(path, call.real, which)?;
+                    call.given.get(at).copied()
+                })
+            }
+            Kind::Handed => {
+                return Err("it is handed on here: who runs it gives this".to_owned());
+            }
+            _ => None,
+        };
+        of.ok_or_else(|| format!("it is given no `{}`", which.said))
+    }
+
+    /// Where among the arguments of a call of `path`, by which `real` runs, `which` stands.
+    fn argument(&self, path: &str, real: &str, which: &Name) -> Option<usize> {
+        let program = self.program;
+        let bodies = [path, real]
+            .into_iter()
+            .flat_map(|path| program.bodies_of(path));
+        let mut at =
+            bodies.filter_map(|body| program.bodies[*body].position(&which.said));
+        at.next().or_else(|| which.number())
+    }
+
     /// What a place gives as `which`.
     fn given(&self, place: &Place<'f>, which: &Name) -> Result<Thing<'p, 'f>, String> {
         let program = self.program;
         let (values, named): (&'p [Value<&'f str>], Option<usize>) = match place.kind {
             Kind::Call(path) | Kind::Maybe(path) => {
                 let call = program.call(place.spot);
-                let bodies = [path, call.map_or("", |call| call.real)]
-                    .into_iter()
-                    .flat_map(|path| program.bodies_of(path));
-                let mut at =
-                    bodies.filter_map(|body| program.bodies[*body].position(&which.said));
-                (call.map_or(&[], |call| &call.args), at.next())
+                let real = call.map_or("", |call| call.real);
+                let at = self.argument(path, real, which);
+                (call.map_or(&[], |call| &call.args), at)
             }
             Kind::Made(path) => {
                 let fields = program.fields_of(path);
@@ -1935,9 +1999,8 @@ impl<'p, 'f> Run<'p, 'f> {
             | Kind::Match(_)
             | Kind::Whole => (&[], None),
         };
-        let number = || which.said.parse::<usize>().ok()?.checked_sub(1);
         named
-            .or_else(number)
+            .or_else(|| which.number())
             .and_then(|at| values.get(at))
             .map(|value| Thing::Value(value, Vec::new()))
             .ok_or_else(|| format!("it is given no `{}`", which.said))

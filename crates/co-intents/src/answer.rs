@@ -5,7 +5,10 @@ use crate::{
         Change,
         Differs,
     },
-    facts::Why,
+    facts::{
+        Unseen,
+        Why,
+    },
     run::Refused,
     truth::Truth,
 };
@@ -22,7 +25,7 @@ const SHOWN: usize = 4;
 /// How many places it shows that are not known, and how many reasons why it is not known whether places are meant.
 const OPEN: usize = 20;
 const REASONS: usize = 3;
-/// How many files it names that hold a word which several functions are called.
+/// How many it names of the files, the words and the reasons that one line counts.
 const FILES: usize = 3;
 
 /// What a check found.
@@ -91,13 +94,74 @@ impl fmt::Display for Remark {
     }
 }
 
+/// What was not read and may change what an answer says.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Named {
+    /// This word of the check, or of a function that a way to a place goes up through, stands in code that serves.
+    Word {
+        /// The word.
+        word: String,
+        /// Whether the way goes through it.
+        on_the_way: bool,
+        /// The code.
+        at: Unseen,
+    },
+    /// This file is read otherwise, and was not.
+    Missed(Unseen),
+    /// This crate is built without a look at whether a number is too large.
+    Wraps(String),
+}
+
+impl fmt::Display for Named {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Word {
+                word,
+                on_the_way,
+                at,
+            } => {
+                let way = match on_the_way {
+                    true => ", through which a way to a place goes,",
+                    false => "",
+                };
+                write!(f, "`{word}`{way} stands in {at}, which was not read")
+            }
+            Self::Missed(one) => write!(f, "{one}, {}", one.why),
+            Self::Wraps(name) => write!(
+                f,
+                "{name} is built without overflow checks, so of the places where a number overflows only divisions are told"
+            ),
+        }
+    }
+}
+
+/// The first [`FILES`] of these, and how many more there are.
+struct First<T>(T);
+
+impl<T> fmt::Display for First<T>
+where
+    T: Clone + IntoIterator<Item: fmt::Display>,
+{
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut all = self.0.clone().into_iter();
+        for (at, one) in all.by_ref().take(FILES).enumerate() {
+            let between = if at == 0 { "" } else { ", " };
+            write!(f, "{between}{one}")?;
+        }
+        match all.count() {
+            0 => Ok(()),
+            more => write!(f, " and {more} more"),
+        }
+    }
+}
+
 /// The code that an answer does not rest on.
-#[derive(Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct NotRead {
     /// For each reason how many files have code that was not read.
     pub kinds: Vec<(Why, usize)>,
     /// Where a name of the check stands in code that serves and was not read, and each file that is read otherwise and was not.
-    pub named: Vec<String>,
+    pub named: Vec<Named>,
     /// The last words of names in the check that stand there too, and which several functions share, each with the files.
     /// Which of them is meant there is not told.
     pub shared: BTreeMap<String, BTreeSet<String>>,
@@ -105,6 +169,74 @@ pub struct NotRead {
     pub on_the_way: BTreeMap<String, BTreeSet<String>>,
     /// Whether tests were read.
     pub tests: bool,
+}
+
+impl NotRead {
+    /// It in one line, without an end: how many names stand in it, in which files and why, and what else there is. Empty where
+    /// all was read.
+    pub(crate) fn brief(&self) -> String {
+        let (mut words, mut wraps) = (BTreeSet::new(), BTreeSet::new());
+        let (mut held, mut missed) = (Vec::new(), Vec::new());
+        for one in &self.named {
+            match one {
+                Named::Word { word, at, .. } => {
+                    words.insert(format!("`{word}`"));
+                    held.push(at);
+                }
+                Named::Missed(one) => missed.push(one),
+                Named::Wraps(name) => {
+                    wraps.insert(name);
+                }
+            }
+        }
+        let places = |of: &[&Unseen]| {
+            let files: BTreeSet<_> = of.iter().map(|one| &one.file).collect();
+            let whys: BTreeSet<_> = of.iter().map(|one| &one.why).collect();
+            format!("{}: {}", First(&files), First(&whys))
+        };
+        let plural = |count| if count == 1 { "" } else { "s" };
+        let mut parts = Vec::new();
+        if !held.is_empty() {
+            let count = words.len();
+            parts.push(format!(
+                "{count} name{} of the check or on a way to a place ({}) in {}",
+                plural(count),
+                First(&words),
+                places(&held)
+            ));
+        }
+        if !missed.is_empty() {
+            parts.push(places(&missed));
+        }
+        if !wraps.is_empty() {
+            parts.push(format!(
+                "overflows but for divisions, as built without checks of them, in {}",
+                First(&wraps)
+            ));
+        }
+        let shared: BTreeSet<_> =
+            self.shared.keys().chain(self.on_the_way.keys()).collect();
+        if !shared.is_empty() {
+            let count = shared.len();
+            parts.push(format!(
+                "{count} name{} that several functions share",
+                plural(count)
+            ));
+        }
+        let told: BTreeSet<_> = held.iter().chain(&missed).map(|one| &one.why).collect();
+        let others = self.kinds.iter().map(|(why, _)| why);
+        let others = others.filter(|why| **why != Why::Test && !told.contains(why));
+        match others.count() {
+            0 => {}
+            count => {
+                parts.push(format!("other code, for {count} reason{}", plural(count)))
+            }
+        }
+        if !self.tests || self.kinds.iter().any(|(why, _)| *why == Why::Test) {
+            parts.push("tests".to_owned());
+        }
+        parts.join("; ")
+    }
 }
 
 /// A name in a check and what it stands for.
@@ -263,7 +395,7 @@ impl Answer {
             not_read,
             ..
         } = change;
-        let is_whole = not_read.is_empty()
+        let is_whole = not_read.named.is_empty()
             && self.gone.is_empty()
             && self.not_read.named.is_empty()
             && self.elsewhere.is_empty();
@@ -480,33 +612,20 @@ impl Told<'_> {
             writeln!(f, "  not read: {one}")?;
         }
         for (word, files) in shared {
-            let more = files.len().saturating_sub(FILES);
-            let first: Vec<_> = files.iter().take(FILES).map(String::as_str).collect();
-            let more = match more {
-                0 => String::new(),
-                more => format!(" and {more} more"),
-            };
             writeln!(
                 f,
-                "  not read: `{word}`, which several functions are called, stands in {}{more}",
-                first.join(", ")
+                "  not read: `{word}`, which several functions are called, stands in {}",
+                First(files)
             )?;
         }
         if !on_the_way.is_empty() {
-            let first = on_the_way.iter().take(FILES);
-            let first: Vec<_> = first
-                .filter_map(|(word, files)| {
-                    Some(format!("`{word}` in {}", files.first()?))
-                })
-                .collect();
-            let more = match on_the_way.len().saturating_sub(FILES) {
-                0 => String::new(),
-                more => format!(" and {more} more"),
-            };
+            let all = on_the_way.iter().filter_map(|(word, files)| {
+                Some(format!("`{word}` in {}", files.first()?))
+            });
             writeln!(
                 f,
-                "  not read: names that several functions share, one of them on a way to a place: {}{more}",
-                first.join(", ")
+                "  not read: names that several functions share, one of them on a way to a place: {}",
+                First(all)
             )?;
         }
         let mut all: Vec<_> = kinds
@@ -576,6 +695,15 @@ impl fmt::Display for Told<'_> {
             writeln!(f, "  not finished: the time was over")?;
         }
         writeln!(f, "  read: {} crates", answer.crates.len())?;
-        self.not_read(f)
+        let Some(Ok(change)) = &answer.change else {
+            return self.not_read(f);
+        };
+        for (end, left) in [("base", &change.not_read), ("head", &answer.not_read)] {
+            let left = left.brief();
+            if !left.is_empty() {
+                writeln!(f, "  not read at the {end}: {left}")?;
+            }
+        }
+        Ok(())
     }
 }

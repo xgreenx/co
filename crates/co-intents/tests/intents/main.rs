@@ -15,6 +15,7 @@ mod origin;
 mod outside;
 mod places;
 mod program;
+mod typed;
 mod untold;
 mod words;
 

@@ -249,3 +249,10 @@ fn a_value_that_may_be_from_there_is_not_known() {
     );
     assert_eq!(whole, told([("as_a_whole", Not)]));
 }
+
+#[test]
+fn a_type_is_asked_of_one_argument_alone() {
+    let refused = run("", "find call of Disk::put\nmust each arg is str");
+    let refused = refused.expect_err("a refusal");
+    assert!(refused.contains("`is` asks of one argument"), "{refused}");
+}
