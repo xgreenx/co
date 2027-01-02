@@ -160,40 +160,42 @@ impl Runs for Draft {
     }
 }
 
-/// The bytes of the station's facts.
-fn facts(out: Option<Out<'_>>) -> Outcome<Vec<u8>> {
-    let mut draft = Draft::new("station".to_owned());
-    draft.root = "src/main.rs".to_owned();
-    let (main, tests) = (
-        draft.name("src/main.rs".to_owned()),
-        draft.name("tests/all.rs".to_owned()),
-    );
-    draft.files.push(main);
-    let words = ["start", "stop"].map(|word| draft.name(word.to_owned()));
-    draft.around.push(Beside {
-        file: tests,
-        words: words.into(),
-    });
-    draft.runs("warm", 1, &[]);
-    draft.runs("stop", 2, &[]);
-    draft.runs("start", 3, &[("stop", 4)]);
-    draft.runs("main", 6, &[("warm", 7), ("start", 8)]);
-    if let Some(Out { words, test }) = out {
-        let words = words.iter().map(|word| draft.name((*word).to_owned()));
-        let words = words.collect();
-        let needs = Some(draft.name("#[cfg(windows)]".to_owned()));
-        draft.left_out.push(LeftOut {
-            file: main,
-            line: 10,
-            last: 12,
-            name: None,
-            needs,
-            test,
-            words,
-            module: None,
+impl Out<'_> {
+    /// The bytes of the station's facts, with this left out.
+    fn facts(out: Option<Out<'_>>) -> Outcome<Vec<u8>> {
+        let mut draft = Draft::new("station".to_owned());
+        draft.root = "src/main.rs".to_owned();
+        let (main, tests) = (
+            draft.name("src/main.rs".to_owned()),
+            draft.name("tests/all.rs".to_owned()),
+        );
+        draft.files.push(main);
+        let words = ["start", "stop"].map(|word| draft.name(word.to_owned()));
+        draft.around.push(Beside {
+            file: tests,
+            words: words.into(),
         });
+        draft.runs("warm", 1, &[]);
+        draft.runs("stop", 2, &[]);
+        draft.runs("start", 3, &[("stop", 4)]);
+        draft.runs("main", 6, &[("warm", 7), ("start", 8)]);
+        if let Some(Out { words, test }) = out {
+            let words = words.iter().map(|word| draft.name((*word).to_owned()));
+            let words = words.collect();
+            let needs = Some(draft.name("#[cfg(windows)]".to_owned()));
+            draft.left_out.push(LeftOut {
+                file: main,
+                line: 10,
+                last: 12,
+                name: None,
+                needs,
+                test,
+                words,
+                module: None,
+            });
+        }
+        Ok(draft.written()?)
     }
-    Ok(draft.written()?)
 }
 
 /// The shelves of the station.
@@ -225,7 +227,7 @@ impl Facts {
             true => ("pointed/flows", self.shelf()?.pointed()),
             false => ("flows", self.shelf()?),
         };
-        let bytes = facts(out)?;
+        let bytes = Out::facts(out)?;
         let name = format!("{}.flow-{FORM}", hex::encode(Sha256::digest(&bytes)));
         let room = self.0.join("indexes/acme/station").join(below);
         fs::create_dir_all(&room)?;
