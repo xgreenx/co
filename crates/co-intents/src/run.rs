@@ -15,6 +15,7 @@ use crate::{
     names::{
         fits,
         is_language,
+        label,
         short,
     },
     order::Order,
@@ -105,6 +106,8 @@ enum Kind<'f> {
     Made(&'f str),
     /// The function's answer is set.
     Out,
+    /// The function gives back a future, and its answer is set in there.
+    Later,
     /// The code branches by an enum.
     Match(Branches<'f>),
 }
@@ -164,6 +167,7 @@ impl Check {
         Ok(Answer {
             check: self.name.clone(),
             crates: program.crates().into_iter().map(str::to_owned).collect(),
+            tests: program.tests(),
             meant: run.meant,
             places: found,
             left,
@@ -180,6 +184,10 @@ impl<'p, 'f> Run<'p, 'f> {
             Kind::Maybe(_) => truth.or_unknown(|| {
                 "a trait's function is called, which may be this one".to_owned()
             }),
+            Kind::Later => Truth::NotKnown(
+                "it is async, and the ways out of what is waited for are not followed"
+                    .to_owned(),
+            ),
             _ => truth,
         };
         Found {
@@ -201,7 +209,7 @@ impl<'p, 'f> Run<'p, 'f> {
         if !self.meant.iter().any(|one| one.said == name.said) {
             self.meant.push(Meant {
                 said: name.said.clone(),
-                paths: named.iter().map(|&path| path.to_owned()).collect(),
+                paths: named.iter().map(|path| label(path).to_owned()).collect(),
             });
         }
         Ok(named)
@@ -217,10 +225,15 @@ impl<'p, 'f> Run<'p, 'f> {
             Find::Makes(name) => {
                 let made = self.named(name, program.made(), "type that is made")?;
                 let places = made.into_iter().flat_map(|path| {
-                    program.makers(path).into_iter().map(move |spot| Place {
+                    let made = program.makers(path).into_iter().map(move |spot| Place {
                         spot,
                         kind: Kind::Made(path),
-                    })
+                    });
+                    let handed = program.handed(path).into_iter().map(|spot| Place {
+                        spot,
+                        kind: Kind::Handed,
+                    });
+                    made.chain(handed)
                 });
                 places.collect()
             }
@@ -228,10 +241,12 @@ impl<'p, 'f> Run<'p, 'f> {
                 let own = self.named(name, program.own(), "function of ours")?;
                 let bodies = own.into_iter().flat_map(|path| program.bodies_of(path));
                 bodies
-                    .flat_map(|body| program.ways_out(*body))
-                    .map(|spot| Place {
-                        spot,
-                        kind: Kind::Out,
+                    .flat_map(|body| {
+                        let later = program.is_async(*body);
+                        program.ways_out(*body).into_iter().map(move |spot| Place {
+                            spot,
+                            kind: if later { Kind::Later } else { Kind::Out },
+                        })
                     })
                     .collect()
             }
@@ -449,6 +464,13 @@ impl<'p, 'f> Run<'p, 'f> {
                 } else {
                     order.before(place.spot)
                 };
+                // Whoever it is handed to runs it later.
+                let ways = match place.kind {
+                    Kind::Handed => ways.doubted(|| {
+                        "it is handed on here, and called elsewhere".to_owned()
+                    }),
+                    _ => ways,
+                };
                 ways.read(*asked)
             }
             Question::Mark => Truth::of(self.question_mark(place).is_some()),
@@ -491,7 +513,7 @@ impl<'p, 'f> Run<'p, 'f> {
             Kind::Handed => {
                 return Err("it is handed on here: who runs it gives this".to_owned());
             }
-            Kind::Out | Kind::Match(_) => (&[], None),
+            Kind::Out | Kind::Later | Kind::Match(_) => (&[], None),
         };
         named
             .or_else(|| {

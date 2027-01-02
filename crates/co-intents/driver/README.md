@@ -19,11 +19,13 @@ target-dir = "<a folder of its own>"
 CO_INTENTS_FACTS = "<the folder for the facts>"
 ```
 
-- **One file for each crate,** `<package>.<crate>.<library, program or test>.facts`. Cargo compiles a crate again where
+- **One file for each crate,** `<package>.<crate>.<library or program>.facts`, and for one that is built with its tests
+  `<package>.<crate>.<its first file>.test.facts`. Cargo compiles a crate again where
   it or one that it uses has changed, and its file is written anew then.
 - **Take the folder of the facts and the build's folder away together:** cargo makes no crate again whose file alone is
-  gone.
-- **Tests** are read by `cargo check --workspace --all-targets`.
+  gone. Do so as well once a crate is renamed or removed: its file stays, and checks go on to answer from it.
+- **Tests** are read by `cargo check --workspace --all-targets`. A library is built with its tests and without them
+  then, and `co-intents` reads the first alone.
 
 `../tests/intents/cases.hex` holds the facts of `../tests/intents/cases.rs` in hexadecimal digits. In that folder:
 

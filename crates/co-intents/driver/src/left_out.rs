@@ -14,14 +14,22 @@ use rustc_ast::{
     AssocItem,
     Attribute,
     CRATE_NODE_ID,
+    FieldDef,
     HasAttrs as _,
     Inline,
     Item,
     ItemKind,
+    MacCall,
     ModKind,
+    Param,
     Stmt,
     StmtKind,
+    Variant,
     attr::data_structures::CfgEntry,
+    tokenstream::{
+        TokenStream,
+        TokenTree,
+    },
     visit::{
         self,
         AssocCtxt,
@@ -98,7 +106,7 @@ impl Reader<'_> {
                 line,
                 last,
                 name: found.name.map(|name| self.draft.name(name)),
-                needs: self.draft.name(found.needs),
+                needs: found.needs.map(|needs| self.draft.name(needs)),
                 test: found.test,
                 module: module.map(|module| self.draft.name(module)),
             };
@@ -120,7 +128,7 @@ struct Left<'s> {
 struct Found {
     span: Span,
     name: Option<String>,
-    needs: String,
+    needs: Option<String>,
     test: bool,
     module: Option<PathBuf>,
 }
@@ -146,7 +154,7 @@ impl Left<'_> {
         self.found.push(Found {
             span,
             name,
-            needs: needs.unwrap_or_default(),
+            needs: Some(needs.unwrap_or_default()),
             test,
             module,
         });
@@ -199,10 +207,56 @@ impl<'ast> Visitor<'ast> for Left<'_> {
         }
     }
 
+    fn visit_variant(&mut self, variant: &'ast Variant) {
+        let name = Some(variant.ident.to_string());
+        if !self.leaves(&variant.attrs, variant.span, name, None) {
+            visit::walk_variant(self, variant);
+        }
+    }
+
+    fn visit_field_def(&mut self, field: &'ast FieldDef) {
+        let name = field.ident.map(|name| name.to_string());
+        if !self.leaves(&field.attrs, field.span, name, None) {
+            visit::walk_field_def(self, field);
+        }
+    }
+
+    fn visit_param(&mut self, given: &'ast Param) {
+        if !self.leaves(&given.attrs, given.span, None, None) {
+            visit::walk_param(self, given);
+        }
+    }
+
+    fn visit_mac_call(&mut self, call: &'ast MacCall) {
+        if call.args.tokens.names_cfg() {
+            self.found.push(Found {
+                span: call.span(),
+                name: call.path.segments.last().map(|last| last.ident.to_string()),
+                needs: None,
+                test: false,
+                module: None,
+            });
+        }
+    }
+
     fn visit_arm(&mut self, arm: &'ast Arm) {
         if !self.leaves(&arm.attrs, arm.span, None, None) {
             visit::walk_arm(self, arm);
         }
+    }
+}
+
+trait NamesCfg {
+    /// Whether `cfg` stands among these words.
+    fn names_cfg(&self) -> bool;
+}
+
+impl NamesCfg for TokenStream {
+    fn names_cfg(&self) -> bool {
+        self.iter().any(|one| match one {
+            TokenTree::Token(word, _) => word.is_ident_named(sym::cfg),
+            TokenTree::Delimited(.., within) => within.names_cfg(),
+        })
     }
 }
 

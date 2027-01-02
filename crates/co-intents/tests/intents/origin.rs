@@ -45,6 +45,24 @@ fn every_caller_gives_a_function_what_another_one_answers() {
             ("from_replaced", Open),
             ("from_made", Open),
             ("from_inside", Open),
+            ("first_or_second", Not),
+            ("second_or_first", Open),
+            ("out_of_a_call", Open),
+            ("of_another", Holds),
+            ("replaced", Open),
+            ("set_by_a_function", Open),
+            ("set_by_a_closure", Open),
+            ("set_in_a_struct", Open),
+            ("set_by_who_is_given_it", Open),
+            ("set_by_a_pointer", Not),
+            ("set_before", Holds),
+            ("another_element", Open),
+            ("one_of_two_elements", Open),
+            ("each_element", Holds),
+            ("from_a_file", Open),
+            ("from_str", Open),
+            ("from_wrapped", Open),
+            ("from_held", Not),
         ])
     );
 }
@@ -111,6 +129,24 @@ fn an_answer_holds_what_flows_into_it_alone() {
               must not arg path from call of Home::path"
         ),
         told([("from_left", Holds)])
+    );
+}
+
+/// A constructor that is handed on makes the type with what it is given there, and a constant makes one too.
+#[test]
+fn what_a_handed_on_constructor_and_a_constant_make_counts() {
+    let made = |of: &str| {
+        says(&format!(
+            "find make of {of}\nmust arg 1 from call of Home::path"
+        ))
+    };
+    assert_eq!(
+        made("Wrapped"),
+        told([("wraps", Holds), ("hands_on", Open)])
+    );
+    assert_eq!(
+        made("Held"),
+        told([("HELD", Not), ("STILL", Not), ("holds", Holds)])
     );
 }
 

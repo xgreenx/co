@@ -219,6 +219,16 @@ impl<'w, 'f> Ways<'w, 'f> {
         self
     }
 
+    /// Whether some way hangs on what the function is given.
+    pub(crate) fn hangs(&self) -> bool {
+        !self.given.is_empty()
+    }
+
+    /// Whether some way says yes, or may once it is known what the function is given.
+    pub(crate) fn may_hold(&self) -> bool {
+        self.yes.is_some() || self.hangs()
+    }
+
     /// Whether some way says no or not known.
     pub(crate) fn lacks(&self) -> bool {
         self.no.is_some() || self.open.is_some()
@@ -231,6 +241,11 @@ impl<'w, 'f> Ways<'w, 'f> {
             self.open = Why::new(why);
         }
         self
+    }
+
+    /// None of these ways known, for this reason.
+    pub(crate) fn unsure_all(self, why: impl Fn() -> String + Clone + 'w) -> Self {
+        self.unsure(why.clone()).doubted(why)
     }
 
     /// The same ways, each behind what happens before it.

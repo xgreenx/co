@@ -47,6 +47,17 @@ fn the_exit_code_tells_whether_all_hold() {
     );
 }
 
+/// Nothing was asked, so nothing holds.
+#[test]
+fn a_file_without_a_check_is_refused() {
+    let folder = facts();
+    for text in ["", "# of the store\n"] {
+        let (code, out, err) = called(folder.path(), text);
+        assert_eq!((code, out.as_str()), (Some(2), ""));
+        assert!(err.ends_with(" holds no check\n"), "{err}");
+    }
+}
+
 #[test]
 fn the_same_check_has_the_same_answer() {
     let folder = facts();
@@ -119,7 +130,7 @@ fn facts_of_another_form_are_refused() {
     let err = refused(|bytes| bytes[0] = 99);
     assert_eq!(
         err,
-        "/cases.facts holds facts of form 99, and this program reads form 1: have them made anew\n"
+        "/cases.facts holds facts of form 99, and this program reads form 2: have them made anew\n"
     );
 }
 
@@ -132,9 +143,13 @@ fn what_was_not_seen_is_named_with_the_reason() {
     assert_eq!(
         unseen,
         "\x20 for tests, measurements or examples: 1 places\n\
-         \x20   cases.rs:558-561 tests\n\
-         \x20 needs #[cfg(windows)]: 2 places\n\
-         \x20   cases.rs:548-548 elsewhere\n\
-         \x20   cases.rs:552-552\n"
+         \x20   cases.rs:873-876 tests\n\
+         \x20 needs #[cfg(windows)]: 5 places\n\
+         \x20   cases.rs:846-846 There\n\
+         \x20   cases.rs:852-852 there\n\
+         \x20   cases.rs:855-855\n\
+         \x20   and 2 more\n\
+         \x20 a macro's call with a `cfg`, not looked into: 1 places\n\
+         \x20   cases.rs:838-841 only\n"
     );
 }

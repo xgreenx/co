@@ -10,6 +10,7 @@ use crate::{
         End,
         Index,
         Inside,
+        Kind,
         Lists,
         Local,
         Makes,
@@ -18,6 +19,7 @@ use crate::{
         Step,
         Type,
         Value,
+        Variant,
         Write,
     },
     names,
@@ -43,7 +45,18 @@ pub(crate) struct Code<'f> {
     lent: OnceCell<Vec<Lent<'f>>>,
     borrowed: OnceCell<HashMap<usize, Place<&'f str>>>,
     once: OnceCell<Vec<Option<(usize, usize)>>>,
+    given: OnceCell<Vec<Vec<(usize, usize)>>>,
+    perhaps: OnceCell<Vec<(Spot, Place<&'f str>)>>,
     runs: OnceCell<(BTreeSet<Spot>, Option<String>)>,
+}
+
+/// What may lie in a local.
+#[derive(Default)]
+pub(crate) struct Held<'f> {
+    /// The places that whoever has it may change.
+    pub(crate) lent: BTreeSet<Place<&'f str>>,
+    /// The functions and closures that whoever has it may run.
+    pub(crate) runs: BTreeSet<&'f str>,
 }
 
 /// What a call is lent and may change.
@@ -150,7 +163,7 @@ impl<'f> Code<'f> {
 
     /// Whether it is a closure's.
     pub(crate) fn is_closure(&self) -> bool {
-        self.facts.path != self.facts.item
+        matches!(self.facts.kind, Kind::Closure | Kind::Async)
     }
 
     /// The name of what it is given as `local`.
@@ -191,6 +204,9 @@ impl<'f> Code<'f> {
             .filter_map(|(_, _, write)| self.borrowed(&write.to))
         {
             times[to.local] += 2;
+        }
+        for (_, place) in self.perhaps() {
+            times[place.local] += 2;
         }
         for (times, once) in times.iter().zip(&mut once) {
             if *times != 1 {
@@ -242,7 +258,113 @@ impl<'f> Code<'f> {
         })
     }
 
-    /// What each borrow in this body that may change something borrows.
+    /// Where each local is given something, by block and place there.
+    fn given_at(&self, local: usize) -> &[(usize, usize)] {
+        let all = self.given.get_or_init(|| {
+            let mut all = vec![Vec::new(); self.locals().len()];
+            for (block, at, write) in self.writes() {
+                all[write.to.local].push((block, at));
+            }
+            for (block, call) in self.calls() {
+                all[call.result.local].push((block, self.blocks()[block].writes.len()));
+            }
+            all
+        });
+        &all[local]
+    }
+
+    /// Whether a local is given something once; what is written through it where it is a borrow gives it nothing.
+    fn is_given_once(&self, local: usize) -> bool {
+        let given = self.given_at(local).iter().filter(|(block, at)| {
+            let write = self.blocks()[*block].writes.get(*at);
+            !write.is_some_and(|write| write.to.steps.first() == Some(&Step::Behind))
+        });
+        given.count() == 1
+    }
+
+    /// What may lie in a local, through all that it is given.
+    pub(crate) fn held(&self, local: usize) -> Held<'f> {
+        let mut held = Held::default();
+        let mut seen = BTreeSet::from([(local, true)]);
+        // Beside each stands whether all on the way to it may hold a borrow.
+        let mut todo = vec![(local, true)];
+        while let Some((local, holds)) = todo.pop() {
+            for (block, at) in self.given_at(local) {
+                let block = &self.blocks()[*block];
+                let of = match (block.writes.get(*at), &block.end) {
+                    (Some(write), _) => {
+                        match (&write.makes, write.of.as_slice()) {
+                            (Makes::Borrow, [Value::Place(of)])
+                                if holds && self.changes(&write.to) =>
+                            {
+                                held.lent.insert(of.clone());
+                            }
+                            (Makes::Closure(path), _) => {
+                                held.runs.insert(path);
+                            }
+                            _ => {}
+                        }
+                        &write.of
+                    }
+                    (None, End::Call(call)) => &call.args,
+                    _ => continue,
+                };
+                for value in of {
+                    match value {
+                        Value::Function(path) => {
+                            held.runs.insert(path);
+                        }
+                        Value::Place(place) => {
+                            let holds = holds && self.locals()[place.local].holds;
+                            let next = (place.local, holds);
+                            if !seen.contains(&(place.local, true)) && seen.insert(next) {
+                                todo.push(next);
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+        held
+    }
+
+    /// Where something may be changed through a borrow that leads to several places or came out of a call, and what.
+    pub(crate) fn perhaps(&self) -> &[(Spot, Place<&'f str>)] {
+        self.perhaps.get_or_init(|| self.all_perhaps())
+    }
+
+    fn all_perhaps(&self) -> Vec<(Spot, Place<&'f str>)> {
+        let writes = self.writes().filter_map(|(block, at, write)| {
+            let through = write.to.steps.contains(&Step::Behind);
+            through.then_some((block, at, &write.to))
+        });
+        let calls = self.calls().flat_map(|(block, call)| {
+            let at = self.blocks()[block].writes.len();
+            let places = call.args.iter().filter_map(|arg| match arg {
+                Value::Place(place) if self.locals()[place.local].holds => Some(place),
+                _ => None,
+            });
+            let result = call.result.steps.contains(&Step::Behind);
+            places
+                .chain(result.then_some(&call.result))
+                .map(move |place| (block, at, place))
+        });
+        let mut all = Vec::new();
+        for (block, at, place) in writes.chain(calls) {
+            // What a borrow of one place changes is followed; what that one holds is not.
+            let sure = self.borrows().get(&place.local);
+            let from = sure.map_or(place.local, |sure| sure.local);
+            let spot = Spot { body: 0, block, at };
+            if self.locals()[from].holds {
+                let lent = self.held(from).lent.into_iter();
+                all.extend(lent.map(|place| (spot, place)));
+            }
+        }
+        all
+    }
+
+    /// What each borrow in this body that may change something borrows, where that is one place.
     fn borrows(&self) -> &HashMap<usize, Place<&'f str>> {
         self.borrowed.get_or_init(|| self.all_borrows())
     }
@@ -253,6 +375,8 @@ impl<'f> Code<'f> {
             if let (Makes::Borrow | Makes::Same, [Value::Place(from)]) =
                 (&write.makes, write.of.as_slice())
                 && self.changes(&write.to)
+                && write.to.local > self.facts.args
+                && self.is_given_once(write.to.local)
             {
                 // A borrow of what a borrow points to lends the same.
                 let from = match from.steps.as_slice() {
@@ -318,6 +442,8 @@ impl<'f> Program<'f> {
                 before: OnceCell::new(),
                 lent: OnceCell::new(),
                 borrowed: OnceCell::new(),
+                given: OnceCell::new(),
+                perhaps: OnceCell::new(),
                 once: OnceCell::new(),
                 runs: OnceCell::new(),
             });
@@ -375,8 +501,19 @@ impl<'f> Program<'f> {
             .collect()
     }
 
-    /// The names of the crates.
-    pub fn crates(&self) -> BTreeSet<&'f str> {
+    /// Whether the crate of this path was read.
+    pub(crate) fn is_read(&self, path: &str) -> bool {
+        let krate = path.split("::").next().unwrap_or(path);
+        self.crates.iter().any(|home| home.facts.name() == krate)
+    }
+
+    /// Whether tests were read.
+    pub(crate) fn tests(&self) -> bool {
+        self.crates.iter().any(|home| home.facts.tests())
+    }
+
+    /// The names of the crates, a library and its program each by itself.
+    pub fn crates(&self) -> Vec<&'f str> {
         self.crates.iter().map(|home| home.facts.name()).collect()
     }
 
@@ -399,6 +536,34 @@ impl<'f> Program<'f> {
     /// Where a function is called, by its own path or as the trait's function that it is.
     pub(crate) fn callers(&self, path: &str) -> Vec<Spot> {
         self.spots(path, |index| &index.callers)
+    }
+
+    /// Where a value's end runs this function `Drop::drop`.
+    pub(crate) fn ends(&self, path: &str) -> Vec<Spot> {
+        self.spots(path, |index| &index.ends)
+    }
+
+    /// Where another crate's function is given something of a type, or of any where that is empty.
+    pub(crate) fn taken(&self, of: &str) -> Vec<Spot> {
+        if !of.is_empty() {
+            let mut taken = self.spots(of, |index| &index.taken);
+            taken.extend(self.spots("", |index| &index.taken));
+            return taken;
+        }
+        let all = self.texts(|index| index.taken.names()).into_iter();
+        all.flat_map(|of| self.spots(of, |index| &index.taken))
+            .collect()
+    }
+
+    /// Whether what a function gives back is a future, whose steps stand in a body of their own.
+    pub(crate) fn is_async(&self, body: usize) -> bool {
+        let given = self.bodies[body].held(0).runs;
+        given.into_iter().any(|path| {
+            let bodies = self.bodies_of(path).iter();
+            bodies
+                .into_iter()
+                .any(|one| self.bodies[*one].facts.kind == Kind::Async)
+        })
     }
 
     /// Where a body is run: its calls, also those by its trait, or where its closure is made; and why there may be more.
@@ -424,9 +589,11 @@ impl<'f> Program<'f> {
             handed = handed.or_else(|| self.handed(of).first().copied());
         }
         let name = names::short(facts.path);
+        // A trait of code that was not read has its callers there, whoever calls it here.
+        let others = |of: &str| runs.is_empty() || !self.is_read(of);
         let unseen = match handed {
             Some(spot) => Some(format!("{name} is handed on at {}", self.told(spot))),
-            None if facts.implements.is_some() && runs.is_empty() => Some(format!(
+            None if facts.implements.is_some_and(others) => Some(format!(
                 "{name} is a trait's function, which other code runs"
             )),
             None => None,
@@ -478,8 +645,19 @@ impl<'f> Program<'f> {
         self.spots(path, |index| &index.asked)
     }
 
+    /// Whether the facts tell which fields this struct or variant has.
+    pub(crate) fn knows(&self, made: &str) -> bool {
+        self.type_of(made).is_some() || self.variant(made).is_some()
+    }
+
     pub(crate) fn type_of(&self, path: &str) -> Option<&Type<&'f str>> {
         self.types.get(path)
+    }
+
+    fn variant(&self, path: &str) -> Option<&Variant<&'f str>> {
+        let (of, name) = path.rsplit_once("::")?;
+        let mut variants = self.type_of(of)?.variants.iter();
+        variants.find(|one| one.name == name)
     }
 
     /// The names of the fields of a struct or of a variant, in the order in which they are given.
@@ -487,11 +665,7 @@ impl<'f> Program<'f> {
         if let Some(of) = self.type_of(made) {
             return &of.fields;
         }
-        let variant = made.rsplit_once("::").and_then(|(of, name)| {
-            let mut variants = self.type_of(of)?.variants.iter();
-            variants.find(|one| one.name == name)
-        });
-        variant.map_or(&[], |one| &one.fields)
+        self.variant(made).map_or(&[], |one| &one.fields)
     }
 
     /// The call at the end of a spot's block.
@@ -511,8 +685,13 @@ impl<'f> Program<'f> {
 
     /// The line of a spot; none at the end of a block that calls nothing.
     pub(crate) fn line(&self, spot: Spot) -> Option<u32> {
-        let write = self.write(spot).map(|write| write.line);
-        write.or_else(|| self.call(spot).map(|call| call.line))
+        if let Some(write) = self.write(spot) {
+            return Some(write.line);
+        }
+        match &self.bodies[spot.body].blocks()[spot.block].end {
+            End::Call(Call { line, .. }) | End::Drop { line, .. } => Some(*line),
+            _ => None,
+        }
     }
 
     /// File and line of a spot.
@@ -534,9 +713,12 @@ impl<'f> Program<'f> {
         own.map(|code| code.facts.path).collect()
     }
 
-    /// The structs and variants that are made somewhere.
+    /// The structs and variants that are made somewhere, also by a function that is handed on.
     pub(crate) fn made(&self) -> BTreeSet<&'f str> {
-        self.texts(|index| index.makers.names())
+        let mut made = self.texts(|index| index.makers.names());
+        let handed = self.texts(|index| index.handed.names()).into_iter();
+        made.extend(handed.filter(|path| self.knows(path)));
+        made
     }
 
     /// The enums whose variants are known.

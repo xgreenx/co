@@ -52,6 +52,10 @@ pub(crate) struct Index {
     pub(crate) implementing: Lists<usize>,
     /// Where a function is called, by the name in the code and by the one that runs.
     pub(crate) callers: Lists<Spot>,
+    /// Where a value's end runs a function `Drop::drop`.
+    pub(crate) ends: Lists<Spot>,
+    /// Where another crate's function is given a value of a type.
+    pub(crate) taken: Lists<Spot>,
     /// Where a function is handed on as a value.
     pub(crate) handed: Lists<Spot>,
     /// Where a struct or a variant is made.
@@ -82,6 +86,8 @@ impl Index {
             bodies: found.bodies.into(),
             implementing: found.implementing.into(),
             callers: found.callers.into(),
+            ends: found.ends.into(),
+            taken: found.taken.into(),
             handed: found.handed.into(),
             makers: found.makers.into(),
             setters: found.setters.into(),
@@ -101,6 +107,8 @@ struct Found {
     bodies: BTreeMap<Name, Vec<usize>>,
     implementing: BTreeMap<Name, Vec<usize>>,
     callers: Spots,
+    ends: Spots,
+    taken: Spots,
     handed: Spots,
     makers: Spots,
     setters: Spots,
@@ -138,6 +146,12 @@ impl Found {
                 }
                 self.values(&write.of, spot(at));
             }
+            if let End::Drop { runs, .. } = &one.end {
+                for path in runs {
+                    let list = self.ends.entry(*path).or_default();
+                    list.push(spot(one.writes.len()));
+                }
+            }
             if let End::Call(call) = &one.end {
                 let end = spot(one.writes.len());
                 self.callers.entry(call.to).or_default().push(end);
@@ -146,6 +160,9 @@ impl Found {
                 }
                 if let Some(field) = call.result.field() {
                     self.setters.entry(*field).or_default().push(end);
+                }
+                for of in &call.types {
+                    self.taken.entry(*of).or_default().push(end);
                 }
                 self.values(&call.args, end);
             }
@@ -162,7 +179,10 @@ impl Found {
                     self.read
                         .extend(place.steps.iter().filter_map(|step| match step {
                             Step::Field(path) => Some(*path),
-                            Step::Behind | Step::Variant(_) | Step::Part(_) => None,
+                            Step::Behind
+                            | Step::Variant(_)
+                            | Step::Part(_)
+                            | Step::Element => None,
                         }));
                 }
                 Value::Fixed(_) | Value::Untold => {}

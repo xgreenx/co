@@ -117,17 +117,29 @@ impl Callbacks for Facts {
 impl Facts {
     fn leave(&self, tcx: TyCtxt<'_>) -> Result<(), Box<dyn Error>> {
         let krate = tcx.crate_name(LOCAL_CRATE).to_string();
-        let mut reader = Reader::new(tcx, Draft::new(krate.clone()));
+        let root = tcx.sess.local_crate_source_file();
+        let root = root.and_then(|root| root.local_path().map(Path::to_owned));
+        let root = root.unwrap_or_default();
+        let tests = tcx.sess.is_test_crate();
+        let mut draft = Draft::new(krate.clone());
+        draft.root = root.display().to_string();
+        draft.tests = tests;
+        // A library, its program and a file of tests may have one name, so each says which it is.
+        let kind = if tests {
+            let root = root.with_extension("").display().to_string();
+            format!("{}.test", root.replace('/', "-"))
+        } else if tcx.crate_types().contains(&CrateType::Executable) {
+            "program".to_owned()
+        } else {
+            "library".to_owned()
+        };
+        // Cargo sets these for a program and for a file of tests. Others name what a library has, with its tests or without.
+        let apart = ["CARGO_BIN_NAME", "CARGO_TARGET_TMPDIR"];
+        let apart = apart.iter().any(|name| env::var_os(name).is_some());
+        let mut reader = Reader::new(tcx, draft, apart.then(|| kind.clone()));
         reader.bodies();
         reader.types();
         reader.files()?;
-        let kind = if tcx.sess.is_test_crate() {
-            "test"
-        } else if tcx.crate_types().contains(&CrateType::Executable) {
-            "program"
-        } else {
-            "library"
-        };
         // Two packages may have a test of one name.
         let package = env::var("CARGO_PKG_NAME").unwrap_or_default();
         let name = format!("{package}.{krate}.{kind}");

@@ -16,11 +16,8 @@ use serde::{
 };
 use std::{
     cmp::Ordering,
+    collections::BTreeSet,
     fs,
-    hash::{
-        DefaultHasher,
-        Hasher as _,
-    },
     io,
     panic,
     path::{
@@ -32,7 +29,7 @@ use std::{
 use thiserror::Error;
 
 /// The number of the form: another one is not read.
-const FORM: u32 = 1;
+const FORM: u32 = 2;
 
 /// Why a folder of facts is not read.
 #[derive(Debug, Error)]
@@ -81,6 +78,10 @@ pub(crate) struct Head {
     pub(crate) krate: String,
     /// The folder of its package, as its files are named.
     pub(crate) package: String,
+    /// The file that the crate begins with.
+    pub(crate) root: String,
+    /// Whether it was built with its tests.
+    pub(crate) tests: bool,
     /// Where each text ends.
     pub(crate) text_ends: Vec<usize>,
     /// Where the code of each body ends.
@@ -101,7 +102,7 @@ impl Head {
     ) -> postcard::Result<Vec<u8>> {
         let mut held = postcard::to_extend(texts, postcard::to_allocvec(self)?)?;
         held.extend_from_slice(insides);
-        let mut bytes = postcard::to_allocvec(&(FORM, digest(&held)))?;
+        let mut bytes = postcard::to_allocvec(&(FORM, crc32fast::hash(&held)))?;
         bytes.append(&mut held);
         Ok(bytes)
     }
@@ -115,12 +116,6 @@ pub struct CrateFacts {
     insides: Vec<u8>,
 }
 
-fn digest(bytes: &[u8]) -> u64 {
-    let mut hasher = DefaultHasher::new();
-    hasher.write(bytes);
-    hasher.finish()
-}
-
 /// The part of `all` between the end before `at` and that of `at`.
 fn part(ends: &[usize], at: usize) -> Option<(usize, usize)> {
     let start = match at.checked_sub(1) {
@@ -131,7 +126,8 @@ fn part(ends: &[usize], at: usize) -> Option<(usize, usize)> {
 }
 
 impl CrateFacts {
-    /// The facts that the files of `folder` hold, by the files' names.
+    /// The facts that the files of `folder` hold, by the files' names. Of a crate that was built with its tests and
+    /// without them the first alone is taken: it holds all that the other does.
     pub fn read(folder: &Path) -> Result<Vec<Self>, Unread> {
         let mut files = fs::read_dir(folder)
             .and_then(|all| {
@@ -147,15 +143,22 @@ impl CrateFacts {
         if files.is_empty() {
             return Err(Unread::Empty(folder.to_owned()));
         }
-        thread::scope(|scope| {
+        let mut all = thread::scope(|scope| {
             let read: Vec<_> = files
                 .into_iter()
                 .map(|path| scope.spawn(move || Self::of_file(path)))
                 .collect();
             read.into_iter()
                 .map(|one| one.join().unwrap_or_else(|why| panic::resume_unwind(why)))
-                .collect()
-        })
+                .collect::<Result<Vec<_>, _>>()
+        })?;
+        let tested: BTreeSet<_> = all
+            .iter()
+            .filter(|one| one.head.tests)
+            .map(|one| one.head.root.clone())
+            .collect();
+        all.retain(|one| one.head.tests || !tested.contains(&one.head.root));
+        Ok(all)
     }
 
     fn of_file(path: PathBuf) -> Result<Self, Unread> {
@@ -171,8 +174,8 @@ impl CrateFacts {
         if found != FORM {
             return Err(Unread::Another { path, found });
         }
-        let (told, rest) = postcard::take_from_bytes::<u64>(rest).map_err(form)?;
-        if told != digest(rest) {
+        let (told, rest) = postcard::take_from_bytes::<u32>(rest).map_err(form)?;
+        if told != crc32fast::hash(rest) {
             return Err(Unread::Damaged(path));
         }
         let (head, rest) = postcard::take_from_bytes(rest).map_err(form)?;
@@ -187,6 +190,11 @@ impl CrateFacts {
     /// The crate's name, as code writes it.
     pub(crate) fn name(&self) -> &str {
         &self.head.krate
+    }
+
+    /// Whether it was built with its tests.
+    pub(crate) fn tests(&self) -> bool {
+        self.head.tests
     }
 
     pub(crate) fn index(&self) -> &Index {

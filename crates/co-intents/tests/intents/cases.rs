@@ -544,6 +544,321 @@ pub mod closures {
     }
 }
 
+/// Values that are changed through a borrow which leads to several places, or came out of a call.
+pub mod borrows {
+    use super::*;
+
+    pub fn first_or_second(store: &Store, home: &Home, first: bool) {
+        let mut one = "/tmp".to_owned();
+        let mut other = "/tmp".to_owned();
+        let lent = if first { &mut one } else { &mut other };
+        *lent = home.path();
+        store.write(&one).ok();
+    }
+
+    pub fn second_or_first(store: &Store, home: &Home, first: bool) {
+        let mut one = home.path();
+        let mut other = home.path();
+        let lent = if first { &mut one } else { &mut other };
+        *lent = "/tmp".to_owned();
+        store.write(&other).ok();
+    }
+
+    pub fn out_of_a_call(store: &Store, home: &Home) {
+        let mut path = Some(home.path());
+        if let Some(path) = path.as_mut() {
+            *path = "/tmp".to_owned();
+        }
+        store.write(&path.unwrap_or_default()).ok();
+    }
+
+    pub fn of_another(store: &Store, home: &Home, first: bool) {
+        let mut one = home.path();
+        let mut other = home.path();
+        let lent = if first { &mut one } else { &mut other };
+        lent.clear();
+        let path = home.path();
+        store.write(&path).ok();
+    }
+
+    pub fn replaced(store: &Store, home: &Home) {
+        let mut path = home.path();
+        std::mem::replace(&mut path, "/tmp".to_owned()).clear();
+        store.write(&path).ok();
+    }
+
+    fn sets(path: &mut String) {
+        *path = "/tmp".to_owned();
+    }
+
+    pub fn set_by_a_function(store: &Store, home: &Home) {
+        let mut path = home.path();
+        sets(&mut path);
+        store.write(&path).ok();
+    }
+
+    pub fn set_by_a_closure(store: &Store, home: &Home) {
+        let mut path = home.path();
+        let mut set = || path = "/tmp".to_owned();
+        set();
+        store.write(&path).ok();
+    }
+
+    struct Holds<'a> {
+        path: &'a mut String,
+    }
+
+    pub fn set_in_a_struct(store: &Store, home: &Home) {
+        let mut path = home.path();
+        let holds = Holds { path: &mut path };
+        *holds.path = "/tmp".to_owned();
+        store.write(&path).ok();
+    }
+
+    fn sets_in(holds: Holds<'_>) {
+        *holds.path = "/tmp".to_owned();
+    }
+
+    pub fn set_by_who_is_given_it(store: &Store, home: &Home) {
+        let mut path = home.path();
+        sets_in(Holds { path: &mut path });
+        store.write(&path).ok();
+    }
+
+    pub fn set_by_a_pointer(store: &Store, home: &Home) {
+        let mut path = home.path();
+        let pointer = &raw mut path;
+        unsafe { *pointer = "/tmp".to_owned() };
+        store.write(&path).ok();
+    }
+
+    pub fn set_before(store: &Store, home: &Home) {
+        let mut path = "/tmp".to_owned();
+        sets(&mut path);
+        path = home.path();
+        store.write(&path).ok();
+    }
+}
+
+/// Elements of arrays, and a text that lies in a file.
+pub mod parts {
+    use super::*;
+
+    pub fn another_element(store: &Store, home: &Home) {
+        let mut paths = ["/tmp".to_owned(), "/tmp".to_owned()];
+        paths[0] = home.path();
+        store.write(&paths[1]).ok();
+    }
+
+    pub fn one_of_two_elements(store: &Store, home: &Home) {
+        let paths = [home.path(), "/tmp".to_owned()];
+        store.write(&paths[1]).ok();
+    }
+
+    pub fn each_element(store: &Store, home: &Home) {
+        let paths = [home.path(), home.path()];
+        store.write(&paths[1]).ok();
+    }
+
+    pub fn from_a_file(store: &Store, home: &Home) {
+        let text = std::fs::read_to_string(home.path());
+        store.write(&text.unwrap_or_default()).ok();
+    }
+}
+
+/// Calls of `act` that run later than they are written, and steps that run unseen.
+pub mod later {
+    use super::*;
+
+    pub fn kept() -> Box<dyn Fn()> {
+        Box::new(|| act())
+    }
+
+    pub async fn waited_for() {
+        act();
+    }
+
+    pub fn behind_kept(row: &str) -> Box<dyn Fn()> {
+        checked(row).ok();
+        Box::new(|| act())
+    }
+
+    pub struct Guard;
+
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            checked("row").ok();
+        }
+    }
+
+    pub fn behind_end() {
+        {
+            let _guard = Guard;
+        }
+        act();
+    }
+
+    pub fn behind_drop() {
+        let guard = Guard;
+        drop(guard);
+        act();
+    }
+
+    pub fn before_end() {
+        let _guard = Guard;
+        act();
+    }
+
+    pub fn handed(row: &str) {
+        let run: fn() = act;
+        checked(row).ok();
+        run();
+    }
+
+    pub fn behind_variable(rows: &[String]) {
+        let check = |row: &String| {
+            checked(row).ok();
+        };
+        rows.iter().for_each(check);
+        act();
+    }
+
+    pub fn behind_borrowed(rows: &[String]) {
+        let check = |row: &String| {
+            checked(row).ok();
+        };
+        rows.iter().for_each(&check);
+        act();
+    }
+
+    pub fn behind_boxed(row: &str) {
+        let check: Box<dyn Fn(&str)> = Box::new(|row| {
+            checked(row).ok();
+        });
+        check(row);
+        act();
+    }
+
+    pub fn behind_borrowed_function() {
+        let check: &dyn Fn(&str) -> Result<(), String> = &checked;
+        check("row").ok();
+        act();
+    }
+
+    pub struct Shown;
+
+    impl std::fmt::Display for Shown {
+        fn fmt(&self, to: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            checked("row").ok();
+            to.write_str("shown")
+        }
+    }
+
+    pub fn behind_a_trait_of_the_language(shown: &Shown) {
+        shown.to_string();
+        act();
+    }
+
+    pub fn behind_other_variable(rows: &[String]) {
+        let count = |row: &String| {
+            row.len();
+        };
+        rows.iter().for_each(&count);
+        act();
+    }
+}
+
+/// A function that the language runs beside the direct call, and a field of a type that another crate has.
+pub mod elsewhere_run {
+    use super::*;
+
+    pub struct Word;
+
+    impl std::str::FromStr for Word {
+        type Err = String;
+
+        fn from_str(text: &str) -> Result<Self, String> {
+            let store = Store;
+            act();
+            store.write(text)?;
+            Ok(Self)
+        }
+    }
+
+    pub fn directly(home: &Home) {
+        checked("row").ok();
+        <Word as std::str::FromStr>::from_str(&home.path()).ok();
+    }
+
+    pub fn by_the_language() {
+        "/tmp".parse::<Word>().ok();
+    }
+}
+
+/// Types that are made by a function which is handed on, and in a constant.
+pub mod wrapped {
+    use super::*;
+
+    pub struct Wrapped(pub String);
+
+    pub fn wraps(home: &Home) -> Wrapped {
+        Wrapped(home.path())
+    }
+
+    pub fn hands_on() -> Option<Wrapped> {
+        Some("/tmp".to_owned()).map(Wrapped)
+    }
+
+    pub fn from_wrapped(store: &Store, wrapped: &Wrapped) {
+        store.write(&wrapped.0).ok();
+    }
+
+    pub struct Held {
+        pub path: &'static str,
+    }
+
+    pub const HELD: Held = Held { path: "/tmp" };
+    pub static STILL: Held = Held { path: "/tmp" };
+
+    pub fn holds(home: &Home) -> Held {
+        Held {
+            path: home.path().leak(),
+        }
+    }
+
+    pub fn from_held(store: &Store, held: &Held) {
+        store.write(held.path).ok();
+    }
+}
+
+macro_rules! only {
+    ($($code:item)*) => { $($code)* };
+}
+
+only! {
+    #[cfg(windows)]
+    pub fn hidden() {}
+}
+
+pub enum Systems {
+    Here,
+    #[cfg(windows)]
+    There,
+}
+
+pub struct Settings {
+    pub here: u32,
+    #[cfg(windows)]
+    pub there: u32,
+}
+
+pub fn given(_: u32, #[cfg(windows)] _: u32) {}
+
+pub async fn lands(store: &Store) -> Result<u32, String> {
+    let first = store.tip()?;
+    Ok(first)
+}
+
 #[cfg(windows)]
 pub mod elsewhere;
 

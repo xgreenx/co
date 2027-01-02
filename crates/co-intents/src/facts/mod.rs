@@ -76,13 +76,29 @@ pub struct Variant<T> {
     pub fields: Vec<T>,
 }
 
-/// What is known of a function or of a closure before its code is looked at.
+/// What a body is the code of.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Kind {
+    /// A function.
+    Function,
+    /// A closure.
+    Closure,
+    /// A constant or a static with a name: what it gives back is its value.
+    Constant,
+    /// An async function or block: the steps that whoever waits for it runs.
+    Async,
+}
+
+/// What is known of a function or of a closure before its code is looked at. A path of a crate that is no library ends
+/// with `@` and what the crate is, since a library and its program have one name.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Body<T> {
     /// Its path. Several bodies may have one.
     pub path: T,
     /// The function that it stands in; its own path unless it is a closure.
     pub item: T,
+    /// What it is the code of.
+    pub kind: Kind,
     /// The file, as the compiler was given it.
     pub file: T,
     /// Its first line, from 1.
@@ -91,6 +107,8 @@ pub struct Body<T> {
     pub args: usize,
     /// The trait's function that it is.
     pub implements: Option<T>,
+    /// The struct or enum by whose trait it is that; empty where it is so for another type or for several.
+    pub of_type: Option<T>,
     /// The macro that wrote it, such as `derive(Clone)` or `vec!`.
     pub written_by: Option<T>,
 }
@@ -100,10 +118,12 @@ impl<T> Body<T> {
         Body {
             path: to(&self.path),
             item: to(&self.item),
+            kind: self.kind,
             file: to(&self.file),
             line: self.line,
             args: self.args,
             implements: self.implements.as_ref().map(&mut to),
+            of_type: self.of_type.as_ref().map(&mut to),
             written_by: self.written_by.as_ref().map(&mut to),
         }
     }
@@ -123,6 +143,7 @@ impl<T> Inside<T> {
         let locals = self.locals.iter().map(|one| Local {
             name: one.name.as_ref().map(&mut *to),
             may_change: one.may_change,
+            holds: one.holds,
         });
         Inside {
             locals: locals.collect(),
@@ -138,6 +159,8 @@ pub struct Local<T> {
     pub name: Option<T>,
     /// Whether it is a borrow through which its value may change.
     pub may_change: bool,
+    /// Whether its type may hold a borrow.
+    pub holds: bool,
 }
 
 /// Writes that follow one another, and where the code goes then.
@@ -200,6 +223,8 @@ pub enum End<T> {
     Drop {
         /// Where the value lies.
         of: Place<T>,
+        /// The functions `Drop::drop` that run there, those of its parts among them.
+        runs: Vec<T>,
         /// The block that follows.
         next: usize,
         /// The line, from 1.
@@ -222,6 +247,7 @@ impl<T> End<T> {
                 dynamic: call.dynamic,
                 args: call.args.iter().map(|one| one.map(to)).collect(),
                 result: call.result.map(to),
+                types: call.types.iter().map(&mut *to).collect(),
                 next: call.next,
                 line: call.line,
             }),
@@ -230,8 +256,14 @@ impl<T> End<T> {
                 values: values.iter().map(|(one, at)| (to(one), *at)).collect(),
                 other: *other,
             },
-            Self::Drop { of, next, line } => End::Drop {
+            Self::Drop {
+                of,
+                runs,
+                next,
+                line,
+            } => End::Drop {
                 of: of.map(to),
+                runs: runs.iter().map(to).collect(),
                 next: *next,
                 line: *line,
             },
@@ -255,6 +287,9 @@ pub struct Call<T> {
     pub args: Vec<Value<T>>,
     /// Where its answer goes.
     pub result: Place<T>,
+    /// Of a call into another crate, the structs and enums of ours in what it is given; an empty one stands for a type
+    /// that the code does not name, as behind `dyn`.
+    pub types: Vec<T>,
     /// The block that follows; none where it never comes back.
     pub next: Option<usize>,
     /// The line, from 1.
@@ -337,6 +372,7 @@ impl<T> Place<T> {
             Step::Variant(name) => Step::Variant(to(name)),
             Step::Field(path) => Step::Field(to(path)),
             Step::Part(at) => Step::Part(*at),
+            Step::Element => Step::Element,
         });
         Place {
             local: self.local,
@@ -357,7 +393,7 @@ impl<T> Place<T> {
     pub(crate) fn field(&self) -> Option<&T> {
         self.steps.iter().rev().find_map(|step| match step {
             Step::Field(path) => Some(path),
-            Step::Behind | Step::Variant(_) | Step::Part(_) => None,
+            Step::Behind | Step::Variant(_) | Step::Part(_) | Step::Element => None,
         })
     }
 }
@@ -373,6 +409,8 @@ pub enum Step<T> {
     Field(T),
     /// A part of a tuple, or what a closure took from around it.
     Part(usize),
+    /// One element of an array or a slice, or some of them; which, is not told.
+    Element,
 }
 
 /// What stands in a file and the compiler left out of the crate.
@@ -386,8 +424,8 @@ pub struct LeftOut<T> {
     pub last: u32,
     /// Its name; none of a statement or of an `impl`.
     pub name: Option<T>,
-    /// The condition that does not hold, as it is written.
-    pub needs: T,
+    /// The condition that does not hold, as it is written; none for a macro's call with a condition among its words.
+    pub needs: Option<T>,
     /// Whether it is there for tests alone.
     pub test: bool,
     /// For a module in files of its own their path, without the `.rs` or the `/` behind it.
@@ -401,7 +439,7 @@ impl<T> LeftOut<T> {
             line: self.line,
             last: self.last,
             name: self.name.as_ref().map(&mut *to),
-            needs: to(&self.needs),
+            needs: self.needs.as_ref().map(&mut *to),
             test: self.test,
             module: self.module.as_ref().map(to),
         }

@@ -21,6 +21,8 @@ test = false
 bench = false
 
 [dependencies]
+# crc32fast: whether a file of facts is as it was written.
+crc32fast.workspace = true
 indexmap.workspace = true
 serde.workspace = true
 postcard.workspace = true

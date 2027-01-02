@@ -20,6 +20,8 @@ pub enum Why {
     Test,
     /// It needs this, which the build had not, such as another system.
     Needs(String),
+    /// It stands in a macro's call with a condition among its words, which is not looked into.
+    Macro,
     /// No crate that was built names the file.
     Unnamed,
 }
@@ -51,9 +53,10 @@ impl Unseen {
                 *readers.entry(file).or_default() += 1;
             }
             for out in one.left_out() {
-                let why = match out.test {
-                    true => Why::Test,
-                    false => Why::Needs(out.needs.to_owned()),
+                let why = match out.needs {
+                    _ if out.test => Why::Test,
+                    Some(needs) => Why::Needs(needs.to_owned()),
+                    None => Why::Macro,
                 };
                 if let Some(module) = out.module {
                     modules.insert(module, why.clone());
@@ -122,6 +125,7 @@ impl fmt::Display for Why {
         match self {
             Self::Test => f.write_str("for tests, measurements or examples"),
             Self::Needs(needs) => write!(f, "needs {needs}"),
+            Self::Macro => f.write_str("a macro's call with a `cfg`, not looked into"),
             Self::Unnamed => f.write_str("in no crate that was built"),
         }
     }

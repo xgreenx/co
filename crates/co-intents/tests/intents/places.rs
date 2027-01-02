@@ -44,6 +44,17 @@ fn nothing_fails_once_the_write_is_done() {
     );
 }
 
+/// What an async function sets is a future; the ways out of that are others.
+#[test]
+fn the_ways_out_of_an_async_function_are_not_known() {
+    for must in ["by ?", "not by ?"] {
+        assert_eq!(
+            says(&format!("find way out of lands\nmust {must}")),
+            told([("lands", Open)])
+        );
+    }
+}
+
 #[test]
 fn a_failure_ends_a_loop() {
     assert_eq!(
@@ -67,7 +78,7 @@ fn an_answer_says_what_it_read_and_what_it_left_out() {
          \x20 from_path: cases::writes::from_path\n\
          \x20 Home::path: cases::Home::path\n\
          \x20 holds          cases.rs:44  in writes::from_path\n\
-         \x20 1 hold, 0 do not hold, 0 not known, 28 left out by `where`\n"
+         \x20 1 hold, 0 do not hold, 0 not known, 46 left out by `where`\n"
     );
 }
 
