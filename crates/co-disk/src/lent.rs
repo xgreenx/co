@@ -15,6 +15,8 @@ use co_core::{
     Realpath as _,
 };
 
+use crate::finished::Holds;
+
 /// A folder of objects that another one reads.
 struct Loan {
     lender: PathBuf,
@@ -109,17 +111,17 @@ impl Lent {
 
     /// Why somebody outside the folder `top`, a path without links, needs a repository in it, at any depth; none where nobody
     /// does. One inside it goes with it.
-    pub(crate) fn needs(&self, top: &Path) -> io::Result<Option<String>> {
-        let is_lent = self
-            .loans
-            .iter()
-            .any(|loan| loan.lender.starts_with(top) && !loan.borrower.starts_with(top));
-        if is_lent {
-            return Ok(Some("another clone borrows its objects".to_owned()));
+    pub(crate) fn needs(&self, top: &Path) -> io::Result<Option<Holds>> {
+        let mut loans = self.loans.iter();
+        let loan = loans
+            .find(|loan| loan.lender.starts_with(top) && !loan.borrower.starts_with(top));
+        if let Some(loan) = loan {
+            let why = "another clone borrows its objects".to_owned();
+            return Ok(Some(Holds::by(why, &loan.borrower)));
         }
         for note in self.notes.iter().filter(|note| note.0.starts_with(top)) {
             if let Some(tree) = note.tree()?.filter(|tree| !tree.starts_with(top)) {
-                return Ok(Some(Note::stands(&tree)));
+                return Ok(Some(Holds::by(Note::stands(&tree), &tree)));
             }
         }
         Ok(None)
