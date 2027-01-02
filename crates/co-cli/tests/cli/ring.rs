@@ -577,7 +577,7 @@ fn a_wake_that_is_killed_leaves_no_command_it_was_starting() {
         machine.end(leader.id(), true).expect("the group ends");
         leader.wait().expect("the leader's status");
         said.rest(STARTS_WITHIN)
-            .unwrap_or_else(|error| panic!("the group of kill {nth}: {error:?}"));
+            .unwrap_or_else(|| panic!("the group of kill {nth} lives on"));
     }
 }
 
