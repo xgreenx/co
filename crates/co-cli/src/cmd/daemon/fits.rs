@@ -64,26 +64,38 @@ pub struct Fits<C> {
 }
 
 impl<C> Fits<C> {
-    /// The texts that `member` may read at `now` and that are for it, the oldest first, so that the parts that models read stay the
-    /// same from look to look.
-    fn texts(&self, member: &str, now: Timestamp) -> Result<Vec<Text>, Refusal> {
+    /// The texts that `looks` search for `member`, which it may read at `now` and which are for it, the oldest first, so that the
+    /// parts that models read stay the same from look to look.
+    fn texts(
+        &self,
+        looks: &LooksToml,
+        member: &str,
+        now: Timestamp,
+    ) -> Result<Vec<Text>, Refusal> {
         let memories = &self.nearby.memories;
         let rights = memories.rights(&[member.to_owned()])?;
-        let mut texts = memories.texts(now)?;
+        let mut texts = match looks.clean() {
+            true => memories.standing_notes(now)?,
+            false => memories.texts(now)?,
+        };
         texts.retain(|text| rights.may_read(text) && rights.is_for(text));
         texts.sort_by_key(|text| (text.task.is_some(), text.from.map(Timestamp::from)));
         Ok(texts)
     }
 
-    /// The ids of those of `texts` that the reader of `step` has in view or is about to get at `now`, and of what was weighed for it just
-    /// now.
-    fn without(&self, step: &Step, texts: &[Text], now: Timestamp) -> BTreeSet<String> {
+    /// The ids of those of `texts` that were weighed for the reader of `step` just now.
+    fn rests(&self, step: &Step, texts: &[Text]) -> BTreeSet<String> {
         let rest = self.weighed.still(step);
         let rest = texts.iter().filter(|text| {
             let key = rest.get(&text.id);
             key.is_some_and(|key| *key == text.key())
         });
-        let mut without: BTreeSet<String> = rest.map(|text| text.id.clone()).collect();
+        rest.map(|text| text.id.clone()).collect()
+    }
+
+    /// The ids of those of `texts` that the reader of `step` has in view or is about to get at `now`.
+    fn without(&self, step: &Step, texts: &[Text], now: Timestamp) -> BTreeSet<String> {
+        let mut without = BTreeSet::new();
         let waiting = Waiting::of(&self.nearby.memories.home, &step.conversation);
         match waiting.coming(&step.thread, now) {
             Ok(coming) => without.extend(coming),
@@ -192,8 +204,12 @@ impl<C: Clock + Send + Sync> Finder for Fits<C> {
         }
         let member = step.who.member.as_str();
         let described = self.nearby.descriptions()?;
-        let texts = self.texts(member, now)?;
+        let texts = self.texts(&looks, member, now)?;
+        if texts.is_empty() {
+            return Err(NoLook::Empty);
+        }
         let without = self.without(step, &texts, now);
+        let rests = self.rests(step, &texts);
         let texts = texts.into_iter().map(|text| {
             let known = described.of(&text).cloned();
             let holds = known.as_ref().map(|known| known.holds);
@@ -214,6 +230,7 @@ impl<C: Clock + Send + Sync> Finder for Fits<C> {
             ways,
             writer: looks.writer().map(str::to_owned),
             without,
+            rests,
             folder: self.nearby.state.clone(),
             jobs: self.jobs.log(member),
             ends,
@@ -250,7 +267,11 @@ impl<C: Clock + Send + Sync> Finder for Fits<C> {
         }
         let texts = match bears.is_empty() {
             true => Vec::new(),
-            false => self.texts(step.who.member.as_str(), now)?,
+            false => {
+                let looks = LooksToml::of(&self.nearby.memories.build);
+                let looks = looks.map_err(Refusal::of)?;
+                self.texts(&looks, step.who.member.as_str(), now)?
+            }
         };
         let mut memories = Vec::new();
         report.sentences.clear();

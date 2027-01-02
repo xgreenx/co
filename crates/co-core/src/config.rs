@@ -164,7 +164,7 @@ const LAUNCHER_FILES: [&str; 7] = [
 /// The review seats and the standing review task.
 const REVIEWS: &str = "reviews.toml";
 /// The task whose plan takes the notes a program could replace, and the tasks whose texts stay with their members.
-const NOTES: &str = "notes.toml";
+pub const NOTES_FILE: &str = "notes.toml";
 /// The files a service takes anew as it runs, as one set.
 pub const SET_FILES: [&str; 4] = [APPROVALS, LIMITS, Build::ROLES, ROUTING];
 /// What the members never take.
@@ -541,15 +541,15 @@ impl Build {
     /// The task whose plan takes a row for each note a program could take the place of, as `notes.toml` names it; none
     /// when empty.
     pub fn notes_task(&self) -> Result<Option<String>, ConfigError> {
-        let task = self.read::<NotesFile>(NOTES)?.task;
+        let task = self.read::<NotesFile>(NOTES_FILE)?.task;
         Ok((!task.is_empty()).then_some(task))
     }
 
     /// The tasks whose texts no other member and no note's reader is shown, as `notes.toml` lists them.
     pub fn closed_tasks(&self) -> Result<ClosedTasks, ConfigError> {
-        let closed = self.read::<NotesFile>(NOTES)?.closed;
+        let closed = self.read::<NotesFile>(NOTES_FILE)?.closed;
         ClosedTasks::of(closed).map_err(|source| ConfigError::Pattern {
-            place: format!("{NOTES}: closed"),
+            place: format!("{NOTES_FILE}: closed"),
             source,
         })
     }
@@ -583,7 +583,7 @@ impl Build {
     pub fn limits_by(&self, routing: &Routing) -> Result<StaffLimits, ConfigError> {
         let designs_first = routing.designs().is_some();
         let closed = match designs_first {
-            true => self.read_if_there::<NotesFile>(NOTES)?,
+            true => self.read_if_there::<NotesFile>(NOTES_FILE)?,
             false => None,
         };
         Ok(StaffLimits {

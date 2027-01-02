@@ -23,6 +23,7 @@ use co_core::{
     ChangeName,
     Config,
     Decision,
+    DecisionId,
     Home,
     Left,
     Live,
@@ -141,6 +142,7 @@ use co_watch::{
         Replying,
     },
     crowded::Crowded,
+    decided::JudgesDecisions,
     duty::{
         Duty,
         Passed,
@@ -312,6 +314,12 @@ impl Owner for NobodyAsks {
 
 /// Reads the notes of a company that has none.
 struct NoneWaits;
+
+impl JudgesDecisions for NoneWaits {
+    fn judge(&self, id: DecisionId, _: Timestamp) -> Reading {
+        panic!("{id} was judged")
+    }
+}
 
 impl ReadsNotes for NoneWaits {
     fn read(&self, id: NoteId, _: Option<&str>, _: Timestamp) -> Reading {
@@ -903,6 +911,7 @@ impl Company {
             settings: settings(StaffLimits::default()),
             build: Build::compiled(),
             reads: Arc::new(NoneWaits),
+            judges: Arc::new(NoneWaits),
             due: None,
         }
     }

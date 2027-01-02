@@ -58,6 +58,7 @@ use std::{
     fmt,
     io::Write,
     process::ExitCode,
+    time::Duration,
 };
 
 use crate::{
@@ -155,6 +156,7 @@ impl Company<'_> {
         let id = StoreId::of(reader.root())?;
         let stretches = Stretches::of(&home, &id);
         let Some(stretch) = stretches.newest()? else {
+            self.print_held(out)?;
             return Err(Refusal::new(
                 "co costs: the daemon wrote no eight minutes down yet",
             ));
@@ -185,18 +187,26 @@ impl Company<'_> {
                 "\nwhat the lints found in the last thirty days\n{lints}"
             ))?;
         }
-        if let Ok(daemon) = self.daemon() {
-            match daemon::ask::<MemoryRoute>(daemon, &(), ANSWER) {
-                Ok(memory) => out.print(format_args!(
-                    "\nwhat the daemon holds now\n{}",
-                    HeldMemoryLines(&memory)
-                ))?,
-                Err(error) => out.print(format_args!(
-                    "\nwhat the daemon holds now: not read: {error}\n"
-                ))?,
-            }
-        }
+        self.print_held(out)?;
         Ok(ExitCode::SUCCESS)
+    }
+
+    /// Prints what the daemon holds in memory now, and at once that it was not read where none answers.
+    fn print_held(&self, out: &mut dyn Write) -> Result<(), Refusal> {
+        let Ok(daemon) = self.socket() else {
+            return Ok(());
+        };
+        let daemon = daemon.clone().restarting_within(Duration::ZERO);
+        match daemon::ask::<MemoryRoute>(&daemon, &(), ANSWER) {
+            Ok(memory) => out.print(format_args!(
+                "\nwhat the daemon holds now\n{}",
+                HeldMemoryLines(&memory)
+            ))?,
+            Err(error) => out.print(format_args!(
+                "\nwhat the daemon holds now: not read: {error}\n"
+            ))?,
+        }
+        Ok(())
     }
 
     /// Prints what the daemon of this store wrote down of its calls.
@@ -255,12 +265,18 @@ impl Company<'_> {
 /// What the daemon holds as `co costs` prints it: the whole footprint, a line for each counted table (its kind, how
 /// many entries and how many of an open or not-yet-told request, the bytes it holds and its largest single entry), and
 /// the bytes no table names yet.
-struct HeldMemoryLines<'h>(&'h HeldMemory);
+pub struct HeldMemoryLines<'h>(
+    /// What it holds.
+    pub &'h HeldMemory,
+);
 
 impl fmt::Display for HeldMemoryLines<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         if let Some(footprint) = self.0.footprint {
             writeln!(f, "footprint {}", Bytes(footprint))?;
+        }
+        if self.0.tables.is_empty() {
+            writeln!(f, "- no table holds anything yet")?;
         }
         for table in &self.0.tables {
             let entries = if table.entries == 1 {

@@ -16,6 +16,7 @@ use co_core::{
     Clock,
     DecisionId,
     MemberName,
+    PullRequestRef,
     Refusal,
     Repo,
     TaskId,
@@ -195,6 +196,9 @@ pub struct WaitingBlocker {
     pub what: Line,
     /// The answer its asker recommends; none where it recommends none.
     pub recommend: Option<Line>,
+    /// The pull requests that it asks about.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub requests: Vec<SizedPr>,
     /// When it was raised.
     pub since: At,
     /// What the owner needs to decide on it; none on a blocker older than the details.
@@ -481,8 +485,11 @@ impl Serves for OwnerWaits {
                     until: *until,
                 }))
             }));
-            let (blockers, hidden_blockers) =
-                shown(index.open().flat_map(|task| reader.to_owner(task)));
+            let (blockers, hidden_blockers) = shown(
+                index
+                    .open()
+                    .flat_map(|task| reader.to_owner(task, &*self.sizes)),
+            );
             let lists = pressed.iter().map(|kept| {
                 // Until GitHub is read, a stopped list says why it stopped.
                 let now = |n: u32| numbered(n)?.stand.as_ref().filter(|now| now.told);
@@ -644,12 +651,7 @@ impl Reader {
             what: self.shows(&item.what, &repos)?,
             recommend: self.shows(item.recommend.as_str(), &repos)?,
             link,
-            requests: item
-                .requests()
-                .into_iter()
-                .filter(|pr| self.may_link(pr))
-                .map(|pr| SizedPr::of(pr, sizes))
-                .collect(),
+            requests: self.sized(item.requests(), sizes),
             since: item.at,
             details: details.transpose()?,
             mark: mark.clone(),
@@ -664,20 +666,30 @@ impl Reader {
         })
     }
 
+    /// Those of `requests` that the page may link, with what `sizes` knows of them.
+    fn sized(&self, requests: Vec<PullRequestRef>, sizes: &dyn Sizes) -> Vec<SizedPr> {
+        let shown = requests.into_iter().filter(|pr| self.may_link(pr));
+        shown.map(|pr| SizedPr::of(pr, sizes)).collect()
+    }
+
     /// The owner's `text` as the page shows it; none where it may not.
     fn words(&self, text: &str, repos: &[Repo]) -> Option<Line> {
         self.nameless([text], repos).ok()?;
         self.shows(text, repos).ok()
     }
 
-    /// Each open blocker of `task` to the owner.
-    fn to_owner(&self, task: &Task) -> Vec<Result<WaitingBlocker, Held>> {
+    /// Each open blocker of `task` to the owner, its requests with what `sizes` knows of them.
+    fn to_owner(
+        &self,
+        task: &Task,
+        sizes: &dyn Sizes,
+    ) -> Vec<Result<WaitingBlocker, Held>> {
         let Ok(id) = task.id.parse::<TaskId>() else {
             return Vec::new();
         };
         let repos = task.repos();
         task.owners_blockers()
-            .map(|raised| self.blocker(&id, raised, &repos))
+            .map(|raised| self.blocker(&id, raised, &repos, sizes))
             .collect()
     }
 
@@ -687,6 +699,7 @@ impl Reader {
         task: &TaskId,
         raised: &Recorded<Blocker>,
         repos: &[Repo],
+        sizes: &dyn Sizes,
     ) -> Result<WaitingBlocker, Held> {
         let body = &raised.body;
         let by = self.member(&raised.session);
@@ -709,6 +722,7 @@ impl Reader {
             by,
             what: self.shows(&body.what, repos)?,
             recommend: recommend.map(|text| self.shows(text, repos)).transpose()?,
+            requests: self.sized(body.requests(), sizes),
             since: raised.at,
             details: details.transpose()?,
         })

@@ -11,7 +11,7 @@
 # aliases        its short names of commands
 # valued         its options before a command that take the next word, besides cargo's
 # rest_as_typed  what the queue does not start becomes the program with the words and the environment of the caller, and
-#                nothing is refused
+#                nothing is refused but what `[guard]` names
 
 [start.cargo]
 start = ["cargo"]

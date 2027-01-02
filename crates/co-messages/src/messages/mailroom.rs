@@ -705,13 +705,19 @@ impl Mailroom {
     }
 
     /// The lines of all messages that were sent to one of the `places` of actions ([`Action::place`]), whoever works there and
-    /// whoever read them, the oldest first. Each is read by itself once the mailroom's lock is let go.
-    pub fn lines_at(&self, places: &[String]) -> Vec<Line> {
+    /// whoever read them, the oldest first, each with when a member read it first. Each is read by itself once the mailroom's lock
+    /// is let go.
+    pub fn lines_at(&self, places: &[String]) -> Vec<(Line, Option<At>)> {
         let mailed = self.index.mailed.iter();
         let mailed = mailed.filter(|(_, place)| places.contains(place));
         let mut mailed: Vec<MessageId> = mailed.map(|(id, _)| *id).collect();
         mailed.sort_unstable();
-        mailed.into_iter().filter_map(|id| self.line(id)).collect()
+        let lines = mailed.into_iter();
+        lines
+            .filter_map(|id| {
+                Some((self.line(id)?, self.index.read_first.get(&id).copied()))
+            })
+            .collect()
     }
 
     /// The lines of what the watcher sent at `since` or later, each read once the mailroom's lock is let go.
@@ -1286,15 +1292,6 @@ impl Mailroom {
             .collect()
     }
 
-    /// The asks of `asker`'s that nobody answered yet, those that lie at an action nobody works on among them, by their
-    /// ids.
-    pub(crate) fn unanswered(&self, asker: &str) -> BTreeSet<MessageId> {
-        let open = self.index.inboxes.values().flat_map(Inbox::open);
-        open.filter(|ask| ask.sent.sender == asker)
-            .map(|ask| ask.sent.id)
-            .collect()
-    }
-
     /// Each open ask with the member that owes its answer, by member.
     pub(crate) fn open_asks(&self) -> Vec<(&str, &Ask)> {
         let mut asks: Vec<(&str, &Ask)> = self
@@ -1729,6 +1726,8 @@ struct Index {
     inboxes: HashMap<String, Inbox>,
     /// The place of the action that each message to one went to.
     mailed: HashMap<MessageId, String>,
+    /// When a member first read each of those.
+    read_first: HashMap<MessageId, At>,
     /// Whether the fold is past the genesis line, from where messages ask.
     asking: bool,
     /// The messages answered.
@@ -1879,6 +1878,7 @@ impl Index {
             Record::Read(Read { id, reader, at }) => {
                 if self.mailed.contains_key(id) && reader != WATCHER {
                     self.traffic.reached_by(reader, *id);
+                    self.read_first.entry(*id).or_insert(*at);
                 }
                 self.inbox_of(*id, reader).read(*id, *at)
             }

@@ -15,6 +15,7 @@ use co_core::{
     Moved,
     Orbit,
     Paused,
+    PointAnswered,
     Resumed,
     daemon::Serves as _,
 };
@@ -227,20 +228,30 @@ fn pointed_plan(rows: &[&str]) -> String {
 /// A company with T-0001 and T-0002, whose plans have `shop` and `town`, and the longest chain of each. A piece of 3
 /// points takes 40 minutes, one of 5 takes 55.
 fn chains(shop: &[&str], town: &[&str]) -> [Option<Chain>; 2] {
-    let page = Page::open();
-    fs::write(
-        page.home.path().join("build/times.toml"),
-        "[points]\n3 = \"40m\"\n5 = \"55m\"\n",
-    )
-    .expect("the times");
-    page.log("T-0002", 0, "local_manager", created());
-    page.write("T-0001", "plan.md", &pointed_plan(shop));
-    page.write("T-0002", "plan.md", &pointed_plan(town));
-    let tasks = page.standing();
-    ["T-0001", "T-0002"].map(|id| {
-        let task = tasks.iter().find(|task| task.id.as_str() == id);
-        task.expect("the task").more.chain
-    })
+    Page::open().chains(shop, town)
+}
+
+trait Chained {
+    /// The same in this company.
+    fn chains(&self, shop: &[&str], town: &[&str]) -> [Option<Chain>; 2];
+}
+
+impl Chained for Page {
+    fn chains(&self, shop: &[&str], town: &[&str]) -> [Option<Chain>; 2] {
+        fs::write(
+            self.home.path().join("build/times.toml"),
+            "[points]\n3 = \"40m\"\n5 = \"55m\"\n",
+        )
+        .expect("the times");
+        self.log("T-0002", 0, "local_manager", created());
+        self.write("T-0001", "plan.md", &pointed_plan(shop));
+        self.write("T-0002", "plan.md", &pointed_plan(town));
+        let tasks = self.standing();
+        ["T-0001", "T-0002"].map(|id| {
+            let task = tasks.iter().find(|task| task.id.as_str() == id);
+            task.expect("the task").more.chain
+        })
+    }
 }
 
 /// Breaks: add up all pieces; count one that is done; end the chain at the epic's own pieces; or give an epic the chain of
@@ -355,6 +366,41 @@ fn a_chain_says_where_nobody_can_tell_the_whole_time() {
     assert_eq!(chains(&bare, &behind), [Some(untimed), Some(after)]);
     let untold = ["Road | dev-1 | T-0001 Lamp | | open"];
     assert_eq!(chains(&[long], &untold)[0], Some(whole));
+}
+
+/// Breaks: tell a time by a piece that nobody is offered, as its epic is paused, or by one that rests until the owner is asked
+/// about a point; or let the pause of an epic count at one that waits for none of its pieces.
+#[test]
+fn a_piece_that_rests_has_no_time_that_anybody_can_tell() {
+    let shop = ["Lamp | dev-1 | any | 5 | open"];
+    let behind = ["Road | dev-1 | T-0001 Lamp | 5 | open"];
+    let beside = ["Road | dev-1 | any | 5 | open"];
+    let at_least = |page: &Page, shop: &[&str], town: &[&str]| {
+        page.chains(shop, town)
+            .map(|chain| chain.expect("a chain").at_least)
+    };
+    assert_eq!(at_least(&Page::open(), &shop, &behind), [false, false]);
+    let paused = || {
+        let page = Page::open();
+        let word = "W-0001".parse().expect("a word");
+        let pause = Paused { word };
+        page.log("T-0001", 5, "local_manager", pause.into());
+        page
+    };
+    assert_eq!(at_least(&paused(), &shop, &behind), [true, true]);
+    assert_eq!(at_least(&paused(), &shop, &beside), [true, false]);
+
+    let taken = ["Lamp | dev-1 (took; was free (developer)) | any | 5 | open"];
+    let asks = Page::open();
+    let otherwise = PointAnswered {
+        row: "Lamp".into(),
+        answered: "P-0001.1=changed: a count; why: a list is long"
+            .parse()
+            .expect("an answer"),
+        asked: None,
+    };
+    asks.log("T-0001", 5, "local_dev", otherwise.into());
+    assert_eq!(at_least(&asks, &taken, &behind), [true, true]);
 }
 
 /// The name of a piece and the sentence on it are whole, and a piece that names what is listed is missing. Break: show the

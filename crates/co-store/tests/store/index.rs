@@ -101,10 +101,15 @@ impl Logs {
 
     /// `bodies` added to `task_id`'s log, each by `who`.
     fn write(&self, task_id: &str, bodies: &[(&str, Body)]) -> Outcome {
+        self.write_at(AT, task_id, bodies)
+    }
+
+    /// The same, each at `at`.
+    fn write_at(&self, at: &str, task_id: &str, bodies: &[(&str, Body)]) -> Outcome {
         let mut text = String::new();
         for (who, body) in bodies {
             let event = Event {
-                at: AT.parse()?,
+                at: at.parse()?,
                 session: (*who).into(),
                 body: body.clone(),
             };
@@ -543,20 +548,29 @@ fn a_closed_task_is_found_by_the_link_it_holds() -> Outcome {
             .task_of(&subject("https://github.com/ada/company/pull/10"))?
             .is_none()
     );
-    logs.write(
-        "T-0004",
-        &[
+    for (id, at) in [
+        ("T-0004", "2030-01-02T10:00:00+00:00"),
+        ("T-0005", "2030-01-01T10:00:00+00:00"),
+    ] {
+        let bodies = [
             ("local_manager", created()),
             ("local_member", linked(URL)),
             ("local_manager", step("done")),
-        ],
-    )?;
+        ];
+        logs.write_at(at, id, &bodies)?;
+    }
     let index = logs.store.index()?;
-    assert_eq!(
-        index.task_of(&subject(URL))?.map(|task| task.id.as_str()),
-        Some("T-0002"),
-        "the first closed one"
-    );
+    let listing = logs.store.tasks()?;
+    for found in [
+        index.task_of(&subject(URL))?,
+        listing.task_of(&subject(URL)),
+    ] {
+        assert_eq!(
+            found.map(|task| task.id.as_str()),
+            Some("T-0004"),
+            "the one that closed last"
+        );
+    }
     Ok(())
 }
 

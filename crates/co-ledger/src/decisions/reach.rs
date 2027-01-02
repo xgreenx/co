@@ -381,6 +381,16 @@ impl fmt::Display for Over {
     }
 }
 
+impl Over {
+    /// Whether what it settled is true no more. A decision whose one act, rows or task are done may still say how things are.
+    pub fn is_overturned(&self) -> bool {
+        match self {
+            Over::Replaced(_) | Over::Ended(_) | Over::Past(_) => true,
+            Over::Used | Over::Rows | Over::Task => false,
+        }
+    }
+}
+
 impl<'t, T: Tasks + ?Sized> Moment<'t, T> {
     /// `today`, with the tasks as `tasks` holds them.
     pub fn at(tasks: &'t T, today: Date) -> Moment<'t, T> {

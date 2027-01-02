@@ -152,6 +152,12 @@ impl Projects {
         self.0.keys()
     }
 
+    /// The repositories of the project `name`, as `owner/name` globs; none where there is no such project.
+    pub fn globs_of(&self, name: &ProjectName) -> &[String] {
+        let project = self.0.get(name);
+        project.map_or(&[], |project| &project.repositories.globs)
+    }
+
     /// The other repositories of the projects that `repo` is part of, as far as they are named in full.
     pub fn beside(&self, repo: &Repo) -> BTreeSet<Repo> {
         let projects = self.0.values().map(|project| &project.repositories);

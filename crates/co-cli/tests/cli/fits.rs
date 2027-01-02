@@ -34,8 +34,14 @@ use co_core::{
     System,
     ToolUseId,
 };
-use co_fixtures::Program as _;
-use co_ledger::decisions::KeptLedger;
+use co_fixtures::{
+    Program as _,
+    github::Repo as _,
+};
+use co_ledger::{
+    decisions::KeptLedger,
+    notes::JUDGE,
+};
 use co_memory::{
     described::{
         Descriptions,
@@ -139,7 +145,17 @@ impl Bakery {
 
     /// A look of its finder, as the daemon starts it, for a claude below `home`.
     fn program(&self, home: &Path, within: Duration) -> Outcome<Command<'static>> {
-        let command = self.fits().command(&step()?, Timestamp::now() + within)?;
+        self.program_at(&step()?, home, within)
+    }
+
+    /// The same for `step`.
+    fn program_at(
+        &self,
+        step: &Step,
+        home: &Path,
+        within: Duration,
+    ) -> Outcome<Command<'static>> {
+        let command = self.fits().command(step, Timestamp::now() + within)?;
         let mut env = Env::current();
         env.0.insert("HOME".into(), home.into());
         let path = format!("{}:/usr/bin:/bin", home.display());
@@ -260,6 +276,111 @@ fn a_look_is_given_what_its_member_may_read() -> Outcome {
     let holds: Vec<Option<Holds>> = look.texts.iter().map(|one| one.holds).collect();
     assert_eq!(holds, [None, Some(Holds::Past)]);
     assert_eq!(look.texts[1].when, ["Opening an oven"]);
+    Ok(())
+}
+
+/// With `clean` a look finds live notes alone, and a note goes with the decision that it rests on, also where that is overturned while
+/// the look runs. Breaks: search a decision or a rule; find a note that waits, or one whose decision was replaced, was ended by hand or
+/// is past its last day; lose one whose decision only had its one act, or the judge's on one that is over and was not replaced; pay for
+/// a look over no note; bring one whose decision stays with a closed task's members to somebody else; or search the notes alone without
+/// the line.
+#[test]
+fn a_clean_look_finds_the_notes_whose_decisions_stand() -> Outcome {
+    let bakery = Bakery::open(10.0)?;
+    let decision = |n: u32, ends: &str, more: &str| {
+        format!(
+            r#"{{"v":1,"kind":"added","id":"P-000{n}","at":"2026-12-01T10:00:00+00:00","said":"2026-12-01","source":"chat:1","words":"Word {n}.","settles":"Word {n}","reach":{{"level":"company","ends":{ends}}}{more}}}"#
+        ) + "\n"
+    };
+    let ended = |n: u32| {
+        format!(
+            r#"{{"v":1,"kind":"ended","id":"P-000{n}","why":"sold","by":"manager","at":"2026-12-02T00:00:00+00:00"}}"#
+        ) + "\n"
+    };
+    let log = [
+        decision(1, r#""replaced""#, ""),
+        decision(2, r#""replaced""#, ""),
+        decision(3, r#""replaced""#, r#","supersedes":"P-0002""#),
+        decision(4, r#""replaced""#, ""),
+        decision(5, r#"{"on":"2026-12-19"}"#, ""),
+        decision(6, r#"{"on":"2026-12-20"}"#, ""),
+        decision(7, r#""used""#, ""),
+        r#"{"v":1,"kind":"added","id":"P-0008","at":"2026-12-01T10:00:00+00:00","said":"2026-12-01","source":"chat:1","words":"Hide it.","settles":"It is hidden","task":"T-0008"}"#.to_owned() + "\n",
+        ended(4),
+    ]
+    .concat();
+    bakery.write("tasks/decisions/events.jsonl", &log)?;
+    let note = |n: u32, by: &str, source: &str| {
+        format!(
+            r#"{{"v":1,"kind":"added","id":"N-{n:04}","at":"2026-12-03T10:00:00+00:00","by":"{by}","task":"","text":"Note {n}.","needed":{{"kind":"topic","topic":"ovens","question":"Is it hot?"}},"without":{{"kind":"unshown","why":"nobody asked"}},"source":{source}}}"#
+        ) + "\n"
+    };
+    let live = |n: u32| {
+        format!(
+            r#"{{"v":1,"kind":"moved","id":"N-{n:04}","at":"2026-12-03T11:00:00+00:00","by":"reader","to":{{"kind":"live"}},"because":"read"}}"#
+        ) + "\n"
+    };
+    let on = |n: u32| format!(r#"{{"kind":"decision","id":"P-000{n}"}}"#);
+    // Each of the first eight rests on the decision of its number, the eighth on one of a closed task; the tenth waits for its reader.
+    // The last three are the judge's, on the decisions that were ended by hand, are past their last day and were replaced.
+    let mut notes: Vec<String> = (1..=8).map(|n| note(n, "dev-1", &on(n))).collect();
+    let ruling = r#"{"kind":"ruling","id":"D-001"}"#;
+    notes.extend([note(9, "dev-1", ruling), note(10, "dev-1", ruling)]);
+    let judged = [(11, 4), (12, 5), (13, 2)];
+    notes.extend(judged.map(|(n, decision)| note(n, JUDGE, &on(decision))));
+    notes.extend((1..=9).chain(11..=13).map(live));
+    bakery.write("tasks/notes/events.jsonl", &notes.concat())?;
+
+    let fits = bakery.fits();
+    let searched = || -> Outcome<Vec<String>> {
+        let command = fits.command(&step()?, Timestamp::now())?;
+        let echo = command.with_argv(["/bin/cat".to_owned()]).ends_within(SOON);
+        let told = System::default().run_noted(&echo, |_| {})?;
+        let look: Look = serde_json::from_slice(&told.stdout)?;
+        Ok(look.texts.into_iter().map(|one| one.text.id).collect())
+    };
+    let kept_by = |texts: &[Text]| -> Outcome<Option<String>> {
+        let note = texts.iter().find(|text| text.id == "N-0008");
+        let task = note.ok_or("no note of the closed task")?.kept_by.as_ref();
+        Ok(task.map(ToString::to_string))
+    };
+    let all = fits.nearby.memories.texts(NOW.parse()?)?;
+    assert_eq!(kept_by(&all)?.as_deref(), Some("T-0008"));
+    let all = searched()?;
+    assert!(!all.iter().any(|id| id == "N-0008"), "{all:?}");
+    for id in ["guide.md:3", "P-0001", "N-0002"] {
+        assert!(all.iter().any(|one| one == id), "{id}: {all:?}");
+    }
+    bakery.write(
+        "build/memory.toml",
+        "only_way = false\n[looks]\nclean = true\nreader = true\ndollars_a_day = 10.0\n",
+    )?;
+    assert_eq!(
+        searched()?,
+        [
+            "N-0001", "N-0003", "N-0006", "N-0007", "N-0009", "N-0011", "N-0012"
+        ]
+    );
+
+    let texts = fits.nearby.memories.standing_notes(NOW.parse()?)?;
+    assert_eq!(kept_by(&texts)?.as_deref(), Some("T-0008"));
+    let first = texts.iter().find(|text| text.id == "N-0001");
+    let bears = Bears {
+        id: "N-0001".to_owned(),
+        key: first.ok_or("no note")?.key(),
+        words: "note 1".to_owned(),
+        say: String::new(),
+    };
+    let found = || -> Outcome<usize> {
+        let found = fits.found(&step()?, &printed(vec![bears.clone()])?)?;
+        Ok(found.memories.len())
+    };
+    assert_eq!(found()?, 1);
+    bakery.write("tasks/decisions/events.jsonl", &(log + &ended(1)))?;
+    assert_eq!(found()?, 0, "its decision ended while the look ran");
+    bakery.write("tasks/notes/events.jsonl", "")?;
+    let empty = fits.command(&step()?, Timestamp::now());
+    assert!(matches!(empty, Err(NoLook::Empty)), "{empty:?}");
     Ok(())
 }
 
@@ -478,7 +599,9 @@ fn a_look_knows_the_ones_before() -> Outcome {
         let echo = command.with_argv(["/bin/cat".to_owned()]).ends_within(SOON);
         let told = System::default().run_noted(&echo, |_| {})?;
         let look: Look = serde_json::from_slice(&told.stdout)?;
-        Ok(look.without.into_iter().collect())
+        let held = look.without.into_iter().map(|id| format!("{id} is there"));
+        let rests = look.rests.into_iter().map(|id| format!("{id} rests"));
+        Ok(held.chain(rests).collect())
     };
     assert_eq!(without()?, Vec::<String>::new());
     let text = fits.nearby.memories.texts(NOW.parse()?)?;
@@ -493,7 +616,7 @@ fn a_look_knows_the_ones_before() -> Outcome {
         say: String::new(),
     };
     fits.found(&asked, &printed(vec![bears])?)?;
-    assert_eq!(without()?, ["guide.md:3"]);
+    assert_eq!(without()?, ["guide.md:3 rests"]);
     let comes = Found {
         memories: vec![Memory {
             id: "P-0001".to_owned(),
@@ -507,7 +630,7 @@ fn a_look_knows_the_ones_before() -> Outcome {
     let waiting = Waiting::of(&fits.nearby.memories.home, &asked.conversation);
     waiting.begin(&asked)?;
     assert!(waiting.keep(&asked, comes, NOW.parse()?)?);
-    assert_eq!(without()?, ["P-0001", "guide.md:3"]);
+    assert_eq!(without()?, ["P-0001 is there", "guide.md:3 rests"]);
 
     bakery.write("build/memory.toml", "only_way = false\n")?;
     assert!(!fits.is_on());
@@ -595,6 +718,67 @@ printf '{"is_error":false,"result":"","total_cost_usd":0.01,"modelUsage":{"m":{"
     assert!(argv.contains("--tools  --setting-sources"), "{argv}");
     assert!(argv.contains("/dev/fd/"), "{argv}");
     assert!(argv.contains("--model strong-1"), "{argv}");
+    Ok(())
+}
+
+/// A decision for a repository or a project names where it holds, and the program finds by a clone's files where the step is. Breaks:
+/// have a decision for a task or the company hold in one place; ask nothing of the path of a file that is not there yet; or know the
+/// home by one of its names alone.
+#[test]
+fn the_program_leaves_out_what_holds_elsewhere() -> Outcome {
+    let bakery = Bakery::open(10.0)?;
+    let decision = |id: &str, level: &str| {
+        format!(
+            r#"{{"v":1,"kind":"added","id":"{id}","at":"2026-12-01T10:00:00+00:00","said":"2026-12-01","source":"chat:1","words":"Bake {id}.","settles":"It is baked","reach":{{"level":{level},"ends":"replaced"}}}}"#
+        ) + "\n"
+    };
+    let log = [
+        decision("P-0001", r#""company""#),
+        decision("P-0002", r#"{"repository":"acme/oven"}"#),
+        decision("P-0003", r#"{"repository":"acme/door"}"#),
+        decision("P-0004", r#"{"project":"bread"}"#),
+        decision("P-0005", r#"{"project":"gone"}"#),
+    ];
+    bakery.write("tasks/decisions/events.jsonl", &log.concat())?;
+    bakery.write("build/projects.toml", "bread = [\"Acme/ov*\"]\n")?;
+    let texts = bakery.fits().nearby.memories.texts(NOW.parse()?)?;
+    let held = texts
+        .iter()
+        .filter(|text| !text.repositories.is_empty())
+        .map(|text| (text.id.as_str(), text.repositories.join(" ")));
+    let held: Vec<(&str, String)> = held.collect();
+    let holds = [
+        ("P-0002", "acme/oven"),
+        ("P-0003", "acme/door"),
+        ("P-0004", "acme/ov*"),
+    ];
+    assert_eq!(held, holds.map(|(id, at)| (id, at.to_owned())));
+
+    let home = home_with("exit 1")?;
+    let clone = home.path().join("clones/door");
+    fs::create_dir_all(&clone)?;
+    clone.git(&["init", "-q"])?;
+    clone.git(&["remote", "add", "origin", "https://github.com/acme/door"])?;
+    for (path, elsewhere) in [
+        ("~/clones/door/src/new.rs", 2),
+        ("$HOME/clones/door/run", 2),
+        ("~/other/new.rs", 0),
+    ] {
+        let asked = Step {
+            about: About::Call {
+                id: ToolUseId("toolu_1".to_owned()),
+                tool: "Write".to_owned(),
+                input: format!(r#"{{"file_path":"{path}"}}"#),
+                failed: false,
+            },
+            ..step()?
+        };
+        let done = System::default()
+            .run_noted(&bakery.program_at(&asked, home.path(), SOON)?, |_| {})?;
+        assert!(done.succeeded(), "{}", done.said());
+        let Fitting { report, .. } = serde_json::from_slice(&done.stdout)?;
+        assert_eq!(report.elsewhere, elsewhere, "{path}");
+    }
     Ok(())
 }
 

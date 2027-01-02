@@ -231,6 +231,12 @@ pub struct Row {
 }
 
 impl Row {
+    /// Whether its `risk` names something that a security auditor reads.
+    pub fn is_audited(&self) -> bool {
+        let risk = self.risk.as_ref().ok().and_then(Option::as_ref);
+        risk.is_some_and(Risk::is_audited)
+    }
+
     /// A row's id as a label's first word or a take names it: without the bold or italic marks and the `.` or `:` at
     /// its edges, so `**F12.**` and `F12.` name row `F12`, and `A_1` stays `A_1`.
     pub fn id_of(word: &str) -> &str {

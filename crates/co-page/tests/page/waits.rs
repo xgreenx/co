@@ -793,6 +793,35 @@ fn an_open_blocker_to_the_owner_says_who_raised_it() {
     assert_eq!(waits.hidden, 0);
 }
 
+/// A blocker asks about a merge as an item does. Breaks: leave out a request that its words or acts link; list one that a
+/// reason alone links; or say no size.
+#[test]
+fn a_blocker_lists_each_request_it_asks_about_with_its_size() {
+    let link = |number: u64| format!("https://github.com/acme/shop/pull/{number}");
+    let page = Page::open();
+    let raised = Blocker {
+        details: Some(Details {
+            why: format!("{} came first", link(12)),
+            act: vec![format!("Then merge {}", link(11))],
+            ..details("Close it again.")
+        }),
+        ..asked("B1", &format!("Merge {}?", link(10)))
+    };
+    page.log("T-0001", 1, "local_dev", raised.into());
+    let size = Size {
+        files: 4,
+        added: 1,
+        removed: 0,
+    };
+    page.sizes.tells(&link(10), size);
+    let waits = page.waits(Vec::new());
+    let requests = waits.blockers[0].requests.iter();
+    let told: Vec<_> = requests
+        .map(|one| (one.pr.number, one.size.map(|size| size.files)))
+        .collect();
+    assert_eq!(told, [(10, Some(4)), (11, None)]);
+}
+
 /// Each item and blocker below names what the page never shows in one field, or holds a text it may not show. Break:
 /// judge a field alone, or leave one out of the judge; or leave the record out of the count.
 #[test]

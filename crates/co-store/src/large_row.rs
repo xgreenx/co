@@ -2,6 +2,8 @@
 
 use std::fmt;
 
+use co_core::StaffLimits;
+
 use crate::{
     plan::{
         Points,
@@ -26,7 +28,15 @@ impl<'a> LargeRow<'a> {
     /// where its `risk` names something. None for a row that somebody took, for a part of a design that is no larger than
     /// that, and once a merged design left the row one piece.
     pub fn of(task: &'a Task, row: &'a Row) -> Option<LargeRow<'a>> {
-        let points = row.points?;
+        let first = LargeRow::is_large(task, row) && row.taker().is_none();
+        first.then_some(LargeRow { task, row })
+    }
+
+    /// Whether a design comes before the work on `row` of `task`, whoever has it.
+    fn is_large(task: &Task, row: &Row) -> bool {
+        let Some(points) = row.points else {
+            return false;
+        };
         let risky = row
             .risk
             .as_ref()
@@ -34,9 +44,7 @@ impl<'a> LargeRow<'a> {
         let at_risk = risky
             && points >= Points::DESIGNED_AT_RISK
             && !task.designed.contains_key(row.id());
-        let comes_first = points >= Points::DESIGNED || at_risk;
-        (comes_first && row.taker().is_none() && !task.is_left_whole(row.id()))
-            .then_some(LargeRow { task, row })
+        (points >= Points::DESIGNED || at_risk) && !task.is_left_whole(row.id())
     }
 
     /// How far its design is, and what comes next.
@@ -51,6 +59,38 @@ impl<'a> LargeRow<'a> {
             Some(pr) => format!("{pr} is its design, and is open"),
             None => format!("`co pr design {id}/{row}` opens its design"),
         }
+    }
+}
+
+/// A large row whose design `co` opens nowhere, as the texts of its task stay with its members.
+pub struct ReadByHand<'a> {
+    task: &'a str,
+    row: &'a str,
+}
+
+impl<'a> ReadByHand<'a> {
+    /// `row` of `task`, where it is one by `limits`, whoever has it.
+    pub fn of(
+        limits: &StaffLimits,
+        task: &'a Task,
+        row: &'a Row,
+    ) -> Option<ReadByHand<'a>> {
+        let by_hand = limits.designs_first && !limits.designs_first_in(&task.id);
+        (by_hand && LargeRow::is_large(task, row)).then(|| ReadByHand {
+            task: &task.id,
+            row: row.id(),
+        })
+    }
+}
+
+impl fmt::Display for ReadByHand<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let ReadByHand { task, row } = self;
+        write!(
+            f,
+            "{task}/{row} gets no design by `co`, since the texts of {task} stay with its members: have them read one by hand \
+             before somebody builds it."
+        )
     }
 }
 

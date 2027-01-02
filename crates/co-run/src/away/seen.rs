@@ -265,19 +265,10 @@ impl GitHub<'_> {
         deadline: Duration,
     ) -> Result<Done, Stays> {
         let scheme = self.address.split(':').next().unwrap_or_default();
-        let env = [
-            ("PATH", "/usr/bin:/bin"),
-            ("HOME", "/var/empty"),
-            ("GIT_CONFIG_GLOBAL", "/dev/null"),
-            ("GIT_CONFIG_NOSYSTEM", "1"),
-            ("GIT_TERMINAL_PROMPT", "0"),
+        let env = Env::system().own_git().with([
             ("GIT_ASKPASS", "/usr/bin/false"),
             ("GIT_ALLOW_PROTOCOL", scheme),
-        ];
-        let env = Env(env
-            .map(|(name, value)| (name.into(), value.into()))
-            .into_iter()
-            .collect());
+        ]);
         let argv = ["/usr/bin/git", "-c", "credential.helper="]
             .iter()
             .chain(words);

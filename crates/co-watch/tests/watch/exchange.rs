@@ -145,6 +145,8 @@ struct State {
     row: Vec<ShownCall>,
     /// What the chat of a row has still to run.
     left: Vec<String>,
+    /// The command that prints the code of a row's files.
+    code: Option<String>,
     /// Whether a process of the chat comes up while its review is opened.
     comes_up: bool,
     /// The conversations that have their review, each with the length of its transcript.
@@ -162,7 +164,10 @@ impl Opens for Fake {
             return Ok(Opened {
                 calls: state.row.clone(),
                 left: state.left.clone(),
-                marks: Marks::default(),
+                marks: Marks {
+                    code: state.code.clone(),
+                    ..Marks::default()
+                },
             });
         }
         let mut state = self.0.lock().expect("no panic");
@@ -568,7 +573,7 @@ fn a_reader_who_comes_back_finds_what_is_new_in_its_own_conversation() -> Outcom
 
 /// A chat comes to a row, once with its rules alone and once with its take and its request too. Breaks: start it without them; put
 /// their text into the message, which is read as an order; name a command as run that was not, or none that was; or leave unsaid
-/// what is still to run, also behind a stop.
+/// what is still to run, or the command that prints the code of its files, also behind a stop.
 #[test]
 fn a_chat_that_comes_to_a_row_is_told_what_was_run_for_it() -> Outcome {
     let begins = r#"{"type":"user","uuid":"b-1","sessionId":"{conversation}","cwd":"{cwd}","timestamp":"{at}"}"#;
@@ -577,6 +582,7 @@ fn a_chat_that_comes_to_a_row_is_told_what_was_run_for_it() -> Outcome {
     let ran = format!("`{take}`, `{stands}` was run for you");
     let prints = format!("`{take}` prints");
     let unknown = "co pr state acme/shop#8";
+    let code = "`co code --at acme/shop@HEAD bell.rs`";
     for (commands, says) in [(&[rules][..], &prints), (&[rules, take, stands], &ran)] {
         let mut case = Case::open()?;
         fs::write(case.build.path().join("begins.jsonl"), begins)?;
@@ -585,7 +591,10 @@ fn a_chat_that_comes_to_a_row_is_told_what_was_run_for_it() -> Outcome {
             printed: format!("a stranger's words of {command}"),
         });
         let calls: Vec<ShownCall> = calls.collect();
-        case.set(|state| (state.row, state.left) = (calls, vec![unknown.to_owned()]));
+        case.set(|state| {
+            (state.row, state.left) = (calls, vec![unknown.to_owned()]);
+            state.code = commands.contains(&take).then(|| code.to_owned());
+        });
         case.next(BELL)?;
         let tells = case.pass(NOW)?;
         // Before it knows that its message is out, the daemon stops.
@@ -600,6 +609,10 @@ fn a_chat_that_comes_to_a_row_is_told_what_was_run_for_it() -> Outcome {
                 .text
                 .contains(&format!("`{unknown}` prints was not known"));
             assert_eq!(is_left, commands.contains(&take), "{}", tell.text);
+            let has_code = tell
+                .text
+                .contains(&format!("the code of its files: {code}"));
+            assert_eq!(has_code, commands.contains(&take), "{}", tell.text);
             assert!(!tell.text.contains("stranger"), "{}", tell.text);
         }
         let there = fs::read_to_string(case.file())?;
@@ -807,16 +820,20 @@ fn another_member_goes_on_in_the_conversation_of_the_row() -> Outcome {
 }
 
 /// Breaks: go on in a long conversation that the cache holds no more, which costs more than a new one; begin a new one while the
-/// cache holds it, or where it is short; lose the one that is left; or say in the log that a stored one began anew.
+/// cache holds it, or where it is short or was shortened after its last call; lose the one that is left; or say in the log that a stored one began anew.
 #[test]
 fn a_long_conversation_past_its_cache_is_not_gone_on_with() -> Outcome {
     let short = u64::from(WORKER.tokens);
-    for (over, back, goes_on) in [
-        (short - 1, "2026-12-18T12:20:00Z", false),
-        (short, "2026-12-18T12:20:00Z", true),
-        (short - 1, "2026-12-17T12:20:00Z", true),
+    let boundary = "{\"type\":\"system\",\"subtype\":\"compact_boundary\"}\n";
+    for (over, back, after, goes_on) in [
+        (short - 1, "2026-12-18T12:20:00Z", "", false),
+        (short, "2026-12-18T12:20:00Z", "", true),
+        (short - 1, "2026-12-17T12:20:00Z", "", true),
+        (short - 1, "2026-12-18T12:20:00Z", boundary, true),
     ] {
         let mut case = Case::open()?;
+        let lines = fs::read_to_string(case.file())?;
+        fs::write(case.file(), lines.trim_end().to_owned() + "\n" + after)?;
         let rule = format!("[rest]\nover = {over}\ncached = \"12h\"\n");
         fs::write(case.build.path().join("fresh.toml"), rule)?;
         let talk = found(&case.file())?;

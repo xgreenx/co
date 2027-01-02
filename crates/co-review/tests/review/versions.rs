@@ -7,11 +7,14 @@ use co_core::{
     VersionMove,
     VersionTried,
 };
-use co_fixtures::tasks::{
-    HEAD,
-    URL,
-    commit_id,
-    pull,
+use co_fixtures::{
+    github::FakeGitHub,
+    tasks::{
+        HEAD,
+        URL,
+        commit_id,
+        pull,
+    },
 };
 use co_github::Conclusion;
 use co_review::{
@@ -216,6 +219,35 @@ fn a_tried_version_merges_on_no_review_while_its_facts_hold() -> Outcome {
         &pull(URL),
         &commit_id(HEAD),
     )?;
+    Ok(())
+}
+
+/// The reviews of a merge that the version brings do not read once. Breaks: write that down as a fact that fails, and every reviewer
+/// is called for good; or let the version merge on it.
+#[test]
+fn reviews_that_were_not_read_fail_no_version() -> Outcome {
+    let desk = Desk::open()?.taking_versions()?;
+    let linked = PrLinked {
+        url: pull(MERGED).into(),
+        author: String::new(),
+    };
+    desk.write_as("developer", linked)?;
+    let desk = desk.approved(MERGED)?;
+    assert_eq!(desk.refuses(&over_a_merge(), tried(false)?), None);
+    let stands = |github: &FakeGitHub| {
+        desk.co("manager")
+            .version_stands(github, &pull(URL), &commit_id(HEAD))
+    };
+    let mut unread = over_a_merge().github();
+    unread.settled.remove(MERGED);
+    let why = stands(&unread).expect_err("nobody can tell").to_string();
+    let task = desk.store().load(desk.id().as_str())?;
+    let head = commit_id(HEAD);
+    assert!(
+        task.version_tried(&pull(URL), Some(&head)).is_some(),
+        "{why}"
+    );
+    stands(&over_a_merge().github())?;
     Ok(())
 }
 

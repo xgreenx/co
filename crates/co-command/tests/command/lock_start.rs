@@ -1,4 +1,4 @@
-//! How a program of `co` starts under the lock.
+//! Whether a program of `co` runs under the lock.
 
 use std::{
     error::Error,
@@ -15,11 +15,10 @@ use co_command::lock::{
 };
 use co_core::Home;
 
-/// Breaks: start a second lock below the one that the process runs under, which macOS refuses, whichever of the two that is; or
-/// start without a lock where none holds it, or its files are missing.
+/// Breaks: take a process for a free one that either of the two locks holds, or a free one for a held one; or say that none holds
+/// it where the lock's files are missing.
 #[test]
-fn a_program_starts_under_one_lock_alone() -> Result<(), Box<dyn Error>> {
-    let argv = vec!["co".to_owned(), "hook".to_owned()];
+fn either_lock_holds_a_program_that_runs_under_it() -> Result<(), Box<dyn Error>> {
     for (closed, is_held) in [
         (&[][..], false),
         (&["sign", "sign-read"][..], true),
@@ -27,7 +26,7 @@ fn a_program_starts_under_one_lock_alone() -> Result<(), Box<dyn Error>> {
     ] {
         let home = tempfile::tempdir()?;
         let folder = LockFolder::of(&Home::at(home.path()))?;
-        assert!(folder.holding(argv.clone()).is_err());
+        assert!(folder.holds_this().is_err());
         let lock = "on = true\nwho = { all-but = [] }\nplaces = [\"~/closed\"]\n";
         folder.lay(&toml::from_str::<Lock>(lock)?)?;
         let files = folder.script();
@@ -36,9 +35,7 @@ fn a_program_starts_under_one_lock_alone() -> Result<(), Box<dyn Error>> {
         for sign in closed {
             fs::set_permissions(files.join(sign), Permissions::from_mode(0o0))?;
         }
-        let words = folder.holding(argv.clone())?;
-        assert!(words.ends_with(&argv), "{words:?}");
-        assert_eq!(words.len() == argv.len(), is_held, "{closed:?}: {words:?}");
+        assert_eq!(folder.holds_this()?, is_held, "{closed:?}");
     }
     Ok(())
 }

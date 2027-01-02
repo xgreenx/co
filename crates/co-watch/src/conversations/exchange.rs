@@ -238,6 +238,9 @@ pub struct Marks {
     /// The commit of the pull request whose review they print; none where `co code` can't read it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub head: Option<Sha>,
+    /// What prints the code of the files that a row names; none where it names none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code: Option<String>,
 }
 
 /// Calls that a transcript holds.
@@ -646,7 +649,7 @@ impl Conversations {
         let known = self.rest.zip(self.last_call_in(transcript));
         known.is_some_and(|(rule, last)| {
             let gone = matches!(rule.cache(last), Cache::Until(end) if Timestamp::from(end) <= now);
-            gone && last.tokens > rule.over
+            gone && !last.is_compacted && last.tokens > rule.over
         })
     }
 
@@ -1542,12 +1545,15 @@ impl<C: Chats> Exchange<C> {
                 left.join("`, `")
             ),
         };
+        let code = opened.and_then(|laid| laid.marks.code.as_ref());
+        let code = code.map(|code| format!(", first with the code of its files: {code}"));
+        let code = code.unwrap_or_default();
         let action = &one.action;
         let next = match &action.act {
             Act::Work(row) => match !ran.is_empty() {
                 true => format!(
                     "`{}` was run for you: what each prints now stands above, so run none of it again. Messages that nobody read \
-                     come with your next step. {left}Go on from there",
+                     come with your next step. {left}Go on from there{code}",
                     ran.join("`, `")
                 ),
                 false => format!(

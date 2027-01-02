@@ -3193,6 +3193,7 @@ fn a_switch_that_is_off_has_its_entry() -> Outcome {
         "`finished` of disk.toml",
         "`only_way` of memory.toml",
         "`describes` of memory.toml",
+        "`looks.clean` of memory.toml",
         "`looks.situations` of memory.toml",
         "`looks.sentences` of memory.toml",
         "`looks.reader` of memory.toml",
@@ -3214,8 +3215,6 @@ fn a_switch_that_is_off_has_its_entry() -> Outcome {
         "`programs_need_gb` of lanes.toml",
         "`silent` of lanes.toml",
         "`long_run` of triggers.toml",
-        "`plain_code` of triggers.toml",
-        "`plain_code.callers` of triggers.toml",
     ];
     for switch in off {
         let named = missing.iter().filter(|fault| fault.contains(switch));
@@ -3234,6 +3233,7 @@ fn a_switch_that_is_off_has_its_entry() -> Outcome {
         ("disk.toml", "finished"),
         ("memory.toml", "only_way"),
         ("memory.toml", "describes"),
+        ("memory.toml", "looks.clean"),
         ("memory.toml", "looks.situations"),
         ("memory.toml", "looks.sentences"),
         ("memory.toml", "looks.reader"),
@@ -3243,8 +3243,6 @@ fn a_switch_that_is_off_has_its_entry() -> Outcome {
         ("lanes.toml", "programs_need_gb"),
         ("lanes.toml", "silent"),
         ("triggers.toml", "long_run"),
-        ("triggers.toml", "plain_code"),
-        ("triggers.toml", "plain_code.callers"),
         ("second-look.toml", "only_read_by"),
         ("routing.toml", "asks_split"),
         ("routing.toml", "asks_steps"),
@@ -4165,7 +4163,6 @@ fn a_switch_stands_as_the_program_takes_it() -> Outcome {
             &summed,
             SwitchPosition::On,
         ),
-        ("fresh.toml", "leads", &fresh, SwitchPosition::Off),
         ("lanes.toml", "silent", &lanes, SwitchPosition::Off),
         ("lanes.toml", "silent", &silent, SwitchPosition::On),
         (
@@ -4177,6 +4174,8 @@ fn a_switch_stands_as_the_program_takes_it() -> Outcome {
         ("lanes.toml", "programs_need_gb", &room, SwitchPosition::On),
         ("reader.toml", "day", &reader, SwitchPosition::On),
         ("reader.toml", "day", no_day, SwitchPosition::Off),
+        ("reader.toml", "decided", &reader, SwitchPosition::On),
+        ("reader.toml", "decided", unread, SwitchPosition::Off),
         ("reader.toml", "dollars_a_day", &reader, SwitchPosition::On),
         ("reader.toml", "dollars_a_day", unread, SwitchPosition::Off),
         ("triggers.toml", "long_run", &triggers, SwitchPosition::On),

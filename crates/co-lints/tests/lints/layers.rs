@@ -33,7 +33,9 @@ use std::{
 
 /// The test programs beside their crate's own, each `<crate>: <program>`, since `cargo test` runs a program's tests as
 /// threads of one process. Each is linked in every build of the crate's tests.
-const APART: [&str; 4] = [
+const APART: [&str; 5] = [
+    // The first command of a process settles what counts its programs.
+    "co-cli: ended",
     // It runs a binary it has just written, which Linux refuses while a child another test started still holds it open.
     "co-cli: update",
     // Its code takes over its process's signals.

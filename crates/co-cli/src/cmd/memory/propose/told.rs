@@ -11,7 +11,9 @@ use std::{
 use co_core::{
     Build,
     ConfigError,
+    Home,
 };
+use co_ledger::Guide;
 use co_memory::search::Bm25;
 use co_roles::roles::{
     Role,
@@ -115,6 +117,18 @@ impl ToldLines {
             Err(error) => tracing::warn!(%error, "the triggers do not read"),
         }
         told
+    }
+
+    /// With the lines of the skills in the checkout of `build` and in `home`, which a session loads by itself.
+    #[must_use]
+    pub fn with_skills(mut self, build: &Build, home: &Home) -> ToldLines {
+        let checkout = build.checkout();
+        let mut skills = Guide::skills(&checkout, &Home::at(&checkout).claude_skills());
+        skills.extend(Guide::skills(home.path(), &home.claude_skills()));
+        for Guide { file, text } in skills {
+            self.add(&format!("../{file}"), &text, &[]);
+        }
+        self
     }
 
     /// Adds each line of `text`, the build folder's file `name`, that says something.
