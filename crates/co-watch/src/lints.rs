@@ -2,6 +2,7 @@
 //! changes from the daemon's copy, wherever they lie, and starts none of their code.
 
 mod contracts;
+mod kept;
 mod looks;
 mod tried;
 
@@ -69,6 +70,7 @@ use co_lints::{
     Find,
     Found,
     Gap,
+    KeptError,
     Lint,
     LintMode,
     LintRules,
@@ -134,6 +136,13 @@ pub use self::{
         Given,
         NoClone,
         Whose,
+    },
+    kept::{
+        KeptHanded,
+        KeptProgram,
+        KeptRoute,
+        KeptRuns,
+        KeptServed,
     },
     looks::{
         HeadLooks,
@@ -240,6 +249,9 @@ pub enum LintError {
     /// The settings do not read.
     #[error(transparent)]
     Rules(#[from] LintsError),
+    /// The kept checks do not.
+    #[error(transparent)]
+    Kept(#[from] KeptError),
     /// What the build of a head from outside gave does not read.
     #[error(transparent)]
     Shelf(#[from] ShelfError),
