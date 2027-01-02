@@ -26,7 +26,7 @@ fn each_function_with_a_rule_answers_rightly() {
             ("asked_otherwise", Not),
             ("asked_of_some", Holds),
             ("asked_of_some_otherwise", Not),
-            ("push_str", Holds),
+            ("push_str", Open),
             ("push_str_otherwise", Not),
             ("push", Holds),
             ("push_otherwise", Open),
@@ -48,9 +48,9 @@ fn each_function_with_a_rule_answers_rightly() {
             ("string_from_otherwise", Not),
             ("path_from", Open),
             ("path_from_otherwise", Not),
-            ("format", Holds),
+            ("format", Open),
             ("format_otherwise", Not),
-            ("join", Holds),
+            ("join", Open),
             ("join_otherwise", Not),
             ("of_a_list", Holds),
             ("of_a_list_otherwise", Open),
@@ -120,4 +120,20 @@ fn each_function_with_a_rule_answers_rightly() {
             ("emptied_otherwise", Open),
         ])
     );
+}
+
+/// What puts a fixed piece beside the path answers of both: the path is in it, and it is not from there alone.
+#[test]
+fn what_lies_beside_something_else_is_still_from_there() {
+    let says = |function: &str| {
+        says(&format!(
+            "find call of Store::write\nwhere in library::{function}\n\
+             must not arg path from call of Home::path"
+        ))
+    };
+    for function in ["push_str", "format", "join"] {
+        assert_eq!(says(function), told([(function, Not)]));
+        let other = format!("{function}_otherwise");
+        assert_eq!(says(&other), told([(other.as_str(), Holds)]));
+    }
 }

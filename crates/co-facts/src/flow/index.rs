@@ -15,9 +15,12 @@ use serde::{
     Deserialize,
     Serialize,
 };
-use std::collections::{
-    BTreeMap,
-    BTreeSet,
+use std::{
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
+    slice,
 };
 
 /// A list for each of some names, by their order.
@@ -84,9 +87,11 @@ pub struct Index {
     pub closures: Lists<Spot>,
     /// Where the variant of an enum's value is asked for.
     pub asked: Lists<Spot>,
-    /// The fields that are read somewhere.
+    /// Where a field is read.
+    pub read: Lists<Spot>,
+    /// The constants and statics that the code names.
     #[serde(deserialize_with = "purse::list")]
-    pub read: Vec<Name>,
+    pub constants: Vec<Name>,
 }
 
 impl Index {
@@ -106,10 +111,11 @@ impl Index {
             lenders,
             closures,
             asked,
-            read: _,
+            read,
+            constants: _,
         } = self;
         let spots = [
-            callers, ends, taken, handed, makers, setters, lenders, closures, asked,
+            callers, ends, taken, handed, makers, setters, lenders, closures, asked, read,
         ];
         let spots = spots.into_iter().flat_map(Lists::names);
         spots.chain(implementing.names()).collect()
@@ -135,7 +141,8 @@ pub(crate) struct Found {
     lenders: Spots,
     closures: Spots,
     asked: Spots,
-    read: BTreeSet<Name>,
+    read: Spots,
+    constants: BTreeSet<Name>,
 }
 
 impl From<Found> for Index {
@@ -153,7 +160,8 @@ impl From<Found> for Index {
             lenders: found.lenders.into(),
             closures: found.closures.into(),
             asked: found.asked.into(),
-            read: found.read.into_iter().collect(),
+            read: found.read.into(),
+            constants: found.constants.into_iter().collect(),
         }
     }
 }
@@ -203,6 +211,9 @@ impl Found {
                     list.push(spot(one.writes.len()));
                 }
             }
+            if let End::Switch { on, .. } = &one.end {
+                self.values(slice::from_ref(on), spot(one.writes.len()));
+            }
             if let End::Call(call) = &one.end {
                 let end = spot(one.writes.len());
                 self.callers.entry(call.to).or_default().push(end);
@@ -231,14 +242,16 @@ impl Found {
                     self.handed.entry(*path).or_default().push(spot);
                 }
                 Value::Place(place) => {
-                    self.read
-                        .extend(place.steps.iter().filter_map(|step| match step {
-                            Step::Field(path) => Some(*path),
-                            Step::Behind
-                            | Step::Variant(_)
-                            | Step::Part(_)
-                            | Step::Element => None,
-                        }));
+                    let fields = place.steps.iter().filter_map(|step| match step {
+                        Step::Field(path) => Some(*path),
+                        _ => None,
+                    });
+                    for path in fields {
+                        self.read.entry(path).or_default().push(spot);
+                    }
+                }
+                Value::Named(path) => {
+                    self.constants.insert(*path);
                 }
                 Value::Untold(of) => {
                     for path in of {

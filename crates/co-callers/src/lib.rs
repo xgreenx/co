@@ -85,6 +85,10 @@ pub use fence::{
     STOP,
 };
 pub use fenced::FencedError;
+pub use flows::{
+    CommitCode,
+    NoCode,
+};
 pub use index::{
     Cut,
     Index,
@@ -115,6 +119,7 @@ pub use opened::{
     Opened,
     Started,
 };
+pub use parts::RustItems;
 pub use ran::{
     RECORD,
     RanFunction,

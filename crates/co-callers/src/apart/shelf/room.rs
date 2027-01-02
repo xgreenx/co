@@ -17,6 +17,7 @@ use std::{
 };
 
 use co_core::{
+    CommandRunner,
     IfThere as _,
     Replace as _,
     Sha,
@@ -27,7 +28,9 @@ use co_sys::{
 };
 
 use super::{
+    Before as _,
     Kept,
+    Note,
     Noted as _,
     Packed as _,
     Shelf,
@@ -35,8 +38,10 @@ use super::{
     failed,
 };
 use crate::{
+    Asked,
     Index,
     flows::{
+        CommitCode,
         FlowName,
         NotLaid,
         Staging,
@@ -52,6 +57,17 @@ pub(crate) const ROOMS_OF_STRANGERS: &str = "flows-of-strangers";
 const LOCK: &str = "lock";
 /// How many bytes the files of all commits may take together before those of one go that no open request needs.
 const MOST: u64 = 2 * 1024 * 1024 * 1024;
+
+/// How much of a commit's code lies in a room. Its files go one by one, since commits share them.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Held {
+    Nothing,
+    Part,
+    Whole,
+}
+
+/// The shelves of a repository that may hold the code of a commit, each by its own maker and then by the makers before.
+pub struct CodeShelves(Vec<Shelf>);
 
 /// The room, which nobody else changes as long as this stands.
 pub(crate) struct CodeRoom {
@@ -88,6 +104,38 @@ impl Shelf {
         names: &BTreeSet<FlowName>,
     ) -> Result<Option<CodeRoom>, ShelfError> {
         (!names.is_empty()).then(|| self.room()).transpose()
+    }
+
+    /// The code of the functions of `commit`, by the files that its index names; none where it has no index, or one that was made
+    /// without that code.
+    fn code(&self, commit: &Sha) -> Result<Option<CommitCode>, ShelfError> {
+        let index = self.read(commit)?;
+        Ok(index
+            .and_then(|index| index.flows)
+            .map(|flows| CommitCode::read(flows, &self.code)))
+    }
+
+    /// How much of the code that `note` names can be read here.
+    fn held(&self, note: &Note) -> Result<Held, ShelfError> {
+        let mut there = 0;
+        for name in note.flows.iter().filter(|name| name.is_read_here()) {
+            there += usize::from(self.code.join(name.to_string()).is_there()?);
+        }
+        Ok(match there {
+            0 => Held::Nothing,
+            some if some < note.flows.len() => Held::Part,
+            _ => Held::Whole,
+        })
+    }
+
+    /// Whether the settings ask for the code of functions, and a file of it that `commit` names is not here any more.
+    pub(crate) fn lacks_code(&self, commit: &Sha) -> Result<bool, ShelfError> {
+        if !self.read_by.functions {
+            return Ok(false);
+        }
+        let note = self.note(commit)?.filter(|note| !note.flows.is_empty());
+        let held = note.map(|note| self.held(&note)).transpose()?;
+        Ok(held.is_some_and(|held| held < Held::Whole))
     }
 
     /// Lets go of each file in its room that none of its commits names, by whichever version, and where the others take more
@@ -225,6 +273,91 @@ impl FlowName {
             return Err(NotLaid::Another);
         }
         staging.keep(bytes).map(drop)
+    }
+}
+
+impl CodeShelves {
+    /// Those of `shelves`, which are asked in this order.
+    pub fn of(shelves: &[Shelf]) -> Result<CodeShelves, ShelfError> {
+        let mut all = Vec::new();
+        for shelf in shelves {
+            all.push(shelf.clone());
+            all.extend(shelf.older()?);
+        }
+        Ok(CodeShelves(all))
+    }
+
+    /// The commit whose code is that of `commit`: of a head that touches none the one that it starts from, else itself.
+    pub fn coded_as(&self, commit: &Sha) -> Result<Sha, ShelfError> {
+        for shelf in &self.0 {
+            let note = shelf.note(commit)?.filter(Note::is_untouched);
+            if let Some(base) = note.and_then(|note| note.base) {
+                return Ok(base);
+            }
+        }
+        Ok(commit.clone())
+    }
+
+    /// All of the code of `commit` itself; none where no shelf has each file that its index names.
+    pub fn whole(&self, commit: &Sha) -> Result<Option<CommitCode>, ShelfError> {
+        self.holding(commit, Held::Whole)
+    }
+
+    /// What is left of the code of `commit` itself, with the crates whose files went among the missing ones.
+    pub fn part(&self, commit: &Sha) -> Result<Option<CommitCode>, ShelfError> {
+        self.holding(commit, Held::Part)
+    }
+
+    /// The code of the nearest commit that has all of it, with that commit: `commit` of the repository at `clone`, or one before
+    /// it. Where none has, that of the nearest one with a part.
+    pub fn nearest(
+        &self,
+        clone: &Path,
+        commit: &Sha,
+        runner: &dyn CommandRunner,
+    ) -> Result<Option<(Sha, CommitCode)>, ShelfError> {
+        let mut kept = BTreeSet::new();
+        for shelf in &self.0 {
+            kept.extend(shelf.kept(&shelf.ending())?.into_keys());
+        }
+        if kept.is_empty() {
+            return Ok(None);
+        }
+        let asked = Asked {
+            clone,
+            base: commit.clone(),
+            head: commit.clone(),
+        };
+        let mut before = asked.before(runner)?;
+        before.retain(|commit| kept.contains(commit));
+        for least in [Held::Whole, Held::Part] {
+            for commit in &before {
+                if let Some(code) = self.holding(commit, least)? {
+                    return Ok(Some((commit.clone(), code)));
+                }
+            }
+        }
+        Ok(None)
+    }
+
+    /// The code of `commit` from the first shelf that holds at `least` so much of it.
+    fn holding(
+        &self,
+        commit: &Sha,
+        least: Held,
+    ) -> Result<Option<CommitCode>, ShelfError> {
+        for shelf in &self.0 {
+            if let Some(note) = shelf.note(commit)?
+                && !note.flows.is_empty()
+                && shelf.held(&note)? >= least
+                && let Some(code) = shelf.code(commit)?
+                // A file may go, or read as none, after it was seen.
+                && !code.crates.is_empty()
+            {
+                return Ok(Some(code));
+            }
+        }
+        Ok(None)
     }
 }
 
