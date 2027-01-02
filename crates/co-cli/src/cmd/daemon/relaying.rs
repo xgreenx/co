@@ -187,7 +187,7 @@ impl Relaying {
                 format!(
                     "This conversation was compacted, and your review of {change} is too huge for it: what `co pr take` prints, even \
                      shortened, leaves no room for the review itself. Do not run it again, and give no verdict: none is taken without \
-                     the change. Tell the team lead, and give the review back with `co pr leave {change}`."
+                     the change. Tell the team lead, who decides how it is read."
                 ),
                 Vec::new(),
             )

@@ -156,8 +156,12 @@ impl Seen {
 
     /// The same once it is compacted to what has the marks `stays`; as it is without them.
     pub(crate) fn compacted_to(self, stays: Option<&BTreeSet<String>>) -> Seen {
+        let Some(stays) = stays else {
+            return self;
+        };
         Seen {
-            stays: stays.cloned(),
+            shows: OnceCell::from(stays.clone()),
+            stays: Some(stays.clone()),
             ..self
         }
     }

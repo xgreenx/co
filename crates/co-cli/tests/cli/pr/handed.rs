@@ -1626,7 +1626,15 @@ fn a_coworkers_new_words_stand_before_the_change_once_it_is_read_again()
     let unlaid = laid(&reader.takes(came, taken(), (&[], None))?.0);
     assert!(unlaid.contains("It is mended now."), "{unlaid}");
     lands(again)?;
-    // The chat is compacted: what it keeps of them is not laid again, and all else is.
+    // The chat is compacted, whose transcript shows all that was laid: what it keeps of them is not laid again, and all else is.
+    let line = format!(
+        r#"{{"type":"user","message":{{"content":[{{"type":"tool_result","tool_use_id":"toolu_1","content":{}}}]}}}}"#,
+        serde_json::to_string(&text)?
+    );
+    let mut transcript = fs::read_to_string(heard.transcript())?;
+    transcript.push_str(&line);
+    transcript.push('\n');
+    fs::write(heard.transcript(), &transcript)?;
     let kept: BTreeSet<String> = Note::headings(&text).map(mark).collect();
     for (stays, stands) in [(BTreeSet::new(), false), (kept, true)] {
         let (relaid, _) = reader.takes(came, taken(), (&[], Some(&stays)))?;
