@@ -36,10 +36,12 @@ use co_callers::{
     MOST_TEXT,
     Meant,
     Namer,
+    Nearest,
     OnLines,
     Place,
     Shelf,
     What,
+    Written,
     is_script,
 };
 use co_core::{
@@ -168,6 +170,10 @@ const FRAME: usize = 1_000;
 /// What stands behind code that is told without all that is around it.
 const MORE: &str = "\n`--callers 1` prints the callers whole, and `--around` adds the types, the tests and what it calls.\n";
 
+/// What stands before the places of a text.
+const BY_LETTERS: &str = "\nThe lines told here were found by a search for letters, not by the compiler's facts, and so was the code \
+                          below that is marked `by letters`.\n";
+
 /// What stands before code of which some is left out.
 const SPARED: &str = "\nCode that stands in this conversation above is only named here, as `still the same as above`, and of a list \
                       only what came and went is told. Of code that reads otherwise than above, `+` stands here and `-` stood there, by its \
@@ -179,14 +185,16 @@ const SPARED: &str = "\nCode that stands in this conversation above is only name
 pub struct CodeArgs {
     /// A name by its last parts, such as `start` or `Duties::start`; a file, whole where it is short, and of a long one with
     /// code the outline; a line of one, as `src/duty.rs:40`; lines of one, as `src/duty.rs:40-90`; a folder, whose files are
-    /// listed; or any other text, as it is written, or a choice such as `one|other`, read as `git grep -P` does; where no line
-    /// holds it so, in other letters and as a pattern. A name that is also a folder is the folder with a `/` at its end.
+    /// listed; or any other text, as it is written, or a choice such as `one|other`, each of which is told as a name where
+    /// all are names, and which is read as `git grep -P` does else; where no line holds it so, in other letters and as a pattern.
+    /// A name may be typed as code has it, as `fn start(`, `struct Duty`, `.start(` or `Kind::Push`. A name that is also a folder
+    /// is the folder with a `/` at its end.
     /// Each of several at once comes whole, and where one output can't hold all, one command prints the others. A name and a
     /// single line bring the places that call it. A name of several places brings the whole functions where these are short, else
     /// a line for each. A text brings a line for each place, then
     /// the whole functions while there is room; in a file that is no code, such as `Cargo.toml` or one of Terraform, the whole
     /// block. A repository without an index is read by git alone. Behind the code of a name stand the other lines that hold it,
-    /// such as those of a comment, a string or a manifest. A whole path, or one that begins with `..`, is read in the clone that
+    /// such as those of a manifest; those in files that the compiler read are only counted. A whole path, or one that begins with `..`, is read in the clone that
     /// holds it, here and in `--in` and `--history`; paths of several clones in one call are refused.
     #[arg(required_unless_present = "history", value_name = "NAME")]
     names: Vec<String>,
@@ -1128,7 +1136,10 @@ impl Indexed {
     /// The command that looks for `word` as a text in `places`.
     fn searches(&self, source: &Source<'_>, word: &str, places: &[&str]) -> String {
         let mut words = Vec::new();
-        if self.meant(word, None) != Meant::Nothing || source.has_folder(word) {
+        let is_told = self.meant(word, None) != Meant::Nothing
+            || self.nearest(word, None).is_some()
+            || self.each_named(word, None).is_some();
+        if is_told || source.has_folder(word) {
             words.push("--text");
         }
         words.extend(places.iter().flat_map(|place| ["--in", place]));
@@ -1169,6 +1180,64 @@ impl Indexed {
             place: quoted(&place),
             uncut: Vec::new(),
         }
+    }
+
+    /// What stands nearest to the path `word`, which names nothing `within`; none where it names something elsewhere.
+    fn nearest(&self, word: &str, within: Option<&Within>) -> Option<Nearest> {
+        if within.is_some() && self.meant(word, None).is_item() {
+            return None;
+        }
+        self.index.nearest(word, within.map(|one| &one.files))
+    }
+
+    /// Those of the types `owner` whose own code names `part`; none where none does.
+    fn with_part(
+        &self,
+        source: &mut Source<'_>,
+        owner: &Meant,
+        part: &str,
+    ) -> Result<Option<Meant>, Refusal> {
+        let all = match owner {
+            Meant::One(one, others) => [std::slice::from_ref(one), others].concat(),
+            Meant::Several(all) => all.clone(),
+            _ => return Ok(None),
+        };
+        let texts = source.texts(all.iter().map(|item| &*item.at.file).collect())?;
+        let is_end = |sign: char| !(sign.is_alphanumeric() || sign == '_');
+        let names = |line: &str| {
+            !line.trim_start().starts_with("//")
+                && line.split(is_end).any(|word| word == part)
+        };
+        let has_part = |item: &Listed| {
+            let text = texts.get(&item.at.file).map_or("", String::as_str);
+            self.index.alone(item).reaches.changed.iter().any(|own| {
+                let lines = text.lines().skip(own.body.start.saturating_sub(1) as usize);
+                lines.take(own.body.len()).any(names)
+            })
+        };
+        let mut with: Vec<Listed> = all.into_iter().filter(has_part).collect();
+        Ok(match with.len() {
+            0 => None,
+            1 => Some(Meant::One(with.remove(0), Vec::new())),
+            _ => Some(Meant::Several(with)),
+        })
+    }
+
+    /// Each side of the choice `word` with what it means, where the index answers all of them; none for any other.
+    fn each_named<'w>(
+        &self,
+        word: &'w str,
+        within: Option<&Within>,
+    ) -> Option<Vec<(&'w str, Meant)>> {
+        let sides = Choice::sides(word)?.into_iter();
+        let sides = sides.map(|side| {
+            let meant = self.meant(side.trim(), within);
+            let is_told = meant.is_item()
+                || (meant == Meant::Nothing
+                    && self.nearest(side.trim(), within).is_some());
+            is_told.then_some((side.trim(), meant))
+        });
+        sides.collect()
     }
 
     /// Whether the name of `item` means it and nothing else.
@@ -1542,11 +1611,12 @@ impl Indexed {
     }
 
     /// The lines in the files `within` that hold one of the `names` and that nothing in `found` tells at this `level`: what is said
-    /// of the names without such, and a list for each other one, with the command that prints all.
+    /// of the names without such, and a list for each other one, with the command that prints all. Of a file whose names the
+    /// compiler told, they are only counted, but for a name of which not each user is told.
     fn elsewhere(
         &self,
         source: &Source<'_>,
-        (names, within): (&[&str], Option<&Within>),
+        (names, within): (&[Letters<'_>], Option<&Within>),
         (found, level): (&Found, Level),
     ) -> Result<(String, Vec<List>), Refusal> {
         let mut told = String::new();
@@ -1558,22 +1628,49 @@ impl Indexed {
         let places: Vec<&str> = within
             .map(|within| within.typed().collect())
             .unwrap_or_default();
-        let Lines { mut hits, unread } = source.search(Sought::Names(names), within)?;
+        let texts: Vec<&str> = names.iter().map(|name| name.text).collect();
+        let Lines { mut hits, unread } = source.search(Sought::Names(&texts), within)?;
         if let Some(why) = unread {
             writeln!(
                 told,
                 "\nWhich other lines hold `{}`{place} is not told: {why}",
-                names.join("`, `")
+                texts.join("`, `")
             )
             .ok();
             return Ok((told, lists));
         }
         hits.retain(|hit| !found.tells(hit, level));
-        for name in names {
+        let compiled = self.index.compiled_lines();
+        for Letters {
+            text: name,
+            lacks_users,
+        } in names
+        {
             let own = hits.iter().filter(|hit| hit.text.contains(name));
-            let mut own: Vec<&Hit> = own.collect();
+            let (known, mut own): (Vec<&Hit>, Vec<&Hit>) = own.partition(|hit| {
+                !lacks_users
+                    && compiled.holds(&hit.file, hit.line)
+                    && !self.differ.contains(&hit.file)
+            });
+            if !known.is_empty() {
+                let (lines, holds) = match known.len() {
+                    1 => ("line", "holds"),
+                    _ => ("lines", "hold"),
+                };
+                writeln!(
+                    told,
+                    "\nIn files that the compiler read, {} more {lines}{place} {holds} the letters `{name}`: in a comment or a text, once more \
+                     in a function that stands above, or in code that was not compiled here, as that of a macro or for another system. \
+                     `{}` prints all.",
+                    known.len(),
+                    self.searches(source, name, &places)
+                )
+                .ok();
+            }
             if own.is_empty() {
-                writeln!(told, "\nNo other line{place} holds `{name}`.").ok();
+                if known.is_empty() {
+                    writeln!(told, "\nNo other line{place} holds `{name}`.").ok();
+                }
                 continue;
             }
             // The index knows the least of what is no code.
@@ -1753,7 +1850,7 @@ impl Indexed {
         let place = within.map(Within::told).unwrap_or_default();
         let mut texts: Vec<&str> = Vec::new();
         // Those of the words that are the name of an item, and not its place.
-        let mut names: Vec<&str> = Vec::new();
+        let mut names: Vec<Letters<'_>> = Vec::new();
         // The lists that are the outline of a file, each by its place among all.
         let mut outlines: Vec<(usize, Outline)> = Vec::new();
         let mut bared: Vec<Cow<'_, str>> = Vec::new();
@@ -1768,10 +1865,22 @@ impl Indexed {
             }
             bared.push(bare.map_or(Cow::Borrowed(word), Cow::Owned));
         }
-        let words = bared.iter().map(|word| &**word);
-        let words =
-            words.map(|word| (word, (!asked.text).then(|| self.meant(word, within))));
-        let words: Vec<(&str, Option<Meant>)> = words.collect();
+        let mut words: Vec<(&str, Option<Meant>)> = Vec::new();
+        for word in bared.iter().map(|word| &**word) {
+            if asked.text {
+                words.push((word, None));
+                continue;
+            }
+            match self.each_named(word, within) {
+                Some(sides) => {
+                    writeln!(found.told, "\n`{word}` names several: each is told as a name, by the compiler's facts.").ok();
+                    words.extend(
+                        sides.into_iter().map(|(side, meant)| (side, Some(meant))),
+                    );
+                }
+                None => words.push((word, Some(self.meant(word, within)))),
+            }
+        }
         let files = words.iter().filter_map(|(_, meant)| match meant {
             Some(Meant::File(file, _)) => Some(file.as_str()),
             _ => None,
@@ -1779,10 +1888,26 @@ impl Indexed {
         // One that does not read says so where it is told.
         source.texts(files.collect()).ok();
         for (word, meant) in words {
-            let Some(meant) = meant else {
+            let Some(mut meant) = meant else {
                 texts.push(word);
                 continue;
             };
+            let files = within.map(|one| &one.files);
+            let written = self.index.read_as(word, files);
+            let written = written.filter(|_| meant.is_item());
+            let mut name = written.map_or(word, |written| written.name);
+            // What its other lines are looked for by.
+            let mut letters = Letters {
+                text: name,
+                lacks_users: false,
+            };
+            if written.is_some() && name != word {
+                writeln!(
+                    found.told,
+                    "\n`{word}` is code: `{name}` is told, by the compiler's facts."
+                )
+                .ok();
+            }
             if (word.ends_with('/')
                 || Path::new(word)
                     .components()
@@ -1797,11 +1922,44 @@ impl Indexed {
             let lines = word.rsplit_once(':');
             let lines = lines.and_then(|(_, lines)| Asked::of(lines));
             let is_place = lines.is_some();
-            if matches!(meant, Meant::One(..) | Meant::Several(_))
+            if meant == Meant::Nothing
                 && !is_place
-                && !names.contains(&word)
+                && let Some(nearest) = self.nearest(word, within)
             {
-                names.push(word);
+                is_found = true;
+                name = Written::of(word).map_or(word, |written| written.name);
+                let (of, last) = name.rsplit_once("::").unwrap_or(("", name));
+                let none = format!("The index holds no `{name}`{place}");
+                let with_part = self.with_part(&mut source, &nearest.owner, last)?;
+                if with_part.is_none() && nearest.named.is_item() {
+                    writeln!(found.told, "\n{none}. This has the name `{last}`:").ok();
+                    letters.text = last;
+                    name = last;
+                    meant = nearest.named;
+                } else {
+                    // Code names it by its type alone, whatever path was typed before that.
+                    let path = of.rsplit_once("::").map_or("", |(path, _)| path);
+                    let part = name.strip_prefix(path).unwrap_or(name);
+                    let part = part.trim_start_matches("::");
+                    writeln!(
+                        found.told,
+                        "\n{none}, which may be a variant, a field or none at all. `{of}` follows, with all who name it, whichever \
+                         part they use, and behind it the other lines that hold `{part}`:"
+                    )
+                    .ok();
+                    letters = Letters {
+                        text: part,
+                        lacks_users: true,
+                    };
+                    name = of;
+                    meant = with_part.unwrap_or(nearest.owner);
+                }
+            }
+            if meant.is_item()
+                && !is_place
+                && names.iter().all(|one| one.text != letters.text)
+            {
+                names.push(letters);
                 if source.has_folder(word) {
                     let folder = self.command(&[&format!("{word}/")]);
                     writeln!(
@@ -1811,6 +1969,7 @@ impl Indexed {
                     .ok();
                 }
             }
+            let listed = found.listed.len();
             match meant {
                 Meant::One(item, others) => {
                     let near = match lines {
@@ -1818,10 +1977,10 @@ impl Indexed {
                         _ => None,
                     };
                     let near = (&mut source, near);
-                    found.add_one(self, (word, &place), (item, &others), near)?;
+                    found.add_one(self, (name, &place), (item, &others), near)?;
                 }
                 Meant::Several(all) => {
-                    found.add_several(self, (word, &place), &all, &mut source)?;
+                    found.add_several(self, (name, &place), &all, &mut source)?;
                 }
                 Meant::File(file, holds) => {
                     let text = source.text(&file).unwrap_or_else(|error| {
@@ -1897,6 +2056,10 @@ impl Indexed {
                     },
                 },
             }
+            if found.listed.len() > listed {
+                let same = names.iter_mut().filter(|one| one.text == letters.text);
+                same.for_each(|one| one.lacks_users = true);
+            }
         }
         if !texts.is_empty() {
             let room = printed.part().min(OF_TEXTS);
@@ -1905,6 +2068,9 @@ impl Indexed {
             let (told, places) = self.holding(&source, &texts, (within, lines))?;
             let of_texts = room.saturating_sub(told.len());
             is_found |= !places.is_empty();
+            if !places.is_empty() {
+                found.told += BY_LETTERS;
+            }
             found.told += &told;
             let lists = found.lists.iter().map(|list| list.text().len());
             let taken = found.told.len() + lists.sum::<usize>() + MORE.len();
@@ -1922,7 +2088,10 @@ impl Indexed {
                 )
                 .ok();
             }
-            found.items.extend(code);
+            found.items.extend(code.into_iter().map(|one| Wanted {
+                head: format!("{}, by letters\n", one.head.trim_end()),
+                ..one
+            }));
         }
         if level.around || level.callers.takes(1) {
             for item in &mut found.items {
@@ -1994,6 +2163,14 @@ impl Indexed {
             look,
         })
     }
+}
+
+/// A name by which the other lines are looked for that hold it.
+#[derive(Clone, Copy)]
+struct Letters<'w> {
+    text: &'w str,
+    /// Whether not each user of it is told: it is a part of a type, as a variant, or the name of one that is only listed.
+    lacks_users: bool,
 }
 
 /// What the words of a call mean.
@@ -2113,11 +2290,16 @@ impl Found {
         if let Some(whole) = indexed.few(source, all)? {
             writeln!(
                 self.told,
-                "\n{} have a name that ends with `{word}`{place}. Each stands here without what is around it.",
+                "\n{} have a name that ends with `{word}`{place}.",
                 all.len()
             )
             .ok();
-            self.items.extend(whole);
+            for (item, one) in all.iter().zip(whole) {
+                if !self.named.contains(item) {
+                    self.named.push(item.clone());
+                    self.items.push(one);
+                }
+            }
             return Ok(());
         }
         let head = format!(
@@ -2186,7 +2368,7 @@ impl Indexed {
         })
     }
 
-    /// The code of each of `all` with nothing around it; none where it is longer than [`SEVERAL`] bytes together.
+    /// The code of each of `all` with who names it; none where the code is longer than [`SEVERAL`] bytes together.
     fn few(
         &self,
         source: &mut Source<'_>,
@@ -2197,11 +2379,18 @@ impl Indexed {
         }
         let mut few = Vec::new();
         for item in all {
-            let around = self.index.alone(item);
-            let around = self.constant(source, (item, None), around)?;
-            few.push(self.wanted(item, around));
+            let alone = self.constant(source, (item, None), self.index.alone(item))?;
+            few.push(self.wanted(item, alone));
         }
-        Ok((self.size(source, &few)? <= SEVERAL).then_some(few))
+        if self.size(source, &few)? > SEVERAL {
+            return Ok(None);
+        }
+        // Who names one is read from the whole index for each, so not before its code is known to be short.
+        for (item, one) in all.iter().zip(&mut few) {
+            let around = self.index.around(item);
+            *one = self.wanted(item, self.constant(source, (item, None), around)?);
+        }
+        Ok(Some(few))
     }
 }
 

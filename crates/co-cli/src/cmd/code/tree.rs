@@ -254,6 +254,13 @@ impl<'w> Choice<'w> {
         Choice::of(word).unwrap_or(Choice { word, form })
     }
 
+    /// The texts between which `word` is a choice; none where it is none. One in brackets has them in its sides.
+    pub(crate) fn sides(word: &'w str) -> Option<Vec<&'w str>> {
+        Choice::of(word)?;
+        let between = if word.contains(r"\|") { r"\|" } else { "|" };
+        Some(word.split(between).collect())
+    }
+
     /// What stands between the quotation marks around `word`, or around each side of a choice; none where it has none, or more of
     /// them within.
     pub(crate) fn between_marks(word: &str) -> Option<String> {
