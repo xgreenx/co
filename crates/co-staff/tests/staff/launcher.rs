@@ -322,7 +322,7 @@ impl ServiceCheck for Held {
     }
 
     fn probe(&self, _address: SocketAddr, _ask: &Ask) -> Answer {
-        drop(self.begun.send(()));
+        let _ = self.begun.send(());
         let status = self.status.lock().expect("one probe at a time");
         match status.recv_timeout(PATIENCE) {
             Ok(401) => Answer::Refused,
@@ -2054,7 +2054,7 @@ fn a_fault_found_after_the_usage_read_ended_halts_the_member() {
                 // A launcher that waits for no check has the time to end, or to summon.
                 let (_waker, waiter) = mpsc::channel::<()>();
                 let _ = waiter.recv_timeout(Duration::from_millis(300));
-                drop(answers.send(200));
+                let _ = answers.send(200);
                 mailbox.wait("the managers' notice", |steps| !steps.told.is_empty());
                 drop(stop);
             });
