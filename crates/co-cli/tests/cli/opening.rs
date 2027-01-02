@@ -50,6 +50,7 @@ use co_core::{
     PrRow,
     Refusal,
     ReposAdded,
+    Scope,
     TakeSaid,
     Taken,
     daemon::{
@@ -120,12 +121,15 @@ use co_store::{
     settings::Settings,
 };
 use co_sys::Process;
-use co_watch::conversations::exchange::{
-    Came,
-    Crowded,
-    LaidCalls,
-    Opened,
-    Opens,
+use co_watch::{
+    calls::Taken as TakenSeat,
+    conversations::exchange::{
+        Came,
+        Crowded,
+        LaidCalls,
+        Opened,
+        Opens,
+    },
 };
 use serde::de::IgnoredAny;
 use serde_json::value::to_raw_value;
@@ -233,13 +237,19 @@ fn one_member_has_the_daemons_seat_at_a_time() -> Outcome {
 #[derive(Clone, Default)]
 struct Prints {
     size: usize,
+    reads: Option<TakenSeat>,
     asked: Arc<Mutex<Vec<BTreeSet<String>>>>,
 }
 
 impl LaysAgain for Prints {
+    fn reads(&self, _: &str, _: &str) -> Result<Option<TakenSeat>, Refusal> {
+        Ok(self.reads.clone())
+    }
+
     fn lays_again(
         &self,
         _: Came<'_>,
+        _: TakenSeat,
         stays: &BTreeSet<String>,
     ) -> Result<(Vec<ShownCall>, bool), Refusal> {
         self.asked.lock().expect("no panic").push(stays.clone());
@@ -247,6 +257,9 @@ impl LaysAgain for Prints {
             true => "w".repeat(self.size),
             false => "what is new".to_owned(),
         };
+        if printed.is_empty() {
+            return Ok((Vec::new(), false));
+        }
         let command = "co pr take".to_owned();
         Ok((vec![ShownCall { command, printed }], !stays.is_empty()))
     }
@@ -265,45 +278,47 @@ fn a_compacted_conversation_gets_its_open_review_again() -> Outcome {
     );
     // What another command printed is no part of a review.
     let other = laid.replace(&look, "\"a list\"").replace("1n0", "1n1");
-    let relaid = |size: usize, conversation: &str| -> Outcome<_> {
-        let prints = Prints {
-            size,
-            ..Prints::default()
-        };
-        let build = Build::at(case.folder.suite().root().join("settings"));
-        let relaying = Relaying {
-            store: Arc::clone(case.folder.shared()),
-            settings: Settings::of(&build)?,
-            identify: Arc::new(Seated),
-            home: Home::at(case.home.path()),
-            processes: case.chats().processes,
-            opens: Box::new(prints.clone()),
-        };
-        let caller = Caller {
-            pid: 1,
-            pid_version: 1,
-        };
-        let ask = to_raw_value(&conversation)?;
-        let answer = match relaying.handle(&caller, RelaidRoute::NAME, &ask) {
-            Reply::Answer(answer) => answer,
-            Reply::Refused(why) => return Err(why.into()),
-        };
-        let relaid: Option<Relaid> = serde_json::from_str(answer.get())?;
-        let asked = prints.asked.lock().expect("no panic").clone();
-        Ok((relaid, asked))
+    let reads = TakenSeat {
+        change: pull(URL).into(),
+        said: "yours".to_owned(),
+        reads: Scope::Whole,
+        action: Some(action),
+        moves: false,
     };
+    let asks =
+        |size: usize, reads: Option<TakenSeat>, conversation: &str| -> Outcome<_> {
+            let prints = Prints {
+                size,
+                reads,
+                ..Prints::default()
+            };
+            let build = Build::at(case.folder.suite().root().join("settings"));
+            let relaying = Relaying {
+                store: Arc::clone(case.folder.shared()),
+                settings: Settings::of(&build)?,
+                identify: Arc::new(Seated),
+                home: Home::at(case.home.path()),
+                processes: case.chats().processes,
+                opens: Box::new(prints.clone()),
+            };
+            let caller = Caller {
+                pid: 1,
+                pid_version: 1,
+            };
+            let ask = to_raw_value(&conversation)?;
+            let answer = match relaying.handle(&caller, RelaidRoute::NAME, &ask) {
+                Reply::Answer(answer) => answer,
+                Reply::Refused(why) => return Err(why.into()),
+            };
+            let relaid: Option<Relaid> = serde_json::from_str(answer.get())?;
+            let asked = prints.asked.lock().expect("no panic").clone();
+            Ok((relaid, asked))
+        };
+    let relaid =
+        |size: usize, conversation: &str| asks(size, Some(reads.clone()), conversation);
     case.runs()?;
     case.holds(&format!("{laid}\n{}", Case::call(60_000)))?;
-    assert_eq!(relaid(10, RUNS)?.0, None, "no review is open in it");
-    case.logs(Change::Holds(Holds {
-        at: BEGAN.parse()?,
-        session: DEV.to_owned(),
-        conversation: RUNS.to_owned(),
-        actions: vec![action],
-        begun: true,
-        given: Vec::new(),
-    }))?;
-    case.has_seats_of(&pull(URL).into(), PEER, &[TOOK.parse()?])?;
+    assert_eq!(asks(10, None, RUNS)?.0, None, "its member reads none");
     assert_eq!(relaid(10, "another")?.0, None);
 
     let start = BTreeSet::from([mark("the change\n")]);
@@ -339,8 +354,70 @@ fn a_compacted_conversation_gets_its_open_review_again() -> Outcome {
     let (none, _) = relaid(4_000_000, RUNS)?;
     let none = none.ok_or("a review")?;
     assert_eq!((none.keeps, none.calls), (None, Vec::new()));
+    assert!(none.says.contains("is too huge for it"), "{}", none.says);
+    let (unread, _) = relaid(0, RUNS)?;
+    let unread = unread.ok_or("a review")?;
+    assert_eq!(unread.calls, Vec::new());
     let run = format!("Run `co pr take {URL}` before your next step");
-    assert!(none.says.contains(&run), "{}", none.says);
+    assert!(unread.says.contains(&run), "{}", unread.says);
+    Ok(())
+}
+
+/// A reader's chat is compacted again and again in one review. Breaks: spend the time that its reader may ask for on it, or fail the
+/// second time; lay a review for who has no seat, or take one for them; or refuse to print what a take asks for a third time.
+#[test]
+fn a_compaction_changes_nothing_of_its_readers_seat() -> Outcome {
+    let case = Case::open()?;
+    let change: ChangeName = "C-0001".parse()?;
+    let action = Action::review("developer", change.clone());
+    case.logs(Change::Began(Began {
+        at: BEGAN.parse()?,
+        session: DEV.to_owned(),
+        conversation: RUNS.to_owned(),
+        empty: true,
+    }))?;
+    case.logs(Change::Holds(Holds {
+        at: BEGAN.parse()?,
+        session: DEV.to_owned(),
+        conversation: RUNS.to_owned(),
+        actions: vec![action.clone()],
+        begun: true,
+        given: vec![action.clone()],
+    }))?;
+    assert!(case.opens()?.reads(DEV, RUNS)?.is_none(), "it has no seat");
+    let opener = case.opener(&change)?;
+    let asking = Asking {
+        name: "dry-developer".parse()?,
+        member: DEV.parse()?,
+        session: DEV.parse()?,
+    };
+    let takes = || -> Outcome<String> {
+        let taken = opener
+            .seats
+            .take(&asking, &RUNS.to_owned(), Some(change.clone()))?;
+        Ok(taken.said)
+    };
+    takes()?;
+    for _ in 0..3 {
+        let taken = opener.reads(DEV, RUNS)?.ok_or("its review")?;
+        assert_eq!(taken.action.as_ref(), Some(&action));
+        let (calls, _) = opener.lays_again(action.comes(), taken, &BTreeSet::new())?;
+        assert!(!calls.is_empty());
+        assert!(
+            !calls[0].printed.contains("stays yours"),
+            "{}",
+            calls[0].printed
+        );
+    }
+    assert_eq!(
+        takes()?,
+        format!("{change} stays yours."),
+        "it may ask for time"
+    );
+    for _ in 0..2 {
+        let said = takes()?;
+        assert!(said.contains("you asked for more once"), "{said}");
+    }
     Ok(())
 }
 
@@ -492,7 +569,8 @@ fn a_review_is_opened_with_its_asks_and_costs_its_reader_no_time() -> Outcome {
     );
     opener.lands(action.comes(), &first.laid())?;
     assert_eq!(takes(), longer, "it stands there");
-    assert!(takes().is_err(), "it is asked once");
+    let once = takes()?;
+    assert!(once.contains("you asked for more once"), "{once}");
     Ok(())
 }
 

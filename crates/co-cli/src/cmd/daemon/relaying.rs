@@ -29,16 +29,15 @@ use co_session::{
     transcript::Transcript,
 };
 use co_store::{
-    action::{
-        Act,
-        Endings,
-    },
     settings::Settings,
     store::Store,
 };
-use co_watch::conversations::exchange::{
-    Came,
-    Crowded,
+use co_watch::{
+    calls::Taken,
+    conversations::exchange::{
+        Came,
+        Crowded,
+    },
 };
 use serde_json::value::RawValue;
 
@@ -47,11 +46,15 @@ use crate::cmd::hook::seen::SeenPart;
 
 /// Prints the review of a chat that is compacted now.
 pub trait LaysAgain: Send + Sync {
-    /// The review of `came`, whose chat keeps the parts of reviews with the marks `stays`: its calls, and whether they tell only
-    /// what is new to who has those. That the chat holds them nobody writes down: its transcript shows it.
+    /// The review that the member of `session` has the seat of now, in this `conversation`; none without one.
+    fn reads(&self, session: &str, conversation: &str) -> Result<Option<Taken>, Refusal>;
+
+    /// The review `taken`, for the chat of `came`, which keeps what has the marks `stays`: its calls, and whether they tell only
+    /// what is new to who has that. That the chat holds them nobody notes: its transcript shows it.
     fn lays_again(
         &self,
         came: Came<'_>,
+        taken: Taken,
         stays: &BTreeSet<String>,
     ) -> Result<(Vec<ShownCall>, bool), Refusal>;
 }
@@ -104,18 +107,13 @@ impl Relaying {
         let Some(member) = roster.by_session(session).filter(|_| runs) else {
             return Ok(None);
         };
-        let mut endings = Endings::of(store);
-        let mut open = None;
-        for action in roster.known_to(session, conversation) {
-            if let Act::Review { change, .. } = &action.act
-                && !endings.is_over(action).map_err(Refusal::of)?
-            {
-                open = Some((action, change));
-            }
-        }
-        let Some((action, change)) = open else {
+        let Some(taken) = self.opens.reads(session, conversation)? else {
             return Ok(None);
         };
+        let Some(action) = taken.action.clone() else {
+            return Ok(None);
+        };
+        let change = &taken.change;
         let id = conversation.parse().map_err(Refusal::of)?;
         let transcript = Transcript::of_session(&self.home.claude_projects(), &id);
         let view = transcript
@@ -127,7 +125,7 @@ impl Relaying {
             session,
             conversation,
             folder: &folder,
-            action,
+            action: &action,
         };
         let build = &self.settings.now().build;
         let room = Room {
@@ -138,10 +136,10 @@ impl Relaying {
             let one = |ShownCall { command, printed }| RelaidCall { command, printed };
             calls.into_iter().map(one).collect()
         };
-        let stays = SeenPart::marks_of(view.opening());
+        let stays = SeenPart::kept_in(view.opening());
         let begins = view.begins.zip(view.opening().last());
         if let Some((begins, last)) = begins.filter(|_| !stays.is_empty()) {
-            let (calls, rests) = self.opens.lays_again(came, &stays)?;
+            let (calls, rests) = self.opens.lays_again(came, taken.clone(), &stays)?;
             if rests && room.holds(begins, &calls) {
                 return Ok(Some(Relaid {
                     says: format!(
@@ -154,29 +152,50 @@ impl Relaying {
                 }));
             }
         }
-        let (calls, _) = self.opens.lays_again(came, &BTreeSet::new())?;
-        let kind = match change {
-            ChangeName::PullRequest(_) => "pr",
-            ChangeName::Number(_) => "change",
-        };
-        let is_laid = !calls.is_empty() && room.holds(Crowded::BEGINS, &calls);
-        Ok(Some(match is_laid {
-            true => Relaid {
+        let (calls, _) = self
+            .opens
+            .lays_again(came, taken.clone(), &BTreeSet::new())?;
+        let ChangeName::PullRequest(_) = change else {
+            return Ok(Some(Relaid {
                 says: format!(
-                    "This conversation was compacted. `co` laid your review of {change} into it again: it stands whole behind this, as \
-                     at its start. Go on with the review from the summary."
+                    "This conversation was compacted, and {change}, which you review, does not stand in it any more. `co pr diff \
+                     {change}` prints it: read it again before your verdict."
                 ),
                 keeps: None,
                 calls: laid(calls),
-            },
-            false => Relaid {
-                says: format!(
-                    "This conversation was compacted, and your review of {change} does not stand in it any more. Run `co {kind} take \
+            }));
+        };
+        let has_room = room.holds(Crowded::BEGINS, &calls);
+        let (says, calls) = if calls.is_empty() {
+            (
+                format!(
+                    "This conversation was compacted, and your review of {change} does not stand in it any more. Run `co pr take \
                      {change}` before your next step: no verdict is taken before you have read it again."
                 ),
-                keeps: None,
-                calls: Vec::new(),
-            },
+                Vec::new(),
+            )
+        } else if has_room {
+            (
+                format!(
+                    "This conversation was compacted. `co` laid your review of {change} into it again: it stands whole behind this, as \
+                     at its start. Go on with the review from the summary."
+                ),
+                laid(calls),
+            )
+        } else {
+            (
+                format!(
+                    "This conversation was compacted, and your review of {change} is too huge for it: what `co pr take` prints, even \
+                     shortened, leaves no room for the review itself. Do not run it again, and give no verdict: none is taken without \
+                     the change. Tell the team lead, and give the review back with `co pr leave {change}`."
+                ),
+                Vec::new(),
+            )
+        };
+        Ok(Some(Relaid {
+            says,
+            keeps: None,
+            calls,
         }))
     }
 }

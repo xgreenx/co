@@ -53,7 +53,6 @@ fn a_conversation_has_in_view_what_stands_behind_its_last_compaction() {
     assert_eq!(all, ["kept", "later"]);
     assert_eq!(opening, ["kept"]);
     assert_eq!(view_of_all.begins, Some(102));
-    assert!(view_of_all.is_compacted);
     assert_eq!(view_of_all.answers[0].text, format!("a {BOUNDARY} b"));
     assert_eq!(view_of_all.answers[1].text, "in parts");
 
@@ -64,9 +63,32 @@ fn a_conversation_has_in_view_what_stands_behind_its_last_compaction() {
     let (all, opening, cleared) = view(&[&kept, &first, CLEARED, &later, &last]);
     assert_eq!((all, opening), (vec!["later".to_owned()], Vec::new()));
     assert_eq!(cleared.begins, None);
-    assert!(cleared.is_compacted);
 
-    let (all, _, whole) = view(&[&kept, &first]);
+    let (all, _, _) = view(&[&kept, &first]);
     assert_eq!(all, ["kept"]);
-    assert!(!whole.is_compacted);
+}
+
+/// Claude Code leaves the last messages as they are, before the line of its compaction. Breaks: take them for lost; take others
+/// there for kept; or count them as what the conversation begins with now.
+#[test]
+fn what_a_compaction_keeps_before_its_line_is_in_view() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("one.jsonl");
+    let named = |id: &str| {
+        answer(id, r#""text""#).replacen('{', &format!(r#"{{"uuid":"u-{id}","#), 1)
+    };
+    let boundary = r#"{"type":"system","subtype":"compact_boundary","compactMetadata":{"preservedMessages":{"uuids":["u-far","u-tail","u-end"]}}}"#;
+    let (far, gone, tail, end) =
+        (named("far"), named("gone"), named("tail"), named("end"));
+    let (before, first) = (read(700), read(100));
+    let laid = answer("laid", r#""again""#);
+    let lines = [
+        &*far, BOUNDARY, &gone, &tail, &before, &end, boundary, &laid, &first,
+    ];
+    fs::write(&path, lines.join("\n") + "\n").unwrap();
+    let view = Transcript::at(path).in_view().unwrap();
+    let all: Vec<&str> = view.answers.iter().map(|one| one.call.as_str()).collect();
+    assert_eq!(all, ["laid", "tail", "end"]);
+    assert_eq!(view.opening(), &view.answers[..1]);
+    assert_eq!(view.begins, Some(102));
 }

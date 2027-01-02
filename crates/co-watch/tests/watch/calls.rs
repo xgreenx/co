@@ -2462,7 +2462,7 @@ fn a_seat_without_a_verdict_goes_back_to_the_role_after_a_quarter_of_an_hour() {
                     .unwrap()
                     .contains("stays yours")
             );
-            assert!(seats.take(FIRST, Some(URL)).unwrap_err().contains("once"));
+            assert!(seats.take(FIRST, Some(URL)).unwrap().contains("once"));
             ["2026-12-17T10:34:00Z", "2026-12-17T10:35:00Z"]
         } else {
             ["2026-12-17T10:19:00Z", "2026-12-17T10:20:00Z"]
@@ -2645,6 +2645,34 @@ fn an_open_seat_is_only_taken() {
     seats.called();
     assert_eq!(seats.open(FIRST), 0, "it hears of the seat and has no ask");
     seats.take(SECOND, None).unwrap();
+}
+
+/// Breaks: know a review of no lead, whose conversation no log tells of; give the one of somebody else, or one whose verdict is given;
+/// or count the look at it as an ask for more time.
+#[test]
+fn the_review_that_a_member_reads_is_told_by_its_seat() {
+    let mut seats = Seats::of(READY);
+    seats.called();
+    let held = |seats: &Seats, member: &str| {
+        let held = seats
+            .takes()
+            .held(&asking(member), &"c-1".to_owned())
+            .unwrap();
+        held.map(|taken| taken.change)
+    };
+    for member in [FIRST, LEAD] {
+        assert_eq!(held(&seats, member), None, "{member}");
+        seats.take(member, Some(URL)).unwrap();
+        for _ in 0..2 {
+            assert_eq!(held(&seats, member), Some(pull(URL).into()), "{member}");
+        }
+        let longer = seats.take(member, Some(URL)).unwrap();
+        assert_eq!(longer, format!("{URL} stays yours."));
+    }
+    seats.verdict(FIRST, "developer", Decision::Approve);
+    seats.called();
+    assert_eq!(held(&seats, FIRST), None);
+    assert_eq!(held(&seats, LEAD), Some(pull(URL).into()));
 }
 
 /// Break: tell who alone can fill a seat that others get it after a time.

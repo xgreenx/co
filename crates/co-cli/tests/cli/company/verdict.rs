@@ -60,6 +60,7 @@ use co_messages::{
     send::Sending,
 };
 use co_review::kept::{
+    Given,
     Kept,
     Known,
     Look,
@@ -1366,20 +1367,33 @@ fn no_verdict_is_taken_from_a_summary() -> Result<(), Box<dyn Error>> {
     // The change was printed when the transcript had each of these lengths.
     let first = 3;
     let again = first + COMPACTED.len();
-    for (head, behind, lengths, for_another, is_taken) in [
-        (HEAD, "", vec![first], false, true),
-        (HEAD, "", vec![], false, true),
-        (HEAD, COMPACTED, vec![first], false, false),
-        (HEAD, COMPACTED, vec![first, again], false, true),
-        (HEAD, &*laid_again, vec![first], false, true),
-        (HEAD, &*lost_again, vec![first], false, false),
-        (HEAD, &*lost_again, vec![], false, false),
-        (HEAD, "", vec![first], true, true),
-        (HEAD, COMPACTED, vec![first], true, false),
-        (&*other, COMPACTED, vec![first], false, false),
-        (HEAD, UNREAD, vec![first], false, false),
+    let at = |length: usize| Some(Given::At(length as u64));
+    for (head, behind, lengths, for_another, given, is_taken) in [
+        (HEAD, "", vec![first], false, None, true),
+        (HEAD, "", vec![], false, None, true),
+        (HEAD, COMPACTED, vec![first], false, None, false),
+        (HEAD, COMPACTED, vec![first, again], false, None, true),
+        (HEAD, &*laid_again, vec![first], false, None, true),
+        (HEAD, &*lost_again, vec![first], false, None, false),
+        (
+            HEAD,
+            &*lost_again,
+            vec![],
+            false,
+            Some(Given::Relaid),
+            false,
+        ),
+        // Its compaction did not take place.
+        (HEAD, "", vec![], false, Some(Given::Relaid), false),
+        // Its reader read it from a file, before the compaction or behind it.
+        (HEAD, COMPACTED, vec![], false, at(first), false),
+        (HEAD, COMPACTED, vec![], false, at(again), true),
+        (HEAD, "", vec![first], true, None, true),
+        (HEAD, COMPACTED, vec![first], true, None, false),
+        (&*other, COMPACTED, vec![first], false, None, false),
+        (HEAD, UNREAD, vec![first], false, None, false),
     ] {
-        let case = format!("{head}, {behind}, {lengths:?}, {for_another}");
+        let case = format!("{head}, {behind}, {lengths:?}, {for_another}, {given:?}");
         let spoken = Spoken::new();
         let home = Home::at(spoken.desk.case.home.path());
         let conversation = spoken.desk.conversation.clone().ok_or("a conversation")?;
@@ -1389,6 +1403,7 @@ fn no_verdict_is_taken_from_a_summary() -> Result<(), Box<dyn Error>> {
             known: Known::default(),
             parts: vec![[mark(REVIEW)].into()],
             words: Default::default(),
+            given,
         };
         let file = format!("{}-9.json", REPO.replace('/', "-"));
         let another = Look {

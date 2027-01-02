@@ -456,7 +456,8 @@ fn a_taken_review_goes_on_in_its_own_conversation() -> Outcome {
     assert_eq!((&reads.said, reads.reads), (&took.said, Scope::Whole));
     let longer = case.takes(AUTHOR)?;
     assert!(longer.said.ends_with(" stays yours."), "{}", longer.said);
-    assert!(case.takes(AUTHOR).is_err(), "it is asked once");
+    let once = case.takes(AUTHOR)?.said;
+    assert!(once.contains("you asked for more once"), "{once}");
 
     // The author goes back to the work, and a peer goes on with the review.
     let back = Next {
@@ -549,7 +550,8 @@ fn a_take_that_laid_nothing_costs_its_reader_no_time() -> Outcome {
             seats.arrives(AUTHOR.to_owned(), came);
         }
         assert_eq!(case.takes(AUTHOR)?.said == said, !laid);
-        assert_eq!(case.takes(AUTHOR).is_err(), laid, "it is asked once");
+        let once = case.takes(AUTHOR)?.said;
+        assert_eq!(once.contains("you asked for more once"), laid, "{once}");
     }
     Ok(())
 }

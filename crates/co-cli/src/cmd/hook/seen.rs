@@ -18,7 +18,9 @@ use std::{
 };
 
 use co_core::Home;
+use co_github::Note;
 use co_review::kept::{
+    Given,
     Look,
     mark,
 };
@@ -82,6 +84,19 @@ impl SeenPart {
         !parts.is_empty() && parts.iter().all(|part| !part.is_disjoint(marks))
     }
 
+    /// The marks of what the kept `answers` hold of a review: its parts that stand there whole, and what people wrote on the
+    /// request. None without a part.
+    pub(crate) fn kept_in(answers: &[ToolAnswer]) -> BTreeSet<String> {
+        let mut marks = SeenPart::marks_of(answers);
+        if !marks.is_empty() {
+            let headings = answers
+                .iter()
+                .flat_map(|answer| Note::headings(&answer.text));
+            marks.extend(headings.map(mark));
+        }
+        marks
+    }
+
     /// The marks of the parts of reviews that stand whole in `answers`.
     pub(crate) fn marks_of(answers: &[ToolAnswer]) -> BTreeSet<String> {
         let texts = answers.iter().map(|answer| &answer.text);
@@ -112,17 +127,10 @@ pub(crate) struct Seen {
     conversation: Conversation,
     /// Who of it, whose transcript tells of a compaction.
     thread: Thread,
-    /// What its transcript shows, read once.
-    shows: OnceCell<Shows>,
-}
-
-/// What the transcript of a conversation shows behind the last compaction.
-#[derive(Default)]
-struct Shows {
-    /// The marks of the parts of reviews that stand there whole.
-    marks: BTreeSet<String>,
-    /// Whether a compaction took what stood before.
-    is_compacted: bool,
+    /// The marks of the parts of reviews that its transcript shows since the last compaction, read once.
+    shows: OnceCell<BTreeSet<String>>,
+    /// Of a conversation that is compacted now, the marks of what it keeps: nothing else tells of it before that is over.
+    stays: Option<BTreeSet<String>>,
 }
 
 impl Seen {
@@ -142,6 +150,15 @@ impl Seen {
             conversation: conversation.clone(),
             thread: thread.clone(),
             shows: OnceCell::new(),
+            stays: None,
+        }
+    }
+
+    /// The same once it is compacted to what has the marks `stays`; as it is without them.
+    pub(crate) fn compacted_to(self, stays: Option<&BTreeSet<String>>) -> Seen {
+        Seen {
+            stays: stays.cloned(),
+            ..self
         }
     }
 
@@ -177,7 +194,7 @@ impl Seen {
         if marks.peek().is_none() {
             return Ok(());
         }
-        let length = fs::metadata(self.transcript()?.path())?.len();
+        let length = self.length()?;
         marks.try_for_each(|mark| self.add(&SeenPart { mark, length }))
     }
 
@@ -209,18 +226,28 @@ impl Seen {
     /// Whether the conversation has all of `look` still: each part stood whole in it, and nothing compacted it since the
     /// first of them.
     pub(crate) fn holds(&self, look: &Look) -> Result<(), Lost> {
+        if let Some(stays) = &self.stays {
+            return match SeenPart::stand(stays, &look.parts) {
+                true => Ok(()),
+                false => Err(Lost::Compacted),
+            };
+        }
         let first = SeenPart::first_of(&self.parts()?, &look.parts);
         if let Some(first) = first
             && !self.compacted(first)?
         {
             return Ok(());
         }
-        let shows = self.shows();
-        if SeenPart::stand(&shows.marks, &look.parts) {
+        if SeenPart::stand(self.shows(), &look.parts) {
             return Ok(());
         }
-        // One that was laid behind a compaction was never written down, and the next one takes it all the same.
-        Err(match first.is_some() || shows.is_compacted {
+        let is_compacted = match look.given {
+            _ if first.is_some() => true,
+            Some(Given::Relaid) => true,
+            Some(Given::At(length)) => self.compacted(length)?,
+            None => false,
+        };
+        Err(match is_compacted {
             true => Lost::Compacted,
             false => Lost::Unseen,
         })
@@ -228,25 +255,16 @@ impl Seen {
 
     /// What its transcript shows behind the last compaction: what that kept, or was laid behind it, nobody writes down. Nothing
     /// where it does not read.
-    fn shows(&self) -> &Shows {
+    fn shows(&self) -> &BTreeSet<String> {
         self.shows.get_or_init(|| {
             let view = self
                 .transcript()
                 .and_then(|transcript| transcript.in_view());
-            match view {
-                Ok(InView {
-                    answers,
-                    is_compacted,
-                    ..
-                }) => Shows {
-                    marks: SeenPart::marks_of(&answers),
-                    is_compacted,
-                },
-                Err(error) => {
-                    tracing::debug!(%error, "what a conversation has in view does not read");
-                    Shows::default()
-                }
-            }
+            let view = view.unwrap_or_else(|error| {
+                tracing::debug!(%error, "what a conversation has in view does not read");
+                InView::default()
+            });
+            SeenPart::marks_of(&view.answers)
         })
     }
 
@@ -262,7 +280,7 @@ impl Seen {
             self.still(numbered.collect())?.into_iter().collect();
         let looks = looks.into_iter().enumerate();
         let has = looks.filter(|(nth, (parts, _))| {
-            still.contains(nth) || SeenPart::stand(&self.shows().marks, parts)
+            still.contains(nth) || SeenPart::stand(self.shows(), parts)
         });
         Ok(has.map(|(_, (_, look))| look).collect())
     }
@@ -272,6 +290,11 @@ impl Seen {
         &self,
         looks: Vec<(Vec<BTreeSet<String>>, T)>,
     ) -> Result<Vec<T>, Lost> {
+        if let Some(stays) = &self.stays {
+            let kept = looks.into_iter();
+            let kept = kept.filter(|(parts, _)| SeenPart::stand(stays, parts));
+            return Ok(kept.map(|(_, look)| look).collect());
+        }
         let seen = self.parts()?;
         let looks = looks
             .into_iter()
@@ -305,6 +328,11 @@ impl Seen {
             .lines()
             .filter_map(|line| serde_json::from_str(line).ok());
         Ok(parts.collect())
+    }
+
+    /// How long its transcript is now.
+    pub(crate) fn length(&self) -> io::Result<u64> {
+        Ok(fs::metadata(self.transcript()?.path())?.len())
     }
 
     /// Its transcript.

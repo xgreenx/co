@@ -1153,6 +1153,7 @@ fn the_functions_that_have_room_stand_whole() -> Outcome {
         known: beside.known,
         parts: Vec::new(),
         words: BTreeSet::new(),
+        given: None,
     };
     let held = Held::at(&look, &clone, (&look.base, &commit), &plain_said)?;
     let beside = head.beside(patches, None, room(0), Some(&held))?;

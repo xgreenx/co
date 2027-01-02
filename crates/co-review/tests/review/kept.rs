@@ -165,6 +165,7 @@ impl Case {
             known: beside.known,
             parts: Vec::new(),
             words: BTreeSet::new(),
+            given: None,
         };
         Ok((text, look))
     }

@@ -1,6 +1,7 @@
 //! The answers of tools that a conversation has in view, by its transcript: those behind its last compaction.
 
 use std::{
+    collections::BTreeSet,
     fs::File,
     io,
 };
@@ -29,8 +30,23 @@ struct Entry {
     /// Whether a subagent's: it has a context of its own.
     #[serde(default)]
     is_sidechain: bool,
+    uuid: Option<String>,
     subtype: Option<String>,
+    compact_metadata: Option<Compacted>,
     message: Option<Message>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Compacted {
+    preserved_messages: Option<Preserved>,
+}
+
+/// The last messages before a compaction that stay as they are. Their lines stand before its own.
+#[derive(Default, Deserialize)]
+struct Preserved {
+    #[serde(default)]
+    uuids: BTreeSet<String>,
 }
 
 #[derive(Deserialize)]
@@ -115,14 +131,12 @@ pub struct ToolAnswer {
 /// The answers of tools that a conversation has in view.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct InView {
-    /// All of them, in their order.
+    /// All of them: those behind the last compaction in their order, then those that it kept.
     pub answers: Vec<ToolAnswer>,
     /// How many of them stood there before the model's first answer.
     opening: usize,
     /// The tokens that the model read for that answer; none before it, and where old answers were cleared since.
     pub begins: Option<u64>,
-    /// Whether a compaction took what stood before them, of all or of the old answers alone.
-    pub is_compacted: bool,
 }
 
 impl InView {
@@ -140,33 +154,50 @@ impl Transcript {
         let mut answers = Vec::new();
         // The model's first answer as far as it is read, with how many stand behind it.
         let mut first = None;
-        let mut is_compacted = false;
+        // What the last compaction kept, once its line is read.
+        let mut kept: Option<BTreeSet<String>> = None;
+        let mut tail = Vec::new();
         for entry in Backwards::<Entry>::before(file, end, &KINDS)? {
             let Entry {
                 is_sidechain,
+                uuid,
                 subtype,
+                compact_metadata,
                 message,
             } = entry?;
             if is_sidechain {
                 continue;
             }
             match subtype.as_deref() {
-                Some("compact_boundary") => {
-                    is_compacted = true;
-                    break;
+                Some("compact_boundary") if kept.is_none() => {
+                    let preserved =
+                        compact_metadata.and_then(|one| one.preserved_messages);
+                    let uuids = preserved.unwrap_or_default().uuids;
+                    if uuids.is_empty() {
+                        break;
+                    }
+                    kept = Some(uuids);
+                    continue;
                 }
-                Some("microcompact_boundary") => {
-                    is_compacted = true;
+                Some("microcompact_boundary") if kept.is_none() => {
                     first = None;
                     break;
                 }
+                Some("compact_boundary" | "microcompact_boundary") => break,
                 _ => {}
             }
+            let into = match &kept {
+                Some(kept) if uuid.is_some_and(|uuid| kept.contains(&uuid)) => &mut tail,
+                Some(_) => continue,
+                None => &mut answers,
+            };
             let Some(Message { content, usage }) = message else {
                 continue;
             };
-            let read = usage.map(|usage| usage.read()).filter(|read| *read > 0);
-            first = read.map(|read| (read, answers.len())).or(first);
+            if kept.is_none() {
+                let read = usage.map(|usage| usage.read()).filter(|read| *read > 0);
+                first = read.map(|read| (read, into.len())).or(first);
+            }
             let Some(Content::Blocks(blocks)) = content else {
                 continue;
             };
@@ -177,16 +208,17 @@ impl Transcript {
                 } = block
                 {
                     let text = content.map(Said::text).unwrap_or_default();
-                    answers.push(ToolAnswer { call, text });
+                    into.push(ToolAnswer { call, text });
                 }
             }
         }
         answers.reverse();
+        let opening = first.map_or(0, |(_, behind)| answers.len() - behind);
+        answers.extend(tail.into_iter().rev());
         Ok(InView {
-            opening: first.map_or(0, |(_, behind)| answers.len() - behind),
+            opening,
             begins: first.map(|(read, _)| read),
             answers,
-            is_compacted,
         })
     }
 }

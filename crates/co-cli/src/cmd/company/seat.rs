@@ -41,6 +41,7 @@ use co_review::{
         GOES_OUT,
     },
     kept::{
+        Given,
         Kept,
         Look,
         mark,
@@ -104,7 +105,6 @@ use crate::{
             seen::{
                 Lost,
                 Seen,
-                SeenPart,
             },
         },
         msg::{
@@ -246,16 +246,9 @@ impl Earlier {
             return Ok(earlier);
         };
         earlier.looks = looks;
-        if let Some(stays) = stays {
-            let mut newest = earlier.looks.iter().rev();
-            earlier.look = newest
-                .find(|look| SeenPart::stand(stays, &look.parts))
-                .cloned();
-            return Ok(earlier);
-        }
         let printed = earlier.looks.last().is_some_and(|last| last.head == *head);
         earlier.printed = printed;
-        let seen = Seen::of(place.home()?, &conversation);
+        let seen = Seen::of(place.home()?, &conversation).compacted_to(stays);
         for look in earlier.looks.iter().rev() {
             match seen.holds(look) {
                 Ok(()) => {
@@ -470,6 +463,18 @@ impl Forms<'_> {
         Ok(is_compacted)
     }
 
+    /// How long the transcript of the conversation that asks is now; none outside of one, or where that is not known.
+    fn length(place: &Company<'_>) -> Option<u64> {
+        let conversation = Conversation::of_env(place.env())?;
+        let seen = Seen::of(place.home().ok()?, &conversation);
+        let length = seen.length();
+        length
+            .inspect_err(|error| {
+                tracing::debug!(%error, "how long a transcript is does not read");
+            })
+            .ok()
+    }
+
     /// The marks of each part of the text of `pr`, as it is printed first and again.
     fn marks(
         &self,
@@ -639,8 +644,12 @@ impl SeatArgs {
         let is_again = role
             .zip(task)
             .is_some_and(|(role, task)| task.is_read_again(pr, role));
+        let stays = match by {
+            Reads::Chat { stays, .. } => stays,
+            Reads::Member { .. } => None,
+        };
         let words = match is_again {
-            true => Some(Latest::words(place, &github, pr)?),
+            true => Some(Latest::words(place, &github, pr, stays)?),
             false => None,
         };
         let words = words.filter(|words| !words.is_empty());
@@ -664,10 +673,6 @@ impl SeatArgs {
         let facts = StateArgs::facts(place, pr, &pull.head_sha).unwrap_or_default();
         let folder = forms.text(pr);
         let first = Reading::part(&folder, NonZeroUsize::MIN).map_err(Refusal::of)?;
-        let stays = match by {
-            Reads::Chat { stays, .. } => stays,
-            Reads::Member { .. } => None,
-        };
         let earlier = Earlier {
             aside: whole,
             ..Earlier::of(place, &forms, (pr, form.head()), stays)?
@@ -739,6 +744,10 @@ impl SeatArgs {
         if let Some((_, look, rests)) = given {
             let look = Look {
                 parts: forms.marks(pr, length).map_err(Refusal::of)?,
+                given: match by {
+                    Reads::Chat { .. } => stays.map(|_| Given::Relaid),
+                    Reads::Member { .. } => Forms::length(place).map(Given::At),
+                },
                 ..look
             };
             let keeps = earlier.keeps(look, rests);

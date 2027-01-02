@@ -173,6 +173,16 @@ impl From<String> for Text<'_> {
     }
 }
 
+/// How a look came to its reader.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Given {
+    /// By its own take, when the transcript had so many bytes. Its text may have gone into a file.
+    At(u64),
+    /// For a compaction under way, which may put it into the conversation or not: the transcript alone tells.
+    Relaid,
+}
+
 /// A look at a change.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Look {
@@ -188,6 +198,9 @@ pub struct Look {
     /// The marks of the owner's messages that stand in it and in the looks that its reader had before.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub words: BTreeSet<String>,
+    /// How it was given; none for one that the daemon laid at the start, whose parts are noted, or of an older version.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub given: Option<Given>,
 }
 
 impl Look {

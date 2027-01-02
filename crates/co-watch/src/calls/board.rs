@@ -661,6 +661,20 @@ impl CallBoard {
             .map(change)
     }
 
+    /// The review that `member` reads, and its seat: the one taken last, where a lead reads several.
+    fn held(&self, member: &str) -> Option<(ChangeName, OpenSeat)> {
+        let followed = self.followed.lock().whole();
+        let seats = followed
+            .iter()
+            .flat_map(|(change, one)| one.seats.iter().map(move |seat| (change, seat)));
+        let own = seats.filter(|(_, seat)| {
+            seat.to.as_deref() == Some(member)
+                && matches!(seat.act, Some(Act::Review { .. }))
+        });
+        let (change, seat) = own.max_by_key(|(_, seat)| seat.since)?;
+        Some((change.clone(), seat.clone()))
+    }
+
     /// What `change` makes of the open seat that `member` may take and `fits` lets through: one that a message waits at, by
     /// `asked`, else the one that has waited longest; none where there is none. Nobody holds two seats of one request.
     fn oldest<T>(
@@ -896,6 +910,16 @@ impl Route for HearRoute {
     type Answer = Option<String>;
 }
 
+/// Where a member's chat goes on with a review.
+struct Stands {
+    /// What the member does, by the name that its conversation is kept under.
+    action: Action,
+    /// Since when the member has it.
+    since: At,
+    /// Whether that is another conversation, once the turn is over.
+    moves: bool,
+}
+
 /// Why no seat was given.
 #[derive(Debug, Error)]
 pub enum NotTaken {
@@ -930,11 +954,6 @@ pub enum NotTaken {
         .0.task, .0.row
     )]
     RowAhead(Subtask),
-    /// The caller has had the seat for longer already.
-    #[error(
-        "you asked for more time on {0} once: give your verdict, or its role takes the seat"
-    )]
-    Longer(ChangeName),
     /// What the conversation was begun for, or who has what, did not read.
     #[error("{0}")]
     Unread(Refusal),
@@ -1222,32 +1241,32 @@ impl SeatTakes {
                 session: member.to_owned(),
                 group,
             };
-            let is_there = goes_there
-                && self.is_there(member, &assigned).map_err(NotTaken::Unread)?;
-            let has = self.once(&assigned).map_err(NotTaken::Unread)?;
-            let moves = goes_there
-                && !is_there
-                && has.as_ref().is_some_and(|has| has.goes.is_some());
-            let since = has.as_ref().map_or(assigned.at, |has| has.since);
-            let action = has.map_or_else(|| assigned.action.clone(), |has| has.kept_by);
+            let Stands {
+                action,
+                since,
+                moves,
+            } = self
+                .stands(goes_there, &assigned)
+                .map_err(NotTaken::Unread)?;
             if moves {
                 self.writes(assigned, "assigned")?;
             }
             // The time for a review counts once it is read, not for the way there.
             let arrives = !moves && goes_there && self.arrived(member, since);
-            if !writes
-                && !moves
-                && !arrives
-                && self.board.longer(change, member) == Some(false)
-            {
-                return Err(NotTaken::Longer(change.clone()));
-            }
+            // What it reads is printed each time: its chat may have been compacted.
+            let said = if arrives || writes {
+                Words::told(text, &brief)
+            } else if !moves && self.board.longer(change, member) == Some(false) {
+                format!(
+                    "{change} stays yours, for no more time than you had: you asked for more once. Give your verdict, or its role \
+                     takes the seat."
+                )
+            } else {
+                format!("{change} stays yours.")
+            };
             return Ok(Taken {
                 change: change.clone(),
-                said: match arrives || writes {
-                    true => Words::told(text, &brief),
-                    false => format!("{change} stays yours."),
-                },
+                said,
                 reads,
                 action: Some(action),
                 moves,
@@ -1334,6 +1353,50 @@ impl SeatTakes {
             action: Some(has.map_or(action, |has| has.kept_by)),
             moves,
         })
+    }
+
+    /// Where the chat of the member goes on with the review whose seat `assigned` gives. `goes_there` where it is one that is
+    /// exchanged.
+    fn stands(&self, goes_there: bool, assigned: &Assigned) -> Result<Stands, Refusal> {
+        let is_there = goes_there && self.is_there(&assigned.session, assigned)?;
+        let has = self.once(assigned)?;
+        let goes = has.as_ref().is_some_and(|has| has.goes.is_some());
+        Ok(Stands {
+            since: has.as_ref().map_or(assigned.at, |has| has.since),
+            action: has.map_or_else(|| assigned.action.clone(), |has| has.kept_by),
+            moves: goes_there && !is_there && goes,
+        })
+    }
+
+    /// The review that the member of `asking` has the seat of now and reads in the conversation that `runs` tells, as its take
+    /// gave it: none without one. Nothing of the seat changes.
+    pub fn held(
+        &self,
+        asking: &Asking,
+        runs: &dyn TellsConversation,
+    ) -> Result<Option<Taken>, Refusal> {
+        let member = asking.member.as_str();
+        let Some((change, seat)) = self.board.held(member) else {
+            return Ok(None);
+        };
+        let Some(act) = seat.act else {
+            return Ok(None);
+        };
+        let assigned = Assigned {
+            at: seat.since,
+            action: self.action(member, act)?,
+            session: member.to_owned(),
+            group: seat.group,
+        };
+        let goes_there = self.is_exchanged(member, runs)?;
+        let Stands { action, moves, .. } = self.stands(goes_there, &assigned)?;
+        Ok((!moves).then(|| Taken {
+            change,
+            said: Words::told(seat.text, &seat.words.brief),
+            reads: seat.words.reads(seat.last.as_deref() == Some(member)),
+            action: Some(action),
+            moves,
+        }))
     }
 
     /// Opens the seat of `change` that `member` has to its role again, without the ask of it.

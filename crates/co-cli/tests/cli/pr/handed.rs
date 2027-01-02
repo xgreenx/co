@@ -73,6 +73,7 @@ use co_fixtures::{
         verdict_of,
     },
 };
+use co_github::Note;
 use co_ledger::decisions::{
     Ends,
     Level,
@@ -85,11 +86,14 @@ use co_messages::{
         MessageId,
     },
 };
-use co_review::state::{
-    Brief,
-    Head,
-    Remembered,
-    StateRoute,
+use co_review::{
+    kept::mark,
+    state::{
+        Brief,
+        Head,
+        Remembered,
+        StateRoute,
+    },
 };
 use co_store::{
     action::Action,
@@ -1622,6 +1626,15 @@ fn a_coworkers_new_words_stand_before_the_change_once_it_is_read_again()
     let unlaid = laid(&reader.takes(came, taken(), &[])?);
     assert!(unlaid.contains("It is mended now."), "{unlaid}");
     lands(again)?;
+    // The chat is compacted: what it keeps of them is not laid again, and all else is.
+    let kept: BTreeSet<String> = Note::headings(&text).map(mark).collect();
+    for (stays, stands) in [(BTreeSet::new(), false), (kept, true)] {
+        let (relaid, _) = reader.takes_again(came, taken(), (&[], Some(&stays)))?;
+        let relaid = laid(&relaid);
+        for words in ["Shall we reuse the lock?", "It is mended now."] {
+            assert_eq!(relaid.contains(words), !stands, "{relaid}");
+        }
+    }
     let own = heard.takes(&checkout.path());
     assert!(!own.contains("It is mended now."), "{own}");
     assert!(!own.contains("## What is new on the request"), "{own}");
