@@ -49,7 +49,7 @@ pub(crate) struct AskedFor {
 }
 
 impl Decision {
-    /// The features it asks for now, each with its task; one without a task is none.
+    /// The features it asks for now, each with its task: the decision's own where the name holds none.
     fn features(&self) -> impl Iterator<Item = (&str, &FeatureName)> {
         let features = match &self.wanted {
             Some(Wanted::Features(features)) => features.as_slice(),
