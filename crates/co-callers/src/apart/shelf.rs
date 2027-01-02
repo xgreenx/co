@@ -100,7 +100,10 @@ mod older;
 mod room;
 
 use older::Needed;
-pub use room::CodeShelves;
+pub use room::{
+    CodeShelves,
+    WithCode,
+};
 use room::{
     ROOM,
     ROOMS_OF_STRANGERS,

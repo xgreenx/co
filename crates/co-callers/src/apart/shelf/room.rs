@@ -6,6 +6,8 @@ use std::{
         BTreeMap,
         BTreeSet,
     },
+    env,
+    fmt::Display,
     fs,
     io::ErrorKind,
     path::{
@@ -41,6 +43,8 @@ use crate::{
     flows::{
         CommitCode,
         FlowName,
+        NotLaid,
+        Staging,
     },
 };
 
@@ -82,6 +86,16 @@ impl Shelf {
             folder,
             lock: FileLock::open(&path).map_err(failed(&path))?,
         })
+    }
+
+    /// Lays the file `name` of its room in `folder` too; false where it has none to lay there.
+    pub(crate) fn lends(&self, name: &FlowName, folder: &Path) -> bool {
+        let name = name.to_string();
+        let (from, to) = (self.code.join(&name), folder.join(&name));
+        fs::hard_link(&from, &to)
+            // On another disk, or one without links.
+            .or_else(|_| to.replace_with(&fs::read(&from)?))
+            .is_ok()
     }
 
     /// Its room, where there are files to bring.
@@ -179,6 +193,86 @@ impl Shelf {
         }
         drop(room);
         Ok(())
+    }
+}
+
+/// An index that another machine made, once the code of its crates came.
+#[derive(Debug)]
+pub struct WithCode {
+    /// It.
+    pub index: Index,
+    /// Whether a file was missing there, or not what its name says: the commit may be read anew.
+    pub is_astray: bool,
+}
+
+impl Index {
+    /// The index that another machine made, with the files of its crates' code: those that `shelf` holds, and of the others,
+    /// by their names, what `asks` gives in no more than so many bytes. A crate whose file does not come, or is not what its
+    /// name says, has no code, and the index says why. Where `asks` fails, the index waits for another try.
+    pub fn bringing<E: Display>(
+        mut self,
+        shelf: &Shelf,
+        asks: impl FnOnce(&[String], u64) -> Result<BTreeMap<String, Vec<u8>>, E>,
+    ) -> Result<WithCode, ShelfError> {
+        let names = self.flow_names();
+        if names.is_empty() {
+            return Ok(WithCode {
+                index: self,
+                is_astray: false,
+            });
+        }
+        let folder = tempfile::tempdir().map_err(failed(&env::temp_dir()))?;
+        let lacking: BTreeSet<FlowName> = names
+            .into_iter()
+            .filter(|name| !shelf.lends(name, folder.path()))
+            .collect();
+        let room = shelf.read_by().limits.facts();
+        let asked: Vec<String> = lacking.iter().map(FlowName::to_string).collect();
+        let came = match asked.is_empty() {
+            true => Ok(BTreeMap::new()),
+            false => asks(&asked, room),
+        };
+        let mut lost = BTreeMap::new();
+        let is_astray = match came {
+            Ok(came) => {
+                let mut staging = Staging::at(folder.path().to_owned(), room);
+                for name in lacking {
+                    let file = came.get(&name.to_string());
+                    if let Err(why) = name.brought(file, &mut staging) {
+                        lost.insert(name, why.to_string());
+                    }
+                }
+                !lost.is_empty()
+            }
+            Err(why) => {
+                tracing::warn!(commit = %self.commit, %why, "the code of crates did not come");
+                let why = format!("its file did not come: {why}");
+                lost.extend(lacking.into_iter().map(|name| (name, why.clone())));
+                self = self.waits_on();
+                false
+            }
+        };
+        self.lose(&lost);
+        Ok(WithCode {
+            index: self.laid_in(folder.keep()),
+            is_astray,
+        })
+    }
+}
+
+impl FlowName {
+    /// Lays the file that it names, whose bytes `came` from another machine.
+    fn brought(
+        &self,
+        came: Option<&Vec<u8>>,
+        staging: &mut Staging,
+    ) -> Result<(), NotLaid> {
+        let bytes = came.ok_or(NotLaid::Gone)?;
+        // One of another form has another name too.
+        if FlowName::of(bytes) != *self {
+            return Err(NotLaid::Another);
+        }
+        staging.keep(bytes).map(drop)
     }
 }
 
