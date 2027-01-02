@@ -297,7 +297,6 @@ impl<'p, 'f> Origin<'p, 'f> {
         });
         let of = |path: &&'f str| self.source.fields.contains(path);
         if let Some(field) = fields.clone().map(|(_, path)| path).find(of) {
-            let field = field;
             return Ways::yes(move || format!("it is read from {}", short(field)));
         }
         let ours = fields.clone().find(|(_, path)| !is_language(path));
