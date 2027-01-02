@@ -310,16 +310,22 @@ impl KeptLog {
                 ),
                 KeptBody::Judged { judgements } => {
                     for judged in judgements {
-                        if let Some((_, settled)) = reasons.get_mut(&judged.of) {
-                            *settled =
-                                judged.judgement == Judgement::Held || row.sha == *sha;
-                        }
+                        judged.settles(&mut reasons, row.sha == *sha);
                     }
                 }
                 KeptBody::Asked { .. } | KeptBody::Unknown => {}
             }
         }
         reasons
+    }
+}
+
+impl KeptJudged {
+    /// Notes among `reasons` whether the one that it judges is settled, where it was judged at the head `here` or at another.
+    fn settles(&self, reasons: &mut HashMap<&KeptFind, (&str, bool)>, here: bool) {
+        if let Some((_, settled)) = reasons.get_mut(&self.of) {
+            *settled = self.judgement == Judgement::Held || here;
+        }
     }
 }
 

@@ -55,11 +55,18 @@ fn station(strength: &str, files: &[(&str, &str)]) -> Outcome<RepoChecks> {
     Ok(rules.of_repo(&REPO.parse()?).cloned().unwrap_or_default())
 }
 
-fn names(of: &RepoChecks) -> Vec<(&str, LintMode)> {
-    let checks = of.checks.iter();
-    checks
-        .map(|check| (check.name.as_str(), check.strength))
-        .collect()
+trait Names {
+    /// Each check that runs, with its strength.
+    fn names(&self) -> Vec<(&str, LintMode)>;
+}
+
+impl Names for RepoChecks {
+    fn names(&self) -> Vec<(&str, LintMode)> {
+        let checks = self.checks.iter();
+        checks
+            .map(|check| (check.name.as_str(), check.strength))
+            .collect()
+    }
 }
 
 /// Breaks: leave out a check without an entry, or have it ask; run one that is off; run the weaker ones first; or count the
@@ -81,7 +88,7 @@ fn a_check_has_the_strength_of_its_entry() -> Outcome {
         ],
     )?;
     assert_eq!(
-        names(&of),
+        of.names(),
         [
             ("holds", LintMode::Refuse),
             ("asks", LintMode::Ask),
@@ -113,7 +120,7 @@ fn what_is_no_check_is_told_and_the_others_run() -> Outcome {
             ("No-Name.txt", &file),
         ],
     )?;
-    assert_eq!(names(&of), [("good", LintMode::Told)]);
+    assert_eq!(of.names(), [("good", LintMode::Told)]);
     let told = of.told();
     assert_eq!(told.len(), 5, "{told:?}");
     for (name, why) in [
