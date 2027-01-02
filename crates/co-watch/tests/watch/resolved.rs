@@ -8,6 +8,8 @@ use std::{
 };
 
 use co_core::{
+    Build,
+    Config,
     Finished,
     Moved,
     Orbit,
@@ -28,12 +30,18 @@ use co_core::{
 use co_fixtures::{
     orders::Orders as _,
     pr,
-    settings::settings,
+    settings::configured,
     tasks::{
         pull,
         session,
         step,
     },
+};
+use co_ledger::decisions::{
+    Place,
+    Placed,
+    RowText,
+    WordGiven,
 };
 use co_messages::messages::{
     WatcherNotice,
@@ -49,6 +57,7 @@ use co_messages::messages::{
 use co_store::{
     Row,
     action::Action,
+    log::LogRow as _,
     roster::{
         Assigned,
         Change,
@@ -63,6 +72,7 @@ use co_store::{
     task::{
         Step,
         Task,
+        Tasks as _,
     },
 };
 use co_watch::{
@@ -242,10 +252,13 @@ impl Desk {
         Resolved {
             store: Arc::clone(self.store.reading()),
             staff: Arc::clone(&self.staff),
-            settings: settings(StaffLimits {
-                designs_first: true,
-                ..StaffLimits::default()
-            }),
+            settings: configured(
+                asking_word(),
+                StaffLimits {
+                    designs_first: true,
+                    ..StaffLimits::default()
+                },
+            ),
             room: Arc::clone(&self.room),
             offers,
             co: "bin/co".into(),
@@ -291,6 +304,13 @@ impl Desk {
         let called: Vec<_> = names.iter().map(|(to, id)| told(to, &call(id))).collect();
         assert_eq!(self.heard(), called);
     }
+}
+
+/// The build's settings, which ask for a word on the owner's orders.
+fn asking_word() -> Config {
+    let mut config = Config::load(&Build::compiled()).unwrap();
+    config.routing.asks_word = true;
+    config
 }
 
 fn told(to: &str, text: &str) -> (String, bool, String) {
@@ -480,6 +500,60 @@ fn free_rows_without_points_are_asked_for_once_and_offered_once_they_have_them()
     assert_eq!(desk.heard(), []);
     desk.after(&[&first, &format!("{second} |")]);
     assert_eq!(desk.heard(), [told(PEER, "T-0001 First is free")]);
+}
+
+/// Breaks: offer a standing row whose feature a new order asks for before the word on that is whole; tell its lead nothing, or at each
+/// pass; keep back the row of another feature; or not offer it once the word is whole.
+#[test]
+fn a_standing_row_that_a_new_order_rests_is_told_to_its_lead_once() {
+    let desk = Desk::waits(&["| Later | free (developer) | | held (until run 128) |"]);
+    assert_eq!(desk.heard(), []);
+    let plan = "| task | owner | feature | after | state | points |\n|---|---|---|---|---|---|\n\
+                | Bell | free (developer) | Bell | | open | 1 |\n\
+                | Lamp | free (developer) | Lamp | | open | 1 |\n";
+    fs::write(desk.store.root().join(TASK).join("plan.md"), plan).unwrap();
+    let log = desk.store.root().join("decisions");
+    fs::create_dir_all(&log).unwrap();
+    let order = r#"{"v":1,"kind":"added","id":"P-0001","at":"2026-12-17T10:00:00+00:00","said":"2026-12-17","words":"Ring it.","settles":"It rings","task":"T-0001","source":"chat:1","supersedes":"","owes_word":true,"wanted":{"features":["T-0001/Bell"]}}"#;
+    fs::write(log.join("events.jsonl"), format!("{order}\n")).unwrap();
+
+    let heard = desk.heard();
+    let [lamp, (to, asks, text)] = &heard[..] else {
+        panic!("two messages: {heard:?}")
+    };
+    assert_eq!((to.as_str(), *asks), (LEAD, true));
+    assert!(
+        text.contains("\n- T-0001 `Bell` rests: a sentence of P-0001 has no place"),
+        "{text}"
+    );
+    assert_eq!(*lamp, told(PEER, "T-0001 Lamp is free"));
+    assert_eq!(desk.heard(), []);
+
+    let word = WordGiven {
+        order: "P-0001".parse().unwrap(),
+        places: vec![Placed {
+            sentence: "Ring it.".to_owned(),
+            place: Place::Settled,
+            left: vec!["Ring it.".to_owned()],
+        }],
+        otherwise: Vec::new(),
+        again: Vec::new(),
+        dropped: Vec::new(),
+        rows: desk
+            .store
+            .plan(TASK)
+            .unwrap()
+            .every()
+            .iter()
+            .filter(|row| row.id() == "Bell")
+            .map(|row| RowText::of(&TASK.parse().unwrap(), row))
+            .collect(),
+        by: "dry-lead".to_owned(),
+        at: "2026-12-17T11:00:00+00:00".parse().unwrap(),
+    };
+    let word = word.line().line().unwrap();
+    fs::write(log.join("events.jsonl"), format!("{order}\n{word}\n")).unwrap();
+    assert_eq!(desk.heard(), [told(PEER, "T-0001 Bell is free")]);
 }
 
 /// Offers as [`To`] does, where a row without steps is offered to nobody.

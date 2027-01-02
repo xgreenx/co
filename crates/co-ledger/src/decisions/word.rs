@@ -724,8 +724,9 @@ impl Ledger {
     /// The sentences of `order` that a word on it placed, in the order first named, each with its last place.
     pub fn placed(&self, order: DecisionId) -> Vec<(&str, Place)> {
         let mut placed: Vec<(&str, Place)> = Vec::new();
-        for Placed { sentence, place } in
-            self.words_on(order).flat_map(|given| &given.places)
+        for Placed {
+            sentence, place, ..
+        } in self.words_on(order).flat_map(|given| &given.places)
         {
             match placed
                 .iter_mut()

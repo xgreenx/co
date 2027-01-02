@@ -205,6 +205,7 @@ impl Answer<NextRoute> for Nexts {
             store: &self.store,
             staff: Some(&self.staff),
             limits: &set.limits,
+            asks_word: set.config.routing.asks_word,
             told: Some(told.by(&set.config)),
             movers: Some(&*self.movers),
             conflicts: conflicts.as_ref().ok(),
@@ -847,6 +848,8 @@ pub struct Reads<'r> {
     pub staff: Option<&'r KeptStaff>,
     /// What the members never take, which says who is off.
     pub limits: &'r StaffLimits,
+    /// Whether the company's settings ask for a word on the owner's orders.
+    pub asks_word: bool,
     /// What GitHub last told of the open requests, with the settings that tell which reviews each needs.
     pub told: Option<ToldBy<'r>>,
     /// Whose move each open request waits for; none where nobody judges them.
@@ -1057,9 +1060,11 @@ impl Next {
             .collect();
         let questions = (reads.questions)(ids)?;
         // Without the decisions nobody knows which row rests, so none is named.
-        let words = reads
-            .ledger
-            .map(|ledger| OrderWords::of(ledger, reads.store, reads.store.now()));
+        let none = Ledger::default();
+        let words = reads.ledger.map(|ledger| {
+            let ledger = if reads.asks_word { ledger } else { &none };
+            OrderWords::of(ledger, reads.store, reads.store.now())
+        });
         if let Some(words) = &words {
             (next.own, next.resting) = around.own(&tasks, member, &questions, words)?;
             if let Some(states) = questions.differences().filter(|_| manager) {

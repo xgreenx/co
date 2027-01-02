@@ -340,7 +340,11 @@ impl Duty for Overtime {
             .filter_map(|task| task.id.parse().ok())
             .collect();
         let questions = self.room.of(&ids)?;
-        let word = OrderWords::read(&*self.store, now)?;
+        let word = OrderWords::read(
+            self.sends.settings.now().config.routing.asks_word,
+            &*self.store,
+            now,
+        )?;
         let waits = Waits::of(&all, |id| self.store.plan(id), &questions, &word)?;
         let look = Look {
             roster: self.store.roster()?,

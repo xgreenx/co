@@ -112,7 +112,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let member = roster.by_session(&self.session.id);
         let store = self.store.as_ref();
         // Which rows a member holds hangs on no question, so the daemon is asked for none.
-        let word = OrderWords::read(store, store.now())?;
+        let word = OrderWords::read(self.config.routing.asks_word, store, store.now())?;
         let board = Board::of(
             self.crew(&roster),
             Open::of(store)?,

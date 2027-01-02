@@ -262,7 +262,7 @@ impl Shop {
         states: Option<&DifferenceStates>,
     ) -> Outcome<Vec<WordLack>> {
         let store = self.0.store();
-        let words = OrderWords::read(store, store.now())?;
+        let words = OrderWords::read(true, store, store.now())?;
         let mut lacks = words.lacks(TASK, &*store.plan(TASK)?, states);
         Ok(lacks.remove(row).unwrap_or_default())
     }

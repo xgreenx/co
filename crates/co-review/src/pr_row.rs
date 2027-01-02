@@ -906,8 +906,16 @@ impl Company<'_> {
             let begun = match roster.by_session(&co.session.id).filter(|_| begins) {
                 Some(member) => {
                     let listing = write.tasks()?;
-                    let told = asked.for_tasks(write.question_tasks(&listing.tasks)?)?;
-                    let word = OrderWords::read(write, write.now())?;
+                    let told =
+                        asked.for_tasks(write.question_tasks(
+                            &listing.tasks,
+                            co.config.routing.asks_word,
+                        )?)?;
+                    let word = OrderWords::read(
+                        co.config.routing.asks_word,
+                        write,
+                        write.now(),
+                    )?;
                     let waits =
                         Waits::of(&listing.tasks, |id| write.plan(id), &told, &word)?;
                     let taking = Taking {

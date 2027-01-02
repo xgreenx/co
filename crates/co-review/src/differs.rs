@@ -178,7 +178,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         rows: impl IntoIterator<Item = &'r str>,
     ) -> Result<Differences, CompanyError> {
         let store = self.store.as_ref();
-        let words = OrderWords::read(store, store.now())?;
+        let words = OrderWords::read(self.config.routing.asks_word, store, store.now())?;
         let plan = store.plan(task.as_str())?;
         let rows: BTreeSet<&str> = rows.into_iter().collect();
         let named = plan.every().iter().filter(|row| rows.contains(row.id()));
@@ -210,7 +210,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         Ok(found)
     }
 
-    /// The differences on the rows whose work the request `pr` of `task_id` is.
+    /// The differences on the rows whose work or design the request `pr` of `task_id` is.
     pub(crate) fn differences_at(
         &self,
         task_id: &str,
@@ -218,7 +218,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
     ) -> Result<Differences, CompanyError> {
         let task = self.store.as_ref().load(task_id)?;
         let id: TaskId = task_id.parse().map_err(Refusal::of)?;
-        self.differences_on(&id, task.rows_of(pr, Of::Work).iter().map(String::as_str))
+        self.differences_on(&id, task.rows_of(pr, Of::Any).iter().map(String::as_str))
     }
 
     /// Why this session approves `pr` of `task_id` not yet, for what its rows build otherwise than the owner said. Its author's own

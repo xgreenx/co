@@ -530,8 +530,12 @@ impl<G> StageReads<G> {
             .collect();
         let questions = self.room.of(&ids)?;
         let unread = |error: StoreError| Refusal::new(format!("stages.read: {error}"));
-        let word =
-            OrderWords::read(&*self.store, self.store.now()).map_err(Refusal::of)?;
+        let word = OrderWords::read(
+            self.settings.now().config.routing.asks_word,
+            &*self.store,
+            self.store.now(),
+        )
+        .map_err(Refusal::of)?;
         let waits = Waits::of(&tasks, |id| self.store.plan(id), &questions, &word);
         let waits = waits.map_err(unread)?;
 

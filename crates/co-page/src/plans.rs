@@ -11,9 +11,11 @@ use std::{
 };
 
 use co_core::{
+    Build,
     MemberName,
     Refusal,
     Repo,
+    Routing,
     TaskId,
 };
 use co_ledger::decisions::OrderWords;
@@ -99,23 +101,26 @@ impl From<RowState<'_>> for Progress {
 pub(crate) struct RowsNow(Waits);
 
 impl RowsNow {
-    /// That of the tasks whose logs `staff` keeps, with their questions as `questions` tells them. An open plan that
-    /// cannot be read has no rows here.
+    /// That of the tasks whose logs `staff` keeps, with their questions as `questions` tells them and the settings of `build`.
+    /// An open plan that cannot be read has no rows here.
     pub(crate) fn of(
         store: &ReadStore,
         staff: &KeptStaff,
         questions: &dyn TellsQuestions,
+        build: &Build,
     ) -> Result<RowsNow, Refusal> {
         // The questions have a lock of their own, and the plans are files: both are read once the staff is free again.
         let (ids, tasks) = staff.read(|index, _| (index.ids(), index.shared()))?;
-        RowsNow::told(store, &tasks, &questions.of(&ids)?)
+        RowsNow::told(store, &tasks, &questions.of(&ids)?, build)
     }
 
-    /// That of `tasks`, with their questions as `told` tells them. An open plan that cannot be read has no rows here.
+    /// That of `tasks`, with their questions as `told` tells them and the settings of `build`. An open plan that
+    /// cannot be read has no rows here.
     pub(crate) fn told(
         store: &ReadStore,
         tasks: &[Arc<Task>],
         told: &TaskQuestions,
+        build: &Build,
     ) -> Result<RowsNow, Refusal> {
         let plan = |task: &str| {
             let plan = store.plan(task);
@@ -123,7 +128,12 @@ impl RowsNow {
                 .inspect_err(|error| tracing::warn!(%task, %error, "co-page: a task's plan is not read"))
                 .unwrap_or_default())
         };
-        let word = OrderWords::read(store, store.now()).map_err(Refusal::of)?;
+        let word = OrderWords::read(
+            Routing::load(build).map_err(Refusal::of)?.asks_word,
+            store,
+            store.now(),
+        )
+        .map_err(Refusal::of)?;
         Ok(RowsNow(Waits::of(tasks, plan, told, &word)?))
     }
 

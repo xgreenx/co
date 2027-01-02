@@ -85,7 +85,10 @@ use co_store::{
         Roster,
         RosterError,
     },
-    settings::Settings,
+    settings::{
+        Settings,
+        SettingsSet,
+    },
     steps::Listed,
     store::{
         ReadStore,
@@ -414,7 +417,7 @@ impl Look {
     fn of(
         store: &ReadStore,
         staff: &KeptStaff,
-        limits: &StaffLimits,
+        set: &SettingsSet,
         room: &Room,
         offers: &impl Offering,
     ) -> Result<Look, ResolvedError> {
@@ -426,16 +429,17 @@ impl Look {
             .collect();
         let questions = room.of(&open).map_err(ResolvedError::Questions)?;
         let needs: Vec<Need> = room.read(|mailroom| mailroom.needs().cloned().collect());
-        let word = OrderWords::read(store, store.now()).map_err(Refusal::of)?;
+        let word = OrderWords::read(set.config.routing.asks_word, store, store.now())
+            .map_err(Refusal::of)?;
         let waits = Waits::with(&tasks, |id| store.plan(id), &questions, &word, &needs)?;
         let roster = store.roster()?;
         Ok(Look {
             parked: needs.into_iter().map(|need| waits.alone(need)).collect(),
             orders: Orders::of(store)?,
-            gone: roster.gone(limits),
+            gone: roster.gone(&set.limits),
             roster,
             asks_feature: offers.asks_feature()?,
-            limits: limits.clone(),
+            limits: set.limits.clone(),
             listed: offers
                 .asks_steps()
                 .then(|| Listed::of(store, tasks.iter().map(|task| &**task))),
@@ -1439,7 +1443,7 @@ impl<O: Offering> Duty for Resolved<O> {
         let look = Look::of(
             &self.store,
             &self.staff,
-            &self.settings.now().limits,
+            &self.settings.now(),
             &self.room,
             &self.offers,
         )?;

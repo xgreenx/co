@@ -219,6 +219,7 @@ use co_watch::{
         Unconfirmed,
         Undecided,
         Unknown,
+        Unplaced,
         Unread,
         Unsaid,
         WaitingQuestions,
@@ -406,6 +407,7 @@ impl Desk {
             store: self.folder.store(),
             staff: None,
             limits: &self.limits,
+            asks_word: true,
             told: told.map(|told| told.by(&self.config)),
             movers: None,
             conflicts: self.conflicts.as_ref(),
@@ -1197,6 +1199,50 @@ fn a_lead_sees_the_rows_taken_in_the_last_hour() {
     assert_eq!(rows("team-lead"), []);
 }
 
+/// Breaks: keep an order with a sentence that has no place from the manager, or a row that rests for it from its lead; or show
+/// either to another.
+#[test]
+fn an_order_without_its_word_is_the_managers_and_its_row_the_leads() {
+    let desk = Desk::open();
+    let plan = "| task | owner | feature | state |\n|---|---|---|---|\n| Room | free (developer) | Talk | open |\n";
+    fs::write(desk.folder.root().join(&desk.task).join("plan.md"), plan)
+        .expect("the plan");
+    let log = desk.folder.root().join("decisions");
+    fs::create_dir_all(&log).expect("the ledger's folder");
+    let order = format!(
+        "{{\"v\":1,\"kind\":\"added\",\"id\":\"P-0001\",\"at\":\"{AT}\",\"said\":\"2026-12-17\",\
+         \"words\":\"Open them. Be kind.\",\"settles\":\"Pictures open\",\"task\":\"{}\",\"source\":\"chat:1\",\
+         \"supersedes\":\"\",\"owes_word\":true,\"wanted\":{{\"features\":[\"{0}/Talk\"]}}}}\n",
+        desk.task
+    );
+    fs::write(log.join("events.jsonl"), order).expect("the ledger");
+
+    let [manager, lead, other] = ["manager", "team-lead", "developer"]
+        .map(|key| desk.next(key, None, &mut NoCarry).expect("the moves"));
+
+    let unplaced = Unplaced {
+        order: "P-0001".parse().expect("a decision"),
+        sentences: vec![1, 2],
+    };
+    assert_eq!(manager.unplaced, [unplaced]);
+    assert!(
+        manager
+            .to_string()
+            .contains("no place: P-0001, sentences 1, 2")
+    );
+    assert_eq!(lead.unplaced, []);
+    let [resting] = &lead.unworded[..] else {
+        panic!("one row: {:?}", lead.unworded)
+    };
+    assert_eq!(resting.row.to_string(), format!("{}/Room", desk.task));
+    assert!(
+        lead.to_string()
+            .contains("no work yet: T-0001/Room rests: a sentence of P-0001"),
+        "{lead}"
+    );
+    assert_eq!((other.unworded, other.unplaced), (Vec::new(), Vec::new()));
+}
+
 /// The manager sees each of the owner's lines in the intake that no decision holds. Breaks: show them to the lead, or
 /// leave out a line because a decision of another task cites the same line number.
 #[test]
@@ -1970,6 +2016,7 @@ fn only_the_queues_asks_and_owed_answers_print() {
         store: desk.folder.store(),
         staff: None,
         limits: &StaffLimits::default(),
+        asks_word: false,
         told: None,
         movers: None,
         conflicts: Some(&ConflictsTold::default()),
@@ -4188,6 +4235,7 @@ fn developer_next_reads_no_plan_and_carries_the_hold() {
         store: desk.folder.store(),
         staff: Some(&staff),
         limits: &StaffLimits::default(),
+        asks_word: false,
         told: None,
         movers: None,
         conflicts: Some(&ConflictsTold::default()),

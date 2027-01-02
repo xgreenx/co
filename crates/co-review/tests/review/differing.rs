@@ -52,8 +52,11 @@ impl Case {
     /// P-0001 owes a word from now on.
     fn owes(&self) -> Outcome {
         let log = fs::read_to_string(self.log())?;
-        let owes =
-            log.replacen(r#""id":"P-0001""#, r#""id":"P-0001","owes_word":true"#, 1);
+        let owes = log.replacen(
+            r#""id": "P-0001""#,
+            r#""id": "P-0001", "owes_word": true"#,
+            1,
+        );
         assert_ne!(owes, log);
         Ok(fs::write(self.log(), owes)?)
     }
@@ -89,13 +92,12 @@ impl Case {
         };
         let count = Difference {
             id: d1()?,
-            on: On::Feature(feature.clone()),
+            on: On::Feature(feature),
             instead: Instead {
                 proposed: "a count".to_owned(),
                 why: "a list is long".to_owned(),
             },
             rows: Vec::new(),
-            features: vec![feature],
             not_built: false,
         };
         self.word(|word| WordGiven {
@@ -140,10 +142,18 @@ fn d1() -> Outcome<DifferenceId> {
 const ANSWERS: [&str; 2] = ["P-0001.1=as asked", "P-0002.1=as asked"];
 
 /// Breaks: offer or give a row before the word on its order is whole, or before the owner agreed to what it does otherwise; or keep it
-/// after.
+/// after; or hold one while the settings ask for no word.
 #[test]
 fn a_row_rests_until_the_word_on_its_order_is_whole() -> Outcome {
-    let case = Case::of_free_rows()?;
+    let mut case = Case::of_free_rows()?;
+    case.owes()?;
+    let offered = case.offered()?;
+    assert!(
+        offered.iter().any(|row| row == "Oven"),
+        "it is switched off"
+    );
+    case = Case::of_free_rows()?;
+    case.desk = case.desk.asking_word();
     let is_offered =
         || -> Outcome<bool> { Ok(case.offered()?.iter().any(|row| row == "Oven")) };
     assert!(is_offered()?, "an order from before the word");
@@ -161,6 +171,7 @@ fn a_row_rests_until_the_word_on_its_order_is_whole() -> Outcome {
         places: vec![Placed {
             sentence: "Talk too.".to_owned(),
             place: SentencePlace::Settled,
+            left: vec!["Talk too.".to_owned()],
         }],
         rows: vec![oven],
         ..word
@@ -197,7 +208,8 @@ fn a_row_rests_until_the_word_on_its_order_is_whole() -> Outcome {
 /// agreed to; ask about one that is; or not ask about another.
 #[test]
 fn whoever_takes_a_row_answers_before_the_word_is_shown() -> Outcome {
-    let case = Case::of_free_rows()?;
+    let mut case = Case::of_free_rows()?;
+    case.desk = case.desk.asking_word();
     case.counts()?;
     case.owner_says(DifferenceState::Agreed)?;
     let asked = case.takes("Oven", &[])?;
@@ -241,15 +253,20 @@ fn whoever_takes_a_row_answers_before_the_word_is_shown() -> Outcome {
 }
 
 /// Breaks: let a request be approved or merged while the owner did not agree to what its row does otherwise; ask them again about it in the
-/// review; or go on with an answer whose difference a word dropped.
+/// review; take one that stands for a dropped one where the request is the row's design; or go on with an answer whose difference a
+/// word dropped.
 #[test]
 fn a_request_waits_until_the_owner_agreed_to_each_difference() -> Outcome {
-    let mut case = Case::of_points()?;
-    case.github = merge::github();
-    case.push(HEAD, ONE);
-    case.seats()?;
-    case.desk = case.desk.approved(URL)?.later();
-    case.counts()?;
+    let built = || -> Outcome<Case> {
+        let mut case = Case::of_points()?;
+        case.github = merge::github();
+        case.push(HEAD, ONE);
+        case.desk = case.desk.approved(URL)?.later().asking_word();
+        case.counts()?;
+        Ok(case)
+    };
+    let (case, seated) = (built()?, built()?);
+    seated.seats()?;
     let count = Entry {
         changed: Some(Changed {
             proposed: "a count",
@@ -257,7 +274,9 @@ fn a_request_waits_until_the_owner_agreed_to_each_difference() -> Outcome {
         }),
         ..FIRST
     };
-    case.link("developer", Some(&[count, AS_ASKED[1]]))?;
+    for one in [&case, &seated] {
+        one.link("developer", Some(&[count, AS_ASKED[1]]))?;
+    }
     assert_eq!(case.asked(), 0, "the difference asks by itself");
 
     for (state, says) in [
@@ -267,7 +286,8 @@ fn a_request_waits_until_the_owner_agreed_to_each_difference() -> Outcome {
         case.owner_says(state)?;
         let stopped = case.stopped()?;
         assert!(stopped.contains(says), "{stopped}");
-        let approve = case.approve("team-lead", &HELD)?;
+        seated.owner_says(state)?;
+        let approve = seated.approve("team-lead", &HELD)?;
         assert!(approve.contains(says), "{approve}");
     }
     case.owner_says(DifferenceState::Agreed)?;

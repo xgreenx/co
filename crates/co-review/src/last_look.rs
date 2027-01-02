@@ -109,7 +109,8 @@ impl Company<'_> {
             if row.ended() || row.state.is_none() || !ends {
                 return Ok(None);
             }
-            let word = OrderWords::read(write, write.now())?;
+            let word =
+                OrderWords::read(self.config.routing.asks_word, write, write.now())?;
             let tasks = write.tasks()?.tasks;
             let before = Waits::of(&tasks, |id| write.plan(id), &questions, &word)?;
             let (_, by) = self.looker(&task, &*self.staff()?);

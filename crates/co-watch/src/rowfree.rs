@@ -444,7 +444,11 @@ impl<A: Limits, B: TakesBack> Rowfree<A, B> {
         let still = Still::between(steps, now);
         let roster = self.store.roster()?;
         let staff = self.attendance.rows()?;
-        let word = OrderWords::read(&*self.store, now)?;
+        let word = OrderWords::read(
+            self.sends.settings.now().config.routing.asks_word,
+            &*self.store,
+            now,
+        )?;
         let waits = Waits::of(all, |id| self.store.plan(id), &questions, &word)?;
         let rows = open.iter().flat_map(|task| waits.rows(&task.id));
         let takers = rows

@@ -357,7 +357,7 @@ fn no_work_of_a_row_is_in_its_design() -> Outcome {
     let stands = || -> Outcome<String> {
         let store = desk.store();
         let tasks = store.tasks()?.tasks;
-        let word = OrderWords::read(store, store.now())?;
+        let word = OrderWords::read(true, store, store.now())?;
         let told = TaskQuestions::default();
         let waits = Waits::of(&tasks, |id| store.plan(id), &told, &word)?;
         let row = &waits.rows(&desk.task)[0];

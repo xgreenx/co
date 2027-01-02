@@ -48,12 +48,18 @@ pub struct OrderWords<'t, L, T: Tasks + ?Sized> {
 }
 
 impl<'t, T: Tasks + ?Sized> OrderWords<'t, Ledger, T> {
-    /// That of the orders which the log of `tasks` holds, at `now`.
+    /// That of the orders which the log of `tasks` holds, at `now`; of none where the company's settings ask for no word, as
+    /// `asks_word` says: nothing rests then, and the log is not read.
     pub fn read(
+        asks_word: bool,
         tasks: &'t T,
         now: Timestamp,
     ) -> Result<OrderWords<'t, Ledger, T>, LogError> {
-        Ok(OrderWords::of(Ledger::of(tasks)?, tasks, now))
+        let ledger = match asks_word {
+            true => Ledger::of(tasks)?,
+            false => Ledger::default(),
+        };
+        Ok(OrderWords::of(ledger, tasks, now))
     }
 }
 

@@ -1004,6 +1004,7 @@ impl Company {
     fn plan(&self, room: &Arc<Room>) -> Outcome<Rows> {
         let route = TaskPlan {
             questions: room.clone(),
+            build: self.build(),
             staff: self.staff(),
             screens: self.screens(),
             store: Arc::clone(self.store().reading()),

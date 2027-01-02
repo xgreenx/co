@@ -191,7 +191,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let roster = store.roster()?;
         let needs = self.offer_needs(store, &open);
         let plan = |id: &str| Ok(Arc::new(Plan::from(snapshot.planned(id)?.as_str())));
-        let word = OrderWords::read(store, store.now())?;
+        let word = OrderWords::read(self.config.routing.asks_word, store, store.now())?;
         let board = Board::of(self.crew(&roster), open, plan, &told, &word)?
             .offering(needs)
             .told(self.stages.stages());
