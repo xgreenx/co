@@ -19,21 +19,29 @@ use crate::{
 };
 use co_core::{
     Command,
-    CommandRunner,
     Env,
+    Exited,
     MAC_TESTS,
     Refuses,
     RunError,
     SANDBOX_TESTS,
+    StartsAlone as _,
 };
-use co_sys::Bytes;
+use co_sys::{
+    Bytes,
+    NewSession as _,
+    Session,
+};
 use serde::Deserialize;
 use sha2::{
     Digest as _,
     Sha256,
 };
 use std::{
-    collections::BTreeSet,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
     env,
     ffi::{
         OsStr,
@@ -42,10 +50,12 @@ use std::{
     fmt,
     fs::{
         self,
+        File,
         OpenOptions,
     },
     io::{
         self,
+        Read as _,
         Write as _,
     },
     os::unix::fs::{
@@ -56,6 +66,10 @@ use std::{
     path::{
         Path,
         PathBuf,
+    },
+    process::{
+        Command as Process,
+        Stdio,
     },
     slice,
     time::{
@@ -70,8 +84,8 @@ const SCRIPTS: &str = "node";
 const SAID: u64 = 16 * 1024 * 1024;
 /// The most that a program of the tests has: it is not optimised and keeps its symbols, so it is far larger than a version's.
 const LARGEST: Bytes = Bytes(2 * Bytes::GB);
-/// How long one start of a test program may take.
-const TIME: Duration = Duration::from_secs(30 * 60);
+/// How long what a test program left has to go once it is killed.
+const GONE: Duration = Duration::from_secs(10);
 /// How long git may take to list the files of a commit.
 const GIT: Duration = Duration::from_secs(60);
 /// The folders of the system's own programs.
@@ -120,8 +134,10 @@ pub struct Outside<'o> {
     pub compiler: &'o Path,
     /// The folder of `node` and of the compiler of TypeScript, as [`crate::ScriptPrograms::place`] tells it.
     pub scripts: &'o Path,
-    /// What starts the test programs.
-    pub runner: &'o dyn CommandRunner,
+    /// What starts the test program of a path.
+    pub starts: &'o dyn Fn(&Path) -> Process,
+    /// How long the tests of all programs may take together.
+    pub time: Duration,
 }
 
 /// What came of the tests, each named by its package, its test program and its path in that.
@@ -129,6 +145,9 @@ pub struct Outside<'o> {
 pub struct Results {
     /// Those that failed, and failed again alone.
     pub red: BTreeSet<String>,
+    /// Those that had not ended once [`Outside::time`] was over, and by its package and name alone each test program that had not
+    /// begun by then.
+    pub late: BTreeSet<String>,
     /// Those that did not run, for this machine has no `node` where [`Outside::scripts`] says.
     pub left: BTreeSet<String>,
     /// What the test programs said.
@@ -162,7 +181,7 @@ pub enum SuiteError {
         /// Why.
         source: io::Error,
     },
-    /// It did not start, or its time was over.
+    /// It did not start, or its end is not known.
     #[error(transparent)]
     Run(#[from] RunError),
 }
@@ -190,6 +209,23 @@ struct Ended {
     ignored: usize,
     /// The names of those that failed.
     red: BTreeSet<String>,
+}
+
+/// The tests of one start that did not pass.
+struct Failing {
+    red: BTreeSet<String>,
+    /// Those without a result once the time was over.
+    late: BTreeSet<String>,
+}
+
+/// What one start of a test program came to.
+struct Heard {
+    /// Its exit code; none for a signal, or where its time was over.
+    code: Option<i32>,
+    /// What it said.
+    said: String,
+    /// Whether it was ended, for its time was over.
+    is_late: bool,
 }
 
 impl fmt::Display for Suite {
@@ -397,10 +433,33 @@ impl Ended {
     }
 }
 
+impl Failing {
+    /// Of `tests`, by what their program `said` until it was ended: a line for each that came to an end.
+    fn of_late(tests: &[String], said: &str) -> Failing {
+        let ended: BTreeMap<&str, &str> = said
+            .lines()
+            .filter_map(|line| line.strip_prefix("test ")?.rsplit_once(" ... "))
+            .map(|(test, result)| {
+                // One that has to panic is named with that.
+                (test.split(" - ").next().unwrap_or(test), result.trim())
+            })
+            .filter(|(_, result)| !result.is_empty())
+            .collect();
+        let of = |is: &dyn Fn(Option<&&str>) -> bool| {
+            let those = tests.iter().filter(|test| is(ended.get(test.as_str())));
+            those.cloned().collect()
+        };
+        Failing {
+            red: of(&|result| result.is_some_and(|result| result.starts_with("FAILED"))),
+            late: of(&|result| result.is_none()),
+        }
+    }
+}
+
 impl Laid {
     /// Runs the tests, one program after the other. A test sees no variable of this process, an empty home and a folder for
     /// its files that go with it, and all that it starts ends with its program. One that fails runs once more, alone: a busy
-    /// machine is enough to end a build that has a bound.
+    /// machine is enough to end a build that has a bound. Once the time is over nothing more starts.
     pub fn run(&self, outside: Outside<'_>) -> Result<Results, SuiteError> {
         let links = self.folder.join("programs");
         fs::create_dir(&links).map_err(suite_io(&links))?;
@@ -411,14 +470,17 @@ impl Laid {
         let found = [outside.compiler.to_owned(), links];
         let found = found.into_iter().chain(SYSTEM.map(PathBuf::from));
         let path = env::join_paths(found).unwrap_or_default();
+        let until = Instant::now() + outside.time;
         let mut results = Results::default();
-        for (suite, program) in &self.starts {
+        let mut starts = self.starts.iter();
+        for (suite, program) in starts.by_ref() {
             let start = Start {
                 laid: self,
                 outside,
                 path: &path,
                 suite,
                 program,
+                until,
             };
             let (left, tests): (Vec<String>, Vec<String>) = start
                 .tests()?
@@ -429,10 +491,24 @@ impl Laid {
             if tests.is_empty() {
                 continue;
             }
-            for test in start.fail(&tests, &mut results.said)? {
-                let again = start.fail(slice::from_ref(&test), &mut results.said)?;
-                results.red.extend(again.into_iter().map(named));
+            let Failing { red, late } = start.fail(&tests, &mut results.said)?;
+            if late.is_empty() {
+                for test in red {
+                    let again = start.fail(slice::from_ref(&test), &mut results.said)?;
+                    results.red.extend(again.red.into_iter().map(named));
+                    results.late.extend(again.late.into_iter().map(named));
+                }
+            } else {
+                results.red.extend(red.into_iter().map(named));
+                results.late.extend(late.into_iter().map(named));
             }
+            if !results.late.is_empty() {
+                break;
+            }
+        }
+        if !results.late.is_empty() {
+            let unbegun = starts.map(|(suite, _)| suite.to_string());
+            results.late.extend(unbegun);
         }
         Ok(results)
     }
@@ -457,6 +533,8 @@ struct Start<'s> {
     path: &'s OsStr,
     suite: &'s Suite,
     program: &'s Path,
+    /// When the time is over.
+    until: Instant,
 }
 
 impl Start<'_> {
@@ -473,8 +551,14 @@ impl Start<'_> {
 
     /// The tests that stand in one of the [`MAC_TESTS`], of which one has to be there.
     fn tests(&self) -> Result<Vec<String>, SuiteError> {
-        let (_, said) = self.says(&["--list", "--format", "terse"])?;
-        let tests = said.lines().filter_map(|line| line.strip_suffix(": test"));
+        let listed = self.says(&["--list", "--format", "terse"])?;
+        if listed.is_late {
+            return Err(self.unfinished(&listed));
+        }
+        let tests = listed
+            .said
+            .lines()
+            .filter_map(|line| line.strip_suffix(": test"));
         let tests: Vec<String> = tests
             .filter(|test| {
                 let modules = test.rsplit_once("::").map(|(modules, _)| modules);
@@ -490,41 +574,44 @@ impl Start<'_> {
         }
     }
 
-    /// Those of `tests` that fail. What the program says is added to `heard`.
-    fn fail(
-        &self,
-        tests: &[String],
-        heard: &mut String,
-    ) -> Result<BTreeSet<String>, SuiteError> {
+    /// Those of `tests` that do not pass. What the program says is added to `heard`.
+    fn fail(&self, tests: &[String], heard: &mut String) -> Result<Failing, SuiteError> {
         let words: Vec<&str> = ["--exact"]
             .into_iter()
             .chain(tests.iter().map(String::as_str))
             .collect();
-        let (code, said) = self.says(&words)?;
-        heard.push_str(&said);
-        match Ended::of(&said) {
+        let came = self.says(&words)?;
+        heard.push_str(&came.said);
+        match Ended::of(&came.said) {
             Some(ended)
                 if ended.ran > 0
                     && ended.ran + ended.ignored == tests.len()
                     && ended.red.iter().all(|red| tests.contains(red))
-                    && ended.red.is_empty() == (code == Some(0)) =>
+                    && ended.red.is_empty() == (came.code == Some(0)) =>
             {
-                Ok(ended.red)
-            }
-            _ => {
-                let from =
-                    said.floor_char_boundary(said.len().saturating_sub(Start::TAIL));
-                Err(SuiteError::Unfinished {
-                    suite: self.suite.clone(),
-                    code,
-                    said: said[from..].trim().to_owned(),
+                Ok(Failing {
+                    red: ended.red,
+                    late: BTreeSet::new(),
                 })
             }
+            _ if came.is_late => Ok(Failing::of_late(tests, &came.said)),
+            _ => Err(self.unfinished(&came)),
         }
     }
 
-    /// The exit code of the program started with `words`, and what it says.
-    fn says(&self, words: &[&str]) -> Result<(Option<i32>, String), SuiteError> {
+    fn unfinished(&self, came: &Heard) -> SuiteError {
+        let said = &came.said;
+        let from = said.floor_char_boundary(said.len().saturating_sub(Start::TAIL));
+        SuiteError::Unfinished {
+            suite: self.suite.clone(),
+            code: came.code,
+            said: said[from..].trim().to_owned(),
+        }
+    }
+
+    /// What comes of the program started with `words`. It leads a session, by which all that it started is found and ended
+    /// with it, and it writes to files, which tell what it said up to its end, whoever still holds them open.
+    fn says(&self, words: &[&str]) -> Result<Heard, SuiteError> {
         self.laid.is_whole()?;
         let own = tempfile::Builder::new().prefix("co-").tempdir_in(FILES);
         let own = own.map_err(suite_io(FILES.as_ref()))?;
@@ -540,18 +627,47 @@ impl Start<'_> {
             ("LANG", "en_US.UTF-8".into()),
             ("CO_TYPESCRIPT", self.outside.scripts.into()),
         ];
-        let env = Env(variables.map(|(name, value)| (name.into(), value)).into());
-        let program = self.program.display().to_string();
-        let words = words.iter().map(|word| (*word).to_owned());
-        let command = Command::new([program].into_iter().chain(words), TIME)
-            .cwd(self.laid.folder.join("code"))
-            .env(env)
-            .guest(SAID);
-        let done = self.outside.runner.run(&command)?;
-        let mut said = String::from_utf8_lossy(&done.stdout).into_owned();
-        // What a test program writes there is no result: it goes first.
-        said.insert_str(0, &String::from_utf8_lossy(&done.stderr));
-        Ok((done.code, said))
+        let [stdout, stderr] = ["stdout", "stderr"].map(|name| at.join(name));
+        let program = || self.program.display().to_string();
+        let mut child = (self.outside.starts)(self.program)
+            .args(words)
+            .current_dir(self.laid.folder.join("code"))
+            .env_clear()
+            .envs(variables)
+            .stdin(Stdio::null())
+            .stdout(File::create(&stdout).map_err(suite_io(&stdout))?)
+            .stderr(File::create(&stderr).map_err(suite_io(&stderr))?)
+            .new_session()
+            .start_alone()
+            .map_err(|source| RunError::Spawn {
+                program: program(),
+                source,
+            })?;
+        let left = self.until.saturating_duration_since(Instant::now());
+        let exited = Exited::watch(&child).within(left);
+        // Before the wait: the session's number is the child's until then.
+        Session::of(&child)
+            .end(GONE)
+            .map_err(suite_io(self.program))?;
+        let status = child.wait().map_err(|source| RunError::Wait {
+            program: program(),
+            source,
+        })?;
+        let is_late = exited.is_err();
+        // What a test program writes to its standard error is no result: it goes first.
+        let mut said = String::new();
+        for path in [&stderr, &stdout] {
+            let mut heard = Vec::new();
+            File::open(path)
+                .and_then(|file| file.take(SAID).read_to_end(&mut heard))
+                .map_err(suite_io(path))?;
+            said.push_str(&String::from_utf8_lossy(&heard));
+        }
+        Ok(Heard {
+            code: status.code().filter(|_| !is_late),
+            said,
+            is_late,
+        })
     }
 }
 

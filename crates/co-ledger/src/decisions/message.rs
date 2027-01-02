@@ -179,6 +179,16 @@ impl Message {
         self.without(words, &reader.hidden(&self.kept).collect::<Vec<_>>())
     }
 
+    /// The same for `words` as a line of an intake quotes them, which may hold a mark already.
+    pub fn line_for(&self, words: &str, reader: &Reader<'_>) -> String {
+        let shown = self.words_for(words, reader).one_line();
+        let hidden = reader.hidden(&self.kept).map(|kept| Kept {
+            task: kept.task.clone(),
+            words: kept.words.one_line(),
+        });
+        Kept::hide(&shown, hidden.collect::<Vec<_>>().iter())
+    }
+
     /// The same for each of `hidden`.
     pub(crate) fn without(&self, words: &str, hidden: &[&Kept]) -> String {
         if hidden.is_empty() {

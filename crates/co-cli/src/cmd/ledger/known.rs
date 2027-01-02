@@ -103,6 +103,10 @@ impl Known {
         };
         let mut seen = self.notes.answering(question);
         seen.retain(about);
+        if self.asks_notes(question) {
+            // Those that speak of them are no answer.
+            seen.retain(|standing| Notes::asks_for(question, standing.note.id));
+        }
         let by_id = Notes::asks_ids(question);
         if !by_id && seen.len() > 1 && self.files.stands() {
             match Self::meant(&seen, question, &self.files) {

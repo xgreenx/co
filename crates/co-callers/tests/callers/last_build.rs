@@ -1,6 +1,7 @@
 //! What stays of the builds of a folder: the last one of the checkout's own packages, and all of the others.
 
 use std::{
+    collections::BTreeSet,
     error::Error,
     fs,
     path::{
@@ -190,7 +191,7 @@ fn of_a_registry_s_packages_each_build_stays() -> Outcome {
         assert!(told.contains(&lend), "{told}");
 
         shop.last(told.replace(&lend, from).as_bytes())
-            .stays_of_commits()?;
+            .stays_of_commits(&BTreeSet::new())?;
 
         assert_eq!(shop.parts("lend")?, stay, "{from}");
         assert!(shop.of_profile("incremental").exists());

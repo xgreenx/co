@@ -15,6 +15,7 @@ use co_core::{
     Learned,
     MANAGER,
     PassedOver,
+    PullRequestRef,
     Refusal,
     Repo,
     RoleNames,
@@ -574,6 +575,8 @@ pub struct Planned {
     pub owes: Vec<String>,
     /// The done steps that the steps written with it took out of their rows, each with its row.
     pub lost: Vec<(String, RowStep)>,
+    /// The open designs that a security auditor reads too since the write, each with its row.
+    pub audits: Vec<(String, PullRequestRef)>,
 }
 
 impl Planned {

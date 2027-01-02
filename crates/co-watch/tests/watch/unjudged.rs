@@ -3,6 +3,7 @@
 use std::{
     collections::BTreeMap,
     error::Error,
+    fs,
     slice,
     sync::{
         Arc,
@@ -31,6 +32,7 @@ use co_ledger::{
         Ledger,
         Level,
         Reach,
+        Wanted,
     },
     notes::{
         Form,
@@ -211,6 +213,25 @@ impl Case {
         let line = decision.log_line();
         store.write(|write| write.add_rows(slice::from_ref(&line), "decision"))?;
         Ok(decision.id)
+    }
+
+    /// Says that the decision `id` asks for a feature that nobody planned yet.
+    fn asks_for_one(&self, id: DecisionId) -> Outcome {
+        let store = &self.desk.store;
+        let signature = Signature {
+            by: "lead-a",
+            at: KEPT.parse()?,
+        };
+        fs::create_dir_all(store.root().join("T-0001"))?;
+        fs::write(
+            store.root().join("T-0001/spec.md"),
+            "| name | feature | state |\n|---|---|---|\n| Oven | It bakes. | |\n",
+        )?;
+        let wanted = Wanted::Features(vec!["T-0001/Oven".into()]);
+        let ledger = Ledger::of(&**store)?;
+        let (_, line) = ledger.want(id, (wanted, &[]), "w", signature)?;
+        store.write(|write| write.add_rows(slice::from_ref(&line), "wanted"))?;
+        Ok(())
     }
 
     /// The decisions judged since the last look.
@@ -610,6 +631,27 @@ fn a_decision_is_judged_once_and_only_while_no_note_is_due() -> Outcome {
     case.moves(note, live())?;
     assert_eq!((case.pass(KEPT)?.2, case.judged()), (due, vec![first]));
     assert_eq!((case.pass(KEPT)?.2, case.judged()), (None, vec![second]));
+    case.pass(KEPT)?;
+    assert_eq!(case.judged(), []);
+    Ok(())
+}
+
+/// Breaks: judge a decision whose feature nobody built; let it hold up the next one; or judge an old one once a feature of it is
+/// named.
+#[test]
+fn a_decision_whose_feature_is_to_be_built_waits_and_holds_up_no_other() -> Outcome {
+    let case = Case::open();
+    let old = case.decides("2026-12-21T23:59:59+00:00", None, "w")?;
+    let (asks, other) = (
+        case.decides(KEPT, None, "w")?,
+        case.decides(KEPT, None, "w")?,
+    );
+    case.asks_for_one(asks)?;
+    assert_eq!((case.pass(KEPT)?.2, case.judged()), (None, vec![other]));
+    case.asks_for_one(old)?;
+    let spec = case.desk.store.root().join("T-0001/spec.md");
+    fs::write(&spec, fs::read_to_string(&spec)?.replace("| |", "| done |"))?;
+    assert_eq!((case.pass(KEPT)?.2, case.judged()), (None, vec![asks]));
     case.pass(KEPT)?;
     assert_eq!(case.judged(), []);
     Ok(())

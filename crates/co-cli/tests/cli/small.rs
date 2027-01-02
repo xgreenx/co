@@ -535,6 +535,7 @@ impl Office {
             clone: None,
             taken: None,
             rounds: &[],
+            from_summary: false,
             reading: &[],
             tasks: None,
         });

@@ -37,6 +37,7 @@ use std::{
         self,
         BufRead as _,
         BufReader,
+        Read as _,
         Write as _,
     },
     num::NonZeroUsize,
@@ -83,6 +84,10 @@ use co_core::{
 use co_fixtures::{
     Program as _,
     github::Repo as _,
+    group::{
+        FORKS,
+        KILLS,
+    },
     logs::Warnings,
 };
 use co_run::{
@@ -811,6 +816,86 @@ fn a_run_alone_waits_for_each_place_and_holds_each() {
             "behind ends"
         ]
     );
+}
+
+/// Breaks: let two that hold one name go side by side, in one lane or in two; or hold back one that holds another.
+#[test]
+fn a_run_waits_for_the_one_that_holds_the_same_name() {
+    let machine = Machine::new();
+    let holding = |name: &str, held: &str| What {
+        held: Some(held.parse().expect("a name")),
+        ..machine.apart(name)
+    };
+    let first = machine.add_of_two(holding("first", "port-1"));
+    machine.started("first");
+    let second = machine.add_of_two(holding("second", "port-1"));
+    let short = machine.add_of_two(What {
+        lane: Lane::Short,
+        ..holding("short", "port-1")
+    });
+    let other = machine.add_of_two(holding("other", "port-2"));
+    machine.started("other");
+    assert_eq!(
+        [second, short].map(|id| machine.state(id)),
+        [State::Waiting, State::Waiting]
+    );
+    machine.go("other");
+    machine.ended(other);
+    machine.go("first");
+    // Either of the two that wait may take the name next.
+    thread::scope(|scope| {
+        for name in ["second", "short"] {
+            let machine = &machine;
+            scope.spawn(move || {
+                machine.started(name);
+                machine.go(name);
+            });
+        }
+    });
+    for id in [first, second, short] {
+        machine.ended(id);
+    }
+    let held = machine.journal();
+    let held: Vec<&str> = held
+        .iter()
+        .filter_map(|line| line.split_whitespace().next())
+        .filter(|name| *name != "other")
+        .collect();
+    assert_eq!(held.len(), 6, "{held:?}");
+    assert!(held.chunks(2).all(|pair| pair[0] == pair[1]), "{held:?}");
+}
+
+/// Breaks: have a run that waits for a name take the free place of its lane, as its holder goes on in the other one; or have a run
+/// of the short lane wait for one of the main lane that only waits.
+#[test]
+fn a_run_that_waits_for_a_name_stands_in_nobody_s_way() {
+    let machine = Machine::new();
+    let of = |name: &str, lane: Lane, held: Option<&str>| What {
+        lane,
+        held: held.map(|held| held.parse().expect("a name")),
+        ..machine.apart(name)
+    };
+    let holder = machine.add_of_two(of("holder", Lane::Short, Some("port-1")));
+    machine.started("holder");
+    let one = machine.add_of_two(of("one", Lane::Main, None));
+    machine.started("one");
+    let waits = machine.add_of_two(of("waits", Lane::Main, Some("port-1")));
+    let two = machine.add_of_two(of("two", Lane::Main, None));
+    machine.started("two");
+    assert_eq!(machine.state(waits), State::Waiting);
+    machine.go("holder");
+    machine.ended(holder);
+    // Both places of the main lane are taken, so nobody holds the name.
+    let short = machine.add_of_two(of("short", Lane::Short, Some("port-1")));
+    machine.started("short");
+    assert_eq!(machine.state(waits), State::Waiting);
+    for (name, id) in [("short", short), ("one", one), ("two", two)] {
+        machine.go(name);
+        machine.ended(id);
+    }
+    machine.started("waits");
+    machine.go("waits");
+    machine.ended(waits);
 }
 
 #[test]
@@ -2913,6 +2998,35 @@ fn a_run_taken_out_ends_with_all_it_started() {
         machine.runs.take_out(run, &out, GRACE).is_err(),
         "it is over"
     );
+}
+
+/// Breaks: kill the group of a run once, and on macOS a program that its command starts at that moment lives on.
+#[test]
+fn a_run_taken_out_leaves_no_program_it_was_starting() {
+    for nth in 0..KILLS {
+        let machine = Machine::new();
+        let held = machine.pipe("held");
+        let script = format!("exec 3> '{}'; echo up >&3; {FORKS}", held.display());
+        let run = machine.add(machine.what(&["sh", "-c", &script]));
+        let mut held = File::open(held).expect("the pipe");
+        held.read_exact(&mut [0; 3]).expect("it starts");
+        let out = Out {
+            by: "Grace".to_owned(),
+            why: "answered".to_owned(),
+            at: At::from(SystemClock.now()),
+        };
+        let began = Instant::now();
+        machine
+            .runs
+            .take_out(run, &out, Duration::from_millis(20))
+            .expect("an answer");
+        // The pipe ends once nobody of the group holds it.
+        held.read_to_end(&mut Vec::new()).expect("its end");
+        assert!(
+            began.elapsed() < Duration::from_secs(40),
+            "the group of kill {nth} lives on"
+        );
+    }
 }
 
 /// Breaks: write no end where a run finds itself taken out at its turn, or where a stop takes it out there.

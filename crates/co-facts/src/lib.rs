@@ -16,6 +16,7 @@ use std::{
 mod blocks;
 mod cases;
 mod code;
+pub mod flow;
 
 pub use blocks::{
     Block,
@@ -124,6 +125,8 @@ pub struct Facts {
     pub opens: Vec<Opens>,
     /// The types whose names clap or serde reads from outside; none in a crate that is compiled with its tests.
     pub shapes: Vec<Shape>,
+    /// The code of its functions, in a file of its own; none where nobody asked for it.
+    pub flow: Option<flow::Flow>,
 }
 
 /// Texts that follow one another in code, a comma between each two.

@@ -545,12 +545,15 @@ impl Offers {
             .duty
             .pass(&mut self.told, Timestamp::now())
             .expect("a pass");
+        self.duty.posted(&tells.iter().collect::<Vec<_>>());
         Offers::by_key(tells)
     }
 
     /// What the rows that nobody took tell at `now`, each with its member's key or its address.
     fn left(&mut self, now: Timestamp) -> Vec<(String, String)> {
-        Offers::by_key(self.left_free.pass(&mut self.left, now).expect("a pass"))
+        let tells = self.left_free.pass(&mut self.left, now).expect("a pass");
+        self.left_free.posted(&tells.iter().collect::<Vec<_>>());
+        Offers::by_key(tells)
     }
 
     /// `tells`, each with its member's key or its address.
@@ -965,10 +968,14 @@ impl Case {
 
     /// The daemon's duty over this case's store and home, which has seen the plan as it stands.
     fn offers(&self) -> Offers {
+        self.offers_by(&Build::compiled())
+    }
+
+    /// The same by the settings in `build`.
+    fn offers_by(&self, build: &Build) -> Offers {
         git(self.folder.root(), &["init", "-q", "-b", "tasks"]);
-        let build = Build::compiled();
         let daemon = Daemon::at(
-            &build,
+            build,
             Home::at(self.home.path()),
             Some(self.folder.root().to_owned()),
         );
@@ -1506,7 +1513,7 @@ impl Desk {
     }
 
     /// Records `events` by the developer.
-    fn records<const N: usize>(&self, events: [Body; N]) {
+    pub(crate) fn records<const N: usize>(&self, events: [Body; N]) {
         for body in events {
             let written = self.case.folder.append(
                 &self.case.task,

@@ -282,16 +282,7 @@ impl Awaited {
     pub fn requests(&self) -> Vec<PullRequestRef> {
         let own = self.button.as_ref().and_then(Act::pr).into_iter();
         let own = own.chain(&self.link).cloned();
-        let acts = self.details.iter().flat_map(|details| &details.act);
-        let words = [&self.what].into_iter().chain(acts);
-        let linked = words.flat_map(|text| PullRequestRef::linked(text));
-        let mut requests = Vec::new();
-        for pr in own.chain(linked) {
-            if !requests.contains(&pr) {
-                requests.push(pr);
-            }
-        }
-        requests
+        Details::requests(own, &self.what, self.details.as_ref())
     }
 }
 

@@ -279,14 +279,10 @@ impl Event {
 
 impl Program {
     /// Whether it is the [`RELEASE`], by `codex --version`, under the lock as each start is.
-    fn is_tried(
-        &self,
-        home: &Path,
-        env: &[(&'static str, String)],
-    ) -> Result<(), AdapterError> {
+    fn is_tried(&self, env: &[(&'static str, String)]) -> Result<(), AdapterError> {
         let asked = ["--version".to_owned()];
         let done = self
-            .start(Vendor::Codex, &asked, home, env)?
+            .start(Vendor::Codex, &asked, env)?
             .answers_unnoted(Vendor::STATUS_WITHIN)
             .and_then(|done| done.checked())
             .map_err(|source| AdapterError::Run {
@@ -317,7 +313,6 @@ impl Codex {
     /// The install, refused when no executable code-mode host sits beside the executable: Codex starts without one,
     /// and runs no command the member asks for.
     fn of(install: Install) -> Result<Codex, AdapterError> {
-        install.no_service(Vendor::Codex)?;
         let unread = |source| AdapterError::Io {
             path: install.program.path().to_owned(),
             source,
@@ -386,8 +381,8 @@ impl Adapter for Codex {
             })
     }
 
-    fn tried(&self, home: &Path) -> Result<(), AdapterError> {
-        self.program.is_tried(home, &self.env())
+    fn tried(&self) -> Result<(), AdapterError> {
+        self.program.is_tried(&self.env())
     }
 
     /// `RUST_LOG` bounds what Codex prints to stderr, the launcher's log.
@@ -402,15 +397,15 @@ impl Adapter for Codex {
     /// Codex reads the card from each new thread's switches, and keeps it in the thread: setup writes no file.
     fn setup(&mut self, card: &Card, home: &Path) -> Result<Vec<Written>, AdapterError> {
         self.keep_home()?;
-        self.tried(home)?;
+        self.tried()?;
         self.signed_in(card, home)?;
         Ok(Vec::new())
     }
 
     /// By `codex login status`, run as the summons run it.
-    fn signed_in(&self, card: &Card, home: &Path) -> Result<(), AdapterError> {
+    fn signed_in(&self, card: &Card, _home: &Path) -> Result<(), AdapterError> {
         let args = ["login", "status"].map(str::to_owned);
-        Vendor::Codex.check_sign_in((&self.program, &args), home, &self.env(), |done| {
+        Vendor::Codex.check_sign_in((&self.program, &args), &self.env(), |done| {
             (done.code == Some(1)).then(|| {
                 format!(
                     "is missing: the member needs `co harness cli {} -- login --device-auth`, which {OWNER} runs \

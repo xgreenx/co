@@ -37,6 +37,7 @@ mod resolve;
 mod rounds;
 mod route;
 mod row_code;
+mod row_lines;
 mod says;
 pub(crate) mod seat;
 pub(crate) mod shape;
@@ -970,6 +971,11 @@ impl Post<'_, '_> {
         if let Some(takes_over) = planned.takes_over() {
             self.out.print(format_args!("{id}: {takes_over}\n"))?;
         }
+        for (row, pr) in &planned.audits {
+            self.out.print(format_args!(
+                "{pr}, the design of {id}/{row}, has a seat for a security auditor too now: the row names what one reads.\n"
+            ))?;
+        }
         let noted = planned.noted_free();
         if !noted.is_empty() {
             self.out.print(format_args!(
@@ -1237,6 +1243,7 @@ impl fmt::Display for Recorded<'_> {
             write!(f, " at {sha}")?;
         }
         f.write_str(&Verdict::claims(&verdict.checks))?;
+        f.write_str(verdict.basis())?;
         if let Some(limit) = &verdict.beside {
             write!(
                 f,

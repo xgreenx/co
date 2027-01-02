@@ -210,11 +210,26 @@ impl WordMail {
                     let why = format!(
                         "nobody has read this at {action}, and {OWNER} asks you instead."
                     );
+                    // A hook may have brought it to them already, which the log does not say yet.
+                    let works = mailroom.runner(&action);
+                    let works = works.filter(|works| !to.iter().any(|one| one == works));
+                    let told = works.map(|works| WatcherNotice {
+                        address: directory.label(works).to_owned(),
+                        to: vec![works.to_owned()],
+                        text: format!(
+                            "{OWNER} has {address} answer {word} now, a comment at {action} that nobody had read. Should you have it \
+                             already, leave it to {address}."
+                        ),
+                        at,
+                        wake: Wake::Ride,
+                    });
                     let to = (address.to_owned(), to);
                     let moved = ids
                         .next()
                         .map(|id| ask.goes_on(&action, to, &why, (id, at)));
                     records.extend(moved.into_iter().flatten());
+                    let told = told.zip(ids.next());
+                    records.extend(told.map(|(told, id)| Record::Sent(told.sent(id))));
                     (None, format!("\nFrom co: {address} is asked now."))
                 }
                 // By another press, or since its piece is over: what this one asks is so.
@@ -610,7 +625,7 @@ impl NotHanded {
 
 impl Reach {
     /// The label of the member `name` and its session, where it is on the staff and `limits` keep it off nothing.
-    fn at_work<'n>(
+    pub fn at_work<'n>(
         &'n self,
         name: &'n str,
         limits: &StaffLimits,

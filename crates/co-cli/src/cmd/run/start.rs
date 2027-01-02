@@ -75,6 +75,8 @@ pub struct StartCommand {
     pub name: String,
     /// What stands behind it.
     pub args: StartArgs,
+    /// Whether the call is to end its caller's turn.
+    pub last: bool,
 }
 
 /// The words behind a program's name.
@@ -195,6 +197,7 @@ impl CliCommand for StartCommand {
                     stand_in,
                     words,
                 },
+            last,
         } = self;
         let lanes = Lanes::of(ctx.company.build())?;
         let program = lanes.started(&name).ok_or_else(|| {
@@ -208,13 +211,18 @@ impl CliCommand for StartCommand {
         }
         let judged = asked.judged();
         if !lanes.queues(&judged) {
-            if program.row().runs_rest_as_typed() {
-                return Self::as_typed(&program, &words);
-            }
             if let Some((verb, option)) = program.past_clone(&asked) {
                 return Err(Refusal::new(format!(
                     "`{name} {verb}` writes in the clone it starts in alone: leave out `{option}`"
                 )));
+            }
+            if program.row().runs_rest_as_typed() {
+                if last {
+                    return Err(Refusal::new(format!(
+                        "`--last` ends no turn here: co becomes {name} and is gone before it ends. Leave `--last` out"
+                    )));
+                }
+                return Self::as_typed(&program, &words);
             }
             if program.is_light(&asked) || lanes.free(&judged) {
                 return match program.row().source() {

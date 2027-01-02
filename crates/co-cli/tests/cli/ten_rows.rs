@@ -447,6 +447,7 @@ impl Case {
             .duty
             .pass(&mut self.told, Timestamp::now())
             .expect("a pass");
+        self.duty.posted(&tells.iter().collect::<Vec<_>>());
         tells
             .into_iter()
             .map(|tell| {
@@ -492,11 +493,13 @@ impl Case {
     #[track_caller]
     fn then(&mut self, expected: &[&str]) {
         self.commits();
-        let (now, told) = (self.stands(), self.told());
+        let now = self.stands();
+        // `co finish` names it before the duty's next pass.
         let next = self.ended.take().map(|name| match self.next(&name) {
             Some(row) => format!("{name} starts {row} next"),
             None => format!("{name} has nothing to start"),
         });
+        let told = self.told();
         let changed = now.iter().filter(|line| !self.stood.contains(line));
         let lines: Vec<&String> = changed.chain(&told).chain(&next).collect();
         assert_eq!(lines, expected);
@@ -816,7 +819,7 @@ fn ten_rows_go_from_written_to_closed_and_nobody_types_a_state() {
         "Names is ready for only dev-1",
         "dev-2 may take Wire",
         "team-lead hears the end of Page",
-        "dev-2 has nothing to start",
+        "dev-2 starts Wire next",
     ]);
 
     case.staff(&Change::Fired {

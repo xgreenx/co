@@ -58,6 +58,7 @@ use rustix::{
 use super::{
     Env,
     GitVersion,
+    LeadsGroup as _,
     Pid,
     alone::StartsAlone as _,
     said::{
@@ -242,6 +243,11 @@ impl<'lock> Command<'lock> {
         self
     }
 
+    /// Whether it runs as a guest, and so leads a process group.
+    pub(crate) fn is_guest(&self) -> bool {
+        self.guest.is_some()
+    }
+
     /// Refuse its standard output, which holds `what`, past `most` bytes: the run ends as [`RunError::TooMuch`], and no more
     /// than that is held of it.
     pub fn at_most(mut self, what: &'static str, most: u64) -> Command<'lock> {
@@ -271,7 +277,7 @@ impl<'lock> Command<'lock> {
         self.deadline
     }
 
-    fn program(&self) -> String {
+    pub(crate) fn program(&self) -> String {
         self.argv.first().cloned().unwrap_or_default()
     }
 }
@@ -377,6 +383,12 @@ pub enum RunError {
         /// The commit, or its tree.
         commit: Sha,
     },
+    /// The daemon that started it ended it, as that ended itself: it tells nothing of the program.
+    #[error("{program} was ended with the daemon that started it")]
+    Left {
+        /// The program.
+        program: String,
+    },
     /// Waiting on it failed.
     #[error("waiting on {program} failed: {source}")]
     Wait {
@@ -456,8 +468,8 @@ impl System {
             source,
         })?;
         if command.guest.is_some() {
-            // The leader is unreaped, so the group's number is still its own; the kill fails where nobody is left in it.
-            kill_process_group(RawPid::from_child(&child), Signal::KILL).ok();
+            // The leader is unreaped, so the group's number is still its own.
+            child.kill_group();
         }
         ENDED.get().inspect(|hear| hear(child.id()));
         let status = child.wait().map_err(|source| RunError::Wait {
@@ -579,7 +591,7 @@ impl System {
             drop(child.kill());
         }
         if group {
-            kill_process_group(pid, Signal::KILL).ok();
+            child.kill_group();
         }
     }
 }

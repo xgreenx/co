@@ -57,6 +57,9 @@ pub struct Machine {
     /// The features of each repository that are on beside those that cargo has on by itself.
     #[serde(default)]
     features: BTreeMap<Repo, BTreeSet<Feature>>,
+    /// The repositories whose indexes keep the code of their functions.
+    #[serde(default)]
+    functions: BTreeSet<Repo>,
     /// How much one build may take.
     #[serde(default)]
     limits: Most,
@@ -199,11 +202,17 @@ impl Machine {
         SignedDuration::from_hours(24 * i64::from(self.keeps.reviewed_days))
     }
 
+    /// Whether the index of `repo` keeps the code of its functions.
+    pub(crate) fn keeps_functions(&self, repo: &Repo) -> bool {
+        self.functions.contains(repo)
+    }
+
     /// How the code of `repo` is read.
     pub(crate) fn read_by(&self, repo: &Repo) -> ReadBy {
         ReadBy {
             features: self.features.get(repo).cloned().unwrap_or_default(),
             limits: self.limits.0,
+            functions: self.keeps_functions(repo),
             target: None,
         }
     }

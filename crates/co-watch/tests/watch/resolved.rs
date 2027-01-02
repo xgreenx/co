@@ -137,6 +137,8 @@ impl Offering for To {
         None
     }
 
+    fn heard(&self, _: &[&Tell]) {}
+
     fn at_work(&self, _: &Roster) -> Result<BTreeSet<String>, Refusal> {
         Ok(BTreeSet::new())
     }
@@ -144,7 +146,7 @@ impl Offering for To {
 
 impl Offering for AtWork {
     fn offers(&self, rows: &[Vacancy<'_>]) -> Result<Vec<Offer>, Refusal> {
-        Ok(rows.iter().map(|_| Offer::Told(Vec::new())).collect())
+        Ok(rows.iter().map(|_| Offer::Later).collect())
     }
 
     fn asks_steps(&self) -> bool {
@@ -162,6 +164,8 @@ impl Offering for AtWork {
     fn refusal(&self, _: &Task, _: &Row, _: &Member) -> Option<Refusal> {
         None
     }
+
+    fn heard(&self, _: &[&Tell]) {}
 
     fn at_work(&self, _: &Roster) -> Result<BTreeSet<String>, Refusal> {
         Ok(BTreeSet::new())
@@ -502,6 +506,8 @@ impl Offering for WithSteps {
         None
     }
 
+    fn heard(&self, _: &[&Tell]) {}
+
     fn at_work(&self, _: &Roster) -> Result<BTreeSet<String>, Refusal> {
         Ok(BTreeSet::new())
     }
@@ -530,6 +536,8 @@ impl Offering for WithFeature {
     fn refusal(&self, _: &Task, _: &Row, _: &Member) -> Option<Refusal> {
         None
     }
+
+    fn heard(&self, _: &[&Tell]) {}
 
     fn at_work(&self, _: &Roster) -> Result<BTreeSet<String>, Refusal> {
         Ok(BTreeSet::new())
@@ -912,19 +920,41 @@ fn a_large_row_reaches_its_takers_once_its_design_left_it_one_piece() {
     }
 }
 
-/// Break: say nothing of a large row that has no design, and its lead never hears how to open one.
+/// Breaks: say nothing of a large row that has no design, or not how to open one; tell its lead while the command that wrote the
+/// row still opens it; or tell it again.
 #[test]
-fn a_large_row_without_a_design_is_told_to_its_lead_once() {
+fn a_large_row_without_a_design_is_told_to_its_lead_once_after_a_while() {
     let desk = Desk::waits(&[]);
     desk.heard();
     desk.after(&["| Last | free (developer) | | open | 13 |"]);
-    let Passed::Told(ids) = desk.pass(&[]) else {
-        panic!("the pass did not run")
+    let heard = |now: &str| {
+        let Passed::Told(ids) = desk.pass_at(now, &[]) else {
+            panic!("the pass did not run")
+        };
+        let sent = ids.into_iter().map(|id| desk.room.logged(id));
+        sent.map(|sent| (sent.to.join(" "), sent.text))
+            .collect::<Vec<_>>()
     };
-    let sent: Vec<_> = ids.into_iter().map(|id| desk.room.logged(id)).collect();
-    assert_eq!((sent.len(), sent[0].to.join(" ")), (1, LEAD.to_owned()));
-    desk.design_opens(pr!(31), "Last");
+    assert_eq!(heard(NOW), [], "its design may be on its way");
+    assert_eq!(heard("2026-12-18T10:02:59Z"), []);
+    let text = "Nobody can take a free row yet: row Last of T-0001 has 13 points, so it is designed before anybody builds it: \
+                `co pr design T-0001/Last` opens its design.";
+    assert_eq!(
+        heard("2026-12-18T10:03:00Z"),
+        [(LEAD.to_owned(), text.to_owned())]
+    );
+    assert_eq!(heard("2026-12-18T10:04:00Z"), []);
+}
+
+/// Break: tell the lead of a row whose design was linked a moment after the row was written.
+#[test]
+fn a_large_row_whose_design_comes_after_it_is_told_to_nobody() {
+    let desk = Desk::waits(&[]);
+    desk.heard();
+    desk.after(&["| Last | free (developer) | | open | 13 |"]);
     assert_eq!(desk.heard(), []);
+    desk.design_opens(pr!(31), "Last");
+    assert_eq!(desk.heard_at("2026-12-18T10:05:00Z"), []);
 }
 
 /// Break: keep how a row stood before its design through the owner's stop, and nobody hears of it once the stop ends.
@@ -1416,6 +1446,8 @@ impl Offering for Launched {
     fn refusal(&self, _: &Task, _: &Row, _: &Member) -> Option<Refusal> {
         self.refuses.map(Refusal::new)
     }
+
+    fn heard(&self, _: &[&Tell]) {}
 
     fn at_work(&self, _: &Roster) -> Result<BTreeSet<String>, Refusal> {
         let at_work = self.at_work.then(|| NEON.1.to_owned());

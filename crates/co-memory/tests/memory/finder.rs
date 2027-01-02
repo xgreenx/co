@@ -9,6 +9,7 @@ use std::{
         OpenOptions,
     },
     io::{
+        self,
         BufRead as _,
         BufReader,
         Write as _,
@@ -21,6 +22,7 @@ use std::{
     sync::{
         Arc,
         Mutex,
+        mpsc,
     },
     thread,
     time::{
@@ -901,19 +903,26 @@ fn a_look_outlives_no_daemon() -> Outcomes {
         .env(DIES, desk.home.path())
         .stdout(Stdio::null())
         .spawn()?;
-    let mut lines = BufReader::new(fs::File::open(&held)?);
-    let mut said = String::new();
-    lines.read_line(&mut said)?;
-    assert_eq!(said, "begun\n");
-    let began = Instant::now();
+    let (told, says) = mpsc::channel();
+    thread::spawn(move || {
+        let mut lines = BufReader::new(fs::File::open(&held)?);
+        loop {
+            let mut line = String::new();
+            lines.read_line(&mut line)?;
+            let is_end = line.is_empty();
+            if told.send(line).is_err() || is_end {
+                return io::Result::Ok(());
+            }
+        }
+    });
+    let begun = says.recv_timeout(SOON);
     daemon.kill()?;
     daemon.wait()?;
+    assert_eq!(begun.as_deref(), Ok("begun\n"), "the program is not noted");
 
     let _next = Looks::start(desk.looks(String::new(), SOON))?;
     // Its end comes once nobody holds the pipe.
-    said.clear();
-    lines.read_line(&mut said)?;
-    assert_eq!(said, "");
-    assert!(began.elapsed() < SOON, "{:?}", began.elapsed());
+    let ended = says.recv_timeout(SOON);
+    assert_eq!(ended.as_deref(), Ok(""), "the program outlives its daemon");
     Ok(())
 }

@@ -24,6 +24,7 @@ use co_cli::cmd::{
 };
 use co_core::{
     Build,
+    NOTES_FILE,
     PullRequestRef,
     SET_FILES,
     daemon::Serves as _,
@@ -293,7 +294,12 @@ fn the_files_that_the_daemon_takes_as_it_runs_are_all_tried_here() {
         .into_iter()
         .filter(|setting| setting.when_read() == Read::AsItRuns)
         .map(Setting::file);
-    let tried = PARTS.into_iter().chain(BUILT_ON).chain(SET_FILES);
+    // The limits keep the closed tasks that it names.
+    let tried = PARTS
+        .into_iter()
+        .chain(BUILT_ON)
+        .chain(SET_FILES)
+        .chain([NOTES_FILE]);
     assert_eq!(BTreeSet::from_iter(taken), BTreeSet::from_iter(tried));
 }
 

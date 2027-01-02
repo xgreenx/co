@@ -35,6 +35,11 @@ use crate::{
         Toolchain,
         Written as _,
     },
+    flows::{
+        CrateFlow,
+        Flows,
+        Staging,
+    },
     libraries::{
         Brought,
         Store,
@@ -75,6 +80,7 @@ use co_facts::{
     Facts,
     Kind,
     Parsed,
+    flow,
 };
 use serde::Deserialize;
 use serde_json::value::RawValue;
@@ -1204,6 +1210,10 @@ pub struct Compiled {
     pub(crate) parsed: Option<Parsed>,
     /// Why these were not read.
     pub(crate) unparsed: Option<NoPart>,
+    /// The code of the functions of each crate.
+    pub(crate) flows: Flows,
+    /// The folder in which their files lie.
+    pub(crate) staged: Option<PathBuf>,
     /// Whether other people wrote all of this.
     pub(crate) others: bool,
 }
@@ -1278,6 +1288,7 @@ impl Compiled {
         self.unread.extend(more.unread);
         self.beside.extend(more.beside);
         self.off.extend(more.off);
+        self.flows.extend(more.flows);
         self.said.join(more.said);
     }
 }
@@ -1305,6 +1316,8 @@ pub(crate) struct SoFar {
     left: Left,
     /// How many bytes of facts it may still read.
     room: u64,
+    /// Where it lays the code of functions; none where that is not asked for.
+    staging: Option<Staging>,
     /// The features of the settings that no package has yet.
     unknown: BTreeSet<Feature>,
     /// The incremental folders that the next build takes up.
@@ -1331,6 +1344,8 @@ struct Kept {
     untold: BTreeSet<String>,
     /// The crates of each workspace that was not read whole, by its folder: what did not compile now may with the next commit.
     broken: BTreeMap<PathBuf, BTreeSet<String>>,
+    /// The folder of each workspace of which nothing was read, and whether it may be at another time.
+    passed_over: BTreeMap<String, bool>,
     /// What cargo told of each workspace, a line for each part that it took.
     told: String,
 }
@@ -1350,6 +1365,7 @@ impl SoFar {
     /// Tells that nothing was read of the workspace of `folder`, and `why`. Before one was read it may be the one whose
     /// tests are run.
     fn leaves(&mut self, folder: String, why: NoPart) {
+        self.kept.passed_over.insert(folder.clone(), why.may_pass());
         let into = match self.done.is_empty() {
             true => &mut self.compiled.unread,
             false => &mut self.compiled.apart,
@@ -1474,6 +1490,12 @@ impl Build<'_> {
             done: BTreeSet::new(),
             left: Left::default(),
             room: self.read_by.limits.facts(),
+            staging: self
+                .read_by
+                .functions
+                .then(|| Staging::fresh(self.folder, self.read_by.limits.facts()))
+                .transpose()
+                .map_err(io_at(self.folder))?,
             unknown: self.read_by.features.clone(),
             kept: Kept::default(),
             copy,
@@ -1546,17 +1568,25 @@ impl Build<'_> {
             fs::remove_file(&again).map_err(io_at(&again))?;
         }
         let mut compiled = so_far.compiled;
+        compiled.staged = so_far.staging.map(Staging::into_folder);
         if !so_far.passed_over {
             compiled.unknown = so_far.unknown;
         }
-        // Of a workspace that may be read at another time it is not known which folders are its own. Where none was read, the
-        // commit that mends it takes up each folder.
-        let mut unread = compiled.unread.values().chain(compiled.apart.values());
-        if !so_far.done.is_empty()
-            && unread.all(|why| matches!(why, NoPart::InCommit(_) | NoPart::Ignored(_)))
-            && let Err(error) = self.keep(&so_far.kept)
-        {
-            tracing::warn!(%error, "what no build takes up stays");
+        // Where none was read, the commit that mends it takes up each folder.
+        if !so_far.done.is_empty() {
+            let locks = self.unread_locks(&so_far.kept, so_far.copy.checkout());
+            let mut unread = compiled.unread.values().chain(compiled.apart.values());
+            // Of a workspace that may be read at another time it is not known which incremental folders are its own.
+            let is_settled = !unread.any(NoPart::may_pass);
+            let kept =
+                self.keep_packages(&so_far.kept, locks)
+                    .and_then(|()| match is_settled {
+                        true => self.keep_incremental(&so_far.kept),
+                        false => Ok(()),
+                    });
+            if let Err(error) = kept {
+                tracing::warn!(%error, "what no build takes up stays");
+            }
         }
         let missing = [&compiled.unread, &compiled.apart, &compiled.no_tests];
         if missing.iter().any(|parts| !parts.is_empty()) {
@@ -1577,21 +1607,36 @@ impl Build<'_> {
         Ok(compiled)
     }
 
-    /// Removes the incremental folders of earlier builds but for those `kept`, and where each workspace was read whole what they
-    /// compiled of packages that have another name by now, with the checkouts of those from git.
-    fn keep(&self, kept: &Kept) -> io::Result<()> {
+    /// The `Cargo.lock` of each workspace in `checkout` that was not read whole; none where one does not read that may be built
+    /// at another time.
+    fn unread_locks(&self, kept: &Kept, checkout: &Path) -> Option<Vec<Lock>> {
+        let broken = kept.broken.keys().map(|folder| self.lock(folder));
+        let passed_over = kept.passed_over.iter().filter_map(|(folder, may_pass)| {
+            let lock = self.lock(&checkout.join(folder));
+            (lock.is_some() || *may_pass).then_some(lock)
+        });
+        broken.chain(passed_over).collect()
+    }
+
+    /// Removes what earlier builds compiled of packages that have another name by now, with the checkouts of those from git, but
+    /// for what the lock files of the `unread` workspaces name. All of it stays where these are not known.
+    fn keep_packages(&self, kept: &Kept, unread: Option<Vec<Lock>>) -> io::Result<()> {
+        let Some(unread) = unread else {
+            return Ok(());
+        };
         let folder = self.folder.canonicalize()?;
-        let target = folder.join("target");
-        if kept.broken.is_empty() {
-            let last = LastBuild {
-                target: &target,
-                profile: "debug",
-                told: kept.told.as_bytes(),
-            };
-            last.stays_of_commits()?;
-            last.checkouts_stay(&folder.join(STORE))?;
-        }
-        let folder = target.join("debug/incremental");
+        let last = LastBuild {
+            target: &folder.join("target"),
+            profile: "debug",
+            told: kept.told.as_bytes(),
+        };
+        last.stays_of_commits(&unread.iter().flat_map(Lock::of_no_registry).collect())?;
+        last.checkouts_stay(&folder.join(STORE), &unread)
+    }
+
+    /// Removes the incremental folders of earlier builds but for those `kept`.
+    fn keep_incremental(&self, kept: &Kept) -> io::Result<()> {
+        let folder = self.folder.canonicalize()?.join("target/debug/incremental");
         // The code that was compiled writes there too, and a link of its would lead out of the folder.
         if !folder.exists() || folder.canonicalize()? != folder {
             return Ok(());
@@ -1888,7 +1933,7 @@ impl Build<'_> {
             }
         }
         for message in messages {
-            self.take(message, &workspace, &mut read)?;
+            self.take(message, &workspace, &mut read, so_far.staging.as_mut())?;
         }
         // The next build compiles it both ways again, whichever is taken.
         so_far.kept.folders.append(&mut read.kept.folders);
@@ -1938,6 +1983,7 @@ impl Build<'_> {
         message: Message,
         workspace: &Workspace,
         read: &mut Read,
+        staging: Option<&mut Staging>,
     ) -> Result<(), CompileError> {
         let Some(id) = message.package_id else {
             return Ok(());
@@ -1969,10 +2015,15 @@ impl Build<'_> {
         }
         if built.kind.iter().any(|kind| kind == "custom-build") {
             // Cargo runs the driver for its members alone: the script of another package has no facts.
-            let (_, facts) = self.told(message.filenames.first(), &name, read)?;
+            let (file, facts) = self.told(message.filenames.first(), &name, read)?;
             let Some(mut facts) = facts else {
                 return Ok(());
             };
+            if let Some(root) = workspace.within(&built.src_path) {
+                let code =
+                    self.code_of([&name, &package, root], (&file, &facts), staging);
+                read.compiled.flows.extend(code);
+            }
             if let Some((folder, script)) = workspace.script_of(&id) {
                 let known = read.compiled.builds.entry(folder).or_insert(script);
                 for item in &facts.items {
@@ -2011,6 +2062,8 @@ impl Build<'_> {
             read.compiled.unread.insert(root.to_owned(), why);
             return Ok(());
         }
+        let code = self.code_of([&name, &package, root], (&file, &facts), staging);
+        read.compiled.flows.extend(code);
         workspace.keeps_ours(&mut facts);
         // What a build script writes stands in no file of the repository.
         let items = mem::take(&mut facts.items);
@@ -2039,6 +2092,25 @@ impl Build<'_> {
         };
         read.compiled.facts.entry(target).or_default().push(facts);
         Ok(())
+    }
+
+    /// The code of the functions of a crate, by its name, its package and its first file, whose `facts` lie in `file`; none where
+    /// nobody asks for it.
+    fn code_of(
+        &self,
+        [name, package, root]: [&str; 3],
+        (file, facts): (&Path, &Facts),
+        staging: Option<&mut Staging>,
+    ) -> Option<CrateFlow> {
+        let staging = staging?;
+        let code = file.with_extension(flow::ENDING).open_below(self.folder);
+        Some(CrateFlow {
+            name: name.to_owned(),
+            package: package.to_owned(),
+            root: root.to_owned(),
+            with_tests: facts.with_tests,
+            code: staging.lay(facts, code),
+        })
     }
 
     /// The file of the facts of the crate `name`, of which the build `made` a file, and what they are; none where the driver
@@ -2195,8 +2267,14 @@ impl Build<'_> {
         ] {
             env.0.insert(name.into(), value);
         }
-        if fenced.is_none() {
-            // A cache of whole crates, which a machine may name for every build, refuses incremental ones.
+        // What this process was started with says nothing of it.
+        env.0.remove(OsStr::new(flow::ASKED));
+        if self.read_by.functions {
+            env.0.insert(flow::ASKED.into(), "1".into());
+        }
+        if fenced.is_none() || self.whose.wall() == Wall::Callers {
+            // A cache of whole crates, which a machine may name for every build, refuses incremental ones. Only our own fence
+            // keeps the settings above the folder from cargo.
             env.0.insert("RUSTC_WRAPPER".into(), "".into());
         }
         Ok(env)

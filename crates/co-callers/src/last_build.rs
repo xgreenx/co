@@ -1,7 +1,11 @@
 //! What cargo compiled of packages that change often. Cargo names a package anew where its version or one that it uses changes,
 //! and leaves what it compiled by the name before.
 
-use crate::fenced::Written as _;
+use crate::{
+    fenced::Written as _,
+    lints::Lock,
+};
+use co_core::IfThere as _;
 use co_sys::OwnFolder as _;
 use serde::Deserialize;
 use std::{
@@ -18,6 +22,9 @@ use std::{
     },
     time::SystemTime,
 };
+
+/// The file by which cargo takes a checkout for whole.
+const LAID: &str = ".cargo-ok";
 
 /// The last build of a folder, with nothing of it running.
 #[derive(Clone, Copy, Debug)]
@@ -90,21 +97,23 @@ impl LastBuild<'_> {
             return Ok(());
         };
         build.with_file_name("incremental").leave()?;
-        self.renew(&build, Part::is_own)
+        self.renew(&build, Part::is_own, &BTreeSet::new())
     }
 
     /// Removes what builds before it compiled of the checkout's packages and of those that a commit of their repository names:
     /// with each new commit cargo compiles all of such a repository again beside the old. Those of a registry stay.
-    pub fn stays_of_commits(&self) -> io::Result<()> {
+    /// So does all of each package that is `named` by a workspace that it did not read whole: which of its folders that one
+    /// takes is not known.
+    pub fn stays_of_commits(&self, named: &BTreeSet<&str>) -> io::Result<()> {
         let Some(build) = self.build()? else {
             return Ok(());
         };
-        self.renew(&build, |part| part.is_own() || part.is_by_commit())
+        self.renew(&build, |part| part.is_own() || part.is_by_commit(), named)
     }
 
-    /// Removes each checkout below `store`, the cargo home of these builds alone, of a commit from which it took nothing. What
-    /// git fetched stays, so cargo lays one that is named again without a network.
-    pub(crate) fn checkouts_stay(&self, store: &Path) -> io::Result<()> {
+    /// Removes each checkout below `store`, the cargo home of these builds alone, of a commit from which it took nothing and
+    /// that none of the `unread` names. What git fetched stays, so cargo lays one that is named again without a network.
+    pub(crate) fn checkouts_stay(&self, store: &Path, unread: &[Lock]) -> io::Result<()> {
         let checkouts = store.join("git/checkouts");
         // Build scripts of packages from git may write there.
         if !checkouts.exists() || checkouts.canonicalize()? != checkouts {
@@ -125,9 +134,24 @@ impl LastBuild<'_> {
             if !repository.file_type()?.is_dir() {
                 continue;
             }
-            let commits = named.get(&repository.file_name()).into_iter().flatten();
-            let commits: Vec<&str> = commits.map(String::as_str).collect();
-            repository.path().keep_only(&commits)?;
+            let mut stays = named.remove(&repository.file_name()).unwrap_or_default();
+            let repository = repository.path();
+            repository.open_own();
+            for checkout in fs::read_dir(&repository)? {
+                let checkout = checkout?;
+                let name = checkout.file_name().to_string_lossy().into_owned();
+                // Cargo names it by the first letters of its commit.
+                let mut commits = unread.iter().flat_map(Lock::commits);
+                if commits.any(|commit| commit.starts_with(name.as_str())) {
+                    stays.insert(name);
+                } else if !stays.contains(&name) && checkout.file_type()?.is_dir() {
+                    // Without it cargo lays the checkout anew, where the removal is cut short.
+                    checkout.path().open_own();
+                    fs::remove_file(checkout.path().join(LAID)).if_there()?;
+                }
+            }
+            let stays: Vec<&str> = stays.iter().map(String::as_str).collect();
+            repository.keep_only(&stays)?;
         }
         Ok(())
     }
@@ -140,10 +164,16 @@ impl LastBuild<'_> {
         Ok(is_own.then_some(build))
     }
 
-    /// Removes from the folder `build` what it did not take of each package of which a part `renews`.
-    fn renew(&self, build: &Path, renews: impl Fn(&Part) -> bool) -> io::Result<()> {
+    /// Removes from the folder `build` what it did not take of each package of which a part `renews` and that is not
+    /// `named`.
+    fn renew(
+        &self,
+        build: &Path,
+        renews: impl Fn(&Part) -> bool,
+        named: &BTreeSet<&str>,
+    ) -> io::Result<()> {
         for (package, took) in self.took(build, renews) {
-            if !took.renews {
+            if !took.renews || named.contains(&*package) {
                 continue;
             }
             let package = build.join(package);

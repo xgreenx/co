@@ -1,0 +1,323 @@
+//! What stands in a crate's files behind a condition that does not hold.
+
+use std::{
+    mem,
+    path::{
+        Path,
+        PathBuf,
+    },
+};
+
+use co_facts::flow::LeftOut;
+use rustc_ast::{
+    Arm,
+    AssocItem,
+    Attribute,
+    CRATE_NODE_ID,
+    ExprField,
+    FieldDef,
+    HasAttrs as _,
+    Inline,
+    Item,
+    ItemKind,
+    MacCall,
+    ModKind,
+    Param,
+    PatField,
+    Stmt,
+    StmtKind,
+    Variant,
+    attr::data_structures::CfgEntry,
+    tokenstream::{
+        TokenStream,
+        TokenTree,
+    },
+    visit::{
+        self,
+        AssocCtxt,
+        Visitor,
+    },
+};
+use rustc_attr_ir::target::{
+    AstTarget,
+    Target,
+};
+use rustc_attr_parsing::{
+    AttributeParser,
+    AttributeSafety,
+    CFG_TEMPLATE,
+    ShouldEmit,
+    eval_config_entry,
+    parse_cfg,
+    parser::AllowExprMetavar,
+};
+use rustc_parse::lexer::StripTokens;
+use rustc_session::Session;
+use rustc_span::{
+    SourceFile,
+    Span,
+    sym,
+};
+
+use super::bodies::Reader;
+
+impl Reader<'_> {
+    /// Takes in what `file` holds and the crate has not.
+    pub(crate) fn leave_out(&mut self, file: &SourceFile) {
+        let sess = self.tcx.sess;
+        let Some(text) = &file.src else {
+            return;
+        };
+        let parser = rustc_parse::new_parser_from_source_str(
+            &sess.psess,
+            file.name.clone(),
+            text.to_string(),
+            StripTokens::ShebangAndFrontmatter,
+        );
+        let mut parser = match parser {
+            Ok(parser) => parser,
+            Err(errors) => return errors.into_iter().for_each(|error| error.cancel()),
+        };
+        let code = match parser.parse_crate_mod() {
+            Ok(code) => code,
+            // A piece that a build script wrote is no whole file.
+            Err(error) => return error.cancel(),
+        };
+        let path = PathBuf::from(file.name.prefer_local_unconditionally().to_string());
+        let is_root = sess
+            .local_crate_source_file()
+            .and_then(|root| root.local_path().map(Path::to_owned))
+            .is_some_and(|root| root == path);
+        let holds_modules = is_root || path.file_name() == Some("mod.rs".as_ref());
+        let beside = path.parent().unwrap_or(&path).to_owned();
+        let mut left = Left {
+            sess,
+            folder: match holds_modules {
+                true => beside.clone(),
+                false => path.with_extension(""),
+            },
+            beside,
+            found: Vec::new(),
+        };
+        visit::walk_crate(&mut left, &code);
+        for found in left.found {
+            let (file, line, last) = self.lines(found.span);
+            let module = found.module.map(|module| module.display().to_string());
+            let out = LeftOut {
+                file: self.draft.name(file),
+                line,
+                last,
+                name: found.name.map(|name| self.draft.name(name)),
+                needs: found.needs.map(|needs| self.draft.name(needs)),
+                test: found.test,
+                module: module.map(|module| self.draft.name(module)),
+            };
+            self.draft.left_out.push(out);
+        }
+    }
+}
+
+/// What is left out of a file.
+struct Left<'s> {
+    sess: &'s Session,
+    /// The folder of the file.
+    beside: PathBuf,
+    /// The folder for the files of a module that is named here.
+    folder: PathBuf,
+    found: Vec<Found>,
+}
+
+struct Found {
+    span: Span,
+    name: Option<String>,
+    needs: Option<String>,
+    test: bool,
+    module: Option<PathBuf>,
+}
+
+impl Left<'_> {
+    /// Whether one of `attributes` leaves out what stands below them, which it then takes in.
+    fn leaves(
+        &mut self,
+        attributes: &[Attribute],
+        span: Span,
+        name: Option<String>,
+        module: Option<PathBuf>,
+    ) -> bool {
+        let needs = attributes.iter().find_map(|one| {
+            let needs = one.condition(self.sess)?;
+            let holds = eval_config_entry(self.sess, &needs).as_bool();
+            (!holds).then(|| (one.span, needs.needs_test()))
+        });
+        let Some((needs, test)) = needs else {
+            return false;
+        };
+        let needs = self.sess.source_map().span_to_snippet(needs);
+        self.found.push(Found {
+            span,
+            name,
+            needs: Some(needs.unwrap_or_default()),
+            test,
+            module,
+        });
+        true
+    }
+
+    /// The path that the files of this module begin with, where it has files of its own.
+    fn module(&self, item: &Item) -> Option<PathBuf> {
+        let ItemKind::Mod(_, name, ModKind::Unloaded) = &item.kind else {
+            return None;
+        };
+        let given = item.attrs.iter().filter(|one| one.has_name(sym::path));
+        let given = given.filter_map(|one| one.value_str()).next();
+        Some(match given {
+            Some(path) => self.beside.join(path.as_str()).with_extension(""),
+            None => self.folder.join(name.as_str()),
+        })
+    }
+}
+
+impl<'ast> Visitor<'ast> for Left<'_> {
+    fn visit_item(&mut self, item: &'ast Item) {
+        let name = item.kind.ident().map(|name| name.to_string());
+        if self.leaves(&item.attrs, item.span, name, self.module(item)) {
+            return;
+        }
+        if let ItemKind::Mod(_, name, ModKind::Loaded(_, Inline::Yes, _)) = &item.kind {
+            let within = self.folder.join(name.as_str());
+            let around = mem::replace(&mut self.folder, within);
+            visit::walk_item(self, item);
+            self.folder = around;
+        } else {
+            visit::walk_item(self, item);
+        }
+    }
+
+    fn visit_assoc_item(&mut self, item: &'ast AssocItem, context: AssocCtxt) {
+        let name = item.kind.ident().map(|name| name.to_string());
+        if !self.leaves(&item.attrs, item.span, name, None) {
+            visit::walk_assoc_item(self, item, context);
+        }
+    }
+
+    fn visit_stmt(&mut self, statement: &'ast Stmt) {
+        // An item tells of itself.
+        if matches!(statement.kind, StmtKind::Item(_))
+            || !self.leaves(statement.attrs(), statement.span, None, None)
+        {
+            visit::walk_stmt(self, statement);
+        }
+    }
+
+    fn visit_variant(&mut self, variant: &'ast Variant) {
+        let name = Some(variant.ident.to_string());
+        if !self.leaves(&variant.attrs, variant.span, name, None) {
+            visit::walk_variant(self, variant);
+        }
+    }
+
+    fn visit_field_def(&mut self, field: &'ast FieldDef) {
+        let name = field.ident.map(|name| name.to_string());
+        if !self.leaves(&field.attrs, field.span, name, None) {
+            visit::walk_field_def(self, field);
+        }
+    }
+
+    fn visit_expr_field(&mut self, field: &'ast ExprField) {
+        let name = Some(field.ident.to_string());
+        if !self.leaves(&field.attrs, field.span, name, None) {
+            visit::walk_expr_field(self, field);
+        }
+    }
+
+    fn visit_pat_field(&mut self, field: &'ast PatField) {
+        let name = Some(field.ident.to_string());
+        if !self.leaves(&field.attrs, field.span, name, None) {
+            visit::walk_pat_field(self, field);
+        }
+    }
+
+    fn visit_param(&mut self, given: &'ast Param) {
+        if !self.leaves(&given.attrs, given.span, None, None) {
+            visit::walk_param(self, given);
+        }
+    }
+
+    fn visit_mac_call(&mut self, call: &'ast MacCall) {
+        if call.args.tokens.names_cfg() {
+            self.found.push(Found {
+                span: call.span(),
+                name: call.path.segments.last().map(|last| last.ident.to_string()),
+                needs: None,
+                test: false,
+                module: None,
+            });
+        }
+    }
+
+    fn visit_arm(&mut self, arm: &'ast Arm) {
+        if !self.leaves(&arm.attrs, arm.span, None, None) {
+            visit::walk_arm(self, arm);
+        }
+    }
+}
+
+trait NamesCfg {
+    /// Whether `cfg` stands among these words.
+    fn names_cfg(&self) -> bool;
+}
+
+impl NamesCfg for TokenStream {
+    fn names_cfg(&self) -> bool {
+        self.iter().any(|one| match one {
+            TokenTree::Token(word, _) => word.is_ident_named(sym::cfg),
+            TokenTree::Delimited(.., within) => within.names_cfg(),
+        })
+    }
+}
+
+trait Attributes {
+    /// What this attribute asks, where it is a `cfg`.
+    fn condition(&self, sess: &Session) -> Option<CfgEntry>;
+}
+
+impl Attributes for Attribute {
+    fn condition(&self, sess: &Session) -> Option<CfgEntry> {
+        if !self.has_name(sym::cfg) {
+            return None;
+        }
+        AttributeParser::parse_single(
+            sess,
+            self,
+            self.span,
+            CRATE_NODE_ID,
+            AstTarget::None(Target::Crate),
+            None,
+            ShouldEmit::Nothing,
+            parse_cfg,
+            &CFG_TEMPLATE,
+            AllowExprMetavar::Yes,
+            AttributeSafety::Normal,
+        )
+    }
+}
+
+trait Condition {
+    /// Whether it holds in a test alone.
+    fn needs_test(&self) -> bool;
+}
+
+impl Condition for CfgEntry {
+    fn needs_test(&self) -> bool {
+        match self {
+            CfgEntry::All(all, _) => all.iter().any(Condition::needs_test),
+            CfgEntry::Any(any, _) => {
+                !any.is_empty() && any.iter().all(Condition::needs_test)
+            }
+            CfgEntry::NameValue { name, value, .. } => {
+                *name == sym::test && value.is_none()
+            }
+            CfgEntry::Not(..) | CfgEntry::Bool(..) | CfgEntry::Version(..) => false,
+        }
+    }
+}

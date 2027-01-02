@@ -22,7 +22,10 @@ use std::{
     time::Instant,
 };
 
-use co_core::StartsAlone as _;
+use co_core::{
+    LeadsGroup as _,
+    StartsAlone as _,
+};
 use nix::{
     errno::Errno,
     sys::signal::{
@@ -143,7 +146,10 @@ impl Timeout {
             if let (Some(at), Some((_, signal))) = (ends, next)
                 && at <= Instant::now()
             {
-                group.stop(signal.0);
+                match signal.0 {
+                    Signal::SIGKILL => child.kill_group(),
+                    signal => group.stop(signal),
+                }
                 timed_out = true;
                 next = stops.next();
                 ends = next.and_then(|(limit, _)| limit).and_then(Limit::ends);

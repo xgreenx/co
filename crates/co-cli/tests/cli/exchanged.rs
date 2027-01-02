@@ -107,7 +107,6 @@ use co_review::{
     fresh::{
         FreshAsk,
         FreshRoute,
-        KEEPS,
         Over,
         ShortensRoute,
     },
@@ -406,14 +405,14 @@ impl Case {
     }
 
     /// The line of a call that read `tokens`.
-    fn call(tokens: u64) -> String {
+    pub(crate) fn call(tokens: u64) -> String {
         let now = At::from(jiff::Timestamp::now());
         let usage = format!(r#"{{"usage":{{"cache_read_input_tokens":{tokens}}}}}"#);
         format!(r#"{{"type":"assistant","timestamp":"{now}","message":{usage}}}"#) + "\n"
     }
 
     /// The member's conversation holds `lines`.
-    fn holds(&self, lines: &str) -> Outcome {
+    pub(crate) fn holds(&self, lines: &str) -> Outcome {
         let project = Home::at(self.home.path()).claude_projects().join("dev");
         fs::create_dir_all(&project)?;
         Ok(fs::write(project.join(format!("{RUNS}.jsonl")), lines)?)
@@ -536,14 +535,14 @@ fn a_member_is_written_down_for_the_conversation_that_its_processes_run() -> Out
 fn a_conversation_past_its_roles_size_is_shortened() -> Outcome {
     let case = Case::open()?;
     let sized = case.shortens_at_300_000()?;
-    case.runs()?;
+    case.has_two_rows()?;
     let now = At::from(jiff::Timestamp::now());
     let call = Case::call;
     let holds = |lines: &str| case.holds(lines);
     let shortens = || case.asks::<ShortensRoute>(&RUNS.to_owned());
-    assert_eq!(shortens()?, None, "it holds nothing yet");
+    assert!(!shortens()?, "it holds nothing yet");
     holds(&call(300_000))?;
-    assert_eq!(shortens()?, None, "it is at the size");
+    assert!(!shortens()?, "it is at the size");
     holds(&call(300_001))?;
     let id = case.room.read(Mailroom::next_id);
     let ask = format!(
@@ -551,16 +550,56 @@ fn a_conversation_past_its_roles_size_is_shortened() -> Outcome {
     );
     case.room
         .add(vec![Record::Sent(serde_json::from_str(&ask)?)])?;
-    assert_eq!(shortens()?.as_deref(), Some(KEEPS));
-    assert_eq!(case.asks::<ShortensRoute>(&OTHER.to_owned())?, None);
+    assert!(shortens()?);
+    assert!(!case.asks::<ShortensRoute>(&OTHER.to_owned())?);
     let boundary = r#"{"type":"system","subtype":"compact_boundary"}"#;
     holds(&format!("{}{boundary}\n", call(300_001)))?;
-    assert_eq!(shortens()?, None, "it was compacted");
+    assert!(!shortens()?, "it was compacted");
     holds(&format!("{}{boundary}\n{}", call(300_001), call(300_002)))?;
-    assert_eq!(shortens()?.as_deref(), Some(KEEPS), "it grew again");
+    assert!(shortens()?, "it grew again");
     let given = fs::read_to_string(&sized)?;
     fs::write(&sized, given.replacen("compact_at = 300000\n", "", 1))?;
-    assert_eq!(shortens()?, None, "its role names no size");
+    assert!(!shortens()?, "its role names no size");
+    Ok(())
+}
+
+/// A member goes from its row to a review and back, in a conversation as long each time. Breaks: shorten the one of the review,
+/// which has room for the whole change; keep the one of the row, or the only one of a chat that nobody exchanges; or sum up one
+/// whose row has ended, which nobody goes on with.
+#[test]
+fn the_size_goes_by_what_the_conversation_is_for() -> Outcome {
+    let case = Case::open()?;
+    case.shortens_at_300_000()?;
+    case.has_two_rows()?;
+    case.holds(&Case::call(300_001))?;
+    let shortens = || case.asks::<ShortensRoute>(&RUNS.to_owned());
+    let work = |row: &str| -> Outcome<Action> {
+        Ok(format!("developer/work/{}/{row}", case.task).parse()?)
+    };
+    let knows = |actions: &[Action]| {
+        case.logs(Change::Holds(Holds {
+            at: BEGAN.parse()?,
+            session: DEV.to_owned(),
+            conversation: RUNS.to_owned(),
+            actions: actions.to_vec(),
+            begun: true,
+            given: Vec::new(),
+        }))
+    };
+    let review = Action::review("developer", pull(URL).into());
+    assert!(shortens()?, "it works on a row");
+    knows(slice::from_ref(&review))?;
+    assert!(!shortens()?, "it reviews");
+    knows(&[work("Page")?])?;
+    assert!(shortens()?, "it is back at the row");
+    knows(&[work("Gone")?])?;
+    assert!(!shortens()?, "its row is over");
+    knows(&[work("Gone")?, work("Wire")?])?;
+    assert!(shortens()?, "one of two goes on");
+    knows(slice::from_ref(&review))?;
+    let exchange = case.folder.suite().root().join("settings/exchange.toml");
+    fs::write(&exchange, "for = []\nbegins = \"begins.jsonl\"\n")?;
+    assert!(shortens()?, "it has one conversation for all");
     Ok(())
 }
 
@@ -634,7 +673,7 @@ fn a_next_row_goes_on_before_a_review() -> Outcome {
         case.shortens_at_300_000()?;
         case.holds(&Case::call(300_001))?;
         let shortens = case.asks::<ShortensRoute>(&RUNS.to_owned())?;
-        assert_eq!(shortens.is_none(), is_exchanged, "{shortens:?}");
+        assert_eq!(shortens, !is_exchanged);
         let moves = || -> Outcome<Vec<String>> {
             let next = case.chats().next(&BTreeMap::new(), &|_| true)?.into_iter();
             Ok(next.map(|next| next.session).collect())

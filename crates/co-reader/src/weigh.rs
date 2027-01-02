@@ -2,7 +2,6 @@
 //! session is given it. The count is free.
 
 use std::{
-    collections::BTreeMap,
     io::{
         self,
         Write as _,
@@ -180,7 +179,7 @@ impl Answerer {
             // Time for the second try.
             .command(WITHIN.saturating_add(Duration::from_secs(5)))
             .cwd(&self.folder)
-            .env(Env(BTreeMap::new()));
+            .env(Env::system());
         let done = self.runner.run(&command)?;
         if !done.succeeded() {
             let said = String::from_utf8_lossy(&done.stderr).trim().to_owned();

@@ -17,6 +17,7 @@ use co_core::{
         StoreId,
     },
 };
+use co_ledger::stages::Standing;
 use co_messages::{
     answer::Identify,
     messages::room::Room,
@@ -25,7 +26,6 @@ use co_review::{
     fresh::{
         FreshAsk,
         FreshRoute,
-        KEEPS,
         Over,
         Shortened,
         ShortenedRoute,
@@ -41,7 +41,11 @@ use co_review::{
 };
 use co_session::transcript::Transcript;
 use co_store::{
-    action::Endings,
+    action::{
+        Act,
+        Action,
+        Endings,
+    },
     exchanges::Exchanges,
     roster::{
         Began,
@@ -166,28 +170,34 @@ impl Freshness {
         Ok(())
     }
 
-    /// What the summary of `conversation` keeps, which the member that `caller` asks for runs, where that is longer than its role's
-    /// may be by the settings; none for any other, and for one that its chat is about to leave.
-    fn shortens(
-        &self,
-        caller: &Caller,
-        conversation: &str,
-    ) -> Result<Option<String>, Refusal> {
+    /// Whether `conversation`, which the member that `caller` asks for runs, is longer than its role's may be by the settings. Never
+    /// for any other, for one that its chat is about to leave, for that of a review, which has room for the whole change, and for
+    /// one in which nothing is left to do.
+    fn shortens(&self, caller: &Caller, conversation: &str) -> Result<bool, Refusal> {
         let session = self.identify.asking(caller)?.member;
         let roster = self.store.reading().roster()?;
         let running = roster.running.get(session.as_str());
         let runs = running.is_some_and(|running| running.conversation == conversation);
         let member = roster.by_session(session.as_str());
         let Some(member) = member.filter(|_| runs) else {
-            return Ok(None);
+            return Ok(false);
         };
         let size = self.looks.settings().build.compaction(Some(&member.role))?;
         let Some(size) = size.filter(Compaction::is_by_co) else {
-            return Ok(None);
+            return Ok(false);
         };
+        let known = roster.known_to(session.as_str(), conversation);
+        let reviews = Action::keeper(known).is_some_and(|one| one.reviewed().is_some());
+        // Whoever keeps one conversation for all work has no other one for a review.
+        if reviews
+            && Exchanges::chats(&self.looks.settings(), &roster)?
+                .contains(session.as_str())
+        {
+            return Ok(false);
+        }
         let have = self.looks.assignments(&roster)?;
         if have.next(session.as_str()).is_some() {
-            return Ok(None);
+            return Ok(false);
         }
         let unread =
             |error| Refusal::new(format!("the conversation did not read: {error}"));
@@ -198,8 +208,30 @@ impl Freshness {
             Some(transcript) => transcript.context().map_err(unread)?,
             None => None,
         };
-        let is_due = tokens.is_some_and(|tokens| size.is_due(tokens));
-        Ok(is_due.then(|| KEEPS.to_owned()))
+        Ok(tokens.is_some_and(|tokens| size.is_due(tokens)) && !self.is_done(known)?)
+    }
+
+    /// Whether nothing is left to do in a conversation that was given all of `known`, whose summary nobody would go on with: each is
+    /// over, or is the work on a row that waits for its merge alone.
+    fn is_done(&self, known: &[Action]) -> Result<bool, Refusal> {
+        let mut endings = Endings::of(self.store.reading());
+        let mut open = Vec::new();
+        for action in known {
+            if !endings.is_over(action).map_err(Refusal::of)? {
+                open.push(action);
+            }
+        }
+        if open.is_empty() {
+            return Ok(!known.is_empty());
+        }
+        let stages = self.looks.stages();
+        Ok(open.iter().all(|action| match &action.act {
+            Act::Work(row) => stages
+                .as_ref()
+                .and_then(|stages| stages.rows.get(row))
+                .is_some_and(Standing::awaits_merge),
+            _ => false,
+        }))
     }
 
     /// Logs what became of the shortening that the member of `caller` was asked for.

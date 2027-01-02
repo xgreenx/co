@@ -216,8 +216,8 @@ impl Send {
         format!(
             "An FYI: it needs no answer, so it never keeps the recipient busy nor stays an open ask, and it rides with the \
              recipient's next prompt. Unread for {} minutes, it wakes a recipient whose session is down. With `--re`, an \
-             acknowledgement: it closes the ask and rides with the asker's next wake; an answer that unblocks the asker \
-             goes without it, and prompts",
+             acknowledgement: it closes the ask and rides with the asker's next wake. An answer to an `--ask` prompts the \
+             asker with it too, and any other that unblocks them goes without it; `co msg taken` alone wakes nobody",
             OVERDUE.as_secs() / 60
         )
     }

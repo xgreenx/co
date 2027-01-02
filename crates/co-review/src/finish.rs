@@ -780,6 +780,7 @@ impl Company<'_> {
             took_over: None,
             owes: Vec::new(),
             lost: Vec::new(),
+            audits: Vec::new(),
         };
         let of = Subtask {
             task: task_id.clone(),

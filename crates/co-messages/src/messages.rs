@@ -612,8 +612,8 @@ pub struct Prompt {
     pub wait: Duration,
     /// The visible prompt.
     pub reminder: String,
-    /// What the summary of its conversation keeps, which is shortened before the messages come; none where it stays as it is.
-    pub compact: Option<String>,
+    /// Whether its conversation is shortened before the messages come.
+    pub compact: bool,
 }
 
 /// What stands between the number of a prompt's messages and their names.
@@ -628,6 +628,7 @@ struct PromptLine<'a> {
     ids: &'a [MessageId],
     wait_s: u64,
     reminder: &'a str,
+    /// The arguments of the mod's `/compact`: none, so that the summary is Claude Code's own.
     #[serde(skip_serializing_if = "Option::is_none")]
     compact: Option<&'a str>,
 }
@@ -643,7 +644,7 @@ impl Prompt {
             ids: envelopes().map(|envelope| envelope.id).collect(),
             wait: Duration::ZERO,
             reminder: format!("{}{NAMES}{}{BESIDE}", named.len(), named.join(", ")),
-            compact: None,
+            compact: false,
         }
     }
 
@@ -680,7 +681,7 @@ impl Prompt {
             ids: &self.ids,
             wait_s,
             reminder: &self.reminder,
-            compact: self.compact.as_deref(),
+            compact: self.compact.then_some(""),
         })
     }
 }

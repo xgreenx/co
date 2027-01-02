@@ -96,6 +96,7 @@ use co_sys::{
     Bytes,
     FreeSpace as _,
     NewSession as _,
+    OwnFolder as _,
     Size,
 };
 use co_watch::{
@@ -123,6 +124,7 @@ pub mod beside;
 use beside::{
     Asked,
     Beside,
+    HoldsCode as _,
 };
 
 /// The clippy of ours that a program carries. Two builds of one source differ in their bytes and say the same, so what it is
@@ -393,6 +395,9 @@ impl Compiles for OwnCompiler {
         if let Err(error) = self.let_go_but(open) {
             tracing::warn!(%error, "what the builds of repositories out of work left stays");
         }
+        if let Err(error) = self.make_room() {
+            tracing::warn!(%error, "what the builds left stays on a disk that may lack room");
+        }
     }
 
     fn keep_runs_of(&self, open: &BTreeMap<Repo, BTreeSet<u64>>) {
@@ -566,11 +571,21 @@ impl Site {
         Ok(())
     }
 
-    /// Deletes each folder that was put aside, one that a daemon left at its end too. It needs no turn.
+    /// Deletes each folder that was put aside, and each of code that an index had: those alone that a daemon left at its end.
+    /// It needs no turn.
     fn delete_aside(&self) -> io::Result<()> {
         let folders = Folders::of(&self.of_repo)?.into_iter();
         for folder in folders.filter(|folder| folder.is_aside()) {
             folder.let_go();
+        }
+        let Some(entries) = fs::read_dir(&self.of_repo).if_there()? else {
+            return Ok(());
+        };
+        for entry in entries {
+            let path = entry?.path();
+            if path.is_left() {
+                path.remove_own()?;
+            }
         }
         Ok(())
     }
@@ -588,11 +603,12 @@ impl OwnCompiler {
             .collect()
     }
 
-    /// Those that turn its features on.
+    /// Those that turn its features on, and have it keep the code of its functions.
     fn features(by: &ReadBy) -> impl Iterator<Item = String> {
         by.features
             .iter()
             .map(|feature| format!("--feature={feature}"))
+            .chain(by.functions.then(|| "--functions".to_owned()))
     }
 
     /// What the folder of `place` is called.
@@ -1023,6 +1039,19 @@ impl OwnCompiler {
             .saturating_add(BEYOND_GB))
     }
 
+    /// Removes what the builds left, one folder after the other, where the disk has less than [`OwnCompiler::least`]: that is
+    /// more than a run of the queue needs, so these go before a run is stopped for room.
+    fn make_room(&self) -> Result<(), Refusal> {
+        if !self.folder.exists() {
+            return Ok(());
+        }
+        let least = self.least()?;
+        let enough = || Ok(self.folder.free_space()? / Bytes::GB >= least);
+        // None of them is to be built in next.
+        self.give_until(Path::new(""), enough)
+            .map_err(self.folder.refused())
+    }
+
     /// The folder of each repository that was built, with its name.
     fn left(&self) -> io::Result<Vec<(String, PathBuf)>> {
         let mut left = Vec::new();
@@ -1065,8 +1094,8 @@ impl OwnCompiler {
     }
 
     /// Removes one folder after the other until there is `enough` room: those of requests before those of main branches, from
-    /// which the next request begins, and of each kind the one longest unused first. The one that builds `next` goes last, and
-    /// one that builds now stays.
+    /// which the next request begins, and of each kind the one longest unused first. The one that builds `next`, whose turn the
+    /// caller holds, goes last, and those of another repository stay while somebody builds there: one may be copied.
     pub fn give_until(
         &self,
         next: &Path,
@@ -1075,8 +1104,18 @@ impl OwnCompiler {
         if enough()? {
             return Ok(());
         }
-        let mut folders = Vec::new();
-        for (_, of_repo) in self.left()? {
+        let (mut folders, mut turns) = (Vec::new(), Vec::new());
+        for (name, of_repo) in self.left()? {
+            if !next.starts_with(&of_repo) {
+                match Site::of(of_repo.clone()).free() {
+                    Ok(Some(turn)) => turns.push(turn),
+                    Ok(None) => continue,
+                    Err(error) => {
+                        tracing::warn!(%name, %error, "what its builds left stays");
+                        continue;
+                    }
+                }
+            }
             for folder in Folders::of(&of_repo)? {
                 if folder.file_name() == Some(SITE.as_ref()) {
                     continue;
@@ -1267,7 +1306,7 @@ enum Filled {
     Passed,
 }
 
-/// The folders in a folder; none where that is not there.
+/// The folders in a folder, but for those of files that hold the code of an index's crates; none where that is not there.
 struct Folders;
 
 impl Folders {
@@ -1277,6 +1316,8 @@ impl Folders {
         };
         let entries = entries.collect::<io::Result<Vec<_>>>()?;
         let paths = entries.into_iter().map(|entry| entry.path());
-        Ok(paths.filter(|path| path.is_dir()).collect())
+        Ok(paths
+            .filter(|path| path.is_dir() && !path.holds_code())
+            .collect())
     }
 }

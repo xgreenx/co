@@ -292,21 +292,6 @@ impl PlanRowArgs {
         }))
     }
 
-    /// Whether the row, written over the plan `held` of `task`, needs a design that the members of the task read by hand.
-    pub(crate) fn is_read_by_hand(
-        &self,
-        limits: &StaffLimits,
-        task: &Task,
-        held: &str,
-    ) -> Result<bool, Refusal> {
-        let by_hand = limits.designs_first && !limits.designs_first_in(&task.id);
-        if !by_hand || !self.is_sized() {
-            return Ok(false);
-        }
-        let row = self.write_of(None).row_over(held)?;
-        Ok(LargeRow::of(task, &row).is_some())
-    }
-
     /// Writes the row through `co`: its task, and what was written.
     pub fn write(self, co: &mut Company<'_>) -> Result<(TaskId, Planned), Refusal> {
         let split = self.split_file.as_ref().map(BodyFile::read).transpose()?;

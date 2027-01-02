@@ -18,9 +18,10 @@ use std::{
 
 use co_core::{
     Clock as _,
+    CommandRunner as _,
     Home,
+    NotedPrograms,
     RunError,
-    System,
     SystemClock,
     Whole as _,
 };
@@ -34,7 +35,6 @@ use super::{
     Finder,
     Found,
     Logged,
-    LookPrograms,
     NoLook,
     Outcome,
     Remembered,
@@ -63,7 +63,7 @@ pub struct LooksAt {
     /// How long one may run.
     pub within: Duration,
     /// Where the programs that run are noted.
-    pub running: LookPrograms,
+    pub running: NotedPrograms,
 }
 
 impl LooksAt {
@@ -195,15 +195,7 @@ impl LooksAt {
             }
         })?;
         let command = command.ends_within(self.within).guest(PRINTS);
-        let mut runs = None;
-        let done = System::default().run_noted(&command, |pid| {
-            runs = Some(pid);
-            self.running.began(pid);
-        });
-        if let Some(pid) = runs {
-            self.running.ended(pid);
-        }
-        let done = done.map_err(|error| match error {
+        let done = self.running.run(&command).map_err(|error| match error {
             RunError::Timeout { .. } => Outcome::Late,
             RunError::Spawn { source, .. } => {
                 tracing::warn!(error = %source, "co memory: a look did not start");

@@ -8,7 +8,6 @@ use std::{
         BufReader,
         Write,
     },
-    path::Path,
     process::{
         Child,
         ChildStdin,
@@ -27,14 +26,12 @@ use std::{
 };
 
 use co_core::{
+    LeadsGroup as _,
     Pid,
     PlanLimit,
     StartsAlone as _,
 };
-use co_sys::{
-    LeadsGroup as _,
-    NewSession as _,
-};
+use co_sys::NewSession as _;
 use thiserror::Error;
 
 use crate::{
@@ -58,12 +55,8 @@ pub struct UsageRead {
 
 /// A vendor's way of reading its plan's usage, which the launcher runs on a thread of its own after a turn.
 pub trait ReadUsage: Send {
-    /// The plan's limits, from the CLI run with `home` as its `HOME` and `env` beside it.
-    fn read(
-        &self,
-        home: &Path,
-        env: &[(&'static str, String)],
-    ) -> Result<UsageRead, AdapterError>;
+    /// The plan's limits, from the CLI run with `env`.
+    fn read(&self, env: &[(&'static str, String)]) -> Result<UsageRead, AdapterError>;
 }
 
 /// Why a usage read found no limits.
@@ -129,12 +122,11 @@ pub(crate) struct Asked {
 }
 
 impl Asked {
-    /// `program` started with `args`, `home` as its `HOME` and `env` beside it, its stdout read line by line on a thread. It
+    /// `program` started with `args` and `env`, its stdout read line by line on a thread. It
     /// stands in the record until this is dropped, and leads a session, which the next launcher can end whole.
     pub(crate) fn start(
         vendor: Vendor,
         (program, args): (&Program, &[String]),
-        home: &Path,
         env: &[(&'static str, String)],
     ) -> Result<Asked, AdapterError> {
         let not_started = |source| AdapterError::Usage {
@@ -144,7 +136,7 @@ impl Asked {
                 source,
             },
         };
-        let start = program.start(vendor, args, home, env)?;
+        let start = program.start(vendor, args, env)?;
         let mut child = start
             .command()
             .map_err(not_started)?
@@ -207,9 +199,7 @@ impl Asked {
 impl Drop for Asked {
     fn drop(&mut self) {
         drop(self.input.take());
-        if let Err(error) = self.child.kill_group() {
-            tracing::debug!(%error, "co_adapters::usage::Asked::drop: nothing of the usage read's CLI was left");
-        }
+        self.child.kill_group();
         if let Err(error) = self.child.wait() {
             tracing::warn!(%error, "co_adapters::usage::Asked::drop: the usage read's CLI was not reaped");
         }

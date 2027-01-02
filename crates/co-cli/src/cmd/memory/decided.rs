@@ -13,6 +13,7 @@ use co_ledger::{
     Signature,
     decisions::{
         Decision,
+        EndedFeature,
         Hold,
         Judged,
         Ledger,
@@ -32,6 +33,7 @@ use co_ledger::{
     },
 };
 use co_reader::{
+    AskedFeature,
     Decided,
     DecidedToml,
     Draft,
@@ -45,7 +47,10 @@ use co_roles::roles::Catalog;
 use co_store::{
     roster::Session,
     stamp::UtcDay as _,
-    store::Store,
+    store::{
+        Store,
+        StoreError,
+    },
     task::Tasks,
 };
 use co_usage::{
@@ -95,8 +100,10 @@ struct Unanswered {
 /// How a decision that is to be judged reads.
 #[derive(PartialEq, Eq)]
 struct Stands {
-    /// The line that says last for whom it holds.
+    /// The line that says last for whom it holds or names a feature for the first time.
     line: u64,
+    /// What became of each feature it asks for.
+    features: Vec<EndedFeature>,
     /// Whether it holds, or why it is over.
     hold: Hold,
     /// The owner's words, without what was marked as a closed task's.
@@ -109,13 +116,14 @@ impl Stands {
         ledger: &Ledger,
         id: DecisionId,
         moment: &Moment<'_, impl Tasks + ?Sized>,
-    ) -> Option<Stands> {
-        let decision = ledger.recorded(id)?;
-        Some(Stands {
-            line: ledger.to_judge(decision, moment)?,
-            hold: ledger.hold(decision, moment),
-            words: decision.words.clone(),
-        })
+    ) -> Result<Option<Stands>, StoreError> {
+        let due = ledger.to_judge(ledger.recorded(id), moment)?.pop();
+        Ok(due.map(|due| Stands {
+            line: due.line,
+            features: due.features,
+            hold: ledger.hold(due.decision, moment),
+            words: due.decision.words.clone(),
+        }))
     }
 }
 
@@ -131,21 +139,24 @@ impl From<Refusal> for Unanswered {
 }
 
 impl Judging<'_, '_> {
-    /// What the model is shown of `decision`, nothing of a closed task among it.
-    fn shown(&self, ledger: &Ledger, decision: &Decision) -> Result<Decided, Refusal> {
+    /// What the model is shown of `decision` as it `stands`, nothing of a closed task among it.
+    fn shown(
+        &self,
+        ledger: &Ledger,
+        (decision, stands): (&Decision, &Stands),
+    ) -> Result<Decided, Refusal> {
         let build = self.company.build();
         let closed = build.closed_tasks()?;
         let anybody = Reader::anybody(closed.clone());
         let words = ledger.words(decision, &anybody);
         let catalog =
             Catalog::load(build).map_err(|e| Refusal::new(format!("the roles: {e}")))?;
-        let moment = Moment::at(self.store, self.today);
         let approvals = &self.company.config()?.approvals;
-        // Neither was looked through as the decision was chosen.
+        // None of these was looked through as the decision was chosen.
         let open = |text: &String| {
             anybody.reads(text, &[]).is_ok() && approvals.note_secret(text).is_none()
         };
-        let over = match ledger.hold(decision, &moment) {
+        let over = match &stands.hold {
             Hold::Over(why) => {
                 let why = Some(why.to_string()).filter(open);
                 Some(why.unwrap_or_else(|| "ended by hand".to_owned()))
@@ -191,6 +202,18 @@ impl Judging<'_, '_> {
                 .map(|reach| reach.ends().to_string())
                 .filter(open),
             over,
+            features: stands
+                .features
+                .iter()
+                .map(|feature| AskedFeature {
+                    // What a closed task is to do stays with its members, whether or not it names the task.
+                    says: feature
+                        .says
+                        .clone()
+                        .filter(|says| open(says) && open(&feature.task)),
+                    built: feature.built,
+                })
+                .collect(),
             named: named
                 .take(NAMED)
                 .map(|other| Opened {
@@ -254,8 +277,9 @@ impl Judging<'_, '_> {
         let ledger = Ledger::of(self.store).map_err(Refusal::from)?;
         let decision = ledger.recorded(id).ok_or_else(gone)?;
         let stands = Stands::of(&ledger, id, &Moment::at(self.store, self.today));
-        let stands = stands.ok_or_else(gone)?;
-        let (reuse, dollars) = self.asked(&self.shown(&ledger, decision)?)?;
+        let stands = stands.map_err(Refusal::from)?.ok_or_else(gone)?;
+        let shown = self.shown(&ledger, (decision, &stands))?;
+        let (reuse, dollars) = self.asked(&shown)?;
         let written = self.writes((decision, &stands), reuse);
         let said = written.map_err(|why| Unanswered {
             dollars: Some(dollars),
@@ -264,8 +288,8 @@ impl Judging<'_, '_> {
         Ok((said, dollars))
     }
 
-    /// Writes what `decision` is, as it `stood` at the call, with the note of a yes. Neither where it reads otherwise by now or
-    /// is judged already: then it is judged as it reads, in its turn.
+    /// Writes what `decision` is, as it `stood` at the call, with the note of a yes, and ends the note of a judgement before.
+    /// None of it where the decision reads otherwise by now or is judged already: then it is judged as it reads, in its turn.
     fn writes(
         &self,
         (decision, stood): (&Decision, &Stands),
@@ -287,11 +311,18 @@ impl Judging<'_, '_> {
         self.store.write(|write| {
             let ledger = Ledger::of(write)?;
             let moment = Moment::at(&*write, self.today);
-            if Stands::of(&ledger, id, &moment).as_ref() != Some(stood) {
+            if Stands::of(&ledger, id, &moment)?.as_ref() != Some(stood) {
                 return Ok(format!(
                     "{id} changed while it was judged, so nothing is written"
                 ));
             }
+            let ended = Notes::legible(write)?.end_judged(
+                id,
+                &format!("{id} was judged anew"),
+                signature,
+                approvals,
+            )?;
+            write.add_rows(&ended, "notes a judgement touches")?;
             let note = match &form {
                 Some(form) => {
                     let task = decision.task.clone();

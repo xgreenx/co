@@ -280,7 +280,7 @@ fn a_block_is_whole_across_what_stands_at_the_left_edge() {
 }
 
 /// Breaks: end a text in double quotes at a quote of a command in it, or at one of a document, a note or a text there; or take the
-/// `<<` of a sum in it for a document.
+/// `<<` of a sum in it for a document, also of one within a command there.
 #[test]
 fn a_command_in_a_text_of_a_script_has_texts_of_its_own() {
     for text in [
@@ -288,6 +288,8 @@ fn a_command_in_a_text_of_a_script_has_texts_of_its_own() {
         "one() {\n  a \"$(b <<-EOF\n\tit's\n\tEOF\n)\" 'c'\n}\n",
         "one() {\n  a \"$(b $'it\\'s' '\"' \"c)\" (d) # it's )\n)\"\n}\n",
         "one() {\n  a \"$((1 << two)) $(b <<< c) \\\" it's\"\n}\n",
+        "one() {\n  a=\"$(\n b $((1 << two))\n )\"\n  c \"d\"\n}\n",
+        "one() {\n  \"$(\n ((a = 1 << two)); b $(c <<EOF\nit's )\nEOF\n)\n)\" \"d\"\n}\n",
     ] {
         is_whole(
             "run.sh",
@@ -301,7 +303,7 @@ fn a_command_in_a_text_of_a_script_has_texts_of_its_own() {
     assert_eq!((block.lines, block.unclosed), (1..4, Some(2)));
 }
 
-/// Breaks: end a `case` at a pattern that stands as deep as it does, or at the `esac` of one within it; have it hold what stands
+/// Breaks: end a `case` at a pattern that stands as deep as it does, or at the `esac` of one within it, which may begin within a word; have it hold what stands
 /// behind its `esac`; or take the word for one where it is none.
 #[test]
 fn a_case_is_whole_whose_patterns_stand_as_deep_as_it() {
@@ -310,6 +312,18 @@ fn a_case_is_whole_whose_patterns_stand_as_deep_as_it() {
     let nested = "case $a in\nb)\ncase $c in\nd) e ;;\nesac\n;;\nf) g ;; esac\n";
     for text in [flat, level, nested] {
         is_whole("run.sh", "a\n", text, "b)\nd() {\n  e\n}\n");
+    }
+    for inner in [
+        "x=$(case $c in d) e ;; esac)",
+        "x=\"$(case $c in d) e ;; esac)\"",
+        "x=\"$(case $c in d) e;;esac)/bin\"",
+        "x=$(case $c in d) e ;; esac)$(f)",
+        "x=\"$(case $c in\nd) e ;;\nesac)\"",
+        "x=\"$(case $c in d) e ;; esac) f\nh\"",
+        "x=$(case $c in d) e \"f\nh\" ;;\nesac)",
+    ] {
+        let text = format!("case $a in\nb)\n{inner}\n;;\nf)\ng\n;;\nesac\n");
+        is_whole("run.sh", "a\n", &text, "b)\nd() {\n  e\n}\n");
     }
     let word = format!("echo case in\na\n{flat}");
     assert_eq!(around("run.sh", &word, 2), None);
@@ -409,28 +423,66 @@ fn a_note_in_a_text_of_yaml_belongs_to_the_text() {
     assert_eq!(lines(10), Some(10..13));
 }
 
+/// Holds that `reads` takes about four times as long for a text of four times the size, not sixteen times. Each size counts by
+/// its fastest run, as a busy machine only ever adds time.
+fn grows_with_the_text(
+    name: &str,
+    sizes: [usize; 2],
+    text: impl Fn(usize) -> String,
+    reads: impl Fn(usize, &str),
+) {
+    let texts = sizes.map(|size| (size, text(size)));
+    let mut fastest = [Duration::MAX; 2];
+    for _ in 0..3 {
+        for (fastest, (size, text)) in fastest.iter_mut().zip(&texts) {
+            let begins = Instant::now();
+            reads(*size, text);
+            *fastest = begins.elapsed().min(*fastest);
+        }
+    }
+    let [small, large] = fastest;
+    assert!(
+        large < small * 8,
+        "{name}: {small:?} at {}, {large:?} at {}",
+        sizes[0],
+        sizes[1]
+    );
+}
+
 /// Break: look for the end of a text from each sign that begins one, though none stands below or on its line; or read all of the
 /// file or of a long line for each text that ends at once.
 #[test]
 fn many_texts_and_signs_take_no_longer_each() {
-    let begins = Instant::now();
-    let each = |one: &dyn Fn(usize) -> String| (0..40_000).map(one).collect::<String>();
-    for (file, text) in [
-        ("one.js", format!("a = \"{}", "\\\"".repeat(40_000))),
-        ("one.js", "=/[".repeat(40_000)),
-        ("one.js", format!("`${{{}", "=/[".repeat(40_000))),
-        ("one.js", "a(\"b\", /c/);".repeat(40_000)),
-        ("one.rs", "a(\"b\");\n".repeat(40_000)),
-        ("run.sh", each(&|nth| format!("a <<A{nth}\n"))),
-        ("run.sh", "a <<b ".repeat(40_000)),
-        ("run.sh", "a \"$(b\n".repeat(40_000)),
-        (
-            "run.sh",
-            "case a in\n".repeat(20_000) + &"esac\n".repeat(20_000),
-        ),
-        ("one.sql", each(&|nth| format!("$a{nth}$ "))),
-    ] {
-        Blocks::of(file, &text).around(1);
+    type Text = fn(usize) -> String;
+    let sizes = [10_000, 40_000];
+    let texts: [(&str, &str, Text); 10] = [
+        ("one.js", "escaped quotes", |size| {
+            format!("a = \"{}", "\\\"".repeat(size))
+        }),
+        ("one.js", "open patterns", |size| "=/[".repeat(size)),
+        ("one.js", "open patterns in a template", |size| {
+            format!("`${{{}", "=/[".repeat(size))
+        }),
+        ("one.js", "calls on one line", |size| {
+            "a(\"b\", /c/);".repeat(size)
+        }),
+        ("one.rs", "calls", |size| "a(\"b\");\n".repeat(size)),
+        ("run.sh", "texts of a name each", |size| {
+            (0..size).map(|nth| format!("a <<A{nth}\n")).collect()
+        }),
+        ("run.sh", "texts on one line", |size| "a <<b ".repeat(size)),
+        ("run.sh", "open commands", |size| "a \"$(b\n".repeat(size)),
+        ("run.sh", "nested cases", |size| {
+            "case a in\n".repeat(size / 2) + &"esac\n".repeat(size / 2)
+        }),
+        ("one.sql", "signs of a name each", |size| {
+            (0..size).map(|nth| format!("$a{nth}$ ")).collect()
+        }),
+    ];
+    for (file, name, text) in texts {
+        grows_with_the_text(&format!("{file}, {name}"), sizes, text, |_, text| {
+            Blocks::of(file, text).around(1);
+        });
     }
     for (file, line) in [
         ("main.tf", "a = <<EOF\n"),
@@ -438,11 +490,12 @@ fn many_texts_and_signs_take_no_longer_each() {
         ("one.js", "/* a\n"),
         ("one.toml", "a = [\n"),
     ] {
-        let text = line.repeat(40_000);
-        assert!(Blocks::of(file, &text).around(39_999).is_some() || file != "one.sql");
+        let text = |size| line.repeat(size);
+        grows_with_the_text(&format!("{file}, {line:?}"), sizes, text, |size, text| {
+            let last = u32::try_from(size).expect("a line") - 1;
+            assert!(Blocks::of(file, text).around(last).is_some() || file != "one.sql");
+        });
     }
-    let took = begins.elapsed();
-    assert!(took < Duration::from_secs(5), "{took:?}");
 }
 
 /// Breaks: print a block past the bound; pass over an inner one that has room; or hide that the lines are a part, and of what.
@@ -494,28 +547,40 @@ fn of_a_block_above_the_bound_a_part_stands_that_names_it() {
 /// asked for or read.
 #[test]
 fn many_lines_of_a_long_file_take_no_longer_each() {
-    let item = |nth: u32| format!("    {{\n      \"id\": {nth}\n    }},\n");
-    let items: String = (0..10_000).map(item).collect();
-    let text = format!("{{\n  \"all\": [\n{items}  ]\n}}\n");
-    let begins = Instant::now();
-    let blocks = Blocks::of("all.json", &text);
-    for nth in 0..10_000 {
-        let first = nth * 3 + 3;
-        let block = blocks.around(first + 1).expect("a block");
-        assert_eq!(block.lines, first..first + 3);
-        assert_eq!(block.of, Some(1..30_005));
-    }
-    for name in ["# a note\n", "\n"] {
-        let run = name.repeat(40_000);
-        let text = format!("jobs:\n{run}  one:\n    two: 2\n{run}");
-        let blocks = Blocks::of("ci.yml", &text);
-        let block = blocks.around(40_003).expect("a block");
-        assert_eq!(block.lines, 40_002..40_004, "{name}");
-        assert_eq!(block.of, Some(1..40_004), "{name}");
-        for line in 40_100..80_000 {
-            assert_eq!(blocks.around(line), None, "{name}");
+    let items = |size| {
+        let item = |nth| format!("    {{\n      \"id\": {nth}\n    }},\n");
+        let items: String = (0..size).map(item).collect();
+        format!("{{\n  \"all\": [\n{items}  ]\n}}\n")
+    };
+    grows_with_the_text("items", [2_500, 10_000], items, |size, text| {
+        let size = u32::try_from(size).expect("a line");
+        let blocks = Blocks::of("all.json", text);
+        for nth in 0..size {
+            let first = nth * 3 + 3;
+            let block = blocks.around(first + 1).expect("a block");
+            assert_eq!(block.lines, first..first + 3);
+            assert_eq!(block.of, Some(1..size * 3 + 5));
         }
+    });
+    for name in ["# a note\n", "\n"] {
+        let runs = |size| {
+            let run = name.repeat(size);
+            format!("jobs:\n{run}  one:\n    two: 2\n{run}")
+        };
+        grows_with_the_text(
+            &format!("{name:?}"),
+            [10_000, 40_000],
+            runs,
+            |size, text| {
+                let size = u32::try_from(size).expect("a line");
+                let blocks = Blocks::of("ci.yml", text);
+                let block = blocks.around(size + 3).expect("a block");
+                assert_eq!(block.lines, size + 2..size + 4, "{name}");
+                assert_eq!(block.of, Some(1..size + 4), "{name}");
+                for line in size + 100..size * 2 {
+                    assert_eq!(blocks.around(line), None, "{name}");
+                }
+            },
+        );
     }
-    let took = begins.elapsed();
-    assert!(took < Duration::from_secs(5), "{took:?}");
 }
