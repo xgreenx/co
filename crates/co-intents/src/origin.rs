@@ -26,6 +26,7 @@ use crate::{
     },
     truth::Ways,
 };
+use indexmap::IndexSet;
 use std::collections::{
     BTreeSet,
     HashMap,
@@ -97,8 +98,8 @@ impl Place<&str> {
 /// What has a set of ways.
 #[derive(Clone, PartialEq, Eq, Hash)]
 enum Look<'f> {
-    /// What a check asks about one place.
-    Asked,
+    /// What a check asks about one place, by its turn.
+    Asked(usize),
     /// A place as it is at a spot, in a frame.
     Place(Frame, Spot, Place<&'f str>),
     /// A field in all places that set it, with the steps from there on.
@@ -109,8 +110,8 @@ enum Look<'f> {
 pub(crate) struct Origin<'p, 'f> {
     program: &'p Program<'f>,
     source: Source<'f>,
-    looks: Vec<Look<'f>>,
-    numbers: HashMap<Look<'f>, usize>,
+    /// Each has the number of its place here.
+    looks: IndexSet<Look<'f>>,
     ways: Vec<Ways<'p, 'f>>,
     /// For each look those that are made from it.
     rests: Vec<BTreeSet<usize>>,
@@ -133,8 +134,7 @@ impl<'p, 'f> Origin<'p, 'f> {
         Self {
             program,
             source,
-            looks: Vec::new(),
-            numbers: HashMap::new(),
+            looks: IndexSet::new(),
             ways: Vec::new(),
             rests: Vec::new(),
             now: None,
@@ -163,7 +163,7 @@ impl<'p, 'f> Origin<'p, 'f> {
         // What an earlier place left undone waits below.
         let waiting = self.todo.len();
         let asked = self.looks.len();
-        self.looks.push(Look::Asked);
+        self.looks.insert(Look::Asked(asked));
         self.ways.push(Ways::default());
         self.rests.push(BTreeSet::new());
         self.waits.push(false);
@@ -220,7 +220,7 @@ impl<'p, 'f> Origin<'p, 'f> {
 
     fn work(&mut self, look: Look<'f>) -> Ways<'p, 'f> {
         match look {
-            Look::Asked => Ways::default(),
+            Look::Asked(_) => Ways::default(),
             Look::Place(frame, at, place) => self.written(frame, at, &place),
             Look::Field(field, rest) => self.set(field, &rest),
         }
@@ -228,12 +228,11 @@ impl<'p, 'f> Origin<'p, 'f> {
 
     /// The ways that something has so far.
     fn look(&mut self, look: Look<'f>) -> Ways<'p, 'f> {
-        let number = if let Some(number) = self.numbers.get(&look) {
-            *number
+        let number = if let Some(number) = self.looks.get_index_of(&look) {
+            number
         } else {
             let number = self.looks.len();
-            self.numbers.insert(look.clone(), number);
-            self.looks.push(look);
+            self.looks.insert(look);
             self.ways.push(Ways::default());
             self.rests.push(BTreeSet::new());
             let waits = self.begun >= INSIDE || self.left == 0;

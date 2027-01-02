@@ -21,6 +21,7 @@ test = false
 bench = false
 
 [dependencies]
+indexmap.workspace = true
 serde.workspace = true
 postcard.workspace = true
 thiserror.workspace = true
