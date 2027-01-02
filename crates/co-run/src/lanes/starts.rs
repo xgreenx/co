@@ -399,6 +399,23 @@ impl Lanes {
         SHIPPED.start.keys().map(Borrow::borrow)
     }
 
+    /// `command` without the options before the program's own command, by each row that starts it and runs the rest as it is
+    /// typed.
+    pub(crate) fn without_options<'c>(
+        &'c self,
+        command: &'c [String],
+    ) -> impl Iterator<Item = Vec<String>> + 'c {
+        let rows = self.programs_started().map(|(_, row)| row);
+        let rows =
+            rows.filter(|row| row.rest_as_typed && command.starts_with(&row.start.0));
+        rows.filter_map(|row| {
+            let (before, _) = command.split_at(row.start.0.len());
+            let own = &command[before.len() - 1..];
+            let at = row.verb_at(own)?;
+            Some([before, &own[at..]].concat())
+        })
+    }
+
     /// Whether `command` asks for its help, its version or a list, or by its row for what starts at once.
     pub(crate) fn asks(&self, command: &[String]) -> bool {
         let rows = self.programs_started().map(|(_, row)| row);

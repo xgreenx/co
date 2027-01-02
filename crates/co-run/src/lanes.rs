@@ -842,10 +842,22 @@ impl Lanes {
         )))
     }
 
-    /// Whether the queue starts `command`: it runs tests, or the settings list it.
+    /// Whether the queue starts `command`: it runs tests, or the settings list it, as it is typed or without the options
+    /// before the program's own command.
     fn starts(&self, command: &[String]) -> bool {
-        TestCommand::ALL.iter().any(|one| one.starts(command))
-            || self.programs.iter().any(|program| program.starts(command))
+        let starts = |command: &[String]| {
+            self.programs.iter().any(|program| program.starts(command))
+        };
+        self.tests(command)
+            || starts(command)
+            || self.without_options(command).any(|bare| starts(&bare))
+    }
+
+    /// Whether `command` runs tests, as it is typed or without the options before the program's own command.
+    fn tests(&self, command: &[String]) -> bool {
+        let tests =
+            |command: &[String]| TestCommand::ALL.iter().any(|one| one.starts(command));
+        tests(command) || self.without_options(command).any(|bare| tests(&bare))
     }
 
     /// Whether `command` goes into the queue: the queue starts it, or the build in it, and the settings don't leave it to
@@ -858,7 +870,10 @@ impl Lanes {
 
     /// Whether the settings leave `command`, a program or a script by its name, to be started by hand.
     pub fn free(&self, command: &[String]) -> bool {
-        self.by_hand.iter().any(|program| program.starts(command))
+        let free = |command: &[String]| {
+            self.by_hand.iter().any(|program| program.starts(command))
+        };
+        free(command) || self.without_options(command).any(|bare| free(&bare))
     }
 
     /// How a run with this reason goes ahead of the others.
@@ -974,7 +989,7 @@ impl Lanes {
     /// no other machine takes, or that is no test.
     pub fn lacks(&self, what: &What, has: impl Fn(&str) -> bool) -> Option<&str> {
         let row = self.repo.get(what.repo.as_ref()?)?;
-        let tests = TestCommand::ALL.iter().any(|one| one.starts(&what.command));
+        let tests = self.tests(&what.command);
         let mut lacks = row.needs.iter().filter(|need| !has(need));
         lacks
             .next()
