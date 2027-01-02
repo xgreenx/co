@@ -19,9 +19,12 @@ use co_core::{
 };
 use co_ledger::notes::{
     Event,
+    Form,
     Place,
     Quotation,
     Shown,
+    Source,
+    Without,
 };
 use co_reader::Screen;
 use co_session::{
@@ -235,6 +238,42 @@ impl<'p> Steps<'p> {
         Ok(Steps(steps))
     }
 
+    /// The places of the members' sessions that `form` and the `event` beside it quote, each by the line that gives it.
+    pub(crate) fn quoted<'f>(
+        form: &'f Form,
+        event: Option<&'f Event>,
+    ) -> Vec<(&'static str, &'f Place)> {
+        let mut named = Vec::new();
+        if let Source::Session(place) = &form.source {
+            named.push(("source", place));
+        }
+        match &form.without {
+            Without::Harm(place) => named.push(("without", place)),
+            Without::Steps { first, last, .. } => named
+                .extend([("without, first line", first), ("without, last line", last)]),
+            Without::Said { .. } | Without::Unshown { .. } => {}
+        }
+        if let Some(event) = event
+            && let Shown::At(place) = &event.seen
+        {
+            named.push(("seen", place));
+        }
+        named
+    }
+
+    /// The first of the `quoted` places whose step names one of the `closed` tasks.
+    pub(crate) fn kept<'f>(
+        &self,
+        quoted: &[(&str, &'f Place)],
+        closed: &ClosedTasks,
+    ) -> Option<&'f Place> {
+        let mut places = quoted.iter().map(|(_, place)| *place);
+        places.find(|place| {
+            let step = self.at(&place.session, &place.entry);
+            step.is_some_and(|step| step.is_kept(closed))
+        })
+    }
+
     /// The step at `entry` of `session`; none when no such step is kept.
     pub fn at(&self, session: &str, entry: &str) -> Option<&Around> {
         self.0.get(session)?.get(entry)
@@ -286,7 +325,7 @@ impl Around {
     }
 
     /// Whether the step itself names one of the `closed` tasks.
-    pub(crate) fn is_kept(&self, closed: &ClosedTasks) -> bool {
+    fn is_kept(&self, closed: &ClosedTasks) -> bool {
         self.step.iter().any(|text| closed.named(text).is_some())
     }
 

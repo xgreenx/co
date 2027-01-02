@@ -15,10 +15,8 @@ use co_ledger::{
     notes::{
         Notes,
         Place,
-        Shown,
         Source,
         Standing,
-        Without,
     },
 };
 use co_messages::envelope::ShowRoute;
@@ -111,21 +109,7 @@ impl Opening<'_> {
             Refusal::new(format!("the members' transcripts do not read: {error}"))
         };
         let (form, event) = (&standing.note.form, standing.event());
-        let mut named = Vec::new();
-        if let Source::Session(place) = &form.source {
-            named.push(("source", place));
-        }
-        match &form.without {
-            Without::Harm(place) => named.push(("without", place)),
-            Without::Steps { first, last, .. } => named
-                .extend([("without, first line", first), ("without, last line", last)]),
-            Without::Said { .. } | Without::Unshown { .. } => {}
-        }
-        if let Some(event) = event
-            && let Shown::At(place) = &event.seen
-        {
-            named.push(("seen", place));
-        }
+        let named = Steps::quoted(form, event);
         let mut shown = Evidence::default();
         if let Source::Message { id, .. } = &form.source {
             let source = Opened {
@@ -148,10 +132,7 @@ impl Opening<'_> {
         let all = all.map(|place| (&*place.session, &*place.entry));
         let steps = Steps::of(self.transcripts, all).map_err(unread)?;
         // The note itself holds the words that it quotes.
-        let mut stood = named
-            .iter()
-            .filter_map(|(_, place)| steps.at(&place.session, &place.entry));
-        if stood.any(|around| around.is_kept(self.screen.closed)) {
+        if steps.kept(&named, self.screen.closed).is_some() {
             return Ok(Evidence {
                 kept: true,
                 ..Evidence::default()

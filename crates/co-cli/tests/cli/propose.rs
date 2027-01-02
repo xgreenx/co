@@ -1095,6 +1095,13 @@ fn a_step_is_found_in_a_conversation_that_no_chat_holds() -> Outcome {
 fn a_place_with_a_credential_or_a_closed_task_is_left_out() -> Outcome {
     let member = Member::new()?;
     let token = format!("ghp_{}", "a1B2c3D4e5F6".repeat(3));
+    // A note that quotes the step of a closed task comes back.
+    let quoted = GOOD
+        .lines()
+        .filter(|line| !line.starts_with("seen:") && !line.starts_with("without:"));
+    let mut unquoted: Vec<&str> = quoted.collect();
+    unquoted.extend(["seen: can't show it: gone", "without: can't show it: gone"]);
+    let unquoted = unquoted.join("\n");
     for (held, why) in [
         (token.as_str(), "credential"),
         (concat!("AKIA", "IOSFODNN7EXAMPLE"), "credential"),
@@ -1107,7 +1114,7 @@ fn a_place_with_a_credential_or_a_closed_task_is_left_out() -> Outcome {
                 member.home.path().join(format!("projects/-w/{ID}.jsonl")),
                 session,
             )?;
-            let told = member.propose(GOOD, false)?;
+            let told = member.propose(&unquoted, false)?;
             assert!(
                 !told.to_lowercase().contains(&held.to_lowercase()),
                 "{told}"

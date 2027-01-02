@@ -87,6 +87,18 @@ impl Case {
 
     /// A note `by` wrote, which waits for its reader.
     fn note(&self, by: &str) -> Outcome<NoteId> {
+        self.note_on(
+            by,
+            Source::File {
+                repository: "ada/company".parse()?,
+                path: "docs/flow.md".into(),
+                quote: "a hold is written with what ends it".into(),
+            },
+        )
+    }
+
+    /// The same of a note that rests on `source`.
+    fn note_on(&self, by: &str, source: Source) -> Outcome<NoteId> {
         let store = &self.desk.store;
         let form = Form {
             text: "Write what ends a hold.".parse()?,
@@ -100,11 +112,7 @@ impl Case {
                 entry: "e1".into(),
                 quote: "waited".into(),
             }),
-            source: Source::File {
-                repository: "ada/company".parse()?,
-                path: "docs/flow.md".into(),
-                quote: "a hold is written with what ends it".into(),
-            },
+            source,
             touches: Vec::new(),
             roles: vec!["developer".into()],
             repositories: Vec::new(),
@@ -215,6 +223,22 @@ fn the_notes_that_wait_go_to_one_member_who_wrote_none() -> Outcome {
     ]);
     alone.note("lead-a")?;
     assert_eq!(alone.asks(DAY_ONE)?, [], "only its writer could read it");
+    Ok(())
+}
+
+/// The daemon shows a lead no message of others, so the lead could not have the note read. Break: hand out every waiting note.
+#[test]
+fn a_note_on_a_message_goes_to_no_lead() -> Outcome {
+    let case = Case::of(&[("lead-a", "team-lead", Presence::Idle)]);
+    let message = Source::Message {
+        id: "M-0001".into(),
+        quote: "it waits".into(),
+    };
+    case.note_on("dev-a", message)?;
+    assert_eq!(case.asks(DAY_ONE)?, []);
+    let file = case.note("dev-a")?;
+    let asked = vec![file.to_string()];
+    assert_eq!(case.asks(DAY_ONE)?, [("local_lead-a".to_owned(), asked)]);
     Ok(())
 }
 

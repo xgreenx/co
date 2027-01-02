@@ -2422,10 +2422,7 @@ fn a_note_is_given_the_event_that_brings_it() -> Outcome {
             approvals: &desk.config.approvals,
             closed: &closed,
         };
-        let told = |event: &Event| {
-            Told::of(event, &transcripts, &screen)
-                .map_err(|e| Refusal::new(e.to_string()))
-        };
+        let told = |event: &Event| Told::of(event, &transcripts, &screen);
         desk.by("developer", |office| command.run(office, told))
     };
     assert_eq!(
@@ -2448,6 +2445,10 @@ fn a_note_is_given_the_event_that_brings_it() -> Outcome {
         give(Some(glob), event, true)?,
         format!("{places}N-0001 comes by itself at its answer\n")
     );
+    let kept = give(Some(tone), "on: call\nhas: T-0008", true)
+        .expect_err("a closed task")
+        .to_string();
+    assert!(kept.contains("stay with its members"), "{kept}");
     let why = "unseen: it is a judgement while one writes";
     let refused = give(Some(tone), why, true)
         .expect_err("no event")
