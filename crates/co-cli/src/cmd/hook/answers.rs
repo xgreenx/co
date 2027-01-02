@@ -1,8 +1,8 @@
 //! The answers of `co code` on their way into a conversation. The command keeps its answer here and prints one line. The mod of
 //! the session then puts the whole answer behind the call as a row of its own, by `co hook bring`. In a session without that mod
-//! the hook behind the call puts it behind what the call printed, and of one that is longer than a call shows its two ends. So no pipe of the call cuts it. A subagent has the
-//! variables and the processes of its session, so the command tells its call by the line that its shell runs, and the hook, which
-//! hears that line too, says whose call it was.
+//! the hook behind the call puts it behind what the call printed, and of one that is longer than a call shows its two ends. So no
+//! pipe of the call cuts it. A subagent has the variables and the processes of its session, so the command tells its call by the
+//! line that its shell runs, and the hook, which hears that line too, says whose call it was.
 
 use std::{
     collections::BTreeSet,
