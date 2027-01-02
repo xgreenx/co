@@ -146,12 +146,14 @@ impl<G: GitHub> AsksAuthor<'_, G> {
         pr: &PullRequest,
     ) -> Result<(), Refusal> {
         let linted = post.linted(pr)?;
+        let kept = post.place.kept(pr)?;
         let at = AskedAt {
             task_id: self.id.as_str(),
             pr: self.url,
             sha: &pr.head_sha,
             callers: self.callers,
             linted: linted.as_ref(),
+            kept: kept.as_ref(),
         };
         let owner = post.place;
         let given = self.answers.map(|answers| Answering { answers, owner });
@@ -349,7 +351,7 @@ impl Command for LinkArgs {
                 None => post.rows_of(co, &id, &url, rows)?,
             }
             decided(co, &mut post)?;
-            if answers.is_some() || co.asks_authors()? {
+            if answers.is_some() || co.asks_authors(Some(&url.repo))? {
                 let pr = github.pull_request(Some(&url.to_string()), None, &cwd)?;
                 asks.ask(&mut post, co, &pr)?;
             }

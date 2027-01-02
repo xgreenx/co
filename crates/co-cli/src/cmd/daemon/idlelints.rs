@@ -1,4 +1,4 @@
-//! The lints whose finds the authors explain more often than they mend: a team lead hears of each once.
+//! The lints and the kept checks whose finds the authors explain more often than they mend: a team lead hears of each once.
 
 use std::{
     collections::BTreeSet,
@@ -6,7 +6,11 @@ use std::{
     time::Duration,
 };
 
-use co_core::TEAM_LEAD;
+use co_core::{
+    Build,
+    TEAM_LEAD,
+};
+use co_lints::KeptRules;
 use co_messages::messages::record::Wake;
 use co_review::{
     answers::{
@@ -15,6 +19,10 @@ use co_review::{
         LintCounts,
     },
     company::CompanyError,
+    keptanswers::{
+        CountsKept as _,
+        KeptCounts,
+    },
 };
 use co_store::store::ReadStore;
 use co_watch::duty::{
@@ -27,6 +35,8 @@ use jiff::Timestamp;
 pub struct IdleLints {
     /// The tasks with their answers.
     pub store: Arc<ReadStore>,
+    /// The settings, which hold the checks that each repository keeps.
+    pub build: Build,
 }
 
 impl Duty for IdleLints {
@@ -34,7 +44,7 @@ impl Duty for IdleLints {
     const EVERY: Duration = Duration::from_secs(24 * 60 * 60);
     /// Its words go to leads and managers alone.
     const WAITS: bool = false;
-    /// The lints a team lead heard of. One that is mended more often again is told anew the next time.
+    /// The lints and the kept checks a team lead heard of. One that is mended more often again is told anew the next time.
     type Told = BTreeSet<String>;
     type Error = CompanyError;
 
@@ -55,8 +65,26 @@ impl Duty for IdleLints {
             );
             Tell::notice(TEAM_LEAD, text, Wake::Now)
         });
-        let tells = tells.collect();
-        *told = idle.into_iter().map(|(lint, _)| lint).collect();
+        let mut tells: Vec<Tell> = tells.collect();
+        // Strengths that do not read keep no lint from being told.
+        let rules = KeptRules::of(&self.build).unwrap_or_else(|error| {
+            tracing::warn!(%error, "the kept checks that ask in vain are not known");
+            KeptRules::default()
+        });
+        let KeptCounts(counts) = self.store.kept_counts(now, &rules)?;
+        let vain = counts.into_iter().filter(|(_, count)| count.is_idle());
+        let vain: Vec<(String, LintCount)> = vain.collect();
+        let new = vain.iter().filter(|(check, _)| !told.contains(check));
+        tells.extend(new.map(|(check, LintCount { mended, why_not, .. })| {
+            let text = format!(
+                "**The kept check `{check}` asks in vain more often than not:** in thirty days authors mended {mended} of \
+                 its finds and said of {why_not} why the code stays. Sharpen it in `build/intents/{check}.txt`, set it to \
+                 `off` in `build/{}`, or take its file out. `co costs` shows each check.",
+                KeptRules::FILE
+            );
+            Tell::notice(TEAM_LEAD, text, Wake::Now)
+        }));
+        *told = idle.into_iter().chain(vain).map(|(name, _)| name).collect();
         Ok(tells)
     }
 }

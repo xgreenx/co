@@ -83,6 +83,9 @@ use co_watch::{
     },
     lints::{
         HeadLooks,
+        KeptProgram,
+        KeptRuns,
+        KeptServed,
         Linter,
         LintsServed,
         ToDraft as _,
@@ -183,31 +186,41 @@ impl Draft {
         let tasks = self.tasks.as_ref();
         let tasks = tasks.map_or_else(|| at("tasks"), |tasks| tasks.root().to_owned());
         let reads = [env!("CARGO_BIN_EXE_co"), "free-functions"].map(str::to_owned);
+        let linter = Linter {
+            copies: Arc::new(Copies::of(Mirrors {
+                folder: at("copies"),
+                source: Source {
+                    address: format!("file://{}/", at(origin).display()),
+                    protocol: "file",
+                    login: FetchLogin::Nobody,
+                    checkouts: Default::default(),
+                },
+                forks: Arc::default(),
+            })),
+            reader: Reader(Arc::new(Program(reads.to_vec()))),
+            guests: {
+                let program = Program(reads.to_vec());
+                let reads = move |_| Ok(Reader(Arc::new(program.clone())));
+                Arc::new(Guests::by(READ, reads))
+            },
+            state: at("state"),
+            build: build.clone(),
+        };
+        let reviewed: Arc<dyn Reviewed> = Arc::new(Open(open));
         let readies = Readies {
             github: Arc::new(github.gh()),
             lints: LintsServed {
-                linter: Linter {
-                    copies: Arc::new(Copies::of(Mirrors {
-                        folder: at("copies"),
-                        source: Source {
-                            address: format!("file://{}/", at(origin).display()),
-                            protocol: "file",
-                            login: FetchLogin::Nobody,
-                            checkouts: Default::default(),
-                        },
-                        forks: Arc::default(),
-                    })),
-                    reader: Reader(Arc::new(Program(reads.to_vec()))),
-                    guests: {
-                        let program = Program(reads.to_vec());
-                        let reads = move |_| Ok(Reader(Arc::new(program.clone())));
-                        Arc::new(Guests::by(READ, reads))
-                    },
-                    state: at("state"),
-                    build: build.clone(),
-                },
-                reviewed: Arc::new(Open(open)),
+                linter: linter.clone(),
+                reviewed: Arc::clone(&reviewed),
                 looks: HeadLooks::default(),
+            },
+            kept: KeptServed {
+                linter,
+                reviewed,
+                runs: Arc::new(KeptRuns::by(
+                    Arc::new(KeptProgram(Vec::new())),
+                    KeptRuns::TIME,
+                )),
             },
             store: Arc::new(ReadStore::folder(tasks)),
             settings: Settings::of(&Build::compiled())?,
@@ -300,6 +313,45 @@ fn a_draft_waits_for_its_build_and_is_held_where_it_does_not_compile() -> Outcom
         panic!("it does not compile: {broken:?}");
     };
     assert!(why.contains("`page.ts`: error: no `go`"), "{why}");
+    Ok(())
+}
+
+/// Breaks: mark a draft ready before a kept check that refuses has looked, or where the change keeps that from looking; or hold
+/// one for a check that tells alone.
+#[test]
+fn a_draft_waits_for_a_kept_check_that_refuses() -> Outcome {
+    let mut draft = Draft::new()?;
+    draft.is_open = true;
+    let build = draft.folder.path().join("build");
+    fs::write(build.join("lints.toml"), "")?;
+    let kept = build.join("intents/acme/station");
+    fs::create_dir_all(&kept)?;
+    let check = "because https://example.com/1\nsaid no at 1a2b3c src/main.rs:4\ncheck it stops\nfind  call of stop\nmust  in warm\n";
+    fs::write(kept.join("stops-once.txt"), check)?;
+    let strength = |strength: &str| {
+        let line = format!("[\"acme/station\"]\nstops-once = \"{strength}\"\n");
+        fs::write(build.join("intents/strength.toml"), line)
+    };
+    let stands = || draft.stands(&draft.head, "origin", draft.refusing());
+
+    strength("told")?;
+    let told = stands()?;
+    assert!(matches!(told, Ok(Stands::Free)), "{told:?}");
+    strength("refuse")?;
+    let unbuilt = stands()?;
+    assert!(matches!(unbuilt, Ok(Stands::Unbuilt)), "{unbuilt:?}");
+
+    let state = draft.folder.path().join("state");
+    let shelf = Shelf::of(&state, &"acme/station".parse()?);
+    let base = format!(r#"{{"commit":"{}","items":[],"unread":{{}}}}"#, draft.base);
+    shelf.keep(&Index::read(base.as_bytes())?, None)?;
+    let never = NoIndex::Never(Why::Hindered("error: no `go`".to_owned()));
+    shelf.keep_none(&draft.head, Some(&draft.base), never)?;
+    let broken = stands()?;
+    let Ok(Stands::Held(why)) = broken else {
+        panic!("the change keeps the check from looking: {broken:?}");
+    };
+    assert!(why.contains("stops-once: error: no `go`"), "{why}");
     Ok(())
 }
 

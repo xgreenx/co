@@ -48,6 +48,7 @@ use co_watch::{
     duty::Records,
     lints::{
         BelowServed,
+        KeptServed,
         LintsServed,
     },
     next::{
@@ -309,6 +310,11 @@ impl Common<'_> {
                 linter: self.daemon.linter.clone(),
                 reviewed: Arc::clone(&self.open_changes) as Arc<dyn Reviewed>,
                 looks: self.daemon.head_looks.clone(),
+            }),
+            Arc::new(KeptServed {
+                linter: self.daemon.linter.clone(),
+                reviewed: Arc::clone(&self.open_changes) as Arc<dyn Reviewed>,
+                runs: Arc::clone(&self.daemon.kept_runs),
             }),
             Arc::new(BelowServed(
                 Arc::clone(&self.open_changes) as Arc<dyn Reviewed>

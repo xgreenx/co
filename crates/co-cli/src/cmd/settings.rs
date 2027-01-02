@@ -73,7 +73,10 @@ use co_ledger::{
     Projects,
     times::Times,
 };
-use co_lints::LintRules;
+use co_lints::{
+    KeptRules,
+    LintRules,
+};
 use co_memory::config::MemoryToml;
 use co_messages::{
     button::Buttons,
@@ -548,6 +551,8 @@ pub enum Setting {
     Harness,
     /// The issues somebody is told of.
     Issues,
+    /// How strong each check that a repository keeps is.
+    Kept,
     /// What the machine's queue of builds and tests may start.
     Lanes,
     /// What the members never take.
@@ -628,7 +633,7 @@ pub enum Read {
 
 impl Setting {
     /// Every one of them.
-    pub const ALL: [Setting; 49] = [
+    pub const ALL: [Setting; 50] = [
         Setting::Acts,
         Setting::Alerts,
         Setting::App,
@@ -646,6 +651,7 @@ impl Setting {
         Setting::Fresh,
         Setting::Harness,
         Setting::Issues,
+        Setting::Kept,
         Setting::Lanes,
         Setting::Limits,
         Setting::Lints,
@@ -700,6 +706,7 @@ impl Setting {
             Setting::Fresh => "fresh.toml",
             Setting::Harness => "harness.toml",
             Setting::Issues => "issues.toml",
+            Setting::Kept => KeptRules::FILE,
             Setting::Lanes => "lanes.toml",
             Setting::Limits => "limits.toml",
             Setting::Lints => "lints.toml",
@@ -746,6 +753,7 @@ impl Setting {
             | Setting::Exchange
             | Setting::Fresh
             | Setting::Harness
+            | Setting::Kept
             | Setting::Lanes
             | Setting::Lints
             | Setting::Memory
@@ -862,6 +870,7 @@ impl Setting {
             | Setting::Server
             | Setting::Harness
             | Setting::Issues
+            | Setting::Kept
             | Setting::Limits
             | Setting::Names
             | Setting::Notes
@@ -962,6 +971,7 @@ impl Setting {
             }
             Setting::Harness => drop(HarnessToml::of(build)?),
             Setting::Issues => drop(IssueWatch::all(build)?),
+            Setting::Kept => drop(KeptRules::of(build)?),
             Setting::Lanes => drop(Lanes::of(build)?),
             Setting::Limits => drop(build.limits()?),
             Setting::Lints => drop(LintRules::of(build)?),

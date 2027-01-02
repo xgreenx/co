@@ -74,6 +74,8 @@ use crate::stand_in::{
     StandIn,
 };
 
+mod kept;
+
 const STATION: &str = "fn warm() {}
 fn stop() {}
 fn start() {
@@ -174,8 +176,8 @@ impl Runs for Draft {
 }
 
 impl Out<'_> {
-    /// The bytes of the station's facts, with this left out.
-    fn facts(out: Option<Out<'_>>) -> Outcome<Vec<u8>> {
+    /// The station's facts without a function.
+    fn station() -> Draft {
         let mut draft = Draft::new("station".to_owned());
         draft.root = "src/main.rs".to_owned();
         let (main, tests) = (
@@ -188,6 +190,13 @@ impl Out<'_> {
             file: tests,
             words: words.into(),
         });
+        draft
+    }
+
+    /// The bytes of the station's facts, with this left out.
+    fn facts(out: Option<Out<'_>>) -> Outcome<Vec<u8>> {
+        let mut draft = Out::station();
+        let main = draft.name("src/main.rs".to_owned());
         draft.runs("warm", 1, &[]);
         draft.runs("stop", 2, &[]);
         draft.runs(

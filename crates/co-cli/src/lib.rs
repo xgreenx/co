@@ -158,7 +158,10 @@ use cmd::{
     knowledge::KnowledgeArgs,
     ledger::LedgerArgs,
     limits::LimitsArgs,
-    lints::FreeFunctionsArgs,
+    lints::{
+        FreeFunctionsArgs,
+        kept::KeptChecksArgs,
+    },
     lock::LockArgs,
     memory::MemoryArgs,
     msg::{
@@ -864,6 +867,12 @@ impl Cli {
             Cli::tell_used();
             return code;
         }
+        // What the daemon hands it is all that it reads.
+        if let Area::KeptChecks(args) = &self.command {
+            let code = args.alone();
+            Cli::tell_used();
+            return code;
+        }
         if let Area::CarriedClippy = &self.command {
             let code = Carried::OURS.tell();
             Cli::tell_used();
@@ -1027,6 +1036,10 @@ pub enum Area {
     /// starts it, since a text that nests deep enough ends whoever parses it.
     #[command(hide = true)]
     FreeFunctions(FreeFunctionsArgs),
+    /// What the checks that a repository keeps say of a change, by what standard input names, a line as each ends: the daemon
+    /// starts it, since the facts of both ends take much memory.
+    #[command(hide = true)]
+    KeptChecks(KeptChecksArgs),
     /// The SHA-256 of the packed clippy that this program carries, by the bytes in it: a release compares it with the one that
     /// it built.
     #[command(hide = true)]
@@ -1112,10 +1125,11 @@ impl Command for Area {
             Area::Company(args) => args.queue(),
             Area::Daemon(args) => args.queue(),
             Area::Page(args) => args.queue(),
-            // Both run before any settings, store or queue are read.
-            Area::Init(_) | Area::FreeFunctions(_) | Area::CarriedClippy => {
-                QueueCheck::Read
-            }
+            // All run before any settings, store or queue are read.
+            Area::Init(_)
+            | Area::FreeFunctions(_)
+            | Area::KeptChecks(_)
+            | Area::CarriedClippy => QueueCheck::Read,
             Area::Update(args) => args.queue(),
             Area::Version(args) => args.queue(),
             Area::Unreleased(args) => args.queue(),
@@ -1197,6 +1211,7 @@ impl Command for Area {
             Area::Init(args) => Ok(args.run()),
             // `Cli::run` answers it before the settings are read.
             Area::FreeFunctions(args) => Ok(args.alone()),
+            Area::KeptChecks(args) => Ok(args.alone()),
             Area::CarriedClippy => Ok(Carried::OURS.tell()),
             Area::Update(args) => checked.hand(ctx, args),
             Area::Version(args) => checked.hand(ctx, args),

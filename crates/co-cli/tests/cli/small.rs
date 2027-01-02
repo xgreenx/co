@@ -531,6 +531,7 @@ impl Office {
             typed: None,
             words: &[],
             judged: &[],
+            kept: &[],
             answers: &[],
             clone: None,
             taken: None,

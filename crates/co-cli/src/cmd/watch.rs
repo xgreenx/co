@@ -22,6 +22,7 @@ use co_review::{
     answers::CountsLints as _,
     helped::HelpDays,
     joined::Joined,
+    keptanswers::CountsKept as _,
 };
 use co_store::{
     raised::TaskQuestions,
@@ -187,6 +188,13 @@ impl Company<'_> {
         if !lints.0.is_empty() {
             out.print(format_args!(
                 "\nwhat the lints found in the last thirty days\n{lints}"
+            ))?;
+        }
+        let rules = self.kept_rules()?;
+        let kept = reader.kept_counts(Timestamp::now(), &rules)?;
+        if !kept.0.is_empty() {
+            out.print(format_args!(
+                "\nwhat the kept checks found in the last thirty days\n{kept}"
             ))?;
         }
         let checks = CheckLog::of(&Records::of(&home, &id));

@@ -9,6 +9,7 @@ impl Starting<'_> {
     /// Starts [`IdleLints`].
     pub(crate) fn idle_lints(&mut self) -> Result<(), Refusal> {
         let store = Arc::clone(self.common.daemon.store.reading());
-        self.start(IdleLints { store })
+        let build = self.common.daemon.build.clone();
+        self.start(IdleLints { store, build })
     }
 }

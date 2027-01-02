@@ -4296,3 +4296,32 @@ fn the_entry_of_a_lint_that_starts_as_off_stands() -> Outcome {
     );
     Ok(())
 }
+
+/// Breaks: say nothing of a kept check that does not read, or of one that lacks a line, which then never runs; or call a name
+/// in the strengths without a file a fault, which stops the company.
+#[test]
+fn a_kept_check_that_does_not_read_is_a_fault() -> Outcome {
+    let checkout = Checkout::open()?;
+    let folder = checkout.0.path().join("build/intents/acme/station");
+    fs::create_dir_all(&folder)?;
+    let head = "because a link\nsaid no at a place\n";
+    let good = "check it stops once\nfind  call of stop\nmust  in main\n";
+    fs::write(folder.join("stops-once.txt"), format!("{head}{good}"))?;
+    fs::write(
+        checkout.0.path().join("build/intents/strength.toml"),
+        "[\"acme/station\"]\nnever-written = \"told\"\n",
+    )?;
+    let none = checkout.faults()?;
+    let said = checkout.said()?;
+    assert!(said.contains("never-written"), "{said}");
+
+    fs::write(folder.join("no-words.txt"), format!("{head}must\n"))?;
+    fs::write(folder.join("no-fault.txt"), good)?;
+    let faults = checkout.faults()?;
+    let new: Vec<&String> = faults.iter().filter(|one| !none.contains(one)).collect();
+    assert_eq!(new.len(), 2, "{new:?}");
+    for name in ["no-words.txt", "no-fault.txt"] {
+        assert!(new.iter().any(|fault| fault.contains(name)), "{new:?}");
+    }
+    Ok(())
+}

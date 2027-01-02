@@ -89,6 +89,7 @@ use co_github::{
     Work,
 };
 use co_ledger::Projects;
+use co_lints::KeptRules;
 use co_run::{
     Lanes,
     PastBuilds as _,
@@ -347,6 +348,13 @@ impl Compiles for OwnCompiler {
             });
             // By its own sum, so that no text goes over from one file to the other.
             read.update(Sha256::digest(text.ok()?.unwrap_or_default()));
+        }
+        // Those that keep checks are read with the code of their functions.
+        let rules = KeptRules::of(&self.build).inspect_err(|error| {
+            tracing::warn!(%error, "whether the settings of the indexes changed is not known");
+        });
+        for repo in rules.ok()?.repos() {
+            read.update(Sha256::digest(repo.as_str()));
         }
         Some(<[u8; 32]>::from(read.finalize()).into())
     }

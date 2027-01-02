@@ -57,7 +57,12 @@ use co_github::{
     Mirror,
     Searched as _,
 };
+use co_intents::{
+    Check,
+    Groups,
+};
 use co_ledger::Guide;
+use co_lints::KeptRules;
 use co_memory::{
     Model,
     SearchFiles,
@@ -200,6 +205,7 @@ impl Found {
         found.unreleased(&build);
         found.members(&build, expected.as_ref(), staff);
         found.sizes(&build);
+        found.kept_checks(&build);
         found.recorder(&build);
         found.programs(&build);
         found.started(&root, &build);
@@ -399,6 +405,31 @@ impl Found {
         let gone = unreleased.gone(&switched).into_iter();
         self.told
             .extend(gone.map(|entry| format!("{file}: {entry}")));
+    }
+
+    /// Each file of a check that a repository keeps is one, and it reads. A name without a file is told.
+    fn kept_checks(&mut self, build: &Build) {
+        // Strengths that do not read are told among the tables.
+        let Ok(rules) = KeptRules::of(build) else {
+            return;
+        };
+        for (repo, of) in rules.all() {
+            self.wrong.extend(of.no_check.iter().cloned());
+            let no_file = of.no_file.iter();
+            self.told
+                .extend(no_file.map(|line| format!("build/{line} for {repo}")));
+            let what = format!("build/intents/{repo}");
+            let groups =
+                self.hold(&format!("{what}/groups.txt"), Groups::read(&of.groups));
+            for check in groups.iter().flat_map(|groups| {
+                let checks = of.checks.iter();
+                checks.map(move |check| (check, groups))
+            }) {
+                let (check, groups) = check;
+                let read = Check::read_with(&check.text, groups);
+                self.hold(&format!("{what}/{}.txt", check.name), read);
+            }
+        }
     }
 
     /// Each role that a size of the company names is one of its roles, and each size keeps a team lead where there is one.

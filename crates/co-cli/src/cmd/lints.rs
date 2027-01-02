@@ -71,6 +71,7 @@ use co_watch::{
 };
 
 pub(crate) mod guards;
+pub mod kept;
 
 use self::guards::Guards;
 use crate::{
@@ -113,12 +114,23 @@ impl WithoutGuards for Linted {
 }
 
 impl Company<'_> {
-    /// What the lints say of `pr` where it is not known to be ours; none of one that is, or where its base was not read. No
-    /// test runs for it.
-    pub(crate) fn linted_outside(
+    /// What a reader of `pr` posts of the lints and the kept checks where it is not known to be ours; none where there is
+    /// nothing.
+    pub(crate) fn posted_outside(
         &self,
         pr: &PullRequest,
-    ) -> Result<Option<Linted>, Refusal> {
+    ) -> Result<Option<String>, Refusal> {
+        let rules = self.lint_rules()?;
+        let linted = self.linted_outside(pr)?;
+        let linted = linted.map(|linted| linted.to_post(&rules));
+        let said = [linted, self.kept_outside(pr)?];
+        let said: Vec<String> = said.into_iter().flatten().collect();
+        Ok((!said.is_empty()).then(|| said.concat()))
+    }
+
+    /// What the lints say of `pr` where it is not known to be ours; none of one that is, or where its base was not read. No
+    /// test runs for it.
+    fn linted_outside(&self, pr: &PullRequest) -> Result<Option<Linted>, Refusal> {
         let asked = LintAsk::of(pr).map(|change| self.linted_at(&change));
         let linted = asked.transpose()?;
         Ok(linted.filter(|linted| !linted.origin.is_ours() || !pr.author.opened_by_us()))

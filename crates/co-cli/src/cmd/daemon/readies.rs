@@ -30,6 +30,7 @@ use co_github::{
 };
 use co_lints::{
     Gap,
+    KeptRules,
     LintRules,
 };
 use co_review::{
@@ -51,7 +52,9 @@ use co_watch::{
         Stands,
     },
     lints::{
+        KeptServed,
         LintAsk,
+        LintError,
         Linter,
         LintsServed,
         ToDraft,
@@ -71,6 +74,8 @@ pub struct Readies {
     pub github: Arc<Gh>,
     /// Look at its change.
     pub lints: LintsServed,
+    /// Run the checks that its repository keeps on it.
+    pub kept: KeptServed,
     /// The tasks, which hold what its author is asked.
     pub store: Arc<ReadStore>,
     /// The settings that stand.
@@ -98,6 +103,11 @@ impl Readies {
                 linter: daemon.linter.clone(),
                 reviewed: Arc::clone(standings) as Arc<dyn Reviewed>,
                 looks: daemon.head_looks.clone(),
+            },
+            kept: KeptServed {
+                linter: daemon.linter.clone(),
+                reviewed: Arc::clone(standings) as Arc<dyn Reviewed>,
+                runs: Arc::clone(&daemon.kept_runs),
             },
             store: Arc::clone(daemon.store.reading()),
             settings: daemon.settings.clone(),
@@ -185,6 +195,20 @@ impl Marks for Readies {
                 None => {}
             }
         }
+        let of_all = KeptRules::of(&self.build).map_err(Refusal::of)?;
+        let of = of_all.of_repo(&read.reference.repo);
+        let of = of.filter(|of| !of.checks.is_empty());
+        let asks = of.and_then(|of| Some((of, LintAsk::of(&read)?)));
+        let kept = asks.map(|(of, ask)| Ok((of, self.kept.serve(ask)?)));
+        let kept = kept
+            .transpose()
+            .map_err(|error: LintError| Refusal::of(error))?;
+        match kept.as_ref().and_then(|(of, kept)| kept.stops(of)) {
+            Some(Gap::NotYet(_)) => return Ok(Stands::Unbuilt),
+            Some(gap) => return Ok(Stands::Held(gap.told(pr))),
+            None => {}
+        }
+        let kept = kept.as_ref().map(|(_, kept)| kept);
         let followed = InCopies {
             linter: &self.lints.linter,
             base: read.base_sha.as_ref(),
@@ -193,7 +217,7 @@ impl Marks for Readies {
         let company = Company::watcher(&set.config, &set.build, &*self.store);
         let linted = linted.as_ref().filter(|_| rules.ask());
         let why = company
-            .stays_draft(&*self.github, &read, &followed, linted)
+            .stays_draft(&*self.github, &read, &followed, linted, kept)
             .map_err(Refusal::of)?;
         Ok(why.map_or(Stands::Free, Stands::Held))
     }

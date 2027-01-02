@@ -306,15 +306,15 @@ impl<'p> Forms<'p> {
                 read.head_sha
             )));
         };
-        let linted = live
-            .base_sha
-            .clone()
-            .and_then(|base| self.place.lints_say(pr, base, read.head_sha.clone()));
+        let base = live.base_sha.clone();
+        let looked = base.map(|base| self.place.looked(pr, base, read.head_sha.clone()));
+        let looked = looked.unwrap_or_default();
         let at = FormAt {
             pr,
             head: &read.head_sha,
             live,
-            linted: linted.as_ref(),
+            linted: looked.linted.as_ref(),
+            kept: looked.kept.as_ref(),
             on_behalf,
         };
         let asked = asked.unwrap_or_default();

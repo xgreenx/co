@@ -35,6 +35,7 @@ use co_core::{
     IfThere as _,
     Repo,
 };
+use co_lints::KeptRules;
 use jiff::SignedDuration;
 use serde::Deserialize;
 
@@ -187,9 +188,16 @@ struct Closed {
 }
 
 impl Machine {
-    /// The table in `build`, read live.
+    /// The table in `build`, read live. A repository that keeps checks has the code of its functions kept too: they read it.
     pub fn of(build: &Build) -> Result<Machine, ConfigError> {
-        Ok(build.read_if_there(FILE)?.unwrap_or_default())
+        let mut table: Machine = build.read_if_there(FILE)?.unwrap_or_default();
+        match KeptRules::of(build) {
+            Ok(rules) => table.functions.extend(rules.repos().cloned()),
+            Err(error) => {
+                tracing::warn!(%error, "no index has the code of its functions for the kept checks");
+            }
+        }
+        Ok(table)
     }
 
     /// Whether it names a folder of files.

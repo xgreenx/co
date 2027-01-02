@@ -86,7 +86,6 @@ use crate::{
         callers::InClone,
         daemon::copies::StateCopies,
         doers::FetchesAs as _,
-        lints::ToPost as _,
         msg::Print,
     },
 };
@@ -176,11 +175,7 @@ impl Command for DiffArgs {
         let source = Source::github(place.build().fetches_as());
         let followed = InClone::of(place, &pr.repo, &cwd.join(&self.clone));
         let state = place.state_dir()?;
-        let linted = |pull: &PullRequest| {
-            let rules = place.lint_rules()?;
-            let linted = place.linted_outside(pull)?;
-            Ok(linted.map(|linted| linted.to_post(&rules)))
-        };
+        let linted = |pull: &PullRequest| place.posted_outside(pull);
         let place = (&*cwd, &*state, linted, &runs);
         ctx.out.print(self.diff(
             (&co, &pr),
@@ -370,11 +365,7 @@ impl DiffArgs {
         let cwd = env::current_dir()
             .map_err(|e| Refusal::new(format!("no working folder: {e}")))?;
         let state = place.state_dir()?;
-        let linted = |pull: &PullRequest| {
-            let rules = place.lint_rules()?;
-            let linted = place.linted_outside(pull)?;
-            Ok(linted.map(|linted| linted.to_post(&rules)))
-        };
+        let linted = |pull: &PullRequest| place.posted_outside(pull);
         let github = place.github()?.with_reserve();
         let source = Source::github(place.build().fetches_as());
         let runs = Runs::home(&place.records_home()?)?;

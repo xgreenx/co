@@ -76,6 +76,7 @@ use co_github::{
 };
 use co_lints::{
     Gap,
+    Kept,
     Linted,
 };
 use co_messages::queue::QueueCheck;
@@ -337,6 +338,7 @@ impl GhAppArgs {
                     env,
                     build,
                     linted: OnceCell::new(),
+                    kept: OnceCell::new(),
                 }
                 .run();
             }
@@ -427,6 +429,8 @@ struct RealGh<'a> {
     build: &'a Build,
     /// What the lints say of the request that the call opens, once they were asked.
     linted: OnceCell<Option<Linted>>,
+    /// The same of the checks that its repository keeps.
+    kept: OnceCell<Option<Kept>>,
 }
 
 impl RealGh<'_> {
@@ -693,6 +697,19 @@ impl RealGh<'_> {
                 let linted = self.linted(&own);
                 let passed = co.lints_passed(&own.reference, &own.head_sha)?;
                 let stop = linted.and_then(|linted| linted.stops(&rules, &passed));
+                let stop = match stop {
+                    None | Some(Gap::NotYet(_)) => {
+                        let kept = self.kept(&own)?;
+                        let of = self.company.kept_rules()?;
+                        let of = of.of_repo(&repo);
+                        let by_kept = kept.zip(of).and_then(|(kept, of)| kept.stops(of));
+                        // What its author mends is told first.
+                        by_kept
+                            .filter(|gap| stop.is_none() || matches!(gap, Gap::Author(_)))
+                            .or(stop)
+                    }
+                    stop => stop,
+                };
                 let pr = &own.reference;
                 match &stop {
                     None => {}
@@ -860,6 +877,15 @@ impl RealGh<'_> {
         linted.as_ref()
     }
 
+    /// What the checks that its repository keeps say of `pr`; none where it keeps none.
+    fn kept(&self, pr: &PullRequest) -> Result<Option<&Kept>, Refusal> {
+        if self.kept.get().is_none() {
+            let kept = self.company.kept(pr)?;
+            self.kept.set(kept).ok();
+        }
+        Ok(self.kept.get().and_then(Option::as_ref))
+    }
+
     /// The same for `opening`, of a member's call. One through the API runs for no member: it tells neither whether it
     /// brings a draft nor, by GraphQL, in which repository.
     fn unasked(&self, opening: &Opening) -> Result<Option<String>, Refusal> {
@@ -904,7 +930,8 @@ impl RealGh<'_> {
                 let followed = InClone::at(self.company, &cwd);
                 let callers: &dyn Callers =
                     followed.as_ref().map_or(&NoCallers, |clone| clone);
-                let why = co.stays_draft(&github, &pr, callers, linted)?;
+                let why =
+                    co.stays_draft(&github, &pr, callers, linted, self.kept(&pr)?)?;
                 Ok(why.map(|why| format!("{} stays a draft: {why}", pr.reference)))
             }
         }

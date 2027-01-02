@@ -236,6 +236,7 @@ use co_watch::{
     },
     lints::{
         HeadLooks,
+        KeptRuns,
         Linter,
     },
     mergelooks::HearsComplete,
@@ -333,7 +334,10 @@ use crate::{
     cmd::{
         doers::FetchesAs as _,
         hook::settings::SETTINGS as CLAUDE_SETTINGS,
-        lints::FreeFunctionsArgs,
+        lints::{
+            FreeFunctionsArgs,
+            kept::KeptChecksArgs,
+        },
         msg::Print,
         update::Job,
     },
@@ -818,6 +822,8 @@ pub struct Daemon {
     live_checks: LiveChecks,
     /// What the lints said of each open request.
     head_looks: HeadLooks,
+    /// Runs the checks that a repository keeps, and remembers what they said.
+    kept_runs: Arc<KeptRuns>,
     /// Where it binds its socket.
     socket: PathBuf,
     /// The settings of its company.
@@ -920,6 +926,8 @@ impl Daemon {
         });
         let reader = FreeFunctionsArgs::reader()
             .map_err(|e| Refusal::new(format!("co daemon: this binary's path: {e}")))?;
+        let kept_runs = KeptChecksArgs::runs()
+            .map_err(|e| Refusal::new(format!("co daemon: this binary's path: {e}")))?;
         let state = home.state_dir(&id);
         let guests = FreeFunctionsArgs::guests(state.join("guests"))
             .map_err(|e| Refusal::new(format!("co daemon: this binary's path: {e}")))?;
@@ -969,6 +977,7 @@ impl Daemon {
             own_runs: Arc::new(OwnRuns::of(home.clone())),
             live_checks: LiveChecks::default(),
             head_looks: HeadLooks::default(),
+            kept_runs: Arc::new(kept_runs),
             home,
             socket,
             build: build.clone(),

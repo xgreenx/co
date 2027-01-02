@@ -19,6 +19,12 @@ use co_core::{
     daemon::ask,
 };
 use co_github::github::pull_request::Compare;
+use co_lints::{
+    Gap,
+    Kept,
+    LintMode,
+    Origin,
+};
 use co_run::{
     Target,
     What,
@@ -39,7 +45,10 @@ use crate::{
             Here,
             TracesArgs,
         },
-        lints::FreeFunctionsArgs,
+        lints::{
+            FreeFunctionsArgs,
+            kept::KeptChecksArgs,
+        },
     },
 };
 
@@ -104,9 +113,15 @@ impl<'c, 'e> Built<'c, 'e> {
     /// What the lints say of all that its branch changes, which a push takes to `to`: a request that it stands on answers for
     /// its own.
     pub(crate) fn finds(&self, to: &Target) -> Result<Finds, Refusal> {
+        let kept = self.kept().unwrap_or_else(|why| Finds {
+            refused: None,
+            asked: format!(
+                "- the checks that the repository keeps did not look: {why}\n"
+            ),
+        });
         let rules = self.company.lint_rules()?;
         if !rules.ask() {
-            return Ok(Finds::default());
+            return Ok(kept);
         }
         let ends = (&self.base, &self.head);
         let compare = Compare::listed(&self.here.clone, ends, &System::default())?;
@@ -122,10 +137,43 @@ impl<'c, 'e> Built<'c, 'e> {
         .map_err(Refusal::of)?;
         let linted = Linter::of_ours(by, &asked, (&compare, &made), || self.below(to))
             .map_err(Refusal::of)?;
-        let asked = [linted.asked(&rules), linted.unread()];
+        let asked = [linted.asked(&rules), linted.unread(), Some(kept.asked)];
+        let refused = [linted.refused(&rules), kept.refused];
+        let refused: Vec<String> = refused.into_iter().flatten().collect();
         Ok(Finds {
-            refused: linted.refused(&rules),
+            refused: (!refused.is_empty()).then(|| refused.concat()),
             asked: asked.into_iter().flatten().collect(),
+        })
+    }
+
+    /// What the checks that its repository keeps say of all that its branch changes: this process starts them, as the daemon
+    /// knows no request of the commit yet.
+    fn kept(&self) -> Result<Finds, Refusal> {
+        let rules = self.company.kept_rules()?;
+        let repo = &self.here.repo;
+        let of = rules.of_repo(repo);
+        let Some(of) = of.filter(|of| !of.checks.is_empty()) else {
+            return Ok(Finds::default());
+        };
+        let runs = KeptChecksArgs::runs()
+            .map_err(|error| Refusal::new(format!("this program's file: {error}")))?;
+        let here = (&*self.here.clone, &self.shelf);
+        let looked = runs.looks((repo, of), here, (&self.base, &self.head));
+        let kept = match looked.map_err(Refusal::of)? {
+            Ok(checks) => Kept {
+                origin: Origin::Ours,
+                checks,
+                told: of.told(),
+            },
+            Err(gap) => {
+                let waits = || Gap::NotYet("its code is not read yet".to_owned());
+                Kept::none_of(of, Origin::Ours, &gap.unwrap_or_else(waits))
+            }
+        };
+        let asked = kept.asks(of, |strength| strength < LintMode::Refuse);
+        Ok(Finds {
+            refused: kept.asks(of, |strength| strength == LintMode::Refuse),
+            asked: [asked, kept.unread()].into_iter().flatten().collect(),
         })
     }
 

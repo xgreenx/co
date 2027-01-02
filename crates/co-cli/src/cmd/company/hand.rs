@@ -26,7 +26,10 @@ use co_github::{
     GitHubError,
     PullRequest,
 };
-use co_lints::Linted;
+use co_lints::{
+    Kept,
+    Linted,
+};
 use co_messages::{
     envelope::ShowRoute,
     queue::{
@@ -211,6 +214,8 @@ struct HandsIn<'c, 'a> {
     opened: Opened,
     /// What the lints say of its head; none where they did not look.
     linted: Option<Linted>,
+    /// The same of the checks that its repository keeps.
+    kept: Option<Kept>,
     folder: PathBuf,
 }
 
@@ -323,6 +328,7 @@ impl Command for HandArgs {
                 None
             }
         };
+        let kept = place.kept(&opened.read)?;
         let followed = InClone::now(place);
         let callers: &dyn Callers = followed.as_ref().map_or(&NoCallers, |clone| clone);
         let at = AskedAt {
@@ -331,6 +337,7 @@ impl Command for HandArgs {
             sha: head,
             callers,
             linted: linted.as_ref(),
+            kept: kept.as_ref(),
         };
         let files = github.changed_files(&opened.read)?;
         let request = RequestAt {
@@ -422,6 +429,7 @@ impl Command for HandArgs {
             filled,
             opened,
             linted,
+            kept,
             folder,
         };
         Step::go(&mut hands_in)?;
@@ -510,8 +518,9 @@ impl HandsIn<'_, '_> {
         let followed = InClone::now(place);
         let callers: &dyn Callers = followed.as_ref().map_or(&NoCallers, |clone| clone);
         let github = place.github()?.with_reserve();
-        let waits =
-            co.stays_draft(&github, &self.opened.read, callers, self.linted.as_ref())?;
+        let read = &self.opened.read;
+        let (linted, kept) = (self.linted.as_ref(), self.kept.as_ref());
+        let waits = co.stays_draft(&github, read, callers, linted, kept)?;
         Ok(waits.is_none())
     }
 

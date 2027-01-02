@@ -63,6 +63,7 @@ use co_review::{
     answers::{
         AskedAt,
         Callers,
+        Looked,
         NoCallers,
         ToReview,
     },
@@ -538,6 +539,7 @@ impl<G: GitHub> Asking<'_, G> {
             sha: head,
             callers,
             linted: None,
+            kept: None,
         };
         Ok(self.co.ask_reviewer(self.github, at, self.on_behalf)?)
     }
@@ -572,14 +574,27 @@ impl Said {
 }
 
 impl crate::Company<'_> {
+    /// What the lints and the kept checks say of `pr` between `base` and `head`.
+    pub(crate) fn looked(&self, pr: &PullRequestRef, base: Sha, head: Sha) -> Looked {
+        let change = LintAsk {
+            repo: pr.repo.clone(),
+            base: base.clone(),
+            head: head.clone(),
+            pr: Some(pr.clone()),
+        };
+        let kept = self.kept_at(&change).unwrap_or_else(|error| {
+            tracing::warn!(%pr, %error, "the checks that the repository keeps are not read");
+            None
+        });
+        Looked {
+            linted: self.lints_say(pr, base, head),
+            kept,
+        }
+    }
+
     /// What the lints say of `pr` between `base` and `head`; none where nobody is asked about it, or nobody tells: the log
     /// says why.
-    pub(crate) fn lints_say(
-        &self,
-        pr: &PullRequestRef,
-        base: Sha,
-        head: Sha,
-    ) -> Option<Linted> {
+    fn lints_say(&self, pr: &PullRequestRef, base: Sha, head: Sha) -> Option<Linted> {
         let linted = self.lint_rules().and_then(|rules| match rules.ask() {
             true => {
                 let repo = pr.repo.clone();
@@ -822,21 +837,26 @@ impl Given {
         ))
     }
 
-    /// What the lints say of the change at the live head, for an approve of a member's request; none where nobody is asked
-    /// about it, or nobody tells: the log says why.
-    fn linted(
+    /// What the lints and the kept checks say of the change at the live head, for an approve of a member's request; none
+    /// where nobody is asked about it, or nobody tells: the log says why.
+    fn looked(
         &self,
         place: &crate::Company<'_>,
         task: &Task,
         (pr, live): (&PullRequestRef, Option<&Live>),
         approves: bool,
-    ) -> Option<Linted> {
-        if !approves || !task.prs.contains_key(pr) || task.outside.contains_key(pr) {
-            return None;
+    ) -> Looked {
+        let skips =
+            !approves || !task.prs.contains_key(pr) || task.outside.contains_key(pr);
+        let between = || {
+            let head = self.said.sha.clone()?;
+            let base = live?.at(&head)?.base_sha.clone()?;
+            Some((base, head))
+        };
+        match between().filter(|_| !skips) {
+            Some((base, head)) => place.looked(pr, base, head),
+            None => Looked::default(),
         }
-        let head = self.said.sha.clone()?;
-        let base = live?.at(&head)?.base_sha.clone()?;
-        place.lints_say(pr, base, head)
     }
 
     /// Since when this session has the review of the change judged. A daemon that does not tell holds no verdict up.
@@ -1052,6 +1072,7 @@ impl Given {
             typed: typed.as_ref(),
             words: &words,
             judged: &[],
+            kept: &[],
             answers: &self.answers,
             clone,
             taken,
@@ -1068,11 +1089,13 @@ impl Given {
             Some(pr) => Some((pr, store.load(self.id.as_str())?)),
             None => None,
         };
-        let linted = || {
-            let (pr, task) = linked.as_ref()?;
-            self.linted(place, task, (pr, live.as_ref()), approves)
+        let looked = || {
+            let looked = linked.as_ref().map(|(pr, task)| {
+                self.looked(place, task, (pr, live.as_ref()), approves)
+            });
+            looked.unwrap_or_default()
         };
-        let weighed = co.weigh(github, &judgment, linted)?;
+        let weighed = co.weigh(github, &judgment, looked)?;
         if let (Some(text), Some(pr)) = (weighed.rings, pr) {
             let told = Post { place, out }.tell_author(&co, pr, text);
             Post::landed(told, format!("the word to the author of {pr}"));
@@ -1084,6 +1107,7 @@ impl Given {
         };
         let judgment = Judgment {
             judged: &weighed.judged,
+            kept: &weighed.kept,
             tasks: reviews.as_ref().map(|reviews| &reviews.tasks),
             ..judgment
         };
