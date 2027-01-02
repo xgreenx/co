@@ -43,6 +43,7 @@ pub(crate) struct Code<'f> {
     lent: OnceCell<Vec<Lent<'f>>>,
     borrowed: OnceCell<HashMap<usize, Place<&'f str>>>,
     once: OnceCell<Vec<Option<(usize, usize)>>>,
+    runs: OnceCell<(BTreeSet<Spot>, Option<String>)>,
 }
 
 /// What a call is lent and may change.
@@ -284,6 +285,7 @@ pub struct Program<'f> {
     crates: Vec<Home<'f>>,
     pub(crate) bodies: Vec<Code<'f>>,
     types: HashMap<&'f str, Type<&'f str>>,
+    by_path: HashMap<&'f str, Vec<usize>>,
 }
 
 /// A crate among all.
@@ -300,6 +302,7 @@ impl<'f> Program<'f> {
             crates: Vec::new(),
             bodies: Vec::new(),
             types: HashMap::new(),
+            by_path: HashMap::new(),
         };
         for (home, of) in facts.iter().enumerate() {
             program.crates.push(Home {
@@ -316,10 +319,19 @@ impl<'f> Program<'f> {
                 lent: OnceCell::new(),
                 borrowed: OnceCell::new(),
                 once: OnceCell::new(),
+                runs: OnceCell::new(),
             });
             program.bodies.extend(codes);
             let types = of.types().map(|one| (one.path, one));
             program.types.extend(types);
+        }
+        for home in &program.crates {
+            let index = home.facts.index();
+            for name in index.bodies.names() {
+                let bodies = index.bodies.of(name).iter();
+                let same = program.by_path.entry(home.facts.text(name)).or_default();
+                same.extend(bodies.map(|body| home.first + body));
+            }
         }
         program
     }
@@ -373,15 +385,15 @@ impl<'f> Program<'f> {
         let all = self.bodies_of(path);
         let home = self.bodies[from].home;
         let mut here = all.iter().filter(|one| self.bodies[**one].home == home);
-        match (here.next(), here.next(), all.as_slice()) {
+        match (here.next(), here.next(), all) {
             (Some(one), None, _) | (None, None, [one]) => Some(*one),
             _ => None,
         }
     }
 
     /// The bodies with this path: a library and its program may share one, and so do functions that a macro writes.
-    pub(crate) fn bodies_of(&self, path: &str) -> Vec<usize> {
-        self.numbers(path, |index| &index.bodies)
+    pub(crate) fn bodies_of(&self, path: &str) -> &[usize] {
+        self.by_path.get(path).map_or(&[], Vec::as_slice)
     }
 
     /// Where a function is called, by its own path or as the trait's function that it is.
@@ -390,7 +402,12 @@ impl<'f> Program<'f> {
     }
 
     /// Where a body is run: its calls, also those by its trait, or where its closure is made; and why there may be more.
-    pub(crate) fn runs_of(&self, body: usize) -> (BTreeSet<Spot>, Option<String>) {
+    pub(crate) fn runs_of(&self, body: usize) -> &(BTreeSet<Spot>, Option<String>) {
+        let runs = &self.bodies[body].runs;
+        runs.get_or_init(|| self.all_runs_of(body))
+    }
+
+    fn all_runs_of(&self, body: usize) -> (BTreeSet<Spot>, Option<String>) {
         let facts = &self.bodies[body].facts;
         if self.bodies[body].is_closure() {
             let made: BTreeSet<Spot> = self.maker(body).into_iter().collect();
