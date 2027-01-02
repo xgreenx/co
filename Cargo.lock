@@ -622,9 +622,11 @@ dependencies = [
 name = "co-facts"
 version = "0.1.0"
 dependencies = [
+ "postcard",
  "serde",
  "serde_json",
  "tempfile",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -687,9 +689,8 @@ dependencies = [
 name = "co-intents"
 version = "0.1.0"
 dependencies = [
+ "co-facts",
  "indexmap",
- "postcard",
- "serde",
  "tempfile",
  "thiserror 2.0.21",
 ]

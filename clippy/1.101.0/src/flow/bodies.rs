@@ -1,11 +1,14 @@
 //! Reads the code of a crate's functions and closures, and its types.
 
 use std::{
-    collections::HashMap,
+    collections::{
+        HashMap,
+        HashSet,
+    },
     mem,
 };
 
-use co_intents::facts::{
+use co_facts::flow::{
     Block,
     Body,
     Call,
@@ -70,11 +73,11 @@ use rustc_span::{
 const SHOWN: usize = 300;
 
 /// A crate on its way into facts.
-pub(crate) struct Reader<'tcx> {
-    pub(crate) tcx: TyCtxt<'tcx>,
-    pub(crate) draft: Draft,
+pub(super) struct Reader<'tcx> {
+    pub(super) tcx: TyCtxt<'tcx>,
+    pub(super) draft: Draft,
     /// The enums of others that the code branches by.
-    foreign: HashMap<DefId, AdtDef<'tcx>>,
+    foreign: HashSet<DefId>,
     /// The compiler takes long to print a path, and a crate names one again and again.
     paths: HashMap<DefId, Name>,
     /// The paths of fields, each by its struct or variant and its number.
@@ -82,11 +85,11 @@ pub(crate) struct Reader<'tcx> {
 }
 
 impl<'tcx> Reader<'tcx> {
-    pub(crate) fn new(tcx: TyCtxt<'tcx>, draft: Draft) -> Self {
+    pub(super) fn new(tcx: TyCtxt<'tcx>, draft: Draft) -> Self {
         Self {
             tcx,
             draft,
-            foreign: HashMap::new(),
+            foreign: HashSet::new(),
             paths: HashMap::new(),
             fields: HashMap::new(),
         }
@@ -131,7 +134,7 @@ impl<'tcx> Reader<'tcx> {
     }
 
     /// The file of a span, its first and its last line. What a macro makes stands where the macro is called.
-    pub(crate) fn lines(&self, span: Span) -> (String, u32, u32) {
+    pub(super) fn lines(&self, span: Span) -> (String, u32, u32) {
         let span = span.source_callsite();
         let map = self.tcx.sess.source_map();
         let (first, last) = (
@@ -152,8 +155,11 @@ impl<'tcx> Reader<'tcx> {
         at.map_or(0, |at| u32::try_from(at.line + 1).unwrap_or(u32::MAX))
     }
 
-    /// Takes in the code of each function and closure.
-    pub(crate) fn bodies(&mut self) {
+    /// Takes in the code of each function and closure, and in place of each that is `written` already that one.
+    pub(super) fn bodies(
+        &mut self,
+        mut written: HashMap<LocalDefId, (Body<Name>, Inside<Name>)>,
+    ) {
         let tcx = self.tcx;
         let is_read = |id| {
             matches!(
@@ -167,12 +173,12 @@ impl<'tcx> Reader<'tcx> {
         // Nearly all of the time goes into this, also where the crate itself has not changed: cargo's `incremental` folder
         // does not keep it, and `ensure_ok` would build nothing there.
         tcx.par_hir_body_owners(|id| {
-            if is_read(id) {
-                tcx.mir_drops_elaborated_and_const_checked(id);
+            if is_read(id) && !written.contains_key(&id) {
+                let _ = tcx.mir_drops_elaborated_and_const_checked(id);
             }
         });
         for id in tcx.hir_body_owners().filter(|id| is_read(*id)) {
-            let body = self.body(id);
+            let body = written.remove(&id).unwrap_or_else(|| self.body(id));
             self.draft.bodies.push(body);
         }
     }
@@ -189,6 +195,16 @@ impl<'tcx> Reader<'tcx> {
             kept = steal.borrow();
             &kept
         };
+        self.body_of(id, body)
+    }
+
+    /// What `body`, the code of `id`, holds.
+    pub(super) fn body_of(
+        &mut self,
+        id: LocalDefId,
+        body: &mir::Body<'tcx>,
+    ) -> (Body<Name>, Inside<Name>) {
+        let tcx = self.tcx;
         let mut item = id.to_def_id();
         while tcx.is_typeck_child(item) {
             item = tcx.parent(item);
@@ -348,6 +364,9 @@ impl<'tcx> Reader<'tcx> {
                     };
                     Step::Field(self.field(variant, at))
                 }
+                ProjectionElem::Index(_)
+                | ProjectionElem::ConstantIndex { .. }
+                | ProjectionElem::Subslice { .. } => Step::Element,
                 _ => continue,
             };
             steps.push(step);
@@ -410,7 +429,7 @@ impl<'tcx> Reader<'tcx> {
                 let makes = match place.ty(body, self.tcx).ty.kind() {
                     ty::Adt(adt, _) => {
                         if !adt.did().is_local() {
-                            self.foreign.insert(adt.did(), *adt);
+                            self.foreign.insert(adt.did());
                         }
                         Makes::VariantOf(self.path(adt.did()))
                     }
@@ -444,17 +463,17 @@ impl<'tcx> Reader<'tcx> {
     }
 
     /// Takes in the crate's structs and enums, and the enums of others that its code branches by.
-    pub(crate) fn types(&mut self) {
+    pub(super) fn types(&mut self) {
         let tcx = self.tcx;
         for id in tcx.hir_crate_items(()).definitions() {
             if matches!(tcx.def_kind(id), DefKind::Struct | DefKind::Enum) {
                 self.of_type(tcx.adt_def(id));
             }
         }
-        let mut foreign: Vec<_> = mem::take(&mut self.foreign).into_values().collect();
-        foreign.sort_by_key(|adt| self.path_of(adt.did()));
-        for adt in foreign {
-            self.of_type(adt);
+        let mut foreign: Vec<_> = mem::take(&mut self.foreign).into_iter().collect();
+        foreign.sort_by_key(|id| self.path_of(*id));
+        for id in foreign {
+            self.of_type(tcx.adt_def(id));
         }
     }
 

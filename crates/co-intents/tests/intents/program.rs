@@ -60,7 +60,7 @@ fn the_same_check_has_the_same_answer() {
 #[test]
 fn two_bodies_with_one_path_both_count() {
     let folder = facts();
-    lay(folder.path(), "twin.facts");
+    lay(folder.path(), "twin.flow");
     let check = "check it\nfind call of Store::write\nwhere in from_path\n\
                  must arg path from call of Home::path";
     let (code, out, _) = called(folder.path(), check);
@@ -83,11 +83,11 @@ fn a_folder_without_facts_is_refused() {
     );
     assert_eq!(called(folder.path(), check), empty);
 
-    fs::write(folder.path().join("a.facts"), "").expect("a file");
+    fs::write(folder.path().join("a.flow"), "").expect("a file");
     let (code, _, err) = called(folder.path(), check);
     assert_eq!(code, Some(2));
     assert!(
-        err.starts_with(&format!("{shown}/a.facts holds no facts: ")),
+        err.starts_with(&format!("{shown}/a.flow: it holds no facts: ")),
         "{err}"
     );
 }
@@ -95,7 +95,7 @@ fn a_folder_without_facts_is_refused() {
 /// What `co-intents` says of facts whose bytes `change` has changed.
 fn refused(change: impl FnOnce(&mut Vec<u8>)) -> String {
     let folder = facts();
-    let file = folder.path().join("cases.facts");
+    let file = folder.path().join("cases.flow");
     let mut bytes = fs::read(&file).expect("the facts");
     change(&mut bytes);
     fs::write(&file, bytes).expect("the facts");
@@ -111,7 +111,7 @@ fn damaged_facts_are_refused() {
         let last = bytes.last_mut().expect("a byte");
         *last = !*last;
     });
-    assert_eq!(err, "/cases.facts is damaged: have it made anew\n");
+    assert_eq!(err, "/cases.flow: it is damaged: have it made anew\n");
 }
 
 #[test]
@@ -119,7 +119,7 @@ fn facts_of_another_form_are_refused() {
     let err = refused(|bytes| bytes[0] = 99);
     assert_eq!(
         err,
-        "/cases.facts holds facts of form 99, and this program reads form 1: have them made anew\n"
+        "/cases.flow: it holds facts of form 99, and this program reads form 2: have them made anew\n"
     );
 }
 

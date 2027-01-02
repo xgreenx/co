@@ -5,10 +5,13 @@
 
 use super::{
     Body,
+    ENDING,
+    FORM,
     Index,
     Inside,
     LeftOut,
     Type,
+    digest,
 };
 use serde::{
     Deserialize,
@@ -17,11 +20,8 @@ use serde::{
 use std::{
     cmp::Ordering,
     fs,
-    hash::{
-        DefaultHasher,
-        Hasher as _,
-    },
     io,
+    ops::Range,
     panic,
     path::{
         Path,
@@ -31,8 +31,24 @@ use std::{
 };
 use thiserror::Error;
 
-/// The number of the form: another one is not read.
-const FORM: u32 = 1;
+/// Why bytes are no facts of this form.
+#[derive(Debug, Error)]
+pub enum NoFacts {
+    /// They hold something else.
+    #[error("it holds no facts: {0}")]
+    Form(#[from] postcard::Error),
+    /// They hold facts of another version's form.
+    #[error(
+        "it holds facts of form {0}, and this program reads form {FORM}: have them made anew"
+    )]
+    Another(u32),
+    /// They are not as they were written.
+    #[error("it is damaged: have it made anew")]
+    Damaged,
+    /// A number in them leads to nothing that they hold.
+    #[error("it contradicts itself")]
+    Astray,
+}
 
 /// Why a folder of facts is not read.
 #[derive(Debug, Error)]
@@ -45,26 +61,15 @@ pub enum Unread {
         /// Why.
         source: io::Error,
     },
-    /// A file holds something else than facts.
-    #[error("{} holds no facts: {source}", path.display())]
+    /// A file holds no facts of this form.
+    #[error("{}: {source}", path.display())]
     Form {
         /// Which.
         path: PathBuf,
         /// Why.
-        source: postcard::Error,
+        source: NoFacts,
     },
-    /// A file holds facts of another version's form.
-    #[error("{} holds facts of form {found}, and this program reads form {FORM}: have them made anew", path.display())]
-    Another {
-        /// Which.
-        path: PathBuf,
-        /// Its form.
-        found: u32,
-    },
-    /// A file is not as it was written.
-    #[error("{} is damaged: have it made anew", .0.display())]
-    Damaged(PathBuf),
-    /// No file in it ends with `.facts`.
+    /// No file in it is one of facts.
     #[error("{} holds no file of facts", .0.display())]
     Empty(PathBuf),
 }
@@ -73,28 +78,28 @@ pub enum Unread {
 #[derive(
     Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
 )]
-pub struct Name(pub(crate) u32);
+pub struct Name(pub(super) u32);
 
 /// What a file holds beside the texts and the bodies' code.
 #[derive(Debug, Serialize, Deserialize)]
-pub(crate) struct Head {
-    pub(crate) krate: String,
+pub(super) struct Head {
+    pub(super) krate: String,
     /// The folder of its package, as its files are named.
-    pub(crate) package: String,
+    pub(super) package: String,
     /// Where each text ends.
-    pub(crate) text_ends: Vec<usize>,
+    pub(super) text_ends: Vec<usize>,
     /// Where the code of each body ends.
-    pub(crate) inside_ends: Vec<usize>,
-    pub(crate) files: Vec<Name>,
-    pub(crate) around: Vec<Name>,
-    pub(crate) left_out: Vec<LeftOut<Name>>,
-    pub(crate) types: Vec<Type<Name>>,
-    pub(crate) bodies: Vec<Body<Name>>,
-    pub(crate) index: Index,
+    pub(super) inside_ends: Vec<usize>,
+    pub(super) files: Vec<Name>,
+    pub(super) around: Vec<Name>,
+    pub(super) left_out: Vec<LeftOut<Name>>,
+    pub(super) types: Vec<Type<Name>>,
+    pub(super) bodies: Vec<Body<Name>>,
+    pub(super) index: Index,
 }
 
 impl Head {
-    pub(crate) fn written(
+    pub(super) fn written(
         &self,
         texts: &str,
         insides: &[u8],
@@ -115,19 +120,13 @@ pub struct CrateFacts {
     insides: Vec<u8>,
 }
 
-fn digest(bytes: &[u8]) -> u64 {
-    let mut hasher = DefaultHasher::new();
-    hasher.write(bytes);
-    hasher.finish()
-}
-
-/// The part of `all` between the end before `at` and that of `at`.
-fn part(ends: &[usize], at: usize) -> Option<(usize, usize)> {
+/// Where the part of `all` begins and ends that lies between the end before `at` and that of `at`.
+fn part(ends: &[usize], at: usize) -> Option<Range<usize>> {
     let start = match at.checked_sub(1) {
         Some(before) => *ends.get(before)?,
         None => 0,
     };
-    Some((start, *ends.get(at)?))
+    Some(start..*ends.get(at)?)
 }
 
 impl CrateFacts {
@@ -142,7 +141,7 @@ impl CrateFacts {
                 path: folder.to_owned(),
                 source,
             })?;
-        files.retain(|file| file.extension().is_some_and(|ending| ending == "facts"));
+        files.retain(|file| file.extension().is_some_and(|ending| ending == ENDING));
         files.sort();
         if files.is_empty() {
             return Err(Unread::Empty(folder.to_owned()));
@@ -163,20 +162,21 @@ impl CrateFacts {
             Ok(bytes) => bytes,
             Err(source) => return Err(Unread::File { path, source }),
         };
-        let form = |source| Unread::Form {
-            path: path.clone(),
-            source,
-        };
-        let (found, rest) = postcard::take_from_bytes(&bytes).map_err(form)?;
+        Self::of(&bytes).map_err(|source| Unread::Form { path, source })
+    }
+
+    /// The facts that `bytes` hold, which a program of ours wrote or [`CrateFacts::checked`] let pass.
+    pub fn of(bytes: &[u8]) -> Result<Self, NoFacts> {
+        let (found, rest) = postcard::take_from_bytes(bytes)?;
         if found != FORM {
-            return Err(Unread::Another { path, found });
+            return Err(NoFacts::Another(found));
         }
-        let (told, rest) = postcard::take_from_bytes::<u64>(rest).map_err(form)?;
+        let (told, rest) = postcard::take_from_bytes::<u64>(rest)?;
         if told != digest(rest) {
-            return Err(Unread::Damaged(path));
+            return Err(NoFacts::Damaged);
         }
-        let (head, rest) = postcard::take_from_bytes(rest).map_err(form)?;
-        let (texts, insides) = postcard::take_from_bytes::<&str>(rest).map_err(form)?;
+        let (head, rest) = postcard::take_from_bytes(rest)?;
+        let (texts, insides) = postcard::take_from_bytes::<&str>(rest)?;
         Ok(Self {
             head,
             texts: texts.to_owned(),
@@ -184,24 +184,85 @@ impl CrateFacts {
         })
     }
 
+    /// The same of bytes that other people's code may have written: each text, body and number in them is looked at once, so
+    /// that whoever reads the facts later finds all that they name.
+    pub fn checked(bytes: &[u8]) -> Result<Self, NoFacts> {
+        let facts = Self::of(bytes)?;
+        match facts.holds_all()? {
+            true => Ok(facts),
+            false => Err(NoFacts::Astray),
+        }
+    }
+
+    fn holds_all(&self) -> Result<bool, NoFacts> {
+        let Head {
+            text_ends,
+            inside_ends,
+            bodies,
+            ..
+        } = &self.head;
+        let texts: Option<Vec<&str>> = (0..text_ends.len())
+            .map(|at| self.texts.get(part(text_ends, at)?))
+            .collect();
+        let is_whole = texts.is_some_and(|texts| texts.is_sorted_by(|a, b| a < b))
+            && text_ends.last().copied().unwrap_or(0) == self.texts.len()
+            && inside_ends.len() == bodies.len()
+            && inside_ends.last().copied().unwrap_or(0) == self.insides.len();
+        if !is_whole {
+            return Ok(false);
+        }
+        let mut is_told = true;
+        let mut name = |name: &Name| {
+            is_told &= (name.0 as usize) < text_ends.len();
+            *name
+        };
+        self.head.files.iter().for_each(|one| {
+            name(one);
+        });
+        self.head.around.iter().for_each(|one| {
+            name(one);
+        });
+        self.head.left_out.iter().for_each(|one| {
+            one.map(&mut name);
+        });
+        self.head.types.iter().for_each(|one| {
+            one.map(&mut name);
+        });
+        let mut all = Vec::new();
+        for (at, body) in bodies.iter().enumerate() {
+            let bytes = part(inside_ends, at)
+                .and_then(|ends| self.insides.get(ends))
+                .ok_or(NoFacts::Astray)?;
+            let (inside, rest) = postcard::take_from_bytes::<Inside<Name>>(bytes)?;
+            // The first local is what it gives back.
+            if !rest.is_empty() || !inside.holds_all() || body.args >= inside.locals.len()
+            {
+                return Ok(false);
+            }
+            all.push((body.map(&mut name), inside.map(&mut name)));
+        }
+        Ok(is_told && Index::new(&all) == self.head.index)
+    }
+
     /// The crate's name, as code writes it.
-    pub(crate) fn name(&self) -> &str {
+    pub fn name(&self) -> &str {
         &self.head.krate
     }
 
-    pub(crate) fn index(&self) -> &Index {
+    /// Where its code calls, makes and sets what.
+    pub fn index(&self) -> &Index {
         &self.head.index
     }
 
     /// The text of a name; empty for one that the file has not, as a damaged one may say.
-    pub(crate) fn text(&self, name: Name) -> &str {
+    pub fn text(&self, name: Name) -> &str {
         part(&self.head.text_ends, name.0 as usize)
-            .and_then(|(start, end)| self.texts.get(start..end))
+            .and_then(|ends| self.texts.get(ends))
             .unwrap_or_default()
     }
 
     /// The name of a text, where the crate has it.
-    pub(crate) fn named(&self, text: &str) -> Option<Name> {
+    pub fn named(&self, text: &str) -> Option<Name> {
         let (mut low, mut high) = (0, u32::try_from(self.head.text_ends.len()).ok()?);
         while low < high {
             let middle = low + (high - low) / 2;
@@ -214,22 +275,24 @@ impl CrateFacts {
         None
     }
 
-    pub(crate) fn types(&self) -> impl Iterator<Item = Type<&str>> {
+    /// Its structs and enums, and the enums of others that its code branches by.
+    pub fn types(&self) -> impl Iterator<Item = Type<&str>> {
         let types = self.head.types.iter();
         types.map(|one| one.map(&mut |name| self.text(*name)))
     }
 
-    pub(crate) fn bodies(&self) -> impl Iterator<Item = Body<&str>> {
+    /// Its functions and closures, by their numbers.
+    pub fn bodies(&self) -> impl Iterator<Item = Body<&str>> {
         let bodies = self.head.bodies.iter();
         bodies.map(|one| one.map(|name| self.text(*name)))
     }
 
     /// The code of the body with this number.
-    pub(crate) fn inside(&self, body: usize) -> Inside<&str> {
+    pub fn inside(&self, body: usize) -> Inside<&str> {
         let bytes = part(&self.head.inside_ends, body)
-            .and_then(|(start, end)| self.insides.get(start..end))
+            .and_then(|ends| self.insides.get(ends))
             .unwrap_or_default();
-        // The file's digest was right, so these are the bytes that the driver wrote.
+        // The file's digest was right, so these are the bytes that were written.
         let inside: Inside<Name> = postcard::from_bytes(bytes).unwrap_or(Inside {
             locals: Vec::new(),
             blocks: Vec::new(),
@@ -237,19 +300,23 @@ impl CrateFacts {
         inside.map(&mut |name| self.text(*name))
     }
 
-    pub(crate) fn package(&self) -> &str {
+    /// The folder of its package, as its files are named.
+    pub fn package(&self) -> &str {
         &self.head.package
     }
 
-    pub(crate) fn files(&self) -> impl Iterator<Item = &str> {
+    /// The files that the compiler read for it.
+    pub fn files(&self) -> impl Iterator<Item = &str> {
         self.head.files.iter().map(|name| self.text(*name))
     }
 
-    pub(crate) fn around(&self) -> impl Iterator<Item = &str> {
+    /// The files of code in its package's folder.
+    pub fn around(&self) -> impl Iterator<Item = &str> {
         self.head.around.iter().map(|name| self.text(*name))
     }
 
-    pub(crate) fn left_out(&self) -> impl Iterator<Item = LeftOut<&str>> {
+    /// What the files that were read hold beside the crate.
+    pub fn left_out(&self) -> impl Iterator<Item = LeftOut<&str>> {
         let left_out = self.head.left_out.iter();
         left_out.map(|one| one.map(&mut |name| self.text(*name)))
     }

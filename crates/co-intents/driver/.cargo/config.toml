@@ -1,3 +1,0 @@
-[env]
-# The compiler's own libraries are open to its nightly alone.
-RUSTC_BOOTSTRAP = "1"

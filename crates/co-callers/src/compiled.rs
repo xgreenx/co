@@ -35,6 +35,11 @@ use crate::{
         Toolchain,
         Written as _,
     },
+    flows::{
+        CrateFlow,
+        Flows,
+        Staging,
+    },
     libraries::{
         Brought,
         Store,
@@ -75,6 +80,7 @@ use co_facts::{
     Facts,
     Kind,
     Parsed,
+    flow,
 };
 use serde::Deserialize;
 use serde_json::value::RawValue;
@@ -1204,6 +1210,10 @@ pub struct Compiled {
     pub(crate) parsed: Option<Parsed>,
     /// Why these were not read.
     pub(crate) unparsed: Option<NoPart>,
+    /// The code of the functions of each crate.
+    pub(crate) flows: Flows,
+    /// The folder in which their files lie.
+    pub(crate) staged: Option<PathBuf>,
     /// Whether other people wrote all of this.
     pub(crate) others: bool,
 }
@@ -1278,6 +1288,7 @@ impl Compiled {
         self.unread.extend(more.unread);
         self.beside.extend(more.beside);
         self.off.extend(more.off);
+        self.flows.extend(more.flows);
         self.said.join(more.said);
     }
 }
@@ -1305,6 +1316,8 @@ pub(crate) struct SoFar {
     left: Left,
     /// How many bytes of facts it may still read.
     room: u64,
+    /// Where it lays the code of functions.
+    staging: Staging,
     /// The features of the settings that no package has yet.
     unknown: BTreeSet<Feature>,
     /// The incremental folders that the next build takes up.
@@ -1477,6 +1490,8 @@ impl Build<'_> {
             done: BTreeSet::new(),
             left: Left::default(),
             room: self.read_by.limits.facts(),
+            staging: Staging::fresh(self.folder, self.read_by.limits.facts())
+                .map_err(io_at(self.folder))?,
             unknown: self.read_by.features.clone(),
             kept: Kept::default(),
             copy,
@@ -1549,6 +1564,7 @@ impl Build<'_> {
             fs::remove_file(&again).map_err(io_at(&again))?;
         }
         let mut compiled = so_far.compiled;
+        compiled.staged = Some(so_far.staging.folder().to_owned());
         if !so_far.passed_over {
             compiled.unknown = so_far.unknown;
         }
@@ -1913,7 +1929,7 @@ impl Build<'_> {
             }
         }
         for message in messages {
-            self.take(message, &workspace, &mut read)?;
+            self.take(message, &workspace, &mut read, &mut so_far.staging)?;
         }
         // The next build compiles it both ways again, whichever is taken.
         so_far.kept.folders.append(&mut read.kept.folders);
@@ -1963,6 +1979,7 @@ impl Build<'_> {
         message: Message,
         workspace: &Workspace,
         read: &mut Read,
+        staging: &mut Staging,
     ) -> Result<(), CompileError> {
         let Some(id) = message.package_id else {
             return Ok(());
@@ -2036,6 +2053,14 @@ impl Build<'_> {
             read.compiled.unread.insert(root.to_owned(), why);
             return Ok(());
         }
+        let code = file.with_extension(flow::ENDING).open_below(self.folder);
+        read.compiled.flows.push(CrateFlow {
+            name: name.clone(),
+            package: package.clone(),
+            root: root.to_owned(),
+            with_tests: facts.with_tests,
+            code: staging.lay(&facts, code),
+        });
         workspace.keeps_ours(&mut facts);
         // What a build script writes stands in no file of the repository.
         let items = mem::take(&mut facts.items);
@@ -2212,6 +2237,7 @@ impl Build<'_> {
             (WRAPPER, program.as_os_str().to_owned()),
             (CLIPPY, clippy.as_os_str().to_owned()),
             (co_facts::MAKER, co_facts::CODE.into()),
+            (flow::ASKED, "1".into()),
             // Of a changed crate only what the change reaches is read again.
             ("CARGO_INCREMENTAL", "1".into()),
             ("CARGO_PROFILE_DEV_DEBUG", "0".into()),

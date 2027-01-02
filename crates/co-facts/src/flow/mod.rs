@@ -1,30 +1,61 @@
 //! What the compiler says of a crate: the functions' code, the types, and what it left out. `T` is a text: a [`Name`] as
 //! the facts are stored, and the text itself as they are read.
+//!
+//! They lie in a file of their own beside the other facts, so whoever needs no code of functions pays nothing for them.
 
 mod draft;
 mod index;
 mod stored;
-mod unseen;
 
 pub use draft::Draft;
-pub(crate) use index::{
+pub use index::{
     Index,
     Lists,
 };
 pub use stored::{
     CrateFacts,
     Name,
+    NoFacts,
     Unread,
-};
-pub use unseen::{
-    Unseen,
-    Why,
 };
 
 use serde::{
     Deserialize,
     Serialize,
 };
+use std::{
+    hash::{
+        DefaultHasher,
+        Hasher as _,
+    },
+    slice,
+};
+
+/// The variable that has a clippy write these facts too.
+pub const ASKED: &str = "CO_FLOW";
+/// The ending of their file, which stands beside that of the other facts.
+pub const ENDING: &str = "flow";
+/// The number of the form: a file of another one is not read.
+pub const FORM: u32 = 2;
+/// How many bytes those of one crate may take.
+pub const MOST: u64 = 64 * 1024 * 1024;
+
+/// What a clippy that was asked for them wrote of a crate.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Flow {
+    /// The file whose bytes have this [`digest`].
+    Written(u64),
+    /// None, and why.
+    Not(String),
+}
+
+/// What tells the bytes of one file from those of another.
+pub fn digest(bytes: &[u8]) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    hasher.write(bytes);
+    hasher.finish()
+}
 
 /// A place in the code: a write of a block, or the block's end, which comes behind its writes.
 #[derive(
@@ -51,7 +82,7 @@ pub struct Type<T> {
 }
 
 impl<T> Type<T> {
-    pub(crate) fn map<U>(&self, to: &mut impl FnMut(&T) -> U) -> Type<U> {
+    pub(super) fn map<U>(&self, to: &mut impl FnMut(&T) -> U) -> Type<U> {
         let variants = self.variants.iter().map(|one| Variant {
             number: to(&one.number),
             name: to(&one.name),
@@ -96,7 +127,7 @@ pub struct Body<T> {
 }
 
 impl<T> Body<T> {
-    pub(crate) fn map<U>(&self, mut to: impl FnMut(&T) -> U) -> Body<U> {
+    pub(super) fn map<U>(&self, mut to: impl FnMut(&T) -> U) -> Body<U> {
         Body {
             path: to(&self.path),
             item: to(&self.item),
@@ -119,7 +150,39 @@ pub struct Inside<T> {
 }
 
 impl<T> Inside<T> {
-    pub(crate) fn map<U>(&self, to: &mut impl FnMut(&T) -> U) -> Inside<U> {
+    /// Whether each number in it is that of a block or of a local of its own.
+    pub(super) fn holds_all(&self) -> bool {
+        let (locals, blocks) = (self.locals.len(), self.blocks.len());
+        let holds = |place: &Place<T>| place.local < locals;
+        let reads = |values: &[Value<T>]| {
+            values.iter().all(|value| match value {
+                Value::Place(place) => holds(place),
+                Value::Fixed(_) | Value::Function(_) | Value::Untold => true,
+            })
+        };
+        blocks > 0
+            && self.blocks.iter().all(|block| {
+                let writes = block.writes.iter();
+                let ends = match &block.end {
+                    End::Call(call) => {
+                        reads(&call.args)
+                            && holds(&call.result)
+                            && call.next.is_none_or(|next| next < blocks)
+                    }
+                    End::Switch { on, values, other } => {
+                        reads(slice::from_ref(on))
+                            && values.iter().all(|(_, next)| *next < blocks)
+                            && *other < blocks
+                    }
+                    End::Drop { of, next, .. } => holds(of) && *next < blocks,
+                    End::Go(next) => *next < blocks,
+                    End::Return | End::Dead => true,
+                };
+                ends && writes.clone().all(|one| holds(&one.to) && reads(&one.of))
+            })
+    }
+
+    pub(super) fn map<U>(&self, to: &mut impl FnMut(&T) -> U) -> Inside<U> {
         let locals = self.locals.iter().map(|one| Local {
             name: one.name.as_ref().map(&mut *to),
             may_change: one.may_change,
@@ -337,6 +400,7 @@ impl<T> Place<T> {
             Step::Variant(name) => Step::Variant(to(name)),
             Step::Field(path) => Step::Field(to(path)),
             Step::Part(at) => Step::Part(*at),
+            Step::Element => Step::Element,
         });
         Place {
             local: self.local,
@@ -345,7 +409,7 @@ impl<T> Place<T> {
     }
 
     /// Whether one of the places is a part of the other.
-    pub(crate) fn meets(&self, other: &Self) -> bool
+    pub fn meets(&self, other: &Self) -> bool
     where
         T: PartialEq,
     {
@@ -354,10 +418,10 @@ impl<T> Place<T> {
     }
 
     /// The field that it is, or that it lies in.
-    pub(crate) fn field(&self) -> Option<&T> {
+    pub fn field(&self) -> Option<&T> {
         self.steps.iter().rev().find_map(|step| match step {
             Step::Field(path) => Some(path),
-            Step::Behind | Step::Variant(_) | Step::Part(_) => None,
+            Step::Behind | Step::Variant(_) | Step::Part(_) | Step::Element => None,
         })
     }
 }
@@ -373,6 +437,9 @@ pub enum Step<T> {
     Field(T),
     /// A part of a tuple, or what a closure took from around it.
     Part(usize),
+    /// An element of an array or a slice, or several of them; which one is not told. A write to it leaves the others as they
+    /// were.
+    Element,
 }
 
 /// What stands in a file and the compiler left out of the crate.
@@ -395,7 +462,7 @@ pub struct LeftOut<T> {
 }
 
 impl<T> LeftOut<T> {
-    pub(crate) fn map<U>(&self, to: &mut impl FnMut(&T) -> U) -> LeftOut<U> {
+    pub(super) fn map<U>(&self, to: &mut impl FnMut(&T) -> U) -> LeftOut<U> {
         LeftOut {
             file: to(&self.file),
             line: self.line,

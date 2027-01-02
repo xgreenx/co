@@ -45,6 +45,9 @@ fn every_caller_gives_a_function_what_another_one_answers() {
             ("from_replaced", Open),
             ("from_made", Open),
             ("from_inside", Open),
+            ("all_fixed", Not),
+            ("all_right", Holds),
+            ("one_made_wrong", Not),
         ])
     );
 }

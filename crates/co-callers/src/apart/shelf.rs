@@ -97,8 +97,10 @@ use std::{
 };
 
 mod older;
+mod room;
 
 use older::Needed;
+use room::ROOM;
 
 /// How long a reading stays that no open request needs: the base of a branch may be as old.
 const KEPT: Duration = Duration::from_secs(4 * 24 * 60 * 60);
@@ -537,7 +539,12 @@ impl Shelf {
             let path = self.path_of_remarks(index.commit());
             path.pack(&serde_json::to_vec(remarks).map_err(garbled(&path))?)?;
         }
-        self.write((index.commit(), base), reading, Some(index))
+        // Nobody lets a file go between its coming and the index that names it.
+        let room = self.room()?;
+        room.take_laid(index)?;
+        let written = self.write((index.commit(), base), reading, Some(index));
+        drop(room);
+        written
     }
 
     /// Keeps for the head of `asked` what is kept of its base, where it changes nothing that a build of that reads; false where
@@ -589,6 +596,10 @@ impl Shelf {
             return Ok(false);
         }
         self.folder.make_own().map_err(failed(&self.folder))?;
+        let room = self.room()?;
+        if let Some(note) = own.note(commit)? {
+            room.take_from(own, &note.flows)?;
+        }
         // Whoever finds the index looks for the list beside it.
         for place in [Shelf::path_of_tests, Shelf::path] {
             let from = place(own, commit);
@@ -597,6 +608,7 @@ impl Shelf {
                 path.replace_with(&kept).map_err(failed(&path))?;
             }
         }
+        drop(room);
         self.holds(commit)
     }
 
@@ -660,6 +672,7 @@ impl Shelf {
             also_into,
             tries: 0,
             limits: self.read_by.limits,
+            flows: BTreeSet::new(),
             reading: Reading::None(NoIndex::Never(Why::Untouched)),
         };
         self.write_note(head, note, None)
@@ -681,6 +694,7 @@ impl Shelf {
             also_into: BTreeSet::new(),
             tries,
             limits: self.read_by.limits,
+            flows: index.map(Index::flow_names).unwrap_or_default(),
             reading,
         };
         self.write_note(commit, note, index)
@@ -827,7 +841,8 @@ impl Shelf {
         self.kept(TESTS)?.make_room(&needed, MOST_OF_TESTS)?;
         self.kept(&Shelf::remarked())?
             .make_room(&needed, MOST_OF_REMARKS)?;
-        self.kept(RAN)?.make_room(&needed, MOST_OF_TESTS)
+        self.kept(RAN)?.make_room(&needed, MOST_OF_TESTS)?;
+        self.sweep(&needed)
     }
 
     /// Lets go of what the strangers' requests gave, but for the head of each that is open and the `reviewed` ones, and adds the
@@ -858,11 +873,13 @@ impl Shelf {
             for head in judged.into_iter().flatten() {
                 stays.extend(shelf.last_of(head)?);
             }
-            for (_, path) in folder.files()? {
-                if !stays.contains(&path) && !needed.older.contains(&path) {
+            for (name, path) in folder.files()? {
+                let goes = !stays.contains(&path) && !needed.older.contains(&path);
+                if goes && name != ROOM {
                     fs::remove_file(&path).if_there().map_err(failed(&path))?;
                 }
             }
+            shelf.sweep(&needed.all)?;
         }
         Ok(())
     }

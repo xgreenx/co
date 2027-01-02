@@ -6,6 +6,7 @@
 extern crate rustc_abi;
 extern crate rustc_ast;
 extern crate rustc_attr_ir;
+extern crate rustc_attr_parsing;
 extern crate rustc_data_structures;
 extern crate rustc_driver;
 extern crate rustc_hir;
@@ -17,6 +18,7 @@ extern crate rustc_session;
 extern crate rustc_span;
 
 mod facts;
+mod flow;
 mod lints;
 mod loops;
 mod opens;
@@ -28,11 +30,13 @@ mod written;
 
 use std::{
     env,
+    mem,
     path::Path,
     process::ExitCode,
 };
 
 use clippy_utils::sym;
+use co_facts::flow::ASKED;
 use declare_clippy_lint::LintListBuilder;
 use rustc_driver::{
     Callbacks,
@@ -52,6 +56,7 @@ use rustc_span::Symbol;
 
 use crate::{
     facts::Reads as _,
+    flow::Code,
     parses::Parses,
 };
 
@@ -63,7 +68,11 @@ struct Plain;
 impl Callbacks for Plain {}
 
 /// The compiler with clippy's lints.
-struct Clippy;
+#[derive(Default)]
+struct Clippy {
+    /// What it has of the code of the crate's functions.
+    code: Code,
+}
 
 /// Set where the compiler refuses a crate for what clippy warns of, and for each free function that belongs on a type.
 const REFUSES: &str = "CO_REFUSES";
@@ -76,12 +85,13 @@ trait Tracks {
 impl Tracks for Session {
     fn track(&self) {
         // The maker is compared by its name: the file of another version may be older than the build.
-        let variables = ["CLIPPY_CONF_DIR", co_facts::MAKER, REFUSES].map(|name| {
-            (
-                Symbol::intern(name),
-                env::var(name).ok().map(|value| Symbol::intern(&value)),
-            )
-        });
+        let variables =
+            ["CLIPPY_CONF_DIR", co_facts::MAKER, ASKED, REFUSES].map(|name| {
+                (
+                    Symbol::intern(name),
+                    env::var(name).ok().map(|value| Symbol::intern(&value)),
+                )
+            });
         self.env_depinfo.borrow_mut().extend(variables);
         let mut files = self.file_depinfo.borrow_mut();
         if Path::new("Cargo.toml").exists() {
@@ -113,8 +123,14 @@ impl Callbacks for Clippy {
         config.opts.unstable_opts.flatten_format_args = false;
     }
 
+    fn after_expansion(&mut self, _: &Compiler, tcx: TyCtxt<'_>) -> Compilation {
+        self.code = Code::begin(tcx);
+        Compilation::Continue
+    }
+
     fn after_analysis(&mut self, _: &Compiler, tcx: TyCtxt<'_>) -> Compilation {
-        if let Err(error) = tcx.leave_facts() {
+        let flow = mem::take(&mut self.code).leave(tcx);
+        if let Err(error) = tcx.leave_facts(flow) {
             tcx.dcx()
                 .err(format!("the facts of this crate were not written: {error}"));
         }
@@ -161,7 +177,7 @@ fn main() -> ExitCode {
                 None => ["--cap-lints", "warn"],
             };
             words.extend(lints.map(str::to_owned));
-            rustc_driver::compiler_entrypoint(&words, &mut Clippy);
+            rustc_driver::compiler_entrypoint(&words, &mut Clippy::default());
         }
         ExitCode::SUCCESS
     })

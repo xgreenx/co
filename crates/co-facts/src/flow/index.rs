@@ -20,11 +20,12 @@ use std::collections::{
 };
 
 /// A list for each of some names, by their order.
-#[derive(Debug, Serialize, Deserialize)]
-pub(crate) struct Lists<V>(Vec<(Name, Vec<V>)>);
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Lists<V>(Vec<(Name, Vec<V>)>);
 
 impl<V> Lists<V> {
-    pub(crate) fn of(&self, name: Name) -> &[V] {
+    /// The list of `name`; an empty one where it has none.
+    pub fn of(&self, name: Name) -> &[V] {
         self.0
             .binary_search_by_key(&name, |(name, _)| *name)
             .ok()
@@ -32,7 +33,8 @@ impl<V> Lists<V> {
             .map_or(&[], |(_, list)| list)
     }
 
-    pub(crate) fn names(&self) -> impl Iterator<Item = Name> {
+    /// The names that have one.
+    pub fn names(&self) -> impl Iterator<Item = Name> {
         self.0.iter().map(|(name, _)| *name)
     }
 }
@@ -44,32 +46,32 @@ impl<V> From<BTreeMap<Name, Vec<V>>> for Lists<V> {
 }
 
 /// The places of a crate by what they name. A body's number is its own in the crate.
-#[derive(Debug, Serialize, Deserialize)]
-pub(crate) struct Index {
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Index {
     /// The bodies with a path.
-    pub(crate) bodies: Lists<usize>,
+    pub bodies: Lists<usize>,
     /// The bodies that stand for a trait's function.
-    pub(crate) implementing: Lists<usize>,
+    pub implementing: Lists<usize>,
     /// Where a function is called, by the name in the code and by the one that runs.
-    pub(crate) callers: Lists<Spot>,
+    pub callers: Lists<Spot>,
     /// Where a function is handed on as a value.
-    pub(crate) handed: Lists<Spot>,
+    pub handed: Lists<Spot>,
     /// Where a struct or a variant is made.
-    pub(crate) makers: Lists<Spot>,
+    pub makers: Lists<Spot>,
     /// Where a field is given something by itself.
-    pub(crate) setters: Lists<Spot>,
+    pub setters: Lists<Spot>,
     /// Where a field is lent to be changed.
-    pub(crate) lenders: Lists<Spot>,
+    pub lenders: Lists<Spot>,
     /// Where a closure is made.
-    pub(crate) closures: Lists<Spot>,
+    pub closures: Lists<Spot>,
     /// Where the variant of an enum's value is asked for.
-    pub(crate) asked: Lists<Spot>,
+    pub asked: Lists<Spot>,
     /// The fields that are read somewhere.
-    pub(crate) read: Vec<Name>,
+    pub read: Vec<Name>,
 }
 
 impl Index {
-    pub(crate) fn new(bodies: &[(Body<Name>, Inside<Name>)]) -> Self {
+    pub(super) fn new(bodies: &[(Body<Name>, Inside<Name>)]) -> Self {
         let mut found = Found::default();
         for (number, (body, inside)) in bodies.iter().enumerate() {
             found.bodies.entry(body.path).or_default().push(number);
@@ -162,7 +164,10 @@ impl Found {
                     self.read
                         .extend(place.steps.iter().filter_map(|step| match step {
                             Step::Field(path) => Some(*path),
-                            Step::Behind | Step::Variant(_) | Step::Part(_) => None,
+                            Step::Behind
+                            | Step::Variant(_)
+                            | Step::Part(_)
+                            | Step::Element => None,
                         }));
                 }
                 Value::Fixed(_) | Value::Untold => {}

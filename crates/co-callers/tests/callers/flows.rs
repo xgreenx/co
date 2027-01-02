@@ -1,0 +1,326 @@
+//! The code of a commit's functions: what the build leaves of each crate, and how long a shelf keeps it.
+
+use std::{
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
+    error::Error,
+    fs,
+    path::{
+        Path,
+        PathBuf,
+    },
+};
+
+use co_callers::{
+    Build,
+    Index,
+    Shelf,
+};
+use co_core::{
+    Sha,
+    System,
+};
+use co_facts::flow::{
+    CrateFacts,
+    End,
+    Inside,
+};
+use co_fixtures::github::Repo as _;
+use jiff::Timestamp;
+use tempfile::TempDir;
+
+use crate::compiled::{
+    Program,
+    clippy_that,
+};
+
+type Outcome<T = ()> = Result<T, Box<dyn Error>>;
+
+const POT: &str = "pub fn pour() -> u8 {\n    1\n}\n";
+const CUP: &str = "pub async fn grind() -> u8 {
+    1
+}
+pub async fn boil() {}
+pub async fn brew() -> u8 {
+    let ground = grind().await;
+    boil().await;
+    ground + pot::pour()
+}
+";
+
+/// A workspace of two crates, `cup`, which has async functions, and `pot`, which it uses.
+fn shop() -> Outcome<Program> {
+    Program::of(&[
+        (
+            "Cargo.toml",
+            "[workspace]\nmembers = [\"cup\", \"pot\"]\nresolver = \"3\"\n",
+        ),
+        (
+            "cup/Cargo.toml",
+            "[package]\nname = \"cup\"\nversion = \"0.1.0\"\nedition = \"2024\"\n[dependencies]\npot = { path = \"../pot\" }\n",
+        ),
+        (
+            "pot/Cargo.toml",
+            "[package]\nname = \"pot\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+        ),
+        ("cup/src/lib.rs", CUP),
+        ("pot/src/lib.rs", POT),
+    ])
+}
+
+/// A shelf, and its room.
+struct Kept {
+    _state: TempDir,
+    shelf: Shelf,
+    room: PathBuf,
+}
+
+impl Kept {
+    fn new() -> Outcome<Kept> {
+        let state = tempfile::tempdir()?;
+        Ok(Kept {
+            shelf: Shelf::of(state.path(), &"a/shop".parse()?),
+            room: state.path().join("indexes/a/shop/flows"),
+            _state: state,
+        })
+    }
+
+    fn files(&self) -> Outcome<BTreeSet<String>> {
+        self.room.flow_files()
+    }
+}
+
+/// A folder of files of code.
+trait FlowFiles {
+    /// Their names.
+    fn flow_files(&self) -> Outcome<BTreeSet<String>>;
+}
+
+impl FlowFiles for Path {
+    fn flow_files(&self) -> Outcome<BTreeSet<String>> {
+        let mut names = BTreeSet::new();
+        for one in fs::read_dir(self)? {
+            let name = one?.file_name().to_string_lossy().into_owned();
+            if name.contains(".flow-") {
+                names.insert(name);
+            }
+        }
+        Ok(names)
+    }
+}
+
+/// What an index tells of its crates' code.
+trait Names {
+    /// The file of each crate, or why it has none, by the crate's name and whether its tests are in it.
+    fn named(&self) -> Outcome<BTreeMap<(String, bool), Result<String, String>>>;
+}
+
+impl Names for Index {
+    fn named(&self) -> Outcome<BTreeMap<(String, bool), Result<String, String>>> {
+        #[derive(serde::Deserialize)]
+        struct Whole {
+            flows: Vec<One>,
+        }
+        #[derive(serde::Deserialize)]
+        struct One {
+            name: String,
+            with_tests: bool,
+            code: In,
+        }
+        #[derive(serde::Deserialize)]
+        #[serde(rename_all = "kebab-case")]
+        enum In {
+            File(String),
+            None(String),
+        }
+        let whole: Whole = serde_json::from_slice(&self.written()?)?;
+        let named = whole.flows.into_iter().map(|one| {
+            let code = match one.code {
+                In::File(name) => Ok(name),
+                In::None(why) => Err(why),
+            };
+            ((one.name, one.with_tests), code)
+        });
+        Ok(named.collect())
+    }
+}
+
+trait Called {
+    /// The functions that the code calls, from its first block on, as far as one way leads.
+    fn called(&self) -> Vec<String>;
+}
+
+impl Called for Inside<&str> {
+    fn called(&self) -> Vec<String> {
+        let mut called = Vec::new();
+        let (mut todo, mut seen) = (vec![0], BTreeSet::new());
+        while let Some(at) = todo.pop() {
+            if !seen.insert(at) {
+                continue;
+            }
+            match &self.blocks[at].end {
+                End::Call(call) => {
+                    called.push(call.to.to_owned());
+                    todo.extend(call.next);
+                }
+                End::Switch { values, other, .. } => {
+                    todo.push(*other);
+                    todo.extend(values.iter().map(|(_, at)| *at));
+                }
+                End::Drop { next, .. } | End::Go(next) => todo.push(*next),
+                End::Return | End::Dead => {}
+            }
+        }
+        called.retain(|name| ["cup::", "pot::"].iter().any(|of| name.starts_with(of)));
+        called
+    }
+}
+
+/// The functions that the async body of `brew` calls, by the file `name` in `folder`.
+fn brewed(folder: &Path, name: &str) -> Outcome<Vec<String>> {
+    let facts = CrateFacts::checked(&fs::read(folder.join(name))?)?;
+    let at = facts
+        .bodies()
+        .position(|body| body.item == "cup::brew" && body.path != body.item);
+    Ok(facts.inside(at.ok_or("no body of `brew`")?).called())
+}
+
+/// Breaks: write no code of a crate; tell an async function as the state machine that the compiler makes of it, in which no
+/// step stands behind another; or read one otherwise where the build took up an earlier one.
+#[test]
+fn an_async_function_is_told_as_it_is_written() -> Outcome {
+    let steps = ["cup::grind", "cup::boil", "pot::pour"];
+    let program = shop()?;
+    let kept = Kept::new()?;
+    let first = program.indexed()?;
+    kept.shelf.keep(&first, None)?;
+    let cup = ("cup".to_owned(), false);
+    let name = first.named()?[&cup].clone()?;
+    assert_eq!(brewed(&kept.room, &name)?, steps);
+
+    program.write("cup/src/lib.rs", &format!("{CUP}pub fn rinse() {{}}\n"))?;
+    let taken_up = program.indexed()?;
+    let taken_up = taken_up.named()?[&cup].clone()?;
+    assert_ne!(taken_up, name);
+    let anew = shop()?;
+    anew.write("cup/src/lib.rs", &format!("{CUP}pub fn rinse() {{}}\n"))?;
+    assert_eq!(anew.indexed()?.named()?[&cup].clone()?, taken_up);
+    Ok(())
+}
+
+/// Breaks: keep a file twice; let one go that a commit still names, whether it came with this one or long before; keep one that
+/// none names; or lose the names as an index is put off or taken for another commit.
+#[test]
+fn a_file_stays_as_long_as_a_commit_names_it() -> Outcome {
+    let program = shop()?;
+    let kept = Kept::new()?;
+    let first = program.indexed()?;
+    kept.shelf.keep(&first, None)?;
+    let of_first = kept.files()?;
+    program.write("cup/src/lib.rs", &format!("{CUP}pub fn rinse() {{}}\n"))?;
+    let second = program.indexed()?;
+    kept.shelf.keep(&second, None)?;
+    let both = kept.files()?;
+    let names = |index: &Index| -> Outcome<BTreeSet<String>> {
+        Ok(index.named()?.into_values().flatten().collect())
+    };
+    assert_eq!(names(&first)?, of_first);
+    let shared = names(&first)?.intersection(&names(&second)?).count();
+    assert!(shared > 0, "the crate that did not change has one file");
+    assert_eq!(both.len(), of_first.len() * 2 - shared);
+
+    let (one, two) = (first.commit().clone(), second.commit().clone());
+    kept.shelf
+        .keep_only(&[one, two.clone()].into(), &BTreeMap::new())?;
+    assert_eq!(kept.files()?, both);
+    assert!(kept.shelf.put_off(&two, None, Some(Timestamp::now()))?);
+    fs::remove_file(kept.shelf.file_of(first.commit(), &kept.room)?)?;
+    kept.shelf.keep_only(&[two].into(), &BTreeMap::new())?;
+    assert_eq!(kept.files()?, names(&second)?);
+    Ok(())
+}
+
+trait FileOf {
+    /// The file of the index of `commit`, beside the folder `room`.
+    fn file_of(&self, commit: &Sha, room: &Path) -> Outcome<PathBuf>;
+}
+
+impl FileOf for Shelf {
+    fn file_of(&self, commit: &Sha, room: &Path) -> Outcome<PathBuf> {
+        for one in fs::read_dir(room.parent().ok_or("no shelf")?)? {
+            let path = one?.path();
+            let name = path.file_name().unwrap_or_default().to_string_lossy();
+            if name.starts_with(&format!("{commit}.10-")) {
+                return Ok(path);
+            }
+        }
+        Err("no index".into())
+    }
+}
+
+/// Breaks: take an index from another shelf and leave its files there; or have a stranger's folder of files keep what no longer
+/// belongs there from going.
+#[test]
+fn files_go_with_their_index_from_shelf_to_shelf() -> Outcome {
+    let program = shop()?;
+    let kept = Kept::new()?;
+    let index = program.indexed()?;
+    kept.shelf.keep(&index, None)?;
+    let pointed = kept.shelf.pointed();
+    assert!(pointed.takes(&kept.shelf, index.commit(), Timestamp::now())?);
+    let shelf = kept.room.parent().ok_or("no shelf")?;
+    assert_eq!(shelf.join("pointed/flows").flow_files()?, kept.files()?);
+
+    let stranger_s = kept.shelf.stranger_s(7);
+    stranger_s.keep(&program.index_of(index.commit())?, None)?;
+    let theirs = shelf.join("strangers/7");
+    fs::write(theirs.join("left"), "")?;
+    let open = [(7, index.commit().clone())].into();
+    kept.shelf.keep_only(&BTreeSet::new(), &open)?;
+    assert!(!theirs.join("left").exists());
+    assert_eq!(theirs.join("flows").flow_files()?, kept.files()?);
+    Ok(())
+}
+
+/// Breaks: fail a build, or lose the index or what the lints find, where the code of a crate was not written or is not what was
+/// written; or read such a file.
+#[test]
+fn a_build_goes_on_without_the_code_of_a_crate() -> Outcome {
+    let bad = [
+        ("rm -f \"${facts%.facts}.flow\"", "its file is gone"),
+        (
+            "printf x >> \"${facts%.facts}.flow\"",
+            "its file is that of another build",
+        ),
+        (
+            "{ rm -f \"${facts%.facts}.flow\"; ln -s /etc/hosts \"${facts%.facts}.flow\"; }",
+            "its file is gone",
+        ),
+        (
+            "sed -i.of-ours 's/\"flow\":{\"written\":[0-9]*}/\"flow\":{\"not\":\"no reason\"}/' \"$facts\"",
+            "no reason",
+        ),
+    ];
+    for (changes, why) in bad {
+        let program = shop()?;
+        let commit: Sha = program.path().commit_all("the program").parse()?;
+        let folder = tempfile::tempdir()?;
+        let clippy = folder.path().join("clippy");
+        clippy_that(changes, &clippy)?;
+        let build = Build {
+            clippy: &clippy,
+            ..program.build()
+        };
+        let index = build.index(&commit, &System::default())?;
+        let named = index.named()?;
+        assert!(!named.is_empty());
+        for (of, code) in named {
+            assert_eq!(code, Err(why.to_owned()), "{of:?}");
+        }
+        let told = String::from_utf8(index.written()?)?;
+        assert!(told.contains("brew"), "{why}");
+    }
+    Ok(())
+}

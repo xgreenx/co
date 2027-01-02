@@ -2,6 +2,12 @@
 
 use crate::{
     NoPart,
+    flows::{
+        CodeIn,
+        CrateFlow,
+        FlowName,
+        Flows,
+    },
     lints::Lints,
     missing::Missing,
     reader::Taken as _,
@@ -31,7 +37,10 @@ use std::{
     io::Read,
     mem,
     ops::Not,
-    path::PathBuf,
+    path::{
+        Path,
+        PathBuf,
+    },
 };
 
 /// What makes an index, by a digest of its code: this crate without `apart`, the form of the facts and the clippies. It does not
@@ -81,12 +90,18 @@ pub struct Index {
     /// The types whose names clap or serde reads; none where nothing was compiled.
     #[serde(default)]
     pub(crate) shapes: Option<Vec<Shape>>,
+    /// The code of its crates' functions, for the checks of it; none where nobody asked for it, as in an older version's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) flows: Option<Flows>,
     /// Its tests, until a shelf keeps them apart from it; none where nothing was compiled.
     #[serde(default, skip_serializing)]
     pub(crate) tests: Option<Tests>,
     /// What clippy says of the commit, until a shelf keeps it apart from it; none where no compiler looked at all of it.
     #[serde(default, skip_serializing)]
     pub(crate) remarks: Option<Remarks>,
+    /// The folder in which the build laid the files that `flows` names, until a shelf takes them.
+    #[serde(default, skip_serializing)]
+    pub(crate) staged: Option<PathBuf>,
     /// Who made it, by the place where it was kept.
     #[serde(skip)]
     pub(crate) source: Source,
@@ -183,6 +198,8 @@ pub(crate) struct Whole<'i> {
     tests: Option<&'i Tests>,
     #[serde(skip_serializing_if = "Option::is_none")]
     remarks: Option<&'i Remarks>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    staged: Option<&'i Path>,
 }
 
 impl<'i> Whole<'i> {
@@ -192,6 +209,7 @@ impl<'i> Whole<'i> {
             index,
             tests: index.tests.as_ref(),
             remarks: index.remarks.as_ref(),
+            staged: index.staged.as_deref(),
         }
     }
 }
@@ -417,7 +435,31 @@ impl Index {
                 .collect()
         });
         self.tests = self.tests.map(Tests::cut);
+        for CrateFlow {
+            name,
+            package,
+            root,
+            code,
+            with_tests: _,
+        } in self.flows.iter_mut().flatten()
+        {
+            [name, package, root].into_iter().for_each(Cut::cut);
+            if let CodeIn::None(why) = code {
+                why.cut_says();
+            }
+        }
         self
+    }
+
+    /// The files that hold the code of its crates.
+    pub(crate) fn flow_names(&self) -> BTreeSet<FlowName> {
+        let codes = self.flows.iter().flatten().map(|one| &one.code);
+        codes
+            .filter_map(|code| match code {
+                CodeIn::File(name) => Some(name.clone()),
+                CodeIn::None(_) => None,
+            })
+            .collect()
     }
 
     /// The index without the list of its tests, by which nobody is to pick any.
@@ -546,6 +588,8 @@ impl Index {
         }
         self.shapes = self.shapes.take().or(part.shapes);
         self.remarks = self.remarks.take().or(part.remarks);
+        self.flows = self.flows.take().or(part.flows);
+        self.staged = self.staged.take().or(part.staged);
     }
 
     /// The index as one file, with what a shelf keeps apart from it.

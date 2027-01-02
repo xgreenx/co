@@ -1,5 +1,7 @@
 //! What names a program by its code.
 
+mod flow;
+
 use co_facts::{
     Block,
     Blocks,

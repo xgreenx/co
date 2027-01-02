@@ -76,9 +76,13 @@ struct Frame {
     given: Given,
 }
 
-impl Place<&str> {
+trait Rounds {
     /// The same place, where a step into a field that comes again counts once: a type that holds itself is taken for one
     /// at each depth, or a way into it would have no end.
+    fn without_rounds(self) -> Self;
+}
+
+impl Rounds for Place<&str> {
     fn without_rounds(mut self) -> Self {
         let mut at = 0;
         while let Some(step) = self.steps.get(at) {
@@ -293,7 +297,7 @@ impl<'p, 'f> Origin<'p, 'f> {
         let fields = place.steps.iter().enumerate().rev();
         let fields = fields.filter_map(|(at, step)| match step {
             Step::Field(path) => Some((at, *path)),
-            Step::Behind | Step::Variant(_) | Step::Part(_) => None,
+            Step::Behind | Step::Variant(_) | Step::Part(_) | Step::Element => None,
         });
         let of = |path: &&'f str| self.source.fields.contains(path);
         if let Some(field) = fields.clone().map(|(_, path)| path).find(of) {
@@ -871,7 +875,9 @@ impl Reaching {
         if !to.meets(place) {
             return false;
         }
-        let whole = to.steps.len() <= place.steps.len();
+        // One element that is written leaves the others, and which one it is nobody tells.
+        let whole =
+            to.steps.len() <= place.steps.len() && !to.steps.contains(&Step::Element);
         if whole {
             self.whole.insert(spot);
         } else {

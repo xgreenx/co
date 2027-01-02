@@ -1,4 +1,4 @@
-//! Code that the tests' checks are asked of. `cases.hex` holds the compiler's facts of it.
+//! Code that the tests' checks are asked of.
 
 use std::cell::RefCell;
 
@@ -558,4 +558,27 @@ pub fn on_this_system() -> u32 {
 mod tests {
     #[test]
     fn it_works() {}
+}
+
+/// Each stands in a function named for what its array holds as an element of it is written.
+pub mod elements {
+    use super::*;
+
+    pub fn all_fixed(store: &Store, home: &Home, at: usize) {
+        let mut paths = ["/tmp".to_owned(), "/tmp".to_owned()];
+        paths[at] = home.path();
+        store.write(&paths[0]).ok();
+    }
+
+    pub fn all_right(store: &Store, home: &Home, at: usize) {
+        let mut paths = [home.path(), home.path()];
+        paths[at] = home.path();
+        store.write(&paths[0]).ok();
+    }
+
+    pub fn one_made_wrong(store: &Store, home: &Home) {
+        let mut paths = [home.path(), home.path()];
+        paths[1] = other_path();
+        store.write(&paths[0]).ok();
+    }
 }

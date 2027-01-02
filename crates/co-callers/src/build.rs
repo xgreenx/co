@@ -324,6 +324,8 @@ impl Index {
             .collect();
         index.tests = Some(tests);
         index.remarks = compiled.remarks();
+        index.flows = Some(compiled.flows.clone());
+        index.staged = compiled.staged.clone();
         Ok(match compiled.others {
             true => index.cut(),
             false => index,
@@ -361,6 +363,8 @@ impl Index {
             shapes: None,
             tests: None,
             remarks: None,
+            flows: None,
+            staged: None,
             source: Source::Run,
         }
     }
