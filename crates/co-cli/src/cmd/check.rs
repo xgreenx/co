@@ -534,9 +534,9 @@ impl Company<'_> {
                     base: built.clone(),
                     head: built.clone(),
                 };
-                let is_outside = || self.is_outside(&pointed, folder);
-                match self.point((pointed.clone(), folder), true, is_outside)? {
-                    Some(Pointing::Rests) => {
+                let made_by = || self.made_by(&pointed, folder);
+                match self.point((pointed.clone(), folder), true, made_by)? {
+                    Ok(Pointing::Rests) => {
                         let now = CodeShelves::of(shelves).map_err(Refusal::of)?;
                         if let Some(code) = now.whole(&built).map_err(Refusal::of)? {
                             return Ok(Ok((built, code)));
@@ -549,17 +549,17 @@ impl Company<'_> {
                             NoIndexWhy::Hindered("its build left none".to_owned())
                         }))
                     }
-                    Some(Pointing::Soon) => {
+                    Ok(Pointing::Soon) => {
                         return Ok(Err(NoFacts::Waits(Waits::Soon)));
                     }
-                    Some(Pointing::UnderWay) => {
+                    Ok(Pointing::UnderWay) => {
                         return Ok(Err(NoFacts::Waits(Waits::UnderWay)));
                     }
-                    Some(Pointing::Behind(before)) => {
+                    Ok(Pointing::Behind(before)) => {
                         return Ok(Err(NoFacts::Waits(Waits::Behind(before))));
                     }
-                    Some(Pointing::Outside) => NoFacts::Outside,
-                    None => NoFacts::Waits(Waits::NoDaemon),
+                    Ok(Pointing::Outside) => NoFacts::Outside,
+                    Err(waits) => NoFacts::Waits(waits),
                 }
             }
         };

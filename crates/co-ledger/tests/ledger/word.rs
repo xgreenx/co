@@ -263,7 +263,12 @@ impl Shop {
     }
 
     /// Asks for `parts` of `order` in place of what it asked for.
-    fn asks_for(&self, order: DecisionId, said: &Message, parts: &[&str]) -> Outcome {
+    pub(crate) fn asks_for(
+        &self,
+        order: DecisionId,
+        said: &Message,
+        parts: &[&str],
+    ) -> Outcome {
         let parts: Vec<Part> = parts
             .iter()
             .map(|part| part.parse())

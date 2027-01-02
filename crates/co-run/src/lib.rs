@@ -12,6 +12,7 @@
 
 mod anew;
 mod away;
+mod bare;
 mod begun;
 mod builds;
 mod cache;
@@ -87,6 +88,10 @@ pub use away::{
     Tests,
     Wanted,
     Whole,
+};
+pub use bare::{
+    BareCopy,
+    BareError,
 };
 pub use begun::Begun;
 pub use builds::PastBuilds;
