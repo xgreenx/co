@@ -1,6 +1,9 @@
 //! The word on an order of the owner's, as the commands take it: with the decision, with the rows that build it and by itself.
 
-use std::process::ExitCode;
+use std::{
+    fs,
+    process::ExitCode,
+};
 
 use crate::company::Desk;
 
@@ -207,6 +210,85 @@ fn the_first_call_names_the_sentences() {
     assert!(printed.ends_with(" --otherwise '…'\n"), "{printed}");
 }
 
+/// Breaks: drop a word that is said where none is owed, so that whoever said it takes the owner for asked.
+#[test]
+fn a_word_where_none_is_owed_is_refused() {
+    let desk = Worded::unasked();
+    let differs = ["--otherwise", "Talk: it writes; why: nobody hears"];
+    let refused = desk.adds(SAID, "Talk", &differs).expect_err("none is owed");
+    assert!(refused.contains("owes no word"), "{refused}");
+    assert_eq!(desk.0.decisions(), "");
+    desk.adds(SAID, "Talk", &[]).expect("nothing is said");
+    let refused = desk.opens("Door", &differs).expect_err("none is owed");
+    assert!(
+        refused.contains("no row of this write needs a word"),
+        "{refused}"
+    );
+
+    desk.0.routes("asks_word = false", "asks_word = true");
+    let before = desk.0.decisions();
+    let refused = desk
+        .decides(
+            "team-lead",
+            &[&["work", "P-0001", "--feature", "Talk,Files"][..], &differs].concat(),
+        )
+        .expect_err("it is older than the setting");
+    assert!(refused.contains("owes no word"), "{refused}");
+    assert_eq!(desk.0.decisions(), before);
+}
+
+/// Breaks: take `nothing` for an order with a difference; refuse the name of the difference; or write a row that another order is behind
+/// without a line that says so.
+#[test]
+fn more_work_of_an_order_names_what_stands() {
+    let desk = Worded::new();
+    desk.ordered();
+    let differs = [
+        "--asked",
+        "Talk=Talk to me.",
+        "--no-wish",
+        "2",
+        "--otherwise",
+        "Talk: it writes; why: nobody hears",
+    ];
+    desk.opens("Door", &["--otherwise", "nothing"])
+        .expect("P-0001 alone is behind it");
+    desk.adds("Talk to me. Show the pages.", "Talk", &differs)
+        .expect("it is recorded");
+    let file = tempfile::NamedTempFile::new().expect("a file");
+    let text = format!(
+        "task = \"{}\"\n[[feature]]\narea = \"Chat\"\nname = \"Pages\"\nfeature = \"Pages open in place.\"\nrow = \"Door\"\n",
+        desk.0.task()
+    );
+    fs::write(&file, text).expect("the features");
+    let path = file.path().display().to_string();
+    let work = |word: &str| {
+        let line = [
+            "work",
+            "P-0002",
+            "--feature",
+            "Talk",
+            "--features",
+            &path,
+            "--asked",
+            "Pages=Show the pages.",
+            "--otherwise",
+            word,
+        ];
+        desk.decides("team-lead", &line)
+    };
+    let refused = work("nothing").expect_err("d1 stands");
+    assert!(refused.contains("P-0002/d1 stand on its rows"), "{refused}");
+    let printed = work("d1").expect("it is named");
+    assert!(
+        printed.contains("P-0001 is behind ") && printed.contains("/Door too: "),
+        "{printed}"
+    );
+    let door = format!("{}/Door", desk.0.task());
+    let drop = ["word", "P-0002", "--row", &door, "--drop", "d1"];
+    desk.decides("team-lead", &drop).expect("it stands there");
+}
+
 /// Breaks: let a feature go whose sentence then has no place; or take the change without what will be otherwise.
 #[test]
 fn a_feature_that_goes_leaves_its_sentence_open() {
@@ -290,7 +372,7 @@ fn a_difference_is_named_by_each_row_that_it_stands_on() {
     let refused = desk
         .opens("Door", &["--otherwise", "nothing"])
         .expect_err("d1 stands");
-    assert!(refused.contains("P-0001/d1 stand on the rows"), "{refused}");
+    assert!(refused.contains("P-0001/d1 stand on its rows"), "{refused}");
     desk.opens("Door", &["--otherwise", "d1"])
         .expect("it is named");
 

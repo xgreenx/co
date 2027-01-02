@@ -24,7 +24,7 @@ pub enum DifferenceState {
     Waits,
     /// The owner said yes to it.
     Agreed,
-    /// The owner said no, or something else.
+    /// The owner said no, or something else, such as a yes with a condition.
     Refused,
 }
 
@@ -41,7 +41,10 @@ impl fmt::Display for DifferenceState {
             DifferenceState::NotAsked => write!(f, "{OWNER} is not asked yet"),
             DifferenceState::Waits => write!(f, "it waits for {OWNER}"),
             DifferenceState::Agreed => write!(f, "{OWNER} agreed"),
-            DifferenceState::Refused => write!(f, "{OWNER} did not agree"),
+            DifferenceState::Refused => write!(
+                f,
+                "{OWNER} gave no plain yes to it: read the answer, then drop it or say what is done otherwise"
+            ),
         }
     }
 }

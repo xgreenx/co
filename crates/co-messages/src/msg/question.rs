@@ -37,6 +37,7 @@ use co_core::{
         Say,
     },
 };
+use co_ledger::decisions::KeptLedger;
 use co_store::{
     Plan,
     called::called,
@@ -137,6 +138,8 @@ pub struct Questioning {
     pub build: Build,
     /// What puts the owner's answers on record as decisions.
     pub deciding: Arc<Deciding>,
+    /// The decisions as last read.
+    pub ledger: Arc<KeptLedger>,
 }
 
 /// Why nothing becomes of a question.

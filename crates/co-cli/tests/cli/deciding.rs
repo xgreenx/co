@@ -30,6 +30,7 @@ use co_ledger::{
         Ledger,
         Level,
         Line,
+        Reader,
         Wanted,
     },
     notes::{
@@ -113,6 +114,7 @@ fn an_answer_is_one_decision_however_often_it_is_recorded() {
             put: Some(&put),
             replaces,
             chosen: false,
+            difference: None,
             said,
         };
         decides.decide(&answer).expect("it is recorded")
@@ -185,6 +187,7 @@ fn an_answer_in_own_words_owes_a_word() -> Result<(), Box<dyn Error>> {
             put: None,
             replaces: None,
             chosen,
+            difference: None,
             said: &answer(n),
         })?;
         let ledger: Ledger = folder.shared().read_log(Line::FOLDER)?.parse()?;
@@ -193,6 +196,54 @@ fn an_answer_in_own_words_owes_a_word() -> Result<(), Box<dyn Error>> {
     assert!(owes(1, true, false)?);
     assert!(!owes(2, true, true)?);
     assert!(!owes(3, false, false)?);
+    Ok(())
+}
+
+/// Break: give every reader of the answer what the question quotes of an order that stays with a closed task's members.
+#[test]
+fn an_answer_on_a_closed_tasks_order_keeps_its_question() -> Result<(), Box<dyn Error>> {
+    let folder = TaskFolder::open();
+    let task = folder.create("The menu", &session("local_manager"));
+    std::fs::write(folder.root().join(&task.id).join("plan.md"), PLAN)?;
+    folder.create_up_to("T-0008", "Sealed", &session("local_keeper"));
+    let order = r#"{"v":1,"kind":"added","id":"P-0001","at":"2026-12-01T10:00:00+00:00","said":"2026-12-01","words":"Hide the key.","settles":"The key is hidden.","task":"T-0008","source":"chat:1","supersedes":""}"#;
+    let word = r#"{"v":1,"kind":"said","order":"P-0001","otherwise":[{"id":"P-0001/d1","on":{"sentence":"Hide the key."},"instead":{"proposed":"it lies open","why":"nobody comes"}}],"by":"ada","at":"2026-12-01T11:00:00+00:00"}"#;
+    let log = folder.root().join("decisions/events.jsonl");
+    std::fs::create_dir_all(log.parent().ok_or("a folder")?)?;
+    std::fs::write(&log, format!("{order}\n{word}\n"))?;
+    let decides = LedgerDecides {
+        store: Arc::clone(folder.shared()),
+        settings: settings(StaffLimits::default()),
+        build: Build::compiled(),
+    };
+    let about: About = format!("{}/Menu", task.id).parse()?;
+    let asked = "May it be done otherwise than you said (P-0001/d1), so: it lies open?";
+    let put = Put {
+        n: 7,
+        task: Some(task.id.parse()?),
+        text: format!("{asked}\nYou said: “Hide the key.”"),
+    };
+    let id = decides.decide(&OwnersAnswer {
+        about: &about,
+        settles: &format!("{asked} the owner: later"),
+        put: Some(&put),
+        replaces: None,
+        chosen: false,
+        difference: Some("P-0001/d1".parse()?),
+        said: &answer(1),
+    })?;
+    let ledger: Ledger = folder.shared().read_log(Line::FOLDER)?.parse()?;
+    let recorded = ledger.recorded(id).ok_or("it stands")?;
+    assert!(!recorded.settles.contains("lies open"), "{recorded:?}");
+    let anybody = Reader::anybody(Build::compiled().closed_tasks()?);
+    let question = anybody.question(recorded).ok_or("a question")?;
+    assert!(
+        question.is_err() || question.is_ok_and(|text| !text.contains("key")),
+        "the quoted words"
+    );
+    let members = "T-0008".parse()?;
+    let members = Reader::members(&members, Build::compiled().closed_tasks()?);
+    assert_eq!(members.question(recorded), Some(Ok(put.text)));
     Ok(())
 }
 
@@ -218,6 +269,7 @@ fn an_answer_sends_the_notes_on_what_it_replaces_back() -> Result<(), Box<dyn Er
             put: None,
             replaces,
             chosen: false,
+            difference: None,
             said,
         };
         decides.decide(&answer)

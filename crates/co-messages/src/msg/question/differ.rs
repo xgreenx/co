@@ -21,11 +21,13 @@ use co_ledger::decisions::{
     DifferencePlans,
     DifferenceStates,
     Ledger,
+    Moment,
     Reader,
 };
 use co_store::{
     raised::TaskQuestions,
     roster::Session,
+    stamp::UtcDay as _,
     task::Tasks as _,
 };
 
@@ -92,7 +94,8 @@ impl Differ {
             ),
             false => (
                 format!("May it be done otherwise than you said ({id}), so: {proposed}?"),
-                format!("yes: it is done so: {proposed}."),
+                // The answer is read by more members than the question.
+                format!("yes: it is done as {id} says."),
                 "no: it is done as you said.",
             ),
         };
@@ -196,33 +199,27 @@ impl Questioning {
         })
     }
 
-    /// `told`, where each open question about a difference shows its words only to a `caller` who may read those of the
-    /// order that it is from.
+    /// `told`, where each question about a difference, and its answer, shows its words only to a `caller` who may read those of
+    /// the order that it is from.
     pub(crate) fn without_orders(
         &self,
         told: TaskQuestions,
         caller: &Session,
     ) -> Result<TaskQuestions, Refusal> {
-        let asked: Vec<_> = self
-            .on_differences()
-            .into_iter()
-            .filter(|(open, _)| {
-                let task = open.question.about.task.as_str();
-                told.asked(task)
-                    .any(|raised| raised.id.question() == Some(open.question.id))
-            })
-            .collect();
+        let asked: Vec<(DifferenceId, QuestionId)> = self.sending.room.read(|mailroom| {
+            let all = mailroom.questions().on_differences();
+            all.filter(|(_, question)| told.holds(*question)).collect()
+        });
         if asked.is_empty() {
             return Ok(told);
         }
-        let ledger = Ledger::of(&*self.store)?;
+        let ledger = self.ledger.read().map_err(Refusal::of)?.ledger;
         let reader = Reader::member(&self.store, caller, self.build.closed_tasks()?);
-        let hidden = asked.iter().filter(|(_, difference)| {
-            let held = ledger.difference(*difference);
-            !held.is_some_and(|held| ledger.shows_difference(held, &*self.store, &reader))
-        });
-        Ok(hidden.fold(told, |told, (open, _)| {
-            told.without_text(open.question.id, &format!("a question to {OWNER} is open"))
+        let differences = asked.iter().map(|(difference, _)| *difference);
+        let hidden = ledger.hidden_from(differences, &*self.store, &reader);
+        let asked = asked.iter().filter(|(one, _)| hidden.contains(one));
+        Ok(asked.fold(told, |told, (_, question)| {
+            told.without_text(*question, &format!("a question to {OWNER} is open"))
         }))
     }
 
@@ -240,13 +237,21 @@ impl Questioning {
             let held: Vec<_> = held.collect();
             let tasks = self.store.tasks().map_err(Refusal::of)?.tasks;
             let plans = DifferencePlans::of(
+                &ledger,
                 &tasks,
                 |id| self.store.plan(id),
                 held.iter().map(|(_, one)| *one),
             )?;
-            held.into_iter()
-                .filter(|(_, difference)| !ledger.is_needed(difference, &plans))
-                .try_for_each(|(open, difference)| self.ends_unneeded(open, difference))
+            let moment = Moment::at(&*self.store, self.sending.clock.now().utc_day());
+            for (open, difference) in held {
+                if ledger.is_needed(difference, &plans, &moment) {
+                    continue;
+                }
+                if let Err(error) = self.ends_unneeded(open, difference) {
+                    tracing::warn!(question = %open.question.id, %error, "a question that nobody needs stays on the owner's list");
+                }
+            }
+            Ok::<_, Refusal>(())
         };
         if let Err(error) = ended() {
             tracing::warn!(%error, "questions about differences that no row holds stay on the owner's list");

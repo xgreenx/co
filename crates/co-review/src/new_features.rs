@@ -573,7 +573,10 @@ impl Company<'_> {
                 base: None,
                 same: &[],
                 split,
-                word,
+                word: match file {
+                    HandFile::Plan => word,
+                    _ => WordAnswer::Beside,
+                },
                 steps: match file {
                     HandFile::Plan => &steps,
                     _ => &[],

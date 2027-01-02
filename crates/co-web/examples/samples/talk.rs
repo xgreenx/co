@@ -44,6 +44,7 @@ use co_fixtures::{
 use co_github::RunStand;
 use co_ledger::decisions::{
     Draft,
+    KeptLedger,
     RowName,
 };
 use co_messages::{
@@ -235,6 +236,7 @@ impl Desk {
             },
             store: Arc::clone(company.store().reading()),
             deciding: Arc::new(Deciding::by(Arc::new(Unasked), Arc::clone(&words))),
+            ledger: Arc::new(KeptLedger::of(Arc::clone(company.store().reading()))),
             build: company.build(),
         };
         let mail = WordMail {

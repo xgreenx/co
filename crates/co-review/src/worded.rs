@@ -21,6 +21,7 @@ use co_ledger::{
         Reader,
         RowText,
         Says,
+        WordFor,
         WordGiven,
         WordOn,
     },
@@ -44,10 +45,7 @@ use crate::{
         Company,
         CompanyError,
     },
-    plan::{
-        HandFile,
-        Rewrite,
-    },
+    plan::Rewrite,
 };
 
 /// What a write of a plan says of what its rows do otherwise than the owner's orders.
@@ -94,8 +92,8 @@ impl Asking<'_> {
             })
             .ok_or_else(|| {
                 Refusal::new(format!(
-                    "the question about {} has no open task to stand under: name one, `--task T-…`",
-                    difference.id
+                    "the question about {} has no open task to stand under: `co decision word {} --task T-…` names one",
+                    difference.id, difference.id.order
                 ))
             })?;
         Ok(About {
@@ -117,6 +115,76 @@ impl Asking<'_> {
     }
 }
 
+/// A plan before a write of it and after.
+#[derive(Clone, Copy, Debug)]
+pub struct PlanChange<'a> {
+    /// The task of the plan.
+    pub task: &'a TaskId,
+    /// Its text before.
+    pub before: &'a str,
+    /// Its text after.
+    pub after: &'a str,
+}
+
+/// The orders that rows owe a word, each with these rows.
+type Owed<'l> = BTreeMap<DecisionId, (&'l Decision, Vec<RowText>)>;
+
+impl PlanChange<'_> {
+    /// The open rows that nobody took and that are new, or say otherwise what they do, what they give or what they build.
+    pub fn rows(&self) -> Vec<RowText> {
+        let texts = |text: &str| -> Vec<(RowText, bool)> {
+            let rows = Plan::from(text).open_rows();
+            rows.iter()
+                .map(|row| {
+                    (
+                        RowText::of(self.task, row),
+                        matches!(row.cell(), Some(OwnerCell::Took { .. })),
+                    )
+                })
+                .collect()
+        };
+        let held = texts(self.before);
+        texts(self.after)
+            .into_iter()
+            .filter(|(row, taken)| !taken && !held.iter().any(|(old, _)| old == row))
+            .map(|(row, _)| row)
+            .collect()
+    }
+
+    fn owed<'l>(&self, ledger: &'l Ledger, write: &Write<'_>) -> Owed<'l> {
+        let moment = Moment::at(write, write.now().utc_day());
+        let mut owed = Owed::new();
+        for row in self.rows() {
+            for order in ledger.unsaid_on(&row, &moment) {
+                let (_, rows) = owed.entry(order.id).or_insert((order, Vec::new()));
+                rows.push(row.clone());
+            }
+        }
+        owed
+    }
+
+    /// A line for each other order than `order` behind these rows that nobody gave a word for them on, with the command that
+    /// gives it: the word that came with `order` is on that one alone.
+    pub fn unsaid_beside(
+        &self,
+        order: DecisionId,
+        ledger: &Ledger,
+        write: &Write<'_>,
+    ) -> String {
+        let owed = self.owed(ledger, write);
+        let others = owed.into_iter().filter(|(id, _)| *id != order);
+        let lines = others.map(|(id, (_, rows))| {
+            let names: Vec<String> = rows.iter().map(|row| row.row.to_string()).collect();
+            format!(
+                "{id} is behind {} too: say what is done otherwise than it says, `co decision word {id} --row {} --otherwise …`\n",
+                names.join(", "),
+                names.join(" --row ")
+            )
+        });
+        lines.collect()
+    }
+}
+
 impl Company<'_> {
     /// Refused where no question can put one of `differences`, which are in `write`, to the owner.
     pub fn can_ask(
@@ -134,8 +202,12 @@ impl Company<'_> {
             .filter_map(|id| ledger.difference(*id))
             .collect();
         let tasks = write.tasks()?.tasks;
-        let plans =
-            DifferencePlans::of(&tasks, |id| write.plan(id), held.iter().copied())?;
+        let plans = DifferencePlans::of(
+            &ledger,
+            &tasks,
+            |id| write.plan(id),
+            held.iter().copied(),
+        )?;
         let asking = Asking {
             ledger: &ledger,
             plans: &plans,
@@ -153,37 +225,25 @@ impl Company<'_> {
         rewrite: &Rewrite<'_>,
         (before, after): (&str, &str),
     ) -> Result<Vec<WordGiven>, CompanyError> {
-        if rewrite.file != HandFile::Plan
-            || !self.config.routing.asks_word
-            || rewrite.word == WordAnswer::Beside
-        {
+        let asks = self.config.routing.asks_word;
+        let is_quiet = match rewrite.word {
+            WordAnswer::Given(_) => false,
+            WordAnswer::Missing => !asks,
+            WordAnswer::Beside => true,
+        };
+        if is_quiet {
             return Ok(Vec::new());
         }
-        let texts = |text: &str| -> Vec<(RowText, bool)> {
-            let rows = Plan::from(text).open_rows();
-            rows.iter()
-                .map(|row| {
-                    (
-                        RowText::of(rewrite.task_id, row),
-                        matches!(row.cell(), Some(OwnerCell::Took { .. })),
-                    )
-                })
-                .collect()
-        };
-        let held = texts(before);
-        let anew = texts(after)
-            .into_iter()
-            .filter(|(row, taken)| !taken && !held.iter().any(|(old, _)| old == row));
-        let anew: Vec<RowText> = anew.map(|(row, _)| row).collect();
         let ledger = Ledger::of(write).map_err(Refusal::of)?;
-        let moment = Moment::at(write, write.now().utc_day());
-        let mut owed: BTreeMap<DecisionId, (&Decision, Vec<RowText>)> = BTreeMap::new();
-        for row in anew {
-            for order in ledger.unsaid_on(&row, &moment) {
-                let (_, rows) = owed.entry(order.id).or_insert((order, Vec::new()));
-                rows.push(row.clone());
-            }
-        }
+        let change = PlanChange {
+            task: rewrite.task_id,
+            before,
+            after,
+        };
+        let owed = match asks {
+            true => change.owed(&ledger, write),
+            false => Owed::new(),
+        };
         let says = match rewrite.word {
             WordAnswer::Given(says) if owed.is_empty() => {
                 return match says.is_empty() {
@@ -195,6 +255,9 @@ impl Company<'_> {
                 };
             }
             WordAnswer::Given(says) => says,
+            WordAnswer::Missing | WordAnswer::Beside if owed.is_empty() => {
+                return Ok(Vec::new());
+            }
             WordAnswer::Missing | WordAnswer::Beside => &Says::default(),
         };
         let among: Vec<DecisionId> = owed.keys().copied().collect();
@@ -217,7 +280,7 @@ impl Company<'_> {
                 WordOn {
                     order,
                     typed: &typed,
-                    rows,
+                    part: WordFor::Rows(rows),
                 },
                 &says,
                 signature,
@@ -227,12 +290,23 @@ impl Company<'_> {
         Ok(given)
     }
 
+    /// Refused where a write of another file than the plan comes with a word: it would be lost.
+    pub(crate) fn no_word(rewrite: &Rewrite<'_>) -> Result<(), Refusal> {
+        match rewrite.word {
+            WordAnswer::Given(says) if !says.is_empty() => Err(Refusal::new(format!(
+                "{} holds no row, so no word on an order goes with it: leave it out, or give it with `co decision word`",
+                rewrite.file.name()
+            ))),
+            _ => Ok(()),
+        }
+    }
+
     /// The refusal that asks for a word on each of `owed`, with the owner's words as the caller may have them.
     fn unsaid(
         &self,
         write: &Write<'_>,
         ledger: &Ledger,
-        owed: &BTreeMap<DecisionId, (&Decision, Vec<RowText>)>,
+        owed: &Owed<'_>,
     ) -> Result<Refusal, CompanyError> {
         let closed = self.build.closed_tasks().map_err(Refusal::of)?;
         let reader = Reader::member(self.store.reading(), &self.session, closed);
