@@ -168,6 +168,8 @@ pub enum Line {
 pub enum Harm {
     /// One line shows it.
     Line(Line),
+    /// The writer's own sentence, which may stand in an answer of the session too.
+    Told(String),
     /// A search's first and last line.
     Search(String, String),
     /// The owner says so.
@@ -457,7 +459,10 @@ impl Answers {
         let apart = session.get(usize::from(is_source)).copied();
         match (apart, told, session.first().copied(), decision) {
             (Some(words), ..) | (None, None, Some(words), _) => Ok(quoted(words)),
-            (None, Some(line), ..) => Ok(Harm::Line(Line::of(line))),
+            (None, Some(line), ..) => Ok(match Line::of(line) {
+                Line::Quoted(line) => Harm::Told(line),
+                unshown @ Line::Unshown { .. } => Harm::Line(unshown),
+            }),
             (None, None, None, Some(id)) => Ok(Harm::Said(id)),
             _ if proofs.is_empty() => Err(Field::Proof.wrong("it has no answer")),
             _ => Err(Field::Proof.wrong(
@@ -584,12 +589,10 @@ impl Answers {
             Some(_) => self.everyone(Field::Repositories),
             None => self.named_for(|name| name.contains('/')),
         };
-        let is_one =
-            |name: &String| name.split('/').filter(|part| !part.is_empty()).count() == 2;
-        match named.iter().find(|name| !is_one(name)) {
-            Some(name) => {
-                Err(Field::Repositories.wrong(format!("{name:?} is no owner/repository")))
-            }
+        match named.iter().find(|name| name.parse::<Repo>().is_err()) {
+            Some(name) => Err(Field::Repositories.wrong(format!(
+                "{name:?} is no owner/repository; a comma stands between two names"
+            ))),
             None => Ok(named),
         }
     }

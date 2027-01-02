@@ -547,6 +547,10 @@ fn a_wrong_answer_in_plain_words_names_its_own_line() -> Outcome {
             PLAIN.replace("for: developer", "for: plumber"),
             "for: there is no role \"plumber\"",
         ),
+        (
+            PLAIN.replace("for: developer, ada", "for: developer in ada"),
+            "for: \"developer in ada/company\" is no owner/repository",
+        ),
     ] {
         let refused = member.propose(&form, false).expect_err(said);
         let told = refused.reason();
@@ -593,6 +597,24 @@ fn nothing_of_a_closed_task_becomes_a_note() -> Outcome {
         assert!(member.propose(body, true).is_err(), "{body}");
     }
     assert_eq!(member.notes()?.waiting().count(), 1);
+    Ok(())
+}
+
+/// A sentence of the writer's own that stands in one of their commands alone is their word. Break: take that command for a step
+/// that shows it.
+#[test]
+fn a_sentence_in_the_writers_own_command_shows_no_harm() -> Outcome {
+    let member = Member::new()?;
+    let said = "the workflow goes apart";
+    let form =
+        format!("text: Commit it apart.\nwhen: I push\nproof: D-001\nproof: {said}");
+    member.propose(&form, false)?;
+    let notes = member.notes()?;
+    let kept = notes.waiting().next().ok_or("no note")?;
+    let Without::Unshown { why } = &kept.note.form.without else {
+        return Err(format!("{:?}", kept.note.form.without).into());
+    };
+    assert!(why.ends_with(said), "{why}");
     Ok(())
 }
 

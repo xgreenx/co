@@ -21,6 +21,7 @@ use std::{
 
 use co_core::{
     At,
+    NamesChange as _,
     NoteId,
     Refusal,
     RoleNames,
@@ -55,9 +56,14 @@ use co_session::{
     transcript::Transcript,
 };
 use co_store::{
+    action::Action,
     roster::Roster,
     stamp::UtcDay as _,
     store::Store,
+    task::{
+        Listing,
+        Tasks as _,
+    },
 };
 use jiff::Timestamp;
 
@@ -105,6 +111,7 @@ use kept::KeptTexts;
 use sources::Untold;
 use witness::{
     Asked,
+    Found,
     Sought,
     Stood,
 };
@@ -404,7 +411,7 @@ pub struct Desk<'d> {
     pub workplace: Option<Workplace>,
     /// The member.
     pub by: String,
-    /// What its conversation knows and works on, each by its name.
+    /// What its conversation knows and works on, each by its name, and the tasks of the changes that it reviews.
     pub works_on: Vec<String>,
     /// The time.
     pub now: At,
@@ -466,6 +473,21 @@ impl Proposal<'_> {
             .build()
             .closed_tasks()
             .map_err(|e| refused("the closed tasks", &e))?;
+        let roster = Roster::of(store)?;
+        let before: Vec<&Action> = roster
+            .has_before_it(&company.session()?.id, &checks.witness.session)
+            .collect();
+        // The key of a review names no task.
+        let reviewed = |tasks: &Listing| {
+            let changes = before.iter().filter_map(|action| action.act.change());
+            let tasks = changes.filter_map(|change| tasks.task_of(&change.subject()));
+            tasks.map(|task| task.id.to_string()).collect()
+        };
+        let reviewed: Vec<String> =
+            match before.iter().any(|one| one.act.change().is_some()) {
+                true => reviewed(&store.tasks()?),
+                false => Vec::new(),
+            };
         let desk = Desk {
             store,
             screen: Screen {
@@ -476,9 +498,10 @@ impl Proposal<'_> {
             folder,
             workplace,
             by: company.caller(store)?,
-            works_on: Roster::of(store)?
-                .has_before_it(&company.session()?.id, &checks.witness.session)
+            works_on: before
+                .iter()
                 .map(ToString::to_string)
+                .chain(reviewed)
                 .collect(),
             now: At::from(company.now()),
         };
@@ -661,7 +684,9 @@ impl Checks<'_> {
         let quote = answers.quote().ok();
         let quote = quote.filter(|_| matches!(said, Some(Said::Session)));
         match &harm {
-            Some(Harm::Line(Line::Quoted(line))) => sought.line(Asked::Harm, line, None),
+            Some(Harm::Line(Line::Quoted(line)) | Harm::Told(line)) => {
+                sought.line(Asked::Harm, line, None)
+            }
             Some(Harm::Search(first, last)) => {
                 sought.line(Asked::Harm, first, None);
                 sought.line(Asked::Last, last, None);
@@ -716,6 +741,16 @@ impl Checks<'_> {
         }
     }
 
+    /// The step `found` that shows the harm `line`; else what its writer says.
+    fn shown(found: Option<&Found>, line: &str) -> Without {
+        match found {
+            Some(found) => Without::Harm(found.place.clone()),
+            None => Without::Unshown {
+                why: format!("no step of the session holds it, its writer says: {line}"),
+            },
+        }
+    }
+
     /// What happened without the note, at the lines `stood` found.
     fn without(&self, harm: Harm, stood: &Stood) -> Result<Without, Wrong> {
         match harm {
@@ -724,15 +759,14 @@ impl Checks<'_> {
                 .decision(id, Field::Without)
                 .map(|()| Without::Said { id }),
             Harm::Line(Line::Unshown { why }) => Ok(Without::Unshown { why }),
-            // What no step holds is what the writer says.
-            Harm::Line(Line::Quoted(line)) => Ok(match stood.at(Asked::Harm) {
-                Ok(found) => Without::Harm(found.place.clone()),
-                Err(_) => Without::Unshown {
-                    why: format!(
-                        "no step of the session holds it, its writer says: {line}"
-                    ),
-                },
-            }),
+            Harm::Line(Line::Quoted(line)) => {
+                Ok(Checks::shown(stood.at(Asked::Harm).ok(), &line))
+            }
+            // A command of the writer's own that holds it shows nothing.
+            Harm::Told(line) => {
+                let found = stood.at(Asked::Harm).ok();
+                Ok(Checks::shown(found.filter(|found| !found.called), &line))
+            }
             Harm::Search(..) => {
                 let (first, last) = (stood.at(Asked::Harm)?, stood.at(Asked::Last)?);
                 let after = last.step.checked_sub(first.step).ok_or_else(|| {

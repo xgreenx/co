@@ -646,22 +646,37 @@ fn a_note_that_got_another_event_meanwhile_waits() -> Outcome {
     Ok(())
 }
 
-/// A member whose conversation was given two rows of a closed task keeps no note of it. Break: go by the one action that a
-/// conversation was begun for.
+/// A member whose conversation was given two rows of a closed task, or a review of its request, keeps no note of it. Breaks: go by
+/// the one action that a conversation was begun for; or by the words of its key.
 #[test]
-fn whoever_has_two_rows_of_a_closed_task_is_asked_nothing() -> Outcome {
+fn whoever_works_on_a_closed_task_in_any_way_is_asked_nothing() -> Outcome {
     const CONVERSATION: &str = "0f0e0d0c-0b0a-4908-8706-050403020100";
     let desk = Desk::open()?;
     let chats = desk.folder("home/.claude/projects/-w");
     fs::create_dir_all(&chats)?;
     fs::write(chats.join(format!("{CONVERSATION}.jsonl")), "")?;
     fs::write(desk.folder("body"), "It stays dry.")?;
+    for (task, pull) in [("T-0008", 7), ("T-0001", 8)] {
+        let folder = desk.folder("tasks").join(task);
+        fs::create_dir_all(&folder)?;
+        let log = format!(
+            r#"{{"v": 1, "at": "{AT}", "kind": "created", "session": "local_lead", "title": "A task", "repos": ["ada/company"]}}
+{{"v": 1, "at": "{AT}", "kind": "pr", "session": "local_lead", "url": "https://github.com/ada/company/pull/{pull}", "author": ""}}
+"#
+        );
+        fs::write(folder.join("events.jsonl"), log)?;
+    }
     fs::create_dir_all(desk.folder("tasks/staff"))?;
-    for (task, code) in [("T-0008", 1), ("T-0001", 0)] {
+    for (actions, code) in [
+        (["work/T-0008/Cellar", "work/T-0008/Roof"], 1),
+        (["work/T-0001/Menu", "review/ada/company#7"], 1),
+        (["work/T-0001/Menu", "review/ada/company#8"], 0),
+    ] {
+        let actions = actions.map(|action| format!("developer/{action}"));
         let staff = format!(
             r#"{{"v": 1, "kind": "hired", "at": "{AT}", "session": "local_desk", "name": "dev-1", "role": "developer"}}
 {{"v": 1, "kind": "began", "at": "{AT}", "session": "local_desk", "conversation": "{CONVERSATION}", "empty": true}}
-{{"v": 1, "kind": "holds", "at": "{AT}", "session": "local_desk", "conversation": "{CONVERSATION}", "actions": ["developer/work/{task}/Cellar", "developer/work/{task}/Roof"]}}
+{{"v": 1, "kind": "holds", "at": "{AT}", "session": "local_desk", "conversation": "{CONVERSATION}", "actions": {actions:?}}}
 "#
         );
         fs::write(desk.folder("tasks/staff/events.jsonl"), staff)?;
@@ -673,7 +688,7 @@ fn whoever_has_two_rows_of_a_closed_task_is_asked_nothing() -> Outcome {
             .env("CLAUDE_CODE_HOST_SESSION_ID", "local_desk")
             .env("CLAUDE_CODE_SESSION_ID", CONVERSATION)
             .output()?;
-        assert_eq!(done.status.code(), Some(code), "{task}: {done:?}");
+        assert_eq!(done.status.code(), Some(code), "{actions:?}: {done:?}");
         let said = String::from_utf8(done.stderr)?;
         assert_eq!(said.contains("stay with its members"), code == 1, "{said}");
     }
