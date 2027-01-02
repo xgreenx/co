@@ -96,6 +96,22 @@ pub fn in_a_tuple_in_a_field() {
     spoil(pair.both.0);
     writes_of_a_pair(pair);
 }
+pub struct Outer<'a> {
+    pub pair: Pair<'a>,
+}
+fn writes_of_a_struct(outer: Outer<'_>) {
+    write(outer.pair.both.0)
+}
+pub fn in_a_struct_in_a_field() {
+    let mut one = path();
+    let outer = Outer {
+        pair: Pair {
+            both: (&mut one, 1),
+        },
+    };
+    spoil(outer.pair.both.0);
+    writes_of_a_struct(outer);
+}
 pub struct Perhaps<'a> {
     pub path: Option<&'a mut String>,
 }

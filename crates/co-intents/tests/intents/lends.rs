@@ -42,6 +42,7 @@ fn a_read_through_a_borrow_sees_what_was_last_written() {
             ("written_in_a_field", Not),
             ("writes_it", Open),
             ("writes_of_a_pair", Open),
+            ("writes_of_a_struct", Open),
             ("writes_of_perhaps", Open),
             ("writes_what_it_reads", Holds),
             ("by_a_look_at_the_borrow", Open),
