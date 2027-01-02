@@ -20,7 +20,6 @@ use co_core::{
     PointId,
     PointSays,
     Refusal,
-    Repo,
     SaidPoint,
     TaskId,
     company::OWNER,
@@ -263,7 +262,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             task: task.clone(),
             row: row.to_owned(),
         });
-        let found = self.differences_of(&rows.collect(), None)?.into_iter();
+        let found = self.differences_of(&rows.collect())?.into_iter();
         Ok(found.map(|(row, on)| (row.row, on)).collect())
     }
 
@@ -288,9 +287,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                 row: row.clone(),
             }));
         }
-        let name = pr.name();
-        let repo = name.pull_request().map(|pr| &pr.repo);
-        Ok(self.together(self.differences_of(&rows, repo)?.into_values()))
+        Ok(self.together(self.differences_of(&rows)?.into_values()))
     }
 
     fn together(&self, rows: impl Iterator<Item = Differences>) -> Differences {
@@ -302,11 +299,10 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
     }
 
     /// The differences on each of `rows`, as they stand now. The log is read once, and the daemon is asked once, only where
-    /// there is one. An older decision has to cover `repo` too, that of a request of the rows.
+    /// there is one.
     fn differences_of(
         &self,
         rows: &BTreeSet<Subtask>,
-        repo: Option<&Repo>,
     ) -> Result<BTreeMap<Subtask, Differences>, CompanyError> {
         let asks = self.config.routing.asks_word;
         let mut found = BTreeMap::new();
@@ -322,7 +318,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let plans: Vec<_> = plans.collect::<Result<_, CompanyError>>()?;
         let works = plans.iter().flat_map(|(id, task, plan)| {
             let all = plan.every().iter();
-            all.map(|row| RowWork::of(id, task, row).and(repo))
+            all.map(|row| RowWork::of(id, task, row))
         });
         let works: Vec<RowWork> =
             works.filter(|work| rows.contains(&work.text.row)).collect();

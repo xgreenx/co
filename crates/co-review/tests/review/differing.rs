@@ -10,7 +10,9 @@ use co_core::{
     DifferenceId,
     Instead,
     PrJoined,
+    PrLinked,
     PrRow,
+    PullRequestRef,
     SaidPoint,
     Subject,
 };
@@ -589,8 +591,9 @@ impl Case {
         let log = fs::read_to_string(self.log())?;
         let older = format!(
             "{{\"v\":1,\"kind\":\"added\",\"id\":\"P-0003\",\"at\":\"2026-11-01T10:00:00+00:00\",\"said\":\"2026-11-01\",\
-             \"words\":\"A count will do.\",\"settles\":\"counts\",\"task\":\"\",\"source\":\"chat:1\",\"supersedes\":\"\",\
-             \"reach\":{{\"level\":{level},\"ends\":\"replaced\"}}}}\n"
+             \"words\":\"A count will do.\",\"settles\":\"counts\",\"task\":\"\",\"source\":\".tasks/{}/intake.md:1\",\"supersedes\":\"\",\
+             \"reach\":{{\"level\":{level},\"ends\":\"replaced\"}}}}\n",
+            self.desk.id()
         );
         let (held, count) = log.trim_end().rsplit_once('\n').ok_or("the word")?;
         let by = "\"by\": {\"decision\": \"P-0003\",\"words\":\"A count will do\",\"fits\":\"the same marks\"}";
@@ -618,7 +621,8 @@ impl Case {
 }
 
 /// Breaks: let a request in before the second person spoke, or keep one that an older decision settles; call the lead for the second
-/// person's answer; or let a request of another repository in by it.
+/// person's answer; let a request of another repository in by it; or judge the row without the repository of its request, so that
+/// nothing asks the owner about what keeps the request.
 #[test]
 fn a_request_goes_in_by_an_older_decision_that_covers_its_repository() -> Outcome {
     let built = |level: &str| -> Outcome<Case> {
@@ -655,5 +659,24 @@ fn a_request_goes_in_by_an_older_decision_that_covers_its_repository() -> Outcom
         waits.why
     );
     assert!(waits.mover() == Mover::Lead);
+
+    let here = format!("{{\"repository\":\"{}\"}}", pull(URL).repo);
+    let beside = built(&here)?;
+    beside.confirmed()?;
+    assert!(of_d1(&beside)?.is_none(), "it covers the request");
+    let other: PullRequestRef = "https://github.com/ada/other/pull/3".parse()?;
+    let of_row = PrRow {
+        url: other.clone().into(),
+        row: "Stream".to_owned(),
+        beside: Vec::new(),
+    };
+    let linked = PrLinked {
+        url: other.into(),
+        author: String::new(),
+    };
+    beside.desk.write_as("local_developer", linked)?;
+    beside.desk.write_as("local_developer", of_row)?;
+    let rests = beside.rests("Stream")?.ok_or("the row goes on")?;
+    assert!(rests.contains("does not settle P-0001/d1 here"), "{rests}");
     Ok(())
 }

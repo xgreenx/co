@@ -655,6 +655,7 @@ fn every() -> Next {
         unworded: Vec::new(),
         unplaced: Vec::new(),
         older: Vec::new(),
+        unseconded: Vec::new(),
         questions: Vec::new(),
         moves: vec![
             Move {
@@ -1251,8 +1252,8 @@ fn an_order_without_its_word_is_the_managers_and_its_row_the_leads() {
     assert_eq!((other.unworded, other.unplaced), (Vec::new(), Vec::new()));
 }
 
-/// Breaks: leave out a difference that waits for a second person; name it to whoever gave it or to another; or keep it once that one
-/// spoke.
+/// Breaks: leave out a difference that waits for a second person; name it to whoever gave it or to another; keep it once that one
+/// spoke; say to nobody that none is left for it; or refuse everything for a difference whose order names a task that does not read.
 #[test]
 fn a_second_person_sees_the_older_decision_that_waits_for_them() {
     let desk = Desk::open();
@@ -1261,7 +1262,7 @@ fn a_second_person_sees_the_older_decision_that_waits_for_them() {
     let added = |id: &str, said: &str, words: &str, reach: &str| {
         format!(
             "{{\"v\":1,\"kind\":\"added\",\"id\":\"{id}\",\"at\":\"{AT}\",\"said\":\"{said}\",\"words\":\"{words}\",\
-             \"settles\":\"s\",\"task\":\"{}\",\"source\":\"chat:1\",\"supersedes\":\"\",\
+             \"settles\":\"s\",\"task\":\"{0}\",\"source\":\".tasks/{0}/intake.md:1\",\"supersedes\":\"\",\
              \"reach\":{{\"level\":\"company\",\"ends\":\"replaced\"}}{reach}}}\n",
             desk.task
         )
@@ -1314,6 +1315,33 @@ fn a_second_person_sees_the_older_decision_that_waits_for_them() {
     let said = fits.line().line().expect("a line") + "\n";
     fs::write(log.join("events.jsonl"), lines.concat() + &said).expect("the ledger");
     assert_eq!(next("manager").older, []);
+
+    // A manager gave it, and its order is of a task that nobody leads, or of none that reads.
+    let by_manager = lines.concat().replace("dry-team-lead", "manager");
+    let of = |task: &str| {
+        let own = format!("\"task\":\"{}\"", desk.task);
+        let talk = format!("{}/Talk", desk.task);
+        let log_text = by_manager
+            .replace(&own, &format!("\"task\":\"{task}\""))
+            .replace(&talk, &format!("{task}/Talk"));
+        fs::write(log.join("events.jsonl"), log_text).expect("the ledger");
+    };
+    desk.folder
+        .create_up_to("T-0008", "Alone", &session("local_manager"));
+    of("T-0008");
+    let alone = next("manager");
+    assert_eq!(
+        (alone.older.len(), alone.unseconded.as_slice()),
+        (0, &[id][..])
+    );
+    assert!(
+        alone.to_string().contains("`co decision word P-0002` asks"),
+        "{alone}"
+    );
+    assert_eq!(next("developer").unseconded, []);
+    of("T-0099");
+    let unread = next("manager");
+    assert_eq!((unread.older, unread.unseconded), (Vec::new(), Vec::new()));
 }
 
 /// Break: leave out a row with a request whose difference from an order nobody has put to the owner yet.

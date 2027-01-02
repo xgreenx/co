@@ -27,6 +27,7 @@ use co_store::{
         DifferenceStates,
     },
     task::{
+        Of,
         Task,
         Tasks,
     },
@@ -45,6 +46,7 @@ use super::{
     Level,
     Line,
     Moment,
+    Proof,
     Reach,
     Reader,
     Row,
@@ -151,26 +153,24 @@ impl Fits {
 pub struct RowWork {
     /// Its text.
     pub text: RowText,
-    /// The repositories that it works in.
+    /// The repositories that it works in, and those of its requests.
     pub repos: Vec<Repo>,
 }
 
 impl RowWork {
     /// That of `row` of `task`, which is `id`.
     pub fn of(id: &TaskId, task: &Task, row: &PlanRow) -> RowWork {
+        let mut repos = task.works_in(row);
+        let requests = task.requests_of(row.id(), Of::Any);
+        for request in requests.filter_map(|change| task.shown_by(change)) {
+            if !repos.contains(&request.repo) {
+                repos.push(request.repo.clone());
+            }
+        }
         RowWork {
             text: RowText::of(id, row),
-            repos: task.works_in(row),
+            repos,
         }
-    }
-
-    /// It with the repository of a request of its own.
-    #[must_use]
-    pub fn and(mut self, repo: Option<&Repo>) -> RowWork {
-        if let Some(repo) = repo.filter(|repo| !self.repos.contains(repo)) {
-            self.repos.push(repo.clone());
-        }
-        self
     }
 }
 
@@ -195,7 +195,8 @@ pub struct Scales<'a, 't, T: Tasks + ?Sized> {
 
 impl<T: Tasks + ?Sized> Scales<'_, '_, T> {
     /// Where the words of `before` stand, in the place of a question about `order`. Refused where the decision does not hold, was
-    /// a go for one act, is not older than the order, or where the owner did not say these words or said them in another decision.
+    /// a go for one act, is not older than the order, or has nothing that shows its words but whoever recorded them, and where the
+    /// owner did not say the quoted ones or said them in another decision.
     pub fn quoted(&self, order: &Decision, before: &Before) -> Result<Quoted, Refusal> {
         let (ledger, id) = (self.ledger, before.decision);
         let older = ledger.known(id)?;
@@ -216,6 +217,12 @@ impl<T: Tasks + ?Sized> Scales<'_, '_, T> {
             return Err(Refusal::new(format!(
                 "{id} settles nothing here: {OWNER} did not say it before {}",
                 order.id
+            )));
+        }
+        if ledger.proof(older) == Proof::Unknown && older.source.cited()?.is_none() {
+            return Err(Refusal::new(format!(
+                "{id} settles nothing here: that {OWNER} said its words is not proven, and {} is no line of the store",
+                older.source
             )));
         }
         if found(&older.words, &before.words).is_some() {
@@ -385,21 +392,14 @@ pub struct Case<'l> {
     pub older_texts: Texts,
     /// The texts of the order.
     pub order_texts: Texts,
+    /// How sure it is that the owner typed the words of the older one.
+    pub older_proof: Proof,
+    /// The same of the order.
+    pub order_proof: Proof,
     /// Where the quoted words stand, or why the older one settles nothing by now.
     pub quoted: Result<Quoted, Refusal>,
     /// Later decisions near to the subject, each with its words.
     pub later: Vec<(&'l Decision, Texts)>,
-}
-
-impl Case<'_> {
-    /// Whether its reader may have all of it: who may not is no second person.
-    pub fn is_whole(&self) -> bool {
-        let later = self.later.iter().map(|(_, texts)| texts);
-        let mut all = [&self.older_texts, &self.order_texts]
-            .into_iter()
-            .chain(later);
-        all.all(|texts| texts.kept_by.is_none() && texts.question_kept_by.is_none())
-    }
 }
 
 impl Decision {
@@ -439,8 +439,9 @@ impl Ledger {
         given.map(|word| word.by.as_str())
     }
 
-    /// The decisions after `older` that are nearest to its subject, whatever they are for and whether or not they still hold, but
-    /// `order`: nearest to what the older one says in `words`, and nearest to what the newer order says, in turn. The older words
+    /// The decisions that are nearest to the subject of `older`, whatever they are for and whether or not they still hold, but
+    /// `order`, those on the message of `older` and those known to be from before it. One of the same day without a time may be
+    /// later. They are nearest to what the older one says in `words`, and to what the newer order says, in turn. The older words
     /// alone miss a later one that says the same in other words.
     pub fn later(
         &self,
@@ -448,16 +449,19 @@ impl Ledger {
         words: &str,
         order: &Decision,
     ) -> Vec<&Decision> {
+        let message = self.stands_on(older);
+        let after = self.every().into_values().filter(|one| {
+            one.id != order.id && !one.is_before(older) && self.stands_on(one) != message
+        });
+        let after = after.map(|one| {
+            let said = Terms::of(&format!("{} {}", one.settles, one.words));
+            (one, said)
+        });
+        let after: Vec<(&Decision, Terms)> = after.collect();
         let near = |text: &str| {
-            let after = self.every().into_values().filter(|one| {
-                one.id != order.id && one.id != older.id && older.is_before(one)
-            });
-            let records = after.map(|one| {
-                let said = Terms::of(&format!("{} {}", one.settles, one.words));
-                (one.id, one, said)
-            });
-            let near = Terms::of(text).nearest(records).into_iter();
-            near.map(|(_, one)| one).take(NEAR).collect::<Vec<_>>()
+            let records = after.iter().map(|(one, said)| (one.id, *one, said));
+            let near = Terms::of(text).weighed(records).into_iter();
+            near.map(|near| near.record).take(NEAR).collect::<Vec<_>>()
         };
         let by_older = near(&format!("{words} {}", older.settles));
         let by_order = near(&format!("{} {}", order.settles, order.words));
@@ -468,6 +472,16 @@ impl Ledger {
             .filter(|one| told.insert(one.id))
             .copied()
             .collect()
+    }
+
+    /// The decisions whose texts a second person reads before they speak of `difference`; none where no older decision is said to
+    /// settle it.
+    pub(crate) fn to_read(&self, difference: &Difference) -> Option<Vec<&Decision>> {
+        let before = difference.by.as_ref()?;
+        let older = self.recorded(before.decision)?;
+        let order = self.recorded(difference.id.order)?;
+        let later = self.later(older, &before.words, order);
+        Some([older, order].into_iter().chain(later).collect())
     }
 
     /// The case of the difference `id` for `reader`; none where no older decision is said to settle it.
@@ -490,6 +504,8 @@ impl Ledger {
             order,
             older_texts: texts(older),
             order_texts: texts(order),
+            older_proof: self.proof(older),
+            order_proof: self.proof(order),
             quoted: scales.quoted(order, before),
             later: later.map(|one| (one, texts(one))).collect(),
         })

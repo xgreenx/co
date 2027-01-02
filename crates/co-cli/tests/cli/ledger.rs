@@ -75,7 +75,9 @@ use co_core::{
     CompanySession,
     Config,
     Decision,
+    DifferenceId,
     Home,
+    Instead,
     MergesWithoutOwner,
     NoteId,
     PrLinked,
@@ -130,12 +132,16 @@ use co_ledger::{
     Signature,
     decisions::{
         self,
+        Difference,
+        DifferenceState,
+        DifferenceStates,
         Draft,
         Ends,
         Ledger,
         Level,
         Reach,
         Wanted,
+        WordGiven,
     },
     notes::{
         self,
@@ -177,6 +183,7 @@ use co_messages::{
         },
         room::Room,
     },
+    question::StatesRoute,
     word::{
         self,
         ShowRoute,
@@ -946,7 +953,7 @@ fn nothing_to_build_waits_for_a_second_person() -> Outcome {
                 what: ToConfirm::Decision(id),
                 doubt: None,
             }
-            .run(pen)
+            .run(pen, Err(Refusal::new("no daemon")))
         })
     };
     for key in ["manager", "developer"] {
@@ -1349,8 +1356,10 @@ fn a_line_that_holds_no_decision_waits_for_a_second_person() -> Outcome {
     let source = called.source.to_string();
     let confirm = |key: &str| {
         let what = source.parse().expect("a line");
-        desk.by(key, |pen| DecisionConfirm { what, doubt: None }.run(pen))
-            .map_err(|refusal| refusal.to_string())
+        desk.by(key, |pen| {
+            DecisionConfirm { what, doubt: None }.run(pen, Err(Refusal::new("no daemon")))
+        })
+        .map_err(|refusal| refusal.to_string())
     };
     for key in ["manager", "developer"] {
         let refused = confirm(key).expect_err("the lead confirms");
@@ -1422,7 +1431,10 @@ fn a_manager_s_own_word_waits_for_another_manager() -> Outcome {
     for what in [line.parse()?, ToConfirm::Decision(id)] {
         let confirm = |key: &str| {
             let what = what.clone();
-            desk.by(key, |pen| DecisionConfirm { what, doubt: None }.run(pen))
+            desk.by(key, |pen| {
+                DecisionConfirm { what, doubt: None }
+                    .run(pen, Err(Refusal::new("no daemon")))
+            })
         };
         let own = confirm("ada").expect_err("their own word").to_string();
         assert!(
@@ -3135,6 +3147,125 @@ fn what_anybody_may_read_waits_for_no_other_tasks_log() -> Outcome {
     assert!(shown.contains("his words"), "{shown}");
     let gripes = desk.by("developer", |pen| GripesArgs::list(false, &pen.office))?;
     assert!(gripes.contains("The oven queue is long"), "{gripes}");
+    Ok(())
+}
+
+/// A daemon that tells how the differences stand with the owner.
+struct Stands(DifferenceStates);
+
+impl Daemon for Stands {
+    fn ask_line(
+        &self,
+        route: &str,
+        _: &RawValue,
+        _: Duration,
+    ) -> Result<Box<RawValue>, Unanswered> {
+        assert_eq!(route, StatesRoute::NAME);
+        Ok(to_raw_value(&Reply::Answer(&self.0))?)
+    }
+}
+
+/// Breaks: call a second person for a difference that the owner has the question on, or take their word for it; or print one that the
+/// owner said no to with the older words of a closed task to who is not its member.
+#[test]
+fn a_second_person_hears_what_the_owner_has_and_no_closed_task() -> Outcome {
+    let desk = Desk::open();
+    let manager = session("local_manager");
+    desk.folder.create_up_to("T-0008", "Sealed", &manager);
+    let rule = |words: &str, task: &str, reach: ReachFlags| -> Outcome {
+        let add = DecisionAdd {
+            task: Some(task.parse()?),
+            reach,
+            ..decision(words)
+        };
+        desk.add("manager", add)?;
+        Ok(())
+    };
+    rule(
+        "Lists will do.",
+        &desk.task,
+        reach("company", None, "replaced"),
+    )?;
+    rule(
+        "The cellar key.",
+        "T-0008",
+        reach("task", Some("all"), "task"),
+    )?;
+    rule("Open them.", &desk.task, reach("task", Some("all"), "task"))?;
+    // The older ones are from before the order, and a line of the store holds their words.
+    let log = desk.folder.root().join("decisions").join("events.jsonl");
+    let held = fs::read_to_string(&log)?;
+    let mut lines: Vec<String> = held.lines().map(str::to_owned).collect();
+    let source = format!("\"source\": \".tasks/{}/intake.md:1\"", desk.task);
+    for line in &mut lines[..2] {
+        *line = line
+            .replace("\"said\": \"2026-11-26\"", "\"said\": \"2026-11-01\"")
+            .replace("\"source\": \"chat:1\"", &source);
+    }
+    let [waits, refused, asked] = ["P-0003/d1", "P-0003/d2", "P-0003/d3"]
+        .map(|id| id.parse::<DifferenceId>().expect("a difference"));
+    let differs = |id: DifferenceId, proposed: &str, by: &str| -> Result<_, Refusal> {
+        Ok(Difference {
+            id,
+            on: decisions::On::Sentence("Open them.".to_owned()),
+            instead: Instead {
+                proposed: proposed.to_owned(),
+                why: "they are many".to_owned(),
+            },
+            rows: Vec::new(),
+            not_built: false,
+            by: Some(by.parse()?),
+        })
+    };
+    let word = WordGiven {
+        order: waits.order,
+        places: Vec::new(),
+        otherwise: vec![
+            differs(waits, "a list", "P-0001=Lists will do; fits: the same")?,
+            differs(refused, "a door", "P-0002=The cellar key; fits: it opens")?,
+            differs(asked, "a table", "P-0001=Lists will do; fits: it is one")?,
+        ],
+        again: Vec::new(),
+        dropped: Vec::new(),
+        rows: Vec::new(),
+        by: "manager".to_owned(),
+        at: NOW.parse()?,
+    };
+    lines.push(word.line().line()?);
+    fs::write(&log, lines.join("\n") + "\n")?;
+
+    let states = [
+        (refused, DifferenceState::Refused),
+        (asked, DifferenceState::Waits),
+    ];
+    let daemon = Stands(states.into_iter().collect());
+    let shown = desk.by("team-lead", |office| {
+        let show = DecisionShow {
+            said: true,
+            id: waits.order,
+        };
+        show.run(office, Ok(&daemon))
+    })?;
+    for text in [
+        "P-0003/d1 waits for your word",
+        "P-0003/d2: it stays with those who may read",
+        "P-0003/d3: no second person is asked, as it waits for",
+    ] {
+        assert!(shown.contains(text), "{text}: {shown}");
+    }
+    assert!(!shown.contains("cellar key"), "{shown}");
+    let confirm = |id: DifferenceId| {
+        desk.by("team-lead", |pen| {
+            let what = ToConfirm::Difference(id);
+            DecisionConfirm { what, doubt: None }.run(pen, Ok(&daemon))
+        })
+    };
+    let why = confirm(asked).expect_err("the owner has it").to_string();
+    assert!(
+        why.contains("P-0003/d3 waits for no second person"),
+        "{why}"
+    );
+    assert!(confirm(waits)?.contains("P-0001 settles it"));
     Ok(())
 }
 

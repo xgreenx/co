@@ -6,7 +6,7 @@ use co_core::company::OWNER;
 use co_ledger::decisions::{
     Case,
     Decision,
-    Difference,
+    Proof,
     Quoted as Place,
     Texts,
 };
@@ -17,22 +17,23 @@ use crate::cmd::word::Quoted;
 pub(crate) struct CaseTold<'c, 'l> {
     /// The texts.
     pub(crate) case: &'c Case<'l>,
-    /// The differences from the same order that the owner said no to; none where nobody tells.
-    pub(crate) refused: Option<&'c [&'l Difference]>,
+    /// The differences from the same order that the owner said no to, each as its reader may have it; none where nobody tells.
+    pub(crate) refused: Option<&'c [String]>,
 }
 
 impl CaseTold<'_, '_> {
-    /// `decision`'s words in whole as `texts` has them, with the question that they answer.
+    /// `decision`'s words in whole as `texts` has them, with the question that they answer and how sure it is that the owner typed them.
     fn words(
         f: &mut fmt::Formatter<'_>,
         decision: &Decision,
-        texts: &Texts,
+        (texts, proof): (&Texts, Proof),
     ) -> fmt::Result {
         if let Some(question) = &texts.question {
             writeln!(f, "What we asked, not {OWNER}'s words:")?;
             write!(f, "{}", Quoted(question))?;
         }
-        writeln!(f, "{OWNER} in {}, {}:", decision.id, decision.said.short())?;
+        let (id, said) = (decision.id, decision.said.short());
+        writeln!(f, "{OWNER} in {id}, {said}, {proof}:")?;
         write!(f, "{}", Quoted(&texts.text))?;
         match &texts.kept_by {
             Some(_) => writeln!(f, "{texts}"),
@@ -50,6 +51,8 @@ impl fmt::Display for CaseTold<'_, '_> {
             order,
             older_texts,
             order_texts,
+            older_proof,
+            order_proof,
             quoted,
             later,
         } = self.case;
@@ -59,7 +62,7 @@ impl fmt::Display for CaseTold<'_, '_> {
             "{id} waits for your word: do older words of {OWNER}'s settle it, so that {OWNER} is not asked again?\n{difference}\n\n\
              The newer words, in whole."
         )?;
-        Self::words(f, order, order_texts)?;
+        Self::words(f, order, (order_texts, *order_proof))?;
         writeln!(f, "\nThe older ones, in whole.")?;
         // A word from the page holds its question in its own sentence.
         if older_texts.question.is_none() && older.word.is_none() {
@@ -68,7 +71,7 @@ impl fmt::Display for CaseTold<'_, '_> {
                 "No question of ours is kept with them: where they only answer one, as a yes does, that is a doubt."
             )?;
         }
-        Self::words(f, older, older_texts)?;
+        Self::words(f, older, (older_texts, *older_proof))?;
         match quoted {
             Ok(Place::Own) => {}
             Ok(Place::Beside) => writeln!(
@@ -97,7 +100,7 @@ impl fmt::Display for CaseTold<'_, '_> {
         if !later.is_empty() {
             writeln!(
                 f,
-                "\nLater words nearest to the subject. One that speaks against the older ones is a doubt, also where nobody recorded that \
+                "\nWords from the same day on that are nearest to the subject. One that speaks against the older ones is a doubt, also where nobody recorded that \
                  it replaces them."
             )?;
         }

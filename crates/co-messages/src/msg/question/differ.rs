@@ -20,6 +20,7 @@ use co_ledger::decisions::{
     Difference,
     DifferencePlans,
     DifferenceStates,
+    Hold,
     Ledger,
     Moment,
     Reader,
@@ -28,7 +29,7 @@ use co_store::{
     raised::TaskQuestions,
     roster::Session,
     stamp::UtcDay as _,
-    task::Tasks as _,
+    task::Tasks,
 };
 
 use super::{
@@ -62,26 +63,28 @@ use crate::{
 };
 
 impl Differ {
-    /// Refused where no question about `about` can put `difference` of `ledger` to the owner: where the words that it is from, those
+    /// Refused where no question about `about` can put `difference` of `ledger`, as it stands at `moment`, to the owner: where the words that it is from, those
     /// of an older decision or what comes instead are too long for one.
     pub fn check(
         about: About,
         difference: &Difference,
-        ledger: &Ledger,
+        (ledger, moment): (&Ledger, &Moment<'_, impl Tasks + ?Sized>),
     ) -> Result<(), Refusal> {
-        Differ::asking(about, difference, ledger)?.whole()
+        Differ::asking(about, difference, (ledger, moment))?.whole()
     }
 
     fn asking(
         about: About,
         difference: &Difference,
-        ledger: &Ledger,
+        (ledger, moment): (&Ledger, &Moment<'_, impl Tasks + ?Sized>),
     ) -> Result<Asking, Refusal> {
         let (id, instead) = (difference.id, &difference.instead);
         let words = ledger.words_behind(difference).unwrap_or_default();
-        // A doubt whether an older decision holds here too is a question about that one.
+        // A doubt whether an older decision holds here too is a question about that one, while it holds at all.
         let older = difference.by.as_ref().and_then(|before| {
-            Some((ledger.recorded(before.decision)?.said.day(), before))
+            let older = ledger.recorded(before.decision)?;
+            let holds = ledger.hold(older, moment) == Hold::Holds;
+            holds.then(|| (older.said.day(), before))
         });
         let said = match older {
             None => format!("You said: “{}”", words.trim()),
@@ -173,7 +176,8 @@ impl Answer<DifferRoute> for Questioning {
                 "nobody gave a difference {difference}"
             )));
         };
-        let ask = Differ::asking(about, held, &ledger)?;
+        let moment = Moment::at(&*self.store, self.sending.clock.now().utc_day());
+        let ask = Differ::asking(about, held, (&ledger, &moment))?;
         self.sending.check(&ask.texts())?;
         ask.whole()?;
         let ask = Asking {

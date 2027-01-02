@@ -4,6 +4,7 @@ use std::collections::BTreeSet;
 
 use co_core::{
     Build,
+    ClosedTasks,
     DifferenceId,
     MANAGER,
     Refusal,
@@ -14,6 +15,7 @@ use co_store::{
         DifferenceStates,
     },
     roster::{
+        Absent,
         Directory,
         Session,
     },
@@ -28,26 +30,49 @@ use super::{
     Scales,
 };
 
+/// Those of whom some may be second persons, read once for all the differences of a call.
+pub struct People<'s> {
+    store: &'s ReadStore,
+    closed: ClosedTasks,
+    gone: Absent,
+    /// The members.
+    pub directory: Directory,
+}
+
+impl<'s> People<'s> {
+    /// Those of `store`, by the settings in `build`.
+    pub fn load(store: &'s ReadStore, build: &Build) -> Result<People<'s>, Refusal> {
+        let limits = build.limits().map_err(Refusal::of)?;
+        let roster = store.roster().map_err(Refusal::of)?;
+        Ok(People {
+            store,
+            closed: build.closed_tasks().map_err(Refusal::of)?,
+            gone: roster.gone(&limits),
+            directory: Directory::load(store)?,
+        })
+    }
+}
+
 impl<T: Tasks + ?Sized> Scales<'_, '_, T> {
-    /// The sessions of those who may say whether the older decision behind `difference`, which stands on `rows`, settles it: for a
-    /// manager's word the lead of each row's task, or of the order's where it stands on none; for a lead's the managers. Never
-    /// whoever gave it, and nobody who may not read one of the texts: nobody is left where that is all.
-    pub fn seconds(
+    /// The sessions of those whose word on the older decision behind `difference`, which stands on `rows`, would count, whatever they
+    /// may read: for a manager's word the lead of each row's task, or of the order's where it stands on none; for a lead's the
+    /// managers. Never whoever gave it.
+    pub fn candidates(
         &self,
         difference: &Difference,
         rows: &[RowWork],
-        store: &ReadStore,
-        build: &Build,
-    ) -> Result<Vec<String>, Refusal> {
+        People {
+            store,
+            gone,
+            directory,
+            ..
+        }: &People<'_>,
+    ) -> Result<BTreeSet<String>, Refusal> {
         let id = difference.id;
         let order = self.ledger.known(id.order)?;
         let by = self.ledger.giver(id).unwrap_or_default();
-        let limits = build.limits().map_err(Refusal::of)?;
-        let roster = store.roster().map_err(Refusal::of)?;
-        let gone = roster.gone(&limits);
-        let directory = Directory::load(store)?;
         let managers = directory.holders(MANAGER);
-        let seconds: BTreeSet<String> =
+        let mut seconds: BTreeSet<String> =
             match managers.iter().any(|one| directory.label(one) == by) {
                 true => {
                     let mut tasks: BTreeSet<&str> =
@@ -58,7 +83,7 @@ impl<T: Tasks + ?Sized> Scales<'_, '_, T> {
                     let mut leads = BTreeSet::new();
                     for task in tasks {
                         let task = store.load(task).map_err(Refusal::of)?;
-                        let lead = task.lead(&gone).filter(|_| task.open());
+                        let lead = task.lead(gone).filter(|_| task.open());
                         leads.extend(lead.map(str::to_owned));
                     }
                     leads
@@ -68,20 +93,48 @@ impl<T: Tasks + ?Sized> Scales<'_, '_, T> {
                     here.map(|one| (*one).to_owned()).collect()
                 }
             };
-        let closed = build.closed_tasks().map_err(Refusal::of)?;
+        seconds.retain(|second| directory.label(second) != by);
+        Ok(seconds)
+    }
+
+    /// Those of `candidates` who may read `difference` and every part of each text that bears on it, a later decision included: who may
+    /// not is no second person.
+    pub fn readers(
+        &self,
+        difference: &Difference,
+        candidates: BTreeSet<String>,
+        people: &People<'_>,
+    ) -> Vec<String> {
+        if candidates.is_empty() {
+            return Vec::new();
+        }
+        let Some(to_read) = self.ledger.to_read(difference) else {
+            return Vec::new();
+        };
         let reads_all = |second: &String| {
             let session = Session {
                 id: second.clone(),
                 claude: None,
             };
-            let reader = Reader::member(store, &session, closed.clone());
-            let case = self.ledger.case(id, self, &reader);
-            case.is_some_and(|case| case.is_whole())
+            let reader = Reader::member(people.store, &session, people.closed.clone());
+            let tasks = self.moment.tasks();
+            let is_whole = |one| self.ledger.texts(one, tasks, &reader).is_whole();
+            to_read.iter().all(|one| is_whole(one))
+                && self.ledger.shows_difference(difference, tasks, &reader)
         };
-        let others = seconds
-            .into_iter()
-            .filter(|second| directory.label(second) != by);
-        Ok(others.filter(reads_all).collect())
+        candidates.into_iter().filter(reads_all).collect()
+    }
+
+    /// The sessions of those who may say whether the older decision behind `difference`, which stands on `rows`, settles it: nobody is
+    /// left where there are none.
+    pub fn seconds(
+        &self,
+        difference: &Difference,
+        rows: &[RowWork],
+        people: &People<'_>,
+    ) -> Result<Vec<String>, Refusal> {
+        let candidates = self.candidates(difference, rows, people)?;
+        Ok(self.readers(difference, candidates, people))
     }
 
     /// Whether `difference`, which stands on `rows`, waits for a second person, where the owner's answers are `states`.

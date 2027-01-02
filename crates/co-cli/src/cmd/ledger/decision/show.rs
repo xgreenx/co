@@ -16,6 +16,7 @@ use co_core::{
 };
 use co_ledger::decisions::{
     Decision,
+    DifferenceState,
     EntryId,
     Fits,
     Hold,
@@ -148,8 +149,22 @@ impl DecisionShow {
         let states = daemon
             .and_then(|daemon| Ok(ask::<StatesRoute>(daemon, &ids, ANSWER)?))
             .inspect_err(|error| tracing::warn!(%error, "how the differences stand"));
-        let refused = states.ok().map(|told| ledger.refused(self.id, &told));
+        let states = states.ok();
+        let refused = states.as_ref().map(|told| {
+            let refused = ledger.refused(self.id, told).into_iter();
+            let shown =
+                refused.map(|one| ledger.difference_for(one, office.store, reader));
+            shown.collect::<Vec<String>>()
+        });
         told.extend(waiting.iter().filter_map(|one| {
+            let state = states.as_ref().map(|told| told.of(one.id));
+            if let Some(state) = state.filter(|state| *state != DifferenceState::NotAsked)
+            {
+                return Some(format!(
+                    "{}: no second person is asked, as {state}.\n",
+                    one.id
+                ));
+            }
             let case = ledger.case(one.id, &scales, reader)?;
             let told = CaseTold {
                 case: &case,
@@ -222,6 +237,8 @@ impl fmt::Display for Whole<'_> {
             words,
             text,
             kept_by,
+            // The mark stands in the texts themselves.
+            is_cut: _,
         } = self.texts;
         if let Some(question) = question {
             writeln!(f, "Asked by us:")?;

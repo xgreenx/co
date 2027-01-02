@@ -983,19 +983,41 @@ impl Ledger {
             .collect()
     }
 
-    /// The differences that give a sentence of `order` its place by an older decision.
-    pub fn places_by_older(&self, order: &Decision) -> Vec<DifferenceId> {
-        let places = self.places(order).into_values();
-        let differences = places.filter_map(|placed| match placed.place {
-            Place::NotBuilt(id) => self.difference(id),
-            Place::Settled | Place::NoWish | Place::Follows => None,
-        });
-        let by_older = differences.filter(|one| one.by.is_some());
-        by_older.map(|one| one.id).collect()
+    /// The differences from `order` and from each other order on its message: what a word on it is held against.
+    pub fn differences_beside<'l>(
+        &'l self,
+        order: &'l Decision,
+    ) -> impl Iterator<Item = &'l Difference> {
+        self.beside_on_message(order)
+            .flat_map(|one| self.differences(one.id))
+    }
+
+    /// Why what `old` proposes is not proposed anew with an older decision behind it, where the owner's answers are `told`; none
+    /// while the owner was not asked about it and no second person doubts it.
+    fn keeps_answer(
+        &self,
+        old: &Difference,
+        told: Option<&DifferenceStates>,
+    ) -> Option<String> {
+        let id = old.id;
+        if self.fits_of(id).is_some_and(|fits| fits.doubt.is_some()) {
+            return Some(format!(
+                "{id} says so already, and a second person doubts it"
+            ));
+        }
+        match told.map(|told| told.of(id)) {
+            Some(DifferenceState::NotAsked) => None,
+            Some(state) => Some(format!("{id} says so already: {state}")),
+            None => Some(format!(
+                "{id} says so already, and whether {OWNER} is asked about it is not known here: `co decision word {}` takes an older \
+                 decision for it while the daemon answers",
+                id.order
+            )),
+        }
     }
 
     /// Whether `difference` is a wish without work whose sentence was given another place since.
-    pub(crate) fn is_replaced(&self, difference: &Difference) -> bool {
+    pub fn is_replaced(&self, difference: &Difference) -> bool {
         let (true, On::Sentence(sentence), Some(order)) = (
             difference.not_built,
             &difference.on,
@@ -1064,14 +1086,15 @@ impl Ledger {
                 None => (false, None),
                 Some(Place::Settled | Place::NoWish) => return None,
                 Some(Place::NotBuilt(id)) => {
-                    let stand = stands(id);
-                    let by_older =
-                        self.difference(id).is_some_and(|one| one.by.is_some());
-                    match stand {
+                    match stands(id) {
                         DifferenceStand::Asked(DifferenceState::Refused) => (false, None),
                         // An older decision gives a place only once it goes ahead. A wish without work holds no row while the owner is asked.
-                        _ if by_older && !stand.goes_ahead() => (false, Some(id)),
-                        _ => return None,
+                        DifferenceStand::Unconfirmed | DifferenceStand::Lapsed => {
+                            (false, Some(id))
+                        }
+                        DifferenceStand::Asked(_) | DifferenceStand::Settled => {
+                            return None
+                        }
                     }
                 }
                 Some(Place::Follows) => (true, None),
@@ -1469,8 +1492,7 @@ impl Ledger {
         for new in &otherwise {
             // In other words it would come back past the doubt or the no that it got here.
             let by = |one: &Difference| one.by.as_ref().map(|by| by.decision);
-            let on_message = self.beside_on_message(order);
-            let mut held = on_message.flat_map(|one| self.differences(one.id));
+            let mut held = self.differences_beside(order);
             let named = held.find(|old| {
                 old.not_built && new.not_built && old.on == new.on && by(old) == by(new)
             });
@@ -1481,10 +1503,23 @@ impl Ledger {
                     old.id, before.decision
                 )));
             }
-            // Another older decision is another reason, and a wish whose place was taken stands no more.
-            let same = |old: &&Difference| {
+            let proposes_same = |old: &Difference| {
                 old.on == new.on
                     && old.instead.proposed.one_line() == new.instead.proposed.one_line()
+            };
+            // The owner's own answer is newer than any older decision.
+            let answered = self
+                .differences_beside(order)
+                .filter(|old| new.by.is_some() && proposes_same(old));
+            if let Some(why) = answered
+                .filter_map(|old| self.keeps_answer(old, told))
+                .next()
+            {
+                return Err(Refusal::new(why));
+            }
+            // Another older decision is another reason, and a wish whose place was taken stands no more.
+            let same = |old: &&Difference| {
+                proposes_same(old)
                     && (new.by.is_none() || new.by == old.by)
                     && !self.is_replaced(old)
             };

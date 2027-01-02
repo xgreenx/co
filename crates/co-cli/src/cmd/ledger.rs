@@ -386,7 +386,7 @@ impl Command for LedgerArgs {
             }
             LedgerArgs::Decision(DecisionCommand::Confirm(confirm)) => {
                 let order = confirm.asks_the_owner();
-                let mut printed = confirm.run(&writes()?)?;
+                let mut printed = confirm.run(&writes()?, company.daemon())?;
                 if let Some(order) = order {
                     printed.push_str(&put(order, None, &[])?);
                 }

@@ -1073,26 +1073,33 @@ impl Judge<'_> {
         ledger: &Ledger,
         repos: &[Repo],
     ) -> Vec<ByOlder> {
-        let shown = ledger.differences(order).filter_map(|one| {
-            let before = one.by.as_ref()?;
-            let older = ledger.recorded(before.decision)?;
-            let of_older = self.reader.repos_of(older, self.places)?;
-            let line = |text: &str| self.reader.line(text, repos);
-            let older_line = |text: &str| self.reader.line(text, &of_older);
-            let fits = ledger.fits_of(one.id);
-            let question = older.question.as_ref();
-            Some(ByOlder {
-                id: one.id,
-                newer: line(ledger.words_behind(one)?)?,
-                instead: line(&one.instead.proposed)?,
-                decision: before.decision,
-                words: older_line(&before.words)?,
-                question: question.and_then(|asked| older_line(&asked.text)),
-                fits: line(&before.fits)?,
-                by: fits.and_then(|fits| line(&fits.by)),
-                doubt: fits.and_then(|fits| line(fits.doubt.as_ref()?)),
-            })
-        });
+        let given = ledger.differences(order);
+        let shown = given
+            .filter(|one| !ledger.is_replaced(one))
+            .filter_map(|one| {
+                let before = one.by.as_ref()?;
+                let older = ledger.recorded(before.decision)?;
+                let of_older = self.reader.repos_of(older, self.places)?;
+                let line = |text: &str| self.reader.line(text, repos);
+                let older_line = |text: &str| self.reader.line(text, &of_older);
+                let fits = ledger.fits_of(one.id);
+                // Without the question the words would read as if none had been asked.
+                let question = match &older.question {
+                    Some(asked) => Some(self.reader.asked(asked, &of_older)?),
+                    None => None,
+                };
+                Some(ByOlder {
+                    id: one.id,
+                    newer: line(ledger.words_behind(one)?)?,
+                    instead: line(&one.instead.proposed)?,
+                    decision: before.decision,
+                    words: older_line(&before.words)?,
+                    question,
+                    fits: line(&before.fits)?,
+                    by: fits.and_then(|fits| line(&fits.by)),
+                    doubt: fits.and_then(|fits| line(fits.doubt.as_ref()?)),
+                })
+            });
         shown.collect()
     }
 

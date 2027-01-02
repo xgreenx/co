@@ -2399,7 +2399,7 @@ fn a_difference_from_an_order_is_asked_of_the_owner() -> Result<(), Box<dyn Erro
             source: "chat:1".parse()?,
             supersedes: None,
             owes_word: true,
-            reach: None,
+            reach: Some(Reach::of(Level::Company, Ends::Replaced)?),
             keeps: None,
             wanted: Some(Wanted::Features(vec![menu.clone()])),
             parts: BTreeMap::new(),
@@ -2469,6 +2469,10 @@ fn a_difference_from_an_order_is_asked_of_the_owner() -> Result<(), Box<dyn Erro
             not_built: true,
             by: Some("P-0002=a waiter may say it; fits: the same hall".parse()?),
             ..differs("P-0001/d6", "P-0002 settles it")?
+        },
+        Difference {
+            by: Some("P-0002=a waiter may say it; fits: the same hall".parse()?),
+            ..differs("P-0001/d7", "a waiter sings it")?
         },
     ];
     let lines = [
@@ -2545,6 +2549,21 @@ fn a_difference_from_an_order_is_asked_of_the_owner() -> Result<(), Box<dyn Erro
             details.why
         );
     }
+
+    let newer = Decision {
+        supersedes: Some("P-0002".parse()?),
+        ..order("P-0003", "T-0008")?
+    };
+    let log = folder.join("events.jsonl");
+    let held = fs::read_to_string(&log)?;
+    fs::write(&log, held + &newer.log_line().line()? + "\n")?;
+    asks("P-0001/d7")?;
+    let item = office.items().pop().ok_or("an item")?;
+    assert_eq!(
+        item.what,
+        "May it be done otherwise than you said (P-0001/d7), so: a waiter sings it?",
+        "the older one is over"
+    );
 
     let third = asks("P-0001/d3")?;
     office.kitchen.act(LEAD, third, Reply::TakeBack)?;

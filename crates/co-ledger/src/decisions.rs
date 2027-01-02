@@ -115,6 +115,7 @@ pub use said::{
     SaidError,
 };
 pub use saying::Saying;
+pub use second::People;
 pub use source::{
     Source,
     SourceError,

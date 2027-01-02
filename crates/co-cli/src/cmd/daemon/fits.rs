@@ -79,7 +79,7 @@ impl<C> Fits<C> {
             false => memories.texts(now)?,
         };
         texts.retain(|text| {
-            text.kind != TextKind::Rule && rights.may_read(text) && rights.is_for(text)
+            Kind::of(text.kind).is_some() && rights.may_read(text) && rights.is_for(text)
         });
         texts.sort_by_key(|text| (text.task.is_some(), text.from.map(Timestamp::from)));
         Ok(texts)
@@ -120,7 +120,7 @@ trait Shown {
     fn line(&self, words: &str) -> Option<&str>;
     fn shows(&self) -> String;
     fn sentence(&self, bears: &Bears) -> Option<Sentence>;
-    fn memory(&self, bears: &Bears) -> Memory;
+    fn memory(&self, bears: &Bears) -> Option<Memory>;
 }
 
 impl Shown for Text {
@@ -164,25 +164,21 @@ impl Shown for Text {
     }
 
     /// What the member reads of it: the judge's sentence, the line that bears on its step, for whom it holds and what ends it, and all
-    /// of it.
-    fn memory(&self, bears: &Bears) -> Memory {
+    /// of it. None of a part of the company's own texts.
+    fn memory(&self, bears: &Bears) -> Option<Memory> {
         let is_said = self.sentence(bears) == Some(Sentence::Said);
         let line = self.line(&bears.words);
         let line = line.map_or_else(String::new, |line| format!("> {line}\n"));
-        Memory {
+        Some(Memory {
             id: self.id.clone(),
-            kind: match self.kind {
-                TextKind::Decision => Kind::Decision,
-                TextKind::Note => Kind::Note,
-                TextKind::Rule => Kind::Rule,
-            },
+            kind: Kind::of(self.kind)?,
             text: format!(
                 "{line}(holds for {}; {})\n{}",
                 self.reach, self.until, self.words
             ),
             says: is_said.then(|| bears.say.trim().to_owned()),
             shows: self.shows(),
-        }
+        })
     }
 }
 
@@ -287,7 +283,7 @@ impl<C: Clock + Send + Sync> Finder for Fits<C> {
             report
                 .sentences
                 .extend(sentence.map(|sentence| (text.id.clone(), sentence)));
-            memories.push(text.memory(one));
+            memories.extend(text.memory(one));
         }
         Ok(Found {
             memories,

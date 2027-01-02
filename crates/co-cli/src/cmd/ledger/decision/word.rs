@@ -2,7 +2,10 @@
 //! before the work; and the questions that put each difference to the owner.
 
 use std::{
-    collections::BTreeMap,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
     fmt,
     slice,
 };
@@ -37,6 +40,7 @@ use co_ledger::{
         OpenSentence,
         OrderWords,
         Otherwise,
+        People,
         Reader,
         RowText,
         Says,
@@ -67,10 +71,6 @@ use co_review::worded::{
 };
 use co_store::{
     order::Subtask,
-    roster::{
-        Directory,
-        Session,
-    },
     stamp::UtcDay as _,
     store::{
         ReadStore,
@@ -79,7 +79,6 @@ use co_store::{
     task::Tasks,
 };
 
-use super::second::CaseTold;
 use crate::cmd::{
     ledger::Pen,
     msg::ANSWER,
@@ -255,7 +254,7 @@ impl DecisionWord {
         daemon: Result<&dyn Daemon, Refusal>,
     ) -> Result<Option<WordTold>, Refusal> {
         let says = self.word.says();
-        let told = office.older_told(self.id, daemon)?;
+        let told = office.told(self.id, daemon)?;
         office.store.write(|write| {
             let ledger = Ledger::of(write)?;
             let order = ledger.recorded(self.id).ok_or_else(|| {
@@ -320,16 +319,18 @@ impl Pen<'_> {
         Ok(Reader::member(self.office.store, self.session, closed))
     }
 
-    /// How the differences stand with the owner that give a sentence of `order` its place by an older decision; none where there is
-    /// none, or where `daemon` does not tell.
-    fn older_told(
+    /// How the differences stand with the owner that a word on `order` is held against; none where there is none, or where `daemon`
+    /// does not tell.
+    pub(crate) fn told(
         &self,
         order: DecisionId,
         daemon: Result<&dyn Daemon, Refusal>,
     ) -> Result<Option<DifferenceStates>, Refusal> {
         let ledger = Ledger::of(self.office.store)?;
         let held = ledger.recorded(order);
-        let ids = held.map_or_else(Vec::new, |order| ledger.places_by_older(order));
+        let beside = held.map(|order| ledger.differences_beside(order));
+        let ids: Vec<DifferenceId> =
+            beside.into_iter().flatten().map(|one| one.id).collect();
         if ids.is_empty() {
             return Ok(None);
         }
@@ -468,6 +469,28 @@ impl Pen<'_> {
     }
 }
 
+/// The message that calls a second person for these differences. It holds none of their texts: whoever sends it may not have them all.
+struct Called<'i>(&'i [DifferenceId]);
+
+impl fmt::Display for Called<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let ids: Vec<String> = self.0.iter().map(ToString::to_string).collect();
+        let orders: BTreeSet<DecisionId> = self.0.iter().map(|id| id.order).collect();
+        let shows: Vec<String> = orders
+            .iter()
+            .map(|order| format!("`co decision show {order} --said`"))
+            .collect();
+        write!(
+            f,
+            "{}: do older words of {OWNER}'s settle this, so that {OWNER} is not asked again? Your word as the second person is \
+             missing.\n{} prints both texts in whole and the words nearest to the subject since then, with the command that answers \
+             each.\nOnce each is answered, take this message off your list: `co msg taken <its id>`.",
+            ids.join(", "),
+            shows.join(" and ")
+        )
+    }
+}
+
 /// The differences from some orders, each put to the owner who was not asked about it yet.
 pub(crate) struct PutDifferences<'p> {
     /// The store.
@@ -506,7 +529,7 @@ impl PutDifferences<'_> {
             all.iter().copied(),
         )?;
         let moment = Moment::at(self.store, self.store.now().utc_day());
-        let directory = Directory::load(self.store)?;
+        let people = People::load(self.store, self.build)?;
         let ids: Vec<DifferenceId> = all.iter().map(|one| one.id).collect();
         let states = self
             .daemon()
@@ -532,7 +555,7 @@ impl PutDifferences<'_> {
             let id = difference.id;
             let rows = ledger.touched_works(difference, &plans);
             let state = told.map_or(DifferenceState::NotAsked, |told| told.of(id));
-            let asks = || match self.asks(&asking, difference) {
+            let asks = || match self.asks(&asking, difference, &moment) {
                 Ok(question) => format!("{OWNER} is asked, {question}"),
                 Err(error) => format!(
                     "{OWNER} is not asked yet: {error}. `co decision word {}` asks again",
@@ -546,10 +569,11 @@ impl PutDifferences<'_> {
                     id.order
                 ),
                 DifferenceStand::Unconfirmed => {
-                    let seconds =
-                        scales.seconds(difference, &rows, self.store, self.build)?;
-                    let names: Vec<&str> =
-                        seconds.iter().map(|one| directory.label(one)).collect();
+                    let seconds = scales.seconds(difference, &rows, &people)?;
+                    let names: Vec<&str> = seconds
+                        .iter()
+                        .map(|one| people.directory.label(one))
+                        .collect();
                     let waits = match names.is_empty() {
                         true => format!("nobody is left to confirm it. {}", asks()),
                         false => format!(
@@ -566,29 +590,10 @@ impl PutDifferences<'_> {
             };
             lines.push_str(&format!("{id}: {line}\n"));
         }
-        let closed = self.build.closed_tasks().map_err(Refusal::of)?;
         for (second, ids) in calls {
-            let session = Session {
-                id: second.clone(),
-                claude: None,
-            };
-            let reader = Reader::member(self.store, &session, closed.clone());
-            let cases = ids.iter().filter_map(|id| {
-                let case = ledger.case(*id, &scales, &reader)?;
-                let refused = told.map(|told| ledger.refused(id.order, told));
-                let told = CaseTold {
-                    case: &case,
-                    refused: refused.as_deref(),
-                };
-                Some(told.to_string())
-            });
-            let cases: Vec<String> = cases.collect();
             let ask = Outgoing {
                 address: second,
-                text: format!(
-                    "{}\nOnce each is answered, take this message off your list: `co msg taken <its id>`.",
-                    cases.join("\n")
-                ),
+                text: Called(&ids).to_string(),
                 kind: Kind::Ask(AnsweredBy::Words),
                 about: None,
             };
@@ -607,8 +612,9 @@ impl PutDifferences<'_> {
         &self,
         asking: &Asking<'_>,
         difference: &Difference,
+        moment: &Moment<'_, impl Tasks + ?Sized>,
     ) -> Result<String, Refusal> {
-        asking.check(slice::from_ref(difference))?;
+        asking.check(slice::from_ref(difference), moment)?;
         let differ = Differ {
             difference: difference.id,
             about: asking.about(difference)?,

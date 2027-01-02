@@ -39,7 +39,7 @@ use co_store::{
     roster::Roster,
     stamp::UtcDay as _,
     store::Write,
-    task::Tasks as _,
+    task::Tasks,
 };
 
 use crate::{
@@ -108,9 +108,10 @@ impl Asking<'_> {
     pub fn check<'d>(
         &self,
         differences: impl IntoIterator<Item = &'d Difference>,
+        moment: &Moment<'_, impl Tasks + ?Sized>,
     ) -> Result<(), Refusal> {
         for difference in differences {
-            Differ::check(self.about(difference)?, difference, self.ledger)?;
+            Differ::check(self.about(difference)?, difference, (self.ledger, moment))?;
         }
         Ok(())
     }
@@ -216,9 +217,10 @@ impl Company<'_> {
             task,
         };
         let projects = OrderWords::<Ledger, Write<'_>>::projects(self.build);
+        let moment = Moment::at(write, write.now().utc_day());
         let scales = Scales {
             ledger: &ledger,
-            moment: &Moment::at(write, write.now().utc_day()),
+            moment: &moment,
             projects: &projects,
         };
         for one in &held {
@@ -226,7 +228,7 @@ impl Company<'_> {
                 scales.check(one, before, &ledger.touched_works(one, &plans))?;
             }
         }
-        Ok(asking.check(held)?)
+        Ok(asking.check(held, &moment)?)
     }
 
     /// The words on the owner's orders that `rewrite`, which makes `after` of the plan `before`, gives for its rows: one on

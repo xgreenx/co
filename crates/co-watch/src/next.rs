@@ -29,6 +29,7 @@ use co_core::{
     SubjectError,
     TEAM_LEAD,
     TaskId,
+    company::OWNER,
     daemon::Route,
 };
 use co_github::{
@@ -46,6 +47,7 @@ use co_ledger::{
         Mark,
         Moment,
         OrderWords,
+        People,
         Saying,
         Scales,
         Source,
@@ -619,6 +621,9 @@ pub struct Next {
     /// The differences from orders that an older decision of the owner's is said to settle, which it confirms as the second person.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub older: Vec<DifferenceId>,
+    /// As a manager: those that nobody is left to confirm, so that the owner has to be asked.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unseconded: Vec<DifferenceId>,
     /// The owner's lines said to hold no decision that it confirms as the second person.
     #[serde(default)]
     pub marked: Vec<Marked>,
@@ -970,22 +975,25 @@ impl Reads<'_> {
         Ok(())
     }
 
-    /// The differences that wait for `member` as the second person, where the owner's answers are `states`.
+    /// Names in `next` the differences that wait for `member` as the second person, where the owner's answers are `states`, and to a
+    /// `manager` those that nobody is left for. One whose second person does not read is left out, and the log says so.
     fn older(
         &self,
         tasks: &[Arc<Task>],
-        member: &str,
+        (member, manager): (&str, bool),
         states: &DifferenceStates,
-    ) -> Result<Vec<DifferenceId>, NextError> {
+        next: &mut Next,
+    ) -> Result<(), NextError> {
         let Some(ledger) = self.ledger.filter(|_| self.asks_word) else {
-            return Ok(Vec::new());
+            return Ok(());
         };
         let waiting = ledger.unconfirmed_differences().into_iter();
         let waiting: Vec<&Difference> =
             waiting.filter_map(|id| ledger.difference(id)).collect();
         if waiting.is_empty() {
-            return Ok(Vec::new());
+            return Ok(());
         }
+        let people = People::load(self.store, self.build).map_err(NextError::Older)?;
         let plans = DifferencePlans::of(
             ledger,
             tasks,
@@ -1000,7 +1008,6 @@ impl Reads<'_> {
             moment: &moment,
             projects: &projects,
         };
-        let mut mine = Vec::new();
         for one in waiting {
             let rows = ledger.touched_works(one, &plans);
             if !scales.is_unconfirmed(one, &rows, states)
@@ -1008,14 +1015,25 @@ impl Reads<'_> {
             {
                 continue;
             }
-            let seconds = scales
-                .seconds(one, &rows, self.store, self.build)
-                .map_err(NextError::Older)?;
+            let mut candidates = match scales.candidates(one, &rows, &people) {
+                Ok(candidates) => candidates,
+                Err(error) => {
+                    tracing::warn!(id = %one.id, %error, "who confirms an older decision does not read");
+                    continue;
+                }
+            };
+            // Whether anybody is left is a manager's to know. The others need no text read but for themselves.
+            if !manager {
+                candidates.retain(|one| one == member);
+            }
+            let seconds = scales.readers(one, candidates, &people);
             if seconds.iter().any(|second| second == member) {
-                mine.push(one.id);
+                next.older.push(one.id);
+            } else if manager && seconds.is_empty() {
+                next.unseconded.push(one.id);
             }
         }
-        Ok(mine)
+        Ok(())
     }
 
     /// The decisions of `task` that ask for nothing to be built and wait for `second` to confirm them.
@@ -1133,7 +1151,7 @@ impl Next {
         if let Some(words) = &words {
             (next.own, next.resting) = around.own(&tasks, member, &questions, words)?;
             if let Some(states) = questions.differences() {
-                next.older = reads.older(&tasks, member, states)?;
+                reads.older(&tasks, (member, manager), states, &mut next)?;
             }
             if let Some(states) = questions.differences().filter(|_| manager) {
                 let open = words.open_orders(states).into_iter();
@@ -1281,6 +1299,7 @@ impl fmt::Display for Next {
             && self.unsaid.is_empty()
             && self.unconfirmed.is_empty()
             && self.older.is_empty()
+            && self.unseconded.is_empty()
             && self.marked.is_empty()
             && self.undecided.is_empty();
         let none = none
@@ -1345,6 +1364,13 @@ impl fmt::Display for Next {
                 f,
                 "confirm: {id}: an older decision is said to settle it: `co decision show {} --said` prints the texts, \
                  `co decision confirm {id}` answers",
+                id.order
+            )?;
+        }
+        for id in &self.unseconded {
+            writeln!(
+                f,
+                "ask: {id}: nobody is left to confirm that an older decision settles it: `co decision word {}` asks {OWNER}",
                 id.order
             )?;
         }

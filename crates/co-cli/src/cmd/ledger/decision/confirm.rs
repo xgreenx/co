@@ -14,12 +14,16 @@ use co_core::{
     MANAGER,
     Refusal,
     company::OWNER,
+    daemon::Daemon,
 };
 use co_ledger::{
     Signature,
     decisions::{
+        DifferenceState,
+        DifferenceStates,
         Ledger,
         OrderWords,
+        People,
         Scales,
         Source,
     },
@@ -152,12 +156,13 @@ impl DecisionConfirm {
         }
     }
 
-    /// Records what the caller says of the difference `id`. Refused for whoever is no second person for it.
+    /// Records what the caller says of the difference `id`, where the owner's answers are `told`. Refused for whoever is no second
+    /// person for it, and where the owner has the question.
     fn fits(
         &self,
         write: &mut Write<'_>,
         ledger: &Ledger,
-        id: DifferenceId,
+        (id, told): (DifferenceId, Option<&DifferenceStates>),
         office: &Pen<'_>,
     ) -> Result<String, Refusal> {
         let by = office.caller()?;
@@ -170,6 +175,12 @@ impl DecisionConfirm {
         let difference = ledger
             .difference(id)
             .ok_or_else(|| Refusal::new(format!("nobody gave a difference {id}")))?;
+        let state = told.map_or(DifferenceState::NotAsked, |told| told.of(id));
+        if state != DifferenceState::NotAsked {
+            return Err(Refusal::new(format!(
+                "{id} waits for no second person: {state}"
+            )));
+        }
         let moment = office.moment();
         let projects = OrderWords::<Ledger, ReadStore>::projects(office.build);
         let scales = Scales {
@@ -179,8 +190,9 @@ impl DecisionConfirm {
         };
         let plans = office.plans(ledger, id.order, write)?;
         let rows = ledger.touched_works(difference, &plans);
-        let seconds = scales.seconds(difference, &rows, office.store, office.build)?;
-        let directory = Directory::load(office.store)?;
+        let people = People::load(office.store, office.build)?;
+        let seconds = scales.seconds(difference, &rows, &people)?;
+        let directory = &people.directory;
         let me = directory.member(office.session);
         if !seconds.iter().any(|one| me == Some(one.as_str())) {
             let names: Vec<&str> =
@@ -210,8 +222,16 @@ impl DecisionConfirm {
     }
 
     /// Records under the store lock that the caller confirms it. Refused where it waits for no confirmation, or where
-    /// the caller is not the second person it waits for.
-    pub fn run(self, office: &Pen<'_>) -> Result<String, Refusal> {
+    /// the caller is not the second person it waits for. `daemon` tells which differences the owner is asked about.
+    pub fn run(
+        self,
+        office: &Pen<'_>,
+        daemon: Result<&dyn Daemon, Refusal>,
+    ) -> Result<String, Refusal> {
+        let told = match &self.what {
+            ToConfirm::Difference(id) => office.told(id.order, daemon)?,
+            ToConfirm::Decision(_) | ToConfirm::Line(_) => None,
+        };
         office.store.write(|write| {
             let ledger = Ledger::of(write)?;
             let what = &self.what;
@@ -223,7 +243,7 @@ impl DecisionConfirm {
             let at = office.now;
             let (row, why, done, order) = match what {
                 ToConfirm::Difference(id) => {
-                    return self.fits(write, &ledger, *id, office);
+                    return self.fits(write, &ledger, (*id, told.as_ref()), office);
                 }
                 ToConfirm::Decision(id) => {
                     let order = ledger.recorded(*id);

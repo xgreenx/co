@@ -6,6 +6,7 @@ use co_core::{
     Build,
     DecisionId,
     DifferenceId,
+    company::OWNER,
 };
 use co_fixtures::tasks::{
     REPO,
@@ -20,9 +21,12 @@ use co_ledger::{
         DifferenceStates,
         Draft,
         Ends,
+        Kept,
         Level,
+        Message,
         Moment,
         Otherwise,
+        People,
         Quoted,
         Reach,
         Reader,
@@ -152,7 +156,7 @@ impl Shop {
 
 const COFFEE: &str = "Coffee will do when tea is out.";
 
-/// Breaks: settle by a decision that is over, was a go for one act, is not older, or that nobody sorted; by words that the owner did not
+/// Breaks: settle by a decision that is over, was a go for one act, is not older, whose words nothing proves, or that nobody sorted; by words that the owner did not
 /// say there; or by our own question.
 #[test]
 fn an_older_decision_settles_by_its_own_words_while_it_holds() -> Outcome {
@@ -183,6 +187,21 @@ fn an_older_decision_settles_by_its_own_words_while_it_holds() -> Outcome {
             ..draft
         }
     })?;
+    let from_memory = |source: &str| {
+        let source = source.parse();
+        shop.order(TASK, &message(7, COFFEE)?, &[], |draft| Draft {
+            message: None,
+            source: source.expect("a source"),
+            ..company().expect("a reach")(draft)
+        })
+    };
+    let folder = shop.0.store().root().join("T-0001");
+    fs::create_dir_all(&folder)?;
+    fs::write(folder.join("intake.md"), format!("{OWNER}: \"{COFFEE}\"\n"))?;
+    let (unproven, copied) = (
+        from_memory("chat:2")?,
+        from_memory(".tasks/T-0001/intake.md:1")?,
+    );
     let order = shop.order(TASK, &message(8, "Pour the tea.")?, &[], company()?)?;
     let later = shop.rules(9, COFFEE)?;
     shop.order(TASK, &message(10, "No coffee.")?, &[], |draft| Draft {
@@ -195,11 +214,13 @@ fn an_older_decision_settles_by_its_own_words_while_it_holds() -> Outcome {
     };
     assert_eq!(quote(holds, "Coffee will do")?, Ok(Quoted::Own));
     assert_eq!(quote(page, "when tea is out")?, Ok(Quoted::Own));
+    assert_eq!(quote(copied, "Coffee will do")?, Ok(Quoted::Own));
     for (id, words, why) in [
         (used, "Coffee will do", "it is over, used"),
         (unsorted, "Coffee will do", "nobody has said for whom"),
         (replaced, "Coffee will do", "it is over, replaced by"),
         (later, "Coffee will do", "did not say it before"),
+        (unproven, "Coffee will do", "is not proven"),
         (holds, "Coffee is fine", "did not say"),
         (page, "May coffee do?", "never our question"),
     ] {
@@ -353,7 +374,8 @@ fn a_doubt_leaves_the_question_to_the_owner() -> Outcome {
     Ok(())
 }
 
-/// Breaks: give a sentence its place by an older decision before the second person spoke; or keep it after that decision was replaced.
+/// Breaks: give a sentence its place by an older decision before the second person spoke; keep it after that decision was replaced; or
+/// let the rows rest for a wish without work while the owner has the question.
 #[test]
 fn a_sentence_settled_by_an_older_decision_has_a_place_while_that_holds() -> Outcome {
     let shop = Shop::open()?;
@@ -364,6 +386,12 @@ fn a_sentence_settled_by_an_older_decision_has_a_place_while_that_holds() -> Out
     let rests = |stand| vec![WordLack::Sentence(id, stand)];
     let lacks = || shop.lacks("Tea", Some(&states));
     assert_eq!(lacks()?, rests(DifferenceStand::Unconfirmed));
+    let asked: DifferenceStates = [(id, DifferenceState::Waits)].into_iter().collect();
+    assert_eq!(
+        shop.lacks("Tea", Some(&asked))?,
+        [],
+        "the owner has the question"
+    );
     shop.fits(id, "bob", None)?;
     assert_eq!(lacks()?, []);
 
@@ -490,8 +518,8 @@ fn an_older_decision_is_named_once_for_a_sentence() -> Outcome {
     Ok(())
 }
 
-/// Breaks: leave out a later decision that speaks of the subject since it is for another task, a wider level or one act; name one from
-/// before; or find it by the older words alone.
+/// Breaks: leave out a later decision that speaks of the subject since it is for another task, a wider level or one act, or since only
+/// its day is known; name one from before; or find it by the older words alone.
 #[test]
 fn the_later_words_on_a_subject_are_found_wherever_they_hold() -> Outcome {
     let shop = Shop::open()?;
@@ -517,13 +545,20 @@ fn the_later_words_on_a_subject_are_found_wherever_they_hold() -> Outcome {
         rule(Level::Company, Ends::Used)?,
     )?;
     let other_words = shop.rules(5, "Takeaway beakers are closed before they leave.")?;
+    let same_day =
+        shop.order(TASK, &message(7, "No lid is ever needed.")?, &[], |draft| {
+            Draft {
+                said: "2026-12-17".parse().expect("a day"),
+                ..company().expect("a reach")(draft)
+            }
+        })?;
     let order = shop.rules(6, "Takeaway beakers are closed by the guest.")?;
     let later = shop.scales(|scales| {
         let held = |id| scales.ledger.recorded(id).expect("the decision");
         let later = scales.ledger.later(held(older), "no lid", held(order));
         later.iter().map(|one| one.id).collect::<Vec<_>>()
     })?;
-    for id in [near, act, other_words] {
+    for id in [near, act, other_words, same_day] {
         assert!(later.contains(&id), "{id}: {later:?}");
     }
     for id in [before, older, order] {
@@ -549,7 +584,7 @@ fn who_may_not_read_a_text_gets_no_whole_case() -> Outcome {
             let case = scales.ledger.case(id, scales, &reader).expect("a case");
             let held = scales.ledger.difference(id).expect("the difference");
             (
-                case.is_whole(),
+                case.older_texts.is_whole(),
                 scales.ledger.shows_difference(held, store, &reader),
             )
         })?;
@@ -599,7 +634,8 @@ impl Shop {
         let rows = rows.collect::<Result<Vec<_>, _>>()?;
         let found = self.scales(|scales| {
             let held = scales.ledger.difference(id).expect("the difference");
-            scales.seconds(held, &rows, store.reading(), self.0.build())
+            let people = People::load(store.reading(), self.0.build())?;
+            scales.seconds(held, &rows, &people)
         })?;
         Ok(found?)
     }
@@ -651,5 +687,70 @@ fn the_second_person_is_beside_whoever_gave_the_word() -> Outcome {
         Vec::<String>::new(),
         "a later word stays with others"
     );
+    Ok(())
+}
+
+/// Breaks: pass over the owner's no, an open question or a doubt by the same difference with an older decision behind it; do so where
+/// nobody tells how it stands; or refuse the older decision while nobody was asked.
+#[test]
+fn an_older_decision_takes_no_answer_back() -> Outcome {
+    let proposed = "1: coffee; why: the tea is out";
+    for (state, why) in [
+        (Some(DifferenceState::Refused), "says so already"),
+        (Some(DifferenceState::Waits), "says so already"),
+        (None, "is not known here"),
+        (Some(DifferenceState::NotAsked), ""),
+    ] {
+        let shop = Shop::open()?;
+        let older = shop.rules(1, COFFEE)?;
+        let said = message(9, "Pour the tea.")?;
+        let order = shop.order(TASK, &said, &["T-0001/Tea=Pour the tea."], |d| d)?;
+        let id = shop.says(order, &otherwise(&[proposed])?, &[])?.otherwise[0].id;
+        let told = state
+            .map(|state| -> DifferenceStates { [(id, state)].into_iter().collect() });
+        let by_older = Says {
+            dropped: vec!["d1".parse()?],
+            ..otherwise(&[&format!("{proposed}; by {older}={WILL_DO}")])?
+        };
+        let given = shop.says_where(told.as_ref(), order, &by_older, [&["Tea"], &[]]);
+        match given {
+            Ok(_) => assert_eq!(why, "", "{state:?}"),
+            Err(refused) => {
+                let refused = refused.to_string();
+                assert!(!why.is_empty() && refused.contains(why), "{refused}");
+            }
+        }
+    }
+
+    let shop = Shop::open()?;
+    let older = shop.rules(1, COFFEE)?;
+    let id = shop.differs(&format!("{older}={WILL_DO}"))?;
+    shop.fits(id, "bob", Some("that was for guests"))?;
+    let again = Says {
+        dropped: vec!["d1".parse()?],
+        ..otherwise(&[&format!(
+            "1: coffee; why: it is late; by {older}=Coffee; fits: it is a cup"
+        )])?
+    };
+    let refused = shop.refused(id.order, &again, &["Tea"])?;
+    assert!(refused.contains("a second person doubts it"), "{refused}");
+    Ok(())
+}
+
+/// Breaks: take whoever reads a mark in the place of a part for one who reads all; or keep out who may read the part.
+#[test]
+fn a_part_that_is_kept_leaves_no_second_person_without_it() -> Outcome {
+    let shop = Shop::open()?;
+    let said = Message {
+        kept: vec![Kept {
+            task: "T-0008".parse()?,
+            words: "The key is under the cup.".to_owned(),
+        }],
+        ..message(1, "Coffee will do. The key is under the cup.")?
+    };
+    let older = shop.order(TASK, &said, &[], company()?)?;
+    let id = shop.differs(&format!("{older}={WILL_DO}"))?;
+    shop.said_by("local_team-lead")?;
+    assert_eq!(shop.seconds(id, &["Tea"])?, ["local_keeper"]);
     Ok(())
 }
