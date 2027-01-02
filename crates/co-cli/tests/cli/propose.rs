@@ -517,6 +517,14 @@ fn a_wrong_answer_in_plain_words_names_its_own_line() -> Outcome {
             PLAIN.replace("when:", "when:\nunclear:"),
             "when: it has no answer",
         ),
+        (
+            PLAIN.replace("when: I push", &format!("when: {}", "I push ".repeat(60))),
+            "when: one sentence of at most 400 characters",
+        ),
+        (
+            PLAIN.replace("when: I push", "when: I \u{1b}[2J push"),
+            "when: one sentence",
+        ),
         (proved(""), "proof: it has no answer"),
         (proved("session: nowhere to be seen"), "proof: no step"),
         (proved("It took me hours"), "proof: no line names the place"),

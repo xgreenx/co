@@ -321,9 +321,17 @@ impl Answers {
 
     /// When it matters, in the writer's words; needed unless they name an event.
     pub fn when(&self) -> Result<Option<&str>, Wrong> {
-        match self.names_event() {
-            true => Ok(self.first(Field::When).filter(|said| !said.is_empty())),
-            false => self.need(Field::When).map(Some),
+        let said = match self.names_event() {
+            true => self.first(Field::When).filter(|said| !said.is_empty()),
+            false => Some(self.need(Field::When)?),
+        };
+        // It is shown as the note's text is.
+        match said.map(str::parse::<Text>) {
+            Some(Err(_)) => Err(Field::When.wrong(format!(
+                "one sentence of at most {} characters, without a control character",
+                Text::LONGEST
+            ))),
+            _ => Ok(said),
         }
     }
 
