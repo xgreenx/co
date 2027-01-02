@@ -381,7 +381,7 @@ impl CheckArgs {
             Some(_) => company
                 .facts_at(&shelves, (code.repo(), &head), code.folder())?
                 .map(|(read_at, facts)| (read_at, facts, Read::Nearest(None)))
-                .map_err(|none| none.refusal(&head.short_sha())),
+                .map_err(|none| none.refusal(head.short_sha())),
             None => company.facts_here(&shelves, &code)?,
         };
         let (read_at, facts, read) = match found {
@@ -402,7 +402,7 @@ impl CheckArgs {
                         at,
                         facts: before,
                     }),
-                    Err(none) => return Ok(Err(none.refusal(&at.short_sha()))),
+                    Err(none) => return Ok(Err(none.refusal(at.short_sha()))),
                 }
             }
             None => None,
