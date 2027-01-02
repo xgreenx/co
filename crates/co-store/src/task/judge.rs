@@ -547,6 +547,15 @@ impl FilesAt {
     pub fn paths(&self) -> Option<&[String]> {
         self.paths.as_deref()
     }
+
+    /// The bytes its buffers own: every file's diff, whose patch text is most of them, and the separate list of their
+    /// paths. For a count of what a daemon keeps resident.
+    pub fn diff_bytes(&self) -> usize {
+        let files = self.files().unwrap_or_default();
+        let paths = self.paths().unwrap_or_default();
+        files.iter().map(FileDiff::diff_bytes).sum::<usize>()
+            + paths.iter().map(String::len).sum::<usize>()
+    }
 }
 
 impl KeptFiles {

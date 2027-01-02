@@ -410,11 +410,6 @@ impl Command for LedgerArgs {
                         closed: &closed,
                     };
                     Told::of(event, &Transcripts::of(company, pen.store)?, &screen)
-                        .map_err(|error| {
-                            Refusal::new(format!(
-                                "the members' transcripts do not read: {error}"
-                            ))
-                        })
                 })?
             }
         };

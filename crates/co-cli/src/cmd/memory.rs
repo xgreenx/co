@@ -1,6 +1,8 @@
 //! `memory`: the notes members write for each other, and the switch of the looks for what fits a member's step.
 
 mod fit;
+mod learned;
+pub mod own;
 pub mod propose;
 mod reader;
 
@@ -18,11 +20,9 @@ use clap::{
     Subcommand,
 };
 use co_core::{
-    Learned,
     NoteId,
     OneLine as _,
     Refusal,
-    TaskId,
     daemon::ask,
 };
 use co_ledger::decisions::KeptLedger;
@@ -55,7 +55,11 @@ use crate::{
             Vectors,
         },
         memory::{
-            propose::Proposal,
+            learned::LearnedOn,
+            propose::{
+                OwnLetters,
+                Proposal,
+            },
             reader::{
                 Evidence,
                 NoteReader,
@@ -94,12 +98,18 @@ enum Action {
         /// The note, `N-0001`.
         note: NoteId,
     },
-    /// Say what you learned on a task: a note you wrote, by its id, or `nothing`.
+    /// Say what you learned on a task: a note you wrote, by its id, or `nothing`. Of one of its rows a sentence does too: co then asks
+    /// what makes a note of it.
     Learned {
-        /// The task.
-        task: TaskId,
-        /// The note, `N-0001`, or `nothing`.
-        learned: Learned,
+        /// The task, or one of its rows, such as T-0001/Menu.
+        of: LearnedOn,
+        /// The note, `N-0001`, or `nothing`; of a row also the number of a draft that its end showed you, or what cost you time or
+        /// surprised you there, in one sentence.
+        #[arg(required_unless_present = "body_file", conflicts_with = "body_file")]
+        learned: Option<String>,
+        /// The same from a file; - reads standard input, where no shell runs what the sentence has in backticks.
+        #[arg(long)]
+        body_file: Option<BodyFile>,
     },
     /// Have the daemon look, beside the work, for the memories that fit each step, and hand them over at a later one: for all, or for
     /// one member. Who reviews a change gets none before its first look, and then what bears on the review as it is handed in. It
@@ -143,9 +153,17 @@ enum Action {
     /// Serve the note reader's look-ups on standard input and output, as its session's tool server.
     #[command(hide = true)]
     Look,
-    /// Keep what you learned: a note other members see when they need it. Send the note
-    /// alone, two sentences, and co asks
-    /// what goes with it; send it with the answers, and co checks each line they name.
+    /// Keep what you learned: a note other members see when they need it. Send the note alone, two sentences, and co asks three
+    /// things; send it with the answers, and co checks each place they name and keeps it.
+    ///
+    /// A note needs no event. Who knows the exact one names it in lines of its own, and the note then comes at that act: `on` is
+    /// `answer` for what a command answered, `written` or `created` for a file, `call` for a command; `has` is words that stand
+    /// there, one line each, and all must; `or` gives another form of the line above it; `lacks` is what must not stand there;
+    /// `command` is words of the answered command; `seen` is the line from your own session where it happened, or `can't show
+    /// it: …`. The first call then shows where it would have come, and `--save` keeps the note.
+    ///
+    /// Two more lines where they fit: `touches: replaces N-…` or `extends N-…`, and `program: <command>: <what it would do>` where
+    /// a program could take the note's place.
     Propose {
         /// The task it came from, by its id.
         #[arg(long)]
@@ -153,7 +171,7 @@ enum Action {
         /// Its text; - reads standard input.
         #[arg(long)]
         body_file: BodyFile,
-        /// Keep the note; where its event would have come is shown all the same.
+        /// Keep a note whose event you named; where that would have come is shown all the same.
         #[arg(long)]
         save: bool,
     },
@@ -183,13 +201,26 @@ impl Command for MemoryArgs {
         checked: Checked<Self>,
     ) -> Result<ExitCode, Refusal> {
         let MemoryArgs::Memory(args) = self;
-        let folder = ctx.company.home()?.work().join(FOLDER);
+        // A call on a copy of the store is none of the company's.
+        let folder = match ctx.company.copy_folder() {
+            Some(_) => ctx.company.state_dir()?,
+            None => ctx.company.home()?.work(),
+        };
+        let folder = folder.join(FOLDER);
         match args.command {
-            Action::Learned { task, learned } => {
+            Action::Learned {
+                of,
+                learned,
+                body_file,
+            } => {
+                let learned = match body_file {
+                    Some(file) => file.read()?,
+                    None => learned.unwrap_or_default(),
+                };
                 let store = ctx.company.store(&checked)?;
-                ctx.company.acting(store)?.learned(task.as_str(), learned)?;
+                let said = of.says(&learned, &ctx.company, store, &folder)?;
                 let out: &mut dyn Write = ctx.out;
-                out.print(format_args!("{task}: learned {learned}\n"))?;
+                out.print(said)?;
             }
             Action::Propose {
                 task,
@@ -242,8 +273,13 @@ impl Command for MemoryArgs {
             Action::Look => NoteReader::of(&ctx.company)?.serve()?,
             Action::Read { note } => {
                 let store = ctx.company.store(&checked)?;
-                let evidence = Evidence::of(&ctx.company, store, note)?;
-                NoteReader::of(&ctx.company)?.settle(store, note, evidence, ctx.out)?;
+                let letters = OwnLetters(ctx.company.daemon()?);
+                let evidence = Evidence::of(&ctx.company, store, note, &letters)?;
+                let settled =
+                    NoteReader::of(&ctx.company)?.settle(store, note, evidence, ctx.out);
+                if settled.map_err(|unsettled| unsettled.why)?.is_live {
+                    ctx.company.note_tasks(store, ctx.out);
+                }
             }
         }
         Ok(ExitCode::SUCCESS)

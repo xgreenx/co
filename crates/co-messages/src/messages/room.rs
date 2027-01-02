@@ -228,7 +228,7 @@ impl Room {
     }
 
     /// Whether `member` may open `sent`: its sender, whom it reached, and of an answer who asked, wherever it lies.
-    pub(crate) fn opens(&self, member: &str, sent: &Sent) -> Result<bool, Refusal> {
+    pub fn opens(&self, member: &str, sent: &Sent) -> Result<bool, Refusal> {
         let reached = |mailroom: &Mailroom| mailroom.reached(member, sent.id);
         if sent.opens_to(member) || self.read(reached) {
             return Ok(true);
@@ -355,7 +355,7 @@ impl Room {
     }
 
     /// The message `id`, read from the log; none where it holds none.
-    pub(crate) fn message(&self, id: MessageId) -> Result<Option<Sent>, Refusal> {
+    pub fn message(&self, id: MessageId) -> Result<Option<Sent>, Refusal> {
         self.read(|mailroom| mailroom.line(id))
             .map(|line| line.message())
             .transpose()

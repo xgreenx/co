@@ -24,6 +24,7 @@ use serde::{
 };
 
 use crate::{
+    Refuses,
     at::{
         At,
         AtError,
@@ -612,7 +613,7 @@ pub struct PointAnswered {
 }
 
 /// A row of the task's plan ended.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Finished {
     /// The row's id.
     pub row: String,
@@ -636,6 +637,19 @@ pub struct Finished {
     /// itself.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub beside: Option<String>,
+    /// Whom this end asked what the next one would meet too.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub asked: Vec<RowAsked>,
+}
+
+/// A member whom the end of a row asked what the next one would meet too.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RowAsked {
+    /// Its session.
+    pub member: String,
+    /// What its summary of the row says was tried and failed, each the draft of a note; none where it was asked for a sentence.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub drafts: Vec<String>,
 }
 
 /// Something is said of a merged plan row: a `LookTaken` names who says it, and a `LookEnded` what they found.
@@ -1198,12 +1212,19 @@ pub struct LearnedOwed {
     pub members: Vec<String>,
 }
 
-/// What a member learned on a task: a note it wrote, or nothing. On a command line, `N-0001` or `nothing`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// What a member learned on a task or in one of its rows: a note it wrote, or nothing; of a row also a sentence that is no note yet.
+/// On a command line, `N-0001` or `nothing`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Learned {
-    /// The note; none when it learned nothing.
+    /// The note; none when it learned nothing, or has only said it so far.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub note: Option<NoteId>,
+    /// The row whose end asked; none for an answer on the whole task.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub row: Option<String>,
+    /// What it says of that row, in a sentence that is no note yet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub says: Option<String>,
 }
 
 impl Learned {
@@ -1216,23 +1237,29 @@ impl Learned {
 #[error("{0:?} is neither a note's id, as N-0001, nor `nothing`")]
 pub struct LearnedError(String);
 
+impl Refuses for LearnedError {}
+
 impl FromStr for Learned {
     type Err = LearnedError;
 
     fn from_str(text: &str) -> Result<Self, Self::Err> {
         if text == Learned::NOTHING {
-            return Ok(Learned { note: None });
+            return Ok(Learned::default());
         }
         let note = text.parse().map_err(|_| LearnedError(text.to_owned()))?;
-        Ok(Learned { note: Some(note) })
+        Ok(Learned {
+            note: Some(note),
+            ..Learned::default()
+        })
     }
 }
 
 impl fmt::Display for Learned {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self.note {
-            Some(note) => write!(f, "{note}"),
-            None => f.write_str(Learned::NOTHING),
+        match (self.note, &self.says) {
+            (Some(note), _) => write!(f, "{note}"),
+            (None, Some(says)) => write!(f, "{says:?}"),
+            (None, None) => f.write_str(Learned::NOTHING),
         }
     }
 }

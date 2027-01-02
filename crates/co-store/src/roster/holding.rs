@@ -478,6 +478,21 @@ impl Roster {
         begun.chain(self.answers(session))
     }
 
+    /// All that whoever runs `conversation` in the chat of `session` has before it: what that conversation knows, what the chat was
+    /// given and answers, and what it has for a summary.
+    pub fn has_before_it(
+        &self,
+        session: &str,
+        conversation: &str,
+    ) -> impl Iterator<Item = &Action> {
+        let lent = self.lent.get(session).into_iter();
+        self.known_to(session, conversation)
+            .iter()
+            .chain(self.in_chat(session).unwrap_or_default())
+            .chain(self.answers(session))
+            .chain(lent.flat_map(|lent| &lent.actions))
+    }
+
     /// The member at work whose chat answers the questions at `research`, but for that of `session`.
     pub fn other_answers(&self, research: &Action, session: &str) -> Option<&Member> {
         self.members().iter().find(|member| {

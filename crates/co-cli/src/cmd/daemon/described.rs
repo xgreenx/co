@@ -287,8 +287,10 @@ impl Remembered for Told<'_> {
 
 impl Remembered for Standing {
     fn remembered(&self) -> Text {
-        let topic = self.topic();
-        let topic = topic.map(|topic| format!("{}: {}", topic.topic, topic.question));
+        let topics = self.topics().map(|topic| match topic.is_when() {
+            true => topic.question.clone(),
+            false => format!("{}: {}", topic.topic, topic.question),
+        });
         let event = self.event().map(|event| {
             let words = event.has.iter().chain(&event.command);
             let words: Vec<&str> =
@@ -300,7 +302,7 @@ impl Remembered for Standing {
             id: self.note.id.to_string(),
             kind: TextKind::Note,
             words: self.note.form.text.to_string(),
-            moments: topic.into_iter().chain(event).collect(),
+            moments: topics.chain(event).collect(),
             from: Some(self.note.at),
             reach: match roles.is_empty() {
                 true => "every member".to_owned(),

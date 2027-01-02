@@ -89,6 +89,7 @@ pub use reading::{
     Answer,
     Change,
     Check,
+    EventIs,
     Hit,
     Judged,
     Mended,

@@ -85,7 +85,7 @@ impl Company<'_> {
         requests: &BTreeSet<ChangeName>,
     ) -> Result<Vec<EndWord>, CompanyError> {
         match self.end_by_merges(task_id, named, requests, None)? {
-            Some(closed) => self.end_words(task_id, requests, &closed),
+            Some(closed) => Ok(Company::end_words(task_id, requests, &closed)),
             None => Ok(Vec::new()),
         }
     }
@@ -119,6 +119,7 @@ impl Company<'_> {
                 },
                 row,
                 by: &by,
+                merged: beside.is_none(),
                 before: &before,
                 questions: questions.clone(),
             };
@@ -213,23 +214,20 @@ impl Company<'_> {
 
     /// What the owner of the row that `closed` ended by the merges of `requests` hears of it.
     fn end_words(
-        &self,
         task_id: &TaskId,
         requests: &BTreeSet<ChangeName>,
         closed: &Closed,
-    ) -> Result<Vec<EndWord>, CompanyError> {
-        let roster = self.staff()?;
-        let ended = closed.planned.ended(&roster);
+    ) -> Vec<EndWord> {
         let names = requests.iter().map(|one| {
             let shown = closed.task.shown_by(one);
             shown.map_or_else(|| one.to_string(), ToString::to_string)
         });
         let merged = names.collect::<Vec<_>>().join(", ");
-        let words = ended.iter().map(|one| EndWord {
+        let words = closed.ended.iter().map(|one| EndWord {
             member: one.member.clone(),
             text: format!("{merged} merged. {task_id} {one}"),
         });
-        Ok(words.collect())
+        words.collect()
     }
 
     /// The end of `row` with each sentence of its text done, by its merged `results`.
@@ -243,6 +241,7 @@ impl Company<'_> {
             parts: parts.map(|says| PartEnd { says, row: None }).collect(),
             met: Vec::new(),
             beside: None,
+            asked: Vec::new(),
         }
     }
 

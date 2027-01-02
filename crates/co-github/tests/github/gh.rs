@@ -321,6 +321,29 @@ mod reads {
     }
 
     #[test]
+    fn a_file_diffs_bytes_are_the_lengths_of_its_strings_patch_and_all() {
+        // Break: count the fixed fields, or leave the patch out — the patch is most of what a daemon keeps resident.
+        let renamed = FileDiff {
+            filename: "b.py".into(),                // 4
+            status: "renamed".into(),               // 7
+            previous_filename: Some("a.py".into()), // 4
+            blob: Some("b".repeat(40)),             // 40
+            patch: Some("-a\n+b".into()),           // 5
+            changes: 2,                             // fixed, not counted
+        };
+        assert_eq!(renamed.diff_bytes(), 4 + 7 + 4 + 40 + 5);
+        let added = FileDiff {
+            filename: "logo.png".into(), // 8
+            status: "added".into(),      // 5
+            previous_filename: None,
+            blob: None,
+            patch: None,
+            changes: 0,
+        };
+        assert_eq!(added.diff_bytes(), 8 + 5);
+    }
+
+    #[test]
     fn a_compare_at_githubs_cap_is_an_error() {
         let files: Vec<(String, &str)> = (0..300)
             .map(|n| (format!("{n}.py"), "@@ -0,0 +1 @@\\n+x"))

@@ -81,7 +81,7 @@ pub struct LiveNote {
     pub repositories: Vec<Line>,
     /// The roles it is for; every role when empty.
     pub roles: Vec<Line>,
-    /// What brings it up; none for one that nobody is shown until it has such an event.
+    /// What brings it up at the act; none for one that is found by its words alone.
     pub event: Option<Trigger>,
     /// The question that finds it.
     pub question: Option<Question>,
@@ -189,8 +189,7 @@ impl Reader {
         let note = &standing.note;
         let named = note.form.names();
         let topic = standing
-            .topic()
-            .into_iter()
+            .topics()
             .flat_map(|topic| [&topic.topic, &topic.question]);
         let whole = named
             .iter()

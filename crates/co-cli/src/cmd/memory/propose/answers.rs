@@ -30,18 +30,21 @@ const UNSHOWN: &str = "can't show it";
 const NONE: [&str; 3] = ["", "no", "none"];
 /// Says that a note is for every role or repository.
 const ALL: &str = "all";
-/// What a member does with what no event brings.
-const NO_EVENT: &str = "A note is kept only with the event that brings it: a command's answer, a written or new file, or \
-                        a call. Could co do the right thing by itself, so that nobody has to know it? Then it is no \
-                        note but a fault to mend: co gripe \"<the command, and what co would do>\" --lost <time>";
 /// What `source` says for a line of the writer's own session.
 const SESSION: &str = "session";
 
-/// A line of the form.
+/// A line of the form. The questions ask for the first four; who has an exact event, or sends the lines of before, gives the
+/// others.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Field {
     /// The note.
     Text,
+    /// When it matters, in a sentence.
+    When,
+    /// What shows that it is true, or what went wrong without it.
+    Proof,
+    /// The roles and repositories that need it.
+    For,
     /// What happens when it is needed.
     On,
     /// Words that stand there.
@@ -73,12 +76,23 @@ pub enum Field {
 }
 
 /// Each field by the name that opens its line, with a right answer.
-const FIELDS: [(Field, &str, &str); 15] = [
+const FIELDS: [(Field, &str, &str); 18] = [
     (
         Field::Text,
         "text",
         "The App can't push a change to a workflow file. Commit it apart; your lead asks the manager to push it.",
     ),
+    (
+        Field::When,
+        "when",
+        "I push a commit that changes a file under .github/workflows",
+    ),
+    (
+        Field::Proof,
+        "proof",
+        "session: refusing to allow a GitHub App to create or update workflow",
+    ),
+    (Field::For, "for", "developer, ada/company"),
     (Field::On, "on", "answer"),
     (Field::Has, "has", "refusing to allow a GitHub App"),
     (Field::Or, "or", "refusing to allow an OAuth App"),
@@ -120,13 +134,21 @@ pub struct Wrong {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Answers(Vec<(Field, String)>);
 
-/// When a note is needed, as written.
+/// The event that brings a note, as written.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct When {
     /// The event, whose line the writer can't show or nobody looked for yet.
     pub event: Event,
     /// The line to look for.
     pub seen: Option<String>,
+}
+
+/// What one `proof` line shows.
+enum Shows<'a> {
+    /// What stands at a place: its words, empty where the line gives none.
+    At(Said, &'a str),
+    /// What the writer says, or a line whose place they left out.
+    Told(&'a str),
 }
 
 /// A line of the writer's session, as written.
@@ -146,6 +168,8 @@ pub enum Line {
 pub enum Harm {
     /// One line shows it.
     Line(Line),
+    /// The writer's own sentence, which may stand in an answer of the session too.
+    Told(String),
     /// A search's first and last line.
     Search(String, String),
     /// The owner says so.
@@ -174,7 +198,36 @@ pub enum Said {
     Session,
 }
 
+impl<'a> Shows<'a> {
+    fn of(line: &'a str) -> Shows<'a> {
+        let (place, words) = line.split_once(char::is_whitespace).unwrap_or((line, ""));
+        let words = words.trim();
+        if place.strip_suffix(':') == Some(SESSION) {
+            return Shows::At(Said::Session, words);
+        }
+        match Said::named(place.trim_end_matches(':')) {
+            Some(said) => Shows::At(said, words),
+            None => Shows::Told(line),
+        }
+    }
+}
+
 impl Field {
+    /// The lines that name an event.
+    const EVENT: [Field; 6] = [
+        Field::On,
+        Field::Has,
+        Field::Or,
+        Field::Lacks,
+        Field::Command,
+        Field::Seen,
+    ];
+
+    /// Whether it is one of those that name an event.
+    pub fn is_of_event(self) -> bool {
+        Field::EVENT.contains(&self)
+    }
+
     /// The name that opens its line.
     pub fn name(self) -> &'static str {
         self.row().1
@@ -268,15 +321,41 @@ impl Answers {
             .map_err(|error| Field::Text.wrong(error.to_string()))
     }
 
-    /// When it is needed.
-    pub fn when(&self) -> Result<When, Wrong> {
+    /// When it matters, in the writer's words; needed unless they name an event.
+    pub fn when(&self) -> Result<Option<&str>, Wrong> {
+        let said = match self.names_event() {
+            true => self.first(Field::When).filter(|said| !said.is_empty()),
+            false => Some(self.need(Field::When)?),
+        };
+        // It is shown as the note's text is.
+        match said.map(str::parse::<Text>) {
+            Some(Err(_)) => Err(Field::When.wrong(format!(
+                "one sentence of at most {} characters, without a control character",
+                Text::LONGEST
+            ))),
+            _ => Ok(said),
+        }
+    }
+
+    /// Whether a line names an event.
+    fn names_event(&self) -> bool {
+        Field::EVENT
+            .iter()
+            .any(|field| !self.each(*field).is_empty())
+    }
+
+    /// The event that brings it; none where no line names one.
+    pub fn named(&self) -> Result<Option<When>, Wrong> {
+        if !self.names_event() {
+            return Ok(None);
+        }
         let mut event = self.event()?;
         let (seen, why) = match Line::of(self.need(Field::Seen)?) {
             Line::Quoted(quote) => (Some(quote), "nobody looked for it yet".to_owned()),
             Line::Unshown { why } => (None, why),
         };
         event.seen = Shown::Unshown { why };
-        Ok(When { event, seen })
+        Ok(Some(When { event, seen }))
     }
 
     /// The kind of its event.
@@ -287,7 +366,7 @@ impl Answers {
             "created" => Ok(On::Created),
             "call" => Ok(On::Call),
             other => Err(Field::On.wrong(format!(
-                "{other:?} is none of answer, written, created and call. {NO_EVENT}"
+                "{other:?} is none of answer, written, created and call"
             ))),
         }
     }
@@ -329,8 +408,36 @@ impl Answers {
         }))
     }
 
-    /// What happened without it.
+    /// Refuses a `proof` line that is a path or a repository alone: sought in the session, such a name stands in any answer.
+    fn proofs_have_words(&self) -> Result<(), Wrong> {
+        let is_bare = |line: &&str| {
+            line.contains('/')
+                && !line.contains(char::is_whitespace)
+                && matches!(Shows::of(line), Shows::Told(_))
+        };
+        match self.of(Field::Proof).find(is_bare) {
+            Some(line) => Err(Field::Proof.wrong(format!(
+                "{line:?} has no words that show it: copy them behind owner/repository/path, or behind `session:` where a command \
+                 answered them to you"
+            ))),
+            None => Ok(()),
+        }
+    }
+
+    /// What its `proof` lines show, in their order.
+    fn proofs(&self) -> Vec<Shows<'_>> {
+        self.of(Field::Proof)
+            .filter(|line| !line.is_empty())
+            .map(Shows::of)
+            .collect()
+    }
+
+    /// What happened without it: the first line of the session that is not its source already, else what the writer says, else the
+    /// source itself, where that is a step of the session, or a decision.
     pub fn without(&self) -> Result<Harm, Wrong> {
+        if self.first(Field::Without).is_none() {
+            return self.harm();
+        }
         self.need(Field::Without)?;
         match self.each(Field::Without).as_slice() {
             [first, last] => Ok(Harm::Search(first.clone(), last.clone())),
@@ -343,8 +450,76 @@ impl Answers {
         }
     }
 
+    fn harm(&self) -> Result<Harm, Wrong> {
+        self.proofs_have_words()?;
+        let proofs = self.proofs();
+        let source = self.source().ok();
+        let quoted = |line: &str| Harm::Line(Line::Quoted(line.to_owned()));
+        let session: Vec<&str> = proofs
+            .iter()
+            .filter_map(|shows| match shows {
+                Shows::At(Said::Session, words) => Some(*words),
+                _ => None,
+            })
+            .collect();
+        let told: Vec<&str> = proofs
+            .iter()
+            .filter_map(|shows| match shows {
+                Shows::Told(line) => Some(*line),
+                Shows::At(..) => None,
+            })
+            .collect();
+        let decision = proofs.iter().find_map(|shows| match shows {
+            Shows::At(Said::Decision(id), _) => Some(*id),
+            _ => None,
+        });
+        // The first of them is the source where `proof` names no other place.
+        let is_source =
+            self.first(Field::Source).is_none() && source == Some(Said::Session);
+        let apart = session.get(usize::from(is_source)).copied();
+        // Without a place the first sentence is sought as the source.
+        let told = match is_source && session.is_empty() {
+            true => told.get(1).or(told.first()),
+            false => told.first(),
+        };
+        let told = told.copied();
+        match (apart, told, session.first().copied(), decision) {
+            (Some(words), ..) | (None, None, Some(words), _) => Ok(quoted(words)),
+            (None, Some(line), ..) => Ok(match Line::of(line) {
+                Line::Quoted(line) => Harm::Told(line),
+                unshown @ Line::Unshown { .. } => Harm::Line(unshown),
+            }),
+            (None, None, None, Some(id)) => Ok(Harm::Said(id)),
+            _ if proofs.is_empty() => Err(Field::Proof.wrong("it has no answer")),
+            _ => Err(Field::Proof.wrong(
+                "nothing says what went wrong without the note: add a second line `proof`, a sentence on it",
+            )),
+        }
+    }
+
+    /// The place that `proof` names: the first but for the session, else the session, where a line without a place is sought
+    /// too.
+    fn proved(&self) -> Result<(Said, &str), Wrong> {
+        self.proofs_have_words()?;
+        let (mut session, mut told) = (None, None);
+        for shows in self.proofs() {
+            match shows {
+                Shows::At(Said::Session, words) => session = session.or(Some(words)),
+                Shows::At(said, words) => return Ok((said, words)),
+                Shows::Told(line) => told = told.or(Some(line)),
+            }
+        }
+        session
+            .or(told)
+            .map(|words| (Said::Session, words))
+            .ok_or_else(|| Field::Proof.wrong("it has no answer"))
+    }
+
     /// Where it is said.
     pub fn source(&self) -> Result<Said, Wrong> {
+        if self.first(Field::Source).is_none() {
+            return self.proved().map(|(said, _)| said);
+        }
         let source = self.need(Field::Source)?;
         if source == SESSION {
             return Ok(Said::Session);
@@ -358,12 +533,42 @@ impl Answers {
 
     /// The words that stand at the source.
     pub fn quote(&self) -> Result<&str, Wrong> {
-        self.need(Field::Quote)
+        if self.first(Field::Source).is_some() {
+            return self.need(Field::Quote);
+        }
+        match self.proved()? {
+            (_, "") => {
+                Err(Field::Proof
+                    .wrong("copy the words that stand there behind the place"))
+            }
+            (_, words) => Ok(words),
+        }
+    }
+
+    /// Whether it names the place that shows the note is true.
+    pub fn names_place(&self) -> bool {
+        let is_place = |shows: &Shows<'_>| matches!(shows, Shows::At(..));
+        self.first(Field::Source).is_some() || self.proofs().iter().any(is_place)
+    }
+
+    /// The line that the writer gave `field`'s answer in: `proof` and `for` stand for several fields.
+    pub fn given_in(&self, field: Field) -> Field {
+        let asked = match field {
+            Field::Source | Field::Quote if self.first(Field::Source).is_none() => {
+                Field::Proof
+            }
+            Field::Without => Field::Proof,
+            Field::Roles | Field::Repositories => Field::For,
+            _ => return field,
+        };
+        match self.first(field) {
+            Some(_) => field,
+            None => asked,
+        }
     }
 
     /// What it does to the notes we have.
     pub fn touches(&self) -> Result<Vec<Touch>, Wrong> {
-        self.need(Field::Touches)?;
         self.listed(Field::Touches)
             .into_iter()
             .map(|touch| {
@@ -391,38 +596,41 @@ impl Answers {
             .collect()
     }
 
-    /// The roles that need it; none for every role.
-    pub fn roles(&self) -> Result<Vec<String>, Wrong> {
-        self.everyone(Field::Roles)
+    /// The roles that need it; none for every role, which a form without a word of them means too.
+    pub fn roles(&self) -> Vec<String> {
+        match self.first(Field::Roles) {
+            Some(_) => self.everyone(Field::Roles),
+            None => self.named_for(|name| !name.contains('/')),
+        }
+    }
+
+    /// Who `for` names, of those that `counts`.
+    fn named_for(&self, counts: impl Fn(&str) -> bool) -> Vec<String> {
+        let named = self.everyone(Field::For).into_iter();
+        named.filter(|name| counts(name)).collect()
     }
 
     /// The repositories it is about; none for every one, which a form without the line means too.
     pub fn repositories(&self) -> Result<Vec<String>, Wrong> {
-        if self
-            .first(Field::Repositories)
-            .unwrap_or_default()
-            .is_empty()
-        {
-            return Ok(Vec::new());
-        }
-        let named = self.everyone(Field::Repositories)?;
-        let is_one =
-            |name: &String| name.split('/').filter(|part| !part.is_empty()).count() == 2;
-        match named.iter().find(|name| !is_one(name)) {
-            Some(name) => {
-                Err(Field::Repositories.wrong(format!("{name:?} is no owner/repository")))
-            }
+        let named = match self.first(Field::Repositories) {
+            Some(_) => self.everyone(Field::Repositories),
+            None => self.named_for(|name| name.contains('/')),
+        };
+        match named.iter().find(|name| name.parse::<Repo>().is_err()) {
+            Some(name) => Err(Field::Repositories.wrong(format!(
+                "{name:?} is no owner/repository; a comma stands between two names"
+            ))),
             None => Ok(named),
         }
     }
 
     /// The names a field lists, or none where it says `all`.
-    fn everyone(&self, field: Field) -> Result<Vec<String>, Wrong> {
-        self.need(field)?;
-        Ok(match self.listed(field).as_slice() {
-            [ALL] => Vec::new(),
-            names => names.iter().map(ToString::to_string).collect(),
-        })
+    fn everyone(&self, field: Field) -> Vec<String> {
+        let names = self.listed(field).into_iter();
+        names
+            .filter(|name| *name != ALL)
+            .map(str::to_owned)
+            .collect()
     }
 
     /// What a field lists, by commas and lines.
@@ -532,6 +740,24 @@ impl Said {
         if numbered("M-") {
             return Some(Said::Message(name.to_owned()));
         }
+        // A file's page on GitHub names its branch or commit too, and the lines it shows.
+        let page = name.strip_prefix("https://github.com/").and_then(|page| {
+            let (repository, file) = page.split_once("/blob/")?;
+            let (_, path) = file.split_once('/')?;
+            let path = path.split_once('#').map_or(path, |(path, _)| path);
+            Some(format!("{repository}/{path}"))
+        });
+        let name = page.as_deref().unwrap_or(name);
+        let lines = |tail: &str| {
+            !tail.is_empty()
+                && tail
+                    .bytes()
+                    .all(|byte| byte.is_ascii_digit() || byte == b'-')
+        };
+        let name = match name.rsplit_once(':') {
+            Some((path, tail)) if lines(tail) => path,
+            _ => name,
+        };
         let mut parts = name.splitn(3, '/');
         let (owner, repository, path) = (parts.next()?, parts.next()?, parts.next()?);
         let spelt = !path.is_empty() && !path.contains(char::is_whitespace);

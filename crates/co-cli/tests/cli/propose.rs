@@ -8,6 +8,7 @@ use std::{
     fs,
     io,
     path::PathBuf,
+    slice,
     thread,
     time::Duration,
 };
@@ -62,12 +63,15 @@ use co_ledger::{
         Unit,
     },
     notes::{
+        Move,
+        Moving,
         Needed,
         Notes,
         Place,
         Shown,
         Source,
         State,
+        Topic,
         Without,
     },
 };
@@ -85,6 +89,8 @@ const SESSION: &str = include_str!("propose/session.jsonl");
 const ID: &str = "0f0e0d0c-0b0a-4908-8706-050403020100";
 /// A note every line of which stands.
 const GOOD: &str = include_str!("propose/good.txt");
+/// The answers to the three questions.
+const PLAIN: &str = include_str!("propose/plain.txt");
 /// What the member reads once its first note is kept.
 const KEPT: &str = "kept N-0001\nlearned in ada/company, by a call of yours that names it\n\
                     Run `co memory read N-0001` in the background: it tells you what its reader says.\n";
@@ -113,6 +119,7 @@ struct Member {
     closed: ClosedTasks,
     github: FakeGitHub,
     told: ToldLines,
+    works_on: Vec<String>,
 }
 
 impl Member {
@@ -135,6 +142,7 @@ impl Member {
             closed: Build::compiled().closed_tasks()?,
             github,
             told: ToldLines::default(),
+            works_on: Vec::new(),
         })
     }
 
@@ -169,6 +177,7 @@ impl Member {
             roles: vec!["developer".to_owned(), "team-lead".to_owned()],
             called: RoleNames::default(),
             told: self.told.clone(),
+            reads_itself: false,
         };
         let transcripts = self.transcripts();
         let desk = Desk {
@@ -184,6 +193,7 @@ impl Member {
                 by: Named,
             }),
             by: "dev-3".to_owned(),
+            works_on: self.works_on.clone(),
             now: NOW.parse().expect("a moment"),
         };
         let proposal = Proposal {
@@ -350,30 +360,335 @@ fn a_note_whose_lines_stand_waits_for_its_reader() -> Outcome {
     Ok(())
 }
 
-/// A note without an event is not kept, whatever reason stands in its place, and the member is asked what co could do by
-/// itself. Break: take a topic, a message or a form that names nothing for an event.
+/// What three questions ask, answered: the note is kept at that call, with the writer's sentence for its moment and no event.
+/// Sent again it is the same note, also once its reader let it in. Breaks: ask for `--save`; or keep the sentence nowhere.
 #[test]
-fn a_note_that_no_event_brings_is_not_kept() -> Outcome {
+fn a_note_in_plain_words_is_kept_when_its_answers_come() -> Outcome {
     let member = Member::new()?;
-    let bare = with("on", "").replace("on: \n", "");
-    let topic = with(
-        "on",
-        "topic\ntopic: Git\nquestion: Who pushes it?\nunseen: it is a choice while one works",
-    );
-    for form in [topic, with("on", "message"), with("on", ""), bare] {
-        for save in [false, true] {
-            let refused = member
-                .propose(&form, save)
-                .expect_err("no event")
-                .to_string();
-            assert!(
-                refused.contains("Could co do the right thing by itself")
-                    && refused.contains("co gripe"),
-                "{refused}"
-            );
-        }
+    for _ in 0..2 {
+        let said = member.propose(PLAIN, false)?;
+        assert_eq!(said, KEPT);
     }
+    let notes = member.notes()?;
+    let kept = notes.waiting().next().ok_or("no note")?;
+    assert_eq!(notes.waiting().count(), 1, "sent again, kept once");
+    let form = &kept.note.form;
+    assert_eq!(
+        form.needed,
+        Needed::Topic(Topic::when("I push a commit that changes a workflow file"))
+    );
+    let quote = "refusing to allow … create or update";
+    assert_eq!(form.source, Source::Session(place("rejected", quote)));
+    assert!(
+        matches!(&form.without, Without::Unshown { why } if why.ends_with("says: I looked for ten minutes")),
+        "{:?}",
+        form.without
+    );
+    assert_eq!(
+        (&form.roles[..], &form.repositories[..]),
+        (
+            &["developer".to_owned()][..],
+            &["ada/company".to_owned()][..]
+        )
+    );
+    assert_eq!(kept.event(), None);
+
+    let live = Move::Live {
+        topic: None,
+        found: None,
+        text: None,
+    };
+    let moving = Moving {
+        to: live,
+        because: "read",
+    };
+    let signature = Signature {
+        by: "reader",
+        at: NOW.parse()?,
+    };
+    let (_, line) =
+        notes.move_to(kept.note.id, moving, signature, &member.config.approvals)?;
+    member
+        .folder
+        .store()
+        .write(|write| write.add_rows(slice::from_ref(&line), "note"))?;
+    let again = member.propose(PLAIN, false)?;
+    assert!(
+        again.starts_with("N-0001 says this already and is live"),
+        "{again}"
+    );
+    Ok(())
+}
+
+/// A decision alone is a whole proof, and a file is one with a sentence or a line of the session beside it: that line then shows
+/// the harm. Breaks: ask for a harm beside a decision; or take the first line of a proof for its source, whatever it is.
+#[test]
+fn a_proof_is_split_into_source_and_harm() -> Outcome {
+    let member = Member::new()?;
+    let file = "ada/company/docs/git.md: merge main into";
+    for (n, proof) in [
+        "proof: P-0001".to_owned(),
+        format!("proof: session: refusing to allow\nproof: {file}"),
+        format!("proof: {file}\nproof: The push failed"),
+        "proof: refusing to allow a GitHub App".to_owned(),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        member.propose(&format!("text: Note {n}.\nwhen: I push\n{proof}"), false)?;
+    }
+    let notes = member.notes()?;
+    let kept: Vec<_> = notes.waiting().collect();
+    let forms: Vec<_> = kept.iter().map(|one| &one.note.form).collect();
+    let id = "P-0001".parse()?;
+    assert_eq!(
+        (&forms[0].source, &forms[0].without),
+        (&Source::Decision { id }, &Without::Said { id })
+    );
+    let harm = Without::Harm(place("rejected", "refusing to allow"));
+    assert!(
+        matches!(&forms[1].source, Source::File { path, .. } if path == "docs/git.md")
+    );
+    assert_eq!(forms[1].without, harm);
+    assert!(matches!(&forms[2].source, Source::File { .. }));
+    assert!(matches!(&forms[2].without, Without::Unshown { .. }));
+    let alone = place("rejected", "refusing to allow a GitHub App");
+    assert_eq!(
+        (&forms[3].source, &forms[3].without),
+        (&Source::Session(alone.clone()), &Without::Harm(alone))
+    );
+    assert!(forms.iter().all(|form| form.roles.is_empty()), "for all");
+    Ok(())
+}
+
+/// A text that is too long gets the questions all the same, with its length, and one without a word gets none. Break: send a long
+/// one back first, and its writer calls twice before they see what is asked.
+#[test]
+fn a_long_text_gets_its_questions_at_once() -> Outcome {
+    let member = Member::new()?;
+    let long = "a word ".repeat(70);
+    let asked = member.propose(&long, false)?;
+    assert!(
+        asked.contains("at most 400 characters; this one has 489."),
+        "{asked}"
+    );
+    assert!(asked.contains("1. When does it matter?"), "{asked}");
+    let whole = format!("{long}\nwhen: I push\nproof: P-0001");
+    let refused = member.propose(&whole, false).expect_err("too long");
+    assert!(refused.reason().contains("\n- text: "), "{refused}");
+    assert!(member.propose("", false).is_err());
+    Ok(())
+}
+
+/// A file is named by its path, with a line behind it or not, and by its page on GitHub. Break: take the line for a part of the
+/// path.
+#[test]
+fn a_file_is_named_by_its_page_and_line_too() -> Outcome {
+    for (n, place) in [
+        "ada/company/docs/git.md",
+        "ada/company/docs/git.md:2",
+        "ada/company/docs/git.md:2-3:",
+        "https://github.com/ada/company/blob/main/docs/git.md#L2-L3",
+    ]
+    .iter()
+    .enumerate()
+    {
+        let member = Member::new()?;
+        let form = format!(
+            "text: Note {n}.\nwhen: I push\nproof: {place} merge main into\nproof: It broke"
+        );
+        member.propose(&form, false)?;
+        let notes = member.notes()?;
+        let kept = notes.waiting().next().ok_or("no note")?;
+        let Source::File { path, .. } = &kept.note.form.source else {
+            return Err(format!("{place} names no file").into());
+        };
+        assert_eq!(path, "docs/git.md", "{place}");
+    }
+    Ok(())
+}
+
+/// What is wrong comes back under the line that the member wrote, once, and a wrong event with the way to do without one.
+/// Breaks: name a line that no question asks for; or say the same of one line twice.
+#[test]
+fn a_wrong_answer_in_plain_words_names_its_own_line() -> Outcome {
+    let member = Member::new()?;
+    let proof = "proof: session: refusing to allow … create or update\nproof: I looked for ten minutes\n";
+    assert!(PLAIN.contains(proof));
+    let proved = |by: &str| PLAIN.replace(proof, &format!("proof: {by}\n"));
+    for (form, said) in [
+        (
+            PLAIN.replace("when:", "when:\nunclear:"),
+            "when: it has no answer",
+        ),
+        (
+            PLAIN.replace("when: I push", &format!("when: {}", "I push ".repeat(60))),
+            "when: one sentence of at most 400 characters",
+        ),
+        (
+            PLAIN.replace("when: I push", "when: I \u{1b}[2J push"),
+            "when: one sentence",
+        ),
+        (proved(""), "proof: it has no answer"),
+        (proved("session: nowhere to be seen"), "proof: no step"),
+        (proved("It took me hours"), "proof: no line names the place"),
+        (
+            proved("ada/company\nproof: It took me hours"),
+            "proof: \"ada/company\" has no words that show it",
+        ),
+        (
+            proved("~/work/bo/forms.log\nproof: It took me hours"),
+            "proof: \"~/work/bo/forms.log\" has no words that show it",
+        ),
+        (
+            proved("the workflow goes apart"),
+            "proof: no line names the place",
+        ),
+        (
+            proved("ada/company/docs/git.md: merge main into"),
+            "proof: nothing says",
+        ),
+        (
+            proved("ada/company/docs/git.md: rebase each branch\nproof: It broke"),
+            "proof: docs/git.md does not hold",
+        ),
+        (
+            PLAIN.replace("for: developer", "for: plumber"),
+            "for: there is no role \"plumber\"",
+        ),
+        (
+            PLAIN.replace("for: developer, ada", "for: developer in ada"),
+            "for: \"developer in ada/company\" is no owner/repository",
+        ),
+    ] {
+        let refused = member.propose(&form, false).expect_err(said);
+        let told = refused.reason();
+        assert!(told.contains(&format!("\n- {said}")), "{told}");
+        assert_eq!(told.matches("\n- ").count(), 1, "{told}");
+        assert!(!told.contains("needs no event"), "{told}");
+    }
+    let topic = with("on", "topic");
+    let refused = member.propose(&topic, true).expect_err("no such event");
+    assert!(
+        refused.reason().contains("A note needs no event"),
+        "{refused}"
+    );
     assert_eq!(member.notes()?.waiting().count(), 0);
+    Ok(())
+}
+
+/// Nothing of a task whose texts stay with its members becomes a note, and the refusal names neither. Breaks: look at the decision
+/// alone; leave out the event beside a sentence; or ask the questions of somebody who works there.
+#[test]
+fn nothing_of_a_closed_task_becomes_a_note() -> Outcome {
+    let mut member = Member::new()?;
+    let proved =
+        |by: &str| format!("text: It stays dry.\nwhen: I go down\nproof: {by}\n");
+    let forms = [
+        proved("P-0004"),
+        proved("ada/company/docs/git.md: merge main into\nproof: P-0004 was missed"),
+        proved("P-0001").replace("dry", "dry, as T-0008 found"),
+        format!("{GOOD}when: I go down to T-0008\n"),
+        format!("{}when: I go down\n", with("lacks", "T-0008")),
+    ];
+    for form in &forms {
+        let refused = member.propose(form, true).expect_err(form);
+        let told = refused.reason();
+        assert!(told.contains("stay with its members"), "{form}: {told}");
+        assert!(
+            !told.contains("T-0008") && !told.contains("cellar"),
+            "{told}"
+        );
+    }
+    member.propose(&proved("P-0001"), true)?;
+    member.works_on = vec!["developer/work/T-0008/Cellar".to_owned()];
+    for body in ["It stays dry, too.", &proved("P-0001")] {
+        assert!(member.propose(body, true).is_err(), "{body}");
+    }
+    assert_eq!(member.notes()?.waiting().count(), 1);
+    Ok(())
+}
+
+/// A sentence of the writer's own that stands in one of their commands alone is their word. Break: take that command for a step
+/// that shows it.
+#[test]
+fn a_sentence_in_the_writers_own_command_shows_no_harm() -> Outcome {
+    let member = Member::new()?;
+    let said = "the workflow goes apart";
+    let form =
+        format!("text: Commit it apart.\nwhen: I push\nproof: D-001\nproof: {said}");
+    member.propose(&form, false)?;
+    let notes = member.notes()?;
+    let kept = notes.waiting().next().ok_or("no note")?;
+    let Without::Unshown { why } = &kept.note.form.without else {
+        return Err(format!("{:?}", kept.note.form.without).into());
+    };
+    assert!(why.ends_with(said), "{why}");
+    Ok(())
+}
+
+/// Of two sentences without a place, the first stands in an answer of the session and the second says what went wrong. Break: keep
+/// the first as both.
+#[test]
+fn the_second_sentence_says_what_went_wrong() -> Outcome {
+    let member = Member::new()?;
+    let form = "text: Commit a workflow file apart.\nwhen: I push one\n\
+                proof: refusing to allow a GitHub App to create\nproof: I looked for ten minutes";
+    member.propose(form, false)?;
+    let notes = member.notes()?;
+    let kept = notes.waiting().next().ok_or("no note")?;
+    let Without::Unshown { why } = &kept.note.form.without else {
+        return Err(format!("{:?}", kept.note.form.without).into());
+    };
+    assert!(why.ends_with("I looked for ten minutes"), "{why}");
+    Ok(())
+}
+
+/// Of two lines of the session the first shows that the note is true, and the second what went wrong without it. Break: keep the
+/// first as both.
+#[test]
+fn two_lines_of_the_session_are_two_places() -> Outcome {
+    let member = Member::new()?;
+    let form = "text: Commit a workflow file apart.\nwhen: I push one\n\
+                proof: session: refusing to allow … create or update\nproof: I looked for ten minutes\n\
+                proof: session: docs/a.md:3: a workflow file";
+    member.propose(form, false)?;
+    let notes = member.notes()?;
+    let kept = &notes.waiting().next().ok_or("no note")?.note.form;
+    let Source::Session(source) = &kept.source else {
+        return Err(format!("{:?}", kept.source).into());
+    };
+    let Without::Harm(harm) = &kept.without else {
+        return Err(format!("{:?}", kept.without).into());
+    };
+    assert_eq!(
+        (source.entry.as_str(), harm.entry.as_str()),
+        ("rejected", "searched")
+    );
+    Ok(())
+}
+
+/// An event that the writer names stands beside the sentence, and a better one sent with the same note takes its place. Breaks:
+/// keep one of the two; or answer `kept` to an event that is dropped.
+#[test]
+fn a_named_event_stands_beside_the_words() -> Outcome {
+    let member = Member::new()?;
+    let both = format!("{GOOD}when: I push a workflow file\n");
+    assert!(
+        member
+            .propose(&both, false)?
+            .starts_with("In the last days")
+    );
+    assert_eq!(member.notes()?.waiting().count(), 0, "it is shown first");
+    let better = both.replace("lacks: dry run", "lacks: a wet run");
+    for (form, lacks) in [(&both, "dry run"), (&better, "a wet run")] {
+        assert_eq!(answer(&member.propose(form, true)?), KEPT);
+        let notes = member.notes()?;
+        let kept = notes.waiting().next().ok_or("no note")?;
+        let event = kept.event().ok_or("no event")?;
+        assert_eq!(event.lacks, [lacks]);
+        assert!(kept.topics().eq([&Topic::when("I push a workflow file")]));
+    }
     Ok(())
 }
 
@@ -392,7 +707,6 @@ fn a_note_with_a_line_that_stands_nowhere_comes_back() -> Outcome {
             "docs/a.md:3: a workflow file",
             "seen: the event does not happen at this line: ",
         ),
-        ("without", "it took hours", "without: no step"),
         ("source", "P-0007", "source: there is no decision P-0007"),
         ("source", "D-007", "source: docs/decisions.md has no D-007"),
         (
@@ -745,10 +1059,11 @@ fn a_word_has_the_forms_its_or_lines_give() -> Outcome {
     let answers = Answers::from(
         "on: answer\nhas: a GitHub App\nor: an OAuth\n  App\nhas: workflow\nseen: x\n",
     );
-    let When { event, .. } = answers.when().map_err(|wrong| wrong.to_string())?;
+    let named = answers.named().map_err(|wrong| wrong.to_string())?;
+    let When { event, .. } = named.ok_or("no event")?;
     let forms: Vec<_> = event.has.iter().map(|any| any.forms().join("|")).collect();
     assert_eq!(forms, ["a GitHub App|an OAuth App", "workflow"]);
-    let alone = Answers::from("on: answer\nhas:\nor: x\nseen: x").when();
+    let alone = Answers::from("on: answer\nhas:\nor: x\nseen: x").named();
     assert_eq!(alone.map_err(|wrong| wrong.field), Err(Field::Or));
     Ok(())
 }
@@ -806,6 +1121,13 @@ fn a_step_is_found_in_a_conversation_that_no_chat_holds() -> Outcome {
 fn a_place_with_a_credential_or_a_closed_task_is_left_out() -> Outcome {
     let member = Member::new()?;
     let token = format!("ghp_{}", "a1B2c3D4e5F6".repeat(3));
+    // A note that quotes the step of a closed task comes back.
+    let quoted = GOOD
+        .lines()
+        .filter(|line| !line.starts_with("seen:") && !line.starts_with("without:"));
+    let mut unquoted: Vec<&str> = quoted.collect();
+    unquoted.extend(["seen: can't show it: gone", "without: can't show it: gone"]);
+    let unquoted = unquoted.join("\n");
     for (held, why) in [
         (token.as_str(), "credential"),
         (concat!("AKIA", "IOSFODNN7EXAMPLE"), "credential"),
@@ -818,7 +1140,7 @@ fn a_place_with_a_credential_or_a_closed_task_is_left_out() -> Outcome {
                 member.home.path().join(format!("projects/-w/{ID}.jsonl")),
                 session,
             )?;
-            let told = member.propose(GOOD, false)?;
+            let told = member.propose(&unquoted, false)?;
             assert!(
                 !told.to_lowercase().contains(&held.to_lowercase()),
                 "{told}"

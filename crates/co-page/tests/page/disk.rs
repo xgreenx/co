@@ -43,6 +43,7 @@ use co_core::{
     daemon::Serves as _,
 };
 use co_disk::{
+    Answers,
     CameTo,
     Closes,
     EndsFolders as _,
@@ -974,8 +975,8 @@ trial = "24h"
 rebuilt = []
 "#;
 
-/// Breaks: delete under the owner's stop, or where the settings ask for nothing; or keep nothing of a round, so that no
-/// command can print it.
+/// Breaks: delete under the owner's stop, or where the settings ask for nothing; keep nothing of a round, so that no
+/// command can print it; or end no folder where the answers of earlier rounds do not read.
 #[test]
 fn a_round_over_the_members_folders_is_kept() {
     let round = |page: &Page| {
@@ -994,8 +995,12 @@ fn a_round_over_the_members_folders_is_kept() {
 
     let page = Page::itself(FINISHED, LATER);
     page.go.send(()).expect("a machine");
+    let answers = page.home.path().join(Answers::FILE);
+    fs::write(&answers, "[").expect("a file that was cut off");
     let (ended, is_there) = round(&page);
     let ended = ended.expect("a round");
+    let kept = fs::read(&answers).expect("the answers");
+    serde_json::from_slice::<Answers>(&kept).expect("whole ones");
     assert!(!is_there, "{ended:?}");
     assert_eq!(ended.ends[0].name, "work/ada/old");
     let kept = fs::read(page.home.path().join(Round::FILE)).expect("its file");

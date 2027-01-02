@@ -22,6 +22,7 @@ use std::{
 
 mod build;
 mod held;
+mod memory;
 mod restart;
 mod socket;
 mod store_id;
@@ -35,6 +36,13 @@ pub use build::{
 pub use held::{
     AllWait,
     HeldAsk,
+};
+pub use memory::{
+    CountsMemory,
+    HeldMemory,
+    MemoryKind,
+    MemoryRoute,
+    MemoryTable,
 };
 pub use restart::{
     Restart,

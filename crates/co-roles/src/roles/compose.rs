@@ -19,6 +19,7 @@ use co_core::{
     StoreJson,
     pattern,
 };
+use co_store::Template;
 use indexmap::IndexMap;
 use regex::Regex;
 
@@ -127,7 +128,11 @@ impl Compose<'_> {
             true => String::new(),
             false => format!("\n- {}", role.layer),
         };
-        let head = self.templates().fill(
+        let templates = self.templates();
+        let keep = templates
+            .keep(&templates.read("agent.md")?)?
+            .unwrap_or_default();
+        let head = templates.fill(
             "agent.md",
             &[
                 ("key", &role.key),
@@ -146,6 +151,7 @@ impl Compose<'_> {
                 ("start_names", &start_names.join(" and ")),
                 ("read_rows", &read_rows.join("\n")),
                 ("layer", &layer),
+                ("keep", &keep),
             ],
         )?;
         let (own, mut parts) = match role.text.is_empty() {
@@ -178,7 +184,15 @@ impl Compose<'_> {
                 )
             })
             .collect();
-        Ok(head + &own + &body)
+        Ok(head + &own + &self.carried(role)? + &body)
+    }
+
+    /// The company's files that the prompt of `role` carries beside its own text.
+    fn carried(&self, role: &Role) -> Result<String, PersonalityError> {
+        role.carries
+            .iter()
+            .map(|path| self.own(role, path))
+            .collect()
     }
 
     /// The company's file `path` that `role` names, as its prompt carries it.
@@ -206,11 +220,16 @@ impl Compose<'_> {
     }
 
     /// The prompt of a role that is no copy of the owner: company context without the owner's text, then the role's
-    /// company brief.
+    /// company brief, whose `$keep` is filled in: a role that cannot run what that part names leaves it out.
     pub fn contractor(&self, role: &Role) -> Result<String, PersonalityError> {
+        let templates = self.templates();
         let body = self.own(role, &role.brief)?;
+        let body = match templates.keep(&body)? {
+            Some(keep) => Template(&body).safe_substitute(&[("keep", &keep)]),
+            None => body,
+        };
         let description = Compose::json(&role.description)?;
-        let head = self.templates().fill(
+        let head = templates.fill(
             "contractor.md",
             &[
                 ("key", &role.key),
@@ -225,7 +244,7 @@ impl Compose<'_> {
                 ("approves", &role.position.approves),
             ],
         )?;
-        Ok(head + &body)
+        Ok(head + &body + &self.carried(role)?)
     }
 
     /// Each role's agent file, by its path in the checkout.

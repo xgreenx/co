@@ -368,11 +368,13 @@ impl Company<'_> {
                     parts: Vec::new(),
                     met: Vec::new(),
                     beside: None,
+                    asked: Vec::new(),
                 };
                 let end = RowEnd {
                     row: large,
                     by: &by,
                     finished,
+                    merged: false,
                     before: &waits,
                     questions: told.clone(),
                 };

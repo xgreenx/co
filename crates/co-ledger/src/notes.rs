@@ -101,7 +101,7 @@ pub struct Standing {
     pub state: State,
     /// The topic its reader gave it in place of what its writer named, for good: a better event is a note of its own.
     instead: Option<Needed>,
-    /// The topic its reader gave it beside its event, for a question to find it by.
+    /// The topic its reader gave it beside what its writer named, for a question to find it by.
     found: Option<Topic>,
     /// What a member said later of its moment.
     moment: Option<NoteMoment>,
@@ -173,7 +173,7 @@ pub enum Move {
     Waiting,
     /// To those who need it.
     Live {
-        /// The topic that took the place of an event its reader turned down: only in the log of before.
+        /// The topic that takes the place of an event its reader turned down.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         topic: Option<Topic>,
         /// What a question finds it by beside its event, which stands.
@@ -277,12 +277,22 @@ impl Standing {
         }
     }
 
-    /// The question it is found by: the one it is needed for, else the one its reader gave it beside its event.
-    pub fn topic(&self) -> Option<&Topic> {
-        match self.needed() {
-            Needed::Topic(topic) => Some(topic),
-            Needed::Event(_) => self.found.as_ref(),
+    /// Each topic it is found by in words: the one its reader gave it, then what its writer named, then what took its place.
+    pub fn topics(&self) -> impl Iterator<Item = &Topic> {
+        let named = [Some(&self.note.form.needed), self.instead.as_ref()];
+        let named = named.into_iter().flatten().filter_map(Needed::topic);
+        let mut all: Vec<&Topic> = self.found.iter().collect();
+        for topic in named {
+            if !all.contains(&topic) {
+                all.push(topic);
+            }
         }
+        all.into_iter()
+    }
+
+    /// The first of its [`Standing::topics`].
+    pub fn topic(&self) -> Option<&Topic> {
+        self.topics().next()
     }
 }
 
@@ -347,6 +357,13 @@ impl Notes {
     /// The live notes that an event brings, which a member is shown without a question.
     pub fn shown(&self) -> impl Iterator<Item = &Standing> {
         self.live().filter(|standing| standing.event().is_some())
+    }
+
+    /// The live notes that no event brings and whose writer did not say when they matter.
+    pub fn unplaced(&self) -> impl Iterator<Item = &Standing> {
+        self.live().filter(|standing| {
+            standing.event().is_none() && !standing.topics().any(Topic::is_when)
+        })
     }
 
     /// The notes that wait for a reader, in the order they were written.

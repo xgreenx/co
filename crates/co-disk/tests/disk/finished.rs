@@ -1,7 +1,10 @@
 //! What becomes of a member's folder once the work in it is done.
 
 use std::{
-    cell::Cell,
+    cell::{
+        Cell,
+        RefCell,
+    },
     collections::{
         BTreeMap,
         BTreeSet,
@@ -27,6 +30,7 @@ use co_core::{
     SystemClock,
 };
 use co_disk::{
+    Answers,
     Disk,
     Finished,
     FinishedRules,
@@ -39,7 +43,10 @@ use co_disk::{
     UsersError,
     Work,
 };
-use co_fixtures::github::FakeGitHub;
+use co_fixtures::github::{
+    Batch,
+    FakeGitHub,
+};
 use jiff::SignedDuration;
 
 use crate::Home;
@@ -62,6 +69,10 @@ struct Shop {
     closed: String,
     stopped: bool,
     asked: BTreeMap<String, u64>,
+    /// What the rounds found, as the file of a daemon that starts anew has it.
+    answers: RefCell<Vec<u8>>,
+    /// The words of each program that the last round started.
+    ran: RefCell<Vec<String>>,
     /// What somebody does with git in the clone during the round.
     meanwhile: Option<Meanwhile>,
 }
@@ -77,12 +88,14 @@ struct Meanwhile {
 /// The system's processes, beside which somebody works in the clone.
 struct Beside<'s> {
     home: &'s Home,
+    ran: &'s RefCell<Vec<String>>,
     meanwhile: Cell<Option<Meanwhile>>,
 }
 
 impl CommandRunner for Beside<'_> {
     fn run(&self, command: &Command) -> Result<Done, RunError> {
         let done = System::default().run(command);
+        self.ran.borrow_mut().push(format!("{:?}", command.argv()));
         if let Some(meanwhile) = self.meanwhile.get()
             && command.argv().iter().any(|word| word == meanwhile.after)
         {
@@ -104,6 +117,8 @@ impl Shop {
             closed: "-".to_owned(),
             stopped: false,
             asked: BTreeMap::new(),
+            answers: RefCell::new(b"{}".to_vec()),
+            ran: RefCell::default(),
             meanwhile: None,
         };
         let remote = shop.home.path("github/acme/engine");
@@ -160,6 +175,7 @@ impl Shop {
             home: self.home.folder.path(),
             runner: &Beside {
                 home: &self.home,
+                ran: &self.ran,
                 meanwhile: Cell::new(self.meanwhile),
             },
             unpressed: None,
@@ -182,9 +198,19 @@ impl Shop {
             work: &self.work,
             now: SystemClock.now() + after,
         };
-        finished
-            .round(&self.asked, (!only_names).then_some(&log))
-            .expect("a round")
+        self.ran.borrow_mut().clear();
+        let mut answers: Answers =
+            serde_json::from_slice(&self.answers.borrow()).expect("the answers");
+        let round = finished
+            .round(&self.asked, &mut answers, (!only_names).then_some(&log))
+            .expect("a round");
+        *self.answers.borrow_mut() = serde_json::to_vec(&answers).expect("their text");
+        round
+    }
+
+    /// Whether the last round started git with `word`.
+    fn asked_git(&self, word: &str) -> bool {
+        self.ran.borrow().iter().any(|ran| ran.contains(word))
     }
 
     fn log(&self) -> RunLog {
@@ -850,4 +876,142 @@ fn the_owners_word_during_the_round_takes_nothing_that_is_closed() {
         "{round:?}"
     );
     assert!(shop.home.path(name).exists());
+}
+
+/// Breaks: forget what a round found of a folder that stays; or go by it once the unsaved file is gone, however deep.
+#[test]
+fn a_folder_that_stays_as_it_was_is_looked_into_once() {
+    let shop = Shop::new(PrState::Merged);
+    shop.home.write(&format!("{TREE}/src/deep.rs"), "a");
+    shop.git(&["add", "src/deep.rs"]);
+    shop.git(&["commit", "--quiet", "-m", "deep"]);
+    let remote = Shop::text(&shop.home.path("github/acme/engine"));
+    shop.git(&["push", "--quiet", &remote, "HEAD:refs/pull/7/head"]);
+    shop.home.write(&format!("{TREE}/src/notes.md"), "new");
+    let first = shop.round(LEFT, false);
+    assert_eq!(first.asks.len(), 1, "{first:?}");
+    assert!(shop.asked_git("status"));
+
+    let second = shop.round(LEFT, false);
+    assert_eq!(second.asks, first.asks);
+    assert!(!shop.asked_git("status") && !shop.asked_git("cat-file"));
+
+    fs::remove_file(shop.home.path(TREE).join("src/notes.md")).expect("it goes");
+    assert_eq!(shop.goes(LEFT), [TREE]);
+}
+
+/// Breaks: go by what was found before git wrote to the folder, or before GitHub had its commits.
+#[test]
+fn a_folder_is_looked_into_again_once_git_or_github_moved() {
+    let shop = Shop::new(PrState::Merged);
+    shop.git(&["commit", "--quiet", "--allow-empty", "-m", "one more"]);
+    let asks = || {
+        let round = shop.round(TRIED, false);
+        let ask = round.asks.into_iter().find(|ask| ask.name == TREE);
+        ask.and_then(|ask| ask.unsaved)
+    };
+    let lacks = Some("GitHub lacks commits of `HEAD`".to_owned());
+    assert_eq!((asks(), asks()), (lacks.clone(), lacks));
+    assert!(!shop.asked_git("rev-list"));
+    shop.git(&["rm", "--quiet", "--cached", "brake.rs"]);
+    assert!(asks().is_some() && shop.asked_git("rev-list"));
+    shop.git(&["reset", "--quiet"]);
+    assert!(asks().is_some());
+    let remote = Shop::text(&shop.home.path("github/acme/engine"));
+    shop.git(&["push", "--quiet", &remote, "HEAD:refs/heads/more"]);
+    assert_eq!(shop.goes(TRIED), [TREE]);
+}
+
+/// Break: take a branch made in a clone for no change of it.
+#[test]
+fn a_branch_made_between_rounds_has_its_clone_looked_into_again() {
+    let shop = Shop::new(PrState::Merged);
+    assert_eq!(shop.goes(LEFT), [TREE]);
+    shop.home.write(&format!("{CLONE}/notes.md"), "new");
+    shop.asks(CLONE, Some("in no commit: notes.md"));
+    shop.round(TRIED, false);
+    assert!(!shop.asked_git("for-each-ref"));
+    shop.home.git(&["branch", "team/late"]);
+    shop.round(TRIED, false);
+    assert!(shop.asked_git("for-each-ref"));
+}
+
+/// Break: go by an answer for ever, and a folder stays whose borrower stopped without a trace at its top.
+#[test]
+fn an_answer_stands_for_a_day() {
+    let shop = Shop::new(PrState::Merged);
+    assert_eq!(shop.goes(LEFT), [TREE]);
+    shop.home
+        .git(&["clone", "--quiet", "--shared", ".", "../borrower"]);
+    assert_eq!(shop.goes(TRIED), [""; 0]);
+    let alternates = "work/ada/borrower/.git/objects/info/alternates";
+    fs::remove_file(shop.home.path(alternates)).expect("it borrows no more");
+    let hours = SignedDuration::from_hours;
+    let clone = |gone: Vec<String>| gone.iter().any(|name| name == CLONE);
+    assert!(!clone(shop.goes(TRIED + hours(23))));
+    assert!(clone(shop.goes(TRIED + hours(25))));
+}
+
+/// Break: read all the members' folders for who borrows from a folder that stays anyway.
+#[test]
+fn who_borrows_is_asked_only_of_a_folder_that_would_go() {
+    let shop = Shop::new(PrState::Merged);
+    shop.home.write(&format!("{TREE}/notes.md"), "new");
+    shop.home.write("work/ada/notes/shut/run.csv", "1,2");
+    let shut = shop.home.path("work/ada/notes/shut");
+    fs::set_permissions(&shut, fs::Permissions::from_mode(0o000)).expect("it shuts");
+    let round = shop.round(LEFT, false);
+    fs::set_permissions(&shut, fs::Permissions::from_mode(0o755)).expect("it opens");
+    let asks = round.asks.iter().find(|ask| ask.name == TREE);
+    assert!(asks.is_some(), "{round:?}");
+}
+
+/// Breaks: measure a folder without git at each round; or go on so after something came to its top.
+#[test]
+fn a_folder_without_git_is_measured_again_once_its_top_changed() {
+    let shop = Shop::new(PrState::Open);
+    let name = "work/ada/numbers";
+    shop.home.write(&format!("{name}/deep/run.csv"), "1,2");
+    let bytes = || {
+        let round = shop.round(TRIED, false);
+        let ask = round.asks.iter().find(|ask| ask.name == name);
+        ask.expect("its owner is asked").bytes
+    };
+    let before = bytes();
+    let more = "1,2\n".repeat(64 * 256);
+    shop.home.write(&format!("{name}/deep/more.csv"), &more);
+    assert_eq!(bytes(), before);
+    shop.home.write(&format!("{name}/last.csv"), "3,4");
+    assert!(bytes() > before);
+}
+
+/// Break: forget what the rounds found while GitHub does not answer, and the next one looks into each folder.
+#[test]
+fn a_round_without_github_forgets_nothing() {
+    let shop = Shop::new(PrState::Merged);
+    shop.home.write(&format!("{TREE}/notes.md"), "new");
+    let first = shop.round(LEFT, false);
+    assert_eq!(first.asks.len(), 1, "{first:?}");
+
+    let mut once = shop.github.failing_once.lock().expect("one at a time");
+    once.insert(Batch::PrStates);
+    drop(once);
+    let silent = shop.round(LEFT, false);
+    assert_eq!(silent.asks, []);
+    let why = silent.stays.iter().find(|stay| stay.name == TREE);
+    let why = why.map(|stay| stay.why.as_str()).unwrap_or_default();
+    assert!(why.starts_with("GitHub does not say how"), "{silent:?}");
+
+    assert_eq!(shop.round(LEFT, false).asks, first.asks);
+    assert!(!shop.asked_git("status"));
+}
+
+/// Break: go on asking the owner of a folder whose work began again.
+#[test]
+fn a_folder_whose_row_opened_again_waits_for_nobody() {
+    let mut shop = Shop::new(PrState::Merged);
+    shop.home.write(&format!("{TREE}/notes.md"), "new");
+    assert_eq!(shop.round(LEFT, false).asks.len(), 1);
+    shop.work.requests.insert(Shop::pr());
+    shop.stays(TREE, &format!("the work of {} goes on", Shop::pr()));
 }

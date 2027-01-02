@@ -203,3 +203,78 @@ fn a_role_with_a_company_brief_carries_the_brief_and_none_of_the_owners_text() -
     assert!(refused.contains(standing), "{refused}");
     Ok(())
 }
+
+/// Breaks: give the file to a role that does not name it, or leave it out of one with the owner's card or a brief; or pass over
+/// one that is missing.
+#[test]
+fn a_role_carries_the_files_it_names() -> Outcome {
+    let company = Pinned::open()?;
+    company.contract()?;
+    let build = company.root.join("build");
+    let roles = build.join("roles.toml");
+    let text = fs::read_to_string(&roles)?;
+    let carries = "carries = [\"build/menu.md\"]\n";
+    let text = ["reviewer", "process-contractor"]
+        .iter()
+        .fold(text, |text, role| {
+            let head = format!("[role.{role}]\n");
+            text.replace(&head, &format!("{head}{carries}"))
+        });
+    assert_eq!(text.matches(carries).count(), 2, "{text}");
+    fs::write(&roles, text)?;
+    let catalog = company.catalog()?;
+    let personality = company.personality(&catalog);
+    personality.sync()?;
+    let compose = company.compose(&catalog);
+    let prompt = |role: &str| -> Outcome<String> {
+        Ok(compose.agent(catalog.role(role)?, &personality)?)
+    };
+    let missing = prompt("reviewer").err().map(|e| e.to_string());
+    let missing = missing.unwrap_or_default();
+    assert!(missing.contains("build/menu.md is missing"), "{missing}");
+    build.join("menu.md").write("Plan the menu.\n")?;
+    let part = "<!-- build/menu.md, verbatim -->\n\nPlan the menu.\n";
+    for (role, count) in [("reviewer", 1), ("process-contractor", 1), ("developer", 0)] {
+        let prompt = prompt(role)?;
+        assert_eq!(prompt.matches(part).count(), count, "{role}: {prompt}");
+    }
+    Ok(())
+}
+
+/// Breaks: leave the shared part out of a prompt or a brief that names it, ask a company that names it nowhere for it, or
+/// touch another `$` of a brief.
+#[test]
+fn a_prompt_carries_the_part_on_what_to_keep_where_its_text_names_it() -> Outcome {
+    let company = Pinned::open()?;
+    company.contract()?;
+    let build = company.root.join("build");
+    let template = build.join("templates/agent.md");
+    fs::write(&template, fs::read_to_string(&template)? + "\n$keep\n")?;
+    let catalog = company.catalog()?;
+    let personality = company.personality(&catalog);
+    personality.sync()?;
+    let compose = company.compose(&catalog);
+    let missing = compose.agent(catalog.role("reviewer")?, &personality);
+    let missing = missing.err().map(|e| e.to_string()).unwrap_or_default();
+    assert!(missing.contains("shared/keep.md"), "{missing}");
+    let contractor = catalog.role("process-contractor")?;
+    let brief = build.join("briefs/process-contractor.md");
+    brief.write("Cook in kitchen $$.\n")?;
+    let silent = compose.agent(contractor, &personality)?;
+    assert!(silent.ends_with("Cook in kitchen $$.\n"), "{silent}");
+    build
+        .join("templates/shared/keep.md")
+        .write("Write down what burnt.\n")?;
+    let reviewer = compose.agent(catalog.role("reviewer")?, &personality)?;
+    assert_eq!(
+        reviewer.matches("Write down what burnt.").count(),
+        1,
+        "{reviewer}"
+    );
+    assert_eq!(compose.agent(contractor, &personality)?, silent);
+    brief.write("Cook in `$KITCHEN`, not in `${{ oven }}`.\n\n$keep\n")?;
+    let told = compose.agent(contractor, &personality)?;
+    let brief = "Cook in `$KITCHEN`, not in `${{ oven }}`.\n\nWrite down what burnt.\n";
+    assert!(told.ends_with(brief), "{told}");
+    Ok(())
+}
