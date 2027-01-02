@@ -1,23 +1,21 @@
-//! The port finder on macOS: `lsof` of one pid lists the loopback addresses that pid listens on.
+//! The port finder on macOS: `lsof` of one pid lists the addresses that pid listens on.
 
 use std::net::TcpListener;
 
 use co_core::Pid;
 use co_staff::harness::guard::ListeningPorts as _;
 
-/// A loopback address this process listens on shows in the finder's list of its own pid.
+/// Breaks: take a `*` for loopback or pass over it, and a port that another machine reaches goes unseen; or read no IPv6.
 #[test]
-fn the_finder_lists_an_address_the_process_listens_on() {
-    let listener = TcpListener::bind(("127.0.0.1", 0)).expect("a loopback socket");
-    let bound = listener.local_addr().expect("its address");
+fn the_finder_lists_each_address_the_process_listens_on() {
+    let listeners = ["127.0.0.1:0", "0.0.0.0:0", "[::1]:0"]
+        .map(|address| TcpListener::bind(address).expect("a socket"));
     let own = Pid(i32::try_from(std::process::id()).expect("a pid fits an i32"));
 
     let addrs = own.listening_ports().expect("lsof lists the addresses");
 
-    assert!(
-        addrs
-            .iter()
-            .any(|addr| addr.port() == bound.port() && addr.ip().is_loopback()),
-        "{bound} not among {addrs:?}"
-    );
+    for listener in &listeners {
+        let bound = listener.local_addr().expect("its address");
+        assert!(addrs.contains(&bound), "{bound} not among {addrs:?}");
+    }
 }

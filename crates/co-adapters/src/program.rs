@@ -24,14 +24,19 @@ use co_core::{
     StartLead,
     System,
 };
+use co_sys::PlainFolder;
 
 use crate::{
     AdapterError,
     Vendor,
+    Written,
 };
 
 /// The most that is read of each output of a program that answers a question, in bytes.
 const ANSWER: u64 = 1 << 20;
+
+/// The CLI's home under its launcher's folder: its sign-in, its conversations and the files written for it.
+pub const STATE: &str = "state";
 
 /// What decides under which lock a member's program starts. It is asked at each start, so a lock that is laid anew holds from
 /// the next one on.
@@ -47,6 +52,8 @@ pub struct Program {
     work: PathBuf,
     locks: Arc<dyn Locks>,
     record: Arc<SharedRecord>,
+    /// What stands under the CLI's home before each start.
+    laid: Vec<Written>,
 }
 
 impl fmt::Debug for Program {
@@ -109,7 +116,44 @@ impl Program {
             work,
             locks,
             record,
+            laid: Vec::new(),
         }
+    }
+
+    /// The same program, each start of it once `files` stand under the CLI's home.
+    pub(crate) fn laying(self, files: Vec<Written>) -> Program {
+        Program {
+            laid: files,
+            ..self
+        }
+    }
+
+    /// The CLI's home.
+    fn home(&self) -> PathBuf {
+        self.record.folder().join(STATE)
+    }
+
+    /// Writes what stands before each start under the CLI's home, for everybody to read. A link in the place of a file, or on the way
+    /// to it from the folder of all launchers, is refused, and nothing is written through one.
+    fn lay(&self) -> Result<(), AdapterError> {
+        let folder = self.record.folder();
+        let launchers = folder.parent().unwrap_or(folder);
+        for file in &self.laid {
+            let path = self.home().join(&file.path);
+            let written = || -> io::Result<()> {
+                let below = path.strip_prefix(launchers).map_err(io::Error::other)?;
+                let (folder, name) =
+                    below.parent().zip(below.file_name()).ok_or_else(|| {
+                        io::Error::new(io::ErrorKind::InvalidInput, "a file needs a name")
+                    })?;
+                let folder = PlainFolder::made_below(launchers, folder)?;
+                folder.write_plain(name, file.text.as_bytes(), 0o644)
+            };
+            written()
+                .map_err(PlainFolder::explained)
+                .map_err(|source| AdapterError::Io { path, source })?;
+        }
+        Ok(())
     }
 
     /// Its path.
@@ -122,19 +166,20 @@ impl Program {
         Program { executable, ..self }
     }
 
-    /// The start of `vendor`'s program with its standing words and `args`, `home` as its `HOME` and the adapter's `vars`, which
-    /// come before the lock's.
+    /// The start of `vendor`'s program with its standing words and `args`, the CLI's home as its `HOME` and the adapter's `vars`, which
+    /// come before the lock's. What has to stand under that home is written first, and nothing starts where that fails.
     pub fn start(
         &self,
         vendor: Vendor,
         args: &[String],
-        home: &Path,
         vars: &[(&'static str, String)],
     ) -> Result<Start, AdapterError> {
         let lead = self
             .locks
             .lead(&self.executable)
             .map_err(|why| AdapterError::Locked { vendor, why })?;
+        self.lay()?;
+        let home = self.home();
         let StartLead { words, vars: own } = lead;
         let argv = words
             .into_iter()
@@ -149,7 +194,7 @@ impl Program {
             .iter()
             .map(|(name, value)| ((*name).into(), value.into()));
         let home = [
-            ("HOME".into(), home.into()),
+            ("HOME".into(), home.clone().into()),
             // Where zsh reads a command's startup files: the CLI's home, so a `.zshenv` laid there takes effect and
             // an inherited `ZDOTDIR` of a person's terminal cannot send the shells to read elsewhere.
             ("ZDOTDIR".into(), home.into()),

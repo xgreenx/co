@@ -50,6 +50,7 @@ use co_adapters::{
     program::{
         Locks,
         Program,
+        STATE,
     },
 };
 use co_core::{
@@ -281,7 +282,7 @@ impl Member {
         codex: &Path,
         folder: PathBuf,
     ) -> Result<Member, Box<dyn Error + Send + Sync>> {
-        for made in ["work", "state", HOME] {
+        for made in ["work", STATE, HOME] {
             fs::create_dir_all(folder.join(made))?;
         }
         let record = SharedRecord::at(folder.clone());
@@ -327,12 +328,10 @@ impl Member {
         let mut args = turn.args;
         // Behind `exec`, where they win over those of each start.
         args.splice(1..1, settings);
-        let start = self.adapter.program().start(
-            Vendor::Codex,
-            &args,
-            &self.folder.join("state"),
-            &self.adapter.env(),
-        )?;
+        let start =
+            self.adapter
+                .program()
+                .start(Vendor::Codex, &args, &self.adapter.env())?;
         let errors = self.folder.join("stderr");
         let mut child = start
             .command()?

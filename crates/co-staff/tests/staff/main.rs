@@ -7,7 +7,6 @@ mod doorbell;
 mod guard;
 mod judge;
 mod launcher;
-mod lay;
 mod list;
 #[cfg(target_os = "macos")]
 mod macos {
