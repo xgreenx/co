@@ -67,6 +67,7 @@ pub use answers::{
     When,
     Wrong,
 };
+pub(crate) use kept::KEPT;
 pub use log::{
     Call,
     Outcome,
@@ -484,7 +485,9 @@ impl Proposal<'_> {
             decisions: &checks.sources.decisions,
             daemon: checks.sources.daemon,
         };
-        kept.admit_work(self.task.iter().chain(&desk.works_on).map(String::as_str))?;
+        if kept.any(self.task.iter().chain(&desk.works_on).map(String::as_str)) {
+            return Err(Refusal::new(KEPT));
+        }
         let answers = Answers::from(self.body);
         if answers.only_the_note() {
             let wrong = answers.text().err();
@@ -515,11 +518,12 @@ impl Proposal<'_> {
                 });
             }
         })?;
-        kept.admit(&form).inspect_err(|_| {
+        if kept.holds(&form)? {
             desk.log(Outcome::Back {
                 fields: vec![answers.given_in(Field::Source).name()],
             });
-        })?;
+            return Err(Refusal::new(KEPT));
+        }
         let told = match &event {
             None => String::new(),
             Some(event) => {

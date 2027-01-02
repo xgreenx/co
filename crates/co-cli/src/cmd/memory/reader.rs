@@ -48,7 +48,10 @@ use co_usage::JobSpend;
 
 use crate::{
     Company,
-    cmd::msg::Print,
+    cmd::{
+        memory::propose::KEPT,
+        msg::Print,
+    },
 };
 
 /// Who moves a note the reader read.
@@ -67,8 +70,8 @@ pub(crate) struct Evidence {
     pub(crate) fired: Option<u32>,
     /// Places where it fired.
     pub(crate) places: Vec<Opened>,
-    /// Why no reader may see the note, whatever it says; none when one may.
-    pub(crate) kept: Option<Refusal>,
+    /// Whether it is of a task whose texts stay with its members, so that no reader sees it.
+    pub(crate) kept: bool,
 }
 
 /// The reader for one command's company.
@@ -134,12 +137,12 @@ impl<'c, 'a> NoteReader<'c, 'a> {
                 standing.state
             )));
         }
-        if let Some(why) = shown.kept {
+        if shown.kept {
             let refused = Move::Ended {
                 why: Ending::Refused,
             };
-            self.moves(store, id, refused, why.reason())?;
-            return out.print(format_args!("{id} is turned away: {}\n", why.reason()));
+            self.moves(store, id, refused, KEPT)?;
+            return out.print(format_args!("{id} is turned away: {KEPT}\n"));
         }
         let replaces = standing
             .note

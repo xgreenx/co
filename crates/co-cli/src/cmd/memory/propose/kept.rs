@@ -5,6 +5,7 @@ use co_core::{
     Refusal,
     daemon::{
         Daemon,
+        Unanswered,
         ask,
     },
 };
@@ -35,24 +36,16 @@ pub(crate) struct KeptTexts<'k> {
 }
 
 impl KeptTexts<'_> {
-    /// Refuses a note out of `work`, by the names of its tasks and pieces, where one is closed.
-    pub(crate) fn admit_work<'w>(
-        &self,
-        work: impl IntoIterator<Item = &'w str>,
-    ) -> Result<(), Refusal> {
-        match work
+    /// Whether one of `named`, texts or the names of tasks and pieces, is of a closed task.
+    pub(crate) fn any<'w>(&self, named: impl IntoIterator<Item = &'w str>) -> bool {
+        named
             .into_iter()
-            .any(|named| self.closed.named(named).is_some())
-        {
-            true => Err(Refusal::new(KEPT)),
-            false => Ok(()),
-        }
+            .any(|text| self.closed.named(text).is_some())
     }
 
-    /// Refuses `form` where it names a closed task, or rests on a decision or a message of one.
-    pub(crate) fn admit(&self, form: &Form) -> Result<(), Refusal> {
-        let names = form.names();
-        self.admit_work(names.iter().map(String::as_str))?;
+    /// Whether `form` names a closed task, or rests on a decision or a message of one. A daemon that does not answer leaves
+    /// that open, which is refused.
+    pub(crate) fn holds(&self, form: &Form) -> Result<bool, Refusal> {
         let said = match &form.without {
             Without::Said { id } => Some(*id),
             _ => None,
@@ -63,22 +56,27 @@ impl KeptTexts<'_> {
         };
         let decisions = said.into_iter().chain(source);
         let mut decisions = decisions.filter_map(|id| self.decisions.recorded(id));
-        if decisions.any(|decision| decision.kept_by(self.closed).is_some()) {
-            return Err(Refusal::new(KEPT));
+        if self.any(form.names().iter().map(String::as_str))
+            || decisions.any(|decision| decision.kept_by(self.closed).is_some())
+        {
+            return Ok(true);
         }
         let Source::Message { id, .. } = &form.source else {
-            return Ok(());
+            return Ok(false);
         };
-        let message = id.parse().ok();
-        // One that is gone shows nobody anything.
-        let message =
-            message.and_then(|id| ask::<ShowRoute>(self.daemon, &id, ANSWER).ok());
-        match message {
-            Some(read) => self.admit_work([
+        let Ok(named) = id.parse() else {
+            return Ok(false);
+        };
+        match ask::<ShowRoute>(self.daemon, &named, ANSWER) {
+            Ok(read) => Ok(self.any([
                 read.message.text.as_str(),
                 read.message.envelope.address.as_str(),
-            ]),
-            None => Ok(()),
+            ])),
+            // One that is gone, or that the caller may not read, is shown to nobody.
+            Err(Unanswered::Refused(_)) => Ok(false),
+            Err(error) => Err(Refusal::new(format!(
+                "{id} could not be read, so whether it may be shown is not known yet: {error}"
+            ))),
         }
     }
 }

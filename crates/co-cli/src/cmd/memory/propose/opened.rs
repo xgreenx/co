@@ -83,13 +83,9 @@ impl Evidence {
             decisions: &ledger,
             daemon: opening.daemon,
         };
-        let work = standing.note.task.as_deref();
-        if let Err(refusal) = kept
-            .admit_work(work)
-            .and_then(|()| kept.admit(&standing.note.form))
-        {
+        if kept.any(standing.note.task.as_deref()) || kept.holds(&standing.note.form)? {
             return Ok(Evidence {
-                kept: Some(refusal),
+                kept: true,
                 ..Evidence::default()
             });
         }

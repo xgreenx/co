@@ -511,6 +511,27 @@ fn a_call_on_a_copy_is_logged_apart() -> Outcome {
     Ok(())
 }
 
+/// Nobody can say whether a message is of a closed task while the daemon is silent, so the note waits. Break: read on, and the
+/// reader is shown it.
+#[test]
+fn a_note_on_a_message_that_nobody_can_read_waits() -> Outcome {
+    let desk = Desk::open()?;
+    let form = Form {
+        source: Source::Message {
+            id: "M-0001".to_owned(),
+            quote: "it waits".to_owned(),
+        },
+        ..Form::from(Desk::form("run waits 30 s.", Vec::new(), None)?)
+    };
+    desk.wait(form.checked(&approvals()?)?)?;
+    let done =
+        desk.read(&Found::Sound.stream(r#""program":"","say":"","changes":[]"#))?;
+    assert_eq!(done.status.code(), Some(1), "{done:?}");
+    assert_eq!(desk.note()?.0, State::Waiting);
+    assert!(!desk.folder("home/asked").exists());
+    Ok(())
+}
+
 #[test]
 fn a_reading_without_a_verdict_leaves_the_note_waiting() -> Outcome {
     let desk = Desk::open()?;
