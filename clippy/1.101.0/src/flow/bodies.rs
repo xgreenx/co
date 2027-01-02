@@ -385,60 +385,52 @@ impl<'tcx> Looks<'tcx> {
                 VarDebugInfoContents::Const(_) => None,
             });
         let named: HashSet<_> = named.collect();
+        let blocks = || body.basic_blocks.iter();
+        let writes = || {
+            let all = blocks().flat_map(|block| &block.statements);
+            all.filter_map(|one| match &one.kind {
+                StatementKind::Assign(both) => Some(&**both),
+                _ => None,
+            })
+        };
+        let answers = blocks().filter_map(|block| match &block.terminator().kind {
+            TerminatorKind::Call { destination, .. } => Some(destination.local),
+            _ => None,
+        });
         // One that is given something twice may hold either.
         let mut given: HashMap<mir::Local, usize> = HashMap::new();
-        for block in body.basic_blocks.iter() {
-            let set = block.statements.iter().filter_map(|one| match &one.kind {
-                StatementKind::Assign(both) => Some(both.0.local),
-                _ => None,
-            });
-            let answer = match &block.terminator().kind {
-                TerminatorKind::Call { destination, .. } => Some(destination.local),
-                _ => None,
+        for local in writes().map(|(to, _)| to.local).chain(answers) {
+            *given.entry(local).or_default() += 1;
+        }
+        let once = writes().filter_map(|(to, made)| Some((to.as_local()?, made)));
+        let once =
+            once.filter(|(to, _)| !named.contains(to) && given.get(to) == Some(&1));
+        for (to, made) in once {
+            let is_fixed = match made {
+                Rvalue::Use(one, ..) => looks.is_fixed(one),
+                Rvalue::BinaryOp(_, two) => {
+                    looks.is_fixed(&two.0) && looks.is_fixed(&two.1)
+                }
+                _ => false,
             };
-            for local in set.chain(answer) {
-                *given.entry(local).or_default() += 1;
+            looks.fixed.extend(is_fixed.then_some(to));
+            if let Rvalue::Use(Operand::Constant(one), ..) = made {
+                looks.worth.insert(to, **one);
             }
         }
-        for block in body.basic_blocks.iter() {
-            for one in &block.statements {
-                let StatementKind::Assign(both) = &one.kind else {
-                    continue;
-                };
-                let (to, made) = &**both;
-                let once = given.get(&to.local) == Some(&1);
-                if !to.projection.is_empty() || named.contains(&to.local) || !once {
-                    continue;
-                }
-                match made {
-                    Rvalue::Use(Operand::Constant(one), ..) => {
-                        looks.worth.insert(to.local, **one);
-                        looks.fixed.insert(to.local);
-                    }
-                    Rvalue::Use(one, ..) if looks.is_fixed(one) => {
-                        looks.fixed.insert(to.local);
-                    }
-                    Rvalue::BinaryOp(_, two)
-                        if looks.is_fixed(&two.0) && looks.is_fixed(&two.1) =>
-                    {
-                        looks.fixed.insert(to.local);
-                    }
-                    _ => {}
-                }
-            }
-            if let TerminatorKind::Assert { cond, .. } = &block.terminator().kind {
-                looks.own.extend(cond.place().map(|place| place.local));
-                // Whether a division is too large is put together of two such answers.
-                for one in block.statements.iter().rev() {
-                    if let StatementKind::Assign(both) = &one.kind
-                        && let (to, Rvalue::BinaryOp(BinOp::BitAnd, two)) = &**both
-                        && looks.own.contains(&to.local)
-                    {
-                        let both = [&two.0, &two.1].into_iter();
-                        let both = both.filter_map(|one| one.place());
-                        looks.own.extend(both.map(|place| place.local));
-                    }
-                }
+        let asked = blocks().filter_map(|block| match &block.terminator().kind {
+            TerminatorKind::Assert { cond, .. } => Some(cond.place()?.local),
+            _ => None,
+        });
+        looks.own.extend(asked);
+        // Whether a division is too large is put together of two such answers.
+        for (to, made) in writes() {
+            if let Rvalue::BinaryOp(BinOp::BitAnd, two) = made
+                && looks.own.contains(&to.local)
+            {
+                let both = [&two.0, &two.1].into_iter();
+                let both = both.filter_map(|one| one.place());
+                looks.own.extend(both.map(|place| place.local));
             }
         }
         looks

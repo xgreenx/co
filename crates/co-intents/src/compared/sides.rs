@@ -29,31 +29,25 @@ impl Sides {
     /// Nothing is known, not even that the two can be compared: a float may be no number.
     pub(crate) const ANY: Self = Self(1 | 2 | 4 | 8);
 
-    /// What a comparison says where it ends so.
-    pub(super) fn of(test: Test, total: bool, holds: bool) -> Self {
-        let all = match total {
+    /// What one value may be to another where nothing was asked yet; `total` where one of any two is the smaller one or both
+    /// are the same.
+    pub(crate) fn all(total: bool) -> Self {
+        match total {
             true => Self(1 | 2 | 4),
             false => Self::ANY,
-        };
-        let yes = match test {
-            Test::Less => Self::LESS,
-            Test::AtMost => Self::AT_MOST,
-            Test::More => Self::MORE,
-            Test::AtLeast => Self::AT_LEAST,
-            Test::Same => Self::SAME,
-            Test::Other => Self(1 | 4 | 8),
-        };
-        match holds {
-            true => yes.and(all),
-            false => Self(all.0 & !yes.0),
         }
     }
 
-    pub(super) fn and(self, other: Self) -> Self {
+    /// What is left of it without these.
+    pub(crate) fn without(self, other: Self) -> Self {
+        Self(self.0 & !other.0)
+    }
+
+    pub(crate) fn and(self, other: Self) -> Self {
         Self(self.0 & other.0)
     }
 
-    pub(super) fn or(self, other: Self) -> Self {
+    pub(crate) fn or(self, other: Self) -> Self {
         Self(self.0 | other.0)
     }
 
@@ -62,17 +56,31 @@ impl Sides {
     }
 
     /// How the second stands to the first.
-    pub(super) fn turned(self) -> Self {
+    pub(crate) fn turned(self) -> Self {
         Self(self.0 & (2 | 8) | (self.0 & 1) << 2 | (self.0 & 4) >> 2)
     }
 
     /// How something stands to the limit that stands so to a value which itself stands as `other` to the limit.
-    pub(super) fn through(self, other: Self) -> Self {
+    pub(crate) fn through(self, other: Self) -> Self {
         match other {
             Self::SAME => self,
             Self::LESS if self.is_within(Self::AT_MOST) => Self::LESS,
             Self::MORE if self.is_within(Self::AT_LEAST) => Self::MORE,
             _ => Self::ANY,
+        }
+    }
+}
+
+/// What a comparison says where it holds.
+impl From<Test> for Sides {
+    fn from(test: Test) -> Self {
+        match test {
+            Test::Less => Self::LESS,
+            Test::AtMost => Self::AT_MOST,
+            Test::More => Self::MORE,
+            Test::AtLeast => Self::AT_LEAST,
+            Test::Same => Self::SAME,
+            Test::Other => Self::ANY.without(Self::SAME),
         }
     }
 }
@@ -89,7 +97,7 @@ impl From<Ordering> for Sides {
 
 /// How a value of the code stands to the limit.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Stands {
+pub(crate) enum Stands {
     So(Sides),
     /// It may be the limit or anything else.
     Untold,
@@ -113,12 +121,12 @@ fn number(text: &str) -> Option<i128> {
 
 impl<'f> Limit<'f> {
     /// Whether a call answers the limit.
-    pub(super) fn is_answer(&self, call: &Call<&str>) -> bool {
+    pub(crate) fn is_answer(&self, call: &Call<&str>) -> bool {
         matches!(self, Self::Step(deed) if deed.is_called(call))
     }
 
     /// Whether the limit lies in a place.
-    pub(super) fn lies_in(&self, place: &Place<&'f str>) -> bool {
+    pub(crate) fn lies_in(&self, place: &Place<&'f str>) -> bool {
         let Self::Step(deed) = self else {
             return false;
         };
@@ -130,7 +138,7 @@ impl<'f> Limit<'f> {
     }
 
     /// How a value that the code fixes stands to it.
-    pub(super) fn stands(&self, program: &Program<'f>, value: &Value<&'f str>) -> Stands {
+    pub(crate) fn stands(&self, program: &Program<'f>, value: &Value<&'f str>) -> Stands {
         let (path, text) = match value {
             Value::Fixed(text) => (None, Some(*text)),
             Value::Named(path) => (Some(*path), program.worth(path)),
@@ -164,7 +172,7 @@ impl<'f> Limit<'f> {
     }
 
     /// How a number by which the code branches stands to it.
-    pub(super) fn stands_number(&self, program: &Program<'f>, at: &str) -> Sides {
+    pub(crate) fn stands_number(&self, program: &Program<'f>, at: &str) -> Sides {
         let Self::Constants(consts) = self else {
             return Sides::ANY;
         };

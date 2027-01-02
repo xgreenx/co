@@ -10,6 +10,7 @@ use super::{
 };
 use crate::{
     facts::{
+        Block,
         Call,
         End,
         Makes,
@@ -49,7 +50,7 @@ const TESTS: [(&str, Test); 6] = [
 ];
 
 /// What one way out of a branch says of a value.
-pub(super) enum Look {
+pub(crate) enum Look {
     /// The branch is by it, and it stands so to the limit there.
     Looked(Sides),
     /// The branch is by something of it, and what that says is not told.
@@ -58,12 +59,12 @@ pub(super) enum Look {
 
 /// What something is worked out of in its own body.
 #[derive(Default)]
-pub(super) struct MadeOf<'f> {
+pub(crate) struct MadeOf<'f> {
     places: BTreeSet<Place<&'f str>>,
     /// Whether something is from what the body is given.
-    pub(super) given: bool,
+    pub(crate) given: bool,
     /// The function that was not looked into and made a part of it.
-    pub(super) untold: Option<String>,
+    pub(crate) untold: Option<String>,
     /// Whether a call made a part of it.
     called: bool,
     /// Whether a comparison or a closure decided something on the way.
@@ -72,7 +73,7 @@ pub(super) struct MadeOf<'f> {
 
 impl MadeOf<'_> {
     /// Whether all of it stands in the code.
-    pub(super) fn is_fixed(&self) -> bool {
+    pub(crate) fn is_fixed(&self) -> bool {
         self.places.is_empty() && !self.called && !self.given
     }
 
@@ -99,13 +100,13 @@ enum By<'p, 'f> {
 }
 
 /// The branches of all bodies, as they are asked about.
-pub(super) struct Looks<'p, 'f> {
+pub(crate) struct Looks<'p, 'f> {
     program: &'p Program<'f>,
     made: RefCell<HashMap<(usize, usize), Rc<MadeOf<'f>>>>,
 }
 
 impl<'p, 'f> Looks<'p, 'f> {
-    pub(super) fn new(program: &'p Program<'f>) -> Self {
+    pub(crate) fn new(program: &'p Program<'f>) -> Self {
         Self {
             program,
             made: RefCell::default(),
@@ -113,7 +114,7 @@ impl<'p, 'f> Looks<'p, 'f> {
     }
 
     /// What each way out of a branch of `body` says of `place`, which may be another value behind each of `changes`.
-    pub(super) fn turns(
+    pub(crate) fn turns(
         &self,
         body: usize,
         place: &Place<&'f str>,
@@ -179,7 +180,11 @@ impl<'p, 'f> Looks<'p, 'f> {
                 at,
                 turned,
             } => {
-                let sides = Sides::of(*test, *total, holds != *turned);
+                let (all, yes) = (Sides::all(*total), Sides::from(*test));
+                let sides = match holds != *turned {
+                    true => all.and(yes),
+                    false => all.without(yes),
+                };
                 for (which, (value, behind)) in two.iter().enumerate() {
                     if !self.is_it(asked, value, *behind, *at) {
                         continue;
@@ -303,7 +308,7 @@ impl<'p, 'f> Looks<'p, 'f> {
 
     /// Why a way through the branch at the end of a block may be none at all: it is by something that the ways before it
     /// set, each in its own way, and a look at the value may have picked the way.
-    pub(super) fn keeps(&self, body: usize, block: usize) -> Option<Rc<str>> {
+    pub(crate) fn keeps(&self, body: usize, block: usize) -> Option<Rc<str>> {
         let program = self.program;
         let code = &program.bodies[body];
         let End::Switch { on, .. } = &code.blocks()[block].end else {
@@ -371,33 +376,14 @@ impl<'p, 'f> Looks<'p, 'f> {
             let lent =
                 lent.map(|lent| (lent.block, code.blocks()[lent.block].writes.len()));
             for (block, at) in given.chain(lent) {
-                let block = &code.blocks()[block];
-                let values = match (block.writes.get(at), &block.end) {
-                    (Some(write), _) => {
-                        of.decided |= matches!(write.makes, Makes::Compared { .. });
-                        if write.makes == Makes::Untold {
-                            of.untold =
-                                Some("the facts do not tell how it is made".into());
-                        }
-                        &write.of
-                    }
-                    (None, End::Call(call)) => {
-                        of.takes_call(call);
-                        &call.args
-                    }
-                    _ => continue,
-                };
-                for value in values {
-                    match value {
-                        Value::Place(place) => {
-                            of.places.insert(place.clone());
-                            todo.extend(seen.insert(place.local).then_some(place.local));
-                        }
-                        Value::Untold(_) => {
-                            of.untold = Some("the facts do not tell what it is".into());
-                        }
-                        Value::Fixed(_) | Value::Named(_) | Value::Function(_) => {}
-                    }
+                let values = of.takes_in(&code.blocks()[block], at);
+                let places = values.iter().filter_map(|value| match value {
+                    Value::Place(place) => Some(place),
+                    _ => None,
+                });
+                for place in places {
+                    of.places.insert(place.clone());
+                    todo.extend(seen.insert(place.local).then_some(place.local));
                 }
             }
         }
@@ -405,26 +391,24 @@ impl<'p, 'f> Looks<'p, 'f> {
     }
 
     /// What these values are worked out of.
-    pub(super) fn made_of(&self, body: usize, values: &[Value<&'f str>]) -> MadeOf<'f> {
+    pub(crate) fn made_of(&self, body: usize, values: &[Value<&'f str>]) -> MadeOf<'f> {
         let mut all = MadeOf::default();
         for value in values {
             all.take(&self.made_of_one(body, value));
-            if matches!(value, Value::Untold(_)) {
-                all.untold = Some("the facts do not tell what it is".to_owned());
-            }
         }
+        all.takes_values(values);
         all
     }
 
     /// What a call answers, as it is worked out of what it is given.
-    pub(super) fn answer_of(&self, body: usize, call: &Call<&'f str>) -> MadeOf<'f> {
+    pub(crate) fn answer_of(&self, body: usize, call: &Call<&'f str>) -> MadeOf<'f> {
         let mut all = self.made_of(body, &call.args);
         all.takes_call(call);
         all
     }
 
     /// Where a body branches by one of the things that something is worked out of.
-    pub(super) fn any_at(&self, body: usize, of: &MadeOf<'f>) -> Option<Spot> {
+    pub(crate) fn any_at(&self, body: usize, of: &MadeOf<'f>) -> Option<Spot> {
         let code = &self.program.bodies[body];
         let ends = code.blocks().iter().enumerate();
         let mut ends = ends.filter_map(|(block, one)| match &one.end {
@@ -448,7 +432,7 @@ impl<'p, 'f> Looks<'p, 'f> {
     }
 
     /// Whether a body compares something that is worked out of `place`, whatever comes of that.
-    pub(super) fn compares(&self, body: usize, place: &Place<&'f str>) -> bool {
+    pub(crate) fn compares(&self, body: usize, place: &Place<&'f str>) -> bool {
         let code = &self.program.bodies[body];
         let meets = |values: &[Value<&'f str>]| {
             let mut of = values.iter().map(|one| self.made_of_one(body, one));
@@ -462,7 +446,7 @@ impl<'p, 'f> Looks<'p, 'f> {
     }
 
     /// Whether what a call is given as `arg` is worked out of `place`.
-    pub(super) fn is_of(
+    pub(crate) fn is_of(
         &self,
         body: usize,
         arg: &Value<&'f str>,
@@ -472,7 +456,7 @@ impl<'p, 'f> Looks<'p, 'f> {
     }
 
     /// How a value stands to the limit, as far as plain copies lead to what the code fixes or the check names.
-    pub(super) fn stands(
+    pub(crate) fn stands(
         &self,
         spot: Spot,
         value: &Value<&'f str>,
@@ -519,7 +503,7 @@ impl<'p, 'f> Looks<'p, 'f> {
     }
 
     /// How the answer of a call stands to the limit that holds its answer within one that it is given.
-    pub(super) fn held(
+    pub(crate) fn held(
         &self,
         spot: Spot,
         call: &Call<&'f str>,
@@ -587,6 +571,36 @@ impl<'f> MadeOf<'f> {
         if self.untold.is_none() {
             self.untold.clone_from(&other.untold);
         }
+    }
+
+    fn takes_values(&mut self, values: &[Value<&'f str>]) {
+        if values.iter().any(|value| matches!(value, Value::Untold(_))) {
+            self.untold = Some("the facts do not tell what it is".to_owned());
+        }
+    }
+
+    /// Takes in the write at a place of a block or the call at its end, and answers the values that it is given.
+    fn takes_in<'c>(
+        &mut self,
+        block: &'c Block<&'f str>,
+        at: usize,
+    ) -> &'c [Value<&'f str>] {
+        let values = match (block.writes.get(at), &block.end) {
+            (Some(write), _) => {
+                self.decided |= matches!(write.makes, Makes::Compared { .. });
+                if write.makes == Makes::Untold {
+                    self.untold = Some("the facts do not tell how it is made".to_owned());
+                }
+                &write.of
+            }
+            (None, End::Call(call)) => {
+                self.takes_call(call);
+                &call.args
+            }
+            _ => return &[],
+        };
+        self.takes_values(values);
+        values
     }
 
     fn takes_call(&mut self, call: &Call<&'f str>) {
