@@ -1860,12 +1860,11 @@ fn a_commit_has_the_index_of_its_base_where_no_build_reads_the_change() -> Outco
     }
 
     let gone = |words: &[&str]| -> Outcome<Sha> {
-        clone.run(&["checkout", "--quiet", "--detach", base.commit.as_str()]);
+        // Each change before left its commit here and the files as they were.
+        clone.run(&["reset", "--quiet", "--hard", base.commit.as_str()]);
         clone.run(words);
         clone.run(&["commit", "--quiet", "-m", "a change"]);
-        let head = clone.run(&["rev-parse", "HEAD"]).trim().parse()?;
-        clone.run(&["reset", "--quiet", "--hard", base.commit.as_str()]);
-        Ok(head)
+        Ok(clone.head().parse()?)
     };
     assert!(!takes(&gone(&["rm", "--quiet", "kit/src/told.txt"])?)?);
     let module = format!("160000,{},libraries/kit", base.commit);
