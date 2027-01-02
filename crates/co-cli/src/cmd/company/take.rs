@@ -91,6 +91,7 @@ use co_watch::alsochanged::{
 use super::{
     Post,
     own_words::ToldOnce,
+    row_code::RowCode,
 };
 use crate::{
     Checked,
@@ -401,12 +402,12 @@ impl Command for TakeArgs {
 
 impl TakeArgs {
     /// `co take` of the row `of`, which the member of `place` has already, with what it prints of all the rows of its piece, for a
-    /// chat that it is laid into, and the open requests of these. It only reads. None where the member has it no more, or where
-    /// it goes on in another conversation.
+    /// chat that it is laid into, the open requests of these, and the command that prints the code of their files. It only
+    /// reads. None where the member has it no more, or where it goes on in another conversation.
     pub(crate) fn opened(
         (place, store): (&Company<'_>, &Store),
         of: &Subtask,
-    ) -> Result<Option<(ShownCall, Vec<PullRequestRef>)>, Refusal> {
+    ) -> Result<Option<(ShownCall, Vec<PullRequestRef>, Option<RowCode>)>, Refusal> {
         let co = place.acting(store)?;
         let Some(took) = co.at_home(&of.task, &of.row)? else {
             return Ok(None);
@@ -428,7 +429,7 @@ impl TakeArgs {
         };
         let requests = took.requests().into_iter();
         let requests = requests.filter_map(|change| change.pull_request().cloned());
-        Ok(Some((call, requests.collect())))
+        Ok(Some((call, requests.collect(), told.code(&co)?)))
     }
 
     /// Writes down that the conversation of `place` was given the piece of the row `of`, once it holds what opens that.
@@ -599,7 +600,20 @@ impl Told<'_> {
                 ))?,
             }
         }
+        if let Some(code) = self.code(co)? {
+            out.print(format_args!("The code of these files: `{code}`\n"))?;
+        }
         Ok(own_words)
+    }
+
+    /// The command that prints the code of the files that its rows name; none where its member has no clone with them.
+    fn code(&self, co: &company::Company<'_>) -> Result<Option<RowCode>, Refusal> {
+        let Some(member) = self.roster.by_session(&co.session.id) else {
+            return Ok(None);
+        };
+        let Took { task, row, .. } = self.took;
+        let rows = [row].into_iter().chain(&self.took.joined);
+        Ok(RowCode::of((task, rows), &member.name, self.place.home()?))
     }
 }
 

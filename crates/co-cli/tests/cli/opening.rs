@@ -34,6 +34,7 @@ use co_core::{
     HookRoom,
     PrRow,
     Refusal,
+    Repo,
     ReposAdded,
     TakeSaid,
     Taken,
@@ -105,6 +106,7 @@ use co_watch::conversations::exchange::{
 use serde::de::IgnoredAny;
 
 use crate::{
+    company::ClonedFrom as _,
     exchanged::{
         BEGAN,
         Case,
@@ -424,14 +426,20 @@ impl Case {
 
 /// A chat comes to a row that waited, with another one of its request. Breaks: leave out what its member read and did not answer,
 /// however long, the finding that stands, what was decided for the row, its other row, or how its checks ended; ask GitHub for a
-/// request that the daemon does not keep, say that this one was run, or leave unsaid that it is still to run; or write anything
-/// down before the chat holds it.
+/// request that the daemon does not keep, say that this one was run, or leave unsaid that it is still to run; leave out the command that
+/// prints the code of its files; or write anything down before the chat holds it.
 #[test]
 fn a_row_is_opened_with_all_that_came_for_it() -> Outcome {
     for keeps in [true, false] {
         let case = Case::open()?;
         case.piece_waits(keeps)?;
         case.decides("the page is blue", "Page")?;
+        let home = Home::at(case.home.path());
+        let clone = home
+            .work()
+            .join("dry-developer")
+            .join(REPO.parse::<Repo>()?.name());
+        clone.cloned_from(Some(REPO), &["src/page.ts"])?;
         let opener = case.opener(&"C-0001".parse()?)?;
         let action: Action = format!("developer/work/{}/Page", case.task).parse()?;
         let staff = || case.folder.store().read_log("staff");
@@ -463,6 +471,9 @@ fn a_row_is_opened_with_all_that_came_for_it() -> Outcome {
         let known = if keeps { 2 } else { 1 };
         assert_eq!(commands, ran[..known]);
         assert_eq!(opened.left, ran[known..]);
+        let code = opened.marks.code.as_ref().ok_or("no code is named")?;
+        assert!(code.ends_with(" code src/page.ts"), "{code}");
+        assert!(printed.contains(&format!("`{code}`\n")), "{printed}");
         if keeps {
             let stands = &opened.calls[1].printed;
             assert!(stands.contains("checks: failed: `ci`"), "{stands}");

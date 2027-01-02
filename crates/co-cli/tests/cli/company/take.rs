@@ -128,6 +128,43 @@ fn a_take_names_the_requests_that_change_functions_of_its_files() {
     assert_eq!(begun.files, ["docs/flow.md".to_owned()].into());
 }
 
+/// Breaks: leave the taker to look for its clone; name a path that the clone lacks, one of another repository, an option or a
+/// pattern; print the line without a clone, or for a folder of that name that is a clone of something else.
+#[test]
+fn a_take_ends_with_the_command_that_prints_its_files() {
+    for (origin, is_told) in [
+        (Some(REPO), true),
+        (Some("acme/shop"), false),
+        (None, false),
+    ] {
+        let case = Case::new();
+        let _post = case.daemon();
+        case.hire("dev-9", "developer");
+        let files = concat!(
+            name!(),
+            ": docs/flow.md, docs/gone.md, src/**, src/*/deep, docs/flow.md, their tests; acme/shop: docs/shop.md"
+        );
+        let plan = PLAN.replace(concat!(name!(), ": docs/flow.md"), files);
+        fs::write(case.path("plan.md"), plan).expect("a plan");
+        let home = Home::at(case.home.path());
+        let clone = home.work().join("dev-9").join(name!());
+        let files = ["docs/flow.md", "docs/shop.md", "src/deep/a.rs"];
+        clone.cloned_from(origin, &files).expect("a clone");
+
+        let ran = case.co("dev-9", &["take", &case.task, "A"], "");
+
+        assert_eq!(ran.code, Some(0), "{}", ran.err);
+        let clone = fs::canonicalize(&clone).expect("the clone");
+        let line = format!(
+            "\nThe code of these files: `cd {} && {} code docs/flow.md src`\n",
+            clone.display(),
+            home.co().display()
+        );
+        assert_eq!(ran.out.ends_with(&line), is_told, "{origin:?}: {}", ran.out);
+        assert_eq!(ran.out.contains("The code of these files"), is_told);
+    }
+}
+
 /// Breaks: print nothing on a take, and the taker reads neither its row nor who agrees the route; write no name in the
 /// owner cell, and the row stays free; print no open question, and the taker codes past what waits on the owner; ask for
 /// no decision, and it codes past what holds for the row; tell
