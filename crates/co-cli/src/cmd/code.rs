@@ -564,6 +564,8 @@ pub(crate) struct Indexed {
     index: Index,
     /// Whether no commit has an index that tells of this one, so that git alone does.
     is_blank: bool,
+    /// The commit that is asked for, or the last one of the folder.
+    head: Sha,
     /// What is read.
     tree: Tree,
     /// Whether the reader named the repository, and so may stand in no clone of it.
@@ -653,16 +655,9 @@ impl Indexed {
         Refusal::new("co code: this clone has no commit yet")
     }
 
-    /// The commit that it is read at, or the last one of the folder that it is.
-    pub(crate) fn head(&self) -> Result<Sha, Refusal> {
-        if let Tree::Commit(at) = &self.tree {
-            return Ok(at.clone());
-        }
-        let here = Here {
-            clone: self.folder.clone(),
-            repo: self.repo.clone(),
-        };
-        Indexed::commit(&here, "HEAD")?.ok_or_else(Indexed::no_commit)
+    /// The commit that is asked for, or the last one of the folder that it is.
+    pub(crate) fn head(&self) -> &Sha {
+        &self.head
     }
 
     /// The repository.
@@ -898,8 +893,9 @@ impl Indexed {
                 clone: here.clone.clone(),
                 repo: here.repo.clone(),
                 copy,
-                index: Index::blank(head),
+                index: Index::blank(head.clone()),
                 is_blank: true,
+                head,
                 tree,
                 is_named: false,
                 is_elsewhere: false,
@@ -928,6 +924,7 @@ impl Indexed {
             copy,
             index,
             is_blank: false,
+            head,
             tree,
             is_named: false,
             is_elsewhere: false,

@@ -288,7 +288,7 @@ impl CheckArgs {
                 here.ok_or_else(Indexed::no_commit)?
             }
         };
-        let head = code.head()?;
+        let head = code.head().clone();
         let daemon = Shelf::of(&company.state_dir()?, code.repo());
         let here = Here {
             clone: code.folder().to_owned(),
