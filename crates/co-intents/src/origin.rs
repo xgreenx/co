@@ -33,6 +33,9 @@ use std::collections::{
 
 /// How many looks may be begun inside of one another; what comes deeper waits for its turn.
 const INSIDE: usize = 100;
+/// How many looks one question may take, over all its places: a bound on time and memory for a check that nobody has tried
+/// before. What is not settled by then is not known.
+const LOOKS: usize = 1_500_000;
 /// Where the language keeps what changes behind a shared borrow.
 const CELLS: [&str; 3] = ["core::cell::", "std::sync::", "core::sync::"];
 
@@ -113,6 +116,8 @@ pub(crate) struct Origin<'p, 'f> {
     todo: Vec<usize>,
     /// How many looks are begun and not ended.
     begun: usize,
+    /// How many looks may still be taken.
+    left: usize,
     /// Whether a look waits in `todo`.
     waits: Vec<bool>,
     /// Whether a place is put together in its own body.
@@ -131,6 +136,7 @@ impl<'p, 'f> Origin<'p, 'f> {
             now: None,
             todo: Vec::new(),
             begun: 0,
+            left: LOOKS,
             waits: Vec::new(),
             near: HashMap::new(),
         }
@@ -149,17 +155,24 @@ impl<'p, 'f> Origin<'p, 'f> {
             given: Given::Callers,
         };
         self.value(frame, spot, value, &[]);
-        while let Some(number) = self.todo.pop() {
+        while self.left > 0
+            && let Some(number) = self.todo.pop()
+        {
             self.waits[number] = false;
             self.work_out(number);
         }
-        self.value(frame, spot, value, &[])
+        let mut ways = self.value(frame, spot, value, &[]);
+        if !self.todo.is_empty() {
+            ways.add(Ways::open(|| "it is made in too many steps".to_owned()));
+        }
+        ways
     }
 
     /// Adds to a look what it is made from, and has those made from it wait for their turn where that is new.
     fn work_out(&mut self, number: usize) {
         let before = self.now.replace(number);
         self.begun += 1;
+        self.left = self.left.saturating_sub(1);
         let new = self.work(self.looks[number].clone());
         self.begun -= 1;
         self.now = before;
@@ -190,7 +203,7 @@ impl<'p, 'f> Origin<'p, 'f> {
             self.looks.push(look);
             self.ways.push(Ways::default());
             self.rests.push(BTreeSet::new());
-            let waits = self.begun >= INSIDE;
+            let waits = self.begun >= INSIDE || self.left == 0;
             self.waits.push(waits);
             if waits {
                 self.todo.push(number);
