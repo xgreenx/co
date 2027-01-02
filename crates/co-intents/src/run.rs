@@ -4,6 +4,7 @@ use crate::{
     above::{
         Above,
         Asks,
+        GoesOn,
         Up,
     },
     answer::{
@@ -64,6 +65,7 @@ use crate::{
         Asked,
         Fit,
         Truth,
+        Unless,
         Ways,
     },
 };
@@ -217,7 +219,7 @@ impl<'p, 'f> Climb<'p, 'f> {
     fn ways(
         &self,
         spot: Spot,
-        here: impl Fn(Spot) -> (Ways<'p, 'f>, bool),
+        here: impl Fn(Spot) -> (Ways<'p, 'f>, GoesOn),
         again: impl Fn(Spot) -> Option<Rc<str>>,
     ) -> Ways<'p, 'f> {
         let up = |body| -> Rc<Up> {
@@ -353,6 +355,7 @@ impl<'p, 'f> Run<'p, 'f> {
         let on_some = meant.iter().all(|fit| fit.yes);
         let bad = must.iter().find(|fit| fit.no.is_some());
         let open = must.iter().find_map(|fit| fit.open.as_ref());
+        let unless = || must.iter().filter_map(|fit| fit.unless.as_ref());
         let no = bad.and_then(|fit| fit.no.clone()).unwrap_or_default();
         if let Some(bad) = bad
             && place.kind.unsure().is_none()
@@ -361,7 +364,8 @@ impl<'p, 'f> Run<'p, 'f> {
             return Says::Is(Truth::DoesNotHold(no));
         }
         if let Some(mixed) = mixed {
-            let why = mixed.open.clone();
+            let hangs = mixed.unless.as_ref().map(|unless| &unless.why);
+            let why = mixed.open.as_ref().or(hangs).cloned();
             if !mixed.yes {
                 return Says::Unclear(why.unwrap_or_default());
             }
@@ -369,14 +373,24 @@ impl<'p, 'f> Run<'p, 'f> {
             let wrong = bad
                 .map(|_| no)
                 .or_else(|| open.cloned())
+                .or_else(|| Some(unless().next()?.why.clone()))
                 .unwrap_or_default();
             return Says::Is(Truth::NotKnown(format!(
                 "some ways here are not meant ({apart}), and some are not right ({wrong})"
             )));
         }
         let unsure = bad.and(place.kind.unsure()).map(str::to_owned);
-        let why = unsure.or_else(|| open.cloned()).unwrap_or(no);
-        Says::Is(Truth::NotKnown(why))
+        // One way without it settles a no, whatever the others do. A yes needs all of them.
+        let missing = unless().find(|unless| !unless.fits);
+        let fitting = unless().next().filter(|_| open.is_none());
+        Says::Is(match (unsure, missing, fitting) {
+            (Some(why), ..) => Truth::NotKnown(why),
+            (None, Some(missing), _) => Truth::DoesNotHoldUnless(missing.why.clone()),
+            (None, None, Some(fitting)) if bad.is_none() => {
+                Truth::HoldsUnless(fitting.why.clone())
+            }
+            _ => Truth::NotKnown(open.cloned().unwrap_or(no)),
+        })
     }
 
     /// The functions whose answers a line `must after` leaves aside.
@@ -988,9 +1002,9 @@ impl<'p, 'f> Run<'p, 'f> {
                         true => {
                             let why =
                                 move || format!("it repeats at {}", program.told(at));
-                            (Ways::yes(why), false)
+                            (Ways::yes(why), GoesOn::default())
                         }
-                        false => (Ways::default(), true),
+                        false => (Ways::default(), GoesOn::FREE),
                     }
                 };
                 climb.ways(spot, here, |_| None)

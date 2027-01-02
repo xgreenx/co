@@ -3,7 +3,9 @@
 use super::{
     Says::{
         Holds,
+        HoldsUnless,
         Not,
+        NotUnless,
         Open,
     },
     says,
@@ -25,10 +27,10 @@ fn one_call_stands_behind_another() {
             ("inner", Holds),
             ("behind_closure", Open),
             ("behind_handed", Open),
-            ("behind_given", Open),
+            ("behind_given", NotUnless),
             ("behind_a_made_closure", Not),
             ("behind_a_made_check", Open),
-            ("behind_handed_on", Open),
+            ("behind_handed_on", NotUnless),
             ("behind_trait", Open),
             ("kept", Open),
             ("waited_for", Open),
@@ -68,10 +70,10 @@ fn one_call_never_stands_behind_another() {
             ("inner", Not),
             ("behind_closure", Not),
             ("behind_handed", Open),
-            ("behind_given", Open),
+            ("behind_given", HoldsUnless),
             ("behind_a_made_closure", Holds),
             ("behind_a_made_check", Open),
-            ("behind_handed_on", Open),
+            ("behind_handed_on", HoldsUnless),
             ("behind_trait", Open),
             ("kept", Open),
             ("waited_for", Open),
@@ -126,7 +128,7 @@ fn what_may_run_it_unseen_is_named() {
         ],
         [
             "Iter::for_each is handed a function that does it, cases.rs:242",
-            "a function that was handed on runs there, cases.rs:254",
+            "a function that was handed on runs there, cases.rs:254; a way from acts::behind_given comes without it",
             "Gate::pass is a trait's function, and one type's does it, cases.rs:298",
         ]
     );

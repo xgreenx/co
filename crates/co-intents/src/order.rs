@@ -3,6 +3,7 @@
 mod helped;
 
 use crate::{
+    above::GoesOn,
     bound::Left,
     cases::{
         Case,
@@ -36,6 +37,7 @@ use std::{
         Cell,
         RefCell,
     },
+    cmp::Ordering,
     collections::{
         BTreeMap,
         BTreeSet,
@@ -52,18 +54,16 @@ const END: &str = "ops::drop::Drop::drop";
 pub(crate) struct Order<'p, 'f> {
     program: &'p Program<'f>,
     deed: Deed<'f>,
-    /// Of each body whether it may do it, itself or through others.
-    may: Vec<bool>,
+    /// Who may do it, as far as the code names the functions that run.
+    named: Doers<'f>,
+    /// The same with whoever runs a function that the code does not name there, once one that does it is handed on.
+    all: Doers<'f>,
     /// Whether it has done it whenever it comes back.
     always: Vec<bool>,
     /// Where a closure runs that does.
     some_at: BTreeSet<Spot>,
-    /// The types whose traits have a function that may do it, where code that was not read calls those.
-    types: BTreeSet<&'f str>,
     /// Whether a function that may do it is handed on as a value.
     handed: bool,
-    /// Whether the end of a value may do it, where its type does not tell all that it holds.
-    ends: bool,
     known: RefCell<HashMap<usize, Rc<Steps>>>,
     /// What the ways through each function come to; none while that is worked out.
     throughs: RefCell<HashMap<usize, Option<Comes>>>,
@@ -72,6 +72,36 @@ pub(crate) struct Order<'p, 'f> {
     bound: Rc<Left>,
     /// Whether all who may do it were found.
     whole: bool,
+}
+
+/// Who may do a step.
+#[derive(Clone, Default)]
+struct Doers<'f> {
+    /// Of each body whether it may do it, itself or through others.
+    may: Vec<bool>,
+    /// The types whose traits have a function that may do it, where code that was not read calls those.
+    types: BTreeSet<&'f str>,
+    /// Whether the end of a value may do it, where its type does not tell all that it holds.
+    ends: bool,
+}
+
+/// What the search for those who may do a step has seen.
+#[derive(Default)]
+struct Past<'f> {
+    paths: BTreeSet<&'f str>,
+    /// Many functions are of one trait, whose callers are the same for each of them.
+    traits: BTreeSet<&'f str>,
+    /// A call that is given a type which is not told may run a function of each type.
+    any_taken: bool,
+}
+
+/// How a call or the end of a value may do a step.
+struct How {
+    text: String,
+    /// Whether it does only where a function runs that the code does not name.
+    hangs: bool,
+    /// Whether it is handed the function that does.
+    given: bool,
 }
 
 /// The blocks of a body that do a step.
@@ -97,6 +127,8 @@ struct Maybe {
     why: Rc<str>,
     /// What the ways through it come to.
     comes: Comes,
+    /// Whether it is handed a function that does it.
+    given: bool,
 }
 
 impl<'p, 'f> Order<'p, 'f> {
@@ -105,10 +137,12 @@ impl<'p, 'f> Order<'p, 'f> {
             program,
             deed,
             handed: false,
-            ends: false,
-            types: BTreeSet::new(),
+            named: Doers::default(),
+            all: Doers {
+                may: vec![false; program.bodies.len()],
+                ..Doers::default()
+            },
             known: RefCell::new(HashMap::new()),
-            may: vec![false; program.bodies.len()],
             always: vec![false; program.bodies.len()],
             throughs: RefCell::new(HashMap::new()),
             begun: Cell::new(0),
@@ -162,20 +196,44 @@ impl<'p, 'f> Order<'p, 'f> {
         let program = self.program;
         let of = self.deed.of.iter().copied();
         let mut todo: Vec<&str> = of.filter(|path| self.deed.runs(path)).collect();
-        let mut seen: BTreeSet<&str> = todo.iter().copied().collect();
-        for body in self.deed.bodies().chain(self.deed.bodies_perhaps()) {
-            let code = &program.bodies[body];
-            self.may[body] = true;
+        let mut past = Past {
+            paths: todo.iter().copied().collect(),
+            ..Past::default()
+        };
+        let bodies = self.deed.bodies().chain(self.deed.bodies_perhaps());
+        let bodies: Vec<usize> = bodies.collect();
+        todo.extend(self.take_in(bodies, &mut past));
+        self.spread_from(todo, &mut past);
+        self.named = self.all.clone();
+        // Once one is handed on, whoever runs a function without its name may run that one.
+        if self.handed && self.whole {
+            let new = self.take_in(program.unnamed().iter().copied(), &mut past);
+            self.spread_from(new, &mut past);
+        }
+    }
+
+    /// Notes that these bodies may do it, and answers the paths that are new.
+    fn take_in(
+        &mut self,
+        bodies: impl IntoIterator<Item = usize>,
+        past: &mut Past<'f>,
+    ) -> Vec<&'f str> {
+        let mut new = Vec::new();
+        for body in bodies {
+            let code = &self.program.bodies[body];
             self.handed |= code.is_closure();
-            if seen.insert(code.facts.path) {
-                todo.push(code.facts.path);
+            if !mem::replace(&mut self.all.may[body], true)
+                && past.paths.insert(code.facts.path)
+            {
+                new.push(code.facts.path);
             }
         }
-        // Many functions are of one trait, whose callers are the same for each of them.
-        let mut traits_seen = BTreeSet::new();
-        // A call that is given a type which is not told may run a function of each type.
-        let mut any_taken = false;
-        let mut any_unnamed = false;
+        new
+    }
+
+    /// Finds who may run one of these.
+    fn spread_from(&mut self, mut todo: Vec<&'f str>, past: &mut Past<'f>) {
+        let program = self.program;
         while let Some(path) = todo.pop() {
             self.bound.take(1);
             if self.bound.is_over() {
@@ -187,7 +245,7 @@ impl<'p, 'f> Order<'p, 'f> {
                 .iter()
                 .copied()
                 .filter_map(|one| program.bodies[one].facts.implements)
-                .filter(|of| traits_seen.insert(*of))
+                .filter(|of| past.traits.insert(*of))
                 .collect();
             let through = traits.iter().flat_map(|of| program.dynamic(of));
             let handed: Vec<Spot> = traits
@@ -204,7 +262,7 @@ impl<'p, 'f> Order<'p, 'f> {
                 .filter_map(|one| program.maker(one));
             self.handed |= !handed.is_empty();
             let ends = traits.iter().any(|of| fits(END, of));
-            self.ends |= ends;
+            self.all.ends |= ends;
             let untold = ends.then(|| program.ends("")).into_iter().flatten();
             let types: BTreeSet<&str> = program
                 .bodies_of(path)
@@ -212,18 +270,18 @@ impl<'p, 'f> Order<'p, 'f> {
                 .map(|one| &program.bodies[*one].facts)
                 .filter(|one| one.implements.is_some_and(|of| !program.is_read(of)))
                 .filter_map(|one| one.of_type)
-                .filter(|of| self.types.insert(*of))
+                .filter(|of| self.all.types.insert(*of))
                 .collect();
-            let untyped = match types.is_empty() || any_taken {
+            let untyped = match types.is_empty() || past.any_taken {
                 true => Vec::new(),
                 false => program.taken(""),
             };
-            any_taken |= !types.is_empty();
+            past.any_taken |= !types.is_empty();
             let taken = types.iter().copied().flat_map(|of| match of {
                 "" => program.all_taken(),
                 of => program.taken(of),
             });
-            let mut by: BTreeSet<usize> = program
+            let by: BTreeSet<usize> = program
                 .callers(path)
                 .into_iter()
                 .chain(handed)
@@ -236,21 +294,7 @@ impl<'p, 'f> Order<'p, 'f> {
                 .map(|spot| spot.body)
                 .collect();
             self.bound.take(by.len() / 64);
-            while let Some(body) = by.pop_first() {
-                let code = &program.bodies[body];
-                self.handed |= code.is_closure();
-                // Once one is handed on, whoever runs a function without its name may run that one.
-                if self.handed && !any_unnamed {
-                    any_unnamed = true;
-                    by.extend(program.unnamed());
-                }
-                if mem::replace(&mut self.may[body], true) {
-                    continue;
-                }
-                if seen.insert(code.facts.path) {
-                    todo.push(code.facts.path);
-                }
-            }
+            todo.extend(self.take_in(by, past));
         }
     }
 
@@ -304,85 +348,117 @@ impl<'p, 'f> Order<'p, 'f> {
     }
 
     /// How a call may do it without saying so.
-    fn may_run(&self, body: usize, call: &Call<&str>) -> Option<String> {
+    fn may_run(&self, body: usize, call: &Call<&'f str>) -> Option<How> {
+        let of = |by_name| {
+            let (text, given) = self.run_by(by_name, body, call)?;
+            let hangs = !by_name;
+            Some(How { text, hangs, given })
+        };
+        of(true).or_else(|| of(false))
+    }
+
+    /// The same, and whether it is handed the function that does it: `by_name` asks for functions alone that the code names.
+    fn run_by(
+        &self,
+        by_name: bool,
+        body: usize,
+        call: &Call<&'f str>,
+    ) -> Option<(String, bool)> {
         let program = self.program;
+        let who = if by_name { &self.named } else { &self.all };
         let name = || short(call.real);
         let may = |path: &str| {
             self.deed.runs(path)
-                || program.bodies_of(path).iter().any(|one| self.may[*one])
+                || program.bodies_of(path).iter().any(|one| who.may[*one])
         };
-        if program.is_unnamed(call) {
-            return self
-                .handed
-                .then(|| "a function that was handed on runs there".to_owned());
+        if !by_name && program.is_unnamed(call) {
+            let how = || "a function that was handed on runs there".to_owned();
+            return self.handed.then(|| (how(), false));
         }
         if may(call.real) {
-            return Some(format!("{} does it in some cases", name()));
+            return Some((format!("{} does it in some cases", name()), false));
         }
         let behind_trait = || {
-            program.implementing(call.to).into_iter().any(|one| {
-                self.may[one] || self.deed.runs(program.bodies[one].facts.path)
-            })
+            program
+                .implementing(call.to)
+                .into_iter()
+                .any(|one| who.may[one] || self.deed.runs(program.bodies[one].facts.path))
         };
         if call.dynamic && behind_trait() {
-            return Some(format!(
-                "{} is a trait's function, and one type's does it",
-                name()
-            ));
+            let how = format!("{} is a trait's function, and one type's does it", name());
+            return Some((how, false));
         }
         let code = &program.bodies[body];
+        let runs = |value: &Value<&'f str>, may_run: bool| match value {
+            Value::Function(path) | Value::Named(path) if may(path) => true,
+            Value::Function(_) => false,
+            Value::Place(place) => {
+                let held = code.held(place.local);
+                held.runs.iter().copied().any(&may)
+                    || (may_run
+                        && match by_name {
+                            true => program.led(held).runs.into_iter().any(&may),
+                            false => program.leads_on(held, &may),
+                        })
+            }
+            Value::Untold(of) if of.iter().copied().any(&may) => true,
+            Value::Untold(_) | Value::Named(_) | Value::Fixed(_) => may_run && !by_name,
+        };
+        let mut args = call.args.iter().enumerate();
         let given = self.handed
-            && call.args.iter().enumerate().any(|(at, arg)| match arg {
-                Value::Function(path) => may(path),
-                Value::Place(place) => {
-                    let held = code.held(place.local);
-                    held.runs.iter().copied().any(&may)
-                        || (call.may_run(at) && program.leads_on(held, &may))
-                }
-                Value::Untold(of) => of.iter().copied().any(&may) || call.may_run(at),
-                Value::Named(of) => may(of) || call.may_run(at),
-                Value::Fixed(_) => call.may_run(at),
-            });
+            && (args.any(|(at, arg)| runs(arg, call.may_run(at)))
+                || call.by.as_ref().is_some_and(|by| runs(by, true)));
         if given {
-            return Some(format!("{} is handed a function that does it", name()));
+            let how = match by_name {
+                true => format!("{} is handed a function that does it", name()),
+                false => format!("{} may run a function out of what it is given", name()),
+            };
+            return Some((how, true));
         }
         let given = |of: &&&str| {
-            self.types.contains(**of)
-                || self.types.contains("")
-                || (of.is_empty() && !self.types.is_empty())
+            who.types.contains(**of)
+                || who.types.contains("")
+                || (of.is_empty() && !who.types.is_empty())
         };
         // The code of one that was read tells what it runs.
         if self.reads(call) {
             return None;
         }
         let of = call.types.iter().find(given)?;
-        Some(match *of {
+        let how = match *of {
             "" => format!("{} may run a trait's function that does it", name()),
             of => format!(
                 "{} may run a function of {} that does it",
                 name(),
                 short(of)
             ),
-        })
+        };
+        Some((how, false))
     }
 
     /// What the end of a value's life at the end of this block runs, where that may do it.
-    fn ends(&self, block: &Block<&str>) -> Option<String> {
+    fn ends(&self, block: &Block<&str>) -> Option<How> {
         let End::Drop { runs, .. } = &block.end else {
             return None;
         };
-        let may = |path: &&&str| {
-            (path.is_empty() && self.ends)
-                || self.deed.runs(path)
-                || self
-                    .program
-                    .bodies_of(path)
-                    .iter()
-                    .any(|one| self.may[*one])
+        let ends = |who: &Doers<'f>| {
+            let mut runs = runs.iter().copied();
+            runs.find(|path| {
+                let bodies = self.program.bodies_of(path);
+                (path.is_empty() && who.ends)
+                    || self.deed.runs(path)
+                    || bodies.iter().any(|one| who.may[*one])
+            })
         };
-        Some(match *runs.iter().find(may)? {
+        let named = ends(&self.named);
+        let text = match named.or_else(|| ends(&self.all))? {
             "" => "a value ends, and what it holds may do it".to_owned(),
             path => format!("a value ends, and {} does it", short(path)),
+        };
+        Some(How {
+            text,
+            hangs: named.is_none(),
+            given: false,
         })
     }
 
@@ -414,6 +490,7 @@ impl<'p, 'f> Order<'p, 'f> {
                 at: spot.at,
                 why: why.into(),
                 comes: Comes::open(),
+                given: false,
             });
         }
         for (block, one) in code.blocks().iter().enumerate() {
@@ -421,27 +498,34 @@ impl<'p, 'f> Order<'p, 'f> {
             if sure.get(&block).is_some_and(|sure| sure.last == end.at) {
                 continue;
             }
-            let how = match &one.end {
-                End::Call(call) => self.may_run(body, call).map(|how| {
-                    let comes = match self.looks_into(body, call) {
-                        Some(one) => self.through(one),
-                        None => Comes {
-                            done: self.some_at.contains(&end).then_some(end),
-                            ..Comes::open()
-                        },
-                    };
-                    (how, comes)
-                }),
-                _ => self.ends(one).map(|how| (how, Comes::open())),
+            let called = match &one.end {
+                End::Call(call) => Some(call),
+                _ => None,
             };
-            if let Some((how, comes)) = how {
-                let why = format!("{how}, {}", program.told(end));
-                maybe.entry(block).or_default().push(Maybe {
-                    at: end.at,
-                    why: why.into(),
-                    comes,
-                });
-            }
+            let how = called.map_or_else(|| self.ends(one), |of| self.may_run(body, of));
+            let Some(How { text, hangs, given }) = how else {
+                continue;
+            };
+            let why: Rc<str> = format!("{text}, {}", program.told(end)).into();
+            let inside = called.and_then(|call| self.looks_into(body, call));
+            let comes = match inside {
+                Some(one) if given && !hangs => self.through(one).as_handed(),
+                Some(one) => self.through(one),
+                None if hangs => Comes {
+                    behind: Some(Rc::clone(&why)),
+                    ..Comes::default()
+                },
+                None => Comes {
+                    done: self.some_at.contains(&end).then_some(end),
+                    ..Comes::open()
+                },
+            };
+            maybe.entry(block).or_default().push(Maybe {
+                at: end.at,
+                why,
+                comes,
+                given: given && !hangs,
+            });
         }
         let steps = Rc::new(Steps { maybe, sure });
         self.known.borrow_mut().insert(body, Rc::clone(&steps));
@@ -460,6 +544,13 @@ impl<'p, 'f> Order<'p, 'f> {
         Some(Rc::clone(&maybe.why))
     }
 
+    /// Whether the call at the end of a block is handed a function that does it.
+    fn is_handed(&self, body: usize, block: usize) -> bool {
+        let steps = self.steps(body);
+        let mut maybe = steps.maybe.get(&block).into_iter().flatten();
+        maybe.any(|maybe| maybe.given)
+    }
+
     /// The function of ours whose code tells all that a call may do.
     fn looks_into(&self, body: usize, call: &Call<&str>) -> Option<usize> {
         let called = self.program.body(body, call.real)?;
@@ -469,26 +560,35 @@ impl<'p, 'f> Order<'p, 'f> {
 
     /// What the ways through a function come to.
     fn through(&self, body: usize) -> Comes {
-        if let Some(known) = self.throughs.borrow().get(&body) {
-            return known.clone().unwrap_or_else(Comes::open);
+        let known = self.throughs.borrow().get(&body).cloned();
+        if let Some(Some(known)) = known {
+            return known;
         }
         self.take_for(body);
-        // One that is begun waits inside of each that it runs.
-        if self.begun.get() >= INSIDE
-            || self.bound.is_over()
-            || self.untold(body).is_some()
-        {
+        if self.bound.is_over() {
             return Comes::open();
+        }
+        // One that is begun waits inside of each that it runs.
+        if known.is_some() || self.begun.get() >= INSIDE || self.untold(body).is_some() {
+            return match self.named.may[body] {
+                true => Comes::open(),
+                false => Comes {
+                    behind: self.unnamed_in(body),
+                    ..Comes::default()
+                },
+            };
         }
         self.throughs.borrow_mut().insert(body, None);
         self.begun.set(self.begun.get() + 1);
         let code = &self.program.bodies[body];
         let steps = self.steps(body);
         let mut comes = Comes::default();
-        let mut seen = vec![false; code.blocks().len()];
-        let mut todo = vec![0];
-        'blocks: while let Some(block) = todo.pop() {
-            if mem::replace(&mut seen[block], true) {
+        // Of each block whether a way came there, and whether one came behind a call that names no function.
+        let mut seen = vec![[false; 2]; code.blocks().len()];
+        let mut todo = vec![(0, None)];
+        'blocks: while let Some((block, mut behind)) = todo.pop() {
+            let lane = usize::from(behind.is_some());
+            if mem::replace(&mut seen[block][lane], true) {
                 continue;
             }
             if let Some(sure) = steps.sure.get(&block) {
@@ -499,21 +599,71 @@ impl<'p, 'f> Order<'p, 'f> {
                 });
                 continue;
             }
+            let mut free = behind.is_none();
             for maybe in steps.maybe.get(&block).into_iter().flatten() {
-                comes.done = comes.done.or(maybe.comes.done);
-                if maybe.comes.open.is_some() {
+                let inside = &maybe.comes;
+                comes.done = comes.done.or(inside.done);
+                if inside.open.is_some() {
                     comes.open.get_or_insert_with(|| Rc::clone(&maybe.why));
                 }
-                if !maybe.comes.free {
+                behind = match inside.free {
+                    true => behind.or_else(|| inside.behind.clone()),
+                    false => inside.behind.clone(),
+                };
+                free &= inside.free;
+                if !free && behind.is_none() {
                     continue 'blocks;
                 }
             }
-            comes.free |= matches!(code.blocks()[block].end, End::Return);
-            todo.extend(code.next(block));
+            let behind = behind.map(Some);
+            let ways = free.then_some(None).into_iter().chain(behind);
+            for behind in ways {
+                if matches!(code.blocks()[block].end, End::Return) {
+                    match &behind {
+                        Some(call) => {
+                            comes.behind.get_or_insert_with(|| Rc::clone(call));
+                        }
+                        None => comes.free = true,
+                    }
+                }
+                todo.extend(
+                    code.next(block)
+                        .into_iter()
+                        .map(|next| (next, behind.clone())),
+                );
+            }
         }
         self.begun.set(self.begun.get() - 1);
         self.throughs.borrow_mut().insert(body, Some(comes.clone()));
         comes
+    }
+
+    /// The call by which a body may do it that names no function: its own, or that of a function that it runs.
+    fn unnamed_in(&self, body: usize) -> Option<Rc<str>> {
+        let mut seen = BTreeSet::from([body]);
+        let mut todo = vec![body];
+        while let Some(body) = todo.pop() {
+            let code = &self.program.bodies[body];
+            for (block, one) in code.blocks().iter().enumerate() {
+                let (how, inside) = match &one.end {
+                    End::Call(call) => {
+                        (self.may_run(body, call), self.looks_into(body, call))
+                    }
+                    _ => (self.ends(one), None),
+                };
+                match (how, inside) {
+                    (None, _) => {}
+                    (Some(_), Some(one)) => {
+                        todo.extend(seen.insert(one).then_some(one));
+                    }
+                    (Some(how), None) => {
+                        let at = self.program.told(code.end_of(body, block));
+                        return Some(format!("{}, {at}", how.text).into());
+                    }
+                }
+            }
+        }
+        None
     }
 
     /// Why nothing is told of the order of the steps in a body.
@@ -540,16 +690,61 @@ impl<'p, 'f> Order<'p, 'f> {
 /// How far a way through a body has come, before a place.
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 enum Came {
-    /// It has done none of the steps; each bit stands for a call of the body whose answer's case it has not asked for.
-    Free(u64),
+    /// It has done none of the steps, as far as the code names what runs.
+    Free(Free),
     Open(Rc<str>),
     Done(Spot),
+}
+
+/// A way that has done none of the steps.
+#[derive(Clone, Default, PartialEq, Eq, PartialOrd, Ord)]
+struct Free {
+    /// Each bit stands for a call of the body whose answer's case it has not asked for.
+    asked: u64,
+    behind: Unnamed,
+}
+
+/// The first call on a way that names no function and may have done a step. Two ways are alike where both have one.
+#[derive(Clone, Default)]
+struct Unnamed(Option<Rc<str>>);
+
+impl PartialEq for Unnamed {
+    fn eq(&self, other: &Self) -> bool {
+        self.cmp(other).is_eq()
+    }
+}
+
+impl Eq for Unnamed {}
+
+impl PartialOrd for Unnamed {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for Unnamed {
+    fn cmp(&self, other: &Self) -> Ordering {
+        self.0.is_some().cmp(&other.0.is_some())
+    }
+}
+
+impl Came {
+    /// The same way behind this call.
+    fn behind(self, call: &Rc<str>) -> Self {
+        match self {
+            Self::Free(mut free) => {
+                free.behind.0.get_or_insert_with(|| Rc::clone(call));
+                Self::Free(free)
+            }
+            came => came,
+        }
+    }
 }
 
 /// All that the ways to a place have come to. Of those that say the same the first stays.
 #[derive(Clone, Default)]
 struct CameTo {
-    free: BTreeSet<u64>,
+    free: BTreeSet<Free>,
     open: Option<Rc<str>>,
     done: Option<Spot>,
 }
@@ -561,9 +756,7 @@ impl CameTo {
     /// `came` as it is told here: where too many differ already, a new one is not known.
     fn fitted(&self, came: Came) -> Came {
         match came {
-            Came::Free(asked)
-                if self.free.len() >= MOST && !self.free.contains(&asked) =>
-            {
+            Came::Free(free) if self.free.len() >= MOST && !self.free.contains(&free) => {
                 Came::Open("too many answers on the way to it are not looked at".into())
             }
             came => came,
@@ -572,7 +765,7 @@ impl CameTo {
 
     fn add(&mut self, came: Came) -> bool {
         match came {
-            Came::Free(asked) => self.free.insert(asked),
+            Came::Free(free) => self.free.insert(free),
             Came::Open(why) => {
                 let new = self.open.is_none();
                 self.open.get_or_insert(why);
@@ -587,7 +780,7 @@ impl CameTo {
     }
 
     fn all(&self) -> impl Iterator<Item = Came> {
-        let free = self.free.iter().map(|asked| Came::Free(*asked));
+        let free = self.free.iter().cloned().map(Came::Free);
         free.chain(self.open.clone().map(Came::Open))
             .chain(self.done.map(Came::Done))
     }
@@ -615,7 +808,7 @@ struct Going<'s> {
 impl Going<'_> {
     /// The way once the call at the block's end has answered, where the case of its answer counts.
     fn asks(&self, came: Came, step: Option<usize>) -> Came {
-        let Came::Free(asked) = came else {
+        let Came::Free(mut free) = came else {
             return came;
         };
         let block = self.until.block;
@@ -624,7 +817,10 @@ impl Going<'_> {
             .iter()
             .position(|site| *site == Site { block, step });
         match bit.and_then(|bit| 1u64.checked_shl(u32::try_from(bit).ok()?)) {
-            Some(bit) => Came::Free(asked | bit),
+            Some(bit) => {
+                free.asked |= bit;
+                Came::Free(free)
+            }
             None => Came::Open("one function asks for too many cases".into()),
         }
     }
@@ -669,14 +865,14 @@ impl<'p, 'f> Behind<'p, 'f> {
         }
     }
 
-    /// What the ways from the start of its function to `spot` say, and whether one of them says nothing.
-    pub(crate) fn here(&self, spot: Spot) -> (Ways<'p, 'f>, bool) {
+    /// What the ways from the start of its function to `spot` say, and how those go on that say nothing.
+    pub(crate) fn here(&self, spot: Spot) -> (Ways<'p, 'f>, GoesOn) {
         let program = self.program;
         let item = program.bodies[spot.body].facts.item;
         if self.within.contains(item) {
             return (
                 Ways::yes(move || format!("it runs in {}", short(item))),
-                false,
+                GoesOn::default(),
             );
         }
         let untold = self
@@ -684,7 +880,7 @@ impl<'p, 'f> Behind<'p, 'f> {
             .iter()
             .find_map(|one| one.order.untold(spot.body));
         if let Some(why) = untold {
-            return (Ways::open(move || why.clone()), false);
+            return (Ways::open(move || why.clone()), GoesOn::default());
         }
         let entered = self.entered(spot.body);
         let sites = self.sites(spot.body);
@@ -703,12 +899,24 @@ impl<'p, 'f> Behind<'p, 'f> {
         if let Some(why) = came.open {
             ways.add(Ways::open(move || why.to_string()));
         }
-        if came.free.iter().any(|asked| *asked != 0) {
+        if came.free.iter().any(|free| free.asked != 0) {
             ways.add(Ways::open(|| {
                 "the case of its answer is not asked for on a way to it".to_owned()
             }));
         }
-        (ways, came.free.contains(&0))
+        let free = came.free.iter().filter(|free| free.asked == 0);
+        let goes_on =
+            free.fold(GoesOn::default(), |goes_on, free| match &free.behind.0 {
+                Some(call) => GoesOn {
+                    behind: Some(Rc::clone(call)),
+                    ..goes_on
+                },
+                None => GoesOn {
+                    free: true,
+                    ..goes_on
+                },
+            });
+        (ways, goes_on)
     }
 
     /// How a run before this one of what the call at `spot` runs may have done one of the steps.
@@ -758,7 +966,7 @@ impl<'p, 'f> Behind<'p, 'f> {
             let came = self.past_sure(number, &mut going, came)?;
             self.past_maybe(number, &mut going, came)
         });
-        let last = all.and_then(|came| self.past_helper(&going, came));
+        let last = all.and_then(|came| self.past_helper(&mut going, came));
         going.more.extend(last);
         going.more
     }
@@ -814,38 +1022,53 @@ impl<'p, 'f> Behind<'p, 'f> {
         going: &mut Going<'_>,
         came: Came,
     ) -> Option<Came> {
-        let comes = match gave {
+        let comes = &maybe.comes;
+        let hangs_alone = comes.done.is_none() && comes.open.is_none();
+        let comes = match gave && !hangs_alone {
             true => &Comes::open(),
-            false => &maybe.comes,
+            false => comes,
         };
         going.more.extend(comes.done.map(Came::Done));
         if !matches!(came, Came::Free(_)) {
             return Some(came);
         }
-        let open = Came::Open(Rc::clone(&maybe.why));
-        match (comes.free, comes.open.is_some()) {
-            (true, true) => {
-                going.more.push(open);
-                Some(came)
-            }
-            (true, false) => Some(came),
-            (false, true) => Some(open),
-            // Each of its ways does it, or none comes back.
-            (false, false) => None,
-        }
+        let open = comes.open.as_ref();
+        let open = open.map(|_| Came::Open(Rc::clone(&maybe.why)));
+        let behind = comes.behind.as_ref().map(|call| came.clone().behind(call));
+        let free = comes.free.then_some(came);
+        // Where there is none, each of its ways does it, or none comes back.
+        let mut ways = [open, behind, free].into_iter().flatten();
+        let last = ways.next_back();
+        going.more.extend(ways);
+        last
     }
 
     /// The same through a function of ours that does a step whose case is asked for.
-    fn past_helper(&self, going: &Going<'_>, came: Came) -> Option<Came> {
+    fn past_helper(&self, going: &mut Going<'_>, came: Came) -> Option<Came> {
         let Some(helper) = going.helper else {
             return Some(came);
         };
         let helped = self.helped(helper);
-        match (helped.done, helped.free || helped.open) {
+        let Spot { body, block, .. } = going.until;
+        let mut steps = self.steps.iter();
+        let handed = steps.any(|one| one.order.is_handed(body, block));
+        let open = helped.open || (handed && helped.behind.is_some());
+        let others = helped.free || open || helped.behind.is_some();
+        match (helped.done, others) {
             (Some(at), false) => Some(Came::Done(at)),
             (Some(_), true) if !helped.when.is_empty() => Some(going.asks(came, None)),
             (None, false) => None,
-            (None, true) if !helped.open => Some(came),
+            (None, true) if !open => {
+                let behind = helped.behind.as_ref();
+                let behind = behind.map(|call| came.clone().behind(call));
+                match helped.free {
+                    true => {
+                        going.more.extend(behind);
+                        Some(came)
+                    }
+                    false => behind,
+                }
+            }
             _ => Some(match came {
                 Came::Free(_) => {
                     Came::Open(self.why_inside(going.until.body, going.until.block))
@@ -879,7 +1102,7 @@ impl<'p, 'f> Behind<'p, 'f> {
         let sites = self.sites(body);
         let turns = self.turns(body, &sites);
         let mut at = vec![CameTo::default(); code.blocks().len()];
-        let first = Came::Free(0);
+        let first = Came::Free(Free::default());
         at[0].add(first.clone());
         let mut todo = vec![(0, first)];
         while let Some((block, came)) = todo.pop() {
@@ -983,6 +1206,8 @@ struct Comes {
     open: Option<Rc<str>>,
     /// Whether one of them does none of the steps.
     free: bool,
+    /// The call that names no function and may do one, on a way that does none beside it.
+    behind: Option<Rc<str>>,
 }
 
 impl Comes {
@@ -994,14 +1219,27 @@ impl Comes {
         }
     }
 
+    /// The same where whoever runs it hands it a function that does a step.
+    fn as_handed(mut self) -> Self {
+        self.open = self.open.or(self.behind.take());
+        self
+    }
+
     fn add(&mut self, other: &Self) -> bool {
-        let before = (self.done.is_some(), self.open.is_some(), self.free);
+        let said = |one: &Self| {
+            let behind = one.behind.is_some();
+            (one.done.is_some(), one.open.is_some(), one.free, behind)
+        };
+        let before = said(self);
         self.done = self.done.or(other.done);
         if self.open.is_none() {
             self.open.clone_from(&other.open);
         }
+        if self.behind.is_none() {
+            self.behind.clone_from(&other.behind);
+        }
         self.free |= other.free;
-        before != (self.done.is_some(), self.open.is_some(), self.free)
+        before != said(self)
     }
 }
 
@@ -1021,13 +1259,13 @@ impl<'p, 'f> Onward<'p, 'f> {
         }
     }
 
-    /// What the ways behind `spot` say, and whether one of them says nothing.
-    pub(crate) fn behind(&self, spot: Spot) -> (Ways<'p, 'f>, bool) {
+    /// What the ways behind `spot` say, and how those go on that say nothing.
+    pub(crate) fn behind(&self, spot: Spot) -> (Ways<'p, 'f>, GoesOn) {
         self.from(spot, spot.at + 1)
     }
 
     /// The same of a function from its start on.
-    pub(crate) fn through(&self, body: usize) -> (Ways<'p, 'f>, bool) {
+    pub(crate) fn through(&self, body: usize) -> (Ways<'p, 'f>, GoesOn) {
         let start = Spot {
             body,
             block: 0,
@@ -1041,11 +1279,11 @@ impl<'p, 'f> Onward<'p, 'f> {
         self.steps.iter().find_map(|one| one.does_at(spot))
     }
 
-    fn from(&self, spot: Spot, at: usize) -> (Ways<'p, 'f>, bool) {
+    fn from(&self, spot: Spot, at: usize) -> (Ways<'p, 'f>, GoesOn) {
         let program = self.program;
         let untold = self.steps.iter().find_map(|one| one.untold(spot.body));
         if let Some(why) = untold {
-            return (Ways::open(move || why.clone()), false);
+            return (Ways::open(move || why.clone()), GoesOn::default());
         }
         let entered = self.entered(spot.body);
         let comes = self.pass(Spot { at, ..spot }, &entered, true);
@@ -1058,7 +1296,11 @@ impl<'p, 'f> Onward<'p, 'f> {
         if let Some(why) = comes.open {
             ways.add(Ways::open(move || why.to_string()));
         }
-        (ways, comes.free)
+        let goes_on = GoesOn {
+            free: comes.free,
+            behind: comes.behind,
+        };
+        (ways, goes_on)
     }
 
     /// What the ways come to that go on from `spot` on, where `opens` says whether what may do a step makes it open: that
@@ -1089,10 +1331,15 @@ impl<'p, 'f> Onward<'p, 'f> {
             let maybe = steps.maybe.get(&block).into_iter().flatten().rev();
             for maybe in maybe.filter(|maybe| maybe.at >= from) {
                 // Where each way behind it does the step, it says nothing more. One that never ends says nothing either.
-                let all_do = behind.done.is_some() && !behind.free;
-                if opens && !all_do && maybe.comes.open.is_some() {
+                let goes_on = behind.free || behind.behind.is_some();
+                let all_do = behind.done.is_some() && !goes_on;
+                let call = maybe.comes.behind.as_ref();
+                let is_open = maybe.comes.open.is_some() || (call.is_some() && !goes_on);
+                if opens && !all_do && is_open {
                     behind.open.get_or_insert_with(|| Rc::clone(&maybe.why));
                 }
+                let inner = behind.behind.take().filter(|_| maybe.comes.free);
+                behind.behind = call.filter(|_| goes_on).cloned().or(inner);
                 behind.free &= maybe.comes.free;
                 behind.done = behind.done.or(maybe.comes.done);
             }

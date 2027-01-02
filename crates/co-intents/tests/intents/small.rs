@@ -885,3 +885,81 @@ pub fn set_perhaps_twice(t: &mut Mark, n: u32) {
     t.at = 1;
     t.set_perhaps(n);
 }
+pub struct Hook {
+    run: fn(&Db),
+}
+fn saves(s: &Db) {
+    s.save();
+}
+fn commits(s: &Db) {
+    let _ = s.commit();
+}
+pub fn hooks() -> [Hook; 2] {
+    [Hook { run: saves }, Hook { run: commits }]
+}
+pub fn hooked(s: &Db, h: &Hook) {
+    (h.run)(s);
+    s.act("jj");
+}
+pub fn hooked_and_saved(s: &Db, h: &Hook) {
+    (h.run)(s);
+    s.save();
+    s.act("kk");
+}
+pub fn hooked_on_one_way(s: &Db, h: &Hook, n: u32) {
+    if n > 1 {
+        (h.run)(s);
+    }
+    s.act("ll");
+}
+pub fn hooked_or_saved(s: &Db, h: &Hook, n: u32) {
+    if n > 1 {
+        (h.run)(s);
+    } else {
+        s.save();
+    }
+    s.act("mm");
+}
+pub fn hooked_by_name(s: &Db) {
+    let run: fn(&Db) = saves;
+    run(s);
+    s.act("nn");
+}
+pub fn hooked_or_by_name(s: &Db, h: &Hook, n: u32) {
+    if n > 1 {
+        (h.run)(s);
+    } else {
+        let run: fn(&Db) = saves;
+        run(s);
+    }
+    s.act("oo");
+}
+pub fn hooked_behind(s: &Db, h: &Hook) {
+    s.act("pp");
+    (h.run)(s);
+}
+fn runs_again(s: &Db, h: &Hook, n: u32) {
+    if n > 0 {
+        runs_again(s, h, n - 1);
+    }
+    (h.run)(s);
+}
+pub fn hooked_again(s: &Db, h: &Hook) {
+    runs_again(s, h, 2);
+    s.act("qq");
+}
+pub fn hooked_and_committed(s: &Db, h: &Hook) {
+    (h.run)(s);
+    if s.commit().is_ok() {
+        s.act("rr");
+    }
+}
+fn below_a_hook(s: &Db) {
+    s.act("ss");
+}
+pub fn hooked_above(s: &Db, h: &Hook, n: u32) {
+    if n > 1 {
+        (h.run)(s);
+    }
+    below_a_hook(s);
+}

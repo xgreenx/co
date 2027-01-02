@@ -3,7 +3,9 @@
 use super::{
     Says::{
         Holds,
+        HoldsUnless,
         Not,
+        NotUnless,
         Open,
     },
     lay_all,
@@ -620,4 +622,88 @@ fn a_step_finds_the_next_one_right_behind_it() {
         then("set_perhaps_twice", "not then"),
         told([("set_perhaps", Holds), ("set_perhaps_twice", Not)])
     );
+}
+
+/// A call that names no function may do the step: both answers then hang on that call alone.
+#[test]
+fn an_answer_that_hangs_on_an_unnamed_call_says_so() {
+    for (function, must, truth) in [
+        ("hooked", "after", NotUnless),
+        ("hooked", "not after", HoldsUnless),
+        // It is done in any case, or not done on a way that has no such call.
+        ("hooked_and_saved", "after", Holds),
+        ("hooked_and_saved", "not after", Not),
+        ("hooked_on_one_way", "after", Not),
+        ("hooked_on_one_way", "not after", HoldsUnless),
+        ("hooked_or_saved", "after", NotUnless),
+        ("hooked_or_saved", "not after", Not),
+        // The code names what runs there, so more than that call is not known.
+        ("hooked_by_name", "after", Open),
+        ("hooked_by_name", "not after", Open),
+        // One way without it settles a no. A yes needs every way.
+        ("hooked_or_by_name", "after", NotUnless),
+        ("hooked_or_by_name", "not after", Open),
+        ("hooked_behind", "then", NotUnless),
+        ("hooked_behind", "not then", HoldsUnless),
+        ("hooked_again", "after", NotUnless),
+        ("hooked_again", "not after", HoldsUnless),
+        ("below_a_hook", "after", Not),
+        ("below_a_hook", "not after", HoldsUnless),
+    ] {
+        assert_eq!(
+            says(&format!(
+                "find call of Db::act\nwhere in {function}\nmust {must} call of Db::save"
+            )),
+            told([(function, truth)]),
+            "{must}"
+        );
+    }
+}
+
+#[test]
+fn a_case_hangs_on_an_unnamed_call_only_where_nobody_asks_for_it() {
+    for (function, must, truth) in [
+        ("hooked", "after call of Db::commit gave Ok", NotUnless),
+        (
+            "hooked_and_committed",
+            "after call of Db::commit gave Ok",
+            Holds,
+        ),
+        (
+            "hooked",
+            "after call of Db::save here or after call of Db::commit gave Ok",
+            NotUnless,
+        ),
+    ] {
+        assert_eq!(
+            says(&format!(
+                "find call of Db::act\nwhere in {function}\nmust {must}"
+            )),
+            told([(function, truth)]),
+            "{must}"
+        );
+    }
+}
+
+/// Neither counts as a yes or a no, and the text shows each with its call.
+#[test]
+fn what_hangs_on_an_unnamed_call_is_told_apart() {
+    for (must, unless, shown) in [
+        ("after", (0, 1), "  no unless   small.rs:"),
+        ("not after", (1, 0), "  yes unless  small.rs:"),
+    ] {
+        let answer = run(&format!(
+            "find call of Db::act\nwhere in hooked\nmust {must} call of Db::save"
+        ));
+        assert_eq!(answer.counted(), (0, 0, 0), "{answer}");
+        assert_eq!(answer.unless(), unless, "{answer}");
+        assert_eq!(answer.outcome(), Outcome::Open, "{answer}");
+        let text = answer.to_string();
+        let line = text.lines().find(|line| line.starts_with(shown));
+        let line = line.unwrap_or_else(|| panic!("{text}"));
+        assert!(
+            line.contains(": a function that was handed on runs there, small.rs:"),
+            "{line}"
+        );
+    }
 }

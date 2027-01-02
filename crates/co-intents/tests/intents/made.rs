@@ -6,7 +6,9 @@ use super::{
     Says::{
         self,
         Holds,
+        HoldsUnless,
         Not,
+        NotUnless,
         Open,
     },
     told,
@@ -144,6 +146,8 @@ fn says(drafts: Vec<Draft>, check: &str) -> (Vec<(String, Says)>, bool) {
         let says = match place.truth {
             Truth::Holds => Holds,
             Truth::DoesNotHold(_) => Not,
+            Truth::HoldsUnless(_) => HoldsUnless,
+            Truth::DoesNotHoldUnless(_) => NotUnless,
             Truth::NotKnown(_) => Open,
         };
         let name = place.function.rsplit("::").next().unwrap_or_default();

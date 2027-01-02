@@ -3,7 +3,9 @@
 use super::{
     Says::{
         Holds,
+        HoldsUnless,
         Not,
+        NotUnless,
         Open,
     },
     says,
@@ -199,7 +201,7 @@ fn what_a_static_runs_at_its_first_use_is_not_known() {
         ("first_local_cell", Open, Open),
         ("first_in_another", Open, Open),
         ("first_by_any", Open, Open),
-        ("first_by_any_lazy", Open, Open),
+        ("first_by_any_lazy", NotUnless, HoldsUnless),
         ("first_after", Not, Holds),
         ("first_behind_itself", Holds, Not),
     ] {
@@ -309,13 +311,18 @@ fn what_runs_without_its_name_is_not_known() {
         "by_type",
         "by_async_closure",
     ] {
-        // Of an `Option` or an enum one way goes by without it.
-        let must = match function {
-            "by_option" | "by_enum" => Not,
-            _ => Open,
+        let (must, must_not) = match function {
+            // One way goes by without it.
+            "by_option" | "by_enum" => (Not, HoldsUnless),
+            // A constant names it.
+            "by_table" | "by_static" | "by_local" | "by_async_closure" => (Open, Open),
+            _ => (NotUnless, HoldsUnless),
         };
         assert_eq!(says(function, "must", "step"), told([(function, must)]));
-        assert_eq!(says(function, "must not", "step"), told([(function, Open)]));
+        assert_eq!(
+            says(function, "must not", "step"),
+            told([(function, must_not)])
+        );
         // The same function where nobody hands the step on.
         assert_eq!(says(function, "must", "apart"), told([(function, Not)]));
         assert_eq!(

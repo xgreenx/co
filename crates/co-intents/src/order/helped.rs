@@ -3,6 +3,7 @@
 use super::{
     Behind,
     Came,
+    Free,
     INSIDE,
     MOST,
     Turn,
@@ -49,6 +50,8 @@ pub(crate) struct Helped {
     pub(crate) free: bool,
     /// Whether that is not known of one.
     pub(crate) open: bool,
+    /// The call that names no function and may have done one, where one has done none beside it.
+    pub(crate) behind: Option<Rc<str>>,
     /// The cases that it gives only where it has done one.
     pub(crate) when: Vec<When>,
 }
@@ -146,10 +149,10 @@ impl<'f> Behind<'_, 'f> {
     pub(crate) fn helped(&self, body: usize) -> Rc<Helped> {
         if let Some(known) = self.helps.borrow().get(&body) {
             // One that runs itself is not followed again.
-            return known.clone().unwrap_or_else(|| Rc::new(Helped::open()));
+            return known.clone().unwrap_or_else(|| Rc::new(self.unknown(body)));
         }
         if self.begun.get() >= INSIDE {
-            return Rc::new(Helped::open());
+            return Rc::new(self.unknown(body));
         }
         self.helps.borrow_mut().insert(body, None);
         self.begun.set(self.begun.get() + 1);
@@ -161,28 +164,49 @@ impl<'f> Behind<'_, 'f> {
         helped
     }
 
+    /// What is said of a function that is not followed: where nothing in it names one that does a step, it hangs on a call
+    /// that names none.
+    fn unknown(&self, body: usize) -> Helped {
+        let mut asked = self.steps.iter().map(|one| &one.order);
+        let mut behind = None;
+        let named = asked.any(|order| {
+            behind = behind.take().or_else(|| order.unnamed_in(body));
+            order.named.may[body]
+        });
+        match named || behind.is_none() {
+            true => Helped::open(),
+            false => Helped {
+                behind,
+                ..Helped::default()
+            },
+        }
+    }
+
     fn work_out(&self, body: usize) -> Helped {
         for step in &self.steps {
             step.order.take_for(body);
-            if step.order.bound.is_over() || step.order.untold(body).is_some() {
+            if step.order.bound.is_over() {
                 return Helped::open();
+            }
+            if step.order.untold(body).is_some() {
+                return self.unknown(body);
             }
         }
         let code = &self.program.bodies[body];
         if code.may_be_changed(0) {
-            return Helped::open();
+            return self.unknown(body);
         }
         let sites = self.sites(body);
         let turns = self.turns(body, &sites);
         let mut exits = BTreeSet::new();
         let mut differ = vec![0; code.blocks().len()];
-        let first = (0, Came::Free(0), Said::Untold);
+        let first = (0, Came::Free(Free::default()), Said::Untold);
         let mut seen = BTreeSet::from([first.clone()]);
         let mut todo = vec![first];
         while let Some((block, came, said)) = todo.pop() {
             differ[block] += 1;
             if differ[block] > MOST {
-                return Helped::open();
+                return self.unknown(body);
             }
             let said = code.said(Some((self.program, body)), block).unwrap_or(said);
             let end = Spot {
@@ -217,12 +241,17 @@ impl<'f> Behind<'_, 'f> {
                 Came::Done(at) => {
                     helped.done.get_or_insert(*at);
                 }
-                Came::Free(0) => helped.free = true,
+                Came::Free(Free { asked: 0, behind }) => match &behind.0 {
+                    Some(call) => {
+                        helped.behind.get_or_insert_with(|| Rc::clone(call));
+                    }
+                    None => helped.free = true,
+                },
                 Came::Free(_) | Came::Open(_) => helped.open = true,
             }
             // Its caller asks for the case of that step.
-            if let (Came::Free(asked), Said::Of { block, .. }) = (came, said)
-                && *asked != 0
+            if let (Came::Free(free), Said::Of { block, .. }) = (came, said)
+                && free.asked != 0
                 && sites.iter().any(|site| site.block == *block)
             {
                 helped
@@ -230,7 +259,8 @@ impl<'f> Behind<'_, 'f> {
                     .get_or_insert(self.program.bodies[body].end_of(body, *block));
             }
         }
-        if helped.done.is_none() || !(helped.free || helped.open) {
+        let others = helped.free || helped.open || helped.behind.is_some();
+        if helped.done.is_none() || !others {
             return helped;
         }
         let known = KNOWN.iter().map(|name| Case(vec![(*name).to_owned()]));
@@ -271,7 +301,7 @@ impl<'f> Behind<'_, 'f> {
             let gives = || match (came, said) {
                 (Came::Done(_), _) => Some(!is_it),
                 (
-                    Came::Free(asked),
+                    Came::Free(free),
                     Said::Of {
                         block,
                         whole,
@@ -280,7 +310,7 @@ impl<'f> Behind<'_, 'f> {
                 ) => {
                     let sites = sites.iter().enumerate();
                     let asked = sites.filter(|(bit, site)| {
-                        site.block == *block && asked & (1 << bit) != 0
+                        site.block == *block && free.asked & (1 << bit) != 0
                     });
                     let case = match turned {
                         true => &case.swapped(),
@@ -295,7 +325,7 @@ impl<'f> Behind<'_, 'f> {
                     others |= gives()?;
                     some = true;
                 }
-                false => others |= !matches!(came, Came::Free(0)),
+                false => others |= *came != Came::Free(Free::default()),
             }
         }
         some.then_some(others)
@@ -453,10 +483,13 @@ impl Turns {
         turns.try_fold(came, |came, (bit, turn)| match (turn, came) {
             (_, came @ Came::Done(_)) => Some(came),
             // Only that call's answer can be this case there, and the way has none or saw that it is another.
-            (Turn::Right(_), Came::Free(asked)) if asked & bit == 0 => None,
-            (_, Came::Free(asked)) if asked & bit == 0 => Some(Came::Free(asked)),
+            (Turn::Right(_), Came::Free(free)) if free.asked & bit == 0 => None,
+            (_, Came::Free(free)) if free.asked & bit == 0 => Some(Came::Free(free)),
             (Turn::Right(at), _) => Some(Came::Done(*at)),
-            (Turn::Wrong, Came::Free(asked)) => Some(Came::Free(asked & !bit)),
+            (Turn::Wrong, Came::Free(mut free)) => {
+                free.asked &= !bit;
+                Some(Came::Free(free))
+            }
             (Turn::Open(why), Came::Free(_)) => Some(Came::Open(Rc::clone(why))),
             (_, came @ Came::Open(_)) => Some(came),
         })

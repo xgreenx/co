@@ -91,7 +91,7 @@ pub enum Outcome {
     Yes,
     /// It does not hold at one.
     No,
-    /// None is a no, and something is not known, nothing is meant, or code that serves was not read.
+    /// None is a no, and something is not known or hangs on a call that names no function, nothing is meant, or code that serves was not read.
     Open,
     /// It did not come to its end.
     Unfinished,
@@ -113,7 +113,7 @@ pub struct Told<'a> {
 }
 
 impl Answer {
-    /// How many places it holds at, does not hold at, and is not known at.
+    /// How many places it holds at, does not hold at, and is not known at, without those of [`Answer::unless`].
     pub fn counted(&self) -> (usize, usize, usize) {
         let mut counted = (0, 0, 0);
         for place in &self.places {
@@ -121,10 +121,23 @@ impl Answer {
                 Truth::Holds => counted.0 += 1,
                 Truth::DoesNotHold(_) => counted.1 += 1,
                 Truth::NotKnown(_) => counted.2 += 1,
+                Truth::HoldsUnless(_) | Truth::DoesNotHoldUnless(_) => {}
             }
         }
         counted.2 += self.unclear.iter().map(|(_, of)| of.len()).sum::<usize>();
         counted
+    }
+
+    /// How many places it holds at, and does not hold at, unless a call that names no function does the step there.
+    pub fn unless(&self) -> (usize, usize) {
+        let count = |is: fn(&Truth) -> bool| {
+            let places = self.places.iter();
+            places.filter(|place| is(&place.truth)).count()
+        };
+        (
+            count(|truth| matches!(truth, Truth::HoldsUnless(_))),
+            count(|truth| matches!(truth, Truth::DoesNotHoldUnless(_))),
+        )
     }
 
     /// What it comes to.
@@ -133,7 +146,9 @@ impl Answer {
             _ if !self.finished => Outcome::Unfinished,
             (_, 1.., _) => Outcome::No,
             (1.., 0, 0)
-                if self.not_read.named.is_empty() && self.elsewhere.is_empty() =>
+                if self.unless() == (0, 0)
+                    && self.not_read.named.is_empty()
+                    && self.elsewhere.is_empty() =>
             {
                 Outcome::Yes
             }
@@ -272,6 +287,14 @@ impl fmt::Display for Told<'_> {
             _ => None,
         })?;
         let most = if self.shown.open { usize::MAX } else { OPEN };
+        self.list(f, "no unless", most, |truth| match truth {
+            Truth::DoesNotHoldUnless(why) => Some(why),
+            _ => None,
+        })?;
+        self.list(f, "yes unless", most, |truth| match truth {
+            Truth::HoldsUnless(why) => Some(why),
+            _ => None,
+        })?;
         self.list(f, "can't tell", most, |truth| match truth {
             Truth::NotKnown(why) => Some(why),
             _ => None,
@@ -284,8 +307,16 @@ impl fmt::Display for Told<'_> {
         }
         self.unclear(f)?;
         let (yes, no, open) = answer.counted();
-        let all = yes + no + open + answer.left;
+        let (yes_unless, no_unless) = answer.unless();
+        let said = yes + no + open + yes_unless + no_unless;
+        let all = said + answer.left;
         write!(f, "  {no} no, {yes} yes, {open} can't tell")?;
+        if yes_unless + no_unless > 0 {
+            write!(
+                f,
+                "; {no_unless} no and {yes_unless} yes unless a call that names no function does it"
+            )?;
+        }
         if answer.left > 0 {
             write!(f, "; {} of {all} places are not meant", answer.left)?;
         }
@@ -299,7 +330,7 @@ impl fmt::Display for Told<'_> {
         writeln!(f)?;
         if all == 0 {
             writeln!(f, "  nothing is meant: no place does what `find` names")?;
-        } else if yes + no + open == 0 {
+        } else if said == 0 {
             writeln!(f, "  nothing is meant: `where` leaves out all places")?;
         }
         for name in &answer.by_order {

@@ -45,8 +45,9 @@
 //! that it is not finished.
 //!
 //! Once a function is handed on, whatever runs one that the code does not name there may run it: a function out of a
-//! field or a list, behind `dyn`, in a `Drop`, an operator, an iterator, a future or a value made at its first use. A
-//! question about `after` or `then` is then not known behind it. Three ways are not seen, and an answer does not count them:
+//! field or a list, behind `dyn`, in a `Drop`, an operator, an iterator, a future or a value made at its first use. Behind
+//! such a call a question about `after` or `then` is a [`Truth::DoesNotHoldUnless`] where one way lacks the step but for
+//! it, and a [`Truth::HoldsUnless`] where all else is known to hold. Three ways are not seen, and an answer does not count them:
 //!
 //! - what a panic hook, a signal handler or `atexit` runs
 //! - what a thread that was started elsewhere runs meanwhile

@@ -69,11 +69,13 @@ fn run_within(text: &str, bound: Bound) -> Result<Answer, Refused> {
     check.run_within(&program, bound)
 }
 
-/// What a check says of a place: yes, no, or that it is not known.
+/// What a check says of a place: yes, no, one of them unless a call that names no function does the step, or not known.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Says {
     Holds,
     Not,
+    HoldsUnless,
+    NotUnless,
     Open,
 }
 
@@ -88,6 +90,8 @@ fn says_of(answer: Answer) -> Vec<(String, Says)> {
         let says = match place.truth {
             Truth::Holds => Says::Holds,
             Truth::DoesNotHold(_) => Says::Not,
+            Truth::HoldsUnless(_) => Says::HoldsUnless,
+            Truth::DoesNotHoldUnless(_) => Says::NotUnless,
             Truth::NotKnown(_) => Says::Open,
         };
         let name = place.function.rsplit("::").next().unwrap_or_default();
@@ -102,7 +106,10 @@ fn why(lines: &str) -> String {
     match answer.places.as_slice() {
         [place] => match &place.truth {
             Truth::Holds => String::new(),
-            Truth::DoesNotHold(why) | Truth::NotKnown(why) => why.clone(),
+            Truth::DoesNotHold(why)
+            | Truth::HoldsUnless(why)
+            | Truth::DoesNotHoldUnless(why)
+            | Truth::NotKnown(why) => why.clone(),
         },
         places => panic!("{} places", places.len()),
     }
