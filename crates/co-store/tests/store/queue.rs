@@ -258,6 +258,7 @@ impl Case {
             act: None,
             taken: None,
             rounds: Vec::new(),
+            from_summary: false,
         };
         self.by(who, verdict)
     }

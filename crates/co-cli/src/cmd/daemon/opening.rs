@@ -34,7 +34,10 @@ use co_review::{
     kept::mark,
     reading::Printed,
 };
-use co_session::shown::ShownCall;
+use co_session::{
+    shown::ShownCall,
+    transcript::Transcript,
+};
 use co_store::{
     action::{
         Act,
@@ -56,6 +59,7 @@ use co_watch::{
     },
     conversations::exchange::{
         Came,
+        Crowded,
         LaidCalls,
         Marks,
         Opened,
@@ -206,8 +210,8 @@ impl Reader {
         };
         Ok(Opened {
             calls,
-            left: Vec::new(),
             marks,
+            ..Opened::default()
         })
     }
 
@@ -243,6 +247,7 @@ impl Reader {
                 code: code.map(|code| code.to_string()),
                 ..Marks::default()
             },
+            ..Opened::default()
         })
     }
 
@@ -424,18 +429,14 @@ impl<O> WithRules<O> {
 
 impl<O: Opens> Opens for WithRules<O> {
     fn opens(&self, came: Came<'_>) -> Result<Opened, Refusal> {
-        let Opened {
-            mut calls,
-            left,
-            mut marks,
-        } = self.opens.opens(came)?;
-        match self.lays(came, &mut calls) {
-            Ok(rules) => marks.rules = rules,
+        let mut opened = self.opens.opens(came)?;
+        match self.lays(came, &mut opened.calls) {
+            Ok(rules) => opened.marks.rules = rules,
             Err(why) => {
                 tracing::warn!(session = came.session, action = %came.action, %why, "a chat reads its rules itself");
             }
         }
-        Ok(Opened { calls, left, marks })
+        Ok(opened)
     }
 
     fn lands(&self, came: Came<'_>, laid: &LaidCalls) -> Result<(), Refusal> {
@@ -450,5 +451,65 @@ impl<O: Opens> Opens for WithRules<O> {
             }
         }
         Ok(())
+    }
+}
+
+/// Opens an action as `opens` does, and says of a review that it does not fit into the conversation it is laid into.
+pub struct WithSize<O> {
+    /// What opens the action, with all that is laid for it.
+    pub opens: O,
+    /// The staff log.
+    pub store: Arc<Store>,
+    /// The settings.
+    pub build: Build,
+    /// The home folder, with the transcripts.
+    pub home: Home,
+}
+
+impl<O> WithSize<O> {
+    /// Whether the review of `opened` leaves the conversation that `came` to it so full that Claude Code shortens it soon.
+    fn crowded(
+        &self,
+        came: Came<'_>,
+        opened: &Opened,
+    ) -> Result<Option<Crowded>, Refusal> {
+        let roster = self.store.reading().roster()?;
+        let role = roster.by_session(came.session);
+        let role = role.map(|member| member.role.as_str());
+        let Some(size) = self.build.compaction(role).map_err(Refusal::of)? else {
+            return Ok(None);
+        };
+        let id = came.conversation.parse().map_err(Refusal::of)?;
+        let transcript = Transcript::of_session(&self.home.claude_projects(), &id);
+        let held = transcript.map_err(Refusal::of)?;
+        let held = held.map(|transcript| transcript.context());
+        let held = held.transpose().map_err(Refusal::of)?.flatten();
+        let held = held.unwrap_or(Crowded::BEGINS);
+        let length = self.build.review_length().map_err(Refusal::of)?;
+        let laid =
+            length.tokens_in(opened.calls.iter().map(|call| call.printed.len()).sum());
+        let crowded = Crowded {
+            laid,
+            held,
+            most: size.by_claude(),
+        };
+        Ok(size.is_near(held.saturating_add(laid)).then_some(crowded))
+    }
+}
+
+impl<O: Opens> Opens for WithSize<O> {
+    fn opens(&self, came: Came<'_>) -> Result<Opened, Refusal> {
+        let mut opened = self.opens.opens(came)?;
+        if matches!(came.action.act, Act::Review { .. }) {
+            opened.crowded = self.crowded(came, &opened).unwrap_or_else(|why| {
+                tracing::warn!(session = came.session, action = %came.action, %why, "whether a review fits is not known");
+                None
+            });
+        }
+        Ok(opened)
+    }
+
+    fn lands(&self, came: Came<'_>, laid: &LaidCalls) -> Result<(), Refusal> {
+        self.opens.lands(came, laid)
     }
 }

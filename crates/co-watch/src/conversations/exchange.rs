@@ -34,6 +34,8 @@ use co_core::{
     CompanyRoles,
     Home,
     HookRoom,
+    MANAGER,
+    NamesChange as _,
     Refusal,
     Replace as _,
     Sha,
@@ -257,6 +259,43 @@ pub struct LaidCalls {
     /// The commands that its member has still to run.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub left: Vec<String>,
+    /// That the review does not fit into the conversation; none where it does.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub crowded: Option<Crowded>,
+}
+
+/// A review and the conversation that it is laid into, of which Claude Code shortens a part before the verdict.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Crowded {
+    /// About how many tokens the review takes.
+    pub laid: u64,
+    /// The tokens that the conversation held before it: by its last call, or [`Crowded::BEGINS`] where none tells.
+    pub held: u64,
+    /// The tokens at which Claude Code shortens it.
+    pub most: u64,
+}
+
+impl Crowded {
+    /// About the tokens that a conversation begins with: the texts of its role and its tools.
+    pub const BEGINS: u64 = 50_000;
+}
+
+impl fmt::Display for Crowded {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Crowded { laid, held, most } = *self;
+        let why = if laid.saturating_add(Self::BEGINS) >= most {
+            "It is too large by itself"
+        } else if laid.saturating_add(held) >= most {
+            "It would fit alone, and the chat is full of earlier text"
+        } else {
+            "Together they leave almost no room"
+        };
+        write!(
+            f,
+            "The review takes about {laid} tokens, and the chat held about {held} before it. {why}: Claude Code shortens a chat \
+             before it holds {most}."
+        )
+    }
 }
 
 /// What opens an action in a chat.
@@ -268,6 +307,8 @@ pub struct Opened {
     pub left: Vec<String>,
     /// What is written down once the conversation holds them.
     pub marks: Marks,
+    /// That a review does not fit into the conversation; none where it does.
+    pub crowded: Option<Crowded>,
 }
 
 /// An exchange under way. It stands from before the end of the chat's process until the message that starts the chat is out.
@@ -1341,7 +1382,7 @@ impl<C: Chats> Exchange<C> {
         conversations: &Conversations,
         (session, one): (&str, &Move),
         now: Timestamp,
-    ) -> Result<Option<Tell>, Refusal> {
+    ) -> Result<Option<Vec<Tell>>, Refusal> {
         let roster = self.store.reading().roster()?;
         let written = one.is_written(session, &roster);
         let kept_by = if written {
@@ -1376,7 +1417,44 @@ impl<C: Chats> Exchange<C> {
             tracing::warn!(session, action = %one.action, %why, "an action is not opened in the chat that came to it");
             None
         });
-        Ok(Some(self.wakes(&roster, (session, one), opened.as_ref())))
+        let wakes = self.wakes(&roster, (session, one), opened.as_ref());
+        let crowded = opened.as_ref().and_then(|laid| laid.crowded);
+        let lead = crowded.and_then(|crowded| {
+            self.warns(&roster, (session, one), crowded)
+                .unwrap_or_else(|why| {
+                    tracing::warn!(session, action = %one.action, %why, "no lead hears that a review does not fit");
+                    None
+                })
+        });
+        Ok(Some([wakes].into_iter().chain(lead).collect()))
+    }
+
+    /// What the lead of the task hears of the review of `one` that is `crowded` in the chat of `session`; none for a review that
+    /// they have themselves, and for one of no task.
+    fn warns(
+        &self,
+        roster: &Roster,
+        (session, one): (&str, &Move),
+        crowded: Crowded,
+    ) -> Result<Option<Tell>, Refusal> {
+        let Act::Review { change, .. } = &one.action.act else {
+            return Ok(None);
+        };
+        let tasks = self.store.reading().tasks().map_err(Refusal::of)?;
+        let Some(task) = tasks.task_of(&change.subject()) else {
+            return Ok(None);
+        };
+        let gone = roster.gone(&self.build.limits().map_err(Refusal::of)?);
+        let lead = task.lead(&gone).unwrap_or(MANAGER);
+        let member = roster.by_session(session);
+        let text = format!(
+            "{}: the review of {change} as {} does not fit into the chat of {}. {crowded} Nothing was left out of it. Where the chat \
+             is shortened before the verdict, the verdict says so.",
+            task.id,
+            one.action.role,
+            member.map_or(session, |member| &member.name),
+        );
+        Ok((lead != session).then(|| Tell::notice(lead, text, Wake::Now)))
     }
 
     /// Opens the action of `one` in the conversation that was laid in the chat of `session`: the calls that this holds now; none
@@ -1453,7 +1531,12 @@ impl<C: Chats> Exchange<C> {
         };
         let stood = stands()?;
         let began = Instant::now();
-        let Opened { calls, left, marks } = self.opens.opens(came)?;
+        let Opened {
+            calls,
+            left,
+            marks,
+            crowded,
+        } = self.opens.opens(came)?;
         tracing::info!(session, action = %one.action, calls = calls.len(), took = ?began.elapsed(), "an action is opened for a chat");
         if calls.is_empty() {
             return Ok(None);
@@ -1468,6 +1551,7 @@ impl<C: Chats> Exchange<C> {
             length,
             commands: calls.into_iter().map(|call| call.command).collect(),
             left,
+            crowded,
         };
         stores(laid.clone())?;
         // One may have come up while the action was opened.
@@ -1621,10 +1705,18 @@ impl<C: Chats> Exchange<C> {
             ),
             _ => format!("`co action {action}` prints where it stands"),
         };
+        let crowded = opened.and_then(|laid| laid.crowded);
+        let crowded = crowded.map(|crowded| {
+            format!(
+                " **Claude Code may shorten this chat before you have judged the review.** {crowded} Nothing was left out. What a \
+                 summary took from you, read again with `co code` before you judge it."
+            )
+        });
+        let crowded = crowded.unwrap_or_default();
         let read = self.read_last(session, &one.read);
         let text = format!(
             "{}This chat goes on with {action} now. What stands above is all that was said of it in this conversation: it may \
-             be nothing, or by another member before you. {next}; `co next` names what waits on you.{read}",
+             be nothing, or by another member before you. {next}; `co next` names what waits on you.{crowded}{read}",
             who.unwrap_or_default()
         );
         Tell::act(To::called(session, action.clone()), text, Wake::Now)
@@ -1802,8 +1894,8 @@ impl<C: Chats> Duty for Exchange<C> {
                 break;
             }
             match self.go(&conversations, (session, one), now) {
-                Ok(Some(tell)) => {
-                    tells.push(tell);
+                Ok(Some(told_now)) => {
+                    tells.extend(told_now);
                     told.started.insert(session.clone(), one.at);
                     told.stuck.remove(session);
                 }
