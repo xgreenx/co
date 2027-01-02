@@ -305,8 +305,9 @@ fn what_is_not_kept_or_not_finished_is_not_compared() {
 fn a_list_of_a_change_ends_by_what_differs() {
     let (before, after) = ([facts("shop", BEFORE)], [facts("shop", AFTER)]);
     let list = "check it\nfind call of Store::write";
-    let ends =
-        |after: &[CrateFacts], touched| since(list, &before, after, touched).outcome();
+    let ends = |after: &[CrateFacts], touched: &Touched| {
+        since(list, &before, after, touched).outcome()
+    };
     assert_eq!(ends(&after, &all_touched()), Outcome::Yes);
     assert_eq!(ends(&before, &Touched::default()), Outcome::Open);
 }
