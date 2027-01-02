@@ -144,13 +144,9 @@ impl<'p, 'f> Above<'p, 'f> {
                 if self.bound.is_over() {
                     return false;
                 }
-                if up.each
-                    && let Some(why) = (asks.again)(place)
-                {
-                    said.ways.add(Ways::open(move || {
-                        format!("it runs for each of several things, and another run may do it: {why}")
-                    }));
-                }
+                let again = up.each.then(|| (asks.again)(place)).flatten();
+                said.ways
+                    .add(again.map(Ways::of_other_runs).unwrap_or_default());
                 let (ways, goes_on) = (asks.here)(place);
                 said.ways.add(ways);
                 if !goes_on {
@@ -182,6 +178,17 @@ impl<'p, 'f> Above<'p, 'f> {
         }
         known.extend(new);
         true
+    }
+}
+
+impl Ways<'_, '_> {
+    /// What lies open where another run of the same function may do a step, as `why` tells.
+    fn of_other_runs(why: Rc<str>) -> Self {
+        Self::open(move || {
+            format!(
+                "it runs for each of several things, and another run may do it: {why}"
+            )
+        })
     }
 }
 

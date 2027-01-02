@@ -1088,7 +1088,7 @@ impl<'p, 'f> Onward<'p, 'f> {
             return (Ways::open(move || why.clone()), false);
         }
         let entered = self.entered(spot.body);
-        let comes = self.pass(spot.body, spot.block, at, &entered);
+        let comes = self.pass(Spot { at, ..spot }, &entered, true);
         let mut ways = Ways::default();
         if let Some(at) = comes.done {
             ways.add(Ways::yes(move || {
@@ -1101,20 +1101,14 @@ impl<'p, 'f> Onward<'p, 'f> {
         (ways, comes.free)
     }
 
-    /// What the ways come to that go on in `block` from its place `from`.
-    fn pass(&self, body: usize, block: usize, from: usize, entered: &[Comes]) -> Comes {
-        self.pass_by(body, block, from, entered, true)
-    }
-
-    /// The same, where `opens` says whether what may do a step makes it open: that rests on what all other ways do.
-    fn pass_by(
-        &self,
-        body: usize,
-        block: usize,
-        from: usize,
-        entered: &[Comes],
-        opens: bool,
-    ) -> Comes {
+    /// What the ways come to that go on from `spot` on, where `opens` says whether what may do a step makes it open: that
+    /// rests on what all other ways do.
+    fn pass(&self, spot: Spot, entered: &[Comes], opens: bool) -> Comes {
+        let Spot {
+            body,
+            block,
+            at: from,
+        } = spot;
         let code = &self.program.bodies[body];
         let mut behind = Comes::default();
         for next in code.next(block) {
@@ -1170,7 +1164,8 @@ impl<'p, 'f> Onward<'p, 'f> {
         let mut todo: Vec<usize> = (0..all.len()).collect();
         while let Some(block) = todo.pop() {
             waits[block] = false;
-            let comes = self.pass_by(body, block, 0, all, opens);
+            let start = Spot { body, block, at: 0 };
+            let comes = self.pass(start, all, opens);
             if !all[block].add(&comes) {
                 continue;
             }
