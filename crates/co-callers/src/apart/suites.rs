@@ -181,7 +181,7 @@ pub enum SuiteError {
         /// Why.
         source: io::Error,
     },
-    /// It did not start.
+    /// It did not start, or its end is not known.
     #[error(transparent)]
     Run(#[from] RunError),
 }

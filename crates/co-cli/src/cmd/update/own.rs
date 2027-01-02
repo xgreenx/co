@@ -359,12 +359,12 @@ impl InQueue<'_, '_, '_> {
 
     /// Ends the test program that this process started, with all that came of it, and what the build in `folder` left.
     fn ends_started(folder: &Path) -> Result<(), Refusal> {
-        for tests in
-            Session::below(Running(process::id().cast_signed())).map_err(Refusal::of)?
-        {
-            tests.end(GONE).map_err(Refusal::of)?;
-        }
-        Way::ends_left(folder)
+        let started = Session::below(Running(process::id().cast_signed()));
+        let ended = started
+            .and_then(|all| all.into_iter().try_for_each(|tests| tests.end(GONE)))
+            .map_err(Refusal::of);
+        // Also where a test goes on.
+        Way::ends_left(folder).and(ended)
     }
 }
 

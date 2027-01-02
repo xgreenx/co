@@ -83,52 +83,66 @@ impl Session {
 
     /// Kills all that runs in it, with what a program of it started in another session and did not outlive, and waits `within`
     /// that time until they are gone.
+    pub fn end(self, within: Duration) -> io::Result<()> {
+        Process::end_all(within, |stopped| {
+            let mut all = Process::of_user()?;
+            let leads = |process: Process| {
+                process == self.0
+                    || stopped.contains(&process.0) && process.leads_session()
+            };
+            all.retain(|process| {
+                let is_of_it = process.session().is_some_and(leads)
+                    || process.parent().is_some_and(|of| stopped.contains(&of.0));
+                is_of_it && process.runs()
+            });
+            Ok(all)
+        })
+    }
+}
+
+impl Process {
+    /// Kills all that `finds` answers, and waits `within` that time until it finds none. It is asked again with the pids of those
+    /// stopped so far until it names no other. A list that does not read is asked for again.
     #[expect(
         clippy::disallowed_methods,
         reason = "the system announces the end of its own children alone"
     )]
-    pub fn end(self, within: Duration) -> io::Result<()> {
+    pub fn end_all(
+        within: Duration,
+        finds: impl Fn(&BTreeSet<i32>) -> io::Result<Vec<Process>>,
+    ) -> io::Result<()> {
         let until = Instant::now() + within;
         loop {
-            let left = self.kill()?;
-            if left == 0 {
-                return Ok(());
-            }
+            let left = match Process::kill_all(&finds) {
+                Ok(0) => return Ok(()),
+                Ok(killed) => io::Error::other(format!("{killed} still run")),
+                Err(error) => error,
+            };
             if Instant::now() >= until {
-                return Err(io::Error::new(
-                    io::ErrorKind::TimedOut,
-                    format!("{left} processes of its session still run"),
-                ));
+                return Err(left);
             }
             thread::sleep(AGAIN);
         }
     }
 
-    /// Kills them, and answers how many those were. Each is stopped before any is killed: one that runs on could start
-    /// another meanwhile, and a parent that is gone no longer leads to its child.
-    fn kill(self) -> io::Result<usize> {
-        let mut sessions = BTreeSet::from([self.0.0]);
+    /// Kills them, and answers how many those were. Each is stopped before any is killed: one that runs on could start another
+    /// meanwhile, and a parent that is gone no longer leads to its child. Where a list does not read, what was stopped by then
+    /// is killed all the same.
+    fn kill_all(
+        finds: impl Fn(&BTreeSet<i32>) -> io::Result<Vec<Process>>,
+    ) -> io::Result<usize> {
         let mut stopped = BTreeSet::new();
         let listed = loop {
-            let mut found = match Process::of_user() {
-                Ok(all) => all,
+            let mut found = match finds(&stopped) {
+                Ok(found) => found,
                 Err(error) => break Err(error),
             };
-            found.retain(|process| {
-                let is_of_it =
-                    process.session().is_some_and(|of| sessions.contains(&of.0))
-                        || process.parent().is_some_and(|of| stopped.contains(&of.0));
-                is_of_it && !stopped.contains(&process.0) && process.runs()
-            });
+            found.retain(|process| stopped.insert(process.0));
             if found.is_empty() {
                 break Ok(());
             }
             for process in found {
                 process.send(Signal::STOP);
-                stopped.insert(process.0);
-                if process.leads_session() {
-                    sessions.insert(process.0);
-                }
             }
         };
         for pid in &stopped {
@@ -136,9 +150,7 @@ impl Session {
         }
         listed.map(|()| stopped.len())
     }
-}
 
-impl Process {
     /// The process that leads its session. None where no process runs at this pid, or where its session began outside of the
     /// container that this process runs in: Linux answers 0 then, which rustix takes for impossible.
     fn session(self) -> Option<Process> {
