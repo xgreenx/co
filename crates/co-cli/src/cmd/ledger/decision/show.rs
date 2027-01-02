@@ -6,12 +6,18 @@ use clap::Args;
 use co_core::{
     Config,
     DecisionId,
+    DifferenceId,
     Refusal,
     company::OWNER,
+    daemon::{
+        Daemon,
+        ask,
+    },
 };
 use co_ledger::decisions::{
     Decision,
     EntryId,
+    Fits,
     Hold,
     Ledger,
     Message,
@@ -22,6 +28,7 @@ use co_ledger::decisions::{
     Scales,
     Texts,
 };
+use co_messages::question::StatesRoute;
 use co_store::store::ReadStore;
 
 use super::{
@@ -31,6 +38,7 @@ use super::{
 use crate::cmd::{
     daemon::chat::Chat,
     ledger::Office,
+    msg::ANSWER,
     word::Quoted,
 };
 
@@ -107,6 +115,7 @@ impl DecisionShow {
         ledger: &Ledger,
         office: &Office<'_>,
         reader: &Reader<'_>,
+        daemon: Result<&dyn Daemon, Refusal>,
     ) -> Result<String, Refusal> {
         let moment = Moment::at(office.store, office.today());
         let projects = OrderWords::<Ledger, ReadStore>::projects(office.build);
@@ -118,21 +127,45 @@ impl DecisionShow {
         let by_older = ledger.differences(self.id).filter(|one| {
             one.by.is_some() && ledger.shows_difference(one, office.store, reader)
         });
-        let told = by_older.filter_map(|one| match ledger.fits_of(one.id) {
-            None => {
-                let case = ledger.case(one.id, &scales, reader)?;
-                Some(format!("\n{}", CaseTold(&case)))
-            }
-            Some(fits) => Some(match &fits.doubt {
-                None => format!("{}: {} confirmed it.\n", one.id, fits.by),
-                Some(doubt) => format!("{}: {} doubts it: {doubt}\n", one.id, fits.by),
-            }),
-        });
-        Ok(told.collect())
+        let waiting = ledger.unconfirmed_differences();
+        let (waiting, others): (Vec<_>, Vec<_>) =
+            by_older.partition(|one| waiting.contains(&one.id));
+        let mut told: Vec<String> = others
+            .iter()
+            .filter_map(|one| {
+                let Fits { by, doubt, .. } = ledger.fits_of(one.id)?;
+                Some(match doubt {
+                    None => format!("{}: {by} confirmed it.\n", one.id),
+                    Some(doubt) => format!("{}: {by} doubts it: {doubt}\n", one.id),
+                })
+            })
+            .collect();
+        if waiting.is_empty() {
+            return Ok(told.concat());
+        }
+        let ids: Vec<DifferenceId> =
+            ledger.differences(self.id).map(|one| one.id).collect();
+        let states = daemon
+            .and_then(|daemon| Ok(ask::<StatesRoute>(daemon, &ids, ANSWER)?))
+            .inspect_err(|error| tracing::warn!(%error, "how the differences stand"));
+        let refused = states.ok().map(|told| ledger.refused(self.id, &told));
+        told.extend(waiting.iter().filter_map(|one| {
+            let case = ledger.case(one.id, &scales, reader)?;
+            let told = CaseTold {
+                case: &case,
+                refused: refused.as_deref(),
+            };
+            Some(format!("\n{told}"))
+        }));
+        Ok(told.concat())
     }
 
     /// The decision whole, and whether it holds at this moment.
-    pub fn run(self, office: &Office<'_>) -> Result<String, Refusal> {
+    pub fn run(
+        self,
+        office: &Office<'_>,
+        daemon: Result<&dyn Daemon, Refusal>,
+    ) -> Result<String, Refusal> {
         let ledger = Ledger::of(office.store)?;
         let decision = ledger.recorded(self.id).ok_or_else(|| {
             Refusal::new(format!("{} is no decision of the ledger", self.id))
@@ -164,7 +197,9 @@ impl DecisionShow {
                 "A word on it was given: `co decision show {} --said` prints it.\n",
                 self.id
             ),
-            (false, true) => words.concat() + &self.cases(&ledger, office, &reader)?,
+            (false, true) => {
+                words.concat() + &self.cases(&ledger, office, &reader, daemon)?
+            }
         };
         Ok(format!("{whole}{said}"))
     }

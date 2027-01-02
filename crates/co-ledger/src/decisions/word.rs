@@ -1465,6 +1465,23 @@ impl Ledger {
                     ),
                 }));
             }
+            // In other words it would come back past the doubt or the no that it got here.
+            let Some(before) = new.by.as_ref().filter(|_| new.not_built) else {
+                continue;
+            };
+            let on_message = self.beside_on_message(order);
+            let mut held = on_message.flat_map(|one| self.differences(one.id));
+            let named = held.find(|old| {
+                let by = old.by.as_ref().map(|by| by.decision);
+                old.not_built && old.on == new.on && by == Some(before.decision)
+            });
+            if let Some(old) = named {
+                return Err(Refusal::new(format!(
+                    "{} named {} for this sentence already, and it is not taken there again: name another, or give the sentence \
+                     another place",
+                    old.id, before.decision
+                )));
+            }
         }
         let dropped = says.dropped.iter().map(|named| {
             let difference = self.numbered(order.id, named.number)?;

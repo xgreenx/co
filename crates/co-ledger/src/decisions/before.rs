@@ -24,6 +24,7 @@ use co_store::{
     difference::{
         DifferenceStand,
         DifferenceState,
+        DifferenceStates,
     },
     task::{
         Task,
@@ -416,6 +417,18 @@ impl Ledger {
     /// What a second person said of the older decision behind `difference`; none while nobody did.
     pub fn fits_of(&self, difference: DifferenceId) -> Option<&Fits> {
         self.fits.iter().find(|fits| fits.difference == difference)
+    }
+
+    /// The differences from `order` that the owner said no to, where their answers are `told`.
+    pub fn refused(
+        &self,
+        order: DecisionId,
+        told: &DifferenceStates,
+    ) -> Vec<&Difference> {
+        let given = self.differences(order);
+        given
+            .filter(|one| told.of(one.id) == DifferenceState::Refused)
+            .collect()
     }
 
     /// Who gave `difference`.

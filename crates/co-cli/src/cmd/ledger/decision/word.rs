@@ -578,11 +578,16 @@ impl PutDifferences<'_> {
                 claude: None,
             };
             let reader = Reader::member(self.store, &session, closed.clone());
-            let cases = ids
-                .iter()
-                .filter_map(|id| ledger.case(*id, &scales, &reader));
-            let cases: Vec<String> =
-                cases.map(|case| CaseTold(&case).to_string()).collect();
+            let cases = ids.iter().filter_map(|id| {
+                let case = ledger.case(*id, &scales, &reader)?;
+                let refused = told.map(|told| ledger.refused(id.order, told));
+                let told = CaseTold {
+                    case: &case,
+                    refused: refused.as_deref(),
+                };
+                Some(told.to_string())
+            });
+            let cases: Vec<String> = cases.collect();
             let ask = Outgoing {
                 address: second,
                 text: format!(

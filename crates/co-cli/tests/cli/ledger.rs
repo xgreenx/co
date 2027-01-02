@@ -2819,7 +2819,9 @@ fn a_closed_tasks_decisions_stay_with_its_members() -> Outcome {
             said: false,
             id: id.parse().expect("an id"),
         };
-        desk.by(key, |office| show.run(office))
+        desk.by(key, |office| {
+            show.run(office, Err(Refusal::new("no daemon")))
+        })
     };
     let listed = |key: &str| {
         let list = DecisionList {
@@ -3127,7 +3129,9 @@ fn what_anybody_may_read_waits_for_no_other_tasks_log() -> Outcome {
         said: false,
         id: "P-0001".parse()?,
     };
-    let shown = desk.by("developer", |office| show.run(office))?;
+    let shown = desk.by("developer", |office| {
+        show.run(office, Err(Refusal::new("no daemon")))
+    })?;
     assert!(shown.contains("his words"), "{shown}");
     let gripes = desk.by("developer", |pen| GripesArgs::list(false, &pen.office))?;
     assert!(gripes.contains("The oven queue is long"), "{gripes}");
@@ -3197,7 +3201,9 @@ fn a_decision_shows_whole() -> Outcome {
             said: false,
             id: "P-0001".parse()?,
         };
-        Ok(desk.by("developer", |office| show.run(office))?)
+        Ok(desk.by("developer", |office| {
+            show.run(office, Err(Refusal::new("no daemon")))
+        })?)
     };
     let shown = show()?;
     assert!(

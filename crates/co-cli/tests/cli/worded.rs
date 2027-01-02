@@ -522,6 +522,8 @@ fn a_second_person_reads_both_texts_and_answers() {
         "> Talk to me. Open the pictures. Thanks.\n",
         "No question of ours is kept with them",
         "`co decision confirm P-0002/d2 --doubt",
+        // Nothing tells how the differences stand here.
+        "said no to another difference from these words is not known now",
     ] {
         assert!(shown.contains(text), "{text}: {shown}");
     }

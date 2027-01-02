@@ -6,6 +6,7 @@ use co_core::company::OWNER;
 use co_ledger::decisions::{
     Case,
     Decision,
+    Difference,
     Quoted as Place,
     Texts,
 };
@@ -13,7 +14,12 @@ use co_ledger::decisions::{
 use crate::cmd::word::Quoted;
 
 /// The texts of a difference that an older decision is said to settle, each in whole, with the commands that answer.
-pub(crate) struct CaseTold<'c, 'l>(pub(crate) &'c Case<'l>);
+pub(crate) struct CaseTold<'c, 'l> {
+    /// The texts.
+    pub(crate) case: &'c Case<'l>,
+    /// The differences from the same order that the owner said no to; none where nobody tells.
+    pub(crate) refused: Option<&'c [&'l Difference]>,
+}
 
 impl CaseTold<'_, '_> {
     /// `decision`'s words in whole as `texts` has them, with the question that they answer.
@@ -46,7 +52,7 @@ impl fmt::Display for CaseTold<'_, '_> {
             order_texts,
             quoted,
             later,
-        } = self.0;
+        } = self.case;
         let id = difference.id;
         writeln!(
             f,
@@ -71,6 +77,22 @@ impl fmt::Display for CaseTold<'_, '_> {
                 before.words
             )?,
             Err(why) => writeln!(f, "No word of yours makes it count now: {why}.")?,
+        }
+        match self.refused {
+            None => writeln!(
+                f,
+                "\nWhether {OWNER} said no to another difference from these words is not known now."
+            )?,
+            Some([]) => {}
+            Some(refused) => {
+                writeln!(
+                    f,
+                    "\n{OWNER} said no to these from the same words. Older words that say yes to the same thing are a doubt."
+                )?;
+                for one in refused {
+                    writeln!(f, "- {one}")?;
+                }
+            }
         }
         if !later.is_empty() {
             writeln!(

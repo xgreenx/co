@@ -400,7 +400,9 @@ impl Command for LedgerArgs {
             LedgerArgs::Decision(DecisionCommand::Sort(sort)) => sort.run(&writes()?)?,
             LedgerArgs::Decision(DecisionCommand::End(end)) => end.run(&writes()?)?,
             LedgerArgs::Decision(DecisionCommand::List(list)) => list.run(&reads()?)?,
-            LedgerArgs::Decision(DecisionCommand::Show(show)) => show.run(&reads()?)?,
+            LedgerArgs::Decision(DecisionCommand::Show(show)) => {
+                show.run(&reads()?, company.daemon())?
+            }
             LedgerArgs::Decision(DecisionCommand::Tie(tie)) => {
                 tie.run(&writes()?, || {
                     let hearing = company.hearing(company.reader()?)?;

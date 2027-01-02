@@ -422,6 +422,53 @@ fn a_sentence_leaves_an_older_decision_that_did_not_settle_it() -> Outcome {
     Ok(())
 }
 
+/// Breaks: take an older decision that the owner said no to for a sentence there again, in another quote or for another reason; refuse
+/// another one for it; or keep the no from the second person.
+#[test]
+fn an_older_decision_is_named_once_for_a_sentence() -> Outcome {
+    let shop = Shop::open()?;
+    let [older, other] = [(1, COFFEE), (2, "Coffee is fine too.")]
+        .map(|(day, words)| shop.rules(day, words));
+    let (older, other) = (older?, other?);
+    let said = message(9, "Pour the tea. Coffee if it is out.")?;
+    let order = shop.order(TASK, &said, &["T-0001/Tea=Pour the tea."], |d| d)?;
+    let settled = |by: String| -> Outcome<Says> {
+        Ok(Says {
+            settled: vec![format!("2={by}").parse()?],
+            ..Says::default()
+        })
+    };
+    let first = Says {
+        otherwise: otherwise(&["nothing"])?.otherwise,
+        ..settled(format!("{older}: Coffee will do; fits: it says the same"))?
+    };
+    let id = shop.says(order, &first, &["Tea"])?.otherwise[0].id;
+    let told: DifferenceStates = [(id, DifferenceState::Refused)].into_iter().collect();
+    for again in [
+        "Coffee will do; fits: it is the same cup",
+        "Coffee; fits: it says the same",
+    ] {
+        let refused = shop
+            .says_where(
+                Some(&told),
+                order,
+                &settled(format!("{older}: {again}"))?,
+                [&[], &[]],
+            )
+            .expect_err(again);
+        assert!(
+            refused.to_string().contains("not taken there again"),
+            "{refused}"
+        );
+    }
+    let by_other = settled(format!("{other}: Coffee is fine; fits: it says so"))?;
+    shop.says_where(Some(&told), order, &by_other, [&[], &[]])?;
+    let ledger = shop.ledger()?;
+    let refused = ledger.refused(order, &told);
+    assert_eq!(refused.iter().map(|one| one.id).collect::<Vec<_>>(), [id]);
+    Ok(())
+}
+
 /// Breaks: leave out a later decision that speaks of the subject since it is for another task, a wider level or one act; name one from
 /// before; or find it by the older words alone.
 #[test]
