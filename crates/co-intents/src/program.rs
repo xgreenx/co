@@ -22,7 +22,10 @@ use crate::{
         Variant,
         Write,
     },
-    names,
+    names::{
+        self,
+        Rules,
+    },
 };
 use std::{
     cell::{
@@ -641,6 +644,8 @@ pub struct Program<'f> {
     by_path: HashMap<&'f str, Vec<usize>>,
     elsewhere: OnceCell<HashMap<&'f str, Vec<usize>>>,
     named: OnceCell<Named<'f>>,
+    /// What the rules say of each function that was asked about.
+    rules: RefCell<HashMap<&'f str, Rules>>,
     functions: OnceCell<BTreeSet<&'f str>>,
     own: OnceCell<BTreeSet<&'f str>>,
 }
@@ -706,6 +711,7 @@ impl<'f> Program<'f> {
             by_path: HashMap::new(),
             elsewhere: OnceCell::new(),
             named: OnceCell::new(),
+            rules: RefCell::new(HashMap::new()),
             functions: OnceCell::new(),
             own: OnceCell::new(),
         };
@@ -820,6 +826,12 @@ impl<'f> Program<'f> {
             (Some(one), None, _) | (None, None, [one]) => Some(*one),
             _ => None,
         }
+    }
+
+    /// What the rules of the language say of a function.
+    pub(crate) fn rules(&self, path: &'f str) -> Rules {
+        let mut all = self.rules.borrow_mut();
+        *all.entry(path).or_insert_with(|| Rules::of(path))
     }
 
     /// The bodies with this path: a library and its program may share one, and so do functions that a macro writes.

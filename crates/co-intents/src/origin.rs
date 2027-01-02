@@ -21,14 +21,10 @@ use crate::{
         Answers,
         Inside,
         Leaves,
+        Rules,
         Runs,
-        called,
         fits,
         is_language,
-        is_outside,
-        looks_in,
-        may_fail,
-        passes,
         short,
     },
     program::{
@@ -57,26 +53,12 @@ const INSIDE: usize = 100;
 /// How many looks one place may take, so that one which leads through the whole program leaves the others theirs. What hangs
 /// on a look that is not taken by then is not known.
 const LOOKS: usize = 20_000;
-/// Where the language keeps what changes behind a shared borrow.
-const CELLS: [[&str; 2]; 4] = [
-    ["core", "cell"],
-    ["core", "sync"],
-    ["std", "sync"],
-    ["std", "thread"],
-];
-
-fn is_cell(path: &str) -> bool {
-    let ways = called(path);
-    ways.iter()
-        .any(|names| CELLS.iter().any(|cells| names.starts_with(cells)))
-}
-
 /// A function that a call is handed.
 enum Handed<'p, 'f> {
     /// One that was read, and what it gives back.
     Read(Ways<'p, 'f>),
     /// One of the language.
-    Language(&'f str),
+    Language(&'f str, Rules),
     /// It is not told which one.
     Untold,
 }
@@ -86,11 +68,11 @@ impl<'p, 'f: 'p> Handed<'p, 'f> {
     fn makes(self, by: &'f str, given: Ways<'p, 'f>) -> Ways<'p, 'f> {
         let mut back = match self {
             Self::Read(back) => back,
-            Self::Language(path) => {
+            Self::Language(path, rules) => {
                 let why =
                     move || format!("{} answers what {} makes", short(by), short(path));
-                return match Answers::of(path) {
-                    _ if is_cell(path) || is_outside(path) => Ways::open(why),
+                return match rules.answers {
+                    _ if rules.cell || rules.outside => Ways::open(why),
                     Answers::All | Answers::First => given,
                     Answers::Piece | Answers::One => given.one_piece(why),
                     Answers::Nothing | Answers::Untold => given.unsure(why),
@@ -636,11 +618,12 @@ impl<'p, 'f> Origin<'p, 'f> {
         }
         // What is given beside a borrow that may change the place may go into it.
         for (spot, call, lent) in lent {
-            let known = is_language(call.real) && !is_outside(call.real);
+            let rules = self.program.rules(call.real);
+            let known = rules.language && !rules.outside;
             let beside = call.args.len() > 1;
             // Something else may take the place of what came from there.
             let leaves = match all.may_hold() {
-                true => Leaves::of(call.real),
+                true => rules.leaves,
                 false => Leaves::All,
             };
             if leaves == Leaves::Rest {
@@ -846,13 +829,14 @@ impl<'p, 'f> Origin<'p, 'f> {
             ] => (rest, true),
             rest => (rest, false),
         };
-        if !succeeds && may_fail(call.real) {
+        let rules = self.program.rules(call.real);
+        if !succeeds && rules.may_fail {
             return Ways::open(move || {
                 let real = short(call.real);
                 format!("what lies where {real} fails is read with the rest")
             });
         }
-        if passes(call.real) {
+        if rules.passes {
             return match call.args.first() {
                 Some(future) => self.value(asker.frame, spot, future, rest),
                 None => {
@@ -860,11 +844,11 @@ impl<'p, 'f> Origin<'p, 'f> {
                 }
             };
         }
-        let whole = looks_in(call.real).is_some_and(|inside| inside.whole);
+        let whole = rules.inside.is_some_and(|inside| inside.whole);
         let into = if whole { rest } else { &[] };
         let (functions, values): (Vec<_>, Vec<_>) =
             (0..call.args.len()).partition(|at| call.run.contains(at));
-        let answer = match Runs::of(call.real) {
+        let answer = match rules.runs {
             _ if functions.is_empty() => self.plain(asker, &values, into),
             Runs::Asks => self.plain(asker, &values, into),
             Runs::Makes => {
@@ -909,7 +893,7 @@ impl<'p, 'f> Origin<'p, 'f> {
     ) -> Ways<'p, 'f> {
         let real = asker.call.real;
         let first = values.get(..1).unwrap_or_default();
-        match Answers::of(real) {
+        match self.program.rules(real).answers {
             Answers::All => self.each(asker, values, rest, false),
             Answers::Piece => self.each(asker, first, rest, true),
             Answers::First => self.each(asker, first, rest, false),
@@ -946,7 +930,7 @@ impl<'p, 'f> Origin<'p, 'f> {
         piece: bool,
     ) -> Ways<'p, 'f> {
         let Asker { frame, spot, call } = asker;
-        let inside = looks_in(call.real);
+        let inside = self.program.rules(call.real).inside;
         let mut all: Option<Ways<'p, 'f>> = None;
         for &at in values {
             if !piece && all.as_ref().is_some_and(Ways::settled) {
@@ -1016,7 +1000,8 @@ impl<'p, 'f> Origin<'p, 'f> {
         if call.to.is_empty() {
             return Ways::open(|| "a function that was handed on makes it".to_owned());
         }
-        if !is_language(call.real) {
+        let rules = program.rules(call.real);
+        if !rules.language {
             let why = match program.bodies_of(call.real) {
                 _ if call.dynamic => "a trait's function of some type",
                 [] => "in a crate that was not read",
@@ -1024,13 +1009,13 @@ impl<'p, 'f> Origin<'p, 'f> {
             };
             return Ways::open(move || format!("{} makes it, {why}", short(call.real)));
         }
-        if is_cell(call.real) {
+        if rules.cell {
             return Ways::open(move || {
                 let made = short(call.real);
                 format!("{made} makes it, out of a cell or a lock, which others may fill")
             });
         }
-        if is_outside(call.real) {
+        if rules.outside {
             return Ways::open(move || {
                 format!("{} reads it from outside of the program", short(call.real))
             });
@@ -1075,7 +1060,7 @@ impl<'p, 'f> Origin<'p, 'f> {
         }
         match self.program.body(at.body, path) {
             Some(body) => Handed::Read(self.given_back(body, &[])),
-            None if is_language(path) => Handed::Language(path),
+            None if is_language(path) => Handed::Language(path, self.program.rules(path)),
             None => Handed::Untold,
         }
     }
@@ -1149,7 +1134,7 @@ impl<'p, 'f> Origin<'p, 'f> {
             made = made.beside(match call.run.contains(&at) {
                 true => match self.handed(spot, arg) {
                     Handed::Read(back) => back.unasked(),
-                    Handed::Language(_) => Ways::nothing(),
+                    Handed::Language(..) => Ways::nothing(),
                     Handed::Untold => Ways::open(move || {
                         let real = short(call.real);
                         format!("the function that {real} is handed is not told")
