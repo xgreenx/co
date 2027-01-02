@@ -193,7 +193,7 @@ fn what_stands_on_untouched_lines_is_as_before() {
     let before = [facts("shop", BEFORE)];
     let after = [facts(
         "shop",
-        &BEFORE.replace("fn mended", "// More.\npub fn held"),
+        &BEFORE.replace("pub fn mended", "// More.\npub fn held"),
     )];
     let answer = since(GUARDED, &before, &after, &touched(&[(18..19, 18..20)]));
     assert_eq!((differs(&answer), change(&answer).same), (vec![], 4));
