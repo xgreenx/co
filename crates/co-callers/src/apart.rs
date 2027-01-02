@@ -29,6 +29,11 @@ pub use by_name::{
     OnLines,
     Written,
 };
+pub use change::{
+    Change,
+    Hunk,
+    Hunks,
+};
 pub use descent::{
     NoDescent,
     Starts,

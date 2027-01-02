@@ -8,6 +8,7 @@
 use co_facts::flow::CUT;
 
 use crate::{
+    answer::At,
     bound::Left,
     deeds::Deed,
     facts::{
@@ -222,7 +223,7 @@ struct Frame {
     given: Given,
 }
 
-trait Rounds {
+pub(crate) trait Rounds {
     /// The same place, where a step into a field that comes again counts once: a type that holds itself is taken for one
     /// at each depth, or a way into it would have no end.
     fn without_rounds(self) -> Self;
@@ -489,6 +490,10 @@ impl<'p, 'f> Origin<'p, 'f> {
         let code = self.code(frame);
         // Each local is written once here, so a way through more of them than there are leads in a circle.
         for _ in code.locals() {
+            // What was last written there is read, by whichever name: that is so at the read, not where it was lent.
+            if let Some(of) = code.lent_by(&place) {
+                place = of.without_rounds();
+            }
             // All that read a local which is written once see the same.
             let once = code.written_once(place.local);
             at = once.map_or(at, |(block, write)| Spot {
@@ -535,7 +540,7 @@ impl<'p, 'f> Origin<'p, 'f> {
             (Makes::Borrow, [Step::Behind, rest @ ..], [value])
             | (Makes::Same | Makes::Borrow, rest, [value]) => (value, rest),
             (Makes::Tuple, [Step::Part(at), rest @ ..], of) => (of.get(*at)?, rest),
-            (Makes::Made(path), [_, ..], of) => match self.part(path, steps) {
+            (Makes::Made(path), [_, ..], of) => match self.program.part(path, steps) {
                 Part::At(at, rest) => (of.get(at)?, rest),
                 Part::Another | Part::Whole => return None,
             },
@@ -619,6 +624,17 @@ impl<'p, 'f> Origin<'p, 'f> {
                 body: spot.body,
                 given: Given::Callers,
             };
+            // Whoever has the field may have changed what lies behind it since then.
+            if program.lends_at(spot, at) {
+                all.add(Ways::open(move || {
+                    let at = program.told(spot);
+                    format!(
+                        "{} is given a borrow at {at} by which it may be changed",
+                        short(field)
+                    )
+                }));
+                continue;
+            }
             let one = match program.write(spot) {
                 Some(write) if write.to.field() == Some(&field) => {
                     self.assigned(frame, spot, write, rest)
@@ -744,7 +760,7 @@ impl<'p, 'f> Origin<'p, 'f> {
         };
         let set: Vec<_> = parts
             .iter()
-            .filter_map(|spot| Some((*spot, self.to(*spot)?)))
+            .filter_map(|spot| Some((*spot, self.program.to(*spot)?)))
             .collect();
         let is_element = |to: &Place<&str>| to.steps.contains(&Step::Element);
         if let Some((spot, _)) = set.iter().find(|(_, to)| !is_element(to)) {
@@ -766,12 +782,6 @@ impl<'p, 'f> Origin<'p, 'f> {
             });
         }
         all
-    }
-
-    /// What is set at a spot.
-    fn to(&self, spot: Spot) -> Option<&'p Place<&'f str>> {
-        let write = self.program.write(spot).map(|write| &write.to);
-        write.or_else(|| self.program.call(spot).map(|call| &call.result))
     }
 
     /// What one write gives `place`.
@@ -840,7 +850,7 @@ impl<'p, 'f> Origin<'p, 'f> {
                 }
                 all.unwrap_or_else(Ways::nothing)
             }
-            (Makes::Made(path), [_, ..]) => match self.part(path, rest) {
+            (Makes::Made(path), [_, ..]) => match self.program.part(path, rest) {
                 Part::At(at, rest) if at < write.of.len() => {
                     self.value(frame, spot, &write.of[at], rest)
                 }
@@ -858,51 +868,22 @@ impl<'p, 'f> Origin<'p, 'f> {
             (Makes::Closure(path), rest) => match self.program.body(spot.body, path) {
                 Some(body) if self.program.bodies[body].facts.kind == Kind::Async => {
                     // A future stands for what it makes.
-                    let mut back = self.given_back(body, rest);
-                    if !back.take_given().is_empty() {
-                        back.add(Ways::open(|| {
-                            "whoever runs the future gives it".to_owned()
-                        }));
-                    }
-                    back
+                    let back = self.given_back(body, rest);
+                    self.taken_here(frame, back)
                 }
                 Some(body) => self.handed_back(body),
                 None => Ways::open(|| "what its closure makes is not told".to_owned()),
             },
             // A sum is made of both, and so is whether there was too much for it.
             (Makes::Tuple | Makes::Made(_), [])
-            | (Makes::Computed | Makes::VariantOf(_), _) => {
-                self.all(frame, spot, &write.of, &[])
-            }
+            | (
+                Makes::Compared { .. }
+                | Makes::Not
+                | Makes::Computed
+                | Makes::VariantOf(_),
+                _,
+            ) => self.all(frame, spot, &write.of, &[]),
         }
-    }
-
-    /// Which of the values that make `made` the steps lead to.
-    fn part<'s>(&self, made: &str, steps: &'s [Step<&'f str>]) -> Part<'s, 'f> {
-        let (variant, steps) = match steps {
-            [Step::Variant(name), rest @ ..] => (Some(name), rest),
-            steps => (None, steps),
-        };
-        if variant.is_some_and(|name| made.rsplit("::").next() != Some(name)) {
-            return Part::Another;
-        }
-        let [Step::Field(path), rest @ ..] = steps else {
-            return Part::Whole;
-        };
-        let Some((of, name)) = path.rsplit_once("::") else {
-            return Part::Whole;
-        };
-        if of != made {
-            return Part::Whole;
-        }
-        let named = || {
-            let fields = self.program.fields_of(made);
-            fields.iter().position(|field| *field == name)
-        };
-        name.parse()
-            .ok()
-            .or_else(named)
-            .map_or(Part::Whole, |at| Part::At(at, rest))
     }
 
     /// What is made of all these values.
@@ -1110,6 +1091,9 @@ impl<'p, 'f> Origin<'p, 'f> {
                 format!("{} makes it at {}", short(call.real), program.told(spot))
             });
         }
+        if let Some(asked) = self.awaited(frame, spot, rest) {
+            return asked;
+        }
         if let Some(body) = self.program.body(spot.body, call.real)
             && !call.dynamic
         {
@@ -1183,6 +1167,9 @@ impl<'p, 'f> Origin<'p, 'f> {
             return Handed::Read(Ways::yes(move || format!("{} makes it", short(path))));
         }
         match self.program.body(at.body, path) {
+            Some(body) if self.program.bodies[body].facts.kind == Kind::Async => {
+                Handed::Untold
+            }
             Some(body) => Handed::Read(self.given_back(body, &[])),
             None if is_language(path) => Handed::Language(path, self.program.rules(path)),
             None => Handed::Untold,
@@ -1238,6 +1225,8 @@ impl<'p, 'f> Origin<'p, 'f> {
                     | Makes::Made(_)
                     | Makes::Tuple
                     | Makes::VariantOf(_)
+                    | Makes::Compared { .. }
+                    | Makes::Not
                     | Makes::Computed
                     | Makes::Untold,
                     _,
@@ -1262,6 +1251,81 @@ impl<'p, 'f> Origin<'p, 'f> {
             }
         }
         made
+    }
+
+    /// What a future answers that is asked at the end of a block; none where its code is not ours and no call made it that is
+    /// asked about.
+    fn awaited(
+        &mut self,
+        frame: Frame,
+        spot: Spot,
+        rest: &[Step<&'f str>],
+    ) -> Option<Ways<'p, 'f>> {
+        let program = self.program;
+        if program.write(spot).is_some() {
+            return None;
+        }
+        let made = program.made_for(spot.body, spot.block);
+        let by = made.and_then(|made| Some((made, program.call(made)?)));
+        // What a call of an async function answers is what its future does.
+        if let Some((made, call)) = by
+            && self.source.is_answer(call)
+        {
+            return Some(Ways::yes(move || {
+                format!("{} makes it at {}", short(call.real), program.told(made))
+            }));
+        }
+        let call = program.call(spot).filter(|call| !call.dynamic)?;
+        let asked = program.body(spot.body, call.real)?;
+        if program.bodies[asked].facts.kind != Kind::Async {
+            return None;
+        }
+        let made = program.waited(spot.body, spot.block);
+        let made = made.and_then(|waited| waited.made);
+        let function = program.caller_of(asked);
+        let facts = function.map(|function| &program.bodies[function].facts);
+        if let Some(facts) = facts
+            && [Some(facts.path), facts.implements]
+                .iter()
+                .flatten()
+                .any(|path| self.source.calls.contains(path))
+        {
+            return Some(Ways::yes(move || {
+                format!("{} makes it at {}", short(facts.path), program.told(spot))
+            }));
+        }
+        let mut back = self.given_back(asked, rest);
+        Some(match made.map(|made| (made, program.call(made))) {
+            Some((made, Some(call))) => self.filled(frame, made, call, back),
+            // A block of this function.
+            Some((_, None)) => self.taken_here(frame, back),
+            None => {
+                if !back.take_given().is_empty() {
+                    back.add(Ways::open(|| {
+                        "which call made the future is not told".to_owned()
+                    }));
+                }
+                back
+            }
+        })
+    }
+
+    /// What a future makes that is made in the body of this frame, where the ways hang on what the function is given in which
+    /// that stands.
+    fn taken_here(&mut self, frame: Frame, mut back: Ways<'p, 'f>) -> Ways<'p, 'f> {
+        let program = self.program;
+        let mut of = frame;
+        while program.bodies[of.body].facts.kind == Kind::Async
+            && let Some(made) = program.maker(of.body)
+        {
+            of.body = made.body;
+        }
+        let mut filled = Ways::default();
+        for place in back.take_given() {
+            filled.add(self.argument(of, &place));
+        }
+        back.fill(filled);
+        back
     }
 
     /// What a body gives back, `back`, with what one call gives it filled in.
@@ -1338,23 +1402,25 @@ impl<'p, 'f> Origin<'p, 'f> {
             return Ways::default();
         }
         if code.is_closure() && place.local == 1 {
-            return self.taken(frame.body, &place.steps);
+            return self.taken(frame, &place.steps);
+        }
+        if code.facts.kind == Kind::Async {
+            return Ways::open(|| "whoever runs the future gives it".to_owned());
         }
         match frame.given {
             Given::Asker => Ways::given(place.clone()),
             Given::Callers if code.is_closure() => Ways::open(move || {
                 let body = &code.facts;
-                format!(
-                    "whoever runs the closure at {}:{} gives it",
-                    body.file, body.line
-                )
+                let at = At(body.file, body.line);
+                format!("whoever runs the closure at {at} gives it")
             }),
             Given::Callers => self.callers_give(frame, place),
         }
     }
 
     /// What a closure took from around it.
-    fn taken(&mut self, closure: usize, steps: &[Step<&'f str>]) -> Ways<'p, 'f> {
+    fn taken(&mut self, frame: Frame, steps: &[Step<&'f str>]) -> Ways<'p, 'f> {
+        let closure = frame.body;
         let whole = Place {
             local: 1,
             steps: steps.to_vec(),
@@ -1373,7 +1439,11 @@ impl<'p, 'f> Origin<'p, 'f> {
         };
         let around = Frame {
             body: spot.body,
-            given: Given::Callers,
+            // Async code runs for the call that made its future.
+            given: match self.program.bodies[closure].facts.kind {
+                Kind::Async => frame.given,
+                Kind::Function | Kind::Closure | Kind::Constant => Given::Callers,
+            },
         };
         match write.of.get(*at) {
             Some(value) => self.value(around, spot, value, rest),
@@ -1398,7 +1468,9 @@ impl<'p, 'f> Origin<'p, 'f> {
                 format!("{}, which nothing here calls", to())
             }));
         }
-        for &caller in callers {
+        let sure = callers.sure.iter().map(|caller| (*caller, false));
+        let perhaps = callers.perhaps.iter().map(|caller| (*caller, true));
+        for (caller, perhaps) in sure.chain(perhaps) {
             let args = program.call(caller).map_or(&[][..], |call| &call.args);
             let Some(arg) = args.get(place.local - 1) else {
                 all.add(Ways::open(move || format!("what {} is not told", to())));
@@ -1409,15 +1481,73 @@ impl<'p, 'f> Origin<'p, 'f> {
                 given: Given::Callers,
             };
             let one = self.value(up, caller, arg, &place.steps);
-            all.add(one.behind(move || format!("{} at {}", to(), program.told(caller))));
+            all.add(match perhaps {
+                true => one.perhaps(move || program.by_trait(caller, frame.body)),
+                false => {
+                    one.behind(move || format!("{} at {}", to(), program.told(caller)))
+                }
+            });
         }
         all
     }
 }
 
+impl Program<'_> {
+    /// Whether a field is given a borrow at a spot by which something may be changed, or what holds one: as the value with
+    /// the number `at` of what is made there, or by itself.
+    fn lends_at(&self, spot: Spot, at: usize) -> bool {
+        let code = &self.bodies[spot.body];
+        let lends = |value: &Value<&str>| match value {
+            Value::Place(place) => code.locals()[place.local].lends,
+            Value::Function(_) | Value::Named(_) | Value::Fixed(_) | Value::Untold(_) => {
+                false
+            }
+        };
+        match (self.write(spot), self.call(spot)) {
+            (Some(write), _) if write.to.field().is_some() => write.of.iter().any(lends),
+            (Some(write), _) => write.of.get(at).is_some_and(lends),
+            (None, call) => call.is_some_and(|call| call.args.iter().any(lends)),
+        }
+    }
+}
+
+impl<'f> Program<'f> {
+    /// Which of the values that make `made` the steps lead to.
+    pub(crate) fn part<'s>(
+        &self,
+        made: &str,
+        steps: &'s [Step<&'f str>],
+    ) -> Part<'s, 'f> {
+        let (variant, steps) = match steps {
+            [Step::Variant(name), rest @ ..] => (Some(name), rest),
+            steps => (None, steps),
+        };
+        if variant.is_some_and(|name| made.rsplit("::").next() != Some(name)) {
+            return Part::Another;
+        }
+        let [Step::Field(path), rest @ ..] = steps else {
+            return Part::Whole;
+        };
+        let Some((of, name)) = path.rsplit_once("::") else {
+            return Part::Whole;
+        };
+        if of != made {
+            return Part::Whole;
+        }
+        let named = || {
+            let fields = self.fields_of(made);
+            fields.iter().position(|field| *field == name)
+        };
+        name.parse()
+            .ok()
+            .or_else(named)
+            .map_or(Part::Whole, |at| Part::At(at, rest))
+    }
+}
+
 impl<'f> Code<'f> {
     /// Whether this closure changes `place`, which lies in what it took from around it, for its next run.
-    fn sets(&self, place: &Place<&'f str>) -> bool {
+    pub(crate) fn sets(&self, place: &Place<&'f str>) -> bool {
         if self.facts.kind != Kind::Closure {
             return false;
         }
@@ -1473,7 +1603,7 @@ impl<'f> Code<'f> {
 }
 
 /// What steps into a struct or a variant lead to.
-enum Part<'s, 'f> {
+pub(crate) enum Part<'s, 'f> {
     /// This one of its values, and the steps that are left.
     At(usize, &'s [Step<&'f str>]),
     /// A variant that it is not.

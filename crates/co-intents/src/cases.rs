@@ -218,8 +218,8 @@ impl<'f> Code<'f> {
         if !call.result.steps.is_empty() {
             return Decided::default();
         }
-        let first = Holds {
-            local: call.result.local,
+        let first = |local| Holds {
+            local,
             way: Vec::new(),
             whole: true,
             turned: false,
@@ -227,8 +227,10 @@ impl<'f> Code<'f> {
             asks: None,
             swapped: false,
         };
-        let mut seen = BTreeSet::from([first.clone()]);
-        let mut todo = vec![first];
+        let answers = self.answers_of(block);
+        let answers = answers.unwrap_or_else(|| vec![call.result.local]);
+        let mut todo: Vec<_> = answers.into_iter().map(first).collect();
+        let mut seen: BTreeSet<_> = todo.iter().cloned().collect();
         let mut lies = Lies::Alone;
         let mut branches = Branches {
             case,
@@ -333,13 +335,17 @@ impl<'f> Code<'f> {
         let passes = write.to.steps.is_empty();
         match &write.makes {
             Makes::Same | Makes::Borrow => passes.then_some(on),
-            // Of what tells an end, only a `bool` is worked with, and one alone can only be turned.
-            Makes::Computed => {
-                let turns = write.of.len() == 1 && self.locals()[write.to.local].tells;
+            Makes::Not => {
                 let turned = !holds.turned;
-                (passes && turns).then_some(Holds { turned, ..on })
+                passes.then_some(Holds { turned, ..on })
             }
-            _ => None,
+            Makes::Made(_)
+            | Makes::Closure(_)
+            | Makes::Tuple
+            | Makes::VariantOf(_)
+            | Makes::Compared { .. }
+            | Makes::Computed
+            | Makes::Untold => None,
         }
     }
 
@@ -519,9 +525,15 @@ impl<'f> Code<'f> {
                 }
                 let write = &self.blocks()[used.block].writes[used.at];
                 let passes = match &write.makes {
-                    Makes::Same | Makes::Borrow | Makes::VariantOf(_) => true,
-                    Makes::Computed => write.of.len() == 1,
-                    _ => false,
+                    Makes::Same | Makes::Borrow | Makes::VariantOf(_) | Makes::Not => {
+                        true
+                    }
+                    Makes::Made(_)
+                    | Makes::Closure(_)
+                    | Makes::Tuple
+                    | Makes::Compared { .. }
+                    | Makes::Computed
+                    | Makes::Untold => false,
                 };
                 todo.extend(
                     (passes && write.to.steps.is_empty()).then_some(write.to.local),

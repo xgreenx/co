@@ -49,7 +49,7 @@ pub const ASKED: &str = "CO_FLOW";
 /// The ending of their file, which stands beside that of the other facts.
 pub const ENDING: &str = "flow";
 /// The number of the form: a file of another one is not read.
-pub const FORM: u32 = 7;
+pub const FORM: u32 = 10;
 /// What stands behind a constant of which only the beginning is kept. The compiler prints a whole one without it.
 pub const CUT: &str = "…";
 /// How many bytes those of one crate may take.
@@ -191,6 +191,39 @@ pub struct Inside<T> {
     /// The first runs first.
     #[serde(deserialize_with = "purse::list")]
     pub blocks: Vec<Block<T>>,
+    /// Where the language itself may end the program, in the order of the blocks.
+    #[serde(deserialize_with = "purse::list")]
+    pub crashes: Vec<Crash<T>>,
+}
+
+/// A place at which the language itself ends the program where something does not fit.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(bound(deserialize = "T: Deserialize<'de>"))]
+pub struct Crash<T> {
+    /// The block at whose end it stands.
+    pub block: usize,
+    /// What does not fit there.
+    pub by: Misfit,
+    /// What decides: the index and the length, the range, the divisor, or what is calculated with.
+    #[serde(deserialize_with = "purse::list")]
+    pub of: Vec<Value<T>>,
+    /// The line, from 1.
+    pub line: u32,
+}
+
+/// Why the language ends the program.
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
+pub enum Misfit {
+    /// Nothing lies at an index or a key.
+    Index,
+    /// A range does not lie within a list or a text, or cuts a letter.
+    Slice,
+    /// A number is divided by zero.
+    Division,
+    /// A number is too large for its type. Only a program that is built to look for that ends there.
+    Overflow,
 }
 
 impl<T> Inside<T> {
@@ -228,6 +261,10 @@ impl<T> Inside<T> {
                 };
                 ends && writes.clone().all(|one| holds(&one.to) && reads(&one.of))
             })
+            && self
+                .crashes
+                .iter()
+                .all(|crash| crash.block < blocks && reads(&crash.of))
     }
 
     pub(crate) fn map<U>(&self, to: &mut impl FnMut(&T) -> U) -> Inside<U> {
@@ -235,10 +272,20 @@ impl<T> Inside<T> {
             name: one.name.as_ref().map(&mut *to),
             may_change: one.may_change,
             holds: one.holds,
+            lends: one.lends,
             tells: one.tells,
         });
+        let locals = locals.collect();
+        let crashes = self.crashes.iter().map(|one| Crash {
+            block: one.block,
+            by: one.by,
+            of: one.of.iter().map(|one| one.map(to)).collect(),
+            line: one.line,
+        });
+        let crashes = crashes.collect();
         Inside {
-            locals: locals.collect(),
+            crashes,
+            locals,
             blocks: self.blocks.iter().map(|one| one.map(to)).collect(),
         }
     }
@@ -253,6 +300,8 @@ pub struct Local<T> {
     pub may_change: bool,
     /// Whether its type may hold a borrow.
     pub holds: bool,
+    /// Whether it is a borrow or a pointer through which something may be changed, or its type names one that it holds.
+    pub lends: bool,
     /// Whether it tells how something ended: a `Result`, an `Option` or a `bool`, or a future that gives one.
     pub tells: bool,
 }
@@ -424,7 +473,7 @@ impl<T> Call<T> {
 /// What an assignment does with the values that it is given.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Makes<T> {
-    /// The value itself, or the same in another type.
+    /// The value itself, or the same in another type that has room for it.
     Same,
     /// A borrow.
     Borrow,
@@ -436,10 +485,36 @@ pub enum Makes<T> {
     Tuple,
     /// The number of the variant that a value of this enum is.
     VariantOf(T),
+    /// Whether one value stands so to another, both of which are given.
+    Compared {
+        /// How.
+        test: Test,
+        /// Whether one of any two such values is the smaller one or both are the same, which is not so of floats.
+        total: bool,
+    },
+    /// The opposite of a `bool`.
+    Not,
     /// A value worked out of those given.
     Computed,
     /// What the compiler's facts do not tell.
     Untold,
+}
+
+/// How the first of two values is asked to stand to the second.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Test {
+    /// `<`
+    Less,
+    /// `<=`
+    AtMost,
+    /// `>`
+    More,
+    /// `>=`
+    AtLeast,
+    /// `==`
+    Same,
+    /// `!=`
+    Other,
 }
 
 impl<T> Makes<T> {
@@ -451,6 +526,11 @@ impl<T> Makes<T> {
             Self::Closure(path) => Makes::Closure(to(path)),
             Self::Tuple => Makes::Tuple,
             Self::VariantOf(path) => Makes::VariantOf(to(path)),
+            Self::Compared { test, total } => Makes::Compared {
+                test: *test,
+                total: *total,
+            },
+            Self::Not => Makes::Not,
             Self::Computed => Makes::Computed,
             Self::Untold => Makes::Untold,
         }
@@ -475,6 +555,14 @@ pub enum Value<T> {
 }
 
 impl<T> Value<T> {
+    /// The place that it is, where it is one.
+    pub fn place(&self) -> Option<&Place<T>> {
+        match self {
+            Self::Place(place) => Some(place),
+            Self::Function(_) | Self::Fixed(_) | Self::Named(_) | Self::Untold(_) => None,
+        }
+    }
+
     fn map<U>(&self, to: &mut impl FnMut(&T) -> U) -> Value<U> {
         match self {
             Self::Place(place) => Value::Place(place.map(to)),
@@ -495,6 +583,20 @@ pub struct Place<T> {
     /// The way from it to the part.
     #[serde(deserialize_with = "purse::list")]
     pub steps: Vec<Step<T>>,
+}
+
+impl<T: Clone> Place<T> {
+    /// What `steps` lead to from a borrow of this place.
+    pub fn lending(&self, steps: &[Step<T>]) -> Self {
+        let rest = match steps {
+            [Step::Behind, rest @ ..] => rest,
+            rest => rest,
+        };
+        Self {
+            local: self.local,
+            steps: [&self.steps, rest].concat(),
+        }
+    }
 }
 
 impl<T> Place<T> {

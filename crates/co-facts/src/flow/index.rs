@@ -2,9 +2,11 @@
 
 use super::{
     Body,
+    Call,
     End,
     Inside,
     Makes,
+    Misfit,
     Name,
     Spot,
     Step,
@@ -92,6 +94,15 @@ pub struct Index {
     /// The constants and statics that the code names.
     #[serde(deserialize_with = "purse::list")]
     pub constants: Vec<Name>,
+    /// The calls that run a function which they do not name, or hand on what may run one, but for those in `plain`.
+    #[serde(deserialize_with = "purse::list")]
+    pub running: Vec<Spot>,
+    /// Those that hand on nothing but functions by their names and closures that the body makes for them alone.
+    #[serde(deserialize_with = "purse::list")]
+    pub plain: Vec<Spot>,
+    /// Where the language itself may end the program, and why.
+    #[serde(deserialize_with = "purse::list")]
+    pub crashes: Vec<(Misfit, Spot)>,
 }
 
 impl Index {
@@ -113,6 +124,9 @@ impl Index {
             asked,
             read,
             constants: _,
+            running: _,
+            plain: _,
+            crashes: _,
         } = self;
         let spots = [
             callers, ends, taken, handed, makers, setters, lenders, closures, asked, read,
@@ -143,6 +157,52 @@ pub(crate) struct Found {
     asked: Spots,
     read: Spots,
     constants: BTreeSet<Name>,
+    running: Vec<Spot>,
+    plain: Vec<Spot>,
+    crashes: Vec<(Misfit, Spot)>,
+}
+
+impl Inside<Name> {
+    /// The locals of a body that are given a closure and read once: what lies in one is that closure and what it took.
+    fn closures_alone(&self) -> BTreeSet<usize> {
+        let writes = || self.blocks.iter().flat_map(|block| &block.writes);
+        let calls = || {
+            self.blocks.iter().filter_map(|block| match &block.end {
+                End::Call(call) => Some(call),
+                _ => None,
+            })
+        };
+        let given = writes().map(|write| &write.to);
+        let given = given.chain(calls().map(|call| &call.result));
+        let values = writes().flat_map(|write| &write.of);
+        let values =
+            values.chain(calls().flat_map(|call| call.args.iter().chain(&call.by)));
+        let read = values.filter_map(Value::place);
+        let mut times = BTreeMap::new();
+        for place in given.chain(read) {
+            *times.entry(place.local).or_insert(0) += 1;
+        }
+        let closures = writes().filter(|write| matches!(write.makes, Makes::Closure(_)));
+        let whole = closures.filter(|write| write.to.steps.is_empty());
+        let locals = whole.map(|write| write.to.local);
+        locals.filter(|local| times[local] == 2).collect()
+    }
+}
+
+impl Call<Name> {
+    /// Whether it hands on nothing that may run but functions by their names and what lies in these locals.
+    fn is_plain(&self, closures: &BTreeSet<usize>) -> bool {
+        let mut args = self.args.iter().enumerate();
+        self.by.is_none()
+            && args.all(|(at, arg)| match arg {
+                _ if !self.may_run(at) => true,
+                Value::Place(place) => {
+                    place.steps.is_empty() && closures.contains(&place.local)
+                }
+                Value::Function(_) | Value::Fixed(_) | Value::Named(_) => true,
+                Value::Untold(_) => false,
+            })
+    }
 }
 
 impl From<Found> for Index {
@@ -162,6 +222,9 @@ impl From<Found> for Index {
             asked: found.asked.into(),
             read: found.read.into(),
             constants: found.constants.into_iter().collect(),
+            running: found.running,
+            plain: found.plain,
+            crashes: found.crashes,
         }
     }
 }
@@ -179,6 +242,13 @@ impl Found {
     }
 
     fn take(&mut self, body: usize, inside: &Inside<Name>) {
+        let crashes = inside.crashes.iter().filter_map(|crash| {
+            let at = inside.blocks.get(crash.block)?.writes.len();
+            let block = crash.block;
+            Some((crash.by, Spot { body, block, at }))
+        });
+        self.crashes.extend(crashes);
+        let closures = inside.closures_alone();
         for (block, one) in inside.blocks.iter().enumerate() {
             let spot = |at| Spot { body, block, at };
             for (at, write) in one.writes.iter().enumerate() {
@@ -228,6 +298,13 @@ impl Found {
                 }
                 for of in &call.types {
                     self.taken.entry(*of).or_default().push(end);
+                }
+                if call.by.is_some() || (0..call.args.len()).any(|at| call.may_run(at)) {
+                    let list = match call.is_plain(&closures) {
+                        true => &mut self.plain,
+                        false => &mut self.running,
+                    };
+                    list.push(end);
                 }
                 self.values(call.by.as_slice(), end);
                 self.values(&call.args, end);

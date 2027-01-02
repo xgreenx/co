@@ -2,6 +2,8 @@
 
 use crate::{
     cases::Case,
+    compared::Sides,
+    facts::Misfit,
     fate::Fate,
     groups::Groups,
     names::near,
@@ -44,9 +46,9 @@ pub enum Wrong {
     /// The check has two lines `find`.
     #[error("the check has a line `find` already")]
     Again,
-    /// The check has no line `must`.
-    #[error("the check has no line `must`: what has to hold there?")]
-    Aimless,
+    /// What a change touched is asked of a place that is meant alone.
+    #[error("`changed` stands behind `where` alone")]
+    Chooses,
     /// Only a call gives a case.
     #[error("only a call gives a case: `after call of F gave Ok`")]
     Caseless,
@@ -110,7 +112,7 @@ pub struct Check {
     pub(crate) find: Find,
     /// What holds at the places that it is about.
     pub(crate) only: Vec<Line>,
-    /// What has to hold there.
+    /// What has to hold there; empty where it only lists them.
     pub(crate) must: Vec<Line>,
 }
 
@@ -159,6 +161,8 @@ pub(crate) enum Find {
     Matches(Name),
     /// The function itself.
     Functions(Name),
+    /// Where the language itself may end the program, for this reason where one is given.
+    Crashes(Option<Misfit>),
 }
 
 /// A line `where` or `must`: conditions of which one has to hold.
@@ -173,7 +177,7 @@ pub(crate) struct Condition {
     pub(crate) how: Asked,
     pub(crate) ask: Ask,
     /// Its first word.
-    at: Name,
+    pub(crate) at: Name,
 }
 
 /// What is asked of the ways to a place.
@@ -196,8 +200,12 @@ pub(crate) enum Ask {
     /// It stands in a file whose path begins so.
     Below(Name),
     InLoop,
+    /// The change touched its line or its function.
+    Changed,
     /// What is given there as this argument or field is made of that.
     Given(Name, From),
+    /// What is given there as this argument or field was looked at, or stands so to that.
+    Compared(Name, Option<(Sides, From)>),
     /// The function ends there with a failure.
     Error,
     Result(Fate),
@@ -213,6 +221,13 @@ pub(crate) enum From {
     Steps(Vec<Step>),
     Constant(Name),
     Fixed,
+}
+
+impl Line {
+    /// Whether it asks what a change touched.
+    pub(crate) fn asks_changed(&self) -> bool {
+        self.any.iter().any(|one| matches!(one.ask, Ask::Changed))
+    }
 }
 
 impl Check {
@@ -287,9 +302,6 @@ impl Draft {
         let Some(find) = self.find else {
             return Err(self.check.wrong(Wrong::Placeless));
         };
-        if self.must.is_empty() {
-            return Err(self.check.wrong(Wrong::Aimless));
-        }
         for one in self
             .only
             .iter()
@@ -299,6 +311,10 @@ impl Draft {
             if let Some(wrong) = one.ask.unfit(&find) {
                 return Err(one.at.wrong(wrong));
             }
+        }
+        let mut asked = self.must.iter().flat_map(|line| &line.any);
+        if let Some(one) = asked.find(|one| matches!(one.ask, Ask::Changed)) {
+            return Err(one.at.wrong(Wrong::Chooses));
         }
         Ok(Check {
             only: self.only,
@@ -313,10 +329,14 @@ impl Ask {
     /// What it asks that the places of `find` do not have.
     fn unfit(&self, find: &Find) -> Option<Wrong> {
         let (asked, of, fits) = match self {
-            Self::Given(..) => (
+            Self::Given(..) | Self::Compared(..) => (
                 "arg",
-                "call of`, `make of` and `set of",
-                matches!(find, Find::Steps(steps) if steps.iter().all(|one| one.does != Does::Read)),
+                "call of`, `make of`, `set of` and `crash",
+                match find {
+                    Find::Steps(steps) => steps.iter().all(|one| one.does != Does::Read),
+                    Find::Crashes(_) => true,
+                    Find::WaysOut(_) | Find::Matches(_) | Find::Functions(_) => false,
+                },
             ),
             Self::Error => ("an error", "way out of", matches!(find, Find::WaysOut(_))),
             Self::Result(fate) => (
@@ -337,6 +357,7 @@ impl Ask {
             | Self::In(_)
             | Self::Below(_)
             | Self::InLoop
+            | Self::Changed
             | Self::NamesCases(Some(_))
             | Self::ReadsFields(_) => return None,
         };
@@ -369,7 +390,7 @@ impl Name {
 }
 
 /// Words that say the same as one of the language.
-const OTHERS: [(&str, &str); 12] = [
+const OTHERS: [(&str, &str); 13] = [
     ("argument", "arg"),
     ("before", "then"),
     ("behind", "after"),
@@ -381,6 +402,7 @@ const OTHERS: [(&str, &str); 12] = [
     ("function", "fn"),
     ("inside", "in"),
     ("once", "after"),
+    ("touched", "changed"),
     ("within", "in"),
 ];
 
@@ -587,17 +609,21 @@ impl<'t> Words<'t> {
     }
 
     fn find(&mut self) -> Result<Find, Misread> {
-        let expected = "`call of`, `make of`, `set of`, `read of`, a group, `way out of`, `match on` or `fn`";
+        let expected = "`call of`, `make of`, `set of`, `read of`, a group, `way out of`, `match on`, `crash` or `fn`";
         if let Some(steps) = self.steps()? {
             return Ok(Find::Steps(steps));
         }
         let first = self.want(expected)?;
+        if first.said == "crash" {
+            return self.crash();
+        }
         let (rest, find): (_, fn(Name) -> Find) = match first.said.as_str() {
             "way" => (Some("out of"), Find::WaysOut),
             "match" => (Some("on"), Find::Matches),
             "fn" => (None, Find::Functions),
             _ => {
-                let words = ["call", "make", "set", "read", "way", "match", "fn"];
+                let words =
+                    ["call", "make", "set", "read", "way", "match", "crash", "fn"];
                 return Err(self.no_step(&first, expected, &words));
             }
         };
@@ -605,6 +631,60 @@ impl<'t> Words<'t> {
             self.all(rest, expected)?;
         }
         Ok(find(self.named()?))
+    }
+
+    /// The crashes of one kind, or all.
+    fn crash(&mut self) -> Result<Find, Misread> {
+        if !self.takes("of") {
+            return Ok(Find::Crashes(None));
+        }
+        let expected = "`index`, `slice`, `division` or `overflow`";
+        let kind = self.want(expected)?;
+        let by = match kind.said.as_str() {
+            "index" => Misfit::Index,
+            "slice" => Misfit::Slice,
+            "division" => Misfit::Division,
+            "overflow" => Misfit::Overflow,
+            _ => {
+                let words = ["index", "slice", "division", "overflow"];
+                return Err(kind.unexpected(expected, &words));
+            }
+        };
+        Ok(Find::Crashes(Some(by)))
+    }
+
+    /// What is asked of an argument.
+    fn given(&mut self, which: Name) -> Result<Ask, Misread> {
+        let expected =
+            "`from`, `compared`, `less than`, `at most`, `more than` or `at least`";
+        let first = self.want(expected)?;
+        let (second, sides) = match first.said.as_str() {
+            "from" => return Ok(Ask::Given(which, self.from()?)),
+            "compared" => return Ok(Ask::Compared(which, None)),
+            "less" => ("than", Sides::LESS),
+            "more" => ("than", Sides::MORE),
+            "at" if self.takes("most") => ("", Sides::AT_MOST),
+            "at" => ("least", Sides::AT_LEAST),
+            _ => {
+                let words = ["from", "compared", "less", "more"];
+                return Err(first.unexpected(expected, &words));
+            }
+        };
+        if !second.is_empty() {
+            self.all(second, expected)?;
+        }
+        let limit = self.from()?;
+        let wrong = match &limit {
+            From::Steps(steps) => steps
+                .iter()
+                .find(|step| matches!(step.does, Does::Make | Does::Set)),
+            From::Constant(_) | From::Fixed => None,
+        };
+        if let Some(step) = wrong {
+            let expected = "`call of`, `read of`, `const` or `a fixed value`";
+            return Err(step.name.unexpected(expected, &[]));
+        }
+        Ok(Ask::Compared(which, Some((sides, limit))))
     }
 
     /// One condition, or several with `or` between them.
@@ -618,7 +698,7 @@ impl<'t> Words<'t> {
 
     fn condition(&mut self) -> Result<Condition, Misread> {
         let expected = "`not`, `maybe`, `after`, `then`, `in`, `arg`, `an error`, `result`, \
-                        `names every case` or `reads every field of`";
+                        `names every case`, `reads every field of` or `changed`";
         let (at, _) = self.peek().ok_or_else(|| self.nothing(expected))?;
         let how = match () {
             () if self.takes("not") => Asked::No,
@@ -679,8 +759,7 @@ impl<'t> Words<'t> {
             }
             "arg" => {
                 let which = self.want("its name or its number from 1")?;
-                self.all("from", "`from`")?;
-                Ask::Given(which, self.from()?)
+                self.given(which)?
             }
             "an" => {
                 self.all("error", "`error`")?;
@@ -707,10 +786,11 @@ impl<'t> Words<'t> {
                 self.all("every field of", "`every field of`")?;
                 Ask::ReadsFields(self.named()?)
             }
+            "changed" => Ask::Changed,
             _ => {
                 let words = [
                     "not", "maybe", "after", "then", "in", "arg", "an", "result",
-                    "names", "reads",
+                    "names", "reads", "changed",
                 ];
                 return Err(first.unexpected(expected, &words));
             }

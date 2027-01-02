@@ -10,22 +10,36 @@ use crate::{
     },
     answer::{
         Answer,
+        At,
         Found,
         Gone,
         Meant,
         NotRead,
+        Remark,
     },
     bound::{
         Bound,
         Left,
     },
     cases::Case,
+    change::{
+        Change,
+        Stands,
+        Stood,
+        Touched,
+    },
     closures::Runners,
+    compared::{
+        Compared,
+        Limit,
+        Wanted,
+    },
     deeds::Deed,
     facts::{
         End,
         Kind as BodyKind,
         Makes,
+        Misfit,
         Value,
         Why,
     },
@@ -103,6 +117,23 @@ impl Name {
         }
     }
 
+    /// Whether it is no number and none of these.
+    fn is_unknown(&self, names: &BTreeSet<&str>) -> bool {
+        let numbered = self.said.parse::<usize>().is_ok_and(|at| at > 0);
+        !numbered && !names.contains(self.said.as_str())
+    }
+
+    /// Why it stands for no argument, field or value where there are these.
+    fn not_among(&self, names: BTreeSet<&str>, what: &str) -> Refused {
+        let known: Vec<_> = names.into_iter().collect();
+        let known = if known.is_empty() {
+            "give its number from 1".to_owned()
+        } else {
+            format!("there are {}", known.join(", "))
+        };
+        self.refused(format!("no {what} is called `{}`: {known}", self.said))
+    }
+
     /// The paths among `of` that it names.
     fn among<'f>(
         &self,
@@ -168,6 +199,8 @@ enum Kind<'f> {
     Match(Branches<'f>),
     /// The function itself.
     Whole,
+    /// The language itself may end the program.
+    Crash(Misfit),
 }
 
 impl Kind<'_> {
@@ -186,7 +219,27 @@ impl Kind<'_> {
             | Self::Read
             | Self::Out
             | Self::Match(_)
-            | Self::Whole => None,
+            | Self::Whole
+            | Self::Crash(_) => None,
+        }
+    }
+}
+
+impl<'f> Kind<'f> {
+    /// The path of what is called, made or set there, or the word for what ends the program.
+    fn does(&self) -> &'f str {
+        match self {
+            Self::Call(path) | Self::Maybe(path) | Self::Made(path) | Self::Set(path) => {
+                path
+            }
+            Self::Crash(by) => by.word(),
+            Self::Handed
+            | Self::Lent
+            | Self::Read
+            | Self::Out
+            | Self::Later
+            | Self::Match(_)
+            | Self::Whole => "",
         }
     }
 }
@@ -219,8 +272,10 @@ enum Question<'c, 'p, 'f> {
     Behind(Upwards<'p, 'f, Behind<'p, 'f>>),
     Onward(Upwards<'p, 'f, Onward<'p, 'f>>),
     Below(&'c str),
+    Changed(&'p Touched),
     InLoop(Upwards<'p, 'f, Loops<'p, 'f>>),
     Given(&'c Name, Box<RefCell<Origin<'p, 'f>>>),
+    Compared(&'c Name, Box<Compared<'p, 'f>>),
     Error,
     Result(Fate),
     NamesCases(Option<BTreeSet<&'f str>>),
@@ -234,6 +289,8 @@ enum Reach {
     All,
     /// The same, where a closure counts as where it is made.
     Standing,
+    /// The same as `All`, where async code counts as where its future is made.
+    Times,
     /// The function alone.
     Here,
 }
@@ -269,6 +326,7 @@ impl<'p, 'f, Q: Along<'p, 'f>> Asks<'p, 'f> for Climb<'p, 'f, Q> {
         match self.reach {
             Reach::All => self.runners.running(body),
             Reach::Standing => self.runners.standing(body),
+            Reach::Times => self.runners.repeating(body),
             Reach::Here => self.runners.within(body),
         }
     }
@@ -309,15 +367,27 @@ struct Run<'p, 'f> {
     /// The functions that it is about and that code which was not read runs too.
     elsewhere: Vec<String>,
     runners: Rc<Runners<'p, 'f>>,
+    /// Whether it is about the places at which the language itself may end the program.
+    of_crashes: bool,
 }
 
-/// What a check says of one place.
-enum Says {
-    Is(Truth),
-    /// Its lines `where` leave it out.
-    NotMeant,
-    /// It is not known whether they do.
-    Unclear(String),
+impl Stands {
+    /// What a check without a requirement says of a place that its lines `where` fit so: it is one, unless that is not known.
+    fn listed(place: &Place<'_>, meant: &[Fit]) -> Self {
+        let mut partly = meant.iter().filter(|fit| !fit.fits());
+        let first = partly.next();
+        // Where two lines fit some ways each, it may be that none fits both.
+        let unclear = partly.next().or(first.filter(|fit| !fit.yes));
+        if let Some(fit) = unclear {
+            let hangs = fit.unless.as_ref().map(|unless| &unless.why);
+            let why = fit.open.as_ref().or(hangs).or(fit.no.as_ref());
+            return Self::Unclear(why.cloned().unwrap_or_default());
+        }
+        // A function that is handed on counts as called.
+        let unsure = place.kind.unsure();
+        let unsure = unsure.filter(|_| !matches!(place.kind, Kind::Handed));
+        Self::Is(unsure.map_or(Truth::Holds, |why| Truth::NotKnown(why.to_owned())))
+    }
 }
 
 impl Check {
@@ -332,6 +402,54 @@ impl Check {
         program: &Program<'f>,
         bound: Bound,
     ) -> Result<Answer, Refused> {
+        let (answer, _) = self.stands(program, bound, false)?;
+        Ok(answer)
+    }
+
+    /// What the check finds in `head` with what the change did to that, which [`Program::changed_by`] told it, since `base`.
+    /// Where the check does not run on the base, as it names something new, the answer is that of the head alone and says why.
+    pub fn run_since<'f>(
+        &self,
+        base: &Program<'_>,
+        head: &Program<'f>,
+    ) -> Result<Answer, Refused> {
+        self.run_since_within(base, head, Bound::default())
+    }
+
+    /// The same, with another end for each of the two.
+    pub fn run_since_within<'f>(
+        &self,
+        base: &Program<'_>,
+        head: &Program<'f>,
+        bound: Bound,
+    ) -> Result<Answer, Refused> {
+        let (mut answer, is) = self.stands(head, bound, false)?;
+        let none = Touched::default();
+        let touched = head.touched.unwrap_or(&none);
+        answer.change = Some(match self.stands(base, bound, true) {
+            Ok((before, was)) => {
+                answer.finished &= before.finished;
+                let (differs, same) = Change::between((base, &was), (head, &is), touched);
+                Ok(Change {
+                    differs,
+                    same,
+                    not_read: before.not_read.named,
+                    of_touched: self.only.iter().any(Line::asks_changed),
+                })
+            }
+            Err(why) => Err(why),
+        });
+        Ok(answer)
+    }
+
+    /// How each place of `find` stands, and the answer that comes of it. At the base of a change all code counts as touched:
+    /// the head tells which is.
+    fn stands<'f>(
+        &self,
+        program: &Program<'f>,
+        bound: Bound,
+        is_base: bool,
+    ) -> Result<(Answer, Vec<Stood<'f>>), Refused> {
         // Those of the check before.
         program.take_climbed();
         let mut run = Run {
@@ -341,14 +459,20 @@ impl Check {
             bound: Rc::new(Left::of(bound)),
             elsewhere: Vec::new(),
             runners: Rc::new(Runners::new(program)),
+            of_crashes: matches!(self.find, Find::Crashes(_)),
         };
         let places = run.places(&self.find)?;
         run.is_given(&self.only, &self.find)?;
         run.is_given(&self.must, &self.find)?;
-        let only = run.lines(&self.only)?;
+        // What the change left alone is left out first, whatever else would leave it out.
+        let (changed, others): (Vec<_>, Vec<_>) =
+            self.only.iter().partition(|line| line.asks_changed());
+        let changed = changed.into_iter().filter(|_| !is_base);
+        let only = run.lines(changed.chain(others))?;
         let must = run.lines(&self.must)?;
-        let (mut found, mut left, mut derived) = (Vec::new(), 0, 0);
-        let mut unclear: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        let (mut all, mut derived) = (Vec::new(), 0);
+        let mut to_the_end = false;
+        let mut looked = BTreeSet::new();
         for place in &places {
             let code = &program.bodies[place.spot.body].facts;
             // Nobody wrote it.
@@ -356,32 +480,56 @@ impl Check {
                 derived += 1;
                 continue;
             }
-            let line = program
-                .line(place.spot)
-                .filter(|_| !matches!(place.kind, Kind::Whole));
-            let line = line.unwrap_or(code.line);
-            match run.says(place, &only, &must) {
-                Says::NotMeant => left += 1,
-                Says::Unclear(why) => {
-                    let of = unclear.entry(why).or_default();
-                    of.push(format!("{}:{line} {}", code.file, short(code.item)));
+            let stands = run.says(place, &only, &must);
+            let holds =
+                matches!(stands, Stands::Is(Truth::Holds | Truth::HoldsUnless(_)));
+            to_the_end |=
+                holds && !to_the_end && run.waits_behind(place, &must, &mut looked);
+            all.push(Stood {
+                file: code.file,
+                line: program.line_of(place),
+                item: code.item,
+                does: place.kind.does(),
+                root: program.root_of(place.spot.body),
+                stands,
+            });
+        }
+        let (mut found, mut left) = (Vec::new(), 0);
+        let mut unclear: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        for one in &all {
+            match &one.stands {
+                Stands::Unclear(why) => {
+                    let of = unclear.entry(why.clone()).or_default();
+                    let at = At(one.file, one.line);
+                    of.push(format!("{at} {}", short(one.item)));
                 }
-                Says::Is(truth) => found.push(Found {
-                    file: code.file.to_owned(),
-                    line,
-                    function: short(code.item),
-                    truth,
+                Stands::Is(truth) => found.push(Found {
+                    file: one.file.to_owned(),
+                    line: one.line,
+                    function: short(one.item),
+                    truth: truth.clone(),
                 }),
+                Stands::NotMeant
+                | Stands::Untouched
+                | Stands::Absent
+                | Stands::NotRead(_) => left += 1,
             }
         }
         found.sort();
         let mut unclear: Vec<_> = unclear.into_iter().collect();
         unclear.sort_by_key(|(_, of)| usize::MAX - of.len());
-        Ok(Answer {
+        let answer = Answer {
             check: self.name.clone(),
+            lists: self.must.is_empty(),
+            change: None,
             crates: program.crates().into_iter().map(str::to_owned).collect(),
             by_order: run.by_order(&self.must),
-            not_read: run.not_read(found.iter().any(|one| one.truth == Truth::Holds)),
+            to_the_end,
+            remarks: self.remarks(program),
+            not_read: run.not_read(
+                &self.find,
+                found.iter().any(|one| one.truth == Truth::Holds),
+            ),
             meant: run.meant,
             gone: run.gone,
             places: found,
@@ -390,7 +538,29 @@ impl Check {
             derived,
             elsewhere: run.elsewhere,
             finished: !run.bound.is_late(),
-        })
+        };
+        Ok((answer, all))
+    }
+}
+
+impl Check {
+    /// What a reader of the answer has to know beside it.
+    fn remarks(&self, program: &Program<'_>) -> Vec<Remark> {
+        let mut asked = self
+            .only
+            .iter()
+            .chain(&self.must)
+            .flat_map(|line| &line.any);
+        let compares = asked.any(|one| matches!(one.ask, Ask::Compared(..)));
+        let overflows = matches!(self.find, Find::Crashes(None | Some(Misfit::Overflow)))
+            && program.crashes().any(|(by, _)| by == Misfit::Overflow);
+        let all = [
+            (compares, Remark::Limit),
+            (matches!(self.find, Find::Crashes(_)), Remark::Crashes),
+            (overflows, Remark::Wraps),
+        ];
+        let said = all.into_iter().filter(|(is, _)| *is);
+        said.map(|(_, remark)| remark).collect()
     }
 }
 
@@ -401,18 +571,30 @@ impl<'p, 'f> Run<'p, 'f> {
         place: &Place<'f>,
         only: &[Vec<Asking<'_, 'p, 'f>>],
         must: &[Vec<Asking<'_, 'p, 'f>>],
-    ) -> Says {
+    ) -> Stands {
         let mut meant = Vec::new();
         for line in only {
-            let fit = self.line(place, line);
+            let fit = self.line(place, line, Ways::read_as_meant);
             if fit.fails() {
-                return Says::NotMeant;
+                let changed = |one: &Asking<'_, '_, '_>| {
+                    matches!(one.question, Question::Changed(_))
+                };
+                return match line.iter().any(changed) {
+                    true => Stands::Untouched,
+                    false => Stands::NotMeant,
+                };
             }
             meant.push(fit);
         }
-        let must: Vec<_> = must.iter().map(|line| self.line(place, line)).collect();
+        if must.is_empty() {
+            return Stands::listed(place, &meant);
+        }
+        let must: Vec<_> = must
+            .iter()
+            .map(|line| self.line(place, line, Ways::read))
+            .collect();
         if must.iter().all(Fit::fits) {
-            return Says::Is(Truth::Holds);
+            return Stands::Is(Truth::Holds);
         }
         let mut partly = meant.iter().filter(|fit| !fit.fits());
         let mixed = partly.next();
@@ -426,13 +608,13 @@ impl<'p, 'f> Run<'p, 'f> {
             && place.kind.unsure().is_none()
             && (mixed.is_none() || (bad.fails() && on_some))
         {
-            return Says::Is(Truth::DoesNotHold(no));
+            return Stands::Is(Truth::DoesNotHold(no));
         }
         if let Some(mixed) = mixed {
             let hangs = mixed.unless.as_ref().map(|unless| &unless.why);
             let why = mixed.open.as_ref().or(hangs).cloned();
             if !mixed.yes {
-                return Says::Unclear(why.unwrap_or_default());
+                return Stands::Unclear(why.unwrap_or_default());
             }
             let apart = mixed.no.clone().or(why).unwrap_or_default();
             let wrong = bad
@@ -440,7 +622,7 @@ impl<'p, 'f> Run<'p, 'f> {
                 .or_else(|| open.cloned())
                 .or_else(|| Some(unless().next()?.why.clone()))
                 .unwrap_or_default();
-            return Says::Is(Truth::NotKnown(format!(
+            return Stands::Is(Truth::NotKnown(format!(
                 "some ways here are not meant ({apart}), and some are not right ({wrong})"
             )));
         }
@@ -448,7 +630,7 @@ impl<'p, 'f> Run<'p, 'f> {
         // One way without it settles a no, whatever the others do. A yes needs all of them.
         let missing = unless().find(|unless| !unless.fits);
         let fitting = unless().next().filter(|_| open.is_none());
-        Says::Is(match (unsure, missing, fitting) {
+        Stands::Is(match (unsure, missing, fitting) {
             (Some(why), ..) => Truth::NotKnown(why),
             (None, Some(missing), _) => Truth::DoesNotHoldUnless(missing.why.clone()),
             (None, None, Some(fitting)) if bad.is_none() => {
@@ -500,7 +682,7 @@ impl<'p, 'f> Run<'p, 'f> {
 
     /// What was not read, and where a name of the check stands in it. Where the check `holds` somewhere, also where unread code
     /// uses a function that a way to a place goes up through: it may be a way that lacks what the others have.
-    fn not_read(&self, holds: bool) -> NotRead {
+    fn not_read(&self, find: &Find, holds: bool) -> NotRead {
         let mut kinds: BTreeMap<_, BTreeSet<&str>> = BTreeMap::new();
         let mut named = Vec::new();
         let mut shared: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
@@ -550,6 +732,13 @@ impl<'p, 'f> Run<'p, 'f> {
                     }
                 }
             }
+        }
+        if let Find::Crashes(None | Some(Misfit::Overflow)) = find {
+            named.extend(self.program.wrapping().map(|name| {
+                format!(
+                    "{name} is built without overflow checks, so of the places where a number overflows only divisions are told"
+                )
+            }));
         }
         let kinds = kinds.into_iter().map(|(why, files)| (why, files.len()));
         NotRead {
@@ -713,8 +902,10 @@ impl<'p, 'f> Run<'p, 'f> {
                 let bodies = own.into_iter().flat_map(|path| program.bodies_of(path));
                 bodies
                     .flat_map(|body| {
-                        let later = program.is_async(*body);
-                        program.ways_out(*body).into_iter().map(move |spot| Place {
+                        let future = program.future_of(*body);
+                        let body = future.unwrap_or(*body);
+                        let later = future.is_none() && program.is_async(body);
+                        program.ways_out(body).into_iter().map(move |spot| Place {
                             spot,
                             kind: if later { Kind::Later } else { Kind::Out },
                         })
@@ -729,6 +920,15 @@ impl<'p, 'f> Run<'p, 'f> {
                 }
                 places
             }
+            Find::Crashes(kind) => {
+                let all = program.crashes();
+                let all = all.filter(|(by, _)| kind.is_none_or(|kind| kind == *by));
+                let all = all.map(|(by, spot)| Place {
+                    spot,
+                    kind: Kind::Crash(by),
+                });
+                all.collect()
+            }
             Find::Functions(name) => {
                 let own =
                     self.named(name, program.own().iter().copied(), "function of ours")?;
@@ -740,7 +940,8 @@ impl<'p, 'f> Run<'p, 'f> {
                 };
                 bodies
                     .map(|body| Place {
-                        spot: start(body),
+                        // The code of an async function is that of its future.
+                        spot: start(&program.future_of(*body).unwrap_or(*body)),
                         kind: Kind::Whole,
                     })
                     .collect()
@@ -857,9 +1058,10 @@ impl<'p, 'f> Run<'p, 'f> {
 
     fn lines<'c>(
         &mut self,
-        lines: &'c [Line],
+        lines: impl IntoIterator<Item = &'c Line>,
     ) -> Result<Vec<Vec<Asking<'c, 'p, 'f>>>, Refused> {
-        lines.iter().map(|line| self.asks(&line.any)).collect()
+        let lines = lines.into_iter();
+        lines.map(|line| self.asks(&line.any)).collect()
     }
 
     /// The conditions of one line. Those that a way can meet the one or the other of are asked together.
@@ -1013,7 +1215,7 @@ impl<'p, 'f> Run<'p, 'f> {
                 Reach::Here => |program, body| {
                     format!("a way through {} goes without it", program.called(body))
                 },
-                Reach::All | Reach::Standing => |program, body| {
+                Reach::All | Reach::Standing | Reach::Times => |program, body| {
                     format!("a way from {} comes without it", program.called(body))
                 },
             },
@@ -1038,7 +1240,7 @@ impl<'p, 'f> Run<'p, 'f> {
                 Reach::Here => |program, body| {
                     format!("a way through {} ends without it", program.called(body))
                 },
-                Reach::All | Reach::Standing => |program, body| {
+                Reach::All | Reach::Standing | Reach::Times => |program, body| {
                     format!(
                         "nothing that runs {} does it behind that",
                         program.called(body)
@@ -1084,9 +1286,18 @@ impl<'p, 'f> Run<'p, 'f> {
                 }
                 Question::Below(&folder.said)
             }
+            Ask::Changed => match program.touched {
+                Some(touched) => Question::Changed(touched),
+                None => {
+                    return Err(one.at.refused(
+                        "nothing tells what changed: `co check --since <commit>` compares with a commit"
+                            .to_owned(),
+                    ));
+                }
+            },
             Ask::InLoop => Question::InLoop(self.upwards(
                 Loops(program),
-                Reach::All,
+                Reach::Times,
                 |program, body| {
                     format!("nothing that leads to {} is a loop", program.called(body))
                 },
@@ -1112,6 +1323,21 @@ impl<'p, 'f> Run<'p, 'f> {
                 let origin = Origin::new(program, source, Rc::clone(&self.bound));
                 Question::Given(which, Box::new(RefCell::new(origin)))
             }
+            Ask::Compared(which, with) => {
+                let wanted = match with {
+                    None => Wanted::Looked {
+                        beside: self.of_crashes,
+                    },
+                    Some((sides, limit)) => {
+                        let (limit, gone) = self.limit(limit)?;
+                        doubt = gone;
+                        Wanted::Stands(*sides, limit)
+                    }
+                };
+                let bound = Rc::clone(&self.bound);
+                let compared = Compared::new(program, wanted, bound);
+                Question::Compared(which, Box::new(compared))
+            }
             Ask::Error => Question::Error,
             Ask::Result(fate) => Question::Result(*fate),
             Ask::NamesCases(name) => Question::NamesCases(match name {
@@ -1130,16 +1356,49 @@ impl<'p, 'f> Run<'p, 'f> {
         })
     }
 
+    /// The limit, and why it may be more than that.
+    fn limit(&mut self, of: &From) -> Result<(Limit<'f>, Option<String>), Refused> {
+        let limit = match of {
+            From::Steps(steps) => {
+                let (deeds, doubt) = self.deeds(steps)?;
+                return Ok((Limit::Steps(deeds), doubt));
+            }
+            From::Constant(name) => {
+                let of = self.program.constants();
+                Limit::Constants(self.named(name, of, "constant")?)
+            }
+            From::Fixed => Limit::Fixed,
+        };
+        Ok((limit, None))
+    }
+
     /// Refuses the name of an argument or a field that none of these places has.
     fn is_given(&self, lines: &[Line], find: &Find) -> Result<(), Refused> {
         let program = self.program;
         let asked = lines.iter().flat_map(|line| &line.any);
         let mut asked = asked.filter_map(|one| match &one.ask {
-            Ask::Given(which, _) => Some(which),
+            Ask::Given(which, _) | Ask::Compared(which, _) => Some(which),
             _ => None,
         });
-        let Find::Steps(steps) = find else {
-            return Ok(());
+        let steps = match find {
+            Find::Steps(steps) => steps,
+            Find::Crashes(kind) => {
+                let kinds = [
+                    Misfit::Index,
+                    Misfit::Slice,
+                    Misfit::Division,
+                    Misfit::Overflow,
+                ];
+                let kinds = kinds
+                    .iter()
+                    .filter(|one| kind.is_none_or(|kind| kind == **one));
+                let names = kinds.flat_map(|one| one.given()).copied().collect();
+                return match asked.find(|which| which.is_unknown(&names)) {
+                    Some(which) => Err(which.not_among(names, "value")),
+                    None => Ok(()),
+                };
+            }
+            Find::WaysOut(_) | Find::Matches(_) | Find::Functions(_) => return Ok(()),
         };
         let names = steps.iter().flat_map(|step| step.given(program));
         let names: BTreeSet<&str> = names.collect();
@@ -1149,38 +1408,38 @@ impl<'p, 'f> Run<'p, 'f> {
             all if all == steps.len() => "argument",
             _ => "argument or field",
         };
-        let unknown = asked.find(|which| {
-            let numbered = which.said.parse::<usize>().is_ok_and(|at| at > 0);
-            !numbered && !names.contains(which.said.as_str())
-        });
-        let Some(which) = unknown else {
-            return Ok(());
-        };
-        let known: Vec<_> = names.into_iter().collect();
-        let known = if known.is_empty() {
-            "give its number from 1".to_owned()
-        } else {
-            format!("there are {}", known.join(", "))
-        };
-        Err(which.refused(format!("no {what} is called `{}`: {known}", which.said)))
+        match asked.find(|which| which.is_unknown(&names)) {
+            Some(which) => Err(which.not_among(names, what)),
+            None => Ok(()),
+        }
     }
 
     /// How the ways to a place fit a line.
-    fn line(&self, place: &Place<'f>, any: &[Asking<'_, 'p, 'f>]) -> Fit {
-        let mut all: Vec<_> = any.iter().map(|one| self.fit(place, one)).collect();
+    fn line(
+        &self,
+        place: &Place<'f>,
+        any: &[Asking<'_, 'p, 'f>],
+        read: impl Fn(Ways<'p, 'f>, Asked) -> Fit,
+    ) -> Fit {
+        let fits = any
+            .iter()
+            .map(|one| read(self.ways_of(place, one), one.how));
+        let mut all: Vec<_> = fits.collect();
         match all.len() {
             1 => all.pop().unwrap_or_default(),
             _ => Fit::either(all),
         }
     }
 
-    fn fit(&self, place: &Place<'f>, asking: &Asking<'_, 'p, 'f>) -> Fit {
+    fn ways_of(&self, place: &Place<'f>, asking: &Asking<'_, 'p, 'f>) -> Ways<'p, 'f> {
         let ways = self.ways(place, &asking.question);
-        let ways = match &asking.doubt {
-            Some(why) => ways.doubted(|| why.clone()),
+        match &asking.doubt {
+            Some(why) => {
+                let why = why.clone();
+                ways.doubted(move || why.clone())
+            }
             None => ways,
-        };
-        ways.read(asking.how)
+        }
     }
 
     fn ways(&self, place: &Place<'f>, question: &Question<'_, 'p, 'f>) -> Ways<'p, 'f> {
@@ -1210,6 +1469,13 @@ impl<'p, 'f> Run<'p, 'f> {
             return Ways::open(|| why.to_owned());
         }
         let lent = matches!(place.kind, Kind::Lent);
+        let run = self.run_of(place);
+        let kept = run.is_none();
+        let run = run.unwrap_or(spot);
+        let unseen = || {
+            "it makes a future here, and which code waits for that is not followed"
+                .to_owned()
+        };
         match question {
             // What its function runs in is asked of the place itself.
             Question::Behind(above) if lent && above.asks.along.has_steps() => {
@@ -1218,29 +1484,45 @@ impl<'p, 'f> Run<'p, 'f> {
             Question::Onward(above) if lent => self.changed(spot, above),
             Question::InLoop(above) if lent => self.changed(spot, above),
             Question::Behind(above) => {
-                let ways = above.ways(spot);
-                let ways = match above.asks.along.passed(spot) {
+                let ways = above.ways(run);
+                let ways = match above.asks.along.passed(run) {
                     Some(why) => ways.because(why),
                     None => ways,
                 };
                 // Whoever it is handed to runs it later.
-                match handed {
-                    true => ways.doubted(elsewhere),
-                    false => ways,
+                match (handed, kept && above.asks.along.has_steps()) {
+                    (true, _) => ways.doubted(elsewhere),
+                    (false, true) => ways.doubted(unseen),
+                    (false, false) => ways,
                 }
             }
             Question::Onward(_) if handed => Ways::open(elsewhere),
+            Question::Onward(_) if kept => Ways::open(unseen),
             Question::Onward(above) => match place.kind {
                 Kind::Whole => {
                     above.ways_from(spot.body, |climb| climb.along.through(spot.body))
                 }
-                _ => above.ways(spot),
+                _ => above.ways(run),
             },
             Question::Below(folder) => {
                 let file = code.facts.file;
                 Ways::told(Path::new(file).starts_with(folder), move || {
-                    format!("it stands in {file}")
+                    match file.is_empty() {
+                        true => format!("it is {}", At(file, 0)),
+                        false => format!("it stands in {file}"),
+                    }
                 })
+            }
+            Question::Changed(touched) => {
+                match touched.touches(code.facts.file, program.line_of(place)) {
+                    Some(is) => {
+                        Ways::told(is, || "the change left its function alone".to_owned())
+                    }
+                    None => Ways::open(|| {
+                        "where its function ends is not told, and the change touched its file"
+                            .to_owned()
+                    }),
+                }
             }
             Question::InLoop(_) if matches!(place.kind, Kind::Out | Kind::Later) => {
                 Ways::told(code.leaves_loop(spot.block), || {
@@ -1250,6 +1532,10 @@ impl<'p, 'f> Run<'p, 'f> {
             Question::InLoop(above) => above.ways(spot),
             Question::Given(which, origin) => match self.given(place, which) {
                 Ok(thing) => origin.borrow_mut().of(spot, thing),
+                Err(why) => Ways::open(move || why.clone()),
+            },
+            Question::Compared(which, compared) => match self.given(place, which) {
+                Ok(thing) => compared.of(spot, thing),
                 Err(why) => Ways::open(move || why.clone()),
             },
             Question::Error => program.fails(spot),
@@ -1262,6 +1548,59 @@ impl<'p, 'f> Run<'p, 'f> {
             Question::NamesCases(Some(of)) => program.names_cases(code.facts.item, of),
             Question::ReadsFields(of) => program.reads_fields(code.facts.item, of),
         }
+    }
+
+    /// Where that runs which a place stands for: a call of an async function of ours where the future is waited for, and none
+    /// where that is not followed.
+    fn run_of(&self, place: &Place<'f>) -> Option<Spot> {
+        match self.runs_late(place) {
+            true => self.program.wait_for(place.spot),
+            false => Some(place.spot),
+        }
+    }
+
+    /// Whether a way on which a line `must then` holds at a place comes to an `.await` before the step is done.
+    /// `looked` holds the spots that were looked at for each such line, which has its number among them: no way from there
+    /// comes to one.
+    fn waits_behind(
+        &self,
+        place: &Place<'f>,
+        must: &[Vec<Asking<'_, 'p, 'f>>],
+        looked: &mut BTreeSet<(usize, Spot)>,
+    ) -> bool {
+        let onward = must.iter().flatten().filter_map(|one| match &one.question {
+            Question::Onward(above) if one.how == Asked::Every => Some(&above.asks),
+            _ => None,
+        });
+        let start = self.run_of(place).unwrap_or(place.spot);
+        onward.enumerate().any(|(line, asks)| {
+            let mut todo = Vec::from_iter(looked.insert((line, start)).then_some(start));
+            while let Some(spot) = todo.pop() {
+                if asks.along.waits_behind(spot) {
+                    return true;
+                }
+                let (_, goes_on) = asks.here(spot);
+                if !goes_on.is_over() {
+                    let up = asks.up(spot.body);
+                    let places = up.places.iter().chain(&up.perhaps);
+                    let new = places.filter(|spot| looked.insert((line, **spot)));
+                    todo.extend(new);
+                }
+            }
+            false
+        })
+    }
+
+    /// Whether the place is a call of an async function of ours, which only makes a future.
+    fn runs_late(&self, place: &Place<'f>) -> bool {
+        let program = self.program;
+        let call = match place.kind {
+            Kind::Call(_) => program.call(place.spot),
+            _ => None,
+        };
+        call.filter(|call| !call.dynamic)
+            .and_then(|call| program.body(place.spot.body, call.real))
+            .is_some_and(|body| program.is_async(body))
     }
 
     /// What the ways say to each place where the field that is lent at `spot` may be changed.
@@ -1305,6 +1644,12 @@ impl<'p, 'f> Run<'p, 'f> {
                 let write = program.write(place.spot);
                 (write.map_or(&[], |write| &write.of), at)
             }
+            Kind::Crash(_) => {
+                let crash = program.crash(place.spot);
+                let of = crash.map_or(&[][..], |crash| &crash.of);
+                let names = crash.map_or(&[][..], |crash| crash.by.given());
+                (of, names.iter().position(|name| *name == which.said))
+            }
             Kind::Set(field) if which.said == "1" || which.said == last(field) => {
                 return Ok(Thing::Written);
             }
@@ -1327,6 +1672,33 @@ impl<'p, 'f> Run<'p, 'f> {
             .and_then(|at| values.get(at))
             .map(Thing::Value)
             .ok_or_else(|| format!("it is given no `{}`", which.said))
+    }
+}
+
+trait OfMisfit {
+    /// What a check calls it.
+    fn word(&self) -> &'static str;
+    /// The names of the values that decide, in their order.
+    fn given(&self) -> &'static [&'static str];
+}
+
+impl OfMisfit for Misfit {
+    fn word(&self) -> &'static str {
+        match self {
+            Self::Index => "index",
+            Self::Slice => "slice",
+            Self::Division => "division",
+            Self::Overflow => "overflow",
+        }
+    }
+
+    fn given(&self) -> &'static [&'static str] {
+        match self {
+            Self::Index => &["index", "length"],
+            Self::Slice => &["range"],
+            Self::Division => &["divisor", "number"],
+            Self::Overflow => &["left", "right"],
+        }
     }
 }
 
@@ -1368,6 +1740,13 @@ impl<'f> Code<'f> {
 }
 
 impl<'f> Program<'f> {
+    /// The line of a place; of a function itself its first one.
+    fn line_of(&self, place: &Place<'f>) -> u32 {
+        let line = self.line(place.spot);
+        let line = line.filter(|_| !matches!(place.kind, Kind::Whole));
+        line.unwrap_or(self.bodies[place.spot.body].facts.line)
+    }
+
     /// The function that a body stands in, as a person says it.
     fn called(&self, body: usize) -> String {
         short(self.bodies[body].facts.item)
@@ -1379,7 +1758,10 @@ impl<'f> Program<'f> {
         let live = code.reached(&[0], &BTreeSet::new());
         let writes = code
             .writes()
-            .filter(|(_, _, write)| write.to.local == 0)
+            .filter(|(block, at, write)| {
+                let own = code.blocks()[*block].writes.len() - code.wraps(*block);
+                write.to.local == 0 && *at < own
+            })
             .map(|(block, at, _)| Spot { body, block, at });
         let calls = code.calls().filter(|(_, call)| call.result.local == 0);
         let calls = calls.map(|(block, _)| code.end_of(body, block));
@@ -1446,10 +1828,18 @@ impl<'f> Program<'f> {
                         ..spot
                     }));
                 }
-                (Makes::Computed, _) => {
+                (Makes::Compared { .. } | Makes::Not | Makes::Computed, _) => {
                     all.add(Ways::no(move || format!("it is worked out, {at}")));
                 }
-                _ => {
+                (
+                    Makes::Same
+                    | Makes::Borrow
+                    | Makes::Closure(_)
+                    | Makes::Tuple
+                    | Makes::VariantOf(_)
+                    | Makes::Untold,
+                    _,
+                ) => {
                     all.add(Ways::open(move || {
                         format!("what is answered is not told, {at}")
                     }));

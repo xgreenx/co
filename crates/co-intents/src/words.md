@@ -36,11 +36,39 @@ check a started program gets an environment that we made
 find  call of run::Command::env
 must  arg env from call of Env::*
 ```
+Which places there are, without a line `must`:
+```text
+check where the code deletes a file
+find  call of fs::remove_file
+where not in a loop
+```
+What a change did, by `co check --since <commit>`:
+```text
+check no new failure is lost in the functions that the change touched
+find  call of fs::write
+where changed
+must  not result lost
+```
+Whether a value was looked at before its use, or is within a limit:
+```text
+check a list gets room for a fixed number or for what another list holds
+find  call of Vec::with_capacity
+must  arg 1 at most a fixed value or arg 1 at most call of Vec::len
+```
+Where Rust itself may end the program, and who reaches that:
+```text
+check no divisor is taken unseen
+find  crash of division
+must  arg divisor compared
+```
 
-What it can't tell: the order of steps inside async code, whether two calls are about the same thing, whether a value or a text is right, and anything of TypeScript or Solidity.
+An async function counts as run where an `.await` waits for it, so each of these is followed through an `.await` too.
 
-A check has one line `find`, any number of lines `where`, which all have to hold for a place that is meant, and one or
-more lines `must`. A name is the end of a path, `*` in it stands for any one name, and a name that the code has not is
+What it can't tell: what a future does that is handed on, as to a `spawn`, or runs beside another, as in a `select!`; whether two calls are about the same thing, whether a value or a text is right, and anything of TypeScript or Solidity.
+
+A check has one line `find`, any number of lines `where`, which all have to hold for a place that is meant, and any number
+of lines `must`. Without one it lists the places with their code, and ends with 0 where there is one and with 3 where there
+is none. A name is the end of a path, `*` in it stands for any one name, and a name that the code has not is
 refused. A step is `call of F`, `make of T`, `set of T.f` or `read of T.f`, the same wherever it stands.
 
 Several steps with `or` between them count as one: `after call of F or call of G gave Ok` asks that each way did the one or the
@@ -59,6 +87,7 @@ with its group, and a no that rests on it is not known; a group of which the cod
 | a step | each place that does it; a function that is handed on counts as called |
 | `way out of F` | each place that sets what a function answers |
 | `match on E` | each place that branches by an enum of ours |
+| `crash`, `crash of index` | each place at which Rust itself may end the program: an `index`, a `slice`, a `division`, an `overflow` |
 | `fn F` | the function itself; of a trait's function each one that stands for it |
 
 | Asked | Every way … |
@@ -67,8 +96,11 @@ with its group, and a no that rests on it is not known; a group of which the cod
 | `after call of F gave Ok` | … came through that case of its answer: `Ok`, `Err`, `None`, `true`, `Ok(true)`, a variant |
 | `then <step>` | … from the place onwards does it; one that fails early counts too |
 | `in F`, `in crates/x/` | … comes through the function; the place lies in that folder |
+| `changed` | behind `where` alone: the change touched the place's line or the function that holds it, by lines that it took out too |
 | `in a loop` | … runs in a loop; of a way out: it leaves one |
 | `arg A from <source>` | … makes the argument or the field `A`, by its name or its number from 1, of that in all its parts: a step, `const C` or `a fixed value`. A named constant counts by its name and by its value, and so does the same value written out, where the constant is of ours and one number or text |
+| `arg A compared` | … branches by the argument `A`, or the code fixes it |
+| `arg A at most <limit>`, `less than`, `at least`, `more than` | … leaves `A` only what stands so to the limit: `const C`, `a fixed value`, `call of F` or `read of T.f`, of whichever value |
 | `an error` | the way out is a failure |
 | `result lost`, `result handed on` | the failure in the call's answer is dropped or replaced; it goes to the caller |
 | `names every case`, `names every case of E` | the branch leaves none to the rest; the function names each |
@@ -80,6 +112,19 @@ where `F` gave its case stands for `F` by its own `Ok`.
 `not` before one asks that no way does it, and `maybe` that one does. `or` stands between two in one line: steps before
 a place and `in F` are joined on each way, others are read apart. `here` behind `after` or `then` leaves out whatever
 runs the function. A value of which only a part is from there is a no for `not`, and is not known otherwise.
+
+A value is compared where an `if`, a guard or a `match` is by it, or by a plain copy of it in a type that has room for
+it. A fixed value, the limit itself, `min`, `max` and `clamp` say as much as a branch does. It is a no where a way brings
+a value that nothing bounds, up to a function that nobody calls. It is not known where a part of it is compared, or
+something that is worked out of it, and where it may have changed since. A function of ours that is given it and branches
+by it on each way counts for `compared`; for a limit it is not known there. Nor is a limit known where the value is
+calculated, as `n % 8`. What a loop over `0..n` gives is less than `n`. Two elements of one list
+are not told apart: a look at `all[i]` counts for a copy of it alone, as `let one = all[i]`. That a value was compared does
+not say that the limit is the right one.
+
+A `crash` has values of its own for `arg`: `index` and `length`, `range`, `divisor` and `number`, `left` and `right`. One
+that the code alone shows to fit is no place, such as a division by 2. A borrowed number that is divided or added counts
+too, and a `Duration` that is divided. What `unwrap`, `expect` and `panic!` do are calls.
 
 An answer is followed into a tuple, a struct and a variant, and into functions of ours. A borrow of it, a copy and what
 `is_ok`, `==` and their like say of it have to be looked at on each way too; one on which a log line is switched off is a

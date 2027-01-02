@@ -115,8 +115,8 @@ impl<'f> Behind<'_, 'f> {
                 continue;
             }
             let code = &self.program.bodies[body];
-            for (block, call) in code.calls() {
-                if one.order.is_one(call) {
+            for (block, _) in code.calls() {
+                if one.order.is_one(body, block) {
                     let step = Some(number);
                     sites.insert(Site { block, step });
                 } else if self.helper(body, block).is_some() {
@@ -135,7 +135,7 @@ impl<'f> Behind<'_, 'f> {
             return None;
         };
         let mut steps = self.steps.iter();
-        if steps.any(|one| one.order.is_one(call)) {
+        if steps.any(|one| one.order.is_one(body, block)) {
             return None;
         }
         let asked = self.steps.iter().filter(|one| one.gave.is_some());
@@ -143,7 +143,7 @@ impl<'f> Behind<'_, 'f> {
             let steps = one.order.steps(body);
             steps.sure.contains_key(&block) || steps.maybe.contains_key(&block)
         });
-        asked.find_map(|one| one.order.looks_into(body, call))
+        asked.find_map(|one| one.order.looks_into(body, block, call))
     }
 
     /// What the ways through a function of ours say.
@@ -364,7 +364,8 @@ impl<'f> Code<'f> {
         {
             return Some(self.said_at(of, block, one.writes.len()));
         }
-        let at = one.writes.iter().rposition(|write| write.to.local == 0)?;
+        let own = &one.writes[..one.writes.len() - self.wraps(block)];
+        let at = own.iter().rposition(|write| write.to.local == 0)?;
         Some(self.said_at(of, block, at))
     }
 
@@ -421,6 +422,19 @@ impl<'f> Code<'f> {
                 _ => return Said::Untold,
             };
             let Place { local, steps } = from;
+            if let Some(asked) = self.asked_by(from) {
+                // A function of ours is called where it is waited for, another one where it stands.
+                let made =
+                    of.and_then(|(program, body)| match program.waited(body, asked) {
+                        Some(_) => None,
+                        None => program.made_for(body, asked),
+                    });
+                return Said::Of {
+                    block: made.map_or(asked, |made| made.block),
+                    whole,
+                    turned,
+                };
+            }
             if !steps.is_empty() || *local == to.local || self.may_be_changed(*local) {
                 return Said::Untold;
             }

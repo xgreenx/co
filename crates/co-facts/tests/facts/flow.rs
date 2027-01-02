@@ -43,6 +43,7 @@ fn written(local: usize, next: usize, args: usize) -> Vec<u8> {
                 name,
                 may_change: false,
                 holds: false,
+                lends: false,
                 tells: false,
             })
             .into(),
@@ -61,6 +62,7 @@ fn written(local: usize, next: usize, args: usize) -> Vec<u8> {
                 end: End::Return,
             },
         ],
+        crashes: Vec::new(),
     };
     draft.files.push(file);
     draft.bodies.push((body, inside));
@@ -109,6 +111,7 @@ fn a_file_that_would_fill_the_memory_is_not_read() -> Result<(), NoFacts> {
         name: None,
         may_change: false,
         holds: false,
+        lends: false,
         tells: false,
     };
     let empty = Block {
@@ -119,6 +122,7 @@ fn a_file_that_would_fill_the_memory_is_not_read() -> Result<(), NoFacts> {
     let inside = Inside {
         locals: vec![result],
         blocks: vec![empty; too_many],
+        crashes: Vec::new(),
     };
     draft.bodies.push((body, inside));
     let bytes = draft.written().expect("it is written");

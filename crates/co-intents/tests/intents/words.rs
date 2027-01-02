@@ -48,7 +48,7 @@ fn run_within(facts: &[u8], lines: &str, bound: Bound) -> Answer {
 fn written_of(text: &str) -> Vec<u8> {
     let folder = TempDir::new().expect("a folder");
     fs::write(folder.path().join("many.rs"), text).expect("the code");
-    written_in(folder.path(), "many", "lib")
+    written_in(folder.path(), "many", "lib", &[])
 }
 
 /// What it says of each place that is meant.
@@ -237,13 +237,13 @@ fn a_closure_runs_where_it_is_used_up() {
 }
 
 #[test]
-fn the_order_in_an_async_function_is_not_known() {
-    for function in ["awaited", "unpolled"] {
+fn an_async_function_runs_where_it_is_waited_for() {
+    for (function, truth) in [("awaited", Holds), ("unpolled", Open)] {
         assert_eq!(
             says(&format!(
                 "find call of Db::save\nwhere in {function}\nmust after call of Db::act"
             )),
-            told([(function, Open)])
+            told([(function, truth)])
         );
     }
 }

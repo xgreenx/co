@@ -8,42 +8,53 @@ use std::{
 };
 
 use co_core::{
+    Sha,
     pattern,
     regex::Regex,
 };
+
+use crate::Asked;
 
 static HUNK: LazyLock<Regex> = pattern!(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@");
 
 /// The files of a change, by their path at its head.
 #[derive(Debug, Default)]
-pub(crate) struct Change<'d> {
+pub struct Change<'d> {
     /// What it does to each.
-    pub(crate) files: BTreeMap<Cow<'d, str>, Hunks<'d>>,
+    pub files: BTreeMap<Cow<'d, str>, Hunks<'d>>,
 }
 
 /// What a change does to one file, from its first line down.
 #[derive(Debug, Default)]
-pub(crate) struct Hunks<'d> {
+pub struct Hunks<'d> {
     /// Its parts.
-    pub(crate) parts: Vec<Hunk<'d>>,
+    pub parts: Vec<Hunk<'d>>,
     /// Whether the change takes the file away.
-    pub(crate) gone: bool,
+    pub gone: bool,
+    /// Whether it was not there before.
+    pub is_new: bool,
 }
 
 /// Lines that a change puts in the place of others.
 #[derive(Debug, Default)]
-pub(crate) struct Hunk<'d> {
+pub struct Hunk<'d> {
     /// The lines it takes out, from 1. Where it takes out none, both ends name the line that the new ones stand before.
-    pub(crate) old: Range<u32>,
+    pub old: Range<u32>,
     /// The lines it puts in, told the same way.
-    pub(crate) new: Range<u32>,
+    pub new: Range<u32>,
     /// The text it takes out.
-    pub(crate) removed: Vec<&'d str>,
+    pub removed: Vec<&'d str>,
     /// The text it puts in.
-    pub(crate) added: Vec<&'d str>,
+    pub added: Vec<&'d str>,
 }
 
 impl<'d> Change<'d> {
+    /// The words that ask git for what lies between two commits; paths may stand behind them. A file with another name is one
+    /// that went and one that came.
+    pub fn asked<'w>(from: &'w Sha, to: &'w Sha) -> Vec<&'w str> {
+        Asked::words_to(from, Some(to))
+    }
+
     /// The change that `diff` writes, without the files that it takes away.
     pub(crate) fn read(diff: &'d str) -> Change<'d> {
         let mut change = Change::read_all(diff);
@@ -52,7 +63,7 @@ impl<'d> Change<'d> {
     }
 
     /// The same with those files.
-    pub(crate) fn read_all(diff: &'d str) -> Change<'d> {
+    pub fn read_all(diff: &'d str) -> Change<'d> {
         let mut files: BTreeMap<Cow<'_, str>, Hunks<'_>> = BTreeMap::new();
         let mut file = None;
         let mut before = None;
@@ -76,10 +87,11 @@ impl<'d> Change<'d> {
                 before = name.path_on("a/");
             } else if let Some(name) = line.strip_prefix("+++ ") {
                 let after = name.path_on("b/");
-                let gone = after.is_none();
+                let (gone, is_new) = (after.is_none(), before.is_none());
                 file = after.or(before.take());
                 if let Some(file) = &file {
-                    files.entry(file.clone()).or_default().gone = gone;
+                    let hunks = files.entry(file.clone()).or_default();
+                    (hunks.gone, hunks.is_new) = (gone, is_new);
                 }
             } else if let Some(hunk) = Hunk::headed(line) {
                 (removed, added) =

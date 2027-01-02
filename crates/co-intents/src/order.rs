@@ -8,6 +8,8 @@ use crate::{
         Along,
         GoesOn,
     },
+    answer::At,
+    awaits::HandsOn,
     bound::Left,
     cases::{
         Case,
@@ -226,7 +228,9 @@ impl<'p, 'f> Order<'p, 'f> {
         let mut new = Vec::new();
         for body in bodies {
             let code = &self.program.bodies[body];
-            self.handed |= code.is_closure();
+            let followed = code.facts.kind == Kind::Async
+                && self.program.waits_for(body).open.is_none();
+            self.handed |= code.is_closure() && !followed;
             if !mem::replace(&mut self.all.may[body], true)
                 && past.paths.insert(code.facts.path)
             {
@@ -343,17 +347,40 @@ impl<'p, 'f> Order<'p, 'f> {
             }
         }
         for (block, call) in code.calls() {
-            let known = || self.program.body(body, call.real);
-            if !call.dynamic && known().is_some_and(|one| self.always[one]) {
+            let runs = self.looks_into(body, block, call);
+            if runs.is_some_and(|one| self.always[one]) || self.is_waited(body, block) {
                 done(block, code.blocks()[block].writes.len());
             }
         }
         sure
     }
 
-    /// Whether the call is of the function that the step is a call of.
-    fn is_one(&self, call: &Call<&str>) -> bool {
-        self.deed.is_called(call)
+    /// Whether the end of a block runs the function that the step is a call of: an async one runs where it is waited for.
+    fn is_one(&self, body: usize, block: usize) -> bool {
+        let end = self.program.bodies[body].end_of(body, block);
+        let call = self.program.call(end);
+        self.is_waited(body, block)
+            || (call.is_some_and(|call| self.deed.is_called(call))
+                && self.program.wait_for(end).is_none())
+    }
+
+    /// Whether the end of a block waits for an async function that the step is a call of.
+    fn is_waited(&self, body: usize, block: usize) -> bool {
+        let program = self.program;
+        let waited = program.waited(body, block);
+        let function = waited.and_then(|waited| program.caller_of(waited.body));
+        function.is_some_and(|function| {
+            let facts = &program.bodies[function].facts;
+            self.deed.runs(facts.path)
+                || facts.implements.is_some_and(|of| self.deed.runs(of))
+        })
+    }
+
+    /// Whether the call at a spot does nothing but to make a future that one `.await` runs, or to hand one on.
+    fn puts_off(&self, spot: Spot, call: &Call<&str>) -> bool {
+        // What it is given to run may run somewhere else too.
+        let runs = !call.run.is_empty() || !call.hidden.is_empty();
+        call.hands_on() || (!runs && self.program.wait_for(spot).is_some())
     }
 
     /// Whether the call is the step and only makes a future of one of ours, whose code runs where somebody waits for it.
@@ -364,7 +391,7 @@ impl<'p, 'f> Order<'p, 'f> {
         let mut runs = known()
             .into_iter()
             .chain(call.dynamic.then(by_trait).into_iter().flatten());
-        self.is_one(call) && runs.any(|one| program.is_async(one))
+        self.deed.is_called(call) && runs.any(|one| program.is_async(one))
     }
 
     /// Whether the code that a call runs was read.
@@ -373,7 +400,10 @@ impl<'p, 'f> Order<'p, 'f> {
     }
 
     /// How a call may do it without saying so.
-    fn may_run(&self, body: usize, call: &Call<&'f str>) -> Option<How> {
+    fn may_run(&self, body: usize, block: usize, call: &Call<&'f str>) -> Option<How> {
+        if self.puts_off(self.program.bodies[body].end_of(body, block), call) {
+            return None;
+        }
         let of = |by_name| {
             let (text, given) = self.run_by(by_name, body, call)?;
             let hangs = !by_name;
@@ -391,7 +421,12 @@ impl<'p, 'f> Order<'p, 'f> {
     ) -> Option<(String, bool)> {
         let program = self.program;
         let who = if by_name { &self.named } else { &self.all };
-        let name = || short(call.real);
+        let name = || match program.body(body, call.real) {
+            Some(one) if program.caller_of(one).is_some() => {
+                short(program.bodies[one].facts.item)
+            }
+            _ => short(call.real),
+        };
         let may = |path: &str| {
             self.deed.runs(path)
                 || program.bodies_of(path).iter().any(|one| who.may[*one])
@@ -535,12 +570,13 @@ impl<'p, 'f> Order<'p, 'f> {
                 End::Call(call) => Some(call),
                 _ => None,
             };
-            let how = called.map_or_else(|| self.ends(one), |of| self.may_run(body, of));
+            let how =
+                called.map_or_else(|| self.ends(one), |of| self.may_run(body, block, of));
             let Some(How { text, hangs, given }) = how else {
                 continue;
             };
             let why: Rc<str> = format!("{text}, {}", program.told(end)).into();
-            let inside = called.and_then(|call| self.looks_into(body, call));
+            let inside = called.and_then(|call| self.looks_into(body, block, call));
             let comes = match hangs {
                 true => Comes {
                     behind: Some(Rc::clone(&why)),
@@ -584,10 +620,16 @@ impl<'p, 'f> Order<'p, 'f> {
     }
 
     /// The function of ours whose code tells all that a call may do.
-    fn looks_into(&self, body: usize, call: &Call<&str>) -> Option<usize> {
-        let called = self.program.body(body, call.real)?;
+    fn looks_into(&self, body: usize, block: usize, call: &Call<&str>) -> Option<usize> {
+        let program = self.program;
+        if let Some(waited) = program.waited(body, block) {
+            return Some(waited.body);
+        }
+        let called = program.body(body, call.real).filter(|_| !call.dynamic)?;
+        // One that is asked in another way may not have come to its end.
+        let asked = program.bodies[called].facts.kind == Kind::Async;
         // What a future does, it does once it is waited for.
-        (!call.dynamic && !self.program.is_async(called)).then_some(called)
+        (!asked && !program.is_async(called)).then_some(called)
     }
 
     /// The call by which a body may do it that names no function: its own, or that of a function that it runs.
@@ -598,9 +640,10 @@ impl<'p, 'f> Order<'p, 'f> {
             let code = &self.program.bodies[body];
             for (block, one) in code.blocks().iter().enumerate() {
                 let (how, inside) = match &one.end {
-                    End::Call(call) => {
-                        (self.may_run(body, call), self.looks_into(body, call))
-                    }
+                    End::Call(call) => (
+                        self.may_run(body, block, call),
+                        self.looks_into(body, block, call),
+                    ),
                     _ => (self.ends(one), None),
                 };
                 match (how, inside) {
@@ -624,17 +667,13 @@ impl<'p, 'f> Order<'p, 'f> {
             return Some(Left::WHY.to_owned());
         }
         let facts = &self.program.bodies[body].facts;
-        let at = || format!("{}:{}", facts.file, facts.line);
+        let at = || At(facts.file, facts.line);
         match facts.kind {
-            Kind::Async => Some(format!(
-                "{} is async, and the order of its steps is not followed",
-                at()
-            )),
             Kind::Constant => Some(format!(
                 "{} is a constant, which is worked out before the program runs",
                 at()
             )),
-            Kind::Function | Kind::Closure => None,
+            Kind::Function | Kind::Closure | Kind::Async => None,
         }
     }
 }
@@ -883,8 +922,7 @@ impl<'p, 'f> Behind<'p, 'f> {
             going.more.push(Came::Done(spot));
             return None;
         }
-        let end = &self.program.bodies[body].blocks()[block].end;
-        if matches!(end, End::Call(call) if order.is_one(call)) {
+        if order.is_one(body, block) {
             return Some(going.asks(came, Some(step)));
         }
         Some(match came {
@@ -1242,6 +1280,20 @@ impl<'p, 'f> Onward<'p, 'f> {
             steps,
             known: RefCell::default(),
         }
+    }
+
+    /// Whether a way from `spot` comes to an `.await` in its own function before it has done a step for certain, or does it
+    /// in one.
+    pub(crate) fn waits_behind(&self, spot: Spot) -> bool {
+        let code = &self.program.bodies[spot.body];
+        if code.waits().is_empty() {
+            return false;
+        }
+        let steps = self.steps.iter().map(|order| order.steps(spot.body));
+        let stops =
+            steps.flat_map(|steps| steps.sure.keys().copied().collect::<Vec<_>>());
+        let reached = code.reached(&code.next(spot.block), &stops.collect());
+        code.waits().iter().any(|wait| reached[wait.poll])
     }
 
     /// What the ways of a function say from its start on, and how those go on that say nothing.

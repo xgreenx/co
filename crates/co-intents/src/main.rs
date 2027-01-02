@@ -26,13 +26,13 @@ const USAGE: &str = "\
 co-intents [--yes] [--open] [--not-read] [--groups <list>] <folder of facts> <file of checks>
 
 Prints for each check the places that it is about and where it does not hold, or is not known, and why.
-  --yes       also those at which it holds
+  --yes       also those at which it holds; a check without `must` lists all its places
   --open      all that are not known, or hang on one call, in the place of the first ones
   --not-read  behind the answers all code that the facts do not tell of
   --groups    the file with the groups whose names the checks may use
 `no unless` and `yes unless` say what the code that is named comes to, and the first call on the way that names no function
 and may do the step all the same: whoever looks at that call knows. Neither counts as a no or a yes.
-It ends with 0 where all hold; with 1 where one does not hold; with 2 where the facts or the checks cannot be read, there
+It ends with 0 where all hold, or a check without `must` has a place; with 1 where one does not hold; with 2 where the facts or the checks cannot be read, there
 is no check, one names something that the code has not, or the time was over before one was finished; and with 3 where
 none fails and something is not known, a check has no place, or code that serves and holds a name of it was not read. A
 word that several functions are called is only told there: it changes no end.

@@ -162,6 +162,10 @@ pub(crate) struct Ways<'w, 'f> {
     open: Option<Why<'w>>,
     /// The no of a way on which a call that names no function may have done it, and that call.
     unless: Option<(Why<'w>, Rc<str>)>,
+    /// The yes of a way that may not be one, as it comes through a call which may run another function.
+    perhaps_yes: Option<Why<'w>>,
+    /// The no of such a way.
+    perhaps_no: Option<Why<'w>>,
     /// What the ways hang on that take it from what their function is given.
     given: BTreeSet<Place<&'f str>>,
     /// Whether a no is of something that is there, and not of a list or a text in which nothing lies yet.
@@ -262,6 +266,7 @@ impl<'w, 'f> Ways<'w, 'f> {
     /// Adds what the function is given, in the place of that which the ways hung on.
     pub(crate) fn fill(&mut self, mut given: Self) {
         if let Some(beside) = self.beside.take() {
+            given = given.settled();
             if let Some(yes) = given.yes.take() {
                 given.part.get_or_insert((yes, beside.clone()));
             }
@@ -286,6 +291,8 @@ impl<'w, 'f> Ways<'w, 'f> {
         new |= take(&mut self.no, other.no);
         new |= take(&mut self.open, other.open);
         new |= take(&mut self.unless, other.unless);
+        new |= take(&mut self.perhaps_yes, other.perhaps_yes);
+        new |= take(&mut self.perhaps_no, other.perhaps_no);
         new |= take(&mut self.beside, other.beside);
         for (mine, theirs) in [
             (&mut self.solid, other.solid),
@@ -318,6 +325,11 @@ impl<'w, 'f> Ways<'w, 'f> {
 
     /// The ways of what is made of both.
     pub(crate) fn beside(self, other: Self) -> Self {
+        let (this, other) = (self.settled(), other.settled());
+        this.beside_known(other)
+    }
+
+    fn beside_known(self, other: Self) -> Self {
         let (mine, theirs) = (self.elsewhere(), other.elsewhere());
         let empty = |one: &Self| one.no.is_some() && !one.solid;
         let part = |one: &Self, rest: &Option<Why<'w>>, other: &Self| {
@@ -358,6 +370,8 @@ impl<'w, 'f> Ways<'w, 'f> {
                 .filter(|_| their_rest)
                 .or(other.open.filter(|_| my_rest)),
             unless: self.unless.or(other.unless),
+            perhaps_yes: None,
+            perhaps_no: None,
             beside,
             given,
             solid: self.solid || other.solid,
@@ -367,6 +381,10 @@ impl<'w, 'f> Ways<'w, 'f> {
 
     /// The ways of what is either of both or made of both: known only where the two agree.
     pub(crate) fn either(self, other: Self, why: impl Fn() -> String + 'w) -> Self {
+        self.settled().either_known(other.settled(), why)
+    }
+
+    fn either_known(self, other: Self, why: impl Fn() -> String + 'w) -> Self {
         let holds = |one: &Self| one.yes.is_some() || one.part.is_some();
         let apart =
             (holds(&self) && other.no.is_some()) || (self.no.is_some() && holds(&other));
@@ -378,11 +396,45 @@ impl<'w, 'f> Ways<'w, 'f> {
             no: self.no.zip(other.no).map(|(one, _)| one),
             open: open.or_else(|| apart.then(|| Why::new(why)).flatten()),
             unless: self.unless.or(other.unless),
+            perhaps_yes: None,
+            perhaps_no: None,
             beside: self.beside.or(other.beside),
             given: self.given.into_iter().chain(other.given).collect(),
             solid: self.solid || other.solid,
             picked: self.picked || other.picked,
         }
+    }
+
+    /// The same ways through a call of which it is not known, as `call` tells, whether it runs what they lead to: none of
+    /// them may be there.
+    pub(crate) fn perhaps(self, call: impl Fn() -> String + 'w) -> Self {
+        let call: Rc<dyn Fn() -> String + 'w> = Rc::new(call);
+        let tell = |why: Why<'w>| {
+            let call = Rc::clone(&call);
+            Why(Some(Rc::new(move || match why.written() {
+                why if why.is_empty() => call(),
+                why => format!("{}, and there {why}", call()),
+            })))
+        };
+        let untold = self.part.is_some()
+            || self.unless.is_some()
+            || self.beside.is_some()
+            || self.hangs();
+        Self {
+            perhaps_yes: self.yes.or(self.perhaps_yes).map(tell),
+            perhaps_no: self.no.or(self.perhaps_no).map(tell),
+            open: self
+                .open
+                .or_else(|| untold.then(|| Why(Some(Rc::clone(&call))))),
+            ..Self::default()
+        }
+    }
+
+    /// The same ways, where each that may not be there is not known.
+    fn settled(mut self) -> Self {
+        let perhaps = self.perhaps_yes.take().or(self.perhaps_no.take());
+        self.open = self.open.or(perhaps);
+        self
     }
 
     /// The same ways, where a no has one more reason.
@@ -396,6 +448,7 @@ impl<'w, 'f> Ways<'w, 'f> {
             })))
         };
         self.no = self.no.map(more);
+        self.perhaps_no = self.perhaps_no.map(more);
         self.unless = self.unless.map(|(no, call)| (more(no), call));
         self
     }
@@ -405,13 +458,17 @@ impl<'w, 'f> Ways<'w, 'f> {
         if let Some(no) = self.no.take() {
             self.unless.get_or_insert_with(|| (no, Rc::clone(call)));
         }
+        let perhaps = self.perhaps_no.take();
+        self.open = self.open.or(perhaps);
         self
     }
 
     /// The same ways, each no not known for this reason.
     pub(crate) fn doubted(mut self, why: impl Fn() -> String + 'w) -> Self {
-        let (no, unless) = (self.no.take(), self.unless.take());
-        if (no.is_some() || unless.is_some()) && self.open.is_none() {
+        let mut lacks = self.no.take().is_some();
+        lacks |= self.unless.take().is_some();
+        lacks |= self.perhaps_no.take().is_some();
+        if lacks && self.open.is_none() {
             self.open = Why::new(why);
         }
         self
@@ -427,9 +484,9 @@ impl<'w, 'f> Ways<'w, 'f> {
         self.says_yes() || self.hangs()
     }
 
-    /// Whether some way says yes by itself, of all or of a part.
+    /// Whether some way says yes by itself, of all or of a part, also one that may not be there.
     pub(crate) fn says_yes(&self) -> bool {
-        self.yes.is_some() || self.part.is_some()
+        self.yes.is_some() || self.part.is_some() || self.perhaps_yes.is_some()
     }
 
     /// Whether some way is not known.
@@ -437,9 +494,9 @@ impl<'w, 'f> Ways<'w, 'f> {
         self.open.is_some()
     }
 
-    /// Whether some way says no or not known.
+    /// Whether some way says no or not known, also one that may not be there.
     pub(crate) fn lacks(&self) -> bool {
-        self.no.is_some() || self.open.is_some()
+        self.no.is_some() || self.open.is_some() || self.perhaps_no.is_some()
     }
 
     /// The same ways, each yes not known for this reason, and each that hangs on what the function is given.
@@ -447,6 +504,7 @@ impl<'w, 'f> Ways<'w, 'f> {
         let mut held = !self.take_given().is_empty();
         held |= self.yes.take().is_some();
         held |= self.part.take().is_some();
+        held |= self.perhaps_yes.take().is_some();
         self.beside = None;
         if held && self.open.is_none() {
             self.open = Why::new(why);
@@ -475,11 +533,25 @@ impl<'w, 'f> Ways<'w, 'f> {
             no: self.no.map(tell),
             open: self.open.map(tell),
             unless: self.unless,
+            perhaps_yes: self.perhaps_yes.map(tell),
+            perhaps_no: self.perhaps_no.map(tell),
             beside: self.beside.map(tell),
             given: self.given,
             solid: self.solid,
             picked: self.picked,
         }
+    }
+
+    /// The same of a place that is meant where they fit: it is not known to be where only a way leads that may not be there.
+    pub(crate) fn read_as_meant(mut self, asked: Asked) -> Fit {
+        if self.yes.is_none() {
+            if self.perhaps_yes.is_none() {
+                // With or without that way, none is known that leads from where it is meant.
+                self.no = self.no.or(self.perhaps_no.take());
+            }
+            self.open = self.open.or(self.perhaps_yes.take());
+        }
+        self.read(asked)
     }
 
     /// How the ways fit what is asked of them.
@@ -490,8 +562,16 @@ impl<'w, 'f> Ways<'w, 'f> {
             no,
             open,
             unless,
+            perhaps_yes,
+            perhaps_no,
             ..
         } = self;
+        // A way that may not be there leaves it open where it says what would settle it against the others, and bears them out
+        // where it says the same.
+        let (yes, no, open) = match asked {
+            Asked::Every => (yes.or(perhaps_yes), no, open.or(perhaps_no)),
+            Asked::Some | Asked::No => (yes, no.or(perhaps_no), open.or(perhaps_yes)),
+        };
         let told = |why: Option<Why<'_>>| why.map(|why| why.written());
         let none = |no: Option<Why<'_>>| {
             told(no).map(|why| match why.is_empty() {

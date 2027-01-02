@@ -13,6 +13,7 @@ use super::{
 };
 use co_intents::{
     Bound,
+    Outcome,
     Shown,
     Truth,
 };
@@ -51,13 +52,13 @@ fn nothing_fails_once_the_write_is_done() {
     );
 }
 
-/// What an async function sets is a future; the ways out of that are others.
+/// What an async function sets is a future; its ways out are those of that one.
 #[test]
-fn the_ways_out_of_an_async_function_are_not_known() {
-    for must in ["an error", "not an error"] {
+fn the_ways_out_of_an_async_function_are_told() {
+    for (must, first, last) in [("an error", Holds, Not), ("not an error", Not, Holds)] {
         assert_eq!(
             says(&format!("find way out of lands\nmust {must}")),
-            told([("lands", Open)])
+            told([("lands", first), ("lands", last)])
         );
     }
 }
@@ -154,4 +155,31 @@ fn a_function_that_others_run_by_its_trait_says_so() {
         answer.to_string().contains("code that was not read runs "),
         "{answer}"
     );
+}
+
+/// Breaks: say that a place is meant where that is not known; or leave out one that is meant on some ways.
+#[test]
+fn a_check_without_a_requirement_lists_its_places() {
+    assert_eq!(
+        says("find call of Mail::send"),
+        told([
+            ("itself", Holds),
+            ("by_trait", Open),
+            ("handed", Holds),
+            ("handed", Holds),
+        ])
+    );
+    let answer = run("check it\nfind call of Store::write\nwhere in from_path")
+        .expect("an answer");
+    assert_eq!(answer.outcome(), Outcome::Yes);
+    let line = |_: &str, line| Some(format!("    line {line}\n"));
+    let text = answer.told_with(Shown::default(), &line).to_string();
+    for said in [
+        "  place       cases.rs:44  writes::from_path\n    line 44\n",
+        "  1 place, 2 can't tell; 225 of 228 places are not meant\n",
+    ] {
+        assert!(text.contains(said), "{text}");
+    }
+    let none = run("check it\nfind make of Record\nwhere in act").expect("an answer");
+    assert_eq!((none.outcome(), none.counted()), (Outcome::Open, (0, 0, 0)));
 }

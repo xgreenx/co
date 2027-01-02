@@ -192,7 +192,9 @@ impl<'f> Walk<'_, 'f> {
                 Use::Nothing
             }
             Makes::VariantOf(_) => Use::Look(format!("looked at, {at}")),
-            Makes::Computed => self.put(&lies.said(), spot, &write.to, Vec::new()),
+            Makes::Compared { .. } | Makes::Not | Makes::Computed => {
+                self.put(&lies.said(), spot, &write.to, Vec::new())
+            }
             Makes::Closure(_) => lies.open(format!("a closure takes it, {at}")),
             Makes::Untold => lies.open(format!("what is made of it is not told, {at}")),
         }
@@ -279,7 +281,9 @@ impl<'f> Walk<'_, 'f> {
             }
             (Keeps::All, 0) => self.passed(lies, spot, &call.result, Vec::new()),
             (Keeps::Said, _) => self.put(&lies.said(), spot, &call.result, Vec::new()),
-            (Keeps::Handed, _) if code.is_closure() => {
+            (Keeps::Handed, _)
+                if code.is_closure() && self.program.caller_of(spot.body).is_none() =>
+            {
                 lies.open(format!("a `?` hands it to whoever runs the closure, {at}"))
             }
             (Keeps::Handed, _) => {
