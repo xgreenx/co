@@ -107,7 +107,6 @@ use co_review::{
     fresh::{
         FreshAsk,
         FreshRoute,
-        KEEPS,
         Over,
         ShortensRoute,
     },
@@ -541,9 +540,9 @@ fn a_conversation_past_its_roles_size_is_shortened() -> Outcome {
     let call = Case::call;
     let holds = |lines: &str| case.holds(lines);
     let shortens = || case.asks::<ShortensRoute>(&RUNS.to_owned());
-    assert_eq!(shortens()?, None, "it holds nothing yet");
+    assert!(!shortens()?, "it holds nothing yet");
     holds(&call(300_000))?;
-    assert_eq!(shortens()?, None, "it is at the size");
+    assert!(!shortens()?, "it is at the size");
     holds(&call(300_001))?;
     let id = case.room.read(Mailroom::next_id);
     let ask = format!(
@@ -551,16 +550,16 @@ fn a_conversation_past_its_roles_size_is_shortened() -> Outcome {
     );
     case.room
         .add(vec![Record::Sent(serde_json::from_str(&ask)?)])?;
-    assert_eq!(shortens()?.as_deref(), Some(KEEPS));
-    assert_eq!(case.asks::<ShortensRoute>(&OTHER.to_owned())?, None);
+    assert!(shortens()?);
+    assert!(!case.asks::<ShortensRoute>(&OTHER.to_owned())?);
     let boundary = r#"{"type":"system","subtype":"compact_boundary"}"#;
     holds(&format!("{}{boundary}\n", call(300_001)))?;
-    assert_eq!(shortens()?, None, "it was compacted");
+    assert!(!shortens()?, "it was compacted");
     holds(&format!("{}{boundary}\n{}", call(300_001), call(300_002)))?;
-    assert_eq!(shortens()?.as_deref(), Some(KEEPS), "it grew again");
+    assert!(shortens()?, "it grew again");
     let given = fs::read_to_string(&sized)?;
     fs::write(&sized, given.replacen("compact_at = 300000\n", "", 1))?;
-    assert_eq!(shortens()?, None, "its role names no size");
+    assert!(!shortens()?, "its role names no size");
     Ok(())
 }
 
@@ -588,24 +587,19 @@ fn the_size_goes_by_what_the_conversation_is_for() -> Outcome {
         }))
     };
     let review = Action::review("developer", pull(URL).into());
-    assert_eq!(shortens()?.as_deref(), Some(KEEPS), "it works on a row");
+    assert!(shortens()?, "it works on a row");
     knows(slice::from_ref(&review))?;
-    assert_eq!(shortens()?, None, "it reviews");
+    assert!(!shortens()?, "it reviews");
     knows(&[work("Page")?])?;
-    assert_eq!(shortens()?.as_deref(), Some(KEEPS), "it is back at the row");
+    assert!(shortens()?, "it is back at the row");
     knows(&[work("Gone")?])?;
-    assert_eq!(shortens()?, None, "its row is over");
+    assert!(!shortens()?, "its row is over");
     knows(&[work("Gone")?, work("Wire")?])?;
-    assert_eq!(shortens()?.as_deref(), Some(KEEPS), "one of two goes on");
+    assert!(shortens()?, "one of two goes on");
     knows(slice::from_ref(&review))?;
     let exchange = case.folder.suite().root().join("settings/exchange.toml");
     fs::write(&exchange, "for = []\nbegins = \"begins.jsonl\"\n")?;
-    let keeps = shortens()?;
-    assert_eq!(
-        keeps.as_deref(),
-        Some(KEEPS),
-        "it has one conversation for all"
-    );
+    assert!(shortens()?, "it has one conversation for all");
     Ok(())
 }
 
@@ -679,7 +673,7 @@ fn a_next_row_goes_on_before_a_review() -> Outcome {
         case.shortens_at_300_000()?;
         case.holds(&Case::call(300_001))?;
         let shortens = case.asks::<ShortensRoute>(&RUNS.to_owned())?;
-        assert_eq!(shortens.is_none(), is_exchanged, "{shortens:?}");
+        assert_eq!(shortens, !is_exchanged);
         let moves = || -> Outcome<Vec<String>> {
             let next = case.chats().next(&BTreeMap::new(), &|_| true)?.into_iter();
             Ok(next.map(|next| next.session).collect())

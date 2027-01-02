@@ -177,7 +177,6 @@ use co_messages::{
         Word,
     },
 };
-use co_review::fresh::KEEPS;
 use co_session::{
     conversation::Reads,
     session::SessionId,
@@ -3203,7 +3202,7 @@ fn a_long_conversation_is_shortened_but_not_under_a_stop_of_all_work()
         empty: false,
     }))?;
     lab.called(300_001, 0)?;
-    assert_eq!(lab.prompted(LAST).compact.as_deref(), Some(KEEPS));
+    assert_eq!(lab.prompted(LAST).compact.as_deref(), Some(""));
     lab.staff(Change::Held {
         at: "2026-12-18T10:00:00+00:00".parse()?,
         entry: "W-0001".to_owned(),

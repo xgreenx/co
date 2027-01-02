@@ -26,7 +26,6 @@ use co_review::{
     fresh::{
         FreshAsk,
         FreshRoute,
-        KEEPS,
         Over,
         Shortened,
         ShortenedRoute,
@@ -171,25 +170,21 @@ impl Freshness {
         Ok(())
     }
 
-    /// What the summary of `conversation` keeps, which the member that `caller` asks for runs, where that is longer than its role's
-    /// may be by the settings; none for any other, for one that its chat is about to leave, for that of a review, which has room for
-    /// the whole change, and for one in which nothing is left to do.
-    fn shortens(
-        &self,
-        caller: &Caller,
-        conversation: &str,
-    ) -> Result<Option<String>, Refusal> {
+    /// Whether `conversation`, which the member that `caller` asks for runs, is longer than its role's may be by the settings. Never
+    /// for any other, for one that its chat is about to leave, for that of a review, which has room for the whole change, and for
+    /// one in which nothing is left to do.
+    fn shortens(&self, caller: &Caller, conversation: &str) -> Result<bool, Refusal> {
         let session = self.identify.asking(caller)?.member;
         let roster = self.store.reading().roster()?;
         let running = roster.running.get(session.as_str());
         let runs = running.is_some_and(|running| running.conversation == conversation);
         let member = roster.by_session(session.as_str());
         let Some(member) = member.filter(|_| runs) else {
-            return Ok(None);
+            return Ok(false);
         };
         let size = self.looks.settings().build.compaction(Some(&member.role))?;
         let Some(size) = size.filter(Compaction::is_by_co) else {
-            return Ok(None);
+            return Ok(false);
         };
         let known = roster.known_to(session.as_str(), conversation);
         let reviews = Action::keeper(known).is_some_and(|one| one.reviewed().is_some());
@@ -198,11 +193,11 @@ impl Freshness {
             && Exchanges::chats(&self.looks.settings(), &roster)?
                 .contains(session.as_str())
         {
-            return Ok(None);
+            return Ok(false);
         }
         let have = self.looks.assignments(&roster)?;
         if have.next(session.as_str()).is_some() {
-            return Ok(None);
+            return Ok(false);
         }
         let unread =
             |error| Refusal::new(format!("the conversation did not read: {error}"));
@@ -213,10 +208,7 @@ impl Freshness {
             Some(transcript) => transcript.context().map_err(unread)?,
             None => None,
         };
-        if !tokens.is_some_and(|tokens| size.is_due(tokens)) || self.is_done(known)? {
-            return Ok(None);
-        }
-        Ok(Some(KEEPS.to_owned()))
+        Ok(tokens.is_some_and(|tokens| size.is_due(tokens)) && !self.is_done(known)?)
     }
 
     /// Whether nothing is left to do in a conversation that was given all of `known`, whose summary nobody would go on with: each is
