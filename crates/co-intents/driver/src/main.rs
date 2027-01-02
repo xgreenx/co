@@ -44,6 +44,7 @@ use rustc_interface::interface::{
 use rustc_middle::ty::TyCtxt;
 use rustc_session::{
     EarlyDiagCtxt,
+    Session,
     config::ErrorOutputType,
 };
 use rustc_span::Symbol;
@@ -56,10 +57,32 @@ rustc_driver::override_c_allocator_in_binary!();
 /// The variable that names the folder for the facts.
 const FOLDER: &str = "CO_INTENTS_FACTS";
 
+trait Tracks {
+    /// Tells cargo what the facts depend on beside the crate's code. Without it cargo makes none of a crate that stands built.
+    fn track(&self);
+}
+
+impl Tracks for Session {
+    fn track(&self) {
+        let folder = env::var(FOLDER).ok();
+        let folder = folder.map(|folder| Symbol::intern(&folder));
+        let variable = (Symbol::intern(FOLDER), folder);
+        self.env_depinfo.borrow_mut().insert(variable);
+        // Another version of this program reads every crate anew.
+        if let Some(own) = env::current_exe().ok().as_deref().and_then(Path::to_str) {
+            self.file_depinfo.borrow_mut().insert(Symbol::intern(own));
+        }
+    }
+}
+
 /// The compiler as it is.
 struct Plain;
 
-impl Callbacks for Plain {}
+impl Callbacks for Plain {
+    fn config(&mut self, config: &mut Config) {
+        config.track_state = Some(Box::new(|session| session.track()));
+    }
+}
 
 /// The compiler that leaves facts in this folder.
 struct Facts(PathBuf);
@@ -68,19 +91,7 @@ impl Callbacks for Facts {
     fn config(&mut self, config: &mut Config) {
         // The code is told as it was written, before it is optimised.
         config.opts.unstable_opts.mir_opt_level = Some(0);
-        config.track_state = Some(Box::new(|session| {
-            let folder = env::var(FOLDER).ok();
-            let folder = folder.map(|folder| Symbol::intern(&folder));
-            let variable = (Symbol::intern(FOLDER), folder);
-            session.env_depinfo.borrow_mut().insert(variable);
-            // Another version of this program reads every crate anew.
-            if let Some(own) = env::current_exe().ok().as_deref().and_then(Path::to_str) {
-                session
-                    .file_depinfo
-                    .borrow_mut()
-                    .insert(Symbol::intern(own));
-            }
-        }));
+        config.track_state = Some(Box::new(|session| session.track()));
     }
 
     fn after_analysis(&mut self, _: &Compiler, tcx: TyCtxt<'_>) -> Compilation {
