@@ -767,7 +767,8 @@ impl<'f> Code<'f> {
         lends: &mut HashMap<usize, Lends<'c, 'f>>,
     ) -> Vec<Rc<Place<&'f str>>> {
         let mut places = BTreeSet::new();
-        let mut seen = HashSet::from([first]);
+        let mut seen = vec![false; self.locals().len()];
+        seen[first] = true;
         let mut put = Marks::default();
         let mut todo = vec![first];
         while let Some(local) = todo.pop() {
@@ -791,8 +792,11 @@ impl<'f> Code<'f> {
             }
             for lends in [&*by_name, &by_others] {
                 places.extend(lends.places.iter().copied());
-                let new = lends.through.iter().filter(|local| seen.insert(**local));
-                todo.extend(new);
+                for local in &lends.through {
+                    if !mem::replace(&mut seen[*local], true) {
+                        todo.push(*local);
+                    }
+                }
             }
         }
         let others = places.into_iter().filter(|place| place.local != first);
