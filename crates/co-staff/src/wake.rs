@@ -319,14 +319,14 @@ impl Resume {
         Printed::of(&self.folder, member)?.context()
     }
 
-    /// The context at which the conversation of the member whose session is `session` is compacted, by its role in
-    /// `store`; none where the settings name no size.
+    /// The context at which Claude Code compacts the conversation of the member whose session is `session`, by its role in
+    /// `store`; none where the settings name no size. A wake has no chat whose plugin co could ask for it sooner.
     pub fn compacted_at(&self, store: &ReadStore, session: &str) -> Option<u64> {
         let role = Resume::role(store, session)
             .inspect_err(|error| tracing::warn!(%error, "co_staff::wake::Resume: the member's role did not read"))
             .ok()?;
         self.compaction(role.as_deref())
-            .map(|compaction| compaction.at)
+            .map(|compaction| compaction.by_claude())
     }
 
     /// The role of the member whose session is `session`: the staff's, else a manager's where an open task names it one.

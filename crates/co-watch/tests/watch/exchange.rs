@@ -807,16 +807,20 @@ fn another_member_goes_on_in_the_conversation_of_the_row() -> Outcome {
 }
 
 /// Breaks: go on in a long conversation that the cache holds no more, which costs more than a new one; begin a new one while the
-/// cache holds it, or where it is short; lose the one that is left; or say in the log that a stored one began anew.
+/// cache holds it, or where it is short or was shortened after its last call; lose the one that is left; or say in the log that a stored one began anew.
 #[test]
 fn a_long_conversation_past_its_cache_is_not_gone_on_with() -> Outcome {
     let short = u64::from(WORKER.tokens);
-    for (over, back, goes_on) in [
-        (short - 1, "2026-12-18T12:20:00Z", false),
-        (short, "2026-12-18T12:20:00Z", true),
-        (short - 1, "2026-12-17T12:20:00Z", true),
+    let boundary = "{\"type\":\"system\",\"subtype\":\"compact_boundary\"}\n";
+    for (over, back, after, goes_on) in [
+        (short - 1, "2026-12-18T12:20:00Z", "", false),
+        (short, "2026-12-18T12:20:00Z", "", true),
+        (short - 1, "2026-12-17T12:20:00Z", "", true),
+        (short - 1, "2026-12-18T12:20:00Z", boundary, true),
     ] {
         let mut case = Case::open()?;
+        let lines = fs::read_to_string(case.file())?;
+        fs::write(case.file(), lines.trim_end().to_owned() + "\n" + after)?;
         let rule = format!("[rest]\nover = {over}\ncached = \"12h\"\n");
         fs::write(case.build.path().join("fresh.toml"), rule)?;
         let talk = found(&case.file())?;

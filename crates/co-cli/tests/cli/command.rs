@@ -1324,6 +1324,7 @@ fn each_command_meets_the_queue_as_it_says() {
                 "msg unread",
                 "msg show M-0001",
                 "msg prompt",
+                "msg shortened c-1 --before 300001 --after 40000",
                 "msg read M-0001",
                 "msg wait",
                 "wait list",

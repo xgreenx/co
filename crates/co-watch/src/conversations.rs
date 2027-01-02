@@ -302,6 +302,7 @@ impl Conversations {
         Some(LastCall {
             tokens: call.tokens,
             at,
+            is_compacted: call.is_compacted,
             limited: limited.unwrap_or_default(),
         })
     }

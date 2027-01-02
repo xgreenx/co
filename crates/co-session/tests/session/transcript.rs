@@ -66,6 +66,28 @@ fn a_conversation_holds_what_its_last_call_read() {
         .unwrap()
         .unwrap();
     assert_eq!(last.at, Some(Line::AT.parse().unwrap()));
+    assert!(!last.is_compacted);
+}
+
+/// Breaks: tell the size from before a compaction; or take a text that names one for it.
+#[test]
+fn a_compacted_conversation_holds_what_the_next_call_reads() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("c.jsonl");
+    let read = |tokens: u64| {
+        format!(
+            r#"{{"type":"assistant","message":{{"usage":{{"input_tokens":{tokens}}}}}}}"#
+        )
+    };
+    let boundary = r#"{"type":"system","subtype":"compact_boundary"}"#.to_owned();
+    let quoted = r#"{"type":"user","message":{"content":"a \"compact_boundary\" line"}}"#;
+    let context = |lines: &[String]| {
+        fs::write(&path, lines.join("\n") + "\n").unwrap();
+        Transcript::at(path.clone()).context().unwrap()
+    };
+    assert_eq!(context(&[read(9), quoted.to_owned()]), Some(9));
+    assert_eq!(context(&[read(9), boundary.clone()]), None);
+    assert_eq!(context(&[read(9), boundary, read(4)]), Some(4));
 }
 
 /// A line of a transcript, `fields` after its time.

@@ -35,10 +35,6 @@ use co_fixtures::tasks::{
     subject,
     verdict_of,
 };
-use co_messages::messages::left_open::{
-    LeftOpen,
-    Owed,
-};
 use co_review::{
     at_rest::{
         Moves,
@@ -47,11 +43,7 @@ use co_review::{
     free::FreeRow,
     fresh::{
         Begins,
-        Due,
         FreshStart,
-        Long,
-        Over,
-        TookRow,
     },
     next_piece::PieceAsk::Ended,
     pr_row::RowOfPr,
@@ -62,10 +54,8 @@ use co_store::{
     action::Action,
     exchanges::Exchanges,
     fresh_reviews::{
-        FreshLeads,
         FreshRest,
         FreshReviews,
-        LastCall,
     },
     order::Subtask,
     roster::{
@@ -761,39 +751,6 @@ fn a_next_piece_that_a_lead_ends_ends_no_conversation() -> Outcome {
     Ok(())
 }
 
-/// Breaks: end a team lead's conversation at the bound itself, in the middle of a review; end a developer's
-/// by the same rule; or send the lead to a note that it never wrote.
-#[test]
-fn a_team_leads_long_conversation_ends_without_a_note() -> Outcome {
-    let desk = desk(ForWhom::Every(Every::All))?;
-    desk.hire(TEAM_LEAD, TEAM_LEAD, "claude")?;
-    let (roster, now) = (Roster::of(desk.store())?, desk.store().now());
-    let due = |key: &str, tokens: u64| -> Outcome<Option<Due>> {
-        let member = roster.by_session(&format!("local_{key}")).ok_or(key)?;
-        let last = LastCall {
-            tokens,
-            at: now,
-            limited: false,
-        };
-        let rule = FreshLeads { over: 200_000 };
-        Ok(Due::of_lead(rule, member, HEARD.parse()?, last))
-    };
-    assert_eq!(due(TEAM_LEAD, 200_000)?, None);
-    assert_eq!(due("dev-row", 200_001)?, None);
-    let over = due(TEAM_LEAD, 200_001)?.ok_or("it is long")?;
-    let reviews = |reviews| LeftOpen {
-        reviews,
-        ..LeftOpen::default()
-    };
-    assert_eq!(over.clone().leaving(reviews(true)), None);
-    let begins = over.leaving(reviews(false)).ok_or("no review")?.begins();
-    assert!(
-        begins.contains("co staff overview") && !begins.contains("next.md"),
-        "{begins}"
-    );
-    Ok(())
-}
-
 /// Break: take the second take of the next row in the old conversation for one in the empty one.
 #[test]
 fn a_next_row_taken_twice_still_begins_anew() -> Outcome {
@@ -1056,9 +1013,9 @@ fn a_row_that_came_with_the_next_piece_waits_with_it() -> Outcome {
     Ok(())
 }
 
-/// Breaks: take a missing file for a rule; pass over an unknown key, those of earlier versions too.
+/// Breaks: take a missing file for a rule; pass over an unknown key; or refuse the table that older versions read.
 #[test]
-fn the_settings_say_when_a_summary_is_asked_for_and_how_long_a_lead_goes_on() -> Outcome {
+fn the_settings_say_when_a_summary_is_asked_for() -> Outcome {
     let build = tempfile::tempdir()?;
     let read = || FreshReviews::of(&Build::at(build.path().to_owned()));
     let write = |text: &str| fs::write(build.path().join("fresh.toml"), text);
@@ -1070,7 +1027,6 @@ fn the_settings_say_when_a_summary_is_asked_for_and_how_long_a_lead_goes_on() ->
             cached: Duration::from_secs(3600),
             summed_before: Some(Duration::from_secs(600)),
         }),
-        leads: Some(FreshLeads { over: 200_000 }),
     };
     write(good)?;
     assert_eq!(read()?, Some(rule));
@@ -1099,49 +1055,5 @@ fn reviews_end_no_conversation() -> Outcome {
         desk.judges("dev-row", request, "a")?;
     }
     assert_eq!(desk.over()?, [""; 0]);
-    Ok(())
-}
-
-/// Breaks: leave a team lead's asks, what it owes or its holds out of the text that opens its next conversation; or let a review
-/// under way hold a member's next piece.
-#[test]
-fn the_next_conversation_hears_what_is_open() -> Outcome {
-    let left = LeftOpen {
-        asks: vec!["M-200007".parse()?],
-        owed: vec![Owed {
-            id: "M-200009".parse()?,
-            from: "aide-1".to_owned(),
-            text: "Which bolts?".to_owned(),
-        }],
-        holds: vec![(
-            "https://github.com/acme/shop/pull/30".parse()?,
-            "see M-200007".to_owned(),
-        )],
-        reviews: false,
-    };
-    let long = Over::Long(Long {
-        since: HEARD.parse()?,
-        tokens: 200_001,
-    });
-    let begins = Due::from(long)
-        .leaving(left.clone())
-        .ok_or("no review")?
-        .begins();
-    for told in [
-        "answered yet: M-200007.",
-        "see M-200007",
-        "\nM-200009 from aide-1:\n> Which bolts?",
-    ] {
-        assert!(begins.contains(told), "{begins}");
-    }
-    let took = Over::Took(TookRow {
-        row: "T-0001/A".parse()?,
-        at: HEARD.parse()?,
-    });
-    let left = LeftOpen {
-        reviews: true,
-        ..left
-    };
-    assert!(Due::from(took).leaving(left).is_some());
     Ok(())
 }
