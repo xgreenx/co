@@ -148,8 +148,8 @@ pub struct FreshAsk {
     pub clears: bool,
 }
 
-/// `member.shortens`: whether the caller's program shortens the conversation that is asked for now, which is longer than its
-/// role's may be.
+/// `member.shortens`: whether the caller's program shortens the conversation that is asked for now, which is longer than
+/// the settings allow for what it holds.
 pub struct ShortensRoute;
 
 impl Route for ShortensRoute {
@@ -317,10 +317,7 @@ impl FreshStart<'_> {
     pub(crate) fn given(&self, member: &Member) -> Option<&[Action]> {
         let session = &*member.session;
         let running = self.exchanged(session)?;
-        if let Some(lent) = self.roster.lent.get(session) {
-            return Some(&lent.actions);
-        }
-        Some(self.roster.known_to(session, &running.conversation))
+        Some(self.roster.lies_in(session, &running.conversation))
     }
 
     /// Whether the chat of `member`, whose conversations [are exchanged](FreshStart::is_exchanged), runs one that was given none

@@ -136,6 +136,7 @@ use co_store::{
         Began,
         Change,
         Holds,
+        Lent,
         Roster,
     },
     settings::Settings,
@@ -568,8 +569,8 @@ fn a_conversation_past_its_roles_size_is_shortened() -> Outcome {
 }
 
 /// A member goes from its row to a review and back, in a conversation as long each time. Breaks: shorten the one of the review,
-/// which has room for the whole change, or log that it is too long still; keep the one of the row, or the only one of a chat that nobody exchanges; or sum up one
-/// whose row has ended, which nobody goes on with.
+/// which has room for the whole change, or log that it is too long still; keep the one of the row, or the only one of a chat that nobody exchanges; sum up one
+/// whose row has ended, which nobody goes on with; or take a review that is lent for its summary for the chat's own row.
 #[test]
 fn the_size_goes_by_what_the_conversation_is_for() -> Outcome {
     let case = Case::open()?;
@@ -612,6 +613,19 @@ fn the_size_goes_by_what_the_conversation_is_for() -> Outcome {
     knows(&[work("Page")?])?;
     assert!(shortens()?, "it is back at the row");
     assert!(!reviews()?);
+    let lends = |actions: &[Action]| {
+        case.logs(Change::Lent(Lent {
+            at: At::from(jiff::Timestamp::now()),
+            session: DEV.to_owned(),
+            folder: "/dev".to_owned(),
+            actions: actions.to_vec(),
+        }))
+    };
+    lends(slice::from_ref(&review))?;
+    assert!(reviews()?, "a review lies there for its summary");
+    assert!(!case.asks::<ReviewsRoute>(&OTHER.to_owned())?);
+    lends(&[])?;
+    assert!(!reviews()?, "its own is back");
     knows(&[work("Gone")?])?;
     assert!(!shortens()?, "its row is over");
     knows(&[work("Gone")?, work("Wire")?])?;

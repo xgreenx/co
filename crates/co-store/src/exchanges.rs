@@ -127,14 +127,14 @@ impl Exchanges {
         Ok(exchanges.of_staff(roster))
     }
 
-    /// Whether `conversation`, which the chat of `session` runs, was begun for a review, by the settings of `build`. Whoever
-    /// keeps one conversation for all work has none for a review.
+    /// Whether `conversation`, which the chat of `session` runs, was begun for a review, by the settings of `build`; where another
+    /// one lies there for its summary, whether that was. Whoever keeps one conversation for all work has none for a review.
     pub fn is_of_review(
         build: &Build,
         roster: &Roster,
         (session, conversation): (&str, &str),
     ) -> Result<bool, ConfigError> {
-        let known = roster.known_to(session, conversation);
+        let known = roster.lies_in(session, conversation);
         if Action::keeper(known).and_then(Action::reviewed).is_none() {
             return Ok(false);
         }
