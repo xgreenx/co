@@ -57,8 +57,6 @@ use co_watch::{
     duty::{
         Duty as _,
         Passed,
-        Tell,
-        To,
     },
     unjudged::{
         Reading,
@@ -69,10 +67,7 @@ use co_watch::{
 };
 use jiff::Timestamp;
 
-use crate::duties::{
-    Desk,
-    Unread,
-};
+use crate::duties::Desk;
 
 type Outcome<T = ()> = Result<T, Box<dyn Error>>;
 
@@ -471,28 +466,38 @@ fn a_writer_who_is_off_hears_nothing_and_neither_does_anybody_else() -> Outcome 
     Ok(())
 }
 
-/// The note has moved by then, so no later pass tells of it. Breaks: end the pass with the error, and the writer never hears; or
-/// send the reader's words, which whoever hears them in the writer's place may not open.
+/// The note has moved by then, so no later reading tells of it. Breaks: name a message in that turn, which fails on the same staff and
+/// keeps no record; forget the writer; tell them twice; or send the reader's words, which are kept nowhere.
 #[test]
-fn a_writer_hears_the_outcome_alone_where_the_look_for_them_fails() -> Outcome {
+fn a_writer_hears_the_outcome_once_the_staff_reads_again() -> Outcome {
     let case = Arc::new(Case::open());
     let note = case.note("ada")?;
     case.desk.at(KEPT);
+    let unread = case.desk.failing_after(0);
     let mut duty = Unjudged {
         reads: Arc::new(Moved {
             case: Arc::clone(&case),
             says: Reading::Done("the reader's words".into()),
         }),
+        sends: unread.sends.clone(),
         ..case.duty()
     };
-    duty.sends.staff = Arc::new(Unread {
-        staff: Arc::clone(&case.desk.staff),
-        room: Arc::clone(&case.desk.room),
-        most: 0,
-    });
-    let text = format!("{note} is live.");
-    let outcome = Tell::notice(To::chat("local_ada"), text, Wake::Ride);
-    assert_eq!(duty.pass(&mut None, KEPT.parse()?)?, [outcome]);
+    assert_eq!(unread.turn(&mut duty), Passed::Told(Vec::new()));
+    let again = "2026-12-22T14:10:00Z";
+    assert_eq!(duty.next(KEPT.parse()?), Some(again.parse()?));
+    assert_eq!(unread.turn(&mut duty), Passed::Told(Vec::new()), "not yet");
+
+    let (read, sent, _) = case.pass(again)?;
+    let [told] = sent.as_slice() else {
+        return Err(format!("one word: {sent:?}").into());
+    };
+    assert_eq!(
+        (read.len(), told.to.as_slice()),
+        (0, &["local_ada".to_owned()][..])
+    );
+    assert_eq!(told.text, format!("{note} is live."));
+    assert_eq!((told.wakes(), told.notice), (Wake::Ride, true));
+    assert_eq!(case.pass(again)?.1, [], "once");
     Ok(())
 }
 

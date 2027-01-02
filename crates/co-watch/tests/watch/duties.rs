@@ -396,10 +396,10 @@ impl Staff for Exchanging {
 }
 
 /// The staff, which reads no longer once the mailroom holds `most` messages.
-pub(crate) struct Unread {
-    pub(crate) staff: Arc<KeptStaff>,
-    pub(crate) room: Arc<Room>,
-    pub(crate) most: u64,
+struct Unread {
+    staff: Arc<KeptStaff>,
+    room: Arc<Room>,
+    most: u64,
 }
 
 impl Staff for Unread {
