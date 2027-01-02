@@ -1380,7 +1380,8 @@ impl Ledger {
         }
     }
 
-    /// The marks on `text`, which tells of `difference`, for each task of `closed` with whose members the words that it is from stay.
+    /// The marks on `text`, which tells of `difference`, for each task of `closed` with whose members the words that it is from stay, or
+    /// the finding in whose place it is.
     pub fn kept_about(
         &self,
         difference: &Difference,
@@ -1394,6 +1395,8 @@ impl Ledger {
             Some((self.recorded(before.decision)?, before.words.as_str()))
         });
         let behind = order.zip(self.words_behind(difference)).into_iter();
+        let found = difference.finding.and_then(|id| self.finding(id));
+        let found = found.map(|(read, _)| read.row.row.task.as_str());
         let of: BTreeSet<TaskId> = behind
             .chain(older)
             .flat_map(|(decision, words)| {
@@ -1405,6 +1408,7 @@ impl Ledger {
                 of.extend(self.texts(decision, tasks, &anybody).kept_by);
                 of
             })
+            .chain(anybody.kept_from(found))
             .collect();
         of.into_iter()
             .map(|task| Kept {

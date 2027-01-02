@@ -241,14 +241,14 @@ impl Ledger {
         last
     }
 
-    /// The last reading of `row` against `order`, whatever its text was then.
+    /// The last reading of `row` against `order` that gave an answer, whatever the row's text was then.
     pub(crate) fn last_reading(
         &self,
         order: DecisionId,
         row: &Subtask,
     ) -> Option<&Compared> {
         let mut read = self.read.iter().rev();
-        read.find(|one| one.order == order && one.row.row == *row)
+        read.find(|one| one.order == order && one.row.row == *row && one.failed.is_none())
     }
 
     /// The finding `id`, with the reading that gave it.

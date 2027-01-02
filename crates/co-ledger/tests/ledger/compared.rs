@@ -199,7 +199,7 @@ fn a_finding_quotes_a_sentence_of_the_owner_s() -> Outcome {
     Ok(())
 }
 
-/// Breaks: let an answer count for a text that the reader did not see.
+/// Breaks: let an answer count for a text that the reader did not see, also where the row gets back a text that it had before.
 #[test]
 fn a_changed_row_is_read_again() -> Outcome {
     let shop = Shop::open()?;
@@ -209,12 +209,19 @@ fn a_changed_row_is_read_again() -> Outcome {
     shop.says(order, &otherwise(&["nothing"])?, &["Tea"])?;
     shop.reads(order, before, Ok(&[]))?;
     assert_eq!(shop.tea_lacks()?, [WordLack::Unread(order)]);
-    shop.reads(order, shop.row("Tea")?, Ok(&[]))?;
-    assert_eq!(shop.tea_lacks()?, []);
+    let claims: Claims<'_> = &[(SAID, "it is cold")];
+    let read = shop.reads(order, shop.row("Tea")?, Ok(claims))?;
+    let found = [WordLack::Finding(read.findings[0].id)];
+    assert_eq!(shop.tea_lacks()?, found);
+    shop.plans_tea("a.rs", 8, "pours it")?;
+    assert_eq!(shop.tea_lacks()?, [WordLack::Word(order)]);
+    shop.plans_tea("a.rs", 8, "pours it cold")?;
+    assert_eq!(shop.tea_lacks()?, found);
     Ok(())
 }
 
-/// Breaks: free a row in work of what was found by any change of its text; keep a free one from nothing but its next reading.
+/// Breaks: free a row in work of what was found by any change of its text, or by a reading without an answer; or ask a free one, which
+/// is read again, about what was found in its old text.
 #[test]
 fn a_change_of_the_text_answers_no_finding_of_a_row_in_work() -> Outcome {
     let shop = Shop::open()?;
@@ -234,8 +241,21 @@ fn a_change_of_the_text_answers_no_finding_of_a_row_in_work() -> Outcome {
     let words = OrderWords::read(true, shop.0.build(), store, store.now())?;
     assert_eq!(words.unanswered(&shop.row("Tea")?), [WordLack::Finding(id)]);
 
+    shop.reads(id.order, shop.row("Tea")?, Err("no answer in 60 s"))?;
+    assert_eq!(shop.tea_lacks()?, [WordLack::Finding(id)]);
     shop.reads(id.order, shop.row("Tea")?, Ok(&[]))?;
     assert_eq!(shop.tea_lacks()?, []);
+    Ok(())
+}
+
+/// Breaks: free a row of what was found where it is reworded and made so small in one write that nobody reads it again.
+#[test]
+fn a_finding_stays_on_a_row_that_is_made_smaller() -> Outcome {
+    let shop = Shop::open()?;
+    let id = shop.found()?;
+    shop.plans_tea("a.rs", 5, "pours it, slowly")?;
+    shop.says(id.order, &otherwise(&["nothing"])?, &["Tea"])?;
+    assert_eq!(shop.tea_lacks()?, [WordLack::Finding(id)]);
     Ok(())
 }
 
@@ -412,7 +432,7 @@ fn a_reading_without_an_answer_says_so() -> Outcome {
 }
 
 /// Breaks: show what the plan of a closed task says to who is no member of it, where everybody may read the order, in the finding or in
-/// the difference that a doubt makes of it.
+/// the difference that a doubt makes of it; or leave the question about that one, and so the owner's answer, unmarked.
 #[test]
 fn a_finding_on_a_closed_task_s_row_stays_there_though_its_order_is_open() -> Outcome {
     const SEALED: &str = "T-0008";
@@ -425,6 +445,10 @@ fn a_finding_on_a_closed_task_s_row_stays_there_though_its_order_is_open() -> Ou
     shop.says_of(read.findings[0].id, "bob", Some("it says nothing of it"))?;
     let (store, ledger) = (shop.0.store(), shop.ledger()?);
     let doubted = ledger.differences(order).next().ok_or("no difference")?;
+    let closed = Build::compiled().closed_tasks()?;
+    let kept = ledger.kept_about(doubted, "May it be cold?", store, closed);
+    let kept: Vec<_> = kept.iter().map(|one| one.task.as_str()).collect();
+    assert_eq!(kept, [SEALED]);
     for (key, shown) in [("keeper", true), ("developer", false)] {
         let session = session(&format!("local_{key}"));
         let closed = Build::compiled().closed_tasks()?;
