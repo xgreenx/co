@@ -115,7 +115,8 @@ impl Answer {
         Ok(Fate::Ended(0))
     }
 
-    /// Takes the files that its build left in `laid`. Those of another build of the commit stay: its answer may stand already.
+    /// Takes the files that its build left in `laid`, which may lie on another disk. Those of another build of the commit stay:
+    /// its answer may stand already.
     fn keeps_code(&self, laid: &Path) -> io::Result<()> {
         // A link in the place of the folder is none.
         if !laid.symlink_metadata().is_ok_and(|about| about.is_dir()) {
@@ -126,9 +127,18 @@ impl Answer {
         for one in fs::read_dir(laid)? {
             let one = one?;
             let name = one.file_name().into_string().ok();
-            if let Some(name) = name.and_then(|name| CodeName::try_from(name).ok()) {
-                fs::rename(one.path(), code.join(name.as_str()))?;
-            }
+            let Some(name) = name.and_then(|name| CodeName::try_from(name).ok()) else {
+                continue;
+            };
+            let path = one.path();
+            // A link in the place of a file is none.
+            let Some(mut made) = path.open_plain().ok().flatten() else {
+                continue;
+            };
+            let mut new = NamedTempFile::new_in(&code)?;
+            io::copy(&mut made, &mut new)?;
+            new.persist(code.join(name.as_str()))?;
+            fs::remove_file(path)?;
         }
         Ok(())
     }

@@ -385,7 +385,10 @@ impl Server {
         let fate = self.runs(command, &caller.output, caller.input);
         drop(turn);
         if let (Ok(Fate::Ended(0)), Some(answer)) = (&fate, &answer) {
-            answer.keeps(&place)?;
+            answer.keeps(&place).inspect_err(|error| {
+                // The exit code says only that the reading is lost.
+                writeln!(&caller.output, "{error}").ok();
+            })?;
         }
         drop(lock);
         fate
