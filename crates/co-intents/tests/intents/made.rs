@@ -514,9 +514,9 @@ fn functions_that_answer_one_another_lead_to_no_answer() {
     assert_eq!(
         says(vec![draft], check).0,
         told([
-            ("writes_round", Open),
             ("writes_one", Open),
-            ("writes_other_one", Open)
+            ("writes_other_one", Open),
+            ("writes_round", Open)
         ])
     );
 }
