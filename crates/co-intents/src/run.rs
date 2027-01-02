@@ -240,7 +240,8 @@ impl<'p, 'f> Run<'p, 'f> {
         let program = self.program;
         Ok(match find {
             Find::Calls(name) => {
-                let paths = self.named(name, program.functions(), "function")?;
+                let paths =
+                    self.named(name, program.functions().iter().copied(), "function")?;
                 let elsewhere = paths.iter().filter(|path| program.runs_elsewhere(path));
                 self.elsewhere = elsewhere.map(|path| unmarked(path)).collect();
                 self.calls(&paths)
@@ -261,7 +262,8 @@ impl<'p, 'f> Run<'p, 'f> {
                 places.collect()
             }
             Find::WaysOut(name) => {
-                let own = self.named(name, program.own(), "function of ours")?;
+                let own =
+                    self.named(name, program.own().iter().copied(), "function of ours")?;
                 let bodies = own.into_iter().flat_map(|path| program.bodies_of(path));
                 bodies
                     .flat_map(|body| {
@@ -295,13 +297,17 @@ impl<'p, 'f> Run<'p, 'f> {
                 put(spot, Kind::Call(path));
             }
         }
+        // What a trait's function has is put there by the first path that is one of it.
+        let mut traits_seen = BTreeSet::new();
         for path in paths {
             for spot in program.handed(path) {
                 put(spot, Kind::Handed);
             }
             // The facts name a type's function that is handed on by its trait alone.
             let bodies = program.bodies_of(path).iter();
-            let traits = bodies.filter_map(|body| program.bodies[*body].facts.implements);
+            let traits = bodies
+                .filter_map(|body| program.bodies[*body].facts.implements)
+                .filter(|of| traits_seen.insert(*of));
             for of in traits {
                 let called = program.callers(of).into_iter();
                 let maybe = called
@@ -401,16 +407,21 @@ impl<'p, 'f> Run<'p, 'f> {
                 ask => Question::Not(Box::new(self.question(ask, find, asked)?)),
             },
             Ask::Either(asks) => Question::either(self.questions(asks, find, asked)?),
-            Ask::In(name) => {
-                Question::In(self.named(name, program.own(), "function of ours")?)
-            }
+            Ask::In(name) => Question::In(self.named(
+                name,
+                program.own().iter().copied(),
+                "function of ours",
+            )?),
             Ask::Given(which, from) => {
                 self.is_given(which, find)?;
                 let mut source = Source::default();
                 match from {
                     From::Calls(name) => {
-                        source.calls =
-                            self.named(name, program.functions(), "function")?;
+                        source.calls = self.named(
+                            name,
+                            program.functions().iter().copied(),
+                            "function",
+                        )?;
                     }
                     From::Field(name) => {
                         source.fields =
@@ -421,7 +432,8 @@ impl<'p, 'f> Run<'p, 'f> {
                 Question::Given(which, RefCell::new(origin), asked)
             }
             Ask::After(name) | Ask::MaybeAfter(name) => {
-                let of = self.named(name, program.functions(), "function")?;
+                let of =
+                    self.named(name, program.functions().iter().copied(), "function")?;
                 let asked = match (ask, asked) {
                     (Ask::MaybeAfter(_), Asked::Every) => Asked::Some,
                     _ => asked,
@@ -441,7 +453,7 @@ impl<'p, 'f> Run<'p, 'f> {
         let (names, what): (BTreeSet<String>, _) = match find {
             Find::Calls(of) => {
                 let paths = of
-                    .among(program.own(), "function of ours")
+                    .among(program.own().iter().copied(), "function of ours")
                     .unwrap_or_default();
                 let bodies = paths.into_iter().flat_map(|path| program.bodies_of(path));
                 let given = bodies.flat_map(|body| program.bodies[*body].all_given());

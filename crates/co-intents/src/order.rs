@@ -230,7 +230,7 @@ impl<'p, 'f> Order<'p, 'f> {
 
     /// Whether a function which may be one of these may be one that `may` run one of them, or that is not told: what a
     /// function of ours answers is one of those that lie in its answer.
-    fn leads_on(&self, held: Held<'f>, may: &impl Fn(&str) -> bool) -> bool {
+    fn leads_on(&self, held: Rc<Held<'f>>, may: &impl Fn(&str) -> bool) -> bool {
         let program = self.program;
         let mut seen = BTreeSet::new();
         let mut todo = vec![held];
@@ -239,7 +239,7 @@ impl<'p, 'f> Order<'p, 'f> {
             if held.untold || held.runs.iter().any(runs) {
                 return true;
             }
-            for path in held.answered {
+            for path in &held.answered {
                 let bodies = program.bodies_of(path);
                 if bodies.is_empty() {
                     return true;

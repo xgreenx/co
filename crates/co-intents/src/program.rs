@@ -25,11 +25,15 @@ use crate::{
     names,
 };
 use std::{
-    cell::OnceCell,
+    cell::{
+        OnceCell,
+        RefCell,
+    },
     collections::{
         BTreeSet,
         HashMap,
     },
+    rc::Rc,
 };
 
 /// What the language writes by `derive`, which makes nothing of its own.
@@ -62,6 +66,8 @@ pub(crate) struct Code<'f> {
     /// The calls that are lent a local.
     put: OnceCell<HashMap<usize, BTreeSet<usize>>>,
     perhaps: OnceCell<Vec<(Spot, Place<&'f str>)>>,
+    /// What may lie in each local that was asked about.
+    held: RefCell<HashMap<usize, Rc<Held<'f>>>>,
     runs: OnceCell<(BTreeSet<Spot>, Option<String>)>,
 }
 
@@ -356,7 +362,16 @@ impl<'f> Code<'f> {
     }
 
     /// What may lie in a local, through all that it is given.
-    pub(crate) fn held(&self, local: usize) -> Held<'f> {
+    pub(crate) fn held(&self, local: usize) -> Rc<Held<'f>> {
+        if let Some(held) = self.held.borrow().get(&local) {
+            return Rc::clone(held);
+        }
+        let held = Rc::new(self.all_held(local));
+        self.held.borrow_mut().insert(local, Rc::clone(&held));
+        held
+    }
+
+    fn all_held(&self, local: usize) -> Held<'f> {
         let mut held = Held::default();
         let first = Way {
             local,
@@ -490,8 +505,8 @@ impl<'f> Code<'f> {
             let from = sure.map_or(place.local, |sure| sure.local);
             let spot = Spot { body: 0, block, at };
             if self.locals()[from].holds {
-                let lent = self.held(from).lent.into_iter();
-                all.extend(lent.map(|place| (spot, place)));
+                let held = self.held(from);
+                all.extend(held.lent.iter().map(|place| (spot, place.clone())));
             }
         }
         all
@@ -544,6 +559,10 @@ pub struct Program<'f> {
     types: HashMap<&'f str, Type<&'f str>>,
     by_path: HashMap<&'f str, Vec<usize>>,
     elsewhere: OnceCell<HashMap<&'f str, Vec<usize>>>,
+    /// The crates that have a text, each with its name there, of those texts that were asked about.
+    named: RefCell<HashMap<String, Rc<[(usize, Name)]>>>,
+    functions: OnceCell<BTreeSet<&'f str>>,
+    own: OnceCell<BTreeSet<&'f str>>,
 }
 
 /// A crate among all.
@@ -562,6 +581,9 @@ impl<'f> Program<'f> {
             types: HashMap::new(),
             by_path: HashMap::new(),
             elsewhere: OnceCell::new(),
+            named: RefCell::new(HashMap::new()),
+            functions: OnceCell::new(),
+            own: OnceCell::new(),
         };
         for (home, of) in facts.iter().enumerate() {
             program.crates.push(Home {
@@ -580,6 +602,7 @@ impl<'f> Program<'f> {
                 given: OnceCell::new(),
                 put: OnceCell::new(),
                 perhaps: OnceCell::new(),
+                held: RefCell::new(HashMap::new()),
                 once: OnceCell::new(),
                 runs: OnceCell::new(),
             });
@@ -598,14 +621,28 @@ impl<'f> Program<'f> {
         program
     }
 
+    /// The crates that have this text, each with its name there.
+    fn named(&self, path: &str) -> Rc<[(usize, Name)]> {
+        if let Some(named) = self.named.borrow().get(path) {
+            return Rc::clone(named);
+        }
+        let homes = self.crates.iter().enumerate();
+        let named: Rc<[_]> = homes
+            .filter_map(|(at, home)| Some((at, home.facts.named(path)?)))
+            .collect();
+        let mut all = self.named.borrow_mut();
+        all.insert(path.to_owned(), Rc::clone(&named));
+        named
+    }
+
     /// What `list` of each crate has for `path`, the bodies by their numbers among all.
     fn spots(&self, path: &str, list: impl Fn(&Index) -> &Lists<Spot>) -> Vec<Spot> {
-        let homes = self.crates.iter();
-        homes
-            .flat_map(|home| {
-                let name = home.facts.named(path);
-                let spots =
-                    name.map_or(&[][..], |name| list(home.facts.index()).of(name));
+        let named = self.named(path);
+        named
+            .iter()
+            .flat_map(|(at, name)| {
+                let home = &self.crates[*at];
+                let spots = list(home.facts.index()).of(*name);
                 spots.iter().map(|spot| Spot {
                     body: home.first + spot.body,
                     ..*spot
@@ -615,12 +652,12 @@ impl<'f> Program<'f> {
     }
 
     fn numbers(&self, path: &str, list: impl Fn(&Index) -> &Lists<usize>) -> Vec<usize> {
-        let homes = self.crates.iter();
-        homes
-            .flat_map(|home| {
-                let name = home.facts.named(path);
-                let bodies =
-                    name.map_or(&[][..], |name| list(home.facts.index()).of(name));
+        let named = self.named(path);
+        named
+            .iter()
+            .flat_map(|(at, name)| {
+                let home = &self.crates[*at];
+                let bodies = list(home.facts.index()).of(*name);
                 bodies.iter().map(|body| home.first + body)
             })
             .collect()
@@ -738,8 +775,8 @@ impl<'f> Program<'f> {
 
     /// Whether what a function gives back is a future, whose steps stand in a body of their own.
     pub(crate) fn is_async(&self, body: usize) -> bool {
-        let given = self.bodies[body].held(0).runs;
-        given.into_iter().any(|path| {
+        let given = self.bodies[body].held(0);
+        given.runs.iter().any(|path| {
             let bodies = self.bodies_of(path).iter();
             bodies
                 .into_iter()
@@ -886,16 +923,21 @@ impl<'f> Program<'f> {
     }
 
     /// All functions that the code has, calls or hands on.
-    pub(crate) fn functions(&self) -> BTreeSet<&'f str> {
-        let named = self.texts(|index| index.callers.names().chain(index.handed.names()));
-        let all = self.own().into_iter().chain(named);
-        all.filter(|path| !path.is_empty()).collect()
+    pub(crate) fn functions(&self) -> &BTreeSet<&'f str> {
+        self.functions.get_or_init(|| {
+            let named =
+                self.texts(|index| index.callers.names().chain(index.handed.names()));
+            let all = self.own().iter().copied().chain(named);
+            all.filter(|path| !path.is_empty()).collect()
+        })
     }
 
     /// The functions whose code was read.
-    pub(crate) fn own(&self) -> BTreeSet<&'f str> {
-        let own = self.bodies.iter().filter(|code| !code.is_closure());
-        own.map(|code| code.facts.path).collect()
+    pub(crate) fn own(&self) -> &BTreeSet<&'f str> {
+        self.own.get_or_init(|| {
+            let own = self.bodies.iter().filter(|code| !code.is_closure());
+            own.map(|code| code.facts.path).collect()
+        })
     }
 
     /// The structs and variants that are made somewhere, also by a function that is handed on.
