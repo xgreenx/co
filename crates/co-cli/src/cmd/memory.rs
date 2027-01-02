@@ -143,9 +143,17 @@ enum Action {
     /// Serve the note reader's look-ups on standard input and output, as its session's tool server.
     #[command(hide = true)]
     Look,
-    /// Keep what you learned: a note other members see when they need it. Send the note
-    /// alone, two sentences, and co asks
-    /// what goes with it; send it with the answers, and co checks each line they name.
+    /// Keep what you learned: a note other members see when they need it. Send the note alone, two sentences, and co asks three
+    /// things; send it with the answers, and co checks each place they name and keeps it.
+    ///
+    /// A note needs no event. Who knows the exact one names it in lines of its own, and the note then comes at that act: `on` is
+    /// `answer` for what a command answered, `written` or `created` for a file, `call` for a command; `has` is words that stand
+    /// there, one line each, and all must; `or` gives another form of the line above it; `lacks` is what must not stand there;
+    /// `command` is words of the answered command; `seen` is the line from your own session where it happened, or `can't show
+    /// it: …`. The first call then shows where it would have come, and `--save` keeps the note.
+    ///
+    /// Two more lines where they fit: `touches: replaces N-…` or `extends N-…`, and `program: <command>: <what it would do>` where
+    /// a program could take the note's place.
     Propose {
         /// The task it came from, by its id.
         #[arg(long)]
@@ -153,7 +161,7 @@ enum Action {
         /// Its text; - reads standard input.
         #[arg(long)]
         body_file: BodyFile,
-        /// Keep the note; where its event would have come is shown all the same.
+        /// Keep a note whose event you named; where that would have come is shown all the same.
         #[arg(long)]
         save: bool,
     },
@@ -183,7 +191,12 @@ impl Command for MemoryArgs {
         checked: Checked<Self>,
     ) -> Result<ExitCode, Refusal> {
         let MemoryArgs::Memory(args) = self;
-        let folder = ctx.company.home()?.work().join(FOLDER);
+        // A call on a copy of the store is none of the company's.
+        let folder = match ctx.company.copy_folder() {
+            Some(_) => ctx.company.state_dir()?,
+            None => ctx.company.home()?.work(),
+        };
+        let folder = folder.join(FOLDER);
         match args.command {
             Action::Learned { task, learned } => {
                 let store = ctx.company.store(&checked)?;

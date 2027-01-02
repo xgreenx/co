@@ -1,0 +1,5 @@
+text: The App can't push a change to a workflow file. Commit it apart; your lead asks the manager to push it.
+when: I push a commit that changes a workflow file
+proof: session: refusing to allow … create or update
+proof: I looked for ten minutes
+for: developer, ada/company

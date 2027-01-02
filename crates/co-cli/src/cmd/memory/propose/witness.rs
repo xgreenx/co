@@ -13,7 +13,10 @@ use std::{
     },
 };
 
-use co_core::OneLine as _;
+use co_core::{
+    ClosedTasks,
+    OneLine as _,
+};
 use co_ledger::notes::{
     Event,
     Place,
@@ -122,7 +125,7 @@ impl Stood {
         self.0.get(&asked).ok_or_else(|| asked.field().absent())
     }
 
-    /// The event a note is needed at, its line found and the event seen there.
+    /// The event that the writer names, its line found and the event seen there.
     pub fn event(&self, when: When) -> Result<Event, Wrong> {
         let When { event, seen } = when;
         if seen.is_none() {
@@ -280,6 +283,11 @@ impl Around {
     /// What stands for words of the step itself where `screen` leaves out one of its texts.
     pub fn left_out(&self, screen: &Screen<'_>) -> Option<String> {
         self.step.iter().find_map(|text| screen.left_out(text))
+    }
+
+    /// Whether the step itself names one of the `closed` tasks.
+    pub(crate) fn is_kept(&self, closed: &ClosedTasks) -> bool {
+        self.step.iter().any(|text| closed.named(text).is_some())
     }
 
     /// What was called there, on one line.
