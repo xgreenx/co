@@ -2155,6 +2155,70 @@ fn a_place_is_the_same_wherever_its_whole_path_is_typed() -> Outcome {
     Ok(())
 }
 
+/// Breaks: read a path into another clone in the one where it is typed; say that it stands in this folder; name a command that
+/// reads the clone here; or read one of two clones and keep silent of the other.
+#[test]
+fn a_path_into_another_clone_is_read_there() -> Outcome {
+    let world = World::new()?;
+    let office = world.folder.path().join("office");
+    fs::create_dir_all(office.join("desk"))?;
+    office.init("main");
+    fs::write(office.join("desk/lamp.txt"), "on\n")?;
+    office.commit_all("an office");
+    let ask = |args: &[&str]| {
+        let mut command = world.command(&[&["code"], args].concat());
+        Done::of(command.current_dir(&office).output()?)
+    };
+    let station = world.clone.canonicalize()?;
+    let main = station.join("src/main.rs");
+    let main = main.to_str().ok_or("a path of letters")?;
+    let stands = format!("The code as it stands in {}", station.display());
+    for place in [&format!("{main}:7"), "../station/src/main.rs:7"] {
+        let told = ask(&[place])?;
+        assert_eq!(told.code, Some(0), "{told}");
+        assert!(told.stdout.contains(STOP), "{place}: {told}");
+    }
+    fs::write(world.clone.join("src/main.rs"), format!("{MAIN}// more\n"))?;
+    let changed = ask(&["--in", main, "let kept"])?;
+    assert!(changed.stdout.starts_with(&stands), "{changed}");
+    assert!(changed.stdout.contains(STOP), "{changed}");
+    let folder = ask(&["../station/src/"])?;
+    assert!(folder.stdout.contains("src/ holds 1 files"), "{folder}");
+    let elsewhere = ask(&["--in", "../station/tests", "stop"])?;
+    let command = format!("`cd {} && co code stop`", station.display());
+    assert!(elsewhere.stdout.contains(&command), "{elsewhere}");
+    let history = ask(&["--history", main])?;
+    assert!(history.stdout.contains("a station"), "{history}");
+
+    let both = ask(&[main, "desk/lamp.txt"])?;
+    assert_ne!(both.code, Some(0), "{both}");
+    for told in [
+        format!("`{main}` in {}", station.display()),
+        format!("`desk/lamp.txt` in {}", office.canonicalize()?.display()),
+    ] {
+        assert!(both.stderr.contains(&told), "{told}: {both}");
+    }
+    let own = ask(&["desk/lamp.txt"])?;
+    assert!(own.stdout.contains("     1  on\n"), "{own}");
+    Ok(())
+}
+
+/// Break: take git's word on a folder that it may not open for a search that failed.
+#[test]
+fn a_text_is_looked_for_beside_a_folder_that_does_not_open() -> Outcome {
+    let world = World::new()?;
+    let shut = world.clone.join("shut");
+    fs::create_dir(&shut)?;
+    fs::set_permissions(&shut, Permissions::from_mode(0o000))?;
+    let told = [&["no such text"][..], &["stop"]].map(|args| world.code(args));
+    fs::set_permissions(&shut, Permissions::from_mode(0o755))?;
+    for told in told {
+        let told = told?;
+        assert!(!told.stdout.contains("not told"), "{told}");
+    }
+    Ok(())
+}
+
 /// Breaks: print what git does not track from a folder that has the name of a file now; or pass over a file that git tracks
 /// and is told to ignore.
 #[test]

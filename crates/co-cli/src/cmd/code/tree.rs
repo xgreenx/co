@@ -1,6 +1,7 @@
 //! The files that `co code` reads: those of a folder as they stand, or those of a commit.
 
 use std::{
+    borrow::Cow,
     collections::{
         BTreeMap,
         BTreeSet,
@@ -986,11 +987,19 @@ impl<'t> Source<'t> {
             Err(error) if is_names => return unread(error.to_string()),
             done => done.map_err(Refusal::of)?,
         };
+        let mut refused = String::from_utf8_lossy(&done.stderr);
+        // It also tells of each folder that it may not open, which holds no file that it tracks where those all read.
+        if of.contains(&"--untracked") && !refused.is_empty() {
+            let tracked = self.grep(sought, &[], paths, at)?;
+            if tracked.unread.is_some() {
+                return Ok(tracked);
+            }
+            refused = Cow::Borrowed("");
+        }
         // It exits 1 where no line holds any of them.
-        if done.code == Some(1) && done.stderr.is_empty() {
+        if done.code == Some(1) && refused.is_empty() {
             return Ok(Lines::default());
         }
-        let refused = String::from_utf8_lossy(&done.stderr);
         if is_choice && Choice::UNREAD.is_in(&refused) {
             return unread(refused.trim().to_owned());
         }
