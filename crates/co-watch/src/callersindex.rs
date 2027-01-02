@@ -776,12 +776,25 @@ impl Built<'_> {
         made: Result<Index, Unmade>,
         (commit, base): (&Sha, Option<&Sha>),
     ) -> Result<Ended, CallersIndexError> {
-        let again = self.shelf.next_try(commit, self.now)?;
-        let is_lost = matches!(made, Err(Unmade::Lost(_)));
+        let is_lost = match &made {
+            Ok(index) => index.is_lost(),
+            Err(why) => matches!(why, Unmade::Lost(_)),
+        };
+        let loss = is_lost.then(|| self.shelf.loss(commit, self.now));
+        let loss = loss.transpose()?;
+        let again = match &loss {
+            Some(loss) => loss.again,
+            None => self.shelf.next_try(commit, self.now)?,
+        };
         let why = match made {
             Ok(index) => {
-                self.keep_index(&index, base)?;
-                self.shelf.ended_well()?;
+                match loss {
+                    Some(loss) => self.shelf.keep_part(&index, base, loss)?,
+                    None => {
+                        self.keep_index(&index, base)?;
+                        self.shelf.ended_well()?;
+                    }
+                }
                 return Ok(Ended::Answered);
             }
             Err(Unmade::Stopped) => return Ok(Ended::Stopped),
@@ -793,8 +806,8 @@ impl Built<'_> {
                 ))),
             },
         };
-        if is_lost {
-            self.shelf.keep_lost(commit, base, (why, again))?;
+        if let Some(loss) = loss {
+            self.shelf.keep_lost((commit, base), why, loss)?;
         } else if !self.shelf.put_off(commit, base, again)? {
             self.shelf.keep_none(commit, base, why)?;
         }

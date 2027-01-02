@@ -100,7 +100,7 @@ mod mended;
 mod older;
 mod room;
 
-pub use mended::Conditions;
+pub use mended::Loss;
 use older::Needed;
 pub use room::{
     CodeShelves,
@@ -547,12 +547,12 @@ impl Shelf {
         self.keep_index(index, base, (again, None))
     }
 
-    /// The same, where the reading that came after it was `lost` at a time.
+    /// The same, where the last try was `lost`.
     fn keep_index(
         &self,
         index: &Index,
         base: Option<&Sha>,
-        (again, lost): (Option<Timestamp>, Option<Timestamp>),
+        (again, lost): (Option<Timestamp>, Option<Loss>),
     ) -> Result<(), ShelfError> {
         let remarks = index.remarks.as_ref();
         let before = again.map(|_| self.read(index.commit())).transpose()?;
@@ -733,19 +733,20 @@ impl Shelf {
     fn write(
         &self,
         (commit, base): (&Sha, Option<&Sha>),
-        (reading, lost): (Reading, Option<Timestamp>),
+        (reading, lost): (Reading, Option<Loss>),
         index: Option<&Index>,
     ) -> Result<(), ShelfError> {
-        let tries = match reading.waits() {
-            true => self.tries(commit)?.saturating_add(1),
-            false => 0,
+        let tries = match (lost, reading.waits()) {
+            (Some(loss), _) => loss.tries,
+            (None, true) => self.tries(commit)?.saturating_add(1),
+            (None, false) => 0,
         };
         let note = Note {
             base: base.cloned(),
             into: None,
             also_into: BTreeSet::new(),
             tries,
-            lost,
+            lost: lost.map(|loss| loss.lost),
             limits: self.read_by.limits,
             flows: index.map(Index::flow_names).unwrap_or_default(),
             reading,

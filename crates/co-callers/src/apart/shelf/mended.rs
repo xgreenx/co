@@ -21,22 +21,25 @@ use super::{
     garbled,
 };
 use crate::{
-    Limits,
+    Conditions,
+    Index,
+    Lost,
     NoIndex,
-    Note,
     Reading,
 };
 
 /// The file that holds it.
 const FILE: &str = "mended.json";
 
-/// By what a commit that waits is due.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Conditions {
-    /// How much a build may take.
-    pub limits: Limits,
-    /// When the cause of a lost reading was last seen gone; none where it never was.
-    pub mended: Option<Timestamp>,
+/// How a try is kept that was lost.
+#[derive(Clone, Copy, Debug)]
+pub struct Loss {
+    /// That it was.
+    pub(super) lost: Lost,
+    /// How many tries are counted with it.
+    pub(super) tries: u32,
+    /// When the next one comes at the latest; none where the commit is given up.
+    pub again: Option<Timestamp>,
 }
 
 /// The file's content.
@@ -102,19 +105,54 @@ impl Shelf {
         })
     }
 
+    /// How one more try at `commit` is kept that was lost at `now`. One that came before its time leaves that as it is and is not
+    /// counted among the [`TRIES`](super::TRIES), so that a machine which fails on and off uses up none of them.
+    pub fn loss(&self, commit: &Sha, now: Timestamp) -> Result<Loss, ShelfError> {
+        let before = self.note(commit)?;
+        let early = before.as_ref().and_then(|note| note.lost);
+        let early = early.map_or(0, |lost| lost.early);
+        let at = Timestamp::now();
+        if let Some(note) = before.filter(|note| note.lost.is_some())
+            && note.reading.again().is_none_or(|again| again > now)
+        {
+            return Ok(Loss {
+                lost: Lost {
+                    at,
+                    early: early.saturating_add(1),
+                },
+                tries: note.tries,
+                again: note.reading.again(),
+            });
+        }
+        Ok(Loss {
+            lost: Lost { at, early },
+            tries: self.tries(commit)?.saturating_add(1),
+            again: self.next_try(commit, now)?,
+        })
+    }
+
     /// Keeps that the reading of `commit`, compared with `base`, was lost for `why`, beside the index that is kept of it, where
-    /// there is one. It is due once the cause is gone, and at `again` at the latest, where that is given.
+    /// there is one.
     pub fn keep_lost(
         &self,
-        commit: &Sha,
-        base: Option<&Sha>,
-        (why, again): (NoIndex, Option<Timestamp>),
+        (commit, base): (&Sha, Option<&Sha>),
+        why: NoIndex,
+        loss: Loss,
     ) -> Result<(), ShelfError> {
-        let lost = Some(Timestamp::now());
         match self.read(commit)? {
-            Some(index) => self.keep_index(&index.waits_on(), base, (again, lost)),
-            None => self.write((commit, base), (Reading::None(why), lost), None),
+            Some(index) => self.keep_part(&index.waits_on(), base, loss),
+            None => self.write((commit, base), (Reading::None(why), Some(loss)), None),
         }
+    }
+
+    /// Keeps `index`, compared with `base`, of which a part was lost.
+    pub fn keep_part(
+        &self,
+        index: &Index,
+        base: Option<&Sha>,
+        loss: Loss,
+    ) -> Result<(), ShelfError> {
+        self.keep_index(index, base, (loss.again, Some(loss)))
     }
 
     /// Whether `commit`, or the one that it was compared with, was lost and the cause is gone.
@@ -128,16 +166,5 @@ impl Shelf {
         }
         let base = note.base.as_ref().map(|base| self.note(base)).transpose()?;
         Ok(base.flatten().is_some_and(|base| base.is_freed(mended)))
-    }
-}
-
-impl Note {
-    /// Whether it waits for a reading that was lost before the cause was `mended`.
-    pub(crate) fn is_freed(&self, mended: Option<Timestamp>) -> bool {
-        self.reading.waits()
-            && self
-                .lost
-                .zip(mended)
-                .is_some_and(|(lost, mended)| lost < mended)
     }
 }

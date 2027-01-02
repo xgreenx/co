@@ -108,6 +108,8 @@ pub use lints::{
 pub use missing::Language;
 pub use names::NameKind;
 pub use note::{
+    Conditions,
+    Lost,
     NoIndex,
     Note,
     Reading,

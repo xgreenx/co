@@ -213,6 +213,8 @@ struct Given {
     sum: Option<Sum>,
     /// Whether each index lacks a part that another try may give.
     lacks: bool,
+    /// Whether the machine is lost before such a part of each index came.
+    cuts: bool,
     /// Whether each index is of compiled code, with a list of its tests where the build may keep one.
     is_compiled: bool,
     /// Whether the daemon dies as a build begins.
@@ -453,6 +455,7 @@ impl Compiles for Noted {
                     _ => index.without_tests(),
                 })
             }
+            None if given.cuts => Ok(Desk::index_of_part(commit).after_loss()),
             None => Ok(match given.lacks {
                 true => Desk::index_of_part(commit),
                 false => Index::read(Desk::index(commit, &given.items).as_bytes())
@@ -1480,8 +1483,8 @@ fn a_lost_head_is_read_again_once_another_reading_ends_well() {
     assert_eq!(pass(&[&ready, &draft], 20), again, "the draft's ends well");
     assert!(pass(&[&ready, &draft], 30).is_empty(), "none since");
     desk.compiler.loses(&[]);
-    // The third try failed four hours before the next.
-    assert_eq!(pass(&[&ready, &draft], 20 + 4 * 60).len(), 1);
+    // Its hour stays as it was.
+    assert_eq!(pass(&[&ready, &draft], 60).len(), 1);
 }
 
 /// Breaks: leave a lost head to its hour though the settings changed; take the first look at them for a change; or try one again
@@ -1515,25 +1518,72 @@ fn a_lost_head_is_read_again_once_the_settings_change() {
     }
 }
 
-/// Breaks: read a commit again and again that loses the machine each time; or wait longer than an hour where nothing else is
-/// read.
+/// Breaks: read a commit again and again that loses the machine each time; take a try before its time for one of the five, or wait
+/// longer after it; or leave a commit that was given up, once the cause is gone.
 #[test]
-fn a_lost_head_is_tried_five_times_at_the_most() {
+fn tries_before_their_time_leave_the_timed_ones() {
+    let often = [
+        (0, false, 1),
+        (59, false, 1),
+        (60, false, 2),
+        (61, true, 3),
+        (62, true, 4),
+        (63, true, 5),
+        (64, true, 6),
+        (65, true, 7),
+        (66, true, 7),
+        (180, false, 8),
+        (420, false, 9),
+        (900, false, 10),
+        (901, true, 10),
+    ];
+    let given_up = [
+        (0, false, 1),
+        (60, false, 2),
+        (180, false, 3),
+        (420, false, 4),
+        (900, false, 5),
+        (5_000, false, 5),
+        (5_001, true, 6),
+    ];
+    for tries in [&often[..], &given_up] {
+        let desk = Desk::new();
+        let (_, head) = desk.head_beside_main();
+        desk.compiler.loses(&[&head]);
+        let mut duty = desk.duty(FakeGitHub::new(), slice::from_ref(&head));
+        for &(minutes, is_mended, asked) in tries {
+            if is_mended {
+                desk.shelf().ended_well().expect("kept");
+            }
+            duty.pass(&mut KeepsNothing, Desk::at(minutes))
+                .expect("a pass");
+            assert_eq!(desk.compiler.asked().len(), asked, "after {minutes}");
+        }
+        let why = desk.shelf().why(&head).expect("a look").expect("a reason");
+        assert!(why.to_string().contains("it was tried 5 times"), "{why}");
+    }
+}
+
+/// Breaks: take a reading for a good one whose code was lost on the way, which frees the others; throw its index away; or leave it
+/// to its hour though the cause is gone.
+#[test]
+fn an_index_whose_code_was_lost_is_made_again_once_the_cause_is_gone() {
     let desk = Desk::new();
     let (_, head) = desk.head_beside_main();
-    desk.compiler.loses(&[&head]);
     let mut duty = desk.duty(FakeGitHub::new(), slice::from_ref(&head));
-    for (minutes, asked) in [(0, 1), (59, 1), (60, 2), (61, 3), (62, 4), (63, 5), (64, 5)]
-    {
-        if minutes > 60 {
+    desk.compiler.set(|given| given.cuts = true);
+    for (minutes, asked, gaps) in [(0, 1, 1), (1, 1, 1), (2, 2, 0), (3, 2, 0)] {
+        if minutes == 2 {
+            assert_eq!(desk.shelf().conditions().expect("a look").mended, None);
             desk.shelf().ended_well().expect("kept");
+            desk.compiler.set(|given| given.cuts = false);
         }
         duty.pass(&mut KeepsNothing, Desk::at(minutes))
             .expect("a pass");
         assert_eq!(desk.compiler.asked().len(), asked, "after {minutes}");
+        let traces = desk.traces().read(&head).expect("a look");
+        assert_eq!(traces.expect("traces").gaps.len(), gaps, "after {minutes}");
     }
-    let why = desk.shelf().why(&head).expect("a look").expect("a reason");
-    assert!(why.to_string().contains("it was tried 5 times"), "{why}");
 }
 
 /// Breaks: keep an index for good that lacks what another try may give; try it before an hour went; throw it away where that

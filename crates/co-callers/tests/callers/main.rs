@@ -532,8 +532,10 @@ fn a_lost_reading_is_told_from_any_other() {
     let indexed = post.index.commit();
     shelf.keep(&post.index, None).expect("kept");
     for commit in [&lost, indexed] {
-        let why = (not_now.clone(), Some(again));
-        shelf.keep_lost(commit, None, why).expect("kept");
+        let loss = shelf.loss(commit, now).expect("a look");
+        assert_eq!(loss.again, Some(again));
+        let of = (commit, None);
+        shelf.keep_lost(of, not_now.clone(), loss).expect("kept");
     }
     shelf
         .keep_none(&other, None, not_now.clone())
