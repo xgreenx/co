@@ -469,7 +469,11 @@ fn a_row_is_opened_with_all_that_came_for_it() -> Outcome {
         assert_eq!(opened.left, ran[known..]);
         let code = opened.marks.code.as_ref().ok_or("no code is named")?;
         let command = format!(" code --at {REPO}@HEAD src/page.ts`");
-        assert!(code.ends_with(&command), "{code}");
+        assert!(code.contains(&command), "{code}");
+        assert!(
+            code.contains(&format!("the head of {URL} is not known")),
+            "{code}"
+        );
         assert!(printed.contains(&format!("{code}\n")), "{printed}");
         if keeps {
             let stands = &opened.calls[1].printed;

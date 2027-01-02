@@ -12,7 +12,6 @@ use std::{
 use co_core::{
     ChangeName,
     CodeAt,
-    NamesChange as _,
     PullRequestRef,
     Repo,
     Sha,
