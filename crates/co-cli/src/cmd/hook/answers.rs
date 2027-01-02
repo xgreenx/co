@@ -72,7 +72,7 @@ const FILE: &str = "json";
 /// What the name of one on its way ends with, before the id of the process that brings it: the hook, or the session whose mod
 /// does.
 const TAKEN: &str = "taken-";
-/// What the name of the file ends with that holds all of an answer which the conversation has no room for.
+/// What the name of the file ends with that holds all of an answer which is longer than any call shows.
 const WHOLE: &str = "txt";
 /// What stands before the line in the text that Claude Code gives its shell.
 const BEFORE: &str = " && eval ";
@@ -179,6 +179,9 @@ struct Answer {
     look: Option<String>,
     /// What stands behind the first lines.
     text: String,
+    /// The same without the code, for a conversation that has no room for it; none where all of it has room in any.
+    #[serde(default)]
+    essential: Option<String>,
 }
 
 impl Answer {
@@ -240,12 +243,12 @@ impl Answers {
         says.is_some_and(|says| Some(says.as_os_str()) == self.folder.file_name())
     }
 
-    /// Keeps the answer to the call that `ran` at `now`: its first lines, `text` behind them, and the mark of the `look` that its
-    /// reader has then.
+    /// Keeps the answer to the call that `ran` at `now`: its first lines, `text` behind them, which is the `essential` with the code,
+    /// and the mark of the `look` that its reader has then.
     pub(crate) fn keep(
         &self,
         ran: Ran,
-        (begins, text, look): (Begins, &str, Option<String>),
+        (begins, (text, essential), look): (Begins, (&str, &str), Option<String>),
         now: Timestamp,
     ) -> io::Result<()> {
         for path in self.files()? {
@@ -260,6 +263,8 @@ impl Answers {
             begins,
             look,
             text: text.trim_matches('\n').to_owned(),
+            essential: (text.len() > Printed::MOST / 2)
+                .then(|| essential.trim_matches('\n').to_owned()),
         };
         Answers::write(&self.folder.join(name), &answer)
     }
@@ -423,7 +428,12 @@ impl Taker {
                 None => Put::Full,
             }
         };
-        let left = self.taken(put, Long::ends).unwrap_or_else(|error| {
+        let ends = |_: &Answer, whole: &str, path: &Path| {
+            let all = path.with_extension(WHOLE);
+            Kept(&all).replace(whole.as_bytes())?;
+            Ok(vec![Long::ends(whole, &all)])
+        };
+        let left = self.taken(put, ends).unwrap_or_else(|error| {
             tracing::warn!(%error, "co hook: an answer of co code stays where it waits");
             0
         });
@@ -438,12 +448,12 @@ impl Taker {
         }
     }
 
-    /// Takes those that `put` has room for; of one that is too long what `cut` tells of it stands there, with the file that holds
-    /// all. How many it had no room for that waited for this call.
+    /// Takes those that `put` has room for; of one that is too long the first stands there that has room of what `cut` makes of it,
+    /// its whole text and its path. How many it had no room for that waited for this call.
     fn taken(
         &mut self,
         mut put: impl FnMut(&str) -> Put,
-        cut: impl Fn(&str, &Path) -> String,
+        cut: impl Fn(&Answer, &str, &Path) -> io::Result<Vec<String>>,
     ) -> io::Result<usize> {
         let Answers { folder } = &self.answers;
         if !folder.is_dir() {
@@ -486,15 +496,19 @@ impl Taker {
             };
             if became == Put::TooLong {
                 // It would keep back all that come after it.
-                let all = path.with_extension(WHOLE);
-                Kept(&all).replace(whole.as_bytes())?;
-                let text = cut(&whole, &all);
-                became = put(&text);
+                let mut text = String::new();
+                for cut in cut(&answer, &whole, &path)? {
+                    became = put(&cut);
+                    text = cut;
+                    if became != Put::TooLong {
+                        break;
+                    }
+                }
                 // The cut may have taken a part of the first lines too.
                 if !text.starts_with(&answer.begins.text) {
                     answer.begins = Begins::default();
                 }
-                (answer.look, answer.text) = (None, text);
+                (answer.look, answer.text, answer.essential) = (None, text, None);
             }
             is_full = became != Put::In;
             if !is_full {
@@ -682,13 +696,20 @@ impl Taker {
                 None => Put::TooLong,
             }
         };
-        self.taken(put, |whole, all| {
-            format!(
-                "Nothing of it stands here: it has {} characters, more than this conversation has room for, and with it no request \
-                 would go through any more. Ask for less at once. All of it: {}",
-                whole.chars().count(),
-                all.display()
-            )
+        self.taken(put, |answer, whole, _| {
+            let long = whole.chars().count();
+            let essential = answer.essential.as_ref().map(|essential| {
+                format!(
+                    "{}\nAll of it has {long} characters, more than this conversation has room for. So here stands where it is, \
+                     without the code: ask for what you need of it.\n{essential}",
+                    answer.begins.text
+                )
+            });
+            let error = format!(
+                "co code: the output is too huge. All of it has {long} characters, and this conversation has no room even for where \
+                 it stands. Ask for less at once."
+            );
+            Ok(essential.into_iter().chain([error]).collect())
         })?;
         let files = self.brings.into_iter().map(|one| one.file);
         let brought = files.zip(texts);

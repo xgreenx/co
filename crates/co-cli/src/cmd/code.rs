@@ -1678,6 +1678,10 @@ impl Indexed {
             None => CodeAbove::default(),
         };
         let has_look = !items.is_empty() || !lists.is_empty();
+        let mut essential = told.clone();
+        essential.extend(lists.iter().map(List::text));
+        essential.extend(items.iter().map(|one| self.place(one)));
+        essential += &histories.text;
         let mut of_items = code.told(&above);
         let lists = of_items.lists(&above, lists);
         // Nobody asked for these lines, so the first ones stand, and how many there are.
@@ -1698,9 +1702,22 @@ impl Indexed {
         let look = has_look.then(|| of_items.look((&self.repo, &told), &code));
         Ok(Told {
             text: told,
+            essential,
             is_found,
             look,
         })
+    }
+
+    /// Where `wanted` stands, and the items that stand in it, a line for each.
+    fn place(&self, wanted: &Wanted) -> String {
+        let mut told = wanted.head.clone();
+        for own in &wanted.around.reaches.changed {
+            let file = &own.at.file;
+            writeln!(told, "- {}", Asked::written(file, &own.body)).ok();
+            let items = self.index.on(file, own.body.clone()).items;
+            told.extend(items.listed(usize::MAX));
+        }
+        told
     }
 }
 
@@ -1994,6 +2011,8 @@ impl Text<'_> {
 /// What the command prints.
 struct Told {
     text: String,
+    /// Where all of it stands, without the code.
+    essential: String,
     /// Whether one of the names means anything.
     is_found: bool,
     /// What its reader has with it; none where it holds neither code nor a list.
@@ -2082,6 +2101,7 @@ impl Command for CodeArgs {
         let ran = spared.and_then(|reader| reader.answers.call(ctx.company.env()));
         let Told {
             text,
+            essential,
             is_found,
             look,
         } = indexed.told(&self, level, (histories, spared))?;
@@ -2097,8 +2117,10 @@ impl Command for CodeArgs {
                         known_as: indexed.begins_as(),
                         text: indexed.begins(),
                     };
-                    let rest = text.strip_prefix(&begins.text).unwrap_or(&text);
-                    answers.keep(ran, (begins, rest, of_look), ctx.company.now())
+                    let behind =
+                        |text| str::strip_prefix(text, &*begins.text).unwrap_or(text);
+                    let texts = (behind(&text), behind(&essential));
+                    answers.keep(ran, (begins, texts, of_look), ctx.company.now())
                 });
                 match kept {
                     Some(Ok(())) => ctx.out.print(FOLLOWS)?,
