@@ -195,7 +195,7 @@ fn a_turn_ends_where_the_next_piece_goes_on_in_another_conversation() {
     }
     let ends = |over: Over, open: &[Item], kept_going: bool| {
         let mut queue = post.1.lock().expect("the queue");
-        queue.due = Some(over.into());
+        queue.due = Some(over);
         queue.open = open.to_vec();
         drop(queue);
         let input = format!(
@@ -226,7 +226,7 @@ fn the_ask_of_a_review_holds_no_chat_that_goes_on_with_it() {
     case.hire("dev-9", "developer");
     let ends = |over: Over, asked: &str| {
         let mut queue = post.1.lock().expect("the queue");
-        queue.due = Some(over.into());
+        queue.due = Some(over);
         queue.open = vec![review_ask("M-0011", "developer", asked)];
         drop(queue);
         let input = r#"{"hook_event_name": "Stop", "session_id": "claude-dev-9"}"#;
@@ -282,7 +282,7 @@ fn a_turn_s_end_names_once_what_keeps_the_chat_from_its_next_piece() {
         change: pull(URL).into(),
         at: Timestamp::UNIX_EPOCH.into(),
     };
-    post.1.lock().expect("the queue").due = Some(Over::Seat(seat).into());
+    post.1.lock().expect("the queue").due = Some(Over::Seat(seat));
     assert_eq!((ends(false), ends(true)), (true, false));
 }
 

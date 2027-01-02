@@ -44,7 +44,6 @@ use co_review::{
     fresh::{
         Begins,
         FreshStart,
-        TookRow,
     },
     next_piece::PieceAsk::Ended,
     pr_row::RowOfPr,
@@ -57,7 +56,6 @@ use co_store::{
     fresh_reviews::{
         FreshRest,
         FreshReviews,
-        LastCall,
     },
     order::Subtask,
     roster::{
