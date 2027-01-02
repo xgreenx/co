@@ -509,7 +509,7 @@ impl<'p, 'f> Order<'p, 'f> {
             let why: Rc<str> = format!("{text}, {}", program.told(end)).into();
             let inside = called.and_then(|call| self.looks_into(body, call));
             let comes = match inside {
-                Some(one) if given && !hangs => self.through(one).as_handed(),
+                Some(one) if given && !hangs => self.through(one).handed_it(),
                 Some(one) => self.through(one),
                 None if hangs => Comes {
                     behind: Some(Rc::clone(&why)),
@@ -586,7 +586,7 @@ impl<'p, 'f> Order<'p, 'f> {
         // Of each block whether a way came there, and whether one came behind a call that names no function.
         let mut seen = vec![[false; 2]; code.blocks().len()];
         let mut todo = vec![(0, None)];
-        'blocks: while let Some((block, mut behind)) = todo.pop() {
+        while let Some((block, behind)) = todo.pop() {
             let lane = usize::from(behind.is_some());
             if mem::replace(&mut seen[block][lane], true) {
                 continue;
@@ -599,38 +599,16 @@ impl<'p, 'f> Order<'p, 'f> {
                 });
                 continue;
             }
-            let mut free = behind.is_none();
-            for maybe in steps.maybe.get(&block).into_iter().flatten() {
-                let inside = &maybe.comes;
-                comes.done = comes.done.or(inside.done);
-                if inside.open.is_some() {
-                    comes.open.get_or_insert_with(|| Rc::clone(&maybe.why));
-                }
-                behind = match inside.free {
-                    true => behind.or_else(|| inside.behind.clone()),
-                    false => inside.behind.clone(),
-                };
-                free &= inside.free;
-                if !free && behind.is_none() {
-                    continue 'blocks;
-                }
-            }
-            let behind = behind.map(Some);
-            let ways = free.then_some(None).into_iter().chain(behind);
-            for behind in ways {
+            let maybe = steps.maybe.get(&block).into_iter().flatten();
+            let way = comes.take_in(maybe, behind);
+            let ways = way.free.then_some(None);
+            for behind in ways.into_iter().chain(way.behind.map(Some)) {
                 if matches!(code.blocks()[block].end, End::Return) {
-                    match &behind {
-                        Some(call) => {
-                            comes.behind.get_or_insert_with(|| Rc::clone(call));
-                        }
-                        None => comes.free = true,
-                    }
+                    comes.free |= behind.is_none();
+                    comes.behind = comes.behind.take().or_else(|| behind.clone());
                 }
-                todo.extend(
-                    code.next(block)
-                        .into_iter()
-                        .map(|next| (next, behind.clone())),
-                );
+                let next = code.next(block).into_iter();
+                todo.extend(next.map(|next| (next, behind.clone())));
             }
         }
         self.begun.set(self.begun.get() - 1);
@@ -1220,9 +1198,36 @@ impl Comes {
     }
 
     /// The same where whoever runs it hands it a function that does a step.
-    fn as_handed(mut self) -> Self {
+    fn handed_it(mut self) -> Self {
         self.open = self.open.or(self.behind.take());
         self
+    }
+
+    /// Takes in what may do the step in one block, for a way that comes there, `behind` a call that names no function where
+    /// one stands before it; how that way goes on.
+    fn take_in<'m>(
+        &mut self,
+        maybe: impl Iterator<Item = &'m Maybe>,
+        behind: Option<Rc<str>>,
+    ) -> GoesOn {
+        let mut way = GoesOn {
+            free: behind.is_none(),
+            behind,
+        };
+        for maybe in maybe {
+            if !way.free && way.behind.is_none() {
+                break;
+            }
+            let inside = &maybe.comes;
+            self.done = self.done.or(inside.done);
+            if inside.open.is_some() {
+                self.open.get_or_insert_with(|| Rc::clone(&maybe.why));
+            }
+            let before = way.behind.filter(|_| inside.free);
+            way.behind = before.or_else(|| inside.behind.clone());
+            way.free &= inside.free;
+        }
+        way
     }
 
     fn add(&mut self, other: &Self) -> bool {
