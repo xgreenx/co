@@ -3302,3 +3302,69 @@ pub mod futures {
         seen();
     }
 }
+
+/// Functions that run by their own name, by that of their trait, or by both.
+pub mod by_traits {
+    use super::Home;
+
+    pub fn starts(_: &str) {}
+
+    pub fn looks() {}
+
+    pub fn begins() {}
+
+    pub trait Runs {
+        fn runs(&self, word: &str);
+
+        fn begun(&self) {
+            begins();
+        }
+    }
+
+    pub struct Once;
+    pub struct Each;
+    pub struct Only;
+
+    impl Runs for Once {
+        fn runs(&self, word: &str) {
+            starts(word);
+        }
+    }
+
+    impl Runs for Each {
+        fn runs(&self, word: &str) {
+            starts(word);
+        }
+
+        fn begun(&self) {}
+    }
+
+    impl Runs for Only {
+        fn runs(&self, word: &str) {
+            starts(word);
+        }
+    }
+
+    pub fn once(one: &Once, home: &Home) {
+        looks();
+        one.runs(&home.path());
+        one.begun();
+    }
+
+    pub fn each(all: &[Each]) {
+        for one in all {
+            one.runs("fixed");
+            one.begun();
+        }
+    }
+
+    fn any<R: Runs>(one: &R) {
+        one.runs("fixed");
+    }
+
+    pub fn any_in_a_loop(all: &[Each]) {
+        for one in all {
+            any(one);
+        }
+    }
+}

@@ -1,6 +1,7 @@
 //! Checks as they are written and run, over the facts that our clippy writes of `cases.rs`, compiled as a library called
 //! `cases`, and once as a program, and of `small.rs`.
 
+mod by_traits;
 mod change;
 mod compared;
 mod groups;
@@ -47,9 +48,15 @@ fn written(name: &str, crate_type: &str) -> Vec<u8> {
 
 /// The same of a file in this folder.
 fn written_in(source: &Path, name: &str, crate_type: &str) -> Vec<u8> {
+    written_with(source, name, &["--crate-type", crate_type])
+}
+
+/// The same with these arguments of the compiler.
+fn written_with(source: &Path, name: &str, with: &[&str]) -> Vec<u8> {
     let folder = TempDir::new().expect("a folder");
     let done = clippy()
-        .args(["--crate-name", name, "--crate-type", crate_type])
+        .args(["--crate-name", name])
+        .args(with)
         .arg("--out-dir")
         .arg(folder.path())
         .arg(format!("{name}.rs"))
