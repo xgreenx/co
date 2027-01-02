@@ -23,6 +23,7 @@ pub use co_facts::flow::{
     Step,
     Test,
     Type,
+    TypeOf,
     Unread,
     Value,
     Variant,

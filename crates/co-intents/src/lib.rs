@@ -58,6 +58,7 @@ mod put;
 mod run;
 mod text;
 mod truth;
+mod typed;
 mod unnamed;
 
 pub use answer::{

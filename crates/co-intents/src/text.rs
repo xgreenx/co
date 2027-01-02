@@ -206,6 +206,8 @@ pub(crate) enum Ask {
     Given(Name, From),
     /// What is given there as this argument or field was looked at, or stands so to that.
     Compared(Name, Option<(Sides, From)>),
+    /// What is given there as this argument has that type.
+    Is(Name, Name),
     /// The function ends there with a failure.
     Error,
     Result(Fate),
@@ -338,6 +340,11 @@ impl Ask {
                     Find::WaysOut(_) | Find::Matches(_) | Find::Functions(_) => false,
                 },
             ),
+            Self::Is(..) => (
+                "arg … is",
+                "call of",
+                matches!(find, Find::Steps(steps) if steps.iter().all(|one| one.does == Does::Call)),
+            ),
             Self::Error => ("an error", "way out of", matches!(find, Find::WaysOut(_))),
             Self::Result(fate) => (
                 match fate {
@@ -366,6 +373,11 @@ impl Ask {
 }
 
 impl Name {
+    /// The number from 0 that it says, where it counts from 1.
+    pub(crate) fn number(&self) -> Option<usize> {
+        self.said.parse::<usize>().ok()?.checked_sub(1)
+    }
+
     pub(crate) fn wrong(&self, wrong: Wrong) -> Misread {
         Misread {
             line: self.line,
@@ -656,17 +668,18 @@ impl<'t> Words<'t> {
     /// What is asked of an argument.
     fn given(&mut self, which: Name) -> Result<Ask, Misread> {
         let expected =
-            "`from`, `compared`, `less than`, `at most`, `more than` or `at least`";
+            "`from`, `is`, `compared`, `less than`, `at most`, `more than` or `at least`";
         let first = self.want(expected)?;
         let (second, sides) = match first.said.as_str() {
             "from" => return Ok(Ask::Given(which, self.from()?)),
+            "is" => return Ok(Ask::Is(which, self.named()?)),
             "compared" => return Ok(Ask::Compared(which, None)),
             "less" => ("than", Sides::LESS),
             "more" => ("than", Sides::MORE),
             "at" if self.takes("most") => ("", Sides::AT_MOST),
             "at" => ("least", Sides::AT_LEAST),
             _ => {
-                let words = ["from", "compared", "less", "more"];
+                let words = ["from", "is", "compared", "less", "more"];
                 return Err(first.unexpected(expected, &words));
             }
         };

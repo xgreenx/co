@@ -41,6 +41,7 @@ use crate::{
         Kind as BodyKind,
         Makes,
         Misfit,
+        TypeOf,
         Value,
         Why,
     },
@@ -85,6 +86,7 @@ use crate::{
         Truth,
         Ways,
     },
+    typed::Typed,
 };
 use std::{
     cell::RefCell,
@@ -277,6 +279,7 @@ enum Question<'c, 'p, 'f> {
     InLoop(Upwards<'p, 'f, Loops<'p, 'f>>),
     Given(&'c Name, Box<RefCell<Origin<'p, 'f>>>),
     Compared(&'c Name, Box<Compared<'p, 'f>>),
+    Is(&'c Name, Typed<'p, 'f>),
     Error,
     Result(Fate),
     NamesCases(Option<BTreeSet<&'f str>>),
@@ -1139,6 +1142,26 @@ impl<'p, 'f> Run<'p, 'f> {
                         doubt: asking.doubt,
                     }),
                 }
+            } else if let Question::Is(which, typed) = asking.question {
+                // The same holds of its type.
+                let same = all.iter_mut().find_map(|one| match &mut one.question {
+                    Question::Is(of, into)
+                        if of.said == which.said
+                            && one.how == Asked::Every
+                            && asking.how == Asked::Every =>
+                    {
+                        Some(into)
+                    }
+                    _ => None,
+                });
+                match same {
+                    Some(into) => into.join(typed),
+                    None => all.push(Asking {
+                        how: asking.how,
+                        question: Question::Is(which, typed),
+                        doubt: asking.doubt,
+                    }),
+                }
             } else {
                 all.push(asking);
             }
@@ -1341,6 +1364,10 @@ impl<'p, 'f> Run<'p, 'f> {
                 let compared = Compared::new(program, wanted, bound);
                 Question::Compared(which, Box::new(compared))
             }
+            Ask::Is(which, of) => {
+                let of = self.named(of, program.named_types(), "type of an argument")?;
+                Question::Is(which, Typed::new(program, of, Rc::clone(&self.bound)))
+            }
             Ask::Error => Question::Error,
             Ask::Result(fate) => Question::Result(*fate),
             Ask::NamesCases(name) => Question::NamesCases(match name {
@@ -1380,7 +1407,9 @@ impl<'p, 'f> Run<'p, 'f> {
         let program = self.program;
         let asked = lines.iter().flat_map(|line| &line.any);
         let mut asked = asked.filter_map(|one| match &one.ask {
-            Ask::Given(which, _) | Ask::Compared(which, _) => Some(which),
+            Ask::Given(which, _) | Ask::Compared(which, _) | Ask::Is(which, _) => {
+                Some(which)
+            }
             _ => None,
         });
         let steps = match find {
@@ -1541,6 +1570,10 @@ impl<'p, 'f> Run<'p, 'f> {
                 Ok(thing) => compared.of(spot, thing),
                 Err(why) => Ways::open(move || why.clone()),
             },
+            Question::Is(which, typed) => match self.type_given(place, which) {
+                Ok(of) => typed.of(spot, of),
+                Err(why) => Ways::open(move || why.clone()),
+            },
             Question::Error => program.fails(spot),
             Question::Result(_) if handed => Ways::open(elsewhere),
             Question::Result(fate) => program.fate(spot, *fate, &self.bound),
@@ -1628,18 +1661,48 @@ impl<'p, 'f> Run<'p, 'f> {
         }
     }
 
+    /// The type of what a call gives as `which`.
+    fn type_given(
+        &self,
+        place: &Place<'f>,
+        which: &Name,
+    ) -> Result<TypeOf<&'f str>, String> {
+        let of = match place.kind {
+            Kind::Call(path) | Kind::Maybe(path) => {
+                let call = self.program.call(place.spot);
+                call.and_then(|call| {
+                    let at = self.argument(path, call.real, which)?;
+                    call.given.get(at).copied()
+                })
+            }
+            Kind::Handed => {
+                return Err("it is handed on here: who runs it gives this".to_owned());
+            }
+            _ => None,
+        };
+        of.ok_or_else(|| format!("it is given no `{}`", which.said))
+    }
+
+    /// Where among the arguments of a call of `path`, by which `real` runs, `which` stands.
+    fn argument(&self, path: &str, real: &str, which: &Name) -> Option<usize> {
+        let program = self.program;
+        let bodies = [path, real]
+            .into_iter()
+            .flat_map(|path| program.bodies_of(path));
+        let mut at =
+            bodies.filter_map(|body| program.bodies[*body].position(&which.said));
+        at.next().or_else(|| which.number())
+    }
+
     /// What a place gives as `which`.
     fn given(&self, place: &Place<'f>, which: &Name) -> Result<Thing<'p, 'f>, String> {
         let program = self.program;
         let (values, named): (&'p [Value<&'f str>], Option<usize>) = match place.kind {
             Kind::Call(path) | Kind::Maybe(path) => {
                 let call = program.call(place.spot);
-                let bodies = [path, call.map_or("", |call| call.real)]
-                    .into_iter()
-                    .flat_map(|path| program.bodies_of(path));
-                let mut at =
-                    bodies.filter_map(|body| program.bodies[*body].position(&which.said));
-                (call.map_or(&[], |call| &call.args), at.next())
+                let real = call.map_or("", |call| call.real);
+                let at = self.argument(path, real, which);
+                (call.map_or(&[], |call| &call.args), at)
             }
             Kind::Made(path) => {
                 let fields = program.fields_of(path);
@@ -1669,9 +1732,8 @@ impl<'p, 'f> Run<'p, 'f> {
             | Kind::Match(_)
             | Kind::Whole => (&[], None),
         };
-        let number = || which.said.parse::<usize>().ok()?.checked_sub(1);
         named
-            .or_else(number)
+            .or_else(|| which.number())
             .and_then(|at| values.get(at))
             .map(Thing::Value)
             .ok_or_else(|| format!("it is given no `{}`", which.said))

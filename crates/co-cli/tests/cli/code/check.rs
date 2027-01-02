@@ -139,6 +139,8 @@ impl Runs for Draft {
                         real: to,
                         dynamic: false,
                         args: Vec::new(),
+                        given: Vec::new(),
+                        made_for: Vec::new(),
                         result: Place {
                             local: 1,
                             steps: Vec::new(),
@@ -842,7 +844,7 @@ fn the_words_hold_an_example_of_each_question() -> Outcome {
     let examples = WORDS.split("```text\n").skip(1);
     let examples: Vec<&str> =
         examples.filter_map(|one| one.split("```").next()).collect();
-    assert_eq!(examples.len(), 11);
+    assert_eq!(examples.len(), 12);
     for one in examples {
         if one.starts_with("group") {
             Groups::read(one)?;

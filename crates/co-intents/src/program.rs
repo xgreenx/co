@@ -1696,6 +1696,13 @@ impl<'f> Program<'f> {
         of.map(|(path, _)| *path).collect()
     }
 
+    /// The structs and enums, and the types that a call is given or made for.
+    pub(crate) fn named_types(&self) -> BTreeSet<&'f str> {
+        let mut all = self.texts(|index| index.types.iter().copied());
+        all.extend(self.types.keys().copied());
+        all
+    }
+
     /// The fields that are read somewhere.
     pub(crate) fn fields(&self) -> BTreeSet<&'f str> {
         self.texts(|index| index.read.names())
