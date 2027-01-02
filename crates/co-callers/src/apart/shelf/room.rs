@@ -45,7 +45,7 @@ const LOCK: &str = "lock";
 const MOST: u64 = 2 * 1024 * 1024 * 1024;
 
 /// The room, which nobody else changes as long as this stands.
-pub(crate) struct Room {
+pub(crate) struct CodeRoom {
     folder: PathBuf,
     #[expect(dead_code, reason = "it is held, not read")]
     lock: FileLock,
@@ -53,11 +53,11 @@ pub(crate) struct Room {
 
 impl Shelf {
     /// Its room, once nobody else has it.
-    fn room(&self) -> Result<Room, ShelfError> {
+    fn room(&self) -> Result<CodeRoom, ShelfError> {
         let folder = self.folder.join(ROOM);
         folder.make_own().map_err(failed(&folder))?;
         let path = folder.join(LOCK);
-        Ok(Room {
+        Ok(CodeRoom {
             folder,
             lock: FileLock::open(&path).map_err(failed(&path))?,
         })
@@ -67,7 +67,7 @@ impl Shelf {
     pub(crate) fn room_for(
         &self,
         names: &BTreeSet<FlowName>,
-    ) -> Result<Option<Room>, ShelfError> {
+    ) -> Result<Option<CodeRoom>, ShelfError> {
         (!names.is_empty()).then(|| self.room()).transpose()
     }
 
@@ -129,7 +129,7 @@ impl Shelf {
     }
 }
 
-impl Room {
+impl CodeRoom {
     /// Takes in the files that `index` names and its build laid.
     pub(crate) fn take_laid(&self, index: &Index) -> Result<(), ShelfError> {
         match &index.staged {

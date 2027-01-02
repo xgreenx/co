@@ -401,3 +401,37 @@ fn the_code_is_written_where_the_settings_ask_alone() -> Outcome {
     assert!(!asked.is_due(index.commit(), None, now)?);
     Ok(())
 }
+
+/// Breaks: tell another reason for code that does not compile, or end without one, where its async functions are read before the
+/// compiler has looked at the crate.
+#[test]
+fn async_code_that_does_not_compile_has_the_same_reason() -> Outcome {
+    for (old, new) in [
+        ("ground + pot", "ground + \"one\" + pot"),
+        (
+            "boil().await;",
+            "boil().await; drop(ground); missing(&ground);",
+        ),
+        (
+            "boil().await;",
+            "let cup = String::new(); drop(cup); drop(cup);",
+        ),
+    ] {
+        let program = shop()?;
+        assert_eq!(CUP.matches(old).count(), 1);
+        program.write("cup/src/lib.rs", &CUP.replace(old, new))?;
+        let plain = program.indexed()?;
+        let keeping = program.keeping(plain.commit())?;
+        let why = |index: &Index| -> Outcome<BTreeMap<String, String>> {
+            #[derive(serde::Deserialize)]
+            struct Told {
+                unread: BTreeMap<String, String>,
+            }
+            Ok(serde_json::from_slice::<Told>(&index.written()?)?.unread)
+        };
+        let told = why(&plain)?;
+        assert!(told.values().any(|why| why.contains("error")), "{told:?}");
+        assert_eq!(why(&keeping)?, told);
+    }
+    Ok(())
+}
