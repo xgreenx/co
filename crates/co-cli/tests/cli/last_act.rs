@@ -47,7 +47,6 @@ use co_messages::{
     },
 };
 use co_review::fresh::{
-    Due,
     FreshRoute,
     Over,
     TookRow,
@@ -111,7 +110,7 @@ struct Desk {
     /// The routes that the daemon was asked, in this order.
     asked: Arc<Mutex<Vec<String>>>,
     /// What leaves the member's conversation to nobody, as the daemon says.
-    due: Arc<Mutex<Option<Due>>>,
+    due: Arc<Mutex<Option<Over>>>,
     /// What it was asked for messages, in this order.
     posts: Arc<Mutex<Vec<PostAsk>>>,
     /// What it brings; it answers no ask for messages where that is none.
@@ -190,7 +189,7 @@ impl Desk {
             row: "T-0001/Page".parse()?,
             at: Timestamp::UNIX_EPOCH.into(),
         });
-        *self.due.lock().expect("what is due") = Some(took.into());
+        *self.due.lock().expect("what is due") = Some(took);
         Ok(())
     }
 

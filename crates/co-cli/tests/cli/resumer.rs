@@ -259,7 +259,8 @@ fn a_wakes_context_is_its_last_calls() {
     assert_eq!(Fake::claude("exit 0").waker().context(&peer()), None);
 }
 
-/// Break: take the window every session starts with, and a role with a size of its own is told of as too large.
+/// Breaks: take the window every session starts with, and a role with a higher size is told of as too large; or a lower size,
+/// at which co shortens chats and no wake.
 #[test]
 fn a_member_s_conversation_is_compacted_at_its_role_s_size() -> Result<(), Box<dyn Error>>
 {
@@ -275,6 +276,8 @@ fn a_member_s_conversation_is_compacted_at_its_role_s_size() -> Result<(), Box<d
     fs::write(build.join("roles.toml"), roles("compact_at = 500000"))?;
     fake.resume.build = Build::at(&build);
     assert_eq!(fake.waker().compacted_at(&peer()), Some(500_000));
+    fs::write(build.join("roles.toml"), roles("compact_at = 300000"))?;
+    assert_eq!(fake.waker().compacted_at(&peer()), Some(400_000));
     Ok(())
 }
 

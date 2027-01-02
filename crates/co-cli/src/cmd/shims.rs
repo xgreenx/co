@@ -113,7 +113,7 @@ use crate::{
 
 mod apart_push;
 mod format;
-mod formatters;
+pub mod formatters;
 pub(crate) mod git;
 pub(crate) mod push_stop;
 mod tools;

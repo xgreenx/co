@@ -308,10 +308,10 @@ impl Cuts<'_> {
                 Self::time(said.at),
             ));
         }
-        if let Some(said) = prompts.last() {
+        if let Some(at) = self.unknown(member, &prompts) {
             return wait(format!(
                 "a prompt of unknown origin came at {}: wait for {OWNER}",
-                Self::time(said.at),
+                Self::time(at),
             ));
         }
         let Mark::Cut(cut) = last else {
@@ -342,6 +342,22 @@ impl Cuts<'_> {
             together.len(),
             last.duration_since(first).unwrap_or_default().as_secs_f64(),
         ))
+    }
+
+    /// When the prompt of unknown origin came that alone has a member wait after its cut; none while a stop stands or
+    /// its conversations cannot tell, which hold it first.
+    pub fn held_since(&self, member: &str) -> Option<SystemTime> {
+        let (_, prompts) = self.judged(member).ok()?;
+        self.unknown(member, &prompts)
+    }
+
+    /// When the newest of `prompts`, those after a member's newest mark, came, where no person's is among them and no
+    /// lift of the owner's came after it.
+    fn unknown(&self, member: &str, prompts: &[Prompted]) -> Option<SystemTime> {
+        let newest = prompts.last()?.at;
+        let lifted = self.staff.lifted.get(member);
+        let stands = lifted.is_none_or(|lifted| *lifted <= newest);
+        (stands && !prompts.iter().any(|prompt| prompt.person)).then_some(newest)
     }
 
     /// A member's marks and the prompts after its newest; `Unreadable` while a line that does not parse stands

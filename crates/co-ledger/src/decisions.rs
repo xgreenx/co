@@ -7,6 +7,7 @@
 //! `docs/decisions.md` and the rows of the task files and meetings, with `--all` of the messages and threads too, by
 //! each term as a phrase and by its words: four with the owner's words, then one without.
 
+mod asked_for;
 mod asker;
 mod kept;
 mod message;
@@ -26,6 +27,8 @@ mod tied;
 mod unseen;
 mod wanted;
 
+use asked_for::AskedFor;
+pub use asked_for::EndedFeature;
 pub use asker::{
     Asker,
     Work,
@@ -124,6 +127,7 @@ use co_core::{
     At,
     ClosedTasks,
     DecisionId,
+    NoteId,
     OneLine as _,
     PointId,
     PullRequestRef,
@@ -314,6 +318,26 @@ pub struct Sorting {
     pub settles: Option<String>,
 }
 
+/// What a model said of a decision that was done.
+#[derive(Clone, Copy, Debug)]
+pub struct Judged<'a> {
+    /// The note by which somebody can use it again; none where nobody can.
+    pub note: Option<NoteId>,
+    /// Why.
+    pub why: &'a str,
+}
+
+/// A decision that is to be judged.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ToJudge<'d> {
+    /// The decision.
+    pub decision: &'d Decision,
+    /// The line that says last for whom it holds or names a feature for the first time.
+    pub line: u64,
+    /// What became of each feature it asks for.
+    pub features: Vec<EndedFeature>,
+}
+
 /// A draft whose words and settles line are trimmed, present and free of credentials, whose task is a folder of the
 /// store and whose store source quotes its words: the one form `Ledger::add` takes. The checks that may print the
 /// source run after the credential check.
@@ -350,9 +374,15 @@ pub struct Ledger {
     replaced: BTreeMap<DecisionId, Vec<Decision>>,
     successors: BTreeMap<DecisionId, DecisionId>,
     ended: BTreeMap<DecisionId, String>,
+    /// Those of `ended` whose place others took.
+    displaced: BTreeSet<DecisionId>,
     added: u32,
     /// The last line that recorded or sorted each decision.
     told: BTreeMap<DecisionId, Told>,
+    /// The last line that named a feature for each decision which it had not asked for before.
+    named: BTreeMap<DecisionId, u64>,
+    /// The last line that judged each decision.
+    judged: BTreeMap<DecisionId, u64>,
     lines: u64,
     /// Each decision that asks for nothing to be built and waits for a second person to confirm it: who said so, none
     /// where a line written before the recorder was kept says so.
@@ -428,6 +458,18 @@ enum Row {
     Ended {
         id: DecisionId,
         why: String,
+        /// The decisions that took its place, where it ended so without naming it.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        replaced_by: Vec<DecisionId>,
+        by: String,
+        at: At,
+    },
+    /// Whether somebody can use decision `id` again, as a model judged it once it was done: by `note`, or not, and why.
+    Judged {
+        id: DecisionId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        note: Option<NoteId>,
+        why: String,
         by: String,
         at: At,
     },
@@ -497,6 +539,13 @@ impl Decision {
             Some(Level::Repository(_) | Level::Project(_) | Level::Company) => None,
             None => self.task.as_deref(),
         }
+    }
+
+    /// Whether nothing but another decision ends it.
+    pub fn is_endless(&self) -> bool {
+        self.reach
+            .as_ref()
+            .is_some_and(|reach| *reach.ends() == Ends::Replaced)
     }
 
     /// Whether it was recorded in `task` or holds for it alone.
@@ -585,7 +634,10 @@ impl FromStr for Ledger {
     fn from_str(log: &str) -> Result<Self, Self::Err> {
         let mut every: BTreeMap<DecisionId, Decision> = BTreeMap::new();
         let mut ended: BTreeMap<DecisionId, String> = BTreeMap::new();
+        let mut displaced: BTreeSet<DecisionId> = BTreeSet::new();
         let mut told: BTreeMap<DecisionId, Told> = BTreeMap::new();
+        let mut named: BTreeMap<DecisionId, u64> = BTreeMap::new();
+        let mut judged: BTreeMap<DecisionId, u64> = BTreeMap::new();
         let mut nothing: BTreeMap<DecisionId, Option<String>> = BTreeMap::new();
         let mut plain: BTreeMap<Source, Mark> = BTreeMap::new();
         let mut agreed: BTreeSet<Source> = BTreeSet::new();
@@ -630,6 +682,7 @@ impl FromStr for Ledger {
                             decision.asked.get_or_insert(before);
                         }
                         ended.remove(&id);
+                        displaced.remove(&id);
                     }
                 }
                 Row::Wanted {
@@ -644,7 +697,11 @@ impl FromStr for Ledger {
                         false => nothing.remove(&id),
                     };
                     if let Some(decision) = every.get_mut(&id) {
+                        let before = decision.named.len();
                         decision.wanting(wanted, parts);
+                        if decision.named.len() > before {
+                            named.insert(id, lines);
+                        }
                     }
                 }
                 Row::Confirmed { id, .. } => {
@@ -662,8 +719,19 @@ impl FromStr for Ledger {
                 Row::Agreed { source, .. } => {
                     agreed.insert(source);
                 }
-                Row::Ended { id, why, .. } => {
+                Row::Ended {
+                    id,
+                    why,
+                    replaced_by,
+                    ..
+                } => {
+                    if !replaced_by.is_empty() {
+                        displaced.insert(id);
+                    }
                     ended.insert(id, why);
+                }
+                Row::Judged { id, .. } => {
+                    judged.insert(id, lines);
                 }
                 Row::Message(message) => {
                     messages.insert(message.id.clone(), message);
@@ -716,8 +784,11 @@ impl FromStr for Ledger {
             replaced,
             successors,
             ended,
+            displaced,
             added,
             told,
+            named,
+            judged,
             lines,
             nothing,
             plain,
@@ -1249,6 +1320,7 @@ impl Ledger {
                 why,
                 by: signature.by.to_owned(),
                 at: signature.at,
+                replaced_by: Vec::new(),
             },
         })
     }
@@ -1269,6 +1341,100 @@ impl Ledger {
             return Hold::Unsorted;
         };
         moment.over(reach).map_or(Hold::Holds, Hold::Over)
+    }
+
+    /// Those of `decisions` that are done at `moment`, whose features are each built or given up, and that nobody judged since
+    /// the line that says last for whom they hold or that names a feature for the first time.
+    pub fn to_judge<'d>(
+        &self,
+        decisions: impl IntoIterator<Item = &'d Decision>,
+        moment: &Moment<'_, impl Tasks + ?Sized>,
+    ) -> Result<Vec<ToJudge<'d>>, StoreError> {
+        let done = decisions.into_iter().filter_map(|decision| {
+            Some((decision, self.done_unjudged(decision, moment)?))
+        });
+        let done: Vec<(&Decision, u64)> = done.collect();
+        let decisions: Vec<&Decision> =
+            done.iter().map(|(decision, _)| *decision).collect();
+        let asked = AskedFor::of(&decisions, moment.tasks())?;
+        let due = done.into_iter().filter_map(|(decision, line)| {
+            Some(ToJudge {
+                decision,
+                line,
+                features: asked.ended(decision)?,
+            })
+        });
+        Ok(due.collect())
+    }
+
+    /// The line since which nobody judged `decision`, where it is done at `moment`. One that holds until another replaces it is
+    /// done as it is recorded, any other once it is over. None whose place others took.
+    fn done_unjudged(
+        &self,
+        decision: &Decision,
+        moment: &Moment<'_, impl Tasks + ?Sized>,
+    ) -> Option<u64> {
+        let told = self.told.get(&decision.id)?.line;
+        let said = self
+            .named
+            .get(&decision.id)
+            .map_or(told, |line| told.max(*line));
+        if self
+            .judged
+            .get(&decision.id)
+            .is_some_and(|judged| *judged > said)
+        {
+            return None;
+        }
+        if self.displaced.contains(&decision.id) {
+            return None;
+        }
+        let is_endless = decision.is_endless();
+        let is_done = match self.hold(decision, moment) {
+            Hold::Holds => is_endless,
+            Hold::Over(Over::Replaced(_)) | Hold::Unsorted => false,
+            Hold::Over(_) => !is_endless,
+        };
+        is_done.then_some(said)
+    }
+
+    /// The line that ends decision `id` because each of `news` took a part of its place. Refused as [`Ledger::end`] is.
+    pub fn end_replaced(
+        &self,
+        id: DecisionId,
+        news: &[DecisionId],
+        signature: Signature<'_>,
+        approvals: &Approvals,
+    ) -> Result<Line, Refusal> {
+        let names: Vec<String> = news.iter().map(ToString::to_string).collect();
+        let why = format!("replaced by {}", names.join(", "));
+        let mut line = self.end(id, &why, signature, approvals)?;
+        if let Row::Ended { replaced_by, .. } = &mut line.row {
+            *replaced_by = news.to_vec();
+        }
+        Ok(line)
+    }
+
+    /// The line that says what decision `id` was judged to be. Refused when its reason holds a credential.
+    pub fn judge(
+        &self,
+        id: DecisionId,
+        Judged { note, why }: Judged<'_>,
+        Signature { by, at }: Signature<'_>,
+        approvals: &Approvals,
+    ) -> Result<Line, Refusal> {
+        self.known(id)?;
+        approvals.clean(why)?;
+        Ok(Line {
+            v: Version,
+            row: Row::Judged {
+                id,
+                note,
+                why: why.one_line(),
+                by: by.to_owned(),
+                at,
+            },
+        })
     }
 
     /// Refused unless the decision `id` holds at `moment` for the whole of `task` and for nothing else.

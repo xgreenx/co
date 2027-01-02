@@ -115,6 +115,8 @@ struct Kept<'f> {
     /// What may lie in each local that was asked about.
     held: RefCell<HashMap<usize, Rc<Held<'f>>>>,
     runs: OnceCell<(BTreeSet<Spot>, Option<String>)>,
+    /// Why more may run it than is seen, where only functions that it leads to do.
+    round: OnceCell<Option<String>>,
     uses: OnceCell<Groups<Used>>,
     ran: OnceCell<Ran>,
 }
@@ -160,12 +162,16 @@ impl Used {
 }
 
 /// What may lie in a local.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct Held<'f> {
-    /// The functions and closures that whoever has it may run.
+    /// The functions and closures that whoever has it may run, and the constants and statics that may hold others.
     pub(crate) runs: BTreeSet<&'f str>,
     /// The functions that are not the language's and answered something of it.
     pub(crate) answered: BTreeSet<&'f str>,
+    /// Whether it may be something that the body is given.
+    pub(crate) given: bool,
+    /// Those of `runs` that the value of a constant is made of.
+    pub(crate) kept: BTreeSet<&'f str>,
     /// Whether it may run others, which this body does not tell.
     pub(crate) untold: bool,
 }
@@ -180,6 +186,35 @@ struct Lends<'c, 'f> {
     places: Vec<&'c Place<&'f str>>,
     /// The locals that it is given and that may hold a borrow.
     through: Vec<usize>,
+}
+
+impl<'f> Held<'f> {
+    /// Takes in what a value may run, and answers the place where it is one. `taken` is said of a [`Way`].
+    fn take<'v>(
+        &mut self,
+        value: &'v Value<&'f str>,
+        taken: bool,
+    ) -> Option<&'v Place<&'f str>> {
+        match value {
+            Value::Place(place) => {
+                // What lies in a field may have been put there elsewhere.
+                self.untold |= !taken && place.field().is_some();
+                return Some(place);
+            }
+            Value::Function(path) => {
+                self.runs.insert(path);
+            }
+            Value::Fixed(_) | Value::Named(_) => {}
+            Value::Untold(of) => {
+                self.runs.extend(of);
+                if !taken {
+                    self.kept.extend(of);
+                }
+                self.untold |= !taken && of.is_empty();
+            }
+        }
+        None
+    }
 }
 
 /// A local on the way to what another one holds.
@@ -515,7 +550,7 @@ impl<'f> Code<'f> {
                 Value::Function(_)
                 | Value::Fixed(_)
                 | Value::Named(_)
-                | Value::Untold => true,
+                | Value::Untold(_) => true,
             })
     }
 
@@ -550,7 +585,7 @@ impl<'f> Code<'f> {
         let mut seen = BTreeSet::from([first]);
         let mut todo = vec![first];
         while let Some(way) = todo.pop() {
-            held.untold |= !way.taken && (1..=self.facts.args).contains(&way.local);
+            held.given |= !way.taken && (1..=self.facts.args).contains(&way.local);
             let given = self.given_at(way.local).iter().map(|at| (*at, way.taken));
             let given: Vec<_> = given
                 .flat_map(|(at, taken)| {
@@ -562,25 +597,9 @@ impl<'f> Code<'f> {
             let put = put.then(|| self.put_into(way.local)).into_iter().flatten();
             for (value, taken) in given.into_iter().chain(put.map(|one| (one, way.taken)))
             {
-                let place = match value {
-                    Value::Place(place) => place,
-                    Value::Function(path) => {
-                        held.runs.insert(path);
-                        continue;
-                    }
-                    Value::Fixed(_) => continue,
-                    // What lies in it stands elsewhere.
-                    Value::Named(_) => {
-                        held.untold |= !taken;
-                        continue;
-                    }
-                    Value::Untold => {
-                        held.untold |= !taken;
-                        continue;
-                    }
+                let Some(place) = held.take(value, taken) else {
+                    continue;
                 };
-                // What lies in a field may have been put there elsewhere.
-                held.untold |= !taken && place.field().is_some();
                 let next = Way {
                     local: place.local,
                     taken,
@@ -627,7 +646,9 @@ impl<'f> Code<'f> {
                 if !way.taken && ours {
                     held.answered.insert(call.real);
                 }
-                held.untold |= !way.taken && call.dynamic;
+                // Of what a body is given it makes an iterator: whoever calls the body sees what that runs.
+                let goes_on = names::fits("IntoIterator::into_iter", call.to);
+                held.untold |= !way.taken && call.dynamic && !goes_on;
                 (&call.args, ours)
             }
             (
@@ -661,7 +682,7 @@ impl<'f> Code<'f> {
                 Value::Function(_)
                 | Value::Fixed(_)
                 | Value::Named(_)
-                | Value::Untold => None,
+                | Value::Untold(_) => None,
             });
             let result = call.result.steps.contains(&Step::Behind);
             places
@@ -811,6 +832,8 @@ pub struct Program<'f> {
     types: HashMap<&'f str, Type<&'f str>>,
     by_path: HashMap<&'f str, Vec<usize>>,
     elsewhere: OnceCell<HashMap<&'f str, Vec<usize>>>,
+    /// The bodies that may run a function which nothing in them names.
+    pub(crate) unnamed: OnceCell<BTreeSet<usize>>,
     named: OnceCell<Named<'f>>,
     /// What the rules say of each function that was asked about.
     rules: RefCell<HashMap<&'f str, Rules>>,
@@ -880,6 +903,7 @@ impl<'f> Program<'f> {
             types: HashMap::new(),
             by_path: HashMap::new(),
             elsewhere: OnceCell::new(),
+            unnamed: OnceCell::new(),
             named: OnceCell::new(),
             rules: RefCell::new(HashMap::new()),
             functions: OnceCell::new(),
@@ -1106,9 +1130,48 @@ impl<'f> Program<'f> {
     }
 
     /// Where a body is run: its calls, also those by its trait, or where its closure is made; and why there may be more.
-    pub(crate) fn runs_of(&self, body: usize) -> &(BTreeSet<Spot>, Option<String>) {
+    pub(crate) fn runs_of(&self, body: usize) -> (&BTreeSet<Spot>, Option<&String>) {
+        let (runs, unseen) = self.seen_runs_of(body);
+        let round = || {
+            let round = self.bodies[body].kept().round.get_or_init(|| {
+                let name = names::short(self.bodies[body].facts.path);
+                let why = || format!("only what {name} itself leads to runs it");
+                self.is_in_a_round(body).then(why)
+            });
+            round.as_ref()
+        };
+        (runs, unseen.as_ref().or_else(round))
+    }
+
+    fn seen_runs_of(&self, body: usize) -> &(BTreeSet<Spot>, Option<String>) {
         let runs = &self.bodies[body].kept().runs;
         runs.get_or_init(|| self.all_runs_of(body))
+    }
+
+    /// Whether all that leads to a body comes back to it, so that nothing tells who runs the first of them.
+    fn is_in_a_round(&self, body: usize) -> bool {
+        // For each body above it those that it runs on the way.
+        let mut below: HashMap<usize, Vec<usize>> = HashMap::from([(body, Vec::new())]);
+        let mut todo = vec![body];
+        while let Some(one) = todo.pop() {
+            let (runs, unseen) = self.seen_runs_of(one);
+            if runs.is_empty() || unseen.is_some() {
+                return false;
+            }
+            for run in runs {
+                let runs_it = below.entry(run.body).or_insert_with(|| {
+                    todo.push(run.body);
+                    Vec::new()
+                });
+                runs_it.push(one);
+            }
+        }
+        let mut reached = BTreeSet::from([body]);
+        let mut todo = vec![body];
+        while let Some(one) = todo.pop() {
+            todo.extend(below[&one].iter().copied().filter(|to| reached.insert(*to)));
+        }
+        reached.len() == below.len()
     }
 
     fn all_runs_of(&self, body: usize) -> (BTreeSet<Spot>, Option<String>) {

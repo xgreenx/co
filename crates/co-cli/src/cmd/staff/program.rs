@@ -18,7 +18,10 @@ use co_adapters::{
         HarnessToml,
         MemberRow,
     },
-    program::Locks,
+    program::{
+        Locks,
+        STATE,
+    },
 };
 use co_command::lock::{
     LockFolder,
@@ -35,13 +38,7 @@ use co_core::{
     SharedRecord,
     StartLead,
 };
-use co_staff::harness::{
-    Lay as _,
-    launcher::{
-        SEAT,
-        STATE,
-    },
-};
+use co_staff::harness::launcher::SEAT;
 use co_store::roster::{
     Member,
     Roster,
@@ -169,7 +166,7 @@ impl CliArgs {
         let folder = placed.record.folder();
         let launchers = ctx.company.home()?.launchers();
         let state = Path::new(placed.name.as_str()).join(STATE);
-        let home = launchers
+        launchers
             .make_own()
             .and_then(|()| PlainFolder::made_below(&launchers, &state))
             .map_err(|e| refused(&PlainFolder::explained(e)))?;
@@ -184,19 +181,11 @@ impl CliArgs {
         };
         let adapter = &placed.adapter;
         adapter.keep_home().map_err(|e| refused(&e))?;
-        // The same files the launcher lays before each summon: the one that clears the CLI's own variables from each
-        // command it runs. Through no link.
-        home.lay(&adapter.before_start())
-            .map_err(|e| refused(&PlainFolder::explained(e)))?;
-        adapter
-            .tried(&folder.join(STATE))
-            .map_err(|e| refused(&e))?;
-        let start = adapter.program().start(
-            adapter.vendor(),
-            &self.words,
-            &folder.join(STATE),
-            &adapter.env(),
-        );
+        adapter.tried().map_err(|e| refused(&e))?;
+        let start =
+            adapter
+                .program()
+                .start(adapter.vendor(), &self.words, &adapter.env());
         let start = start.map_err(|e| refused(&e))?;
         // The program holds the lock from here on, as long as it runs.
         seat.outlives_this().map_err(|e| refused(&e))?;

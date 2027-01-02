@@ -144,6 +144,8 @@ pub struct UncalledChat {
     pub since: Option<At>,
     /// Why, as far as the ringer sees it.
     pub why: Option<Unstarted>,
+    /// The other members whose chats have no process and do not start for the same reason.
+    pub beside: Vec<CompanySession>,
 }
 
 /// Why a member's chat does not start.
@@ -1042,7 +1044,12 @@ struct Uncalled<'a> {
 
 impl<'a> fmt::Display for Uncalled<'a> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let UncalledChat { member, since, why } = self.chat;
+        let UncalledChat {
+            member,
+            since,
+            why,
+            beside,
+        } = self.chat;
         let name = |member: &'a CompanySession| self.directory.label(member.as_str());
         write!(f, "The chat of {} ({member}) has no process", name(member))?;
         if let Some(since) = since {
@@ -1082,6 +1089,10 @@ impl<'a> fmt::Display for Uncalled<'a> {
             )?,
         }
         f.write_str(" Its messages wake it without a window until it runs again.")?;
+        if !beside.is_empty() {
+            let names: Vec<&str> = beside.iter().map(name).collect();
+            write!(f, " The same holds for {}.", names.join(", "))?;
+        }
         match why {
             None => {
                 f.write_str(" Open it in the app: what it shows there is the reason.")

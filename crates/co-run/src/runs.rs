@@ -41,7 +41,10 @@ use std::{
     time::Duration,
 };
 
-use crate::lanes::NamedTests;
+use crate::{
+    away::Name,
+    lanes::NamedTests,
+};
 use co_core::{
     At,
     Home,
@@ -1167,13 +1170,28 @@ impl Runs {
         if mine.what.lane == Lane::Away {
             return Ok(Standing::apart(mine, &others, &parts, places, unread));
         }
+        // What is held here now, with the lane and the clone of its holder.
+        let held: Vec<(Name, Lane, PathBuf)> = others
+            .iter()
+            .filter(|Seen { entry, alive, .. }| {
+                *alive && entry.started.is_some() && entry.what.lane.is_here()
+            })
+            .filter_map(|Seen { entry, .. }| {
+                let held = entry.what.held.clone()?;
+                Some((held, entry.what.lane, entry.what.clone.clone()))
+            })
+            .collect();
         for Seen { entry, alive, .. } in others {
             let same_lane = entry.what.lane == mine.what.lane;
             let alone =
                 (entry.what.alone || mine.what.alone) && entry.what.lane.is_here();
+            let is_held = mine.what.held.is_some() && entry.what.held == mine.what.held;
+            let alone = alone || is_held && same_lane;
             // Those that wait are no bar: one decides at a time, and the next then sees who started.
             let alone = alone
-                || mine.quiet && entry.started.is_some() && entry.what.lane.is_here();
+                || (mine.quiet || is_held)
+                    && entry.started.is_some()
+                    && entry.what.lane.is_here();
             if !alive
                 || entry.shut.is_some()
                 || !(same_lane || alone)
@@ -1214,9 +1232,19 @@ impl Runs {
             return Ok(Standing::Behind(before));
         }
         let mut clones = BTreeSet::new();
+        // One that waits for a name takes no place before its holder ends. One of the holder's own clone and lane counts for
+        // both of them.
+        let waits = |Ahead { entry, .. }: &&Ahead| {
+            entry.started.is_none()
+                && held.iter().any(|(name, lane, clone)| {
+                    entry.what.held.as_ref() == Some(name)
+                        && (*lane, clone) != (entry.what.lane, &entry.what.clone)
+                })
+        };
         // Each clone's last run: the clone holds its place until that one is gone.
         let lasts = ahead
             .iter()
+            .filter(|run| !waits(run))
             .filter(|run| clones.insert(&run.entry.what.clone));
         let lasts: Vec<_> = lasts.take(places.get()).map(lane).collect();
         if lasts.len() == places.get() {

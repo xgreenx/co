@@ -1841,6 +1841,11 @@ pub struct Blocker {
 }
 
 impl Blocker {
+    /// The pull requests that it asks about, by [`Details::requests`].
+    pub fn requests(&self) -> Vec<PullRequestRef> {
+        Details::requests([], &self.what, self.details.as_ref())
+    }
+
     /// Each text it holds, those of its details too.
     pub fn texts(&self) -> impl Iterator<Item = &str> {
         // Every field is named: a new one does not build before its texts are here.

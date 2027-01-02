@@ -21,7 +21,6 @@ use crate::{
         short,
     },
     program::{
-        Held,
         Program,
         Spot,
     },
@@ -46,12 +45,6 @@ use std::{
     rc::Rc,
 };
 
-/// The functions of the language that run what they are called on.
-const RUNS: [&str; 3] = [
-    "ops::function::Fn::call",
-    "ops::function::FnMut::call_mut",
-    "ops::function::FnOnce::call_once",
-];
 /// The function of the language that a type has for its values' end.
 const END: &str = "ops::drop::Drop::drop";
 
@@ -182,6 +175,7 @@ impl<'p, 'f> Order<'p, 'f> {
         let mut traits_seen = BTreeSet::new();
         // A call that is given a type which is not told may run a function of each type.
         let mut any_taken = false;
+        let mut any_unnamed = false;
         while let Some(path) = todo.pop() {
             self.bound.take(1);
             if self.bound.is_over() {
@@ -229,7 +223,7 @@ impl<'p, 'f> Order<'p, 'f> {
                 "" => program.all_taken(),
                 of => program.taken(of),
             });
-            let by: BTreeSet<usize> = program
+            let mut by: BTreeSet<usize> = program
                 .callers(path)
                 .into_iter()
                 .chain(handed)
@@ -242,12 +236,17 @@ impl<'p, 'f> Order<'p, 'f> {
                 .map(|spot| spot.body)
                 .collect();
             self.bound.take(by.len() / 64);
-            for body in by {
+            while let Some(body) = by.pop_first() {
+                let code = &program.bodies[body];
+                self.handed |= code.is_closure();
+                // Once one is handed on, whoever runs a function without its name may run that one.
+                if self.handed && !any_unnamed {
+                    any_unnamed = true;
+                    by.extend(program.unnamed());
+                }
                 if mem::replace(&mut self.may[body], true) {
                     continue;
                 }
-                let code = &program.bodies[body];
-                self.handed |= code.is_closure();
                 if seen.insert(code.facts.path) {
                     todo.push(code.facts.path);
                 }
@@ -299,45 +298,6 @@ impl<'p, 'f> Order<'p, 'f> {
         self.deed.is_called(call)
     }
 
-    /// Whether a function which may be one of these may be one that `may` do it, or that is not told: what a function of
-    /// ours answers is one of those that lie in its answer.
-    fn leads_on(&self, held: Rc<Held<'f>>, may: &impl Fn(&str) -> bool) -> bool {
-        let program = self.program;
-        let mut seen = BTreeSet::new();
-        let mut todo = vec![held];
-        while let Some(held) = todo.pop() {
-            let runs = |path: &&str| may(path) || self.asks(path);
-            if held.untold || held.runs.iter().any(runs) {
-                return true;
-            }
-            for path in &held.answered {
-                let bodies = program.bodies_of(path);
-                if bodies.is_empty() {
-                    return true;
-                }
-                let new = bodies.iter().filter(|one| seen.insert(**one));
-                todo.extend(new.map(|one| program.bodies[*one].held(0)));
-            }
-        }
-        false
-    }
-
-    /// Whether a function or a closure runs one that it was handed or took from around it.
-    fn asks(&self, path: &str) -> bool {
-        let bodies = self.program.bodies_of(path).iter();
-        bodies.copied().any(|one| {
-            let mut calls = self.program.bodies[one].calls();
-            calls.any(|(_, call)| self.is_untold(call))
-        })
-    }
-
-    /// Whether a call runs a function that it does not name.
-    fn is_untold(&self, call: &Call<&str>) -> bool {
-        call.to.is_empty()
-            || (RUNS.iter().any(|one| fits(one, call.to))
-                && self.program.bodies_of(call.real).is_empty())
-    }
-
     /// Whether the code that a call runs was read.
     fn reads(&self, call: &Call<&str>) -> bool {
         !call.dynamic && !self.program.bodies_of(call.real).is_empty()
@@ -351,7 +311,7 @@ impl<'p, 'f> Order<'p, 'f> {
             self.deed.runs(path)
                 || program.bodies_of(path).iter().any(|one| self.may[*one])
         };
-        if self.is_untold(call) {
+        if program.is_unnamed(call) {
             return self
                 .handed
                 .then(|| "a function that was handed on runs there".to_owned());
@@ -377,11 +337,11 @@ impl<'p, 'f> Order<'p, 'f> {
                 Value::Place(place) => {
                     let held = code.held(place.local);
                     held.runs.iter().copied().any(&may)
-                        || (call.run.contains(&at) && self.leads_on(held, &may))
+                        || (call.may_run(at) && program.leads_on(held, &may))
                 }
-                Value::Fixed(_) | Value::Named(_) | Value::Untold => {
-                    call.run.contains(&at)
-                }
+                Value::Untold(of) => of.iter().copied().any(&may) || call.may_run(at),
+                Value::Named(of) => may(of) || call.may_run(at),
+                Value::Fixed(_) => call.may_run(at),
             });
         if given {
             return Some(format!("{} is handed a function that does it", name()));

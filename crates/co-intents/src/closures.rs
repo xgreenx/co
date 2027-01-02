@@ -212,7 +212,7 @@ impl<'p, 'f> Runners<'p, 'f> {
         let (places, open) = program.runs_of(body);
         Rc::new(Up {
             places: places.clone(),
-            open: open.clone(),
+            open: open.cloned(),
             ..Up::default()
         })
     }

@@ -38,6 +38,7 @@ use co_core::{
     MergesWithoutOwner,
     Message,
     PointAnswered,
+    PrLinked,
     PrRow,
     PrSettled,
     PrState,
@@ -69,6 +70,7 @@ use co_fixtures::{
     logs::Warnings,
     member_name,
     movers::FoundLast,
+    pr,
     settings::{
         configured,
         off,
@@ -3595,7 +3597,8 @@ fn a_requests_files_are_listed_after_a_look_and_told_at_their_head() {
 
 /// The daemon counts the file diffs it keeps for the open requests: for each request whose files are listed, their
 /// owned bytes, the largest, and how many are open; none before the first list. Breaks, each in turn: count before the
-/// files are listed; leave a file's patch out of the bytes; or count the separate paths twice or not at all.
+/// files are listed; leave a file's patch out of the bytes; count the separate paths twice or not at all; give the sum for
+/// the largest; or count a request that is merged for an open one.
 #[test]
 fn the_daemon_counts_the_file_diffs_it_keeps() {
     use co_core::daemon::{
@@ -3605,8 +3608,26 @@ fn the_daemon_counts_the_file_diffs_it_keeps() {
     };
     let desk = Desk::open();
     let cache = TempDir::new().expect("a folder");
+    let merged = pr!(10);
+    let linked = PrLinked {
+        url: pull(merged).into(),
+        author: String::new(),
+    };
+    desk.write("developer", linked);
     let mut github = github(ci(HEAD, RollupState::Success, &[]));
-    github.files = [(URL.to_owned(), vec!["a.rs".to_owned(), "b.rs".to_owned()])].into();
+    let state = MergeState {
+        state: PrState::Merged,
+        ..open_state(MergeStatus::Unknown)
+    };
+    github.merge_state.insert(merged.to_owned(), state);
+    let passed = ci(HEAD, RollupState::Success, &[]);
+    github.ci.insert(merged.to_owned(), passed);
+    github.activities.insert(merged.to_owned(), quiet());
+    github.files = [
+        (URL.to_owned(), vec!["a.rs".to_owned(), "b.rs".to_owned()]),
+        (merged.to_owned(), vec!["a.rs".to_owned()]),
+    ]
+    .into();
     github.patches = [
         ("a.rs".to_owned(), "aaa".to_owned()),
         ("b.rs".to_owned(), "bbbbbb".to_owned()),
@@ -3621,15 +3642,16 @@ fn the_daemon_counts_the_file_diffs_it_keeps() {
     assert_eq!(standings.held(), vec![], "none before the files are listed");
     standings.list(&looks, &kept, standings.changes());
     // a.rs: 4 (filename) + 8 ("modified") + 3 (patch); b.rs: 4 + 8 + 6; and the paths "a.rs" + "b.rs" = 8.
-    let bytes = (4 + 8 + 3) + (4 + 8 + 6) + 8;
+    let largest = (4 + 8 + 3) + (4 + 8 + 6) + 8;
+    let bytes = largest + (4 + 8 + 3) + 4;
     assert_eq!(
         standings.held(),
         vec![MemoryTable {
             kind: MemoryKind::GitHubFiles,
-            entries: 1,
+            entries: 2,
             open: Some(1),
             bytes,
-            largest: Some(bytes),
+            largest: Some(largest),
         }]
     );
 }

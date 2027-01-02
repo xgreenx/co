@@ -1,8 +1,6 @@
 //! Codex's report of its plan's usage: `codex app-server` asked over its stdio for `account/rateLimits/read`, the
 //! request its own status panel answers from. Codex signs the request with the member's sign-in in its home.
 
-use std::path::Path;
-
 use co_core::{
     LimitWindow,
     PlanLimit,
@@ -163,18 +161,14 @@ impl ServerUsage {
 }
 
 impl ReadUsage for ServerUsage {
-    fn read(
-        &self,
-        home: &Path,
-        env: &[(&'static str, String)],
-    ) -> Result<UsageRead, AdapterError> {
+    fn read(&self, env: &[(&'static str, String)]) -> Result<UsageRead, AdapterError> {
         let failed = |why| AdapterError::Usage {
             vendor: Vendor::Codex,
             why,
         };
-        self.program.is_tried(home, env)?;
+        self.program.is_tried(env)?;
         let args = ["app-server".to_owned()];
-        let mut server = Asked::start(Vendor::Codex, (&self.program, &args), home, env)?;
+        let mut server = Asked::start(Vendor::Codex, (&self.program, &args), env)?;
         let hello = Initialize {
             client_info: ClientInfo {
                 name: "co",

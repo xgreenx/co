@@ -203,6 +203,13 @@ fn a_chat_is_exchanged_until_its_next_conversation_lies_there()
     assert!(is_exchanging(&[&HIRED, &laid])?, "nothing lies there");
     fs::write(&transcript, "the next one")?;
     assert!(!is_exchanging(&[&HIRED, &laid])?, "it is there");
+    let there = fs::read_to_string(&file)?;
+    let opens = there.replacen('{', r#"{"opens":true,"#, 1);
+    fs::write(&file, opens)?;
+    assert!(
+        is_exchanging(&[&HIRED, &laid])?,
+        "its review is read for it"
+    );
     fs::write(&file, "no exchange")?;
     assert!(!is_exchanging(&[&HIRED])?, "nobody knows");
     Ok(())

@@ -145,6 +145,11 @@ impl RowsNow {
         needed
     }
 
+    /// Whether `row` of the open `task` rests until the owner is asked about a point of theirs.
+    pub(crate) fn rests(&self, task: &TaskId, row: &Row) -> bool {
+        self.0.rests(task.as_str(), row).is_some()
+    }
+
     /// Where `row`, an open one of the open `task`, stands.
     pub(crate) fn stand(&self, task: &TaskId, row: &Row) -> Stand {
         self.0.state(task.as_str(), row).into()

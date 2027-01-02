@@ -73,6 +73,7 @@ use co_store::{
         Proven,
         Task,
         Tasks,
+        UnfitError,
     },
 };
 use thiserror::Error;
@@ -1453,7 +1454,13 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                 let why = format!("{pr} has no review, and {error}.");
                 stops.push(Stop::company(why).by(Mover::Nobody(Comes::Checks)));
             }
-            if let Some(fact) = state.unfit(github, table, &NoReviews)? {
+            let fact = match state.unfit(github, table, &NoReviews) {
+                Ok(fact) => fact.map(str::to_owned),
+                // It stops this merge, and the next look reads it again.
+                Err(UnfitError::Unread(why)) => Some(why),
+                Err(UnfitError::GitHub(error)) => return Err(error.into()),
+            };
+            if let Some(fact) = fact {
                 stops.push(Stop::company(format!("{pr} has no review, and {fact}.")));
             }
         }

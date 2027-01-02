@@ -19,7 +19,7 @@ use serde::{
 use super::super::About;
 
 /// How many of the last steps a model reads.
-const STEPS: usize = 16;
+pub(crate) const STEPS: usize = 16;
 /// How many of the last words that the worker was told: they say where its work goes.
 const TOLD: usize = 3;
 
@@ -69,13 +69,13 @@ impl WorkState {
         last.unwrap_or_default()
     }
 
-    /// It with the step `about`. A transcript that does not read leaves its part out.
-    pub(crate) fn told(&self, about: &About) -> String {
+    /// It with the step `about`, whose `last` steps before it may be empty.
+    pub(crate) fn told(&self, about: &About, last: LastSteps) -> String {
         let LastSteps {
             steps,
             told,
             folder,
-        } = self.last(STEPS);
+        } = last;
         let event = match about {
             About::Call { .. } => "a call just ended",
             About::Prompt(_) => "it was told something",

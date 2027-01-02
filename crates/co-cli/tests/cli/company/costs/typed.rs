@@ -141,7 +141,6 @@ const PUSHED: &str = "refs/heads/the-page $HEAD refs/heads/the-page 000000000000
 /// The command lines counted, those that run most often first. They run in this order over one store.
 pub(super) const TYPED: &[Typed] = &[
     typed("developer", "hook post").given(POST),
-    typed("developer", "hook beside --room 9000").given(POST),
     typed("developer", "hook write").given(WRITE),
     typed("developer", "hook prompt").given(PROMPT),
     typed("developer", "hook failed").given(FAILED),
@@ -354,6 +353,11 @@ pub(super) const ASKS: &[Asks] = &[
     asks("developer", "msg unread", &["msg.inbox"]),
     asks("developer", "msg list word", &["msg.find"]),
     asks("developer", "msg prompt", &["msg.prompt"]),
+    asks(
+        "developer",
+        "msg shortened c-1 --after 40000",
+        &["member.shortened"],
+    ),
     asks("developer", "msg taken M-0001", &["msg.taken"]),
     asks(
         "developer",

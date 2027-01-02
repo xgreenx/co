@@ -542,7 +542,7 @@ pub enum Setting {
     Docker,
     /// Whose chats change their conversation by an exchange of its content.
     Exchange,
-    /// How long the cache holds a conversation, when its summary is asked for, and from what length a team lead's begins anew.
+    /// How long the cache holds a conversation, and when its summary is asked for.
     Fresh,
     /// The members that run another vendor's program.
     Harness,
@@ -750,7 +750,6 @@ impl Setting {
             | Setting::Lints
             | Setting::Memory
             | Setting::Names
-            | Setting::Notes
             | Setting::Outside
             | Setting::Projects
             | Setting::Questions
@@ -775,6 +774,7 @@ impl Setting {
             | Setting::Docker
             | Setting::Issues
             | Setting::Limits
+            | Setting::Notes
             | Setting::Page
             | Setting::Prices
             | Setting::Reader

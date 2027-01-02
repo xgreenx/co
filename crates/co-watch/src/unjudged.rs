@@ -1,7 +1,9 @@
-//! The unjudged notes duty: each note that waits for its reader is read, one at a time, soon after it is kept.
+//! The unjudged notes duty: each note that waits for its reader is read, one at a time, soon after it is kept. While none is
+//! due, a decision of the owner's that is done is judged, and a yes is the next note.
 
 use std::{
     collections::BTreeMap,
+    mem,
     path::PathBuf,
     sync::Arc,
     time::Duration,
@@ -9,15 +11,19 @@ use std::{
 
 use co_core::{
     Build,
+    DecisionId,
     NoteId,
     Refusal,
     TEAM_LEAD,
     TaskId,
 };
-use co_ledger::notes::{
-    Line,
-    Notes,
-    State,
+use co_ledger::{
+    decisions,
+    notes::{
+        Line,
+        Notes,
+        State,
+    },
 };
 use co_messages::{
     members::KeptStaff,
@@ -41,11 +47,17 @@ use serde::{
     Serialize,
 };
 
-use crate::duty::{
-    Duty,
-    PassError,
-    Tell,
-    To,
+use crate::{
+    decided::{
+        JudgesDecisions,
+        ToJudge,
+    },
+    duty::{
+        Duty,
+        PassError,
+        Tell,
+        To,
+    },
 };
 
 /// How often a pass looks for a note whose reading the dollars of a day or a switch held back.
@@ -97,7 +109,9 @@ pub struct Unjudged {
     pub build: Build,
     /// Reads a note.
     pub reads: Arc<dyn ReadsNotes>,
-    /// When the next waiting note may be read, by the last pass.
+    /// Judges a decision.
+    pub judges: Arc<dyn JudgesDecisions>,
+    /// When the next waiting note may be read or the next decision judged, by the last pass.
     pub due: Option<Timestamp>,
 }
 
@@ -113,9 +127,15 @@ pub struct Readings {
     /// The day whose dollars are spent, while notes wait for the next one.
     #[serde(default)]
     pub spent: Option<Date>,
-    /// The last readings in a row that what stops them all kept from a verdict. They count for no note.
+    /// The decisions whose judgement failed.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub decisions: BTreeMap<DecisionId, Failed>,
+    /// The last readings in a row that what stops them all kept from a verdict. They count for no note and no decision.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stopped: Option<Failed>,
+    /// The notes that were read while nobody knew who would hear it, each with its writer's session.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub untold: BTreeMap<NoteId, String>,
 }
 
 /// Readings that failed.
@@ -128,6 +148,14 @@ pub struct Failed {
 }
 
 impl Failed {
+    /// Counts one more for `id` among `failed`, which ended `at`, and how many that makes.
+    fn count<K: Ord>(failed: &mut BTreeMap<K, Failed>, id: K, at: Timestamp) -> u32 {
+        let one = Failed::after(failed.remove(&id), at);
+        let times = one.times;
+        failed.insert(id, one);
+        times
+    }
+
     /// `before` and one more that ended `at`.
     fn after(before: Option<Failed>, at: Timestamp) -> Failed {
         let times = before.map_or(0, |before| before.times);
@@ -146,19 +174,20 @@ impl Failed {
 impl Readings {
     /// When the note `id` may be read.
     fn due(&self, id: NoteId, now: Timestamp) -> Timestamp {
-        let failed = self.failed.get(&id);
+        self.rested(self.failed.get(&id), now)
+    }
+
+    /// When the decision `id` may be judged.
+    fn decision_due(&self, id: DecisionId, now: Timestamp) -> Timestamp {
+        self.rested(self.decisions.get(&id), now)
+    }
+
+    /// When what `failed` so far may be tried.
+    fn rested(&self, failed: Option<&Failed>, now: Timestamp) -> Timestamp {
         let failed = failed.map(|failed| failed.rested(TRIES, SELDOM));
         let stopped = self.stopped.as_ref();
         let stopped = stopped.map(|stopped| stopped.rested(ENDURES, HOURLY));
         failed.into_iter().chain(stopped).fold(now, Timestamp::max)
-    }
-
-    /// Counts one more failed reading of `id`, which ended `at`, and how many that makes.
-    fn fails(&mut self, id: NoteId, at: Timestamp) -> u32 {
-        let failed = Failed::after(self.failed.remove(&id), at);
-        let times = failed.times;
-        self.failed.insert(id, failed);
-        times
     }
 
     /// Counts one more that what stops them all kept from a verdict, and how many in a row that makes.
@@ -197,7 +226,47 @@ impl Unjudged {
         Ok(lead.unwrap_or_else(|| TEAM_LEAD.to_owned()))
     }
 
-    /// Reads the oldest note that is due. Under a stop that leaves some rows out none is read either.
+    /// What `writer` hears of the note `id`, which has moved: no later reading tells of it. While the staff does not read it
+    /// stands among the untold, since a message named now would fail the turn.
+    fn outcome(
+        &self,
+        told: &mut Readings,
+        (id, writer): (NoteId, String),
+        said: String,
+    ) -> Option<Tell> {
+        match self.sends.reaches(&writer) {
+            Ok(true) => Some(Tell::notice(To::chat(writer), said, Wake::Ride)),
+            // Whoever would hear it in the writer's place may not open what it quotes.
+            Ok(false) => None,
+            Err(error) => {
+                tracing::warn!(%id, %error, "the writer of a note that was read hears of it later");
+                told.untold.insert(id, writer);
+                None
+            }
+        }
+    }
+
+    /// What the writers of the untold notes hear once the staff reads: how each ended, without a word of its reader's.
+    fn catches_up(&self, told: &mut Readings) -> Result<Vec<Tell>, PassError> {
+        if told.untold.is_empty() {
+            return Ok(Vec::new());
+        }
+        let notes = Notes::of(&*self.store)?;
+        let mut tells = Vec::new();
+        for (id, writer) in mem::take(&mut told.untold) {
+            let ended = match notes.note(id)?.state {
+                State::Live => "live",
+                State::Ended(_) => "turned away",
+                // It is to be read anew, and its writer hears of that.
+                State::Waiting => continue,
+            };
+            tells.extend(self.outcome(told, (id, writer), format!("{id} is {ended}.")));
+        }
+        Ok(tells)
+    }
+
+    /// Reads the oldest note that is due; where none is, judges the oldest decision that is. Under a stop that leaves some rows
+    /// out it does neither.
     fn reads_one(
         &mut self,
         told: &mut Readings,
@@ -216,7 +285,15 @@ impl Unjudged {
         told.spent = told
             .spent
             .filter(|day| *day == now.utc_day() && !waiting.is_empty());
-        told.stopped = told.stopped.take().filter(|_| !waiting.is_empty());
+        let decided = ToJudge {
+            store: &self.store,
+            build: &self.build,
+            settings: &self.settings,
+        }
+        .at(now)?;
+        told.decisions.retain(|id, _| decided.contains(id));
+        let has_left = !waiting.is_empty() || !decided.is_empty();
+        told.stopped = told.stopped.take().filter(|_| has_left);
         if self.store.roster()?.hold.is_some() {
             return Ok(Vec::new());
         }
@@ -237,12 +314,8 @@ impl Unjudged {
                     told.failed.remove(&id);
                     told.spent = None;
                     done = Some(id);
-                    // Whoever would hear it in the writer's place may not open what it quotes.
-                    if let Some(writer) = writer
-                        && self.sends.reaches(&writer)?
-                    {
-                        tells.push(Tell::notice(To::chat(writer), said, Wake::Ride));
-                    }
+                    tells
+                        .extend(writer.and_then(|to| self.outcome(told, (id, to), said)));
                 }
                 Reading::Spent => {
                     told.spent = Some(now.utc_day());
@@ -253,7 +326,7 @@ impl Unjudged {
                 Reading::Failed(_) if self.has_changed(&notes, id)? => {}
                 Reading::Failed(why) => {
                     tracing::warn!(%id, why, "a note was not read");
-                    if told.fails(id, ended) == TRIES {
+                    if Failed::count(&mut told.failed, id, ended) == TRIES {
                         let text = format!(
                             "{id} was read {TRIES} times without a verdict, and is tried once a day from now on. The last time: \
                              {why}\nMend what stops it, or end the note with `co note end {id}`."
@@ -263,19 +336,66 @@ impl Unjudged {
                 }
                 Reading::Stopped(why) => {
                     tracing::warn!(%id, why, "no note can be read for now");
-                    if told.stops(ended) == ENDURES {
+                    tells.extend(self.stopped(told, &why, ended)?);
+                }
+            }
+        }
+        let mut judged = None;
+        let next = decided
+            .iter()
+            .find(|id| told.decision_due(**id, now) <= now);
+        if let (None, Some(&id)) = (first, next) {
+            let judging = self.judges.judge(id, now);
+            let ended = now.max(self.sends.clock.now());
+            if matches!(judging, Reading::Done(_) | Reading::Failed(_)) {
+                told.stopped = None;
+            }
+            match judging {
+                Reading::Done(said) => {
+                    tracing::info!(%id, said, "a decision was judged");
+                    told.decisions.remove(&id);
+                    judged = Some(id);
+                }
+                Reading::Spent | Reading::Off => return Ok(tells),
+                Reading::Failed(why) => {
+                    tracing::warn!(%id, why, "a decision was not judged");
+                    if Failed::count(&mut told.decisions, id, ended) == TRIES {
                         let text = format!(
-                            "No waiting note can be read for now: {why}\nIt is no fault of a note's. One is tried each hour, and \
-                             the others follow once that is read."
+                            "{id} was judged {TRIES} times without an answer, and is tried once a day from now on. The last \
+                             time: {why}\nMend what stops it."
                         );
                         tells.push(Tell::act(self.lead()?, text, Wake::Ride));
                     }
                 }
+                Reading::Stopped(why) => {
+                    tracing::warn!(%id, why, "no decision can be judged for now");
+                    tells.extend(self.stopped(told, &why, ended)?);
+                }
             }
         }
         let left = waiting.keys().filter(|id| Some(**id) != done);
-        self.due = left.map(|id| told.due(*id, now)).min();
+        let left = left.map(|id| told.due(*id, now));
+        let decided = decided.iter().filter(|id| Some(**id) != judged);
+        let decided = decided.map(|id| told.decision_due(*id, now));
+        self.due = left.chain(decided).min();
         Ok(tells)
+    }
+
+    /// Counts one more that `why` kept from a verdict, as it keeps every other, and what the lead hears of it.
+    fn stopped(
+        &self,
+        told: &mut Readings,
+        why: &str,
+        ended: Timestamp,
+    ) -> Result<Option<Tell>, PassError> {
+        if told.stops(ended) != ENDURES {
+            return Ok(None);
+        }
+        let text = format!(
+            "No waiting note can be read and no decision judged for now: {why}\nIt is no fault of theirs. One is tried each \
+             hour, and the others follow once that went through."
+        );
+        Ok(Some(Tell::act(self.lead()?, text, Wake::Ride)))
     }
 }
 
@@ -290,7 +410,8 @@ impl Duty for Unjudged {
     }
 
     fn follows(&self) -> Vec<PathBuf> {
-        vec![self.store.root().join(Line::path())]
+        let logs = [Line::path(), decisions::Line::path()];
+        logs.map(|log| self.store.root().join(log)).into()
     }
 
     fn pass(
@@ -299,7 +420,16 @@ impl Duty for Unjudged {
         now: Timestamp,
     ) -> Result<Vec<Tell>, PassError> {
         let mut readings = told.take().unwrap_or_default();
-        let tells = self.reads_one(&mut readings, now)?;
+        let mut tells = self.catches_up(&mut readings)?;
+        // A turn that can't post them keeps no record, so nothing is read beside them.
+        match tells.is_empty() {
+            true => tells = self.reads_one(&mut readings, now)?,
+            false => self.due = Some(now),
+        }
+        if !readings.untold.is_empty() {
+            let again = self.sends.clock.now().max(now) + AGAIN;
+            self.due = Some(self.due.map_or(again, |due| due.min(again)));
+        }
         // None reads in every version, so one that serves again after this one goes on.
         *told = (readings != Readings::default()).then_some(readings);
         Ok(tells)

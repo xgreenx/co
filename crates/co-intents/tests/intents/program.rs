@@ -144,7 +144,7 @@ fn facts_of_another_form_are_refused() {
     let err = refused(|bytes| bytes[0] = 99);
     assert_eq!(
         err,
-        "/cases.facts holds facts of form 99, and this program reads form 5: have them made anew\n"
+        "/cases.facts holds facts of form 99, and this program reads form 6: have them made anew\n"
     );
 }
 
@@ -156,11 +156,11 @@ fn what_was_not_read_is_listed_with_the_reason() {
     let (_, unread) = out.split_once("\n\n").expect("what was not read");
     let why = "for tests, measurements or examples";
     assert!(
-        unread.contains(&format!("not read: cases.rs:2246-2249 tests, {why}\n")),
+        unread.contains(&format!("not read: cases.rs:3270-3273 tests, {why}\n")),
         "{unread}"
     );
     assert!(
-        unread.contains("not read: cases.rs:2211-2211 There, needs #[cfg(windows)]\n"),
+        unread.contains("not read: cases.rs:3235-3235 There, needs #[cfg(windows)]\n"),
         "{unread}"
     );
 }

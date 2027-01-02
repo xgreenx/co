@@ -232,9 +232,9 @@ use co_review::{
         ReviewForm,
     },
     fresh::{
-        Due,
         FreshAsk,
         FreshRoute,
+        Over,
     },
     merge::FilesRoute,
     news::{
@@ -347,7 +347,7 @@ const QUESTIONS: &str = "# Questions\n\n## Q1 Should the courier pay?\n\
 - **Answer**:\n\n## Q2 Which paper?\n- **Situation**: two papers.\n- **Choice**: one.\n- **Example**: Plain.\n\
 - **Answer (OWNER, 2026-12-17)**: Plain.\n";
 
-/// What `co take` prints last, whatever the row.
+/// What `co take` says of questions, whatever the row.
 fn ask_first() -> String {
     format!(
         "Ask whoever the row needs before code; {OWNER}'s questions go through the manager.\n"
@@ -395,7 +395,7 @@ struct Queue {
     /// The asks that were read at the action which the caller runs, and not answered.
     owed: Vec<Owed>,
     /// What leaves the caller's conversation to nobody.
-    due: Option<Due>,
+    due: Option<Over>,
     /// What runs in the background of the caller's chat.
     behind: KeepsChat,
     /// What each member has in hand.
@@ -545,12 +545,15 @@ impl Offers {
             .duty
             .pass(&mut self.told, Timestamp::now())
             .expect("a pass");
+        self.duty.posted(&tells.iter().collect::<Vec<_>>());
         Offers::by_key(tells)
     }
 
     /// What the rows that nobody took tell at `now`, each with its member's key or its address.
     fn left(&mut self, now: Timestamp) -> Vec<(String, String)> {
-        Offers::by_key(self.left_free.pass(&mut self.left, now).expect("a pass"))
+        let tells = self.left_free.pass(&mut self.left, now).expect("a pass");
+        self.left_free.posted(&tells.iter().collect::<Vec<_>>());
+        Offers::by_key(tells)
     }
 
     /// `tells`, each with its member's key or its address.
@@ -965,10 +968,14 @@ impl Case {
 
     /// The daemon's duty over this case's store and home, which has seen the plan as it stands.
     fn offers(&self) -> Offers {
+        self.offers_by(&Build::compiled())
+    }
+
+    /// The same by the settings in `build`.
+    fn offers_by(&self, build: &Build) -> Offers {
         git(self.folder.root(), &["init", "-q", "-b", "tasks"]);
-        let build = Build::compiled();
         let daemon = Daemon::at(
-            &build,
+            build,
             Home::at(self.home.path()),
             Some(self.folder.root().to_owned()),
         );
@@ -1506,7 +1513,7 @@ impl Desk {
     }
 
     /// Records `events` by the developer.
-    fn records<const N: usize>(&self, events: [Body; N]) {
+    pub(crate) fn records<const N: usize>(&self, events: [Body; N]) {
         for body in events {
             let written = self.case.folder.append(
                 &self.case.task,

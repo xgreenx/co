@@ -3,6 +3,10 @@
 use std::{
     collections::BTreeMap,
     ffi::OsStr,
+    sync::mpsc::{
+        self,
+        Receiver,
+    },
 };
 
 use co_callers::{
@@ -11,13 +15,28 @@ use co_callers::{
 };
 use co_cli::cmd::toolchain::OwnToolchains;
 use co_core::company::Settings;
-use co_fixtures::Program as _;
+use co_fixtures::{
+    ExitsWithin as _,
+    Program as _,
+};
 
 use super::*;
 
 /// A run of the queue sets it, and `xcrun` then starts `xcodebuild` for each question: seconds in place of a hundredth of
 /// one, and more beside other builds. The daemon has none.
 const NO_CACHE: &str = "xcrun_nocache";
+
+/// How long a build has to begin its script, or to end once it took too long: a second or two on a machine with nothing else
+/// to do.
+const WAITS: Duration = Duration::from_secs(120);
+
+/// What the first writer said into the pipe of a build that never ends. The pipe stays open: whoever opens it to write waits
+/// for a reader.
+struct Begun {
+    /// The pid of the build's script; empty where the build ended before that ran.
+    pid: String,
+    pipe: File,
+}
 
 /// A repository whose build never ends, in the way that a daemon has it built.
 struct Endless {
@@ -82,6 +101,24 @@ impl Endless {
             .spawn()
     }
 
+    /// Opens the pipe, which waits for a writer.
+    fn listens(&self) -> Receiver<io::Result<Begun>> {
+        let (tells, told) = mpsc::channel();
+        let begun = self.begun.clone();
+        thread::spawn(move || {
+            let reads = || {
+                let mut pipe = File::open(begun)?;
+                // One read takes what one writer wrote: so few bytes go into a pipe at once.
+                let mut pid = [0; 32];
+                let read = pipe.read(&mut pid)?;
+                let pid = String::from_utf8_lossy(&pid[..read]).into_owned();
+                Ok(Begun { pid, pipe })
+            };
+            tells.send(reads())
+        });
+        told
+    }
+
     /// What tells what came of it.
     fn came(&self) -> PathBuf {
         self.station.join("7.came")
@@ -92,12 +129,16 @@ impl Endless {
 #[test]
 fn a_build_ends_by_itself_once_it_took_too_long() -> Outcome {
     let endless = Endless::open()?;
+    let listens = endless.listens();
     let mut make = endless.make(&["--longest", "5"])?;
-    if !fs::read(&endless.begun)?.is_empty() {
-        // Its script told its pid, so the end of the build comes after it.
-        fs::read(&endless.begun)?;
-    }
-    assert_eq!(make.wait()?.code(), Some(1));
+    let begun = listens
+        .recv_timeout(WAITS)
+        .map_err(|_| "neither the build's script nor its end wrote into the pipe")??;
+    let ended = make
+        .exits_within(WAITS)
+        .ok_or("the build goes on past its longest time")?;
+    drop(begun.pipe);
+    assert_eq!(ended.code(), Some(1));
     assert!(!endless.came().exists(), "another try may give an index");
     LeftIn(&endless.station.join("building")).end()?;
     Ok(())
@@ -117,11 +158,15 @@ fn what_a_dead_daemon_s_build_left_running_is_ended_first() -> Outcome {
         program,
         ..compiler(world, &[])?
     };
+    let listens = endless.listens();
     let mut make = endless.make(&[])?;
-    let pid = fs::read_to_string(&endless.begun)?;
+    let Begun { pid, pipe } = listens
+        .recv_timeout(WAITS)
+        .map_err(|_| "neither the build's script nor its end wrote into the pipe")??;
     // A build in the sandbox has a group of its own.
     killpg(Pid::from_raw(make.id().cast_signed()), Signal::SIGKILL)?;
-    make.wait()?;
+    make.exits_within(WAITS).ok_or("what was killed goes on")?;
+    drop(pipe);
     assert!(!pid.is_empty(), "the build ended before its script ran");
     assert!(Cut::runs(&pid)?, "its watch is dead, and it goes on");
     let repo = "acme/station".parse()?;

@@ -273,7 +273,8 @@ impl StoreHearing {
             .line()
     }
 
-    /// When a person's stop of `member`, named `name`, began; none while no stop stands. Refused while it cannot be
+    /// When a person's stop of `member`, named `name`, began, or the prompt of unknown origin came that has it wait after
+    /// a cut; none while neither holds it. Refused while it cannot be
     /// told, and while its conversations cannot be read at all, which no lift ends.
     pub fn stop_began(
         &self,
@@ -281,7 +282,7 @@ impl StoreHearing {
         name: &str,
     ) -> Result<Option<SystemTime>, Refusal> {
         match self.stop(member) {
-            Stop::Free => Ok(None),
+            Stop::Free => self.unknown_since(member, name),
             Stop::Stands(
                 Stopped::By { at, .. } | Stopped::Unread { at: Some(at), .. },
                 _,
@@ -291,10 +292,34 @@ impl StoreHearing {
                     "{name}'s conversations cannot be read ({why}): lift it once they read"
                 )))
             }
-            Stop::Unread(why) => Err(Refusal::new(format!(
-                "cannot tell whether a stop of {name} stands: {why}"
-            ))),
+            Stop::Unread(why) => Err(Self::untold(name, &why)),
         }
+    }
+
+    /// When the prompt of unknown origin came that has `member`, named `name`, wait after a cut.
+    fn unknown_since(
+        &self,
+        member: &CompanySession,
+        name: &str,
+    ) -> Result<Option<SystemTime>, Refusal> {
+        let now = SystemTime::from(self.clock.now());
+        let since = |cuts: &Cuts<'_>| cuts.held_since(member.as_str());
+        let found = self.judged_in(
+            self.company(),
+            self.records.all().as_ref(),
+            (member, now),
+            since,
+        );
+        found
+            .map(|(since, _)| since)
+            .map_err(|why| Self::untold(name, &why))
+    }
+
+    /// The refusal where nobody can tell what holds the member `name`.
+    fn untold(name: &str, why: &Untold) -> Refusal {
+        Refusal::new(format!(
+            "cannot tell whether a stop of {name} stands: {why}"
+        ))
     }
 
     /// The conversations that the session of `member` left for an empty one.
@@ -384,24 +409,34 @@ impl StoreHearing {
         member: &CompanySession,
         now: SystemTime,
     ) -> Stop {
-        let Some(company) = company else {
-            return Stop::Unread(Untold::Store(self.staff.root().to_owned()));
+        let stopped = |cuts: &Cuts<'_>| cuts.stopped(member.as_str());
+        match self.judged_in(company, records, (member, now), stopped) {
+            Ok((Some(stopped), company)) => Stop::Stands(stopped, company),
+            Ok((None, _)) => Stop::Free,
+            Err(why) => Stop::Unread(why),
+        }
+    }
+
+    /// What `judge` finds in the cuts at `now`, over `company`'s standing members and managers, each in its current Claude
+    /// session as `records` name it, with that company.
+    fn judged_in<T>(
+        &self,
+        company: Option<Arc<Members>>,
+        records: Result<&Sessions, &SessionsError>,
+        (member, now): (&CompanySession, SystemTime),
+        judge: impl FnOnce(&Cuts<'_>) -> T,
+    ) -> Result<(T, Arc<Members>), Untold> {
+        let company =
+            company.ok_or_else(|| Untold::Store(self.staff.root().to_owned()))?;
+        let untold = |e: &dyn fmt::Display| {
+            tracing::warn!("co daemon: a stop of {member} cannot be told: {e}")
         };
-        let records = match records {
-            Ok(records) => records,
-            Err(e) => {
-                tracing::warn!("co daemon: a stop of {member} cannot be told: {e}");
-                return Stop::Unread(Untold::Sessions(e.to_string()));
-            }
-        };
+        let records = records.map_err(|e| {
+            untold(e);
+            Untold::Sessions(e.to_string())
+        })?;
         let mut parts = StopParts::start();
-        let state = match RingState::read(&self.ringer) {
-            Ok(state) => state,
-            Err(e) => {
-                tracing::warn!("co daemon: a stop of {member} cannot be told: {e}");
-                return Stop::Unread(e.into());
-            }
-        };
+        let state = RingState::read(&self.ringer).inspect_err(|e| untold(e))?;
         let counted =
             Counted::of(&state, records, &company.directory, &[member.as_str()]);
         parts.ring = parts.lap();
@@ -409,13 +444,10 @@ impl StoreHearing {
             counted.staff(&company.roster, self.projects.clone(), self.co.clone());
         parts.staff = parts.lap();
         let cuts = staff.at(now, &self.reads);
-        let stopped = cuts.stopped(member.as_str());
+        let found = judge(&cuts);
         parts.spent = cuts.spent();
         parts.log(member);
-        match stopped {
-            Some(stopped) => Stop::Stands(stopped, company),
-            None => Stop::Free,
-        }
+        Ok((found, company))
     }
 
     /// The conversation the ringer's `state` keeps as `member`'s last, as text.

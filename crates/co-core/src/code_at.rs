@@ -18,6 +18,10 @@ pub struct CodeAt<'c> {
 }
 
 impl CodeAt<'_> {
+    /// What stands for the newest commit of a repository's default branch in place of a commit, whatever the name of that branch
+    /// is: GitHub reads it so too.
+    pub const NEWEST: &str = "HEAD";
+
     /// The command, before the names and places that it prints.
     pub fn command(&self) -> String {
         format!("co code --at {}@{}", self.repo, self.commit)

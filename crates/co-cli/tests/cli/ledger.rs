@@ -140,6 +140,7 @@ use co_ledger::{
         self,
         Event,
         Form,
+        JUDGE,
         Move,
         Moving,
         Needed,
@@ -2290,10 +2291,15 @@ fn flow() -> Source {
 impl Desk {
     /// `form` written into the notes log and let in by a reader.
     fn shown(&self, form: Form) -> Result<NoteId, Box<dyn Error>> {
+        self.shown_by("developer", form)
+    }
+
+    /// The same of one that `by` wrote.
+    fn shown_by(&self, by: &str, form: Form) -> Result<NoteId, Box<dyn Error>> {
         let now: At = NOW.parse()?;
         let checked = form.checked(&self.config.approvals)?;
         let (added, first) =
-            Notes::of(self.folder.store())?.add(checked, "developer", None, now)?;
+            Notes::of(self.folder.store())?.add(checked, by, None, now)?;
         let id = added.note.id;
         self.folder
             .store()
@@ -2330,7 +2336,8 @@ impl Desk {
 }
 
 /// A decision that replaces another sends the shown notes resting on the old one to their reader, and names the others
-/// that share its words. Breaks: move nothing, and N-0001 is shown on; name a note that went back, and it prints twice.
+/// that share its words. Breaks: move nothing, and N-0001 is shown on; name a note that went back, and it prints twice; or
+/// name the judge's, which this write ended.
 #[test]
 fn a_replacing_decision_brings_its_notes_back_and_names_the_nearest() -> Outcome {
     let desk = Desk::open();
@@ -2343,6 +2350,9 @@ fn a_replacing_decision_brings_its_notes_back_and_names_the_nearest() -> Outcome
     ))?;
     let near = desk.shown(resting("A release waits for its checks.", flow()))?;
     let far = desk.shown(resting("Quote zsh globs.", flow()))?;
+    let id = "P-0001".parse()?;
+    let of_judge = resting("Release any day but Friday.", Source::Decision { id });
+    desk.shown_by(JUDGE, of_judge)?;
     let printed = desk.add(
         "manager",
         DecisionAdd {
@@ -2372,15 +2382,103 @@ fn a_replacing_decision_brings_its_notes_back_and_names_the_nearest() -> Outcome
     Ok(())
 }
 
-/// Break: read the notes log whole, and one damaged line keeps the owner's decision out of the ledger.
+/// A note that the judge made of a decision ends with the words it was made of: as another replaces that one, as it is sorted
+/// anew, or as one is ended by hand, over already or not. Breaks: leave it live in one of them; send it to the reader, who would be paid
+/// for a note that is over; or leave one whose decision was over as it was judged.
+#[test]
+fn what_ends_a_decision_ends_the_judges_note_of_it() -> Outcome {
+    let desk = Desk::open();
+    let judged = |id: &str| -> Result<NoteId, Box<dyn Error>> {
+        let id = id.parse()?;
+        let form = resting("Release on Fridays.", Source::Decision { id });
+        let form = form.checked(&desk.config.approvals)?;
+        let store = desk.folder.store();
+        let (added, line) = Notes::of(store)?.add(form, JUDGE, None, NOW.parse()?)?;
+        store.write(|write| write.add_rows(slice::from_ref(&line), "note"))?;
+        Ok(added.note.id)
+    };
+    for ends in ["replaced", "replaced", "replaced", "used"] {
+        let reach = reach("company", None, ends);
+        desk.add(
+            "manager",
+            DecisionAdd {
+                reach,
+                ..decision("release on Fridays")
+            },
+        )?;
+    }
+    let notes = ["P-0001", "P-0002", "P-0003", "P-0004"].map(judged);
+    let [replaced, sorted, ended, used] = notes;
+    let (replaced, sorted, ended, used) = (replaced?, sorted?, ended?, used?);
+    let replaces = Some("P-0001".parse()?);
+    desk.add(
+        "manager",
+        DecisionAdd {
+            replaces,
+            ..decision("release any day")
+        },
+    )?;
+    let sort = DecisionSort {
+        id: Some("P-0002".parse()?),
+        reach: reach("company", None, "replaced"),
+        settles: Some("release on Mondays".to_owned()),
+        file: None,
+    };
+    desk.by("manager", |pen| sort.run(pen))?;
+    for id in ["P-0003", "P-0004"] {
+        let end = DecisionEnd {
+            id: id.parse()?,
+            why: "the releases stopped".to_owned(),
+        };
+        desk.by("manager", |pen| end.run(pen))?;
+    }
+    for (note, why) in [
+        (replaced, "P-0005 replaces P-0001"),
+        (sorted, "P-0002 was sorted anew"),
+        (ended, "P-0003 is over: the releases stopped"),
+        (used, "P-0004 is over: the releases stopped"),
+    ] {
+        assert_eq!(desk.stands(note)?, ("over: overturned".into(), why.into()));
+    }
+    Ok(())
+}
+
+/// Break: read the notes log whole as a decision is added, replaced, sorted or ended, and one damaged line keeps the owner's word
+/// out of the ledger.
 #[test]
 fn a_damaged_notes_log_keeps_no_decision_out() -> Outcome {
     let desk = Desk::open();
+    desk.add("manager", decision("before"))?;
+    desk.shown(resting(
+        "Release on Fridays.",
+        Source::Decision {
+            id: "P-0001".parse()?,
+        },
+    ))?;
     desk.folder.store().write(|write| {
         write.add_lines(notes::Line::FOLDER, &["{torn".to_owned()], "note")
     })?;
-    desk.add("manager", decision("w"))?;
-    assert_eq!(desk.log("decisions")?.lines().count(), 1);
+    let replaces = Some("P-0001".parse()?);
+    desk.add(
+        "manager",
+        DecisionAdd {
+            replaces,
+            ..decision("w")
+        },
+    )?;
+    let sort = DecisionSort {
+        id: Some("P-0002".parse()?),
+        reach: reach("company", None, "replaced"),
+        settles: Some("said better".to_owned()),
+        file: None,
+    };
+    desk.by("manager", |pen| sort.run(pen))?;
+    let end = DecisionEnd {
+        id: "P-0002".parse()?,
+        why: "it fell away".to_owned(),
+    };
+    desk.by("manager", |pen| end.run(pen))?;
+    assert_eq!(desk.log("decisions")?.lines().count(), 4);
     Ok(())
 }
 
@@ -2593,6 +2691,32 @@ fn recall_answers_everybody_from_the_live_notes() -> Outcome {
     let whole = format!(
         "N-0001 (manager) {disk}\n  source: D-004, docs/decisions.md\n\n{WRONG}\n"
     );
+    assert_eq!(desk.recall(&["N-0001"], false)?, whole);
+    // Another live note speaks of it.
+    desk.folder.store().write(|write| {
+        let known = Notes::of(write)?;
+        let speaks = note("N-0001 holds on the spare disk too.", "df", &[]);
+        let speaks = speaks.checked(&desk.config.approvals)?;
+        let (standing, line) = known.add(speaks, "dev-1", None, now)?;
+        write.add_rows(&[line], "note")?;
+        let live = Moving {
+            to: Move::Live {
+                topic: None,
+                found: None,
+                text: None,
+            },
+            because: "read",
+        };
+        let by = Signature {
+            by: "reader-1",
+            at: now,
+        };
+        let known = Notes::of(write)?;
+        let approvals = &desk.config.approvals;
+        let (_, line) = known.move_to(standing.note.id, live, by, approvals)?;
+        write.add_rows(&[line], "note")?;
+        Ok::<_, Refusal>(())
+    })?;
     assert_eq!(desk.recall(&["N-0001"], false)?, whole);
     let fewest = RecallArgs {
         terms: vec!["what may I clean, the disk is full".to_owned()],

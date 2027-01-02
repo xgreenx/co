@@ -1,6 +1,7 @@
 //! `build/harness.toml` as a launcher reads it: a member's row, a vendor's CLI under the home, the skills.
 
 use std::{
+    collections::BTreeMap,
     fs,
     path::{
         Path,
@@ -77,7 +78,7 @@ fn a_member_reads_its_row_and_its_cli_under_the_home() {
         ("kimi-k2", folder)
     );
     let work = PathBuf::from("/Users/x/acme/work/ruby-1");
-    let start = install.program.start(Vendor::Kimi, &[], &work, &[]);
+    let start = install.program.start(Vendor::Kimi, &[], &[]);
     let command = start.expect("a start").command().expect("its command");
     assert_eq!(command.get_current_dir(), Some(work.as_path()));
     let programs = config.programs(Path::new("/Users/x"));
@@ -124,15 +125,14 @@ fn a_service_table_becomes_the_install_guard() {
     let guard = install.guard.expect("a serving CLI carries its guard");
     assert_eq!(guard.clear, "unset -m 'X_*'");
     assert_eq!(guard.ports, 2);
-    assert_eq!(guard.ask, "/probe/read");
-    assert_eq!(guard.body, r#"{"uri":"file:///no/such/file"}"#);
-    // The headers come by name, so their order does not turn on how they were written.
+    assert_eq!(guard.ask.path, "/probe/read");
+    assert_eq!(guard.ask.body, r#"{"uri":"file:///no/such/file"}"#);
     assert_eq!(
-        guard.headers,
-        vec![
+        guard.ask.headers,
+        BTreeMap::from([
             ("Connect-Protocol-Version".to_owned(), "1".to_owned()),
             ("Content-Type".to_owned(), "application/json".to_owned()),
-        ]
+        ])
     );
 }
 
@@ -156,8 +156,8 @@ fn a_service_table_without_body_or_headers_is_empty_there() {
         .expect("antigravity has a table");
 
     let guard = install.guard.expect("a serving CLI carries its guard");
-    assert!(guard.body.is_empty(), "{:?}", guard.body);
-    assert!(guard.headers.is_empty(), "{:?}", guard.headers);
+    assert!(guard.ask.body.is_empty(), "{:?}", guard.ask.body);
+    assert!(guard.ask.headers.is_empty(), "{:?}", guard.ask.headers);
 }
 
 /// Break: give each member its role's card alone.

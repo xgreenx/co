@@ -541,6 +541,32 @@ fn a_design_without_rows_leaves_its_row_whole() -> Outcome {
     Ok(())
 }
 
+/// Menu is a part of Shop's design, and was designed again. Break: hand its taker the older design.
+#[test]
+fn a_part_that_was_designed_again_shows_its_own_design() -> Outcome {
+    let mut case = Case::open(ROWS)?;
+    let split = RowsDesigned {
+        rows: vec!["Menu".to_owned()],
+        of: "Shop".to_owned(),
+        url: pull(ANEW),
+        commit: commit_id("aa"),
+    };
+    case.desk.write_as("team-lead", split)?;
+    let behind = |case: &Case| -> Outcome<String> {
+        let task = case.task()?;
+        Ok(task.design_behind("Menu").ok_or("one")?.url.to_string())
+    };
+    assert_eq!(behind(&case)?, ANEW);
+    case.github.texts.clear();
+    let whole = case
+        .desk
+        .co("manager")
+        .leaves_whole(&case.github, &case.menu())?;
+    assert!(whole);
+    assert_eq!(behind(&case)?, DESIGN);
+    Ok(())
+}
+
 /// Break: count a person's tag as one that a design's rows called for, and take it back with them.
 #[test]
 fn a_person_s_tag_of_a_design_stands_whatever_its_rows_name() -> Outcome {

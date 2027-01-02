@@ -242,6 +242,21 @@ impl Lock {
         toml::from_str(text)
     }
 
+    /// The commit of each package that comes from git.
+    pub(crate) fn commits(&self) -> impl Iterator<Item = &str> {
+        let sources = self.package.iter().filter_map(|one| one.source.as_deref());
+        sources.filter_map(|from| Some(from.strip_prefix("git+")?.rsplit_once('#')?.1))
+    }
+
+    /// The names of its packages that no registry has: cargo compiles them by another name with each commit.
+    pub(crate) fn of_no_registry(&self) -> impl Iterator<Item = &str> {
+        let each = self.package.iter().filter(|one| {
+            let from = one.source.as_deref();
+            from.is_none_or(|from| from.starts_with("git+"))
+        });
+        each.map(|one| one.name.as_str())
+    }
+
     /// The crates that lead to a socket, by the names that code calls them.
     pub(crate) fn leads(&self) -> BTreeSet<String> {
         let mut users: BTreeMap<&str, Vec<&str>> = BTreeMap::new();

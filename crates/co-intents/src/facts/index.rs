@@ -61,7 +61,7 @@ pub(crate) struct Index {
     pub(crate) ends: Lists<Spot>,
     /// Where another crate's function is given a value of a type.
     pub(crate) taken: Lists<Spot>,
-    /// Where a function is handed on as a value.
+    /// Where a function is handed on as a value, or a constant or a static that is not fixed is read.
     pub(crate) handed: Lists<Spot>,
     /// Where a struct or a variant is made.
     pub(crate) makers: Lists<Spot>,
@@ -201,6 +201,7 @@ impl Found {
                 for of in &call.types {
                     self.taken.entry(*of).or_default().push(end);
                 }
+                self.values(call.by.as_slice(), end);
                 self.values(&call.args, end);
             }
         }
@@ -224,7 +225,12 @@ impl Found {
                 Value::Named(path) => {
                     self.constants.insert(*path);
                 }
-                Value::Fixed(_) | Value::Untold => {}
+                Value::Untold(of) => {
+                    for path in of {
+                        self.handed.entry(*path).or_default().push(spot);
+                    }
+                }
+                Value::Fixed(_) => {}
             }
         }
     }

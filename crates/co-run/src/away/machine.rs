@@ -41,6 +41,7 @@ use std::{
 
 use co_core::{
     AsSeen as _,
+    Env,
     Exited,
     MachineFolder,
     Sha,
@@ -229,10 +230,7 @@ impl Machine {
             .split_first()
             .ok_or_else(|| io::Error::other("the call has no program"))?;
         let mut command = Command::new(program);
-        command
-            .args(words)
-            .env_clear()
-            .envs([("PATH", "/usr/bin:/bin"), ("HOME", "/var/empty")]);
+        command.args(words).env_clear().envs(Env::system().0);
         Ok(command)
     }
 

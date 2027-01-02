@@ -43,6 +43,14 @@
 //! What the facts do not tell is never counted as a yes or a no. A check ends at its [`Bound`], and what it has not reached
 //! by then is not known. Only where the time ends it before its steps do may another run answer more, and the answer says
 //! that it is not finished.
+//!
+//! Once a function is handed on, whatever runs one that the code does not name there may run it: a function out of a
+//! field or a list, behind `dyn`, in a `Drop`, an operator, an iterator, a future or a value made at its first use. A
+//! question about `after` or `then` is then not known behind it. Three ways are not seen, and an answer does not count them:
+//!
+//! - what a panic hook, a signal handler or `atexit` runs
+//! - what a thread that was started elsewhere runs meanwhile
+//! - a function in a private field of another crate's type, where the type does not show it
 
 #![deny(dead_code)]
 #![deny(missing_docs)]
@@ -69,6 +77,7 @@ mod program;
 mod run;
 mod text;
 mod truth;
+mod unnamed;
 
 pub use answer::{
     Answer,

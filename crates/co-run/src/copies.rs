@@ -497,12 +497,16 @@ impl Copy {
 
     /// All that decides which packages of others the command of `words` compiles in `folder` there: the lock file, the
     /// manifests and cargo's settings, as git has them, the folder, which picks the workspace, the `toolchain` that was named
-    /// and the settings of the queue.
+    /// and the settings of the queue. None where the command builds into a folder that it names.
     pub(crate) fn names_build(
         &self,
         (folder, words): (&Path, &[String]),
         toolchain: Option<&str>,
-    ) -> Result<String, CopyError> {
+    ) -> Result<Option<String>, CopyError> {
+        let deciding = Builds::deciding(words);
+        if Builds::names_output(&deciding) {
+            return Ok(None);
+        }
         let files = [
             "*Cargo.toml",
             "*Cargo.lock",
@@ -514,7 +518,7 @@ impl Copy {
         for part in [
             files,
             folder.to_string_lossy().into_owned(),
-            Builds::deciding(words).join("\0"),
+            deciding.join("\0"),
             toolchain.unwrap_or_default().to_owned(),
             toml::to_string(&self.building.cargo)?,
             format!("{:?} {:?}", self.building.env, self.jobs),
@@ -522,7 +526,7 @@ impl Copy {
             all.update(part);
             all.update([0]);
         }
-        Ok(BASE64_STANDARD.encode(all.finalize()))
+        Ok(Some(BASE64_STANDARD.encode(all.finalize())))
     }
 
     /// The packages of others that the build `named` compiled again, as its log at `log` says.

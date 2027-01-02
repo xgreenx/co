@@ -20,9 +20,11 @@ use std::{
 };
 
 use co_core::{
+    Repo,
     SystemClock,
     ToolUseId,
     Whole as _,
+    company::REPOSITORY,
 };
 use co_memory::{
     described::{
@@ -49,6 +51,7 @@ use co_memory::{
             Question,
             Quoted as _,
             Readable,
+            Report,
             Unanswered,
             Way,
             Weighed,
@@ -132,6 +135,17 @@ impl Helpers for Models {
         });
         Ok(lines.iter().map(|_| self.near.clone()).collect())
     }
+
+    /// What stands in `/shops/<name>` or `$HOME/<name>` is of `acme/<name>`, and what stands in `/records` of the company's own.
+    fn repository(&self, path: &str) -> Option<Repo> {
+        if path.starts_with("/records") {
+            return REPOSITORY.parse().ok();
+        }
+        let below = ["/shops/", "$HOME/"];
+        let name = below.iter().find_map(|root| path.strip_prefix(root))?;
+        let name = name.split('/').next()?;
+        format!("acme/{name}").parse().ok()
+    }
 }
 
 fn text(nth: usize, words: &str) -> Readable {
@@ -146,6 +160,7 @@ fn text(nth: usize, words: &str) -> Readable {
             until: "somebody ends it".to_owned(),
             kept_by: None,
             task: None,
+            repositories: Vec::new(),
             says: None,
             file: None,
         },
@@ -176,6 +191,7 @@ pub(crate) fn look(ways: &[Way], within: Duration) -> Look {
         ways: ways.iter().copied().collect(),
         writer: Some("strong-1".to_owned()),
         without: BTreeSet::new(),
+        rests: BTreeSet::new(),
         folder: PathBuf::new(),
         jobs: PathBuf::new(),
         ends: Timestamp::now() + within,
@@ -841,5 +857,297 @@ fn a_day_has_its_dollars() -> Outcomes {
         ..one.clone()
     };
     assert!(one.most() > unjudged.most());
+    Ok(())
+}
+
+/// The judge reads the passages of the worker's start that are nearest to the texts, and what it finds said there is left out and
+/// named in the report, however much it is worth, as long as the step keeps to it. Breaks: hand that over; leave out what the step
+/// goes against; have it weighed at each step; lose the other text with it; give the judge the whole start, or a ban without the heading that makes it one; or read
+/// the start up to the step alone, behind which a conversation's first prompt has it.
+#[test]
+fn what_the_start_says_is_left_out() -> Outcomes {
+    let folder = tempfile::tempdir()?;
+    let path = folder.path().join("talk.jsonl");
+    let card = "CARD\\n## Ovens\\n**Ask first**\\nOpen the doors of the shop.\\n**Never**\\n- Turn an oven off before the morning.\\n\
+                ## Money\\nCount the money twice each evening.";
+    let start = format!(
+        r#"{{"type":"attachment","attachment":{{"type":"prompt_snapshot","systemPrompt":["{card}"]}}}}"#
+    );
+    fs::write(&path, format!("{start}\n"))?;
+    let judged = |n: usize, told: bool, against: &str| {
+        format!(
+            r#"{{"n":{n},"told":{told},"against":"{against}","touches":"","where":"","worth":3,"proof":"stays on all night","say":"a"}}"#
+        )
+    };
+    let answer = [
+        judged(1, true, ""),
+        judged(2, false, ""),
+        judged(3, true, "oven off"),
+    ];
+    let models = Arc::new(Models {
+        reader: Some(
+            r#"{"found":[{"n":5,"words":"Oven 5 stays","do":""},{"n":1,"words":"Oven 1 stays","do":""},{"n":6,"words":"Oven 6 stays","do":""}]}"#,
+        ),
+        writer: Some(format!(r#"{{"memories":[{}]}}"#, answer.join(",")).leak()),
+        ..Models::default()
+    });
+    let mut asked = look(&[Way::Reader], SOON);
+    asked.state.transcript = Some(path);
+    assert_eq!(asked.state.length, 0, "the start stands behind the step");
+    let found = fitting(asked.clone(), &models);
+    let ids: Vec<&str> = found.bears.iter().map(|one| one.id.as_str()).collect();
+    assert_eq!(ids, ["N-1", "N-6"]);
+    assert_eq!(found.report.told, ["N-5"]);
+    let grades: Vec<_> = found.weighed.iter().map(|one| one.worth).collect();
+    let why = "what is worth showing never rests, so what is left out is graded below it";
+    assert_eq!(grades, [Some(2), Some(3), Some(3)], "{why}");
+    let own = found.report.grades.iter().map(|(_, grade)| *grade);
+    let own: Vec<_> = own.collect();
+    assert_eq!(own, [Some(3); 3], "the log tells what the judge gave");
+    let read = models.read().ok_or("the judge read nothing")?;
+    let passages = "PASSAGES OF WHAT THE WORKER WAS STARTED WITH:\n\n## Ovens\n**Never**\n- Turn an oven off before the morning.\n\n";
+    assert!(read.contains(passages), "{read}");
+
+    asked.state.transcript = None;
+    models.asked.lock().whole().clear();
+    fitting(asked, &models);
+    let read = models.read().ok_or("the judge read nothing")?;
+    assert!(read.contains("STARTED WITH:\n\nnone is known\n"), "{read}");
+    Ok(())
+}
+
+/// A file of instructions may hold data in a line without an end. Break: give the judge the whole line, and the question is as dear
+/// as the line is long.
+#[test]
+fn a_passage_of_the_start_has_an_end() -> Outcomes {
+    let folder = tempfile::tempdir()?;
+    let path = folder.path().join("talk.jsonl");
+    let line = format!("Turn no oven off: {}", "é".repeat(9_000));
+    let start = format!(
+        r#"{{"type":"attachment","attachment":{{"type":"prompt_snapshot","systemPrompt":["{line}\nCount the money twice each evening."]}}}}"#
+    );
+    fs::write(&path, format!("{start}\n"))?;
+    let models = Arc::new(Models {
+        reader: Some(r#"{"found":[{"n":5,"words":"Oven 5 stays","do":""}]}"#),
+        writer: Some(r#"{"memories":[]}"#),
+        ..Models::default()
+    });
+    let mut asked = look(&[Way::Reader], SOON);
+    asked.state.transcript = Some(path);
+    fitting(asked, &models);
+    let read = models.read().ok_or("the judge read nothing")?;
+    let passage = read
+        .lines()
+        .find(|line| line.starts_with("Turn no oven off"));
+    let passage = passage.ok_or("the judge read no passage")?;
+    assert_eq!(passage.chars().count(), 3_000);
+    Ok(())
+}
+
+/// A step behind a conversation in which a command was called.
+struct Behind {
+    about: About,
+    before: &'static str,
+    /// The folder that it stands in.
+    folder: &'static str,
+}
+
+impl Behind {
+    /// The place of the first text that is left at it, and how many were not given to a way.
+    fn left(self) -> Outcomes<(usize, usize)> {
+        let folder = tempfile::tempdir()?;
+        let path = folder.path().join("talk.jsonl");
+        let called = format!(
+            r#"{{"type":"assistant","cwd":"{}","message":{{"content":[{{"type":"tool_use","id":"t","name":"Bash","input":{{"command":"{}"}}}}]}}}}"#,
+            self.folder, self.before
+        );
+        fs::write(&path, format!("{called}\n"))?;
+        let models = Arc::new(Models {
+            situations: Some("1"),
+            near: vec![(0, 0.9)],
+            ..Models::default()
+        });
+        let mut asked = look(&[Way::Situations], SOON);
+        asked.about = self.about;
+        asked.writer = None;
+        asked.state.length = fs::metadata(&path)?.len();
+        asked.state.transcript = Some(path);
+        let held: [&[&str]; 5] = [
+            &["acme/oven"],
+            &["acme/door"],
+            &["acme/door", "acme/ov*"],
+            &["acme/[", "acme/door"],
+            &[],
+        ];
+        asked.texts.truncate(held.len());
+        for (one, held) in asked.texts.iter_mut().zip(held) {
+            one.text.repositories = held.iter().map(|name| (*name).to_owned()).collect();
+        }
+        let Fitting { bears, report, .. } = fitting(asked, &models);
+        let searched = models.searched.lock().whole();
+        let most = searched.first().ok_or("nothing was searched")?.most;
+        assert_eq!(most + report.elsewhere, held.len());
+        let first = bears.first().ok_or("nothing came")?;
+        let first = first.id.trim_start_matches("N-").parse()?;
+        Ok((first, report.elsewhere))
+    }
+}
+
+/// A text that holds for other repositories than those that the step or the ones before it name takes no place in the search.
+/// Breaks: take the folder that the conversation stands in alone for the work's, or leave its texts out; leave out a text where
+/// one of the two sides is not known, or one that holds in one of several; miss one that is named by itself, by a link, a call
+/// to GitHub or below the home; take any two words with a slash for one; take a program that a command runs for the work, or a
+/// program that is written for none; take the company's records for the work that they tell of; take one that no text names for
+/// another than those they do; or take a prompt for a part of the work before it.
+#[test]
+fn a_text_for_another_repository_takes_no_place() -> Outcomes {
+    let call = |command: &str| About::Call {
+        id: ToolUseId("toolu_1".to_owned()),
+        tool: "Bash".to_owned(),
+        input: format!(r#"{{"command":"{command}"}}"#),
+        failed: false,
+    };
+    let prompt = |words: &str| About::Prompt(words.to_owned());
+    let edit = |path: &str| About::Call {
+        id: ToolUseId("toolu_1".to_owned()),
+        tool: "Edit".to_owned(),
+        input: format!(r#"{{"file_path":"{path}"}}"#),
+        failed: false,
+    };
+    let (yard, oven) = ("/shops/yard", "/shops/oven");
+    for (about, before, folder, first, elsewhere) in [
+        (call("cd /shops/oven && ls"), "ls", yard, 0, 1),
+        (call("cat '/shops/door/list.md'"), "ls", yard, 1, 1),
+        (call("ls"), "cat /shops/oven/a.rs", yard, 0, 1),
+        (call("ls /shops/door"), "cat /shops/oven/a.rs", yard, 0, 0),
+        (call("cat /shops/yard/a"), "ls", yard, 0, 0),
+        (call("cat /shops/yard/a"), "ls /shops/door", yard, 1, 1),
+        (call("ls"), "ls", yard, 0, 0),
+        (call("ls /tmp/oven"), "ls", yard, 0, 0),
+        (call("cat /records/plan.md"), "ls", yard, 0, 0),
+        (call("cat /records/plan.md"), "ls /shops/door", yard, 1, 1),
+        (call("ls"), "ls", oven, 0, 0),
+        (call("cat /shops/door/a.rs"), "ls", oven, 0, 0),
+        (call("gh pr view 12 --repo Acme/Door"), "ls", yard, 1, 1),
+        (
+            call("gh pr view 12 -R acme/door"),
+            "ls /shops/oven",
+            yard,
+            0,
+            0,
+        ),
+        (
+            call("open https://github.com/acme/door/pull/12"),
+            "ls",
+            yard,
+            1,
+            1,
+        ),
+        (
+            call("git clone git@github.com:acme/door.git"),
+            "ls",
+            yard,
+            1,
+            1,
+        ),
+        (
+            call("see https://github.com/acme/door."),
+            "ls /shops/oven",
+            yard,
+            0,
+            0,
+        ),
+        (
+            call("cat src/main acme/door/a.md"),
+            "ls /shops/oven",
+            yard,
+            0,
+            1,
+        ),
+        (call("cat $HOME/door/a.rs"), "ls", yard, 1, 1),
+        (call("/shops/door/run"), "ls /shops/oven", yard, 0, 1),
+        (call("ls; /shops/door/run a"), "ls /shops/oven", yard, 0, 1),
+        (edit("/shops/door/run"), "ls /shops/oven", yard, 0, 0),
+        (call("ls src/main"), "ls", oven, 0, 0),
+        (call("gh api repos/acme/door/pulls/1"), "ls", yard, 1, 1),
+        (
+            call("gh api /repos/acme/door"),
+            "ls /shops/oven",
+            yard,
+            0,
+            0,
+        ),
+        (
+            call("open https://api.github.com/repos/acme/door"),
+            "ls",
+            yard,
+            1,
+            1,
+        ),
+        (call("code --at acme/door@1a2b3c"), "ls", yard, 1, 1),
+        (prompt("Go on."), "cat /shops/door/a.rs", yard, 0, 0),
+        (
+            prompt("Mend this and/or that."),
+            "cat /shops/door/a",
+            yard,
+            0,
+            0,
+        ),
+        (
+            prompt("See /records/plan.md."),
+            "cat /shops/door/a",
+            yard,
+            0,
+            0,
+        ),
+        (prompt("See acme/door#12."), "ls", yard, 1, 1),
+        (prompt("See acme/door#12."), "ls /shops/oven", yard, 0, 0),
+        (prompt("Mend /shops/door/a.rs."), "ls", yard, 1, 1),
+        (
+            About::Words("Done.".to_owned()),
+            "cat /shops/door/a",
+            yard,
+            1,
+            1,
+        ),
+    ] {
+        let told = format!("{about:?} after {before} in {folder}");
+        let behind = Behind {
+            about,
+            before,
+            folder,
+        };
+        assert_eq!(behind.left()?, (first, elsewhere), "{told}");
+    }
+    Ok(())
+}
+
+/// Breaks: lose a grade, or that the judge passed over a text; name as resting what its reader has or what no way named; or read no line
+/// that was written before.
+#[test]
+fn the_report_tells_where_a_text_was_lost() -> Outcomes {
+    let models = Arc::new(Models {
+        situations: Some("1, 2, 3, 4"),
+        near: vec![(0, 0.9), (1, 0.8), (2, 0.7), (3, 0.6)],
+        writer: Some(
+            r#"{"memories":[{"n":1,"touches":"","where":"","worth":1,"proof":"","say":""}]}"#,
+        ),
+        ..Models::default()
+    });
+    let ids = |ids: &[&str]| ids.iter().map(|id| (*id).to_owned()).collect();
+    let asked = Look {
+        without: ids(&["N-0"]),
+        rests: ids(&["N-0", "N-1", "N-9"]),
+        ..look(&[Way::Situations], SOON)
+    };
+    let Fitting { report, .. } = fitting(asked, &models);
+    assert_eq!(report.rested, ["N-1"]);
+    let grades = [("N-2".to_owned(), Some(1)), ("N-3".to_owned(), None)];
+    assert_eq!(report.grades, grades);
+    let line = serde_json::to_string(&report)?;
+    assert!(!line.contains("Oven"), "{line}");
+    assert_eq!(serde_json::from_str::<Report>(&line)?, report);
+    let before: Report = serde_json::from_str(r#"{"ways":[],"writer":null}"#)?;
+    assert_eq!(before, Report::default());
     Ok(())
 }

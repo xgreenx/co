@@ -660,15 +660,16 @@ impl ChatTasks {
             return Ok(None);
         };
         let reach = self.now.staff.reach()?;
-        let named = reach.directory.resolve(&lead);
-        let to = named.and_then(|to| reach.but_off(to, &self.now.settings.now().limits));
-        Ok(to.ok().map(|to| Letter {
-            address: reach.directory.label(&lead).to_owned(),
-            to,
-            text: text.to_owned(),
-            asks: true,
-            files: Vec::new(),
-        }))
+        let set = self.now.settings.now();
+        Ok(reach
+            .at_work(&lead, &set.limits)
+            .map(|(address, to)| Letter {
+                address: address.to_owned(),
+                to,
+                text: text.to_owned(),
+                asks: true,
+                files: Vec::new(),
+            }))
     }
 
     /// [`ChatTasks::send`], with what fails in the log.

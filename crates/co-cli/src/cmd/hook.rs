@@ -24,9 +24,7 @@ pub mod long;
 pub mod longrun;
 pub mod mac;
 pub mod notes;
-pub mod plain;
 pub mod post;
-mod reads;
 pub mod refused;
 pub mod searched;
 pub mod seen;
@@ -35,7 +33,6 @@ pub mod shelltoml;
 pub(crate) mod step;
 pub mod triggers;
 pub mod unlisted;
-pub mod values;
 pub mod workplace;
 pub mod write;
 
@@ -81,7 +78,6 @@ use co_messages::{
 use co_review::{
     at_rest::RestRoute,
     fresh::{
-        Due,
         FreshAsk,
         FreshRoute,
         Over,
@@ -131,7 +127,6 @@ use crate::{
                 InFlight,
                 KeepsChat,
             },
-            plain::BesideHook,
             post::{
                 Conversation,
                 GAP,
@@ -202,10 +197,6 @@ pub enum Hook {
     /// Claude Code's PreToolUse hook: reads its input on standard input. While `build/memory.toml` has `only_way = true`,
     /// it refuses a file tool's write into Claude Code's own memory folders. Else nothing.
     Write(WriteHook),
-    /// What `hook post` starts to find what belongs to the code that a plain command showed: reads the same input and prints
-    /// one JSON line, or nothing.
-    #[command(hide = true)]
-    Beside(BesideHook),
     /// Reads a Claude Code transcript and prints, one JSON line each, where each rule of `build/triggers.toml` first
     /// fires in the lines asked: the line that fired it, the line its facts reach the conversation at, and the facts.
     Triggers(TriggersHook),
@@ -234,7 +225,6 @@ impl Command for HookArgs {
             HookArgs::Hook(Hook::Failed(failed)) => failed.run(ctx),
             HookArgs::Hook(Hook::Compact(compact)) => compact.run(ctx),
             HookArgs::Hook(Hook::Write(write)) => write.run(ctx),
-            HookArgs::Hook(Hook::Beside(beside)) => beside.run(ctx),
             HookArgs::Hook(Hook::Triggers(triggers)) => triggers.run(ctx),
             HookArgs::Hook(Hook::Settings(settings)) => settings.run(ctx),
             HookArgs::Hook(Hook::Clones(clones)) => clones.run(ctx),
@@ -346,7 +336,7 @@ enum EndsBy<'a> {
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Behind<'a> {
     /// What leaves the conversation to nobody.
-    pub(crate) due: Option<&'a Due>,
+    pub(crate) due: Option<&'a Over>,
     /// No question of the daemon waits longer.
     pub(crate) until: Instant,
 }
@@ -354,7 +344,7 @@ pub(crate) struct Behind<'a> {
 impl Behind<'_> {
     /// Whether the chat goes on in another conversation, which reads every message that comes from now on.
     pub(crate) fn moves(&self) -> bool {
-        self.due.is_some_and(Due::moves)
+        self.due.is_some()
     }
 
     /// How long the next ask of the daemon waits.
@@ -379,9 +369,9 @@ trait TakesAlong {
     fn takes_along(&self, item: &Item) -> bool;
 }
 
-impl TakesAlong for Due {
+impl TakesAlong for Over {
     fn takes_along(&self, item: &Item) -> bool {
-        match (item, &self.over) {
+        match (item, self) {
             (Item::Unread { .. }, _) => true,
             (
                 Item::Ask {
@@ -513,7 +503,7 @@ impl StopHook {
             true => Vec::new(),
             false => input.goes_on(ctx, &daemon, due.as_ref(), by),
         };
-        let moves = due.as_ref().is_some_and(Due::moves);
+        let moves = due.is_some();
         if moves && input.stop_hook_active {
             return Ok(None);
         }
@@ -589,7 +579,7 @@ impl StopHook {
         ctx: &Context<'_>,
         text: &str,
         until: Instant,
-    ) -> Option<Due> {
+    ) -> Option<Over> {
         let input: StopInput = serde_json::from_str(text).ok()?;
         let desk = Desk::of(ctx.company.env(), ctx.company.build()).ok()?;
         let daemon = desk.daemon().ok()?.restarting_within(Duration::ZERO);
@@ -639,18 +629,17 @@ impl StopHook {
 
 impl StopInput {
     /// What a turn that ends goes on with: what the caller left with nobody, and its next piece, unless that names a
-    /// row, which comes first; then the news of the tasks it runs that the owner has not been told. A member that is
-    /// `due` an empty conversation gets no piece. One whose next piece goes on in another conversation is told what
-    /// keeps its chat, and nothing else: it would begin the piece here.
+    /// row, which comes first; then the news of the tasks it runs that the owner has not been told. One whose next piece
+    /// goes on in another conversation is told what keeps its chat, and nothing else: it would begin the piece here.
     fn goes_on(
         &self,
         ctx: &Context<'_>,
         daemon: &impl Daemon,
-        due: Option<&Due>,
+        due: Option<&Over>,
         by: EndsBy<'_>,
     ) -> Vec<String> {
         let tasks = self.background_tasks.as_deref().unwrap_or_default();
-        if due.is_some_and(Due::moves) {
+        if due.is_some() {
             let keeps = KeepsChat::told_beside(daemon, by.deadline(), tasks);
             return keeps.into_iter().collect();
         }
@@ -659,10 +648,9 @@ impl StopInput {
             .ok()
             .flatten();
         let begun = rest.as_ref().is_some_and(|rest| !rest.rows.is_empty());
-        let piece = match due {
-            Some(_) => None,
-            None if begun => None,
-            None => self.next_piece(ctx, daemon, by),
+        let piece = match begun {
+            true => None,
+            false => self.next_piece(ctx, daemon, by),
         };
         let news = ask::<NewsRoute>(daemon, &(), by.deadline())
             .inspect_err(|error| tracing::warn!(%error, "co hook stop: the news of the caller's tasks was not read"))
@@ -678,7 +666,7 @@ impl StopInput {
     }
 
     /// What leaves the caller's conversation to nobody; none where its memory is needed still.
-    fn due(&self, daemon: &impl Daemon, within: Duration) -> Option<Due> {
+    fn due(&self, daemon: &impl Daemon, within: Duration) -> Option<Over> {
         let asked = FreshAsk {
             conversation: self.session_id.clone()?,
             clears: false,

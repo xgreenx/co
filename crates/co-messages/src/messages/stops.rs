@@ -103,21 +103,6 @@ impl Mailroom {
         self.pr_holds(pr).iter().find(|hold| hold.finder.is_some())
     }
 
-    /// The pull requests that `member`, by its session, keeps from merging, each with why, in their order.
-    pub(crate) fn holds_of(&self, member: &str) -> Vec<(PullRequestRef, String)> {
-        let holds = self
-            .stops()
-            .holds
-            .values()
-            .flatten()
-            .filter(|hold| hold.by == member);
-        let mut holds: Vec<_> = holds
-            .map(|hold| (hold.pr.clone(), hold.reason.clone()))
-            .collect();
-        holds.sort();
-        holds
-    }
-
     /// The holds that stand on the pull requests of `repo`, by pull request, each one's in the order set.
     pub fn repo_holds(&self, repo: &Repo) -> Vec<PrHold> {
         let mut holds: Vec<_> = self

@@ -1,11 +1,22 @@
 //! `co git commit` formats the files that the commit takes by the repository's own settings, and no other.
 
 use std::{
+    collections::BTreeMap,
     fs,
     os::unix::fs::symlink,
     path::PathBuf,
 };
 
+use co_cli::{
+    Company,
+    cmd::shims::formatters::Formatters,
+};
+use co_core::{
+    Build,
+    Env,
+    Home,
+    SystemClock,
+};
 use co_fixtures::{
     Program as _,
     github::Repo as _,
@@ -13,6 +24,7 @@ use co_fixtures::{
 };
 use co_run::{
     Kept,
+    ProgramFolders,
     ProgramRelease,
 };
 
@@ -302,6 +314,31 @@ fn a_repository_that_our_settings_name_nowhere_is_formatted_by_its_own() {
     named.writes("b.rs", "b  file\n");
     let said = named.commits(&["-a"]);
     assert_eq!(said, "co: formatted for this commit: b.rs\n");
+}
+
+/// The commit runs with another folder as its `HOME`, and the rustfmt stands in the user's own alone. Break: hand the commit's `HOME`
+/// on, and no formatter is found.
+#[test]
+fn a_commit_is_formatted_by_the_programs_of_the_user_s_own_home() {
+    let clone = Clone::open("");
+    let programs = clone.case.path(".cargo/bin");
+    fs::create_dir_all(&programs).expect("a folder");
+    fs::rename(clone.case.path("bin/rustfmt"), programs.join("rustfmt"))
+        .expect("a program");
+    clone.writes("b.rs", "b  file\n");
+    let elsewhere = tempfile::tempdir().expect("a folder");
+    let env = Env(BTreeMap::from([
+        ("HOME".into(), elsewhere.path().into()),
+        ("PATH".into(), "/usr/bin:/bin".into()),
+    ]));
+    let company = Company::new(&env, Build::compiled(), SystemClock);
+    let home = Home::at(clone.case.path(""));
+    let folders = ProgramFolders::default();
+    let toolchain = Some("nightly-2026-08-10");
+    let formatters = Formatters::new(&company, &env, (&home, &folders), toolchain);
+    let formatted = formatters.run(&clone.folder, &["b.rs".to_owned()]);
+    assert_eq!(formatted.files, ["b.rs".to_owned()].into(), "{formatted:?}");
+    assert_eq!(clone.holds("b.rs"), "b file\n");
 }
 
 /// Breaks: start the rustfmt of whatever toolchain rustup names for the folder; or say nothing of it.

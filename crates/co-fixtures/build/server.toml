@@ -42,6 +42,7 @@ unpack = "folder"
 # - `when` is a pattern on the words a member typed.
 # - `toolchain` is the Rust toolchain, in place of the one that a `rust-toolchain.toml` names.
 # - `alone` is a name that one run holds at a time, such as a port; `alone_when` is a pattern like `when`.
+#   It holds on your own machine too, with or without this row.
 # - `database` is the variable that names an empty database, and `databases` the address of the PostgreSQL on the machine that
 #   holds it, up to the database's name.
 [usual]

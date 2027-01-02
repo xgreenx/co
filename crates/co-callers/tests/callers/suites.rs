@@ -9,6 +9,8 @@ use std::{
         Path,
         PathBuf,
     },
+    process::Command,
+    time::Duration,
 };
 
 use co_callers::{
@@ -20,13 +22,7 @@ use co_callers::{
     SuiteError,
     Suites,
 };
-use co_core::{
-    Command,
-    CommandRunner,
-    Done,
-    RunError,
-    System,
-};
+use co_sys::Process;
 use serde::Deserialize;
 use tempfile::TempDir;
 
@@ -34,22 +30,14 @@ use crate::compiled::Written as _;
 
 type Outcome<T = ()> = Result<T, Box<dyn Error>>;
 
-/// Has a shell read each program: one that was just written may still be open for writing in a child of another test, and
-/// Linux starts no such file.
-struct Shell;
-
-impl CommandRunner for Shell {
-    fn run(&self, command: &Command) -> Result<Done, RunError> {
-        let words = ["/bin/sh".to_owned()].into_iter();
-        let words = words.chain(command.argv().iter().cloned());
-        System::default().run(&command.clone().with_argv(words))
-    }
-}
-
 /// A build's folder with a checkout, and what the programs find outside of it.
 struct Place {
     folder: TempDir,
     built: PathBuf,
+    /// How long the tests may take.
+    time: Duration,
+    /// The names of the test programs.
+    tests: &'static [&'static str],
 }
 
 impl Place {
@@ -67,6 +55,8 @@ impl Place {
         Ok(Place {
             built: at.join("build"),
             folder,
+            time: Duration::from_secs(60),
+            tests: &["all"],
         })
     }
 
@@ -87,12 +77,16 @@ impl Place {
         change: impl FnOnce(&Path) -> Outcome,
     ) -> Outcome<Result<Results, SuiteError>> {
         let path = self.built.join("target/debug/deps/all-1");
-        let suite = Suite {
+        let suite = |test: &str| Suite {
             package: "shop".to_owned(),
-            test: "all".to_owned(),
+            test: test.to_owned(),
         };
         let suites = Suites {
-            starts: vec![(suite, path.clone())],
+            starts: self
+                .tests
+                .iter()
+                .map(|test| (suite(test), path.clone()))
+                .collect(),
             programs: vec![Program {
                 path: path.clone(),
                 bytes: text.into(),
@@ -104,8 +98,31 @@ impl Place {
         Ok(laid.run(Outside {
             compiler: &at.join("compiler"),
             scripts: &at.join("scripts"),
-            runner: &Shell,
+            // A shell reads each program: one that was just written may still be open for writing in a child of another test,
+            // and Linux starts no such file.
+            starts: &|program| {
+                let mut shell = Command::new("/bin/sh");
+                shell.arg(program);
+                shell
+            },
+            time: self.time,
         }))
+    }
+
+    /// Lines of a program that leave a process behind in a group of its own, and write its pid down.
+    fn leaves(&self) -> String {
+        let pid = self.left().display().to_string();
+        format!("/bin/bash -c 'set -m; sleep 300 & echo $! > \"{pid}\"'")
+    }
+
+    fn left(&self) -> PathBuf {
+        self.built.join("left")
+    }
+
+    /// Whether the process that [`Place::leaves`] started still runs.
+    fn left_runs(&self) -> Outcome<bool> {
+        let pid = fs::read_to_string(self.left())?.trim().parse()?;
+        Ok(Process(pid).entry().is_some_and(|entry| !entry.exited))
     }
 }
 
@@ -225,6 +242,45 @@ fn a_test_is_red_that_fails_again_alone() -> Outcome {
     let results = place.run(&tests, &once)??;
     assert!(results.said.contains("alone sandbox::a\n"), "{results:?}");
     assert!(results.red.is_empty(), "{results:?}");
+    Ok(())
+}
+
+/// Breaks: wait for a test without end; tell one that waits as passed, or one that failed before as waiting; leave out what
+/// did not begin; or let go on what the program started in a group of its own.
+#[test]
+fn tests_past_their_time_are_ended_and_named() -> Outcome {
+    let place = Place {
+        time: Duration::from_secs(3),
+        tests: &["all", "more"],
+        ..Place::new()?
+    };
+    let tests = ["sandbox::a", "sandbox::b", "sandbox::c", "sandbox::d"];
+    let does = format!(
+        "{}\necho 'test sandbox::a ... ok'\necho 'test sandbox::b ... FAILED'\n\
+         echo 'test sandbox::c - should panic ... ok'\n\
+         echo 'test sandbox::d has been running for over 60 seconds'\nsleep 300",
+        place.leaves()
+    );
+    let results = place.run(&tests, &does)??;
+    let red: Vec<&String> = results.red.iter().collect();
+    assert_eq!(red, ["shop all sandbox::b"], "{results:?}");
+    let late: Vec<&String> = results.late.iter().collect();
+    assert_eq!(late, ["shop all sandbox::d", "shop more"], "{results:?}");
+    assert!(!place.left_runs()?);
+    Ok(())
+}
+
+/// Break: end the group of a test program alone.
+#[test]
+fn what_a_program_left_in_another_group_ends_with_it() -> Outcome {
+    let place = Place::new()?;
+    let results =
+        place.run(&["sandbox::a"], &format!("{}\n{PASSES}", place.leaves()))??;
+    assert!(
+        results.red.is_empty() && results.late.is_empty(),
+        "{results:?}"
+    );
+    assert!(!place.left_runs()?);
     Ok(())
 }
 

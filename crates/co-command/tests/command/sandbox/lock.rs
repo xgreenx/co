@@ -2075,19 +2075,21 @@ fn each_path_of_the_table_has_its_rule() -> Outcome {
 }
 
 /// Breaks, each in turn: tell of a rule below a place, or of one for another tool; pass one for a path that is kept alone, or
-/// one above a place, which leaves the rest of the folder open; or tell twice of a path that has a rule as a file and one as
-/// a folder.
+/// one above a place, which leaves the rest of the folder open; tell twice of a path that has a rule as a file and one as
+/// a folder; tell of a name that the lock closes wherever it stands; or keep silent about a rule that the lock can't spell.
 #[test]
 fn a_read_rule_that_no_place_covers_is_named() -> Outcome {
     let home = Home::open()?;
     let mut lock: Lock = toml::from_str(TABLE)?;
     lock.places.push("~/work/**/*.seal".parse()?);
+    lock.places.push("~/work/**/.env".parse()?);
     let rules: ToolRules = toml::from_str(
         r#"[permissions]
         deny = [
             "Read(~/keys/shut/**)", "Read(~/keys/shut/login)", "Read(~/tool-a/**)", "Read(~/tool*)",
             "Read(~/work/**/*.seal)", "Edit(~/work/plan)", "Bash(cat ~/work/plan)",
             "Read(~/keys/**)", "Read(~/seals)", "Read(~/seals/**)", "Read(~/settings.json)",
+            "Read(~/other/.env)", "Read(~/other/a.seal)", "Read(**/.env)", "Edit(**/.env)",
         ]"#,
     )?;
 
@@ -2099,6 +2101,13 @@ fn a_read_rule_that_no_place_covers_is_named() -> Outcome {
         )
     };
     let named: Vec<String> = unplaced.iter().map(ToString::to_string).collect();
-    assert_eq!(named, ["~/keys", "~/seals", "~/settings.json"].map(told));
+    let mut all: Vec<String> = ["~/keys", "~/other/a.seal", "~/seals", "~/settings.json"]
+        .map(told)
+        .into();
+    all.push(
+        "`Read(**/.env)` has a path that `places` of the lock can't spell, so whether a command reads it is not known: name what it closes by paths from `~/` or `//`, with no `**` right below either"
+            .to_owned(),
+    );
+    assert_eq!(named, all);
     Ok(())
 }

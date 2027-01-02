@@ -9,6 +9,7 @@ use co_core::{
     Build,
     Config,
     ConfigError,
+    NOTES_FILE,
     SET_FILES,
     StaffLimits,
     Whole as _,
@@ -67,6 +68,10 @@ impl Settings {
             if set.build.text(name)? != before.build.text(name)? {
                 changed.push(name);
             }
+        }
+        // Each part reads that file from the disk; the limits alone keep what it says.
+        if set.limits.closed != before.limits.closed {
+            changed.push(NOTES_FILE);
         }
         if !changed.is_empty() {
             *self.0.write().whole() = Arc::new(set);

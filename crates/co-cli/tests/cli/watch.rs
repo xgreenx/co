@@ -26,12 +26,16 @@ use std::{
     sync::Arc,
 };
 
+use co_cli::cmd::watch::HeldMemoryLines;
 use co_core::{
     At,
     Decision,
     Home,
     Verdict,
     daemon::{
+        HeldMemory,
+        MemoryKind,
+        MemoryTable,
         Request,
         StoreId,
     },
@@ -89,6 +93,8 @@ use crate::{
         StandIn,
     },
 };
+
+use co_sys::Bytes;
 
 /// co-fixtures' staffed task and a home short enough for a socket.
 struct Case {
@@ -284,6 +290,56 @@ fn two_companies_hear_their_webhooks_side_by_side() -> Result<(), Box<dyn Error>
         assert!(answer.starts_with("HTTP/1.1 4"), "{port}: {answer}");
     }
     Ok(())
+}
+
+/// Breaks: say nothing of the daemon's memory before the daemon wrote its first eight minutes down; or nothing where none
+/// answers.
+#[test]
+fn costs_says_that_no_daemon_tells_its_memory() {
+    let case = Case::new();
+    let ran = case.runs(&["costs"], "developer");
+    let refused = "co costs: the daemon wrote no eight minutes down yet";
+    assert!(
+        ran.code == Some(1) && ran.err.contains(refused),
+        "{}",
+        ran.err
+    );
+    let unread = "what the daemon holds now: not read: ";
+    assert!(ran.out.contains(unread), "{}", ran.out);
+}
+
+/// Breaks: name a table by its entries alone; give the sum for the largest; or print nothing where no table holds anything.
+#[test]
+fn what_the_daemon_holds_is_a_line_for_each_table() {
+    let mut held = HeldMemory {
+        footprint: Some(5_000_000),
+        tables: Vec::new(),
+    };
+    let lines = |held: &HeldMemory| HeldMemoryLines(held).to_string();
+    let empty = lines(&held);
+    assert!(empty.contains("- no table holds anything yet\n"), "{empty}");
+
+    let table = MemoryTable {
+        kind: MemoryKind::GitHubFiles,
+        entries: 2,
+        open: Some(1),
+        bytes: 3_000_000,
+        largest: Some(2_000_000),
+    };
+    held.tables = vec![table];
+    let of = |bytes| Bytes(bytes);
+    assert_eq!(
+        lines(&held),
+        format!(
+            "footprint {}\n- github file diffs: 2 entries, 1 open or not told yet, {}, the largest {}\n- not counted yet: {}\n",
+            of(5_000_000),
+            of(3_000_000),
+            of(2_000_000),
+            of(2_000_000)
+        )
+    );
+    held.tables[0].entries = 1;
+    assert!(lines(&held).contains(": 1 entry, "));
 }
 
 /// Break: add it to the folder that all companies of a home shared.
