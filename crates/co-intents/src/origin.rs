@@ -402,14 +402,72 @@ impl<'p, 'f> Origin<'p, 'f> {
         }
     }
 
-    fn place(&mut self, frame: Frame, at: Spot, place: Place<&'f str>) -> Ways<'p, 'f> {
-        // All that read a local which is written once see the same.
-        let once = self.program.bodies[at.body].written_once(place.local);
-        let at = once.map_or(at, |(block, write)| Spot {
-            block,
-            at: write,
-            ..at
-        });
+    fn place(
+        &mut self,
+        frame: Frame,
+        mut at: Spot,
+        mut place: Place<&'f str>,
+    ) -> Ways<'p, 'f> {
+        let program = self.program;
+        let code = self.code(frame);
+        // Each local is written once here, so a way through more of them than there are leads in a circle.
+        for _ in code.locals() {
+            // All that read a local which is written once see the same.
+            let once = code.written_once(place.local);
+            at = once.map_or(at, |(block, write)| Spot {
+                block,
+                at: write,
+                ..at
+            });
+            if let Some(ways) = self.by_field(at, &place) {
+                return ways;
+            }
+            // What is a copy of one other place is that place.
+            let written = once.and_then(|(_, behind)| behind.checked_sub(1));
+            let from = written.and_then(|written| {
+                let spot = Spot { at: written, ..at };
+                let (value, rest) = self.copied(program.write(spot)?, &place.steps)?;
+                Some((spot, value, rest.to_vec()))
+            });
+            match from {
+                Some((spot, Value::Place(from), rest)) => {
+                    at = spot;
+                    place = Place {
+                        local: from.local,
+                        steps: [from.steps.as_slice(), &rest].concat(),
+                    }
+                    .without_rounds();
+                }
+                Some((spot, value, rest)) => {
+                    return self.value(frame, spot, value, &rest);
+                }
+                None => break,
+            }
+        }
+        self.look(Look::Place(frame, at, place))
+    }
+
+    /// The one value that `steps` into what this write makes lead to, where it makes nothing of its own, and the steps into
+    /// that.
+    fn copied<'s>(
+        &self,
+        write: &'p Write<&'f str>,
+        steps: &'s [Step<&'f str>],
+    ) -> Option<(&'p Value<&'f str>, &'s [Step<&'f str>])> {
+        match (&write.makes, steps, write.of.as_slice()) {
+            (Makes::Borrow, [Step::Behind, rest @ ..], [value])
+            | (Makes::Same | Makes::Borrow, rest, [value]) => Some((value, rest)),
+            (Makes::Tuple, [Step::Part(at), rest @ ..], of) => Some((of.get(*at)?, rest)),
+            (Makes::Made(path), [_, ..], of) => match self.part(path, steps) {
+                Part::At(at, rest) => Some((of.get(at)?, rest)),
+                Part::Another | Part::Whole => None,
+            },
+            _ => None,
+        }
+    }
+
+    /// The ways of a place that is a field, or lies in one, as far as the field alone tells them.
+    fn by_field(&mut self, at: Spot, place: &Place<&'f str>) -> Option<Ways<'p, 'f>> {
         let fields = place.steps.iter().enumerate().rev();
         let fields = fields.filter_map(|(at, step)| match step {
             Step::Field(path) => Some((at, *path)),
@@ -417,22 +475,22 @@ impl<'p, 'f> Origin<'p, 'f> {
         });
         let of = |path: &&'f str| self.source.fields.contains(path);
         if let Some(field) = fields.clone().map(|(_, path)| path).find(of) {
-            return Ways::yes(move || format!("it is read from {}", short(field)));
+            return Some(Ways::yes(move || {
+                format!("it is read from {}", short(field))
+            }));
         }
-        let ours = fields.clone().find(|(_, path)| !is_language(path));
-        if let Some((step, field)) = ours {
-            let key = (at, place.clone());
-            let near = match self.near.get(&key) {
-                Some(near) => *near,
-                None => self.is_made_near(at, &place, step),
-            };
-            self.near.insert(key, near);
-            if !near {
-                let rest = place.steps[step + 1..].to_vec();
-                return self.look(Look::Field(field, rest));
+        let (step, field) = fields.clone().find(|(_, path)| !is_language(path))?;
+        let key = (at, place.clone());
+        let near = match self.near.get(&key) {
+            Some(near) => *near,
+            None => {
+                let near = self.is_made_near(at, place, step);
+                self.near.insert(key, near);
+                near
             }
-        }
-        self.look(Look::Place(frame, at, place))
+        };
+        let rest = || place.steps[step + 1..].to_vec();
+        (!near).then(|| self.look(Look::Field(field, rest())))
     }
 
     /// Whether all that `place` holds at its step `step` is put together in this body, so that no other value of the same
