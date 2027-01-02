@@ -5,7 +5,6 @@ use std::sync::Arc;
 use co_core::{
     Build,
     ChangeName,
-    Compaction,
     ConfigError,
     Home,
     Refusal,
@@ -27,6 +26,7 @@ use co_review::{
         FreshAsk,
         FreshRoute,
         Over,
+        ReviewsRoute,
         Shortened,
         ShortenedRoute,
         ShortensRoute,
@@ -171,8 +171,7 @@ impl Freshness {
     }
 
     /// Whether `conversation`, which the member that `caller` asks for runs, is longer than its role's may be by the settings. Never
-    /// for any other, for one that its chat is about to leave, for that of a review, which has room for the whole change, and for
-    /// one in which nothing is left to do.
+    /// for any other, for one that its chat is about to leave, and for one in which nothing is left to do.
     fn shortens(&self, caller: &Caller, conversation: &str) -> Result<bool, Refusal> {
         let session = self.identify.asking(caller)?.member;
         let roster = self.store.reading().roster()?;
@@ -182,19 +181,15 @@ impl Freshness {
         let Some(member) = member.filter(|_| runs) else {
             return Ok(false);
         };
-        let size = self.looks.settings().build.compaction(Some(&member.role))?;
-        let Some(size) = size.filter(Compaction::is_by_co) else {
+        let set = self.looks.settings();
+        let size = set.build.compaction(Some(&member.role))?;
+        let runs = (session.as_str(), conversation);
+        let reviews = Exchanges::is_of_review(&set.build, &roster, runs)?;
+        let size = size.map(|size| if reviews { size.of_review() } else { size });
+        let Some(size) = size else {
             return Ok(false);
         };
         let known = roster.known_to(session.as_str(), conversation);
-        let reviews = Action::keeper(known).is_some_and(|one| one.reviewed().is_some());
-        // Whoever keeps one conversation for all work has no other one for a review.
-        if reviews
-            && Exchanges::chats(&self.looks.settings(), &roster)?
-                .contains(session.as_str())
-        {
-            return Ok(false);
-        }
         let have = self.looks.assignments(&roster)?;
         if have.next(session.as_str()).is_some() {
             return Ok(false);
@@ -209,6 +204,15 @@ impl Freshness {
             None => None,
         };
         Ok(tokens.is_some_and(|tokens| size.is_due(tokens)) && !self.is_done(known)?)
+    }
+
+    /// Whether `conversation`, which the chat of `caller` runs, was begun for a review.
+    fn reviews(&self, caller: &Caller, conversation: &str) -> Result<bool, Refusal> {
+        let session = self.identify.asking(caller)?.member;
+        let roster = self.store.reading().roster()?;
+        let runs = (session.as_str(), conversation);
+        let set = self.looks.settings();
+        Ok(Exchanges::is_of_review(&set.build, &roster, runs)?)
     }
 
     /// Whether nothing is left to do in a conversation that was given all of `known`, whose summary nobody would go on with: each is
@@ -392,6 +396,7 @@ impl Handler for Freshness {
             ActionRoute::NAME,
             BehindRoute::NAME,
             StrangeRoute::NAME,
+            ReviewsRoute::NAME,
             ShortensRoute::NAME,
             ShortenedRoute::NAME,
         ]
@@ -407,6 +412,9 @@ impl Handler for Freshness {
             ActionRoute::NAME => ActionRoute::reply(ask, |ask| self.held(caller, ask)),
             BehindRoute::NAME => BehindRoute::reply(ask, |()| self.behind(caller)),
             StrangeRoute::NAME => StrangeRoute::reply(ask, |on| self.strange(caller, on)),
+            ReviewsRoute::NAME => {
+                ReviewsRoute::reply(ask, |of: String| self.reviews(caller, &of))
+            }
             ShortensRoute::NAME => {
                 ShortensRoute::reply(ask, |of: String| self.shortens(caller, &of))
             }

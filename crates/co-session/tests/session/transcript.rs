@@ -1,6 +1,7 @@
 use std::fs;
 
 use co_session::{
+    ContextSize,
     session::SessionId,
     transcript::Transcript,
     turns::By,
@@ -67,6 +68,34 @@ fn a_conversation_holds_what_its_last_call_read() {
         .unwrap();
     assert_eq!(last.at, Some(Line::AT.parse().unwrap()));
     assert!(!last.is_compacted);
+}
+
+/// Breaks: leave out what came behind the last call, and a review that was laid whole counts as nothing; count what stood before a
+/// compaction; or end at a subagent's call.
+#[test]
+fn a_conversation_s_size_tells_what_came_since_its_last_call() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("a.jsonl");
+    let size = |lines: &[&str]| {
+        fs::write(&path, lines.concat()).unwrap();
+        let ContextSize { read, since } = Transcript::at(path.clone()).size().unwrap();
+        (read, usize::try_from(since).unwrap())
+    };
+    let call = "{\"type\":\"assistant\",\"message\":{\"usage\":{\"input_tokens\":7}}}\n";
+    let other = "{\"isSidechain\":true,\"message\":{\"usage\":{\"input_tokens\":9}}}\n";
+    let boundary = "{\"type\":\"system\",\"subtype\":\"compact_boundary\"}\n";
+    let text =
+        "{\"type\":\"user\",\"message\":{\"content\":\"the \\\"usage\\\" of it\"}}\n";
+    assert_eq!(size(&[]), (0, 0));
+    assert_eq!(size(&[text, text]), (0, 2 * text.len()));
+    assert_eq!(
+        size(&[text, call, text, other]),
+        (7, call.len() + text.len() + other.len())
+    );
+    assert_eq!(
+        size(&[text, call, boundary, text]),
+        (0, boundary.len() + text.len())
+    );
 }
 
 /// Breaks: tell the size from before a compaction; or take a text that names one for it.

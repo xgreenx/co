@@ -50,6 +50,7 @@ use co_session::{
     transcript::Transcript,
 };
 use co_store::{
+    exchanges::Exchanges,
     roster::{
         Directory,
         DirectoryError,
@@ -313,13 +314,30 @@ impl Resume {
     }
 
     /// The context at which Claude Code compacts the conversation of the member whose session is `session`, by its role in
-    /// `store`; none where the settings name no size. A wake has no chat whose plugin co could ask for it sooner.
+    /// `store`, or by the review that it holds; none where the settings name no size. A wake has no chat whose plugin co could
+    /// ask for it sooner.
     pub fn compacted_at(&self, store: &ReadStore, session: &str) -> Option<u64> {
         let role = Resume::role(store, session)
             .inspect_err(|error| tracing::warn!(%error, "co_staff::wake::Resume: the member's role did not read"))
             .ok()?;
-        self.compaction(role.as_deref())
-            .map(|compaction| compaction.by_claude())
+        let size = self.compaction(role.as_deref())?;
+        let reviews = self.reviews(store, session).unwrap_or_else(|error| {
+            tracing::warn!(%error, "co_staff::wake::Resume: whether the conversation holds a review did not read");
+            false
+        });
+        Some(if reviews { size.of_review() } else { size }.by_claude())
+    }
+
+    /// Whether the conversation that the chat of `session` runs, as `store`'s staff has it, was begun for a review.
+    fn reviews(&self, store: &ReadStore, session: &str) -> Result<bool, WakeError> {
+        let unread = |why: &dyn std::fmt::Display| WakeError::Failed(why.to_string());
+        let roster = store.roster().map_err(|error| unread(&error))?;
+        let Some(running) = roster.running.get(session) else {
+            return Ok(false);
+        };
+        let runs = (session, running.conversation.as_str());
+        Exchanges::is_of_review(&self.build, &roster, runs)
+            .map_err(|error| unread(&error))
     }
 
     /// The role of the member whose session is `session`: the staff's, else a manager's where an open task names it one.

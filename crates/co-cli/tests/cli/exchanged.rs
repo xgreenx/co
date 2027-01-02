@@ -108,6 +108,7 @@ use co_review::{
         FreshAsk,
         FreshRoute,
         Over,
+        ReviewsRoute,
         ShortensRoute,
     },
     next_piece::{
@@ -573,6 +574,7 @@ fn the_size_goes_by_what_the_conversation_is_for() -> Outcome {
     case.has_two_rows()?;
     case.holds(&Case::call(300_001))?;
     let shortens = || case.asks::<ShortensRoute>(&RUNS.to_owned());
+    let reviews = || case.asks::<ReviewsRoute>(&RUNS.to_owned());
     let work = |row: &str| -> Outcome<Action> {
         Ok(format!("developer/work/{}/{row}", case.task).parse()?)
     };
@@ -590,8 +592,10 @@ fn the_size_goes_by_what_the_conversation_is_for() -> Outcome {
     assert!(shortens()?, "it works on a row");
     knows(slice::from_ref(&review))?;
     assert!(!shortens()?, "it reviews");
+    assert!(reviews()?);
     knows(&[work("Page")?])?;
     assert!(shortens()?, "it is back at the row");
+    assert!(!reviews()?);
     knows(&[work("Gone")?])?;
     assert!(!shortens()?, "its row is over");
     knows(&[work("Gone")?, work("Wire")?])?;
@@ -600,6 +604,7 @@ fn the_size_goes_by_what_the_conversation_is_for() -> Outcome {
     let exchange = case.folder.suite().root().join("settings/exchange.toml");
     fs::write(&exchange, "for = []\nbegins = \"begins.jsonl\"\n")?;
     assert!(shortens()?, "it has one conversation for all");
+    assert!(!reviews()?);
     Ok(())
 }
 

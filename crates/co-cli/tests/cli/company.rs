@@ -235,6 +235,7 @@ use co_review::{
         FreshAsk,
         FreshRoute,
         Over,
+        ReviewsRoute,
     },
     merge::FilesRoute,
     news::{
@@ -398,6 +399,8 @@ struct Queue {
     due: Option<Over>,
     /// What runs in the background of the caller's chat.
     behind: KeepsChat,
+    /// Whether the conversation holds a review that a hook asks about.
+    holds_review: bool,
     /// What each member has in hand.
     hands: BTreeMap<String, InHand>,
     /// What the memory holds on a review, and each review that it was asked about.
@@ -454,6 +457,7 @@ enum Written {
     Point(PointAsk),
     Action(NamedAction),
     Fresh(FreshAsk),
+    Conversation(String),
 }
 
 impl Post {
@@ -728,6 +732,7 @@ impl Case {
                 }
                 (MovesRoute::NAME, _, _) => Answer::of(&Moves::default()),
                 (FreshRoute::NAME, Some(Written::Fresh(asked)), _) if !asked.clears => Answer::of(&taken.1.lock().expect("the queue").due),
+                (ReviewsRoute::NAME, Some(_), _) => Answer::of(&taken.1.lock().expect("the queue").holds_review),
                 (BehindRoute::NAME, _, _) => Answer::of(&taken.1.lock().expect("the queue").behind),
                 (ActionRoute::NAME, Some(Written::Held(Which::Own(conversation))), _) => {
                     let about = format!("developer/ask/{conversation}");

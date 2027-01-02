@@ -74,6 +74,11 @@ impl<'a, T> Backwards<'a, T> {
         })
     }
 
+    /// Where the line starts that was read last, or the end of the file before the first one.
+    pub(crate) fn at(&self) -> u64 {
+        self.end.map_or(0, |end| end + 1)
+    }
+
     /// Where the line ending at `end` starts, and whether it holds one of the kinds.
     pub(crate) fn line_start(&mut self, end: u64) -> io::Result<(u64, bool)> {
         let longest = self.kinds.iter().map(|kind| kind.len()).max().unwrap_or(0);

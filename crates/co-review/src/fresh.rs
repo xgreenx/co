@@ -159,6 +159,17 @@ impl Route for ShortensRoute {
     type Answer = bool;
 }
 
+/// `member.reviews`: whether the conversation that is asked for, which the caller's chat runs, was begun for a review. It is
+/// compacted later than one of work.
+pub struct ReviewsRoute;
+
+impl Route for ReviewsRoute {
+    const NAME: &'static str = "member.reviews";
+    const WRITES: bool = false;
+    type Ask = String;
+    type Answer = bool;
+}
+
 /// `member.shortened`: what became of the shortening that `member.shortens` asked for. The daemon logs it.
 pub struct ShortenedRoute;
 

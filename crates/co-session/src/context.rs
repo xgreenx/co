@@ -16,6 +16,9 @@ use crate::{
 /// The entry that a compaction writes: what comes after it is the shorter conversation.
 const COMPACTED: &str = "compact_boundary";
 
+/// What the lines of [`Answered`] hold.
+const KINDS: [&[u8]; 2] = [br#""usage""#, br#""compact_boundary""#];
+
 /// An answer of the model, or the boundary of a compaction.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -45,6 +48,28 @@ struct Usage {
     cache_creation_input_tokens: u64,
 }
 
+impl Usage {
+    /// What the model read.
+    fn read(&self) -> u64 {
+        let Usage {
+            input_tokens,
+            cache_read_input_tokens,
+            cache_creation_input_tokens,
+        } = *self;
+        let read = input_tokens.saturating_add(cache_read_input_tokens);
+        read.saturating_add(cache_creation_input_tokens)
+    }
+}
+
+/// How large a conversation is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ContextSize {
+    /// The tokens that the model read in its last call; 0 before the first one, or the first after a compaction.
+    pub read: u64,
+    /// The bytes that its transcript has from that call on, or from the compaction: what the next call reads besides.
+    pub since: u64,
+}
+
 /// A call of the model.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Call {
@@ -64,13 +89,40 @@ impl Transcript {
         Ok(call.map(|call| call.tokens))
     }
 
+    /// How large the conversation is, a subagent's calls left out.
+    pub fn size(&self) -> io::Result<ContextSize> {
+        let file = File::open(self.path())?;
+        let end = file.metadata()?.len();
+        let mut lines = Backwards::<Answered>::before(file, end, &KINDS)?;
+        while let Some(answered) = lines.next() {
+            let Answered {
+                is_sidechain,
+                subtype,
+                message,
+                ..
+            } = answered?;
+            let is_compacted = subtype.as_deref() == Some(COMPACTED);
+            if is_sidechain || !is_compacted && message.is_none() {
+                continue;
+            }
+            let read = message.filter(|_| !is_compacted);
+            return Ok(ContextSize {
+                read: read.map_or(0, |message| message.usage.read()),
+                since: end.saturating_sub(lines.at()),
+            });
+        }
+        Ok(ContextSize {
+            read: 0,
+            since: end,
+        })
+    }
+
     /// The conversation's last call of the model, a subagent's left out; none before the first one.
     pub fn last_call(&self) -> io::Result<Option<Call>> {
         let file = File::open(self.path())?;
         let end = file.metadata()?.len();
-        let kinds: [&[u8]; 2] = [br#""usage""#, br#""compact_boundary""#];
         let mut is_compacted = false;
-        for answered in Backwards::<Answered>::before(file, end, &kinds)? {
+        for answered in Backwards::<Answered>::before(file, end, &KINDS)? {
             let Answered {
                 is_sidechain,
                 timestamp: at,
@@ -82,15 +134,8 @@ impl Transcript {
             }
             is_compacted |= subtype.as_deref() == Some(COMPACTED);
             if let Some(message) = message {
-                let Usage {
-                    input_tokens,
-                    cache_read_input_tokens,
-                    cache_creation_input_tokens,
-                } = message.usage;
-                let read = input_tokens.saturating_add(cache_read_input_tokens);
-                let tokens = read.saturating_add(cache_creation_input_tokens);
                 return Ok(Some(Call {
-                    tokens,
+                    tokens: message.usage.read(),
                     at,
                     is_compacted,
                 }));

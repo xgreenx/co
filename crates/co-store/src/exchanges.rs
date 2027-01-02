@@ -27,6 +27,7 @@ use serde::{
 use thiserror::Error;
 
 use crate::{
+    action::Action,
     roster::{
         Member,
         Roster,
@@ -125,7 +126,25 @@ impl Exchanges {
         Ok(exchanges.of_staff(roster))
     }
 
-    /// The same, by this rule.
+    /// Whether `conversation`, which the chat of `session` runs, was begun for a review, by the settings of `build`. Whoever
+    /// keeps one conversation for all work has none for a review.
+    pub fn is_of_review(
+        build: &Build,
+        roster: &Roster,
+        (session, conversation): (&str, &str),
+    ) -> Result<bool, ConfigError> {
+        let known = roster.known_to(session, conversation);
+        if Action::keeper(known).and_then(Action::reviewed).is_none() {
+            return Ok(false);
+        }
+        let Some(member) = roster.by_session(session) else {
+            return Ok(false);
+        };
+        let exchanges = Exchanges::of(build)?;
+        Ok(exchanges.is_some_and(|exchanges| exchanges.keeps(member, roster)))
+    }
+
+    /// The same as [`Exchanges::chats`], by this rule.
     pub fn of_staff(&self, roster: &Roster) -> BTreeSet<String> {
         let members = roster.members().iter();
         let served = members.filter(|member| self.keeps(member, roster));

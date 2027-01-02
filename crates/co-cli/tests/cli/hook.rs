@@ -117,9 +117,10 @@ fn the_printed_settings_call_co_s_own_commands_with_its_git_settings()
     Ok(())
 }
 
-/// The manager's compaction waits until its conversation has its role's size, and nobody else's does. A subagent's does
-/// not, whose context the transcript does not count, nor one of a model with a smaller context, nor one whose size does
-/// not read. Breaks: hold at the size itself, hold whoever has no size of its own, or leave out the half of the window.
+/// The manager's compaction waits until its conversation has its role's size. A subagent's does not, whose context the
+/// transcript does not count, nor one of a model with a smaller context, nor one whose size does not read, nor one without a
+/// role. A developer's waits where no daemon says whether it holds a review. Breaks: hold at the size itself, leave out the
+/// least of the window, count nothing of a text that was laid before the first call, or take no answer for work.
 #[test]
 fn a_compaction_waits_until_the_conversation_has_its_role_s_size()
 -> Result<(), Box<dyn Error>> {
@@ -154,15 +155,19 @@ fn a_compaction_waits_until_the_conversation_has_its_role_s_size()
     };
     assert_eq!(
         compact(Some("manager"), &holding(599_999), "")?,
-        "{\"decision\":\"block\",\"reason\":\"the conversation holds 599999 tokens, and its role's is compacted at \
-         600000\"}\n"
+        "{\"decision\":\"block\",\"reason\":\"the conversation holds 599999 tokens, and is compacted at 600000\"}\n"
     );
+    let laid = compact(Some("manager"), &"a".repeat(750_000), "")?;
+    assert!(laid.contains("is compacted at 600000"), "{laid}");
+    let unsaid = compact(Some("developer"), &holding(380_000), "")?;
+    assert!(unsaid.contains("is compacted at 600000"), "{unsaid}");
     for (role, context, more) in [
+        (Some("manager"), "a".repeat(740_000), ""),
         (Some("manager"), holding(600_000), ""),
         (Some("manager"), holding(199_999), ""),
         (Some("manager"), holding(500_000), r#","agent_id":"a-1""#),
         (Some("manager"), "no call yet".to_owned(), ""),
-        (Some("developer"), holding(380_000), ""),
+        (Some("developer"), holding(600_000), ""),
         (None, holding(380_000), ""),
     ] {
         assert_eq!(compact(role, &context, more)?, "", "{role:?} {context}");

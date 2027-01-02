@@ -665,7 +665,7 @@ fn a_review_lies_behind_the_rules_that_its_reader_works_by() -> Outcome {
     Ok(())
 }
 
-/// Claude Code shortens the chat at 400,000 tokens, and a text takes 400 of them for 1,000 bytes. Breaks: say of a review that fits that
+/// A chat that reviews is shortened at 600,000 tokens, and a text takes 400 of them for 1,000 bytes. Breaks: say of a review that fits that
 /// it does not; take bytes for tokens; leave out what the chat holds, or what each begins with where no call tells; or say it of a row.
 #[test]
 fn a_review_that_fills_its_chat_says_how_large_it_is() -> Outcome {
@@ -692,19 +692,19 @@ fn a_review_that_fills_its_chat_says_how_large_it_is() -> Outcome {
         Some(Crowded {
             laid,
             held,
-            most: 400_000,
+            most: 600_000,
         })
     };
-    assert_eq!(crowded(&review, 147_500, Some(300_000))?, None);
-    assert_eq!(crowded(&row, 150_000, Some(300_000))?, None, "a row");
+    assert_eq!(crowded(&review, 147_500, Some(480_000))?, None);
+    assert_eq!(crowded(&row, 150_000, Some(480_000))?, None, "a row");
     assert_eq!(
-        crowded(&review, 150_000, Some(300_000))?,
-        says(60_000, 300_000)
+        crowded(&review, 150_000, Some(480_000))?,
+        says(60_000, 480_000)
     );
-    assert_eq!(crowded(&review, 772_500, None)?, None);
+    assert_eq!(crowded(&review, 1_222_500, None)?, None);
     assert_eq!(
-        crowded(&review, 775_000, None)?,
-        says(310_000, Crowded::BEGINS)
+        crowded(&review, 1_225_000, None)?,
+        says(490_000, Crowded::BEGINS)
     );
     Ok(())
 }
