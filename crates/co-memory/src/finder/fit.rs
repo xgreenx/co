@@ -152,7 +152,8 @@ pub struct Report {
     /// The ids that the writer left out, since what the worker was started with says the same and the step keeps to it.
     #[serde(default)]
     pub told: Vec<String>,
-    /// The grade from 0 to 3 that the writer gave each text that it read, by its id; none where it passed over one.
+    /// The grade from 0 to 3 that the writer gave each text that it read, by its id; none where it passed over one. One in
+    /// `told` is not shown whatever its grade.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub grades: Vec<(String, Option<u8>)>,
     /// The ids that a way named and that rested from an earlier look, so that the writer did not read them.
@@ -487,13 +488,13 @@ impl Look {
         };
         let Judged {
             bears,
+            grades,
             weighed,
             told,
             dollars,
         } = judged;
         report.told = told;
-        let grades = weighed.iter().map(|one| (one.id.clone(), one.worth));
-        report.grades = grades.collect();
+        report.grades = grades;
         let named = bears.iter().map(|one| one.id.clone()).collect();
         report.writer = Some(Part::of(lost, dollars, asked.elapsed(), named));
         Fitting {

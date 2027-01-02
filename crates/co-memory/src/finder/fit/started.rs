@@ -16,6 +16,8 @@ use super::{
 const PASSAGES: usize = 6;
 /// The fewest words of a passage: a shorter line is mostly a heading or a part of a table's frame.
 const FEWEST: usize = 4;
+/// The most characters of a line that count: a file of instructions may hold data in one line without an end.
+const LONGEST: usize = 3_000;
 
 /// A line of a start.
 struct Line {
@@ -31,6 +33,8 @@ pub(crate) struct Started {
     lines: Vec<Line>,
     /// In how many of them each word stands.
     held: BTreeMap<String, usize>,
+    /// How many of them are passages.
+    passages: usize,
 }
 
 /// A line of Markdown.
@@ -76,6 +80,8 @@ impl Started {
             let mut above: Vec<(usize, usize)> = Vec::new();
             let mut is_code = false;
             for line in text.lines().map(str::trim) {
+                let end = line.char_indices().nth(LONGEST);
+                let line = end.map_or(line, |(end, _)| &line[..end]);
                 if line.starts_with("```") {
                     is_code = !is_code;
                 }
@@ -100,13 +106,18 @@ impl Started {
         for word in lines.iter().flat_map(|line| &line.words) {
             *held.entry(word.clone()).or_default() += 1;
         }
-        Started { lines, held }
+        let passages = lines.iter().filter(|line| !line.words.is_empty());
+        let passages = passages.count();
+        Started {
+            lines,
+            held,
+            passages,
+        }
     }
 
     /// How much a passage that shares `words` says of a text: a word that stands in few lines says more.
     fn weight<'w>(&self, words: impl Iterator<Item = &'w String>) -> f64 {
-        let all = self.lines.iter().filter(|line| !line.words.is_empty());
-        let all = all.count() as f64;
+        let all = self.passages as f64;
         words
             .filter_map(|word| self.held.get(word))
             .map(|held| (all / *held as f64).ln())

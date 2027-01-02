@@ -901,6 +901,9 @@ fn what_the_start_says_is_left_out() -> Outcomes {
     let grades: Vec<_> = found.weighed.iter().map(|one| one.worth).collect();
     let why = "what is worth showing never rests, so what is left out is graded below it";
     assert_eq!(grades, [Some(2), Some(3), Some(3)], "{why}");
+    let own = found.report.grades.iter().map(|(_, grade)| *grade);
+    let own: Vec<_> = own.collect();
+    assert_eq!(own, [Some(3); 3], "the log tells what the judge gave");
     let read = models.read().ok_or("the judge read nothing")?;
     let passages = "PASSAGES OF WHAT THE WORKER WAS STARTED WITH:\n\n## Ovens\n**Never**\n- Turn an oven off before the morning.\n\n";
     assert!(read.contains(passages), "{read}");
@@ -910,6 +913,34 @@ fn what_the_start_says_is_left_out() -> Outcomes {
     fitting(asked, &models);
     let read = models.read().ok_or("the judge read nothing")?;
     assert!(read.contains("STARTED WITH:\n\nnone is known\n"), "{read}");
+    Ok(())
+}
+
+/// A file of instructions may hold data in a line without an end. Break: give the judge the whole line, and the question is as dear
+/// as the line is long.
+#[test]
+fn a_passage_of_the_start_has_an_end() -> Outcomes {
+    let folder = tempfile::tempdir()?;
+    let path = folder.path().join("talk.jsonl");
+    let line = format!("Turn no oven off: {}", "é".repeat(9_000));
+    let start = format!(
+        r#"{{"type":"attachment","attachment":{{"type":"prompt_snapshot","systemPrompt":["{line}\nCount the money twice each evening."]}}}}"#
+    );
+    fs::write(&path, format!("{start}\n"))?;
+    let models = Arc::new(Models {
+        reader: Some(r#"{"found":[{"n":5,"words":"Oven 5 stays","do":""}]}"#),
+        writer: Some(r#"{"memories":[]}"#),
+        ..Models::default()
+    });
+    let mut asked = look(&[Way::Reader], SOON);
+    asked.state.transcript = Some(path);
+    fitting(asked, &models);
+    let read = models.read().ok_or("the judge read nothing")?;
+    let passage = read
+        .lines()
+        .find(|line| line.starts_with("Turn no oven off"));
+    let passage = passage.ok_or("the judge read no passage")?;
+    assert_eq!(passage.chars().count(), 3_000);
     Ok(())
 }
 

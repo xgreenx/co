@@ -56,7 +56,8 @@ impl Weigh {
         self.told && self.against.trim().is_empty()
     }
 
-    /// What it is worth to the worker. One that is kept to is not enough to be shown, and may be again at a step of another kind.
+    /// What it is worth to the worker. One that is kept to is not enough to be shown, and rests as such: a step of the same kind that
+    /// goes against it within the next calls is not weighed.
     fn grade(&self) -> u8 {
         match self.is_kept_to() {
             true => self.worth.min(ENOUGH - 1),
@@ -70,7 +71,9 @@ impl Weigh {
 pub(crate) struct Judged {
     /// What bears on the work.
     pub bears: Vec<Bears>,
-    /// All that it was given, with its grades.
+    /// The model's own grade of each text that it was given, by its id; none where it passed over one.
+    pub grades: Vec<(String, Option<u8>)>,
+    /// All that it was given, each with what it is worth to the worker.
     pub weighed: Vec<Graded>,
     /// The ids of those that the worker was started with and keeps to.
     pub told: Vec<String>,
@@ -124,6 +127,9 @@ impl Look {
         let weighs = (1..).map(|n| memories.iter().find(|weigh| weigh.n == n));
         let weighs: Vec<(&Text, Option<&Weigh>)> =
             texts.into_iter().zip(weighs).collect();
+        let grades = weighs
+            .iter()
+            .map(|(text, weigh)| (text.id.clone(), weigh.map(|weigh| weigh.worth)));
         let weighed = weighs.iter().map(|(text, weigh)| Graded {
             id: text.id.clone(),
             key: text.key(),
@@ -145,6 +151,7 @@ impl Look {
         });
         Ok(Judged {
             bears: bears.take(MOST).collect(),
+            grades: grades.collect(),
             weighed: weighed.collect(),
             told: told.collect(),
             dollars,
