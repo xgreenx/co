@@ -40,10 +40,7 @@ use co_store::task::{
     Task,
     Tasks as _,
 };
-use std::collections::{
-    BTreeMap,
-    BTreeSet,
-};
+use std::collections::BTreeMap;
 
 impl<G: GitHub> Teller<G> {
     /// Takes the items that wait on `pr` off the owner's list, as `ending` came at `at`.
