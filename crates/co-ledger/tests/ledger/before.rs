@@ -369,7 +369,7 @@ fn a_sentence_settled_by_an_older_decision_has_a_place_while_that_holds() -> Out
         ..Says::default()
     };
     let refused = shop.refused(order, &same, &[])?;
-    assert!(refused.contains("says so already"), "{refused}");
+    assert!(refused.contains("not taken there again"), "{refused}");
     let other = Says {
         settled: vec![format!("2={newer}: Coffee will do; fits: the same").parse()?],
         ..Says::default()
@@ -422,8 +422,9 @@ fn a_sentence_leaves_an_older_decision_that_did_not_settle_it() -> Outcome {
     Ok(())
 }
 
-/// Breaks: take an older decision that the owner said no to for a sentence there again, in another quote or for another reason; refuse
-/// another one for it; or keep the no from the second person.
+/// Breaks: take an older decision for a sentence again after the owner's no or a doubt, in the same words, in another quote or for
+/// another reason; refuse the same word once more while it stands, or give it a new difference; refuse another older decision; or
+/// keep the no from the second person.
 #[test]
 fn an_older_decision_is_named_once_for_a_sentence() -> Outcome {
     let shop = Shop::open()?;
@@ -443,8 +444,21 @@ fn an_older_decision_is_named_once_for_a_sentence() -> Outcome {
         ..settled(format!("{older}: Coffee will do; fits: it says the same"))?
     };
     let id = shop.says(order, &first, &["Tea"])?.otherwise[0].id;
-    let told: DifferenceStates = [(id, DifferenceState::Refused)].into_iter().collect();
+    let same = settled(format!("{older}: Coffee will do; fits: it says the same"))?;
+    let states = |state| -> DifferenceStates { [(id, state)].into_iter().collect() };
+    for told in [
+        None,
+        Some(states(DifferenceState::NotAsked)),
+        Some(states(DifferenceState::Waits)),
+        Some(states(DifferenceState::Agreed)),
+    ] {
+        let given = shop.says_where(told.as_ref(), order, &same, [&[], &[]])?;
+        assert!(given.otherwise.is_empty(), "{told:?}: {given:?}");
+        assert_eq!(shop.ledger()?.unconfirmed_differences(), [id]);
+    }
+    let told = states(DifferenceState::Refused);
     for again in [
+        "Coffee will do; fits: it says the same",
         "Coffee will do; fits: it is the same cup",
         "Coffee; fits: it says the same",
     ] {
@@ -462,10 +476,20 @@ fn an_older_decision_is_named_once_for_a_sentence() -> Outcome {
         );
     }
     let by_other = settled(format!("{other}: Coffee is fine; fits: it says so"))?;
-    shop.says_where(Some(&told), order, &by_other, [&[], &[]])?;
+    let given = shop.says_where(Some(&told), order, &by_other, [&[], &[]])?;
+    shop.fits(given.otherwise[0].id, "bob", Some("The cup is another"))?;
+    let doubted = shop
+        .says(order, &by_other, &[])
+        .expect_err("it got a doubt");
+    assert!(
+        doubted.to_string().contains("not taken there again"),
+        "{doubted}"
+    );
     let ledger = shop.ledger()?;
     let refused = ledger.refused(order, &told);
     assert_eq!(refused.iter().map(|one| one.id).collect::<Vec<_>>(), [id]);
+    // Another place took the first one away.
+    shop.says(order, &same, &[]).expect_err("it is gone");
     Ok(())
 }
 

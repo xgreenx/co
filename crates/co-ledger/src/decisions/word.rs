@@ -1354,6 +1354,7 @@ impl Ledger {
             let sentence = sentence(number)?;
             let line = sentence.one_line();
             if let Some(Place::NotBuilt(id)) = held.get(&line).map(|placed| placed.place)
+                && place != Place::NotBuilt(id)
                 && let Some(why) = self.keeps_place(number, id, place, told)
             {
                 return Err(Refusal::new(why));
@@ -1412,6 +1413,23 @@ impl Ledger {
             (*number, instead, by.as_ref())
         });
         for (number, instead, by) in by_older.flatten().chain(not_built) {
+            let line = sentence(number)?.one_line();
+            // The same word once more changes nothing while its older decision stands there.
+            let same = |one: &&Difference| {
+                by.is_some_and(|by| self.stands(by.decision))
+                    && one.by.as_ref() == by
+                    && one.instead == instead
+                    && self.fits_of(one.id).is_none_or(|fits| fits.doubt.is_none())
+                    && told.is_none_or(|told| told.of(one.id) != DifferenceState::Refused)
+            };
+            let stands = match held.get(&line).map(|placed| placed.place) {
+                Some(Place::NotBuilt(id)) => self.difference(id).filter(same),
+                _ => None,
+            };
+            if let Some(stands) = stands {
+                places.push(placed(number, Place::NotBuilt(stands.id))?);
+                continue;
+            }
             let id = id();
             let placed = placed(number, Place::NotBuilt(id))?;
             otherwise.push(Difference {
@@ -1449,6 +1467,20 @@ impl Ledger {
             }
         }
         for new in &otherwise {
+            // In other words it would come back past the doubt or the no that it got here.
+            let by = |one: &Difference| one.by.as_ref().map(|by| by.decision);
+            let on_message = self.beside_on_message(order);
+            let mut held = on_message.flat_map(|one| self.differences(one.id));
+            let named = held.find(|old| {
+                old.not_built && new.not_built && old.on == new.on && by(old) == by(new)
+            });
+            if let (Some(old), Some(before)) = (named, &new.by) {
+                return Err(Refusal::new(format!(
+                    "{} named {} for this sentence already, and it is not taken there again: name another, or give the sentence \
+                     another place",
+                    old.id, before.decision
+                )));
+            }
             // Another older decision is another reason, and a wish whose place was taken stands no more.
             let same = |old: &&Difference| {
                 old.on == new.on
@@ -1464,23 +1496,6 @@ impl Ledger {
                         old.id, old.id.number
                     ),
                 }));
-            }
-            // In other words it would come back past the doubt or the no that it got here.
-            let Some(before) = new.by.as_ref().filter(|_| new.not_built) else {
-                continue;
-            };
-            let on_message = self.beside_on_message(order);
-            let mut held = on_message.flat_map(|one| self.differences(one.id));
-            let named = held.find(|old| {
-                let by = old.by.as_ref().map(|by| by.decision);
-                old.not_built && old.on == new.on && by == Some(before.decision)
-            });
-            if let Some(old) = named {
-                return Err(Refusal::new(format!(
-                    "{} named {} for this sentence already, and it is not taken there again: name another, or give the sentence \
-                     another place",
-                    old.id, before.decision
-                )));
             }
         }
         let dropped = says.dropped.iter().map(|named| {
