@@ -4,6 +4,7 @@
 //! edition 2024, and `program.hex` the same of it as a program. Whoever changes `cases.rs` has it written anew, as `driver/README.md` says.
 
 mod language;
+mod library;
 mod made;
 mod order;
 mod origin;

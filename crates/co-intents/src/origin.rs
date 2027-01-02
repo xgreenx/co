@@ -20,13 +20,14 @@ use crate::{
     names::{
         Answers,
         Inside,
+        Leaves,
         Runs,
         called,
         fits,
         is_language,
         is_outside,
-        keeps,
         looks_in,
+        may_fail,
         passes,
         short,
     },
@@ -56,7 +57,12 @@ const INSIDE: usize = 100;
 /// on a look that is not taken by then is not known.
 const LOOKS: usize = 20_000;
 /// Where the language keeps what changes behind a shared borrow.
-const CELLS: [[&str; 2]; 3] = [["core", "cell"], ["std", "sync"], ["core", "sync"]];
+const CELLS: [[&str; 2]; 4] = [
+    ["core", "cell"],
+    ["core", "sync"],
+    ["std", "sync"],
+    ["std", "thread"],
+];
 
 fn is_cell(path: &str) -> bool {
     let ways = called(path);
@@ -82,12 +88,10 @@ impl<'p, 'f: 'p> Handed<'p, 'f> {
             Self::Language(path) => {
                 let why =
                     move || format!("{} answers what {} makes", short(by), short(path));
-                return match Answers::of(path, 1) {
+                return match Answers::of(path) {
                     _ if is_cell(path) || is_outside(path) => Ways::open(why),
                     Answers::All | Answers::First => given,
-                    Answers::Piece | Answers::PieceOfFirst | Answers::One => {
-                        given.one_piece(why)
-                    }
+                    Answers::Piece | Answers::One => given.one_piece(why),
                     Answers::Nothing | Answers::Untold => given.unsure(why),
                 };
             }
@@ -574,7 +578,18 @@ impl<'p, 'f> Origin<'p, 'f> {
             let known = is_language(call.real) && !is_outside(call.real);
             let beside = call.args.len() > 1;
             // Something else may take the place of what came from there.
-            let lost = all.may_hold() && !keeps(call.real);
+            let mut lost = false;
+            if all.may_hold() {
+                match Leaves::of(call.real) {
+                    Leaves::All => {}
+                    Leaves::Rest => {
+                        all = all.one_piece(move || {
+                            format!("{} takes one piece out of it", short(call.real))
+                        });
+                    }
+                    Leaves::Untold => lost = true,
+                }
+            }
             // What is put in beside changes nothing where all so far is from there.
             all = match all.settled() {
                 true if beside => all.in_part(),
@@ -752,7 +767,7 @@ impl<'p, 'f> Origin<'p, 'f> {
         rest: &[Step<&'f str>],
     ) -> Ways<'p, 'f> {
         let Asker { spot, call, .. } = asker;
-        let rest = match rest {
+        let (rest, succeeds) = match rest {
             [Step::Variant("Err" | "Break" | "Pending"), ..] => {
                 return Ways::open(move || {
                     format!(
@@ -769,9 +784,15 @@ impl<'p, 'f> Origin<'p, 'f> {
                 Step::Variant("Ok" | "Some" | "Continue" | "Ready"),
                 Step::Field(_),
                 rest @ ..,
-            ] => rest,
-            rest => rest,
+            ] => (rest, true),
+            rest => (rest, false),
         };
+        if !succeeds && may_fail(call.real) {
+            return Ways::open(move || {
+                let real = short(call.real);
+                format!("what lies where {real} fails is read with the rest")
+            });
+        }
         if passes(call.real) {
             return match call.args.first() {
                 Some(future) => self.value(asker.frame, spot, future, rest),
@@ -786,30 +807,23 @@ impl<'p, 'f> Origin<'p, 'f> {
             (0..call.args.len()).partition(|at| call.run.contains(at));
         let answer = match Runs::of(call.real) {
             _ if functions.is_empty() => self.plain(asker, &values, into),
-            Runs::Decides => self.plain(asker, &values, into),
+            Runs::Asks => self.plain(asker, &values, into),
             Runs::Makes => {
                 let given = self.each(asker, &values, into, false);
                 self.made_by(asker, &functions, &given)
             }
             Runs::FallsBack => {
-                let given = self.plain(asker, &values, into);
-                let made = self.made_by(asker, &functions, &given);
+                let given = self.each(asker, &values, into, false);
+                let failed = Ways::open(move || {
+                    format!(
+                        "what {} is given where that fails is not told",
+                        short(call.real)
+                    )
+                });
+                let made = self.made_by(asker, &functions, &failed);
                 given.either(made, move || {
                     format!("{} answers one of several things", short(call.real))
                 })
-            }
-            Runs::MakesOr => {
-                let (given, other) = values.split_at(1.min(values.len()));
-                let given = self.each(asker, given, into, false);
-                let made = self.made_by(asker, &functions, &given);
-                if other.is_empty() {
-                    made
-                } else {
-                    let other = self.each(asker, other, &[], false);
-                    made.either(other, move || {
-                        format!("{} answers one of several things", short(call.real))
-                    })
-                }
             }
             Runs::Untold => Ways::open(move || {
                 let real = short(call.real);
@@ -836,13 +850,9 @@ impl<'p, 'f> Origin<'p, 'f> {
     ) -> Ways<'p, 'f> {
         let real = asker.call.real;
         let first = values.get(..1).unwrap_or_default();
-        match Answers::of(real, values.len()) {
+        match Answers::of(real) {
             Answers::All => self.each(asker, values, rest, false),
-            Answers::Piece => self.each(asker, values, rest, true),
-            Answers::PieceOfFirst => self.each(asker, first, rest, true),
-            Answers::First if fits("unwrap_or_default", real) => self
-                .each(asker, first, rest, false)
-                .unsure(|| "it may be the empty value".to_owned()),
+            Answers::Piece => self.each(asker, first, rest, true),
             Answers::First => self.each(asker, first, rest, false),
             Answers::One => {
                 let mut all: Option<Ways<'p, 'f>> = None;
