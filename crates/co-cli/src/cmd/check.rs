@@ -30,6 +30,7 @@ use co_callers::{
     Why as NoIndexWhy,
 };
 use co_core::{
+    ConfigError,
     Refusal,
     Repo,
     Sha,
@@ -43,6 +44,7 @@ use co_intents::{
     Check,
     CrateFacts,
     Found,
+    Groups,
     Outcome,
     Program,
     Shown,
@@ -104,6 +106,8 @@ It reads checks on standard input, and `co check --words` prints their language 
   find  call of fs::remove_file
   must  not result lost
   END
+
+Steps that several checks name have one name in `intents/<owner>/<name>/groups.txt` of the company's build folder.
 
 It answers by the nearest commit at or before the clone's last one whose facts a build left. Rust files that read otherwise in \
 the folder are named as not read.
@@ -200,7 +204,11 @@ impl CheckArgs {
             return Ok(Outcome::Yes.code());
         }
         let text = CheckArgs::input()?;
-        let checks = match Check::read(&text) {
+        let groups = match self.repo(&ctx.company) {
+            Some(repo) => ctx.company.groups(&repo)?,
+            None => Groups::default(),
+        };
+        let checks = match Check::read_with(&text, &groups) {
             Ok(checks) => checks,
             Err(misread) => {
                 ctx.company
@@ -256,9 +264,9 @@ impl CheckArgs {
             .map_err(|_| CheckArgs::refused("standard input holds no text"))
     }
 
-    /// The line of a call that gave no answer; none where its repository is not known.
-    fn without_answer(&self, company: &Company<'_>, ended: Ended) -> Vec<Ran> {
-        let repo = match &self.at {
+    /// The repository that is asked about, where it is known.
+    fn repo(&self, company: &Company<'_>) -> Option<Repo> {
+        match &self.at {
             Some(At::Of(repo, _) | At::Begins(repo, _) | At::Newest(repo, _)) => {
                 Some(repo.clone())
             }
@@ -267,8 +275,12 @@ impl CheckArgs {
                 .zip(company.records_home().ok())
                 .and_then(|(folder, home)| Here::of(&folder, &home).ok())
                 .map(|here| here.repo),
-        };
-        let ran = repo.map(|repo| Ran {
+        }
+    }
+
+    /// The line of a call that gave no answer; none where its repository is not known.
+    fn without_answer(&self, company: &Company<'_>, ended: Ended) -> Vec<Ran> {
+        let ran = self.repo(company).map(|repo| Ran {
             repo,
             commit: None,
             took: Duration::ZERO,
@@ -348,6 +360,21 @@ impl CheckArgs {
 }
 
 impl Company<'_> {
+    /// The groups of steps that the company's `intents/<owner>/<name>/groups.txt` names for the code of `repo`; none without it.
+    fn groups(&self, repo: &Repo) -> Result<Groups, Refusal> {
+        let name = format!("intents/{repo}/groups.txt");
+        match self.build().text(&name) {
+            Ok(text) => Groups::read(&text)
+                .map_err(|misread| CheckArgs::refused(format!("{name}: {misread}"))),
+            Err(ConfigError::Read { source, .. })
+                if source.kind() == io::ErrorKind::NotFound =>
+            {
+                Ok(Groups::default())
+            }
+            Err(error) => Err(CheckArgs::refused(error)),
+        }
+    }
+
     /// The facts of `commit` of `repo`, whose repository lies in `folder`, from the first of `shelves` that has all of them, else
     /// once the daemon built them. Where no build is to be had, those that are left of it; or why there are none.
     fn facts_at(

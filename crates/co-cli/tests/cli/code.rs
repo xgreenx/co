@@ -197,8 +197,12 @@ impl World {
 
     /// One beside a company, whose own copy of the program runs.
     fn with_a_company() -> Outcome<World> {
-        let mut world = World::new()?;
-        let company = world.folder.path().join("company");
+        World::new()?.beside_a_company()
+    }
+
+    /// The same one beside a company.
+    fn beside_a_company(mut self) -> Outcome<World> {
+        let company = self.folder.path().join("company");
         fs::create_dir_all(company.join("bin"))?;
         let copied = Command::new("cp")
             .arg("-R")
@@ -206,10 +210,10 @@ impl World {
             .status()?;
         assert!(copied.success());
         let program = company.join("bin/co-test");
-        program.copy_of(&world.program)?;
+        program.copy_of(&self.program)?;
         fs::write(company.join("bin/co-test.toml"), settings("company"))?;
-        world.program = program;
-        Ok(world)
+        self.program = program;
+        Ok(self)
     }
 
     /// One whose company still has the table of `triggers.toml` by which an older `co` added code behind plain commands.
