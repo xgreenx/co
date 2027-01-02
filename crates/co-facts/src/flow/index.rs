@@ -62,6 +62,37 @@ impl<V> From<BTreeMap<Name, Vec<V>>> for Lists<V> {
     }
 }
 
+/// A [`Spot`] of one crate, whose body has its own number there. It takes half the room, since every check holds all of them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Own {
+    body: u32,
+    block: u32,
+    at: u32,
+}
+
+impl Own {
+    /// The spot, where the crate's first body has the number `first`.
+    pub fn among(self, first: usize) -> Spot {
+        Spot {
+            body: first + self.body as usize,
+            block: self.block as usize,
+            at: self.at as usize,
+        }
+    }
+}
+
+impl From<Spot> for Own {
+    fn from(spot: Spot) -> Self {
+        // No list of bodies, blocks or writes that fits the memory is as long.
+        let small = |number| u32::try_from(number).unwrap_or(u32::MAX);
+        Self {
+            body: small(spot.body),
+            block: small(spot.block),
+            at: small(spot.at),
+        }
+    }
+}
+
 /// The places of a crate by what they name. A body's number is its own in the crate.
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Index {
@@ -70,39 +101,39 @@ pub struct Index {
     /// The bodies that stand for a trait's function.
     pub implementing: Lists<usize>,
     /// Where a function is called, by the name in the code and by the one that runs.
-    pub callers: Lists<Spot>,
+    pub callers: Lists<Own>,
     /// Where a trait's function is called so that only the running program knows which type's runs.
-    pub dynamic: Lists<Spot>,
+    pub dynamic: Lists<Own>,
     /// Where a value's end runs a function `Drop::drop`.
-    pub ends: Lists<Spot>,
+    pub ends: Lists<Own>,
     /// Where another crate's function is given a value of a type.
-    pub taken: Lists<Spot>,
+    pub taken: Lists<Own>,
     /// Where a function is handed on as a value, or a constant or a static that is not fixed is read.
-    pub handed: Lists<Spot>,
+    pub handed: Lists<Own>,
     /// Where a struct or a variant is made.
-    pub makers: Lists<Spot>,
+    pub makers: Lists<Own>,
     /// Where a field is given something by itself.
-    pub setters: Lists<Spot>,
+    pub setters: Lists<Own>,
     /// Where a field is lent to be changed.
-    pub lenders: Lists<Spot>,
+    pub lenders: Lists<Own>,
     /// Where a closure is made.
-    pub closures: Lists<Spot>,
+    pub closures: Lists<Own>,
     /// Where the variant of an enum's value is asked for.
-    pub asked: Lists<Spot>,
+    pub asked: Lists<Own>,
     /// Where a field is read.
-    pub read: Lists<Spot>,
+    pub read: Lists<Own>,
     /// The constants and statics that the code names.
     #[serde(deserialize_with = "purse::list")]
     pub constants: Vec<Name>,
     /// The calls that run a function which they do not name, or hand on what may run one, but for those in `plain`.
     #[serde(deserialize_with = "purse::list")]
-    pub running: Vec<Spot>,
+    pub running: Vec<Own>,
     /// Those that hand on nothing but functions by their names and closures that the body makes for them alone.
     #[serde(deserialize_with = "purse::list")]
-    pub plain: Vec<Spot>,
+    pub plain: Vec<Own>,
     /// Where the language itself may end the program, and why.
     #[serde(deserialize_with = "purse::list")]
-    pub crashes: Vec<(Misfit, Spot)>,
+    pub crashes: Vec<(Misfit, Own)>,
 }
 
 impl Index {
@@ -136,7 +167,7 @@ impl Index {
     }
 }
 
-type Spots = BTreeMap<Name, Vec<Spot>>;
+type Spots = BTreeMap<Name, Vec<Own>>;
 
 /// An index on its way.
 #[derive(Default)]
@@ -157,9 +188,9 @@ pub(crate) struct Found {
     asked: Spots,
     read: Spots,
     constants: BTreeSet<Name>,
-    running: Vec<Spot>,
-    plain: Vec<Spot>,
-    crashes: Vec<(Misfit, Spot)>,
+    running: Vec<Own>,
+    plain: Vec<Own>,
+    crashes: Vec<(Misfit, Own)>,
 }
 
 impl Inside<Name> {
@@ -245,12 +276,12 @@ impl Found {
         let crashes = inside.crashes.iter().filter_map(|crash| {
             let at = inside.blocks.get(crash.block)?.writes.len();
             let block = crash.block;
-            Some((crash.by, Spot { body, block, at }))
+            Some((crash.by, Spot { body, block, at }.into()))
         });
         self.crashes.extend(crashes);
         let closures = inside.closures_alone();
         for (block, one) in inside.blocks.iter().enumerate() {
-            let spot = |at| Spot { body, block, at };
+            let spot = |at| Own::from(Spot { body, block, at });
             for (at, write) in one.writes.iter().enumerate() {
                 let made = match &write.makes {
                     Makes::Made(path) => Some((&mut self.makers, path)),
@@ -312,7 +343,7 @@ impl Found {
         }
     }
 
-    fn values(&mut self, values: &[Value<Name>], spot: Spot) {
+    fn values(&mut self, values: &[Value<Name>], spot: Own) {
         for value in values {
             match value {
                 Value::Function(path) => {

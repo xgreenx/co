@@ -22,6 +22,7 @@ use crate::{
         Makes,
         Misfit,
         Name,
+        Own,
         Place,
         Step,
         Type,
@@ -1196,16 +1197,13 @@ impl<'f> Program<'f> {
     }
 
     /// What `list` of each crate has for `path`, the bodies by their numbers among all.
-    fn spots(&self, path: &str, list: impl Fn(&Index) -> &Lists<Spot>) -> Vec<Spot> {
+    fn spots(&self, path: &str, list: impl Fn(&Index) -> &Lists<Own>) -> Vec<Spot> {
         self.named()
             .of(path)
             .flat_map(|(at, name)| {
                 let home = &self.crates[at];
                 let spots = list(home.facts.index()).of(name);
-                spots.iter().map(|spot| Spot {
-                    body: home.first + spot.body,
-                    ..*spot
-                })
+                spots.iter().map(|spot| spot.among(home.first))
             })
             .collect()
     }
@@ -1213,14 +1211,11 @@ impl<'f> Program<'f> {
     /// Where a call runs a function that it does not name, or hands on what may run one: what `list` of each crate has.
     pub(crate) fn running(
         &self,
-        list: impl Fn(&Index) -> &[Spot],
+        list: impl Fn(&Index) -> &[Own],
     ) -> impl Iterator<Item = Spot> {
         self.crates.iter().flat_map(move |home| {
             let spots = list(home.facts.index()).iter();
-            spots.map(|spot| Spot {
-                body: home.first + spot.body,
-                ..*spot
-            })
+            spots.map(|spot| spot.among(home.first))
         })
     }
 
@@ -1538,10 +1533,7 @@ impl<'f> Program<'f> {
         let home = &self.crates[code.home];
         let name = home.facts.named(code.facts.path)?;
         match home.facts.index().closures.of(name) {
-            [one] => Some(Spot {
-                body: home.first + one.body,
-                ..*one
-            }),
+            [one] => Some(one.among(home.first)),
             _ => None,
         }
     }
@@ -1608,10 +1600,7 @@ impl<'f> Program<'f> {
     pub(crate) fn crashes(&self) -> impl Iterator<Item = (Misfit, Spot)> {
         self.crates.iter().flat_map(|home| {
             let all = home.facts.index().crashes.iter();
-            all.map(|(by, spot)| {
-                let body = home.first + spot.body;
-                (*by, Spot { body, ..*spot })
-            })
+            all.map(|(by, spot)| (*by, spot.among(home.first)))
         })
     }
 

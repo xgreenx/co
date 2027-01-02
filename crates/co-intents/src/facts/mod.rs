@@ -18,6 +18,7 @@ pub use co_facts::flow::{
     Makes,
     Misfit,
     Name,
+    Own,
     Place,
     Spot,
     Step,

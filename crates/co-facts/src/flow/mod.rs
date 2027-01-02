@@ -24,6 +24,7 @@ pub use draft::Draft;
 pub use index::{
     Index,
     Lists,
+    Own,
 };
 pub use stored::{
     CrateFacts,
