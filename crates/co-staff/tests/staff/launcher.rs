@@ -86,6 +86,10 @@ use co_fixtures::{
         At,
         Crowded,
     },
+    group::{
+        FORKS,
+        KILLS,
+    },
     member_name,
 };
 use co_messages::envelope::MessageId;
@@ -204,6 +208,13 @@ exec sleep 30
 const LINGERING: &str = r#"trap 'echo x > "$HOME/stopping"; sleep 1; exit 0' TERM
 echo x > "$HOME/trapped"
 while :; do sleep 0.1; done
+"#;
+
+/// A CLI that says over the pipe `$HOME/held` that it runs, and then does what `$HOME/forks` says.
+const FORKING: &str = r#"mkfifo "$HOME/held"
+exec 3> "$HOME/held"
+echo up >&3
+. "$HOME/forks"
 "#;
 
 /// How long the plan of [`REFUSED`] refuses turns.
@@ -2001,6 +2012,39 @@ fn told_as_stopped(answer: Option<u16>) -> Vec<String> {
     });
 
     mailbox.told()
+}
+
+/// Breaks: kill the group of the CLI once, and on macOS a command that it starts at that moment lives on.
+#[test]
+fn a_cli_that_is_killed_leaves_no_command_it_was_starting() {
+    for nth in 0..KILLS {
+        let place = Place::new();
+        place.keep_state("forks", FORKS);
+        let mailbox = Mailbox::holding(&[1]);
+        let mut launch = place.launch(FORKING, &mailbox);
+        launch.timing.stop = Duration::from_millis(20);
+        let launcher = launch.open().expect("the launcher opens");
+        let stop = StopOnDrop(launcher.stopper());
+
+        thread::scope(|scope| {
+            scope.spawn(|| {
+                let stop = stop;
+                let held = place.folder().join("state/held");
+                assert!(waited(|| held.exists()), "it runs");
+                let mut held = fs::File::open(held).expect("the pipe");
+                held.read_exact(&mut [0; 3]).expect("its word");
+                let began = Instant::now();
+                drop(stop);
+                // The pipe ends once nobody of the group holds it.
+                held.read_to_end(&mut Vec::new()).expect("its end");
+                assert!(
+                    began.elapsed() < Duration::from_secs(40),
+                    "the group of kill {nth} lives on"
+                );
+            });
+            launcher.run()
+        });
+    }
 }
 
 /// The CLI ends while its port is asked, and only then the port answers without a token. Break: tell of the exit ahead of what
