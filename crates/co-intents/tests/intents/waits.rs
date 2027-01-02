@@ -149,6 +149,20 @@ pub async fn not_waited() {
     rests().await;
     act("a");
 }
+pub trait Acts {
+    fn acts_by_a_trait(&self);
+}
+pub struct Acting;
+impl Acts for Acting {
+    fn acts_by_a_trait(&self) {
+        act("a");
+    }
+}
+pub async fn waits_behind_any(one: &dyn Acts) {
+    one.acts_by_a_trait();
+    rests().await;
+    seen();
+}
 pub async fn handed_on() {
     spawn(sees());
     act("a");

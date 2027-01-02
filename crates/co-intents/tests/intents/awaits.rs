@@ -157,6 +157,7 @@ fn an_answer_says_that_it_counts_on_the_end_of_an_await() {
         ("inside_later", "then call of seen", true),
         ("across_late", "then call of seen", true),
         ("acts_before", "then call of seen", false),
+        ("acts_by_a_trait", "then call of seen", true),
         ("across_late", "not then call of checked", false),
         ("across", "after call of seen", false),
     ] {

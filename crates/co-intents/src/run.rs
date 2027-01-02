@@ -1582,10 +1582,8 @@ impl<'p, 'f> Run<'p, 'f> {
                 let (_, goes_on) = asks.here(spot);
                 if !goes_on.is_over() {
                     let up = asks.up(spot.body);
-                    let new = up
-                        .places
-                        .iter()
-                        .filter(|spot| looked.insert((line, **spot)));
+                    let places = up.places.iter().chain(&up.perhaps);
+                    let new = places.filter(|spot| looked.insert((line, **spot)));
                     todo.extend(new);
                 }
             }
