@@ -966,3 +966,89 @@ pub fn hooked_above(s: &Db, h: &Hook, n: u32) {
     }
     below_a_hook(s);
 }
+fn is_big(n: u32) -> bool {
+    n > 3
+}
+pub fn by_bool_of_a_call(s: &Db, n: u32) {
+    let mut ok = false;
+    if s.commit().is_ok() {
+        ok = is_big(n);
+    }
+    if ok {
+        s.act("jj");
+    }
+}
+pub fn by_bool_worked_out(s: &Db, n: u32) {
+    let mut ok = false;
+    if s.commit().is_ok() {
+        ok = n > 1;
+    }
+    if ok {
+        s.act("kk");
+    }
+}
+unsafe extern "Rust" {
+    safe fn elsewhere(done: Result<bool, String>);
+}
+pub fn lost_by_a_closure_perhaps(s: &Db) -> Result<bool, String> {
+    s.commit().or_else(|_| Ok(false))
+}
+pub fn lost_elsewhere_perhaps(s: &Db) {
+    elsewhere(s.commit());
+}
+pub fn lost_in_a_closure_perhaps(s: &Db) -> impl FnOnce() {
+    let done = s.commit();
+    move || drop(done)
+}
+pub fn lost_behind_ours(s: &Db) {
+    let _ = s.commit().doing("commit");
+}
+pub fn handed_on_behind_ours(s: &Db) -> Result<bool, String> {
+    s.commit().doing("commit")
+}
+pub fn lost_on_a_way(s: &Db, n: u32) -> Result<(), String> {
+    let done = s.commit();
+    if n > 1 {
+        done?;
+    }
+    Ok(())
+}
+pub fn lost_on_no_way(s: &Db, n: u32) -> Result<(), String> {
+    let done = s.commit();
+    if n > 1 {
+        done?;
+    } else {
+        done.map(drop)?;
+    }
+    Ok(())
+}
+pub fn lost_by_the_next_one(s: &Db, n: u32) -> Result<(), String> {
+    let mut done = s.commit();
+    for _ in 0..n {
+        done = s.commit();
+    }
+    done.map(drop)
+}
+pub fn stands_in(s: &Db, one: Result<bool, String>) -> Result<bool, String> {
+    one.or(s.commit())
+}
+fn guard_or_known(s: &Db, dry: bool) -> Option<bool> {
+    if dry {
+        let known: Result<bool, String> = Ok(true);
+        return known.ok();
+    }
+    s.commit().ok()
+}
+pub fn helped_by_a_known_one(s: &Db, dry: bool) {
+    if let Some(_) = guard_or_known(s, dry) {
+        s.act("ll");
+    }
+}
+pub const WORDY: &str = "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxone";
+pub const AS_WORDY: &str = "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxtwo";
+pub fn takes_a_text(text: &str) -> usize {
+    text.len()
+}
+pub fn by_a_long_one() {
+    takes_a_text(AS_WORDY);
+}

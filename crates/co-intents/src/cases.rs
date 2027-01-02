@@ -37,7 +37,7 @@ pub(crate) const KNOWN: [&str; 6] = ["Err", "None", "Ok", "Some", "false", "true
 pub(crate) struct Case(pub(crate) Vec<String>);
 
 /// The case of an `Option` that `Result::ok` makes of one of a `Result`, and the other way round by `Option::ok_or`.
-fn swapped(case: &str) -> &str {
+pub(crate) fn swapped(case: &str) -> &str {
     match case {
         "Ok" => "Some",
         "Some" => "Ok",
@@ -417,7 +417,8 @@ impl<'f> Code<'f> {
     }
 
     /// Where the ways of a case and of the others, from the call at the end of `block` on, leave something else in a value
-    /// by which the code branches once they have met. One that puts nothing there leaves what lay there before the call.
+    /// by which the code branches once they have met. One that puts nothing there leaves what lay there before the call, and
+    /// a value that is not fixed is taken for another one than any that is put elsewhere.
     fn keeps_case(
         &self,
         block: usize,
@@ -431,26 +432,30 @@ impl<'f> Code<'f> {
             self.reached(&to, &again)
         };
         let (right, wrong) = (to(Edge::Right), to(Edge::Wrong));
-        let mut put: BTreeMap<usize, [BTreeSet<&str>; 2]> = BTreeMap::new();
-        let mut before: BTreeMap<usize, BTreeSet<Option<&str>>> = BTreeMap::new();
+        let mut put: BTreeMap<usize, [BTreeSet<Put<'_>>; 2]> = BTreeMap::new();
+        let mut before: BTreeMap<usize, BTreeSet<Put<'_>>> = BTreeMap::new();
         let mut first = BTreeMap::new();
-        for (block, at, write) in self.writes() {
-            let local = write.to.local;
-            if !write.to.steps.is_empty() || !self.locals()[local].tells {
+        let writes = self.writes().map(|(block, at, write)| {
+            let what = match (&write.makes, write.of.as_slice()) {
+                (Makes::Same, [Value::Fixed(text)]) => Put::Fixed(text),
+                (Makes::Made(path), _) => Put::Fixed(path),
+                _ => Put::At(block, at),
+            };
+            (block, at, &write.to, what)
+        });
+        let answers = self.calls().map(|(block, call)| {
+            let at = self.blocks()[block].writes.len();
+            (block, at, &call.result, Put::At(block, at))
+        });
+        for (block, at, to, what) in writes.chain(answers) {
+            let local = to.local;
+            if !to.steps.is_empty() || !self.locals()[local].tells {
                 continue;
             }
-            let what: Option<&str> = match (&write.makes, write.of.as_slice()) {
-                (Makes::Same, [Value::Fixed(text)]) => Some(text),
-                (Makes::Made(path), _) => Some(path),
-                _ => None,
-            };
             if !right[block] && !wrong[block] {
                 before.entry(local).or_default().insert(what);
                 continue;
             }
-            let Some(what) = what else {
-                continue;
-            };
             for (side, reached) in [&right, &wrong].into_iter().enumerate() {
                 if reached[block] {
                     put.entry(local).or_default()[side].insert(what);
@@ -464,7 +469,7 @@ impl<'f> Code<'f> {
                 (false, true) => (mine, before.get(local)),
                 (true, _) => (theirs, before.get(local)),
             };
-            other != Some(&written.iter().copied().map(Some).collect())
+            other != Some(written)
         });
         let met: Vec<bool> = right.iter().zip(&wrong).map(|(a, b)| *a && *b).collect();
         let mut differ = differ.filter(|(local, _)| self.is_asked(**local, &met));
@@ -501,6 +506,15 @@ impl<'f> Code<'f> {
         }
         false
     }
+}
+
+/// What is put into a local.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Put<'c> {
+    /// This value.
+    Fixed(&'c str),
+    /// What the write at this place of a block puts there, or the call at its end.
+    At(usize, usize),
 }
 
 /// What one case says of the way that the branch takes for it.

@@ -5,6 +5,8 @@
 //! sets start empty and grow until none does any more, so a loop or a recursion adds nothing of its own. What a set is made
 //! from is looked at first, and no further than it takes to settle it; where that grows later, the set is made anew.
 
+use co_facts::flow::CUT;
+
 use crate::{
     bound::Left,
     deeds::Deed,
@@ -428,11 +430,13 @@ impl<'p, 'f> Origin<'p, 'f> {
             Value::Fixed(text) => {
                 let why = move || format!("it is the fixed value {text}");
                 let mut asked = self.source.consts.iter();
-                match self.source.fixed
-                    || asked.any(|path| self.program.worth(path) == Some(text))
-                {
-                    true => Ways::yes(why),
-                    false => Ways::no(why),
+                let same = asked.any(|path| self.program.worth(path) == Some(text));
+                match self.source.fixed {
+                    false if same && text.ends_with(CUT) => Ways::open(move || {
+                        format!("{} begins alike, and more of it is not told", why())
+                    }),
+                    false if !same => Ways::no(why),
+                    _ => Ways::yes(why),
                 }
             }
             Value::Named(path) => self.named(at, path, steps),

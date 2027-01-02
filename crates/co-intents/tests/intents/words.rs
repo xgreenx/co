@@ -305,6 +305,58 @@ fn a_failure_is_lost_or_handed_on() {
     assert_eq!(says(on), told([("looked", Not), ("on", Holds)]));
 }
 
+/// An answer is followed out of a function of ours again, and each way from where it is put is asked.
+#[test]
+fn a_failure_is_followed_on_each_way() {
+    for (function, lost, on) in [
+        ("lost_by_a_closure_perhaps", Open, Open),
+        ("lost_elsewhere_perhaps", Open, Open),
+        ("lost_in_a_closure_perhaps", Open, Open),
+        ("lost_behind_ours", Not, Not),
+        ("handed_on_behind_ours", Holds, Holds),
+        ("lost_on_a_way", Not, Not),
+        ("lost_on_no_way", Holds, Holds),
+        ("stands_in", Holds, Holds),
+    ] {
+        for (must, truth) in [("not result lost", lost), ("result handed on", on)] {
+            assert_eq!(
+                says(&format!(
+                    "find call of Db::commit\nwhere in {function}\nmust {must}"
+                )),
+                told([(function, truth)]),
+                "{must}"
+            );
+        }
+    }
+    assert_eq!(
+        says(
+            "find call of Db::commit\nwhere in lost_by_the_next_one\nmust not result lost"
+        ),
+        told([("lost_by_the_next_one", Not), ("lost_by_the_next_one", Not)])
+    );
+}
+
+/// Each line fits some ways, and no way fits both.
+#[test]
+fn two_lines_that_fit_other_ways_are_no_failure() {
+    let apart = "find call of Db::act\nwhere in either\nwhere after call of asked\n";
+    let must = "must after call of Db::save";
+    assert_eq!(says(&format!("{apart}{must}")), told([("either", Not)]));
+    assert_eq!(
+        says(&format!("{apart}where after call of owner\n{must}")),
+        told([("either", Open)])
+    );
+}
+
+/// The facts hold the beginning of a long text alone.
+#[test]
+fn a_constant_that_was_cut_is_not_taken_for_another() {
+    assert_eq!(
+        says("find call of takes_a_text\nmust arg text from const WORDY"),
+        told([("by_a_long_one", Open)])
+    );
+}
+
 /// A closure that is run for each thing of a list repeats.
 #[test]
 fn a_place_repeats_in_a_loop() {
@@ -560,6 +612,7 @@ fn many_answers_that_nobody_looks_at_end_soon() {
 fn code_that_was_not_read_is_found_by_its_fields_and_macros() {
     for check in [
         "find read of Tip.log\nmust in F",
+        "find read of Tip.*\nmust in F or in moved or in moved_first",
         "find call of hidden_word\nmust in F",
     ] {
         let check = check.replace("in F", "in logged");
@@ -597,6 +650,8 @@ fn a_case_kept_in_a_bool_from_before_the_call_is_not_known() {
         ("by_bool_before", Open),
         ("by_bool_given", Open),
         ("by_bool_inside", Not),
+        ("by_bool_of_a_call", Open),
+        ("by_bool_worked_out", Open),
     ] {
         assert_eq!(
             says(&format!(

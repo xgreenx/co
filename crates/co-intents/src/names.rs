@@ -618,6 +618,8 @@ const LOSING: [Named; 14] = [
     ("Result", "unwrap_or_else"),
     ("mem", "drop"),
 ];
+/// Those that run a closure on the failure, which may drop it or give it back.
+const DECIDED: [Named; 2] = [("Option", "or_else"), ("Result", "or_else")];
 /// Those whose answer still holds the failure.
 const KEEPING_FAILURE: [Named; 5] = [
     ("Future", "poll"),
@@ -638,6 +640,8 @@ pub(crate) enum Keeps {
     Lost,
     /// Its answer says whether it was one.
     Said,
+    /// A closure makes something of it.
+    Decided,
     Untold,
 }
 
@@ -648,6 +652,7 @@ impl Keeps {
             () if among(path, &[("Try", "branch")]) => Self::Handed,
             () if among(path, &LOSING) => Self::Lost,
             () if among(path, &SAYING) => Self::Said,
+            () if among(path, &DECIDED) => Self::Decided,
             () if among(path, &KEEPING_FAILURE) => Self::All,
             () if Passes::of(path) != Passes::Not => Self::All,
             () => Self::Untold,

@@ -75,6 +75,7 @@ use std::{
         BTreeMap,
         BTreeSet,
     },
+    path::Path,
     rc::Rc,
 };
 use thiserror::Error;
@@ -372,8 +373,10 @@ impl<'p, 'f> Run<'p, 'f> {
         if must.iter().all(Fit::fits) {
             return Says::Is(Truth::Holds);
         }
-        let mixed = meant.iter().find(|fit| !fit.fits());
-        let on_some = meant.iter().all(|fit| fit.yes);
+        let mut partly = meant.iter().filter(|fit| !fit.fits());
+        let mixed = partly.next();
+        // Where two lines fit some ways each, it may be that none fits both.
+        let on_some = meant.iter().all(|fit| fit.yes) && partly.next().is_none();
         let bad = must.iter().find(|fit| fit.no.is_some());
         let open = must.iter().find_map(|fit| fit.open.as_ref());
         let unless = || must.iter().filter_map(|fit| fit.unless.as_ref());
@@ -452,16 +455,17 @@ impl<'p, 'f> Run<'p, 'f> {
         let mut kinds: BTreeMap<_, BTreeSet<&str>> = BTreeMap::new();
         let mut named = Vec::new();
         let mut shared: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+        let words = self.meant.iter().flat_map(|meant| {
+            let paths = meant.paths.iter().chain([&meant.said]);
+            paths.map(|path| last(path)).filter(|word| *word != "*")
+        });
+        let words: BTreeSet<&str> = words.collect();
         for one in self.program.unread() {
             kinds.entry(one.why.clone()).or_default().insert(&one.file);
             if !one.serves() {
                 continue;
             }
-            for meant in &self.meant {
-                let word = last(&meant.said);
-                if !one.holds(word) {
-                    continue;
-                }
+            for word in words.iter().copied().filter(|word| one.holds(word)) {
                 let own = self.program.own();
                 match own.iter().filter(|path| last(path) == word).count() {
                     0 | 1 => named
@@ -864,7 +868,9 @@ impl<'p, 'f> Run<'p, 'f> {
             }
             Ask::Below(folder) => {
                 let mut bodies = program.bodies.iter();
-                if !bodies.any(|code| code.facts.file.starts_with(&folder.said)) {
+                if !bodies
+                    .any(|code| Path::new(code.facts.file).starts_with(&folder.said))
+                {
                     let why =
                         format!("no file that was read lies below `{}`", folder.said);
                     return Err(folder.refused(why));
@@ -1010,7 +1016,7 @@ impl<'p, 'f> Run<'p, 'f> {
             },
             Question::Below(folder) => {
                 let file = code.facts.file;
-                Ways::told(file.starts_with(folder), move || {
+                Ways::told(Path::new(file).starts_with(folder), move || {
                     format!("it stands in {file}")
                 })
             }
