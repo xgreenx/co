@@ -27,6 +27,7 @@ use co_ledger::{
     decisions::{
         Draft,
         Ends,
+        Judged,
         Ledger,
         Level,
         Reach,
@@ -111,7 +112,11 @@ impl JudgesDecisions for Judging {
             at: KEPT.parse().expect("a moment"),
         };
         let ledger = Ledger::of(&**store).expect("the ledger");
-        let line = ledger.judge(id, None, "built: it stands", signature, &approvals);
+        let judged = Judged {
+            note: None,
+            why: "built: it stands",
+        };
+        let line = ledger.judge(id, judged, signature, &approvals);
         let line = line.expect("a line");
         store
             .write(|write| write.add_rows(slice::from_ref(&line), "judged"))

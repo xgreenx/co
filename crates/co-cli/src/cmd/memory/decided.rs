@@ -14,6 +14,7 @@ use co_ledger::{
     decisions::{
         Decision,
         Hold,
+        Judged,
         Ledger,
         Level,
         Moment,
@@ -262,7 +263,8 @@ impl Judging<'_, '_> {
                 }
                 None => None,
             };
-            let judged = ledger.judge(id, note, &why, signature, approvals)?;
+            let judged =
+                ledger.judge(id, Judged { note, why: &why }, signature, approvals)?;
             write.add_rows(&[judged], "decision judged")?;
             Ok::<_, Refusal>(match note {
                 Some(note) => format!("{id}: {note} waits for its reader"),

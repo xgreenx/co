@@ -27,6 +27,7 @@ use serde::{
 use crate::session::{
     Bare as _,
     Bounds,
+    Given as _,
     Opened,
     ReadError,
     input,
@@ -190,16 +191,7 @@ impl Judge<'_> {
             done.checked()?;
             return Err(ReadError::Silent);
         };
-        let (spent, fault) = (ending.spent(), ending.fault());
-        let Some(answer) = ending.structured_output else {
-            return Err(ReadError::Unanswered {
-                fault,
-                said: ending
-                    .result
-                    .unwrap_or_else(|| "claude ended without one".to_owned()),
-                spent,
-            });
-        };
+        let (answer, spent) = ending.given()?;
         match decided.reuse(answer) {
             Ok(reuse) => Ok((reuse, spent)),
             Err(why) => Err(ReadError::Askew { why, spent }),

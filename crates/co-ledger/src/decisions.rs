@@ -315,6 +315,15 @@ pub struct Sorting {
     pub settles: Option<String>,
 }
 
+/// What a model said of a decision that was done.
+#[derive(Clone, Copy, Debug)]
+pub struct Judged<'a> {
+    /// The note by which somebody can use it again; none where nobody can.
+    pub note: Option<NoteId>,
+    /// Why.
+    pub why: &'a str,
+}
+
 /// A draft whose words and settles line are trimmed, present and free of credentials, whose task is a folder of the
 /// store and whose store source quotes its words: the one form `Ledger::add` takes. The checks that may print the
 /// source run after the credential check.
@@ -1319,13 +1328,11 @@ impl Ledger {
         is_done.then_some(said)
     }
 
-    /// The line that says whether somebody can use decision `id` again, by `note` or not, and `why`. Refused when `why` holds
-    /// a credential.
+    /// The line that says what decision `id` was judged to be. Refused when its reason holds a credential.
     pub fn judge(
         &self,
         id: DecisionId,
-        note: Option<NoteId>,
-        why: &str,
+        Judged { note, why }: Judged<'_>,
         Signature { by, at }: Signature<'_>,
         approvals: &Approvals,
     ) -> Result<Line, Refusal> {

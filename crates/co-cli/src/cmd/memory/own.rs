@@ -115,7 +115,7 @@ impl OwnReader {
     }
 
     /// The reader's settings; else why none begins.
-    pub(super) fn settings(&self) -> Result<ReaderToml, Reading> {
+    pub(crate) fn settings(&self) -> Result<ReaderToml, Reading> {
         match ReaderToml::if_there(&self.build) {
             Ok(Some(config)) => Ok(config),
             Ok(None) => Err(Reading::Off),
@@ -125,7 +125,7 @@ impl OwnReader {
 
     /// What comes of `run`, which costs `dollars` at the most, where the day's purse has as much; what it did not cost goes
     /// back there.
-    pub(super) fn paid(
+    pub(crate) fn paid(
         &self,
         config: &ReaderToml,
         dollars: f64,

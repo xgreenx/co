@@ -40,6 +40,7 @@ use co_ledger::{
         Ends,
         Held,
         Hold,
+        Judged,
         Ledger,
         Level,
         Moment,
@@ -214,8 +215,10 @@ impl Office {
         };
         let line = self.ledger()?.judge(
             decision.id,
-            None,
-            "built: it stands",
+            Judged {
+                note: None,
+                why: "built: it stands",
+            },
             signature,
             &self.approvals,
         )?;

@@ -169,7 +169,7 @@ fn an_answer_sends_the_notes_on_what_it_replaces_back() -> Result<(), Box<dyn Er
     let store = folder.shared();
     let decides = LedgerDecides {
         store: Arc::clone(store),
-        settings: settings.clone(),
+        settings,
         build: Build::compiled(),
     };
     let about: About = format!("{}/Menu", task.id).parse()?;
