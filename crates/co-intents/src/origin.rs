@@ -286,9 +286,7 @@ impl<'p, 'f> Origin<'p, 'f> {
         }
         let mut ways = self.value(frame, spot, value, &[]);
         self.now = None;
-        for undone in self.todo[waiting..].to_vec() {
-            self.hang(undone);
-        }
+        self.hang(self.todo[waiting..].to_vec());
         if self.hangs[asked] {
             let why = match self.bound.is_over() {
                 true => Left::WHY,
@@ -304,9 +302,9 @@ impl<'p, 'f> Origin<'p, 'f> {
         self.left == 0 || self.bound.is_over()
     }
 
-    /// Notes that a look, and each that is made from it, also through others, is made from one that is never worked out.
-    fn hang(&mut self, number: usize) {
-        let mut todo = vec![number];
+    /// Notes that these looks, and each that is made from one of them, also through others, hang on one that is never worked
+    /// out.
+    fn hang(&mut self, mut todo: Vec<usize>) {
         while let Some(number) = todo.pop() {
             if !mem::replace(&mut self.hangs[number], true) {
                 todo.extend(&self.rests[number]);
@@ -364,7 +362,7 @@ impl<'p, 'f> Origin<'p, 'f> {
         if let Some(now) = self.now
             && self.hangs[number]
         {
-            self.hang(now);
+            self.hang(vec![now]);
         }
         self.ways[number].clone()
     }
