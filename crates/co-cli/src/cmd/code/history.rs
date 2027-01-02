@@ -663,7 +663,7 @@ impl Indexed {
 
     /// How git is asked about its commits where the command is typed.
     fn git(&self) -> String {
-        match self.is_named {
+        match self.is_named || self.is_elsewhere {
             true => format!("git -C {}", super::quoted(&self.clone.to_string_lossy())),
             false => "git".to_owned(),
         }
@@ -677,7 +677,7 @@ impl Indexed {
             true => format!("{}@{at}", self.repo),
             false => at.short_sha().to_string(),
         };
-        let mut command = format!("co code --at {at} --skip {skip}");
+        let mut command = format!("{} --at {at} --skip {skip}", self.program());
         if question.is_text {
             command += " --text";
         }

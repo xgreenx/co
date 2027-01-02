@@ -93,9 +93,12 @@ impl Evidence {
             notes: &notes,
             closed: &closed,
         };
+        let evidence = opening.evidence(standing)?;
+        let source = have.source(standing, &opening.screen)?;
         Ok(Evidence {
             have: have.of(standing)?,
-            ..opening.evidence(standing)?
+            opened: source.into_iter().chain(evidence.opened).collect(),
+            ..evidence
         })
     }
 }

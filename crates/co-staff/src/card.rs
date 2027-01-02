@@ -131,7 +131,12 @@ impl<'m> Card<'m> {
                 self.take(co),
             )
         });
+        let code = match self.templates.names_code(part) {
+            true => self.part(Part::CODE, &[]),
+            false => String::new(),
+        };
         let mut values = vec![
+            ("code", code.as_str()),
             ("name", self.member.name.as_str()),
             ("role", &role),
             ("read", &read),

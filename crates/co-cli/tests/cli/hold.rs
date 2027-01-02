@@ -548,6 +548,49 @@ fn a_lift_of_a_member_s_stop_ends_it() {
     assert_eq!(case.asked(), Vec::<String>::new());
 }
 
+/// A lift naming a member ends its wait for a prompt of unknown origin after a cut, where no stop of it stands.
+#[test]
+fn a_lift_ends_a_member_s_wait_for_an_unknown_prompt() {
+    let case = Case::new();
+    case.daemon(None);
+    case.hire();
+    case.stop(SignedDuration::from_secs(120));
+    let moment = |ago: i64| {
+        (Timestamp::now() - SignedDuration::from_secs(ago))
+            .strftime("%Y-%m-%dT%H:%M:%S%.3fZ")
+            .to_string()
+    };
+    let (first, second) = (moment(90), moment(30));
+    let first = (
+        "0a1b2c3d-0000-4000-8000-000000000003",
+        &*first,
+        "dev-9 go on",
+    );
+    let second = (
+        "0a1b2c3d-0000-4000-8000-000000000004",
+        &*second,
+        "go on, dev-9",
+    );
+    case.conversation(&[first]);
+    let lift = ["staff", "lift", "dev-9", "--body-file", "-"];
+    assert_eq!(case.co("manager", &lift, first.2).code, Some(0));
+    let transcript = format!(".claude/projects/-dev/{DEV_CLAUDE}.jsonl");
+    let unknown = format!(
+        r#"{{"type":"user","uuid":"0a1b2c3d-0000-4000-8000-000000000005","timestamp":"{}","message":{{"content":"go"}}}}"#,
+        moment(60)
+    );
+    let path = case.home.path().join(transcript);
+    let cut = fs::read_to_string(&path).expect("the transcript");
+    fs::write(&path, format!("{cut}{unknown}\n")).expect("a prompt");
+    let developer = "local_developer".parse().expect("a session");
+    let since = || case.hearing().stop_began(&developer, "dev-9");
+    assert!(since().expect("an answer").is_some(), "it waits");
+    case.conversation(&[first, second]);
+    let ran = case.co("manager", &lift, second.2);
+    assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""));
+    assert_eq!(since().expect("an answer"), None);
+}
+
 /// The word `id` from the owner's page, said at `at` with `word`.
 fn said(id: &str, at: &str, word: Word) -> Said {
     Said {

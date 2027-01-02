@@ -262,6 +262,9 @@ pub struct Role {
     pub layer: String,
     /// The company's own text of the role, in place of the owner's core and card: `card` then only names his file.
     pub text: String,
+    /// The company's files that its prompt carries behind that, by their paths from the checkout: what this role uses and not
+    /// every one.
+    pub carries: Vec<String>,
     /// A company brief in place of a personality card: the role is no copy of the
     /// owner, and `card` is the brief's name.
     pub brief: String,
@@ -317,6 +320,8 @@ struct RawRole {
     layer: String,
     #[serde(default)]
     text: String,
+    #[serde(default)]
+    carries: Vec<String>,
     // Read here for their types alone; `co_core::Build` gives them to those who use them.
     #[serde(rename = "called")]
     _called: Option<String>,
@@ -379,6 +384,7 @@ impl RawRole {
             read: Read::rows(self.read)?,
             layer: self.layer,
             text: self.text,
+            carries: self.carries,
             brief: self.brief.unwrap_or_default(),
         })
     }
