@@ -70,6 +70,7 @@ use co_fixtures::{
     movers::FoundLast,
     store::git,
     tasks::{
+        REPO,
         TaskFolder,
         URL,
         linked,
@@ -711,11 +712,11 @@ impl Case {
     pub(crate) fn has_two_rows(&self) -> Outcome {
         let row = |row: &str| {
             format!(
-                "| **{row}. it** | dry-developer (took; was free (developer)) | open |\n"
+                "| **{row}. it** | dry-developer (took; was free (developer)) | {REPO}: src/page.ts | open |\n"
             )
         };
         let plan = format!(
-            "| row | owner | state |\n|---|---|---|\n{}{}",
+            "| row | owner | files | state |\n|---|---|---|---|\n{}{}",
             row("Page"),
             row("Wire")
         );

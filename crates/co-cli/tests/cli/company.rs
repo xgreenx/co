@@ -347,7 +347,7 @@ const QUESTIONS: &str = "# Questions\n\n## Q1 Should the courier pay?\n\
 - **Answer**:\n\n## Q2 Which paper?\n- **Situation**: two papers.\n- **Choice**: one.\n- **Example**: Plain.\n\
 - **Answer (OWNER, 2026-12-17)**: Plain.\n";
 
-/// What `co take` prints last, whatever the row.
+/// What `co take` says of questions, whatever the row.
 fn ask_first() -> String {
     format!(
         "Ask whoever the row needs before code; {OWNER}'s questions go through the manager.\n"

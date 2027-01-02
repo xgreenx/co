@@ -551,6 +551,9 @@ pub struct OpenRequest {
     pub next: Option<LastMover>,
     /// The files that it changes; none where they are not read, or GitHub may not have told all.
     pub files: Option<Vec<String>>,
+    /// Its newest commit; none where its checks are not read, and from a daemon that does not say.
+    #[serde(default)]
+    pub head: Option<Sha>,
 }
 
 impl fmt::Display for OpenRequest {
@@ -559,6 +562,7 @@ impl fmt::Display for OpenRequest {
             request,
             next,
             files,
+            head: _,
         } = self;
         write!(f, "{request}")?;
         if let Some(next) = next {

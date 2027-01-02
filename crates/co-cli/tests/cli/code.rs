@@ -1492,7 +1492,8 @@ fn code_is_read_at_the_commit_that_is_asked_for() -> Outcome {
 /// Breaks: ask for a clone where the daemon has a copy; name commands that need one, or read another commit; refuse a commit that
 /// the copy lacks, whether the clone here holds it or the repository alone; or one that no index stands at or before, as a copy
 /// has no commit of its own; refuse the beginning of an id that one commit alone has, or that GitHub alone knows, at the next call
-/// too; or take a branch of that name for the commit.
+/// too; take a branch of that name for the commit; or ask GitHub for a branch, or the default one, of a repository that stands on
+/// this computer.
 #[test]
 fn code_of_a_named_repository_is_read_in_any_folder() -> Outcome {
     let world = World::with_a_company()?;
@@ -1588,6 +1589,11 @@ fn code_of_a_named_repository_is_read_in_any_folder() -> Outcome {
         tip.stdout.starts_with(&format!("The code of {newer}")),
         "{tip}"
     );
+    for newest in ["HEAD", "main"] {
+        let tip = ran(elsewhere, newest, &["stop"])?;
+        let whole = format!("The code of {newer}");
+        assert!(tip.stdout.starts_with(&whole), "{newest}: {tip}");
+    }
     for (commit, why) in [
         ("no-such", "GitHub names no branch or tag `no-such`"),
         ("main~1", "is in no clone of a repository"),

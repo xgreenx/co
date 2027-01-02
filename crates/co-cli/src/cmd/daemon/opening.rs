@@ -67,6 +67,7 @@ use crate::{
     Company,
     cmd::{
         company::{
+            OpenedRow,
             StateArgs,
             TakeArgs,
             seat::{
@@ -215,10 +216,15 @@ impl Reader {
     pub fn goes_on(&self, came: Came<'_>, row: &Subtask) -> Result<Opened, Refusal> {
         let env = self.env_of(came);
         let place = self.place(&env, came);
-        let Some((take, requests)) = TakeArgs::opened((&place, &self.store), row)? else {
+        let Some(OpenedRow {
+            call,
+            requests,
+            code,
+        }) = TakeArgs::opened((&place, &self.store), row)?
+        else {
             return Ok(Opened::default());
         };
-        let mut calls = vec![take];
+        let mut calls = vec![call];
         let mut left = Vec::new();
         for request in &requests {
             let stands = StateArgs::opened(&place, request).unwrap_or_else(|why| {
@@ -233,7 +239,10 @@ impl Reader {
         Ok(Opened {
             calls,
             left,
-            marks: Marks::default(),
+            marks: Marks {
+                code: code.map(|code| code.to_string()),
+                ..Marks::default()
+            },
         })
     }
 
