@@ -1,1 +1,1 @@
-- **A check of the code takes up to 28 % less memory**, in the same time and with the same answers.
+- **A check of the code takes up to 33 % less memory**, in the same time and with the same answers.
