@@ -1618,6 +1618,25 @@ impl<'f> Program<'f> {
         }
     }
 
+    /// File and line of the branch at the end of a block: where what it is by was made, as far as that is told.
+    pub(crate) fn told_branch(&self, body: usize, block: usize) -> String {
+        let code = &self.bodies[body];
+        let end_of = |block| code.end_of(body, block);
+        let last = code.blocks()[block].writes.len().checked_sub(1);
+        let here = last.map(|at| Spot {
+            at,
+            ..end_of(block)
+        });
+        let before = match code.before(block) {
+            [one] => Some(end_of(*one)),
+            _ => None,
+        };
+        let line = |spot: Spot| self.line(spot);
+        let spot = here.filter(|one| line(*one).is_some());
+        let spot = spot.or(before.filter(|one| line(*one).is_some()));
+        self.told(spot.unwrap_or_else(|| end_of(block)))
+    }
+
     /// File and line of a spot.
     pub(crate) fn told(&self, spot: Spot) -> String {
         let body = &self.bodies[spot.body].facts;

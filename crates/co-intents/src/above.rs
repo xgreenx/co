@@ -9,7 +9,10 @@ use crate::{
         Program,
         Spot,
     },
-    truth::Ways,
+    truth::{
+        Aside,
+        Ways,
+    },
 };
 use std::{
     cell::RefCell,
@@ -40,16 +43,41 @@ pub(crate) struct GoesOn {
     pub(crate) free: bool,
     /// The call that names no function and may have done what is asked for, where one goes on behind it.
     pub(crate) behind: Option<Rc<str>>,
+    /// What may turn the code aside, where one goes on behind that.
+    pub(crate) past: Option<Aside>,
+    /// The same where the function then answers with a failure, so that its caller tells what comes of it.
+    pub(crate) failing: Option<Aside>,
+}
+
+/// The start of a function, for the ways that go up from there.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct Start {
+    body: usize,
+    /// Whether the function may have answered with a failure and not come to the place.
+    failing: bool,
 }
 
 impl GoesOn {
-    pub(crate) const FREE: Self = Self {
-        free: true,
-        behind: None,
-    };
-
     pub(crate) fn is_over(&self) -> bool {
-        !self.free && self.behind.is_none()
+        !self.free
+            && self.behind.is_none()
+            && self.past.is_none()
+            && self.failing.is_none()
+    }
+
+    /// The same by the start of `body` from which the ways go on.
+    fn from(self, body: usize) -> impl Iterator<Item = (Start, Self)> {
+        let failing = Self {
+            failing: self.failing.clone(),
+            ..Self::default()
+        };
+        let others = Self {
+            failing: None,
+            ..self
+        };
+        let all = [(false, others), (true, failing)].into_iter();
+        let all = all.filter(|(_, goes_on)| !goes_on.is_over());
+        all.map(move |(failing, goes_on)| (Start { body, failing }, goes_on))
     }
 }
 
@@ -57,6 +85,16 @@ impl GoesOn {
 pub(crate) trait Along<'p, 'f> {
     /// What the ways inside of a spot's own function say, and how those go on above that say nothing.
     fn here(&self, spot: Spot) -> (Ways<'p, 'f>, GoesOn);
+
+    /// The same of a call whose function may have answered with a failure and not come to the place.
+    fn failing(&self, spot: Spot) -> (Ways<'p, 'f>, GoesOn) {
+        self.here(spot)
+    }
+
+    /// The same of the place that is asked about, and not of a call on a way to it.
+    fn itself(&self, spot: Spot) -> (Ways<'p, 'f>, GoesOn) {
+        self.here(spot)
+    }
 
     /// Why it is not known what the other runs do, where a spot runs a function for each of several things.
     fn again(&self, spot: Spot) -> Option<Rc<str>>;
@@ -102,7 +140,7 @@ pub(crate) struct Above<'p, 'f, Q> {
     pub(crate) asks: Q,
     program: &'p Program<'f>,
     bound: Rc<Left>,
-    known: RefCell<HashMap<usize, Said<'p, 'f>>>,
+    known: RefCell<HashMap<Start, Said<'p, 'f>>>,
 }
 
 impl<'p, 'f, Q: Asks<'p, 'f>> Above<'p, 'f, Q> {
@@ -117,7 +155,7 @@ impl<'p, 'f, Q: Asks<'p, 'f>> Above<'p, 'f, Q> {
 
     /// What all ways to `spot` say.
     pub(crate) fn ways(&self, spot: Spot) -> Ways<'p, 'f> {
-        self.ways_from(spot.body, |asks| asks.here(spot))
+        self.ways_from(spot.body, |asks| asks.itself(spot))
     }
 
     /// The same of a place in `body`, where `here` tells what the ways inside of it say.
@@ -132,30 +170,34 @@ impl<'p, 'f, Q: Asks<'p, 'f>> Above<'p, 'f, Q> {
             return cut();
         }
         let (mut ways, goes_on) = here(&self.asks);
-        if goes_on.is_over() {
-            return ways;
+        for (start, goes_on) in goes_on.from(body) {
+            let known = self.known.borrow().contains_key(&start);
+            if !known && !self.work_out(start) {
+                ways.add(cut());
+                return ways;
+            }
+            if let Some(said) = self.known.borrow().get(&start) {
+                ways.add(self.at_the_top(said.through(&goes_on)));
+            }
         }
-        let known = self.known.borrow().contains_key(&body);
-        if !known && !self.work_out(body) {
-            ways.add(cut());
-            return ways;
+        ways
+    }
+
+    /// What the ways say in the end, also those that come from a function which nothing leads to.
+    fn at_the_top(&self, said: Said<'p, 'f>) -> Ways<'p, 'f> {
+        let mut ways = said.ways;
+        let top = |body| {
+            let why = self.asks.top(body);
+            Ways::no(move || why.clone())
+        };
+        if let Some(body) = said.top {
+            ways.add(top(body));
         }
-        if let Some(said) = self.known.borrow().get(&body) {
-            let said = said.through(&goes_on);
-            ways.add(said.ways);
-            let top = |body| {
-                let why = self.asks.top(body);
-                Ways::no(move || why.clone())
-            };
-            if let Some(body) = said.top {
-                ways.add(top(body));
-            }
-            if let Some((body, call)) = &said.top_behind {
-                ways.add(top(*body).unless(call));
-            }
-            if let Some((body, by)) = said.top_perhaps {
-                ways.add(top(body).perhaps(by.why(self.program)));
-            }
+        if let Some((body, call)) = &said.top_behind {
+            ways.add(top(*body).unless(call));
+        }
+        if let Some((body, by)) = said.top_perhaps {
+            ways.add(top(body).perhaps(by.why(self.program)));
         }
         ways
     }
@@ -166,15 +208,16 @@ impl<'p, 'f, Q: Asks<'p, 'f>> Above<'p, 'f, Q> {
             .take(1 + self.program.bodies[body].blocks().len() / 64);
     }
 
-    /// Finds what the ways up to the start of `body` say, and of each function on them; false where the bound ends it.
-    fn work_out(&self, body: usize) -> bool {
+    /// Finds what the ways up to this start say, and of each function on them; false where the bound ends it.
+    fn work_out(&self, first: Start) -> bool {
         let mut known = self.known.borrow_mut();
-        let mut new = HashMap::from([(body, Said::default())]);
+        let mut new = HashMap::from([(first, Said::default())]);
         // For each function those from which a way goes on through it.
-        let mut below: HashMap<usize, Vec<(usize, Goes)>> = HashMap::new();
-        let mut order = vec![body];
+        let mut below: HashMap<Start, Vec<(Start, Goes)>> = HashMap::new();
+        let mut order = vec![first];
         let mut at = 0;
-        while let Some(&body) = order.get(at) {
+        while let Some(&start) = order.get(at) {
+            let Start { body, failing } = start;
             at += 1;
             let mut said = Said::default();
             let up = self.asks.up(body);
@@ -197,32 +240,34 @@ impl<'p, 'f, Q: Asks<'p, 'f>> Above<'p, 'f, Q> {
                 let again = up.each.then(|| self.asks.again(place)).flatten();
                 said.ways
                     .add(again.map(Ways::of_other_runs).unwrap_or_default());
-                let (ways, goes_on) = self.asks.here(place);
+                let (ways, goes_on) = match failing {
+                    true => self.asks.failing(place),
+                    false => self.asks.here(place),
+                };
                 said.ways.add(match by {
                     Some(by) => ways.perhaps(by.why(self.program)),
                     None => ways,
                 });
-                if goes_on.is_over() {
-                    continue;
+                for (over, on) in goes_on.from(place.body) {
+                    let goes = Goes { on, by };
+                    if let Some(known) = known.get(&over) {
+                        said.take(known.up_to(&goes, self.program));
+                        continue;
+                    }
+                    below.entry(over).or_default().push((start, goes));
+                    new.entry(over).or_insert_with(|| {
+                        order.push(over);
+                        Said::default()
+                    });
                 }
-                let goes = Goes { on: goes_on, by };
-                if let Some(over) = known.get(&place.body) {
-                    said.take(over.up_to(&goes, self.program));
-                    continue;
-                }
-                below.entry(place.body).or_default().push((body, goes));
-                new.entry(place.body).or_insert_with(|| {
-                    order.push(place.body);
-                    Said::default()
-                });
             }
-            new.insert(body, said);
+            new.insert(start, said);
         }
         // Each grows a few times at most, so this ends, also where functions run one another in a circle.
         let mut todo = order;
-        while let Some(body) = todo.pop() {
-            let over = new.get(&body).cloned().unwrap_or_default();
-            for (below, goes) in below.get(&body).into_iter().flatten() {
+        while let Some(start) = todo.pop() {
+            let over = new.get(&start).cloned().unwrap_or_default();
+            for (below, goes) in below.get(&start).into_iter().flatten() {
                 if let Some(said) = new.get_mut(below)
                     && said.take(over.up_to(goes, self.program))
                 {
@@ -301,6 +346,20 @@ impl<'p, 'f> Said<'p, 'f> {
                 let call = Rc::clone(call);
                 said.ways.add(Ways::open(move || call.to_string()));
             }
+        }
+        if let Some(past) = &goes_on.past {
+            let over = self.clone();
+            said.take(Self {
+                ways: over.ways.turned_aside(past),
+                ..over
+            });
+        }
+        if let Some(by) = &goes_on.failing {
+            let over = self.clone();
+            said.take(Self {
+                ways: over.ways.named(by),
+                ..over
+            });
         }
         said
     }

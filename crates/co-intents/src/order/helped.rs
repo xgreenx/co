@@ -75,7 +75,7 @@ impl Helped {
 
 /// What a function answers on one of its ways.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-enum Said<'f> {
+pub(crate) enum Said<'f> {
     /// This case.
     Is(&'f str),
     /// What the call at the end of this block answered.
@@ -357,7 +357,11 @@ impl<'f> Behind<'_, 'f> {
 impl<'f> Code<'f> {
     /// What a block sets as the answer of its function, if anything; `of` is that of the program, where an answer is
     /// followed through functions of ours too.
-    fn said(&self, of: Option<(&Program<'f>, usize)>, block: usize) -> Option<Said<'f>> {
+    pub(crate) fn said(
+        &self,
+        of: Option<(&Program<'f>, usize)>,
+        block: usize,
+    ) -> Option<Said<'f>> {
         let one = &self.blocks()[block];
         if let End::Call(call) = &one.end
             && call.result.local == 0

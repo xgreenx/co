@@ -64,7 +64,7 @@ must  arg divisor compared
 
 An async function counts as run where an `.await` waits for it, so each of these is followed through an `.await` too.
 
-What it can't tell: what a future does that is handed on, as to a `spawn`, or runs beside another, as in a `select!`; whether two calls are about the same thing, whether a value or a text is right, and anything of TypeScript or Solidity.
+What it can't tell: whether a loop comes to a place behind a branch, which hangs on values; what a future does that is handed on, as to a `spawn`, or runs beside another, as in a `select!`; whether two calls are about the same thing, whether a value or a text is right, and anything of TypeScript or Solidity.
 
 A check has one line `find`, any number of lines `where`, which all have to hold for a place that is meant, and any number
 of lines `must`. Without one it lists the places with their code, and ends with 0 where there is one and with 3 where there
@@ -97,7 +97,7 @@ with its group, and a no that rests on it is not known; a group of which the cod
 | `then <step>` | … from the place onwards does it; one that fails early counts too |
 | `in F`, `in crates/x/` | … comes through the function; the place lies in that folder |
 | `changed` | behind `where` alone: the change touched the place's line or the function that holds it, by lines that it took out too |
-| `in a loop` | … runs in a loop; of a way out: it leaves one |
+| `in a loop` | … runs in a loop, one around the place itself or one that comes to it on each round; of a way out: it leaves one |
 | `arg A from <source>` | … makes the argument or the field `A`, by its name or its number from 1, of that in all its parts: a step, `const C` or `a fixed value`. A named constant counts by its name and by its value, and so does the same value written out, where the constant is of ours and one number or text |
 | `arg A compared` | … branches by the argument `A`, or the code fixes it |
 | `arg A at most <limit>`, `less than`, `at least`, `more than` | … leaves `A` only what stands so to the limit: `const C`, `a fixed value`, `call of F` or `read of T.f`, of whichever value |
@@ -121,6 +121,12 @@ by it on each way counts for `compared`; for a limit it is not known there. Nor 
 calculated, as `n % 8`. What a loop over `0..n` gives is less than `n`. Two elements of one list
 are not told apart: a look at `all[i]` counts for a copy of it alone, as `let one = all[i]`. That a value was compared does
 not say that the limit is the right one.
+
+A loop that stands around the place itself counts, whatever branches it has. One further up counts where each of its rounds
+comes to the place. Where a branch on the way may turn a round aside, it can't be told, and the answer names that branch:
+which way the code takes there hangs on values, which are not followed. A failure on the way, as by a `?`, is such a branch
+only where the loop goes on after it. So a place may be a no in the loop itself and not known once it is moved into a
+function that the loop calls behind an `if`.
 
 A `crash` has values of its own for `arg`: `index` and `length`, `range`, `divisor` and `number`, `left` and `right`. One
 that the code alone shows to fit is no place, such as a division by 2. A borrowed number that is divided or added counts
