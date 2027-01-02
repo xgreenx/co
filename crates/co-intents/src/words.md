@@ -62,7 +62,9 @@ find  crash of division
 must  arg divisor compared
 ```
 
-What it can't tell: the order of steps inside async code, whether two calls are about the same thing, whether a value or a text is right, and anything of TypeScript or Solidity.
+An async function counts as run where an `.await` waits for it, so each of these is followed through an `.await` too.
+
+What it can't tell: what a future does that is handed on, as to a `spawn`, or runs beside another, as in a `select!`; whether two calls are about the same thing, whether a value or a text is right, and anything of TypeScript or Solidity.
 
 A check has one line `find`, any number of lines `where`, which all have to hold for a place that is meant, and any number
 of lines `must`. Without one it lists the places with their code, and ends with 0 where there is one and with 3 where there
@@ -113,9 +115,10 @@ runs the function. A value of which only a part is from there is a no for `not`,
 
 A value is compared where an `if`, a guard or a `match` is by it, or by a plain copy of it in a type that has room for
 it. A fixed value, the limit itself, `min`, `max` and `clamp` say as much as a branch does. It is a no where a way brings
-a value that nothing bounds, up to a function that nobody calls. It is not known where a part of it is compared, something
-that is worked out of it, or it in a function that is given it, and where it may have changed since. A limit is not known
-either where the value is calculated, as `n % 8`. What a loop over `0..n` gives is less than `n`. Two elements of one list
+a value that nothing bounds, up to a function that nobody calls. It is not known where a part of it is compared, or
+something that is worked out of it, and where it may have changed since. A function of ours that is given it and branches
+by it on each way counts for `compared`; for a limit it is not known there. Nor is a limit known where the value is
+calculated, as `n % 8`. What a loop over `0..n` gives is less than `n`. Two elements of one list
 are not told apart: a look at `all[i]` counts for a copy of it alone, as `let one = all[i]`. That a value was compared does
 not say that the limit is the right one.
 

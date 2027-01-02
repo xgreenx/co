@@ -218,8 +218,8 @@ impl<'f> Code<'f> {
         if !call.result.steps.is_empty() {
             return Decided::default();
         }
-        let first = Holds {
-            local: call.result.local,
+        let first = |local| Holds {
+            local,
             way: Vec::new(),
             whole: true,
             turned: false,
@@ -227,8 +227,10 @@ impl<'f> Code<'f> {
             asks: None,
             swapped: false,
         };
-        let mut seen = BTreeSet::from([first.clone()]);
-        let mut todo = vec![first];
+        let answers = self.answers_of(block);
+        let answers = answers.unwrap_or_else(|| vec![call.result.local]);
+        let mut todo: Vec<_> = answers.into_iter().map(first).collect();
+        let mut seen: BTreeSet<_> = todo.iter().cloned().collect();
         let mut lies = Lies::Alone;
         let mut branches = Branches {
             case,

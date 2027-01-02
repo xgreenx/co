@@ -2,7 +2,9 @@
 
 pub(crate) use crate::facts::Spot;
 use crate::{
+    above::Up,
     answer::At,
+    awaits::Wait,
     change::Touched,
     closures::Ran,
     facts::{
@@ -127,6 +129,8 @@ struct Kept<'f> {
     round: OnceCell<Option<String>>,
     uses: OnceCell<Groups<Used>>,
     ran: OnceCell<Ran>,
+    waits: OnceCell<Vec<Wait>>,
+    waited: OnceCell<Rc<Up>>,
 }
 
 /// Where a body is run.
@@ -146,7 +150,8 @@ impl Runs {
         self.sure.is_empty() && self.perhaps.is_empty()
     }
 
-    fn all(&self) -> impl Iterator<Item = &Spot> {
+    /// The calls of both kinds.
+    pub(crate) fn all(&self) -> impl Iterator<Item = &Spot> {
         self.sure.iter().chain(&self.perhaps)
     }
 }
@@ -288,12 +293,16 @@ impl<'f> Code<'f> {
         &self.inside().locals
     }
 
-    /// Where the code goes from the end of a block.
+    /// Where the code goes from the end of a block. What an `.await` runs until its answer is there is one call, so the way
+    /// back to ask again is none.
     pub(crate) fn next(&self, block: usize) -> Vec<usize> {
         match &self.blocks()[block].end {
             End::Call(call) => call.next.into_iter().collect(),
             End::Switch { values, other, .. } => {
-                values.iter().map(|(_, to)| *to).chain([*other]).collect()
+                let all = values.iter().map(|(_, to)| *to).chain([*other]);
+                let waits = self.waits();
+                all.filter(|to| !waits.iter().any(|wait| wait.again == (block, *to)))
+                    .collect()
             }
             End::Drop { next, .. } | End::Go(next) => vec![*next],
             End::Return | End::Dead => Vec::new(),
@@ -352,44 +361,17 @@ impl<'f> Code<'f> {
 
     /// Whether `block` may run a second time, other than to wait for an answer.
     pub(crate) fn repeats(&self, block: usize) -> bool {
-        let waits = self.waits();
-        let mut seen = vec![false; self.blocks().len()];
-        let mut todo = vec![block];
-        while let Some(from) = todo.pop() {
-            for to in self.next(from) {
-                if to == block && !waits.contains(&(from, to)) {
-                    return true;
-                }
-                if !waits.contains(&(from, to)) && !mem::replace(&mut seen[to], true) {
-                    todo.push(to);
-                }
-            }
-        }
-        false
+        self.behind(block)[block]
     }
 
-    /// The ways from one block to the next on which an `.await` goes back to ask again.
-    fn waits(&self) -> BTreeSet<(usize, usize)> {
-        if self.facts.kind != Kind::Async {
-            return BTreeSet::new();
-        }
-        let polls = self.calls();
-        let polls = polls.filter(|(_, call)| names::fits("Future::poll", call.to));
-        let asked = polls.flat_map(|(_, call)| self.uses(call.result.local));
-        let asked = asked.filter_map(|used| {
-            let write = self.blocks()[used.block].writes.get(used.at)?;
-            matches!(write.makes, Makes::VariantOf(_)).then_some(write.to.local)
-        });
-        let branches = asked.flat_map(|local| self.uses(local));
-        let waits = branches.filter_map(|used| match &self.blocks()[used.block].end {
-            End::Switch { values, other, .. } => {
-                // `Ready` is the first case of `Poll`, `Pending` the second.
-                let pending = values.iter().find(|(number, _)| *number == "1");
-                Some((used.block, pending.map_or(*other, |(_, to)| *to)))
-            }
-            _ => None,
-        });
-        waits.collect()
+    /// Where async code waits for a future.
+    pub(crate) fn waits(&self) -> &[Wait] {
+        self.kept().waits.get_or_init(|| self.all_waits())
+    }
+
+    /// Where the future of this async body is waited for, which is worked out by `make` once.
+    pub(crate) fn waited_by(&self, make: impl FnOnce() -> Rc<Up>) -> &Rc<Up> {
+        self.kept().waited.get_or_init(make)
     }
 
     /// All that it reads, each with its place.
@@ -560,14 +542,16 @@ impl<'f> Code<'f> {
 
     /// The place of this body that `place` leads to through a borrow which may change it.
     pub(crate) fn borrowed(&self, place: &Place<&'f str>) -> Option<Place<&'f str>> {
-        let [Step::Behind, rest @ ..] = place.steps.as_slice() else {
-            return None;
-        };
+        match place.steps.first() {
+            Some(Step::Behind) => self.lent_by(place),
+            _ => None,
+        }
+    }
+
+    /// The same where `place` is read: what such a borrow is, is what it leads to.
+    pub(crate) fn lent_by(&self, place: &Place<&'f str>) -> Option<Place<&'f str>> {
         let of = self.borrows().get(&place.local)?;
-        Some(Place {
-            local: of.local,
-            steps: [&of.steps, rest].concat(),
-        })
+        Some(of.lending(&place.steps))
     }
 
     /// Where each local is given something, by block and place there.
@@ -860,29 +844,47 @@ impl<'f> Code<'f> {
                 && write.to.local > self.facts.args
                 && self.is_given_once(write.to.local)
             {
-                // A borrow of what a borrow points to lends the same.
-                let from = match from.steps.as_slice() {
-                    [Step::Behind] => Place {
-                        local: from.local,
-                        steps: Vec::new(),
-                    },
-                    _ => from.clone(),
-                };
-                first.entry(write.to.local).or_insert(from);
+                first.entry(write.to.local).or_insert_with(|| from.clone());
             }
         }
         let last = first.iter().filter_map(|(local, from)| {
-            let mut place = from;
+            let mut place = from.clone();
             // Each borrow is written once, so a second look at one ends the way.
             for _ in 0..=first.len() {
-                match first.get(&place.local) {
-                    Some(from) if self.changes(place) => place = from,
-                    _ => return Some((*local, place.clone())),
-                }
+                let Some(from) = first.get(&place.local) else {
+                    if self.leads_elsewhere(&place) {
+                        return None;
+                    }
+                    // A borrow of what a borrow points to lends the same.
+                    if place.steps == [Step::Behind] {
+                        place.steps.clear();
+                    }
+                    return Some((*local, place));
+                };
+                place = from.lending(&place.steps);
             }
             None
         });
         last.collect()
+    }
+
+    /// Whether a borrow on the way to `place` is given another value, so that the place is not always the same.
+    fn leads_elsewhere(&self, place: &Place<&'f str>) -> bool {
+        let Some(last) = place.steps.iter().rposition(|step| *step == Step::Behind)
+        else {
+            return false;
+        };
+        let way = &place.steps[..last];
+        let given = self.given_at(place.local).iter().filter(|(block, at)| {
+            let block = &self.blocks()[*block];
+            let to = match (block.writes.get(*at), &block.end) {
+                (Some(write), _) => &write.to,
+                (None, End::Call(call)) => &call.result,
+                (None, _) => return true,
+            };
+            way.starts_with(&to.steps)
+        });
+        given.count() + usize::from((1..=self.facts.args).contains(&place.local)) > 1
     }
 }
 
@@ -895,6 +897,8 @@ pub struct Program<'f> {
     types: HashMap<&'f str, Type<&'f str>>,
     by_path: HashMap<&'f str, Vec<usize>>,
     elsewhere: OnceCell<HashMap<&'f str, Vec<usize>>>,
+    /// The functions and closures that run one which they were handed or took from around them.
+    pub(crate) asking: OnceCell<HashSet<&'f str>>,
     /// The bodies that each function is written in, its closures among them.
     by_item: OnceCell<HashMap<&'f str, Vec<usize>>>,
     /// The bodies that may run a function which nothing in them names.
@@ -982,6 +986,7 @@ impl<'f> Program<'f> {
             rules: RefCell::new(HashMap::new()),
             functions: OnceCell::new(),
             own: OnceCell::new(),
+            asking: OnceCell::new(),
             shared: OnceCell::new(),
             lacks: Vec::new(),
             touched: None,
@@ -1096,6 +1101,20 @@ impl<'f> Program<'f> {
                 })
             })
             .collect()
+    }
+
+    /// Where a call runs a function that it does not name, or hands on what may run one: what `list` of each crate has.
+    pub(crate) fn running(
+        &self,
+        list: impl Fn(&Index) -> &[Spot],
+    ) -> impl Iterator<Item = Spot> {
+        self.crates.iter().flat_map(move |home| {
+            let spots = list(home.facts.index()).iter();
+            spots.map(|spot| Spot {
+                body: home.first + spot.body,
+                ..*spot
+            })
+        })
     }
 
     fn numbers(&self, path: &str, list: impl Fn(&Index) -> &Lists<usize>) -> Vec<usize> {
@@ -1379,6 +1398,11 @@ impl<'f> Program<'f> {
     /// Where a function is handed on as a value.
     pub(crate) fn handed(&self, path: &str) -> Vec<Spot> {
         self.spots(path, |index| &index.handed)
+    }
+
+    /// Where a closure is made.
+    pub(crate) fn closures(&self, path: &str) -> Vec<Spot> {
+        self.spots(path, |index| &index.closures)
     }
 
     /// Where a struct or a variant is made.

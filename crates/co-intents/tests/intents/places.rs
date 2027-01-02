@@ -52,13 +52,13 @@ fn nothing_fails_once_the_write_is_done() {
     );
 }
 
-/// What an async function sets is a future; the ways out of that are others.
+/// What an async function sets is a future; its ways out are those of that one.
 #[test]
-fn the_ways_out_of_an_async_function_are_not_known() {
-    for must in ["an error", "not an error"] {
+fn the_ways_out_of_an_async_function_are_told() {
+    for (must, first, last) in [("an error", Holds, Not), ("not an error", Not, Holds)] {
         assert_eq!(
             says(&format!("find way out of lands\nmust {must}")),
-            told([("lands", Open)])
+            told([("lands", first), ("lands", last)])
         );
     }
 }

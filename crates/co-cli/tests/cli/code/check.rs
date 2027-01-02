@@ -161,6 +161,7 @@ impl Runs for Draft {
             name: None,
             may_change: false,
             holds: false,
+            lends: false,
             tells: false,
         };
         let inside = Inside {

@@ -10,6 +10,7 @@ use super::{
     says_of,
     told,
     written,
+    written_in,
 };
 use co_intents::{
     Answer,
@@ -20,6 +21,7 @@ use co_intents::{
 };
 use std::{
     fs,
+    path::Path,
     sync::LazyLock,
 };
 use tempfile::TempDir;
@@ -27,8 +29,12 @@ use tempfile::TempDir;
 static LIMITS: LazyLock<Vec<u8>> = LazyLock::new(|| written("limits", "lib"));
 
 fn run(lines: &str) -> Answer {
+    run_over(&LIMITS, lines)
+}
+
+fn run_over(limits: &[u8], lines: &str) -> Answer {
     let folder = TempDir::new().expect("a folder");
-    fs::write(folder.path().join("limits.flow"), &*LIMITS).expect("the facts");
+    fs::write(folder.path().join("limits.flow"), limits).expect("the facts");
     let facts = CrateFacts::read(folder.path()).expect("facts");
     let checks = Check::read(&format!("check it\n{lines}")).expect("a check");
     checks[0].run(&Program::new(&facts)).expect("an answer")
@@ -268,10 +274,31 @@ fn the_places_that_may_crash_are_found() {
             "halves",
             "adds",
             "adds_borrowed",
+            "last_of",
+            "last_of_a_type",
+            "shifted_by",
             "turns",
             "part"
         ]
     );
+}
+
+/// Break: tell a sum of a borrowed number as a crash where the build lets it go on.
+#[test]
+fn nothing_overflows_where_the_build_does_not_look() {
+    let here = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/intents");
+    let limits = written_in(
+        Path::new(here),
+        "limits",
+        "lib",
+        &["-C", "overflow-checks=off"],
+    );
+    let of = |kind: &str| {
+        let lines = format!("find crash of {kind}\nmust not in limit");
+        says_of(run_over(&limits, &lines))
+    };
+    assert_eq!(of("overflow"), told([]));
+    assert!(of("division").contains(&("divides_borrowed".to_owned(), Holds)));
 }
 
 #[test]

@@ -48,7 +48,7 @@ impl GoesOn {
         behind: None,
     };
 
-    fn is_over(&self) -> bool {
+    pub(crate) fn is_over(&self) -> bool {
         !self.free && self.behind.is_none()
     }
 }

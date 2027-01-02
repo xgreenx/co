@@ -9,10 +9,15 @@
 //! Once a function is handed on, whatever runs one that the code does not name there may run it: a function out of a
 //! field or a list, behind `dyn`, in a `Drop`, an operator, an iterator, a future or a value made at its first use. Behind
 //! such a call a question about `after` or `then` is a [`Truth::DoesNotHoldUnless`] where one way lacks the step but for
-//! it, and a [`Truth::HoldsUnless`] where all else is known to hold. Behind a call of an async function of ours it is not
-//! known: that makes a future, and the facts do not tell whether somebody waited for it. Six ways are not seen, and an answer
-//! does not count them:
+//! it, and a [`Truth::HoldsUnless`] where all else is known to hold.
 //!
+//! An async function runs where an `.await` waits for it, not where it is called: that counts for a step, for the place of
+//! a call and for the case and the value of an answer. A future that goes elsewhere is not known: one for which nobody
+//! waits there, that is handed on, as to a `spawn`, or that runs beside another, as in a `select!`.
+//!
+//! Seven ways are not seen, and an answer does not count them:
+//!
+//! - that a future is dropped at an `.await` before its end: what stands behind that does not run then
 //! - what a panic hook, a signal handler or `atexit` runs
 //! - what a thread that was started elsewhere runs meanwhile
 //! - that a field is set with the whole of what it lies in, as by `*tip = Tip { .. }`
@@ -34,6 +39,7 @@
 
 mod above;
 mod answer;
+mod awaits;
 mod bound;
 mod cases;
 mod change;

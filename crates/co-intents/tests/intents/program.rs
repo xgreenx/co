@@ -116,7 +116,7 @@ fn two_bodies_with_one_path_both_count() {
     let more = format!("{}\npub fn more() {{}}\n", include_str!("cases.rs"));
     fs::write(source.path().join("cases.rs"), more).expect("the code");
     let folder = facts();
-    let twin = written_in(source.path(), "cases", "lib");
+    let twin = written_in(source.path(), "cases", "lib", &[]);
     fs::write(folder.path().join("twin.flow"), twin).expect("the facts");
     let (code, out, _) = called(folder.path(), FROM_PATH);
     assert_eq!(
@@ -184,7 +184,7 @@ fn facts_of_another_form_are_refused() {
     let err = refused(|bytes| bytes[0] = 99);
     assert_eq!(
         err,
-        "/cases.flow: it holds facts of form 99, and this program reads form 9: have them made anew\n"
+        "/cases.flow: it holds facts of form 99, and this program reads form 10: have them made anew\n"
     );
 }
 

@@ -281,7 +281,9 @@ impl<'f> Walk<'_, 'f> {
             }
             (Keeps::All, 0) => self.passed(lies, spot, &call.result, Vec::new()),
             (Keeps::Said, _) => self.put(&lies.said(), spot, &call.result, Vec::new()),
-            (Keeps::Handed, _) if code.is_closure() => {
+            (Keeps::Handed, _)
+                if code.is_closure() && self.program.caller_of(spot.body).is_none() =>
+            {
                 lies.open(format!("a `?` hands it to whoever runs the closure, {at}"))
             }
             (Keeps::Handed, _) => {

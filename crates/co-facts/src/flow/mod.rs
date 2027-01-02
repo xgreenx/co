@@ -49,7 +49,7 @@ pub const ASKED: &str = "CO_FLOW";
 /// The ending of their file, which stands beside that of the other facts.
 pub const ENDING: &str = "flow";
 /// The number of the form: a file of another one is not read.
-pub const FORM: u32 = 9;
+pub const FORM: u32 = 10;
 /// What stands behind a constant of which only the beginning is kept. The compiler prints a whole one without it.
 pub const CUT: &str = "…";
 /// How many bytes those of one crate may take.
@@ -272,6 +272,7 @@ impl<T> Inside<T> {
             name: one.name.as_ref().map(&mut *to),
             may_change: one.may_change,
             holds: one.holds,
+            lends: one.lends,
             tells: one.tells,
         });
         let locals = locals.collect();
@@ -299,6 +300,8 @@ pub struct Local<T> {
     pub may_change: bool,
     /// Whether its type may hold a borrow.
     pub holds: bool,
+    /// Whether it is a borrow or a pointer through which something may be changed, or its type names one that it holds.
+    pub lends: bool,
     /// Whether it tells how something ended: a `Result`, an `Option` or a `bool`, or a future that gives one.
     pub tells: bool,
 }
@@ -572,6 +575,20 @@ pub struct Place<T> {
     /// The way from it to the part.
     #[serde(deserialize_with = "purse::list")]
     pub steps: Vec<Step<T>>,
+}
+
+impl<T: Clone> Place<T> {
+    /// What `steps` lead to from a borrow of this place.
+    pub fn lending(&self, steps: &[Step<T>]) -> Self {
+        let rest = match steps {
+            [Step::Behind, rest @ ..] => rest,
+            rest => rest,
+        };
+        Self {
+            local: self.local,
+            steps: [&self.steps, rest].concat(),
+        }
+    }
 }
 
 impl<T> Place<T> {

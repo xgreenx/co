@@ -3382,7 +3382,7 @@ pub mod by_traits {
         one.begun();
     }
 
-    pub fn each(all: &[Each]) {
+    pub fn every_one(all: &[Each]) {
         for one in all {
             one.runs("fixed");
             one.begun();
