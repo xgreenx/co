@@ -363,7 +363,8 @@ fn what_the_other_machine_does_not_read_is_not_built_here() -> Outcome {
 }
 
 /// Breaks: build a repository here because the code of its functions is asked for; ask for a file that lies here; keep one that
-/// is not what its name says, or no code; lose the index where one is missing; or keep it without what another try may give.
+/// is not what its name says, or no code; lose the index
+/// where one is missing; read a commit anew more than once for that; or end without another try where the call fails.
 #[test]
 fn the_code_of_functions_comes_from_the_other_machine() -> Outcome {
     let world = World::new()?;
@@ -376,7 +377,8 @@ fn the_code_of_functions_comes_from_the_other_machine() -> Outcome {
     assert!(by.functions);
     assert_eq!(by.target.as_deref(), Some(TARGET));
     let code = |name: &str| Draft::new(name.to_owned()).written();
-    let (one, two) = (code("one")?, code("two")?);
+    let (one, two, three) = (code("one")?, code("two")?, code("three")?);
+    let of_three = name_of(&three);
     let [of_one, of_two, of_none] = [&*one, &*two, b"no code"].map(name_of);
     let shelf = Shelf::of(&world.at("state"), &"acme/station".parse()?);
     let keeps = |names: &[&str]| -> Outcome<String> {
@@ -398,6 +400,7 @@ fn the_code_of_functions_comes_from_the_other_machine() -> Outcome {
     let other = name_of(b"other");
     world.gives(&[(&of_two, &two), (&of_none, b"no code"), (&other, &one)])?;
     let told = keeps(&[&of_one, &of_two, &of_none, &other, &absent])?;
+    assert_eq!(world.orders(), 2, "it is read anew once");
     assert!(!asked()?.contains(&of_one) && asked()?.contains(&of_two));
     for name in [&of_one, &of_two] {
         assert!(
@@ -422,7 +425,22 @@ fn the_code_of_functions_comes_from_the_other_machine() -> Outcome {
     fs::remove_file(world.at("server/code"))?;
     world.answers(&Answered::Index(world.with_code(&[&of_two, &absent])?))?;
     let silent = world.made(&compiler, (Place::Main, &by))?;
-    assert!(matches!(silent, Err(Unmade::ForNow(_))), "{silent:?}");
+    let silent = silent.map_err(|why| why.to_string())?;
+    assert!(silent.may_grow());
+    let told = String::from_utf8(silent.written()?)?;
+    assert!(
+        told.contains(&of_two) && told.contains("its file did not come: "),
+        "{told}"
+    );
+    let orders = world.orders();
+    world.gives(&[(&of_three, &three)])?;
+    world.answers(&Answered::Index(world.with_code(&[&of_two, &of_three])?))?;
+    let again = world.made(&compiler, (Place::Main, &by))?;
+    let again = again.map_err(|why| why.to_string())?;
+    assert!(
+        !again.may_grow() && String::from_utf8(again.written()?)?.contains(&of_three)
+    );
+    assert_eq!(world.orders(), orders, "it is not read anew");
     world.answers(&Answered::Index(world.index()?))?;
     let without = world.made(&compiler, (Place::Main, &by))?;
     assert!(

@@ -30,6 +30,7 @@ use co_callers::{
     Question,
     ReadBy,
     Shelf,
+    WithCode,
 };
 use co_command::names::Names;
 use co_core::{
@@ -230,38 +231,42 @@ impl AwayCompiler {
             words: &words,
         };
         if let Some(packed) = reads.given(&wanted, MOST_PACKED)? {
-            match reads_as(&packed) {
-                Ok(answered) => return self.with_code(answered, (&reads, &wanted)),
+            let why = match reads_as(&packed) {
+                Ok(answered) => match self.with_code(answered, (&reads, &wanted))? {
+                    (answered, false) => return Ok(answered),
+                    (_, true) => "the code of a crate is not there as it says".to_owned(),
+                },
                 // The answer may be good.
                 Err(why @ NotRead::Git(_)) => return Err(why.into()),
-                Err(why) => {
-                    tracing::warn!(%repo, commit = %read.commit, %why, "the other machine reads a commit anew: its answer is refused");
-                    reads.forgets(&wanted)?;
-                }
-            }
+                Err(why) => why.to_string(),
+            };
+            tracing::warn!(%repo, commit = %read.commit, %why, "the other machine reads a commit anew: its answer is refused");
+            reads.forgets(&wanted)?;
         }
         reads.read(&wanted, || self.brings(co))?;
         let packed = reads.given(&wanted, MOST_PACKED)?;
         let packed = packed.ok_or_else(|| {
             Refusal::new("the other machine read it, and has no answer of it")
         })?;
-        self.with_code(reads_as(&packed)?, (&reads, &wanted))
+        // Another build would leave the same.
+        let (answered, _) = self.with_code(reads_as(&packed)?, (&reads, &wanted))?;
+        Ok(answered)
     }
 
-    /// `answered` with the files of its functions' code, of which those alone come over that this machine has not.
+    /// `answered` with the files of its functions' code, of which those alone come over that this machine has not, and whether
+    /// one of them was not there as the answer says.
     fn with_code(
         &self,
         answered: Answered,
         (reads, wanted): (&Reads<'_>, &Wanted<'_>),
-    ) -> Result<Answered, Refusal> {
+    ) -> Result<(Answered, bool), Refusal> {
         let Answered::Index(index) = answered else {
-            return Ok(answered);
+            return Ok((answered, false));
         };
         let shelf = Shelf::of(&self.state, wanted.of.repo);
-        let index = index.bringing(&shelf, |names, most| {
-            reads.code(wanted, names, most).map_err(Refusal::from)
-        })?;
-        Ok(Answered::Index(index))
+        let WithCode { index, is_astray } =
+            index.bringing(&shelf, |names, most| reads.code(wanted, names, most))?;
+        Ok((Answered::Index(index), is_astray))
     }
 
     /// Has the other machine build the program of this version, unless it stands there. No other commit's is built for a caller

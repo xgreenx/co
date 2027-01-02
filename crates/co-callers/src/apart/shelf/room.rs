@@ -7,6 +7,7 @@ use std::{
         BTreeSet,
     },
     env,
+    fmt::Display,
     fs,
     io::ErrorKind,
     path::{
@@ -147,43 +148,67 @@ impl Shelf {
     }
 }
 
+/// An index that another machine made, once the code of its crates came.
+#[derive(Debug)]
+pub struct WithCode {
+    /// It.
+    pub index: Index,
+    /// Whether a file was missing there, or not what its name says: the commit may be read anew.
+    pub is_astray: bool,
+}
+
 impl Index {
     /// The index that another machine made, with the files of its crates' code: those that `shelf` holds, and of the others,
-    /// by their names, what `asks` gives in no more than so many bytes. A crate whose file is not among them, or is not what
-    /// its name says, has no code, and the index says why. Where `asks` fails another try may give all.
-    pub fn bringing<E: From<ShelfError>>(
+    /// by their names, what `asks` gives in no more than so many bytes. A crate whose file does not come, or is not what its
+    /// name says, has no code, and the index says why. Where `asks` fails, the index waits for another try.
+    pub fn bringing<E: Display>(
         mut self,
         shelf: &Shelf,
         asks: impl FnOnce(&[String], u64) -> Result<BTreeMap<String, Vec<u8>>, E>,
-    ) -> Result<Index, E> {
+    ) -> Result<WithCode, ShelfError> {
         let names = self.flow_names();
         if names.is_empty() {
-            return Ok(self);
+            return Ok(WithCode {
+                index: self,
+                is_astray: false,
+            });
         }
         let folder = tempfile::tempdir().map_err(failed(&env::temp_dir()))?;
-        let mut lacking = names;
-        lacking.retain(|name| !shelf.lends(name, folder.path()));
+        let lacking: BTreeSet<FlowName> = names
+            .into_iter()
+            .filter(|name| !shelf.lends(name, folder.path()))
+            .collect();
         let room = shelf.read_by().limits.facts();
-        let came = match lacking.is_empty() {
-            true => BTreeMap::new(),
-            false => {
-                let asked: Vec<String> =
-                    lacking.iter().map(FlowName::to_string).collect();
-                asks(&asked, room)?
+        let asked: Vec<String> = lacking.iter().map(FlowName::to_string).collect();
+        let came = match asked.is_empty() {
+            true => Ok(BTreeMap::new()),
+            false => asks(&asked, room),
+        };
+        let mut lost = BTreeMap::new();
+        let is_astray = match came {
+            Ok(came) => {
+                let mut staging = Staging::at(folder.path().to_owned(), room);
+                for name in lacking {
+                    let file = came.get(&name.to_string());
+                    if let Err(why) = name.brought(file, &mut staging) {
+                        lost.insert(name, why.to_string());
+                    }
+                }
+                !lost.is_empty()
+            }
+            Err(why) => {
+                tracing::warn!(commit = %self.commit, %why, "the code of crates did not come");
+                let why = format!("its file did not come: {why}");
+                lost.extend(lacking.into_iter().map(|name| (name, why.clone())));
+                self = self.waits_on();
+                false
             }
         };
-        let mut staging = Staging::at(folder.path().to_owned(), room);
-        let mut lost = BTreeMap::new();
-        for name in lacking {
-            if let Err(why) = name.brought(came.get(&name.to_string()), &mut staging) {
-                lost.insert(name, why.to_string());
-            }
-        }
-        if !lost.is_empty() {
-            tracing::warn!(commit = %self.commit, lost = lost.len(), "the code of crates did not come");
-        }
         self.lose(&lost);
-        Ok(self.laid_in(folder.keep()))
+        Ok(WithCode {
+            index: self.laid_in(folder.keep()),
+            is_astray,
+        })
     }
 }
 

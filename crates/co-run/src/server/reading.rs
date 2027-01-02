@@ -16,7 +16,10 @@ use std::{
         self,
         Read as _,
     },
-    path::PathBuf,
+    path::{
+        Path,
+        PathBuf,
+    },
     process::Command,
 };
 
@@ -114,6 +117,24 @@ impl Answer {
         Ok(Fate::Ended(0))
     }
 
+    /// Takes the files that its build left in `laid`. Those of another build of the commit stay: its answer may stand already.
+    fn keeps_code(&self, laid: &Path) -> io::Result<()> {
+        // A link in the place of the folder is none.
+        if !laid.symlink_metadata().is_ok_and(|about| about.is_dir()) {
+            return Ok(());
+        }
+        let code = self.code();
+        fs::create_dir_all(&code)?;
+        for one in fs::read_dir(laid)? {
+            let one = one?;
+            let name = one.file_name().into_string().ok();
+            if let Some(name) = name.and_then(|name| CodeName::try_from(name).ok()) {
+                fs::rename(one.path(), code.join(name.as_str()))?;
+            }
+        }
+        Ok(())
+    }
+
     /// Lets it go, with the files beside it.
     pub(crate) fn is_let_go(&self) -> Result<Fate, ServerError> {
         let gone = fs::remove_file(&self.0).if_there();
@@ -135,12 +156,7 @@ impl Answer {
             fs::create_dir_all(folder)?;
             let mut new = NamedTempFile::new_in(folder)?;
             io::copy(&mut answer, &mut new)?;
-            let (laid, code) = (made.with_extension(CODE), self.code());
-            code.remove_own()?;
-            // A link in the place of the folder is none.
-            if laid.symlink_metadata().is_ok_and(|about| about.is_dir()) {
-                fs::rename(&laid, &code)?;
-            }
+            self.keeps_code(&made.with_extension(CODE))?;
             new.persist(&self.0)?;
             Ok(())
         };
