@@ -45,10 +45,7 @@ use crate::{
         Company,
         CompanyError,
     },
-    plan::{
-        HandFile,
-        Rewrite,
-    },
+    plan::Rewrite,
 };
 
 /// What a write of a plan says of what its rows do otherwise than the owner's orders.
