@@ -329,6 +329,7 @@ pub(crate) fn verdict(on: &str) -> Verdict {
         act: None,
         taken: None,
         rounds: Vec::new(),
+        from_summary: false,
     }
 }
 

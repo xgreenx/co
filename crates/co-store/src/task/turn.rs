@@ -861,10 +861,11 @@ impl Task {
             .verdict()
             .map(|v| {
                 format!(
-                    " · {}{}{}{}",
+                    " · {}{}{}{}{}",
                     v.decision,
                     Verdict::claims(&v.checks),
                     v.place(),
+                    v.basis(),
                     v.given_on()
                 )
             })

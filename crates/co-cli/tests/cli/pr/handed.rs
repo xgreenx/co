@@ -1428,6 +1428,7 @@ fn a_review_is_opened_as_its_reader_would_take_it() -> Result<(), Box<dyn Error>
         length: fs::metadata(heard.transcript())?.len(),
         commands: Vec::new(),
         left: Vec::new(),
+        crowded: None,
     };
     reader.lands(came(folder), &laid)?;
     let own = heard.takes(&checkout.path());
@@ -1510,6 +1511,7 @@ fn a_coworkers_new_words_stand_before_the_change_once_it_is_read_again()
             length: fs::metadata(heard.transcript())?.len(),
             commands: Vec::new(),
             left: Vec::new(),
+            crowded: None,
         };
         Ok(reader.lands(came, &calls)?)
     };

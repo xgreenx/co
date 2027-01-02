@@ -413,6 +413,38 @@ impl Forms<'_> {
         })
     }
 
+    /// Whether the conversation that asks was shortened behind what it was given of `pr` at `head`, and holds no such look whole
+    /// any more. Not outside of a conversation, nor in one that was given nothing of that commit.
+    pub(crate) fn is_from_summary(
+        &self,
+        place: &Company<'_>,
+        pr: &PullRequestRef,
+        head: &Sha,
+    ) -> Result<bool, Refusal> {
+        let Some(conversation) = Conversation::of_env(place.env()) else {
+            return Ok(false);
+        };
+        let Some(Kept { before, last }) = Kept::read(&self.kept(pr, &conversation)?)
+        else {
+            return Ok(false);
+        };
+        let seen = Seen::of(place.home()?, &conversation);
+        let mut is_compacted = false;
+        // The last one may have been for a subagent, whose conversation this is not.
+        for look in [Some(last), before].into_iter().flatten() {
+            if look.head != *head {
+                continue;
+            }
+            match seen.holds(&look) {
+                Ok(()) => return Ok(false),
+                Err(Lost::Compacted) => is_compacted = true,
+                Err(Lost::Unseen) => {}
+                Err(Lost::Unread(error)) => return Err(Refusal::of(error)),
+            }
+        }
+        Ok(is_compacted)
+    }
+
     /// The marks of each part of the text of `pr`, as it is printed first and again.
     fn marks(
         &self,
