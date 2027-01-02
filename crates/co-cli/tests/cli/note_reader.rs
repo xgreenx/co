@@ -79,7 +79,7 @@ const LOG: &str = "tasks/notes/events.jsonl";
 const AT: &str = "2026-12-22T14:00:00+00:00";
 
 /// The message that a note rests on.
-const MESSAGE: &str = "M-74001";
+const MESSAGE: &str = "M-200001";
 
 type Outcome<T = ()> = Result<T, Box<dyn Error>>;
 
