@@ -514,7 +514,7 @@ impl Hands {
 }
 
 /// Those that answer with the same case as what they are given, and with what lies in it.
-const PASSING_WHOLE: [Named; 15] = [
+const PASSING_WHOLE: [Named; 16] = [
     ("IntoFuture", "into_future"),
     ("Option", "as_deref"),
     ("Option", "as_mut"),
@@ -529,6 +529,7 @@ const PASSING_WHOLE: [Named; 15] = [
     ("Result", "inspect"),
     ("Result", "inspect_err"),
     ("Result", "as_deref"),
+    ("Result", "ok"),
     ("Try", "branch"),
 ];
 /// Those that answer with the same case, in which something else may lie.
@@ -540,7 +541,19 @@ const PASSING_CASE: [Named; 5] = [
     ("Result", "map_err"),
 ];
 
-/// What of a case goes through a function of the language.
+/// The two cases that the `bool` of a function of the language tells apart, by `false` and by `true`.
+pub(crate) fn tells(path: &str) -> Option<[&'static str; 2]> {
+    let all = [
+        (("Option", "is_none"), ["Some", "None"]),
+        (("Option", "is_some"), ["None", "Some"]),
+        (("Result", "is_err"), ["Ok", "Err"]),
+        (("Result", "is_ok"), ["Err", "Ok"]),
+    ];
+    let found = all.iter().find(|(name, _)| among(path, &[*name]));
+    found.filter(|_| is_language(path)).map(|(_, cases)| *cases)
+}
+
+/// What of a case goes through a function.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Passes {
     /// The case and what lies in it.

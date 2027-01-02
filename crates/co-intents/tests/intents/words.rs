@@ -81,9 +81,8 @@ fn a_case_is_followed_through_the_branches() {
     assert_eq!(gave("by_const", "Ok"), told([("by_const", Holds)]));
     assert_eq!(gave("by_const", "Ok(false)"), told([("by_const", Not)]));
     assert_eq!(gave("by_const", "Err"), told([("by_const", Not)]));
-    // It is kept in a `bool`, and it stands in a helper.
+    // It is kept in a `bool`.
     assert_eq!(gave("by_bool", "Ok"), told([("by_bool", Open)]));
-    assert_eq!(gave("helped", "Ok"), told([("helped", Open)]));
     // Something else may lie where the answer did, and on one way nobody asked for it.
     assert_eq!(gave("lent_answer", "Ok"), told([("lent_answer", Open)]));
     assert_eq!(
@@ -94,7 +93,7 @@ fn a_case_is_followed_through_the_branches() {
 }
 
 #[test]
-fn an_answer_that_is_thrown_away_has_no_case() {
+fn an_answer_is_asked_by_what_tells_its_cases_apart() {
     let check = "find way out of swallowed\nmust after call of checked";
     let answer = run(check);
     assert_eq!(answer.by_order, ["checked"]);
@@ -104,7 +103,7 @@ fn an_answer_that_is_thrown_away_has_no_case() {
     );
     assert_eq!(
         says(&format!("{check} gave Ok")),
-        told([("swallowed", Open), ("swallowed", Open)])
+        told([("swallowed", Holds), ("swallowed", Not)])
     );
 }
 
@@ -384,4 +383,48 @@ fn a_function_that_is_handed_on_is_of_its_type() {
     };
     assert_eq!(check("clones_texts"), told([("clones_texts", Holds)]));
     assert_eq!(check("clones_ours"), told([("clones_ours", Open)]));
+}
+
+/// A function of ours that gives `Ok` only where the step gave it stands for the step, by whichever case it says so.
+#[test]
+fn a_case_is_followed_into_helpers() {
+    for (function, is) in [
+        ("helped", Holds),
+        ("helped_by_its_answer", Holds),
+        ("helped_twice", Holds),
+        ("helped_by_bool", Holds),
+        ("helped_by_the_other", Not),
+        ("helped_by_is_err", Holds),
+        // It is not asked.
+        ("helped_unasked", Open),
+        ("helped_by_one_that_drops", Open),
+        // It may be given without the step, or another step failed.
+        ("helped_or_not", Open),
+        ("helped_where_more_fails", Open),
+        ("helped_by_one_that_runs_itself", Open),
+        ("helped_by_a_changed_answer", Open),
+    ] {
+        let check = format!(
+            "find call of Db::act\nwhere in {function}\nmust after call of Db::commit gave Ok"
+        );
+        assert_eq!(says(&check), told([(function, is)]));
+    }
+}
+
+/// An answer's case is asked for through what hands it on, and by what tells one case from the other.
+#[test]
+fn a_case_is_followed_through_what_hands_it_on() {
+    for (function, is) in [
+        ("through_ours", Holds),
+        ("through_some", Holds),
+        ("through_one_of_two", Open),
+        ("by_is_ok", Holds),
+        ("by_is_err", Holds),
+        ("by_the_other", Not),
+    ] {
+        let check = format!(
+            "find call of Db::act\nwhere in {function}\nmust after call of Db::commit gave Ok"
+        );
+        assert_eq!(says(&check), told([(function, is)]));
+    }
 }

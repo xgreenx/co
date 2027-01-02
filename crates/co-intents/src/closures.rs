@@ -37,6 +37,28 @@ pub(crate) struct Ran {
     open: Option<String>,
 }
 
+impl Ran {
+    /// Takes in what one use does with the closure at `line`; the local that holds it next, if any.
+    fn takes(&mut self, goes: Goes, spot: Spot, line: &str) -> Option<usize> {
+        match goes {
+            Goes::Runs { many } => {
+                self.places.insert(spot);
+                self.many |= many;
+                None
+            }
+            Goes::On { to, lazy } => {
+                self.lazy |= lazy;
+                Some(to)
+            }
+            Goes::Away(why) => {
+                self.open
+                    .get_or_insert_with(|| format!("the closure at {line} {why}"));
+                None
+            }
+        }
+    }
+}
+
 impl<'f> Program<'f> {
     /// Where the closure with this body runs, as far as the function that makes it tells.
     pub(crate) fn ran(&self, closure: usize) -> &Ran {
@@ -78,21 +100,8 @@ impl<'f> Program<'f> {
                     block: used.block,
                     at: used.at,
                 };
-                match self.goes(code, spot, used.by) {
-                    Goes::Runs { many } => {
-                        ran.places.insert(spot);
-                        ran.many |= many;
-                    }
-                    Goes::On { to, lazy } => {
-                        ran.lazy |= lazy;
-                        todo.push(to);
-                    }
-                    Goes::Away(why) => {
-                        ran.open.get_or_insert_with(|| {
-                            format!("the closure at {line} {why}")
-                        });
-                    }
-                }
+                let goes = self.goes(code, spot, used.by);
+                todo.extend(ran.takes(goes, spot, &line));
             }
         }
         ran

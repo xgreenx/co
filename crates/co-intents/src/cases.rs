@@ -9,6 +9,7 @@ use crate::{
         Value,
     },
     names::{
+        self,
         Passes,
         fits,
     },
@@ -17,26 +18,31 @@ use crate::{
         Code,
         Program,
         Spot,
+        Used,
     },
 };
-use std::collections::{
-    BTreeMap,
-    BTreeSet,
+use std::{
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
+    mem,
 };
 
 /// The cases of what the language has of its own.
-const KNOWN: [&str; 6] = ["Err", "None", "Ok", "Some", "false", "true"];
+pub(crate) const KNOWN: [&str; 6] = ["Err", "None", "Ok", "Some", "false", "true"];
 
 /// A case of an answer, from the outside in: `Ok(true)` is `Ok` and then `true`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Case(pub(crate) Vec<String>);
 
-/// Whether a case that the code names is the one that is asked for; a `?` has names of its own for them.
-fn is_case(named: &str, asked: &str) -> bool {
+/// Whether a case that the code names is the one that is asked for. A `?` has names of its own for them, and `Result::ok`
+/// and `Option::ok_or` turn those of the one type into those of the other.
+pub(crate) fn is_case(named: &str, asked: &str) -> bool {
     named == asked
         || match named {
-            "Continue" => matches!(asked, "Ok" | "Some"),
-            "Break" => matches!(asked, "Err" | "None"),
+            "Continue" | "Ok" | "Some" => matches!(asked, "Ok" | "Some"),
+            "Break" | "Err" | "None" => matches!(asked, "Err" | "None"),
             _ => false,
         }
 }
@@ -89,154 +95,34 @@ struct Holds<'f> {
     local: usize,
     /// The cases that lead to it.
     way: Vec<&'f str>,
+    /// Whether what lies in its case is the answer's too.
+    whole: bool,
     /// Whether it is the opposite.
     turned: bool,
+    /// The two cases that a `bool` tells apart, by `false` and by `true`, where it is not the answer's own.
+    tells: [&'static str; 2],
 }
 
-impl<'f> Code<'f> {
-    /// Where this body branches by the case of what the call at the end of `block` answers.
-    pub(crate) fn decided(
-        &self,
-        program: &Program<'f>,
-        body: usize,
-        block: usize,
-        case: &Case,
-    ) -> Decided {
-        let mut edges: BTreeMap<(usize, usize), Edge> = BTreeMap::new();
-        let End::Call(call) = &self.blocks()[block].end else {
-            return Decided::default();
-        };
-        if !call.result.steps.is_empty() {
-            return Decided::default();
-        }
-        let first = Holds {
-            local: call.result.local,
-            way: Vec::new(),
-            turned: false,
-        };
-        let mut seen = BTreeSet::from([first.clone()]);
-        let mut todo = vec![first];
-        let mut changed = false;
-        while let Some(holds) = todo.pop() {
-            changed |= case.leads(&holds.way) && self.may_hold_another(holds.local);
-            let mut next = Vec::new();
-            for used in self.uses(holds.local) {
-                let Some(way) = self.way_into(used.place(self), &holds.way) else {
-                    continue;
-                };
-                let end = &self.blocks()[used.block];
-                let on = |local| Holds {
-                    local,
-                    way: way.clone(),
-                    turned: holds.turned,
-                };
-                match used.by {
-                    By::Arg(0) => {
-                        if let End::Call(call) = &end.end
-                            && call.result.steps.is_empty()
-                            && match Passes::of(call.to) {
-                                Passes::Whole => true,
-                                Passes::Case => case.0.len() == 1 && way.is_empty(),
-                                Passes::Not => false,
-                            }
-                        {
-                            next.push(on(call.result.local));
-                        }
-                    }
-                    By::Arg(_) => {}
-                    By::Value(_) => {
-                        let write = &end.writes[used.at];
-                        if !write.to.steps.is_empty() {
-                            continue;
-                        }
-                        let to = write.to.local;
-                        match &write.makes {
-                            Makes::Same | Makes::Borrow => next.push(on(to)),
-                            // Of what tells an end, only a `bool` is worked with, and one alone can only be turned.
-                            Makes::Computed
-                                if write.of.len() == 1 && self.locals()[to].tells =>
-                            {
-                                next.push(Holds {
-                                    turned: !holds.turned,
-                                    ..on(to)
-                                });
-                            }
-                            Makes::VariantOf(of) if case.leads(&way) => {
-                                let of = program.type_of(of);
-                                let names = of.map_or(&[][..], |of| &of.variants);
-                                let names: Vec<_> = names
-                                    .iter()
-                                    .map(|one| (one.number, one.name))
-                                    .collect();
-                                for used in self.uses(to) {
-                                    if matches!(used.by, By::Switch) {
-                                        self.branch(
-                                            used.block, &names, case, &way, &mut edges,
-                                        );
-                                    }
-                                }
-                            }
-                            _ => {}
-                        }
-                    }
-                    By::Switch => {
-                        if case.leads(&way) && self.locals()[holds.local].tells {
-                            let names = match holds.turned {
-                                true => [("0", "true"), ("1", "false")],
-                                false => [("0", "false"), ("1", "true")],
-                            };
-                            self.branch(used.block, &names, case, &way, &mut edges);
-                        }
-                    }
-                }
-            }
-            todo.extend(next.into_iter().filter(|one| seen.insert(one.clone())));
-        }
-        if changed {
-            edges.values_mut().for_each(|edge| *edge = Edge::Mixed);
-        }
-        let kept =
-            self.keeps_case(block, &edges)
-                .map(|(block, at)| Spot { body, block, at });
-        Decided { edges, kept }
-    }
+/// The cases of a `bool`.
+const BOOL: [&str; 2] = ["false", "true"];
 
-    /// Whether something else may take the place of what lies in a local: it is given something twice, or may be changed
-    /// through a borrow.
-    fn may_hold_another(&self, local: usize) -> bool {
-        self.given_at(local).len() > 1
-            || self.lent().iter().any(|lent| lent.place.local == local)
-            || !self.perhaps(local).is_empty()
-    }
+/// The branches by the case of one answer.
+struct Branches<'c> {
+    case: &'c Case,
+    edges: BTreeMap<(usize, usize), Edge>,
+}
 
-    /// The cases that lead to a part of an answer; none where the part is no case's.
-    fn way_into(&self, place: &Place<&'f str>, way: &[&'f str]) -> Option<Vec<&'f str>> {
-        let mut way = way.to_vec();
-        let mut of_case = false;
-        for step in &place.steps {
-            match step {
-                Step::Behind => {}
-                Step::Variant(name) => {
-                    way.push(name);
-                    of_case = true;
-                }
-                Step::Field(path) if of_case && fits("0", path) => of_case = false,
-                Step::Field(_) | Step::Part(_) | Step::Element => return None,
-            }
-        }
-        (!of_case).then_some(way)
-    }
-
+impl Branches<'_> {
     /// Takes in what each way out of the branch at the end of `block` says of the case.
-    fn branch(
-        &self,
+    fn take(
+        &mut self,
+        code: &Code<'_>,
         block: usize,
         names: &[(&str, &str)],
-        case: &Case,
         way: &[&str],
-        edges: &mut BTreeMap<(usize, usize), Edge>,
     ) {
-        let End::Switch { values, other, .. } = &self.blocks()[block].end else {
+        let case = self.case;
+        let End::Switch { values, other, .. } = &code.blocks()[block].end else {
             return;
         };
         let (asked, is_last) = (&case.0[way.len()], way.len() + 1 == case.0.len());
@@ -264,8 +150,196 @@ impl<'f> Code<'f> {
                 [Says::Later] => continue,
                 _ => Edge::Mixed,
             };
-            edges.insert((block, target), edge);
+            self.edges.insert((block, target), edge);
         }
+    }
+}
+
+impl<'f> Code<'f> {
+    /// Where this body branches by the case of what the call at the end of `block` answers.
+    pub(crate) fn decided(
+        &self,
+        program: &Program<'f>,
+        body: usize,
+        block: usize,
+        case: &Case,
+    ) -> Decided {
+        let End::Call(call) = &self.blocks()[block].end else {
+            return Decided::default();
+        };
+        if !call.result.steps.is_empty() {
+            return Decided::default();
+        }
+        let first = Holds {
+            local: call.result.local,
+            way: Vec::new(),
+            whole: true,
+            turned: false,
+            tells: BOOL,
+        };
+        let mut seen = BTreeSet::from([first.clone()]);
+        let mut todo = vec![first];
+        let mut changed = false;
+        let mut branches = Branches {
+            case,
+            edges: BTreeMap::new(),
+        };
+        while let Some(holds) = todo.pop() {
+            changed |= case.leads(&holds.way) && self.may_hold_another(holds.local);
+            for used in self.uses(holds.local) {
+                let Some(way) = self.way_into(used.place(self), &holds.way) else {
+                    continue;
+                };
+                let here = Holds {
+                    way,
+                    ..holds.clone()
+                };
+                let on = match used.by {
+                    By::Arg(_) => {
+                        let at = self.end_of(body, used.block);
+                        self.handed_on(program, at, used.by, &here)
+                    }
+                    By::Value(_) => self.written_on(used, &here),
+                    By::Switch => None,
+                };
+                todo.extend(on.filter(|on| seen.insert(on.clone())));
+                self.branches_by(program, used, &here, &mut branches);
+            }
+        }
+        let mut edges = branches.edges;
+        if changed {
+            edges.values_mut().for_each(|edge| *edge = Edge::Mixed);
+        }
+        let kept =
+            self.keeps_case(block, &edges)
+                .map(|(block, at)| Spot { body, block, at });
+        Decided { edges, kept }
+    }
+
+    /// What holds the case once the call at `spot` was given `holds`.
+    fn handed_on(
+        &self,
+        program: &Program<'f>,
+        spot: Spot,
+        by: By,
+        holds: &Holds<'f>,
+    ) -> Option<Holds<'f>> {
+        let (End::Call(call), By::Arg(at)) = (&self.blocks()[spot.block].end, by) else {
+            return None;
+        };
+        let on = Holds {
+            local: call.result.local,
+            ..holds.clone()
+        };
+        let of_first = at == 0 && holds.way.is_empty();
+        if !call.result.steps.is_empty() {
+            return None;
+        }
+        if of_first && let Some(tells) = names::tells(call.to) {
+            return (holds.tells == BOOL).then_some(Holds { tells, ..on });
+        }
+        let passes = match (Passes::of(call.to), at) {
+            (Passes::Not, _) => program.passes(spot.body, call, at),
+            (passes, 0) => passes,
+            _ => Passes::Not,
+        };
+        match passes {
+            Passes::Whole => Some(on),
+            // What lies in the case may be something else there.
+            Passes::Case => holds.way.is_empty().then_some(Holds { whole: false, ..on }),
+            Passes::Not => None,
+        }
+    }
+
+    /// What holds the case once it was written on.
+    fn written_on(&self, used: &Used, holds: &Holds<'f>) -> Option<Holds<'f>> {
+        let write = &self.blocks()[used.block].writes[used.at];
+        let on = Holds {
+            local: write.to.local,
+            ..holds.clone()
+        };
+        let passes = write.to.steps.is_empty();
+        match &write.makes {
+            Makes::Same | Makes::Borrow => passes.then_some(on),
+            // Of what tells an end, only a `bool` is worked with, and one alone can only be turned.
+            Makes::Computed => {
+                let turns = write.of.len() == 1 && self.locals()[write.to.local].tells;
+                let turned = !holds.turned;
+                (passes && turns).then_some(Holds { turned, ..on })
+            }
+            _ => None,
+        }
+    }
+
+    /// Takes in where the code branches by what `holds` holds.
+    fn branches_by(
+        &self,
+        program: &Program<'f>,
+        used: &Used,
+        holds: &Holds<'f>,
+        branches: &mut Branches<'_>,
+    ) {
+        let is_answers = holds.whole || holds.way.is_empty();
+        if !is_answers || !branches.case.leads(&holds.way) {
+            return;
+        }
+        let block = &self.blocks()[used.block];
+        match used.by {
+            By::Value(_) => {
+                let write = &block.writes[used.at];
+                let (Makes::VariantOf(of), []) =
+                    (&write.makes, write.to.steps.as_slice())
+                else {
+                    return;
+                };
+                let of = program.type_of(of);
+                let names = of.map_or(&[][..], |of| &of.variants);
+                let names = names.iter().map(|one| (one.number, one.name));
+                let names: Vec<_> = names.collect();
+                let asked = self.uses(write.to.local).iter();
+                for asked in asked.filter(|asked| matches!(asked.by, By::Switch)) {
+                    branches.take(self, asked.block, &names, &holds.way);
+                }
+            }
+            By::Switch if self.locals()[holds.local].tells => {
+                let [mut no, mut yes] = holds.tells;
+                if holds.turned {
+                    mem::swap(&mut no, &mut yes);
+                }
+                branches.take(self, used.block, &[("0", no), ("1", yes)], &holds.way);
+            }
+            By::Switch | By::Arg(_) => {}
+        }
+    }
+
+    /// Whether something else may take the place of what lies in a local: it is given something twice, or may be changed
+    /// through a borrow.
+    fn may_hold_another(&self, local: usize) -> bool {
+        self.given_at(local).len() > 1 || self.may_be_changed(local)
+    }
+
+    /// Whether what lies in a local may be changed through a borrow.
+    pub(crate) fn may_be_changed(&self, local: usize) -> bool {
+        self.lent().iter().any(|lent| lent.place.local == local)
+            || !self.perhaps(local).is_empty()
+    }
+
+    /// The cases that lead to a part of an answer; none where the part is no case's.
+    fn way_into(&self, place: &Place<&'f str>, way: &[&'f str]) -> Option<Vec<&'f str>> {
+        let mut way = way.to_vec();
+        let mut of_case = false;
+        for step in &place.steps {
+            match step {
+                Step::Behind => {}
+                Step::Variant(name) => {
+                    way.push(name);
+                    of_case = true;
+                }
+                Step::Field(path) if of_case && fits("0", path) => of_case = false,
+                Step::Field(_) | Step::Part(_) | Step::Element => return None,
+            }
+        }
+        (!of_case).then_some(way)
     }
 
     /// Where the ways of a case and of the others, from the call at the end of `block` on, each put something else into a
@@ -319,21 +393,21 @@ impl<'f> Code<'f> {
                 continue;
             }
             for used in self.uses(local) {
-                match used.by {
-                    By::Switch => return true,
-                    By::Value(_) => {
-                        let write = &self.blocks()[used.block].writes[used.at];
-                        let passes = match &write.makes {
-                            Makes::Same | Makes::Borrow | Makes::VariantOf(_) => true,
-                            Makes::Computed => write.of.len() == 1,
-                            _ => false,
-                        };
-                        if passes && write.to.steps.is_empty() {
-                            todo.push(write.to.local);
-                        }
+                let By::Value(_) = used.by else {
+                    if let By::Switch = used.by {
+                        return true;
                     }
-                    By::Arg(_) => {}
-                }
+                    continue;
+                };
+                let write = &self.blocks()[used.block].writes[used.at];
+                let passes = match &write.makes {
+                    Makes::Same | Makes::Borrow | Makes::VariantOf(_) => true,
+                    Makes::Computed => write.of.len() == 1,
+                    _ => false,
+                };
+                todo.extend(
+                    (passes && write.to.steps.is_empty()).then_some(write.to.local),
+                );
             }
         }
         false

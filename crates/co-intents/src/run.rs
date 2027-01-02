@@ -184,7 +184,7 @@ enum Question<'c, 'p, 'f> {
     Onward(Onward<'p, 'f>, Climb<'p, 'f>),
     Below(&'c str),
     InLoop(Climb<'p, 'f>),
-    Given(&'c Name, RefCell<Origin<'p, 'f>>),
+    Given(&'c Name, Box<RefCell<Origin<'p, 'f>>>),
     Error,
     Result(Fate),
     NamesCases(Option<BTreeSet<&'f str>>),
@@ -844,7 +844,7 @@ impl<'p, 'f> Run<'p, 'f> {
                     From::Fixed => Source::fixed(),
                 };
                 let origin = Origin::new(program, source, Rc::clone(&self.bound));
-                Question::Given(which, RefCell::new(origin))
+                Question::Given(which, Box::new(RefCell::new(origin)))
             }
             Ask::Error => Question::Error,
             Ask::Result(fate) => Question::Result(*fate),
@@ -959,7 +959,7 @@ impl<'p, 'f> Run<'p, 'f> {
             Question::Onward(..) if handed => Ways::open(elsewhere),
             Question::Onward(onward, climb) => climb.ways(spot, |at| {
                 match matches!(place.kind, Kind::Whole) && at == spot {
-                    true => onward.from_start(spot.body),
+                    true => onward.through(spot.body),
                     false => onward.behind(at),
                 }
             }),
@@ -1081,22 +1081,6 @@ impl<'f> Code<'f> {
         }
         false
     }
-
-    /// All that it reads, each with its place.
-    fn values(&self) -> impl Iterator<Item = (usize, usize, &Value<&'f str>)> {
-        self.blocks().iter().enumerate().flat_map(|(block, one)| {
-            let writes = one.writes.iter().enumerate();
-            let written = writes
-                .flat_map(move |(at, write)| write.of.iter().map(move |of| (at, of)));
-            let end = match &one.end {
-                End::Call(call) => call.args.as_slice(),
-                End::Switch { on, .. } => std::slice::from_ref(on),
-                End::Drop { .. } | End::Go(_) | End::Return | End::Dead => &[],
-            };
-            let end = end.iter().map(|of| (one.writes.len(), of));
-            written.chain(end).map(move |(at, of)| (block, at, of))
-        })
-    }
 }
 
 impl<'f> Program<'f> {
@@ -1136,15 +1120,14 @@ impl<'f> Program<'f> {
             }
             let at = self.told(spot);
             if let Some(call) = self.call(spot).filter(|_| self.write(spot).is_none()) {
-                all.add(match fits("FromResidual::from_residual", call.to) {
-                    true => Ways::yes(move || format!("a `?` hands on a failure, {at}")),
-                    false => {
-                        let name = short(call.real);
-                        Ways::open(move || {
-                            format!("it hands on what {name} answers, {at}")
-                        })
-                    }
-                });
+                if fits("FromResidual::from_residual", call.to) {
+                    let why = move || format!("a `?` hands on a failure, {at}");
+                    all.add(Ways::yes(why));
+                    continue;
+                }
+                let name = short(call.real);
+                let why = move || format!("it hands on what {name} answers, {at}");
+                all.add(Ways::open(why));
                 continue;
             }
             let Some(write) = self.write(spot) else {
@@ -1194,7 +1177,7 @@ impl<'f> Program<'f> {
         let mut all: BTreeSet<usize> = all.map(|(body, _)| body).collect();
         let mut todo: Vec<usize> = all.iter().copied().collect();
         while let Some(body) = todo.pop() {
-            for (_, _, value) in self.bodies[body].values() {
+            for (_, value) in self.bodies[body].values() {
                 if let Value::Named(path) = value
                     && let Some(named) = self.body(body, path)
                     && all.insert(named)
@@ -1212,28 +1195,25 @@ impl<'f> Program<'f> {
         for body in self.written_in(item) {
             let code = &self.bodies[body];
             for (_, _, write) in code.writes() {
-                match &write.makes {
+                let path = match &write.makes {
                     Makes::Made(path) => {
                         named.insert((*path).to_owned());
+                        continue;
                     }
-                    Makes::VariantOf(path) => {
-                        let variants =
-                            self.type_of(path).map_or(&[][..], |of| &of.variants);
-                        for used in code.uses(write.to.local) {
-                            let End::Switch { values, .. } =
-                                &code.blocks()[used.block].end
-                            else {
-                                continue;
-                            };
-                            let asked = variants.iter().filter(|one| {
-                                values.iter().any(|(number, _)| *number == one.number)
-                            });
-                            named
-                                .extend(asked.map(|one| format!("{path}::{}", one.name)));
-                        }
-                    }
-                    _ => {}
-                }
+                    Makes::VariantOf(path) => path,
+                    _ => continue,
+                };
+                let variants = self.type_of(path).map_or(&[][..], |of| &of.variants);
+                let uses = code.uses(write.to.local).iter();
+                let asked =
+                    uses.filter_map(|used| match &code.blocks()[used.block].end {
+                        End::Switch { values, .. } => Some(values),
+                        _ => None,
+                    });
+                let asked = asked.flatten().filter_map(|(number, _)| {
+                    variants.iter().find(|one| one.number == *number)
+                });
+                named.extend(asked.map(|one| format!("{path}::{}", one.name)));
             }
         }
         let every = of.iter().flat_map(|path| {

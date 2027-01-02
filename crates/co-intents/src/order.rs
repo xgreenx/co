@@ -1,5 +1,7 @@
 //! What is done before a place and behind it.
 
+mod helped;
+
 use crate::{
     bound::Left,
     cases::{
@@ -24,6 +26,11 @@ use crate::{
         Spot,
     },
     truth::Ways,
+};
+use helped::{
+    Helped,
+    Site,
+    Turns,
 };
 use std::{
     cell::RefCell,
@@ -548,7 +555,7 @@ impl<'p, 'f> Order<'p, 'f> {
 /// How far a way through a body has come, before a place.
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 enum Came {
-    /// It has done none of the steps; each bit stands for one that it has done and whose case it has not asked for.
+    /// It has done none of the steps; each bit stands for a call of the body whose answer's case it has not asked for.
     Free(u64),
     Open(Rc<str>),
     Done(Spot),
@@ -593,10 +600,40 @@ pub(crate) struct Before<'p, 'f> {
     pub(crate) gave: Option<Case>,
 }
 
+/// A look at what one block does to a way.
+struct Going<'s> {
+    until: Spot,
+    /// The call at the block's end.
+    call: Spot,
+    /// The function of ours that runs there, where it does a step whose case is asked for.
+    helper: Option<usize>,
+    sites: &'s [Site],
+    /// What some of the ways have come to already.
+    more: Vec<Came>,
+}
+
+impl Going<'_> {
+    /// The way once the call at the block's end has answered, where the case of its answer counts.
+    fn asks(&self, came: Came, step: Option<usize>) -> Came {
+        let Came::Free(asked) = came else {
+            return came;
+        };
+        let block = self.until.block;
+        let bit = self
+            .sites
+            .iter()
+            .position(|site| *site == Site { block, step });
+        match bit.and_then(|bit| 1u64.checked_shl(u32::try_from(bit).ok()?)) {
+            Some(bit) => Came::Free(asked | bit),
+            None => Came::Open("one function asks for too many cases".into()),
+        }
+    }
+}
+
 /// What a way through a branch makes of how far it has come.
 enum Turn {
     Right(Spot),
-    Wrong(u64),
+    Wrong,
     Open(Rc<str>),
 }
 
@@ -607,6 +644,8 @@ pub(crate) struct Behind<'p, 'f> {
     within: BTreeSet<&'f str>,
     /// How far the ways have come at the start of each block of a body.
     known: RefCell<HashMap<usize, Rc<Vec<CameTo>>>>,
+    /// What the ways through a function of ours say; none while that is worked out.
+    helps: RefCell<HashMap<usize, Option<Rc<Helped>>>>,
 }
 
 impl<'p, 'f> Behind<'p, 'f> {
@@ -620,6 +659,7 @@ impl<'p, 'f> Behind<'p, 'f> {
             steps,
             within,
             known: RefCell::default(),
+            helps: RefCell::default(),
         }
     }
 
@@ -641,9 +681,10 @@ impl<'p, 'f> Behind<'p, 'f> {
             return (Ways::open(move || why.clone()), false);
         }
         let entered = self.entered(spot.body);
+        let sites = self.sites(spot.body);
         let mut came = CameTo::default();
         for one in entered[spot.block].all() {
-            for one in self.go(spot.body, spot.block, spot.at, one) {
+            for one in self.go(spot, one, &sites) {
                 came.add(one);
             }
         }
@@ -685,63 +726,122 @@ impl<'p, 'f> Behind<'p, 'f> {
         })
     }
 
-    /// How a way that enters a block as `came` goes on through what the block does before `end`.
-    fn go(&self, body: usize, block: usize, end: usize, came: Came) -> Vec<Came> {
+    /// How a way that enters a block as `came` goes on through what the block does before `until`.
+    fn go(&self, until: Spot, came: Came, sites: &[Site]) -> Vec<Came> {
         if let Came::Done(_) = came {
             return vec![came];
         }
-        let code = &self.program.bodies[body];
-        let mut came = came;
-        let mut more = Vec::new();
-        for (number, Before { order, gave }) in self.steps.iter().enumerate() {
-            let steps = order.steps(body);
-            let spot = |at| Spot { body, block, at };
-            match (steps.sure.get(&block), gave) {
-                (Some(at), None) if *at < end => {
-                    more.push(Came::Done(spot(*at)));
-                    return more;
-                }
-                (Some(at), Some(_)) if *at < end => {
-                    let is_own = matches!(&code.blocks()[block].end, End::Call(call)
-                        if order.is_one(call));
-                    came = match came {
-                        Came::Free(asked) if is_own => Came::Free(asked | (1 << number)),
-                        Came::Free(_) => {
-                            let at = self.program.told(spot(*at));
-                            Came::Open(
-                                format!(
-                                    "{at} does it inside, and its case is not followed"
-                                )
-                                .into(),
-                            )
-                        }
-                        came => came,
-                    };
-                }
-                _ => {}
-            }
-            if let Some(maybe) = steps.maybe.get(&block)
-                && maybe.at < end
-            {
-                let comes = match gave {
-                    Some(_) => &Comes::open(),
-                    None => &maybe.comes,
-                };
-                more.extend(comes.done.map(Came::Done));
-                if let Came::Free(_) = came {
-                    let open = Came::Open(Rc::clone(&maybe.why));
-                    match (comes.free, comes.open.is_some()) {
-                        (true, true) => more.push(open),
-                        (true, false) => {}
-                        (false, true) => came = open,
-                        // Each of its ways does it, or none comes back.
-                        (false, false) => return more,
-                    }
-                }
-            }
+        let Spot { body, block, at } = until;
+        let call = self.program.bodies[body].end_of(body, block);
+        let helper = (call.at < at).then(|| self.helper(body, block)).flatten();
+        let mut going = Going {
+            until,
+            call,
+            helper,
+            sites,
+            more: Vec::new(),
+        };
+        let all = (0..self.steps.len()).try_fold(came, |came, number| {
+            let came = self.past_sure(number, &mut going, came)?;
+            self.past_maybe(number, &mut going, came)
+        });
+        let last = all.and_then(|came| self.past_helper(&going, came));
+        going.more.extend(last);
+        going.more
+    }
+
+    /// The same through a step that is done there for certain; none where the way ends.
+    fn past_sure(&self, step: usize, going: &mut Going<'_>, came: Came) -> Option<Came> {
+        let Before { order, gave } = &self.steps[step];
+        let Spot { body, block, at } = going.until;
+        let steps = order.steps(body);
+        let Some(done) = steps.sure.get(&block).filter(|done| **done < at) else {
+            return Some(came);
+        };
+        let spot = Spot {
+            at: *done,
+            ..going.until
+        };
+        if gave.is_none() {
+            going.more.push(Came::Done(spot));
+            return None;
         }
-        more.push(came);
-        more
+        let end = &self.program.bodies[body].blocks()[block].end;
+        if matches!(end, End::Call(call) if order.is_one(call)) {
+            return Some(going.asks(came, Some(step)));
+        }
+        Some(match came {
+            Came::Free(_) if going.helper.is_none() => {
+                let at = self.program.told(spot);
+                let why = format!("{at} does it inside, and its case is not followed");
+                Came::Open(why.into())
+            }
+            came => came,
+        })
+    }
+
+    /// The same through what may do a step.
+    fn past_maybe(&self, step: usize, going: &mut Going<'_>, came: Came) -> Option<Came> {
+        let Before { order, gave } = &self.steps[step];
+        let steps = order.steps(going.until.body);
+        let maybe = steps.maybe.get(&going.until.block).filter(|maybe| {
+            let helps = going.helper.is_some() && maybe.at == going.call.at;
+            maybe.at < going.until.at && !helps
+        });
+        let Some(maybe) = maybe else {
+            return Some(came);
+        };
+        let comes = match gave {
+            Some(_) => &Comes::open(),
+            None => &maybe.comes,
+        };
+        going.more.extend(comes.done.map(Came::Done));
+        if !matches!(came, Came::Free(_)) {
+            return Some(came);
+        }
+        let open = Came::Open(Rc::clone(&maybe.why));
+        match (comes.free, comes.open.is_some()) {
+            (true, true) => {
+                going.more.push(open);
+                Some(came)
+            }
+            (true, false) => Some(came),
+            (false, true) => Some(open),
+            // Each of its ways does it, or none comes back.
+            (false, false) => None,
+        }
+    }
+
+    /// The same through a function of ours that does a step whose case is asked for.
+    fn past_helper(&self, going: &Going<'_>, came: Came) -> Option<Came> {
+        let Some(helper) = going.helper else {
+            return Some(came);
+        };
+        let helped = self.helped(helper);
+        match (helped.done, helped.free || helped.open) {
+            (Some(at), false) => Some(Came::Done(at)),
+            (Some(_), true) if !helped.when.is_empty() => Some(going.asks(came, None)),
+            (None, false) => None,
+            (None, true) if !helped.open => Some(came),
+            _ => Some(match came {
+                Came::Free(_) => {
+                    Came::Open(self.why_inside(going.until.body, going.until.block))
+                }
+                came => came,
+            }),
+        }
+    }
+
+    /// What a call that runs a function of ours may do.
+    fn why_inside(&self, body: usize, block: usize) -> Rc<str> {
+        let mut steps = self.steps.iter().map(|one| one.order.steps(body));
+        let why = steps.find_map(|one| Some(Rc::clone(&one.maybe.get(&block)?.why)));
+        why.unwrap_or_else(|| {
+            let at = self.program.bodies[body].end_of(body, block);
+            let at = self.program.told(at);
+            format!("{at} does it inside, and no case of its answer tells how it ended")
+                .into()
+        })
     }
 
     fn entered(&self, body: usize) -> Rc<Vec<CameTo>> {
@@ -752,35 +852,25 @@ impl<'p, 'f> Behind<'p, 'f> {
             step.order.take_for(body);
         }
         let code = &self.program.bodies[body];
-        let turns = self.turns(body);
+        let sites = self.sites(body);
+        let turns = self.turns(body, &sites);
         let mut at = vec![CameTo::default(); code.blocks().len()];
         let first = Came::Free(0);
         at[0].add(first.clone());
         let mut todo = vec![(0, first)];
         while let Some((block, came)) = todo.pop() {
-            for came in self.go(body, block, usize::MAX, came) {
-                for next in code.next(block) {
-                    let mut came = came.clone();
-                    for turn in turns.get(&(block, next)).into_iter().flatten() {
-                        came = match (turn, came) {
-                            (_, came @ Came::Done(_)) => came,
-                            // What the branch asks about is the answer of the step on the ways behind it alone.
-                            (Turn::Right(..), Came::Free(0)) => Came::Free(0),
-                            (Turn::Right(at), _) => Came::Done(*at),
-                            (Turn::Wrong(number), Came::Free(asked)) => {
-                                Came::Free(asked & !number)
-                            }
-                            (Turn::Open(why), Came::Free(asked)) if asked != 0 => {
-                                Came::Open(Rc::clone(why))
-                            }
-                            (_, came) => came,
-                        };
-                    }
-                    if at[next].add(came.clone()) {
-                        todo.push((next, came));
-                    }
-                }
-            }
+            let next = code.next(block);
+            let end = Spot {
+                body,
+                block,
+                at: usize::MAX,
+            };
+            let came = self.go(end, came, &sites);
+            let ways = came.iter().flat_map(|came| {
+                let to = next.iter().map(|next| (*next, (block, *next)));
+                to.map(|(next, way)| (next, turns.turned(way, came.clone())))
+            });
+            todo.extend(ways.filter(|(next, came)| at[*next].add(came.clone())));
         }
         let entered = Rc::new(at);
         self.known.borrow_mut().insert(body, Rc::clone(&entered));
@@ -788,38 +878,70 @@ impl<'p, 'f> Behind<'p, 'f> {
     }
 
     /// What the branches of a body say of the cases that are asked for.
-    fn turns(&self, body: usize) -> HashMap<(usize, usize), Vec<Turn>> {
-        let program = self.program;
-        let mut turns: HashMap<_, Vec<Turn>> = HashMap::new();
-        for (number, Before { order, gave }) in self.steps.iter().enumerate() {
-            let Some(case) = gave else { continue };
-            for spot in order.deed.within(body) {
-                let decided =
-                    program.bodies[body].decided(program, body, spot.block, case);
-                let kept = decided.kept.map(|at| {
-                    let at = program.told(at);
-                    Rc::from(format!(
-                        "the case is kept in a value, {at}, which is not followed"
-                    ))
-                });
-                for (way, edge) in decided.edges {
-                    let turn = match (edge, &kept) {
-                        (Edge::Right, _) => Turn::Right(spot),
-                        (Edge::Wrong, Some(why)) => Turn::Open(Rc::clone(why)),
-                        (Edge::Wrong, None) => Turn::Wrong(1 << number),
-                        (Edge::Mixed, _) => Turn::Open(
-                            format!(
-                                "the branch by the answer at {} has one way for several cases, or something else may lie there",
-                                program.told(spot)
-                            )
-                            .into(),
-                        ),
-                    };
-                    turns.entry(way).or_default().push(turn);
+    fn turns(&self, body: usize, sites: &[Site]) -> Turns {
+        let mut turns = Turns::default();
+        // One with a higher number is never asked about.
+        for (number, site) in sites.iter().enumerate().take(64) {
+            let bit = 1 << number;
+            let here = self.program.bodies[body].end_of(body, site.block);
+            match site.step {
+                Some(step) => {
+                    if let Some(case) = &self.steps[step].gave {
+                        let edges = self.edges(here, case, here, false);
+                        turns.add(bit, edges);
+                    }
+                }
+                None => {
+                    let helper = self.helper(body, site.block);
+                    let helped = helper.map(|helper| self.helped(helper));
+                    for when in helped.iter().flat_map(|helped| &helped.when) {
+                        let done = helped.as_ref().and_then(|helped| helped.done);
+                        let done = done.unwrap_or(here);
+                        let edges = self.edges(here, &when.case, done, when.others);
+                        turns.add(bit, edges);
+                    }
                 }
             }
         }
         turns
+    }
+
+    /// What the branches say of one case of what the call at `here` answers, by which the step at `done` is done:
+    /// where `others` holds, it may be done in another case too.
+    fn edges(
+        &self,
+        here: Spot,
+        case: &Case,
+        done: Spot,
+        others: bool,
+    ) -> Vec<((usize, usize), Turn)> {
+        let program = self.program;
+        let Spot { body, block, .. } = here;
+        let decided = program.bodies[body].decided(program, body, block, case);
+        let kept = decided.kept.map(|at| {
+            let at = program.told(at);
+            format!("the case is kept in a value, {at}, which is not followed")
+        });
+        let at = program.told(here);
+        let edges = decided.edges.into_iter().map(|(way, edge)| {
+            let turn = match (edge, &kept) {
+                (Edge::Right, _) => Turn::Right(done),
+                (Edge::Wrong, Some(why)) => Turn::Open(why.as_str().into()),
+                (Edge::Wrong, None) if others => Turn::Open(
+                    format!("what is called at {at} may have done it in another case too")
+                        .into(),
+                ),
+                (Edge::Wrong, None) => Turn::Wrong,
+                (Edge::Mixed, _) => Turn::Open(
+                    format!(
+                        "the branch by the answer at {at} has one way for several cases, or something else may lie there"
+                    )
+                    .into(),
+                ),
+            };
+            (way, turn)
+        });
+        edges.collect()
     }
 }
 
@@ -874,7 +996,7 @@ impl<'p, 'f> Onward<'p, 'f> {
     }
 
     /// The same of a function from its start on.
-    pub(crate) fn from_start(&self, body: usize) -> (Ways<'p, 'f>, bool) {
+    pub(crate) fn through(&self, body: usize) -> (Ways<'p, 'f>, bool) {
         let start = Spot {
             body,
             block: 0,
@@ -958,14 +1080,11 @@ impl<'p, 'f> Onward<'p, 'f> {
         while let Some(block) = todo.pop() {
             waits[block] = false;
             let comes = self.pass(body, block, 0, &all);
-            if all[block].add(&comes) {
-                for before in code.before(block) {
-                    if !waits[*before] {
-                        waits[*before] = true;
-                        todo.push(*before);
-                    }
-                }
+            if !all[block].add(&comes) {
+                continue;
             }
+            let before = code.before(block).iter().copied();
+            todo.extend(before.filter(|one| !mem::replace(&mut waits[*one], true)));
         }
         let all = Rc::new(all);
         self.known.borrow_mut().insert(body, Rc::clone(&all));

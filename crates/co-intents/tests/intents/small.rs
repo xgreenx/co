@@ -415,3 +415,150 @@ pub fn joined_answer(s: &Db, n: u32) {
         s.act("ab");
     }
 }
+fn guard_by_its_answer(s: &Db) -> Result<(), String> {
+    s.commit().map(drop)
+}
+pub fn helped_by_its_answer(s: &Db) -> Result<(), String> {
+    guard_by_its_answer(s)?;
+    s.act("ac");
+    Ok(())
+}
+fn guard_of_guards(s: &Db, n: u32) -> Result<u32, String> {
+    guard(s)?;
+    guard_by_its_answer(s)?;
+    Ok(n)
+}
+pub fn helped_twice(s: &Db, n: u32) {
+    if let Ok(n) = guard_of_guards(s, n) {
+        s.act(&n.to_string());
+    }
+}
+fn guard_or_not(s: &Db, dry: bool) -> Result<(), String> {
+    if !dry {
+        s.commit()?;
+    }
+    Ok(())
+}
+pub fn helped_or_not(s: &Db, dry: bool) -> Result<(), String> {
+    guard_or_not(s, dry)?;
+    s.act("ad");
+    Ok(())
+}
+fn guard_as_bool(s: &Db) -> bool {
+    if s.commit().is_err() {
+        return false;
+    }
+    true
+}
+fn guard_by_match(s: &Db) -> bool {
+    match s.commit() {
+        Ok(_) => true,
+        Err(_) => false,
+    }
+}
+pub fn helped_by_bool(s: &Db) {
+    if guard_by_match(s) {
+        s.act("ae");
+    }
+}
+pub fn helped_by_the_other(s: &Db) {
+    if !guard_by_match(s) {
+        s.act("af");
+    }
+}
+pub fn helped_by_is_err(s: &Db) {
+    if guard_as_bool(s) {
+        s.act("ag");
+    }
+}
+fn guard_and_more(s: &Db) -> Result<u32, String> {
+    s.commit()?;
+    s.tip()
+}
+pub fn helped_where_more_fails(s: &Db) {
+    if guard_and_more(s).is_err() {}
+    match guard_and_more(s) {
+        Ok(_) => {}
+        Err(_) => s.act("ah"),
+    }
+}
+pub fn helped_unasked(s: &Db) {
+    let _ = guard(s);
+    s.act("ai");
+}
+fn guard_that_drops(s: &Db) -> Result<(), String> {
+    let _ = s.commit();
+    Ok(())
+}
+pub fn helped_by_one_that_drops(s: &Db) -> Result<(), String> {
+    guard_that_drops(s)?;
+    s.act("aj");
+    Ok(())
+}
+fn guard_again(s: &Db, n: u32) -> Result<(), String> {
+    if n > 0 {
+        return guard_again(s, n - 1);
+    }
+    s.commit()?;
+    Ok(())
+}
+pub fn helped_by_one_that_runs_itself(s: &Db, n: u32) -> Result<(), String> {
+    guard_again(s, n)?;
+    s.act("ak");
+    Ok(())
+}
+fn guard_changed(s: &Db) -> Result<bool, String> {
+    let mut done = s.commit();
+    redo(&mut done);
+    done
+}
+pub fn helped_by_a_changed_answer(s: &Db) -> Result<(), String> {
+    guard_changed(s)?;
+    s.act("al");
+    Ok(())
+}
+pub trait Doing<T> {
+    fn doing(self, what: &str) -> Result<T, String>;
+}
+impl<T> Doing<T> for Result<T, String> {
+    fn doing(self, what: &str) -> Result<T, String> {
+        self.map_err(|why| format!("{what}: {why}"))
+    }
+}
+pub fn through_ours(s: &Db) -> Result<(), String> {
+    s.commit().doing("commit")?;
+    s.act("am");
+    Ok(())
+}
+fn either_answer<T>(
+    one: Result<T, String>,
+    other: Result<T, String>,
+    n: u32,
+) -> Result<T, String> {
+    if n > 1 { one } else { other }
+}
+pub fn through_one_of_two(s: &Db, n: u32) -> Result<(), String> {
+    either_answer(s.commit(), other(), n)?;
+    s.act("an");
+    Ok(())
+}
+pub fn through_some(s: &Db) -> Option<()> {
+    s.commit().ok()?;
+    s.act("ao");
+    None
+}
+pub fn by_is_ok(s: &Db) {
+    if s.commit().is_ok() {
+        s.act("ap");
+    }
+}
+pub fn by_is_err(s: &Db) {
+    if !s.commit().is_err() {
+        s.act("aq");
+    }
+}
+pub fn by_the_other(s: &Db) {
+    if s.commit().is_err() {
+        s.act("ar");
+    }
+}

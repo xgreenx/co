@@ -213,10 +213,12 @@ impl Found {
                     self.handed.entry(*path).or_default().push(spot);
                 }
                 Value::Place(place) => {
-                    for step in &place.steps {
-                        if let Step::Field(path) = step {
-                            self.read.entry(*path).or_default().push(spot);
-                        }
+                    let fields = place.steps.iter().filter_map(|step| match step {
+                        Step::Field(path) => Some(*path),
+                        _ => None,
+                    });
+                    for path in fields {
+                        self.read.entry(path).or_default().push(spot);
                     }
                 }
                 Value::Named(path) => {

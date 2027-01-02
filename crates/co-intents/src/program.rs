@@ -296,38 +296,39 @@ impl<'f> Code<'f> {
             })
     }
 
+    /// All that it reads, each with its place.
+    pub(crate) fn values(&self) -> impl Iterator<Item = (Used, &Value<&'f str>)> {
+        self.blocks().iter().enumerate().flat_map(|(block, one)| {
+            let writes = one.writes.iter().enumerate();
+            let written = writes.flat_map(move |(at, write)| {
+                let of = write.of.iter().enumerate();
+                of.map(move |(number, of)| (at, By::Value(number), of))
+            });
+            let (args, on) = match &one.end {
+                End::Call(call) => (call.args.as_slice(), None),
+                End::Switch { on, .. } => (&[][..], Some(on)),
+                End::Drop { .. } | End::Go(_) | End::Return | End::Dead => {
+                    (&[][..], None)
+                }
+            };
+            let args = args.iter().enumerate();
+            let args = args.map(|(number, of)| (By::Arg(number), of));
+            let end = args.chain(on.map(|on| (By::Switch, on)));
+            let end = end.map(|(by, of)| (one.writes.len(), by, of));
+            let all = written.chain(end);
+            all.map(move |(at, by, of)| (Used { block, at, by }, of))
+        })
+    }
+
     /// Where a local or a part of it is used.
     pub(crate) fn uses(&self, local: usize) -> &[Used] {
         let uses = self.kept().uses.get_or_init(|| {
-            let mut uses = Vec::new();
-            let mut put = |value: &Value<&str>, used: Used| {
-                if let Value::Place(place) = value {
-                    uses.push((place.local, used));
-                }
-            };
-            for (block, one) in self.blocks().iter().enumerate() {
-                for (at, write) in one.writes.iter().enumerate() {
-                    for (number, value) in write.of.iter().enumerate() {
-                        let by = By::Value(number);
-                        put(value, Used { block, at, by });
-                    }
-                }
-                let at = one.writes.len();
-                match &one.end {
-                    End::Call(call) => {
-                        for (number, value) in call.args.iter().enumerate() {
-                            let by = By::Arg(number);
-                            put(value, Used { block, at, by });
-                        }
-                    }
-                    End::Switch { on, .. } => {
-                        let by = By::Switch;
-                        put(on, Used { block, at, by });
-                    }
-                    End::Drop { .. } | End::Go(_) | End::Return | End::Dead => {}
-                }
-            }
-            Groups::new(self.locals().len(), uses)
+            let values = self.values();
+            let uses = values.filter_map(|(used, value)| match value {
+                Value::Place(place) => Some((place.local, used)),
+                _ => None,
+            });
+            Groups::new(self.locals().len(), uses.collect())
         });
         uses.of(local)
     }
