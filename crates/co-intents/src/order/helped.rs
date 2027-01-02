@@ -141,7 +141,7 @@ impl<'f> Behind<'_, 'f> {
         let asked = self.steps.iter().filter(|one| one.gave.is_some());
         let mut asked = asked.filter(|one| {
             let steps = one.order.steps(body);
-            steps.sure.contains_key(&block) || steps.maybe.contains_key(&block)
+            steps.sure.contains_key(&block) || !steps.maybe_in(block).is_empty()
         });
         asked.find_map(|one| one.order.looks_into(body, block, call))
     }

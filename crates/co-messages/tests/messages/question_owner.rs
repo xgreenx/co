@@ -2421,6 +2421,7 @@ fn a_difference_from_an_order_is_asked_of_the_owner() -> Result<(), Box<dyn Erro
             },
             rows: vec![format!("{task}/Menu").parse()?],
             not_built: false,
+            finding: None,
             by: None,
         })
     };
@@ -2444,6 +2445,8 @@ fn a_difference_from_an_order_is_asked_of_the_owner() -> Result<(), Box<dyn Erro
                     .collect(),
                 otherwise,
                 again: Vec::new(),
+                same: Vec::new(),
+                met: Vec::new(),
                 dropped: Vec::new(),
                 rows: Vec::new(),
                 by: LEAD.to_owned(),

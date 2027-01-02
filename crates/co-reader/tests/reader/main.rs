@@ -9,6 +9,7 @@ mod files;
 mod layout;
 mod leaving;
 mod look;
+mod order;
 mod reading;
 mod reply;
 mod report;

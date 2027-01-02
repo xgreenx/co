@@ -48,15 +48,18 @@ use co_ledger::{
     decisions::{
         Difference,
         Draft,
+        Ends,
         Fits,
         Kept,
         KeptLedger,
         Ledger,
+        Level,
         Message,
         On,
         OwnerAsked,
         Place,
         Placed,
+        Reach,
         RowName,
         Spoken,
         Tie,
@@ -83,6 +86,8 @@ use co_messages::{
         },
         questions::{
             Asked,
+            Ended,
+            How,
             PutToOwner,
             Question,
         },
@@ -134,6 +139,7 @@ use co_page::{
         Entry,
         LateRow,
         NoWork,
+        OlderStands,
         Reads,
         Settled,
         Stands,
@@ -164,12 +170,14 @@ use crate::{
     },
     decisions::{
         cart,
+        company,
         no_word,
     },
     members::{
         Staff,
         row,
     },
+    tasks::plan,
     waits::{
         details,
         item,
@@ -375,8 +383,18 @@ impl Said {
 
     /// The same about the row `row`.
     pub(crate) fn asks_at(&self, row: Option<&str>, item: Awaited) {
+        self.asks_about(None, row, item);
+    }
+
+    /// The same about `difference`.
+    fn asks_about(
+        &self,
+        difference: Option<DifferenceId>,
+        row: Option<&str>,
+        item: Awaited,
+    ) {
         let question = Question {
-            difference: None,
+            difference,
             id: "Q-0001".parse().expect("a question"),
             at: item.at,
             asker: DEV.into(),
@@ -518,6 +536,71 @@ impl Said {
             said: None,
         })
         .expect("a talk")
+    }
+
+    /// What older words settle in the talk of T-0001.
+    fn by_older(&self) -> Vec<ByOlder> {
+        let said = self.of("T-0001").entries.into_iter();
+        let settled = said.filter_map(|entry| match entry.what {
+            What::Said { settled, .. } => Some(settled),
+            _ => None,
+        });
+        settled.flatten().flat_map(|one| one.by_older).collect()
+    }
+
+    /// The one difference that older words settle there.
+    fn one_by_older(&self) -> ByOlder {
+        let [one] = &self.by_older()[..] else {
+            panic!("one difference")
+        };
+        one.clone()
+    }
+
+    /// A company whose order P-0001 is done otherwise by the older P-0002, which holds as far as `reach`; `given` is the word that
+    /// says so.
+    fn with_older(reach: Reach, given: WordGiven) -> Said {
+        let said = Said::open();
+        let lines = [
+            saying("2026-12-17T09:30Z", "Yes, red."),
+            saying("2026-12-16T09:30Z", "Dark red will do."),
+        ];
+        said.page.write("T-0001", "intake.md", &lines.concat());
+        said.page.says([
+            cart(),
+            Draft {
+                source: ".tasks/T-0001/intake.md:2".parse().expect("a source"),
+                reach: Some(reach),
+                ..dark()
+            },
+        ]);
+        said.page.word(given);
+        said
+    }
+
+    /// The same, for a difference on `rows` of T-0001 and an older decision that holds for its row `older` until that is done.
+    fn on_rows(rows: &[&str], older: &str) -> Said {
+        let level = Level::Task {
+            task: task("T-0001"),
+            rows: vec![older.parse().expect("a row")],
+        };
+        let rows = rows.iter().map(|row| format!("T-0001/{row}"));
+        let rows: Vec<_> = rows.map(|row| row.parse().expect("a row")).collect();
+        let mut given = goes_by(first_difference(), "P-0002", false);
+        for one in &mut given.otherwise {
+            one.rows.clone_from(&rows);
+        }
+        Said::with_older(Reach::of(level, Ends::Rows).expect("a reach"), given)
+    }
+
+    /// The second person says whether P-0002 settles the first difference, or why they doubt it.
+    fn seconds(&self, doubt: Option<&str>) {
+        self.page.fits(&Fits {
+            difference: first_difference(),
+            decision: "P-0002".parse().expect("a decision"),
+            doubt: doubt.map(str::to_owned),
+            by: "dry-manager".to_owned(),
+            at: no_word().at,
+        });
     }
 
     /// The newest part of the general talk.
@@ -787,28 +870,22 @@ fn a_decision_names_the_sentences_that_get_no_work() {
     );
 }
 
-/// Breaks: leave out of a task's chat what older words settled, either of both texts, the question before the older one or who
-/// confirmed it; go on showing it once its sentence has another place; or show the words without a question that the page keeps.
-#[test]
-fn a_decision_shows_what_older_words_settle() {
-    let said = Said::open();
-    let intake = saying("2026-12-17T09:30Z", "Yes, red.");
-    said.page.write("T-0001", "intake.md", &intake);
-    let older = |asked_for: Option<&str>| Draft {
+fn first_difference() -> DifferenceId {
+    "P-0001/d1".parse().expect("a difference")
+}
+
+/// What the owner said a day before [`cart`].
+fn dark() -> Draft {
+    Draft {
         said: "2026-12-16T09:30Z".parse().expect("a time"),
         words: "Dark red will do.".to_owned(),
-        question: Some(OwnerAsked {
-            item: None,
-            task: asked_for.map(|task| task.parse().expect("a task")),
-            text: "May it be dark?".to_owned(),
-            kept: Vec::new(),
-        }),
-        source: "chat:1".parse().expect("a source"),
         ..cart()
-    };
-    said.page.says([cart(), older(None)]);
-    let id: DifferenceId = "P-0001/d1".parse().expect("a difference");
-    let word = |id: DifferenceId, by: &str, not_built: bool| WordGiven {
+    }
+}
+
+/// The word that `id` goes by what the decision `by` says; `not_built` for a sentence that gets no work.
+fn goes_by(id: DifferenceId, by: &str, not_built: bool) -> WordGiven {
+    WordGiven {
         places: vec![Placed {
             sentence: "Yes, red.".to_owned(),
             place: match not_built {
@@ -826,6 +903,7 @@ fn a_decision_shows_what_older_words_settle() {
             },
             rows: Vec::new(),
             not_built,
+            finding: None,
             by: Some(
                 format!("{by}=Dark red will do; fits: the same cart")
                     .parse()
@@ -833,29 +911,31 @@ fn a_decision_shows_what_older_words_settle() {
             ),
         }],
         ..no_word()
-    };
-    said.page.word(word(id, "P-0002", true));
-    let fits = Fits {
-        difference: id,
-        decision: "P-0002".parse().expect("a decision"),
-        doubt: None,
-        by: "dry-manager".to_owned(),
-        at: no_word().at,
-    };
-    said.page.fits(&fits);
+    }
+}
 
-    let by_older = || -> Vec<ByOlder> {
-        let said = said.of("T-0001").entries.into_iter();
-        let settled = said.filter_map(|entry| match entry.what {
-            What::Said { settled, .. } => Some(settled),
-            _ => None,
-        });
-        settled.flatten().flat_map(|one| one.by_older).collect()
+/// Breaks: leave out of a task's chat what older words settled, either of both texts, the question before the older one or who
+/// confirmed it; go on showing it once its sentence has another place; or show the words without a question that the page keeps.
+#[test]
+fn a_decision_shows_what_older_words_settle() {
+    let said = Said::open();
+    let intake = saying("2026-12-17T09:30Z", "Yes, red.");
+    said.page.write("T-0001", "intake.md", &intake);
+    let older = |asked_for: Option<&str>| Draft {
+        question: Some(OwnerAsked {
+            item: None,
+            task: asked_for.map(|task| task.parse().expect("a task")),
+            text: "May it be dark?".to_owned(),
+            kept: Vec::new(),
+        }),
+        ..dark()
     };
-    let shown = by_older();
-    let [one] = &shown[..] else {
-        panic!("one difference")
-    };
+    said.page.says([cart(), older(None)]);
+    let id = first_difference();
+    said.page.word(goes_by(id, "P-0002", true));
+    said.seconds(None);
+
+    let one = said.one_by_older();
     assert_eq!(
         [&one.newer, &one.instead, &one.words, &one.fits].map(|line| line.as_str()),
         ["Yes, red.", "dark red", "Dark red will do", "the same cart"]
@@ -866,13 +946,114 @@ fn a_decision_shows_what_older_words_settle() {
 
     said.page.word(WordGiven {
         otherwise: Vec::new(),
-        ..word(id, "P-0002", false)
+        ..goes_by(id, "P-0002", false)
     });
-    assert_eq!(by_older(), [], "its sentence has another place");
+    assert_eq!(said.by_older(), [], "its sentence has another place");
     said.page.says([older(Some("T-0008"))]);
     let of_other = "P-0001/d2".parse().expect("a difference");
-    said.page.word(word(of_other, "P-0003", true));
-    assert_eq!(by_older(), [], "the page names no such task");
+    said.page.word(goes_by(of_other, "P-0003", true));
+    assert_eq!(said.by_older(), [], "the page names no such task");
+}
+
+/// Break: tell how it stands by whether the page shows a doubt.
+#[test]
+fn a_doubt_that_the_page_may_not_show_is_no_confirmation() {
+    let said = Said::with_older(company(), goes_by(first_difference(), "P-0002", true));
+    assert_eq!(said.one_by_older().stands, Some(OlderStands::Unconfirmed));
+
+    said.seconds(Some("that was for T-0008"));
+
+    let one = said.one_by_older();
+    assert!(one.by.is_some() && one.doubt.is_none(), "{one:?}");
+    assert_eq!(one.stands, Some(OlderStands::Unsettled));
+}
+
+/// Break: go on by what the second person said once the older decision is over.
+#[test]
+fn a_replaced_older_decision_settles_nothing_any_more() {
+    let said = Said::with_older(company(), goes_by(first_difference(), "P-0002", true));
+    said.seconds(None);
+    assert_eq!(said.one_by_older().stands, Some(OlderStands::Settled));
+
+    said.page.says([Draft {
+        said: "2026-12-18T09:30Z".parse().expect("a time"),
+        words: "No dark red.".to_owned(),
+        supersedes: Some("P-0002".parse().expect("a decision")),
+        reach: Some(company()),
+        ..cart()
+    }]);
+
+    assert_eq!(said.one_by_older().stands, Some(OlderStands::Unsettled));
+}
+
+/// Breaks: say that the owner is asked before they are, or after they answered; or take a no for a yes.
+#[test]
+fn a_doubted_difference_stands_as_the_owner_answers() {
+    for (words, stands) in [("yes", OlderStands::Agreed), ("no", OlderStands::Refused)] {
+        let id = first_difference();
+        let said = Said::with_older(company(), goes_by(id, "P-0002", true));
+        said.seconds(Some("that was another cart"));
+        assert_eq!(said.one_by_older().stands, Some(OlderStands::Unsettled));
+        said.asks_about(Some(id), None, question());
+        assert_eq!(said.one_by_older().stands, Some(OlderStands::Waits));
+
+        let ended = Ended {
+            id: "Q-0001".parse().expect("a question"),
+            by: "W-0001".to_owned(),
+            at: at(30),
+            how: How::Answered {
+                words: words.to_owned(),
+                struck: Vec::new(),
+            },
+            item: None,
+        };
+        let ended = vec![Record::QuestionEnded(ended)];
+        said.mail.room.add(ended).expect("an answer");
+
+        let one = said.one_by_older();
+        assert!(one.doubt.is_some(), "{one:?}");
+        assert_eq!(one.stands, Some(stands), "{words}");
+    }
+}
+
+/// Breaks: hold an older decision for one row against the whole order once the row is done; end it with that row for what was settled; or
+/// say how a difference stands while a plan does not read.
+#[test]
+fn a_difference_on_a_row_stands_by_that_row_also_once_it_is_done() {
+    let said = Said::on_rows(&["Cart"], "Cart");
+    said.seconds(None);
+
+    for state in ["open", "done"] {
+        let cart = format!("Cart | dev-1 | {state}");
+        let rows = plan(&[&cart, "Till | dev-1 | open"]);
+        said.page.write("T-0001", "plan.md", &rows);
+        let stands = said.one_by_older().stands;
+        assert_eq!(stands, Some(OlderStands::Settled), "{state}");
+    }
+
+    let path = said.page.home.path().join("tasks/T-0001/plan.md");
+    std::fs::remove_file(&path).expect("a plan");
+    std::os::unix::fs::symlink("plan.md", path).expect("a link to itself");
+    assert_eq!(said.one_by_older().stands, None);
+}
+
+/// Breaks: hold an older decision against a row that is done while an open one waits for it, or once none does.
+#[test]
+fn a_difference_stands_by_its_open_rows_while_one_is_left() {
+    let said = Said::on_rows(&["Cart", "Till"], "Till");
+    said.seconds(None);
+
+    for (cart, till, stands) in [
+        ("done", "open", OlderStands::Settled),
+        ("open", "done", OlderStands::Unsettled),
+        ("done", "done", OlderStands::Settled),
+    ] {
+        let rows = [("Cart", cart), ("Till", till)];
+        let rows = rows.map(|(row, state)| format!("{row} | dev-1 | {state}"));
+        let rows = plan(&[&rows[0], &rows[1]]);
+        said.page.write("T-0001", "plan.md", &rows);
+        assert_eq!(said.one_by_older().stands, Some(stands), "{rows}");
+    }
 }
 
 /// Break: show a decision that was replaced as one that holds, or one whose replacement the page may not show.

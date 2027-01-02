@@ -18,6 +18,7 @@ use crate::{
     company::OWNER_WORD,
     event::RouteName,
     globs::Globs,
+    role::SECURITY_AUDITOR,
     scope::ScopeName,
     subject::Repo,
 };
@@ -416,6 +417,15 @@ impl Routing {
         let repo = repo.to_lowercase();
         self.paths.iter().any(|rule| {
             importances.contains(&rule.importance) && rule.matches(&repo, file)
+        })
+    }
+
+    /// The path rules whose changes need a review by a security auditor.
+    pub fn audited(&self) -> impl Iterator<Item = &PathRule> {
+        self.paths.iter().filter(|rule| {
+            let groups = self.importance.get(&rule.importance);
+            let mut roles = groups.into_iter().flatten().flatten();
+            roles.any(|role| role == SECURITY_AUDITOR)
         })
     }
 

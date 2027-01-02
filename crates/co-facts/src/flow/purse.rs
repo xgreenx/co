@@ -6,7 +6,7 @@ use serde::{
     Deserialize,
     Deserializer,
     de::{
-        Error as _,
+        Error,
         SeqAccess,
         Visitor,
     },
@@ -20,10 +20,13 @@ use std::{
     marker::PhantomData,
 };
 
-/// How many bytes the lists may take that are read at once [`within`] it.
+/// How many bytes the lists and the boxed values may take that are read at once [`within`] it.
 const MOST: usize = 256 * 1024 * 1024;
 
-/// What the lists may still take.
+/// For how many parts of a list there is room before the first is read.
+const READY: usize = 64;
+
+/// What they may still take.
 #[derive(Clone, Copy)]
 enum Left {
     /// As much as they need: whoever wrote the bytes is trusted, or they were looked at before.
@@ -47,7 +50,7 @@ thread_local! {
     static LEFT: Cell<Left> = const { Cell::new(Left::All) };
 }
 
-/// What `read` makes of bytes, whose lists may take [`MOST`] bytes together.
+/// What `read` makes of bytes, whose lists and boxed values may take [`MOST`] bytes together.
 pub(crate) fn within<T>(
     read: impl FnOnce() -> postcard::Result<T>,
 ) -> Result<T, NoFacts> {
@@ -69,6 +72,26 @@ where
     from.deserialize_seq(Parts(PhantomData))
 }
 
+/// A value in a place of its own, for which the memory is there.
+pub(crate) fn boxed<'de, D, T>(from: D) -> Result<Box<T>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    let one = T::deserialize(from)?;
+    take(size_of::<T>())?;
+    Ok(Box::new(one))
+}
+
+/// Takes so many bytes of what is left.
+fn take<E: Error>(bytes: usize) -> Result<(), E> {
+    LEFT.set(LEFT.get().without(bytes));
+    match LEFT.get() {
+        Left::Over => Err(E::custom("it takes too much memory")),
+        Left::All | Left::Bytes(_) => Ok(()),
+    }
+}
+
 struct Parts<T>(PhantomData<T>);
 
 impl<'de, T: Deserialize<'de>> Visitor<'de> for Parts<T> {
@@ -79,14 +102,13 @@ impl<'de, T: Deserialize<'de>> Visitor<'de> for Parts<T> {
     }
 
     fn visit_seq<A: SeqAccess<'de>>(self, mut parts: A) -> Result<Vec<T>, A::Error> {
-        let mut all = Vec::new();
+        // The bytes may name any length, so no more than this is made ready for it.
+        let mut all = Vec::with_capacity(parts.size_hint().unwrap_or(0).min(READY));
         while let Some(part) = parts.next_element()? {
-            LEFT.set(LEFT.get().without(size_of::<T>()));
-            if matches!(LEFT.get(), Left::Over) {
-                return Err(A::Error::custom("its lists take too much memory"));
-            }
+            take(size_of::<T>())?;
             all.push(part);
         }
+        all.shrink_to_fit();
         Ok(all)
     }
 }

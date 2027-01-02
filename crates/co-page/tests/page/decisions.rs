@@ -74,6 +74,8 @@ pub(crate) fn no_word() -> WordGiven {
         places: Vec::new(),
         otherwise: Vec::new(),
         again: Vec::new(),
+        same: Vec::new(),
+        met: Vec::new(),
         dropped: Vec::new(),
         rows: Vec::new(),
         by: "dry-lead".to_owned(),
@@ -82,7 +84,7 @@ pub(crate) fn no_word() -> WordGiven {
 }
 
 /// For the whole company, until another decision replaces it.
-fn company() -> Reach {
+pub(crate) fn company() -> Reach {
     Reach::of(Level::Company, Ends::Replaced).expect("a reach")
 }
 

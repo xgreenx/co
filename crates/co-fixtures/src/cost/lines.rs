@@ -612,6 +612,10 @@ const UNMEASURED: &[(&str, &str)] = &[
         "unbuilt",
         "it reads one small file for each open request, whatever tasks there are",
     ),
+    (
+        "unread-rows",
+        "it reads the plans and the decisions anew only after one of them changed",
+    ),
     ("unmerged", "it reads nothing and turns one switch off"),
     ("watches", "it starts the programs that the settings name"),
     (

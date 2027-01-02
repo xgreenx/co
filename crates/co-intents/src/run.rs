@@ -14,6 +14,7 @@ use crate::{
         Found,
         Gone,
         Meant,
+        Named,
         NotRead,
         Remark,
     },
@@ -433,7 +434,7 @@ impl Check {
                 Ok(Change {
                     differs,
                     same,
-                    not_read: before.not_read.named,
+                    not_read: before.not_read,
                     of_touched: self.only.iter().any(Line::asks_changed),
                 })
             }
@@ -703,13 +704,16 @@ impl<'p, 'f> Run<'p, 'f> {
                 continue;
             }
             if one.is_missed() {
-                named.push(format!("{one}, {}", one.why));
+                named.push(Named::Missed(one.clone()));
                 continue;
             }
             for word in words.iter().copied().filter(|word| one.holds(word)) {
                 match of_several(word) {
-                    false => named
-                        .push(format!("`{word}` stands in {one}, which was not read")),
+                    false => named.push(Named::Word {
+                        word: word.to_owned(),
+                        on_the_way: false,
+                        at: one.clone(),
+                    }),
                     true => {
                         let files = shared.entry(word.to_owned()).or_default();
                         files.insert(one.file.clone());
@@ -723,9 +727,11 @@ impl<'p, 'f> Run<'p, 'f> {
                 .filter(|word| one.words.contains(*word))
             {
                 match of_several(word) {
-                    false => named.push(format!(
-                        "`{word}`, through which a way to a place goes, stands in {one}, which was not read"
-                    )),
+                    false => named.push(Named::Word {
+                        word: word.to_owned(),
+                        on_the_way: true,
+                        at: one.clone(),
+                    }),
                     true => {
                         let files = on_the_way.entry(word.to_owned()).or_default();
                         files.insert(one.file.clone());
@@ -734,11 +740,8 @@ impl<'p, 'f> Run<'p, 'f> {
             }
         }
         if let Find::Crashes(None | Some(Misfit::Overflow)) = find {
-            named.extend(self.program.wrapping().map(|name| {
-                format!(
-                    "{name} is built without overflow checks, so of the places where a number overflows only divisions are told"
-                )
-            }));
+            let wraps = self.program.wrapping();
+            named.extend(wraps.map(|name| Named::Wraps(name.to_owned())));
         }
         let kinds = kinds.into_iter().map(|(why, files)| (why, files.len()));
         NotRead {

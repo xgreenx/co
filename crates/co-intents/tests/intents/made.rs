@@ -97,7 +97,7 @@ impl Puts for Draft {
             of_type: None,
             written_by: None,
         };
-        let call = End::Call(Call {
+        let call = End::Call(Box::new(Call {
             to,
             real: to,
             dynamic: false,
@@ -109,7 +109,7 @@ impl Puts for Draft {
             by: None,
             next: Some(1),
             line: 1,
-        });
+        }));
         let local = Local {
             name: None,
             may_change: false,
@@ -425,7 +425,7 @@ fn each_kind_of_the_facts_has_an_answer() {
     };
     for (end, says) in [
         // What a function that was not read makes of it is not told.
-        (End::Call(call), Open),
+        (End::Call(Box::new(call)), Open),
         (switch, Holds),
         (drop, Holds),
         (End::Go(1), Holds),
@@ -649,7 +649,12 @@ fn a_file_that_no_crate_read_is_found_by_its_words() {
     let check = "check it\nfind call of act\nmust in calls";
     let answer = answer(vec![draft], check, Bound::default());
     assert_eq!(
-        answer.not_read.named,
+        answer
+            .not_read
+            .named
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>(),
         ["`act` stands in src/windows.rs, which was not read"]
     );
     assert_eq!(answer.outcome(), Outcome::Open);

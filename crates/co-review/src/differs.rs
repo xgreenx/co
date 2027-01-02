@@ -90,6 +90,8 @@ pub(crate) struct Differences {
     /// Whether the company's settings ask for a word on the orders: without that no difference is read, so none was dropped.
     asks: bool,
     standing: Vec<Standing>,
+    /// What the separate reader found on the rows and has no answer yet, each with its row.
+    findings: Vec<(WordLack, Subtask)>,
     /// The others from the orders behind these rows, which a word dropped there or which stand on other rows.
     others: Vec<Given>,
     /// How each wish without work stands, for these rows too; none where nobody told how it stands with the owner.
@@ -115,6 +117,11 @@ impl Differences {
             let id = one.difference.id;
             if !self.others.iter().any(|held| held.difference.id == id) {
                 self.others.push(one);
+            }
+        }
+        for one in other.findings {
+            if !self.findings.contains(&one) {
+                self.findings.push(one);
             }
         }
         self.asks |= other.asks;
@@ -193,14 +200,15 @@ impl Differences {
         ids.into_iter().filter(goes_ahead).collect()
     }
 
-    /// Why a request of the rows is not approved yet, and who moves; none where each goes ahead.
+    /// Why a request of the rows is not approved yet, and who moves; none where each goes ahead and each finding has its answer.
     pub(crate) fn waits(&self) -> Option<PointsWait> {
         let standing = self.standing.iter().filter(|one| !one.goes_ahead());
         let open = standing.map(|one| {
             let id = one.given.difference.id;
             (WordLack::Difference(id, one.stand), &one.row)
         });
-        let open: Vec<(WordLack, &Subtask)> = open.collect();
+        let found = self.findings.iter().map(|(lack, row)| (lack.clone(), row));
+        let open: Vec<(WordLack, &Subtask)> = open.chain(found).collect();
         if open.is_empty() {
             return None;
         }
@@ -350,6 +358,11 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             let on = Differences {
                 asks,
                 standing: standing.collect(),
+                findings: words
+                    .unanswered(&work.text)
+                    .into_iter()
+                    .map(|lack| (lack, work.text.row.clone()))
+                    .collect(),
                 others: words.given_behind(&work.text).map(given).collect(),
                 wishes: wishes
                     .map(|one| (one.id, words.stand(one, &work, states)))
@@ -383,14 +396,23 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         task: &TaskId,
         rows: impl IntoIterator<Item = &'r str>,
     ) -> Result<String, CompanyError> {
-        let on = self.differences_on(task, rows)?;
-        if on.worded.is_empty() {
+        if !self.config.routing.asks_word {
             return Ok(String::new());
         }
+        let names: Vec<&str> = rows.into_iter().collect();
+        let on = self.differences_on(task, names.iter().copied())?;
         let store = self.store.as_ref();
         let closed = self.build.closed_tasks().map_err(Refusal::of)?;
         let reader = Reader::member(store, &self.session, closed);
         let ledger = Ledger::of(store)?;
+        let read = ledger.readings(|read| {
+            let row = &read.row.row;
+            row.task == *task && names.contains(&row.row.as_str())
+        });
+        let found = read.into_iter();
+        let found: String = found
+            .map(|read| ledger.reading_for(read, store, &reader))
+            .collect();
         let told = |one: &Difference, stand: Option<DifferenceStand>| {
             let stand = stand.map_or_else(
                 || format!("how it stands with {OWNER} is not known"),
@@ -435,7 +457,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             };
             format!("The word on {order}, given beside yours{says}{without}{older}\n")
         });
-        Ok(lines.collect())
+        Ok(lines.chain([found]).collect())
     }
 
     /// The answers `said` for the row of `task` that `words` name, where `agreed d1` is the difference of that number in its

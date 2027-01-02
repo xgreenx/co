@@ -351,3 +351,33 @@ fn a_crash_that_another_line_mended_is_told() {
         "{answer}"
     );
 }
+
+/// Breaks: give each name and place that was not read a line of its own; or leave out that an end was not read whole.
+#[test]
+fn what_was_not_read_takes_one_line_for_each_end() {
+    let left_out = |count: usize| -> String {
+        let all = (0..count).map(|at| {
+            format!("#[cfg(windows)]\nfn left{at}(s: &Store) {{\n    s.checked();\n    s.write();\n}}\n")
+        });
+        all.collect()
+    };
+    let before = [facts("shop", &(BEFORE.to_owned() + &left_out(9)))];
+    let after = [facts("shop", &(AFTER.to_owned() + &left_out(1)))];
+    let answer = since(GUARDED, &before, &after, &all_touched());
+    assert_eq!(answer.compared().not_read.named.len(), 18, "{answer}");
+    let text = answer.to_string();
+    let unread: Vec<_> = text
+        .lines()
+        .filter(|line| line.contains("not read"))
+        .collect();
+    let names = "2 names of the check or on a way to a place (`checked`, `write`) in shop.rs: needs #[cfg(windows)]; tests";
+    assert_eq!(
+        unread,
+        [
+            format!("  not read at the base: {names}"),
+            format!("  not read at the head: {names}"),
+        ]
+    );
+    let same = since(GUARDED, &before, &before, &Touched::default());
+    assert_eq!(same.outcome(), Outcome::Open, "{same}");
+}

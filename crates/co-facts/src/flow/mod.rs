@@ -356,8 +356,8 @@ impl<T> Write<T> {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(bound(deserialize = "T: Deserialize<'de>"))]
 pub enum End<T> {
-    /// By a call.
-    Call(Call<T>),
+    /// By a call. It is by far the largest end, and most blocks have another.
+    Call(#[serde(deserialize_with = "purse::boxed")] Box<Call<T>>),
     /// By a branch.
     Switch {
         /// What decides.
@@ -392,7 +392,7 @@ pub enum End<T> {
 impl<T> End<T> {
     fn map<U>(&self, to: &mut impl FnMut(&T) -> U) -> End<U> {
         match self {
-            Self::Call(call) => End::Call(Call {
+            Self::Call(call) => End::Call(Box::new(Call {
                 to: to(&call.to),
                 real: to(&call.real),
                 dynamic: call.dynamic,
@@ -404,7 +404,7 @@ impl<T> End<T> {
                 by: call.by.as_ref().map(|by| by.map(to)),
                 next: call.next,
                 line: call.line,
-            }),
+            })),
             Self::Switch { on, values, other } => End::Switch {
                 on: on.map(to),
                 values: values.iter().map(|(one, at)| (to(one), *at)).collect(),

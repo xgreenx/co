@@ -402,7 +402,29 @@ fn a_line_of_another_log_names_nobody_else() -> Outcome {
     let judged = format!(
         r#"{{"v":1,"kind":"judged","id":"P-0001","why":"built","by":"judge","at":"{AT}"}}"#
     );
+    let fits = |by: &str| {
+        format!(
+            r#"{{"v":1,"kind":"fits","difference":"P-0001/d1","decision":"P-0002","by":"{by}","at":"{AT}"}}"#
+        )
+    };
+    let seconded = |by: &str| {
+        format!(
+            r#"{{"v":1,"kind":"seconded","finding":"P-0001/f1","by":"{by}","at":"{AT}"}}"#
+        )
+    };
+    let read = format!(
+        r#"{{"v":1,"kind":"read","order":"P-0001","row":{{"row":"T-0001/Menu"}},"at":"{AT}"}}"#
+    );
     let lines = [
+        // What a reader found of a row is the daemon's word alone.
+        ("team-lead", "decisions", read.clone(), false),
+        ("manager", "decisions", read, false),
+        ("developer", "decisions", seconded("developer"), false),
+        ("team-lead", "decisions", seconded("team-lead"), true),
+        ("team-lead", "decisions", seconded("manager"), false),
+        ("developer", "decisions", fits("developer"), false),
+        ("team-lead", "decisions", fits("team-lead"), true),
+        ("team-lead", "decisions", fits("manager"), false),
         // What a decision was judged to be is the daemon's word alone.
         ("developer", "decisions", judged.clone(), false),
         ("manager", "decisions", judged, false),

@@ -4,10 +4,13 @@
 use std::fs;
 
 use co_core::{
+    Build,
     ChangeName,
+    Config,
     Decision,
     DecisionId,
     DifferenceId,
+    FindingId,
     Instead,
     PrJoined,
     PrLinked,
@@ -23,15 +26,23 @@ use co_fixtures::tasks::{
     URL,
     pull,
 };
-use co_ledger::decisions::{
-    Difference,
-    DifferenceState,
-    Fits,
-    On,
-    Place as SentencePlace,
-    Placed,
-    RowText,
-    WordGiven,
+use co_ledger::{
+    Signature,
+    decisions::{
+        Claim,
+        Difference,
+        DifferenceState,
+        Explained,
+        Fits,
+        HeldRow,
+        Ledger,
+        On,
+        Place as SentencePlace,
+        Placed,
+        RowText,
+        Second,
+        WordGiven,
+    },
 };
 use co_store::{
     Mover,
@@ -92,6 +103,8 @@ impl Case {
             places: Vec::new(),
             otherwise: Vec::new(),
             again: Vec::new(),
+            same: Vec::new(),
+            met: Vec::new(),
             dropped: Vec::new(),
             rows: Vec::new(),
             by: "dry-lead".to_owned(),
@@ -122,12 +135,37 @@ impl Case {
             },
             rows: Vec::new(),
             not_built: false,
+            finding: None,
             by: None,
         };
         self.word(|word| WordGiven {
             otherwise: vec![count],
             ..word
         })
+    }
+
+    /// A separate reader finds one thing on `row` against P-0001, or gave no answer.
+    fn reads(&self, row: &str, claims: Result<(), &str>) -> Outcome {
+        let store = self.desk.store();
+        let ledger = Ledger::of(store)?;
+        let order = ledger.recorded("P-0001".parse()?).ok_or("the order")?;
+        let typed = ledger.typed(order, store)?;
+        let claim = [Claim {
+            sentence: typed.clone(),
+            otherwise: "it only counts".to_owned(),
+        }];
+        let read = ledger.compared(
+            HeldRow {
+                order,
+                typed: &typed,
+                row: self.text_of(row)?,
+                claims: claims.map(|()| &claim[..]).map_err(str::to_owned),
+                at: "2026-12-01T11:00:00+00:00".parse()?,
+            },
+            &Config::load(&Build::compiled())?.approvals,
+        );
+        let log = fs::read_to_string(self.log())?;
+        Ok(fs::write(self.log(), log + &read.line().line()? + "\n")?)
     }
 
     /// The owner's word on P-0001/d1 is `state`.
@@ -457,6 +495,7 @@ fn the_word_says_nothing_of_a_row_that_nobody_spoke_of() -> Outcome {
         },
         rows: Vec::new(),
         not_built: true,
+        finding: None,
         by: None,
     };
     case.word(|word| WordGiven {
@@ -695,5 +734,77 @@ fn a_request_goes_in_by_an_older_decision_that_covers_its_repository() -> Outcom
     links("https://github.com/ada/other/pull/3")?;
     let rests = beside.rests("Stream")?.ok_or("the row goes on")?;
     assert!(rests.contains("does not settle P-0001/d1 here"), "{rests}");
+    Ok(())
+}
+
+/// Breaks: leave out what a separate reader found of the row, or that nobody read it, where the taker has answered.
+#[test]
+fn the_word_tells_what_a_separate_reader_found() -> Outcome {
+    let mut case = Case::of_free_rows()?;
+    case.desk = case.desk.asking_word();
+    let told = |case: &Case| -> Outcome<String> {
+        Ok(case.desk.co("dev-a").word_told(case.desk.id(), ["Oven"])?)
+    };
+    assert_eq!(told(&case)?, "");
+    case.reads("Oven", Err("no answer in 60 s"))?;
+    let none = told(&case)?;
+    assert!(none.contains("No separate reader held "), "{none}");
+    case.reads("Oven", Ok(()))?;
+    let found = told(&case)?;
+    assert!(
+        found.contains("P-0001/f1") && found.contains("it only counts"),
+        "{found}"
+    );
+    Ok(())
+}
+
+/// Breaks: let a request in, or its approve, past what a reader found on a row in work; or hold it once a second person confirms that
+/// it is no difference.
+#[test]
+fn a_request_waits_while_a_finding_has_no_answer() -> Outcome {
+    let built = || -> Outcome<Case> {
+        let mut case = Case::of_points()?;
+        case.github = merge::github();
+        case.push(HEAD, ONE);
+        case.desk = case.desk.approved(URL)?.later().asking_word();
+        case.owes()?;
+        case.link("developer", Some(&AS_ASKED))?;
+        Ok(case)
+    };
+    let (case, seated) = (built()?, built()?);
+    seated.seats()?;
+    let finding: FindingId = "P-0001/f1".parse()?;
+    for one in [&case, &seated] {
+        one.reads("Stream", Ok(()))?;
+    }
+    let stopped = case.stopped()?;
+    assert!(stopped.contains("the reader found P-0001/f1"), "{stopped}");
+    let approve = seated.approve("team-lead", &HELD)?;
+    assert!(approve.contains("P-0001/f1"), "{approve}");
+
+    case.word(|word| WordGiven {
+        same: vec![Explained {
+            finding,
+            why: "a count shows them".to_owned(),
+        }],
+        ..word
+    })?;
+    let of_f1 = |stop: &Stop| stop.why.contains("P-0001/f1");
+    let stop = case.stops()?.into_iter().find(of_f1).ok_or("it goes in")?;
+    assert_ne!(stop.mover(), Mover::Lead, "the lead gave their word");
+    let second = Second {
+        finding,
+        doubt: None,
+        signature: Signature {
+            by: "ada",
+            at: "2026-12-01T12:00:00+00:00".parse()?,
+        },
+    };
+    let approvals = Config::load(&Build::compiled())?.approvals;
+    let lines = Ledger::of(case.desk.store())?.second(second, &approvals)?;
+    let log = fs::read_to_string(case.log())?;
+    fs::write(case.log(), log + &lines[0].line()? + "\n")?;
+    let stopped = case.stopped()?;
+    assert!(!stopped.contains("P-0001/f1"), "{stopped}");
     Ok(())
 }

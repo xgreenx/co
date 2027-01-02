@@ -83,6 +83,37 @@ impl Globs {
         let path = posix(path);
         self.held.iter().any(|glob| glob.holds(&path))
     }
+
+    /// Whether one of them matches `path`, or can match a path below it where it is a folder.
+    pub fn reach(&self, path: &str) -> bool {
+        self.holds(path)
+            || self
+                .globs
+                .iter()
+                .any(|glob| reaches_into(glob, &posix(path)))
+    }
+}
+
+/// Whether `glob` can match a path below `folder`. One whose braces hold a `/` is taken to.
+fn reaches_into(glob: &str, folder: &str) -> bool {
+    let mut globs = glob.split('/');
+    for segment in folder.split('/').filter(|segment| !segment.is_empty()) {
+        match globs.next() {
+            None => return false,
+            Some("**") => return true,
+            Some(one) if !one.contains(['*', '?', '[', ']', '{', '}', '\\']) => {
+                if one != segment {
+                    return false;
+                }
+            }
+            Some(one) => match Matcher::of(one) {
+                Ok(one) if !one.holds(segment) => return false,
+                Ok(_) => {}
+                Err(_) => return true,
+            },
+        }
+    }
+    globs.next().is_some()
 }
 
 impl TryFrom<Vec<String>> for Globs {

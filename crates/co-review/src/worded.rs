@@ -302,6 +302,18 @@ impl Company<'_> {
                 signature,
                 &self.config.approvals,
             )?;
+            let other = word
+                .answered()
+                .filter_map(|id| ledger.finding(id))
+                .find(|(read, _)| read.row.row.task != *rewrite.task_id);
+            if let Some((read, finding)) = other {
+                return Err(Refusal::new(format!(
+                    "{} was found on {}, which is no row of this plan: whoever leads that one answers it with `co decision word {id} \
+                     --row {}`",
+                    finding.id, read.row.row, read.row.row
+                ))
+                .into());
+            }
             given.extend(word.by_row(&ledger)?);
         }
         Ok(given)
