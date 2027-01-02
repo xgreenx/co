@@ -939,6 +939,7 @@ impl Turn {
                     tracing::warn!(%error, "co run: whether it compiles anew is not known");
                 })
                 .ok()
+                .flatten()
         });
         if let Some(home) = &programs.cargo_home
             && !away
