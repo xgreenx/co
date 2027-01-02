@@ -130,12 +130,17 @@ impl Part {
         path: "shared/own-session.md",
         blanks: &["co"],
     };
+    /// What a member keeps of what it learned, where and how. Only a company whose prompts name `$keep` has it.
+    pub const KEEP: Part = Part {
+        path: "shared/keep.md",
+        blanks: &[],
+    };
     /// The team lead's pass after every position's verdict at a head.
     pub const DECIDE: Part = Part {
         path: "brief/decide.md",
         blanks: &[],
     };
-    /// Every part.
+    /// Every part that each company has.
     pub const ALL: [Part; 16] = [
         Part::STANDING,
         Part::CONTRACTOR,
@@ -171,7 +176,8 @@ impl Templates {
         Templates(build.path().join("templates"))
     }
 
-    fn read(&self, path: &str) -> Result<String, PersonalityError> {
+    /// The file `path` as written.
+    pub fn read(&self, path: &str) -> Result<String, PersonalityError> {
         let path = self.0.join(path);
         fs::read_to_string(&path).map_err(PersonalityError::io(&path))
     }
@@ -213,6 +219,14 @@ impl Templates {
                 None
             }
         }
+    }
+
+    /// What fills `$keep` in `text`: [`Part::KEEP`], which is read only where the text has a place for it.
+    pub fn keep(&self, text: &str) -> Result<Option<String>, PersonalityError> {
+        Template(text)
+            .holds("keep")
+            .then(|| self.part(Part::KEEP, &[]))
+            .transpose()
     }
 
     /// What the role `key` looks for in a review, `brief/lens/<key>.md`; no text for a role without the file.
