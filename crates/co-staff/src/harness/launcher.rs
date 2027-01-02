@@ -76,6 +76,7 @@ use co_core::{
     CompanySession,
     CopyFiles as _,
     LauncherRecord,
+    LeadsGroup as _,
     MemberName,
     Pid,
     ProcessStart,
@@ -619,6 +620,9 @@ impl Group {
         let Some(group) = RawPid::from_raw(self.0) else {
             return
         };
+        if signal == Signal::KILL {
+            return group.kill_group();
+        }
         match kill_process_group(group, signal) {
             Ok(()) | Err(Errno::SRCH) => {}
             Err(error) => tracing::warn!(

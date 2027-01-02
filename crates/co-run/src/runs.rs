@@ -50,6 +50,7 @@ use co_core::{
     Home,
     IfThere as _,
     LastTest,
+    LeadsGroup as _,
     Refuses,
     Replace as _,
     Sha,
@@ -1416,6 +1417,8 @@ impl Runs {
                 return Ok(false);
             }
             match kill_process_group(group, signal) {
+                // One kill misses a child that is being forked.
+                Ok(()) if signal == Signal::KILL => group.kill_group(),
                 Ok(()) => {}
                 // Nobody of the group lives: macOS answers PERM while a dead one is not yet collected.
                 Err(Errno::SRCH | Errno::PERM) => return Ok(!self.one(id)?.alive),

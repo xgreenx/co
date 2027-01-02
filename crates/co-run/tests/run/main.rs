@@ -37,6 +37,7 @@ use std::{
         self,
         BufRead as _,
         BufReader,
+        Read as _,
         Write as _,
     },
     num::NonZeroUsize,
@@ -83,6 +84,10 @@ use co_core::{
 use co_fixtures::{
     Program as _,
     github::Repo as _,
+    group::{
+        FORKS,
+        KILLS,
+    },
     logs::Warnings,
 };
 use co_run::{
@@ -2993,6 +2998,35 @@ fn a_run_taken_out_ends_with_all_it_started() {
         machine.runs.take_out(run, &out, GRACE).is_err(),
         "it is over"
     );
+}
+
+/// Breaks: kill the group of a run once, and on macOS a program that its command starts at that moment lives on.
+#[test]
+fn a_run_taken_out_leaves_no_program_it_was_starting() {
+    for nth in 0..KILLS {
+        let machine = Machine::new();
+        let held = machine.pipe("held");
+        let script = format!("exec 3> '{}'; echo up >&3; {FORKS}", held.display());
+        let run = machine.add(machine.what(&["sh", "-c", &script]));
+        let mut held = File::open(held).expect("the pipe");
+        held.read_exact(&mut [0; 3]).expect("it starts");
+        let out = Out {
+            by: "Grace".to_owned(),
+            why: "answered".to_owned(),
+            at: At::from(SystemClock.now()),
+        };
+        let began = Instant::now();
+        machine
+            .runs
+            .take_out(run, &out, Duration::from_millis(20))
+            .expect("an answer");
+        // The pipe ends once nobody of the group holds it.
+        held.read_to_end(&mut Vec::new()).expect("its end");
+        assert!(
+            began.elapsed() < Duration::from_secs(40),
+            "the group of kill {nth} lives on"
+        );
+    }
 }
 
 /// Breaks: write no end where a run finds itself taken out at its turn, or where a stop takes it out there.
