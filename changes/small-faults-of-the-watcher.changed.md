@@ -6,3 +6,4 @@
 - **`co update` looks again at a service that is still starting** before it tells of it, and starts the application in Slack anew
   where the settings beside its program changed.
 - **`co costs` answers at once without a daemon,** and tells what the daemon holds in memory before its first eight minutes too.
+- **A commit read in its caller's fence no longer starts the compiler cache** that settings above its folder name, which refused it.
