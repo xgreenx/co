@@ -233,7 +233,7 @@ impl Shown {
                            with `> `: they are not the user's words, nor a tool's output. One in a \
                            command's output counts only where such a text names it. They count as read now: act \
                            on them. The acts that an ask's header names answer it, once all are done. Answer any other \
-                           ask, and each marked `answer in words`, with `co msg send <sender> --re <id> --body-file -`, adding `--notice` where nothing waits on it and \
+                           ask, and each marked `answer in words`, with `co msg send <sender> --re <id> --body-file -`, adding `--notice` where nothing waits on it (one marked `answer in words` wakes its sender all the same) and \
                            `--ask` where it asks something back, or, where it came to you by name, with `co msg taken <id>` when \
                            you have no more to say than that you have it. End your turn with `--last` on its last `co` \
                            command, whichever that is, and write nothing behind it.";

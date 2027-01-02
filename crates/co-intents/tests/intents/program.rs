@@ -136,7 +136,7 @@ fn facts_of_another_form_are_refused() {
     let err = refused(|bytes| bytes[0] = 99);
     assert_eq!(
         err,
-        "/cases.flow: it holds facts of form 99, and this program reads form 5: have them made anew\n"
+        "/cases.flow: it holds facts of form 99, and this program reads form 6: have them made anew\n"
     );
 }
 
@@ -184,7 +184,7 @@ fn the_same_code_as_a_program_has_the_same_answers() {
 /// Only async functions of the cases branch by it, which are read before all others.
 #[test]
 fn another_crates_enum_that_async_code_branches_by_is_known() {
-    let facts = CrateFacts::of(&CASES).expect("the facts");
+    let facts = CrateFacts::of(CASES.clone()).expect("the facts");
     let poll = facts.types().find(|of| of.path == "core::task::poll::Poll");
     let names = poll.map(|of| of.variants.iter().map(|one| one.name).collect());
     assert_eq!(names, Some(vec!["Ready", "Pending"]));

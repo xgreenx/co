@@ -157,7 +157,8 @@ pub enum Resolve {
         to: String,
         /// The answer.
         text: String,
-        /// An acknowledgement: it closes the ask and rides with the asker's next wake instead of prompting it.
+        /// An acknowledgement: it closes the ask and rides with the asker's next wake. It prompts where the ask waits for
+        /// words.
         #[serde(default)]
         notice: bool,
         /// What answers what it asks back, so it waits in the asker's queue; any other closes as it is read.

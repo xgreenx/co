@@ -21,14 +21,10 @@ use crate::{
         Answers,
         Inside,
         Leaves,
+        Rules,
         Runs,
-        called,
         fits,
         is_language,
-        is_outside,
-        looks_in,
-        may_fail,
-        passes,
         short,
     },
     program::{
@@ -46,6 +42,7 @@ use std::{
     collections::{
         BTreeSet,
         HashMap,
+        HashSet,
     },
     ops::Range,
     rc::Rc,
@@ -53,29 +50,13 @@ use std::{
 
 /// How many looks may be begun inside of one another; what comes deeper waits for its turn.
 const INSIDE: usize = 100;
-/// How many looks one place may take, so that one which leads through the whole program leaves the others theirs. What hangs
-/// on a look that is not taken by then is not known.
-const LOOKS: usize = 20_000;
-/// Where the language keeps what changes behind a shared borrow.
-const CELLS: [[&str; 2]; 4] = [
-    ["core", "cell"],
-    ["core", "sync"],
-    ["std", "sync"],
-    ["std", "thread"],
-];
-
-fn is_cell(path: &str) -> bool {
-    let ways = called(path);
-    ways.iter()
-        .any(|names| CELLS.iter().any(|cells| names.starts_with(cells)))
-}
 
 /// A function that a call is handed.
 enum Handed<'p, 'f> {
     /// One that was read, and what it gives back.
     Read(Ways<'p, 'f>),
     /// One of the language.
-    Language(&'f str),
+    Language(&'f str, Rules),
     /// It is not told which one.
     Untold,
 }
@@ -85,11 +66,11 @@ impl<'p, 'f: 'p> Handed<'p, 'f> {
     fn makes(self, by: &'f str, given: Ways<'p, 'f>) -> Ways<'p, 'f> {
         let mut back = match self {
             Self::Read(back) => back,
-            Self::Language(path) => {
+            Self::Language(path, rules) => {
                 let why =
                     move || format!("{} answers what {} makes", short(by), short(path));
-                return match Answers::of(path) {
-                    _ if is_cell(path) || is_outside(path) => Ways::open(why),
+                return match rules.answers {
+                    _ if rules.cell || rules.outside => Ways::open(why),
                     Answers::All | Answers::First => given,
                     Answers::Piece | Answers::One => given.one_piece(why),
                     Answers::Nothing | Answers::Untold => given.unsure(why),
@@ -214,14 +195,12 @@ pub(crate) struct Origin<'p, 'f> {
     looks: IndexSet<Look<'f>>,
     ways: Vec<Ways<'p, 'f>>,
     /// For each look those that are made from it.
-    rests: Vec<BTreeSet<usize>>,
+    rests: Vec<Vec<usize>>,
     /// The look that is worked out.
     now: Option<usize>,
     todo: Vec<usize>,
     /// How many looks are begun and not ended.
     begun: usize,
-    /// How many looks may still be taken for this place.
-    left: usize,
     /// What is left for all that the check asks.
     bound: Rc<Left>,
     /// Whether a look waits in `todo`.
@@ -245,7 +224,6 @@ impl<'p, 'f> Origin<'p, 'f> {
             now: None,
             todo: Vec::new(),
             begun: 0,
-            left: LOOKS,
             bound,
             waits: Vec::new(),
             near: HashMap::new(),
@@ -267,63 +245,43 @@ impl<'p, 'f> Origin<'p, 'f> {
             body: spot.body,
             given: Given::Callers,
         };
-        self.left = LOOKS;
-        // What an earlier place left undone waits below.
-        let waiting = self.todo.len();
         let asked = self.looks.len();
         self.looks.insert(Look::Asked(asked));
         self.ways.push(Ways::default());
-        self.rests.push(BTreeSet::new());
+        self.rests.push(Vec::new());
         self.waits.push(false);
         self.now = Some(asked);
         self.value(frame, spot, value, &[]);
-        while !self.is_over() && self.todo.len() > waiting {
-            if let Some(number) = self.todo.pop() {
-                self.waits[number] = false;
-                self.work_out(number);
-            }
+        while !self.bound.is_over()
+            && let Some(number) = self.todo.pop()
+        {
+            self.waits[number] = false;
+            self.work_out(number);
         }
         let mut ways = self.value(frame, spot, value, &[]);
         self.now = None;
         if self.hangs_on_undone(asked) {
-            let why = match self.bound.is_over() {
-                true => Left::WHY,
-                false => "it is made in too many steps",
-            };
-            ways.add(Ways::open(|| why.to_owned()));
+            ways.add(Ways::open(|| Left::WHY.to_owned()));
         }
         ways
     }
 
-    /// Whether no more looks may be taken for this place.
-    fn is_over(&self) -> bool {
-        self.left == 0 || self.bound.is_over()
-    }
-
-    /// Whether a look is made, also through others, from one that still waits for its turn.
+    /// Whether a look is made, also through others, from one that the bound left undone.
     fn hangs_on_undone(&self, asked: usize) -> bool {
-        let mut seen = vec![false; self.looks.len()];
+        let mut seen = HashSet::new();
         let mut todo = self.todo.clone();
         while let Some(number) = todo.pop() {
-            if number == asked {
-                return true;
-            }
-            if !seen[number] {
-                seen[number] = true;
+            if seen.insert(number) {
                 todo.extend(&self.rests[number]);
             }
         }
-        // So many of these go into the time of one look.
-        self.bound
-            .take(seen.iter().filter(|seen| **seen).count() / 64);
-        false
+        seen.contains(&asked)
     }
 
     /// Adds to a look what it is made from, and has those made from it wait for their turn where that is new.
     fn work_out(&mut self, number: usize) {
         let before = self.now.replace(number);
         self.begun += 1;
-        self.left = self.left.saturating_sub(1);
         self.bound.take(1);
         let new = self.work(self.looks[number].clone());
         self.begun -= 1;
@@ -354,8 +312,8 @@ impl<'p, 'f> Origin<'p, 'f> {
             let number = self.looks.len();
             self.looks.insert(look);
             self.ways.push(Ways::default());
-            self.rests.push(BTreeSet::new());
-            let waits = self.begun >= INSIDE || self.is_over();
+            self.rests.push(Vec::new());
+            let waits = self.begun >= INSIDE || self.bound.is_over();
             self.waits.push(waits);
             if waits {
                 self.todo.push(number);
@@ -364,7 +322,13 @@ impl<'p, 'f> Origin<'p, 'f> {
             }
             number
         };
-        self.rests[number].extend(self.now);
+        if let Some(now) = self.now {
+            // One that asks twice in a row stands here once; that it may stand here more often does no harm.
+            let rests = &mut self.rests[number];
+            if rests.last() != Some(&now) {
+                rests.push(now);
+            }
+        }
         self.ways[number].clone()
     }
 
@@ -405,14 +369,69 @@ impl<'p, 'f> Origin<'p, 'f> {
         }
     }
 
-    fn place(&mut self, frame: Frame, at: Spot, place: Place<&'f str>) -> Ways<'p, 'f> {
-        // All that read a local which is written once see the same.
-        let once = self.program.bodies[at.body].written_once(place.local);
-        let at = once.map_or(at, |(block, write)| Spot {
-            block,
-            at: write,
-            ..at
-        });
+    fn place(
+        &mut self,
+        frame: Frame,
+        mut at: Spot,
+        mut place: Place<&'f str>,
+    ) -> Ways<'p, 'f> {
+        let program = self.program;
+        let code = self.code(frame);
+        // Each local is written once here, so a way through more of them than there are leads in a circle.
+        for _ in code.locals() {
+            // All that read a local which is written once see the same.
+            let once = code.written_once(place.local);
+            at = once.map_or(at, |(block, write)| Spot {
+                block,
+                at: write,
+                ..at
+            });
+            if let Some(ways) = self.by_field(at, &place) {
+                return ways;
+            }
+            // What is a copy of one other place is that place. A function is left to the look, which ends a circle of them.
+            let written = once.and_then(|(_, behind)| behind.checked_sub(1));
+            let from = written.and_then(|written| {
+                let spot = Spot { at: written, ..at };
+                let (from, rest) = self.copied(program.write(spot)?, &place.steps)?;
+                let steps = [from.steps.as_slice(), rest].concat();
+                let local = from.local;
+                Some((spot, Place { local, steps }))
+            });
+            let Some((spot, from)) = from else {
+                break;
+            };
+            at = spot;
+            place = from.without_rounds();
+        }
+        self.look(Look::Place(frame, at, place))
+    }
+
+    /// The one place that `steps` into what this write makes lead to, where it makes nothing of its own, and the steps into
+    /// that.
+    fn copied<'s>(
+        &self,
+        write: &'p Write<&'f str>,
+        steps: &'s [Step<&'f str>],
+    ) -> Option<(&'p Place<&'f str>, &'s [Step<&'f str>])> {
+        let (value, rest) = match (&write.makes, steps, write.of.as_slice()) {
+            (Makes::Borrow, [Step::Behind, rest @ ..], [value])
+            | (Makes::Same | Makes::Borrow, rest, [value]) => (value, rest),
+            (Makes::Tuple, [Step::Part(at), rest @ ..], of) => (of.get(*at)?, rest),
+            (Makes::Made(path), [_, ..], of) => match self.part(path, steps) {
+                Part::At(at, rest) => (of.get(at)?, rest),
+                Part::Another | Part::Whole => return None,
+            },
+            _ => return None,
+        };
+        match value {
+            Value::Place(place) => Some((place, rest)),
+            Value::Function(_) | Value::Fixed(_) | Value::Untold(_) => None,
+        }
+    }
+
+    /// The ways of a place that is a field, or lies in one, as far as the field alone tells them.
+    fn by_field(&mut self, at: Spot, place: &Place<&'f str>) -> Option<Ways<'p, 'f>> {
         let fields = place.steps.iter().enumerate().rev();
         let fields = fields.filter_map(|(at, step)| match step {
             Step::Field(path) => Some((at, *path)),
@@ -420,22 +439,22 @@ impl<'p, 'f> Origin<'p, 'f> {
         });
         let of = |path: &&'f str| self.source.fields.contains(path);
         if let Some(field) = fields.clone().map(|(_, path)| path).find(of) {
-            return Ways::yes(move || format!("it is read from {}", short(field)));
+            return Some(Ways::yes(move || {
+                format!("it is read from {}", short(field))
+            }));
         }
-        let ours = fields.clone().find(|(_, path)| !is_language(path));
-        if let Some((step, field)) = ours {
-            let key = (at, place.clone());
-            let near = match self.near.get(&key) {
-                Some(near) => *near,
-                None => self.is_made_near(at, &place, step),
-            };
-            self.near.insert(key, near);
-            if !near {
-                let rest = place.steps[step + 1..].to_vec();
-                return self.look(Look::Field(field, rest));
+        let (step, field) = fields.clone().find(|(_, path)| !is_language(path))?;
+        let key = (at, place.clone());
+        let near = match self.near.get(&key) {
+            Some(near) => *near,
+            None => {
+                let near = self.is_made_near(at, place, step);
+                self.near.insert(key, near);
+                near
             }
-        }
-        self.look(Look::Place(frame, at, place))
+        };
+        let rest = || place.steps[step + 1..].to_vec();
+        (!near).then(|| self.look(Look::Field(field, rest())))
     }
 
     /// Whether all that `place` holds at its step `step` is put together in this body, so that no other value of the same
@@ -549,13 +568,9 @@ impl<'p, 'f> Origin<'p, 'f> {
         let reaching = Reaching::of(code, at, place);
         let lent: Vec<_> = code.lends(&reaching, at, place).collect();
         // What was there may be gone, and something else there now.
-        let untold =
-            |call: &Call<&str>| call.dynamic || Leaves::of(call.real) == Leaves::Untold;
-        if let Some(call) = lent
-            .iter()
-            .map(|(_, call, _)| *call)
-            .find(|call| untold(call))
-        {
+        if let Some(call) = lent.iter().map(|(_, call, _)| *call).find(|call| {
+            call.dynamic || program.rules(call.real).leaves == Leaves::Untold
+        }) {
             return Ways::open(move || {
                 format!("{} may change it, line {}", short(call.real), call.line)
             });
@@ -581,7 +596,7 @@ impl<'p, 'f> Origin<'p, 'f> {
         }
         all = self.with_parts(all, frame, &reaching.parts, place);
         for (spot, call, lent) in lent {
-            if Leaves::of(call.real) == Leaves::Rest {
+            if program.rules(call.real).leaves == Leaves::Rest {
                 all = all.one_piece(move || {
                     format!("{} takes one piece out of it", short(call.real))
                 });
@@ -807,13 +822,14 @@ impl<'p, 'f> Origin<'p, 'f> {
             ] => (rest, true),
             rest => (rest, false),
         };
-        if !succeeds && may_fail(call.real) {
+        let rules = self.program.rules(call.real);
+        if !succeeds && rules.may_fail {
             return Ways::open(move || {
                 let real = short(call.real);
                 format!("what lies where {real} fails is read with the rest")
             });
         }
-        if passes(call.real) {
+        if rules.passes {
             return match call.args.first() {
                 Some(future) => self.value(asker.frame, spot, future, rest),
                 None => {
@@ -821,11 +837,11 @@ impl<'p, 'f> Origin<'p, 'f> {
                 }
             };
         }
-        let whole = looks_in(call.real).is_some_and(|inside| inside.whole);
+        let whole = rules.inside.is_some_and(|inside| inside.whole);
         let into = if whole { rest } else { &[] };
         let (functions, values): (Vec<_>, Vec<_>) =
             (0..call.args.len()).partition(|at| call.run.contains(at));
-        let answer = match Runs::of(call.real) {
+        let answer = match rules.runs {
             _ if functions.is_empty() => self.plain(asker, &values, into),
             Runs::Asks => self.plain(asker, &values, into),
             Runs::Makes => {
@@ -870,7 +886,7 @@ impl<'p, 'f> Origin<'p, 'f> {
     ) -> Ways<'p, 'f> {
         let real = asker.call.real;
         let first = values.get(..1).unwrap_or_default();
-        match Answers::of(real) {
+        match self.program.rules(real).answers {
             Answers::All => self.each(asker, values, rest, false),
             Answers::Piece => self.each(asker, first, rest, true),
             Answers::First => self.each(asker, first, rest, false),
@@ -907,7 +923,7 @@ impl<'p, 'f> Origin<'p, 'f> {
         piece: bool,
     ) -> Ways<'p, 'f> {
         let Asker { frame, spot, call } = asker;
-        let inside = looks_in(call.real);
+        let inside = self.program.rules(call.real).inside;
         let mut all: Option<Ways<'p, 'f>> = None;
         for &at in values {
             if !piece && all.as_ref().is_some_and(Ways::settled) {
@@ -977,7 +993,8 @@ impl<'p, 'f> Origin<'p, 'f> {
         if call.to.is_empty() {
             return Ways::open(|| "a function that was handed on makes it".to_owned());
         }
-        if !is_language(call.real) {
+        let rules = program.rules(call.real);
+        if !rules.language {
             let why = match program.bodies_of(call.real) {
                 _ if call.dynamic => "a trait's function of some type",
                 [] => "in a crate that was not read",
@@ -985,13 +1002,13 @@ impl<'p, 'f> Origin<'p, 'f> {
             };
             return Ways::open(move || format!("{} makes it, {why}", short(call.real)));
         }
-        if is_cell(call.real) {
+        if rules.cell {
             return Ways::open(move || {
                 let made = short(call.real);
                 format!("{made} makes it, out of a cell or a lock, which others may fill")
             });
         }
-        if is_outside(call.real) {
+        if rules.outside {
             return Ways::open(move || {
                 format!("{} reads it from outside of the program", short(call.real))
             });
@@ -1036,7 +1053,7 @@ impl<'p, 'f> Origin<'p, 'f> {
         }
         match self.program.body(at.body, path) {
             Some(body) => Handed::Read(self.given_back(body, &[])),
-            None if is_language(path) => Handed::Language(path),
+            None if is_language(path) => Handed::Language(path, self.program.rules(path)),
             None => Handed::Untold,
         }
     }
@@ -1277,7 +1294,10 @@ impl<'f> Code<'f> {
         let mut set = writes.chain(self.calls().map(|(_, call)| &call.result));
         set.any(|to| self.borrowed(to).as_ref().unwrap_or(to).meets(place))
             || self.lent().iter().any(|lent| lent.place.meets(place))
-            || self.perhaps().iter().any(|(_, of)| of.meets(place))
+            || self
+                .perhaps(place.local)
+                .iter()
+                .any(|(_, of)| of.meets(place))
     }
 
     /// Where, among what `at` may still see, `place` or a part of it may be changed through a borrow that is not followed.
@@ -1287,7 +1307,7 @@ impl<'f> Code<'f> {
         at: Spot,
         place: &'l Place<&'f str>,
     ) -> impl Iterator<Item = Spot> + use<'c, 'l, 'f> {
-        let all = self.perhaps().iter();
+        let all = self.perhaps(place.local).iter();
         let all = all.filter(|(_, of)| of.meets(place));
         all.filter_map(move |(spot, _)| {
             let spot = Spot {

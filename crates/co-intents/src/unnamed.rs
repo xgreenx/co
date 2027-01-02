@@ -14,7 +14,10 @@ use crate::{
         Program,
     },
 };
-use std::collections::BTreeSet;
+use std::{
+    collections::BTreeSet,
+    rc::Rc,
+};
 
 /// The functions of the language that run what they are called on.
 const RUNS: [&str; 3] = [
@@ -55,7 +58,11 @@ impl<'f> Program<'f> {
 
     /// Whether what a local holds may be a function that `may` run one of some, or one that is not told: what a function of
     /// ours answers is one of those that lie in its answer.
-    pub(crate) fn leads_on(&self, held: Held<'f>, may: &impl Fn(&str) -> bool) -> bool {
+    pub(crate) fn leads_on(
+        &self,
+        held: Rc<Held<'f>>,
+        may: &impl Fn(&str) -> bool,
+    ) -> bool {
         let mut seen = BTreeSet::new();
         let mut todo = vec![held];
         while let Some(held) = todo.pop() {
@@ -68,7 +75,7 @@ impl<'f> Program<'f> {
             {
                 return true;
             }
-            for path in held.answered {
+            for path in &held.answered {
                 let bodies = self.bodies_of(path);
                 if bodies.is_empty() {
                     return true;
@@ -103,14 +110,15 @@ impl<'f> Program<'f> {
         let unnamed = |value: &Value<&'f str>| match value {
             Value::Place(place) => {
                 let held = code.held(place.local);
-                let mut here = Held {
-                    given: held.given && of_trait,
-                    ..held
+                let here = || {
+                    let mut here = Held::clone(&held);
+                    here.given &= of_trait;
+                    if named {
+                        here.kept.clear();
+                    }
+                    Rc::new(here)
                 };
-                if named {
-                    here.kept.clear();
-                }
-                place.field().is_some() || self.leads_on(here, &|_| false)
+                place.field().is_some() || self.leads_on(here(), &|_| false)
             }
             Value::Function(path) => self.asks(path),
             Value::Untold(of) => {

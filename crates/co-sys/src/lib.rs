@@ -51,7 +51,6 @@ pub use process::{
     Spent,
 };
 pub use session::{
-    LeadsGroup,
     NewSession,
     Session,
 };

@@ -110,9 +110,9 @@ impl<'m> Card<'m> {
                 Part::STANDING,
                 format!(
                     "do the work each message asks, answer its sender with `{co} msg send <sender> --re <id> \
-                     --body-file -`, adding `--notice` when nothing waits on it and `--ask` when it asks something or \
-                     gives new work, or with `{co} msg taken <id>` alone when you have no more to say than that you \
-                     have it; an answer to your own message needs none back"
+                     --body-file -`, adding `--notice` when nothing waits on it (whoever asked for words is woken all the \
+                     same) and `--ask` when it asks something or gives new work, or with `{co} msg taken <id>` alone \
+                     when you have no more to say than that you have it; an answer to your own message needs none back"
                 ),
                 Part::PERSONA,
             ),

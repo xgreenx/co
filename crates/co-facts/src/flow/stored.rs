@@ -132,8 +132,12 @@ impl Head {
 #[derive(Debug)]
 pub struct CrateFacts {
     head: Head,
-    texts: String,
-    insides: Vec<u8>,
+    /// The whole file.
+    bytes: Vec<u8>,
+    /// Where all texts stand in it.
+    texts: Range<usize>,
+    /// Where the code of the bodies begins.
+    insides: usize,
 }
 
 /// Where the part of `all` begins and ends that lies between the end before `at` and that of `at`.
@@ -186,12 +190,12 @@ impl CrateFacts {
             Ok(bytes) => bytes,
             Err(source) => return Err(Unread::File { path, source }),
         };
-        Self::of(&bytes).map_err(|source| Unread::Form { path, source })
+        Self::of(bytes).map_err(|source| Unread::Form { path, source })
     }
 
     /// The facts that `bytes` hold, which a program of ours wrote or [`CrateFacts::checked`] let pass.
-    pub fn of(bytes: &[u8]) -> Result<Self, NoFacts> {
-        let (found, rest) = postcard::take_from_bytes(bytes)?;
+    pub fn of(bytes: Vec<u8>) -> Result<Self, NoFacts> {
+        let (found, rest) = postcard::take_from_bytes(&bytes)?;
         if found != FORM {
             return Err(NoFacts::Another(found));
         }
@@ -201,17 +205,19 @@ impl CrateFacts {
         }
         let (head, rest) = purse::within(|| postcard::take_from_bytes(rest))?;
         let (texts, insides) = postcard::take_from_bytes::<&str>(rest)?;
+        let insides = bytes.len() - insides.len();
         Ok(Self {
             head,
-            texts: texts.to_owned(),
-            insides: insides.to_owned(),
+            texts: insides - texts.len()..insides,
+            insides,
+            bytes,
         })
     }
 
     /// The same of bytes that other people's code may have written: each text, body and number in them is looked at once, so
     /// that whoever reads the facts later finds all that they name.
     pub fn checked(bytes: &[u8]) -> Result<Self, NoFacts> {
-        let facts = Self::of(bytes)?;
+        let facts = Self::of(bytes.to_vec())?;
         match facts.holds_all()? {
             true => Ok(facts),
             false => Err(NoFacts::Astray),
@@ -225,13 +231,17 @@ impl CrateFacts {
             bodies,
             ..
         } = &self.head;
+        let all = self.bytes.get(self.texts.clone());
+        let all = all.and_then(|all| str::from_utf8(all).ok());
+        let all = all.ok_or(NoFacts::Astray)?;
+        let insides = self.bytes.get(self.insides..).ok_or(NoFacts::Astray)?;
         let texts: Option<Vec<&str>> = (0..text_ends.len())
-            .map(|at| self.texts.get(part(text_ends, at)?))
+            .map(|at| all.get(part(text_ends, at)?))
             .collect();
         let is_whole = texts.is_some_and(|texts| texts.is_sorted_by(|a, b| a < b))
-            && text_ends.last().copied().unwrap_or(0) == self.texts.len()
+            && text_ends.last().copied().unwrap_or(0) == all.len()
             && inside_ends.len() == bodies.len()
-            && inside_ends.last().copied().unwrap_or(0) == self.insides.len();
+            && inside_ends.last().copied().unwrap_or(0) == insides.len();
         if !is_whole {
             return Ok(false);
         }
@@ -255,7 +265,7 @@ impl CrateFacts {
         let mut found = Found::default();
         for (at, body) in bodies.iter().enumerate() {
             let bytes = part(inside_ends, at)
-                .and_then(|ends| self.insides.get(ends))
+                .and_then(|ends| insides.get(ends))
                 .ok_or(NoFacts::Astray)?;
             let (inside, rest) =
                 purse::within(|| postcard::take_from_bytes::<Inside<Name>>(bytes))?;
@@ -291,7 +301,8 @@ impl CrateFacts {
     /// The text of a name; empty for one that the file has not, as a damaged one may say.
     pub fn text(&self, name: Name) -> &str {
         part(&self.head.text_ends, name.0 as usize)
-            .and_then(|ends| self.texts.get(ends))
+            .and_then(|ends| self.bytes.get(self.texts.clone())?.get(ends))
+            .and_then(|text| str::from_utf8(text).ok())
             .unwrap_or_default()
     }
 
@@ -324,7 +335,7 @@ impl CrateFacts {
     /// The code of the body with this number.
     pub fn inside(&self, body: usize) -> Inside<&str> {
         let bytes = part(&self.head.inside_ends, body)
-            .and_then(|ends| self.insides.get(ends))
+            .and_then(|ends| self.bytes.get(self.insides..)?.get(ends))
             .unwrap_or_default();
         // The file's digest was right, so these are the bytes that were written.
         let inside: Inside<Name> = postcard::from_bytes(bytes).unwrap_or(Inside {

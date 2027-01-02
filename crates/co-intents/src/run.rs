@@ -1,6 +1,7 @@
 //! Runs a check: finds its places and asks each what the check asks.
 
 use crate::{
+    above::Above,
     answer::{
         Answer,
         Found,
@@ -129,7 +130,7 @@ enum Question<'c, 'p, 'f> {
     Either(Vec<Self>),
     In(BTreeSet<&'f str>),
     Given(&'c Name, RefCell<Origin<'p, 'f>>, Asked),
-    After(Order<'p, 'f>, Asked),
+    After(Above<'p, 'f, Order<'p, 'f>>, Asked),
     Mark,
     OutOfLoop,
     NamesAll,
@@ -238,7 +239,8 @@ impl<'p, 'f> Run<'p, 'f> {
         let program = self.program;
         Ok(match find {
             Find::Calls(name) => {
-                let paths = self.named(name, program.functions(), "function")?;
+                let paths =
+                    self.named(name, program.functions().iter().copied(), "function")?;
                 let elsewhere = paths.iter().filter(|path| program.runs_elsewhere(path));
                 self.elsewhere = elsewhere.map(|path| unmarked(path)).collect();
                 self.calls(&paths)
@@ -259,7 +261,8 @@ impl<'p, 'f> Run<'p, 'f> {
                 places.collect()
             }
             Find::WaysOut(name) => {
-                let own = self.named(name, program.own(), "function of ours")?;
+                let own =
+                    self.named(name, program.own().iter().copied(), "function of ours")?;
                 let bodies = own.into_iter().flat_map(|path| program.bodies_of(path));
                 bodies
                     .flat_map(|body| {
@@ -293,17 +296,19 @@ impl<'p, 'f> Run<'p, 'f> {
                 put(spot, Kind::Call(path));
             }
         }
+        // What a trait's function has is put there by the first path that is one of it.
+        let mut traits_seen = BTreeSet::new();
         for path in paths {
             for spot in program.handed(path) {
                 put(spot, Kind::Handed);
             }
             // The facts name a type's function that is handed on by its trait alone.
             let bodies = program.bodies_of(path).iter();
-            let traits = bodies.filter_map(|body| program.bodies[*body].facts.implements);
+            let traits = bodies
+                .filter_map(|body| program.bodies[*body].facts.implements)
+                .filter(|of| traits_seen.insert(*of));
             for of in traits {
-                let called = program.callers(of).into_iter();
-                let maybe = called
-                    .filter(|spot| program.call(*spot).is_some_and(|call| call.dynamic));
+                let maybe = program.dynamic(of).into_iter();
                 maybe.for_each(|spot| put(spot, Kind::Maybe(path)));
                 let handed = program.handed(of).into_iter();
                 handed.for_each(|spot| put(spot, Kind::Handed));
@@ -399,16 +404,21 @@ impl<'p, 'f> Run<'p, 'f> {
                 ask => Question::Not(Box::new(self.question(ask, find, asked)?)),
             },
             Ask::Either(asks) => Question::either(self.questions(asks, find, asked)?),
-            Ask::In(name) => {
-                Question::In(self.named(name, program.own(), "function of ours")?)
-            }
+            Ask::In(name) => Question::In(self.named(
+                name,
+                program.own().iter().copied(),
+                "function of ours",
+            )?),
             Ask::Given(which, from) => {
                 self.is_given(which, find)?;
                 let mut source = Source::default();
                 match from {
                     From::Calls(name) => {
-                        source.calls =
-                            self.named(name, program.functions(), "function")?;
+                        source.calls = self.named(
+                            name,
+                            program.functions().iter().copied(),
+                            "function",
+                        )?;
                     }
                     From::Field(name) => {
                         source.fields =
@@ -419,13 +429,15 @@ impl<'p, 'f> Run<'p, 'f> {
                 Question::Given(which, RefCell::new(origin), asked)
             }
             Ask::After(name) | Ask::MaybeAfter(name) => {
-                let of = self.named(name, program.functions(), "function")?;
+                let of =
+                    self.named(name, program.functions().iter().copied(), "function")?;
                 let asked = match (ask, asked) {
                     (Ask::MaybeAfter(_), Asked::Every) => Asked::Some,
                     _ => asked,
                 };
                 let order = Order::new(program, of, Rc::clone(&self.bound));
-                Question::After(order, asked)
+                let above = Above::new(program, Rc::clone(&self.bound), order);
+                Question::After(above, asked)
             }
             Ask::ByQuestion => Question::Mark,
             Ask::OutOfLoop => Question::OutOfLoop,
@@ -439,7 +451,7 @@ impl<'p, 'f> Run<'p, 'f> {
         let (names, what): (BTreeSet<String>, _) = match find {
             Find::Calls(of) => {
                 let paths = of
-                    .among(program.own(), "function of ours")
+                    .among(program.own().iter().copied(), "function of ours")
                     .unwrap_or_default();
                 let bodies = paths.into_iter().flat_map(|path| program.bodies_of(path));
                 let given = bodies.flat_map(|body| program.bodies[*body].all_given());
@@ -480,8 +492,8 @@ impl<'p, 'f> Run<'p, 'f> {
                 Ok(value) => origin.borrow_mut().of(place.spot, value).read(*asked),
                 Err(why) => Truth::NotKnown(why),
             },
-            Question::After(order, asked) => {
-                let ways = order.before(place.spot);
+            Question::After(above, asked) => {
+                let ways = above.ways(place.spot);
                 // Whoever it is handed to runs it later.
                 let ways = match place.kind {
                     Kind::Handed => ways.doubted(|| {
