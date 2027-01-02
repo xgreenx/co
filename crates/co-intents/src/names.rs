@@ -109,354 +109,116 @@ pub(crate) fn short(path: &str) -> String {
     names[names.len().saturating_sub(2)..].join("::")
 }
 
-/// The functions of the language that leave in what is lent to them all that it holds. Any other may take something out.
-const KEEPING: [&str; 53] = [
-    "append",
-    "as_deref_mut",
-    "as_mut",
-    "as_mut_ptr",
-    "as_mut_slice",
-    "as_mut_str",
-    "borrow_mut",
-    "by_ref",
-    "chunks_mut",
-    "deref_mut",
-    "entry",
-    "extend",
-    "extend_from_slice",
-    "first_mut",
-    "flush",
-    "get_mut",
-    "index_mut",
-    "insert",
-    "insert_str",
-    "into_iter",
-    "iter_mut",
-    "last_mut",
-    "lock",
-    "make_ascii_lowercase",
-    "make_ascii_uppercase",
-    "new",
-    "new_unchecked",
-    "next",
-    "next_back",
-    "peek",
-    "pin",
-    "poll",
-    "push",
-    "push_back",
-    "push_front",
-    "push_str",
-    "reserve",
-    "reverse",
-    "shrink_to_fit",
-    "sort",
-    "sort_by",
-    "sort_by_cached_key",
-    "sort_by_key",
-    "sort_unstable",
-    "sort_unstable_by",
-    "sort_unstable_by_key",
-    "split_at_mut",
-    "split_first_mut",
-    "split_last_mut",
-    "values_mut",
-    "write_all",
-    "write_fmt",
-    "write_str",
-];
-/// Those that answer one or another of the things that they are given.
-const CHOOSING: [&str; 8] = [
-    "and",
-    "clamp",
-    "max",
-    "min",
-    "or",
-    "or_insert",
-    "unwrap_or",
-    "xor",
-];
+/// A function by the type or the trait that has it, or by its module, and its name. Each that stands in a list below has a
+/// case of its own in `tests/intents/library.rs`; what any other one does is not told.
+type Named = (&'static str, &'static str);
+
+/// The functions that leave in what is lent to them all that it holds.
+const KEEPING: [Named; 2] = [("String", "push_str"), ("Vec", "push")];
+/// Those that take one piece out of what is lent to them, into which nothing can be put any more.
+const TAKING: [Named; 1] = [("Iterator", "next")];
 /// Those that answer all that lies in each thing that they are given.
-const HANDING_ON: [&str; 90] = [
-    "as_bytes",
-    "as_bytes_mut",
-    "as_deref",
-    "as_deref_mut",
-    "as_mut",
-    "as_mut_slice",
-    "as_mut_str",
-    "as_os_str",
-    "as_path",
-    "as_ref",
-    "as_slice",
-    "as_str",
-    "borrow",
-    "borrow_mut",
-    "box_assume_init_into_vec_unsafe",
-    "branch",
-    "by_ref",
-    "chain",
-    "clone",
-    "cloned",
-    "collect",
-    "concat",
-    "copied",
-    "deref",
-    "deref_mut",
-    "display",
-    "expect",
-    "extend",
-    "filter",
-    "flatten",
-    "format",
-    "from",
-    "from_iter",
-    "from_output",
-    "from_ref",
-    "from_residual",
-    "from_utf8",
-    "from_utf8_lossy",
-    "fuse",
-    "get_context",
-    "insert_str",
-    "inspect",
-    "into",
-    "into_boxed_path",
-    "into_boxed_str",
-    "into_bytes",
-    "into_future",
-    "into_inner",
-    "into_iter",
-    "into_os_string",
-    "into_owned",
-    "into_path_buf",
-    "into_string",
-    "into_vec",
-    "iter",
-    "iter_mut",
-    "join",
-    "leak",
-    "must_use",
-    "new",
-    "new_debug",
-    "new_display",
-    "new_unchecked",
-    "ok",
-    "peekable",
-    "pin",
-    "poll",
-    "push",
-    "push_str",
-    "rev",
-    "to_ascii_lowercase",
-    "to_ascii_uppercase",
-    "to_lowercase",
-    "to_os_string",
-    "to_owned",
-    "to_path_buf",
-    "to_str",
-    "to_string",
-    "to_string_lossy",
-    "to_uppercase",
-    "to_vec",
-    "transpose",
-    "trim",
-    "trim_end",
-    "trim_start",
-    "unwrap",
-    "with_extension",
-    "write_fmt",
-    "write_str",
-    "zip",
+const HANDING_ON: [Named; 16] = [
+    ("Argument", "new_display"),
+    ("Arguments", "new"),
+    ("AsRef", "as_ref"),
+    ("Clone", "clone"),
+    ("Deref", "deref"),
+    ("IntoIterator", "into_iter"),
+    ("String", "as_str"),
+    ("String", "from"),
+    ("String", "leak"),
+    ("ToOwned", "to_owned"),
+    ("ToString", "to_string"),
+    ("[T]", "iter"),
+    ("[T]", "join"),
+    ("boxed", "box_assume_init_into_vec_unsafe"),
+    ("fmt", "format"),
+    ("hint", "must_use"),
 ];
-/// Those that answer one piece of what they are given, such as one element of a list, or a part of a text.
-const PICKING: [&str; 72] = [
-    "back",
-    "back_mut",
-    "bytes",
-    "char_indices",
-    "chars",
-    "chunks",
-    "components",
-    "drain",
-    "entry",
-    "enumerate",
-    "extension",
-    "file_name",
-    "file_stem",
-    "find",
-    "first",
-    "first_key_value",
-    "first_mut",
-    "front",
-    "front_mut",
-    "into_keys",
-    "into_values",
-    "keys",
-    "last",
-    "last_key_value",
-    "last_mut",
-    "lines",
-    "max",
-    "max_by",
-    "max_by_key",
-    "min",
-    "min_by",
-    "min_by_key",
-    "next",
-    "next_back",
-    "next_if",
-    "next_if_eq",
-    "or_insert_with",
-    "parent",
-    "parse",
-    "peek",
-    "peek_mut",
-    "pop",
-    "pop_back",
-    "pop_first",
-    "pop_front",
-    "pop_last",
-    "rsplit",
-    "rsplit_once",
-    "rsplitn",
-    "skip",
-    "skip_while",
-    "split",
-    "split_at",
-    "split_first",
-    "split_last",
-    "split_off",
-    "split_once",
-    "split_whitespace",
-    "splitn",
-    "step_by",
-    "strip_prefix",
-    "strip_suffix",
-    "take",
-    "take_while",
-    "trim_end_matches",
-    "trim_matches",
-    "trim_start_matches",
-    "try_from",
-    "try_into",
-    "values",
-    "values_mut",
-    "windows",
+/// Those that answer one piece of the first thing that they are given.
+const PICKING: [Named; 6] = [
+    ("Index", "index"),
+    ("Into", "into"),
+    ("Iterator", "collect"),
+    ("Iterator", "next"),
+    ("[T]", "first"),
+    ("str", "trim"),
 ];
-/// Those that are told beside what they read which piece of it is meant.
-const POINTING: [&str; 7] = [
-    "get",
-    "get_mut",
-    "index",
-    "index_mut",
-    "nth",
-    "remove",
-    "swap_remove",
-];
-/// Those that make a list, a map or a text in which nothing lies yet.
-const BEGINNING: [&str; 3] = ["new", "new_uninit", "with_capacity"];
 /// Those that answer what the function which they are handed makes.
-const MAKING: [&str; 6] = [
-    "and_then",
-    "filter_map",
-    "flat_map",
-    "map",
-    "map_while",
-    "then",
+const MAKING: [Named; 4] = [
+    ("Iterator", "map"),
+    ("Option", "and_then"),
+    ("Option", "map"),
+    ("Result", "map"),
 ];
-/// Those that ask the function which they are handed about what they are given, and answer that.
-const DECIDING: [&str; 17] = [
-    "filter",
-    "find",
-    "inspect",
-    "map_err",
-    "max_by",
-    "max_by_key",
-    "min_by",
-    "min_by_key",
-    "ok_or_else",
-    "position",
-    "rposition",
-    "skip_while",
-    "split",
-    "take_while",
-    "trim_end_matches",
-    "trim_matches",
-    "trim_start_matches",
-];
-/// Those that answer what they are given, or else what the function which they are handed makes.
-const FALLING_BACK: [&str; 4] = [
-    "get_or_insert_with",
-    "or_else",
-    "or_insert_with",
-    "unwrap_or_else",
-];
-/// Those that answer what the function which they are handed makes, or else something that they are given for that.
-const CHOOSING_BY: [&str; 2] = ["map_or", "map_or_else"];
+/// Those that answer one piece of what they are given, or nothing, as the function which they are handed says.
+const DECIDING: [Named; 2] = [("Iterator", "filter"), ("Option", "filter")];
 /// Those of `Option` and `Result` that go on with what lies in `Some` or `Ok`.
-const LOOKING_IN: [&str; 25] = [
-    "and",
-    "and_then",
-    "branch",
-    "cloned",
-    "copied",
-    "expect",
-    "filter",
-    "flatten",
-    "inspect",
-    "into_iter",
-    "map",
-    "map_err",
-    "map_or",
-    "map_or_else",
-    "ok",
-    "ok_or",
-    "ok_or_else",
-    "or",
-    "or_else",
-    "unwrap",
-    "unwrap_or",
-    "unwrap_or_default",
-    "unwrap_or_else",
-    "xor",
-    "zip",
+const LOOKING_IN: [Named; 18] = [
+    ("Option", "and_then"),
+    ("Option", "branch"),
+    ("Option", "expect"),
+    ("Option", "filter"),
+    ("Option", "map"),
+    ("Option", "ok_or"),
+    ("Option", "ok_or_else"),
+    ("Option", "unwrap"),
+    ("Option", "unwrap_or"),
+    ("Option", "unwrap_or_else"),
+    ("Result", "branch"),
+    ("Result", "expect"),
+    ("Result", "map"),
+    ("Result", "map_err"),
+    ("Result", "ok"),
+    ("Result", "unwrap"),
+    ("Result", "unwrap_or"),
+    ("Result", "unwrap_or_else"),
 ];
 /// Those that do so behind a borrow.
-const LOOKING_BEHIND: [&str; 9] = [
-    "as_deref",
-    "as_deref_mut",
-    "as_mut",
-    "as_ref",
-    "clone",
-    "get_or_insert_with",
-    "iter",
-    "iter_mut",
-    "take",
-];
+const LOOKING_BEHIND: [Named; 2] = [("Option", "as_deref"), ("Option", "as_ref")];
 /// Those among them that answer it as it lies there.
-const LEAVING_WHOLE: [&str; 14] = [
-    "branch",
-    "expect",
-    "filter",
-    "inspect",
-    "map_err",
-    "ok",
-    "ok_or",
-    "ok_or_else",
-    "or",
-    "or_else",
-    "unwrap",
-    "unwrap_or",
-    "unwrap_or_default",
-    "unwrap_or_else",
+const LEAVING_WHOLE: [Named; 10] = [
+    ("Option", "branch"),
+    ("Option", "expect"),
+    ("Option", "ok_or"),
+    ("Option", "ok_or_else"),
+    ("Option", "unwrap"),
+    ("Result", "branch"),
+    ("Result", "expect"),
+    ("Result", "map_err"),
+    ("Result", "ok"),
+    ("Result", "unwrap"),
 ];
+/// Those whose answer may hold something else where it fails.
+const FAILING: [Named; 6] = [
+    ("Option", "branch"),
+    ("Option", "ok_or"),
+    ("Option", "ok_or_else"),
+    ("Result", "branch"),
+    ("Result", "map"),
+    ("Result", "map_err"),
+];
+/// Those that answer what they are given, or else what the function which they are handed makes.
+const FALLING_BACK: [Named; 2] =
+    [("Option", "unwrap_or_else"), ("Result", "unwrap_or_else")];
+/// Those that answer one or another of the things that they are given.
+const CHOOSING: [Named; 2] = [("Option", "unwrap_or"), ("Result", "unwrap_or")];
 /// Those that answer a future, or what one makes, as the future that they are given.
-const PASSING: [&str; 5] = ["from_output", "into_future", "new_unchecked", "pin", "poll"];
+const PASSING: [Named; 3] = [
+    ("Future", "poll"),
+    ("IntoFuture", "into_future"),
+    ("Pin", "new_unchecked"),
+];
+/// Those that make a list or a text in which nothing lies yet.
+const BEGINNING: [Named; 3] = [("Box", "new_uninit"), ("String", "new"), ("Vec", "new")];
 
-fn last(path: &str) -> String {
-    let name = short(path);
-    name.rsplit("::").next().unwrap_or_default().to_owned()
+/// Whether a path is of one of these.
+fn among(path: &str, list: &[Named]) -> bool {
+    called(path).iter().any(|names| match names.as_slice() {
+        [.., of, name] => list.contains(&(*of, *name)),
+        _ => false,
+    })
 }
 
 /// What a function of the language answers of what it is given.
@@ -464,64 +226,57 @@ fn last(path: &str) -> String {
 pub(crate) enum Answers {
     /// All that lies in each of them.
     All,
-    /// One piece of them.
-    Piece,
     /// One piece of the first; the others say which.
-    PieceOfFirst,
+    Piece,
     /// One of them.
     One,
     /// Something in which nothing lies yet.
     Nothing,
-    /// The first: what else it is given is for where that fails.
+    /// The first as it lies there: what else it is given is for where that fails.
     First,
     /// That is not told here.
     Untold,
 }
 
 impl Answers {
-    /// What the function with this path answers where it is given so many things.
-    pub(crate) fn of(path: &str, given: usize) -> Self {
-        let name = last(path);
-        let among = |list: &[&str]| list.contains(&name.as_str());
-        match given {
-            0 if among(&BEGINNING) => Self::Nothing,
-            // `max` of one list answers a piece of it, and of two values one of them.
-            2.. if among(&CHOOSING) => Self::One,
-            _ if looks_in(path).is_some_and(|inside| inside.whole) => Self::First,
-            _ if among(&POINTING) => Self::PieceOfFirst,
-            _ if among(&HANDING_ON) => Self::All,
-            _ if among(&PICKING) => Self::Piece,
-            _ => Self::Untold,
-        }
+    pub(crate) fn of(path: &str) -> Self {
+        let rules = [
+            (&BEGINNING[..], Self::Nothing),
+            (&CHOOSING, Self::One),
+            (&LEAVING_WHOLE, Self::First),
+            (&LOOKING_BEHIND, Self::All),
+            (&HANDING_ON, Self::All),
+            (&PICKING, Self::Piece),
+            (&DECIDING, Self::Piece),
+        ];
+        let found = rules.into_iter().find(|(list, _)| among(path, list));
+        found.map_or(Self::Untold, |(_, answers)| answers)
     }
 }
 
 /// What a function of the language does with a function that it is handed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Runs {
-    /// It answers what that one makes.
+    /// It answers what that one makes of what it is given.
     Makes,
-    /// It asks that one, and answers what it is given beside.
-    Decides,
-    /// It answers what it is given, or what that one makes.
+    /// It answers what it is given, whatever that one says: a piece of it, or it as it lies there.
+    Asks,
+    /// It answers what it is given, or where that fails what that one makes.
     FallsBack,
-    /// It answers what that one makes, or what it is given for where there is nothing.
-    MakesOr,
     /// That is not told here.
     Untold,
 }
 
 impl Runs {
     pub(crate) fn of(path: &str) -> Self {
-        let name = last(path);
-        let among = |list: &[&str]| list.contains(&name.as_str());
-        match () {
-            () if among(&MAKING) => Self::Makes,
-            () if among(&DECIDING) => Self::Decides,
-            () if among(&FALLING_BACK) => Self::FallsBack,
-            () if among(&CHOOSING_BY) => Self::MakesOr,
-            () => Self::Untold,
-        }
+        let rules = [
+            (&MAKING[..], Self::Makes),
+            (&FALLING_BACK, Self::FallsBack),
+            (&LEAVING_WHOLE, Self::Asks),
+            (&DECIDING, Self::Asks),
+        ];
+        let found = rules.into_iter().find(|(list, _)| among(path, list));
+        found.map_or(Self::Untold, |(_, runs)| runs)
     }
 }
 
@@ -539,33 +294,52 @@ pub(crate) struct Inside {
 
 /// What this function of the language goes on with, where it is one of `Option` or `Result` and that succeeds.
 pub(crate) fn looks_in(path: &str) -> Option<Inside> {
-    let (variant, field) =
-        called(path)
-            .iter()
-            .find_map(|names| match names.as_slice() {
-                [_, _, "Option", _] => Some(("Some", "core::option::Option::Some::0")),
-                [_, _, "Result", _] => Some(("Ok", "core::result::Result::Ok::0")),
-                _ => None,
-            })?;
-    let name = last(path);
-    let name = name.as_str();
-    let behind = LOOKING_BEHIND.contains(&name);
-    (behind || LOOKING_IN.contains(&name)).then(|| Inside {
+    let behind = among(path, &LOOKING_BEHIND);
+    if !behind && !among(path, &LOOKING_IN) {
+        return None;
+    }
+    let of_result = called(path).iter().any(|names| names.contains(&"Result"));
+    let (variant, field) = match of_result {
+        true => ("Ok", "core::result::Result::Ok::0"),
+        false => ("Some", "core::option::Option::Some::0"),
+    };
+    Some(Inside {
         behind,
         variant,
         field,
-        whole: LEAVING_WHOLE.contains(&name),
+        whole: !behind && !among(path, &MAKING) && !among(path, &DECIDING),
     })
+}
+
+/// Whether what this function of the language answers may hold something else where it fails.
+pub(crate) fn may_fail(path: &str) -> bool {
+    among(path, &FAILING)
 }
 
 /// Whether this function of the language answers the future that it is given, or what that one makes.
 pub(crate) fn passes(path: &str) -> bool {
-    PASSING.contains(&last(path).as_str())
+    among(path, &PASSING)
 }
 
-/// Whether this function of the language leaves in what it changes all that this held.
-pub(crate) fn keeps(path: &str) -> bool {
-    KEEPING.contains(&last(path).as_str()) && !fits("Option::insert", path)
+/// What a function of the language leaves in what is lent to it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Leaves {
+    /// All that it held.
+    All,
+    /// All but one piece.
+    Rest,
+    /// That is not told here.
+    Untold,
+}
+
+impl Leaves {
+    pub(crate) fn of(path: &str) -> Self {
+        match () {
+            () if among(path, &KEEPING) => Self::All,
+            () if among(path, &TAKING) => Self::Rest,
+            () => Self::Untold,
+        }
+    }
 }
 
 /// Whether a path is of the language itself, whose functions work with what they are given alone.

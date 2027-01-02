@@ -2,6 +2,7 @@
 //! `cases`, and once as a program.
 
 mod language;
+mod library;
 mod made;
 mod order;
 mod origin;

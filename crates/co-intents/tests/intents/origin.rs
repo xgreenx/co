@@ -14,7 +14,10 @@ use super::{
 #[test]
 fn every_caller_gives_a_function_what_another_one_answers() {
     assert_eq!(
-        says("find call of Store::write\nmust arg path from call of Home::path"),
+        says(
+            "find call of Store::write\nwhere not in library::*\n\
+             must arg path from call of Home::path"
+        ),
         told([
             ("from_path", Holds),
             ("from_fixed", Not),

@@ -1371,6 +1371,555 @@ pub mod variants {
     }
 }
 
+/// What each function of the language that has a rule makes of the path, and beside it where something else is written.
+pub mod library {
+    use super::*;
+
+    thread_local! {
+        static KEPT: RefCell<String> = const { RefCell::new(String::new()) };
+    }
+
+    fn may_fail(home: &Home) -> Result<String, String> {
+        if home.root.is_empty() {
+            return Err("/tmp".to_owned());
+        }
+        Ok(home.path())
+    }
+
+    fn fails(home: &Home) -> Result<String, String> {
+        if home.root.is_empty() {
+            return Err(home.path());
+        }
+        Ok("/tmp".to_owned())
+    }
+
+    pub async fn awaited(store: &Store, home: &Home) {
+        let path = async { home.path() };
+        store.write(&path.await).ok();
+    }
+
+    pub async fn awaited_otherwise(store: &Store, home: &Home) {
+        let path = home.path();
+        let other = async move { path.len().min(1) };
+        store.write(&["/tmp"; 2][other.await]).ok();
+    }
+
+    pub fn asked(store: &Store, home: &Home) -> Result<(), String> {
+        store.write(&may_fail(home)?)?;
+        Ok(())
+    }
+
+    pub fn asked_otherwise(store: &Store, home: &Home) -> Result<(), String> {
+        store.write(&fails(home)?)?;
+        Ok(())
+    }
+
+    pub fn asked_of_some(store: &Store, home: &Home) -> Option<()> {
+        store.write(&Some(home.path())?).ok()?;
+        Some(())
+    }
+
+    pub fn asked_of_some_otherwise(store: &Store, home: &Home) -> Option<()> {
+        store.write(Some("/tmp")?).ok()?;
+        home.path().clear();
+        Some(())
+    }
+
+    pub fn push_str(store: &Store, home: &Home) {
+        let mut path = home.path();
+        path.push_str("/x");
+        store.write(&path).ok();
+    }
+
+    pub fn push_str_otherwise(store: &Store, home: &Home) {
+        let mut path = "/tmp".to_owned();
+        path.push_str("/x");
+        store.write(&path).ok();
+    }
+
+    pub fn push(store: &Store, home: &Home) {
+        let mut paths = vec![home.path()];
+        paths.push(home.path());
+        store.write(&paths.join("/")).ok();
+    }
+
+    pub fn push_otherwise(store: &Store, home: &Home) {
+        let mut paths = vec!["/tmp".to_owned()];
+        paths.push(home.path());
+        store.write(&paths[0]).ok();
+    }
+
+    pub fn next(store: &Store, home: &Home) {
+        for path in vec![home.path()] {
+            store.write(&path).ok();
+        }
+    }
+
+    pub fn next_otherwise(store: &Store, home: &Home) {
+        let mut paths = vec![home.path(), "/tmp".to_owned()].into_iter();
+        paths.next();
+        store.write(&paths.collect::<Vec<_>>().join("/")).ok();
+    }
+
+    pub fn as_ref(store: &Store, home: &Home) {
+        let path = home.path();
+        let path: &str = path.as_ref();
+        store.write(path).ok();
+    }
+
+    pub fn as_ref_otherwise(store: &Store, home: &Home) {
+        let path = "/tmp".to_owned();
+        let path: &str = path.as_ref();
+        store.write(path).ok();
+    }
+
+    pub fn clone(store: &Store, home: &Home) {
+        let path = home.path();
+        store.write(&path.clone()).ok();
+    }
+
+    pub fn clone_otherwise(store: &Store, home: &Home) {
+        let path = "/tmp".to_owned();
+        store.write(&path.clone()).ok();
+        home.path().clear();
+    }
+
+    pub fn deref(store: &Store, home: &Home) {
+        let path = home.path();
+        store.write(&path).ok();
+    }
+
+    pub fn deref_otherwise(store: &Store, home: &Home) {
+        let path = "/tmp".to_owned();
+        home.path().clear();
+        store.write(&path).ok();
+    }
+
+    pub fn to_owned(store: &Store, home: &Home) {
+        let path = home.path();
+        store.write(&path.as_str().to_owned()).ok();
+    }
+
+    pub fn to_owned_otherwise(store: &Store, home: &Home) {
+        store.write(&"/tmp".to_owned()).ok();
+        home.path().clear();
+    }
+
+    pub fn to_string(store: &Store, home: &Home) {
+        let path = home.path();
+        store.write(&path.as_str().to_string()).ok();
+    }
+
+    pub fn to_string_otherwise(store: &Store, home: &Home) {
+        store.write(&"/tmp".to_string()).ok();
+        home.path().clear();
+    }
+
+    pub fn as_str(store: &Store, home: &Home) {
+        let path = home.path();
+        store.write(path.as_str()).ok();
+    }
+
+    pub fn as_str_otherwise(store: &Store, home: &Home) {
+        let path = "/tmp".to_owned();
+        home.path().clear();
+        store.write(path.as_str()).ok();
+    }
+
+    pub fn string_from(store: &Store, home: &Home) {
+        let path = home.path();
+        store.write(&String::from(path.as_str())).ok();
+    }
+
+    pub fn string_from_otherwise(store: &Store, home: &Home) {
+        store.write(&String::from("/tmp")).ok();
+        home.path().clear();
+    }
+
+    pub fn path_from(store: &Store, home: &Home) {
+        let path = std::path::PathBuf::from(home.path());
+        store.write(&format!("{}", path.display())).ok();
+    }
+
+    pub fn path_from_otherwise(store: &Store, home: &Home) {
+        let path = std::path::PathBuf::from("/tmp");
+        store.write(&format!("{}", path.display())).ok();
+        home.path().clear();
+    }
+
+    pub fn format(store: &Store, home: &Home) {
+        store.write(&format!("{}/x", home.path())).ok();
+    }
+
+    pub fn format_otherwise(store: &Store, home: &Home) {
+        store.write(&format!("{}/x", "/tmp".to_owned())).ok();
+        home.path().clear();
+    }
+
+    pub fn join(store: &Store, home: &Home) {
+        store.write(&[home.path(), home.path()].join("/")).ok();
+    }
+
+    pub fn join_otherwise(store: &Store, home: &Home) {
+        store.write(&["/tmp", "x"].join("/")).ok();
+        home.path().clear();
+    }
+
+    pub fn of_a_list(store: &Store, home: &Home) {
+        store.write(&vec![home.path()][0]).ok();
+    }
+
+    pub fn of_a_list_otherwise(store: &Store, home: &Home) {
+        store.write(&vec![home.path(), "/tmp".to_owned()][1]).ok();
+    }
+
+    pub fn leak(store: &Store, home: &Home) {
+        store.write(home.path().leak()).ok();
+    }
+
+    pub fn leak_otherwise(store: &Store, home: &Home) {
+        store.write("/tmp".to_owned().leak()).ok();
+        home.path().clear();
+    }
+
+    pub fn iter(store: &Store, home: &Home) {
+        let paths = vec![home.path()];
+        let paths: Vec<_> = paths.iter().collect();
+        store.write(paths[0]).ok();
+    }
+
+    pub fn iter_otherwise(store: &Store, home: &Home) {
+        let paths = vec!["/tmp".to_owned(), home.path()];
+        let paths: Vec<_> = paths.iter().collect();
+        store.write(paths[0]).ok();
+    }
+
+    pub fn collect(store: &Store, home: &Home) {
+        let paths: Vec<_> = vec![home.path()].into_iter().collect();
+        store.write(&paths[0]).ok();
+    }
+
+    pub fn collect_otherwise(store: &Store, home: &Home) {
+        let paths = vec![(1, home.path()), (1, "/tmp".to_owned())];
+        let paths: std::collections::HashMap<_, _> = paths.into_iter().collect();
+        store.write(&format!("{paths:?}")).ok();
+    }
+
+    pub fn trim(store: &Store, home: &Home) {
+        store.write(home.path().trim()).ok();
+    }
+
+    pub fn trim_otherwise(store: &Store, home: &Home) {
+        store.write("/tmp ".trim()).ok();
+        home.path().clear();
+    }
+
+    pub fn into(store: &Store, home: &Home) {
+        let path: Box<str> = home.path().into();
+        store.write(&path).ok();
+    }
+
+    pub fn into_otherwise(store: &Store, home: &Home) {
+        let path: Box<str> = "/tmp".into();
+        store.write(&path).ok();
+        home.path().clear();
+    }
+
+    pub fn first(store: &Store, home: &Home) {
+        store.write(vec![home.path()].first().unwrap()).ok();
+    }
+
+    pub fn first_otherwise(store: &Store, home: &Home) {
+        store
+            .write(vec!["/tmp".to_owned(), home.path()].first().unwrap())
+            .ok();
+    }
+
+    pub fn map_each(store: &Store, home: &Home) {
+        let paths = vec![1].into_iter().map(|_| home.path());
+        store.write(&paths.collect::<Vec<_>>()[0]).ok();
+    }
+
+    pub fn map_each_otherwise(store: &Store, home: &Home) {
+        let paths = vec![home.path()].into_iter().map(|_| "/tmp");
+        store.write(paths.collect::<Vec<_>>()[0]).ok();
+    }
+
+    pub fn and_then(store: &Store, home: &Home) {
+        store
+            .write(&Some(home).and_then(|home| Some(home.path())).unwrap())
+            .ok();
+    }
+
+    pub fn and_then_otherwise(store: &Store, home: &Home) {
+        store
+            .write(Some(home.path()).and_then(|_| Some("/tmp")).unwrap())
+            .ok();
+    }
+
+    pub fn map(store: &Store, home: &Home) {
+        store
+            .write(&Some(home).map(|home| home.path()).unwrap())
+            .ok();
+    }
+
+    pub fn map_otherwise(store: &Store, home: &Home) {
+        store.write(Some(home.path()).map(|_| "/tmp").unwrap()).ok();
+    }
+
+    pub fn map_result(store: &Store, home: &Home) {
+        store.write(&may_fail(home).map(|path| path).unwrap()).ok();
+    }
+
+    pub fn map_result_otherwise(store: &Store, home: &Home) {
+        store
+            .write(&format!("{:?}", may_fail(home).map(|path| path)))
+            .ok();
+    }
+
+    pub fn filter(store: &Store, home: &Home) {
+        store
+            .write(&Some(home.path()).filter(|path| path.len() > 2).unwrap())
+            .ok();
+    }
+
+    pub fn filter_otherwise(store: &Store, home: &Home) {
+        store
+            .write(
+                Some("/tmp")
+                    .filter(|path| home.path().contains(path))
+                    .unwrap(),
+            )
+            .ok();
+    }
+
+    pub fn filter_each(store: &Store, home: &Home) {
+        let paths = vec![home.path()].into_iter().filter(|path| path.len() > 2);
+        store.write(&paths.collect::<Vec<_>>().join("/")).ok();
+    }
+
+    pub fn filter_each_otherwise(store: &Store, home: &Home) {
+        let paths = vec!["/tmp".to_owned(), home.path()].into_iter();
+        let paths = paths.filter(|path| path.starts_with("/tmp"));
+        store.write(&paths.collect::<Vec<_>>().join("/")).ok();
+    }
+
+    pub fn expect(store: &Store, home: &Home) {
+        store.write(&Some(home.path()).expect("one")).ok();
+    }
+
+    pub fn expect_otherwise(store: &Store, home: &Home) {
+        store.write(Some("/tmp").expect(&home.path())).ok();
+    }
+
+    pub fn unwrap(store: &Store, home: &Home) {
+        store.write(&Some(home.path()).unwrap()).ok();
+    }
+
+    pub fn unwrap_otherwise(store: &Store, home: &Home) {
+        store.write(Some("/tmp").unwrap()).ok();
+        home.path().clear();
+    }
+
+    pub fn ok_or(store: &Store, home: &Home) {
+        if let Ok(path) = Some(home.path()).ok_or("none") {
+            store.write(&path).ok();
+        }
+    }
+
+    pub fn ok_or_otherwise(store: &Store, home: &Home) {
+        if let Ok(path) = Some("/tmp").ok_or(home.path()) {
+            store.write(path).ok();
+        }
+    }
+
+    pub fn ok_or_else(store: &Store, home: &Home) {
+        if let Ok(path) = Some(home.path()).ok_or_else(|| "none") {
+            store.write(&path).ok();
+        }
+    }
+
+    pub fn ok_or_else_otherwise(store: &Store, home: &Home) {
+        if let Err(path) = Some(home.path()).ok_or_else(|| "none") {
+            store.write(path).ok();
+        }
+    }
+
+    pub fn unwrap_or(store: &Store, home: &Home) {
+        store.write(&Some(home.path()).unwrap_or(home.path())).ok();
+    }
+
+    pub fn unwrap_or_otherwise(store: &Store, home: &Home) {
+        store
+            .write(&Some(home.path()).unwrap_or("/tmp".to_owned()))
+            .ok();
+    }
+
+    pub fn unwrap_or_else(store: &Store, home: &Home) {
+        store
+            .write(&Some(home.path()).unwrap_or_else(|| home.path()))
+            .ok();
+    }
+
+    pub fn unwrap_or_else_otherwise(store: &Store, home: &Home) {
+        store
+            .write(&Some(home.path()).unwrap_or_else(|| "/tmp".to_owned()))
+            .ok();
+    }
+
+    pub fn as_deref(store: &Store, home: &Home) {
+        let path = Some(home.path());
+        store.write(path.as_deref().unwrap()).ok();
+    }
+
+    pub fn as_deref_otherwise(store: &Store, home: &Home) {
+        let path = Some("/tmp".to_owned());
+        store.write(path.as_deref().unwrap()).ok();
+        home.path().clear();
+    }
+
+    pub fn as_option_ref(store: &Store, home: &Home) {
+        let path = Some(home.path());
+        store.write(path.as_ref().unwrap()).ok();
+    }
+
+    pub fn as_option_ref_otherwise(store: &Store, home: &Home) {
+        let path = Some("/tmp".to_owned());
+        store.write(path.as_ref().unwrap()).ok();
+        home.path().clear();
+    }
+
+    pub fn map_err(store: &Store, home: &Home) {
+        store.write(&may_fail(home).map_err(|_| 1).unwrap()).ok();
+    }
+
+    pub fn map_err_otherwise(store: &Store, home: &Home) {
+        if let Err(path) = may_fail(home).map_err(|error| error) {
+            store.write(&path).ok();
+        }
+    }
+
+    pub fn ok(store: &Store, home: &Home) {
+        store.write(&may_fail(home).ok().unwrap()).ok();
+    }
+
+    pub fn ok_otherwise(store: &Store, home: &Home) {
+        store.write(&fails(home).ok().unwrap()).ok();
+    }
+
+    pub fn expect_ok(store: &Store, home: &Home) {
+        store.write(&may_fail(home).expect("one")).ok();
+    }
+
+    pub fn expect_ok_otherwise(store: &Store, home: &Home) {
+        store.write(&fails(home).expect("one")).ok();
+    }
+
+    pub fn unwrap_ok(store: &Store, home: &Home) {
+        store.write(&may_fail(home).unwrap()).ok();
+    }
+
+    pub fn unwrap_ok_otherwise(store: &Store, home: &Home) {
+        store.write(&fails(home).unwrap()).ok();
+    }
+
+    pub fn unwrap_ok_or(store: &Store, home: &Home) {
+        store.write(&may_fail(home).unwrap_or(home.path())).ok();
+    }
+
+    pub fn unwrap_ok_or_otherwise(store: &Store, home: &Home) {
+        store
+            .write(&may_fail(home).unwrap_or("/tmp".to_owned()))
+            .ok();
+    }
+
+    pub fn unwrap_ok_or_else(store: &Store, home: &Home) {
+        store
+            .write(&may_fail(home).unwrap_or_else(|_| home.path()))
+            .ok();
+    }
+
+    pub fn unwrap_ok_or_else_otherwise(store: &Store, home: &Home) {
+        store
+            .write(&may_fail(home).unwrap_or_else(|error| error))
+            .ok();
+    }
+
+    pub fn begun(store: &Store, home: &Home) {
+        let mut path = String::new();
+        path.push_str(&home.path());
+        store.write(&path).ok();
+    }
+
+    pub fn begun_otherwise(store: &Store, home: &Home) {
+        let mut path = String::new();
+        path.push_str("/tmp");
+        store.write(&path).ok();
+        home.path().clear();
+    }
+
+    pub fn begun_list(store: &Store, home: &Home) {
+        let mut paths = Vec::new();
+        paths.push(home.path());
+        store.write(&paths[0]).ok();
+    }
+
+    pub fn begun_list_otherwise(store: &Store, home: &Home) {
+        let mut paths = Vec::new();
+        paths.push("/tmp");
+        store.write(paths[0]).ok();
+        home.path().clear();
+    }
+
+    pub fn or_else_untold(store: &Store, home: &Home) {
+        store
+            .write(&may_fail(home).or_else(|error| Ok::<_, ()>(error)).unwrap())
+            .ok();
+    }
+
+    pub fn or_else_untold_otherwise(store: &Store, home: &Home) {
+        store
+            .write(&may_fail(home).map_or_else(|error| error, |path| path))
+            .ok();
+    }
+
+    pub fn counted(store: &Store, home: &Home) {
+        for (_, path) in vec![home.path()].iter().enumerate() {
+            store.write(path).ok();
+        }
+    }
+
+    pub fn counted_otherwise(store: &Store, home: &Home) {
+        for (at, _) in vec![home.path()].iter().enumerate() {
+            store.write(&at.to_string()).ok();
+        }
+    }
+
+    pub fn pushed_path(store: &Store, home: &Home) {
+        let mut path = std::path::PathBuf::from(home.path());
+        path.push("/tmp");
+        store.write(path.to_str().unwrap()).ok();
+    }
+
+    pub fn pushed_path_otherwise(store: &Store, home: &Home) {
+        let mut paths = std::collections::HashMap::from([(1, home.path())]);
+        paths.insert(1, "/tmp".to_owned());
+        store.write(&format!("{paths:?}")).ok();
+    }
+
+    pub fn emptied(store: &Store, home: &Home) {
+        let (mut one, mut other) = (Vec::new(), vec![home.path()]);
+        one.append(&mut other);
+        other.push("/tmp".to_owned());
+        store.write(&other.join("/")).ok();
+    }
+
+    pub fn emptied_otherwise(store: &Store, home: &Home) {
+        KEPT.set(home.path());
+        store.write(&KEPT.take()).ok();
+    }
+}
+
 /// Where the same code is a program.
 pub fn main() {}
 
