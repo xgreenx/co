@@ -729,7 +729,7 @@ fn a_check_without_a_requirement_lists_places_with_their_line() -> Outcome {
     let (world, _) = World::station()?;
     let list = world.check("check it\nfind  call of stop\n", &[])?;
     assert_eq!(list.code, Some(0), "{list}");
-    let said = "  place       src/main.rs:4  start\n    >     4 |     stop();\n  1 place, 0 can't tell\n";
+    let said = "  place       src/main.rs:4  station::start\n    >     4 |     stop();\n  1 place, 0 can't tell\n";
     assert!(list.stdout.contains(said), "{list}");
     let none = world.check("check it\nfind  call of stop\nwhere in warm\n", &[])?;
     assert_eq!(none.code, Some(3), "{none}");
