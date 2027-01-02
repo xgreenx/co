@@ -2374,8 +2374,8 @@ fn a_replacing_decision_brings_its_notes_back_and_names_the_nearest() -> Outcome
 }
 
 /// A note that the judge made of a decision ends with the words it was made of: as another replaces that one, as it is sorted
-/// anew, or as one that holds on is ended by hand. Breaks: leave it live in one of them; send it to the reader, who would be paid
-/// for a note that is over; or end one whose decision was over as it was judged.
+/// anew, or as one is ended by hand, over already or not. Breaks: leave it live in one of them; send it to the reader, who would be paid
+/// for a note that is over; or leave one whose decision was over as it was judged.
 #[test]
 fn what_ends_a_decision_ends_the_judges_note_of_it() -> Outcome {
     let desk = Desk::open();
@@ -2427,10 +2427,10 @@ fn what_ends_a_decision_ends_the_judges_note_of_it() -> Outcome {
         (replaced, "P-0005 replaces P-0001"),
         (sorted, "P-0002 was sorted anew"),
         (ended, "P-0003 is over: the releases stopped"),
+        (used, "P-0004 is over: the releases stopped"),
     ] {
         assert_eq!(desk.stands(note)?, ("over: overturned".into(), why.into()));
     }
-    assert_eq!(desk.stands(used)?.0, "waiting");
     Ok(())
 }
 

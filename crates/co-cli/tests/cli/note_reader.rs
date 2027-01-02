@@ -1211,24 +1211,57 @@ fn a_yes_waits_as_a_note_for_its_reader_and_a_no_leaves_none() -> Outcome {
     Ok(())
 }
 
-/// The call runs while others write. Break: write what the model said of words that no longer stand.
+/// The call runs while others write. Breaks: write what the model said of words that no longer stand, or of a decision that
+/// was taken back meanwhile.
 #[test]
-fn a_decision_sorted_anew_while_it_is_judged_is_judged_again() -> Outcome {
-    let desk = Desk::open()?;
-    fs::remove_file(desk.folder(LOG))?;
-    desk.decides()?;
+fn a_decision_that_changes_while_it_is_judged_gets_no_word_of_it() -> Outcome {
     let sorted = r#"{"v":1,"kind":"sorted","id":"P-0001","reach":{"level":"company","ends":"replaced"},"by":"manager","at":"2026-12-22T14:00:00+00:00"}"#;
-    fs::write(desk.folder("home/sorted"), format!("{sorted}\n"))?;
+    let used = sorted.replace("replaced", "used");
+    let ended = r#"{"v":1,"kind":"ended","id":"P-0001","why":"it was wrong","by":"manager","at":"2026-12-22T14:00:00+00:00"}"#;
+    for (before, meanwhile) in [("", sorted), (&used, ended)] {
+        let desk = Desk::open()?;
+        fs::remove_file(desk.folder(LOG))?;
+        desk.decides()?;
+        let log = desk.folder("tasks/decisions/events.jsonl");
+        let whole = fs::read_to_string(&log)?;
+        fs::write(&log, format!("{whole}{before}\n"))?;
+        fs::write(desk.folder("home/meanwhile"), format!("{meanwhile}\n"))?;
+        desk.folder("bin/claude").script(&format!(
+            "#!/bin/sh\ncat > /dev/null\ncat \"$HOME/meanwhile\" >> '{}'\ncat \"$HOME/printed\"\n",
+            log.display()
+        ))?;
+        let own = Own::of(&desk, "local_dev-1", None)?;
+        let said = own.judge(&desk, &judged(true))?;
+        assert!(matches!(said, Reading::Done(_)), "{said:?}");
+        assert!(desk.is_due()?, "it is judged as it reads now");
+        assert!(!desk.folder(LOG).exists(), "no note was written");
+    }
+    Ok(())
+}
+
+/// Break: show why a decision is over, or the title of its task, where that names a closed task.
+#[test]
+fn a_reason_that_names_a_closed_task_is_shown_to_no_judge() -> Outcome {
+    let desk = Desk::open()?;
+    desk.decides()?;
     let log = desk.folder("tasks/decisions/events.jsonl");
-    desk.folder("bin/claude").script(&format!(
-        "#!/bin/sh\ncat > /dev/null\ncat \"$HOME/sorted\" >> '{}'\ncat \"$HOME/printed\"\n",
-        log.display()
-    ))?;
-    let own = Own::of(&desk, "local_dev-1", None)?;
-    let said = own.judge(&desk, &judged(true))?;
-    assert!(matches!(said, Reading::Done(_)), "{said:?}");
-    assert!(desk.is_due()?);
-    assert!(!desk.folder(LOG).exists(), "no note was written");
+    let whole = fs::read_to_string(&log)?;
+    let at = r#""by":"manager","at":"2026-12-22T14:00:00+00:00""#;
+    let lines = [
+        format!(
+            r#"{{"v":1,"kind":"sorted","id":"P-0001","reach":{{"level":"company","ends":"used"}},{at}}}"#
+        ),
+        format!(
+            r#"{{"v":1,"kind":"ended","id":"P-0001","why":"T-0008 took the cellar",{at}}}"#
+        ),
+    ];
+    fs::write(&log, format!("{whole}{}\n", lines.join("\n")))?;
+    Own::of(&desk, "local_dev-1", None)?.judge(&desk, &judged(false))?;
+    let asked = fs::read_to_string(desk.folder("home/asked"))?;
+    assert!(
+        asked.contains("ended by hand") && !asked.contains("cellar"),
+        "{asked}"
+    );
     Ok(())
 }
 

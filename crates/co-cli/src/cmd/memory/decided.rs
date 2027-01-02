@@ -46,7 +46,7 @@ use co_store::{
     roster::Session,
     stamp::UtcDay as _,
     store::Store,
-    task::Tasks as _,
+    task::Tasks,
 };
 use co_usage::{
     JobSpend,
@@ -92,6 +92,33 @@ struct Unanswered {
     dollars: Option<f64>,
 }
 
+/// How a decision that is to be judged reads.
+#[derive(PartialEq, Eq)]
+struct Stands {
+    /// The line that says last for whom it holds.
+    line: u64,
+    /// Whether it holds, or why it is over.
+    hold: Hold,
+    /// The owner's words, without what was marked as a closed task's.
+    words: String,
+}
+
+impl Stands {
+    /// The decision `id` of `ledger` at `moment`; none where it is not to be judged.
+    fn of(
+        ledger: &Ledger,
+        id: DecisionId,
+        moment: &Moment<'_, impl Tasks + ?Sized>,
+    ) -> Option<Stands> {
+        let decision = ledger.recorded(id)?;
+        Some(Stands {
+            line: ledger.to_judge(decision, moment)?,
+            hold: ledger.hold(decision, moment),
+            words: decision.words.clone(),
+        })
+    }
+}
+
 impl From<Refusal> for Unanswered {
     /// What stops before the call costs nothing.
     fn from(why: Refusal) -> Unanswered {
@@ -113,8 +140,16 @@ impl Judging<'_, '_> {
         let catalog =
             Catalog::load(build).map_err(|e| Refusal::new(format!("the roles: {e}")))?;
         let moment = Moment::at(self.store, self.today);
+        let approvals = &self.company.config()?.approvals;
+        // Neither was looked through as the decision was chosen.
+        let open = |text: &String| {
+            anybody.reads(text, &[]).is_ok() && approvals.note_secret(text).is_none()
+        };
         let over = match ledger.hold(decision, &moment) {
-            Hold::Over(why) => Some(why.to_string()),
+            Hold::Over(why) => {
+                let why = Some(why.to_string()).filter(open);
+                Some(why.unwrap_or_else(|| "ended by hand".to_owned()))
+            }
             Hold::Holds | Hold::Unsorted => None,
         };
         let said = format!("{} {words}", decision.settles);
@@ -137,7 +172,10 @@ impl Judging<'_, '_> {
         let told = ToldLines::of(build, catalog.roles.values().map(Reads::from))
             .with_skills(build, self.company.home()?);
         let title = decision.task.as_deref().map(|task| self.store.shared(task));
-        let title = title.and_then(Result::ok).map(|task| task.title.clone());
+        let title = title
+            .and_then(Result::ok)
+            .map(|task| task.title.clone())
+            .filter(open);
         Ok(Decided {
             words,
             settles: decision.settles.clone(),
@@ -215,10 +253,10 @@ impl Judging<'_, '_> {
         let gone = || Refusal::new(format!("{id} is not to be judged any more"));
         let ledger = Ledger::of(self.store).map_err(Refusal::from)?;
         let decision = ledger.recorded(id).ok_or_else(gone)?;
-        let moment = Moment::at(self.store, self.today);
-        let line = ledger.to_judge(decision, &moment).ok_or_else(gone)?;
+        let stands = Stands::of(&ledger, id, &Moment::at(self.store, self.today));
+        let stands = stands.ok_or_else(gone)?;
         let (reuse, dollars) = self.asked(&self.shown(&ledger, decision)?)?;
-        let written = self.writes((decision, line), reuse);
+        let written = self.writes((decision, &stands), reuse);
         let said = written.map_err(|why| Unanswered {
             dollars: Some(dollars),
             ..why.into()
@@ -226,11 +264,11 @@ impl Judging<'_, '_> {
         Ok((said, dollars))
     }
 
-    /// Writes what `decision` is, as `line` of the log said it, with the note of a yes. Neither where it reads otherwise by now
-    /// or is judged already: then it is judged as it reads, in its turn.
+    /// Writes what `decision` is, as it `stood` at the call, with the note of a yes. Neither where it reads otherwise by now or
+    /// is judged already: then it is judged as it reads, in its turn.
     fn writes(
         &self,
-        (decision, line): (&Decision, u64),
+        (decision, stood): (&Decision, &Stands),
         reuse: Reuse,
     ) -> Result<String, Refusal> {
         let id = decision.id;
@@ -248,9 +286,8 @@ impl Judging<'_, '_> {
         };
         self.store.write(|write| {
             let ledger = Ledger::of(write)?;
-            let now = ledger.recorded(id);
             let moment = Moment::at(&*write, self.today);
-            if now.and_then(|now| ledger.to_judge(now, &moment)) != Some(line) {
+            if Stands::of(&ledger, id, &moment).as_ref() != Some(stood) {
                 return Ok(format!(
                     "{id} changed while it was judged, so nothing is written"
                 ));

@@ -878,6 +878,7 @@ impl DecisionAdd {
             let untaken = Untaken::of(&ledger, &decision, &said);
             let kept = given.message.as_ref().and_then(|message| ledger.keep(message));
             write.add_rows(&Vec::from_iter(kept.into_iter().chain([line])), "decision")?;
+            office.end_marked(write, &before)?;
             let notes = Notes::legible(write)?;
             let mut rechecked = Vec::new();
             if let Some(old) = decision.supersedes {
@@ -1047,13 +1048,10 @@ impl DecisionEnd {
             };
             let line = ledger.end(self.id, &self.why, signature, approvals)?;
             write.add_rows(&[line], "decision ended")?;
-            // A note that was made once the decision was over stays.
-            if ledger.recorded(self.id).is_some_and(Decision::is_endless) {
-                let why = format!("{} is over: {}", self.id, self.why);
-                let lines = Notes::legible(write)?
-                    .end_judged(self.id, &why, signature, approvals)?;
-                write.add_rows(&lines, "notes a decision touches")?;
-            }
+            let why = format!("{} is over: {}", self.id, self.why);
+            let notes = Notes::legible(write)?;
+            let lines = notes.end_judged(self.id, &why, signature, approvals)?;
+            write.add_rows(&lines, "notes a decision touches")?;
             office.print_pages(write, ledger.recorded(self.id))?;
             Ok(format!("{} is over: {}\n", self.id, self.why))
         })
@@ -1061,6 +1059,30 @@ impl DecisionEnd {
 }
 
 impl Pen<'_> {
+    /// Ends each note the judge made of words that `before` held and that this write marked as a closed task's.
+    fn end_marked(&self, write: &mut Write<'_>, before: &Ledger) -> Result<(), Refusal> {
+        let after = Ledger::of(write)?;
+        let by = self.caller()?;
+        let signature = Signature {
+            by: &by,
+            at: self.now,
+        };
+        let notes = Notes::legible(write)?;
+        let mut lines = Vec::new();
+        for (old, _) in before.history() {
+            if after
+                .recorded(old.id)
+                .is_some_and(|new| new.words != old.words)
+            {
+                let why = format!("a part of {} stays with a task's members", old.id);
+                let approvals = &self.config.approvals;
+                lines.extend(notes.end_judged(old.id, &why, signature, approvals)?);
+            }
+        }
+        write.add_rows(&lines, "notes a decision touches")?;
+        Ok(())
+    }
+
     /// The company as its caller acts on the store.
     fn company(&self) -> Company<'_> {
         Company {
