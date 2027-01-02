@@ -743,6 +743,7 @@ fn a_cancel_ends_the_work_of_its_message_alone() -> Outcome {
         parts: Vec::new(),
         met: Vec::new(),
         beside: None,
+        asked: Vec::new(),
     };
     office.writes(&id, end)?;
     let before = office.got(MANAGER)?.len();

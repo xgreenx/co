@@ -103,6 +103,7 @@ impl Case {
                 .into(),
             met: Vec::new(),
             beside: None,
+            asked: Vec::new(),
         };
         self.after(member, finished)
     }

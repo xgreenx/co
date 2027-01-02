@@ -55,6 +55,7 @@ mod realpath;
 mod refusal;
 pub mod replace;
 mod role;
+mod row_end;
 mod row_id;
 mod sandbox_tests;
 mod scope;
@@ -222,6 +223,7 @@ pub use event::{
     ReviewsJudged,
     RouteName,
     Routed,
+    RowAsked,
     RowCancelled,
     RowMoved,
     RowOpened,
@@ -384,6 +386,12 @@ pub use role::{
     SECURITY_AUDITOR,
     TEAM_LEAD,
     WATCHER,
+};
+pub use row_end::{
+    AsksBy,
+    MEMORY,
+    RowEnd,
+    RowEndError,
 };
 pub use row_id::{
     ChangeId,

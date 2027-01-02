@@ -143,6 +143,7 @@ impl RowEnds for Kept {
             parts: Vec::new(),
             met: Vec::new(),
             beside: None,
+            asked: Vec::new(),
         };
         let written = self.store.append(
             TASK,

@@ -26,6 +26,7 @@ mod recall;
 mod row_ends;
 mod shape;
 mod status;
+mod tried;
 mod turn;
 mod voice;
 

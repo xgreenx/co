@@ -16,7 +16,10 @@ use co_fixtures::{
 };
 use co_review::{
     at_rest::Moves,
-    plan::Ended,
+    plan::{
+        Ended,
+        Question,
+    },
 };
 use co_store::raised::TaskQuestions;
 
@@ -96,6 +99,7 @@ impl Desk {
         let ended = Ended {
             member: member.to_owned(),
             rows: ended.iter().map(|row| (*row).to_owned()).collect(),
+            question: Question::Note,
         };
         let records = || {
             let log = self.file("events.jsonl");

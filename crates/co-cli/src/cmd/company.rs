@@ -1161,12 +1161,12 @@ impl Post<'_, '_> {
         closed: &Closed,
     ) -> Result<(), Refusal> {
         let roster = co.store.roster()?;
-        let ended = closed.planned.ended(&roster);
+        let ended = &closed.ended;
         if ended.is_empty() {
             return Ok(());
         }
         let now = co
-            .after_ended(id, &ended, closed.questions.clone())
+            .after_ended(id, ended, closed.questions.clone())
             .or_else(|error| {
                 let what = format!("the record that a member has no row left on {id}");
                 Post::landed(Err(error.into()), what);

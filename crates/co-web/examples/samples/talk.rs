@@ -517,6 +517,7 @@ fn told() -> Outcome<Told> {
         parts: Vec::new(),
         met: Vec::new(),
         beside: None,
+        asked: Vec::new(),
     };
     let designed = RowsDesigned {
         rows: vec!["Calendar".into(), "Map".into()],

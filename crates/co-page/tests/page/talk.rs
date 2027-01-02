@@ -852,6 +852,7 @@ pub(crate) fn finished(row: &str, dropped: Option<&str>) -> Body {
         parts: Vec::new(),
         met: Vec::new(),
         beside: None,
+        asked: Vec::new(),
     };
     finished.into()
 }

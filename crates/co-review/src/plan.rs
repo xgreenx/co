@@ -12,11 +12,13 @@ use std::{
 
 use co_core::{
     CompanyRoles,
+    Learned,
     MANAGER,
     PassedOver,
     Refusal,
     Repo,
     RoleNames,
+    RowAsked,
     StaffLimits,
     TEAM_LEAD,
     TaskId,
@@ -31,6 +33,7 @@ use co_store::{
     Row,
     RowChange,
     called::called,
+    order::Subtask,
     roster::{
         Member,
         Roster,
@@ -95,6 +98,64 @@ pub struct Ended {
     pub member: String,
     /// The rows, by their ids.
     pub rows: Vec<String>,
+    /// What it is asked.
+    pub question: Question,
+}
+
+/// What the end of a row asks its member.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Question {
+    /// For a note, and nobody counts the answer.
+    Note,
+    /// For what the next one would meet too in this row, by a command that records each answer.
+    Sentence(Subtask),
+    /// Which of these lines of its summary another would meet too, by the same command.
+    Drafts(Subtask, Vec<String>),
+    /// Nothing: an end of the same row asked before, or its summary has no such line.
+    Nothing,
+}
+
+impl Ended {
+    /// What the log keeps of the question; none for one whose answer nobody counts.
+    pub(crate) fn asked(&self) -> Option<RowAsked> {
+        let drafts = match &self.question {
+            Question::Note | Question::Nothing => return None,
+            Question::Sentence(_) => Vec::new(),
+            Question::Drafts(_, drafts) => drafts.clone(),
+        };
+        Some(RowAsked {
+            member: self.member.clone(),
+            drafts,
+        })
+    }
+}
+
+impl fmt::Display for Question {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Question::Note => f.write_str(
+                " Did you learn what the next one needs? `co memory propose`; nothing is a good answer.",
+            ),
+            Question::Sentence(row) => write!(
+                f,
+                " What cost you time or surprised you in {row} that another would meet too? Say it in one sentence: \
+                 `co memory learned {row} \"<the sentence>\"`, or `{}` in its place.",
+                Learned::NOTHING
+            ),
+            Question::Drafts(row, drafts) => {
+                f.write_str(" Your summary says that this was tried and failed:")?;
+                for (n, draft) in (1..).zip(drafts) {
+                    write!(f, "\n{n}. {draft}")?;
+                }
+                write!(
+                    f,
+                    "\nWould another meet one of them too? `co memory learned {row} <number>` makes a note of it, `{}` in its place strikes them.",
+                    Learned::NOTHING
+                )
+            }
+            Question::Nothing => Ok(()),
+        }
+    }
 }
 
 impl fmt::Display for Ended {
@@ -105,8 +166,8 @@ impl fmt::Display for Ended {
         };
         write!(
             f,
-            "{are} {rows} done. Did you learn what the next one needs? `co memory propose`; nothing is a good answer. \
-             Clean up: remove its worktrees, `cargo clean` each clone and each `--target-dir`."
+            "{are} {rows} done.{} Clean up: remove its worktrees, `cargo clean` each clone and each `--target-dir`.",
+            self.question
         )
     }
 }
@@ -711,6 +772,7 @@ impl Planned {
                 (!rows.is_empty()).then(|| Ended {
                     member: member.session.clone(),
                     rows,
+                    question: Question::Note,
                 })
             })
             .collect()

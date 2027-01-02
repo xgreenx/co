@@ -219,6 +219,7 @@ impl Asks {
             parts: Vec::new(),
             met: Vec::new(),
             beside: None,
+            asked: Vec::new(),
         };
         self.writes(member, finished);
     }

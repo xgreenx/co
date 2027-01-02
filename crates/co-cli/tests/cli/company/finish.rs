@@ -592,3 +592,27 @@ fn the_end_of_a_rest_is_told_at_the_row_where_another_answers_the_question() {
     rests(&["--end"]);
     assert_eq!(told().0, 1, "the other one reads at the question");
 }
+
+/// Breaks: refuse the name of a row; record a slip of one word as a sentence; or a credential.
+#[test]
+fn a_member_says_what_it_learned_in_a_row() {
+    let case = Case::new();
+    case.daemon();
+    case.hire("dev-ring", "developer");
+    case.plan("| task | owner | state |\n|---|---|---|\n| A. lock | dev-ring | open |\n");
+    assert_eq!(
+        case.co("dev-ring", &["take", &case.task, "A"], "").code,
+        Some(0)
+    );
+    let row = format!("{}/A", case.task);
+    for (slip, why) in [("nothin", "neither a note's id"), ("3", "none is 3")] {
+        let ran = case.co("dev-ring", &["memory", "learned", &row, slip], "");
+        assert_eq!(ran.code, Some(1), "{}", ran.out);
+        assert!(ran.err.contains(why), "{}", ran.err);
+    }
+    let ran = case.co("dev-ring", &["memory", "learned", &row, "nothing"], "");
+    let said = format!("{row}: learned nothing\n");
+    assert_eq!((ran.code, ran.out), (Some(0), said), "{}", ran.err);
+    let log = case.file("events.jsonl");
+    assert_eq!(log.matches(r#""kind":"learned""#).count(), 1, "{log}");
+}

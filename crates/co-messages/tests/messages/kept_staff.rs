@@ -319,7 +319,7 @@ impl Logs {
     fn learned(&self, task: &str, member: &str) {
         let event = Event {
             session: member.to_owned(),
-            ..Logs::by_the_lead(Learned { note: None }.into())
+            ..Logs::by_the_lead(Learned::default().into())
         };
         self.append(task, &event.to_json().unwrap_or_else(|e| panic!("{e}")));
     }

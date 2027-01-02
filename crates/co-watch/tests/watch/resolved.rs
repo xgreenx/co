@@ -200,6 +200,7 @@ impl Desk {
                 parts: Vec::new(),
                 met: Vec::new(),
                 beside: None,
+                asked: Vec::new(),
             },
         );
     }
@@ -1167,6 +1168,7 @@ fn a_row_that_somebody_gave_up_reaches_the_lead_with_the_reason() {
             parts: Vec::new(),
             met: Vec::new(),
             beside: None,
+            asked: Vec::new(),
         },
     );
     desk.after(&["| Mark | dry-developer | | dropped |", other]);
@@ -1196,6 +1198,7 @@ fn a_row_that_waits_for_a_split_row_of_another_task_reaches_its_lead() {
         parts: Vec::new(),
         met: Vec::new(),
         beside: None,
+        asked: Vec::new(),
     };
     desk.tasks
         .append(&other, &session(MANAGER), ended.into(), None)
