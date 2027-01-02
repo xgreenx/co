@@ -312,8 +312,8 @@ impl<'c, 'a> NoteReader<'c, 'a> {
     /// writer named, so a question finds it too, and one whose event fell keeps what it says of `when` it matters.
     ///
     /// The log has more readers than a message, so for a note that rests on one it holds no reason of the reader's. Its topic and
-    /// a text that it put right go in, for its writer hears of them and can object. Where the writer may not open that message,
-    /// `hidden`, neither does, and they read no word of the reader's. Whether the note is live.
+    /// a text that it put right go in where the writer may open that message, for they are told the new text and can object. Where
+    /// the writer may not, `hidden`, neither goes in, and they read no word of the reader's. Whether the note is live.
     fn move_note(
         &self,
         store: &Store,
