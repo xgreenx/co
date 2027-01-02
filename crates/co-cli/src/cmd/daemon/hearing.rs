@@ -307,8 +307,7 @@ impl StoreHearing {
         let found = self.judged_in(
             self.company(),
             self.records.all().as_ref(),
-            member,
-            now,
+            (member, now),
             since,
         );
         found
@@ -411,7 +410,7 @@ impl StoreHearing {
         now: SystemTime,
     ) -> Stop {
         let stopped = |cuts: &Cuts<'_>| cuts.stopped(member.as_str());
-        match self.judged_in(company, records, member, now, stopped) {
+        match self.judged_in(company, records, (member, now), stopped) {
             Ok((Some(stopped), company)) => Stop::Stands(stopped, company),
             Ok((None, _)) => Stop::Free,
             Err(why) => Stop::Unread(why),
@@ -424,8 +423,7 @@ impl StoreHearing {
         &self,
         company: Option<Arc<Members>>,
         records: Result<&Sessions, &SessionsError>,
-        member: &CompanySession,
-        now: SystemTime,
+        (member, now): (&CompanySession, SystemTime),
         judge: impl FnOnce(&Cuts<'_>) -> T,
     ) -> Result<(T, Arc<Members>), Untold> {
         let company =
