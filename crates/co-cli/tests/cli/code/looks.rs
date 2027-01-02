@@ -20,7 +20,6 @@ use super::{
     Outcome,
     STOP,
     World,
-    long,
 };
 
 const TERRAFORM: &str = "provider \"aws\" {\n  region = \"eu\"\n}\n\n# Mail.\nresource \"queue\" \"mail\" {\n  name = \"mail\"\n\n  \
@@ -573,10 +572,9 @@ fn a_text_that_stands_nowhere_as_written_is_looked_for_once_more() -> Outcome {
     Ok(())
 }
 
-/// Breaks: tell a short file of code by its outline, one with a line that no call shows too; print it once more where it stands
-/// above; or print a long one whole.
+/// Breaks: tell a file of code by its outline, however long it is or a line of it; or print it once more where it stands above.
 #[test]
-fn a_short_file_of_code_comes_whole() -> Outcome {
+fn a_file_of_code_comes_whole() -> Outcome {
     let world = World::new()?;
     let whole = "     1  /// Starts.\n     2  fn start() {\n     3      stop();\n";
     let asks = Asks(&world);
@@ -589,19 +587,13 @@ fn a_short_file_of_code_comes_whole() -> Outcome {
     assert!(again.contains("still the same as above"), "{again}");
     assert!(!again.contains(whole), "{again}");
 
-    let path = world.clone.join("src/main.rs");
-    let wide = format!("{MAIN}// {}\n", "x".repeat(30_000));
-    fs::write(&path, long(MAIN))?;
-    let outline = world.code(&["src/main.rs"])?.stdout;
-    assert!(outline.contains("     6  `stop`, function\n"), "{outline}");
-    assert!(!outline.contains(whole), "{outline}");
-    let text = world.types(&outline, "src/main.rs holds 7; `")?.stdout;
-    assert!(text.contains(whole), "{text}");
-
-    fs::write(&path, wide)?;
-    let parts = world.code(&["src/main.rs"])?.stdout;
-    assert!(parts.contains(whole), "{parts}");
-    assert!(parts.contains("the rest of `lines 1 to 21`"), "{parts}");
+    let (many, wide) = ("// More.\n".repeat(20_000), "x".repeat(200_000));
+    let all = format!("{MAIN}{many}// {wide}\n");
+    fs::write(world.clone.join("src/main.rs"), all)?;
+    let long = world.code(&["src/main.rs"])?.stdout;
+    assert!(long.contains(whole), "{} bytes", long.len());
+    assert_eq!(long.matches("  // More.\n").count(), 20_000);
+    assert!(long.contains(&wide), "{} bytes", long.len());
     Ok(())
 }
 

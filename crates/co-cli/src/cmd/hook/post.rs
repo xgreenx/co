@@ -95,7 +95,10 @@ use crate::{
             Behind,
             Block,
             StopHook,
-            answers::Taker,
+            answers::{
+                Answers,
+                Taker,
+            },
             call::ToolCall,
             lines::{
                 Lines,
@@ -899,8 +902,10 @@ impl PostHook {
                 }
                 // What was added waits for a chat that moves until it comes back.
                 let is_said = call.as_ref().is_some_and(ToolCall::is_last);
-                let is_bare =
-                    added.is_empty() && roomy.as_ref().is_none_or(Roomy::is_bare);
+                // An answer that the session's mod put behind the call is still to be read.
+                let is_bare = added.is_empty()
+                    && roomy.as_ref().is_none_or(Roomy::is_bare)
+                    && !Answers::of(&home, &conversation).are_coming();
                 if went_through && (moves || is_said && is_bare) {
                     match self.ends(ctx, (&lines, &conversation), (behind, text)) {
                         Ok(After::Ends) => ends = true,

@@ -6,6 +6,7 @@ use std::{
     collections::BTreeMap,
     fmt,
     fs,
+    mem,
     ops::Range,
     path::{
         Path,
@@ -235,6 +236,29 @@ impl Roomy {
         self.field == [Answered::PRINTED] && !empty.take(&format!("{text}{GAP}"))
     }
 
+    /// `text` in parts that a command which prints nothing has room for, each with `beside` characters more: cut between two
+    /// lines, and within one alone that no part holds.
+    pub(crate) fn parts(&self, text: &str, beside: usize) -> Vec<String> {
+        let most = self.empty.less(GAP.len() + beside);
+        let (mut parts, mut last, mut room) = (Vec::new(), String::new(), most);
+        for line in text.split_inclusive('\n') {
+            let pieces = match most.clone().take(line) {
+                true => vec![line],
+                false => line.split_inclusive(|_: char| true).collect(),
+            };
+            for piece in pieces {
+                if !room.take(piece) {
+                    parts.push(mem::take(&mut last));
+                    room = most;
+                    room.take(piece);
+                }
+                last += piece;
+            }
+        }
+        parts.push(last);
+        parts
+    }
+
     /// Puts `text` behind the others, where it has room; whether it had.
     pub(crate) fn take(&mut self, text: String) -> bool {
         let fits = self.room.take(&format!("{text}{GAP}"));
@@ -401,7 +425,7 @@ impl Long {
     }
 
     /// The two ends of `text` around the path of its `file`; all of a text that is no longer than they are.
-    pub(crate) fn ends(text: &str, file: &Path) -> String {
+    fn ends(text: &str, file: &Path) -> String {
         let characters = text.chars().count();
         let left_out = characters.saturating_sub(2 * END);
         let place = |nth| text.char_indices().nth(nth).map(|(at, _)| at);

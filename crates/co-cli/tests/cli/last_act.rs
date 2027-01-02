@@ -7,6 +7,7 @@ use std::{
     io::Write as _,
     mem,
     process::{
+        self,
         Command,
         Stdio,
     },
@@ -412,6 +413,25 @@ fn a_rule_behind_the_output_of_the_last_act_is_read_first() -> Outcome {
         assert_eq!(said.goes_on, ends);
         let beside = said.hook_specific_output;
         assert_eq!(beside.and_then(|said| said.additional_context), None);
+    }
+    Ok(())
+}
+
+/// The session's mod has put an answer of `co code` behind the last act itself. Breaks: look at what the hook brings alone, and the
+/// turn ends over code that nobody read; or go on for an answer whose session is gone.
+#[test]
+fn code_that_a_mod_put_behind_the_last_act_is_read_first() -> Outcome {
+    let desk = Desk::open(Some(Vec::new()))?;
+    let answers = Home::at(desk.home.path()).cache("co/answers");
+    let answers = answers.join(CONVERSATION);
+    fs::create_dir_all(&answers)?;
+    // No process has the second id.
+    for (by, goes_on) in [(process::id(), true), (i32::MAX.unsigned_abs(), false)] {
+        let coming = answers.join(format!("1-1.taken-{by}"));
+        fs::write(&coming, "{}")?;
+        desk.went_through(Duration::ZERO)?;
+        assert_eq!(desk.goes_on(LAST, None)?, goes_on, "{by}");
+        fs::remove_file(&coming).ok();
     }
     Ok(())
 }

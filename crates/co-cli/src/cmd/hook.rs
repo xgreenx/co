@@ -117,6 +117,10 @@ use crate::{
     Open,
     cmd::{
         hook::{
+            answers::{
+                BringHook,
+                BroughtHook,
+            },
             compact::{
                 CompactHook,
                 Fullness,
@@ -182,8 +186,15 @@ pub enum Hook {
     /// a command's long output it gives its two ends and the path of a file with all of it; a review that `co pr take`
     /// printed in the call stays whole. Where the call was the turn's last act, `--last`, and went through, it ends the turn,
     /// or adds what the Stop hook would hold it for. The answer that `co code` kept in the call goes whole behind its output, a
-    /// subagent's too. Else nothing.
+    /// subagent's too, where the session's mod did not bring it before. Else nothing.
     Post(PostHook),
+    /// For the session's mod, behind a command and at the start of a turn: reads the call on standard input, as `hook post` does,
+    /// with the files that the mod holds and the tokens that the conversation has left, and prints as a list of `file` and `text`
+    /// each answer of `co code` that waits for its reader, whole.
+    Bring(BringHook),
+    /// For the session's mod, once a request of the model carried answers: reads their `files` on standard input and notes that
+    /// the conversation holds them.
+    Brought(BroughtHook),
     /// Claude Code's PostToolUseFailure hook: reads its input on standard input and, when a failed command's output
     /// may have lost its end to what Claude Code keeps of one, says so beside it, and adds the caller's unread messages as
     /// `hook post` does; else nothing.
@@ -222,6 +233,8 @@ impl Command for HookArgs {
         match self {
             HookArgs::Hook(Hook::Stop(stop)) => stop.run(ctx),
             HookArgs::Hook(Hook::Post(post) | Hook::Prompt(post)) => post.run(ctx),
+            HookArgs::Hook(Hook::Bring(bring)) => bring.run(ctx),
+            HookArgs::Hook(Hook::Brought(brought)) => brought.run(ctx),
             HookArgs::Hook(Hook::Failed(failed)) => failed.run(ctx),
             HookArgs::Hook(Hook::Compact(compact)) => compact.run(ctx),
             HookArgs::Hook(Hook::Write(write)) => write.run(ctx),

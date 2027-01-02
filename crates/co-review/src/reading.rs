@@ -82,7 +82,6 @@ pub use block::{
 pub use by_name::{
     ByName,
     Level,
-    Taken,
     ToldCode,
     Wanted,
 };
@@ -1285,8 +1284,7 @@ impl Head<'_> {
         }
     }
 
-    /// The command that prints the file at `path`: of code that has an index its `lines`, or where none are given all of a short
-    /// one and the outline of a long one.
+    /// The command that prints the file at `path`: its `lines`, or where none are given all of it.
     /// The change named the file, so the shell gets it as one word; none where it can't be one.
     fn prints(&self, path: &str, lines: Option<&str>) -> Option<String> {
         let lines = lines.map(|lines| format!(":{lines}"));

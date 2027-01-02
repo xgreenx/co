@@ -44,8 +44,8 @@ const COMMITS: usize = 20;
 const ITEMS: usize = 3;
 /// The most lines of a commit's message.
 const MESSAGE: usize = 12;
-/// The most lines that a commit changed there: fewer where all of these have no room.
-const CHANGED: [usize; 3] = [30, 6, 0];
+/// The most lines that a commit changed there.
+const CHANGED: usize = 30;
 /// How many commits more git is asked for at first: it counts the merges that changed nothing by themselves.
 const BESIDE: usize = 60;
 /// The lines of a message that say who sent it, and nothing of the change.
@@ -326,13 +326,9 @@ pub(crate) struct Histories {
 }
 
 impl Indexed {
-    /// The history of all that `asked` names for it, up to the commit that is read, within `room` bytes. A question that git does
-    /// not answer says so, and the others have their answers.
-    pub(crate) fn histories(
-        &self,
-        asked: &CodeArgs,
-        room: usize,
-    ) -> Result<Histories, Refusal> {
+    /// The history of all that `asked` names for it, up to the commit that is read. A question that git does not answer says so,
+    /// and the others have their answers.
+    pub(crate) fn histories(&self, asked: &CodeArgs) -> Result<Histories, Refusal> {
         let Tree::Commit(at) = &self.tree else {
             return Err(Refusal::new(
                 "co code: a history is of commits, and not of a folder".to_owned(),
@@ -342,7 +338,7 @@ impl Indexed {
         let mut source = self.source(&runner)?;
         let within = source.within(&asked.places, &here()?)?;
         let mut told = Histories::default();
-        for (nth, what) in asked.history.iter().enumerate() {
+        for what in &asked.history {
             let question = Question {
                 what,
                 at,
@@ -350,10 +346,7 @@ impl Indexed {
                 is_text: asked.text,
                 skip: asked.skip,
             };
-            // What one leaves goes to the next.
-            let left = room.saturating_sub(told.text.len());
-            let share = left / (asked.history.len() - nth);
-            let mut answer = self.history(&mut source, &question, share);
+            let mut answer = self.history(&mut source, &question);
             // Past the newest ones it may have no others, and it was found.
             if asked.skip == 0
                 && let Some(bare) = Choice::between_marks(what)
@@ -368,7 +361,7 @@ impl Indexed {
                     what: &bare,
                     ..question
                 };
-                answer = self.history(&mut source, &question, share);
+                answer = self.history(&mut source, &question);
             }
             match answer {
                 Ok(one) => {
@@ -391,7 +384,6 @@ impl Indexed {
         &self,
         source: &mut Source<'_>,
         question: &Question<'_>,
-        room: usize,
     ) -> Result<Histories, Refusal> {
         let what = question.what;
         let subjects = match question.is_text {
@@ -419,10 +411,8 @@ impl Indexed {
             )
             .ok();
         }
-        for (nth, subject) in subjects.iter().enumerate() {
-            let left = room.saturating_sub(told.text.len());
-            let share = left / (subjects.len() - nth);
-            let one = self.commits(source, (question, subject), share)?;
+        for subject in &subjects {
+            let one = self.commits(source, (question, subject))?;
             told.text += &one.text;
             told.is_found |= one.is_found;
         }
@@ -504,12 +494,11 @@ impl Indexed {
         Ok(None)
     }
 
-    /// The commits that changed `subject`, the newest first, as many as have room.
+    /// The commits that changed `subject`, the newest first, [`COMMITS`] at most.
     fn commits(
         &self,
         source: &Source<'_>,
         (question, subject): (&Question<'_>, &Subject),
-        room: usize,
     ) -> Result<Histories, Refusal> {
         let Question {
             what,
@@ -612,33 +601,16 @@ impl Indexed {
                 commit.id.short_sha()
             )
         };
-        let longest = commits
-            .iter()
-            .enumerate()
-            .map(|(nth, commit)| next(nth, commit).len());
-        let longest = longest.max().unwrap_or_default();
-        let mut left = room.saturating_sub(text.len() + longest);
         let git = self.git();
         for (nth, commit) in commits.iter().enumerate() {
-            let told = |most: &[usize]| {
-                let mut forms = most.iter().map(|most| commit.told(*most, &git));
-                forms.find(|one| one.len() <= left)
-            };
-            // The newest one is told wherever it is asked for, by its message at least.
-            let one = match nth {
-                COMMITS.. => None,
-                0 => Some(told(&CHANGED).unwrap_or_else(|| commit.told(0, &git))),
-                _ => told(&CHANGED[..2]),
-            };
-            let Some(one) = one else {
+            if nth == COMMITS {
                 text += &next(nth, commit);
                 return Ok(Histories {
                     text,
                     is_found: true,
                 });
-            };
-            left = left.saturating_sub(one.len());
-            text += &one;
+            }
+            text += &commit.told(CHANGED, &git);
         }
         writeln!(text, "These are all.{lacks}{}", self.begins_late(source)?).ok();
         Ok(Histories {
