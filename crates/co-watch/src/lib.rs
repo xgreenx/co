@@ -27,6 +27,7 @@ pub mod calls;
 pub mod checkcounts;
 pub mod checks;
 pub mod clonetexts;
+pub mod codechange;
 pub mod conflicts;
 pub mod conversations;
 pub mod costs;

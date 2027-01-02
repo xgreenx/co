@@ -56,6 +56,13 @@ impl AsSeen for str {
 #[derive(Clone, Copy, Debug)]
 pub struct WrittenOut<'a>(pub &'a str);
 
+impl WrittenOut<'_> {
+    /// The same on one line: a line break is written out too.
+    pub fn in_line(&self) -> String {
+        self.to_string().replace('\n', "⟨U+000A⟩")
+    }
+}
+
 impl fmt::Display for WrittenOut<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         self.0

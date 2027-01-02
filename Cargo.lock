@@ -1166,6 +1166,7 @@ dependencies = [
  "co-docker",
  "co-fixtures",
  "co-github",
+ "co-intents",
  "co-ledger",
  "co-lints",
  "co-messages",

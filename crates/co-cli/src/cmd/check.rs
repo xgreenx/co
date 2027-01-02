@@ -24,11 +24,8 @@ use std::{
 
 use clap::Args;
 use co_callers::{
-    Change,
     CodeShelves,
     CommitCode,
-    Hunk,
-    RustItems,
     Shelf,
     Why as NoIndexWhy,
 };
@@ -48,16 +45,13 @@ use co_core::{
 };
 use co_intents::{
     Answer,
-    Came,
     Check,
     CrateFacts,
     Groups,
     Outcome,
     Program,
-    Replaced,
     Shown,
     Touched,
-    TouchedFile,
     Unseen,
     WORDS,
     Why,
@@ -71,6 +65,10 @@ use co_watch::{
         Ended,
         Places,
         Ran,
+    },
+    codechange::{
+        Between as _,
+        Misses as _,
     },
     lints::OUTSIDE,
     pointed::{
@@ -102,8 +100,6 @@ use crate::{
 const MOST: u64 = 4 * 1024;
 /// How many lines stand before and behind a place at which a check does not hold.
 const AROUND: u32 = 2;
-/// The most bytes that the lines of a change take.
-const MOST_LINES: u64 = 64 * 1024 * 1024;
 /// How long the daemon has to write down how the checks ended.
 const TOLD: Duration = Duration::from_secs(2);
 
@@ -207,7 +203,7 @@ impl Shows for str {
     }
 
     fn in_line(&self) -> String {
-        self.shown().replace('\n', "⟨U+000A⟩")
+        WrittenOut(self).in_line()
     }
 }
 
@@ -384,7 +380,8 @@ impl CheckArgs {
                             (&start, &before),
                             (&read_at, &facts),
                             code.folder(),
-                        )?,
+                        )
+                        .map_err(Refusal::of)?,
                         at,
                         facts: before,
                     }),
@@ -552,100 +549,6 @@ impl Start {
             ))),
             false => Ok(at),
         }
-    }
-}
-
-/// What a change did, as the facts of both ends name it.
-trait Between: Sized {
-    fn between(
-        base: (&Sha, &CommitCode),
-        head: (&Sha, &CommitCode),
-        folder: &Path,
-    ) -> Result<Self, Refusal>;
-}
-
-impl Between for Touched {
-    /// From one commit of the repository at `folder` to another.
-    fn between(
-        (base, before): (&Sha, &CommitCode),
-        (head, now): (&Sha, &CommitCode),
-        folder: &Path,
-    ) -> Result<Touched, Refusal> {
-        let runner = SteadyGit::default();
-        let lent = LentRepo::empty(&runner, GIT).map_err(Refusal::of)?;
-        let (lent, _) = lent.borrows_of(folder).map_err(Refusal::of)?;
-        let lent = lent.at_most("the lines that the change touches", MOST_LINES);
-        let told = |words: &[&str]| -> Result<String, Refusal> {
-            let done = lent.git(words).map_err(Refusal::of)?;
-            let done = done.checked().map_err(Refusal::of)?;
-            Ok(String::from_utf8_lossy(&done.stdout).into_owned())
-        };
-        let rust: &[&str] = &[":(top,glob)**/*.rs"];
-        let diff = told(&[&Change::asked(base, head)[..], rust].concat())?;
-        let change = Change::read_all(&diff);
-        let stays = change.files.iter().filter(|(_, hunks)| !hunks.gone);
-        let stays: Vec<&str> = stays.map(|(file, _)| file.as_ref()).collect();
-        let asked: Vec<(&Sha, &str)> = stays.iter().map(|file| (head, *file)).collect();
-        let texts = lent.texts(&asked).map_err(Refusal::of)?;
-        let texts = texts.into_iter().map(Option::unwrap_or_default);
-        let texts: BTreeMap<&str, String> = stays.into_iter().zip(texts).collect();
-        let files = change.files.iter().map(|(file, hunks)| {
-            let text = texts.get(file.as_ref()).map_or("", String::as_str);
-            let touched = TouchedFile {
-                parts: hunks.parts.iter().map(Hunk::replaced).collect(),
-                items: RustItems::of(text).0,
-                came: match (hunks.is_new, hunks.gone) {
-                    (true, _) => Came::New,
-                    (_, true) => Came::Gone,
-                    _ => Came::Stayed,
-                },
-            };
-            (file.to_string(), touched)
-        });
-        let kept =
-            |commit: &Sha| told(&["ls-tree", "-r", "-z", "--name-only", commit.as_str()]);
-        let kept = [kept(base)?, kept(head)?];
-        let kept: BTreeSet<&str> = kept.iter().flat_map(|all| all.split('\0')).collect();
-        let named = before.crates.iter().chain(&now.crates);
-        let named = named.flat_map(CrateFacts::files);
-        Ok(Touched {
-            files: files.collect(),
-            unkept: named
-                .filter(|file| !kept.contains(file))
-                .map(str::to_owned)
-                .collect(),
-        })
-    }
-}
-
-trait Replaces {
-    /// The lines that it replaces.
-    fn replaced(&self) -> Replaced;
-}
-
-impl Replaces for Hunk<'_> {
-    fn replaced(&self) -> Replaced {
-        Replaced {
-            old: self.old.clone(),
-            new: self.new.clone(),
-        }
-    }
-}
-
-trait Misses {
-    /// The crates whose code is not there.
-    fn unseen(&self) -> impl Iterator<Item = Unseen>;
-}
-
-impl Misses for CommitCode {
-    fn unseen(&self) -> impl Iterator<Item = Unseen> {
-        self.missing.iter().map(|one| Unseen {
-            file: one.root.in_line(),
-            lines: None,
-            name: None,
-            why: Why::NoFacts(one.why.in_line()),
-            words: BTreeSet::new(),
-        })
     }
 }
 

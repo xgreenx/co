@@ -20,6 +20,8 @@ co-core.workspace = true
 co-disk.workspace = true
 co-docker.workspace = true
 co-github.workspace = true
+# co-intents: the language of the checks that are asked about a change.
+co-intents.workspace = true
 co-ledger.workspace = true
 co-lints.workspace = true
 co-messages.workspace = true
