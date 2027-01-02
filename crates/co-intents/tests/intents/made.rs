@@ -192,39 +192,218 @@ fn a_field_of_a_type_that_was_not_read_is_not_told_by_its_setters() {
     assert_eq!(says(vec![draft], check).0, told([("writes", Open)]));
 }
 
-/// A list of a crate that was not read may answer any one of what lies in it.
-#[test]
-fn one_piece_read_by_a_function_that_was_not_read_is_not_known() {
-    let mut draft = draft(false);
-    let (answer, list) = (draft.place(0, false), draft.place(1, false));
-    let first = draft.place(2, false);
-    let path = Value::Function(draft.name("made::path".to_owned()));
-    let fixed = Value::Fixed(draft.name("\"/tmp\"".to_owned()));
-    for (name, holds) in [
-        ("of_one", vec![path.clone()]),
-        ("of_two", vec![fixed, path]),
-    ] {
-        let lists = Write {
-            to: list.clone(),
-            makes: Makes::Tuple,
-            of: holds,
-            line: 1,
+/// The name of each kind of the facts. A new kind does not compile here until it has a name, and then a case below.
+trait Named {
+    fn kind(&self) -> &'static str;
+}
+
+impl Named for Makes<Name> {
+    fn kind(&self) -> &'static str {
+        match self {
+            Self::Same => "same",
+            Self::Borrow => "borrow",
+            Self::Made(_) => "made",
+            Self::Closure(_) => "closure",
+            Self::Tuple => "tuple",
+            Self::VariantOf(_) => "variant_of",
+            Self::Computed => "computed",
+            Self::Untold => "untold",
+        }
+    }
+}
+
+impl Named for Step<Name> {
+    fn kind(&self) -> &'static str {
+        match self {
+            Self::Behind => "behind",
+            Self::Variant(_) => "variant",
+            Self::Field(_) => "field",
+            Self::Part(_) => "part",
+            Self::Element => "element",
+        }
+    }
+}
+
+impl Named for Value<Name> {
+    fn kind(&self) -> &'static str {
+        match self {
+            Self::Place(_) => "place",
+            Self::Fixed(_) => "fixed",
+            Self::Function(_) => "function",
+            Self::Untold => "untold",
+        }
+    }
+}
+
+impl Named for End<Name> {
+    fn kind(&self) -> &'static str {
+        match self {
+            Self::Call(_) => "call",
+            Self::Switch { .. } => "switch",
+            Self::Drop { .. } => "drop",
+            Self::Go(_) => "go",
+            Self::Return => "return",
+            Self::Dead => "dead",
+        }
+    }
+}
+
+/// What is asked of a value that one write makes, whole or a part of it, behind this end of the block.
+struct Asked {
+    makes: Makes<Name>,
+    of: Vec<Value<Name>>,
+    step: Option<Step<Name>>,
+    end: End<Name>,
+}
+
+impl Asked {
+    /// Adds a function that hands the value on, and answers its name.
+    fn put(self, draft: &mut Draft, name: &str) {
+        let (answer, value) = (draft.place(0, false), draft.place(1, false));
+        let given = Place {
+            steps: self.step.into_iter().collect(),
+            ..value.clone()
         };
         let writes = Write {
-            to: answer.clone(),
-            makes: Makes::Made(draft.name("made::Written".to_owned())),
-            of: vec![Value::Place(first.clone())],
+            to: value,
+            makes: self.makes,
+            of: self.of,
             line: 1,
         };
-        let given = Some(Value::Place(list.clone()));
-        let call = ("first", given, first.clone());
-        draft.function(name, vec![lists], call, vec![writes]);
+        let written = Write {
+            to: answer.clone(),
+            makes: Makes::Made(draft.name("made::Written".to_owned())),
+            of: vec![Value::Place(given)],
+            line: 1,
+        };
+        draft.function(name, vec![writes], ("act", None, answer), vec![written]);
+        let (_, inside) = draft.bodies.last_mut().expect("a function");
+        inside.blocks[0].end = self.end;
     }
-    let check = "check it\nfind make of Written\nmust arg 1 from call of path";
-    assert_eq!(
-        says(vec![draft], check).0,
-        told([("of_one", Holds), ("of_two", Open)])
-    );
+}
+
+/// A yes or a no comes out of what the program has a rule for alone.
+#[test]
+fn each_kind_of_the_facts_has_an_answer() {
+    const CHECK: &str = "check it\nfind make of Written\nmust arg 1 from call of path";
+    let mut draft = draft(false);
+    let path = Value::Function(draft.name("made::path".to_owned()));
+    let fixed = Value::Fixed(draft.name("\"/tmp\"".to_owned()));
+    let both = vec![path.clone(), fixed.clone()];
+    let other = draft.name("other::Two".to_owned());
+    let field = draft.name("other::Two::one".to_owned());
+    let mut want = Vec::new();
+    let mut ask = |draft: &mut Draft, name: String, asked: Asked, says: Says| {
+        asked.put(draft, &name);
+        want.push((name, says));
+    };
+    for (makes, of, says) in [
+        (Makes::Same, vec![path.clone()], Holds),
+        (Makes::Borrow, vec![path.clone()], Holds),
+        (Makes::Made(other), both.clone(), Holds),
+        (Makes::Closure(other), vec![path.clone()], Open),
+        (Makes::Tuple, both.clone(), Holds),
+        (Makes::VariantOf(other), vec![path.clone()], Holds),
+        (Makes::Computed, both.clone(), Holds),
+        (Makes::Untold, vec![path.clone()], Open),
+    ] {
+        let name = format!("makes_{}", makes.kind());
+        let (step, end) = (None, End::Go(1));
+        ask(
+            &mut draft,
+            name,
+            Asked {
+                makes,
+                of,
+                step,
+                end,
+            },
+            says,
+        );
+    }
+    for (step, of_made, of_tuple) in [
+        (Step::Behind, Open, Open),
+        (Step::Variant(draft.name("Else".to_owned())), Open, Open),
+        (Step::Field(field), Open, Open),
+        (Step::Part(1), Open, Not),
+        (Step::Element, Open, Open),
+    ] {
+        for (makes, says) in [(Makes::Made(other), of_made), (Makes::Tuple, of_tuple)] {
+            let name = format!("step_{}_of_{}", step.kind(), makes.kind());
+            let asked = Asked {
+                makes,
+                of: both.clone(),
+                step: Some(step.clone()),
+                end: End::Go(1),
+            };
+            ask(&mut draft, name, asked, says);
+        }
+    }
+    let unset = draft.place(2, false);
+    let unread = Value::Function(draft.name("other::unread".to_owned()));
+    for (at, (value, says)) in [
+        (Value::Place(unset.clone()), Open),
+        (fixed.clone(), Not),
+        (path.clone(), Holds),
+        (unread, Open),
+        (Value::Untold, Open),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let name = format!("value_{}_{at}", value.kind());
+        let asked = Asked {
+            makes: Makes::Same,
+            of: vec![value],
+            step: None,
+            end: End::Go(1),
+        };
+        ask(&mut draft, name, asked, says);
+    }
+    let first = draft.name("other::first".to_owned());
+    let call = Call {
+        to: first,
+        real: first,
+        dynamic: false,
+        args: vec![path.clone()],
+        result: draft.place(1, false),
+        types: Vec::new(),
+        run: Vec::new(),
+        next: Some(1),
+        line: 1,
+    };
+    let switch = End::Switch {
+        on: Value::Untold,
+        values: Vec::new(),
+        other: 1,
+    };
+    let drop = End::Drop {
+        of: unset,
+        runs: Vec::new(),
+        next: 1,
+        line: 1,
+    };
+    for (end, says) in [
+        // What a function that was not read makes of it is not told.
+        (End::Call(call), Open),
+        (switch, Holds),
+        (drop, Holds),
+        (End::Go(1), Holds),
+        // Nothing leads on from there, and the value is the one that it was given.
+        (End::Return, Holds),
+        (End::Dead, Holds),
+    ] {
+        let name = format!("end_{}", end.kind());
+        let asked = Asked {
+            makes: Makes::Same,
+            of: vec![path.clone()],
+            step: None,
+            end,
+        };
+        ask(&mut draft, name, asked, says);
+    }
+    want.sort_by(|(one, _), (other, _)| one.cmp(other));
+    assert_eq!(says(vec![draft], CHECK).0, want);
 }
 
 /// A library and its program share their names: what the program has is not what it calls in the library.

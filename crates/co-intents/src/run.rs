@@ -655,7 +655,7 @@ impl<'f> Code<'f> {
                 (Some((Makes::Same | Makes::Borrow, Some(of))), None) => of,
                 (None, Some(call)) if is_language(call.real) => call.args.first()?,
                 (None, Some(call)) => return Some(call),
-                _ => return None,
+                (Some(_), _) | (None, None) => return None,
             };
             if writes.next().is_some() || calls.next().is_some() {
                 return None;

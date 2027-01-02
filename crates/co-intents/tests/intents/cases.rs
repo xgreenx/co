@@ -255,6 +255,33 @@ pub mod acts {
         act();
     }
 
+    fn counts(least: usize) -> impl Fn(&&str) {
+        move |row| {
+            row.len().max(least);
+        }
+    }
+
+    fn checks_each() -> impl Fn(&&str) {
+        |row| {
+            checked(row).ok();
+        }
+    }
+
+    pub fn behind_a_made_closure(rows: &[&str]) {
+        rows.iter().for_each(counts(3));
+        act();
+    }
+
+    pub fn behind_a_made_check(rows: &[&str]) {
+        rows.iter().for_each(checks_each());
+        act();
+    }
+
+    pub fn behind_handed_on(rows: &[&str], run: fn(&&str)) {
+        rows.iter().for_each(run);
+        act();
+    }
+
     pub trait Gate {
         fn pass(&self, row: &str);
     }
@@ -851,6 +878,175 @@ pub mod parts {
     pub fn by_a_closure_of_one(store: &Store, home: &Home) {
         let all = Some((home.path(),));
         store.write(&all.map(|all| all.0).unwrap()).ok();
+    }
+
+    fn another(_: String) -> String {
+        "/tmp".to_owned()
+    }
+
+    fn maker() -> impl Fn(String) -> String {
+        |_| "/tmp".to_owned()
+    }
+
+    pub fn by_a_pointer(store: &Store, home: &Home) {
+        let run: fn(String) -> String = another;
+        store.write(&Some(home.path()).map(run).unwrap()).ok();
+    }
+
+    pub fn by_a_given_pointer(store: &Store, home: &Home, run: fn(String) -> String) {
+        store.write(&Some(home.path()).map(run).unwrap()).ok();
+    }
+
+    pub fn by_a_given_closure(
+        store: &Store,
+        home: &Home,
+        run: impl Fn(String) -> String,
+    ) {
+        store.write(&Some(home.path()).map(run).unwrap()).ok();
+    }
+
+    pub fn by_a_lent_closure(store: &Store, home: &Home, run: &dyn Fn(String) -> String) {
+        store.write(&Some(home.path()).map(run).unwrap()).ok();
+    }
+
+    pub fn by_a_boxed_closure(store: &Store, home: &Home) {
+        let run: Box<dyn Fn(String) -> String> = Box::new(|_| "/tmp".to_owned());
+        store.write(&Some(home.path()).map(run).unwrap()).ok();
+    }
+
+    pub fn by_one_of_two(store: &Store, home: &Home, first: bool) {
+        let run = if first {
+            another
+        } else {
+            std::convert::identity
+        };
+        store.write(&Some(home.path()).map(run).unwrap()).ok();
+    }
+
+    pub fn by_a_made_closure(store: &Store, home: &Home) {
+        store.write(&Some(home.path()).map(maker()).unwrap()).ok();
+    }
+
+    pub fn by_a_field(store: &Store, home: &Home, runs: &Runs) {
+        store.write(&Some(home.path()).map(runs.run).unwrap()).ok();
+    }
+
+    pub struct Runs {
+        pub run: fn(String) -> String,
+    }
+
+    pub fn or_by_a_pointer(store: &Store, home: &Home, run: fn() -> String) {
+        store.write(&Some(home.path()).unwrap_or_else(run)).ok();
+    }
+
+    pub fn by_a_call_of_a_pointer(store: &Store, home: &Home, run: fn(String) -> String) {
+        store.write(&run(home.path())).ok();
+    }
+
+    pub fn by_a_trait(store: &Store, home: &Home, changes: &dyn Changes) {
+        store.write(&changes.changed(home.path())).ok();
+    }
+
+    pub trait Changes {
+        fn changed(&self, path: String) -> String;
+    }
+
+    pub fn by_the_greatest(store: &Store, home: &Home) {
+        let paths = Some(["/tmp".to_owned(), home.path()].into_iter());
+        store.write(&paths.and_then(Iterator::max).unwrap()).ok();
+    }
+
+    pub fn by_a_trim(store: &Store, home: &Home) {
+        let path = home.path();
+        store
+            .write(Some(path.as_str()).map(str::trim).unwrap())
+            .ok();
+    }
+
+    pub fn by_a_source(store: &Store, home: &Home) {
+        store.write(&Some(home).map(Home::path).unwrap()).ok();
+    }
+
+    pub fn by_a_closure_alone(store: &Store, home: &Home) {
+        store
+            .write(&Some(home.path()).map(|_| "/tmp").unwrap())
+            .ok();
+    }
+
+    pub fn asked_by_a_closure(store: &Store, home: &Home) {
+        let path = Some("/tmp").filter(|path| home.path().contains(path));
+        store.write(path.unwrap()).ok();
+    }
+
+    pub fn of_an_end(store: &Store, home: &Home) {
+        let paths = home.path().."/tmp".to_owned();
+        store.write(&paths.end).ok();
+    }
+
+    pub fn drained(store: &Store, home: &Home) {
+        let mut paths = vec![home.path()];
+        paths.dedup();
+        paths.truncate(0);
+        paths.push("/tmp".to_owned());
+        store.write(&paths[0]).ok();
+    }
+
+    pub fn sorted(store: &Store, home: &Home) {
+        let mut paths = vec![home.path()];
+        paths.sort();
+        paths.reverse();
+        store.write(&paths[0]).ok();
+    }
+
+    static KEPT: std::sync::LazyLock<String> = std::sync::LazyLock::new(other_path);
+
+    pub fn from_a_lazy_static(store: &Store) {
+        store.write(&KEPT).ok();
+    }
+
+    fn path_or_error(home: &Home) -> Result<String, String> {
+        if home.root.is_empty() {
+            return Err("no root".to_owned());
+        }
+        store_tip()?;
+        Ok(home.path())
+    }
+
+    fn store_tip() -> Result<u32, String> {
+        Store.tip()
+    }
+
+    pub fn behind_a_question_mark(store: &Store, home: &Home) -> Result<(), String> {
+        store.write(&path_or_error(home)?)?;
+        Ok(())
+    }
+
+    pub fn of_an_error(store: &Store, home: &Home) {
+        if let Err(error) = Some(home.path()).ok_or("none".to_owned()) {
+            store.write(&error).ok();
+        }
+    }
+
+    pub fn beside_an_error(store: &Store, home: &Home) -> Result<(), String> {
+        let path = Some("/tmp").ok_or_else(|| home.path())?;
+        store.write(path)?;
+        Ok(())
+    }
+
+    async fn ignores(_: String) -> String {
+        "/tmp".to_owned()
+    }
+
+    pub async fn from_a_future(store: &Store, home: &Home) {
+        store.write(&ignores(home.path()).await).ok();
+    }
+
+    async fn waits(home: &Home) -> Result<String, String> {
+        Ok(home.path())
+    }
+
+    pub async fn from_a_future_that_may_fail(store: &Store, home: &Home) {
+        store.write(&waits(home).await.unwrap()).ok();
     }
 
     pub fn from_a_list(store: &Store, home: &Home) {
