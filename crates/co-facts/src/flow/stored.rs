@@ -180,8 +180,16 @@ impl CrateFacts {
         Ok(Self::each_once(all))
     }
 
-    /// Those of `all` without the crates that are there with their tests too.
-    pub fn each_once(mut all: Vec<Self>) -> Vec<Self> {
+    /// Those of `all` without the crates that are there with their tests too, and each once that is there twice, byte for
+    /// byte: cargo builds a crate anew for a build script that uses it.
+    pub fn each_once(all: Vec<Self>) -> Vec<Self> {
+        let mut once: Vec<Self> = Vec::with_capacity(all.len());
+        for one in all {
+            if once.iter().all(|other| other.bytes != one.bytes) {
+                once.push(one);
+            }
+        }
+        let mut all = once;
         let tested: BTreeSet<_> = all
             .iter()
             .filter(|one| one.head.tests)

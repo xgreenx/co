@@ -6,6 +6,7 @@ use super::{
     facts,
     lay,
     written,
+    written_in,
 };
 use co_intents::CrateFacts;
 use std::{
@@ -14,6 +15,10 @@ use std::{
     process::Command,
 };
 use tempfile::TempDir;
+
+/// A check with a yes at one place of `cases.rs`.
+const FROM_PATH: &str = "check it\nfind call of Store::write\nwhere in from_path\n\
+                         must arg path from call of Home::path";
 
 /// How `co-intents` ends over `folder` with a check, and what it prints.
 fn called(folder: &Path, check: &str) -> (Option<i32>, String, String) {
@@ -87,16 +92,28 @@ fn the_same_check_has_the_same_answer() {
 /// them is taken for the other's.
 #[test]
 fn two_bodies_with_one_path_both_count() {
+    let source = TempDir::new().expect("a folder");
+    let more = format!("{}\npub fn more() {{}}\n", include_str!("cases.rs"));
+    fs::write(source.path().join("cases.rs"), more).expect("the code");
     let folder = facts();
-    lay(folder.path(), "twin.flow");
-    let check = "check it\nfind call of Store::write\nwhere in from_path\n\
-                 must arg path from call of Home::path";
-    let (code, out, _) = called(folder.path(), check);
+    let twin = written_in(source.path(), "cases", "lib");
+    fs::write(folder.path().join("twin.flow"), twin).expect("the facts");
+    let (code, out, _) = called(folder.path(), FROM_PATH);
     assert_eq!(
         (code, out.contains("  0 no, 2 yes, ")),
         (Some(3), true),
         "{out}"
     );
+}
+
+/// Cargo builds a crate once more for a build script that uses it.
+#[test]
+fn a_crate_that_was_built_twice_counts_once() {
+    let folder = facts();
+    let once = called(folder.path(), FROM_PATH);
+    lay(folder.path(), "twin.flow");
+    assert_eq!(called(folder.path(), FROM_PATH), once);
+    assert!(once.1.contains("  0 no, 1 yes, "), "{}", once.1);
 }
 
 #[test]
