@@ -103,23 +103,17 @@ fn what_a_trait_writes_does_not_run_for_a_type_with_its_own() {
 #[test]
 fn what_the_compiler_wrote_stands_in_no_file() {
     let source = TempDir::new().expect("a folder");
-    let write = |name: &str, text: &str| {
+    for (name, text) in [
+        ("clippy.toml", "too-many-arguments-threshold = 5\n"),
+        ("tested.rs", "#[test]\nfn itself() {}\n"),
+    ] {
         fs::write(source.path().join(name), text).expect("a file");
-    };
-    write("clippy.toml", "too-many-arguments-threshold = 5\n");
-    write(
-        "tested.rs",
-        "pub fn step() {}\n\n#[test]\nfn itself() {\n    step();\n}\n",
-    );
+    }
     let facts = written_with(source.path(), "tested", &["--test"]);
     let facts = [CrateFacts::of(facts).expect("the facts")];
-    let program = Program::new(&facts);
-    for find in ["call of itself", "call of step"] {
-        let text = format!("check it\nfind {find}\nmust after call of looks_nowhere");
-        let text = text.replace("looks_nowhere", "step");
-        let checks = Check::read(&text).expect("a check");
-        let answer = checks[0].run(&program).expect("an answer").to_string();
-        assert!(!answer.contains("clippy.toml"), "{answer}");
-        println!("{answer}");
-    }
+    let checks = Check::read("check it\nfind call of itself\nmust after call of itself");
+    let answer = checks.expect("a check")[0].run(&Program::new(&facts));
+    let answer = answer.expect("an answer").to_string();
+    assert!(answer.contains("code that the compiler wrote"), "{answer}");
+    assert!(!answer.contains("clippy.toml"), "{answer}");
 }
