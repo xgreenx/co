@@ -157,7 +157,7 @@ struct InPieces<'d> {
     chunks: Vec<Placed<'d>>,
     /// What git says behind the last chunk.
     behind: &'d str,
-    /// None where the patch is not read line by line: then the file leaves as a whole or not at all.
+    /// Empty where the patch is not read line by line: then the file leaves as a whole or not at all.
     pieces: Vec<Piece>,
     size: usize,
     /// Whether all of it stands by its name alone.
