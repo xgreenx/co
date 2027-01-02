@@ -83,6 +83,7 @@ use co_review::{
         Level,
         Outside,
         Printed,
+        Taken,
         Wanted,
     },
 };
@@ -1093,13 +1094,25 @@ impl Indexed {
 
     /// `item` with what stands `around` it.
     fn wanted(&self, item: &Listed, around: Around) -> Wanted {
+        // By a line of it alone a long constant comes in part.
+        let own = around.reaches.changed.first();
+        let place = match own.filter(|_| item.what == What::Value) {
+            Some(_) if !around.is_alone && self.is_alone_named(item) => item.name.clone(),
+            Some(own) => lines_at(&item.at.file, &own.body),
+            None => format!("{}:{}", item.at.file, item.at.line),
+        };
         Wanted {
             head: format!("\n## `{}`, {}\n", item.name, item.what),
             around,
             command: self.command(&[]),
-            place: quoted(&format!("{}:{}", item.at.file, item.at.line)),
+            place: quoted(&place),
             uncut: Vec::new(),
         }
+    }
+
+    /// Whether the name of `item` means it and nothing else.
+    fn is_alone_named(&self, item: &Listed) -> bool {
+        matches!(self.meant(&item.name, None), Meant::One(one, others) if one == *item && others.is_empty())
     }
 
     /// Whole what stands on the `lines` of `file`, with nothing around it, by its first line. Of a line in no item the block
@@ -1283,8 +1296,7 @@ impl Indexed {
     /// The `lines` of `file` as they stand, whatever they hold.
     fn lines(&self, file: &str, lines: Range<u32>) -> Wanted {
         let written = Asked::written(file, &lines);
-        // As one line it would ask for all that the line is in.
-        let place = format!("{file}:{}-{}", lines.start, lines.end.saturating_sub(1));
+        let place = lines_at(file, &lines);
         Wanted {
             head: format!("\n## {}\n", written.escape_debug()),
             command: self.command(&[]),
@@ -1660,6 +1672,7 @@ impl Indexed {
         (level, printed): (Level, Printed),
         (histories, reader): (Histories, Option<&Reader>),
     ) -> Result<Told, Refusal> {
+        let call = printed;
         let printed = printed.without(histories.text.len());
         let mut found = Found {
             told: self.begins(),
@@ -1867,28 +1880,9 @@ impl Indexed {
         for item in &mut items {
             item.uncut = self.uncut(&mut source, item, printed)?;
         }
-        // The code that was asked for goes before the lists, which are told by their heads at least.
-        let of_code = self.size(&mut source, &items)? + items.len() * HEADS;
-        let for_lists = printed
-            .part()
-            .saturating_sub(told.len() + MORE.len() + FRAME + of_code);
-        let mut lists = List::within(lists, for_lists);
-        for (nth, outline) in &outlines {
-            if let Some(list) = lists.get_mut(*nth) {
-                list.head = self.heads(outline, list.lines.len());
-            }
-        }
-        let taken =
-            told.len() + lists.iter().map(|list| list.text().len()).sum::<usize>();
-        // How many others there are is always told, and their lines take what the code leaves.
-        let heads = others.iter().map(|list| list.head.len()).sum::<usize>();
-        let taken = taken + MORE.len() + none.len() + heads;
-        let code = ByName::of(
-            &items,
-            (level, asked.goes_on(self)),
-            (printed, taken),
-            |files| source.texts(files),
-        )?;
+        let code = ByName::of(&items, (level, asked.goes_on(self)?), call, |files| {
+            source.texts(files)
+        })?;
         let above = match reader {
             Some(reader) => self
                 .above(reader, &code.files().collect(), &runner)
@@ -1898,8 +1892,23 @@ impl Indexed {
                 }),
             None => CodeAbove::default(),
         };
+        // The code that was asked for goes before the lists, which are told by their heads at least.
+        let for_lists = printed
+            .part()
+            .saturating_sub(told.len() + MORE.len() + FRAME + code.of_code(&above));
+        let mut lists = List::within(lists, for_lists);
+        for (nth, outline) in &outlines {
+            if let Some(list) = lists.get_mut(*nth) {
+                list.head = self.heads(outline, list.lines.len());
+            }
+        }
+        let once = lists.iter().map(|list| list.text().len()).sum::<usize>()
+            + histories.text.len();
+        // How many others there are is always told, and their lines take what the code leaves.
+        let heads = others.iter().map(|list| list.head.len()).sum::<usize>();
+        let all = told.len() + once + MORE.len() + none.len() + heads;
         let has_look = !items.is_empty() || !lists.is_empty();
-        let mut of_items = code.told(&above);
+        let mut of_items = code.told(&above, Taken { all, once });
         let lists = of_items.lists(&above, lists);
         let taken = [&*told, &lists, &of_items.text, &none, SPARED, MORE];
         let taken = taken.iter().map(|part| part.len()).sum::<usize>();
@@ -1972,6 +1981,16 @@ impl Found {
             })
     }
 
+    /// Whether one of its items is all of the `lines` of `file`.
+    fn holds(&self, file: &str, lines: &Range<u32>) -> bool {
+        let own = self
+            .items
+            .iter()
+            .flat_map(|item| &item.around.reaches.changed);
+        own.filter(|own| own.at.file == file)
+            .any(|own| own.body.start <= lines.start && lines.end <= own.body.end)
+    }
+
     /// Adds what `folder` holds.
     fn add_folder(&mut self, indexed: &Indexed, folder: &Folder) {
         let lines = folder.lines();
@@ -2002,11 +2021,22 @@ impl Found {
             });
             self.listed.extend(others.iter().cloned());
         }
+        let around = indexed.index.around(&item);
+        let around = indexed.constant(source, (&item, near), around)?;
         if !self.named.contains(&item) {
-            let around = indexed.index.around(&item);
-            let around = indexed.constant(source, (&item, near), around)?;
-            self.items.push(indexed.wanted(&item, around));
+            let mut wanted = indexed.wanted(&item, around);
+            if let Some(line) = near {
+                wanted.place = quoted(&format!("{}:{line}", item.at.file));
+            }
+            self.items.push(wanted);
             self.named.push(item);
+            return Ok(());
+        }
+        // Of a long constant other lines may be asked for than those that stand already.
+        for own in around.reaches.changed {
+            if !self.holds(&own.at.file, &own.body) {
+                self.items.push(indexed.lines(&own.at.file, own.body));
+            }
         }
         Ok(())
     }
@@ -2112,6 +2142,11 @@ impl Indexed {
         }
         Ok((self.size(source, &few)? <= SEVERAL).then_some(few))
     }
+}
+
+/// The place of `lines` of `file` and nothing around them: by one line alone somebody asks for all that it is in.
+fn lines_at(file: &str, lines: &Range<u32>) -> String {
+    format!("{file}:{}-{}", lines.start, lines.end.saturating_sub(1))
 }
 
 /// `word` as a shell reads it: whoever wrote the code chose a path, and a reader types the line.
@@ -2256,13 +2291,23 @@ impl InLines for Vec<Listed> {
 }
 
 impl CodeArgs {
-    /// The command that prints, as this one does, the places that are put behind it, of the same code as `indexed`.
-    fn goes_on(&self, indexed: &Indexed) -> String {
+    /// The command that prints, as this one does, the places that are put behind it, of the same code as `indexed`. Each is told
+    /// from the top of the clone, and below that it may name another file.
+    fn goes_on(&self, indexed: &Indexed) -> Result<String, Refusal> {
         let callers = self.callers.map(|steps| steps.to_string());
         let callers = callers.iter().flat_map(|steps| ["--callers", steps]);
         let around = self.around.then_some("--around");
         let whole = self.whole.then_some("--whole");
-        indexed.command(&callers.chain(around).chain(whole).collect::<Vec<_>>())
+        let below = here()?.below(&indexed.folder);
+        let words: Vec<_> = callers.chain(around).chain(whole).collect();
+        Ok(match below.is_some_and(|below| !below.is_empty()) {
+            true => format!(
+                "cd {} && {}",
+                quoted(&indexed.folder.to_string_lossy()),
+                indexed.command(&words)
+            ),
+            false => indexed.command(&words),
+        })
     }
 }
 

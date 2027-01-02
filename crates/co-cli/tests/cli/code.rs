@@ -1965,6 +1965,175 @@ fn callers_past_one_call_come_by_the_same_command() -> Outcome {
     Ok(())
 }
 
+/// Breaks: keep silent on who calls a function that is cut, so that it seems to have no caller; or leave a caller out that was asked
+/// for with its code.
+#[test]
+fn a_cut_function_still_tells_who_calls_it() -> Outcome {
+    const LINES: u32 = 1_500;
+    let world = of_long_ones(1, LINES)?;
+    let main = world.clone.join("src/main.rs");
+    let text = fs::read_to_string(&main)?;
+    fs::write(&main, text + "fn calls() { long_0(); }\n")?;
+    let head = world.clone.commit_all("its caller");
+    let world = World { head, ..world };
+    let last = LINES + 2;
+    let calls = [(1, last + 1, "Named")];
+    world.keeps(&[
+        Of("long_0", "src/main.rs", [1, 1, last], false, false, &calls),
+        Of("calls", "src/main.rs", [last + 1; 3], false, false, &[]),
+    ])?;
+    for args in [
+        &["long_0"][..],
+        &["--callers", "1", "long_0"],
+        &["--around", "long_0"],
+    ] {
+        let answers = world.goes_on(args)?;
+        assert_eq!(answers.len(), 2, "{args:?}");
+        let first = &answers[0];
+        assert!(first.contains("Who calls it"), "{args:?}: {}", first.len());
+        assert!(first.contains("- `calls` "), "{args:?}: {}", first.len());
+        let all = answers.concat();
+        for line in 1..=LINES {
+            let text = format!("    // 0.{line}. {}\n", "x".repeat(80));
+            assert_eq!(all.matches(&text).count(), 1, "line {line} with {args:?}");
+        }
+        let code = format!("  {}  fn calls() {{ long_0(); }}\n", last + 1);
+        assert_eq!(all.contains(&code), args.len() > 1, "{args:?}");
+    }
+    Ok(())
+}
+
+/// Break: cut a function that the next call holds whole, since a history takes the room in this one.
+#[test]
+fn a_function_beside_a_history_is_not_cut() -> Outcome {
+    let world = of_long_ones(1, 250)?;
+    let main = world.clone.join("src/main.rs");
+    for nth in 0..20 {
+        let text = fs::read_to_string(&main)?;
+        fs::write(&main, format!("{text}// {nth}\n"))?;
+        world
+            .clone
+            .commit_all(&format!("change {nth}, {}", "why ".repeat(150)));
+    }
+    let first = world.code(&["--history", "src/main.rs", "long_0"])?.stdout;
+    assert!(!first.contains("    // 0.1. "), "{first}");
+    let rest = first.split_once("in one call. `co code ");
+    let rest = rest.and_then(|(_, rest)| rest.split_once('`'));
+    let (place, _) = rest.ok_or("no command for the rest")?;
+    let next = world.code(&[place])?.stdout;
+    assert_eq!(next.matches("    // 0.").count(), 250, "{next}");
+    Ok(())
+}
+
+/// Breaks: bring a part of a long constant that was asked for by its name, or other lines of it than those asked for, where it comes
+/// with the next call; or pass over the second of two places in one.
+#[test]
+fn a_constant_comes_with_the_next_call_as_it_was_asked_for() -> Outcome {
+    let scripts = Scripts::open()?;
+    let world = &scripts.0;
+    let long = (1..=1_300).map(|line| format!("// {line}. {}\n", "x".repeat(80)));
+    fs::write(world.clone.join("notes.txt"), long.collect::<String>())?;
+    world.clone.commit_all("long notes");
+    let long = "notes.txt:1-1300";
+    let whole = world.goes_on(&[long, "TABLE"])?;
+    let (_, behind) = whole.split_first().ok_or("no answer")?;
+    let behind = behind.concat();
+    for line in 1..=202 {
+        let number = format!("{line:>6}  ");
+        assert_eq!(behind.matches(&number).count(), 1, "line {line}: {behind}");
+    }
+    let near = world.goes_on(&[long, "src/table.rs:150"])?;
+    assert!(near.len() > 1);
+    assert!(near[1..].concat().contains("   150  "), "{}", near[1]);
+    let two = scripts.told(&["src/table.rs:20", "src/table.rs:150"])?;
+    for line in ["    20  ", "   150  "] {
+        assert!(two.contains(line), "{line}: {two}");
+    }
+    Ok(())
+}
+
+/// Break: let the places of very many files take the room of their lines, so that nothing comes and each call loses some.
+#[test]
+fn very_many_files_come_by_the_commands_that_go_on() -> Outcome {
+    let world = World::new()?;
+    let files: Vec<String> = (0..900).map(|nth| format!("src/f{nth}.txt")).collect();
+    for file in &files {
+        fs::write(world.clone.join(file), format!("{file} 1\n{file} 2\n"))?;
+    }
+    world.clone.commit_all("many files");
+    let mut words = files.clone();
+    let mut all = String::new();
+    for _ in 0..20 {
+        let asked: Vec<&str> = words.iter().map(String::as_str).collect();
+        let told = world.code(&asked)?.stdout;
+        assert!(told.len() <= 30_000, "{} bytes", told.len());
+        let rest = told.split_once("in one call. `co code ");
+        let rest = rest.and_then(|(_, rest)| rest.split_once('`'));
+        words = rest.map_or(Vec::new(), |(words, _)| {
+            words.split(' ').map(ToOwned::to_owned).collect()
+        });
+        all += &told;
+        if words.is_empty() {
+            break;
+        }
+    }
+    assert!(words.is_empty(), "{} are still to come", words.len());
+    for file in &files {
+        for line in 1..=2 {
+            let text = format!("     {line}  {file} {line}\n");
+            assert_eq!(all.matches(&text).count(), 1, "{text}");
+        }
+    }
+    Ok(())
+}
+
+/// Break: name the rest of a file so that it means another one in the folder where the command is typed.
+#[test]
+fn what_goes_on_is_of_the_same_file_in_a_folder_below() -> Outcome {
+    let world = World::new()?;
+    let lines = |of: &str| {
+        (1..=900)
+            .map(|line| format!("{of} {line} {}\n", "x".repeat(60)))
+            .collect::<String>()
+    };
+    fs::write(world.clone.join("notes.txt"), lines("top"))?;
+    fs::write(world.clone.join("src/notes.txt"), lines("below"))?;
+    world.clone.commit_all("two notes");
+    let mut command = world.command(&["code", "../notes.txt:1-900"]);
+    let first = Done::of(command.current_dir(world.clone.join("src")).output()?)?.stdout;
+    let rest = first.split_once("in one call. `cd ");
+    let rest = rest.and_then(|(_, rest)| rest.split_once('`'));
+    let (folder, place) = rest
+        .and_then(|(rest, _)| rest.split_once(" && co code "))
+        .ok_or("no command from the top")?;
+    let mut command = world.command(&["code", place]);
+    let next = Done::of(command.current_dir(folder).output()?)?.stdout;
+    assert!(next.contains("  top "), "{next}");
+    assert!(!next.contains("  below "), "{next}");
+    Ok(())
+}
+
+/// Break: take room from a list for code that the conversation holds, which is only named.
+#[test]
+fn code_that_stands_above_takes_no_room_from_a_list() -> Outcome {
+    let world = of_long_ones(1, 200)?;
+    let names: Vec<String> = (0..200)
+        .map(|nth| format!("{}_{nth}", "listed".repeat(8)))
+        .collect();
+    let listed = (1..)
+        .zip(&names)
+        .map(|(line, name)| Of(name, "src/listed.rs", [line; 3], false, false, &[]));
+    let long = Of("long_0", "src/main.rs", [1, 1, 202], false, false, &[]);
+    world.keeps(&[long].into_iter().chain(listed).collect::<Vec<_>>())?;
+    let asks = Asks(&world);
+    asks.goes_on("{}")?;
+    asks.reads(&["long_0"])?;
+    let again = asks.reads(&["long_0", "src/listed.rs"])?;
+    assert!(again.contains("still the same"), "{again}");
+    assert!(again.contains(&names[150]), "{again}");
+    Ok(())
+}
+
 /// Break: ask git for the files of a text one by one.
 #[test]
 fn the_files_of_a_text_are_read_at_once() -> Outcome {

@@ -49,7 +49,7 @@ const PLACES: usize = 4_000;
 const QUOTED: usize = 100;
 /// The bytes that the head of a cut item takes beside its names.
 const FRAME: usize = 100;
-/// The bytes that stay free beside the beginning of a line that no call shows whole.
+/// The bytes that stay free beside the beginning of a line that has no room.
 const BEGINNING: usize = 300;
 /// The most signs of the line at a place that stand there.
 const QUOTE: usize = 200;
@@ -119,7 +119,7 @@ pub struct ByName<'a> {
     texts: BTreeMap<String, String>,
     /// The code of the files with the places that are told by their line.
     quoted: BTreeMap<String, String>,
-    /// The bytes that all of it may take.
+    /// The bytes that one call may take.
     room: usize,
     /// The command that prints what has no room, ready for its places.
     goes_on: String,
@@ -151,11 +151,27 @@ impl ToldCode {
     }
 }
 
+/// What of a call is given away before the code.
+#[derive(Clone, Copy)]
+pub struct Taken {
+    /// All of its bytes.
+    pub all: usize,
+    /// Those of them that the command which goes on does not print again.
+    pub once: usize,
+}
+
 /// How an item stands here.
 enum Stands {
     Whole,
-    /// Up to this line, the one behind the last, within so many bytes: it is longer than one call shows.
-    UpTo(u32, usize),
+    /// Its first lines: it is longer than one call shows.
+    UpTo {
+        /// The line behind the last.
+        end: u32,
+        /// The bytes for them.
+        room: usize,
+        /// Those for the places around it, of each kind of list.
+        lines: usize,
+    },
     /// With the next call.
     Later,
 }
@@ -167,32 +183,57 @@ struct Rest {
     places: Vec<String>,
     /// What stands at those that were asked for by themselves.
     names: Vec<String>,
+    /// How many of these have a place in it and no name.
+    unnamed: usize,
+    /// How many of these have no place in it.
+    unasked: usize,
     /// How many of those that stand around an item have no place in it.
     unplaced: usize,
+    /// The bytes that are left for the places of what was asked for.
+    for_items: usize,
+    /// The same for the names.
+    for_names: usize,
+    /// The same for the places of what stands around the items.
+    for_around: usize,
 }
 
 impl Rest {
     /// The most bytes that its sentences take beside the command, the places and the names.
-    const FRAME: usize = 300;
+    const FRAME: usize = 500;
 
-    fn adds(&mut self, place: String) {
-        if !self.places.contains(&place) {
-            self.places.push(place);
+    /// Whether `left` bytes hold `text` and a sign behind it, which are taken from them then.
+    fn holds(text: &str, left: &mut usize) -> bool {
+        let rest = left.checked_sub(text.len() + 1);
+        *left = rest.unwrap_or(*left);
+        rest.is_some()
+    }
+
+    /// Adds the `place` of what was asked for, which is called `name`.
+    fn adds(&mut self, place: String, name: String) {
+        if self.places.contains(&place) {
+            return;
+        }
+        // The first one has its place whatever its length, so that each call goes on.
+        if !Rest::holds(&place, &mut self.for_items) && !self.places.is_empty() {
+            self.unasked += 1;
+            return;
+        }
+        self.places.push(place);
+        match Rest::holds(&name, &mut self.for_names) {
+            true => self.names.push(name),
+            false => self.unnamed += 1,
         }
     }
 
-    /// The same for a `piece` that stands around an item, where `left` bytes hold its place.
-    fn adds_around(&mut self, piece: &Piece<'_>, left: &mut usize) {
+    /// The same for a `piece` that stands around an item.
+    fn adds_around(&mut self, piece: &Piece<'_>) {
         let place = piece.lines_as_place();
         if self.places.contains(&place) {
             return;
         }
-        match left.checked_sub(place.len() + 1) {
-            Some(rest) => {
-                *left = rest;
-                self.places.push(place);
-            }
-            None => self.unplaced += 1,
+        match Rest::holds(&place, &mut self.for_around) {
+            true => self.places.push(place),
+            false => self.unplaced += 1,
         }
     }
 
@@ -201,16 +242,27 @@ impl Rest {
         if self.places.is_empty() {
             return String::new();
         }
-        let names = match self.names.is_empty() {
-            true => String::new(),
-            false => format!(": {}", self.names.join(", ")),
+        let what = match self.unasked {
+            0 => "all that is still to come",
+            _ => "what comes next",
+        };
+        let names = match (self.names.is_empty(), self.unnamed) {
+            (true, _) => String::new(),
+            (false, 0) => format!(": {}", self.names.join(", ")),
+            (false, more) => format!(": {} and {more} more", self.names.join(", ")),
+        };
+        let unasked = match self.unasked {
+            0 => String::new(),
+            more => {
+                format!(" {more} more have no place in it: ask for fewer at once.")
+            }
         };
         let unplaced = match self.unplaced {
             0 => String::new(),
             more => format!(" {more} more that stand around these are only counted."),
         };
         format!(
-            "\nClaude Code carries no more in one call. `{command} {}` prints all that is still to come{names}.{unplaced}\n",
+            "\nClaude Code carries no more in one call. `{command} {}` prints {what}{names}.{unasked}{unplaced}\n",
             self.places.join(" ")
         )
     }
@@ -224,17 +276,15 @@ struct Telling<'a> {
     /// The bytes that are left.
     left: usize,
     rest: Rest,
-    /// The bytes that are kept for the places of what stands around the items.
-    for_places: usize,
 }
 
 impl<'a> ByName<'a> {
-    /// The `items`, each below its head, with as much around it as `level` says, within what is `printed` at once and `taken` is
-    /// not. `goes_on` prints what has no room there, at the same level. `texts` gives the text of each file that is there.
+    /// The `items`, each below its head, with as much around it as `level` says, within what is `printed` at once.
+    /// `goes_on` prints what has no room there, at the same level. `texts` gives the text of each file that is there.
     pub fn of(
         items: &'a [Wanted],
         (level, goes_on): (Level, String),
-        (printed, taken): (Printed, usize),
+        printed: Printed,
         mut texts: impl FnMut(BTreeSet<&str>) -> Result<BTreeMap<String, String>, Refusal>,
     ) -> Result<ByName<'a>, Refusal> {
         let groups = items
@@ -258,7 +308,7 @@ impl<'a> ByName<'a> {
             level,
             texts: code,
             quoted: texts(quoted)?,
-            room: printed.part().saturating_sub(taken),
+            room: printed.part(),
             goes_on,
         })
     }
@@ -268,25 +318,42 @@ impl<'a> ByName<'a> {
         self.texts.keys().map(String::as_str)
     }
 
-    /// All that a reader is told who has the code `above`. The items' own code goes before all that is around them, in the order
-    /// that they were asked for. What has no room comes whole by the one command that the text begins with. Where none has any,
-    /// the first is longer than a call shows, and its first lines stand here.
-    pub fn told(&self, above: &CodeAbove) -> ToldCode {
+    /// The bytes that the items' own code takes for a reader who has the code `above`.
+    pub fn of_code(&self, above: &CodeAbove) -> usize {
+        let mut shown = Shown::of(&[]);
+        shown.above = Some(above).filter(|above| !above.is_empty());
+        let sizes = self.items.iter().map(|wanted| {
+            let size = self.size(wanted, &shown);
+            shown.takes(wanted);
+            size
+        });
+        sizes.sum()
+    }
+
+    /// All that a reader is told who has the code `above`, where so much of the call is `taken`. The items' own code goes
+    /// before all that is around them, in the order that they were asked for. What has no room comes whole by the one command
+    /// that the text begins with. Where the first is longer than a call shows, its first lines stand here.
+    pub fn told(&self, above: &CodeAbove, taken: Taken) -> ToldCode {
         let above = Some(above).filter(|above| !above.is_empty());
         let mut telling = Telling {
             shown: Shown::of(&[]),
             above,
-            left: self.room,
+            left: self.room.saturating_sub(taken.all),
             rest: Rest::default(),
-            for_places: 0,
         };
         telling.shown.above = above;
         self.keeps_for_the_rest(&mut telling);
-        let stands = self.stands(&mut telling);
-        let count = stands.len();
-        let text = (1..)
-            .zip(self.items.iter().zip(&stands))
-            .map(|(nth, one)| self.one(one, count - nth, &mut telling))
+        let stands = self.stands(&mut telling, taken);
+        let is_whole = |one: &&Stands| matches!(one, Stands::Whole);
+        let mut to_come = stands.iter().filter(is_whole).count();
+        let text = self
+            .items
+            .iter()
+            .zip(&stands)
+            .map(|one| {
+                to_come -= usize::from(is_whole(&one.1));
+                self.one(one, to_come, &mut telling)
+            })
             .collect::<String>();
         let text = telling.rest.told(&self.goes_on) + &text;
         let Shown {
@@ -305,8 +372,7 @@ impl<'a> ByName<'a> {
     }
 
     /// How each of the items stands, in their order, with the room for its own code taken.
-    fn stands(&self, telling: &mut Telling<'_>) -> Vec<Stands> {
-        // What two of them hold stands once, and takes room once.
+    fn stands(&self, telling: &mut Telling<'_>, taken: Taken) -> Vec<Stands> {
         let mut chosen = Shown::of(&[]);
         chosen.above = telling.above;
         let mut stands = Vec::new();
@@ -317,20 +383,43 @@ impl<'a> ByName<'a> {
             };
             telling.left = left;
             stands.push(Stands::Whole);
-            for own in &wanted.around.reaches.changed {
-                for line in Piece::lines_of(&own.body) {
-                    chosen.lines.add(&own.at.file, line);
-                }
-            }
+            chosen.takes(wanted);
         }
         let is_none = stands.iter().all(|one| matches!(one, Stands::Later));
         if let (true, Some(wanted), Some(first)) =
             (is_none, self.items.first(), stands.first_mut())
         {
-            *first = Stands::UpTo(self.cut(wanted, telling.left), telling.left);
-            telling.left = 0;
+            // The next call has the room that only this one gives away, and may hold it whole.
+            let next = telling.left + taken.once;
+            if taken.once == 0 || self.size(wanted, &chosen) > next {
+                let (around, lines) = self.keeps_for_lists(wanted, telling.left);
+                let room = telling.left.saturating_sub(around);
+                let end = self.cut(wanted, room);
+                *first = Stands::UpTo { end, room, lines };
+                telling.left = around;
+            }
         }
         stands
+    }
+
+    /// The bytes that stay free for what is told around the code of `wanted` where that is cut, and those of each kind of list
+    /// in them.
+    fn keeps_for_lists(&self, wanted: &Wanted, left: usize) -> (usize, usize) {
+        let around = &wanted.around;
+        let lists = Group::in_lines_around(around, self.level);
+        let whole = Group::around(around, self.level);
+        let whole = whole
+            .iter()
+            .filter(|group| group.section != Section::Change)
+            .count();
+        let lines = PLACES.min(left / LINES);
+        let heads = (lists.len() + whole) * (wanted.command.len() + QUOTE);
+        let kinds = usize::from(!lists.is_empty()) + usize::from(whole > 0);
+        let unknown = match around.is_alone {
+            true => 0,
+            false => Head::unknown(&around.reaches).concat().len(),
+        };
+        (unknown + heads + kinds * lines, lines)
     }
 
     /// The bytes that the own code of `wanted` takes with its heads.
@@ -366,16 +455,23 @@ impl<'a> ByName<'a> {
             0 => 0,
             _ => telling.left / LINES,
         };
-        telling.for_places = places.min(telling.left / LINES);
+        let of_items = self.items.iter().map(|wanted| wanted.place.len() + 1);
+        let changed = self
+            .items
+            .iter()
+            .flat_map(|wanted| &wanted.around.reaches.changed);
+        let names = changed.map(|own| own.name.len() + 4);
+        let names = names.sum::<usize>() + "the rest of ".len();
+        let rest = &mut telling.rest;
+        rest.for_around = places.min(telling.left / LINES);
+        // However many were asked for, half of the room stays for their code.
+        rest.for_items = of_items.sum::<usize>().min(telling.left / 2);
+        rest.for_names = names.min(telling.left / LINES);
         if size + lines <= telling.left {
             return;
         }
-        let named = self.items.iter().map(|wanted| {
-            let names = wanted.around.reaches.changed.iter();
-            wanted.place.len() + names.map(|own| own.name.len() + 8).sum::<usize>()
-        });
-        let named = named.sum::<usize>();
-        let kept = Rest::FRAME + self.goes_on.len() + telling.for_places + named;
+        let places = rest.for_around + rest.for_items + rest.for_names;
+        let kept = Rest::FRAME + self.goes_on.len() + places;
         telling.left = telling.left.saturating_sub(kept);
     }
 
@@ -404,7 +500,7 @@ impl<'a> ByName<'a> {
         parted.map(|one| one.start).min().unwrap_or(end)
     }
 
-    /// The beginning of the line `number` of `file`, which is longer than `left` bytes, and how much of it is missing.
+    /// The beginning of the line `number` of `file`, for which `left` bytes are no room, and how much of it is missing.
     fn begins(&self, (file, number): (&str, u32), left: usize) -> String {
         let text = self.texts.get(file).map_or("", String::as_str);
         let above = usize::try_from(number)
@@ -414,12 +510,48 @@ impl<'a> ByName<'a> {
         let end = line.floor_char_boundary(left.saturating_sub(BEGINNING));
         let (begins, lacks) = line.split_at(end);
         format!(
-            "\n{number:>6}  {begins}\nThe line goes on: {} bytes of it are left out, since no call shows all of it.\n",
+            "\n{number:>6}  {begins}\nThe line goes on: {} bytes of it have no room in this call.\n",
             lacks.len()
         )
     }
 
-    /// One of them, where so many are `to_come` behind it.
+    /// The first lines of `piece`, those before `end` within `room` bytes; `rest` has the others then.
+    fn first_lines(
+        &self,
+        piece: &Piece<'_>,
+        (end, room): (u32, usize),
+        shown: &mut Shown<'_>,
+        rest: &mut Rest,
+    ) -> String {
+        let body = piece.body.start..end.min(piece.body.end);
+        let (told, behind) = match body.is_empty() {
+            true => {
+                let line = (piece.at.file.as_str(), body.start);
+                (self.begins(line, room), body.start + 1)
+            }
+            false => {
+                let part = Group {
+                    section: Section::Change,
+                    title: String::new(),
+                    step: None,
+                    pieces: vec![Piece {
+                        body: &body,
+                        ..piece.clone()
+                    }],
+                };
+                let told = part.told(&self.texts, shown, &[]);
+                (told.into_iter().skip(1).collect(), body.end)
+            }
+        };
+        let behind = behind..piece.body.end;
+        if !behind.is_empty() {
+            let place = Piece::lines_at(&piece.at.file, &behind);
+            rest.adds(place, format!("the rest of `{}`", piece.name));
+        }
+        told
+    }
+
+    /// One of them, where so many that stand whole are `to_come` behind it.
     fn one(
         &self,
         (wanted, stands): (&Wanted, &Stands),
@@ -429,7 +561,6 @@ impl<'a> ByName<'a> {
             above,
             left: all,
             rest,
-            for_places,
         }: &mut Telling<'_>,
     ) -> String {
         let texts = &self.texts;
@@ -441,52 +572,26 @@ impl<'a> ByName<'a> {
             .into_iter()
             .partition(|group| group.section == Section::Change);
         let mut item = head.clone();
-        if !matches!(stands, Stands::Whole) {
-            let pieces = || own.iter().flat_map(|group| &group.pieces);
-            for piece in pieces() {
-                let Stands::UpTo(end, room) = *stands else {
-                    rest.names.push(format!("`{}`", piece.name));
-                    continue;
-                };
-                let body = piece.body.start..end.min(piece.body.end);
-                let part = Group {
-                    section: Section::Change,
-                    title: String::new(),
-                    step: None,
-                    pieces: vec![Piece {
-                        body: &body,
-                        ..piece.clone()
-                    }],
-                };
-                let behind = match body.is_empty() {
-                    true => {
-                        let line = (piece.at.file.as_str(), body.start);
-                        item += &self.begins(line, room);
-                        body.start + 1..piece.body.end
-                    }
-                    false => {
-                        item.extend(part.told(texts, shown, &[]).into_iter().skip(1));
-                        body.end..piece.body.end
-                    }
-                };
-                if !behind.is_empty() {
-                    rest.names.push(format!("the rest of `{}`", piece.name));
-                    rest.adds(Piece::lines_at(&piece.at.file, &behind));
+        match *stands {
+            Stands::Whole => {
+                for group in &own {
+                    // It stands below its own name, and needs no other head.
+                    item.extend(group.told(texts, shown, &[]).into_iter().skip(1));
                 }
             }
-            if matches!(stands, Stands::Later) {
+            Stands::UpTo { end, room, .. } => {
+                for piece in own.iter().flat_map(|group| &group.pieces) {
+                    item += &self.first_lines(piece, (end, room), shown, rest);
+                }
+            }
+            Stands::Later => {
+                let names = own.iter().flat_map(|group| &group.pieces);
+                let names: Vec<String> =
+                    names.map(|piece| format!("`{}`", piece.name)).collect();
                 // What stands around it comes with it.
-                rest.adds(wanted.place.clone());
+                rest.adds(wanted.place.clone(), names.join(", "));
                 return String::new();
             }
-            for piece in groups.iter().flat_map(|group| &group.pieces) {
-                rest.adds_around(piece, for_places);
-            }
-            return item;
-        }
-        for group in &own {
-            // It stands below its own name, and needs no other head.
-            item.extend(group.told(texts, shown, &[]).into_iter().skip(1));
         }
         let mut told = match around.is_alone {
             true => String::new(),
@@ -503,9 +608,10 @@ impl<'a> ByName<'a> {
             })
         });
         let mut lines = String::new();
-        let mut room = match self.level.around {
-            true => share / LINES,
-            false => share.min(PLACES),
+        let mut room = match (stands, self.level.around) {
+            (Stands::UpTo { lines, .. }, _) => *lines,
+            (_, true) => share / LINES,
+            (_, false) => share.min(PLACES),
         };
         let mut unnamed = 0;
         for (nth, group) in lists.iter().enumerate() {
@@ -548,7 +654,10 @@ impl<'a> ByName<'a> {
         }
         let room = left.saturating_sub(told.len() + lines.len());
         // They stand at no step, so one caller of many that has no room leaves it to the others.
-        let (whole, short) = shown.whole(groups, texts, (room, room / LINES));
+        let (whole, short) = match stands {
+            Stands::UpTo { .. } => (Vec::new(), groups),
+            _ => shown.whole(groups, texts, (room, room / LINES)),
+        };
         let short = Group::joined(short);
         for group in Group::joined(whole) {
             told.extend(group.told(texts, shown, &short));
@@ -556,10 +665,14 @@ impl<'a> ByName<'a> {
         if !short.is_empty() {
             told += "\nThese come by the command above:\n";
             for piece in short.iter().flat_map(|group| &group.pieces) {
-                rest.adds_around(piece, for_places);
+                rest.adds_around(piece);
             }
             // Each kind has its share, so that many callers leave the tests theirs.
-            let share = share / LINES / short.len();
+            let share = match stands {
+                Stands::UpTo { lines, .. } => *lines,
+                _ => share / LINES,
+            };
+            let share = share / short.len();
             let short = short.iter().flat_map(|group| group.in_lines(share).told);
             told.extend(short.map(|line| line.text));
         }
@@ -596,6 +709,17 @@ impl ByName<'_> {
                 Some(line)
             })
             .collect()
+    }
+}
+
+impl Shown<'_> {
+    /// Notes that the own code of `wanted` stands: what two items hold stands once, and takes room once.
+    fn takes(&mut self, wanted: &Wanted) {
+        for own in &wanted.around.reaches.changed {
+            for line in Piece::lines_of(&own.body) {
+                self.lines.add(&own.at.file, line);
+            }
+        }
     }
 }
 

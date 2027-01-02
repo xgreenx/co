@@ -82,6 +82,7 @@ pub use block::{
 pub use by_name::{
     ByName,
     Level,
+    Taken,
     ToldCode,
     Wanted,
 };
