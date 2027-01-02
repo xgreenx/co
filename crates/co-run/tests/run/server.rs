@@ -9,6 +9,8 @@ use std::{
     },
     io::{
         self,
+        BufRead as _,
+        BufReader,
         Read as _,
         Write,
     },
@@ -80,14 +82,17 @@ echo "$*" > "$5"
 cat built 2> /dev/null
 echo read >> built
 "#;
-/// The call: its input and output are those of the server's thread, which leaves its code in the third pipe. Its input
-/// ends before it takes the code: the thread goes on to the next call then, and would hear this one's end in its place.
+/// The call: it has pipes of its own, whose folder it names to the server's thread, and its input and output are those of that
+/// thread, which leaves its code in the third. What still listens to the end of an earlier call would take the order of this
+/// one from a pipe that both had.
 const CALL: &str = r#"#!/bin/bash
-cat <&0 > "$1/in" &
-cat "$1/out"
+own=$(mktemp -d "$1/call.XXXXXX")
+mkfifo "$own/in" "$own/out" "$own/code"
+echo "$own" > "$1/calls"
+cat <&0 > "$own/in" &
+cat "$own/out"
 kill $! 2> /dev/null
-wait $! 2> /dev/null
-read -r code < "$1/code"
+read -r code < "$own/code"
 exit "$code"
 "#;
 
@@ -181,19 +186,22 @@ impl World {
 
     /// The call to the machine, whose program answers one after another.
     pub(crate) fn call(&self) -> Outcome<Vec<String>> {
-        let pipes = tempfile::tempdir_in(self.top.path())?.keep();
-        for pipe in ["in", "out", "code"] {
-            mkfifo(&pipes.join(pipe), Mode::S_IRWXU)?;
-        }
-        let words = [self.at("call"), pipes.clone()];
+        let folder = tempfile::tempdir_in(self.top.path())?.keep();
+        let calls = folder.join("calls");
+        mkfifo(&calls, Mode::S_IRWXU)?;
+        // Open for both, it does not end between two calls.
+        let calls = File::options().read(true).write(true).open(calls)?;
+        let words = [self.at("call"), folder];
         let server = self.server.clone();
         thread::spawn(move || -> io::Result<()> {
-            loop {
-                let input = File::open(pipes.join("in"))?;
-                let output = File::create(pipes.join("out"))?;
+            for own in BufReader::new(calls).lines() {
+                let own = PathBuf::from(own?);
+                let input = File::open(own.join("in"))?;
+                let output = File::create(own.join("out"))?;
                 let code = server.answers(input, output.into(), &System::default());
-                fs::write(pipes.join("code"), format!("{code}\n"))?;
+                fs::write(own.join("code"), format!("{code}\n"))?;
             }
+            Ok(())
         });
         Ok(words.map(|word| word.display().to_string()).into())
     }
