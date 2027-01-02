@@ -125,6 +125,8 @@ fn a_file_that_would_fill_the_memory_is_not_read() -> Result<(), NoFacts> {
         real: path,
         dynamic: false,
         args: Vec::new(),
+        given: Vec::new(),
+        made_for: Vec::new(),
         result: Place {
             local: 0,
             steps: Vec::new(),

@@ -1,23 +1,24 @@
 //! Names for steps that count as one: a list that stands beside the checks.
 
 use crate::text::{
+    Item,
     Misread,
     Name,
-    Step,
     Words,
     Wrong,
 };
 use std::collections::BTreeMap;
 
 /// The words that begin something else where a group may stand: none of them begins a name.
-const BEGIN: [&str; 20] = [
-    "a", "after", "an", "arg", "call", "const", "fn", "group", "in", "make", "match",
-    "maybe", "names", "not", "read", "reads", "result", "set", "then", "way",
+const BEGIN: [&str; 21] = [
+    "a", "after", "an", "arg", "call", "const", "each", "fn", "group", "in", "make",
+    "match", "maybe", "names", "not", "read", "reads", "result", "set", "then", "way",
 ];
 /// The words that go on behind a group: a name holds none.
 const GO_ON: [&str; 3] = ["gave", "here", "or"];
 
-/// The groups of a list, each a name with the steps that it stands for, those of a group above it among them.
+/// The groups of a list, each a name with what it stands for, that of a group above it included: steps, and what functions are
+/// given.
 ///
 /// ```text
 /// group lasting write
@@ -26,16 +27,19 @@ const GO_ON: [&str; 3] = ["gave", "here", "or"];
 ///
 /// group slow call
 /// lasting write or call of Command::output
+///
+/// group outside
+/// call of env::var or arg path of Page::answer
 /// ```
 #[derive(Debug, Default)]
-pub struct Groups(BTreeMap<String, Vec<Step>>);
+pub struct Groups(BTreeMap<String, Vec<Item>>);
 
 /// A group whose lines are still read.
 struct Draft {
     /// The word `group`.
     at: Name,
     name: String,
-    steps: Vec<Step>,
+    items: Vec<Item>,
 }
 
 impl Groups {
@@ -49,7 +53,7 @@ impl Groups {
                 let next = Draft {
                     name: words.group_name()?,
                     at,
-                    steps: Vec::new(),
+                    items: Vec::new(),
                 };
                 if let Some(draft) = open.replace(next) {
                     groups.put(draft)?;
@@ -62,7 +66,7 @@ impl Groups {
             let Some(draft) = &mut open else {
                 return Err(first.wrong(Wrong::Ungrouped));
             };
-            draft.steps.extend(words.a_step()?);
+            draft.items.extend(words.of_group()?);
             words.end()?;
         }
         if let Some(draft) = open {
@@ -72,19 +76,19 @@ impl Groups {
     }
 
     fn put(&mut self, draft: Draft) -> Result<(), Misread> {
-        let Draft { at, name, steps } = draft;
-        if steps.is_empty() {
+        let Draft { at, name, items } = draft;
+        if items.is_empty() {
             return Err(at.wrong(Wrong::Stepless));
         }
         if self.0.contains_key(&name) {
             return Err(at.wrong(Wrong::Twice(name)));
         }
-        self.0.insert(name, steps);
+        self.0.insert(name, items);
         Ok(())
     }
 
-    /// The steps of the group with this name.
-    pub(crate) fn steps(&self, name: &str) -> Option<&[Step]> {
+    /// What the group with this name stands for.
+    pub(crate) fn items(&self, name: &str) -> Option<&[Item]> {
         self.0.get(name).map(Vec::as_slice)
     }
 

@@ -41,6 +41,8 @@ use crate::{
         Kind as BodyKind,
         Makes,
         Misfit,
+        Step as Into,
+        TypeOf,
         Value,
         Why,
     },
@@ -75,9 +77,12 @@ use crate::{
         Does,
         Find,
         From,
+        Given,
+        Item,
         Line,
         Name,
         Step,
+        Which,
     },
     truth::{
         Asked,
@@ -85,6 +90,7 @@ use crate::{
         Truth,
         Ways,
     },
+    typed::Typed,
 };
 use std::{
     cell::RefCell,
@@ -262,9 +268,9 @@ struct Asking<'c, 'p, 'f> {
 }
 
 /// What the code has of some steps of a check.
-struct Had<'f> {
-    /// The paths of what they name, by what is done with it: one walk answers for all of them.
-    of: BTreeMap<Does, BTreeSet<&'f str>>,
+struct Had<'f, K> {
+    /// The paths of what they name, by what each step was asked for with.
+    of: BTreeMap<K, BTreeSet<&'f str>>,
     /// The first name of a group that it has not.
     doubt: Option<String>,
 }
@@ -275,12 +281,21 @@ enum Question<'c, 'p, 'f> {
     Below(&'c str),
     Changed(&'p Touched),
     InLoop(Upwards<'p, 'f, Loops<'p, 'f>>),
-    Given(&'c Name, Box<RefCell<Origin<'p, 'f>>>),
-    Compared(&'c Name, Box<Compared<'p, 'f>>),
+    Given(&'c Which, Box<RefCell<Origin<'p, 'f>>>),
+    Compared(&'c Which, Box<Compared<'p, 'f>>),
+    Is(&'c Name, Typed<'p, 'f>),
     Error,
     Result(Fate),
     NamesCases(Option<BTreeSet<&'f str>>),
     ReadsFields(BTreeSet<&'f str>),
+}
+
+/// One of the things that a place is given, for a check that asks about each.
+struct Piece<'p, 'f> {
+    /// Its name, and that of its field.
+    name: String,
+    /// What it is, or why that is not told.
+    thing: Result<Thing<'p, 'f>, String>,
 }
 
 /// How far the ways above a place count.
@@ -361,6 +376,8 @@ impl<'p, 'f> Along<'p, 'f> for Loops<'p, 'f> {
 
 /// A check on its way through the code.
 struct Run<'p, 'f> {
+    /// What the check's lines name as given to a function, each as its body and local.
+    set_outside: BTreeSet<(usize, usize)>,
     program: &'p Program<'f>,
     meant: Vec<Meant>,
     gone: Vec<Gone>,
@@ -388,6 +405,55 @@ impl Stands {
         let unsure = place.kind.unsure();
         let unsure = unsure.filter(|_| !matches!(place.kind, Kind::Handed));
         Self::Is(unsure.map_or(Truth::Holds, |why| Truth::NotKnown(why.to_owned())))
+    }
+
+    /// How a place stands of whose things each stands so, with its name: as the worst of those that are meant. One that is
+    /// only listed is a place where one of them is.
+    fn of_each(all: Vec<(String, Self)>, lists: bool) -> Self {
+        let rank = |stands: &Self| match stands {
+            Self::Is(Truth::Holds) if lists => 7,
+            Self::Is(Truth::DoesNotHold(_)) => 6,
+            Self::Is(Truth::DoesNotHoldUnless(_)) => 5,
+            Self::Is(Truth::NotKnown(_)) => 4,
+            Self::Unclear(_) => 3,
+            Self::Is(Truth::HoldsUnless(_)) => 2,
+            Self::Is(Truth::Holds) => 1,
+            Self::NotMeant | Self::Untouched | Self::Absent | Self::NotRead(_) => 0,
+        };
+        let is_sure = |(_, stands): &(String, Self)| matches!(stands, Self::Is(_));
+        let any_sure = all.iter().any(is_sure);
+        let worst = all.iter().map(|(_, stands)| rank(stands)).max();
+        let mut all: Vec<_> = all
+            .into_iter()
+            .filter(|(_, stands)| Some(rank(stands)) == worst)
+            .collect();
+        let why = all.iter().filter_map(|(name, stands)| match stands {
+            Self::Is(
+                Truth::DoesNotHold(why)
+                | Truth::DoesNotHoldUnless(why)
+                | Truth::NotKnown(why)
+                | Truth::HoldsUnless(why),
+            )
+            | Self::Unclear(why) => Some(match name.is_empty() {
+                true => why.clone(),
+                false => format!("{name}: {why}"),
+            }),
+            _ => None,
+        });
+        let why = why.collect::<Vec<_>>().join("; ");
+        match all.pop().map(|(_, stands)| stands) {
+            Some(Self::Is(Truth::DoesNotHold(_))) => Self::Is(Truth::DoesNotHold(why)),
+            Some(Self::Is(Truth::DoesNotHoldUnless(_))) => {
+                Self::Is(Truth::DoesNotHoldUnless(why))
+            }
+            Some(Self::Is(Truth::NotKnown(_))) => Self::Is(Truth::NotKnown(why)),
+            // What is known to be meant makes the place one.
+            Some(Self::Unclear(_)) if any_sure => Self::Is(Truth::NotKnown(why)),
+            Some(Self::Unclear(_)) => Self::Unclear(why),
+            Some(Self::Is(Truth::HoldsUnless(_))) => Self::Is(Truth::HoldsUnless(why)),
+            Some(other) => other,
+            None => Self::NotMeant,
+        }
     }
 }
 
@@ -455,6 +521,7 @@ impl Check {
         program.take_climbed();
         let mut run = Run {
             program,
+            set_outside: BTreeSet::new(),
             meant: Vec::new(),
             gone: Vec::new(),
             bound: Rc::new(Left::of(bound)),
@@ -465,12 +532,16 @@ impl Check {
         let places = run.places(&self.find)?;
         run.is_given(&self.only, &self.find)?;
         run.is_given(&self.must, &self.find)?;
+        run.set_outside = run.named_as_given(self.only.iter().chain(&self.must))?;
         // What the change left alone is left out first, whatever else would leave it out.
         let (changed, others): (Vec<_>, Vec<_>) =
             self.only.iter().partition(|line| line.asks_changed());
         let changed = changed.into_iter().filter(|_| !is_base);
         let only = run.lines(changed.chain(others))?;
         let must = run.lines(&self.must)?;
+        let asked = self.only.iter().chain(&self.must);
+        let mut asked = asked.flat_map(|line| &line.any);
+        let of_each = asked.any(|one| matches!(one.ask.which(), Some(Which::Each)));
         let (mut all, mut derived) = (Vec::new(), 0);
         let mut to_the_end = false;
         let mut looked = BTreeSet::new();
@@ -481,7 +552,16 @@ impl Check {
                 derived += 1;
                 continue;
             }
-            let stands = run.says(place, &only, &must);
+            let stands = match of_each {
+                true => {
+                    let pieces = run.pieces(place).into_iter().map(|piece| {
+                        let stands = run.says(place, Some(&piece), &only, &must);
+                        (piece.name, stands)
+                    });
+                    Stands::of_each(pieces.collect(), must.is_empty())
+                }
+                false => run.says(place, None, &only, &must),
+            };
             let holds =
                 matches!(stands, Stands::Is(Truth::Holds | Truth::HoldsUnless(_)));
             to_the_end |=
@@ -570,12 +650,13 @@ impl<'p, 'f> Run<'p, 'f> {
     fn says(
         &self,
         place: &Place<'f>,
+        piece: Option<&Piece<'p, 'f>>,
         only: &[Vec<Asking<'_, 'p, 'f>>],
         must: &[Vec<Asking<'_, 'p, 'f>>],
     ) -> Stands {
         let mut meant = Vec::new();
         for line in only {
-            let fit = self.line(place, line, Ways::read_as_meant);
+            let fit = self.line((place, piece), line, Ways::read_as_meant);
             if fit.fails() {
                 let changed = |one: &Asking<'_, '_, '_>| {
                     matches!(one.question, Question::Changed(_))
@@ -592,7 +673,7 @@ impl<'p, 'f> Run<'p, 'f> {
         }
         let must: Vec<_> = must
             .iter()
-            .map(|line| self.line(place, line, Ways::read))
+            .map(|line| self.line((place, piece), line, Ways::read))
             .collect();
         if must.iter().all(Fit::fits) {
             return Stands::Is(Truth::Holds);
@@ -782,24 +863,24 @@ impl<'p, 'f> Run<'p, 'f> {
 
     /// What the code has of `steps`, each looked for by `find`. A name of a group that it has not is told and left out, as
     /// long as it has another of that group; any other is refused.
-    fn had(
+    fn had<'s, K: Ord>(
         &mut self,
-        steps: &[Step],
-        find: impl Fn(&Self, &Step) -> Result<BTreeSet<&'f str>, Refused>,
-    ) -> Result<Had<'f>, Refused> {
+        steps: impl IntoIterator<Item = (K, &'s Step)>,
+        find: impl Fn(&Self, &K, &Step) -> Result<BTreeSet<&'f str>, Refused>,
+    ) -> Result<Had<'f, K>, Refused> {
         let mut had = Had {
             of: BTreeMap::new(),
             doubt: None,
         };
         let mut lacking: BTreeMap<&str, (&Name, String)> = BTreeMap::new();
         let mut met = BTreeSet::new();
-        for step in steps {
+        for (key, step) in steps {
             let said = step.said();
-            match (find(self, step), &step.group) {
+            match (find(self, &key, step), &step.group) {
                 (Ok(paths), _) => {
                     self.means(said, &paths);
                     met.insert(said.said.as_str());
-                    had.of.entry(step.does).or_default().extend(paths);
+                    had.of.entry(key).or_default().extend(paths);
                 }
                 (Err(refused), None) => return Err(refused),
                 (Err(Refused { why, .. }), Some(group)) => {
@@ -872,20 +953,103 @@ impl<'p, 'f> Run<'p, 'f> {
         steps: &[Step],
     ) -> Result<(Vec<Deed<'f>>, Option<String>), Refused> {
         let program = self.program;
-        let Had { of, doubt } = self.had(steps, |run, step| {
-            let name = &step.name;
-            match step.does {
-                Does::Call => {
-                    run.found(name, program.functions().iter().copied(), "function")
-                }
-                Does::Make => run.found(name, program.made(), "type that is made"),
-                Does::Set => run.found(name, program.fields_set(), "field that is set"),
-                Does::Read => run.found(name, program.fields(), "field that is read"),
-            }
-        })?;
+        // One walk answers for all that do the same.
+        let by_deed = steps.iter().map(|step| (step.does, step));
+        let Had { of, doubt } = self.had(by_deed, |run, _, step| run.done(step))?;
         let deeds = of.into_iter();
         let deeds = deeds.map(|(does, of)| Deed::new(program, does, of));
         Ok((deeds.collect(), doubt))
+    }
+
+    /// What the code has that a step names.
+    fn done(&self, step: &Step) -> Result<BTreeSet<&'f str>, Refused> {
+        let (name, program) = (&step.name, self.program);
+        match step.does {
+            Does::Call => {
+                self.found(name, program.functions().iter().copied(), "function")
+            }
+            Does::Make => self.found(name, program.made(), "type that is made"),
+            Does::Set => self.found(name, program.fields_set(), "field that is set"),
+            Does::Read => self.found(name, program.fields(), "field that is read"),
+        }
+    }
+
+    /// The functions of ours that are given what `given` names.
+    fn given_to(&self, given: &Given) -> Result<BTreeSet<&'f str>, Refused> {
+        let program = self.program;
+        let name = &given.of.name;
+        let mut paths =
+            self.found(name, program.own().iter().copied(), "function of ours")?;
+        let bodies = paths.iter().flat_map(|path| program.bodies_of(path));
+        let names = bodies.flat_map(|body| program.bodies[*body].all_given());
+        let names: BTreeSet<&str> = names.collect();
+        paths.retain(|path| program.given_as(path, &given.which).next().is_some());
+        match (&given.which, paths.is_empty()) {
+            (_, false) => Ok(paths),
+            (Which::One(which), true) => Err(which.not_among(names, "argument")),
+            // One of a group that is given nothing takes nothing from what the others are given.
+            (Which::Each, true) if given.of.group.is_some() => Ok(paths),
+            (Which::Each, true) => {
+                Err(name.refused(format!("`{}` is given nothing", name.said)))
+            }
+        }
+    }
+
+    /// What these lines name as given to a function.
+    fn named_as_given<'c>(
+        &self,
+        lines: impl Iterator<Item = &'c Line>,
+    ) -> Result<BTreeSet<(usize, usize)>, Refused> {
+        let sources = lines.flat_map(|line| &line.any).filter_map(|one| {
+            let Ask::Given(_, From::Steps(items)) = &one.ask else {
+                return None;
+            };
+            Some(items)
+        });
+        let given = sources.flatten().filter_map(|item| match item {
+            Item::Given(given) => Some(given),
+            Item::Step(_) => None,
+        });
+        let mut all = BTreeSet::new();
+        for given in given {
+            match self.given_to(given) {
+                Ok(paths) => all.extend(
+                    paths
+                        .into_iter()
+                        .flat_map(|path| self.program.given_as(path, &given.which)),
+                ),
+                // One that a group names is told beside the answer.
+                Err(_) if given.of.group.is_some() => {}
+                Err(why) => return Err(why),
+            }
+        }
+        Ok(all)
+    }
+
+    /// What a value is to come from, and why that may be more.
+    fn source(
+        &mut self,
+        items: &[Item],
+    ) -> Result<(Source<'f>, Option<String>), Refused> {
+        let program = self.program;
+        let numbered = items.iter().enumerate();
+        let numbered = numbered.map(|(at, item)| (at, item.step()));
+        let Had { of, doubt } = self.had(numbered, |run, at, _| match &items[*at] {
+            Item::Step(step) => run.done(step),
+            Item::Given(given) => run.given_to(given),
+        })?;
+        let mut source = Source::default();
+        for (at, paths) in of {
+            match &items[at] {
+                Item::Step(step) => source.add(step.does, paths),
+                Item::Given(given) => source.give(
+                    paths
+                        .into_iter()
+                        .flat_map(|path| program.given_as(path, &given.which)),
+                ),
+            }
+        }
+        Ok((source, doubt))
     }
 
     fn places(&mut self, find: &Find) -> Result<Vec<Place<'f>>, Refused> {
@@ -1120,7 +1284,7 @@ impl<'p, 'f> Run<'p, 'f> {
             if let Question::Given(which, origin) = asking.question {
                 let same = all.iter_mut().find_map(|one| match &mut one.question {
                     Question::Given(of, into)
-                        if of.said == which.said
+                        if of.is_same(which)
                             && one.how == Asked::Every
                             && asking.how == Asked::Every =>
                     {
@@ -1136,6 +1300,26 @@ impl<'p, 'f> Run<'p, 'f> {
                     None => all.push(Asking {
                         how: asking.how,
                         question: Question::Given(which, origin),
+                        doubt: asking.doubt,
+                    }),
+                }
+            } else if let Question::Is(which, typed) = asking.question {
+                // The same holds of its type.
+                let same = all.iter_mut().find_map(|one| match &mut one.question {
+                    Question::Is(of, into)
+                        if of.said == which.said
+                            && one.how == Asked::Every
+                            && asking.how == Asked::Every =>
+                    {
+                        Some(into)
+                    }
+                    _ => None,
+                });
+                match same {
+                    Some(into) => into.join(typed),
+                    None => all.push(Asking {
+                        how: asking.how,
+                        question: Question::Is(which, typed),
                         doubt: asking.doubt,
                     }),
                 }
@@ -1183,7 +1367,8 @@ impl<'p, 'f> Run<'p, 'f> {
         steps: &[Step],
     ) -> Result<(BTreeSet<&'f str>, Option<String>), Refused> {
         let own = self.program.own();
-        let Had { of, doubt } = self.had(steps, |run, step| {
+        let steps = steps.iter().map(|step| (step.does, step));
+        let Had { of, doubt } = self.had(steps, |run, _, step| {
             run.found(&step.name, own.iter().copied(), "function of ours")
         })?;
         Ok((of.into_values().flatten().collect(), doubt))
@@ -1307,13 +1492,9 @@ impl<'p, 'f> Run<'p, 'f> {
             )),
             Ask::Given(which, from) => {
                 let source = match from {
-                    From::Steps(steps) => {
-                        let (deeds, gone) = self.deeds(steps)?;
+                    From::Steps(items) => {
+                        let (source, gone) = self.source(items)?;
                         doubt = gone;
-                        let mut source = Source::default();
-                        for deed in deeds {
-                            source.join(Source::from(&deed));
-                        }
                         source
                     }
                     From::Constant(name) => Source::of_constants(self.named(
@@ -1323,6 +1504,7 @@ impl<'p, 'f> Run<'p, 'f> {
                     )?),
                     From::Fixed => Source::fixed(),
                 };
+                let source = source.beside(&self.set_outside);
                 let origin = Origin::new(program, source, Rc::clone(&self.bound));
                 Question::Given(which, Box::new(RefCell::new(origin)))
             }
@@ -1340,6 +1522,10 @@ impl<'p, 'f> Run<'p, 'f> {
                 let bound = Rc::clone(&self.bound);
                 let compared = Compared::new(program, wanted, bound);
                 Question::Compared(which, Box::new(compared))
+            }
+            Ask::Is(which, of) => {
+                let of = self.named(of, program.named_types(), "type of an argument")?;
+                Question::Is(which, Typed::new(program, of, Rc::clone(&self.bound)))
             }
             Ask::Error => Question::Error,
             Ask::Result(fate) => Question::Result(*fate),
@@ -1360,7 +1546,7 @@ impl<'p, 'f> Run<'p, 'f> {
     }
 
     /// The limit, and why it may be more than that.
-    fn limit(&mut self, of: &From) -> Result<(Limit<'f>, Option<String>), Refused> {
+    fn limit(&mut self, of: &From<Step>) -> Result<(Limit<'f>, Option<String>), Refused> {
         let limit = match of {
             From::Steps(steps) => {
                 let (deeds, doubt) = self.deeds(steps)?;
@@ -1379,9 +1565,9 @@ impl<'p, 'f> Run<'p, 'f> {
     fn is_given(&self, lines: &[Line], find: &Find) -> Result<(), Refused> {
         let program = self.program;
         let asked = lines.iter().flat_map(|line| &line.any);
-        let mut asked = asked.filter_map(|one| match &one.ask {
-            Ask::Given(which, _) | Ask::Compared(which, _) => Some(which),
-            _ => None,
+        let mut asked = asked.filter_map(|one| match (&one.ask, one.ask.which()) {
+            (Ask::Is(name, _), _) | (_, Some(Which::One(name))) => Some(name),
+            (_, Some(Which::Each) | None) => None,
         });
         let steps = match find {
             Find::Steps(steps) => steps,
@@ -1420,7 +1606,7 @@ impl<'p, 'f> Run<'p, 'f> {
     /// How the ways to a place fit a line.
     fn line(
         &self,
-        place: &Place<'f>,
+        place: (&Place<'f>, Option<&Piece<'p, 'f>>),
         any: &[Asking<'_, 'p, 'f>],
         read: impl Fn(Ways<'p, 'f>, Asked) -> Fit,
     ) -> Fit {
@@ -1434,7 +1620,11 @@ impl<'p, 'f> Run<'p, 'f> {
         }
     }
 
-    fn ways_of(&self, place: &Place<'f>, asking: &Asking<'_, 'p, 'f>) -> Ways<'p, 'f> {
+    fn ways_of(
+        &self,
+        place: (&Place<'f>, Option<&Piece<'p, 'f>>),
+        asking: &Asking<'_, 'p, 'f>,
+    ) -> Ways<'p, 'f> {
         let ways = self.ways(place, &asking.question);
         match &asking.doubt {
             Some(why) => {
@@ -1445,10 +1635,14 @@ impl<'p, 'f> Run<'p, 'f> {
         }
     }
 
-    fn ways(&self, place: &Place<'f>, question: &Question<'_, 'p, 'f>) -> Ways<'p, 'f> {
+    fn ways(
+        &self,
+        (place, piece): (&Place<'f>, Option<&Piece<'p, 'f>>),
+        question: &Question<'_, 'p, 'f>,
+    ) -> Ways<'p, 'f> {
         let program = self.program;
         let body = place.spot.body;
-        let ways = self.asked(place, question);
+        let ways = self.asked((place, piece), question);
         match question {
             // Its function leads to itself alone, or never ends behind it.
             Question::Behind(_) | Question::Onward(_) | Question::InLoop(_)
@@ -1462,7 +1656,11 @@ impl<'p, 'f> Run<'p, 'f> {
         }
     }
 
-    fn asked(&self, place: &Place<'f>, question: &Question<'_, 'p, 'f>) -> Ways<'p, 'f> {
+    fn asked(
+        &self,
+        (place, piece): (&Place<'f>, Option<&Piece<'p, 'f>>),
+        question: &Question<'_, 'p, 'f>,
+    ) -> Ways<'p, 'f> {
         let program = self.program;
         let spot = place.spot;
         let code = &program.bodies[spot.body];
@@ -1533,12 +1731,18 @@ impl<'p, 'f> Run<'p, 'f> {
                 })
             }
             Question::InLoop(above) => above.ways(spot),
-            Question::Given(which, origin) => match self.given(place, which) {
+            Question::Given(which, origin) => match self.which(place, piece, which) {
                 Ok(thing) => origin.borrow_mut().of(spot, thing),
                 Err(why) => Ways::open(move || why.clone()),
             },
-            Question::Compared(which, compared) => match self.given(place, which) {
-                Ok(thing) => compared.of(spot, thing),
+            Question::Compared(which, compared) => {
+                match self.which(place, piece, which) {
+                    Ok(thing) => compared.of(spot, thing),
+                    Err(why) => Ways::open(move || why.clone()),
+                }
+            }
+            Question::Is(which, typed) => match self.type_given(place, which) {
+                Ok(of) => typed.of(spot, of),
                 Err(why) => Ways::open(move || why.clone()),
             },
             Question::Error => program.fails(spot),
@@ -1628,18 +1832,146 @@ impl<'p, 'f> Run<'p, 'f> {
         }
     }
 
+    /// What a place is given as `which`, where `piece` is the one that is asked about now.
+    fn which(
+        &self,
+        place: &Place<'f>,
+        piece: Option<&Piece<'p, 'f>>,
+        which: &Which,
+    ) -> Result<Thing<'p, 'f>, String> {
+        match (which, piece) {
+            (Which::One(name), _) => self.given(place, name),
+            (Which::Each, Some(piece)) => piece.thing.clone(),
+            (Which::Each, None) => Err("it is given nothing".to_owned()),
+        }
+    }
+
+    /// Each thing that a place is given, but for what a method is called on; of a struct each field that the called function
+    /// reads in its place.
+    fn pieces(&self, place: &Place<'f>) -> Vec<Piece<'p, 'f>> {
+        let (program, spot) = (self.program, place.spot);
+        let (values, names): (&'p [Value<&'f str>], Vec<Option<&str>>) = match place.kind
+        {
+            Kind::Call(path) | Kind::Maybe(path) => {
+                let call = program.call(spot);
+                let Some(call) = call else {
+                    return Vec::new();
+                };
+                let body = program.body(spot.body, call.real);
+                let body = body.or_else(|| program.bodies_of(path).first().copied());
+                let code = body.map(|body| &program.bodies[body]);
+                let mut pieces = Vec::new();
+                for (at, value) in call.args.iter().enumerate() {
+                    let name = code.and_then(|code| code.locals().get(at + 1)?.name);
+                    if name == Some("self") {
+                        continue;
+                    }
+                    let name = name.map_or_else(|| (at + 1).to_string(), str::to_owned);
+                    let parts =
+                        code.map_or(vec![Vec::new()], |code| code.read_of(at + 1));
+                    pieces.extend(parts.into_iter().map(|steps| {
+                        let field = steps.last().and_then(|step| match step {
+                            Into::Field(path) => Some(last(path)),
+                            _ => None,
+                        });
+                        let name = match field {
+                            Some(field) => format!("arg {name}.{field}"),
+                            None => format!("arg {name}"),
+                        };
+                        Piece {
+                            name,
+                            thing: Ok(Thing::Value(value, steps)),
+                        }
+                    }));
+                }
+                return pieces;
+            }
+            Kind::Made(path) => {
+                let write = program.write(spot);
+                let names = program.fields_of(path).iter();
+                let names = names.map(|name| Some(*name)).collect();
+                (write.map_or(&[], |write| &write.of), names)
+            }
+            Kind::Crash(_) => {
+                let crash = program.crash(spot);
+                let names = crash.map_or(&[][..], |crash| crash.by.given()).iter();
+                let names = names.map(|name| Some(*name)).collect();
+                (crash.map_or(&[][..], |crash| &crash.of), names)
+            }
+            Kind::Set(_)
+            | Kind::Lent
+            | Kind::Handed
+            | Kind::Read
+            | Kind::Out
+            | Kind::Later
+            | Kind::Match(_)
+            | Kind::Whole => {
+                let first = Name {
+                    said: "1".to_owned(),
+                    line: 0,
+                    column: 0,
+                };
+                return vec![Piece {
+                    name: String::new(),
+                    thing: self.given(place, &first),
+                }];
+            }
+        };
+        let values = values.iter().enumerate().map(|(at, value)| {
+            let name = names.get(at).copied().flatten();
+            Piece {
+                name: name.map_or_else(
+                    || format!("arg {}", at + 1),
+                    |name| format!("arg {name}"),
+                ),
+                thing: Ok(Thing::Value(value, Vec::new())),
+            }
+        });
+        values.collect()
+    }
+
+    /// The type of what a call gives as `which`.
+    fn type_given(
+        &self,
+        place: &Place<'f>,
+        which: &Name,
+    ) -> Result<TypeOf<&'f str>, String> {
+        let of = match place.kind {
+            Kind::Call(path) | Kind::Maybe(path) => {
+                let call = self.program.call(place.spot);
+                call.and_then(|call| {
+                    let at = self.argument(path, call.real, which)?;
+                    call.given.get(at).copied()
+                })
+            }
+            Kind::Handed => {
+                return Err("it is handed on here: who runs it gives this".to_owned());
+            }
+            _ => None,
+        };
+        of.ok_or_else(|| format!("it is given no `{}`", which.said))
+    }
+
+    /// Where among the arguments of a call of `path`, by which `real` runs, `which` stands.
+    fn argument(&self, path: &str, real: &str, which: &Name) -> Option<usize> {
+        let program = self.program;
+        let bodies = [path, real]
+            .into_iter()
+            .flat_map(|path| program.bodies_of(path));
+        let mut at =
+            bodies.filter_map(|body| program.bodies[*body].position(&which.said));
+        at.next().or_else(|| which.number())
+    }
+
     /// What a place gives as `which`.
     fn given(&self, place: &Place<'f>, which: &Name) -> Result<Thing<'p, 'f>, String> {
         let program = self.program;
         let (values, named): (&'p [Value<&'f str>], Option<usize>) = match place.kind {
             Kind::Call(path) | Kind::Maybe(path) => {
                 let call = program.call(place.spot);
-                let bodies = [path, call.map_or("", |call| call.real)]
-                    .into_iter()
-                    .flat_map(|path| program.bodies_of(path));
-                let mut at =
-                    bodies.filter_map(|body| program.bodies[*body].position(&which.said));
-                (call.map_or(&[], |call| &call.args), at.next())
+                let real = call.map_or("", |call| call.real);
+                let at = self.argument(path, real, which);
+                (call.map_or(&[], |call| &call.args), at)
             }
             Kind::Made(path) => {
                 let fields = program.fields_of(path);
@@ -1669,11 +2001,10 @@ impl<'p, 'f> Run<'p, 'f> {
             | Kind::Match(_)
             | Kind::Whole => (&[], None),
         };
-        let number = || which.said.parse::<usize>().ok()?.checked_sub(1);
         named
-            .or_else(number)
+            .or_else(|| which.number())
             .and_then(|at| values.get(at))
-            .map(Thing::Value)
+            .map(|value| Thing::Value(value, Vec::new()))
             .ok_or_else(|| format!("it is given no `{}`", which.said))
     }
 }
@@ -1721,6 +2052,27 @@ impl<'f> Code<'f> {
         given.filter_map(|local| local.name)
     }
 
+    /// The ways into what it is given as `local` to each field that it reads there, and to the whole where it uses that.
+    fn read_of(&self, local: usize) -> Vec<Vec<Into<&'f str>>> {
+        let uses = self.uses(local).iter().map(|used| {
+            let steps = &used.place(self).steps;
+            let is_field = |step: &Into<&str>| matches!(step, Into::Field(_));
+            let plain = steps
+                .iter()
+                .take_while(|step| **step == Into::Behind)
+                .count();
+            match steps.get(plain).is_some_and(is_field) {
+                true => steps[..=plain].to_vec(),
+                false => Vec::new(),
+            }
+        });
+        let uses: BTreeSet<_> = uses.collect();
+        match uses.is_empty() {
+            true => vec![Vec::new()],
+            false => uses.into_iter().collect(),
+        }
+    }
+
     /// Where among what it is given stands the one with this name.
     fn position(&self, name: &str) -> Option<usize> {
         let mut given = self.locals().iter().skip(1).take(self.facts.args);
@@ -1742,7 +2094,41 @@ impl<'f> Code<'f> {
     }
 }
 
+impl Which {
+    /// Whether the other one is called the same.
+    fn is_same(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::One(one), Self::One(other)) => one.said == other.said,
+            (Self::Each, Self::Each) => true,
+            (Self::One(_), Self::Each) | (Self::Each, Self::One(_)) => false,
+        }
+    }
+}
+
 impl<'f> Program<'f> {
+    /// The bodies of a function, each with the local that it is given this as. What a method is called on is named by
+    /// `self` alone: the program holds it, whoever calls.
+    fn given_as(
+        &self,
+        path: &str,
+        which: &Which,
+    ) -> impl Iterator<Item = (usize, usize)> {
+        let bodies = self.bodies_of(path).iter();
+        bodies.flat_map(move |body| {
+            let code = &self.bodies[*body];
+            let fits = move |local: &usize| match which {
+                Which::One(name) => {
+                    code.position(&name.said).map(|at| at + 1) == Some(*local)
+                        || name.said.parse() == Ok(*local)
+                }
+                Which::Each => code.locals()[*local].name != Some("self"),
+            };
+            (1..=code.facts.args)
+                .filter(fits)
+                .map(move |local| (*body, local))
+        })
+    }
+
     /// The line of a place; of a function itself its first one.
     fn line_of(&self, place: &Place<'f>) -> u32 {
         let line = self.line(place.spot);

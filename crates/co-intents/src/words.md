@@ -36,6 +36,18 @@ check a started program gets an environment that we made
 find  call of run::Command::env
 must  arg env from call of Env::*
 ```
+Whether a value comes from outside, as what a function is given by whoever calls it:
+```text
+check no program that is started is named by an ask
+find  call of std::process::Command::new
+must  not each arg from each arg of Handler::handle
+```
+Which type an argument has:
+```text
+check what names a program is a path or a text
+find  call of std::process::Command::new
+must  arg 1 is Path or arg 1 is PathBuf or arg 1 is str or arg 1 is String
+```
 Which places there are, without a line `must`:
 ```text
 check where the code deletes a file
@@ -69,7 +81,8 @@ What it can't tell: what a future does that is handed on, as to a `spawn`, or ru
 A check has one line `find`, any number of lines `where`, which all have to hold for a place that is meant, and any number
 of lines `must`. Without one it lists the places with their code, and ends with 0 where there is one and with 3 where there
 is none. A name is the end of a path, `*` in it stands for any one name, and a name that the code has not is
-refused. A step is `call of F`, `make of T`, `set of T.f` or `read of T.f`, the same wherever it stands.
+refused. A step is `call of F`, `make of T`, `set of T.f` or `read of T.f`, the same wherever it stands. Behind `from` stands also what a function of ours is given: `arg q of F`, by its name or its
+number from 1, or `each arg of F`.
 
 Several steps with `or` between them count as one: `after call of F or call of G gave Ok` asks that each way did the one or the
 other, and came through that case of it. A list gives such steps a name, which then stands wherever a step does, and behind
@@ -78,6 +91,14 @@ other, and came through that case of it. A list gives such steps a name, which t
 group lasting write
 call of fs::write or call of fs::rename
 set of Store.tip
+```
+A group of what functions are given stands behind `from` alone, and `each arg of` may stand before a group of calls:
+```text
+group door
+call of api::search or call of api::history
+
+group outside
+each arg of door or call of env::var
 ```
 A group may hold one above it. The answer names what each group stands for. A name in the list that the code has not is told
 with its group, and a no that rests on it is not known; a group of which the code has nothing is refused.
@@ -99,6 +120,8 @@ with its group, and a no that rests on it is not known; a group of which the cod
 | `changed` | behind `where` alone: the change touched the place's line or the function that holds it, by lines that it took out too |
 | `in a loop` | … runs in a loop; of a way out: it leaves one |
 | `arg A from <source>` | … makes the argument or the field `A`, by its name or its number from 1, of that in all its parts: a step, `const C` or `a fixed value`. A named constant counts by its name and by its value, and so does the same value written out, where the constant is of ours and one number or text |
+| `each arg …` in place of `arg A …` | … each thing that the place is given, asked by itself, and of a struct each field that the called function reads; `is` asks of one argument alone |
+| `arg A is T` | … gives the argument `A` of a call this type: a struct, an enum, or `str`, `u32`, `slice`, `array`, `tuple`, `pointer`, `function`, `closure`, `future` |
 | `arg A compared` | … branches by the argument `A`, or the code fixes it |
 | `arg A at most <limit>`, `less than`, `at least`, `more than` | … leaves `A` only what stands so to the limit: `const C`, `a fixed value`, `call of F` or `read of T.f`, of whichever value |
 | `an error` | the way out is a failure |
@@ -113,6 +136,11 @@ where `F` gave its case stands for `F` by its own `Ok`.
 a place and `in F` are joined on each way, others are read apart. `here` behind `after` or `then` leaves out whatever
 runs the function. A value of which only a part is from there is a no for `not`, and is not known otherwise.
 
+The type of an argument is told without its references and without the types that it is made for: a `&Vec<String>` is a `Vec`.
+It is the one that the call gives, after Rust made a `&str` of a `&String`. Where it is a type parameter, as the `T` of
+`fn save<T: Row>(row: T)`, each caller says which. Behind `dyn` only the running program knows it, and the type that
+another crate's trait names, as `T::Item`, is not known either.
+
 A value is compared where an `if`, a guard or a `match` is by it, or by a plain copy of it in a type that has room for
 it. A fixed value, the limit itself, `min`, `max` and `clamp` say as much as a branch does. It is a no where a way brings
 a value that nothing bounds, up to a function that nobody calls. It is not known where a part of it is compared, or
@@ -121,6 +149,15 @@ by it on each way counts for `compared`; for a limit it is not known there. Nor 
 calculated, as `n % 8`. What a loop over `0..n` gives is less than `n`. Two elements of one list
 are not told apart: a look at `all[i]` counts for a copy of it alone, as `let one = all[i]`. That a value was compared does
 not say that the limit is the right one.
+
+With `each arg` all lines speak of the same one: `where each arg from outside` and `must each arg compared` ask of each
+argument that comes from outside whether it was compared. The place is right where all of those are, and a no names the one
+that is not. What a method is called on is not among them, neither at a place nor behind `from`: `arg self` names it.
+
+What `arg q of F` names is set by others where nothing here calls `F`: then it comes from no other source, so a value as it
+was given is a no for `from call of clean`. A field of it is followed on the way that the value takes. A value of the same
+type elsewhere is not known to be another one, nor is any field of what most of the program is handed, as its settings. The
+answer names the way: who gives the value, and each function of ours that handed it on.
 
 A `crash` has values of its own for `arg`: `index` and `length`, `range`, `divisor` and `number`, `left` and `right`. One
 that the code alone shows to fit is no place, such as a division by 2. A borrowed number that is divided or added counts

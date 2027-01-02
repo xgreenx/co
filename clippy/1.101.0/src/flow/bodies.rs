@@ -27,6 +27,7 @@ use co_facts::flow::{
     Step,
     Test,
     Type,
+    TypeOf,
     Value,
     Variant,
     Write,
@@ -205,6 +206,30 @@ impl RunsLate for TyCtxt<'_> {
 trait OfAlias {
     /// The definition of the type that the alias stands for.
     fn of_alias(self) -> DefId;
+}
+
+/// What a call runs.
+struct Called {
+    /// The function that it names.
+    to: Name,
+    /// The one that runs.
+    real: Name,
+    /// Whether only the running program knows that one.
+    dynamic: bool,
+    /// The types that the one that runs is called for.
+    made_for: Vec<TypeOf<Name>>,
+}
+
+impl Called {
+    /// One of which no more is known than what it names.
+    fn untold(to: Name) -> Self {
+        Self {
+            to,
+            real: to,
+            dynamic: true,
+            made_for: Vec::new(),
+        }
+    }
 }
 
 impl OfAlias for ty::AliasTyKind<'_> {
@@ -1076,7 +1101,10 @@ impl<'tcx> Reader<'tcx> {
                 ..
             } => {
                 let of = func.ty(body, self.tcx);
-                let (to, real, dynamic) = self.called(id.to_def_id(), of);
+                let called = self.called(id.to_def_id(), of);
+                let tcx = self.tcx;
+                let given = args.iter().map(|one| one.node.ty(body, tcx));
+                let given = given.map(|of| self.type_of(of, id.to_def_id())).collect();
                 let types = match of.kind() {
                     // A conversion or a `collect` picks a function by what it answers.
                     ty::FnDef(id, generics) if !id.is_local() => {
@@ -1101,9 +1129,11 @@ impl<'tcx> Reader<'tcx> {
                 let by = !matches!(of.kind(), ty::FnDef(..));
                 let by = by.then(|| self.value(body, func));
                 End::Call(Box::new(Call {
-                    to,
-                    real,
-                    dynamic,
+                    to: called.to,
+                    real: called.real,
+                    dynamic: called.dynamic,
+                    given,
+                    made_for: called.made_for,
                     args: args.iter().map(|one| self.value(body, &one.node)).collect(),
                     result: self.place(body, destination),
                     types,
@@ -1260,23 +1290,69 @@ impl<'tcx> Reader<'tcx> {
         ends
     }
 
-    /// The function that a call names, the one that runs, and whether only the running program knows that one.
-    fn called(&mut self, by: DefId, of: ty::Ty<'tcx>) -> (Name, Name, bool) {
+    fn called(&mut self, by: DefId, of: ty::Ty<'tcx>) -> Called {
         let ty::FnDef(id, generics) = of.kind() else {
             let none = self.draft.name(String::new());
-            return (none, none, true);
+            return Called::untold(none);
         };
         let tcx = self.tcx;
         let to = self.path(*id);
         let generics = tcx.erase_and_anonymize_regions(generics.skip_binder());
         let env = TypingEnv::post_analysis(tcx, by);
-        match Instance::try_resolve(tcx, env, *id, generics) {
-            Ok(Some(found)) => {
-                let dynamic = matches!(found.def, InstanceKind::Virtual(..));
-                (to, self.path(found.def_id()), dynamic)
-            }
-            _ => (to, to, true),
+        let Ok(Some(found)) = Instance::try_resolve(tcx, env, *id, generics) else {
+            return Called::untold(to);
+        };
+        let made_for = match self.is_language(found.def_id()) {
+            false if found.args.types().next().is_some() => found
+                .args
+                .iter()
+                .map(|one| {
+                    let of = one.as_type();
+                    of.map_or(TypeOf::Untold, |of| self.type_of(of, by))
+                })
+                .collect(),
+            _ => Vec::new(),
+        };
+        Called {
+            to,
+            real: self.path(found.def_id()),
+            dynamic: matches!(found.def, InstanceKind::Virtual(..)),
+            made_for,
         }
+    }
+
+    /// The type of a value in the code of `within`.
+    fn type_of(&mut self, of: ty::Ty<'tcx>, within: DefId) -> TypeOf<Name> {
+        let bare = of.peel_refs();
+        let bare = match bare.kind() {
+            // The compiler knows what a function of ours answers as `impl`.
+            ty::Alias(..) => {
+                let tcx = self.tcx;
+                let told = tcx.try_normalize_erasing_regions(
+                    TypingEnv::post_analysis(tcx, within),
+                    Unnormalized::new(tcx.erase_and_anonymize_regions(bare)),
+                );
+                told.unwrap_or(bare).peel_refs()
+            }
+            _ => bare,
+        };
+        let word = match bare.kind() {
+            ty::Adt(adt, _) => return TypeOf::Named(self.path(adt.did())),
+            ty::Param(one) => return TypeOf::Parameter(one.index as usize),
+            ty::Dynamic(..) => return TypeOf::Dynamic,
+            ty::Bool | ty::Char | ty::Int(_) | ty::Uint(_) | ty::Float(_) | ty::Str => {
+                bare.to_string()
+            }
+            ty::Slice(_) => "slice".to_owned(),
+            ty::Array(..) => "array".to_owned(),
+            ty::Tuple(_) => "tuple".to_owned(),
+            ty::RawPtr(..) => "pointer".to_owned(),
+            ty::FnDef(..) | ty::FnPtr(..) => "function".to_owned(),
+            ty::Closure(..) | ty::CoroutineClosure(..) => "closure".to_owned(),
+            ty::Coroutine(..) => "future".to_owned(),
+            _ => return TypeOf::Untold,
+        };
+        TypeOf::Named(self.draft.name(word))
     }
 
     fn place(&mut self, body: &mir::Body<'tcx>, place: &mir::Place<'tcx>) -> Place<Name> {
@@ -1477,8 +1553,11 @@ impl<'tcx> Reader<'tcx> {
         let value = one.const_;
         if let ty::FnDef(..) = value.ty().kind() {
             // Of a trait's function that of the type, where the code tells it.
-            let (to, real, dynamic) = self.called(within, value.ty());
-            return Value::Function(if dynamic { to } else { real });
+            let called = self.called(within, value.ty());
+            return Value::Function(match called.dynamic {
+                true => called.to,
+                false => called.real,
+            });
         }
         if !self.is_fixed(one, within) {
             return Value::Untold(self.made_of(one, within));

@@ -383,6 +383,19 @@ pub enum RunError {
         /// The commit, or its tree.
         commit: Sha,
     },
+    /// Git failed in a clone that was made without all files of the commits it was asked about, as `--filter=blob:none` makes
+    /// one. None is fetched there, since a clone's settings can name the program that fetches.
+    #[error(
+        "git did not answer: {said}\nThe clone at {} was made without all of its files. `git fetch --refetch --no-filter` in it \
+         fetches them all at once; then ask again.",
+        .clone.display()
+    )]
+    Partial {
+        /// The clone.
+        clone: PathBuf,
+        /// What git wrote to standard error.
+        said: String,
+    },
     /// The daemon that started it ended it, as that ended itself: it tells nothing of the program.
     #[error("{program} was ended with the daemon that started it")]
     Left {

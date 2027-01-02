@@ -1620,3 +1620,104 @@ pub fn changed_here_and_asked(s: &Db) -> bool {
     *lent = Ok(true);
     lent.is_ok()
 }
+/// Functions that a stranger calls, and what they do with what they are given.
+pub mod doors {
+    use std::future::ready;
+
+    pub struct Disk {
+        pub root: String,
+        pub last: String,
+    }
+    pub struct Params {
+        pub path: String,
+        pub count: usize,
+    }
+    pub struct Holder {
+        pub params: Params,
+    }
+    impl Disk {
+        pub fn put(&self, path: &str) -> usize {
+            path.len()
+        }
+        pub fn room(&self, count: usize) -> usize {
+            count
+        }
+        pub fn store(&self, params: &Params) -> usize {
+            params.path.len() + params.count
+        }
+        pub fn two(&self, one: &str, other: &str) -> usize {
+            one.len() + other.len()
+        }
+    }
+    pub fn scrubbed(path: &str) -> String {
+        path.replace('/', "")
+    }
+    pub fn as_given(d: &Disk, q: &str) -> usize {
+        d.put(q)
+    }
+    pub fn cleaned(d: &Disk, q: &str) -> usize {
+        d.put(&scrubbed(q))
+    }
+    pub fn given_nothing() -> usize {
+        0
+    }
+    pub fn no_door(d: &Disk, q: &str) -> usize {
+        d.put(q)
+    }
+    pub fn of_its_own(d: &Disk, q: &str) -> usize {
+        let _ = q;
+        d.put("fixed")
+    }
+    fn helper(d: &Disk, path: &str) -> usize {
+        d.put(path)
+    }
+    pub fn by_a_helper(d: &Disk, q: &str) -> usize {
+        helper(d, q)
+    }
+    pub fn of_a_field(d: &Disk, p: Params) -> usize {
+        d.put(&p.path)
+    }
+    pub fn of_a_field_set_again(d: &Disk, mut p: Params) -> usize {
+        p.path = String::from("fixed");
+        d.put(&p.path)
+    }
+    pub async fn waits(d: &Disk, p: Params) -> usize {
+        ready(()).await;
+        d.put(&p.path)
+    }
+    pub fn of_the_disk(d: &Disk, q: &str) -> usize {
+        let _ = q;
+        d.put(&d.root)
+    }
+    pub fn kept(d: &Disk, p: Params) -> usize {
+        let kept = Holder { params: p };
+        d.put(&kept.params.path)
+    }
+    pub fn as_a_whole(d: &Disk, p: Params) -> usize {
+        d.store(&p)
+    }
+    pub fn whole_cleaned(d: &Disk, p: Params) -> usize {
+        d.store(&Params {
+            path: scrubbed(&p.path),
+            count: 1,
+        })
+    }
+    pub fn one_of_two(d: &Disk, q: &str) -> usize {
+        d.two(&scrubbed(q), q)
+    }
+    pub fn both_of_two(d: &Disk, q: &str) -> usize {
+        d.two(&scrubbed(q), &scrubbed(q))
+    }
+    pub fn looked_at(d: &Disk, n: usize) -> usize {
+        if n < 10 { d.room(n) } else { 0 }
+    }
+    pub fn not_looked_at(d: &Disk, n: usize) -> usize {
+        d.room(n)
+    }
+    impl Disk {
+        pub fn by_itself(&self, q: &str) -> usize {
+            let _ = q;
+            self.put(&self.last)
+        }
+    }
+}

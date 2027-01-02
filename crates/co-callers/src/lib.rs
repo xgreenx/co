@@ -130,6 +130,7 @@ pub use ran::{
     Record,
 };
 pub use read_by::{
+    CompiledFor,
     Feature,
     Limits,
     NoFeature,

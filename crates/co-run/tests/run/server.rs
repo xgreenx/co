@@ -84,15 +84,17 @@ echo read >> built
 "#;
 /// The call: it has pipes of its own, whose folder it names to the server's thread, and its input and output are those of that
 /// thread, which leaves its code in the third. What still listens to the end of an earlier call would take the order of this
-/// one from a pipe that both had.
+/// one from a pipe that both had. The third is opened for both ways before a child starts: an open for reading alone waits
+/// for a writer, and the end of the killed `cat` breaks that wait off in macOS's bash, which then has no code.
 const CALL: &str = r#"#!/bin/bash
 own=$(mktemp -d "$1/call.XXXXXX")
 mkfifo "$own/in" "$own/out" "$own/code"
+exec 3<> "$own/code"
 echo "$own" > "$1/calls"
 cat <&0 > "$own/in" &
 cat "$own/out"
 kill $! 2> /dev/null
-read -r code < "$own/code"
+read -r code <&3
 exit "$code"
 "#;
 

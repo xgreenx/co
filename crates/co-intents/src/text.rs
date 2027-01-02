@@ -72,6 +72,9 @@ pub enum Wrong {
          part, such as `call`, and holds no `or`, `gave` and `here`"
     )]
     Taken(String),
+    /// What a function is given stands where a step belongs.
+    #[error("what a function is given is no step: `{0}` stands behind `from` alone")]
+    Valued(String),
     /// It is asked of a place that has no such thing.
     #[error("`{asked}` is asked of `{of}` alone")]
     Unfit {
@@ -150,6 +153,68 @@ impl Step {
     }
 }
 
+/// Which of the things that are given somewhere.
+#[derive(Clone, Debug)]
+pub(crate) enum Which {
+    /// The one with this name, or this number from 1.
+    One(Name),
+    /// Every one by itself.
+    Each,
+}
+
+/// What a function is given, as something that a value comes from.
+#[derive(Clone, Debug)]
+pub(crate) struct Given {
+    pub(crate) which: Which,
+    /// The call of the function.
+    pub(crate) of: Step,
+}
+
+impl fmt::Display for Given {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match &self.which {
+            Which::One(name) => write!(f, "arg {}", name.said)?,
+            Which::Each => f.write_str("each arg")?,
+        }
+        write!(f, " of {}", self.of.name.said)
+    }
+}
+
+/// What a value may come from, and what the name of a group stands for.
+#[derive(Clone, Debug)]
+pub(crate) enum Item {
+    Step(Step),
+    Given(Given),
+}
+
+impl Item {
+    /// The step, or the call of the function that is given it.
+    pub(crate) fn step(&self) -> &Step {
+        match self {
+            Self::Step(step) | Self::Given(Given { of: step, .. }) => step,
+        }
+    }
+
+    /// The same as what a group with this name stands for.
+    fn in_group(mut self, name: &Name) -> Self {
+        let (Self::Step(step) | Self::Given(Given { of: step, .. })) = &mut self;
+        step.group = Some(name.clone());
+        self
+    }
+
+    /// The step, where something has to be done.
+    fn done(self) -> Result<Step, Misread> {
+        match self {
+            Self::Step(step) => Ok(step),
+            Self::Given(given) => {
+                let group = given.of.group.as_ref().map(|group| group.said.clone());
+                let said = group.unwrap_or_else(|| given.to_string());
+                Err(given.of.said().wrong(Wrong::Valued(said)))
+            }
+        }
+    }
+}
+
 /// The places that a check is about.
 #[derive(Debug)]
 pub(crate) enum Find {
@@ -203,9 +268,11 @@ pub(crate) enum Ask {
     /// The change touched its line or its function.
     Changed,
     /// What is given there as this argument or field is made of that.
-    Given(Name, From),
+    Given(Which, From<Item>),
     /// What is given there as this argument or field was looked at, or stands so to that.
-    Compared(Name, Option<(Sides, From)>),
+    Compared(Which, Option<(Sides, From<Step>)>),
+    /// What is given there as this argument has that type.
+    Is(Name, Name),
     /// The function ends there with a failure.
     Error,
     Result(Fate),
@@ -215,10 +282,10 @@ pub(crate) enum Ask {
     ReadsFields(Name),
 }
 
-/// What a value is made of.
+/// What a value is made of, or the limit that it is held against.
 #[derive(Debug)]
-pub(crate) enum From {
-    Steps(Vec<Step>),
+pub(crate) enum From<S> {
+    Steps(Vec<S>),
     Constant(Name),
     Fixed,
 }
@@ -227,6 +294,26 @@ impl Line {
     /// Whether it asks what a change touched.
     pub(crate) fn asks_changed(&self) -> bool {
         self.any.iter().any(|one| matches!(one.ask, Ask::Changed))
+    }
+}
+
+impl Ask {
+    /// Which of the things that are given at a place it asks about, but for the type of one.
+    pub(crate) fn which(&self) -> Option<&Which> {
+        match self {
+            Self::Given(which, _) | Self::Compared(which, _) => Some(which),
+            Self::After { .. }
+            | Self::Then { .. }
+            | Self::In(_)
+            | Self::Below(_)
+            | Self::InLoop
+            | Self::Changed
+            | Self::Is(..)
+            | Self::Error
+            | Self::Result(_)
+            | Self::NamesCases(_)
+            | Self::ReadsFields(_) => None,
+        }
     }
 }
 
@@ -338,6 +425,11 @@ impl Ask {
                     Find::WaysOut(_) | Find::Matches(_) | Find::Functions(_) => false,
                 },
             ),
+            Self::Is(..) => (
+                "arg … is",
+                "call of",
+                matches!(find, Find::Steps(steps) if steps.iter().all(|one| one.does == Does::Call)),
+            ),
             Self::Error => ("an error", "way out of", matches!(find, Find::WaysOut(_))),
             Self::Result(fate) => (
                 match fate {
@@ -366,6 +458,11 @@ impl Ask {
 }
 
 impl Name {
+    /// The number from 0 that it says, where it counts from 1.
+    pub(crate) fn number(&self) -> Option<usize> {
+        self.said.parse::<usize>().ok()?.checked_sub(1)
+    }
+
     pub(crate) fn wrong(&self, wrong: Wrong) -> Misread {
         Misread {
             line: self.line,
@@ -535,8 +632,8 @@ impl<'t> Words<'t> {
         })
     }
 
-    /// The steps of the group whose name stands here, the longest where several do.
-    fn group(&mut self) -> Option<Vec<Step>> {
+    /// What the group stands for whose name stands here, the longest where several do.
+    fn group(&mut self) -> Option<Vec<Item>> {
         let (mut name, _) = self.peek()?;
         let start = self.at;
         let mut words: Vec<String> = Vec::new();
@@ -544,25 +641,69 @@ impl<'t> Words<'t> {
         while let Some(word) = self.next() {
             words.push(word.said);
             let said = words.join(" ");
-            if let Some(steps) = self.groups.steps(&said) {
-                found = Some((self.at, said, steps));
+            if let Some(items) = self.groups.items(&said) {
+                found = Some((self.at, said, items));
             }
         }
         self.at = start;
-        let (end, said, steps) = found?;
+        let (end, said, items) = found?;
         self.at = end;
         name.said = said;
-        let steps = steps.iter().cloned().map(|step| Step {
-            group: Some(name.clone()),
-            ..step
-        });
-        Some(steps.collect())
+        let items = items.iter().cloned();
+        Some(items.map(|item| item.in_group(&name)).collect())
     }
 
-    /// The step or the group that stands here, where one does.
-    fn step_or_group(&mut self) -> Result<Option<Vec<Step>>, Misread> {
-        if let Some(steps) = self.group() {
-            return Ok(Some(steps));
+    /// What is read behind `arg q of` or `each arg of`, where that stands here. `arg q from` begins a condition.
+    fn given_to(&mut self) -> Option<Which> {
+        let start = self.at;
+        let which = match self.takes("each") {
+            true => self.takes("arg").then_some(Which::Each),
+            false if self.takes("arg") => self.next().map(Which::One),
+            false => None,
+        };
+        let which = which.filter(|_| self.takes("of"));
+        if which.is_none() {
+            self.at = start;
+        }
+        which
+    }
+
+    /// What the functions are given that stand here, one or those of a group.
+    fn given_of(&mut self, which: Which) -> Result<Vec<Item>, Misread> {
+        let of = match self.group() {
+            Some(items) => Self::calls(items)?,
+            None => vec![Step {
+                does: Does::Call,
+                name: self.named()?,
+                group: None,
+            }],
+        };
+        let given = of.into_iter().map(|of| {
+            let which = which.clone();
+            Item::Given(Given { which, of })
+        });
+        Ok(given.collect())
+    }
+
+    /// The functions that a group stands for.
+    fn calls(items: Vec<Item>) -> Result<Vec<Step>, Misread> {
+        let steps = items.into_iter().map(|item| match item {
+            Item::Step(step) if step.does == Does::Call => Ok(step),
+            other => {
+                let said = other.step().said();
+                Err(said.wrong(Wrong::Uncalled(said.said.clone())))
+            }
+        });
+        steps.collect()
+    }
+
+    /// The step, the group or what a function is given that stands here, where one does.
+    fn item(&mut self) -> Result<Option<Vec<Item>>, Misread> {
+        if let Some(items) = self.group() {
+            return Ok(Some(items));
+        }
+        if let Some(which) = self.given_to() {
+            return self.given_of(which).map(Some);
         }
         let Some((first, end)) = self.peek() else {
             return Ok(None);
@@ -575,18 +716,18 @@ impl<'t> Words<'t> {
             _ => return Ok(None),
         };
         self.at = end;
-        Ok(Some(vec![self.step(does)?]))
+        Ok(Some(vec![Item::Step(self.step(does)?)]))
     }
 
     /// The same with all that follow behind an `or`. What else stands behind one is left to be read.
-    fn steps(&mut self) -> Result<Option<Vec<Step>>, Misread> {
-        let Some(mut all) = self.step_or_group()? else {
+    fn items(&mut self) -> Result<Option<Vec<Item>>, Misread> {
+        let Some(mut all) = self.item()? else {
             return Ok(None);
         };
         loop {
             let before = self.at;
             let more = match self.takes("or") {
-                true => self.step_or_group()?,
+                true => self.item()?,
                 false => None,
             };
             let Some(more) = more else {
@@ -595,6 +736,13 @@ impl<'t> Words<'t> {
             };
             all.extend(more);
         }
+    }
+
+    /// The same where something has to be done.
+    fn steps(&mut self) -> Result<Option<Vec<Step>>, Misread> {
+        let items = self.items()?;
+        let steps = items.map(|items| items.into_iter().map(Item::done).collect());
+        steps.transpose()
     }
 
     /// What is wrong with `word`, where a step, a group or one of `words` belongs.
@@ -654,36 +802,47 @@ impl<'t> Words<'t> {
     }
 
     /// What is asked of an argument.
-    fn given(&mut self, which: Name) -> Result<Ask, Misread> {
+    fn given(&mut self, which: Which) -> Result<Ask, Misread> {
         let expected =
-            "`from`, `compared`, `less than`, `at most`, `more than` or `at least`";
+            "`from`, `is`, `compared`, `less than`, `at most`, `more than` or `at least`";
         let first = self.want(expected)?;
         let (second, sides) = match first.said.as_str() {
             "from" => return Ok(Ask::Given(which, self.from()?)),
+            "is" => {
+                // Of a field that is asked by itself the facts tell no type.
+                let Which::One(name) = which else {
+                    let expected = "`from` or `compared`, as `is` asks of one argument,";
+                    return Err(first.unexpected(expected, &[]));
+                };
+                return Ok(Ask::Is(name, self.named()?));
+            }
             "compared" => return Ok(Ask::Compared(which, None)),
             "less" => ("than", Sides::LESS),
             "more" => ("than", Sides::MORE),
             "at" if self.takes("most") => ("", Sides::AT_MOST),
             "at" => ("least", Sides::AT_LEAST),
             _ => {
-                let words = ["from", "compared", "less", "more"];
+                let words = ["from", "is", "compared", "less", "more"];
                 return Err(first.unexpected(expected, &words));
             }
         };
         if !second.is_empty() {
             self.all(second, expected)?;
         }
-        let limit = self.from()?;
-        let wrong = match &limit {
-            From::Steps(steps) => steps
-                .iter()
-                .find(|step| matches!(step.does, Does::Make | Does::Set)),
-            From::Constant(_) | From::Fixed => None,
+        let limit = match self.from()? {
+            From::Steps(items) => {
+                let steps = items.into_iter().map(Item::done);
+                let steps = steps.collect::<Result<Vec<_>, _>>()?;
+                let wrong = |step: &&Step| matches!(step.does, Does::Make | Does::Set);
+                if let Some(step) = steps.iter().find(wrong) {
+                    let expected = "`call of`, `read of`, `const` or `a fixed value`";
+                    return Err(step.name.unexpected(expected, &[]));
+                }
+                From::Steps(steps)
+            }
+            From::Constant(name) => From::Constant(name),
+            From::Fixed => From::Fixed,
         };
-        if let Some(step) = wrong {
-            let expected = "`call of`, `read of`, `const` or `a fixed value`";
-            return Err(step.name.unexpected(expected, &[]));
-        }
         Ok(Ask::Compared(which, Some((sides, limit))))
     }
 
@@ -697,7 +856,7 @@ impl<'t> Words<'t> {
     }
 
     fn condition(&mut self) -> Result<Condition, Misread> {
-        let expected = "`not`, `maybe`, `after`, `then`, `in`, `arg`, `an error`, `result`, \
+        let expected = "`not`, `maybe`, `after`, `then`, `in`, `arg`, `each arg`, `an error`, `result`, \
                         `names every case`, `reads every field of` or `changed`";
         let (at, _) = self.peek().ok_or_else(|| self.nothing(expected))?;
         let how = match () {
@@ -730,14 +889,10 @@ impl<'t> Words<'t> {
                 Ask::Then { steps, here }
             }
             "in" => {
-                if let Some(steps) = self.group() {
-                    let other = steps.iter().find(|one| one.does != Does::Call);
-                    if let Some(other) = other.map(Step::said) {
-                        return Err(other.wrong(Wrong::Uncalled(other.said.clone())));
-                    }
+                if let Some(items) = self.group() {
                     return Ok(Condition {
                         how,
-                        ask: Ask::In(steps),
+                        ask: Ask::In(Self::calls(items)?),
                         at,
                     });
                 }
@@ -759,7 +914,11 @@ impl<'t> Words<'t> {
             }
             "arg" => {
                 let which = self.want("its name or its number from 1")?;
-                self.given(which)?
+                self.given(Which::One(which))?
+            }
+            "each" => {
+                self.all("arg", "`arg`")?;
+                self.given(Which::Each)?
             }
             "an" => {
                 self.all("error", "`error`")?;
@@ -789,7 +948,7 @@ impl<'t> Words<'t> {
             "changed" => Ask::Changed,
             _ => {
                 let words = [
-                    "not", "maybe", "after", "then", "in", "arg", "an", "result",
+                    "not", "maybe", "after", "then", "in", "arg", "each", "an", "result",
                     "names", "reads", "changed",
                 ];
                 return Err(first.unexpected(expected, &words));
@@ -798,8 +957,16 @@ impl<'t> Words<'t> {
         Ok(Condition { how, ask, at })
     }
 
+    /// What a line of a group says that it stands for.
+    pub(crate) fn of_group(&mut self) -> Result<Vec<Item>, Misread> {
+        match self.items()? {
+            Some(items) => Ok(items),
+            None => Ok(self.a_step()?.into_iter().map(Item::Step).collect()),
+        }
+    }
+
     /// The steps that have to stand here.
-    pub(crate) fn a_step(&mut self) -> Result<Vec<Step>, Misread> {
+    fn a_step(&mut self) -> Result<Vec<Step>, Misread> {
         let expected = "`call of`, `make of`, `set of`, `read of` or a group";
         if let Some(steps) = self.steps()? {
             return Ok(steps);
@@ -808,10 +975,10 @@ impl<'t> Words<'t> {
         Err(self.no_step(&first, expected, &["call", "make", "set", "read"]))
     }
 
-    fn from(&mut self) -> Result<From, Misread> {
-        let expected = "`call of`, `make of`, `set of`, `read of`, a group, `const` or `a fixed value`";
-        if let Some(steps) = self.steps()? {
-            return Ok(From::Steps(steps));
+    fn from(&mut self) -> Result<From<Item>, Misread> {
+        let expected = "`call of`, `make of`, `set of`, `read of`, `arg q of`, `each arg of`, a group, `const` or `a fixed value`";
+        if let Some(items) = self.items()? {
+            return Ok(From::Steps(items));
         }
         let first = self.want(expected)?;
         match first.said.as_str() {
@@ -823,7 +990,7 @@ impl<'t> Words<'t> {
                 Ok(From::Fixed)
             }
             _ => {
-                let words = ["call", "make", "set", "read", "const", "a"];
+                let words = ["call", "make", "set", "read", "arg", "each", "const", "a"];
                 Err(self.no_step(&first, expected, &words))
             }
         }

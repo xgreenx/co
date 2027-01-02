@@ -10,7 +10,6 @@ use co_facts::flow::CUT;
 use crate::{
     answer::At,
     bound::Left,
-    deeds::Deed,
     facts::{
         Call,
         End,
@@ -36,6 +35,7 @@ use crate::{
         Code,
         Program,
         Spot,
+        Used,
     },
     text::Does,
     truth::{
@@ -58,9 +58,10 @@ use std::{
 const INSIDE: usize = 100;
 
 /// What a check asks the source of.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub(crate) enum Thing<'p, 'f> {
-    Value(&'p Value<&'f str>),
+    /// What the steps into a value lead to.
+    Value(&'p Value<&'f str>, Vec<Step<&'f str>>),
     /// What is set at the spot.
     Written,
 }
@@ -126,27 +127,39 @@ pub(crate) struct Source<'f> {
     reads: BTreeSet<&'f str>,
     /// What is put into one of these fields, whatever it is made of.
     sets: BTreeSet<&'f str>,
+    /// What one of these bodies is given as the local with the number beside it.
+    given: BTreeSet<(usize, usize)>,
+    /// What others set that the facts do not hold, as the check says: nothing here made it.
+    set_outside: BTreeSet<(usize, usize)>,
     /// One of these constants.
     consts: BTreeSet<&'f str>,
     /// Any constant.
     fixed: bool,
 }
 
-impl<'f> From<&Deed<'f>> for Source<'f> {
-    fn from(deed: &Deed<'f>) -> Self {
-        let of = deed.of.clone();
-        let mut source = Self::default();
-        match deed.does {
-            Does::Call => source.calls = of,
-            Does::Make => source.makes = of,
-            Does::Set => source.sets = of,
-            Does::Read => source.reads = of,
-        }
-        source
-    }
-}
-
 impl<'f> Source<'f> {
+    /// Takes in what is done to what has these paths.
+    pub(crate) fn add(&mut self, does: Does, of: BTreeSet<&'f str>) {
+        let known = match does {
+            Does::Call => &mut self.calls,
+            Does::Make => &mut self.makes,
+            Does::Set => &mut self.sets,
+            Does::Read => &mut self.reads,
+        };
+        known.extend(of);
+    }
+
+    /// The same, where whoever is not read sets these.
+    pub(crate) fn beside(mut self, set_outside: &BTreeSet<(usize, usize)>) -> Self {
+        self.set_outside.extend(set_outside);
+        self
+    }
+
+    /// Takes in what bodies are given, each with the number of the local.
+    pub(crate) fn give(&mut self, given: impl IntoIterator<Item = (usize, usize)>) {
+        self.given.extend(given);
+    }
+
     pub(crate) fn of_constants(consts: BTreeSet<&'f str>) -> Self {
         Self {
             consts,
@@ -168,6 +181,8 @@ impl<'f> Source<'f> {
             makes,
             reads,
             sets,
+            given,
+            set_outside,
             consts,
             fixed,
         } = other;
@@ -175,6 +190,8 @@ impl<'f> Source<'f> {
         self.makes.extend(makes);
         self.reads.extend(reads);
         self.sets.extend(sets);
+        self.given.extend(given);
+        self.set_outside.extend(set_outside);
         self.consts.extend(consts);
         self.fixed |= fixed;
     }
@@ -277,6 +294,8 @@ pub(crate) struct Origin<'p, 'f> {
     waits: Vec<bool>,
     /// Whether a place is put together in its own body.
     near: HashMap<(Spot, Place<&'f str>), bool>,
+    /// Where that goes which others give, once it is asked about.
+    brought: Option<Brought<'f>>,
 }
 
 impl<'p, 'f> Origin<'p, 'f> {
@@ -297,6 +316,7 @@ impl<'p, 'f> Origin<'p, 'f> {
             bound,
             waits: Vec::new(),
             near: HashMap::new(),
+            brought: None,
         }
     }
 
@@ -320,14 +340,14 @@ impl<'p, 'f> Origin<'p, 'f> {
         self.rests.push(Vec::new());
         self.waits.push(false);
         self.now = Some(asked);
-        self.thing(frame, spot, thing);
+        self.thing(frame, spot, &thing);
         while !self.bound.is_over()
             && let Some(number) = self.todo.pop()
         {
             self.waits[number] = false;
             self.work_out(number);
         }
-        let mut ways = self.thing(frame, spot, thing);
+        let mut ways = self.thing(frame, spot, &thing);
         self.now = None;
         if self.hangs_on_undone(asked) {
             ways.add(Ways::open(|| Left::WHY.to_owned()));
@@ -335,9 +355,9 @@ impl<'p, 'f> Origin<'p, 'f> {
         ways
     }
 
-    fn thing(&mut self, frame: Frame, spot: Spot, thing: Thing<'p, 'f>) -> Ways<'p, 'f> {
+    fn thing(&mut self, frame: Frame, spot: Spot, thing: &Thing<'p, 'f>) -> Ways<'p, 'f> {
         match thing {
-            Thing::Value(value) => self.value(frame, spot, value, &[]),
+            Thing::Value(value, steps) => self.value(frame, spot, value, steps),
             Thing::Written => match (self.program.write(spot), self.program.call(spot)) {
                 (Some(write), _) => self.assigned(frame, spot, write, &[]),
                 (None, Some(call)) => self.answered(frame, spot, call, &[]),
@@ -567,7 +587,14 @@ impl<'p, 'f> Origin<'p, 'f> {
                 format!("it is read from {}", short(field))
             }));
         }
-        let (step, field) = fields.clone().find(|(_, path)| !is_language(path))?;
+        let mut ours = fields.filter(|(_, path)| !is_language(path));
+        let may_be = match self.is_brought(at.body, place.local, ours.clone()) {
+            // The places here that set a field do not tell of one that others set: only the way of the value does.
+            IsBrought::Holds => return None,
+            IsBrought::MayHold(field) => Some(field),
+            IsBrought::No => None,
+        };
+        let (step, field) = ours.next()?;
         let key = (at, place.clone());
         let near = match self.near.get(&key) {
             Some(near) => *near,
@@ -578,7 +605,38 @@ impl<'p, 'f> Origin<'p, 'f> {
             }
         };
         let rest = || place.steps[step + 1..].to_vec();
-        (!near).then(|| self.look(Look::Field(field, rest())))
+        if near {
+            return None;
+        }
+        let mut ways = self.look(Look::Field(field, rest()));
+        if let Some(field) = may_be {
+            ways.add(Ways::open(move || {
+                format!("it may be a {} that others give", short(holder(field)))
+            }));
+        }
+        Some(ways)
+    }
+
+    /// Whether a local holds something that others give, or one of these fields may lie in that.
+    fn is_brought(
+        &mut self,
+        body: usize,
+        local: usize,
+        fields: impl Iterator<Item = (usize, &'f str)>,
+    ) -> IsBrought<'f> {
+        if self.source.set_outside.is_empty() {
+            return IsBrought::No;
+        }
+        let (program, given) = (self.program, &self.source.set_outside);
+        let brought = self
+            .brought
+            .get_or_insert_with(|| program.brought_by(given.iter().copied()));
+        if brought.held.contains(&(body, local)) {
+            return IsBrought::Holds;
+        }
+        let mut fields = fields.map(|(_, field)| field);
+        let field = fields.find(|field| brought.types.contains(holder(field)));
+        field.map_or(IsBrought::No, IsBrought::MayHold)
     }
 
     /// Whether all that `place` holds at its step `step` is put together in this body, so that no other value of the same
@@ -606,7 +664,7 @@ impl<'p, 'f> Origin<'p, 'f> {
     fn set(&mut self, field: &'f str, rest: &[Step<&'f str>]) -> Ways<'p, 'f> {
         let program = self.program;
         let (makers, at) = self.makers(field);
-        let of = field.rsplit_once("::").map_or(field, |(of, _)| of);
+        let of = holder(field);
         let setters = program.setters(field);
         if let Some(&spot) = program.lenders(field).first() {
             return Ways::open(move || {
@@ -1365,7 +1423,15 @@ impl<'p, 'f> Origin<'p, 'f> {
                 None => one,
             });
         }
-        back.fill(filled.unwrap_or_default());
+        let filled = filled.unwrap_or_default();
+        let program = self.program;
+        back.fill(match self.source.given.is_empty() {
+            true => filled,
+            // A function that hands a value on may be the one that checks it.
+            false => filled.behind(move || {
+                format!("{} hands it on at {}", short(call.real), program.told(spot))
+            }),
+        });
         back
     }
 
@@ -1400,6 +1466,16 @@ impl<'p, 'f> Origin<'p, 'f> {
         let code = self.code(frame);
         if place.local == 0 || place.local > code.facts.args {
             return Ways::default();
+        }
+        if self.source.given.contains(&(frame.body, place.local)) {
+            let local = place.local;
+            return Ways::yes(move || {
+                format!(
+                    "{} is given it as {}",
+                    short(code.facts.path),
+                    code.given(local)
+                )
+            });
         }
         if code.is_closure() && place.local == 1 {
             return self.taken(frame, &place.steps);
@@ -1464,9 +1540,13 @@ impl<'p, 'f> Origin<'p, 'f> {
         if let Some(why) = unseen {
             all.add(Ways::open(move || format!("{}, and {why}", to())));
         } else if callers.is_empty() {
-            all.add(Ways::open(move || {
-                format!("{}, which nothing here calls", to())
-            }));
+            let why = move || format!("{}, which nothing here calls", to());
+            all.add(
+                match self.source.set_outside.contains(&(frame.body, local)) {
+                    true => Ways::no(why),
+                    false => Ways::open(why),
+                },
+            );
         }
         let sure = callers.sure.iter().map(|caller| (*caller, false));
         let perhaps = callers.perhaps.iter().map(|caller| (*caller, true));
@@ -1492,7 +1572,136 @@ impl<'p, 'f> Origin<'p, 'f> {
     }
 }
 
-impl Program<'_> {
+/// In how many locals that may lie which others give, for the way of each field of it to be followed. What a program hands to
+/// most of its functions, such as its settings, lies in more: its fields are told by their type alone, as following them
+/// would take the whole bound of a check.
+const FOLLOWED: usize = 20_000;
+
+/// Where that goes which others give, as far as it is handed on in the code.
+struct Brought<'f> {
+    /// The types of which a field is read there.
+    types: BTreeSet<&'f str>,
+    /// The locals that hold some of it, each behind its body; none where they are more than [`FOLLOWED`].
+    held: HashSet<(usize, usize)>,
+}
+
+/// A local that holds something which others give.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct Held {
+    body: usize,
+    local: usize,
+    /// Of a closure the number of what it took, as it holds other things beside that.
+    part: Option<usize>,
+}
+
+/// Whether a field lies in what others give.
+enum IsBrought<'f> {
+    Holds,
+    /// It is of the same type as this one, which does.
+    MayHold(&'f str),
+    No,
+}
+
+/// What has the field with this path.
+fn holder(field: &str) -> &str {
+    field.rsplit_once("::").map_or(field, |(of, _)| of)
+}
+
+impl<'f> Program<'f> {
+    /// Where that goes which these bodies are given as these locals: as a whole, as a part, or within something else.
+    fn brought_by(&self, given: impl Iterator<Item = (usize, usize)>) -> Brought<'f> {
+        let mut types = BTreeSet::new();
+        let given = given.map(|(body, local)| Held {
+            body,
+            local,
+            part: None,
+        });
+        let mut todo: Vec<_> = given.collect();
+        let mut seen: HashSet<_> = todo.iter().copied().collect();
+        while let Some(held) = todo.pop() {
+            let code = &self.bodies[held.body];
+            for used in code.uses(held.local) {
+                let steps = &used.place(code).steps;
+                let took = steps.iter().find(|step| **step != Step::Behind);
+                if held
+                    .part
+                    .is_some_and(|part| took != Some(&Step::Part(part)))
+                {
+                    continue;
+                }
+                types.extend(steps.iter().filter_map(|step| match step {
+                    Step::Field(path) if !is_language(path) => Some(holder(path)),
+                    _ => None,
+                }));
+                let next = self.handed_on(held, used).into_iter();
+                todo.extend(next.filter(|one| seen.insert(*one)));
+            }
+        }
+        let held = match seen.len() > FOLLOWED {
+            true => HashSet::new(),
+            false => seen.iter().map(|held| (held.body, held.local)).collect(),
+        };
+        Brought { types, held }
+    }
+
+    /// What holds something of `held` behind this use of it.
+    fn handed_on(&self, held: Held, used: &Used) -> Vec<Held> {
+        let Held { body, local, .. } = held;
+        let here = |local| Held {
+            body,
+            local,
+            part: None,
+        };
+        let is_it = |(_, value): &(usize, &Value<&str>)| matches!(value, Value::Place(place) if place.local == local);
+        let block = &self.bodies[body].blocks()[used.block];
+        match (block.writes.get(used.at), &block.end) {
+            (Some(write), _) => match &write.makes {
+                Makes::Closure(path) => {
+                    let of = self.body(body, path);
+                    let took = write.of.iter().enumerate().filter(is_it);
+                    let took = took.filter_map(|(at, _)| {
+                        Some(Held {
+                            body: of?,
+                            local: 1,
+                            part: Some(at),
+                        })
+                    });
+                    took.collect()
+                }
+                Makes::Same | Makes::Borrow | Makes::Made(_) | Makes::Tuple => {
+                    vec![here(write.to.local)]
+                }
+                Makes::VariantOf(_)
+                | Makes::Compared { .. }
+                | Makes::Not
+                | Makes::Computed
+                | Makes::Untold => Vec::new(),
+            },
+            (None, End::Call(call)) => {
+                let mut runs = self.implementing(call.real);
+                runs.extend(self.body(body, call.real));
+                // One that is not read, such as `clone`, may answer what it is given.
+                if runs.is_empty() {
+                    return vec![here(call.result.local)];
+                }
+                let args = call.args.iter().enumerate().filter(is_it);
+                let args = args.flat_map(|(at, _)| {
+                    // A closure is given its arguments as one, behind itself.
+                    let takes = runs
+                        .iter()
+                        .filter(move |run| at < self.bodies[**run].facts.args);
+                    takes.map(move |run| Held {
+                        body: *run,
+                        local: at + 1,
+                        part: None,
+                    })
+                });
+                args.collect()
+            }
+            (None, _) => Vec::new(),
+        }
+    }
+
     /// Whether a field is given a borrow at a spot by which something may be changed, or what holds one: as the value with
     /// the number `at` of what is made there, or by itself.
     fn lends_at(&self, spot: Spot, at: usize) -> bool {

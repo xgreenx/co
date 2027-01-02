@@ -236,7 +236,9 @@ impl<'p, 'f> Compared<'p, 'f> {
     pub(crate) fn of(&self, spot: Spot, thing: Thing<'p, 'f>) -> Ways<'p, 'f> {
         let mut todo = Vec::new();
         let mut ways = match (thing, self.program.to(spot)) {
-            (Thing::Value(value), _) => self.value(spot, value, Sides::ANY, &mut todo),
+            (Thing::Value(value, steps), _) => {
+                self.part_of(spot, value, (&steps, Sides::ANY), &mut todo)
+            }
             (Thing::Written, Some(to)) => self.made(spot, to, Sides::ANY, &mut todo),
             (Thing::Written, None) => {
                 Ways::open(|| "the facts do not tell what it is given".to_owned())
