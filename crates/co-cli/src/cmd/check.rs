@@ -50,6 +50,7 @@ use co_intents::{
     Why,
 };
 use co_messages::queue::QueueCheck;
+use co_review::reading::Printed;
 use co_run::LentRepo;
 use co_watch::{
     checkcounts::{
@@ -147,7 +148,8 @@ struct Differs {
 
 /// What a call came to.
 struct Told {
-    text: String,
+    /// What it prints, or why that is too much.
+    text: Result<String, Refusal>,
     codes: Vec<u8>,
     ran: Vec<Ran>,
 }
@@ -224,9 +226,11 @@ impl CheckArgs {
                 return Err(why);
             }
         };
-        let Told { text, codes, ran } = subject.told(&checks, self)?;
-        ctx.out.print(text.shown())?;
+        let printed = Printed::of(ctx.company.env());
+        let Told { text, codes, ran } = subject.told(&checks, self, printed)?;
+        let printed = text.map(|text| ctx.out.print(text));
         ctx.company.count(ran);
+        printed??;
         Ok(Outcome::code_of_all(&codes))
     }
 
@@ -606,7 +610,13 @@ impl Subject {
         Ok(shown)
     }
 
-    fn told(&self, checks: &[Check], args: &CheckArgs) -> Result<Told, Refusal> {
+    /// What `checks` come to. Where the session does not show all of it, the code around each no is left out.
+    fn told(
+        &self,
+        checks: &[Check],
+        args: &CheckArgs,
+        printed: Printed,
+    ) -> Result<Told, Refusal> {
         let program = Program::new(&self.facts.crates).lacking(self.lacks()?);
         let (mut answers, mut ran) = (Vec::new(), Vec::new());
         for check in checks {
@@ -638,24 +648,46 @@ impl Subject {
             yes: args.yes,
             open: args.open,
         };
-        let (mut text, mut codes) = (self.begins(), Vec::new());
-        for answer in &answers {
-            match answer {
-                Ok(answer) => {
-                    codes.push(answer.outcome().code());
-                    writeln!(text, "{}", answer.told_with(listed, &code)).ok();
+        let codes = answers.iter().map(|answer| match answer {
+            Ok(answer) => answer.outcome().code(),
+            Err(_) => Outcome::NOT_ASKED,
+        });
+        let codes = codes.collect();
+        let written = |code: &dyn Fn(&Found) -> Option<String>| {
+            let mut text = self.begins();
+            for answer in &answers {
+                match answer {
+                    Ok(answer) => writeln!(text, "{}", answer.told_with(listed, code)),
+                    Err(why) => writeln!(text, "does not run, {why}\n"),
                 }
-                Err(why) => {
-                    codes.push(Outcome::NOT_ASKED);
-                    writeln!(text, "does not run, {why}\n").ok();
+                .ok();
+            }
+            if args.not_read {
+                for one in program.unread() {
+                    writeln!(text, "not read: {one}, {}", one.why).ok();
                 }
             }
+            text.shown()
+        };
+        let mut text = written(&code);
+        let whole = text.len();
+        let most = printed.shown();
+        if whole > most {
+            text = written(&|_| None);
+            writeln!(
+                text,
+                "The code around each no is left out: with it the answer takes {whole} bytes, and {most} are shown. `co code <file>:<line>` \
+                 prints that of one."
+            )
+            .ok();
         }
-        if args.not_read {
-            for one in program.unread() {
-                writeln!(text, "not read: {one}, {}", one.why).ok();
-            }
-        }
+        let text = match text.len() {
+            size if size > most => Err(CheckArgs::refused(format!(
+                "the answer is too large: {size} bytes without any code, and {most} are shown. Ask about fewer places, as by a line \
+                 `where in <folder>`, or one check at a time"
+            ))),
+            _ => Ok(text),
+        };
         Ok(Told { text, codes, ran })
     }
 }

@@ -98,6 +98,8 @@ enum Asked {
 struct Out<'a> {
     words: &'a [&'a str],
     test: bool,
+    /// How often `start` stops.
+    stops: usize,
 }
 
 trait Runs {
@@ -179,9 +181,13 @@ impl Out<'_> {
         });
         draft.runs("warm", 1, &[]);
         draft.runs("stop", 2, &[]);
-        draft.runs("start", 3, &[("stop", 4)]);
+        draft.runs(
+            "start",
+            3,
+            &vec![("stop", 4); out.map_or(1, |out| out.stops)],
+        );
         draft.runs("main", 6, &[("warm", 7), ("start", 8)]);
-        if let Some(Out { words, test }) = out {
+        if let Some(Out { words, test, .. }) = out {
             let words = words.iter().map(|word| draft.name((*word).to_owned()));
             let words = words.collect();
             let needs = Some(draft.name("#[cfg(windows)]".to_owned()));
@@ -360,6 +366,7 @@ fn unread_code_that_serves_ends_with_three_and_tests_never_do() -> Outcome {
             let out = Out {
                 words: &[word],
                 test,
+                stops: 1,
             };
             facts.keep(&world.head, false, Some(out))?;
             let told = world.check(YES, &[])?;
@@ -368,6 +375,35 @@ fn unread_code_that_serves_ends_with_three_and_tests_never_do() -> Outcome {
             assert_eq!(told.stdout.contains(said), !test, "{word} {test}: {told}");
         }
     }
+    Ok(())
+}
+
+/// Breaks: print more than a session shows; leave out a no; or say a yes or a no where the answer is not told.
+#[test]
+fn an_answer_that_is_too_large_gives_the_essential() -> Outcome {
+    let (world, facts) = World::station()?;
+    let stops = |stops| Out {
+        words: &[],
+        test: true,
+        stops,
+    };
+    facts.keep(&world.head, false, Some(stops(200)))?;
+    let less = world.check(NO, &[])?;
+    assert_eq!(less.code, Some(1), "{less}");
+    assert!(less.stdout.len() <= 30_000, "{}", less.stdout.len());
+    assert_eq!(
+        less.stdout.matches("  no          src/main.rs:4").count(),
+        200
+    );
+    assert!(
+        less.stdout.contains("The code around each no is left out"),
+        "{less}"
+    );
+    assert!(!less.stdout.contains("fn start() {"), "{less}");
+    facts.keep(&world.head, false, Some(stops(2_000)))?;
+    let none = world.check(NO, &[])?;
+    assert_eq!((none.code, none.stdout.as_str()), (Some(2), ""));
+    assert!(none.stderr.contains("the answer is too large"), "{none}");
     Ok(())
 }
 
