@@ -8,6 +8,7 @@ use crate::{
         Along,
         GoesOn,
     },
+    answer::At,
     bound::Left,
     cases::{
         Case,
@@ -624,7 +625,7 @@ impl<'p, 'f> Order<'p, 'f> {
             return Some(Left::WHY.to_owned());
         }
         let facts = &self.program.bodies[body].facts;
-        let at = || format!("{}:{}", facts.file, facts.line);
+        let at = || At(facts.file, facts.line);
         match facts.kind {
             Kind::Async => Some(format!(
                 "{} is async, and the order of its steps is not followed",

@@ -8,6 +8,7 @@
 use co_facts::flow::CUT;
 
 use crate::{
+    answer::At,
     bound::Left,
     deeds::Deed,
     facts::{
@@ -1316,10 +1317,8 @@ impl<'p, 'f> Origin<'p, 'f> {
             Given::Asker => Ways::given(place.clone()),
             Given::Callers if code.is_closure() => Ways::open(move || {
                 let body = &code.facts;
-                format!(
-                    "whoever runs the closure at {}:{} gives it",
-                    body.file, body.line
-                )
+                let at = At(body.file, body.line);
+                format!("whoever runs the closure at {at} gives it")
             }),
             Given::Callers => self.callers_give(frame, place),
         }
@@ -1370,7 +1369,9 @@ impl<'p, 'f> Origin<'p, 'f> {
                 format!("{}, which nothing here calls", to())
             }));
         }
-        for &caller in callers {
+        let sure = callers.sure.iter().map(|caller| (*caller, false));
+        let perhaps = callers.perhaps.iter().map(|caller| (*caller, true));
+        for (caller, perhaps) in sure.chain(perhaps) {
             let args = program.call(caller).map_or(&[][..], |call| &call.args);
             let Some(arg) = args.get(place.local - 1) else {
                 all.add(Ways::open(move || format!("what {} is not told", to())));
@@ -1381,7 +1382,12 @@ impl<'p, 'f> Origin<'p, 'f> {
                 given: Given::Callers,
             };
             let one = self.value(up, caller, arg, &place.steps);
-            all.add(one.behind(move || format!("{} at {}", to(), program.told(caller))));
+            all.add(match perhaps {
+                true => one.perhaps(move || program.by_trait(caller, frame.body)),
+                false => {
+                    one.behind(move || format!("{} at {}", to(), program.told(caller)))
+                }
+            });
         }
         all
     }

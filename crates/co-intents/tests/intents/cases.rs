@@ -3307,7 +3307,11 @@ pub mod futures {
 pub mod by_traits {
     use super::Home;
 
+    pub const MOST: usize = 9;
+
     pub fn starts(_: &str) {}
+
+    pub fn takes(_: usize) {}
 
     pub fn looks() {}
 
@@ -3315,6 +3319,8 @@ pub mod by_traits {
 
     pub trait Runs {
         fn runs(&self, word: &str);
+
+        fn sized(&self, size: usize);
 
         fn begun(&self) {
             begins();
@@ -3329,11 +3335,19 @@ pub mod by_traits {
         fn runs(&self, word: &str) {
             starts(word);
         }
+
+        fn sized(&self, size: usize) {
+            takes(size);
+        }
     }
 
     impl Runs for Each {
         fn runs(&self, word: &str) {
             starts(word);
+        }
+
+        fn sized(&self, size: usize) {
+            takes(size);
         }
 
         fn begun(&self) {}
@@ -3342,6 +3356,23 @@ pub mod by_traits {
     impl Runs for Only {
         fn runs(&self, word: &str) {
             starts(word);
+        }
+
+        fn sized(&self, size: usize) {
+            takes(size);
+        }
+    }
+
+    pub fn sizes(once: &Once, each: &Each, size: usize) {
+        each.sized(size);
+        if size <= MOST {
+            once.sized(size);
+        }
+    }
+
+    pub fn any_sized(one: &dyn Runs, size: usize) {
+        if size <= MOST {
+            one.sized(size);
         }
     }
 

@@ -571,9 +571,14 @@ impl<'tcx> Reader<'tcx> {
         }
     }
 
-    /// The file of a span, its first and its last line. What a macro makes stands where the macro is called.
+    /// The file of a span, its first and its last line. What a macro makes stands where the macro is called, and what the
+    /// compiler writes of its own stands in no file.
     pub(crate) fn lines(&self, span: Span) -> (String, u32, u32) {
         let span = span.source_callsite();
+        // Its place would be that of the first file which the compiler read, and that is `clippy.toml`.
+        if span.is_dummy() {
+            return (String::new(), 0, 0);
+        }
         let map = self.tcx.sess.source_map();
         let (first, last) = (
             map.lookup_char_pos(span.lo()),

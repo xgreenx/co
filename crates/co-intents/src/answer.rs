@@ -183,6 +183,19 @@ pub struct Shown {
     pub open: bool,
 }
 
+/// A line of a file. What the compiler writes of its own, as the program that runs a crate's tests, has no file.
+pub(crate) struct At<'a>(pub(crate) &'a str, pub(crate) u32);
+
+impl fmt::Display for At<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Self(file, line) = self;
+        match file.is_empty() {
+            true => f.write_str("code that the compiler wrote"),
+            false => write!(f, "{file}:{line}"),
+        }
+    }
+}
+
 /// An answer with the places that are to be listed.
 pub struct Told<'a> {
     answer: &'a Answer,
@@ -335,7 +348,7 @@ impl Told<'_> {
                 function,
                 ..
             } = place;
-            write!(f, "  {word:<10}  {file}:{line}  {function}")?;
+            write!(f, "  {word:<10}  {}  {function}", At(file, *line))?;
             if !why.is_empty() {
                 write!(f, ": {why}")?;
             }

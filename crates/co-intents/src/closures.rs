@@ -196,6 +196,7 @@ impl<'p, 'f> Runners<'p, 'f> {
             places: ran.places.clone(),
             open: ran.open.clone(),
             each: ran.many,
+            ..Up::default()
         })
     }
 
@@ -211,9 +212,10 @@ impl<'p, 'f> Runners<'p, 'f> {
                 ..Up::default()
             });
         }
-        let (places, open) = program.runs_of(body);
+        let (runs, open) = program.runs_of(body);
         Rc::new(Up {
-            places: places.clone(),
+            places: runs.sure.clone(),
+            perhaps: runs.perhaps.clone(),
             open: open.cloned(),
             ..Up::default()
         })

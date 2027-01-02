@@ -4,6 +4,7 @@
 //! it put in is new, and one on a line that it took out is gone: nothing tells which of them stands for which.
 
 use crate::{
+    answer::At,
     facts::Unseen,
     names::{
         last,
@@ -374,7 +375,8 @@ impl Change {
                 function,
                 ..
             } = one;
-            writeln!(f, "  {word:<10}  {file}:{line}  {function}: {said}")?;
+            let at = At(file, *line);
+            writeln!(f, "  {word:<10}  {at}  {function}: {said}")?;
             if one.shows_code(lists) {
                 f.write_str(&code(file, *line).unwrap_or_default())?;
             }

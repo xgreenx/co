@@ -55,6 +55,10 @@ use std::{
         HashMap,
         HashSet,
     },
+    hash::{
+        Hash,
+        Hasher,
+    },
     rc::Rc,
 };
 
@@ -97,6 +101,12 @@ enum Since {
 #[derive(Clone, Default)]
 struct Open(Option<Rc<str>>);
 
+impl Hash for Open {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.0.is_some().hash(state);
+    }
+}
+
 impl PartialEq for Open {
     fn eq(&self, other: &Self) -> bool {
         self.cmp(other).is_eq()
@@ -114,6 +124,20 @@ impl PartialOrd for Open {
 impl Ord for Open {
     fn cmp(&self, other: &Self) -> Ordering {
         self.0.is_some().cmp(&other.0.is_some())
+    }
+}
+
+impl Open {
+    /// What `ways` say, and what waits to be asked of them, where no way may lead there for this reason.
+    fn of<'p, 'f>(&self, ways: Ways<'p, 'f>, todo: &mut [Item<'f>]) -> Ways<'p, 'f> {
+        let Some(why) = &self.0 else {
+            return ways;
+        };
+        for one in todo {
+            one.perhaps = self.clone();
+        }
+        let why = Rc::clone(why);
+        ways.perhaps(move || why.to_string())
     }
 }
 
@@ -154,6 +178,8 @@ struct Item<'f> {
     sides: Sides,
     /// Whether its function may run later than at that place.
     later: bool,
+    /// Why no way may lead on to it, where one of a trait's function does.
+    perhaps: Open,
 }
 
 /// What can happen to a value in a block.
@@ -247,6 +273,7 @@ impl<'p, 'f> Compared<'p, 'f> {
                     place: place.clone(),
                     sides,
                     later: false,
+                    perhaps: Open::default(),
                 });
                 Ways::default()
             }
@@ -305,6 +332,7 @@ impl<'p, 'f> Compared<'p, 'f> {
         let at = item.spot;
         let changes = self.changes(at.body, &place);
         let mut all = Ways::default();
+        let first = todo.len();
         for came in &self.entered(at.body, &place)[at.block] {
             let mut came = came.clone();
             for (spot, change) in &changes {
@@ -348,7 +376,7 @@ impl<'p, 'f> Compared<'p, 'f> {
                 false => ways,
             });
         }
-        all
+        item.perhaps.of(all, &mut todo[first..])
     }
 
     /// Where a place of a body may become another value, in the order of the code.
@@ -608,14 +636,18 @@ impl<'p, 'f> Compared<'p, 'f> {
             });
         }
         let mut all = Ways::default();
-        for &caller in callers {
+        for &caller in callers.sure.iter().chain(&callers.perhaps) {
             let args = program.call(caller).map_or(&[][..], |call| &call.args);
-            all.add(match args.get(place.local - 1) {
+            let first = todo.len();
+            let ways = match args.get(place.local - 1) {
                 Some(arg) => self.part_of(caller, arg, (&place.steps, sides), todo),
                 None => {
                     Ways::open(|| "the facts do not tell what it is given".to_owned())
                 }
-            });
+            };
+            let by = callers.perhaps.contains(&caller);
+            let by = Open(by.then(|| program.by_trait(caller, body).into()));
+            all.add(by.of(ways, &mut todo[first..]));
         }
         all
     }
