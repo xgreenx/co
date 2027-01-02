@@ -59,6 +59,7 @@ use crate::{
         Linked as _,
         Machine,
     },
+    lints::MANIFEST,
 };
 
 #[cfg(target_os = "macos")]
@@ -1838,6 +1839,32 @@ fn facts_beyond_what_a_program_may_read_end_the_build() -> Outcome {
     let refused = refused.expect_err("it reads no such file");
     assert!(matches!(refused, CompileError::TooMuch(_)), "{refused:?}");
     assert!(refused.lies_in_commit(), "another try reads as much");
+    Ok(())
+}
+
+/// Break: keep the whole of a long constant.
+#[test]
+fn a_constant_longer_than_all_facts_may_be_ends_no_build() -> Outcome {
+    let many = 250_000;
+    let numbers = "4096, ".repeat(many);
+    let table = format!("pub const TABLE: [u16; {many}] = [{numbers}];\n");
+    let program = Program::of(&[
+        ("Cargo.toml", &MANIFEST.replace("NAME", "kiln")),
+        ("src/lib.rs", &table),
+    ])?;
+    let commit: Sha = program.clone.path().commit_all("the program").parse()?;
+    let read_by = ReadBy {
+        limits: Limits {
+            facts_mb: 1,
+            ..Limits::USUAL
+        },
+        ..ReadBy::default()
+    };
+    let build = Build {
+        read_by: &read_by,
+        ..program.build()
+    };
+    build.run(&commit, &System::default())?;
     Ok(())
 }
 

@@ -2,6 +2,7 @@
 
 pub(crate) mod asks;
 mod copies;
+mod doubles;
 mod free;
 mod packages;
 mod places;
@@ -11,6 +12,7 @@ mod uncalled;
 use self::{
     asks::Asks,
     copies::Copies,
+    doubles::Doubles,
     free::Values,
     stored::Saved as _,
     uncalled::Uncalled,
@@ -48,6 +50,7 @@ use crate::{
         Item,
     },
     rules::Rules,
+    testcode::TestFiles,
 };
 use co_core::SolidityPath as _;
 use co_facts::{
@@ -73,6 +76,9 @@ pub(crate) struct Lints {
     finds: Vec<Find>,
     /// The blocks that stand somewhere else too.
     copies: Copies,
+    /// The constants of Rust by which a value is found that stands twice; none in an index that an older version made.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    doubles: Option<Doubles>,
     /// What nothing outside tests names.
     uncalled: Vec<Uncalled>,
     /// What they find in JavaScript and TypeScript; none where no compiler read it.
@@ -172,6 +178,8 @@ impl EachText for Lints {
         }
         let uncalled = self.uncalled.iter_mut().map(Uncalled::name_mut);
         uncalled.for_each(&mut *mend);
+        let doubles = self.doubles.iter_mut().flat_map(Doubles::texts_mut);
+        doubles.for_each(&mut *mend);
         for places in self.scripts.iter_mut().chain(&mut self.contracts) {
             places.each_text(mend);
         }
@@ -232,9 +240,15 @@ impl Lints {
             .flat_map(|facts| &facts.runs)
             .chain(parsed.clone().flat_map(|parsed| &parsed.runs))
             .collect();
+        let tests = TestFiles::of(rules);
+        let values = with_scripts().flat_map(|facts| &facts.values);
+        let values = values
+            .chain(parsed.clone().flat_map(|parsed| &parsed.values))
+            .filter(|one| !tests.hold(&one.file));
         Lints {
             finds,
             copies: Copies::among(&runs.into_iter().collect::<Vec<_>>()),
+            doubles: Some(Doubles::among(values)),
             uncalled: Uncalled::among((items, served), &handed, named),
             built: compiled
                 .scripts
@@ -279,6 +293,7 @@ impl Lints {
         let read = self.built.iter().chain(&self.parsed).chain(&self.read_word);
         finds
             .chain(self.copies.files())
+            .chain(self.doubles.iter().flat_map(Doubles::files))
             .chain(uncalled)
             .chain(places.flat_map(Places::files))
             .chain(read.map(String::as_str))
@@ -325,6 +340,7 @@ impl Lints {
         self.finds.extend(more.finds);
         self.copies.extend(more.copies);
         self.uncalled.extend(more.uncalled);
+        self.doubles = self.doubles.take().or(more.doubles);
         self.scripts = self.scripts.take().or(more.scripts);
         self.contracts = self.contracts.take().or(more.contracts);
         self.built.extend(more.built);
@@ -354,6 +370,9 @@ impl Lints {
             self.copies
                 .added(&before.copies, words, is_known, &is_asked),
         );
+        if let (Some(after), Some(before)) = (&self.doubles, &before.doubles) {
+            new.extend(after.added(before, is_known, &is_asked));
+        }
         new.retain(|find| touched.contains(find.file.as_str()));
         for (after, before) in [
             (&self.scripts, &before.scripts),

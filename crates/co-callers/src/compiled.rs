@@ -980,6 +980,7 @@ impl Workspace {
         facts.free.retain_mut(|free| ours(&mut free.file));
         facts.shapes.retain_mut(|of| ours(&mut of.file));
         facts.runs.retain_mut(|run| ours(&mut run.file));
+        facts.values.retain_mut(|one| ours(&mut one.file));
     }
 
     /// Tells in `compiled` which crates were not made, each by its own of the `faults`; false where none was made.

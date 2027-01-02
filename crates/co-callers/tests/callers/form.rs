@@ -48,6 +48,9 @@ pub(crate) const WRITTEN: &str = r#"
                 "blocks":[{"file":"src/lamp.rs","first":3,"lines":9}]
             }
         ],
+        "doubles":[
+            {"file":"src/lamp.rs","line":3,"name":"Lamp::OIL","mark":12,"begins":"\"rape/seed\"","speaks":true}
+        ],
         "uncalled":[{"at":{"file":"src/lamp.rs","line":3},"name":"lamp::off"}],
         "scripts":{
             "read":["page.ts"],

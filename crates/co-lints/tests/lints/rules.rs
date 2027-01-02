@@ -201,6 +201,7 @@ fn a_compiler_reads_rust_scripts_and_contracts_for_the_lints() {
     }
     let rust = reads("src/a.rs");
     assert!(rust.contains(&"ask-in-loop") && !rust.contains(&"unused-code"));
+    assert!(rust.contains(&"value-written-twice"));
     assert_eq!(
         reads("src/Gate.sol"),
         [

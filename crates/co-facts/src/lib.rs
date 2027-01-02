@@ -68,6 +68,8 @@ pub struct Parsed {
     pub finds: Vec<Find>,
     /// Their code in pieces, those that follow one another in one list.
     pub runs: Vec<Run>,
+    /// Their constants whose values are written out.
+    pub values: Vec<Written>,
     /// Those that do not parse, or that are not there.
     pub unread: Vec<String>,
 }
@@ -88,6 +90,7 @@ impl Parsed {
         self.files.extend(more.files);
         self.finds.extend(more.finds);
         self.runs.extend(more.runs);
+        self.values.extend(more.values);
         self.unread.extend(more.unread);
     }
 }
@@ -121,6 +124,8 @@ pub struct Facts {
     pub free: Vec<Free>,
     /// The code of its files in pieces, those that follow one another in one list.
     pub runs: Vec<Run>,
+    /// Its constants whose values are written out, but for those of its tests.
+    pub values: Vec<Written>,
     /// Where a person or another program starts its functions.
     pub opens: Vec<Opens>,
     /// The types whose names clap or serde reads from outside; none in a crate that is compiled with its tests.
@@ -332,6 +337,21 @@ pub struct Piece {
     pub words: u32,
     /// What two pieces of the same words have in common.
     pub mark: u64,
+}
+
+/// A constant whose value is written out: it names nothing else.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct Written {
+    /// The file, as the compiler was given it.
+    pub file: String,
+    /// The line of its name, from 1.
+    pub line: u32,
+    /// Its name, behind that of the type or trait it belongs to.
+    pub name: String,
+    /// Its value as code writes it, however its lines are broken; of a long one how it begins and a mark of all of it.
+    pub value: String,
+    /// Whether a text stands in it; else it is a number, or a list of some.
+    pub has_text: bool,
 }
 
 /// An item that the compiler left out.

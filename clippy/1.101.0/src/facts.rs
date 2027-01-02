@@ -504,6 +504,7 @@ impl<'tcx> Reads<'tcx> for TyCtxt<'tcx> {
             finds,
             free: free.into_iter().map(|(_, free)| free).collect(),
             runs: written.runs,
+            values: written.values,
             files: written.files,
             items,
             flow,
