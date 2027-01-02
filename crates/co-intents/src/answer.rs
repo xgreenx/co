@@ -21,6 +21,10 @@ pub struct Answer {
     pub places: Vec<Found>,
     /// How many places its lines `where` leave out.
     pub left: usize,
+    /// The functions named in `find call of` that code which was not read runs too: those runs are no places here.
+    pub elsewhere: Vec<String>,
+    /// Whether it came to its end. Where the time ended it, another run may know more.
+    pub finished: bool,
 }
 
 /// A name in a check and what it stands for.
@@ -95,6 +99,15 @@ impl fmt::Display for Answer {
         }
         if self.places.is_empty() {
             writeln!(f, "  NO PLACE: the check is about nothing in this code")?;
+        }
+        for path in &self.elsewhere {
+            writeln!(
+                f,
+                "  ALSO RUN ELSEWHERE: {path}, by its trait, in code that was not read"
+            )?;
+        }
+        if !self.finished {
+            writeln!(f, "  NOT FINISHED: the time was over")?;
         }
         let (holds, not, open) = self.counted();
         writeln!(

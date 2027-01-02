@@ -157,7 +157,7 @@ impl<T> Inside<T> {
 pub struct Local<T> {
     /// A variable's name.
     pub name: Option<T>,
-    /// Whether it is a borrow through which its value may change.
+    /// Whether it is a borrow or a pointer through which its value may change.
     pub may_change: bool,
     /// Whether its type may hold a borrow.
     pub holds: bool,
@@ -288,8 +288,8 @@ pub struct Call<T> {
     pub args: Vec<Value<T>>,
     /// Where its answer goes.
     pub result: Place<T>,
-    /// Of a call into another crate, the structs and enums of ours in what it is given; an empty one stands for a type
-    /// that the code does not name, as behind `dyn`.
+    /// Of a call into another crate, the structs and enums of ours in what it is given, in what it answers and in what it
+    /// is called for; an empty one stands for a type that the code does not name, as behind `dyn`.
     pub types: Vec<T>,
     /// The block that follows; none where it never comes back.
     pub next: Option<usize>,

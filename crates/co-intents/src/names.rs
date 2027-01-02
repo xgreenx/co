@@ -4,6 +4,18 @@
 const LANGUAGE: [&str; 3] = ["alloc", "core", "std"];
 /// The modules of `std` whose functions answer what lies outside of the program.
 const OUTSIDE: [&str; 5] = ["env", "fs", "io", "net", "process"];
+/// The functions of `Path` that do.
+const OF_PATHS: [&str; 9] = [
+    "canonicalize",
+    "exists",
+    "is_dir",
+    "is_file",
+    "metadata",
+    "read_dir",
+    "read_link",
+    "symlink_metadata",
+    "try_exists",
+];
 
 /// The text cut at the first `by` that stands in no `<…>`.
 fn cut<'t>(text: &'t str, by: &str) -> Option<(&'t str, &'t str)> {
@@ -72,9 +84,11 @@ pub(crate) fn label(path: &str) -> &str {
 
 /// Whether a path is of what the language reads from outside of the program.
 pub(crate) fn is_outside(path: &str) -> bool {
-    called(path).iter().any(
-        |names| matches!(names.as_slice(), ["std", part, ..] if OUTSIDE.contains(part)),
-    )
+    called(path).iter().any(|names| match names.as_slice() {
+        ["std", "path", "Path", name] => OF_PATHS.contains(name),
+        ["std", part, ..] => OUTSIDE.contains(part),
+        _ => false,
+    })
 }
 
 /// The last two names of a path, as a person says it.
@@ -85,11 +99,10 @@ pub(crate) fn short(path: &str) -> String {
 }
 
 /// The functions of the language that change a list, a map or a text and put nothing in the place of all that it holds.
-const KEEPING: [&str; 30] = [
+const KEEPING: [&str; 27] = [
     "append",
     "dedup_by",
     "dedup_by_key",
-    "drain",
     "entry",
     "extend",
     "extend_from_slice",
@@ -110,19 +123,35 @@ const KEEPING: [&str; 30] = [
     "sort_by_key",
     "sort_unstable_by",
     "sort_unstable_by_key",
-    "split_off",
     "swap_remove",
-    "truncate",
     "write_all",
     "write_fmt",
     "write_str",
 ];
 
+/// The functions of the language that answer one or another of the things that they are given.
+const CHOOSING: [&str; 7] = ["clamp", "map_or", "max", "min", "or", "unwrap_or", "xor"];
+/// Those that leave nothing of what they change.
+const EMPTYING: [&str; 2] = ["clear", "take"];
+
+fn last(path: &str) -> String {
+    let name = short(path);
+    name.rsplit("::").next().unwrap_or_default().to_owned()
+}
+
+/// Whether what this function of the language answers is one of the things that it is given, and not made of all.
+pub(crate) fn chooses(path: &str) -> bool {
+    CHOOSING.contains(&last(path).as_str())
+}
+
+/// Whether this function of the language takes out all that lies in what it changes.
+pub(crate) fn empties(path: &str) -> bool {
+    EMPTYING.contains(&last(path).as_str())
+}
+
 /// Whether this function of the language leaves in what it changes what that held, but for what it takes out.
 pub(crate) fn keeps(path: &str) -> bool {
-    let name = short(path);
-    let name = name.rsplit("::").next().unwrap_or_default();
-    KEEPING.contains(&name) && !fits("Option::insert", path)
+    KEEPING.contains(&last(path).as_str()) && !fits("Option::insert", path)
 }
 
 /// Whether a path is of the language itself, whose functions work with what they are given alone.

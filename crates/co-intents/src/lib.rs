@@ -32,7 +32,8 @@
 //! `not` stands before one of them: of a value and of what ran before it asks that it is so on no way. `or` stands between
 //! them. What the facts do not tell is never counted as a yes or a no.
 //! They hold no code that a `cfg` leaves out, tests only where they were built, and they do not show what a shared cell or
-//! lock was given. A check ends at its [`Bound`], and what it has not reached by then is not known.
+//! lock was given. A check ends at its [`Bound`], and what it has not reached by then is not known. Only where the
+//! time ends it before its steps do may another run answer more, and the answer says that it is not finished.
 
 #![deny(dead_code)]
 #![deny(missing_docs)]

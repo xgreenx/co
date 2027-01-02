@@ -42,8 +42,11 @@ fn the_exit_code_tells_whether_all_hold() {
             code("where in act\nmust in act"),
             code("must in nothing"),
             code("must"),
+            code(
+                "must in directly\ncheck other\nfind call of Word::from_str\nmust in directly"
+            ),
         ],
-        [Some(0), Some(1), Some(1), Some(2), Some(2)]
+        [Some(0), Some(1), Some(1), Some(2), Some(2), Some(1)]
     );
 }
 
@@ -143,13 +146,13 @@ fn what_was_not_seen_is_named_with_the_reason() {
     assert_eq!(
         unseen,
         "\x20 for tests, measurements or examples: 1 places\n\
-         \x20   cases.rs:901-904 tests\n\
+         \x20   cases.rs:1021-1024 tests\n\
          \x20 needs #[cfg(windows)]: 6 places\n\
-         \x20   cases.rs:866-866 There\n\
-         \x20   cases.rs:872-872 there\n\
-         \x20   cases.rs:875-875\n\
+         \x20   cases.rs:986-986 There\n\
+         \x20   cases.rs:992-992 there\n\
+         \x20   cases.rs:995-995\n\
          \x20   and 3 more\n\
          \x20 a macro's call with a `cfg`, not looked into: 1 places\n\
-         \x20   cases.rs:858-861 only\n"
+         \x20   cases.rs:978-981 only\n"
     );
 }

@@ -142,6 +142,8 @@ struct Run<'p, 'f> {
     program: &'p Program<'f>,
     meant: Vec<Meant>,
     bound: Rc<Left>,
+    /// The functions that it is about and that code which was not read runs too.
+    elsewhere: Vec<String>,
 }
 
 impl Check {
@@ -160,6 +162,7 @@ impl Check {
             program,
             meant: Vec::new(),
             bound: Rc::new(Left::of(bound)),
+            elsewhere: Vec::new(),
         };
         let places = run.places(&self.find)?;
         let only = run.questions(&self.only, &self.find, Asked::Every)?;
@@ -187,6 +190,8 @@ impl Check {
             meant: run.meant,
             places: found,
             left,
+            elsewhere: run.elsewhere,
+            finished: !run.bound.is_late(),
         })
     }
 }
@@ -236,6 +241,8 @@ impl<'p, 'f> Run<'p, 'f> {
         Ok(match find {
             Find::Calls(name) => {
                 let paths = self.named(name, program.functions(), "function")?;
+                let elsewhere = paths.iter().filter(|path| program.runs_elsewhere(path));
+                self.elsewhere = elsewhere.map(|&path| path.to_owned()).collect();
                 self.calls(&paths)
             }
             Find::Makes(name) => {

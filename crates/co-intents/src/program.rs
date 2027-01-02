@@ -46,6 +46,8 @@ pub(crate) struct Code<'f> {
     borrowed: OnceCell<HashMap<usize, Place<&'f str>>>,
     once: OnceCell<Vec<Option<(usize, usize)>>>,
     given: OnceCell<Vec<Vec<(usize, usize)>>>,
+    /// The calls that are lent a local.
+    put: OnceCell<HashMap<usize, BTreeSet<usize>>>,
     perhaps: OnceCell<Vec<(Spot, Place<&'f str>)>>,
     runs: OnceCell<(BTreeSet<Spot>, Option<String>)>,
 }
@@ -127,6 +129,19 @@ impl<'f> Code<'f> {
     /// The blocks that may run once `block` has.
     pub(crate) fn behind(&self, block: usize) -> Vec<bool> {
         self.reached(&self.next(block), &BTreeSet::new())
+    }
+
+    /// The blocks behind which `block` may run.
+    pub(crate) fn leading_to(&self, block: usize) -> Vec<bool> {
+        let mut leading = vec![false; self.blocks().len()];
+        let mut todo = self.before(block).to_vec();
+        while let Some(block) = todo.pop() {
+            if !leading[block] {
+                leading[block] = true;
+                todo.extend(self.before(block));
+            }
+        }
+        leading
     }
 
     /// Whether `block` may run a second time, other than to wait for an answer.
@@ -273,6 +288,29 @@ impl<'f> Code<'f> {
         &all[local]
     }
 
+    /// What the calls are given beside a local that is lent to them: it may lie in that local then.
+    fn put_into(&self, local: usize) -> impl Iterator<Item = &Value<&'f str>> {
+        let put = self.put.get_or_init(|| {
+            let mut put: HashMap<usize, BTreeSet<usize>> = HashMap::new();
+            for lent in self.lent() {
+                put.entry(lent.place.local).or_default().insert(lent.block);
+            }
+            put
+        });
+        let blocks = put.get(&local).into_iter().flatten();
+        blocks
+            .flat_map(|block| match &self.blocks()[*block].end {
+                End::Call(call) => call.args.as_slice(),
+                _ => &[],
+            })
+            .filter(move |value| match value {
+                Value::Place(place) => {
+                    self.borrows().get(&place.local).map(|of| of.local) != Some(local)
+                }
+                _ => true,
+            })
+    }
+
     /// Whether a local is given something once; what is written through it where it is a borrow gives it nothing.
     fn is_given_once(&self, local: usize) -> bool {
         let given = self.given_at(local).iter().filter(|(block, at)| {
@@ -290,9 +328,20 @@ impl<'f> Code<'f> {
         let mut todo = vec![(local, true)];
         while let Some((local, holds)) = todo.pop() {
             let given = self.given_at(local).iter();
-            for value in given.flat_map(|at| self.holding(&mut held, *at, holds)) {
-                let Value::Place(place) = value else {
-                    continue;
+            let mut values: Vec<_> = given
+                .flat_map(|at| self.holding(&mut held, *at, holds))
+                .collect();
+            if self.locals()[local].holds {
+                values.extend(self.put_into(local));
+            }
+            for value in values {
+                let place = match value {
+                    Value::Place(place) => place,
+                    Value::Function(path) => {
+                        held.runs.insert(path);
+                        continue;
+                    }
+                    Value::Fixed(_) | Value::Untold => continue,
                 };
                 let next = (place.local, holds && self.locals()[place.local].holds);
                 if !seen.contains(&(place.local, true)) && seen.insert(next) {
@@ -329,10 +378,6 @@ impl<'f> Code<'f> {
             (None, End::Call(call)) => &call.args,
             _ => return &[],
         };
-        held.runs.extend(of.iter().filter_map(|value| match value {
-            Value::Function(path) => Some(*path),
-            _ => None,
-        }));
         of
     }
 
@@ -417,6 +462,7 @@ pub struct Program<'f> {
     pub(crate) bodies: Vec<Code<'f>>,
     types: HashMap<&'f str, Type<&'f str>>,
     by_path: HashMap<&'f str, Vec<usize>>,
+    elsewhere: OnceCell<HashMap<&'f str, Vec<usize>>>,
 }
 
 /// A crate among all.
@@ -434,6 +480,7 @@ impl<'f> Program<'f> {
             bodies: Vec::new(),
             types: HashMap::new(),
             by_path: HashMap::new(),
+            elsewhere: OnceCell::new(),
         };
         for (home, of) in facts.iter().enumerate() {
             program.crates.push(Home {
@@ -450,6 +497,7 @@ impl<'f> Program<'f> {
                 lent: OnceCell::new(),
                 borrowed: OnceCell::new(),
                 given: OnceCell::new(),
+                put: OnceCell::new(),
                 perhaps: OnceCell::new(),
                 once: OnceCell::new(),
                 runs: OnceCell::new(),
@@ -560,6 +608,37 @@ impl<'f> Program<'f> {
         let all = self.texts(|index| index.taken.names()).into_iter();
         all.flat_map(|of| self.spots(of, |index| &index.taken))
             .collect()
+    }
+
+    /// The functions that a type has by a trait of code which was not read, and which that code may run: all but the end of
+    /// its values and what a derive wrote, which makes nothing of its own.
+    pub(crate) fn run_by_others(&self, of: &str) -> &[usize] {
+        let all = self.elsewhere.get_or_init(|| {
+            let mut all: HashMap<&'f str, Vec<usize>> = HashMap::new();
+            for (number, body) in self.bodies.iter().enumerate() {
+                let facts = &body.facts;
+                if let (Some(of), Some(by), None) =
+                    (facts.of_type, facts.implements, facts.written_by)
+                    && !body.is_closure()
+                    && !self.is_read(by)
+                    && !names::fits("Drop::drop", by)
+                {
+                    all.entry(of).or_default().push(number);
+                }
+            }
+            all
+        });
+        all.get(of).map_or(&[], Vec::as_slice)
+    }
+
+    /// Whether code that was not read is given the type by whose trait a function is, and may run it.
+    pub(crate) fn runs_elsewhere(&self, path: &str) -> bool {
+        let mut bodies = self.bodies_of(path).iter();
+        bodies.any(|body| {
+            let facts = &self.bodies[*body].facts;
+            let of = facts.implements.filter(|by| !self.is_read(by));
+            of.is_some() && facts.of_type.is_some_and(|of| !self.taken(of).is_empty())
+        })
     }
 
     /// Whether what a function gives back is a future, whose steps stand in a body of their own.

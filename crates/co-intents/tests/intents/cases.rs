@@ -670,6 +670,100 @@ pub mod parts {
         path.push_str("/x");
         store.write(&path).ok();
     }
+
+    pub fn emptied(store: &Store, home: &Home) {
+        let mut path = home.path();
+        path.clear();
+        path.push_str("/tmp");
+        store.write(&path).ok();
+    }
+
+    pub fn taken_out(store: &Store, home: &Home) {
+        let mut path = Some(home.path());
+        path.take();
+        store.write(&path.unwrap_or_default()).ok();
+    }
+
+    pub fn or_fixed(store: &Store, home: &Home) {
+        let path = Some(home.path()).filter(|path| path.len() > 2);
+        store.write(&path.unwrap_or("/tmp".to_owned())).ok();
+    }
+
+    pub fn or_path(store: &Store, home: &Home) {
+        store.write(&Some(home.path()).unwrap_or(home.path())).ok();
+    }
+
+    pub fn mapped_or_fixed(store: &Store, home: &Home) {
+        let path = store.tip().map_or("/tmp".to_owned(), |_| home.path());
+        store.write(&path).ok();
+    }
+
+    pub fn from_a_list(store: &Store, home: &Home) {
+        let paths = vec![home.path()];
+        store.write(&paths[0]).ok();
+    }
+
+    pub fn from_a_fixed_list(store: &Store) {
+        let paths = vec!["/tmp".to_owned()];
+        store.write(&paths[0]).ok();
+    }
+
+    pub fn set_by_a_list(store: &Store, home: &Home) {
+        let mut path = home.path();
+        let mut lent = Vec::new();
+        lent.push(&mut path);
+        for path in lent {
+            *path = "/tmp".to_owned();
+        }
+        store.write(&path).ok();
+    }
+
+    pub fn from_a_link(store: &Store, home: &Home) {
+        let link = std::path::Path::new(&home.path()).read_link();
+        store
+            .write(&link.unwrap_or_default().to_string_lossy())
+            .ok();
+    }
+}
+
+/// Functions of ours that the language runs, and that answer something of their own.
+pub mod own {
+    use super::*;
+
+    pub struct Hidden(pub String);
+
+    impl std::fmt::Display for Hidden {
+        fn fmt(&self, to: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            to.write_str("/tmp")
+        }
+    }
+
+    impl From<Hidden> for String {
+        fn from(_: Hidden) -> Self {
+            "/tmp".to_owned()
+        }
+    }
+
+    #[derive(Clone)]
+    pub struct Plain(pub String);
+
+    pub fn from_text(store: &Store, home: &Home) {
+        store.write(&Hidden(home.path()).to_string()).ok();
+    }
+
+    pub fn from_format(store: &Store, home: &Home) {
+        store.write(&format!("{}", Hidden(home.path()))).ok();
+    }
+
+    pub fn from_conversion(store: &Store, home: &Home) {
+        let path: String = Hidden(home.path()).into();
+        store.write(&path).ok();
+    }
+
+    pub fn from_plain(store: &Store, home: &Home) {
+        let plain = Some(Plain(home.path())).unwrap();
+        store.write(&plain.0).ok();
+    }
 }
 
 /// Calls of `act` that run later than they are written, and steps that run unseen.
@@ -776,6 +870,32 @@ pub mod later {
 
     pub fn behind_a_trait_of_the_language(shown: &Shown) {
         shown.to_string();
+        act();
+    }
+
+    pub struct Mine;
+
+    impl From<std::fmt::Error> for Mine {
+        fn from(_: std::fmt::Error) -> Self {
+            checked("row").ok();
+            Self
+        }
+    }
+
+    impl FromIterator<u8> for Mine {
+        fn from_iter<I: IntoIterator<Item = u8>>(_: I) -> Self {
+            checked("row").ok();
+            Self
+        }
+    }
+
+    pub fn behind_conversion() {
+        let _: Mine = std::fmt::Error.into();
+        act();
+    }
+
+    pub fn behind_collect() {
+        let _: Mine = [1_u8].into_iter().collect();
         act();
     }
 

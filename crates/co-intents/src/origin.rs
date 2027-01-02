@@ -17,7 +17,8 @@ use crate::{
         Write,
     },
     names::{
-        fits,
+        chooses,
+        empties,
         is_language,
         is_outside,
         keeps,
@@ -220,6 +221,9 @@ impl<'p, 'f> Origin<'p, 'f> {
                 todo.extend(&self.rests[number]);
             }
         }
+        // So many of these go into the time of one look.
+        self.bound
+            .take(seen.iter().filter(|seen| **seen).count() / 64);
         false
     }
 
@@ -228,7 +232,7 @@ impl<'p, 'f> Origin<'p, 'f> {
         let before = self.now.replace(number);
         self.begun += 1;
         self.left = self.left.saturating_sub(1);
-        self.bound.take_look();
+        self.bound.take(1);
         let new = self.work(self.looks[number].clone());
         self.begun -= 1;
         self.now = before;
@@ -482,7 +486,7 @@ impl<'p, 'f> Origin<'p, 'f> {
         // What is given beside a borrow that may change the place may go into it.
         for (spot, call, lent) in lent {
             let known = is_language(call.real) && !is_outside(call.real);
-            let takes_over = call.args.len() > 1 || fits("mem::take", call.real);
+            let takes_over = call.args.len() > 1 || empties(call.real);
             // Something else may take the place of what came from there.
             let lost = takes_over && all.may_hold() && !keeps(call.real);
             // What is put in beside changes nothing where all so far is from there.
@@ -635,6 +639,26 @@ impl<'p, 'f> Origin<'p, 'f> {
         all.unwrap_or_else(Ways::nothing)
     }
 
+    /// What a call answers that gives back one of the things that it is given.
+    fn one_of(
+        &mut self,
+        frame: Frame,
+        spot: Spot,
+        call: &'p Call<&'f str>,
+    ) -> Ways<'p, 'f> {
+        let mut all: Option<Ways<'p, 'f>> = None;
+        for arg in &call.args {
+            let one = self.value(frame, spot, arg, &[]);
+            all = Some(match all {
+                Some(all) => all.either(one, move || {
+                    format!("{} answers one of several things", short(call.real))
+                }),
+                None => one,
+            });
+        }
+        all.unwrap_or_else(Ways::nothing)
+    }
+
     /// What a call answers.
     fn answered(
         &mut self,
@@ -655,11 +679,21 @@ impl<'p, 'f> Origin<'p, 'f> {
             let back = self.given_back(body, rest);
             return self.filled(frame, spot, call, back);
         }
-        let mut given = self.all(frame, spot, &call.args, &[]);
+        let mut given = match is_language(call.real) && chooses(call.real) {
+            true => self.one_of(frame, spot, call),
+            false => self.all(frame, spot, &call.args, &[]),
+        };
         // Whether the answer is what is handed in or what the closure makes of it is the callee's to say.
         if call.args.iter().any(|arg| self.makes_otherwise(spot, arg)) {
             given = given.unsure(move || {
                 format!("{} may answer what its closure makes", short(call.real))
+            });
+        }
+        let runs = call.types.iter().find(|of| self.runs_otherwise(of));
+        if let Some(of) = runs {
+            given = given.unsure(move || {
+                let real = short(call.real);
+                format!("{real} may answer what a function of {} makes", short(of))
             });
         }
         let doubt = if call.to.is_empty() {
@@ -695,6 +729,17 @@ impl<'p, 'f> Origin<'p, 'f> {
         };
         let body = path.and_then(|path| self.program.body(at.body, path));
         body.is_some_and(|body| self.given_back(body, &[]).lacks())
+    }
+
+    /// Whether code that was not read may run a function of this type which gives back something else than what it is given,
+    /// or writes into what it is lent, as `Display::fmt` does.
+    fn runs_otherwise(&mut self, of: &str) -> bool {
+        let program = self.program;
+        program.run_by_others(of).iter().any(|&body| {
+            let code = &program.bodies[body];
+            let mut given = code.locals().iter().skip(1).take(code.facts.args);
+            given.any(|local| local.may_change) || self.given_back(body, &[]).lacks()
+        })
     }
 
     /// The closure that a local which is written once holds.

@@ -85,7 +85,7 @@ impl<'p, 'f> Order<'p, 'f> {
                 .copied()
                 .filter(|body| !order.always.contains(body) && order.each_time(*body))
                 .collect();
-            if new.is_empty() || order.bound.is_late() {
+            if new.is_empty() || order.bound.is_over() {
                 break order;
             }
             order.always.extend(new);
@@ -98,7 +98,8 @@ impl<'p, 'f> Order<'p, 'f> {
         let mut todo: Vec<&str> = self.of.iter().copied().collect();
         let mut seen: BTreeSet<&str> = todo.iter().copied().collect();
         while let Some(path) = todo.pop() {
-            if self.bound.is_late() {
+            self.bound.take(1);
+            if self.bound.is_over() {
                 self.whole = false;
                 return;
             }
@@ -276,7 +277,9 @@ impl<'p, 'f> Order<'p, 'f> {
         // Behind a place stands where the closure was made by which the way went up to it.
         let mut todo = vec![(spot, None)];
         while let Some((spot, late)) = todo.pop() {
-            if !self.whole || self.bound.is_late() {
+            self.bound
+                .take(1 + program.bodies[spot.body].blocks().len() / 64);
+            if !self.whole || self.bound.is_over() {
                 all.add(Ways::open(|| Left::WHY.to_owned()));
                 break;
             }
@@ -322,7 +325,8 @@ impl<'p, 'f> Order<'p, 'f> {
     fn here(&self, spot: Spot) -> (Ways<'p, 'f>, bool) {
         let code = &self.program.bodies[spot.body];
         let steps = self.steps(spot.body);
-        let leads = |block: &usize| code.behind(*block)[spot.block];
+        let leading = code.leading_to(spot.block);
+        let leads = |block: &usize| leading[*block];
         let mut ways = Ways::default();
         if let Some(block) = steps.sure.iter().copied().find(leads) {
             let at = Spot {

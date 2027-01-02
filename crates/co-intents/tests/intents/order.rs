@@ -41,6 +41,8 @@ fn one_call_stands_behind_another() {
             ("behind_boxed", Open),
             ("behind_borrowed_function", Open),
             ("behind_a_trait_of_the_language", Open),
+            ("behind_conversion", Open),
+            ("behind_collect", Open),
             ("behind_other_variable", Not),
             ("from_str", Open),
         ])
@@ -78,6 +80,8 @@ fn one_call_never_stands_behind_another() {
             ("behind_boxed", Open),
             ("behind_borrowed_function", Open),
             ("behind_a_trait_of_the_language", Open),
+            ("behind_conversion", Open),
+            ("behind_collect", Open),
             ("behind_other_variable", Holds),
             ("from_str", Not),
         ])

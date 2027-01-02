@@ -294,8 +294,12 @@ impl<'tcx> Reader<'tcx> {
             .iter()
             .map(|one| Local {
                 name: None,
-                may_change: matches!(one.ty.kind(), ty::Ref(_, _, how) | ty::RawPtr(_, how)
-                    if how.is_mut()),
+                // A list that `vec!` makes is filled through a pointer which says that it changes nothing.
+                may_change: match one.ty.kind() {
+                    ty::Ref(_, _, how) => how.is_mut(),
+                    ty::RawPtr(..) => true,
+                    _ => false,
+                },
                 holds: one.ty.may_hold(),
             })
             .collect();
@@ -351,10 +355,13 @@ impl<'tcx> Reader<'tcx> {
                 let of = func.ty(body, self.tcx);
                 let (to, real, dynamic) = self.called(id, of);
                 let types = match of.kind() {
-                    ty::FnDef(id, _) if !id.is_local() => {
+                    // A conversion or a `collect` picks a function by what it answers.
+                    ty::FnDef(id, generics) if !id.is_local() => {
                         let tcx = self.tcx;
+                        let generics = generics.skip_binder();
                         let given = args.iter().map(|one| one.node.ty(body, tcx));
-                        self.taken(given)
+                        let given = given.chain(generics.types());
+                        self.taken(given.chain([destination.ty(body, tcx).ty]))
                     }
                     _ => Vec::new(),
                 };
