@@ -57,6 +57,7 @@ use crate::{
 
 mod followed;
 mod looks;
+mod typed;
 
 type Outcome<T = ()> = Result<T, Box<dyn Error>>;
 
@@ -232,8 +233,13 @@ impl World {
 
     /// The same, by an index that says `gap` of what it did not read.
     fn keeps_with_gap(&self, items: &[String], gap: &str) -> Outcome {
+        self.keeps_with(items, &format!(r#","gaps":["{gap}"]"#))
+    }
+
+    /// The same, by an index that holds `more` behind its items.
+    fn keeps_with(&self, items: &[String], more: &str) -> Outcome {
         let index = format!(
-            r#"{{"commit":"{}","items":[{}],"gaps":["{gap}"]}}"#,
+            r#"{{"commit":"{}","items":[{}]{more}}}"#,
             self.head,
             items.join(",")
         );
@@ -2361,13 +2367,14 @@ fn a_name_tells_the_other_lines_that_hold_it() -> Outcome {
     Ok(())
 }
 
-/// Breaks: tell a definition that has its line already once more; or keep silent on the calls of a name of several places.
+/// Breaks: tell a definition or a call that has its line already once more; or keep silent on the calls of a name of several
+/// places.
 #[test]
 fn a_name_of_several_places_tells_its_other_lines() -> Outcome {
     let told = of_places()?.code(&["state"])?.stdout;
-    let others = "`: 1, files with such: 1. `co code --text -- state` prints all that hold it.\n\
-                  parts/duty/src/duty.rs:5: fn asks() { state(); }  (in `asks`)\n";
-    assert!(told.ends_with(others), "{told}");
+    let caller = "### Who calls it: 1\n- `asks` parts/duty/src/duty.rs:5: fn asks() { state(); }\n";
+    assert_eq!(told.matches(caller).count(), 1, "{told}");
+    assert!(told.ends_with("\nNo other line holds `state`.\n"), "{told}");
     Ok(())
 }
 
