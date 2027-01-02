@@ -360,7 +360,7 @@ impl<'f> Code<'f> {
         holds: bool,
     ) -> &[Value<&'f str>] {
         let block = &self.blocks()[block];
-        let of = match (block.writes.get(at), &block.end) {
+        match (block.writes.get(at), &block.end) {
             (Some(write), _) => {
                 match (&write.makes, write.of.as_slice()) {
                     (Makes::Borrow, [Value::Place(of)])
@@ -376,9 +376,8 @@ impl<'f> Code<'f> {
                 &write.of
             }
             (None, End::Call(call)) => &call.args,
-            _ => return &[],
-        };
-        of
+            _ => &[],
+        }
     }
 
     /// Where something may be changed through a borrow that leads to several places or came out of a call, and what.
