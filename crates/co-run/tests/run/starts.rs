@@ -53,7 +53,7 @@ fn the_shipped_programs_start_as_their_rows_say() {
 
 /// Of pnpm and npx the queue starts what the settings name, words in their order; a script's own name that only begins
 /// alike is none of it, and a question for the help starts nothing in the queue. Breaks: move `-C ts` behind the command,
-/// take the value of an option for the command, or queue a help.
+/// take the value of an option for the command, queue a help, or miss a command behind options.
 #[test]
 fn a_package_manager_queues_what_the_settings_name() {
     let folder = TempDir::new().expect("a folder");
@@ -64,6 +64,11 @@ fn a_package_manager_queues_what_the_settings_name() {
         ("pnpm test", true),
         ("pnpm t --run", true),
         ("pnpm -C ts test", true),
+        ("pnpm --filter web test", true),
+        ("pnpm --dir=web -s exec playwright test", true),
+        ("npx --yes playwright test", true),
+        ("pnpm --filter test install", false),
+        ("pnpm --filter web test --help", false),
         ("pnpm exec playwright test a.spec.ts", true),
         ("npx playwright test", true),
         ("pnpm test:link", false),

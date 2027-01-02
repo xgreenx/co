@@ -1572,6 +1572,11 @@ impl AddArgs {
         // The clone may stand on another branch by now than the one that its push sends.
         let pushed = self.push.as_ref().and_then(|push| push.branch.clone());
         let branch = pushed.or_else(|| files.branch());
+        // It may come back from another machine, whose runs hold it there.
+        let table = ServerTable::of(queue.company.build()).map_err(Refusal::of)?;
+        let held = table
+            .zip(files.repo.as_ref())
+            .and_then(|(table, repo)| table.each().held_by(repo, &self.command));
         let mut what = What {
             owner,
             task: self.task,
@@ -1589,6 +1594,7 @@ impl AddArgs {
             command: self.command,
             front: self.front,
             alone: front.is_some_and(|front| front.alone),
+            held,
             mac: self.mac,
             server,
             public: self.public,

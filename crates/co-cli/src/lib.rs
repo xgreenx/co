@@ -741,12 +741,14 @@ impl Cli {
         let matches = command.try_get_matches_from_mut(args)?;
         let cli = match matches.subcommand() {
             Some((name, words)) if programs.contains(name) => {
+                let last = matches.get_flag("last");
                 ProgramArgs::from_arg_matches(words).map(|args| Cli {
                     command: Area::Start(StartCommand {
                         name: name.to_owned(),
                         args,
+                        last,
                     }),
-                    last: matches.get_flag("last"),
+                    last,
                 })
             }
             _ => Cli::from_arg_matches(&matches),

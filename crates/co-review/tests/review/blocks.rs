@@ -280,7 +280,7 @@ fn a_block_is_whole_across_what_stands_at_the_left_edge() {
 }
 
 /// Breaks: end a text in double quotes at a quote of a command in it, or at one of a document, a note or a text there; or take the
-/// `<<` of a sum in it for a document.
+/// `<<` of a sum in it for a document, also of one within a command there.
 #[test]
 fn a_command_in_a_text_of_a_script_has_texts_of_its_own() {
     for text in [
@@ -288,6 +288,8 @@ fn a_command_in_a_text_of_a_script_has_texts_of_its_own() {
         "one() {\n  a \"$(b <<-EOF\n\tit's\n\tEOF\n)\" 'c'\n}\n",
         "one() {\n  a \"$(b $'it\\'s' '\"' \"c)\" (d) # it's )\n)\"\n}\n",
         "one() {\n  a \"$((1 << two)) $(b <<< c) \\\" it's\"\n}\n",
+        "one() {\n  a=\"$(\n b $((1 << two))\n )\"\n  c \"d\"\n}\n",
+        "one() {\n  \"$(\n ((a = 1 << two)); b $(c <<EOF\nit's )\nEOF\n)\n)\" \"d\"\n}\n",
     ] {
         is_whole(
             "run.sh",
@@ -301,14 +303,17 @@ fn a_command_in_a_text_of_a_script_has_texts_of_its_own() {
     assert_eq!((block.lines, block.unclosed), (1..4, Some(2)));
 }
 
-/// Breaks: end a `case` at a pattern that stands as deep as it does, or at the `esac` of one within it; have it hold what stands
+/// Breaks: end a `case` at a pattern that stands as deep as it does, or at the `esac` of one within it, which may begin within a word; have it hold what stands
 /// behind its `esac`; or take the word for one where it is none.
 #[test]
 fn a_case_is_whole_whose_patterns_stand_as_deep_as_it() {
     let flat = "case $a in\nb)\n c\n ;;\n*)\n d\n ;;\nesac\n";
     let level = "case $a in\n# b\nb) # then case\nc\n;;\nesac\n";
     let nested = "case $a in\nb)\ncase $c in\nd) e ;;\nesac\n;;\nf) g ;; esac\n";
-    for text in [flat, level, nested] {
+    let in_a_word = "case $a in\nb)\nx=$(case $c in d) e ;; esac)\n;;\nf)\ng\n;;\nesac\n";
+    let in_a_text =
+        "case $a in\nb)\nx=\"$(case $c in d) e ;; esac)\"\n;;\nf)\ng\n;;\nesac\n";
+    for text in [flat, level, nested, in_a_word, in_a_text] {
         is_whole("run.sh", "a\n", text, "b)\nd() {\n  e\n}\n");
     }
     let word = format!("echo case in\na\n{flat}");

@@ -212,7 +212,7 @@ Each file of the settings, those it leaves out too, is explained in its example,
 | [`watches.toml`](crates/co-fixtures/build/watches.toml) | what the daemon watches on a timer, and who hears an alarm and its end |
 | [`prices.toml`](crates/co-fixtures/build/prices.toml) | what a million tokens of a model cost, beside [the list prices of the usual ones](crates/co-usage/src/prices.toml) |
 | [`budget.toml`](crates/co-fixtures/build/budget.toml) | where the accounts' use of a weekly budget is read, for a word when it runs out early |
-| [`server.toml`](crates/co-fixtures/build/server.toml) | what the rented machine for builds and tests has; what each repository's runs need of it stands there too, and the runs there read it once `[usual]` is there. Your own machine carries out the `made` lines of it for `co run add --commit`, with or without `[usual]`, so they have to work on both |
+| [`server.toml`](crates/co-fixtures/build/server.toml) | what the rented machine for builds and tests has; what each repository's runs need of it stands there too, and the runs there read it once `[usual]` is there. Your own machine carries out the `made` lines of it for `co run add --commit`, with or without `[usual]`, so they have to work on both. Two runs there that hold one `alone` never go side by side |
 | [`tests.toml`](crates/co-fixtures/build/tests.toml) | how each runner of tests tells how many ran, by its report or its last line, beside those that `co` [knows](crates/co-run/src/runners.toml) |
 | [`times.toml`](crates/co-fixtures/build/times.toml) | how long a row may take, by its points, and how long a call for a review waits |
 | [`triggers.toml`](crates/co-fixtures/build/triggers.toml) | the hints a session gets at a certain command or output |

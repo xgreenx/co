@@ -813,6 +813,55 @@ fn a_run_alone_waits_for_each_place_and_holds_each() {
     );
 }
 
+/// Breaks: let two that hold one name go side by side, in one lane or in two; or hold back one that holds another.
+#[test]
+fn a_run_waits_for_the_one_that_holds_the_same_name() {
+    let machine = Machine::new();
+    let holding = |name: &str, held: &str| What {
+        held: Some(held.parse().expect("a name")),
+        ..machine.apart(name)
+    };
+    let first = machine.add_of_two(holding("first", "port-1"));
+    machine.started("first");
+    let second = machine.add_of_two(holding("second", "port-1"));
+    let short = machine.add_of_two(What {
+        lane: Lane::Short,
+        ..holding("short", "port-1")
+    });
+    let other = machine.add_of_two(holding("other", "port-2"));
+    machine.started("other");
+    assert_eq!(
+        [second, short].map(|id| machine.state(id)),
+        [State::Waiting, State::Waiting]
+    );
+    machine.go("other");
+    machine.ended(other);
+    machine.go("first");
+    for (name, id) in [("second", second), ("short", short)] {
+        machine.started(name);
+        machine.go(name);
+        machine.ended(id);
+    }
+    machine.ended(first);
+    let held: Vec<String> = machine.journal();
+    let held: Vec<&str> = held
+        .iter()
+        .map(String::as_str)
+        .filter(|line| !line.starts_with("other"))
+        .collect();
+    assert_eq!(
+        held,
+        [
+            "first starts",
+            "first ends",
+            "second starts",
+            "second ends",
+            "short starts",
+            "short ends"
+        ]
+    );
+}
+
 #[test]
 fn what_a_killed_run_started_keeps_its_place() {
     let machine = Machine::new();

@@ -3254,6 +3254,62 @@ fn pnpm_queues_its_tests_and_runs_the_rest_as_typed() {
     assert_eq!(case.journal(), format!("{typed}pnpm test --run\n"));
 }
 
+/// What runs as it is typed stays in its clone where `[guard]` says so, and a call that is to end the turn is refused, since co
+/// is gone before the program ends. Breaks: start the program before the guard is asked; or drop `--last` without a word.
+#[test]
+fn what_runs_as_typed_keeps_to_its_guard_and_ends_no_turn() {
+    let (company, case) = Case::scripted("");
+    let lanes = company.at("build/lanes.toml");
+    let settings = fs::read_to_string(&lanes).expect("the settings");
+    let guard = "[guard.pnpm]\npast_clone = { install = [\"--dir\"] }\n";
+    fs::write(&lanes, format!("{settings}\n{guard}")).expect("the settings");
+    let journal = case.path("journal").display().to_string();
+    case.path("bin/pnpm")
+        .script(&format!("#!/bin/sh\necho \"pnpm $*\" >> '{journal}'\n"))
+        .expect("a program");
+    for (words, why) in [
+        (
+            &["pnpm", "--dir", "/elsewhere", "install"][..],
+            "leave out `--dir`",
+        ),
+        (&["pnpm", "--last", "build"], "Leave `--last` out"),
+        (&["--last", "pnpm", "build"], "Leave `--last` out"),
+    ] {
+        let mut command = case.co(&case.path("clone"), "ada");
+        let ran = command.args(words).output().expect("co runs");
+        let said = String::from_utf8_lossy(&ran.stderr);
+        assert!(
+            !ran.status.success() && said.contains(why),
+            "{words:?}: {said}"
+        );
+    }
+    assert_eq!(case.journal(), "");
+    let ran = case.stand_in("pnpm", &["install", "--last"]);
+    assert!(ran.status.success(), "{ran:?}");
+    assert_eq!(case.journal(), "pnpm install --last\n");
+}
+
+/// The run of a commit holds what its repository's row names, and one whose words need none of it holds nothing. Breaks: read
+/// the row on the other machine alone, or leave `alone_when` out.
+#[test]
+fn a_run_holds_what_the_row_of_its_repository_names() {
+    let (company, case) = Case::copied("true");
+    let row = "[repository.\"ada/engine\"]\nalone = \"port-1\"\nalone_when = \"opens\"\n";
+    fs::write(company.at("build/server.toml"), row).expect("the row");
+    let clone = case.path("clone");
+    fs::write(clone.join("page"), "").expect("a file");
+    let commit = clone.commit_all("a page");
+    for (id, test, held) in [(1, "opens", Some("port-1")), (2, "a_name", None)] {
+        let words = ["add", "--commit", commit.trim(), "--mac", "macos", "--"];
+        case.passes("ada", &[&words[..], &["cargo", "test", test]].concat());
+        case.ended(id);
+        let runs = Runs::home(&Home::at(case.home.path())).expect("the queue");
+        let entry = runs.one(id).expect("the run").entry;
+        let found = entry.what.held.map(|held| held.to_string());
+        assert_eq!(found.as_deref(), held, "{test}");
+    }
+}
+
 /// A mistyped command gets clap's hint, also where the settings don't read, which is said beside it. Breaks: answer with
 /// a list of programs, or stop at the settings.
 #[test]

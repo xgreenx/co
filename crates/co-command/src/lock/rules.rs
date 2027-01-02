@@ -156,17 +156,27 @@ impl fmt::Display for Unruled {
     }
 }
 
-/// The path of a `Read` rule that no place of the lock covers: the rule holds Claude Code's own tools alone.
+/// A `Read` rule that no place of the lock is known to cover: it holds Claude Code's own tools alone.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub struct Unplaced(LockedPath);
+pub enum Unplaced {
+    /// The path of one that no place covers.
+    Open(LockedPath),
+    /// One with a path that the lock's table has no word for, as it is spelled.
+    Unspelled(String),
+}
 
 impl fmt::Display for Unplaced {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "{} has a `Read` rule and is in no `places` of the lock: a command reads it. Add it there, unless a program that a command starts needs it",
-            self.0
-        )
+        match self {
+            Unplaced::Open(path) => write!(
+                f,
+                "{path} has a `Read` rule and is in no `places` of the lock: a command reads it. Add it there, unless a program that a command starts needs it"
+            ),
+            Unplaced::Unspelled(rule) => write!(
+                f,
+                "`{rule}` has a path that `places` of the lock can't spell, so whether a command reads it is not known: name what it closes by paths from `~/` or `/`"
+            ),
+        }
     }
 }
 
@@ -177,21 +187,20 @@ impl ToolRules {
         rules.filter_map(move |text| Denied::of(text, home))
     }
 
-    /// The paths of the `Read` rules here that no place of `lock` in `home` covers.
+    /// The `Read` rules here that no place of `lock` in `home` covers, and those whose path the lock's table can't spell.
     pub fn unplaced(&self, lock: &Lock, home: &Home) -> BTreeSet<Unplaced> {
         let home = home.path();
-        let places = lock.places.iter().filter_map(|place| place.reach(home));
-        let places: Vec<Regex> = places.collect();
-        self.denied(home)
-            .filter(|rule| rule.tool == Tool::Read)
-            .map(|rule| rule.path)
-            .filter(|path| {
-                let spelled = path.spelled(home);
-                !places
-                    .iter()
-                    .any(|place| place.is_match(&spelled.to_string_lossy()))
+        let is_open = |path: &LockedPath| {
+            let spelled = path.spelled(home);
+            !lock.places.iter().any(|place| place.closes(&spelled, home))
+        };
+        let rules = self.permissions.deny.iter();
+        rules
+            .filter(|text| text.starts_with("Read("))
+            .filter_map(|text| match Denied::of(text, home) {
+                Some(rule) => is_open(&rule.path).then_some(Unplaced::Open(rule.path)),
+                None => Some(Unplaced::Unspelled(text.clone())),
             })
-            .map(Unplaced)
             .collect()
     }
 

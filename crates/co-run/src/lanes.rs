@@ -842,10 +842,14 @@ impl Lanes {
         )))
     }
 
-    /// Whether the queue starts `command`: it runs tests, or the settings list it.
+    /// Whether the queue starts `command`: it runs tests, or the settings list it, as it is typed or without the options
+    /// before the program's own command.
     fn starts(&self, command: &[String]) -> bool {
-        TestCommand::ALL.iter().any(|one| one.starts(command))
-            || self.programs.iter().any(|program| program.starts(command))
+        let starts = |command: &[String]| {
+            TestCommand::ALL.iter().any(|one| one.starts(command))
+                || self.programs.iter().any(|program| program.starts(command))
+        };
+        starts(command) || self.without_options(command).any(|bare| starts(&bare))
     }
 
     /// Whether `command` goes into the queue: the queue starts it, or the build in it, and the settings don't leave it to
@@ -858,7 +862,10 @@ impl Lanes {
 
     /// Whether the settings leave `command`, a program or a script by its name, to be started by hand.
     pub fn free(&self, command: &[String]) -> bool {
-        self.by_hand.iter().any(|program| program.starts(command))
+        let free = |command: &[String]| {
+            self.by_hand.iter().any(|program| program.starts(command))
+        };
+        free(command) || self.without_options(command).any(|bare| free(&bare))
     }
 
     /// How a run with this reason goes ahead of the others.

@@ -176,7 +176,7 @@ impl Span {
                     }
                     1
                 }
-                (Quoted::Text, '$') if rest.starts_with("$(") => {
+                (_, '$') if rest.starts_with("$(") => {
                     open.push(Quoted::Command {
                         open: 0,
                         is_sum: rest.starts_with("$(("),
@@ -215,6 +215,15 @@ impl Span {
                         len += named.text_len(rest.get(len..)?)?;
                     }
                     len
+                }
+                (Quoted::Command { is_sum: false, .. }, '(')
+                    if rest.starts_with("((") =>
+                {
+                    open.push(Quoted::Command {
+                        open: 0,
+                        is_sum: true,
+                    });
+                    1
                 }
                 (Quoted::Command { open, .. }, '(') => {
                     *open += 1;
@@ -593,8 +602,17 @@ impl Runs {
             }
             let mut before = "";
             let words = code.split_whitespace();
-            for word in words.take_while(|word| !word.starts_with('#')) {
-                let is_first = before.is_empty()
+            for whole in words.take_while(|word| !word.starts_with('#')) {
+                // A command may begin within a word, as in `a=$(case`.
+                let (begins, word) = match whole.rsplit_once('(') {
+                    Some((ahead, word)) if ahead.ends_with(['$', '<', '>']) => {
+                        (true, word)
+                    }
+                    Some(("", word)) => (false, word),
+                    _ => (false, whole),
+                };
+                let is_first = begins
+                    || before.is_empty()
                     || before.ends_with([';', '&', '|', '(', ')', '{'])
                     || ["do", "else", "then"].contains(&before);
                 if is_first && word == "case" {
@@ -603,7 +621,7 @@ impl Runs {
                     self.of_case
                         .extend(open.pop().into_iter().flat_map(|(_, level)| level));
                 }
-                before = word;
+                before = whole;
             }
         }
     }

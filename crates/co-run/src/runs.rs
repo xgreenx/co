@@ -1171,6 +1171,8 @@ impl Runs {
             let same_lane = entry.what.lane == mine.what.lane;
             let alone =
                 (entry.what.alone || mine.what.alone) && entry.what.lane.is_here();
+            let is_held = mine.what.held.is_some() && entry.what.held == mine.what.held;
+            let alone = alone || is_held && entry.what.lane.is_here();
             // Those that wait are no bar: one decides at a time, and the next then sees who started.
             let alone = alone
                 || mine.quiet && entry.started.is_some() && entry.what.lane.is_here();
@@ -1214,9 +1216,20 @@ impl Runs {
             return Ok(Standing::Behind(before));
         }
         let mut clones = BTreeSet::new();
+        // One that waits for a run of another clone, which holds the same name, takes no place before that one ends.
+        let waits = |Ahead { entry, .. }: &&Ahead| {
+            entry.started.is_none()
+                && entry.what.held.is_some()
+                && ahead.iter().any(|Ahead { entry: other, .. }| {
+                    other.started.is_some()
+                        && other.what.held == entry.what.held
+                        && other.what.clone != entry.what.clone
+                })
+        };
         // Each clone's last run: the clone holds its place until that one is gone.
         let lasts = ahead
             .iter()
+            .filter(|run| !waits(run))
             .filter(|run| clones.insert(&run.entry.what.clone));
         let lasts: Vec<_> = lasts.take(places.get()).map(lane).collect();
         if lasts.len() == places.get() {
