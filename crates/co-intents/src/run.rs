@@ -6,6 +6,10 @@ use crate::{
         Found,
         Meant,
     },
+    bound::{
+        Bound,
+        Left,
+    },
     facts::{
         Call,
         End,
@@ -47,6 +51,7 @@ use std::{
         BTreeMap,
         BTreeSet,
     },
+    rc::Rc,
 };
 use thiserror::Error;
 
@@ -136,14 +141,25 @@ enum Question<'c, 'p, 'f> {
 struct Run<'p, 'f> {
     program: &'p Program<'f>,
     meant: Vec<Meant>,
+    bound: Rc<Left>,
 }
 
 impl Check {
     /// What the check finds in the code.
     pub fn run<'f>(&self, program: &Program<'f>) -> Result<Answer, Refused> {
+        self.run_within(program, Bound::default())
+    }
+
+    /// The same, with another end.
+    pub fn run_within<'f>(
+        &self,
+        program: &Program<'f>,
+        bound: Bound,
+    ) -> Result<Answer, Refused> {
         let mut run = Run {
             program,
             meant: Vec::new(),
+            bound: Rc::new(Left::of(bound)),
         };
         let places = run.places(&self.find)?;
         let only = run.questions(&self.only, &self.find, Asked::Every)?;
@@ -394,7 +410,7 @@ impl<'p, 'f> Run<'p, 'f> {
                             self.named(name, program.fields(), "field that is read")?;
                     }
                 }
-                let origin = Origin::new(program, source);
+                let origin = Origin::new(program, source, Rc::clone(&self.bound));
                 Question::Given(which, RefCell::new(origin), asked)
             }
             Ask::After(name) | Ask::MaybeAfter(name) => {
@@ -403,7 +419,8 @@ impl<'p, 'f> Run<'p, 'f> {
                     (Ask::MaybeAfter(_), Asked::Every) => Asked::Some,
                     _ => asked,
                 };
-                Question::After(Order::new(program, of), asked)
+                let order = Order::new(program, of, Rc::clone(&self.bound));
+                Question::After(order, asked)
             }
             Ask::ByQuestion => Question::Mark,
             Ask::OutOfLoop => Question::OutOfLoop,

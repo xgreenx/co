@@ -6,6 +6,7 @@
 //! from is looked at first, and no further than it takes to settle it; where that grows later, the set is made anew.
 
 use crate::{
+    bound::Left,
     facts::{
         Call,
         End,
@@ -36,14 +37,14 @@ use std::{
         HashMap,
     },
     ops::Range,
+    rc::Rc,
 };
 
 /// How many looks may be begun inside of one another; what comes deeper waits for its turn.
 const INSIDE: usize = 100;
-/// How many looks one place may take, and all places of a question together: a bound on time and memory for a check that
-/// nobody has tried before. What hangs on a look that is not taken by then is not known.
+/// How many looks one place may take, so that one which leads through the whole program leaves the others theirs. What hangs
+/// on a look that is not taken by then is not known.
 const LOOKS: usize = 20_000;
-const LOOKS_OF_ALL: usize = 400_000;
 /// Where the language keeps what changes behind a shared borrow.
 const CELLS: [&str; 3] = ["core::cell::", "std::sync::", "core::sync::"];
 
@@ -126,9 +127,10 @@ pub(crate) struct Origin<'p, 'f> {
     todo: Vec<usize>,
     /// How many looks are begun and not ended.
     begun: usize,
-    /// How many looks may still be taken for this place, and for all.
+    /// How many looks may still be taken for this place.
     left: usize,
-    left_of_all: usize,
+    /// What is left for all that the check asks.
+    bound: Rc<Left>,
     /// Whether a look waits in `todo`.
     waits: Vec<bool>,
     /// Whether a place is put together in its own body.
@@ -136,7 +138,11 @@ pub(crate) struct Origin<'p, 'f> {
 }
 
 impl<'p, 'f> Origin<'p, 'f> {
-    pub(crate) fn new(program: &'p Program<'f>, source: Source<'f>) -> Self {
+    pub(crate) fn new(
+        program: &'p Program<'f>,
+        source: Source<'f>,
+        bound: Rc<Left>,
+    ) -> Self {
         Self {
             program,
             source,
@@ -147,7 +153,7 @@ impl<'p, 'f> Origin<'p, 'f> {
             todo: Vec::new(),
             begun: 0,
             left: LOOKS,
-            left_of_all: LOOKS_OF_ALL,
+            bound,
             waits: Vec::new(),
             near: HashMap::new(),
         }
@@ -161,11 +167,14 @@ impl<'p, 'f> Origin<'p, 'f> {
 
     /// The ways of `value` as it is at `spot`.
     pub(crate) fn of(&mut self, spot: Spot, value: &'p Value<&'f str>) -> Ways<'p, 'f> {
+        if self.bound.is_over() {
+            return Ways::open(|| Left::WHY.to_owned());
+        }
         let frame = Frame {
             body: spot.body,
             given: Given::Callers,
         };
-        self.left = LOOKS.min(self.left_of_all);
+        self.left = LOOKS;
         // What an earlier place left undone waits below.
         let waiting = self.todo.len();
         let asked = self.looks.len();
@@ -175,7 +184,7 @@ impl<'p, 'f> Origin<'p, 'f> {
         self.waits.push(false);
         self.now = Some(asked);
         self.value(frame, spot, value, &[]);
-        while self.left > 0 && self.todo.len() > waiting {
+        while !self.is_over() && self.todo.len() > waiting {
             if let Some(number) = self.todo.pop() {
                 self.waits[number] = false;
                 self.work_out(number);
@@ -184,9 +193,18 @@ impl<'p, 'f> Origin<'p, 'f> {
         let mut ways = self.value(frame, spot, value, &[]);
         self.now = None;
         if self.hangs_on_undone(asked) {
-            ways.add(Ways::open(|| "it is made in too many steps".to_owned()));
+            let why = match self.bound.is_over() {
+                true => Left::WHY,
+                false => "it is made in too many steps",
+            };
+            ways.add(Ways::open(|| why.to_owned()));
         }
         ways
+    }
+
+    /// Whether no more looks may be taken for this place.
+    fn is_over(&self) -> bool {
+        self.left == 0 || self.bound.is_over()
     }
 
     /// Whether a look is made, also through others, from one that still waits for its turn.
@@ -210,7 +228,7 @@ impl<'p, 'f> Origin<'p, 'f> {
         let before = self.now.replace(number);
         self.begun += 1;
         self.left = self.left.saturating_sub(1);
-        self.left_of_all = self.left_of_all.saturating_sub(1);
+        self.bound.take_look();
         let new = self.work(self.looks[number].clone());
         self.begun -= 1;
         self.now = before;
@@ -241,7 +259,7 @@ impl<'p, 'f> Origin<'p, 'f> {
             self.looks.insert(look);
             self.ways.push(Ways::default());
             self.rests.push(BTreeSet::new());
-            let waits = self.begun >= INSIDE || self.left == 0;
+            let waits = self.begun >= INSIDE || self.is_over();
             self.waits.push(waits);
             if waits {
                 self.todo.push(number);

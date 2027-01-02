@@ -17,6 +17,7 @@ use std::{
 
 use co_intents::{
     Answer,
+    Bound,
     Check,
     CrateFacts,
     Program,
@@ -44,6 +45,11 @@ fn lay(folder: &Path, file: &str) {
 
 /// What the one check of `text` finds.
 fn run(text: &str) -> Result<Answer, Refused> {
+    run_within(text, Bound::default())
+}
+
+/// The same with another end of the check.
+fn run_within(text: &str, bound: Bound) -> Result<Answer, Refused> {
     let folder = facts();
     let facts = CrateFacts::read(folder.path()).expect("facts");
     let program = Program::new(&facts);
@@ -51,7 +57,7 @@ fn run(text: &str) -> Result<Answer, Refused> {
     let [check] = checks.as_slice() else {
         panic!("{} checks", checks.len());
     };
-    check.run(&program)
+    check.run_within(&program, bound)
 }
 
 /// What a check says of a place: yes, no, or that it is not known.

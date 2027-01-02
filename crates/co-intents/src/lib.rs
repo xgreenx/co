@@ -32,7 +32,7 @@
 //! `not` stands before one of them: of a value and of what ran before it asks that it is so on no way. `or` stands between
 //! them. What the facts do not tell is never counted as a yes or a no.
 //! They hold no code that a `cfg` leaves out, tests only where they were built, and they do not show what a shared cell or
-//! lock was given.
+//! lock was given. A check ends at its [`Bound`], and what it has not reached by then is not known.
 
 #![deny(dead_code)]
 #![deny(missing_docs)]
@@ -45,6 +45,7 @@
 )]
 
 mod answer;
+mod bound;
 pub mod facts;
 mod names;
 mod order;
@@ -59,6 +60,7 @@ pub use answer::{
     Found,
     Meant,
 };
+pub use bound::Bound;
 pub use facts::{
     CrateFacts,
     Unread,

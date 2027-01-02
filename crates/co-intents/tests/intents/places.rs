@@ -7,9 +7,12 @@ use super::{
         Open,
     },
     run,
+    run_within,
     says,
     told,
 };
+use co_intents::Bound;
+use std::time::Duration;
 
 /// A call by the trait may be of this function, and who is handed it gives the arguments.
 #[test]
@@ -91,4 +94,28 @@ fn a_check_about_no_place_says_so() {
         answer.to_string().contains("\n  NO PLACE: "),
         "it says: {answer}"
     );
+}
+
+/// What a check has not reached at its end is not known, whether it asks for a value or for what ran before.
+#[test]
+fn a_check_ends_at_its_bound() {
+    let of_looks = Bound {
+        looks: 1,
+        ..Bound::default()
+    };
+    let of_time = Bound {
+        time: Duration::ZERO,
+        ..Bound::default()
+    };
+    let value = "find call of Store::write\nwhere in from_path\n\
+                 must arg path from call of Home::path";
+    let order = "find call of act\nwhere in behind\nmust after call of checked";
+    for (lines, bound) in [(value, of_looks), (value, of_time), (order, of_time)] {
+        let check = format!("check it\n{lines}");
+        let held = run(&check).expect("an answer");
+        assert_eq!(held.counted(), (1, 0, 0), "{held}");
+        let ended = run_within(&check, bound).expect("an answer");
+        assert_eq!(ended.counted(), (0, 0, 1), "{ended}");
+        assert!(ended.to_string().contains("ended at its bound"), "{ended}");
+    }
 }

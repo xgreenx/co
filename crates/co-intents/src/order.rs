@@ -1,6 +1,7 @@
 //! What has run before a place.
 
 use crate::{
+    bound::Left,
     facts::{
         Block,
         Call,
@@ -52,10 +53,17 @@ pub(crate) struct Order<'p, 'f> {
     /// Whether the end of a value may run one of them, where its type does not tell all that it holds.
     ends: bool,
     known: RefCell<HashMap<usize, Rc<Steps>>>,
+    bound: Rc<Left>,
+    /// Whether all who may run one of them were found.
+    whole: bool,
 }
 
 impl<'p, 'f> Order<'p, 'f> {
-    pub(crate) fn new(program: &'p Program<'f>, of: BTreeSet<&'f str>) -> Self {
+    pub(crate) fn new(
+        program: &'p Program<'f>,
+        of: BTreeSet<&'f str>,
+        bound: Rc<Left>,
+    ) -> Self {
         let mut order = Self {
             program,
             handed: false,
@@ -65,6 +73,8 @@ impl<'p, 'f> Order<'p, 'f> {
             may: BTreeSet::new(),
             always: BTreeSet::new(),
             of,
+            bound,
+            whole: true,
         };
         order.spread();
         // One that runs another may turn out to run it always once that one does, until nothing is new.
@@ -75,7 +85,7 @@ impl<'p, 'f> Order<'p, 'f> {
                 .copied()
                 .filter(|body| !order.always.contains(body) && order.each_time(*body))
                 .collect();
-            if new.is_empty() {
+            if new.is_empty() || order.bound.is_late() {
                 break order;
             }
             order.always.extend(new);
@@ -88,6 +98,10 @@ impl<'p, 'f> Order<'p, 'f> {
         let mut todo: Vec<&str> = self.of.iter().copied().collect();
         let mut seen: BTreeSet<&str> = todo.iter().copied().collect();
         while let Some(path) = todo.pop() {
+            if self.bound.is_late() {
+                self.whole = false;
+                return;
+            }
             let traits: Vec<&str> = program
                 .bodies_of(path)
                 .iter()
@@ -262,6 +276,10 @@ impl<'p, 'f> Order<'p, 'f> {
         // Behind a place stands where the closure was made by which the way went up to it.
         let mut todo = vec![(spot, None)];
         while let Some((spot, late)) = todo.pop() {
+            if !self.whole || self.bound.is_late() {
+                all.add(Ways::open(|| Left::WHY.to_owned()));
+                break;
+            }
             let (here, goes_on) = self.here(spot);
             all.add(here);
             if !goes_on {
