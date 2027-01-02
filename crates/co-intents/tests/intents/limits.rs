@@ -275,6 +275,15 @@ pub mod unbounded {
     }
 }
 
+/// Changes a number at its end.
+pub struct Grows<'a>(&'a mut usize);
+
+impl Drop for Grows<'_> {
+    fn drop(&mut self) {
+        *self.0 = MOST + 1;
+    }
+}
+
 pub mod untold {
     use super::*;
 
@@ -292,6 +301,15 @@ pub mod untold {
         if length <= limits.most {
             take(length);
         }
+    }
+    pub fn changed_by_the_end_of_a_guard(mut length: usize) {
+        if length > MOST {
+            return;
+        }
+        {
+            let _guard = Grows(&mut length);
+        }
+        take(length);
     }
     pub fn changed_since(mut length: usize) {
         if length > MOST {

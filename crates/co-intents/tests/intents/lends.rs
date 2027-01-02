@@ -100,6 +100,32 @@ fn a_borrow_that_was_put_somewhere_changes_what_it_leads_to() {
     );
 }
 
+/// Break: count no end of a life among what changes a value, or each of them.
+#[test]
+fn an_end_that_runs_code_changes_what_it_leads_to() {
+    assert_eq!(
+        says(
+            "ends",
+            "find call of write\nmust arg path from call of lent::path"
+        ),
+        told([
+            ("of_a_guard", Open),
+            ("of_a_guard_that_has_no_name", Open),
+            ("of_a_guard_in_an_option", Open),
+            ("of_a_guard_in_a_tuple", Open),
+            ("of_a_guard_in_a_struct", Open),
+            ("of_a_guard_in_a_vec", Open),
+            ("of_a_guard_that_another_one_follows", Open),
+            ("of_a_guard_beside_any_values", Open),
+            ("of_a_boxed_guard", Open),
+            ("of_a_guard_by_a_call", Open),
+            ("of_a_guard_of_another", Holds),
+            ("of_a_struct_that_runs_nothing", Holds),
+            ("of_a_vec_that_runs_nothing", Holds),
+        ])
+    );
+}
+
 /// Break: the same for a function that runs later.
 #[test]
 fn a_function_that_was_put_somewhere_may_run() {

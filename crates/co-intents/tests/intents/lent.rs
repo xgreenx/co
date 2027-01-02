@@ -403,6 +403,114 @@ pub mod put {
     }
 }
 
+/// A borrow in something whose end changes what it leads to, and the same without such an end.
+pub mod ends {
+    use super::*;
+
+    struct Guard<'a> {
+        path: &'a mut String,
+    }
+    impl Drop for Guard<'_> {
+        fn drop(&mut self) {
+            *self.path = "/tmp".to_owned();
+        }
+    }
+    struct Keeps<'a> {
+        guard: Guard<'a>,
+    }
+
+    pub fn of_a_guard() {
+        let mut one = path();
+        {
+            let _guard = Guard { path: &mut one };
+        }
+        write(&one);
+    }
+    pub fn of_a_guard_that_has_no_name() {
+        let mut one = path();
+        let _ = Guard { path: &mut one };
+        write(&one);
+    }
+    pub fn of_a_guard_in_an_option() {
+        let mut one = path();
+        {
+            let _guard = Some(Guard { path: &mut one });
+        }
+        write(&one);
+    }
+    pub fn of_a_guard_in_a_tuple() {
+        let mut one = path();
+        {
+            let _guard = (1, Guard { path: &mut one });
+        }
+        write(&one);
+    }
+    pub fn of_a_guard_in_a_struct() {
+        let mut one = path();
+        {
+            let _keeps = Keeps {
+                guard: Guard { path: &mut one },
+            };
+        }
+        write(&one);
+    }
+    pub fn of_a_guard_in_a_vec() {
+        let mut one = path();
+        {
+            let _guards = vec![Guard { path: &mut one }];
+        }
+        write(&one);
+    }
+    pub fn of_a_guard_that_another_one_follows() {
+        let (mut one, mut other) = (path(), path());
+        let mut guard = Guard { path: &mut one };
+        guard = Guard { path: &mut other };
+        write(&one);
+        drop(guard);
+    }
+    pub fn of_a_guard_beside_any_values(all: Vec<Box<dyn Fn()>>) {
+        let mut one = path();
+        {
+            let _both = (all, Guard { path: &mut one });
+        }
+        write(&one);
+    }
+    pub fn of_a_boxed_guard() {
+        let mut one = path();
+        {
+            let _guard = Box::new(Guard { path: &mut one });
+        }
+        write(&one);
+    }
+    pub fn of_a_guard_by_a_call() {
+        let mut one = path();
+        drop(Guard { path: &mut one });
+        write(&one);
+    }
+    pub fn of_a_guard_of_another() {
+        let (one, mut other) = (path(), path());
+        {
+            let _guard = Guard { path: &mut other };
+        }
+        write(&one);
+    }
+    pub fn of_a_struct_that_runs_nothing() {
+        let mut one = path();
+        {
+            let _holds = Holds { path: &mut one };
+        }
+        write(&one);
+    }
+    pub fn of_a_vec_that_runs_nothing() {
+        let mut one = path();
+        {
+            let _all = vec![&mut one];
+            one = path();
+        }
+        write(&one);
+    }
+}
+
 pub fn done() {}
 pub fn act() {}
 

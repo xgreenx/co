@@ -762,7 +762,7 @@ impl<'f> Code<'f> {
         let mut all: HashMap<usize, Vec<Perhaps<'f>>> = HashMap::new();
         let mut lends: HashMap<usize, Lends<'_, 'f>> = HashMap::new();
         let mut lent: HashMap<usize, Vec<Rc<Place<&'f str>>>> = HashMap::new();
-        for (block, at, place) in writes.chain(calls) {
+        for (block, at, place) in writes.chain(calls).chain(self.ends()) {
             // What a borrow of one place changes is followed; what that one holds is not.
             let sure = self.borrows().get(&place.local);
             let from = sure.map_or(place.local, |sure| sure.local);
@@ -779,6 +779,20 @@ impl<'f> Code<'f> {
             }
         }
         all
+    }
+
+    /// Where the end of a value's life may change what the value lends, by code that is not the language's: that changes
+    /// nothing behind a borrow but by the code of what it holds, which is named there too.
+    fn ends(&self) -> impl Iterator<Item = (usize, usize, &Place<&'f str>)> {
+        let blocks = self.blocks().iter().enumerate();
+        blocks.filter_map(|(number, block)| match &block.end {
+            End::Drop { of, runs, .. }
+                if runs.iter().any(|path| !names::is_language(path)) =>
+            {
+                Some((number, block.writes.len(), of))
+            }
+            _ => None,
+        })
     }
 
     /// The places that whoever has a local may change, in their order.

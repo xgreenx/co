@@ -78,7 +78,7 @@ fn what_no_rule_proves_is_not_known() {
 #[test]
 fn all_places_are_asked() {
     let count = |module: &str| taken(module, "compared").len();
-    assert_eq!(["bounded", "unbounded", "untold"].map(count), [22, 12, 30]);
+    assert_eq!(["bounded", "unbounded", "untold"].map(count), [22, 12, 31]);
 }
 
 /// A limit that may be reached is not below it, and a lower one is asked for by other words.
