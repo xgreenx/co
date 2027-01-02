@@ -334,7 +334,9 @@ fn a_program_that_a_daemon_leaves_is_ended_with_its_group() {
         (tells, told, duty.tried().len())
     });
     let own = checkout.root().join("own");
-    while fs::read_to_string(&own).unwrap_or_default().is_empty() {
+    let notes = state.path().join("check-programs");
+    // The program runs before it is noted, and only a noted one is ended.
+    while !fs::read_to_string(&own).is_ok_and(|pid| notes.join(pid.trim()).is_file()) {
         #[expect(
             clippy::disallowed_methods,
             reason = "nothing announces a file or another's child"
@@ -358,7 +360,7 @@ fn a_program_that_a_daemon_leaves_is_ended_with_its_group() {
             thread::sleep(Duration::from_millis(20));
         }
     }
-    let notes = fs::read_dir(state.path().join("check-programs")).expect("the notes");
+    let notes = fs::read_dir(notes).expect("the notes");
     assert_eq!(notes.count(), 0);
 }
 
