@@ -75,7 +75,7 @@ struct Frame {
     given: Given,
 }
 
-impl<'f> Place<&'f str> {
+impl Place<&str> {
     /// The same place, where a step into a field that comes again counts once: a type that holds itself is taken for one
     /// at each depth, or a way into it would have no end.
     fn without_rounds(mut self) -> Self {
@@ -298,8 +298,8 @@ impl<'p, 'f> Origin<'p, 'f> {
         });
         let of = |path: &&'f str| self.source.fields.contains(path);
         if let Some(field) = fields.clone().map(|(_, path)| path).find(of) {
-            let field = field.clone();
-            return Ways::yes(move || format!("it is read from {}", short(&field)));
+            let field = field;
+            return Ways::yes(move || format!("it is read from {}", short(field)));
         }
         let ours = fields.clone().find(|(_, path)| !is_language(path));
         if let Some((step, field)) = ours {
@@ -562,7 +562,8 @@ impl<'p, 'f> Origin<'p, 'f> {
         if let Some(body) = self.program.body(spot.body, call.real)
             && !call.dynamic
         {
-            return self.filled(frame, spot, call, body, rest);
+            let back = self.given_back(body, rest);
+            return self.filled(frame, spot, call, back);
         }
         let given = self.all(frame, spot, &call.args, &[]);
         let doubt = if call.to.is_empty() {
@@ -601,17 +602,16 @@ impl<'p, 'f> Origin<'p, 'f> {
         made.doubted(move || format!("{} may change it", short(call.real)))
     }
 
-    /// What a body answers to one call.
+    /// What a body gives back, `back`, with what one call gives it filled in.
     fn filled(
         &mut self,
         frame: Frame,
         spot: Spot,
         call: &'p Call<&'f str>,
-        body: usize,
-        rest: &[Step<&'f str>],
+        mut back: Ways<'p, 'f>,
     ) -> Ways<'p, 'f> {
-        let mut back = self.given_back(body, rest);
-        let closure = self.program.bodies[body].is_closure();
+        let body = self.program.body(spot.body, call.real);
+        let closure = body.is_some_and(|body| self.program.bodies[body].is_closure());
         let mut filled: Option<Ways<'p, 'f>> = None;
         for Place { local, steps } in back.take_given() {
             // A closure is given its arguments as one tuple, behind itself.

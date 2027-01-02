@@ -213,12 +213,8 @@ impl<'p, 'f> Order<'p, 'f> {
                 all.add(Ways::open(move || why.clone()));
             }
             for &run in runs {
-                // A closure runs later than it is made: what runs in between is not told.
-                let later = closure && self.here(run).1 && self.is_run_in(run.body);
-                if later {
-                    all.add(Ways::open(move || {
-                        format!("the closure made at {} may run later", program.told(run))
-                    }));
+                if let Some(later) = self.later(run).filter(|_| closure) {
+                    all.add(later);
                 } else if seen.insert(run) {
                     todo.push(run);
                 }
@@ -228,6 +224,17 @@ impl<'p, 'f> Order<'p, 'f> {
             }
         }
         all
+    }
+
+    /// A closure runs later than it is made, at `run`: what may run one of them in between is not told.
+    fn later(&self, run: Spot) -> Option<Ways<'p, 'f>> {
+        let program = self.program;
+        let later = self.here(run).1 && self.is_run_in(run.body);
+        later.then(|| {
+            Ways::open(move || {
+                format!("the closure made at {} may run later", program.told(run))
+            })
+        })
     }
 
     /// Whether a body runs one of them somewhere, or may.

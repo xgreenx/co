@@ -413,7 +413,7 @@ impl<'f> Program<'f> {
             let made: BTreeSet<Spot> = self.maker(body).into_iter().collect();
             let unseen = made
                 .is_empty()
-                .then(|| "where its closure is made is not told");
+                .then_some("where its closure is made is not told");
             return (made, unseen.map(str::to_owned));
         }
         let mut runs: BTreeSet<Spot> = self.callers(facts.path).into_iter().collect();
