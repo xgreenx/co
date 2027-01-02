@@ -189,7 +189,8 @@ pub struct CodeArgs {
     /// places brings the whole functions where these are short, else a line for each. A text brings a line for each place, then
     /// the whole functions while there is room; in a file that is no code, such as `Cargo.toml` or one of Terraform, the whole
     /// block. A repository without an index is read by git alone. Behind the code of a name stand the other lines that hold it,
-    /// such as those of a comment, a string or a manifest.
+    /// such as those of a comment, a string or a manifest. A whole path, or one that begins with `..`, is read in the clone that
+    /// holds it, here and in `--in` and `--history`; paths of several clones in one call are refused.
     #[arg(required_unless_present = "history", value_name = "NAME")]
     names: Vec<String>,
     /// Tell which commits changed this, the newest first: each with its date, its message without its sign-offs, and the lines
@@ -229,6 +230,75 @@ pub struct CodeArgs {
     /// not read it, and for an output that goes into a pipe or a file.
     #[arg(long)]
     whole: bool,
+}
+
+impl CodeArgs {
+    /// The clone that its paths lead to from the folder `from`, where that is another one than holds `from`: each that climbs out
+    /// of `from` stands whole then. Refused where they lead into several.
+    fn leads_to(&mut self, from: &Path) -> Result<Option<PathBuf>, Refusal> {
+        let own = GitDir::of(from).map(|git| git.checkout().to_owned());
+        let (names, history) = match self.text {
+            true => (&mut [][..], &mut [][..]),
+            false => (&mut self.names[..], &mut self.history[..]),
+        };
+        let words = names.iter_mut().chain(history).map(|word| (word, false));
+        let places = self.places.iter_mut().map(|place| (place, true));
+        let mut clones: BTreeMap<PathBuf, String> = BTreeMap::new();
+        for (word, is_place) in words.chain(places) {
+            let lines = word.rsplit_once(':');
+            let lines = lines.filter(|(_, lines)| Asked::of(lines).is_some());
+            let path = Path::new(lines.map_or(&**word, |(path, _)| path));
+            let Some(whole) = path.whole(from) else {
+                let here = from.join(path);
+                // A name of one part may be that of a function, and is a path where it names a file.
+                let is_path = is_place
+                    || word.ends_with('/')
+                    || path.components().nth(1).is_some()
+                    || here.is_file();
+                if let Some(own) = own.as_ref().filter(|_| is_path && here.exists()) {
+                    clones.entry(own.clone()).or_insert_with(|| word.clone());
+                }
+                continue;
+            };
+            // One that is gone lies in the clone of the folder that is left.
+            let there = whole.ancestors().find(|path| path.exists());
+            let Some(git) = there.and_then(GitDir::of) else {
+                continue;
+            };
+            // A link of the clone here is a file of it, wherever it leads, and a clone within its folder is one of its own.
+            let is_here = |own: &&PathBuf| {
+                whole.below(own).is_some()
+                    && (git.checkout() == *own || !git.checkout().starts_with(own))
+            };
+            if let Some(own) = own.as_ref().filter(is_here) {
+                clones.entry(own.clone()).or_insert_with(|| word.clone());
+                continue;
+            }
+            let whole = match lines {
+                Some((_, lines)) => format!("{}:{lines}", whole.display()),
+                None => whole.display().to_string(),
+            };
+            clones
+                .entry(git.checkout().to_owned())
+                .or_insert_with(|| word.clone());
+            // What stands behind it says that a folder is meant.
+            if !path.is_absolute() {
+                let end = if word.ends_with('/') { "/" } else { "" };
+                *word = whole + end;
+            }
+        }
+        if clones.len() > 1 {
+            let all = clones
+                .iter()
+                .map(|(clone, word)| format!("`{word}` in {}", clone.display()));
+            return Err(Refusal::new(format!(
+                "co code: one call reads one clone, and these paths lie in several: {}. Ask for those of each in a call of its own",
+                all.collect::<Vec<_>>().join(", ")
+            )));
+        }
+        let clone = clones.into_keys().next();
+        Ok(clone.filter(|clone| own.as_ref() != Some(clone)))
+    }
 }
 
 /// The commit whose code somebody asks for.
@@ -508,6 +578,8 @@ pub(crate) struct Indexed {
     tree: Tree,
     /// Whether the reader named the repository, and so may stand in no clone of it.
     is_named: bool,
+    /// Whether it is another clone than the one where the command is typed.
+    is_elsewhere: bool,
     /// The files that differ from the index's commit.
     differ: Vec<String>,
     /// Holds what was fetched for it, for as long as it is read.
@@ -765,6 +837,7 @@ impl Indexed {
                 is_blank: true,
                 tree,
                 is_named: false,
+                is_elsewhere: false,
                 differ: Vec::new(),
                 _at_hand: at_hand,
             });
@@ -792,6 +865,7 @@ impl Indexed {
             is_blank: false,
             tree,
             is_named: false,
+            is_elsewhere: false,
             differ,
             _at_hand: at_hand,
         })
@@ -835,18 +909,27 @@ impl Indexed {
             Tree::Commit(at) => at.as_str(),
         };
         let differs = !self.differ.is_empty();
+        let elsewhere = match self.is_elsewhere {
+            true => self.folder.display().to_string(),
+            false => String::new(),
+        };
         let (repo, commit, blank) = (&self.repo, self.index.commit(), self.is_blank);
-        format!("{repo} {read} {commit} {differs} {blank}")
+        format!("{repo} {read} {commit} {differs} {blank} {elsewhere}")
     }
 
     /// The first line: which commit tells the callers, and of which files it does not know the newest code.
     fn begins(&self) -> String {
         let commit = self.index.commit().short_sha();
+        let place = match self.is_elsewhere {
+            true => format!(" in {}", self.folder.display()),
+            false => String::new(),
+        };
         let read = match &self.tree {
+            Tree::Folder if self.is_elsewhere => format!("as it stands{place}"),
             Tree::Folder => "as it stands in this folder".to_owned(),
             // Of a named repository the id may have been completed, and another commit was meant.
             Tree::Commit(at) if self.is_named => format!("of {at}"),
-            Tree::Commit(at) => format!("of {}", at.short_sha()),
+            Tree::Commit(at) => format!("of {}{place}", at.short_sha()),
         };
         if self.is_blank {
             let untracked = match &self.tree {
@@ -861,7 +944,7 @@ impl Indexed {
         }
         let mut told = match self.differ.len() {
             0 if self.is_named => format!("The code {read}, by its index.\n"),
-            0 => format!("The code of {commit}, by its index.\n"),
+            0 => format!("The code of {commit}{place}, by its index.\n"),
             differ => format!(
                 "The code {read}. Who calls whom is read at {commit}: calls that came or went since are not known. \
                  Files that differ from that commit: {differ}.\n"
@@ -962,9 +1045,17 @@ impl Indexed {
         told + "\n"
     }
 
+    /// How the command begins that is typed where this one is.
+    fn program(&self) -> String {
+        match self.is_elsewhere {
+            true => format!("cd {} && co code", quoted(&self.folder.to_string_lossy())),
+            false => "co code".to_owned(),
+        }
+    }
+
     /// The command that prints what `words` ask for there.
     fn command(&self, words: &[&str]) -> String {
-        let mut command = "co code".to_owned();
+        let mut command = self.program();
         if let Tree::Commit(at) = &self.tree {
             match self.is_named {
                 true => write!(command, " --at {}@{at}", self.repo).ok(),
@@ -2369,16 +2460,29 @@ impl Command for CodeArgs {
     }
 
     fn run(
-        self,
+        mut self,
         ctx: &mut Context<'_>,
         _checked: Checked<Self>,
     ) -> Result<ExitCode, Refusal> {
+        let elsewhere = match &self.at {
+            None | Some(At::Here(_)) => self.leads_to(&here()?)?,
+            Some(At::Of(..) | At::Begins(..) | At::Newest(..)) => None,
+        };
+        if let Some(clone) = &elsewhere {
+            env::set_current_dir(clone).map_err(|error| {
+                Refusal::new(format!("co code: {}: {error}", clone.display()))
+            })?;
+        }
         let folder = here()?;
         let own = |here: &Here| here.own(ctx).ok();
         let here_at = |at: Option<&str>| -> Result<Indexed, Refusal> {
             let indexed = Indexed::at(&folder, at, &ctx.company, own)?;
-            indexed.ok_or_else(|| {
+            let indexed = indexed.ok_or_else(|| {
                 Refusal::new("co code: this clone has no commit yet".to_owned())
+            })?;
+            Ok(Indexed {
+                is_elsewhere: elsewhere.is_some(),
+                ..indexed
             })
         };
         let named = |repo: &Repo, commit: &Sha| {

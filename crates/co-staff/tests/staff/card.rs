@@ -12,6 +12,7 @@ use co_core::{
     Build,
     company::OWNER,
 };
+use co_roles::roles::Templates;
 use co_staff::card::{
     Card,
     Hears,
@@ -217,6 +218,35 @@ fn a_briefed_roles_wake_ends_with_its_turn() -> Outcome {
         Company::open()?.card(&pc, Hears::Wake)?,
         expected(include_str!("../card/contractor-wake.txt"))
     );
+    Ok(())
+}
+
+/// Breaks: leave the shared part on reading code out of either card that names it; or ask a company for it that names it
+/// nowhere.
+#[test]
+fn a_card_carries_the_part_on_reading_code_where_it_names_it() -> Outcome {
+    let company = Company::open()?;
+    let templates = company.0.path().join("build/templates");
+    fs::remove_file(&templates)?;
+    for folder in ["card", "shared"] {
+        fs::create_dir_all(templates.join(folder))?;
+    }
+    let roles = ["developer", "process-contractor"];
+    for file in ["card/standing.md", "card/contractor.md"] {
+        fs::write(templates.join(file), "${read}2. $run\n3. $code\n")?;
+    }
+    fs::write(templates.join("shared/code.md"), "Read by its name.\n")?;
+    for role in roles {
+        let card = company.card(&member("dev-1", role, "", "claude")?, Hears::Wait)?;
+        assert!(card.ends_with("3. Read by its name.\n"), "{card}");
+    }
+    let templates = Templates::of(&company.build());
+    let lacks =
+        |problems: Vec<String>| problems.iter().any(|one| one.contains("shared/code.md"));
+    assert!(!lacks(templates.check()));
+    fs::remove_file(company.0.path().join("build/templates/shared/code.md"))?;
+    assert!(lacks(templates.check()));
+    assert!(Templates::of(&Build::compiled()).check().is_empty());
     Ok(())
 }
 
