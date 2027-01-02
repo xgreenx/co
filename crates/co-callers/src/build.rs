@@ -769,7 +769,6 @@ impl<'c, 's> Items<'c, 's> {
                 ))
             })
             .collect();
-        // Of two that begin on one line the inner one comes last.
         within
             .sort_unstable_by_key(|(first, last, item)| (*first, Reverse(*last), *item));
         Within(within)
@@ -778,14 +777,8 @@ impl<'c, 's> Items<'c, 's> {
     /// Gives each type its variants and fields, with the items whose code names them.
     fn join_parts(&mut self) {
         let code = self.code;
-        let all = || {
-            let documents = code.documents.iter();
-            documents.flat_map(|document| {
-                document.parts.iter().map(move |part| (document, part))
-            })
-        };
         let mut places: HashMap<(&str, &str), (usize, usize)> = HashMap::new();
-        for (_, part) in all() {
+        for part in code.documents.iter().flat_map(|document| &document.parts) {
             let Some(kind) = part.defines else {
                 continue;
             };
@@ -825,8 +818,8 @@ impl<'c, 's> Items<'c, 's> {
                 }
             }
         }
-        for part in self.items.iter_mut().filter_map(|item| item.parts.as_mut()) {
-            part.sort_by_key(|part| part.line);
+        for parts in self.items.iter_mut().filter_map(|item| item.parts.as_mut()) {
+            parts.sort_by_key(|part| part.line);
         }
     }
 
